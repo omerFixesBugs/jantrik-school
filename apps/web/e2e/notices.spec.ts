@@ -60,5 +60,30 @@ test('the owner publishes a staff notice; the teacher reads it and the badge goe
       .filter({ hasText: TITLE })
       .getByRole('img', { name: 'নতুন' }),
   ).toHaveCount(0);
+
+  // The dashboard's notices card on a phone: each row is one tap target, at least 44 px tall
+  // (docs/design.md → touch floor), at 390 and 360 px, in Bangla and English.
+  const heights: Record<string, number> = {};
+  for (const locale of ['bn', 'en'] as const) {
+    if (locale === 'en') {
+      await teacher
+        .context()
+        .addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: teacher.url() }]);
+    }
+    for (const width of [390, 360]) {
+      await teacher.setViewportSize({ width, height: 844 });
+      await teacher.goto('/dashboard');
+      await expect(teacher.locator('html')).toHaveAttribute('lang', locale);
+      const row = teacher
+        .getByTestId('dashboard-notices')
+        .getByRole('link')
+        .filter({ hasText: TITLE });
+      await expect(row).toBeVisible();
+      heights[`${locale} ${width}px`] = (await row.boundingBox())?.height ?? 0;
+    }
+  }
+  console.log(`dashboard notice row heights: ${JSON.stringify(heights)}`);
+  const short = Object.entries(heights).filter(([, h]) => h + 0.5 < 44);
+  expect(short, `notice rows under 44 px: ${JSON.stringify(heights)}`).toEqual([]);
   await teacher.close();
 });
