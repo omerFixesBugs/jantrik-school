@@ -286,7 +286,7 @@ export function resultSmsText(input: {
     input.mode === 'GPA'
       ? `জিপিএ ${formatGpa(input.gpaH ?? 0, input.gpaDecimals, 'bn')} (${input.letter ?? 'F'})`
       : input.mode === 'DIVISION'
-        ? `বিভাগ ${input.letter ?? '—'}, ${marks}`
+        ? `ডিভিশন ${input.letter ?? '—'}, ${marks}`
         : marks;
   const place = input.classPosition ? `, মেধাক্রম ${formatCount(input.classPosition, 'bn')}` : '';
   return `${input.institute}: ${input.student}, ${input.exam} ফলাফল — ${outcome}${place}।`;
