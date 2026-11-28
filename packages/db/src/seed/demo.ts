@@ -10,9 +10,12 @@ import { hash } from '@node-rs/argon2';
 import { withContext, withTenant, type TenantTx } from '../tenancy/context.js';
 import { provisionTenant } from '../tenancy/provision.js';
 import { findOrCreateUser } from '../tenancy/users.js';
+import { seedAloAdmission } from './demo-admission.js';
+import type { DemoContext } from './demo-common.js';
 import { seedDemoDevices } from './demo-devices.js';
 import { seedAloExams, seedShaplaExams, type ExamSeedContext } from './demo-exams.js';
 import { seedDemoFees } from './demo-fees.js';
+import { seedAloNextYear } from './demo-promotion.js';
 import { seedPastAttendance } from './past-attendance.js';
 
 // Two demo tenants for local development. Created through provisionTenant() as the app role,
@@ -80,6 +83,11 @@ interface DemoTenant {
   exams?: (tx: TenantTx, ctx: ExamSeedContext) => Promise<void>;
   /** Two devices, device IDs and a month of staff attendance: docs/demo-accounts.md. */
   devices?: boolean;
+  /**
+   * The next academic year, ready for a promotion run (docs/promotion.md), and an open
+   * admission cycle for it with a test and a published merit list (docs/admission.md).
+   */
+  nextYear?: boolean;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -265,6 +273,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     name: 'আলো কোচিং সেন্টার',
     instituteTypeKey: 'COACHING',
     exams: seedAloExams,
+    nextYear: true,
     studentCode: { prefix: 'ALO', pattern: '{PREFIX}-{YY}-{NNN}' },
     shifts: [],
     sections: [
@@ -394,6 +403,8 @@ interface SeededUsers {
   sessions: number;
   /** Device punches, inserted afterwards as the owner role (the app role never inserts them). */
   punches: Prisma.DevicePunchCreateManyInput[];
+  /** What the new modules' demo data added, for the log. */
+  notes: string[];
 }
 
 async function seedTenantData(
@@ -560,6 +571,14 @@ async function seedTenantData(
     await seedDemoFees(tx, tenantId, staffUserIds[owner]!);
   }
   if (def.exams) await def.exams(tx, { tenantId, userIdByPhone });
+  // Sprint 1's modules (admission, promotion, notices, online payments): docs/demo-accounts.md.
+  const ctx: DemoContext = { tenantId, userIdByPhone };
+  const notes: string[] = [];
+  if (def.nextYear) {
+    const { yearId } = await seedAloNextYear(tx, ctx);
+    const { applications } = await seedAloAdmission(tx, ctx, yearId);
+    notes.push(`the next year with its batches, an admission cycle (${applications} applications)`);
+  }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
         tenantId,
@@ -570,7 +589,7 @@ async function seedTenantData(
         })),
       })
     : [];
-  return { staffUserIds, namesBn, sessions, punches };
+  return { staffUserIds, namesBn, sessions, punches, notes };
 }
 
 /**
@@ -601,7 +620,7 @@ export async function seedDemo(app: PrismaClient, owner: PrismaClient): Promise<
       }
       throw error;
     }
-    const { staffUserIds, namesBn, sessions, punches } = await withTenant(
+    const { staffUserIds, namesBn, sessions, punches, notes } = await withTenant(
       app,
       tenantId,
       (tx) => seedTenantData(tx, tenantId, def),
@@ -627,8 +646,9 @@ export async function seedDemo(app: PrismaClient, owner: PrismaClient): Promise<
       );
     }
     const devices = def.devices ? `, 2 devices, ${punches.length} staff punches` : '';
+    const extra = notes.map((n) => `, ${n}`).join('');
     console.log(
-      `  ${def.slug}: created (${def.students.length} students, ${sessions} past registers${devices})`,
+      `  ${def.slug}: created (${def.students.length} students, ${sessions} past registers${devices}${extra})`,
     );
   }
 }
