@@ -75,6 +75,12 @@ re-score's top five issues; neither is re-scored yet.
   gradient hero.
 - **Guardian child cards** were not checked live by the critique (it had no guardian session).
 - **Coaching and School look alike** (decision 6).
+- **Dashboard notice rows may be under 44 px on phones (measure first; owner's note,
+  2026-11-29).** Read from the CSS while writing the seed (#42), not measured: a notice row on the
+  dashboard's notices card (`notices-card.tsx`) comes to about 41 px in English on a phone, under
+  the 44 px touch target that `layout.spec` checks. Measure it at 360 and 390 px, bn and en, with a
+  live staff notice; if it is short, give the row the touch-target minimum height. The seed keeps
+  no live staff notice at Shapla for this reason; once fixed, it can have one.
 
 ## 4. Performance budget: ≤ 3 s to interactive
 

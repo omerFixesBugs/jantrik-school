@@ -2248,12 +2248,14 @@ owner may still change it**:
 - **P8-L. "Valid until" is the current academic year's end.**
 - **P8-M. An ID card may show** name, code, class, section, roll, group, shift, photo, date of
   birth, blood group and the primary guardian's phone; never the birth registration number or the
-  addresses (the TC and testimonial only).
+  addresses (the TC and testimonial only). The father's and mother's names may be added by each
+  institute (P8-x13, the owner's decision of 29 Nov 2026).
 - **P8-N. One language per template.**
 - **P8-O. Two PRs:** P8a (this), P8b (the designer and artwork).
 - **P8-P. The TC and testimonial wordings stay drafts**, to be checked with the owner and one real
   school's papers before release; each institute edits its own copy. P9's fields (date and reason
-  of leaving, the board result) are blank lines in them until then.
+  of leaving, the board result) are blank lines in them until then. **The owner (29 Nov 2026):
+  they stay drafts until real samples arrive.**
 
 Taken alone while building, each the narrower or safer option:
 
@@ -2321,16 +2323,14 @@ After review round 2 (on the round 1 fixes):
 - **The C1 controls (U+0080–U+009F) are refused too**; Bangla with ZWNJ or ZWJ stays allowed.
 - **Shrink to fit sets the size it found without measuring again.**
 
-Decisions taken alone, for the owner to confirm:
+Decided by the owner (29 Nov 2026):
 
 - **P8-x12. Per-person limits on documents:** one person may create 30 templates and save 120
   times in 10 minutes, and ask for photos 30 times a minute (a class of 100 is 5 requests); past
   that, 429 with `Retry-After`. These are on top of the API's 300 requests a minute per person.
-  There is no cap on how many templates an institute keeps.
-
-Open question for the owner:
-
-- **P8-x13. Parents' names on ID cards:** P8-M lists what an ID card may show and does not name
-  the father's or mother's name, but the field table gives `student.father_name_*` and
-  `student.mother_name_*` to every kind, so they reach ID card print data (no preset prints them).
-  Left as built; the owner decides whether ID cards may print them.
+  There is no cap on how many templates an institute keeps. **Confirmed by the owner.**
+- **P8-x13. Parents' names on ID cards:** P8-M did not name the father's or mother's name, but the
+  field table gives `student.father_name_*` and `student.mother_name_*` to every kind, so they
+  reach ID card print data. **The owner: allowed on ID cards as optional fields; each institute
+  chooses.** As built, this already holds: the fields are offered for ID cards and no preset prints
+  them, so a card shows them only if the institute puts them on its own template.
