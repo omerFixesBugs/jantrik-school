@@ -1502,3 +1502,133 @@ count from the database's highest test phone instead of the clock.
 TY-5. **The date simulation is not part of the repo.** The "as if it were that date" runs (a
 Postgres under libfaketime, Node's `Date` moved by the same offset) used the coordinator's scratch
 tools; the PR says how to run them. Committing them would add tooling to a test-only change.
+
+## Sprint 1, P7a1: gateway accounts (day run 2026-11-27)
+
+Online payments, part 1 ([payments.md](payments.md)): the gateway account table, the credentials
+key, the SSLCommerz client and a fake SSLCommerz, the owner's account API and page, and the two
+owner commands. No money moves yet. Built with the approved plan's recommended defaults for the
+decisions it touches: **P7a-A** (two PRs; this is the first), **P7a-J** (the method mapping),
+**P7a-K** (payer fields in the client's request; filled by P7a2), **P7a-L** (৳10 to ৳5 lakh
+constants), **P7a-M** (on only after a passing test; the test is a query for a transaction that
+never existed; saving switches it off), **P7a-P** (never deleted), **P7a-S** (the base URL override
+outside production only). The rest are P7a2's. Taken alone during the run (owner away), each the
+safer option:
+
+- **P7a1-x1. `SSLCOMMERZ_BASE_URL` only names a fake on this machine:** outside production it must
+  be `http://127.0.0.1:<port>`, `http://localhost:<port>` or `http://[::1]:<port>` (the plan only
+  refused it in production). The API tests point it at `http://127.0.0.1:9`, where nothing listens,
+  unless a test starts the fake, so no test can reach SSLCommerz by accident.
+- **P7a1-x2. The ciphertext is left out of every Prisma read** unless a query names it
+  (`CLIENT_OMIT`, as `users.password_hash`), on top of the plan's code scan: a service that does
+  not name the column never holds it, even with a bare `findFirst()`.
+- **P7a1-x3. Who saved the credentials may be empty when a command loaded them**
+  (`payments:load-sandbox` audits with no person): the CHECK is "credentials, hint and time
+  together; a person only with a time" instead of the plan's "both NULL or both set". Tests alike:
+  a result and its time together, who asked only with a time.
+- **P7a1-x4. Saving credentials clears all three `last_test_*` columns** (the plan named the result
+  only), so the test CHECK holds and an old result never sits next to new credentials.
+- **P7a1-x5. A failed test while the account is on switches it off** (recorded, audited with
+  `enabled: false`). The database requires a passing last test while on; the alternative, keeping
+  the old `OK` and hiding the failure, would show the owner a stale state.
+- **P7a1-x6. The test job records nothing** if the person who asked is no longer the owner
+  (checked before and after the call) or if the credentials were replaced while it ran (the row's
+  `credentials_updated_at` must be the one it read): a result always belongs to what was tested.
+- **P7a1-x7. A malformed save is a 400** (the API's validation pipe, which lists paths and never
+  values), where the plan's table said 422. Store ID: 1 to 50 of `[A-Za-z0-9_-]` (trimmed);
+  password: 1 to 100 printable ASCII characters without spaces (never trimmed).
+- **P7a1-x8. The client never follows a redirect** (a 3xx is `HTTP_STATUS`: it could carry the
+  password elsewhere) and reads at most 256 KB. A session `FAILED` is `AUTH_FAILED` when its reason
+  mentions credentials, else `INVALID_REQUEST`; the free text is dropped. A validation answer for
+  another `val_id` than the one asked is `BAD_RESPONSE`.
+- **P7a1-x9. A JSON number where SSLCommerz documents a string counts as missing:** an amount sent
+  as a number is "not a well-formed amount" (P7a2 will review it as `AMOUNT_MISMATCH`), a numeric
+  `risk_level` is `HIGH`. Nothing is read through a float. The smoke run shows what the sandbox
+  really sends.
+- **P7a1-x10. The payer page check:** https on `sandbox.sslcommerz.com` or another
+  `*.sslcommerz.com` host on port 443 (no login part); with the fake, exactly the fake's origin.
+- **P7a1-x11. The smoke command skips with exit 0** when either sandbox variable is missing (it is
+  not a failure), and refuses production with exit 1. It also asks once with a wrong password, to
+  see SSLCommerz's answer for bad credentials (the test connection's mapping); nothing else.
+- **P7a1-x12. `tsx` joins the API's dev dependencies** (the version the workspace already uses) to
+  run the three scripts (`payments:sandbox-smoke`, `payments:load-sandbox`, `payments:fake`); no
+  new package. The scripts are type-checked and linted with the API.
+- **P7a1-x13. The database-backed credentials tests live in
+  `apps/api/test/payments-credentials.e2e-spec.ts`**, not a `src` spec: the code scan forbids
+  naming the column anywhere under `apps/api/src` but the service.
+- **P7a1-x14. The account row is created on the first save;** reading the page creates nothing
+  (no row: "not set up").
+- **P7a1-x15. The fake for Playwright** listens on `127.0.0.1:4090` with store `jantrikfake01` /
+  `jantrikfake01@ssl`; the suite's API gets `SSLCOMMERZ_BASE_URL` pointing at it and
+  `API_PUBLIC_URL=http://localhost:4000`.
+- **P7a1-x16. Screenshots:** the Playwright spec checks the page's layout and saves bn 1366 and
+  390 px screenshots to its test output (CI artifacts). None were taken locally: this day run does
+  not run a browser locally.
+- **Recorded only:** the IPN address is shown from P7a1, but its route comes with P7a2 (pasting it
+  into the SSLCommerz panel early is harmless). Key rotation is not built (`key_version` 1).
+
+### P7a1 after the review (round 1)
+
+No must-fix. Fixed: the test job locks the account row before it decides, and a result that is
+not `OK` always sets the account off (an "enable" committed while a test ran could otherwise stay
+on next to a stale passing test); the code scan also reads `apps/api/scripts` and fails on the
+table's name in raw SQL. Recorded, not changed:
+
+- **P7a1-x17. No database rule ties a passing test to the current credentials** (`last_test_at >=
+credentials_updated_at`): with several servers, clock differences could refuse a valid "turn
+  on". The service's guard (a test of replaced credentials records nothing) stays.
+- **P7a1-x18. The payer page host check stays `*.sslcommerz.com`** in sandbox mode (P7a1-x10);
+  narrow it to the hosts the owner's smoke run shows, if wanted.
+- **P7a1-L1 (an older problem, every route):** a malformed JSON body gets a 400 whose message
+  quotes part of the body back to its sender (Nest's body parser). Not logged, and the web app
+  never sends malformed JSON, but a global filter with a fixed message would be cleaner; a
+  follow-up of its own.
+
+### P7a1 after the review (round 2)
+
+No must-fix. Fixed, each with a failing test first:
+
+- **P7a1-x19. The last failure is cleared by new credentials and by a passing test.** Saving
+  credentials clears `last_failure_code` and `last_failure_at` in the same update that switches
+  the account off; a test that passes clears them too. Before, a `CREDENTIALS_UNREADABLE` stayed on
+  the page after the owner had saved the store again and its test had passed. No CHECK ties the
+  two columns to any other (only to each other), so nothing else changes.
+- **P7a1-x20. Each ciphertext names its credentials version, which a trigger alone sets**
+  (migration `20261117500100_payment_credentials_version`, after P7a1's and before P7a2's).
+  `jantrik_app` may write the ciphertext and the AAD had no version, so an SQL injection inside
+  the institute (any role's request) could copy an older ciphertext of the same row back, e.g. a
+  store a former owner once saved, and it still decrypted: once P7a2 moves money, payments would
+  go to that store. Now `credentials_version` is 0 for a new account without credentials, 1 for
+  one inserted with them, and one up whenever the ciphertext changes (unchanged by any other
+  update); the app has no UPDATE on it and the trigger replaces an INSERT's value. The AAD is
+  `payments:<provider>:<tenantId>:<accountId>:v<version>`. Saving locks the row, encrypts as its
+  version + 1 and checks the version the update stored; reading uses the row's version. A
+  ciphertext put back is `CREDENTIALS_UNREADABLE`, never the old store. Choices: the lock is
+  `FOR NO KEY UPDATE` rather than `FOR UPDATE` (the lock the update takes anyway; it does not block
+  a foreign key check on the row, as `FOR UPDATE` would); a
+  ciphertext saved before this migration (development databases only) names no version, reads as
+  unreadable and is saved again; no CHECK ties the version to the ciphertext, so the migration
+  needs no backfill on those rows.
+
+Tests added that pass as the code stood (`payments-account.e2e-spec.ts`): an account that is on and
+then fails its test ends up off, audited `{ test, enabled: false }` (P7a1-x5); unreadable
+credentials give `ERROR` and `CREDENTIALS_UNREADABLE` through the job without asking SSLCommerz;
+"turn on" committed while SSLCommerz is asked is switched off by a failed result, and "turn on"
+sent while the result is being recorded waits for the job's row lock and then finds no passing
+test. Recorded, not changed:
+
+- **(a) `enabled` and `last_test_*` are writable by an SQL injection inside the institute** (any
+  role's request, as `jantrik_app`), within the CHECKs (on only with credentials and a last test of
+  `OK`). The same gap as every other table the app writes: P1-J10, role-aware database rules later.
+- **(b) The payer page host check accepts any `*.sslcommerz.com` host** (P7a1-x10, x18). Narrow it
+  to the hosts the owner's sandbox smoke run shows, before any guardian is sent there (P7a2).
+- **(c) Production checks the key only for its length** (at least 32 characters, no example marker,
+  not equal to another secret): nothing measures its strength. Nor does it refuse
+  `NODE_TLS_REJECT_UNAUTHORIZED=0`, which would switch off certificate checks for the calls to
+  SSLCommerz. Both belong to the production environment checks (docs/deploy.md).
+- **(d) With several workers, the test result recorded last wins:** two tests of the same
+  credentials running at once each record theirs, and the later commit stays (each is a real
+  answer from SSLCommerz, and each is audited).
+- **(e) P7a2's `settle` must compare `tran_id`:** the validation answer's `tran_id` must be the
+  payment's own before anything is settled (the client refuses an answer for another `val_id`,
+  P7a1-x8, and returns the answer's `tran_id` for its caller to compare).
