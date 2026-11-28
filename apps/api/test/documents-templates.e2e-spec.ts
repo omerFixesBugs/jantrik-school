@@ -515,8 +515,12 @@ describe('document templates', () => {
         .expect(400);
     });
 
+    // The budgets are per person and per 10 minutes (30 creates, 120 saves), and the shared
+    // school.owner already spends about 20 creates in this file: each throttle test uses people
+    // of its own, so no other test's spending brings it near a limit (review round 2 of #41).
     it(`one person creates at most ${TEMPLATE_WRITE_LIMITS.create.limit} templates in 10 minutes`, async () => {
       const token = await login(school.tenantId, ['ADMIN']);
+      const other = await login(school.tenantId, ['ADMIN']);
       const blank = { kind: 'ID_CARD', page: 'CR80', orientation: 'LANDSCAPE', name: 'Blank' };
       for (let i = 0; i < TEMPLATE_WRITE_LIMITS.create.limit; i++) {
         await create(token, blank).expect(201);
@@ -524,17 +528,19 @@ describe('document templates', () => {
       const res = await create(token, blank).expect(429);
       expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
       // Another person is not held back.
-      await create(school.owner, blank).expect(201);
+      await create(other, blank).expect(201);
     });
 
     it(`one person saves at most ${TEMPLATE_WRITE_LIMITS.save.limit} times in 10 minutes`, async () => {
       const token = await login(school.tenantId, ['ADMIN']);
-      const t = await copyPreset(school.owner);
+      const other = await login(school.tenantId, ['ADMIN']);
+      const t = await copyPreset(other);
       for (let i = 0; i < TEMPLATE_WRITE_LIMITS.save.limit; i++) {
         await save(token, t).expect(200);
       }
       await save(token, t).expect(429);
-      await save(school.owner, t).expect(200);
+      // Another person is not held back.
+      await save(other, t).expect(200);
     });
   });
 
