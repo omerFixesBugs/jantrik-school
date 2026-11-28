@@ -2289,3 +2289,38 @@ page, orientation, name}` exists, but the documents page offers only the presets
 - **Not run locally:** Playwright (`e2e/documents.spec.ts` runs in CI: it resets the e2e database
   and uses ports 3000 and 4000). The API, database, shared and web unit tests, lint, typecheck and
   the web build ran locally against a scratch database.
+
+### P8a after the review (round 1)
+
+Review round 1 of #41 found no must-fix. Fixed on the same branch, each test first:
+
+- **Making a default no longer deadlocks** (P8-x8 above).
+- **An unchanged save writes nothing** (the same version, no version row, no audit); the versions
+  list comes in pages (`?page&pageSize`, 50 by default, at most 100, newest first).
+- **Text and names refuse what PostgreSQL cannot store or what only hides text:** C0 controls
+  (line breaks and tabs kept in text), DEL, lone surrogates, and the bidi embeddings, overrides and
+  isolates (U+202A–202E, U+2066–2069). A layout answers 422 `LAYOUT_INVALID` with the path and
+  `invalid_characters`; a name 400. They were a 500.
+- **Chosen students who are not active get no ID card** (422 `NOT_ACTIVE` with their ids), as a
+  section's print already left them out. Other kinds are unchanged (a TC is for a leaver).
+- **The renderer prints only the fields the template's kind may show** (`resolveText` takes the
+  kind), besides the API leaving the others out of the data.
+- **A section's parts come from the API's own count** (`total`, `parts` of the print data, offered
+  on the print page), not from the section's enrolment count, which counts leavers too.
+- **Shrink to fit searches the 0.5 pt grid** (binary search) instead of stepping down.
+- **A save must name its back and sheet** (`null` for none): zod 4 already refused a body without
+  them (400); a test now holds it.
+
+Decisions taken alone, for the owner to confirm:
+
+- **P8-x12. Per-person limits on documents:** one person may create 30 templates and save 120
+  times in 10 minutes, and ask for photos 30 times a minute (a class of 100 is 5 requests); past
+  that, 429 with `Retry-After`. These are on top of the API's 300 requests a minute per person.
+  There is no cap on how many templates an institute keeps.
+
+Open question for the owner:
+
+- **P8-x13. Parents' names on ID cards:** P8-M lists what an ID card may show and does not name
+  the father's or mother's name, but the field table gives `student.father_name_*` and
+  `student.mother_name_*` to every kind, so they reach ID card print data (no preset prints them).
+  Left as built; the owner decides whether ID cards may print them.

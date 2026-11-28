@@ -111,18 +111,18 @@ upload route is P8b's).
 
 ## The API
 
-| Route                                                                 | Does                                                                                                                                      |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /documents/presets?kind`                                         | presets for the institute's type (from its tenant row) and every type, its language's first                                               |
-| `GET /documents/templates?kind&archived`                              | the institute's live (or archived) templates                                                                                              |
-| `POST /documents/templates`                                           | `{presetKey}`, `{copyOf, name}` (artwork copied into new files) or `{kind, page, orientation, name}`; version 1                           |
-| `GET /documents/templates/:id`                                        | the template with its artwork's ids                                                                                                       |
-| `PUT /documents/templates/:id`                                        | the whole template with `expectedVersion`; 409 `TEMPLATE_CHANGED`, 422 `LAYOUT_INVALID`, 409 `TEMPLATE_ARCHIVED`                          |
-| `POST /documents/templates/:id/default`, `/archive`, `/restore`       | the kind's default (the old one cleared), archive (a default stops being one), restore                                                    |
-| `GET /documents/templates/:id/versions?page&pageSize`, `/versions/:v` | who saved which version, newest first, 50 a page (at most 100) / one version's layout                                                     |
-| `GET /documents/preview-data?kind&studentId`                          | one student's values (the designer's preview, P8b)                                                                                        |
-| `POST /documents/id-cards/print-data`                                 | `{templateId, sectionId, part?}` or `{templateId, studentIds}`: at most 100 students (422 `TOO_MANY` with the count); 422 `KIND_MISMATCH` |
-| `POST /documents/photos`                                              | `{studentIds}` (at most 20): one `multipart/form-data` part per student with a photo                                                      |
+| Route                                                                 | Does                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /documents/presets?kind`                                         | presets for the institute's type (from its tenant row) and every type, its language's first                                                                                                                                 |
+| `GET /documents/templates?kind&archived`                              | the institute's live (or archived) templates                                                                                                                                                                                |
+| `POST /documents/templates`                                           | `{presetKey}`, `{copyOf, name}` (artwork copied into new files) or `{kind, page, orientation, name}`; version 1                                                                                                             |
+| `GET /documents/templates/:id`                                        | the template with its artwork's ids                                                                                                                                                                                         |
+| `PUT /documents/templates/:id`                                        | the whole template with `expectedVersion`; 409 `TEMPLATE_CHANGED`, 422 `LAYOUT_INVALID`, 409 `TEMPLATE_ARCHIVED`                                                                                                            |
+| `POST /documents/templates/:id/default`, `/archive`, `/restore`       | the kind's default (the old one cleared), archive (a default stops being one), restore                                                                                                                                      |
+| `GET /documents/templates/:id/versions?page&pageSize`, `/versions/:v` | who saved which version, newest first, 50 a page (at most 100) / one version's layout                                                                                                                                       |
+| `GET /documents/preview-data?kind&studentId`                          | one student's values (the designer's preview, P8b)                                                                                                                                                                          |
+| `POST /documents/id-cards/print-data`                                 | `{templateId, sectionId, part?}` (the section's active students) or `{templateId, studentIds}` (422 `NOT_ACTIVE` with the ids of any not active): at most 100 students (422 `TOO_MANY` with the count); 422 `KIND_MISMATCH` |
+| `POST /documents/photos`                                              | `{studentIds}` (at most 20): one `multipart/form-data` part per student with a photo; 30 a minute per person (429 past that)                                                                                                |
 
 - **A save** takes the template's row `FOR UPDATE`, compares the version, validates every side, the
   sheet (`sheetFits`) and the artwork (only this template's own assets, `unknown_asset`), writes
@@ -157,7 +157,8 @@ sends data, never PDFs.
 - **Choose** (`/documents/id-cards`): the class and section, the design (the kind's main design
   first), the paper (the template's A4 sheet or a card printer, one card per page), the sides
   (both, fronts only, backs only for printers without duplex) and the printer's flip (long edge,
-  short edge, not mirrored). A section over 100 is offered in parts ("১–১০০", "১০১–১৬০").
+  short edge, not mirrored). A section over 100 prints in parts: the print page offers them ("১–১০০",
+  "১০১–১৬০") from the API's own count of the active students it prints.
 - **The print page** (`/documents/id-cards/print`): `PrintPages`
   (`apps/web/src/components/documents/print-sheet.tsx`) lays out exact pages on named `@page`
   rules in `globals.css` (`doc-cr80-l` 85.6 × 54 mm … `doc-a4-l`, margin 0), with the receipt's
