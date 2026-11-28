@@ -35,7 +35,11 @@ export const EXAM_KINDS = [
 ] as const;
 export type ExamKind = (typeof EXAM_KINDS)[number];
 
-export const EXAM_RESULT_MODES = ['GPA', 'MARKS'] as const;
+/**
+ * GPA (NCTB grades and GPA), MARKS (total and percent only) or DIVISION (Befaq-style: the band of
+ * the percentage of the total, the fail band if any subject fails; madrasa pack 1a).
+ */
+export const EXAM_RESULT_MODES = ['GPA', 'MARKS', 'DIVISION'] as const;
 
 export const EXAM_STATUSES = ['SETUP', 'OPEN', 'ARCHIVED'] as const;
 export type ExamStatus = (typeof EXAM_STATUSES)[number];
@@ -58,6 +62,7 @@ export type MeritKey = (typeof MERIT_KEYS)[number] | `SUBJECT:${string}`;
 export const DEFAULT_MERIT_ORDER: Record<ExamResultMode, MeritKey[]> = {
   GPA: ['GPA', 'TOTAL_MARKS', 'ROLL'],
   MARKS: ['TOTAL_MARKS', 'ROLL'],
+  DIVISION: ['TOTAL_MARKS', 'ROLL'],
 };
 
 /** What an exam kind usually is (a form default only; the exam stores its own mode). */
@@ -70,6 +75,42 @@ export const USUAL_RESULT_MODE: Record<ExamKind, ExamResultMode> = {
   MODEL_TEST: 'MARKS',
   OTHER: 'GPA',
 };
+
+/**
+ * The mode a new exam gets on the form: kinds usually graded take the institute's default
+ * scheme's mode (DIVISION for a Qawmi madrasa, data on the scheme), else GPA; class and model
+ * tests stay MARKS. The exam stores its own mode, so this is only a default.
+ */
+export function newExamResultMode(
+  kind: ExamKind,
+  schemeDefault: ExamResultMode | null,
+): ExamResultMode {
+  if (USUAL_RESULT_MODE[kind] === 'MARKS') return 'MARKS';
+  return schemeDefault === 'DIVISION' ? 'DIVISION' : 'GPA';
+}
+
+/** A band's display names (Befaq divisions have them; GPA bands show their letter). */
+export interface BandNames {
+  letter: string;
+  nameBn?: string | null;
+  nameEn?: string | null;
+  nameAr?: string | null;
+}
+
+/**
+ * How a band letter is shown: its name in the UI language when the band has one (মুমতায for
+ * Mumtaz), otherwise the letter itself (A+). Null stays null.
+ */
+export function bandLabel(
+  letter: string | null,
+  bands: readonly BandNames[],
+  locale: UiLocale,
+): string | null {
+  if (letter === null) return null;
+  const band = bands.find((b) => b.letter === letter);
+  const name = locale === 'bn' ? band?.nameBn : band?.nameEn;
+  return name || letter;
+}
 
 /** A grading scheme's GPA rules (grading_schemes columns). */
 export interface GpaRules {
@@ -356,7 +397,13 @@ export type StudentResultInput =
       bands: readonly GradeBand[];
       rules: GpaRules;
     }
-  | { mode: 'MARKS'; subjects: readonly StudentSubject[] };
+  | { mode: 'MARKS'; subjects: readonly StudentSubject[] }
+  | {
+      mode: 'DIVISION';
+      subjects: readonly StudentSubject[];
+      bands: readonly GradeBand[];
+      roundingMode: RoundingMode;
+    };
 
 /** `sumH / n` cut to `decimals` (as hundredths) by the rounding rule. */
 export function cutGpa(sumH: number, n: number, decimals: number, rounding: GpaRounding): number {
@@ -373,6 +420,9 @@ export function cutGpa(sumH: number, n: number, decimals: number, rounding: GpaR
  * 4th subject's points above the threshold, capped, then cut to the scheme's decimals; with
  * `compulsoryFailZero`, one failed compulsory subject makes it 0. A failed 4th subject adds
  * nothing and fails nobody. MARKS mode (coaching model tests): total and percentage only.
+ * DIVISION mode (Befaq-style): every subject counts the same; the division is the band of the
+ * percentage of the total, and any failed or absent subject gives the fail band (to verify against
+ * a real Befaq marksheet: decision MP-5). A total in the fail band fails too.
  */
 export function studentResult(input: StudentResultInput): StudentResult {
   const subjects = input.subjects;
@@ -392,6 +442,25 @@ export function studentResult(input: StudentResultInput): StudentResult {
       gpaH: null,
       gpaWithoutOptionalH: null,
       letter: null,
+    };
+  }
+
+  if (input.mode === 'DIVISION') {
+    const failedSubjects = subjects.filter((s) => !s.result.passed).length;
+    const none = { gpaH: null, gpaWithoutOptionalH: null };
+    if (!complete || subjects.length === 0) {
+      return { ...base, ...none, passed: false, failedSubjects, letter: null };
+    }
+    const band =
+      failedSubjects > 0
+        ? failBand(input.bands)
+        : gradeForMarks(totalH, fullMarks, input.bands, input.roundingMode);
+    return {
+      ...base,
+      ...none,
+      passed: failedSubjects === 0 && band.gradePoint > 0,
+      failedSubjects,
+      letter: band.letter,
     };
   }
 

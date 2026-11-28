@@ -538,10 +538,10 @@ describe('studentResult: DIVISION mode (Befaq-style results)', () => {
     expect(division([subj('AB'), subj('AB')])).toMatchObject({ letter: 'Rasib', passed: false });
   });
 
-  it('every kitab passed but the total in the fail band is a fail (pass marks set low)', () => {
+  it('a kitab over its pass marks but in the fail band still fails (pass marks set low)', () => {
     expect(division([subj(20, 100, 20), subj(25, 100, 20)])).toMatchObject({
       passed: false,
-      failedSubjects: 0,
+      failedSubjects: 2,
       letter: 'Rasib',
     });
   });
