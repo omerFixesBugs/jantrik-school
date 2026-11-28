@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { PHOTOS_PER_REQUEST } from '@jantrik/shared';
+import { PHOTOS_PER_REQUEST, PHOTO_REQUEST_LIMIT } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
+import { RequestContext } from '../common/request-context.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
+import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { Db } from '../tenancy/db.service.js';
 
 /** One multipart answer: its Content-Type (with the boundary) and its body. */
@@ -23,9 +25,17 @@ export class DocumentPhotos {
   constructor(
     private readonly db: Db,
     @Inject(FILE_STORE) private readonly files: FileStore,
+    private readonly limiter: RateLimiter,
+    private readonly context: RequestContext,
   ) {}
 
   async batch(studentIds: readonly string[]): Promise<MultipartBody> {
+    // Each answer reads up to 20 photos' bytes: at most 30 a minute per person (P8-x12), on top
+    // of the API's request limit; a class of 100 is 5.
+    await this.limiter.consume({
+      key: `document-photos:${this.context.requirePrincipal().userId}`,
+      ...PHOTO_REQUEST_LIMIT,
+    });
     const ids = [...new Set(studentIds)];
     if (ids.length > PHOTOS_PER_REQUEST) {
       throw apiError(422, 'TOO_MANY', `At most ${PHOTOS_PER_REQUEST} photos per request`, {

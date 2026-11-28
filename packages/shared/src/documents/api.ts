@@ -19,6 +19,8 @@ import type { DocumentKind, DocumentOrientation, DocumentPage } from './pages.js
 export const PRINT_MAX_STUDENTS = 100;
 /** Photos per POST /documents/photos (decision P8-J). */
 export const PHOTOS_PER_REQUEST = 20;
+/** POST /documents/photos per person a minute (review round 1 of #41, P8-x12): 100 cards are 5. */
+export const PHOTO_REQUEST_LIMIT = { limit: 30, windowSec: 60 } as const;
 /** Artwork per template (decision P8-C; uploads arrive with P8b). */
 export const ASSETS_PER_TEMPLATE = 8;
 

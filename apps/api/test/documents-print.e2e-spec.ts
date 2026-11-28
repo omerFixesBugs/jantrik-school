@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { provisionTenant, withTenant, type Role } from '@jantrik/db';
-import type { DocumentData, DocumentTemplateDetail, IdCardPrintData } from '@jantrik/shared';
+import {
+  PHOTO_REQUEST_LIMIT,
+  type DocumentData,
+  type DocumentTemplateDetail,
+  type IdCardPrintData,
+} from '@jantrik/shared';
 import sharp from 'sharp';
 import {
   addMember,
@@ -403,6 +408,16 @@ describe('document print data and photos', () => {
   });
 
   describe('photos', () => {
+    it(`one person asks for photos at most ${PHOTO_REQUEST_LIMIT.limit} times a minute`, async () => {
+      const admin = await login(a.tenantId, ['ADMIN']);
+      const one = [a.students[0]!.id];
+      for (let i = 0; i < PHOTO_REQUEST_LIMIT.limit; i++) await photos(admin, one).expect(200);
+      const res = await photos(admin, one).expect(429);
+      expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+      // Another person is not held back.
+      await photos(a.owner, one).expect(200);
+    });
+
     it('20 ids: one multipart part per student with a photo, bytes as stored, no-store', async () => {
       const ids = a.students.slice(0, 20).map((s) => s.id);
       const res = await photos(a.owner, ids).expect(200);
