@@ -16,6 +16,7 @@ import { seedDemoDevices } from './demo-devices.js';
 import { seedAloExams, seedShaplaExams, type ExamSeedContext } from './demo-exams.js';
 import { seedDemoFees } from './demo-fees.js';
 import { seedAloNotices, seedShaplaNotices } from './demo-notices.js';
+import { seedDemoOnlinePayments } from './demo-payments.js';
 import { seedAloNextYear } from './demo-promotion.js';
 import { seedPastAttendance } from './past-attendance.js';
 
@@ -91,6 +92,8 @@ interface DemoTenant {
   nextYear?: boolean;
   /** Notices, and an SMS broadcast that was never sent: docs/notices.md. */
   notices?: (tx: TenantTx, ctx: DemoContext) => Promise<{ notices: number; broadcasts?: number }>;
+  /** Online payments in the review queue (needs `fees`): docs/payments.md. */
+  onlinePayments?: boolean;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -188,6 +191,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     exams: seedShaplaExams,
     devices: true,
     notices: seedShaplaNotices,
+    onlinePayments: true,
     sectionTeachers: [
       { phone: '01711000002', section: 'CLASS_6/ক', classTeacher: true },
       { phone: '01911000999', section: 'CLASS_9/ক', classTeacher: true },
@@ -587,6 +591,10 @@ async function seedTenantData(
   if (def.notices) {
     const { notices, broadcasts } = await def.notices(tx, ctx);
     notes.push(`${notices} notices${broadcasts ? `, ${broadcasts} broadcast draft` : ''}`);
+  }
+  if (def.onlinePayments) {
+    const { intents, items } = await seedDemoOnlinePayments(tx, ctx);
+    notes.push(`${intents} online payments and ${items} money item to review`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
