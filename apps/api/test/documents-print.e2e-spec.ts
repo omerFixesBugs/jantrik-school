@@ -334,6 +334,39 @@ describe('document print data and photos', () => {
       await printData(b.owner, { templateId: template.id, sectionId: b.sectionId }).expect(404);
     });
 
+    // Review round 1 of #41: chosen students who left got an ID card; a section's print already
+    // leaves them out.
+    it('chosen students who are not active get no ID card: 422 NOT_ACTIVE with their ids', async () => {
+      const [left, graduated] = await withTenant(h.prisma, a.tenantId, async (tx) => {
+        const make = (status: 'TRANSFERRED' | 'GRADUATED') =>
+          tx.student.create({
+            data: {
+              tenantId: a.tenantId,
+              studentCode: `X-${randomUUID().slice(0, 8)}`,
+              nameEn: status,
+              status,
+              leftOn: new Date(`${testYear(h)}-06-30`),
+            },
+            select: { id: true },
+          });
+        return [(await make('TRANSFERRED')).id, (await make('GRADUATED')).id];
+      });
+      const res = await printData(a.owner, {
+        templateId: template.id,
+        studentIds: [a.students[0]!.id, left, graduated],
+      }).expect(422);
+      expect(res.body).toMatchObject({ code: 'NOT_ACTIVE' });
+      expect([...(res.body.studentIds as string[])].sort()).toEqual([left, graduated].sort());
+      // Active students alone still print; other kinds keep leavers (a TC is for one).
+      await printData(a.owner, { templateId: template.id, studentIds: [a.students[0]!.id] }).expect(
+        200,
+      );
+      await http(h)
+        .get(`/documents/preview-data?kind=TC&studentId=${left}`)
+        .set(bearer(a.owner))
+        .expect(200);
+    });
+
     it('an admit card template is 422 KIND_MISMATCH', async () => {
       const admit = await http(h)
         .post('/documents/templates')

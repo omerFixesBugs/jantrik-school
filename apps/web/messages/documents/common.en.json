@@ -28,7 +28,8 @@
       "TEMPLATE_CHANGED": "Someone changed this template meanwhile. Open the page again.",
       "KIND_MISMATCH": "This template is for another kind of document.",
       "TOO_MANY": "A print holds at most 100 cards.",
-      "NOT_FOUND": "The template or the data was not found."
+      "NOT_FOUND": "The template or the data was not found.",
+      "NOT_ACTIVE": "ID cards print only for students who are still here and active."
     }
   }
 }

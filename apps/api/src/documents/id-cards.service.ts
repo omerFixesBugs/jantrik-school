@@ -54,6 +54,18 @@ export class IdCardsService {
         });
       }
       total = ids.length;
+      // An ID card is for a student who is here: as a section's print, chosen students who left
+      // (transferred, graduated, dropped out) or are inactive are refused, by id (review round 1
+      // of #41). Other kinds keep them: P9's transfer certificate is for a leaver.
+      const away = await this.db.tx.student.findMany({
+        where: { id: { in: ids }, deletedAt: null, status: { not: 'ACTIVE' } },
+        select: { id: true },
+      });
+      if (away.length > 0) {
+        throw apiError(422, 'NOT_ACTIVE', 'ID cards are for active students only', {
+          studentIds: away.map((x) => x.id),
+        });
+      }
     }
     const students = await this.data.people('ID_CARD', ids);
     return {
