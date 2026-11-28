@@ -3,6 +3,7 @@ import {
   BookOpenCheckIcon,
   ClipboardPenLineIcon,
   CalendarCheckIcon,
+  IdCardIcon,
   LayoutDashboardIcon,
   MegaphoneIcon,
   MessageSquareTextIcon,
@@ -22,6 +23,7 @@ export type NavKey =
   | 'attendance'
   | 'fees'
   | 'exams'
+  | 'documents'
   | 'setup'
   | 'staff';
 
@@ -123,6 +125,15 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'academic',
     module: 'EXAMS',
     roles: STAFF,
+  },
+  {
+    // Document templates and ID cards (sprint 1 P8): module CORE (S3), OWNER/ADMIN (P8-E).
+    key: 'documents',
+    href: '/documents',
+    icon: IdCardIcon,
+    group: 'academic',
+    module: 'CORE',
+    roles: ['OWNER', 'ADMIN'],
   },
   {
     key: 'setup',

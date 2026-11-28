@@ -716,4 +716,105 @@
   .seat-room:last-child {
     break-after: auto;
   }
+  /* Documents (sprint 1 P8, components/documents): one named page per page and orientation,
+     margin 0, so a CR80 card prints at exactly 85.6 × 54 mm and an A4 sheet's cards where
+     sheetPositions puts them. The sizes are this fixed set, never a template's data. Only the
+     print area stays in the flow (the receipt's isolation), at 100 % (the screen's zoom off). */
+  @page doc-cr80-l {
+    size: 85.6mm 54mm;
+    margin: 0;
+  }
+  @page doc-cr80-p {
+    size: 54mm 85.6mm;
+    margin: 0;
+  }
+  @page doc-a5-l {
+    size: 210mm 148mm;
+    margin: 0;
+  }
+  @page doc-a5-p {
+    size: 148mm 210mm;
+    margin: 0;
+  }
+  @page doc-a4-l {
+    size: 297mm 210mm;
+    margin: 0;
+  }
+  @page doc-a4-p {
+    size: 210mm 297mm;
+    margin: 0;
+  }
+  body:has(.doc-print.print-area) :not(:has(.doc-print)):not(.doc-print):not(.doc-print *) {
+    display: none !important;
+  }
+  body:has(.doc-print.print-area) :has(.doc-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.doc-print.print-area) .doc-print.print-area {
+    position: static;
+    display: block;
+    zoom: 1 !important;
+  }
+  .doc-print .doc-page {
+    break-after: page;
+    margin: 0;
+    box-shadow: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .doc-print .doc-page:last-child {
+    break-after: auto;
+  }
+  .doc-print .doc-page[data-page='doc-cr80-l'] {
+    page: doc-cr80-l;
+  }
+  .doc-print .doc-page[data-page='doc-cr80-p'] {
+    page: doc-cr80-p;
+  }
+  .doc-print .doc-page[data-page='doc-a5-l'] {
+    page: doc-a5-l;
+  }
+  .doc-print .doc-page[data-page='doc-a5-p'] {
+    page: doc-a5-p;
+  }
+  .doc-print .doc-page[data-page='doc-a4-l'] {
+    page: doc-a4-l;
+  }
+  .doc-print .doc-page[data-page='doc-a4-p'] {
+    page: doc-a4-p;
+  }
+  /* What only the screen shows: the empty QR and routine boxes, text that does not fit. */
+  .doc-print .doc-placeholder,
+  .doc-print [data-overflow] {
+    outline: none !important;
+  }
+}
+
+/* Documents on screen: paper is white whatever the theme; each page lifts off the canvas. */
+.doc-print .doc-page {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.16),
+    0 8px 24px rgb(0 0 0 / 0.08);
+}
+.doc-placeholder {
+  outline: 0.25mm dashed #9ca3af;
+  outline-offset: -0.25mm;
+}
+.doc-side .doc-text[data-overflow] {
+  outline: 0.35mm solid #dc2626;
+  outline-offset: -0.35mm;
 }

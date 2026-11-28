@@ -1,3 +1,17 @@
 import next from '@jantrik/eslint-config/next';
 
-export default next;
+const config = [
+  ...next,
+  {
+    // Documents (sprint 1 P8, review focus 1): a template is data; nothing in its renderer or pages
+    // may inject markup (template-safety.test.ts scans the rest).
+    files: [
+      'src/components/documents/**/*.{ts,tsx}',
+      'src/app/(app)/documents/**/*.{ts,tsx}',
+      'src/lib/documents/**/*.{ts,tsx}',
+    ],
+    rules: { 'react/no-danger': 'error' },
+  },
+];
+
+export default config;

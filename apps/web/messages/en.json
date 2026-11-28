@@ -106,7 +106,8 @@
     "fees": "Fees",
     "exams": "Exams & results",
     "setup": "Institute setup",
-    "staff": "Staff"
+    "staff": "Staff",
+    "documents": "Documents"
   },
   "dashboard": {
     "subtitle": "Today at {institute}, at a glance.",

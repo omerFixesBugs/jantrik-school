@@ -88,6 +88,9 @@ describe('schema safety net', () => {
         'payment_intent_dues',
         'payment_gateway_events',
         'payment_signal_reviews',
+        'document_templates',
+        'document_template_versions',
+        'document_template_assets',
       ]),
     );
     expect(tables.length).toBeGreaterThanOrEqual(18);
@@ -137,6 +140,13 @@ describe('schema safety net', () => {
 
   it('the app role cannot write global templates or rewrite the audit log', async () => {
     await expect(app.$executeRaw`UPDATE institute_types SET name_en = 'x'`).rejects.toThrow(
+      /permission denied/i,
+    );
+    // Document presets (sprint 1 P8): global, seeded by Jantrik, read by every institute.
+    await expect(
+      app.$executeRaw`UPDATE document_template_presets SET name_en = 'x'`,
+    ).rejects.toThrow(/permission denied/i);
+    await expect(app.$executeRaw`DELETE FROM document_template_presets`).rejects.toThrow(
       /permission denied/i,
     );
     await expect(app.$executeRaw`DELETE FROM audit_logs`).rejects.toThrow(/permission denied/i);

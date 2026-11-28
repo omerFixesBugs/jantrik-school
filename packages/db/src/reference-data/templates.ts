@@ -1,13 +1,15 @@
-import type {
-  AttendanceMode,
-  ComponentKind,
-  GpaRounding,
-  Locale,
-  PassRule,
-  RoundingMode,
-  ThemePreset,
+import {
+  Prisma,
+  type AttendanceMode,
+  type ComponentKind,
+  type GpaRounding,
+  type Locale,
+  type PassRule,
+  type RoundingMode,
+  type ThemePreset,
 } from '../generated/prisma/client.js';
 import type { PrismaClient, TransactionClient } from '../client.js';
+import { DOCUMENT_PRESETS } from './document-presets.js';
 
 // Global reference data: institute types and the templates copied into each new tenant.
 // Adding an institute type (QAWMI, ALIYA, ENGLISH_MEDIUM, TECHNICAL, ...) means adding an entry
@@ -437,6 +439,62 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
       }
     }
   }
+
+  // After the types: a preset's institute_type_key references institute_types.key.
+  await upsertDocumentPresets(owner);
+}
+
+/** JSON with sorted keys: a jsonb read back has its own key order. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * The document presets (sprint 1 P8) exactly as DOCUMENT_PRESETS lists them: new keys created,
+ * changed ones updated (an unchanged one is not touched, so seeding twice changes nothing), and a
+ * preset whose key left the list deleted (no tenant row points at a preset; templates keep only
+ * its key).
+ */
+async function upsertDocumentPresets(owner: TransactionClient): Promise<void> {
+  for (const [order, p] of DOCUMENT_PRESETS.entries()) {
+    const data = {
+      instituteTypeKey: p.instituteTypeKey,
+      kind: p.kind,
+      nameBn: p.nameBn,
+      nameEn: p.nameEn,
+      locale: p.locale,
+      page: p.page,
+      orientation: p.orientation,
+      schemaVersion: 1,
+      isDefault: p.isDefault,
+      sortOrder: order,
+    };
+    const json = { sheet: p.sheet, front: p.front, back: p.back };
+    const write = {
+      ...data,
+      sheet: (p.sheet as unknown as Prisma.InputJsonObject | null) ?? Prisma.DbNull,
+      front: p.front as unknown as Prisma.InputJsonObject,
+      back: (p.back as unknown as Prisma.InputJsonObject | null) ?? Prisma.DbNull,
+    };
+    const existing = await owner.documentTemplatePreset.findUnique({ where: { key: p.key } });
+    if (!existing) {
+      await owner.documentTemplatePreset.create({ data: { key: p.key, ...write } });
+      continue;
+    }
+    const same =
+      (Object.keys(data) as (keyof typeof data)[]).every((k) => existing[k] === data[k]) &&
+      canonical({ sheet: existing.sheet, front: existing.front, back: existing.back }) ===
+        canonical(json);
+    if (!same) await owner.documentTemplatePreset.update({ where: { key: p.key }, data: write });
+  }
+  await owner.documentTemplatePreset.deleteMany({
+    where: { key: { notIn: DOCUMENT_PRESETS.map((p) => p.key) } },
+  });
 }
 
 /** A template subject's exam parts and combined pass marks, exactly as defined (stale ones go). */

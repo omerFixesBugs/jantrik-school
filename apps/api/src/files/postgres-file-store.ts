@@ -116,6 +116,15 @@ export class PostgresFileStore implements FileStore {
     return row ? toMeta(row) : null;
   }
 
+  async metaMany(ids: readonly string[]): Promise<StoredFileMeta[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.tx.storedFile.findMany({
+      where: { id: { in: [...ids] } },
+      select: META,
+    });
+    return rows.map(toMeta);
+  }
+
   async delete(id: string): Promise<void> {
     const tx = this.db.tx;
     await this.lock();
