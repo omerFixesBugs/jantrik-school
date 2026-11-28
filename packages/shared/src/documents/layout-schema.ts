@@ -15,6 +15,7 @@ import {
   TEXT_ALIGNS,
   TEXT_FITS,
   TEXT_VALIGNS,
+  isPlainText,
   staticText,
   type Layout,
   type LayoutElement,
@@ -56,7 +57,12 @@ const base = {
 const fieldKey = z.string().regex(/^[a-z]+\.[a-z0-9_]{1,40}$/);
 
 const segment = z.union([
-  z.strictObject({ s: z.string().max(L.staticChars) }),
+  z.strictObject({
+    s: z
+      .string()
+      .max(L.staticChars)
+      .refine((v) => isPlainText(v, true), { message: 'invalid_characters' }),
+  }),
   z.strictObject({ f: fieldKey }),
 ]);
 

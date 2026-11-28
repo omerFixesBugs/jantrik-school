@@ -188,6 +188,29 @@ export interface LayoutIssue {
   code: string;
 }
 
+// Characters a document never holds (review round 1 of #41): C0 controls and DEL (PostgreSQL
+// refuses a NUL in text and jsonb; the others only hide what prints), a surrogate without its pair
+// (not valid Unicode; jsonb refuses it), and the bidi embeddings, overrides and isolates
+// (U+202A–202E, U+2066–2069), which reorder what is shown. Text may keep line breaks and tabs.
+// eslint-disable-next-line no-control-regex
+const CONTROLS_IN_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+// eslint-disable-next-line no-control-regex
+const CONTROLS = /[\u0000-\u001f\u007f]/;
+const BIDI_CONTROLS = /[‪-‮⁦-⁩]/;
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+/**
+ * Whether a string is plain, printable text: no control characters (line breaks and tabs only
+ * where `breaks` allows them), no lone surrogates, no bidi controls.
+ */
+export function isPlainText(value: string, breaks: boolean): boolean {
+  return (
+    !(breaks ? CONTROLS_IN_TEXT : CONTROLS).test(value) &&
+    !LONE_SURROGATE.test(value) &&
+    !BIDI_CONTROLS.test(value)
+  );
+}
+
 /** Every static text of an element, joined (for the 500-character limit). */
 export const staticText = (content: readonly TextSegment[]): string =>
   content.map((c) => ('s' in c ? c.s : '')).join('');

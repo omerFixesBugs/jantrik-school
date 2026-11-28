@@ -267,6 +267,39 @@ describe('document templates', () => {
       ).toBe(1);
     });
 
+    // Review round 1 of #41: these were a 500 (PostgreSQL refuses a NUL or a lone surrogate).
+    it('controls, lone surrogates and bidi overrides are 422 or 400, never a 500', async () => {
+      const t = await copyPreset(school.owner);
+      const at = t.front.elements.findIndex((e) => e.id === 'title');
+      for (const s of ['a\u0000b', 'a\ud800b', 'a‮b', 'a\u0007b']) {
+        const front = {
+          ...t.front,
+          elements: t.front.elements.map((e) =>
+            e.id === 'title' ? { ...e, content: [{ s }] } : e,
+          ),
+        };
+        const res = await save(school.owner, t, { front }).expect(422);
+        expect(res.body.code).toBe('LAYOUT_INVALID');
+        expect(res.body.issues).toContainEqual({
+          path: `front.elements.${at}.content.0.s`,
+          code: 'invalid_characters',
+        });
+      }
+      const badName = await save(school.owner, t, { name: 'Card\u0000' }).expect(400);
+      expect(badName.body.errors).toContainEqual(expect.objectContaining({ path: 'name' }));
+      await create(school.owner, { copyOf: t.id, name: 'x\ud800' }).expect(400);
+      await create(school.owner, {
+        kind: 'ID_CARD',
+        page: 'CR80',
+        orientation: 'LANDSCAPE',
+        name: '‮Card',
+      }).expect(400);
+      const row = await withTenant(h.prisma, school.tenantId, (tx) =>
+        tx.documentTemplate.findUniqueOrThrow({ where: { id: t.id }, select: { version: true } }),
+      );
+      expect(row.version).toBe(1);
+    });
+
     it('text that looks like markup is saved as plain text', async () => {
       const t = await copyPreset(school.owner);
       const markup = '<img src=x onerror=alert(1)>';

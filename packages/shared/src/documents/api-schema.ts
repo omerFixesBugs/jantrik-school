@@ -1,15 +1,26 @@
 import { z } from 'zod';
 import { PHOTOS_PER_REQUEST } from './api.js';
+import { isPlainText } from './layout.js';
 import { DOCUMENT_KINDS, DOCUMENT_ORIENTATIONS, DOCUMENT_PAGES } from './pages.js';
 
 // Request bodies of the documents API (sprint 1 P8). The layouts inside a save are checked by the
 // service with the template's kind (parseLayout, 422 LAYOUT_INVALID with paths), not here.
 
-/** A template's name: line endings normalised, trimmed, 1–80 (the CHECK document_templates_name). */
+/**
+ * A template's name: whitespace (line breaks and tabs too) folded into one space, trimmed, 1–80
+ * (the CHECK document_templates_name), and plain text only (no controls, lone surrogates or bidi
+ * overrides: PostgreSQL refuses a NUL, the others only hide or reorder the name).
+ */
 const templateName = z
   .string()
   .transform((v) => v.replace(/\s+/g, ' ').trim())
-  .pipe(z.string().min(1).max(80));
+  .pipe(
+    z
+      .string()
+      .min(1)
+      .max(80)
+      .refine((v) => isPlainText(v, false), 'Plain text only'),
+  );
 
 const locale = z.enum(['bn', 'en']);
 const presetKey = z.string().regex(/^[a-z0-9-]{3,60}$/);

@@ -297,6 +297,31 @@ describe('layoutSchema', () => {
       });
     });
 
+    // Review round 1 of #41: PostgreSQL cannot store a NUL in jsonb nor a lone surrogate (a 500),
+    // and controls or bidi overrides would only hide or reorder what prints.
+    it.each([
+      ['a NUL', 'a\u0000b'],
+      ['a bell', 'a\u0007b'],
+      ['a carriage return', 'a\rb'],
+      ['DEL', 'a\u007fb'],
+      ['a lone high surrogate', 'a\ud800b'],
+      ['a lone low surrogate', 'a\udc00b'],
+      ['a right-to-left override', 'a‮b'],
+      ['a left-to-right embedding', 'a‪b'],
+      ['a first-strong isolate', 'a⁨b'],
+      ['a pop directional isolate', 'a⁩b'],
+    ])('refuses %s in static text', (_name, s) => {
+      expect(issues(withElement(text({ id: 'ctl', content: [{ s }] })))).toContainEqual({
+        path: `elements.${last}.content.0.s`,
+        code: 'invalid_characters',
+      });
+    });
+
+    it('keeps line breaks, tabs, Bangla, emoji and other scripts', () => {
+      const s = 'প্রথম লাইন\nদ্বিতীয়\tলাইন 😀 العربية';
+      expect(parse(withElement(text({ id: 'ok', content: [{ s }] }))).ok).toBe(true);
+    });
+
     it('accepts markup as a plain static string', () => {
       const markup = '<img src=x onerror=alert(1)>';
       const result = parse(withElement(text({ id: 'markup', content: [{ s: markup }] })));
