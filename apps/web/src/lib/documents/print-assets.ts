@@ -95,3 +95,33 @@ export function photoParts(form: FormData, requested: readonly string[]): Map<st
 /** Only object URLs this page made: the renderer never takes another address. */
 export const isObjectUrl = (url: unknown): url is string =>
   typeof url === 'string' && url.startsWith('blob:');
+
+/** Where the images of one print stand: for which data (`key`), what is ready, what failed. */
+export interface LoadState<K> {
+  /** The print data this load is for (its identity); null before any. */
+  key: K | null;
+  institute: Readonly<Record<string, string | null>>;
+  photos: ReadonlyMap<string, string>;
+  /** Photos ready. */
+  loaded: number;
+  done: boolean;
+  failed: boolean;
+}
+
+export const EMPTY_LOAD: LoadState<never> = {
+  key: null,
+  institute: {},
+  photos: new Map(),
+  loaded: 0,
+  done: false,
+  failed: false,
+};
+
+/**
+ * The load as it stands for `key`: the state when it is that data's, else a fresh one (nothing
+ * ready, nothing failed). Another part's data never inherits the previous part's "done" (review
+ * round 2 of #41).
+ */
+export function currentLoad<K>(state: LoadState<K>, key: K | null | undefined): LoadState<K> {
+  return state.key === (key ?? null) ? state : { ...EMPTY_LOAD, key: key ?? null };
+}

@@ -68,6 +68,16 @@ async function loadFaces(faces: { font: DocumentFont; weight: number }[]): Promi
  * fit after shrinking is listed. A test page checks the printer's scale.
  */
 export default function IdCardPrintPage() {
+  const params = useSearchParams();
+  // Another part (or template, or section) is another print: its body starts over, with nothing
+  // loaded, no fonts waited for and no overflow counted. A change of search params alone keeps a
+  // page mounted in the App Router, so the key does it (review round 2 of #41).
+  const print = ['template', 'section', 'part'].map((k) => params.get(k) ?? '').join('|');
+  return <PrintBody key={print} />;
+}
+
+/** One print: its data, its images, its fonts, its overflow, its toolbar and its pages. */
+function PrintBody() {
   const t = useTranslations('documents.print');
   const locale = useLocale() as Locale;
   const label = useLabel();
