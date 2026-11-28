@@ -5,28 +5,38 @@
  * candidate) for which `fits` is true, by a binary search: a handful of measurements instead of
  * one a step (review round 1 of #41). `fits` must be monotonic (smaller never overflows more).
  * When nothing fits, the smallest size and `fits: false` (the page outlines and counts it).
+ * `last` is the size `fits` was called with last, so a caller that applies each size it measures
+ * sets the result again only when it differs, without measuring (review round 2 of #41).
  */
 export function fitSize(
   size: number,
   min: number,
   step: number,
-  fits: (size: number) => boolean,
-): { size: number; fits: boolean } {
-  if (size <= min) return { size, fits: fits(size) };
-  // Candidates by index: 0 is `size`, `last` is `min`.
-  const last = Math.ceil((size - min) / step);
+  measure: (size: number) => boolean,
+): { size: number; fits: boolean; last: number } {
+  let last = size;
+  const fits = (s: number) => {
+    last = s;
+    return measure(s);
+  };
+  if (size <= min) {
+    const ok = fits(size);
+    return { size, fits: ok, last };
+  }
+  // Candidates by index: 0 is `size`, `end` is `min`.
+  const end = Math.ceil((size - min) / step);
   const at = (k: number) => Math.max(min, size - k * step);
-  if (fits(size)) return { size, fits: true };
-  if (!fits(min)) return { size: min, fits: false };
+  if (fits(size)) return { size, fits: true, last };
+  if (!fits(min)) return { size: min, fits: false, last };
   // fits(at(lo)) is false, fits(at(hi)) is true; find the first index that fits.
   let lo = 0;
-  let hi = last;
+  let hi = end;
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
     if (fits(at(mid))) hi = mid;
     else lo = mid;
   }
-  return { size: at(hi), fits: true };
+  return { size: at(hi), fits: true, last };
 }
 
 /** A section's parts of `perPart` students, from the API's own count of who prints. */

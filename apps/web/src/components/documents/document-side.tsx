@@ -155,8 +155,9 @@ function fitText(box: HTMLElement, fontsReady: boolean): boolean {
   let over: boolean;
   if (box.dataset['fit'] === 'shrink' && fontsReady) {
     const fit = fitSize(size, LAYOUT_LIMITS.shrinkMin, 5, (s) => !overflowsAt(s));
-    // The search leaves the last size it tried: set the one it found.
-    overflowsAt(fit.size);
+    // The search leaves the last size it measured applied: set the one it found, if another,
+    // without measuring again.
+    if (fit.last !== fit.size) inner.style.fontSize = `${fit.size / 10}pt`;
     over = !fit.fits;
   } else {
     over = overflowsAt(size);
