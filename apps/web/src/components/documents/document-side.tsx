@@ -15,6 +15,7 @@ import {
   type UiLocale,
 } from '@jantrik/shared';
 import { useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { fitSize } from '@/lib/documents/fit';
 import { isObjectUrl } from '@/lib/documents/print-assets';
 
 // The document renderer (sprint 1 P8, review focus 1). A side is drawn from validated data only:
@@ -139,25 +140,27 @@ export function DocumentSide({
 }
 
 /**
- * Fits a text box: `shrink` steps its size down by 0.5 pt until the text fits (at least 6 pt,
- * decision P8-I). Returns whether it still overflows (the preview outlines it; the print clips).
+ * Fits a text box: `shrink` finds the largest size on the 0.5 pt grid, down to 6 pt (decision
+ * P8-I), by a binary search (a handful of measurements; review round 1 of #41). Returns whether it
+ * still overflows (the preview outlines it; the print clips).
  */
 function fitText(box: HTMLElement, fontsReady: boolean): boolean {
   const inner = box.firstElementChild as HTMLElement | null;
   if (!inner) return false;
   const size = Number(box.dataset['size']);
-  const shrink = box.dataset['fit'] === 'shrink';
-  const overflows = () =>
-    inner.scrollHeight > box.clientHeight + 0.5 || inner.scrollWidth > box.clientWidth + 0.5;
-  let current = size;
-  inner.style.fontSize = `${current / 10}pt`;
-  if (shrink && fontsReady) {
-    while (overflows() && current > LAYOUT_LIMITS.shrinkMin) {
-      current = Math.max(LAYOUT_LIMITS.shrinkMin, current - 5);
-      inner.style.fontSize = `${current / 10}pt`;
-    }
+  const overflowsAt = (tenthsPt: number) => {
+    inner.style.fontSize = `${tenthsPt / 10}pt`;
+    return inner.scrollHeight > box.clientHeight + 0.5 || inner.scrollWidth > box.clientWidth + 0.5;
+  };
+  let over: boolean;
+  if (box.dataset['fit'] === 'shrink' && fontsReady) {
+    const fit = fitSize(size, LAYOUT_LIMITS.shrinkMin, 5, (s) => !overflowsAt(s));
+    // The search leaves the last size it tried: set the one it found.
+    overflowsAt(fit.size);
+    over = !fit.fits;
+  } else {
+    over = overflowsAt(size);
   }
-  const over = overflows();
   box.toggleAttribute('data-overflow', over);
   return over;
 }
