@@ -22,11 +22,17 @@ describe('template names', () => {
     ['a NUL', 'Card\u0000'],
     ['a lone surrogate', 'Card \ud800'],
     ['DEL', 'Card\u007f'],
-    ['a bidi override', 'Card ‮2026'],
-    ['an isolate', '⁦Card'],
+    ['a bidi override', 'Card \u202e2026'],
+    ['an isolate', '\u2066Card'],
+    ['a C1 next line', 'Card\u0085'],
   ])('refuses %s', (_name, name) => {
     expect(saveTemplateSchema.safeParse(save({ name })).success).toBe(false);
     expect(createTemplateSchema.safeParse({ copyOf: COPY_OF, name }).success).toBe(false);
+  });
+
+  it('keeps Bangla written with ZWNJ and ZWJ', () => {
+    expect(saveTemplateSchema.parse(save({ name: 'র‌্যাব কার্ড' })).name).toBe('র‌্যাব কার্ড');
+    expect(saveTemplateSchema.safeParse(save({ name: 'ক্‍ষ' })).success).toBe(true);
   });
 
   it('keeps Bangla and folds line breaks and tabs into spaces', () => {

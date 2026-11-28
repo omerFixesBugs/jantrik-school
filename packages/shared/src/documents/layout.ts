@@ -188,15 +188,16 @@ export interface LayoutIssue {
   code: string;
 }
 
-// Characters a document never holds (review round 1 of #41): C0 controls and DEL (PostgreSQL
-// refuses a NUL in text and jsonb; the others only hide what prints), a surrogate without its pair
+// Characters a document never holds (review rounds 1 and 2 of #41): C0 controls, DEL and the C1
+// controls U+0080–U+009F (PostgreSQL refuses a NUL in text and jsonb; the others only hide or
+// break what prints; NEL U+0085 is a line break no text shows), a surrogate without its pair
 // (not valid Unicode; jsonb refuses it), and the bidi embeddings, overrides and isolates
 // (U+202A–202E, U+2066–2069), which reorder what is shown. Text may keep line breaks and tabs.
 // eslint-disable-next-line no-control-regex
-const CONTROLS_IN_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+const CONTROLS_IN_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 // eslint-disable-next-line no-control-regex
-const CONTROLS = /[\u0000-\u001f\u007f]/;
-const BIDI_CONTROLS = /[‪-‮⁦-⁩]/;
+const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/;
+const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/;
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
 /**

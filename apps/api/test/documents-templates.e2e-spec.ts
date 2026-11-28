@@ -277,7 +277,7 @@ describe('document templates', () => {
     it('controls, lone surrogates and bidi overrides are 422 or 400, never a 500', async () => {
       const t = await copyPreset(school.owner);
       const at = t.front.elements.findIndex((e) => e.id === 'title');
-      for (const s of ['a\u0000b', 'a\ud800b', 'a‮b', 'a\u0007b']) {
+      for (const s of ['a\u0000b', 'a\ud800b', 'a\u202eb', 'a\u0007b']) {
         const front = {
           ...t.front,
           elements: t.front.elements.map((e) =>
@@ -298,7 +298,7 @@ describe('document templates', () => {
         kind: 'ID_CARD',
         page: 'CR80',
         orientation: 'LANDSCAPE',
-        name: '‮Card',
+        name: '\u202eCard',
       }).expect(400);
       const row = await withTenant(h.prisma, school.tenantId, (tx) =>
         tx.documentTemplate.findUniqueOrThrow({ where: { id: t.id }, select: { version: true } }),

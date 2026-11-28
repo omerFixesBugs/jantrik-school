@@ -306,15 +306,25 @@ describe('layoutSchema', () => {
       ['DEL', 'a\u007fb'],
       ['a lone high surrogate', 'a\ud800b'],
       ['a lone low surrogate', 'a\udc00b'],
-      ['a right-to-left override', 'a‮b'],
-      ['a left-to-right embedding', 'a‪b'],
-      ['a first-strong isolate', 'a⁨b'],
-      ['a pop directional isolate', 'a⁩b'],
+      ['a right-to-left override', 'a\u202eb'],
+      ['a left-to-right embedding', 'a\u202ab'],
+      ['a first-strong isolate', 'a\u2068b'],
+      ['a pop directional isolate', 'a\u2069b'],
+      // Review round 2 of #41: the C1 controls too.
+      ['a next line (C1)', 'a\u0085b'],
+      ['a C1 control', 'a\u0080b'],
+      ['the last C1 control', 'a\u009fb'],
     ])('refuses %s in static text', (_name, s) => {
       expect(issues(withElement(text({ id: 'ctl', content: [{ s }] })))).toContainEqual({
         path: `elements.${last}.content.0.s`,
         code: 'invalid_characters',
       });
+    });
+
+    it('keeps Bangla written with ZWNJ and ZWJ (র‌্যাব, ক্‍ষ)', () => {
+      for (const s of ['র‌্যাব', 'ক্‍ষ']) {
+        expect(parse(withElement(text({ id: 'zw', content: [{ s }] }))).ok, s).toBe(true);
+      }
     });
 
     it('keeps line breaks, tabs, Bangla, emoji and other scripts', () => {
