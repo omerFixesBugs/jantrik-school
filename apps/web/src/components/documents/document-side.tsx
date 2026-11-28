@@ -6,6 +6,7 @@ import {
   resolveText,
   type DocumentData,
   type DocumentFont,
+  type DocumentKind,
   type DocumentOrientation,
   type DocumentPage,
   type LayoutElement,
@@ -45,6 +46,8 @@ const between = (v: number, min: number, max: number) =>
 export type SideImages = Partial<Record<string, string | null>>;
 
 export interface DocumentSideProps {
+  /** The template's kind: a field it may not print stays empty. */
+  kind: DocumentKind;
   layout: Layout;
   page: DocumentPage;
   orientation: DocumentOrientation;
@@ -61,6 +64,7 @@ export interface DocumentSideProps {
 
 /** One side of a document at its exact size in millimetres. */
 export function DocumentSide({
+  kind,
   layout,
   page,
   orientation,
@@ -84,7 +88,7 @@ export function DocumentSide({
   // What the fitting depends on: the faces, the layout and the printed words (not the images, so
   // a photo arriving does not measure every text again).
   const words = layout.elements
-    .map((e) => (e.type === 'text' ? resolveText(e.content, data, locale) : ''))
+    .map((e) => (e.type === 'text' ? resolveText(e.content, data, locale, kind) : ''))
     .join('\u0000');
   const onFitRef = useRef(onFit);
   useLayoutEffect(() => {
@@ -120,7 +124,15 @@ export function DocumentSide({
       }}
     >
       {ordered.map((e, i) => (
-        <Element key={e.id} element={e} z={i + 1} data={data} locale={locale} images={images} />
+        <Element
+          key={e.id}
+          element={e}
+          z={i + 1}
+          kind={kind}
+          data={data}
+          locale={locale}
+          images={images}
+        />
       ))}
     </div>
   );
@@ -153,12 +165,14 @@ function fitText(box: HTMLElement, fontsReady: boolean): boolean {
 function Element({
   element: e,
   z,
+  kind,
   data,
   locale,
   images,
 }: {
   element: LayoutElement;
   z: number;
+  kind: DocumentKind;
   data: DocumentData;
   locale: UiLocale;
   images: SideImages;
@@ -177,7 +191,7 @@ function Element({
   };
   switch (e.type) {
     case 'text':
-      return <TextBox element={e} style={style} data={data} locale={locale} />;
+      return <TextBox element={e} style={style} kind={kind} data={data} locale={locale} />;
     case 'image': {
       const key = typeof e.source === 'object' ? `asset:${e.source.asset}` : e.source;
       const url = images[key];
@@ -257,11 +271,13 @@ function Element({
 function TextBox({
   element: e,
   style,
+  kind,
   data,
   locale,
 }: {
   element: TextElement;
   style: CSSProperties;
+  kind: DocumentKind;
   data: DocumentData;
   locale: UiLocale;
 }) {
@@ -295,7 +311,7 @@ function TextBox({
           overflowWrap: 'anywhere',
         }}
       >
-        {resolveText(e.content, data, locale)}
+        {resolveText(e.content, data, locale, kind)}
       </span>
     </div>
   );

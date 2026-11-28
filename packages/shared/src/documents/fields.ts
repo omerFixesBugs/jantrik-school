@@ -380,10 +380,18 @@ export function fieldsForKind(kind: DocumentKind): DocumentFieldKey[] {
   return [...DOCUMENT_FIELDS.keys()].filter((k) => fieldAllowed(kind, k)) as DocumentFieldKey[];
 }
 
-/** One field's value as it prints, or '' when it has none. */
-export function fieldText(key: string, data: DocumentData, locale: UiLocale): string {
+/**
+ * One field's value as it prints, or '' when it has none, or when `kind` is given and may not
+ * print the field (whatever the data holds).
+ */
+export function fieldText(
+  key: string,
+  data: DocumentData,
+  locale: UiLocale,
+  kind?: DocumentKind,
+): string {
   const def = DOCUMENT_FIELDS.get(key);
-  if (!def) return '';
+  if (!def || (kind && !fieldAllowed(kind, key))) return '';
   const raw = def.read(data, locale);
   if (raw === null || raw === undefined || raw === '') return '';
   switch (def.format) {
@@ -402,12 +410,15 @@ export function fieldText(key: string, data: DocumentData, locale: UiLocale): st
 
 /**
  * A text element's content as it prints: static runs as they are (never markup), each field's
- * value in its format. Used by the print page and the designer's preview alike.
+ * value in its format, and nothing for a field the template's kind may not print (the API leaves
+ * those out of the data too; review round 1 of #41). Used by the print page and the designer's
+ * preview alike.
  */
 export function resolveText(
   content: readonly TextSegment[],
   data: DocumentData,
   locale: UiLocale,
+  kind: DocumentKind,
 ): string {
-  return content.map((c) => ('s' in c ? c.s : fieldText(c.f, data, locale))).join('');
+  return content.map((c) => ('s' in c ? c.s : fieldText(c.f, data, locale, kind))).join('');
 }

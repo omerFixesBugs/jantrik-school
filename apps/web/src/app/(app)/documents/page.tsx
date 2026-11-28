@@ -288,6 +288,7 @@ function PresetPreview({
     >
       <div aria-hidden="true" className="shadow-sm" style={{ zoom }}>
         <DocumentSide
+          kind={preset.kind}
           layout={preset.front}
           page={preset.page}
           orientation={preset.orientation}

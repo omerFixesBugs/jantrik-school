@@ -80,7 +80,7 @@ describe('document templates reach the page as data only', () => {
     const allowed = [
       '<img src={url} alt="" />',
       "<div style={{ left: mm(e.x), color: hex(e.color, '#000000') }} />",
-      '<span>{resolveText(e.content, data, locale)}</span>',
+      '<span>{resolveText(e.content, data, locale, kind)}</span>',
       '<Link href="/documents/id-cards">',
     ];
     for (const code of allowed) expect(templateSinks(code), code).toEqual([]);

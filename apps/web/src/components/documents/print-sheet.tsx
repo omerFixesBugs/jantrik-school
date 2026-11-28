@@ -95,6 +95,7 @@ export function PrintPages({
         style={style}
       >
         <DocumentSide
+          kind={template.kind}
           layout={layout}
           page={template.page}
           orientation={template.orientation}

@@ -135,7 +135,18 @@ describe('document fields', () => {
       { s: ' <b>' },
       { f: 'student.father_name_bn' },
     ] as const;
-    expect(resolveText(content, data(), 'bn')).toBe('রোল: 7 <b>');
+    expect(resolveText(content, data(), 'bn', 'ID_CARD')).toBe('রোল: 7 <b>');
+  });
+
+  // Review round 1 of #41: the renderer checks the kind too, not only the API's data.
+  it('prints nothing for a field the kind may not show, even when the data holds it', () => {
+    const d = data();
+    const brn = [{ f: 'student.birth_registration_no' }] as const;
+    expect(resolveText(brn, d, 'bn', 'ID_CARD')).toBe('');
+    expect(resolveText(brn, d, 'bn', 'TC')).toBe('20141234567890123');
+    expect(resolveText([{ f: 'guardian.phone' }], d, 'bn', 'TC')).toBe('');
+    expect(fieldText('student.religion', d, 'bn', 'ID_CARD')).toBe('');
+    expect(fieldText('student.religion', d, 'bn', 'TESTIMONIAL')).toBe('ইসলাম');
   });
 
   it('allows each field only on its kinds', () => {
