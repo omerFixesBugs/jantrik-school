@@ -144,6 +144,8 @@ export const ROUTE_MESSAGES = {
   notices: ['notices.board', 'setup'],
   noticesManage: ['notices.manage'],
   broadcasts: ['notices.broadcasts', 'setup'],
+  /** Document templates and ID card printing (sprint 1 P8). */
+  documents: ['documents', 'setup'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RouteArea = keyof typeof ROUTE_MESSAGES;

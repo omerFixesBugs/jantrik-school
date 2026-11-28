@@ -21,9 +21,12 @@ const ALLOWED = [
   /[\\/]lib[\\/]platform[\\/]/,
 ];
 
-const sharedModules = readdirSync(SHARED_SRC).filter(
-  (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'index.ts',
-);
+// Paths relative to src with forward slashes, folders included (documents/layout.ts, sprint 1 P8).
+const sharedModules = (readdirSync(SHARED_SRC, { recursive: true }) as string[])
+  .map((f) => f.split(path.sep).join('/'))
+  .filter(
+    (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && path.posix.basename(f) !== 'index.ts',
+  );
 const sharedSource = new Map(
   sharedModules.map((f) => [f, readFileSync(path.join(SHARED_SRC, f), 'utf8')]),
 );
@@ -57,13 +60,15 @@ function closure(file: string, seen = new Set<string>()): Set<string> {
   if (seen.has(file)) return seen;
   seen.add(file);
   const src = sharedSource.get(file) ?? '';
-  for (const m of src.matchAll(/import\s+(type\s+)?\{([^}]*)\}\s+from\s+'\.\/([^']+)\.js'/g)) {
+  for (const m of src.matchAll(/import\s+(type\s+)?\{([^}]*)\}\s+from\s+'(\.\.?\/[^']+)\.js'/g)) {
     const onlyTypes = m[2]!
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .every((s) => s.startsWith('type '));
-    if (!m[1] && !onlyTypes) closure(`${m[3]}.ts`, seen);
+    if (!m[1] && !onlyTypes) {
+      closure(path.posix.join(path.posix.dirname(file), `${m[3]}.ts`), seen);
+    }
   }
   return seen;
 }
@@ -109,6 +114,15 @@ describe('the browser never loads zod', () => {
     // And the helpers pages use instead are free of it.
     expect(
       [...closure(defs.get('isIsoDate')!)].some((m) => /from 'zod'/.test(sharedSource.get(m)!)),
+    ).toBe(false);
+    // Modules in folders are followed too (documents/, sprint 1 P8): the schema is found, and the
+    // print page's helpers reach no zod through their relative imports.
+    expect(defs.get('layoutSchema')).toBe('documents/layout-schema.ts');
+    expect([...closure(defs.get('resolveText')!)]).toEqual(
+      expect.arrayContaining(['documents/fields.ts', 'format.ts', 'phone.ts']),
+    );
+    expect(
+      [...closure(defs.get('resolveText')!)].some((m) => /from 'zod'/.test(sharedSource.get(m)!)),
     ).toBe(false);
   });
 });

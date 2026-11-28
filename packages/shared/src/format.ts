@@ -182,6 +182,11 @@ export function formatWallClock(hhmm: string, locale: UiLocale): string {
   return formatTime(`1970-01-01T${hhmm}:00+06:00`, locale);
 }
 
+/** A calendar year, without grouping: "২০২৬" / "2026" (never "২,০২৬"). */
+export function formatYear(year: number, locale: UiLocale): string {
+  return new Intl.NumberFormat(intlLocale(locale), { useGrouping: false }).format(year);
+}
+
 /**
  * Identifiers (student code, roll, birth registration no., IDs): always ASCII, whatever the
  * UI language, and whatever digits the value was typed with.

@@ -1,0 +1,169 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Module,
+  Param,
+  ParseIntPipe,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Res,
+} from '@nestjs/common';
+import type { ModuleKey } from '@jantrik/db';
+import {
+  createTemplateSchema,
+  documentPhotosSchema,
+  idCardPrintSchema,
+  presetListQuerySchema,
+  previewDataQuerySchema,
+  saveTemplateSchema,
+  templateListQuerySchema,
+  versionListQuerySchema,
+  type DocumentData,
+  type IdCardPrintData,
+  type DocumentPresetItem,
+  type DocumentTemplateDetail,
+  type DocumentTemplateItem,
+  type DocumentTemplateVersionDetail,
+  type DocumentTemplateVersionPage,
+} from '@jantrik/shared';
+import type { Response } from 'express';
+import { RequireModule, Roles } from '../common/decorators.js';
+import { zodDto } from '../common/zod.js';
+import { InstituteProfileModule } from '../institute/institute-profile.module.js';
+import { DocumentDataService } from './document-data.service.js';
+import { IdCardsService } from './id-cards.service.js';
+import { DocumentPhotos } from './photos.js';
+import { TemplatesService } from './templates.service.js';
+
+/**
+ * The module every documents route belongs to (S3: documents sit under CORE). Sprint 2's
+ * DOCUMENTS key (M0/M-3) is a change here only.
+ */
+export const DOCUMENTS_MODULE: ModuleKey = 'CORE';
+
+class CreateTemplateDto extends zodDto(createTemplateSchema) {}
+class SaveTemplateDto extends zodDto(saveTemplateSchema) {}
+class TemplateListQueryDto extends zodDto(templateListQuerySchema) {}
+class PresetListQueryDto extends zodDto(presetListQuerySchema) {}
+class PreviewDataQueryDto extends zodDto(previewDataQuerySchema) {}
+class IdCardPrintDto extends zodDto(idCardPrintSchema) {}
+class DocumentPhotosDto extends zodDto(documentPhotosSchema) {}
+class VersionListQueryDto extends zodDto(versionListQuerySchema) {}
+
+const Id = () => Param('id', ParseUUIDPipe);
+
+/** Templates and presets (sprint 1 P8, docs/documents.md): OWNER and ADMIN only (P8-E). */
+@Controller('documents')
+@RequireModule(DOCUMENTS_MODULE)
+@Roles('OWNER', 'ADMIN')
+export class DocumentTemplatesController {
+  constructor(private readonly templates: TemplatesService) {}
+
+  @Get('presets')
+  presets(@Query() query: PresetListQueryDto): Promise<DocumentPresetItem[]> {
+    return this.templates.presets(query.kind);
+  }
+
+  @Get('templates')
+  list(@Query() query: TemplateListQueryDto): Promise<DocumentTemplateItem[]> {
+    return this.templates.list(query);
+  }
+
+  @Post('templates')
+  create(@Body() body: CreateTemplateDto): Promise<DocumentTemplateDetail> {
+    return this.templates.create(body);
+  }
+
+  @Get('templates/:id')
+  detail(@Id() id: string): Promise<DocumentTemplateDetail> {
+    return this.templates.detail(id);
+  }
+
+  @Put('templates/:id')
+  save(@Id() id: string, @Body() body: SaveTemplateDto): Promise<DocumentTemplateDetail> {
+    return this.templates.save(id, body);
+  }
+
+  @Post('templates/:id/default')
+  @HttpCode(200)
+  makeDefault(@Id() id: string): Promise<DocumentTemplateDetail> {
+    return this.templates.makeDefault(id);
+  }
+
+  @Post('templates/:id/archive')
+  @HttpCode(200)
+  archive(@Id() id: string): Promise<DocumentTemplateDetail> {
+    return this.templates.archive(id);
+  }
+
+  @Post('templates/:id/restore')
+  @HttpCode(200)
+  restore(@Id() id: string): Promise<DocumentTemplateDetail> {
+    return this.templates.restore(id);
+  }
+
+  @Get('templates/:id/versions')
+  versions(
+    @Id() id: string,
+    @Query() query: VersionListQueryDto,
+  ): Promise<DocumentTemplateVersionPage> {
+    return this.templates.versions(id, query);
+  }
+
+  @Get('templates/:id/versions/:version')
+  version(
+    @Id() id: string,
+    @Param('version', ParseIntPipe) version: number,
+  ): Promise<DocumentTemplateVersionDetail> {
+    return this.templates.version(id, version);
+  }
+}
+
+/** Print data and photos for documents (sprint 1 P8): OWNER and ADMIN only (P8-E). */
+@Controller('documents')
+@RequireModule(DOCUMENTS_MODULE)
+@Roles('OWNER', 'ADMIN')
+export class DocumentPrintController {
+  constructor(
+    private readonly templates: TemplatesService,
+    private readonly data: DocumentDataService,
+    private readonly idCards: IdCardsService,
+    private readonly photos: DocumentPhotos,
+  ) {}
+
+  /** One student's values for a kind (the designer's live preview). */
+  @Get('preview-data')
+  async previewData(@Query() query: PreviewDataQueryDto): Promise<DocumentData> {
+    await this.templates.requireKind(query.kind);
+    return this.data.preview(query.kind, query.studentId);
+  }
+
+  @Post('id-cards/print-data')
+  @HttpCode(200)
+  printData(@Body() body: IdCardPrintDto): Promise<IdCardPrintData> {
+    return this.idCards.printData(body);
+  }
+
+  /** multipart/form-data: one part per student with a photo, named by the student's id. */
+  @Post('photos')
+  @HttpCode(200)
+  async photoBatch(@Body() body: DocumentPhotosDto, @Res() res: Response): Promise<void> {
+    const answer = await this.photos.batch(body.studentIds);
+    res.setHeader('Content-Type', answer.contentType);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(200).send(answer.body);
+  }
+}
+
+/** Documents: templates, presets, print data (sprint 1 P8). */
+@Module({
+  imports: [InstituteProfileModule],
+  controllers: [DocumentTemplatesController, DocumentPrintController],
+  providers: [TemplatesService, DocumentDataService, IdCardsService, DocumentPhotos],
+  exports: [TemplatesService, DocumentDataService],
+})
+export class DocumentsModule {}

@@ -345,6 +345,13 @@ Desktop (≥ 1024 px)                                Phone (< 1024 px)
 - **Print:** only `.print-area` prints (the register), on landscape A4, black on white, fills
   kept (`print-color-adjust`), off days hatched; the blooms are dropped and a dark page prints in
   its preset's light colours.
+- **Document pages** (sprint 1 P8, [documents.md](documents.md)): ID cards and other documents
+  print on named pages of exact size with no margin (`doc-cr80-l` 85.6 × 54 mm, `doc-cr80-p`,
+  `doc-a5-*`, `doc-a4-*` in `globals.css`), with the receipt's isolation. On screen each page is
+  white paper whatever the theme (a document is paper, not UI), lifted off the canvas by a soft
+  shadow, and scaled with CSS `zoom` to fit the column (an A4 sheet on a 390 px phone); print is
+  always 100 %. The empty QR and routine boxes show as dashed outlines and text that does not fit
+  as a red outline, on screen only. Toolbars and notes are `print:hidden`.
 
 ## Components and patterns
 

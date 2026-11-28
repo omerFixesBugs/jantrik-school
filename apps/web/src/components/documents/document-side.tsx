@@ -1,0 +1,322 @@
+'use client';
+
+import {
+  LAYOUT_LIMITS,
+  pageSize,
+  resolveText,
+  type DocumentData,
+  type DocumentFont,
+  type DocumentKind,
+  type DocumentOrientation,
+  type DocumentPage,
+  type LayoutElement,
+  type Layout,
+  type TextElement,
+  type UiLocale,
+} from '@jantrik/shared';
+import { useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { fitSize } from '@/lib/documents/fit';
+import { isObjectUrl } from '@/lib/documents/print-assets';
+
+// The document renderer (sprint 1 P8, review focus 1). A side is drawn from validated data only:
+// every element an absolutely placed box with numeric styles (millimetres, points) built here,
+// colours checked again as #rrggbb, faces from a fixed map, text as React children (escaped),
+// images only from object URLs this page made. No HTML, CSS or address from a template reaches
+// the page. ESLint's react/no-danger and template-safety.test.ts guard this folder.
+
+/** The four faces (decision P8-G): the app's own, through its CSS variables. */
+const FONT_STACK: Record<DocumentFont, string> = {
+  body: 'var(--font-body), var(--font-latin), var(--font-arabic), sans-serif',
+  display: 'var(--font-display), var(--font-body), var(--font-latin), sans-serif',
+  latin: 'var(--font-latin), var(--font-body), var(--font-arabic), sans-serif',
+  arabic: 'var(--font-arabic), var(--font-body), var(--font-latin), sans-serif',
+};
+
+const JUSTIFY = { top: 'flex-start', middle: 'center', bottom: 'flex-end' } as const;
+const ALIGN = { start: 'start', center: 'center', end: 'end', justify: 'justify' } as const;
+
+/** A length in 0.1 mm as CSS millimetres (a finite number, or 0). */
+const mm = (tenths: number): string => `${Number.isFinite(tenths) ? tenths / 10 : 0}mm`;
+/** A validated colour, or the fallback: never a string the template made up. */
+const hex = (value: string | null | undefined, fallback: string | null): string | undefined =>
+  typeof value === 'string' && LAYOUT_LIMITS.hex.test(value) ? value : (fallback ?? undefined);
+const between = (v: number, min: number, max: number) =>
+  Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min;
+
+/** Where a side's images come from: object URLs keyed by source (`student.photo`, `asset:<id>`). */
+export type SideImages = Partial<Record<string, string | null>>;
+
+export interface DocumentSideProps {
+  /** The template's kind: a field it may not print stays empty. */
+  kind: DocumentKind;
+  layout: Layout;
+  page: DocumentPage;
+  orientation: DocumentOrientation;
+  data: DocumentData;
+  locale: UiLocale;
+  images: SideImages;
+  /** The fonts have arrived: shrink-to-fit runs (again). */
+  fontsReady?: boolean;
+  /** Called after fitting with whether any text still does not fit. */
+  onFit?: (overflowing: boolean) => void;
+  className?: string;
+  testId?: string;
+}
+
+/** One side of a document at its exact size in millimetres. */
+export function DocumentSide({
+  kind,
+  layout,
+  page,
+  orientation,
+  data,
+  locale,
+  images,
+  fontsReady = false,
+  onFit,
+  className,
+  testId,
+}: DocumentSideProps) {
+  const size = pageSize(page, orientation);
+  const ref = useRef<HTMLDivElement>(null);
+  // Watermarks first (behind everything), then the rest in their order.
+  const ordered = [
+    ...layout.elements.filter((e) => e.layer === 'watermark'),
+    ...layout.elements.filter((e) => e.layer !== 'watermark'),
+  ];
+
+  const reported = useRef<boolean | null>(null);
+  // What the fitting depends on: the faces, the layout and the printed words (not the images, so
+  // a photo arriving does not measure every text again).
+  const words = layout.elements
+    .map((e) => (e.type === 'text' ? resolveText(e.content, data, locale, kind) : ''))
+    .join('\u0000');
+  const onFitRef = useRef(onFit);
+  useLayoutEffect(() => {
+    onFitRef.current = onFit;
+  });
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    let overflowing = false;
+    for (const box of root.querySelectorAll<HTMLElement>('[data-doc-text]')) {
+      if (fitText(box, fontsReady)) overflowing = true;
+    }
+    root.toggleAttribute('data-overflow', overflowing);
+    // Told once per change, so a parent that keeps the count does not render in a loop.
+    if (reported.current !== overflowing) {
+      reported.current = overflowing;
+      onFitRef.current?.(overflowing);
+    }
+  }, [fontsReady, layout, words]);
+
+  return (
+    <div
+      ref={ref}
+      className={['doc-side', className].filter(Boolean).join(' ')}
+      data-testid={testId}
+      style={{
+        position: 'relative',
+        width: mm(size.w),
+        height: mm(size.h),
+        overflow: 'hidden',
+        background: hex(layout.background, '#ffffff'),
+        color: '#000000',
+      }}
+    >
+      {ordered.map((e, i) => (
+        <Element
+          key={e.id}
+          element={e}
+          z={i + 1}
+          kind={kind}
+          data={data}
+          locale={locale}
+          images={images}
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Fits a text box: `shrink` finds the largest size on the 0.5 pt grid, down to 6 pt (decision
+ * P8-I), by a binary search (a handful of measurements; review round 1 of #41). Returns whether it
+ * still overflows (the preview outlines it; the print clips).
+ */
+function fitText(box: HTMLElement, fontsReady: boolean): boolean {
+  const inner = box.firstElementChild as HTMLElement | null;
+  if (!inner) return false;
+  const size = Number(box.dataset['size']);
+  const overflowsAt = (tenthsPt: number) => {
+    inner.style.fontSize = `${tenthsPt / 10}pt`;
+    return inner.scrollHeight > box.clientHeight + 0.5 || inner.scrollWidth > box.clientWidth + 0.5;
+  };
+  let over: boolean;
+  if (box.dataset['fit'] === 'shrink' && fontsReady) {
+    const fit = fitSize(size, LAYOUT_LIMITS.shrinkMin, 5, (s) => !overflowsAt(s));
+    // The search leaves the last size it measured applied: set the one it found, if another,
+    // without measuring again.
+    if (fit.last !== fit.size) inner.style.fontSize = `${fit.size / 10}pt`;
+    over = !fit.fits;
+  } else {
+    over = overflowsAt(size);
+  }
+  box.toggleAttribute('data-overflow', over);
+  return over;
+}
+
+function Element({
+  element: e,
+  z,
+  kind,
+  data,
+  locale,
+  images,
+}: {
+  element: LayoutElement;
+  z: number;
+  kind: DocumentKind;
+  data: DocumentData;
+  locale: UiLocale;
+  images: SideImages;
+}) {
+  const style: CSSProperties = {
+    position: 'absolute',
+    left: mm(e.x),
+    top: mm(e.y),
+    width: mm(e.w),
+    height: mm(e.h),
+    zIndex: z,
+    opacity: between(e.opacity, 0, 100) / 100,
+    transform: e.rotate ? `rotate(${between(e.rotate, 0, 270)}deg)` : undefined,
+    transformOrigin: 'center',
+    boxSizing: 'border-box',
+  };
+  switch (e.type) {
+    case 'text':
+      return <TextBox element={e} style={style} kind={kind} data={data} locale={locale} />;
+    case 'image': {
+      const key = typeof e.source === 'object' ? `asset:${e.source.asset}` : e.source;
+      const url = images[key];
+      const border = e.border
+        ? `${mm(between(e.border.width, 0, 20))} solid ${hex(e.border.color, '#000000')}`
+        : undefined;
+      return (
+        <div
+          data-doc-image={key}
+          style={{
+            ...style,
+            border,
+            borderRadius: mm(between(e.radius, 0, 100)),
+            overflow: 'hidden',
+          }}
+        >
+          {isObjectUrl(url) && (
+            // Object URLs of images this page fetched and decoded, never an address from data.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={url}
+              alt=""
+              draggable={false}
+              style={{
+                display: 'block',
+                width: '100%',
+                height: '100%',
+                objectFit: e.fit === 'cover' ? 'cover' : 'contain',
+              }}
+            />
+          )}
+        </div>
+      );
+    }
+    case 'qr':
+      // P9 draws the verification QR here (decision P8-A); until then the box prints empty.
+      return <div data-doc-qr="" className="doc-placeholder" style={style} />;
+    case 'rect':
+      return (
+        <div
+          style={{
+            ...style,
+            background: hex(e.fill, null),
+            border:
+              e.stroke && e.strokeWidth > 0
+                ? `${mm(between(e.strokeWidth, 0, 50))} solid ${hex(e.stroke, '#000000')}`
+                : undefined,
+            borderRadius: mm(between(e.radius, 0, 100)),
+          }}
+        />
+      );
+    case 'line':
+      return (
+        <div style={style}>
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: '50%',
+              transform: 'translateY(-50%)',
+              borderTop: `${mm(between(e.strokeWidth, 1, 50))} ${
+                e.dash === 'dashed' ? 'dashed' : e.dash === 'dotted' ? 'dotted' : 'solid'
+              } ${hex(e.stroke, '#000000')}`,
+            }}
+          />
+        </div>
+      );
+    case 'block':
+      // The admit card's routine (P9 fills it): an outline on screen, nothing on paper.
+      return <div data-doc-block={e.block} className="doc-placeholder" style={style} />;
+    default:
+      return null;
+  }
+}
+
+function TextBox({
+  element: e,
+  style,
+  kind,
+  data,
+  locale,
+}: {
+  element: TextElement;
+  style: CSSProperties;
+  kind: DocumentKind;
+  data: DocumentData;
+  locale: UiLocale;
+}) {
+  const font = FONT_STACK[e.font] ?? FONT_STACK.body;
+  const weight = [400, 500, 600, 700].includes(e.weight) ? e.weight : 400;
+  return (
+    <div
+      data-doc-text={e.id}
+      data-size={between(e.size, LAYOUT_LIMITS.fontSize.min, LAYOUT_LIMITS.fontSize.max)}
+      data-fit={e.fit === 'shrink' ? 'shrink' : 'wrap'}
+      data-font={e.font}
+      className="doc-text"
+      style={{
+        ...style,
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: JUSTIFY[e.valign] ?? 'flex-start',
+        overflow: 'hidden',
+      }}
+    >
+      <span
+        style={{
+          display: 'block',
+          fontFamily: font,
+          fontWeight: weight,
+          fontSize: `${between(e.size, 50, 720) / 10}pt`,
+          lineHeight: between(e.lineHeight, 100, 200) / 100,
+          color: hex(e.color, '#000000'),
+          textAlign: ALIGN[e.align] ?? 'start',
+          whiteSpace: 'pre-wrap',
+          overflowWrap: 'anywhere',
+        }}
+      >
+        {resolveText(e.content, data, locale, kind)}
+      </span>
+    </div>
+  );
+}

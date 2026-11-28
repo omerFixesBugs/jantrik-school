@@ -2212,3 +2212,125 @@ Recorded, review round 2 (not changed):
 - **(d) Playwright was not run locally** (its ports are the developer's). The web changes are
   the two new error messages and the apply dialog's handling of them; web lint, typecheck and
   build pass. Nothing called SSLCommerz: every test used the fake.
+
+## Sprint 1, P8: documents (2026-11-28)
+
+P8a ([documents.md](documents.md), plan
+[plans/sprint-1-p8-documents.md](plans/sprint-1-p8-documents.md)): the layout model and fields,
+print geometry, the template tables, presets per institute type (ID cards, admit cards, the
+marksheet's bands, the schools' TC and testimonial), the templates API, ID card print data with
+the photo batch, and ID card printing on CR80 cards or A4 sheets. The designer is P8b. S3 and S31
+stand as approved.
+
+Each of P8-A to P8-P was **built at the plan's default on the owner's go-ahead (28 Nov 2026); the
+owner may still change it**:
+
+- **P8-A. The ID card QR waits for P9:** the stable code lives in P9's register; P8 prints the QR
+  box empty (the print page says so), so P8 should reach institutes together with P9.
+- **P8-B. Every save writes an immutable `document_template_versions` row**; the audit keeps
+  version numbers only.
+- **P8-C. Artwork is `document_template_assets`:** a kind-bound foreign key to a `DOCUMENT_ASSET`
+  file, never deleted while its template exists, at most 8 per template (the upload is P8b's).
+- **P8-D. Browser print and "Save as PDF"**, no server PDF.
+- **P8-E. OWNER and ADMIN only**; the signature and seal routes stay OWNER/ADMIN (F1 unchanged).
+- **P8-F. Presets are listed from the global table for the institute's type** and copied on
+  "Add this"; no copy at provisioning, no backfill.
+- **P8-G. The app's own four faces**, no uploaded fonts.
+- **P8-H. Static text, whitelisted fields, named images or the template's own artwork, QR,
+  rectangles, lines**; never HTML, CSS, URLs or scripts.
+- **P8-I. Per text: wrap, or shrink to fit down to 6 pt**; still too long, outlined on screen and
+  counted before printing.
+- **P8-J. At most 100 students a print** (a bigger section in parts), photos 20 a request, scaled
+  in the browser.
+- **P8-K. A4 sheets:** landscape cards 2 × 5, portrait 3 × 3, butting, crop marks in the margins,
+  the long-edge flip by default; short edge, "not mirrored", fronts only and backs only
+  selectable.
+- **P8-L. "Valid until" is the current academic year's end.**
+- **P8-M. An ID card may show** name, code, class, section, roll, group, shift, photo, date of
+  birth, blood group and the primary guardian's phone; never the birth registration number or the
+  addresses (the TC and testimonial only).
+- **P8-N. One language per template.**
+- **P8-O. Two PRs:** P8a (this), P8b (the designer and artwork).
+- **P8-P. The TC and testimonial wordings stay drafts**, to be checked with the owner and one real
+  school's papers before release; each institute edits its own copy. P9's fields (date and reason
+  of leaving, the board result) are blank lines in them until then.
+
+Taken alone while building, each the narrower or safer option:
+
+- **P8-x1. Versions keep the locale too** (the plan listed page, orientation, sheet and sides):
+  the digits and dates of a reprint follow the version's language, not today's template.
+- **P8-x2. An ID card's data never holds the gender or the religion either:** `DocumentDataService`
+  sends each student only the fields the kind may print, so the print data matches P8-M exactly.
+- **P8-x3. A section's print is its active students of the current year** (by roll, students
+  without a roll last); chosen students print in the order given. A section of another year is 404.
+- **P8-x4. Admit card and marksheet presets and templates are not listed without EXAMS**, besides
+  the 422 `MODULE_DISABLED` on creating, saving, defaulting or restoring one.
+- **P8-x5. The request bodies are single objects** (`createTemplateSchema` with three exclusive
+  forms, `idCardPrintSchema` with a section or ids): the API's DTOs cannot carry a union.
+- **P8-x6. A save's JSON body stays within the API's 100 KB limit** (unchanged): both sides
+  together, though the CHECK allows 64 KB each. Real layouts are a few KB; the designer (P8b)
+  should warn near the limit.
+- **P8-x7. `FileStore.metaMany`** (one query for a print's photo hashes) and
+  **`AuthClient.formData`** (the photo batch's multipart answer) were added; nothing else in P2's
+  files or the auth client changed.
+- **P8-x8. Making a template the default takes the kind's lock first** (a transaction advisory
+  lock on the institute and the kind, before any row lock), so two at once take turns: the second
+  waits and clears the first's new default. Changed after review round 1 of #41: locking the
+  template's own row and then every row of the kind deadlocked two at once (one got 409 `BUSY`).
+- **P8-x9. The institute's registered name stands in** for a profile not filled in yet, and the
+  common words stand in for a label an institute has no row for.
+- **P8-x10. The "New blank" template waits for the designer:** `POST /documents/templates {kind,
+page, orientation, name}` exists, but the documents page offers only the presets until P8b.
+  Likewise choosing single students: `print-data` takes `studentIds`, but the ID card page offers
+  a class and section only (the plan's "or search students" is left for P8b).
+- **P8-x11. The web's zod check follows shared modules in folders:** `browser-imports.test.ts` read
+  only `packages/shared/src/*.ts`; it now reads `documents/` too, so the print page's helpers are
+  checked to load no zod.
+- **Not run locally:** Playwright (`e2e/documents.spec.ts` runs in CI: it resets the e2e database
+  and uses ports 3000 and 4000). The API, database, shared and web unit tests, lint, typecheck and
+  the web build ran locally against a scratch database.
+
+### P8a after the review (round 1)
+
+Review round 1 of #41 found no must-fix. Fixed on the same branch, each test first:
+
+- **Making a default no longer deadlocks** (P8-x8 above).
+- **An unchanged save writes nothing** (the same version, no version row, no audit); the versions
+  list comes in pages (`?page&pageSize`, 50 by default, at most 100, newest first).
+- **Text and names refuse what PostgreSQL cannot store or what only hides text:** C0 controls
+  (line breaks and tabs kept in text), DEL, lone surrogates, and the bidi embeddings, overrides and
+  isolates (U+202A–202E, U+2066–2069). A layout answers 422 `LAYOUT_INVALID` with the path and
+  `invalid_characters`; a name 400. They were a 500.
+- **Chosen students who are not active get no ID card** (422 `NOT_ACTIVE` with their ids), as a
+  section's print already left them out. Other kinds are unchanged (a TC is for a leaver).
+- **The renderer prints only the fields the template's kind may show** (`resolveText` takes the
+  kind), besides the API leaving the others out of the data.
+- **A section's parts come from the API's own count** (`total`, `parts` of the print data, offered
+  on the print page), not from the section's enrolment count, which counts leavers too.
+- **Shrink to fit searches the 0.5 pt grid** (binary search) instead of stepping down.
+- **A save must name its back and sheet** (`null` for none): zod 4 already refused a body without
+  them (400); a test now holds it.
+
+After review round 2 (on the round 1 fixes):
+
+- **Switching part on the print page starts over:** the body is keyed by template, section and
+  part, and the image load is keyed by its print data, so Print waits for the new part's photos
+  (it came on with part 1's "done" before). A Playwright check holds part 2's photos.
+- **The photo throttle's 429 is waited out once** (Retry-After, at most 30 s), and photos decoded
+  for one part are kept for the page (`ImageCache`), so going back to a part fetches nothing.
+- **The C1 controls (U+0080–U+009F) are refused too**; Bangla with ZWNJ or ZWJ stays allowed.
+- **Shrink to fit sets the size it found without measuring again.**
+
+Decisions taken alone, for the owner to confirm:
+
+- **P8-x12. Per-person limits on documents:** one person may create 30 templates and save 120
+  times in 10 minutes, and ask for photos 30 times a minute (a class of 100 is 5 requests); past
+  that, 429 with `Retry-After`. These are on top of the API's 300 requests a minute per person.
+  There is no cap on how many templates an institute keeps.
+
+Open question for the owner:
+
+- **P8-x13. Parents' names on ID cards:** P8-M lists what an ID card may show and does not name
+  the father's or mother's name, but the field table gives `student.father_name_*` and
+  `student.mother_name_*` to every kind, so they reach ID card print data (no preset prints them).
+  Left as built; the owner decides whether ID cards may print them.

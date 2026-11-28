@@ -373,11 +373,12 @@ model InstituteType {
   createdAt                      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  defaultGradingSchemeTemplate GradingSchemeTemplate? @relation(fields: [defaultGradingSchemeTemplateId], references: [id], onDelete: SetNull)
+  defaultGradingSchemeTemplate GradingSchemeTemplate?   @relation(fields: [defaultGradingSchemeTemplateId], references: [id], onDelete: SetNull)
   classLevels                  TemplateClassLevel[]
   studyGroups                  TemplateStudyGroup[]
   labels                       TemplateLabel[]
   tenants                      Tenant[]
+  documentPresets              DocumentTemplatePreset[]
 
   @@map("institute_types")
 }
@@ -619,6 +620,11 @@ model User {
   paymentIntentsResolved            PaymentIntent[]         @relation("PaymentIntentResolvedBy")
   paymentSignalReviews              PaymentSignalReview[]   @relation("PaymentSignalReviewResolvedBy")
 
+  documentTemplatesCreated DocumentTemplate[]        @relation("DocumentTemplateCreatedBy")
+  documentTemplatesUpdated DocumentTemplate[]        @relation("DocumentTemplateUpdatedBy")
+  documentVersionsCreated  DocumentTemplateVersion[] @relation("DocumentTemplateVersionCreatedBy")
+  documentAssetsCreated    DocumentTemplateAsset[]   @relation("DocumentTemplateAssetCreatedBy")
+
   @@map("users")
 }
 
@@ -739,6 +745,10 @@ model Tenant {
   paymentIntentDues      PaymentIntentDue[]
   paymentGatewayEvents   PaymentGatewayEvent[]
   paymentSignalReviews   PaymentSignalReview[]
+
+  documentTemplates        DocumentTemplate[]
+  documentTemplateVersions DocumentTemplateVersion[]
+  documentTemplateAssets   DocumentTemplateAsset[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -3283,10 +3293,11 @@ model StoredFile {
   tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   createdBy User?  @relation("StoredFileCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Restrict)
 
-  student          Student?          @relation("StudentPhoto")
-  profileLogo      InstituteProfile? @relation("InstituteProfileLogo")
-  profileSignature InstituteProfile? @relation("InstituteProfileSignature")
-  profileSeal      InstituteProfile? @relation("InstituteProfileSeal")
+  student          Student?               @relation("StudentPhoto")
+  profileLogo      InstituteProfile?      @relation("InstituteProfileLogo")
+  profileSignature InstituteProfile?      @relation("InstituteProfileSignature")
+  profileSeal      InstituteProfile?      @relation("InstituteProfileSeal")
+  documentAsset    DocumentTemplateAsset? @relation("DocumentTemplateAssetFile")
 
   @@unique([tenantId, id])
   // What the kind-bound foreign keys point at.
@@ -4206,4 +4217,157 @@ model PaymentSignalReview {
   @@unique([tenantId, eventId])
   @@index([tenantId, resolvedAt])
   @@map("payment_signal_reviews")
+}
+
+// ───────────────────── Documents (sprint 1 P8, docs/documents.md) ─────────────────────
+
+/// What a template prints. Sprint 2 adds HIFZ_COMPLETION and BOARD_FORM (each its own migration).
+enum DocumentKind {
+  ID_CARD
+  ADMIT_CARD
+  TC
+  TESTIMONIAL
+  MARKSHEET
+
+  @@map("document_kind")
+}
+
+/// The page a template is laid out on: CR80 (85.6 × 54 mm), A5, A4.
+enum DocumentPage {
+  CR80
+  A5
+  A4
+
+  @@map("document_page")
+}
+
+enum DocumentOrientation {
+  PORTRAIT
+  LANDSCAPE
+
+  @@map("document_orientation")
+}
+
+/// Global: Jantrik's ready layouts, per institute type (NULL = every type). Seeded by
+/// seedTemplates() from reference-data/document-presets.ts; the app reads them only. An
+/// institute copies one into document_templates and edits its copy. The layouts are validated by
+/// layoutSchema (@jantrik/shared) in document-presets.test.ts.
+model DocumentTemplatePreset {
+  id               String              @id @default(uuid(7)) @db.Uuid
+  /// e.g. id-card-landscape-bn (CHECK ^[a-z0-9-]{3,60}$).
+  key              String              @unique
+  instituteTypeKey String?             @map("institute_type_key")
+  kind             DocumentKind
+  nameBn           String              @map("name_bn")
+  nameEn           String              @map("name_en")
+  locale           Locale
+  page             DocumentPage
+  orientation      DocumentOrientation
+  sheet            Json?
+  front            Json
+  back             Json?
+  schemaVersion    Int                 @default(1) @map("schema_version") @db.SmallInt
+  /// Offered first for its kind and type.
+  isDefault        Boolean             @default(false) @map("is_default")
+  sortOrder        Int                 @default(0) @map("sort_order")
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  instituteType InstituteType? @relation(fields: [instituteTypeKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([instituteTypeKey, kind])
+  @@map("document_template_presets")
+}
+
+/// An institute's document template: a layout (front, optional back) as validated JSON, never
+/// markup. Archived, never deleted; `kind` never changes. Every save bumps `version` and writes
+/// a document_template_versions row in the same transaction (decision P8-B).
+model DocumentTemplate {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  kind            DocumentKind
+  /// 1-80 characters (CHECK).
+  name            String
+  /// Its dates and digits follow it (decision P8-N).
+  locale          Locale
+  page            DocumentPage
+  orientation     DocumentOrientation
+  /// Cards per A4 sheet; NULL on an A4 page (CHECK), at most 2 KB.
+  sheet           Json?
+  /// Objects of at most 64 KB as stored (CHECK).
+  front           Json
+  back            Json?
+  schemaVersion   Int                 @map("schema_version") @db.SmallInt
+  /// Bumped by every save; the stale-save check compares it (409 TEMPLATE_CHANGED).
+  version         Int                 @default(1)
+  /// At most one live default per kind (partial unique index).
+  isDefault       Boolean             @default(false) @map("is_default")
+  /// The preset it was copied from (no foreign key: presets may be re-keyed).
+  sourcePresetKey String?             @map("source_preset_key")
+  archivedAt      DateTime?           @map("archived_at") @db.Timestamptz(3)
+  createdById     String?             @map("created_by_id") @db.Uuid
+  updatedById     String?             @map("updated_by_id") @db.Uuid
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User?  @relation("DocumentTemplateCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  updatedBy User?  @relation("DocumentTemplateUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  versions DocumentTemplateVersion[]
+  assets   DocumentTemplateAsset[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, kind], map: "document_templates_one_default_per_kind", where: raw("(is_default AND (archived_at IS NULL))"))
+  @@index([tenantId, kind, archivedAt])
+  @@map("document_templates")
+}
+
+/// Every saved state of a template, never changed (insert-only), so a P9 document can point at
+/// the exact layout it was printed with (decision P8-B).
+model DocumentTemplateVersion {
+  tenantId      String              @map("tenant_id") @db.Uuid
+  templateId    String              @map("template_id") @db.Uuid
+  version       Int
+  locale        Locale
+  page          DocumentPage
+  orientation   DocumentOrientation
+  sheet         Json?
+  front         Json
+  back          Json?
+  schemaVersion Int                 @map("schema_version") @db.SmallInt
+  createdById   String?             @map("created_by_id") @db.Uuid
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  template  DocumentTemplate @relation(fields: [tenantId, templateId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User?            @relation("DocumentTemplateVersionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@id([tenantId, templateId, version])
+  @@map("document_template_versions")
+}
+
+/// A template's own artwork (decision P8-C): a DOCUMENT_ASSET file of this institute (kind-bound
+/// foreign key), used by one template only, kept as long as the template (no DELETE grant), so
+/// every version that names it can be printed. At most 8 per template (the service).
+model DocumentTemplateAsset {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  tenantId    String         @map("tenant_id") @db.Uuid
+  templateId  String         @map("template_id") @db.Uuid
+  fileId      String         @map("file_id") @db.Uuid
+  /// Always DOCUMENT_ASSET (CHECK): part of the foreign key.
+  fileKind    StoredFileKind @default(DOCUMENT_ASSET) @map("file_kind")
+  createdById String?        @map("created_by_id") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  template  DocumentTemplate @relation(fields: [tenantId, templateId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  file      StoredFile       @relation("DocumentTemplateAssetFile", fields: [tenantId, fileId, fileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User?            @relation("DocumentTemplateAssetCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// A file is used in one place (also the foreign key's index).
+  @@unique([tenantId, fileId, fileKind])
+  @@index([tenantId, templateId])
+  @@map("document_template_assets")
 }

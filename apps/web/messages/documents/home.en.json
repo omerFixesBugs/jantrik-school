@@ -1,0 +1,32 @@
+{
+  "home": {
+    "title": "Documents",
+    "hint": "Designs for ID cards, admit cards and certificates. Start from a ready design, then print.",
+    "printIdCards": "Print ID cards",
+    "templates": "Your designs",
+    "templatesHint": "Each kind's main design is offered first when you print.",
+    "empty": "No designs yet.",
+    "emptyHint": "Pick one of the ready designs below.",
+    "showArchived": "Show archived designs",
+    "showLive": "Back to designs in use",
+    "archivedEmpty": "No design is archived.",
+    "default": "Main design",
+    "archived": "Archived",
+    "version": "Version {version}",
+    "makeDefault": "Make main design",
+    "archive": "Archive",
+    "restore": "Restore",
+    "madeDefault": "The main design was changed.",
+    "archivedDone": "The design was archived.",
+    "restored": "The design was restored.",
+    "presets": "Start from a ready design",
+    "presetsHint": "Picking one adds a copy for your institute. The words (class, roll) are your institute's own.",
+    "usePreset": "Add this",
+    "added": "The design was added.",
+    "twoSides": "Front and back",
+    "oneSide": "One side",
+    "draftWording": "Draft wording: check it against your institute's own papers before use.",
+    "designerSoon": "An editor to move and restyle a design's parts is coming soon.",
+    "previewOf": "Sample of {name}"
+  }
+}

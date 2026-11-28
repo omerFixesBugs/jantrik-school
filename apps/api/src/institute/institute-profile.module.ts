@@ -307,5 +307,10 @@ export class InstituteProfileController {
   }
 }
 
-@Module({ controllers: [InstituteProfileController], providers: [InstituteProfileService] })
+@Module({
+  controllers: [InstituteProfileController],
+  providers: [InstituteProfileService],
+  // Documents (sprint 1 P8) print the profile's names, address and images.
+  exports: [InstituteProfileService],
+})
 export class InstituteProfileModule {}
