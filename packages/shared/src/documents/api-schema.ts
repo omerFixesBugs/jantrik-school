@@ -63,7 +63,11 @@ export const createTemplateSchema = z
   });
 export type CreateTemplateInput = z.output<typeof createTemplateSchema>;
 
-/** PUT /documents/templates/:id: the whole template with the version it was edited from. */
+/**
+ * PUT /documents/templates/:id: the whole template with the version it was edited from. Every key
+ * must be given, `sheet` and `back` as `null` for none (zod 4 treats a missing `z.unknown()`
+ * key as an error), so a client that leaves one out never drops a back side or a sheet.
+ */
 export const saveTemplateSchema = z.strictObject({
   expectedVersion: z.number().int().min(1),
   name: templateName,

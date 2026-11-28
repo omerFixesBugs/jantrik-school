@@ -306,6 +306,26 @@ describe('document templates', () => {
       expect(row.version).toBe(1);
     });
 
+    it('a save that leaves out the back or the sheet is refused, never a dropped side', async () => {
+      const t = await copyPreset(school.owner);
+      const { back: _back, ...noBack } = saveBody(t);
+      await http(h)
+        .put(`/documents/templates/${t.id}`)
+        .set(bearer(school.owner))
+        .send(noBack)
+        .expect(400);
+      const { sheet: _sheet, ...noSheet } = saveBody(t);
+      await http(h)
+        .put(`/documents/templates/${t.id}`)
+        .set(bearer(school.owner))
+        .send(noSheet)
+        .expect(400);
+      const row = await withTenant(h.prisma, school.tenantId, (tx) =>
+        tx.documentTemplate.findUniqueOrThrow({ where: { id: t.id }, select: { back: true } }),
+      );
+      expect(row.back).not.toBeNull();
+    });
+
     it('text that looks like markup is saved as plain text', async () => {
       const t = await copyPreset(school.owner);
       const markup = '<img src=x onerror=alert(1)>';

@@ -34,3 +34,13 @@ describe('template names', () => {
     expect(parsed.name).toBe('পরিচয়পত্র ২০২৬');
   });
 });
+
+describe('saving a template', () => {
+  it('needs the back and the sheet given, null for none: omitting one is refused', () => {
+    expect(saveTemplateSchema.safeParse(save()).success).toBe(true);
+    const { back: _back, ...noBack } = save();
+    expect(saveTemplateSchema.safeParse(noBack).success).toBe(false);
+    const { sheet: _sheet, ...noSheet } = save();
+    expect(saveTemplateSchema.safeParse(noSheet).success).toBe(false);
+  });
+});
