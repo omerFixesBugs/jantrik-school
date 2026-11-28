@@ -9,7 +9,7 @@ How Jantrik stores images (sprint 1 P2, decision S7). The plan with its decision
   other. The existing backups (`pg_dump`) cover the files; nothing else to back up.
 - **Only `PostgresFileStore`** (`apps/api/src/files/postgres-file-store.ts`) touches
   `stored_files` and `stored_file_usage`. Everything else uses the `FileStore` interface
-  (`file-store.ts`: `lock`, `put`, `get`, `meta`, `delete`, `usage`).
+  (`file-store.ts`: `lock`, `put`, `get`, `meta`, `metaMany`, `delete`, `usage`).
   `file-store-access.spec.ts` fails the build if other code names those tables.
 - **Moving to a bucket (R2/S3) later** is a new `FileStore` implementation plus a one-off job that
   copies each row's bytes to the bucket. Callers and routes do not change; `stored_files` keeps
@@ -46,13 +46,13 @@ decoding anything. The browser also shrinks a chosen image to 1600 px on the lon
 (`apps/web/src/lib/image-shrink.ts`: JPEG 0.85 for photos, PNG otherwise; the original when the
 browser cannot decode it or the copy is not smaller), so a phone photo is about 300 KB.
 
-| Kind              | Stored as                         | Cap    | Box       | Used by                                  |
-| ----------------- | --------------------------------- | ------ | --------- | ---------------------------------------- |
-| `STUDENT_PHOTO`   | JPEG (transparency on white)      | 200 KB | 600 × 800 | the student's page, report cards         |
-| `APPLICANT_PHOTO` | JPEG                              | 200 KB | 600 × 800 | P3 (online admission)                    |
-| `LOGO`, `SEAL`    | PNG, or WebP when a PNG won't fit | 100 KB | 512 × 512 | the institute profile                    |
-| `SIGNATURE`       | PNG                               | 100 KB | 600 × 240 | the institute profile (the head)         |
-| `DOCUMENT_ASSET`  | JPEG, PNG or WebP                 | 256 KB | —         | P8 (the document designer; no route yet) |
+| Kind              | Stored as                         | Cap    | Box       | Used by                                |
+| ----------------- | --------------------------------- | ------ | --------- | -------------------------------------- |
+| `STUDENT_PHOTO`   | JPEG (transparency on white)      | 200 KB | 600 × 800 | the student's page, report cards       |
+| `APPLICANT_PHOTO` | JPEG                              | 200 KB | 600 × 800 | P3 (online admission)                  |
+| `LOGO`, `SEAL`    | PNG, or WebP when a PNG won't fit | 100 KB | 512 × 512 | the institute profile                  |
+| `SIGNATURE`       | PNG                               | 100 KB | 600 × 240 | the institute profile (the head)       |
+| `DOCUMENT_ASSET`  | JPEG, PNG or WebP                 | 256 KB | —         | P8: a template's artwork (upload: P8b) |
 
 The caps are in `packages/shared/src/files.ts` (`FILE_LIMITS`) and again in the database
 (`stored_files_size`, `stored_files_mime`), so a bug in the code cannot store more.
@@ -88,6 +88,7 @@ Entity routes only; there is no `/files/:id`.
 | `PUT`, `DELETE /institute/profile/:slot`   | OWNER, ADMIN (`logo`, `signature`, `seal`)               |
 | `GET /institute/profile/logo`              | every member, guardians too                              |
 | `GET /institute/profile/signature`, `seal` | OWNER, ADMIN                                             |
+| `POST /documents/photos`                   | OWNER, ADMIN: up to 20 students' photos in one answer    |
 
 - A student's photo is part of the full record, as on the student's page: a teacher of another
   section, and the student list for them, get no photo (404 / `photoId: null`).
@@ -111,6 +112,14 @@ Entity routes only; there is no `/files/:id`.
   the staff route or, with `as="guardian"`, the guardian's own (the guardian's report card). Lists
   keep initials (decision F2): fifty photos would not fit the 3 s budget on slow 4G.
 - API types carry `photoId` (the stored file's id or null), never a URL.
+- **Printing many photos** (sprint 1 P8, [documents.md](documents.md)): the ID card print page
+  does not use `useAuthedImage` (one request per image, a cache of 100 that would revoke URLs
+  still on the page). It asks `POST /documents/photos` for 20 students at a time (one
+  `multipart/form-data` part per student with a photo, `Cache-Control: private, no-store`),
+  scales each photo to its printed size and keeps its own object URLs until the page closes.
+- **Artwork** (`DOCUMENT_ASSET`) is tied to its template by `document_template_assets`, a
+  kind-bound foreign key like the others ([database.md](database.md) → Documents), so it cannot
+  be deleted while the template exists. The upload route arrives with the designer (P8b).
 
 ## Backups and size
 

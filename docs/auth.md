@@ -446,6 +446,11 @@ the same request transaction:
   `/staff-attendance/…` are OWNER/ADMIN only (teachers, accountants and guardians get 403).
   Teachers see device arrival times only through the take screen and the today report of their
   own sections. Every change there is audited.
+- **Documents** (sprint 1 P8, module CORE, [documents.md](documents.md)): every `/documents/…`
+  route is OWNER/ADMIN (decision P8-E; teachers, accountants and guardians get 403). The print
+  data and the photo batch hold only the fields the template's kind may show (an ID card never the
+  birth registration number or the addresses); another institute's template or section is 404 and
+  its students are simply absent.
 
 ## Tenant-switch safety: `X-Jantrik-Tenant`
 
