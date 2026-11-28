@@ -1632,3 +1632,291 @@ test. Recorded, not changed:
 - **(e) P7a2's `settle` must compare `tran_id`:** the validation answer's `tran_id` must be the
   payment's own before anything is settled (the client refuses an answer for another `val_id`,
   P7a1-x8, and returns the answer's `tran_id` for its caller to compare).
+
+## Sprint 1, P7a2: checkout to receipt (day run 2026-11-27)
+
+Online payments, part 2 ([payments.md](payments.md)): guardians pay chosen dues in full through
+SSLCommerz's page (the fake in every test), the return and the IPN reach the database through one
+definer function under the new NOLOGIN role `jantrik_payments`, every payment is confirmed with
+SSLCommerz's validation API, and one decision table posts it or sends it to review. Stacked on
+P7a1. Built with the approved plan's recommended defaults for every decision it touches: **P7a-B**
+(the role and the definer function), **P7a-C** (documented addresses recorded and given a large
+rate budget, never enforced), **P7a-D** (`verify_sign` not checked), **P7a-E** (paid on the
+checkout day), **P7a-F** (one payment in progress per child for 60 minutes), **P7a-G** (voidable;
+the intent back to review with `VOIDED`; one live payment per intent), **P7a-H** (another
+`tran_id`'s `val_id` sends the named intent to review with no money on it), **P7a-I** (the
+`bank_tran_id` as the TrxID with its own format), **P7a-J** (the method mapping), **P7a-K** (the
+payer's fields), **P7a-L** (৳10 to ৳5 lakh), **P7a-N** (returns by POST or GET), **P7a-O** and
+**P7a-R** (validated money posted whatever happened after the checkout), **P7a-Q** (no retry of a
+failed session), **P7a-T** (P7b's statuses created now), **P7a-U** (the same receipt SMS),
+**P7a-V** (no collector in the daily closing). S22 and S23 hold as approved: anything risky or
+mismatched waits for review and is never posted automatically. Taken alone during the run (owner
+away), each the safer option:
+
+- **P7a2-x1. An amount (or any unknown key) in the checkout body is a 400**, the API's
+  validation pipe (as P7a1-x7), where the plan's test said 422. Nothing from the body is used but
+  the due ids, the amount the guardian was shown and the request id.
+- **P7a2-x2. The money facts come only with their `val_id`, and once it is set none of them
+  changes** (a CHECK and the guard trigger), stronger than the plan's "each written once": a fact
+  missing from one validation can never be filled in from another.
+- **P7a2-x3. A voided gateway payment cannot stay on its intent:** the gateway payment's deferred
+  check also runs on the void (the plan had it on insert only), so a void that skipped the hook is
+  refused by the database rather than leaving a `PAID` intent without a live payment.
+- **P7a2-x4. The payer page CHECK allows plain http only on `127.0.0.1`/`localhost`** (the fake
+  SSLCommerz of the tests and Playwright, refused in production by `SSLCOMMERZ_BASE_URL`'s rule);
+  the API's host check is unchanged.
+- **P7a2-x5. The fee module reads nothing of the payments tables:** the payments module registers
+  `FeeOnlineHooks` at start (the counter's pending dues, the guardian's `online`, a gateway
+  receipt's online part, the void). Without the module nobody can pay online and a gateway payment
+  cannot be voided. FeesModule now also exports `FeeDuesService` and `FeeMobileService` (the
+  guardian check).
+- **P7a2-x6. What SSLCommerz is sent about the payer is ASCII:** the guardian's English name as the
+  institute recorded it (else "Guardian"), the phone in local form, `noreply@jantrik.com.bd`, the
+  institute's English address (else `N/A`), city and postcode `N/A`, country Bangladesh. A Bangla
+  name is not sent (as "School fees" is sent in English, P7a1).
+- **P7a2-x7. An IPN's status stays in its fields** (its `outcome` column is empty), an IPN
+  without a well-formed `tran_id` is malformed (200 OK, nothing stored), and a RETURN row always
+  names an intent (a CHECK).
+- **P7a2-x8. The way back from the gateway is marked** (`?from=gateway` on the 303): the page then
+  never sends the guardian to the gateway again, even when the return was over its limit and the
+  payment still looks READY; it shows "confirming" and asks again.
+- **P7a2-x9. `confirm` asks the query API** when there is nothing left to validate and the intent
+  is still open (also after a made-up `val_id`), or when a signal without a `val_id` arrived after
+  the last query (a late payment); once per job, up to three rounds for signals that arrive while
+  it runs. The plan said "when there is none"; this also closes a failed return that carried a
+  `val_id` of a failed attempt.
+- **P7a2-x10. An unmatched IPN whose validated `tran_id` is one of ours** queues that intent's
+  `confirm` instead of being marked `UNMATCHED` (the money is then posted or reviewed through its
+  own intent).
+- **P7a2-x11. A `tran_id` mismatch whose `tran_id` is no intent of this institute** also marks the
+  VALIDATE event `UNMATCHED` (P7b's queue sees money with no intent), besides the named intent's
+  `TRAN_ID_MISMATCH`.
+- **P7a2-x12. A review also records the mismatches found** (an intent already in review, or a late
+  success, gets e.g. `AMOUNT_MISMATCH` next to `LATE_SUCCESS`), so the person reviewing sees them.
+- **P7a2-x13. A strange fact is stored as nothing, never fails the job:** a `store_amount` above the
+  amount, a `currency_type` over 10 characters, a `bank_tran_id` over 100 characters or with spaces
+  leave that column empty on the intent (and keep the reason it was not posted); the event keeps
+  the reported value (at most 100 printable characters).
+- **P7a2-x14. The init job fails an intent whose account was switched off meanwhile**
+  (`ONLINE_PAYMENTS_OFF`, no call to the gateway, not recorded as the account's failure).
+- **P7a2-x15. Online payments in the collections report** (by collector) are one "Online
+  (SSLCommerz)" line, so the rows still add up to the total and no guardian appears as a
+  collector; the CSV by method names every method (P7a-V carried over to the report).
+- **P7a2-x16. Signal bodies are read by the module's own reader** (a flat form of at most 16 KB,
+  read before the app's parsers); JSON, a larger body or a nested form is malformed.
+- **P7a2-x17. The listed sources** are the five addresses SSLCommerz's docs have named (sandbox
+  `103.26.139.87`, live `103.26.139.81`, `103.132.153.81`, the older sandbox `144.76.92.216`,
+  `144.76.92.241`): a listed one only gets the larger budget.
+- **P7a2-x18. The heal** also asks about a `CREATED` intent more than a minute old (nothing to
+  validate: a query finds nothing and changes nothing), once a minute per payment.
+- **P7a2-x19. `create-roles.sh` now checks `jantrik_admission` too** (it created the role but its
+  checks did not list it), with `jantrik_payments`; `restore.sh` requires both.
+- **P7a2-x20. Another guardian of the child cannot abandon a payment** (404; the plan said "the
+  payer only"); they see it, without its gateway page.
+- **P7a2-x21. The payer page must be `https://sandbox.sslcommerz.com` itself** (the review of
+  P7a1, P7a1-x18): no other `*.sslcommerz.com` host is accepted now that guardians are sent there.
+  If the owner's sandbox smoke run shows the payer page on another host, that host is added by
+  name; until then such a session fails (`BAD_RESPONSE`) and nobody is sent anywhere.
+- **P7a2-x22. `jantrik_payments` may run `app_verified_context()`:** every table's
+  `tenant_isolation` policy applies to it, and an INSERT checks both permissive policies (a SELECT
+  under `USING (true)` drops the other), so the role must be able to evaluate the verified context.
+  It returns the caller's own: in the function's empty context, none. Granted by the function's
+  owner (`SET ROLE jantrik_auth`), in the access migration; pinned in the role's privilege
+  snapshot.
+- **Recorded only:** a gateway payment's request id is its intent's id, so P7b's "apply again after
+  a void" needs a request id of its own. Playwright was not run locally (CI runs it; the
+  screenshots are its artifacts). Nothing called SSLCommerz: every test used the fake.
+
+### P7a2 after the review (round 1)
+
+No must-fix. P7a1's review round 2 was merged in first (each credentials ciphertext names its
+trigger-owned version, P7a1-x20): nothing in P7a2 builds an AAD or writes the ciphertext itself
+(every test saves credentials through the API, so through `PaymentCredentialsService`), so
+nothing else changed. Fixed, each with a failing test first, taken alone during the run (owner
+away), each the safer option:
+
+- **P7a2-x23. No per-payment count before a signal is stored.** The first fix of the validation
+  flood gave each payment a signal budget at the signal routes (10 an hour from anyone but
+  SSLCommerz, whatever the address, and 10 of SSLCommerz's own). The automated security review
+  of that fix (medium, denial of service): anyone with the `tran_id` (every guardian of the child;
+  it is in the return URL) could spend the count the payer's own browser return depends on, so the
+  honest payer's return was refused and "paid" waited for the IPN or a query. Replaced: a signal
+  is refused only by the per-address limits (and the per-institute one for unlisted IPNs), as
+  before; the payer's return is stored whatever others sent (a test sends 25 forged returns from
+  25 addresses first). The bound lives where the gateway is asked (x24).
+- **P7a2-x24. `confirm` bounds what signals make it ask SSLCommerz.** While the payment is open, at
+  most **3** new `val_id`s are validated directly **per round** (those SSLCommerz's listed
+  addresses brought first, then the oldest; each `val_id` once), and at most **10 an hour per
+  payment** for the `val_id`s anyone but SSLCommerz brought, another **10** for those its listed
+  addresses brought, so a flood never spends the real IPN's (Redis, counted in the job). The rest
+  are left to the query by `tran_id`, which is never refused and is authoritative: it lists every
+  attempt, so it answers for every signal stored before it was asked (such a `val_id` is
+  validated only if the query lists it as a successful attempt). Once the payment is closed (paid,
+  in review, failed, cancelled, expired), no `val_id` is validated directly: a new one makes the
+  job query, and only a listed one is validated (a second payment: a `DUPLICATE` event). A query
+  is recorded at the time it was asked, so a signal that arrives while SSLCommerz answers is not
+  taken as answered for. The review's probe (40 returns with made-up `val_id`s, 46 validation
+  calls) now makes at most 10 validations of made-up `val_id`s an hour per payment and at most one
+  query per job; the payer's genuine return is recorded and posted (`payments-settle`).
+- **P7a2-x25. An intent never lets go of a live payment** (`payment_intents_paid_check`, at
+  commit): a live gateway payment that names an intent must be the one that intent holds as
+  `PAID`; only the void (in the same transaction) lets it go. Before, an update could move `PAID`
+  to `NEEDS_REVIEW` with `VOIDED` and no payment while the payment stayed `ACTIVE`. Edited in the
+  P7a2 migration itself (the PR is a draft; only scratch and CI databases ran it).
+- **P7a2-x26. A fail or cancel return closes a payment only when the query lists a failed or
+  cancelled attempt** (and no successful or pending one); the signal's word when the query lists
+  it, else the gateway's. Before, a forged return with only the `tran_id` (even by GET: an
+  `<img>` link) closed a payment whose payer was still on the gateway's page whenever the query
+  found nothing yet, and the real payment then waited for review as `LATE_SUCCESS` instead of
+  getting its receipt. "Nothing found" now stays open for P7b's expiry (and the heal keeps asking).
+  The fake SSLCommerz already lists the `CANCELLED` attempt of a session cancelled on its page, so
+  the guardian's cancel still ends in "not paid" (an API test drives the fake's page through to a
+  new checkout).
+- **P7a2-x27. A `PENDING` answer settles nothing:** that `val_id` is validated again, from a later
+  signal or once the query lists it as successful. Every successful attempt the query lists is
+  validated until its money has been seen (an earlier `PENDING` or `INVALID` answer included).
+  Before, a payment first answered `PENDING` was never validated again and never posted.
+- **P7a2-x28. A gateway payment is its intent's money** (`fee_payments_gateway_check`, at commit):
+  a live gateway payment has the intent's `amount_paisa`, its `bank_tran_id` as `trx_id` and its
+  `priced_on` as `paid_on` (the app can change none of the three afterwards, on either row). The
+  review committed a ৳0.01 gateway payment for a ৳1,000 intent. P7b's "apply again" after a void
+  posts the same money (the same `bank_tran_id`, the voided payment no longer live), or changes
+  this rule in its own migration.
+- **P7a2-x29. Playwright, the cancelled payment** (CI: the test hung for 2.5 min, then 8.7 min on
+  its retry, until the job's 20-minute limit): the accountant's password login was followed at
+  once by a navigation, so the login could be cut off and `fees-search` never appeared, and
+  `fill()` had no timeout of its own (the 90 s test plus the OTP cooldown the helper waits out).
+  The retry then found the first attempt's payment still in progress (`child-online-continue`
+  instead of `child-online-open`, with no timeout either). Now the login waits for the dashboard,
+  every action and navigation in the P7a2 block fails within 30 s, and a payment an earlier
+  attempt left at the gateway is continued. Reasoned from the CI log only (Playwright cannot run
+  here: its ports are the developer's).
+
+Tests added that pass as the code stood (`payments-settle.e2e-spec.ts`): the counter taking the
+same due while `settle` posts, at once (one is posted, the other refused or in review, never
+both); one `bank_tran_id` on two payments (the second a `DUPLICATE` review); two dues with only
+the second changed (`DUES_CHANGED`); a due cancelled meanwhile (`DUES_CHANGED`); a perfect
+validation for a payment already in review, through the IPN route (recorded, never posted). The
+three-settles-at-once test now also counts the calls to `recordPayment` (one) and the receipt SMS
+(one): with the student's and the intent's locks removed from `settle` it fails (checked by hand;
+the payment count alone could not tell, as the unique index refuses the extras).
+
+Recorded, review round 1 (not changed):
+
+- **(a) An SQL injection inside the institute** (any role's request, as `jantrik_app`) can write
+  the money facts on an open intent, insert `VALIDATE` events, and choose `priced_on`,
+  `expires_at` and the payer on INSERT. This only ever blocks automatic posting (a review, a
+  `DUES_CHANGED` from a wrong snapshot, a `val_id` written once), never makes `settle` post:
+  `settle` posts only from the validation API's own answer, read under the intent's row lock, and
+  the database ties the payment to the intent (x25, x28). The same gap as every table the app
+  writes: P1-J10 (role-aware database rules later).
+- **(b) Two institutes sharing one SSLCommerz store** see each other's money as `UNMATCHED` (the
+  unmatched check validates the `val_id` with this institute's credentials: the same store says
+  VALID, and no intent of this institute has that `tran_id`). P7b must never apply such money
+  as-is: it may be another institute's.
+- **(c) Queries are not counted per payment:** `confirm` asks the query API at most once per job
+  (signals for one payment queue one job at a time), so a slow, steady flood from many addresses
+  can still make about one query per signal it sends, bounded by the per-address limits. Each
+  query lists only real attempts and posts nothing by itself.
+- **(d) After a real failed attempt**, a forged fail or cancel return can still close a payment
+  whose payer is trying again on the gateway's page (the query then lists `FAILED`); the later
+  success waits for review as `LATE_SUCCESS`. No money risk; matching the return's `val_id` to the
+  listed attempt would close that too, but whether SSLCommerz sends one on a failed return is not
+  documented (the smoke run can show it).
+
+### P7a2 after the review (round 2)
+
+No must-fix: the final review (a fresh reviewer, the whole PR) found no path that posts twice,
+posts without our own successful validation, or posts to the wrong institute, student or due.
+Fixed, each with a failing test first, taken alone during the run (owner away), each the safer
+option:
+
+- **P7a2-x30. Another payment's `val_id` brought only by signals anyone can send leaves the
+  payment open.** This narrows P7a-H for forgeable signals only. _Approved by the owner
+  (28 Nov 2026)._ Every guardian of the child has the `tran_id`, and any real `val_id` of the store
+  will do. A forged return (`GET …/return/<tranId>/success?val_id=…`, the review's probe P5) sent
+  the payment in progress to `NEEDS_REVIEW` with `TRAN_ID_MISMATCH`. The payer's genuine payment
+  was then never posted, and P7a cannot resolve reviews. Now, when every signal that brought that
+  `val_id` is a return or an IPN from an address SSLCommerz does not list:
+  - the validation is recorded as a `VALIDATE` event, marked `UNMATCHED` when no intent of the
+    institute has that `tran_id` (P7b's queue; S23 keeps it from posting);
+  - the payment stays as it is, and the payer's own validation still posts it.
+
+  From SSLCommerz's listed address, from our own query, or from both in one round: P7a-H as
+  before (review). Choices:
+  - Unlisted IPNs count as forgeable too (the reviewer named returns): anyone can post one, and
+    the attack would otherwise just move to the IPN route.
+  - Another intent's money is not marked `UNMATCHED`, as before: it posts through its own intent,
+    and P7b must not apply it here.
+
+- **P7a2-x31. UNATTEMPTED and EXPIRED, as our query lists them, close a payment only past the
+  session's lifetime.** SSLCommerz's query documents only VALID, VALIDATED, PENDING and FAILED,
+  so a real cancel may be listed as UNATTEMPTED or EXPIRED. It then stayed in "confirming" with no
+  way out, and a new checkout got 409 `PAYMENT_IN_PROGRESS`, for up to 60 minutes.
+  - **The first fix** counted them as over at once. The automated security review of it (medium)
+    pointed out that a forged return makes us ask while the payer is still on the gateway's page,
+    where UNATTEMPTED is simply true. That was round 1's finding again (x26): the payer's real
+    payment then waits for review as `LATE_SUCCESS`.
+  - **Now:** with a fail or cancel return, or an IPN that said so, they close the payment only
+    once the intent's `expires_at` has passed (an hour after the checkout, P7a-F). No shorter
+    gateway session timeout is recorded, so this is the longer, conservative value. The closing
+    word is the signal's: CANCELLED for a cancel, FAILED otherwise. FAILED and CANCELLED close
+    as before (x26). Never a signal alone, and never a validation answer (it names no `tran_id`
+    we could compare).
+  - **Before that**, "confirming" offers its payer "give up this payment", then the sheet to
+    start again, with a line that SSLCommerz shows no payment. This needs our own query, asked
+    after the last return or IPN, to list nothing paid or pending (`noLiveAttempt` on the payment
+    view). It is the payer's own abandon: anyone else gets 404 (x20).
+  - A query's statuses are recorded in a fixed order, the live ones first, so the page's reading
+    is never cut off at 40 characters.
+- **P7a2-x32. One query per payment every 10 seconds** (`pay-query:<intent>`): at most 6 a
+  minute, 360 an hour. Before (round 1's recorded note (c)), a slow flood from many addresses made
+  about one per job, and a signal promoting a job delayed by its backoff skipped the wait.
+  - A job that finds the slot taken is not refused. The same job is moved back to BullMQ's
+    delayed set until the slot frees (at most 10 s), and that is not counted as an attempt.
+  - A signal that promotes it meanwhile finds the slot still taken and asks nothing.
+  - Cost: under a flood that has spent the other validation budget, a payer's return without the
+    IPN waits up to 10 s for the next query. The IPN has a budget of its own.
+- **P7a2-x33. CI: the guardian calendar's 7.9 minutes** (`reports.spec.ts`, 1.7 s on #36). The
+  cause was the demo guardian's OTP budget, not the payments: 5 codes a phone per 15 minutes,
+  where a request the 1-minute cooldown refuses still counts (`RateLimiter.consume`).
+  - **The count** in run 46013055262: the window opened at 14:09:57 with the dashboard spec's
+    sign-in. Then fees-mobile (14:13), then P7a2's two Playwright tests: the second asked 4 s
+    after the first, was refused by the cooldown but counted, and asked again a minute later.
+    That made five.
+  - **The wait:** the calendar's sign-in at 14:17:06 was the sixth. The helper waited out the
+    window (it ended at 14:24:57; the test finished at 14:25:00).
+  - **Ruled out:** measured through the API with a payment open (a test now pins it), no guardian
+    read asks SSLCommerz or waits for a job.
+  - **Fix:** the P7a2 block signs in once, on one page shared by its two tests (serial), so the
+    demo guardian uses four codes in the window, with one spare for a retry. At the end it gives
+    up any payment a failed attempt left in progress, through the API with the page's own token
+    (no further code).
+  - **Also:** "heal on read" now queues its job after commit without the read waiting for it.
+
+Fixed without a decision of their own (each with a failing test first):
+
+- A `val_id` that SSLCommerz's listed address brought stays on that address's budget when the
+  payer's return carries it too. Before, the return's entry overwrote it, so after a flood the
+  real IPN's `val_id` waited for a query.
+- A round stops validating `val_id`s directly once a validation posts the payment or sends it to
+  review. The query's own list is still validated in full, so a second payment is a `DUPLICATE`
+  event.
+
+Tests added that pass as the code stood: a query listing a FAILED and a PENDING attempt together
+(the pending one wins: nothing closes, and "start again" is not offered). The reviewer's other
+two missing tests are the x30 tests (`TRAN_ID_MISMATCH` from an unlisted return) and the x31
+tests (UNATTEMPTED and EXPIRED, during the session and after it).
+
+Recorded, review round 2 (not changed):
+
+- **(a) x30's order:** once a forged `val_id` has been validated, a later listed IPN carrying it
+  is not validated again (its answer was final), so it does not send the payment to review. A
+  genuine IPN never carries another `tran_id`'s `val_id`; the `UNMATCHED` event is in P7b's queue.
+- **(b) "Start again" from "confirming"** may give up a payment whose money SSLCommerz had not
+  listed yet. That money then waits for review as `LATE_SUCCESS`: never lost, never posted twice
+  (S23). The page offers it only after our own query found nothing paid or pending.
+- **(c) Past `expires_at`, a payment that no signal closes stays open** until P7b expires it.
+  A new checkout is allowed by then anyway (P7a-F counts only unexpired payments).
+- **(d) Playwright was not run here** (its ports are the developer's). The CI fix is reasoned
+  from run 46013055262's timings and the OTP limits; CI shows it.

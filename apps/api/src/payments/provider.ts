@@ -1,4 +1,4 @@
-import type { GatewayTestResult, SslcommerzCredentials } from '@jantrik/shared';
+import type { GatewayTestResult, SignalField, SslcommerzCredentials } from '@jantrik/shared';
 import type { ZodType } from 'zod';
 
 /**
@@ -93,6 +93,11 @@ export interface PaymentFacts {
   risk: 'LOW' | 'HIGH';
   /** `tran_date`, read as Asia/Dhaka; shown only. */
   paidAt: Date | null;
+  /**
+   * The whitelisted fields as reported, short printable strings only (signalFields): what a
+   * VALIDATE or QUERY event stores for the person who reviews it.
+   */
+  reported: Partial<Record<SignalField, string>>;
 }
 
 export type ProviderOutcome =
@@ -116,6 +121,31 @@ export const ATTEMPT_STATUSES = [
   'OTHER',
 ] as const;
 export type AttemptStatus = (typeof ATTEMPT_STATUSES)[number];
+
+/** An attempt that is paid or may still be: nothing closes a payment while the query lists one. */
+export const LIVE_ATTEMPTS: readonly AttemptStatus[] = ['VALID', 'VALIDATED', 'PENDING'];
+/**
+ * An attempt that failed or was cancelled (P7a2-x26): with a failed or cancelled signal, our query
+ * listing one of these (and nothing live) closes an open payment.
+ */
+export const OVER_ATTEMPTS: readonly AttemptStatus[] = ['FAILED', 'CANCELLED'];
+/**
+ * A session nobody paid in, as SSLCommerz may list a cancel before any attempt or a timeout
+ * (P7a2-x31). While the session lasts UNATTEMPTED is simply true of a payer still on the gateway's
+ * page, and anyone with the tran_id can make us ask, so these close a payment only past its
+ * lifetime (the intent's expires_at); before that its payer may start again.
+ */
+export const LAPSED_ATTEMPTS: readonly AttemptStatus[] = ['UNATTEMPTED', 'EXPIRED'];
+
+/**
+ * Whether a recorded QUERY event's outcome (its statuses in ATTEMPT_STATUSES' order, or NONE)
+ * lists no paid or pending attempt (P7a2-x31).
+ */
+export function queryFoundNothingLive(outcome: string | null): boolean {
+  if (outcome === null) return false;
+  const listed = outcome.split(',');
+  return !LIVE_ATTEMPTS.some((status) => listed.includes(status));
+}
 
 /** One attempt the Transaction Query API lists for a transaction ID. */
 export interface ProviderAttempt extends PaymentFacts {
