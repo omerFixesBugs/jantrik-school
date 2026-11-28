@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type {
   DocumentTemplateDetail,
@@ -216,6 +217,47 @@ test('the owner prints ID cards from a preset: exact CR80 pages or A4 sheets, fr
     // 85.6 × 54 mm is 242.6 × 153.1 pt.
     expect(cardPdf).toMatch(/\/MediaBox\s*\[\s*0\s+0\s+24[23](\.\d+)?\s+15[23](\.\d+)?\s*\]/);
     await page.emulateMedia({ media: 'screen' });
+
+    // ── Parts (review round 2 of #41): another part starts over ──
+    // The print data is answered as part 1 or 2 of a section of 160. Part 2 holds other
+    // students (ids no real student has, each with a photo); their photo request is held, and
+    // Print must wait for it instead of carrying part 1's "ready" over.
+    const partTwoIds = new Set<string>();
+    await page.route('**/documents/id-cards/print-data', async (route) => {
+      const asked = route.request().postDataJSON() as { part?: number };
+      const response = await route.fetch({ postData: JSON.stringify({ ...asked, part: 1 }) });
+      const real = (await response.json()) as IdCardPrintData;
+      const part = asked.part ?? 1;
+      const photo = real.students.find((p) => p.photo)?.photo ?? null;
+      const students =
+        part === 1
+          ? real.students
+          : real.students.map((p) => {
+              const id = randomUUID();
+              partTwoIds.add(id);
+              return { ...p, student: { ...p.student, id }, photo };
+            });
+      await route.fulfill({ response, json: { ...real, students, total: 160, part, parts: 2 } });
+    });
+    let releasePartTwo: () => void = () => undefined;
+    const partTwoHeld = new Promise<void>((r) => (releasePartTwo = r));
+    await page.route('**/documents/photos', async (route) => {
+      const { studentIds } = route.request().postDataJSON() as { studentIds: string[] };
+      if (studentIds.some((id) => partTwoIds.has(id))) await partTwoHeld;
+      await route.continue();
+    });
+    await page.goto(url.toString());
+    await expect(page.getByTestId('print')).toBeEnabled({ timeout: 30_000 });
+    const parts = page.getByTestId('doc-print-parts');
+    await expect(parts).toBeVisible();
+    await parts.getByRole('button', { name: '১০১–১৬০' }).click();
+    await expect(page).toHaveURL(/[?&]part=2(&|$)/);
+    await expect(page.getByTestId('doc-print-status')).toContainText('ছবি প্রস্তুত হচ্ছে');
+    await expect(page.getByTestId('print')).toBeDisabled();
+    releasePartTwo();
+    await expect(page.getByTestId('print')).toBeEnabled({ timeout: 30_000 });
+    await page.unroute('**/documents/id-cards/print-data');
+    await page.unroute('**/documents/photos');
 
     // ── The test page ──
     await page.getByTestId('doc-test-page-toggle').click();
