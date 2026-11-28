@@ -81,6 +81,15 @@ export function DocumentSide({
   ];
 
   const reported = useRef<boolean | null>(null);
+  // What the fitting depends on: the faces, the layout and the printed words (not the images, so
+  // a photo arriving does not measure every text again).
+  const words = layout.elements
+    .map((e) => (e.type === 'text' ? resolveText(e.content, data, locale) : ''))
+    .join('\u0000');
+  const onFitRef = useRef(onFit);
+  useLayoutEffect(() => {
+    onFitRef.current = onFit;
+  });
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
@@ -92,9 +101,9 @@ export function DocumentSide({
     // Told once per change, so a parent that keeps the count does not render in a loop.
     if (reported.current !== overflowing) {
       reported.current = overflowing;
-      onFit?.(overflowing);
+      onFitRef.current?.(overflowing);
     }
-  });
+  }, [fontsReady, layout, words]);
 
   return (
     <div

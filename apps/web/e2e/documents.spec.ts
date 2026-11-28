@@ -132,9 +132,11 @@ test('the owner prints ID cards from a preset: exact CR80 pages or A4 sheets, fr
       await route.continue();
     });
     await page.goto('/documents/id-cards');
-    await page.getByLabel('শ্রেণি').selectOption({ label: six.nameBn });
-    await page.getByLabel('শাখা').selectOption({ label: 'ক' });
-    await expect(page.getByLabel('নকশা')).toHaveValue(template.id);
+    // The class and section are named by the institute's labels (শ্রেণি, শাখা).
+    await expect(page.getByText('শ্রেণি').first()).toBeVisible();
+    await page.locator('#id-cards-class').selectOption({ label: six.nameBn });
+    await page.locator('#id-cards-section').selectOption({ label: 'ক' });
+    await expect(page.locator('#id-cards-template')).toHaveValue(template.id);
     await expectClean(page, 'id cards (1366)');
     await page.screenshot({ path: test.info().outputPath('id-cards-bn-1366.png') });
     await page.getByTestId('id-cards-prepare').click();
