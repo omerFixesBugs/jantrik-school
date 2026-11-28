@@ -78,6 +78,9 @@ describe('schema safety net', () => {
         'admission_counters',
         'promotion_runs',
         'promotion_run_students',
+        'notices',
+        'notice_targets',
+        'notice_reads',
       ]),
     );
     expect(tables.length).toBeGreaterThanOrEqual(18);
