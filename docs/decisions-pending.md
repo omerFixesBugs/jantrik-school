@@ -1164,3 +1164,53 @@ Decided alone:
   and is covered by the existing device-register tests; no separate leaver test there.
 - **P5-a23. "In use" readers** (`AttendanceUsage`, `ExamUsage`, `FeeUsage`) live in their modules,
   each a module with no imports, so students reads them without a cycle.
+
+### P5b: the wizard, copies and dues markers (stacked PR)
+
+Built in `feature/sprint-1-p5b-promotion-wizard` (on top of P5a). Decided alone:
+
+- **P5-b1. Teacher copy:** "class teachers" copies every section teacher of a section (the class
+  teacher and the others), keeping the class-teacher flag unless the new section already has one.
+  Staff counted: ACTIVE OWNER, ADMIN, TEACHER or ACCOUNTANT memberships.
+- **P5-b2. Concession copy** also skips students who left (only ACTIVE students enrolled in the new
+  year), and one already on that head in the new year, ended or not.
+- **P5-b3. Term copy** matches existing terms by Bangla name (the table's unique key).
+- **P5-b4. The leavers report** sums every open due of every year (not only earlier years), with
+  fines up to today, and lists each student's latest enrolment.
+- **P5-b5. Phones (P5-Q):** the decision grid stacks each row's controls instead of a sheet per row
+  (one layout for every width; checked at 390 px in Playwright).
+- **P5-b6. The wizard never switches the year by itself**, and its Playwright spec does not switch
+  either (the specs after it live in the seeded current year).
+
+After the review (round 1), decided alone:
+
+- **P5-b7. Teacher copy uses the assignment paths' rule:** an ACTIVE OWNER, ADMIN or TEACHER
+  membership and a staff profile (P5-b1 counted accountants and skipped the profile check).
+- **P5-b8. Fee copies only go forward in time** (`422 YEAR_ORDER` when the target year does not
+  start after the source year). Two concession copies at once never double a concession (the
+  second skips what the first made); the audit row lists the copied student and head pairs, the
+  term copy the copied term names.
+- **P5-b9. A concession that ends after the new year's first day is copied with its end date**
+  (and who ended it, and why); one ending on or before that day is not copied (it does not run in
+  the new year).
+- **P5-b10. The run page's "leaves" defaults the date to the old year's last day.**
+
+After the review (round 2), decided alone:
+
+- **P5-b11. A copied concession that ends in the new year keeps who ended it and why** (the
+  original's `ended_by`/`ended_reason`): the end date was their decision; the copy's own audit
+  row names the admin who copied it.
+- **P5-b12. Terms and concessions copy only from the year just before the target** (`422
+YEAR_ORDER`); amounts from any earlier year (they carry no dates). The wizard copies from the
+  new year's previous year.
+- **P5-b13. Concession copies into one year take turns** (an advisory lock per target year):
+  only open concessions are unique, so two copies at once could each add an ended one. No test
+  forces the race.
+- **P5-b14. The teacher copy follows each assignment path's own rule** (instead of making the
+  section-teacher route stricter): a section teacher needs an ACTIVE OWNER, ADMIN or TEACHER
+  membership, legacy teachers without a staff profile included, as
+  `PUT /attendance/sections/:id/teachers` allows and its tests rely on; a subject teacher also a
+  staff profile, as the exams setup requires. P5-b7's single rule (profile for both) dropped
+  legacy class teachers.
+- **P5-b15. The run page lets a stopped run be fixed** (APPLYING with an error): rows edited,
+  refreshed, the run deleted when nothing is applied; the API refuses while a retry is queued.
