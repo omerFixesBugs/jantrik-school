@@ -62,7 +62,8 @@ test('the owner publishes a staff notice; the teacher reads it and the badge goe
   ).toHaveCount(0);
 
   // The dashboard's notices card on a phone: each row is one tap target, at least 44 px tall
-  // (docs/design.md → touch floor), at 390 and 360 px, in Bangla and English.
+  // (docs/design.md → touch floor), at 390 and 360 px, in Bangla and English. Before the rows took
+  // --touch-min they measured 44 px in Bangla and 40.8 px in English (CI, 29 Nov 2026).
   const heights: Record<string, number> = {};
   for (const locale of ['bn', 'en'] as const) {
     if (locale === 'en') {
