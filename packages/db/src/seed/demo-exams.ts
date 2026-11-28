@@ -200,24 +200,14 @@ export async function seedShaplaExams(tx: TenantTx, ctx: ExamSeedContext): Promi
   }
 }
 
-/**
- * Alo coaching (step 10): Maths and Physics get parts (MCQ 25 + written 25), and a published
- * MARKS-mode model test for the SSC batch where Sakib and Nusrat tie on marks (the lower roll
- * takes the higher place).
- */
-export async function seedAloExams(tx: TenantTx, ctx: ExamSeedContext): Promise<void> {
-  const { tenantId } = ctx;
-  const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
-  const class10 = await tx.classLevel.findFirstOrThrow({ where: { code: 'CLASS_10' } });
-  const subjects = await tx.subject.findMany({
-    where: { classLevelId: class10.id, code: { in: ['MATH', 'PHY'] } },
-  });
-  for (const s of subjects) {
+/** A coaching subject's two parts: MCQ 25 and written 25, each passed at 8. */
+async function mcqAndWritten(tx: TenantTx, tenantId: string, subjectIds: string[]): Promise<void> {
+  for (const subjectId of subjectIds) {
     await tx.subjectComponent.createMany({
       data: [
         {
           tenantId,
-          subjectId: s.id,
+          subjectId,
           key: 'MCQ',
           kind: 'MCQ',
           nameBn: 'বহুনির্বাচনি',
@@ -228,7 +218,7 @@ export async function seedAloExams(tx: TenantTx, ctx: ExamSeedContext): Promise<
         },
         {
           tenantId,
-          subjectId: s.id,
+          subjectId,
           key: 'WRITTEN',
           kind: 'WRITTEN',
           nameBn: 'লিখিত',
@@ -240,6 +230,30 @@ export async function seedAloExams(tx: TenantTx, ctx: ExamSeedContext): Promise<
       ],
     });
   }
+}
+
+/**
+ * Alo coaching (step 10): Maths and Physics get parts (MCQ 25 + written 25), and a published
+ * MARKS-mode model test for the SSC batch where Sakib and Nusrat tie on marks (the lower roll
+ * takes the higher place).
+ *
+ * HSC 1st year (sprint 1 P5): Physics, Chemistry and English get the same parts, and the batch's
+ * annual exam (October) is published in marks mode, so the batch is ready for a promotion run
+ * (docs/promotion.md: the latest published annual exam gives the results). Mahmudul fails Physics
+ * MCQ (6 of 25), so the run keeps him back by default; the other three pass.
+ */
+export async function seedAloExams(tx: TenantTx, ctx: ExamSeedContext): Promise<void> {
+  const { tenantId } = ctx;
+  const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+  const class10 = await tx.classLevel.findFirstOrThrow({ where: { code: 'CLASS_10' } });
+  const subjects = await tx.subject.findMany({
+    where: { classLevelId: class10.id, code: { in: ['MATH', 'PHY'] } },
+  });
+  await mcqAndWritten(
+    tx,
+    tenantId,
+    subjects.map((s) => s.id),
+  );
   const test = await createExam(tx, ctx, {
     academicYearId: year.id,
     kind: 'MODEL_TEST',
@@ -255,6 +269,41 @@ export async function seedAloExams(tx: TenantTx, ctx: ExamSeedContext): Promise<
     leaveEmpty: [],
   });
   for (const examClassId of test.examClassIds) await publish(tx, ctx, examClassId);
+
+  const hsc1 = await tx.classLevel.findFirstOrThrow({ where: { code: 'HSC_1' } });
+  const hscSubjects = await tx.subject.findMany({
+    where: { classLevelId: hsc1.id, code: { in: ['PHY', 'CHEM', 'ENG'] } },
+  });
+  await mcqAndWritten(
+    tx,
+    tenantId,
+    hscSubjects.map((s) => s.id),
+  );
+  const shares: Record<string, number> = {
+    'Imran Khan': 0.8,
+    'Tanjila Akter': 0.9,
+    'Sumi Roy': 0.72,
+  };
+  const annual = await createExam(tx, ctx, {
+    academicYearId: year.id,
+    kind: 'ANNUAL',
+    nameBn: 'বার্ষিক পরীক্ষা ২০২৬',
+    nameEn: 'Annual exam 2026',
+    startsOn: '2026-10-03',
+    endsOn: '2026-10-06',
+    resultMode: 'MARKS',
+    classLevelIds: [hsc1.id],
+    subjectIds: hscSubjects.map((s) => s.id),
+    lockedBy: ctx.userIdByPhone.get(phone('01511000001'))!,
+    score: (st, subject, part) =>
+      st.nameEn === 'Mahmudul Hasan'
+        ? subject === 'PHY' && part === 'MCQ'
+          ? 6 / 25
+          : 0.62
+        : (shares[st.nameEn ?? ''] ?? 0.7),
+    leaveEmpty: [],
+  });
+  for (const examClassId of annual.examClassIds) await publish(tx, ctx, examClassId);
 }
 
 // ─────────────────────────── Helpers ───────────────────────────

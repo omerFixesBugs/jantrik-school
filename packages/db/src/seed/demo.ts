@@ -10,9 +10,14 @@ import { hash } from '@node-rs/argon2';
 import { withContext, withTenant, type TenantTx } from '../tenancy/context.js';
 import { provisionTenant } from '../tenancy/provision.js';
 import { findOrCreateUser } from '../tenancy/users.js';
+import { seedAloAdmission } from './demo-admission.js';
+import type { DemoContext } from './demo-common.js';
 import { seedDemoDevices } from './demo-devices.js';
 import { seedAloExams, seedShaplaExams, type ExamSeedContext } from './demo-exams.js';
 import { seedDemoFees } from './demo-fees.js';
+import { seedAloNotices, seedShaplaNotices } from './demo-notices.js';
+import { seedDemoOnlinePayments } from './demo-payments.js';
+import { seedAloNextYear } from './demo-promotion.js';
 import { seedPastAttendance } from './past-attendance.js';
 
 // Two demo tenants for local development. Created through provisionTenant() as the app role,
@@ -80,6 +85,15 @@ interface DemoTenant {
   exams?: (tx: TenantTx, ctx: ExamSeedContext) => Promise<void>;
   /** Two devices, device IDs and a month of staff attendance: docs/demo-accounts.md. */
   devices?: boolean;
+  /**
+   * The next academic year, ready for a promotion run (docs/promotion.md), and an open
+   * admission cycle for it with a test and a published merit list (docs/admission.md).
+   */
+  nextYear?: boolean;
+  /** Notices, and an SMS broadcast that was never sent: docs/notices.md. */
+  notices?: (tx: TenantTx, ctx: DemoContext) => Promise<{ notices: number; broadcasts?: number }>;
+  /** Online payments in the review queue (needs `fees`): docs/payments.md. */
+  onlinePayments?: boolean;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -176,6 +190,8 @@ const DEMO_TENANTS: DemoTenant[] = [
     fees: true,
     exams: seedShaplaExams,
     devices: true,
+    notices: seedShaplaNotices,
+    onlinePayments: true,
     sectionTeachers: [
       { phone: '01711000002', section: 'CLASS_6/ক', classTeacher: true },
       { phone: '01911000999', section: 'CLASS_9/ক', classTeacher: true },
@@ -265,6 +281,8 @@ const DEMO_TENANTS: DemoTenant[] = [
     name: 'আলো কোচিং সেন্টার',
     instituteTypeKey: 'COACHING',
     exams: seedAloExams,
+    nextYear: true,
+    notices: seedAloNotices,
     studentCode: { prefix: 'ALO', pattern: '{PREFIX}-{YY}-{NNN}' },
     shifts: [],
     sections: [
@@ -330,6 +348,57 @@ const DEMO_TENANTS: DemoTenant[] = [
           { nameBn: 'আনোয়ার খান', nameEn: 'Anwar Khan', phone: '01411000601', relation: 'FATHER' },
         ],
       },
+      // The rest of the HSC batch (promotion demo: their annual exam is published).
+      {
+        code: 'ALO-26-004',
+        nameBn: 'তানজিলা আক্তার',
+        nameEn: 'Tanjila Akter',
+        gender: 'FEMALE',
+        dob: '2009-04-18',
+        classLevel: 'HSC_1',
+        section: 'HSC Batch 1',
+        roll: 2,
+        guardians: [
+          {
+            nameBn: 'রোকসানা আক্তার',
+            nameEn: 'Roksana Akter',
+            phone: '01411000602',
+            relation: 'MOTHER',
+          },
+        ],
+      },
+      {
+        code: 'ALO-26-005',
+        nameBn: 'মাহমুদুল হাসান',
+        nameEn: 'Mahmudul Hasan',
+        gender: 'MALE',
+        dob: '2008-12-05',
+        classLevel: 'HSC_1',
+        section: 'HSC Batch 1',
+        roll: 3,
+        guardians: [
+          {
+            nameBn: 'আব্দুর রহিম',
+            nameEn: 'Abdur Rahim',
+            phone: '01411000603',
+            relation: 'FATHER',
+          },
+        ],
+      },
+      {
+        code: 'ALO-26-006',
+        nameBn: 'সুমি রায়',
+        nameEn: 'Sumi Roy',
+        gender: 'FEMALE',
+        dob: '2009-06-30',
+        classLevel: 'HSC_1',
+        section: 'HSC Batch 1',
+        roll: 4,
+        religion: 'HINDUISM',
+        guardians: [
+          { nameBn: 'বিমল রায়', nameEn: 'Bimal Roy', phone: '01411000604', relation: 'FATHER' },
+        ],
+      },
     ],
   },
 ];
@@ -343,6 +412,8 @@ interface SeededUsers {
   sessions: number;
   /** Device punches, inserted afterwards as the owner role (the app role never inserts them). */
   punches: Prisma.DevicePunchCreateManyInput[];
+  /** What the new modules' demo data added, for the log. */
+  notes: string[];
 }
 
 async function seedTenantData(
@@ -509,6 +580,22 @@ async function seedTenantData(
     await seedDemoFees(tx, tenantId, staffUserIds[owner]!);
   }
   if (def.exams) await def.exams(tx, { tenantId, userIdByPhone });
+  // Sprint 1's modules (admission, promotion, notices, online payments): docs/demo-accounts.md.
+  const ctx: DemoContext = { tenantId, userIdByPhone };
+  const notes: string[] = [];
+  if (def.nextYear) {
+    const { yearId } = await seedAloNextYear(tx, ctx);
+    const { applications } = await seedAloAdmission(tx, ctx, yearId);
+    notes.push(`the next year with its batches, an admission cycle (${applications} applications)`);
+  }
+  if (def.notices) {
+    const { notices, broadcasts } = await def.notices(tx, ctx);
+    notes.push(`${notices} notices${broadcasts ? `, ${broadcasts} broadcast draft` : ''}`);
+  }
+  if (def.onlinePayments) {
+    const { intents, items } = await seedDemoOnlinePayments(tx, ctx);
+    notes.push(`${intents} online payments and ${items} money item to review`);
+  }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
         tenantId,
@@ -519,7 +606,7 @@ async function seedTenantData(
         })),
       })
     : [];
-  return { staffUserIds, namesBn, sessions, punches };
+  return { staffUserIds, namesBn, sessions, punches, notes };
 }
 
 /**
@@ -550,7 +637,7 @@ export async function seedDemo(app: PrismaClient, owner: PrismaClient): Promise<
       }
       throw error;
     }
-    const { staffUserIds, namesBn, sessions, punches } = await withTenant(
+    const { staffUserIds, namesBn, sessions, punches, notes } = await withTenant(
       app,
       tenantId,
       (tx) => seedTenantData(tx, tenantId, def),
@@ -576,8 +663,9 @@ export async function seedDemo(app: PrismaClient, owner: PrismaClient): Promise<
       );
     }
     const devices = def.devices ? `, 2 devices, ${punches.length} staff punches` : '';
+    const extra = notes.map((n) => `, ${n}`).join('');
     console.log(
-      `  ${def.slug}: created (${def.students.length} students, ${sessions} past registers${devices})`,
+      `  ${def.slug}: created (${def.students.length} students, ${sessions} past registers${devices}${extra})`,
     );
   }
 }

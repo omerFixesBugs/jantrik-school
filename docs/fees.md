@@ -256,4 +256,6 @@ set on the attendance settings page for now: design-backlog.md). Fixed Bangla te
 
 `pnpm db:seed` sets up Shapla (see [demo-accounts.md](demo-accounts.md) → Fees): an admin, an
 accountant, a teacher who collects fees, four heads, amounts, terms, a sibling suggestion, a half
-free studentship and the institute's numbers. Alo has FEES on with nothing set up.
+free studentship and the institute's numbers, plus an SSLCommerz account not set up and online
+payments waiting in the review queue (demo-accounts.md → Online payments). Alo has FEES on with
+nothing set up.

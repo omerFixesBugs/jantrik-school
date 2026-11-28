@@ -4,6 +4,10 @@
 refuses `NODE_ENV=production`. Every password below is `Jantrik@2026`. OTP codes are printed in
 the API log (`SMS_PROVIDER=console`).
 
+`pnpm db:seed` skips an institute that already exists, so demo data added to the seed later (such
+as the admission, promotion, notice and online payment data below) reaches an existing local
+database only through `pnpm db:reset`, which drops it first (README → Resetting the dev database).
+
 ## Institutes
 
 | Who             | Phone         | Login           | Institute                                                                         |
@@ -48,7 +52,8 @@ dues from the month two months before the seed date (within 2026); a 50 % siblin
 tuition (Tasnim and Tahmid are **suggested**, not confirmed: confirm them under Fees → Setup →
 Siblings); a half free studentship for Arpita; bKash `01711000901` and Nagad `01711000902` as the
 institute's numbers. Dues appear when a student's fees are first opened (or after the nightly
-run). Demo students count as admitted on 1 January 2026 (the start of the demo year), so
+run); the seed makes them only for the three children whose online payments wait for review
+(below). Demo students count as admitted on 1 January 2026 (the start of the demo year), so
 they owe from the start month and no admission fee; a student admitted now pays it. Alo has FEES switched on but nothing set up (the empty states).
 
 ## Exams (step 10)
@@ -63,6 +68,9 @@ they owe from the start month and no admission fee; a student admitted now pays 
     **9 ক English** (Sharmin), left empty to try marks entry; seated in both rooms.
 - **Alo:** Maths and Physics have parts (MCQ 25 + written 25); **Model test 1** is published in
   marks mode, with Sakib and Nusrat tied on marks (the lower roll takes the higher place).
+  HSC 1st year's Physics, Chemistry and English have the same parts, and its **Annual exam 2026**
+  (3–6 October) is published in marks mode: Tanjila first, Imran, Sumi, and Mahmudul fails Physics
+  MCQ (6 of 25). It is what makes the batch ready for promotion (below).
 
 ## Devices (step 11)
 
@@ -122,3 +130,69 @@ punches). The register is written within a minute of the cutoff; with the absent
 on, they show in the `pnpm dev` console after the correction delay. The device closes a register
 by itself only until an hour after the cutoff (13:00 at the latest for this section); later, or
 while it is held back, an owner or admin can **Take from the device** on the today page.
+
+## Sprint 1 modules: where the demo data is
+
+Admission and promotion are at **Alo**: the end-to-end suite makes its own admission cycles and
+creates the next year at Shapla, so seeded ones there would change what it finds. Notices are at
+both; the broadcast and the online payments at Shapla (Alo has no fee setup). Nothing here sends an
+SMS, queues a job or asks SSLCommerz.
+
+### Admission (Alo, sign in as `01511000001`)
+
+**ভর্তি ২০২৭: নতুন ব্যাচ** (Admission 2027: new batches): **open**, for the 2027 session, with the
+admission test; the form takes applications from 1 October to 31 December 2026
+(`/apply/alo-coaching`). Fifteen applications, numbered `2027-0001` to `2027-0015` (the counter
+goes on from 15), online and walk-ins, with guardians' phones `01555000101`–`01555000115`:
+
+- **HSC 1st year** (4 seats, closed to new applications): the test was on Saturday 17 October
+  (full marks 100, pass 40), rolls 1–9, scores entered, and the **merit list published** (version
+  1, 19 October; the result SMS not sent yet). Selected: Farzana (1st), Nadia and Abir (81 each:
+  the older first), Rakibul; waitlisted: Tania (1), Shuvo (2); rejected by the test: Imrul (not
+  selected), Mehjabin (below the pass marks), Siam (absent). Before the rolls the office rejected
+  Junayed (no SSC marksheet) and Mousumi withdrew. Approving a selected applicant makes the student
+  in 2027's HSC Batch 1; "move up" needs a seat freed first (withdraw a selected one).
+- **Class 10 (SSC)**: still open; the test is on Saturday 12 December (full marks 50, pass 20).
+  Two applications submitted, two shortlisted, no rolls yet: issue them on the test page.
+
+### Promotion and the new year (Alo)
+
+- **2027** exists (not current) with Alo's batches copied (SSC Batch A in Class 10, HSC Batch 1 in
+  HSC 1st year), plus HSC Batch 1 in HSC 2nd year. No run is made and the current year stays 2026.
+- **HSC 1st year is ready for a run** (Setup → Promotion and the new year): its annual exam is
+  published, so the run orders by merit and its defaults come from the results: Tanjila, Imran and
+  Sumi are promoted into HSC 2nd year, HSC Batch 1; Mahmudul (failed) repeats HSC 1st year, HSC
+  Batch 1. Alo has four HSC students: Imran (`ALO-26-003`), Tanjila (`ALO-26-004`), Mahmudul
+  (`ALO-26-005`) and Sumi (`ALO-26-006`).
+- Class 10 has no annual exam: its run promotes everyone "with no result" into HSC 1st year
+  without a batch, and the switch check names it.
+
+### Notices and broadcasts
+
+- **Shapla** (Notices → Manage), one in each state: a guardians' notice for **নবম শ্রেণি** (the
+  parents' meeting on the first Saturday five days after the seed date, on the board until then);
+  a **draft** (winter holidays); **scheduled** (the sports day, three days after the seed by the
+  real clock, pinned); **expired** (the half-yearly routine, May–June); **withdrawn** (a teachers'
+  workshop, with the reason). No seeded notice is on a staff member's board.
+- **Alo**: the Model test 2 routine for everyone (pinned) and an HSC 1st year guardians' meeting,
+  both on the board.
+- **Broadcast** (Shapla, Broadcasts): a **draft** to class 9's primary guardians, made from the
+  meeting notice (2 SMS each). Never previewed, scheduled or sent: no job and no SMS row.
+
+### Online payments (Shapla, Fees → Online payments → to check)
+
+The SSLCommerz account exists but is not set up (no store, off). Four items wait in the review
+queue (the dashboard's "to check" tile and the fees tab count show them), with made-up gateway
+references (`DEMO-VAL-…`, `DEMO-BANK-…`, `DEMO-SESSION-…`, and `DEMSEED` in our `tran_id`); their
+dues (tuition of the oldest months, with the late fine) are generated by the seed:
+
+- **Sabbir** (`SHS-2026-0109`, 6 ক roll 9), card, in full, **risky** (risk level 1);
+- **Maria** (`SHS-2026-0108`, roll 8), bKash for two months, **৳100 less** than asked
+  (amount mismatch);
+- **Fariha** (`SHS-2026-0110`, roll 10), cancelled on the gateway and closed, then paid by Nagad
+  minutes later (**late success**);
+- a **money item**: ৳500 by bKash that no checkout of ours made (unmatched): refund it outside.
+
+Each payment's guardian (`01811000708`–`01811000710`) is its payer. As OWNER or ADMIN, apply a
+payment to dues or record it as refunded outside (the money item: refunded outside only; all four
+hold money, so none can be dismissed). "Check with SSLCommerz" needs the store set up first.
