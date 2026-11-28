@@ -220,28 +220,31 @@ test('the owner prints ID cards from a preset: exact CR80 pages or A4 sheets, fr
 
     // ── Parts (review round 2 of #41): another part starts over ──
     // The print data is answered as part 1 or 2 of a section of 160. Part 2 holds other
-    // students (ids no real student has, each with a photo); their photo request is held, and
-    // Print must wait for it instead of carrying part 1's "ready" over.
+    // students (ids no real student has, each with a photo of its own); their photo request is
+    // held, and Print must wait for it instead of carrying part 1's "ready" over.
     const partTwoIds = new Set<string>();
     await page.route('**/documents/id-cards/print-data', async (route) => {
       const asked = route.request().postDataJSON() as { part?: number };
       const response = await route.fetch({ postData: JSON.stringify({ ...asked, part: 1 }) });
       const real = (await response.json()) as IdCardPrintData;
       const part = asked.part ?? 1;
-      const photo = real.students.find((p) => p.photo)?.photo ?? null;
       const students =
         part === 1
           ? real.students
           : real.students.map((p) => {
               const id = randomUUID();
               partTwoIds.add(id);
+              // A photo the page has not decoded yet (the page keeps part 1's for going back).
+              const photo = { fileId: randomUUID(), sha256: id.replace(/-/g, '').padEnd(64, '0') };
               return { ...p, student: { ...p.student, id }, photo };
             });
       await route.fulfill({ response, json: { ...real, students, total: 160, part, parts: 2 } });
     });
     let releasePartTwo: () => void = () => undefined;
     const partTwoHeld = new Promise<void>((r) => (releasePartTwo = r));
+    let photoRequests = 0;
     await page.route('**/documents/photos', async (route) => {
+      photoRequests++;
       const { studentIds } = route.request().postDataJSON() as { studentIds: string[] };
       if (studentIds.some((id) => partTwoIds.has(id))) await partTwoHeld;
       await route.continue();
@@ -256,6 +259,15 @@ test('the owner prints ID cards from a preset: exact CR80 pages or A4 sheets, fr
     await expect(page.getByTestId('print')).toBeDisabled();
     releasePartTwo();
     await expect(page.getByTestId('print')).toBeEnabled({ timeout: 30_000 });
+    // Back to part 1: its photos are the page's already, so nothing is fetched again.
+    const asked = photoRequests;
+    await parts.getByRole('button', { name: '১–১০০' }).click();
+    await expect(page).toHaveURL(/[?&]part=1(&|$)/);
+    await expect(page.getByTestId('print')).toBeEnabled({ timeout: 30_000 });
+    await expect(
+      page.locator(`[data-side="front"][data-student="${withPhoto}"] img`),
+    ).toHaveAttribute('src', /^blob:/);
+    expect(photoRequests).toBe(asked);
     await page.unroute('**/documents/id-cards/print-data');
     await page.unroute('**/documents/photos');
 

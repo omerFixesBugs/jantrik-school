@@ -30,6 +30,7 @@ import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { documentKeys, useDocumentError, useFitZoom } from '@/lib/documents/api';
 import { partRanges } from '@/lib/documents/fit';
+import { ImageCache } from '@/lib/documents/image-cache';
 import { usedFaces } from '@/lib/documents/print-assets';
 import { usePrintAssets } from '@/lib/documents/use-print-assets';
 import { useLabel } from '@/lib/hooks';
@@ -73,11 +74,15 @@ export default function IdCardPrintPage() {
   // loaded, no fonts waited for and no overflow counted. A change of search params alone keeps a
   // page mounted in the App Router, so the key does it (review round 2 of #41).
   const print = ['template', 'section', 'part'].map((k) => params.get(k) ?? '').join('|');
-  return <PrintBody key={print} />;
+  // The images decoded so far, for every part: a part opened again fetches nothing; all are
+  // revoked when the page closes.
+  const [cache] = useState(() => new ImageCache());
+  useEffect(() => () => cache.clear(), [cache]);
+  return <PrintBody key={print} cache={cache} />;
 }
 
 /** One print: its data, its images, its fonts, its overflow, its toolbar and its pages. */
-function PrintBody() {
+function PrintBody({ cache }: { cache: ImageCache }) {
   const t = useTranslations('documents.print');
   const locale = useLocale() as Locale;
   const label = useLabel();
@@ -111,7 +116,7 @@ function PrintBody() {
     refetchOnWindowFocus: false,
   });
   const data = print.data;
-  const assets = usePrintAssets(data);
+  const assets = usePrintAssets(data, cache);
 
   const [fontsReady, setFontsReady] = useState(false);
   useEffect(() => {
