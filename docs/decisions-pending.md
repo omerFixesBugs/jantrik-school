@@ -1920,3 +1920,295 @@ Recorded, review round 2 (not changed):
   A new checkout is allowed by then anyway (P7a-F counts only unexpired payments).
 - **(d) Playwright was not run here** (its ports are the developer's). The CI fix is reasoned
   from run 46013055262's timings and the OTP limits; CI shows it.
+
+## Sprint 1, P7b: reconciliation and review queue (day run 2026-11-27)
+
+Online payments, part 3 ([payments.md](payments.md)): SSLCommerz is asked about every online
+payment by our `tran_id` at +5 min, +30 min, +2 h and +25 h (and once more at +7 days for one still
+pending), healed after a Redis loss by a sweep, the nightly fee run and heal on read; the review
+queue where an OWNER or ADMIN applies the money to chosen dues, records it as refunded outside the
+app, or dismisses what holds no money; online money in the daily closing, a report and the
+dashboard. Stacked on P7a2. S22 and S23 hold as approved: nothing in P7b posts money without a
+person deciding, except a reconciliation that finds a payment passing every check, exactly as an
+IPN would (through `confirm` and `settle`). Built with the plan's recommended default for every one
+of **P7b-A to P7b-O**: A (a query answer only finds `val_id`s; the validation API decides), B (the
+sweep, the nightly per-institute re-queue, heal on read), C (`payment_signal_reviews`), D (OWNER
+and ADMIN decide; ACCOUNTANT reads and checks), E (money ends only applied or refunded outside; a
+remainder recorded as refunded in the same action; dismiss only without money, after a fresh
+check), F (the receipt dated the day SSLCommerz took the money), G (`CURRENCY_MISMATCH` refunded
+only), H (money items never applied), I (refunds outside the app), J (posted payments asked only at
++25 h), K (`EXPIRED` at +25 h, one more query at +7 days), L (the online line in the
+whole-institute closing only), M (the dashboard count and a tab badge, no SMS), N (no undo of
+"refunded outside"), O (events kept for ever). Taken alone during the run (owner away), each the
+safer option:
+
+- **P7b-x1. Only a person's decision moves an intent out of review, in the database**
+  (`payment_intents_resolution_guard`): the plan had the decision columns written only in that
+  move; the trigger also refuses the move without a decision, so no job can ever post or close an
+  item in review (S23).
+- **P7b-x2. Back in review, the decision is cleared from the row by the same trigger** (a void of
+  an applied payment, a success after a dismissal); P7a's `settle` and void hook are unchanged, and
+  the audit log keeps the earlier decision.
+- **P7b-x3. "Money" is a validated `val_id`:** money whose amount SSLCommerz did not report as a
+  well-formed amount (P7a2-x13) can be refunded outside (its amount stays unknown, NULL) but never
+  applied (422 `AMOUNT_UNKNOWN`) or dismissed. Apply is also refused when the `bank_tran_id` is not
+  a usable TrxID (422 `TRX_ID_UNUSABLE`), or when that bank transaction is already a live payment
+  (409 `TRX_ID_USED`, so a duplicate is never posted twice), or when it is more than the money (422
+  `AMOUNT_EXCEEDS_MONEY`).
+- **P7b-x4. A money item (UNMATCHED or DUPLICATE) is dismissed only as a repeat record** of money
+  held elsewhere (an intent holds the same `val_id`, or another item records it and was not itself
+  dismissed), else 422 `HAS_MONEY`; the plan's table offered "dismiss" for every money item, but
+  each one is validated money and P7b-E says money is never dismissed. A deferred trigger checks the
+  same at commit. With one SSLCommerz store shared by two institutes, each would see the other's
+  money as UNMATCHED: here it can only be recorded as refunded outside (never applied, P7b-H).
+- **P7b-x5. Every decision needs a note** (3 to 500 characters), apply included, and there is one
+  note per decision: apply's `refundOutside` carries only the reference, and the note also says how
+  the rest was given back (the plan had a second note for the refund).
+- **P7b-x6. A live gateway payment and its `PAID` intent are matched in the database** (TrxID,
+  amount, day), at commit and from both sides: `fee_payments_gateway_check` is redefined in P7b's
+  migration (with the P7a2 review's match as the coordinator described it: settle's payments carry
+  the intent's amount on its checkout day) and adds applied payments (the applied amount, on a day
+  from the checkout day to the day recorded); `payment_intents_payment_match` checks the same when
+  an intent changes. **Merge point:** P7a2's own fix to that function lands in its migration
+  `20261117510100`; P7b's `20261117520000` redefines it afterwards, so the merge must keep the
+  stricter union of both (P7b's applied branch included).
+- **P7b-x7. Security review of P7b, finding 1 (write skew):** two dismissals of the two records of
+  one payment at once could each see the other standing. The commit-time check now takes an
+  advisory lock on `(institute, val_id)` before it reads, and the API takes the same lock before it
+  inserts; a two-connection test shows one wins.
+- **P7b-x8. Security review of P7b, finding 2 (the match from the intent's side):** the deferred
+  `payment_intents_payment_match` (above), and the guard requires `PAID` → `NEEDS_REVIEW` to drop
+  the payment and `NEEDS_REVIEW` → `PAID` to bring a new one (the CHECKs already implied both; the
+  trigger says so first).
+- **P7b-x9. Reconciliation's due times are counted from the intent's creation** (the plan said
+  "after init"; the init job follows within seconds), so the sweep, the nightly run and the heal
+  compute the same times from the row.
+- **P7b-x10. Reconciliation validates only what the query lists** as VALID or VALIDATED whose
+  `val_id` is not decided (a `VALIDATE` event saying VALID or VALIDATED; one that said PENDING is
+  asked again), at most 5 per step; `val_id`s from signals stay `confirm`'s (with its own budget,
+  P7a2's review), so nobody's made-up `val_id` costs a validation call here.
+- **P7b-x11. Steps 1–3 close an open intent past its hour only when every attempt the query lists
+  ended unpaid in a documented status** (FAILED, CANCELLED, EXPIRED, UNATTEMPTED; CANCELLED when
+  each was cancelled); no attempt at all, a PENDING one or an undocumented status waits for +25 h.
+  This matches the P7a2 review's rule for `confirm`.
+- **P7b-x12. A close by reconciliation is audited with no person** (`{ status, by: 'RECONCILE',
+step }`), as the nightly dues run is.
+- **P7b-x13. "Check now" over its once-a-minute budget answers 429** (the plan said 202); the page
+  says it was asked less than a minute ago. The answer arrives on `lastCheck`.
+- **P7b-x14. The nightly re-queue runs for every institute the fee run visits, before its FEES
+  check**: validated money is posted even with fees switched off (P7a-O).
+- **P7b-x15. A count route for the fee tabs' badge**, `GET /fees/online-payments/review/count`
+  (not in the plan), so every fee page does not load the whole queue.
+- **P7b-x16. The report's charges cover all the money SSLCommerz validated for the day's
+  payments** (`received`: amount, the store's share, charges), whatever happened since: SSLCommerz
+  keeps its charge when a payment is later voided or refunded. The row also counts open and
+  dismissed payments, so the columns add up to the started ones.
+- **P7b-x17. The payment day when SSLCommerz sent no `tran_date`:** the day its validation was
+  recorded; any day is kept between the checkout day and today (P7b-F).
+- **P7b-x18. The closing's `online` is present for every whole-institute closing** (zeros on a
+  quiet day); the page shows the card only when something happened.
+- **P7b-x19. HTTP codes:** apply answers 201 with the receipt (as the counter); refunded outside
+  and dismiss answer 200 with the item.
+- **P7b-x20. Tests and the fake:** the fake SSLCommerz's payer page gains a **Risky** button
+  (paid, reported with `risk_level` 1) for the browser test; the API test harness drops the payments
+  queue's delayed jobs when a test file closes its app and removes the sweep's scheduler (tests call
+  it); P7a2's heal-on-read test uses an intent 2 minutes old (it was 5, when reconciliation's first
+  query now runs); a P7a2 database test's "applied again" now writes a decision; the closing test
+  voids on the same day (a voided payment's void is never changed).
+- **P7b-x21. P7a files edited** (small): `confirm.service.ts` (`validate` public for
+  reconciliation), `checkout.service.ts` (the schedule once the session is made),
+  `fee-online-hooks.ts` (the nightly re-queue and the dashboard count), `fee-dues.processor.ts`,
+  `fee-collection.service.ts` (the online line), `fee-reports.service.ts` (`onlineToReview`), and the
+  tests above. No P7a1 or P7a2 migration was edited; `PaymentCredentialsService` and
+  `secrets.ts` were not touched.
+- **P7b-x22. The nightly re-queue skips a step that already ran** (found in self-review, fixed
+  test-first): an open payment whose latest due step already ran gets only its later steps, so
+  one that stays open after +25 h (SSLCommerz listing a success its validation API does not
+  confirm: never closed when in doubt) is not asked about every night; staff can still check it.
+- **Recorded only:** Playwright was not run locally (CI runs it; the screenshots are its
+  artifacts). Nothing called SSLCommerz: every test used the fake. The browser test used the
+  seeded child `SHS-2026-0002` (as P7a2's does); since review round 1 it has its own (P7b-x33).
+
+### P7b after the review (round 1)
+
+P7a2's review round 1 was merged in first (`bd95464f`): its migration ties a live gateway payment
+to its intent's money (P7a2-x28) and keeps an intent from letting go of a live payment (P7a2-x25);
+`confirm` validates at most 3 new `val_id`s a round within hourly budgets, closes only when the
+query lists a failed or cancelled attempt, and validates a `PENDING` one again. Fixed, each with a
+failing test first, taken alone during the run (owner away), each the safer option:
+
+- **P7b-x23. The merge: the stricter union.** P7b's migration redefines
+  `fee_payments_gateway_check` after P7a2's: every P7a2 rule for a payment `settle` posts (the
+  intent's amount, its `bank_tran_id` as the TrxID, paid on `priced_on`), and the applied branch
+  only for an intent a person applied (`applied_paisa`, written only by that decision: the applied
+  amount, a day from the checkout day to the day recorded, in taka, x28). P7a2's
+  `payment_intents_paid_check` is not redefined and stands. Reconciliation follows `confirm`: at
+  most 3 new `val_id`s a step (was 5; `confirm`'s bound per round), and its `QUERY` event is
+  recorded at the time it was asked, so a signal that arrives while SSLCommerz answers is still
+  `confirm`'s to take.
+- **P7b-x24. A void after a partial apply keeps the refund** (finding 1, must-fix). ৳1 200 in
+  review, ৳800 applied and ৳400 refunded outside, then the payment voided: the way back to review
+  cleared the refund, so the whole ৳1 200 could be applied again (records of ৳1 600 for ৳1 200).
+  Now only the applied part and the decision are cleared; `refunded_outside_paisa` and
+  `refund_reference` stay ("refunded outside" is final, P7b-N), never shrink and never lose
+  their reference (the guard trigger), and an intent in review may hold one below its validated
+  amount (the CHECK). The money still to decide is the validated amount less what was refunded:
+  apply refuses more (`AMOUNT_EXCEEDS_MONEY { moneyPaisa }`), a further remainder is added to the
+  refund (a new reference replaces the old on the row; the audit keeps both), "refunded outside"
+  records the whole amount (the audit names the rest). The staff view gains
+  `refundedOutside { amountPaisa, reference }` (the card shows "Already refunded outside"; the
+  dialogs offer only the rest) and the report counts the refund, the rest as to check.
+- **P7b-x25. One payment is one item, refunded outside once** (finding 2). `settle` (and the
+  unmatched check) record every validation, but give a `val_id` a review reason only the first
+  time, under its advisory lock (`PaymentEventsService.record`), so an IPN's confirm racing "check
+  now" or step 4 no longer makes two items of one second payment. A refund outside of a record
+  whose money another record already refunded is 409 `ALREADY_REFUNDED` (it can be dismissed as a
+  repeat), of money an intent holds 409 `HELD_BY_PAYMENT` (decided on that intent); the database
+  checks both at commit (`payment_review_event_check`, under the same lock).
+- **P7b-x26. A live gateway payment is never detached from its intent** (finding 3, P1-J10): the
+  reviewer's probe (an applied intent moved back to review "voided" with its payment live, then
+  refunded outside) is refused at commit by P7a2-x25 after the merge; no new rule was needed. The
+  probe is a database test.
+- **P7b-x27. A decision names the signed person** (hardening a, as P1-J8k and P6-b21): when a
+  request's context signs a person, `resolved_by_id` on an intent leaving review and on a money
+  item's decision must be that person (triggers); a context with no person is not checked.
+- **P7b-x28. A refunded item's amount is its event's** (hardening b): `amount_paisa` is the
+  event's `amount` read as the API reads it (at most 7 digits and 2 decimals), or NULL exactly
+  when that was not well-formed (checked at commit).
+- **P7b-x29. Applied only in taka, in the database too** (hardening c): the applied branch of the
+  match requires `validated_currency = 'BDT'` (P7b-G), from both sides.
+- **P7b-x30. An undocumented query status is UNKNOWN** (hardening d): an attempt in a status
+  SSLCommerz does not document (the client's `OTHER`) makes the check `UNKNOWN`, not
+  `NO_SUCCESS`: nothing closes on it before +25 h, a dismissal is refused (`CHECK_FIRST`), and at
+  +25 h it expires with the +7 day query, as `PENDING` does. The page says "an attempt in a state
+  SSLCommerz does not document".
+- **P7b-x31. Money items in the online report** (hardening e): a second payment (`DUPLICATE`) on
+  its payment's start day, money of no payment of ours (`UNMATCHED`) on the day it arrived; each
+  payment's money once (by `val_id`; a dismissed repeat record or money an intent holds is not
+  counted again); in received (amount, store share, charges), in "to check" while undecided, in
+  refunded outside once refunded. So received = paid + to check + refunded outside.
+- **P7b-x32. The nightly re-queue and the heal leave out, in the query, what has nothing to
+  run** (hardening f): an open payment past +25 h whose +25 h step ran, a posted one whose +25 h
+  query ran, an expired one whose +7 day query ran; the heal reads only payments whose latest due
+  step has not run. Before, 500 payments that stay open (never closed when in doubt) filled the
+  batch every night and crowded out newer ones.
+- **P7b-x33. The browser test has its own child and guardian, and signs each person in once**
+  (CI, run 46019544785: the spec failed after 12.9 s, its retry after 1.4 min, and P7a2's happy
+  path after it took 8.1 min and failed). Replayed through the API on the e2e seed, every step
+  works. The cause, as P7a2-x33 found: the demo phones' sign-in codes, 5 per 15 minutes, counted
+  even when the 1-minute cooldown refuses one; both specs signed the same guardian in, so the
+  later sign-ins waited out the window. Two more risks of this spec, fixed with it: a staff
+  `passwordLogin` followed at once by a `goto` can be cut off (the race of P7a2-x29), and sharing
+  Tahmid (`SHS-2026-0002`) took one of his three owed dues per attempt, where payments.spec needs
+  two. Now:
+  - its own child, Rakib (`SHS-2026-0104`, `DEMO.rakibGuardian`: no other spec signs in as his
+    father), the money applied to a month ahead (his own dues stay), the items picked by their
+    intent id, a payment left at the gateway continued;
+  - one sign-in per person for the file, in `beforeAll`, on pages its two tests share (serial),
+    each staff sign-in awaited on the dashboard; the counter's calls use the accountant page's
+    own token. Across both payment specs no phone signs in more than 4 times (the owner 4, by
+    password; the admin 2; the accountant 2; Rakib's father once);
+  - `afterAll` gives up any payment left in progress with the guardian page's token;
+  - every action, navigation and wait bounded at 30 s; an API test replays the flow. Playwright
+    was not run locally (its ports are the developer's).
+- **P7b-x34. P7a2's round 2, merged: reconciliation follows x26 and x30 to x32.**
+  - The `val_id`s it validates come from its own query, so they are trusted (x30: only forgeable
+    signals leave a payment open).
+  - Steps 1–3 close an open payment past its hour only when every listed attempt ended unpaid
+    and one is FAILED or CANCELLED (`FAILED`, else `CANCELLED`), as `confirm` closes (x26). A
+    session listed only as UNATTEMPTED or EXPIRED is left to a fail or cancel signal (`confirm`
+    closes it past `expires_at`, in the signal's word, x31) or to step 4's expiry. Before (P7b-x11)
+    they closed it too, as `FAILED`, and P7a2's x31 test caught the race: an intent initialised an
+    hour after its creation runs steps 1 and 2 at once, and they closed it before the payer's
+    cancel return could.
+  - Its `QUERY` event lists the statuses in P7a2's fixed order (the payment page reads the latest
+    query, x31).
+  - Its queries neither wait for nor take `confirm`'s 10 s slot (x32): its schedule bounds them
+    (four steps, +7 days, "check now" once a minute per payment, the heal once a minute per
+    institute), and a `confirm` is never held back by a scheduled query.
+
+Recorded, review round 1 (not changed):
+
+- **(a) Tests the reviewer named, passing as the code stands** (`payments-review.e2e-spec.ts`):
+  apply and the counter on one due at once (one is recorded; the other finds the due paid, a 404
+  `Due not found` from either side, as the counter answers today); a void and a second apply at
+  once (never two live payments); a dismissal and a late payment at once (never dismissed with
+  money); a refund of an item while its twin is dismissed (one refund, one repeat); `TRX_ID_USED`,
+  `AMOUNT_UNKNOWN` (then refunded with no amount) and `TRX_ID_UNUSABLE`; another child's due
+  (404, nothing recorded). The report with an apply that has a refund part, and with refunded
+  items, is tested with x24 and x31.
+- **(b) Steps 1–3 and `confirm` close on the same statuses** since P7a2's round 2 (P7b-x34):
+  nothing is left of the difference this note recorded in round 1.
+- **(c) The loser of apply against the counter gets 404** (`openDues` finds the due paid), not
+  409 `DUES_CHANGED`; the page reloads the item either way. A clearer answer is a fee-module change
+  for later.
+
+### P7b after the review (round 2)
+
+The security review's second round (fresh) found no must-fix. Fixed, each with a failing test
+first (the reviewer's probes A to F as tests), taken alone during the run (owner away), each the
+safer option:
+
+- **P7b-x35. ৳0.00 validated is an unknown amount** (should-fix 1, probe F). SSLCommerz answering
+  VALID with `amount` "0.00" left an intent in review that could never leave it: refunded outside
+  answered 500 (the CHECK that a refund records the validated amount wanted 0, the one that a
+  refund is at least 1 paisa refused it), dismiss `HAS_MONEY`, apply `AMOUNT_EXCEEDS_MONEY`. Now
+  `settle` records a non-positive validated amount as NULL (and the store amount with it), as
+  hardening b does for money items, and the database refuses 0
+  (`payment_intents_validated_amount`). Such money follows P7b-x3: refunded outside with no amount,
+  never applied (`AMOUNT_UNKNOWN`) or dismissed. It is still `AMOUNT_MISMATCH`.
+- **P7b-x36. The nightly run lists posted payments of the last 72 hours** whose +25 h query has
+  not run (was 26; should-fix 2, probe C). The run may come up to 24 hours after a Redis loss, so a
+  payment whose +25 h step fell due in between is up to 49 hours old then, and a second payment
+  whose IPN was also lost was never seen. 72 hours also covers a missed night; the
+  `last_checked_at` filter keeps the list to payments never asked at +25 h.
+- **P7b-x37. A listed success whose money is accounted for elsewhere is not this payment's**
+  (should-fix 3, probe B). When SSLCommerz lists a payment under our `tran_id` and its validation
+  names another, the intent goes to review (`TRAN_ID_MISMATCH`, no money) and the money becomes a
+  money item; every later check found it again (`SUCCESS_FOUND`), so the dismissal stayed
+  `CHECK_FIRST` while refund and apply said `NO_MONEY`. A check now leaves out of its outcome every
+  listed success whose `val_id` a money item records (a `VALIDATE` event with a review reason) or
+  another intent holds; the item stays in the queue until a person decides it. "Another intent
+  holds it" was added to the reviewer's rule: that money is decided on that intent. Validations
+  are unchanged and the `QUERY` event still lists every status. An open payment whose query lists
+  only such a success is now expired at +25 h (or closed by steps 1–3 when a failed or cancelled
+  attempt is listed too) instead of staying open: its money is recorded and decided elsewhere.
+- **P7b-x38. Apply replays a request only while its payment stands** (note A, probe A): a retried
+  `clientRequestId` after a void answered 201 with the voided receipt (`replayed`, status `VOID`)
+  while nothing was applied. Now only a payment still `ACTIVE`, with the intent `PAID` with it, is
+  replayed; otherwise 409 `PAYMENT_VOIDED` (before or after the money is applied again with a new
+  request). The dialog says so, reloads and closes.
+- **P7b-x39. Money refunded outside as an item is never an intent's too** (note E, probe E): the
+  rule "refunded once per `val_id`" was checked only from the item's side. P7b's migration adds
+  `payment_intents_refunded_item_check` (deferred, on an update of `val_id` or `status`, under the
+  money's advisory lock): an intent holding a `val_id` that an item recorded as refunded outside is
+  refused at commit; undecided or dismissed records do not block. `settle` (P7a2's code, changed
+  here only for this) reads the same under that lock for an intent holding no money: such money
+  sends the intent to review as `DUPLICATE` (and `LATE_SUCCESS` if it had closed) without being
+  recorded on it, and is never posted; with x37 a check then finds nothing of its own and the
+  intent can be dismissed. No new review reason (no enum migration): `DUPLICATE` reads "money for
+  this payment arrived twice".
+- **P7b-x40. The report counts each payment once, where it stands now** (note D, probe D):
+  "refunded outside" counts payments refunded outside only; a payment applied with a refund part
+  is paid, one voided back with its refund kept is in review. The amount refunded outside still
+  includes both refunds. For payments the status columns add up to started again (P7b-x16);
+  money items (x31) add to in review and refunded outside.
+- **P7b-x41. Apply that loses to the counter answers 409 `DUE_COLLECTED { dueIds }`** (note 7):
+  "this due was just collected; reload". The test showed the loser's answer was 409 `DUES_CHANGED
+{ outstandingPaisa: 0 }`, not the 404 recorded in round 1's note (c): a paid due stays `OPEN`
+  owing nothing, and the page then offered "confirm again". Now apply refuses any chosen due (or
+  period ahead) that owes nothing on the payment day; the dialog says so and loads the dues again.
+  The counter's own loser still answers `DUES_CHANGED` (a fee-module answer, unchanged).
+
+Recorded, review round 2 (not changed):
+
+- **(a) The check that first finds such a payment still says `SUCCESS_FOUND`** (x37): the
+  outcome is taken when the query is answered, before its validations record the item; the next
+  check ("check now", or the next step) says `NO_SUCCESS`.
+- **(b) A money item reported at ৳0.00** shows ৳0 on its card and is refunded with no amount
+  (hardening b, unchanged); only an intent's validated amount is NULL in the row (x35).
+- **(c) Round 1's note (c) is superseded by x41.** The concurrent apply-and-counter test still
+  accepts either side winning; the loser answers 409.
+- **(d) Playwright was not run locally** (its ports are the developer's). The web changes are
+  the two new error messages and the apply dialog's handling of them; web lint, typecheck and
+  build pass. Nothing called SSLCommerz: every test used the fake.

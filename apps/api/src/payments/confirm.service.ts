@@ -36,7 +36,7 @@ const MAX_ROUNDS = 3;
  * brought and those anyone else did, so a flood never uses up the real IPN's). The rest are left
  * to the query by tran_id, which lists every real attempt; it is never refused.
  */
-const VALIDATIONS_PER_ROUND = 3;
+export const VALIDATIONS_PER_ROUND = 3;
 const VALIDATIONS_PER_HOUR = 10;
 /**
  * One query per payment every 10 s (P7a2-x32): a flood of signals from many addresses made about
@@ -66,7 +66,8 @@ const isErrorCode = (outcome: string | null): boolean =>
 const isFinalAnswer = (outcome: string | null): boolean =>
   outcome !== null && outcome !== 'PENDING' && !isErrorCode(outcome);
 
-interface IntentFacts {
+/** What validating a payment needs of its intent (also reconciliation, P7b). */
+export interface IntentFacts {
   id: string;
   tranId: string;
   /** The session's lifetime (P7a-F, an hour after the checkout). */
@@ -264,9 +265,10 @@ export class ConfirmService {
    * One validation call and what follows from it: the error code when the call failed, and
    * whether settle closed the payment (posted it or sent it to review). `trusted`: the val_id
    * came from SSLCommerz's listed address or from our own query, not only from signals anyone can
-   * send (P7a2-x30).
+   * send (P7a2-x30). Reconciliation (P7b) validates what its query by tran_id lists through this
+   * too (trusted: our own query).
    */
-  private async validate(
+  async validate(
     tenantId: string,
     intent: IntentFacts,
     creds: SslcommerzCredentials,

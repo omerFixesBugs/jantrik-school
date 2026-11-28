@@ -34,14 +34,22 @@ import {
   CHECKOUT_INIT_JOB,
   CONFIRM_JOB,
   PAYMENTS_QUEUE,
+  PAYMENTS_SWEEP_JOB,
+  RECONCILE_JOB,
   UNMATCHED_CHECK_JOB,
   type AccountTestJobData,
   type IntentJobData,
+  type ReconcileJobData,
   type UnmatchedJobData,
 } from './payments.constants.js';
 import { PAYMENT_PROVIDER } from './provider.js';
 import { GatewaySignalsController } from './public/gateway-signals.controller.js';
 import { GatewaySignalsService } from './public/gateway-signals.service.js';
+import { ReconcileJobError, ReconcileQueue, ReconcileService } from './reconcile.service.js';
+import { OnlinePaymentsReportController } from './online-report.controller.js';
+import { OnlinePaymentsReportService } from './online-report.service.js';
+import { OnlinePaymentsController } from './review.controller.js';
+import { ReviewService } from './review.service.js';
 import { SettleService } from './settle.service.js';
 import { SslcommerzProvider } from './sslcommerz/sslcommerz.provider.js';
 
@@ -90,8 +98,8 @@ export class GatewayAccountController {
 /**
  * The payments queue's jobs (data: ids only). A failure is logged by job name and error name
  * only: a gateway's answer, a URL or a credential never reaches a log line or a failed job. Only
- * `confirm` fails its job (a fixed code, PaymentJobError), so BullMQ retries it; a `confirm` that
- * found the payment's query slot taken waits in the queue as the same job (P7a2-x32).
+ * `confirm` and `reconcile` fail their job (a fixed code), so BullMQ retries them; a `confirm`
+ * that found the payment's query slot taken waits in the queue as the same job (P7a2-x32).
  */
 @Processor(PAYMENTS_QUEUE)
 export class PaymentsProcessor extends WorkerHost {
@@ -101,6 +109,7 @@ export class PaymentsProcessor extends WorkerHost {
     private readonly accounts: GatewayAccountService,
     private readonly checkout: CheckoutService,
     private readonly confirm: ConfirmService,
+    private readonly reconcile: ReconcileService,
   ) {
     super();
   }
@@ -123,12 +132,24 @@ export class PaymentsProcessor extends WorkerHost {
         case UNMATCHED_CHECK_JOB:
           await this.confirm.unmatchedCheck(job.data as UnmatchedJobData);
           break;
+        case RECONCILE_JOB:
+          await this.reconcile.run(job.data as ReconcileJobData);
+          break;
+        case PAYMENTS_SWEEP_JOB:
+          await this.reconcile.sweep();
+          break;
       }
     } catch (error) {
       this.logger.error(`Payments job ${job.name} failed: ${(error as Error).name}`);
       if (job.name === CONFIRM_JOB) {
         // Retried with a fixed code only (never the error itself: it could carry an answer).
         throw error instanceof PaymentJobError ? error : new Error('CONFIRM_FAILED');
+      }
+      if (job.name === RECONCILE_JOB) {
+        // Retried (3 attempts); after the last one the step stays listed for the sweep.
+        throw error instanceof PaymentJobError || error instanceof ReconcileJobError
+          ? error
+          : new Error('RECONCILE_FAILED');
       }
     }
     if (laterMs !== null) {
@@ -142,7 +163,14 @@ export class PaymentsProcessor extends WorkerHost {
 
 @Module({
   imports: [BullModule.registerQueue({ name: PAYMENTS_QUEUE }), FeesModule],
-  controllers: [GatewayAccountController, GuardianPaymentsController, GatewaySignalsController],
+  // The account's controller first: its fixed paths win over OnlinePaymentsController's :id.
+  controllers: [
+    GatewayAccountController,
+    OnlinePaymentsController,
+    OnlinePaymentsReportController,
+    GuardianPaymentsController,
+    GatewaySignalsController,
+  ],
   providers: [
     {
       provide: PAYMENTS_CONFIG,
@@ -157,6 +185,10 @@ export class PaymentsProcessor extends WorkerHost {
     CheckoutService,
     SettleService,
     ConfirmService,
+    ReconcileQueue,
+    ReconcileService,
+    ReviewService,
+    OnlinePaymentsReportService,
     GatewaySignalsService,
     PaymentsProcessor,
   ],
@@ -174,6 +206,8 @@ export class PaymentsModule implements OnModuleInit {
     private readonly hooks: FeeOnlineHooks,
     private readonly checkout: CheckoutService,
     private readonly settle: SettleService,
+    private readonly reconcile: ReconcileService,
+    private readonly review: ReviewService,
   ) {}
 
   /**
@@ -187,6 +221,8 @@ export class PaymentsModule implements OnModuleInit {
       guardianOnline: (studentId) => this.checkout.guardianOnline(studentId),
       receiptOnline: (intentId) => this.settle.receiptOnline(intentId),
       gatewayVoided: (payment) => this.settle.gatewayVoided(payment),
+      nightly: (tenantId) => this.reconcile.requeueTenant(tenantId),
+      toReviewCount: () => this.review.count(),
     });
   }
 }

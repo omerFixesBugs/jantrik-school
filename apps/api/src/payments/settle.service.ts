@@ -14,6 +14,7 @@ import type { GatewayVoid } from '../fees/fee-online-hooks.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { PaymentEventsService } from './payment-events.service.js';
+import { lockPaymentMoney } from './payment-locks.js';
 import type { ProviderOutcome } from './provider.js';
 import { decideSettlement, type SettleDecision } from './settle-decision.js';
 
@@ -127,6 +128,16 @@ export class SettleService {
         const open = intent.status === 'CREATED' || intent.status === 'REDIRECTED';
         const duesChanged =
           sameTran && open && intent.valId === null ? await this.duesChanged(intent) : false;
+        // Money already refunded outside as a money item is never an intent's too (review round
+        // 2, probe E): read under its val_id's lock, which a decision on an item takes as well.
+        let refundedAsItem = false;
+        if (sameTran && intent.valId === null) {
+          await lockPaymentMoney(tx, paid.valId);
+          refundedAsItem =
+            (await tx.paymentSignalReview.count({
+              where: { outcome: 'REFUNDED_OUTSIDE', event: { valId: paid.valId } },
+            })) > 0;
+        }
         const decision = decideSettlement(
           {
             status: intent.status,
@@ -135,7 +146,7 @@ export class SettleService {
             valId: intent.valId,
           },
           paid,
-          { duesChanged, otherIntent, duplicate, forgeable },
+          { duesChanged, otherIntent, duplicate, forgeable, refundedAsItem },
         );
 
         await this.events.record({
@@ -152,16 +163,20 @@ export class SettleService {
         });
 
         const now = this.clock.now();
+        // Nothing (৳0.00) is no amount: unknown, as for money items (review round 2, probe F),
+        // so the money can still be refunded outside; the database refuses 0.
+        const validatedAmountPaisa =
+          paid.amountPaisa !== null && paid.amountPaisa >= 1 ? paid.amountPaisa : null;
         const facts = {
           valId: paid.valId,
           bankTranId: printable(paid.bankTranId, 100),
           instrument: label(paid.instrument, 50),
           method: methodFromInstrument(paid.instrument, paid.cardBrand),
-          validatedAmountPaisa: paid.amountPaisa,
+          validatedAmountPaisa,
           storeAmountPaisa:
             paid.storeAmountPaisa !== null &&
-            paid.amountPaisa !== null &&
-            paid.storeAmountPaisa <= paid.amountPaisa
+            validatedAmountPaisa !== null &&
+            paid.storeAmountPaisa <= validatedAmountPaisa
               ? paid.storeAmountPaisa
               : null,
           validatedCurrency: printable(paid.currencyType, 10),
@@ -190,9 +205,7 @@ export class SettleService {
             newValues: {
               status: 'NEEDS_REVIEW',
               reasons,
-              ...(decision.recordFacts
-                ? { valId: paid.valId, validatedAmountPaisa: paid.amountPaisa }
-                : {}),
+              ...(decision.recordFacts ? { valId: paid.valId, validatedAmountPaisa } : {}),
             },
           });
         } else if (decision.kind === 'POST') {
