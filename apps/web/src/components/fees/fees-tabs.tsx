@@ -60,8 +60,11 @@ export function FeesTabs() {
               href={tab.href}
               aria-current={current(tab.href) ? 'page' : undefined}
               data-testid={`fees-tab-${tab.key}`}
+              // `relative` keeps the badge's sr-only label (position: absolute) inside the tab, so
+              // the row's scroller clips it; without it the label hangs past a phone's edge and
+              // the whole page scrolls sideways once a payment waits for review.
               className={cn(
-                'inline-flex min-h-(--control-h) items-center rounded-full border px-4 text-sm font-medium whitespace-nowrap transition-colors',
+                'relative inline-flex min-h-(--control-h) items-center rounded-full border px-4 text-sm font-medium whitespace-nowrap transition-colors',
                 'focus-visible:ring-ring focus-visible:ring-3 focus-visible:outline-none',
                 current(tab.href)
                   ? 'border-primary-ink bg-primary-soft text-accent-foreground'
