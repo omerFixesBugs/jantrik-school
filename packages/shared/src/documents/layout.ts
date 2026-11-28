@@ -5,6 +5,7 @@
 
 import type { Hex } from '../color.js';
 import type { DocumentFieldKey } from './fields.js';
+import type { DocumentKind } from './pages.js';
 
 /** The layout schema's version (`schema_version` in the tables). */
 export const LAYOUT_VERSION = 1;
@@ -190,3 +191,26 @@ export interface LayoutIssue {
 /** Every static text of an element, joined (for the 500-character limit). */
 export const staticText = (content: readonly TextSegment[]): string =>
   content.map((c) => ('s' in c ? c.s : '')).join('');
+
+/** The artwork ids a side names (`{ asset }` image sources). */
+export function layoutAssetIds(layout: Layout | null | undefined): string[] {
+  return (layout?.elements ?? []).flatMap((e) =>
+    e.type === 'image' && typeof e.source === 'object' ? [e.source.asset] : [],
+  );
+}
+
+/** A side with no elements; a marksheet's gets header and footer bands of 45 and 35 mm. */
+export function blankLayout(kind: DocumentKind, pageHeight: number): Layout {
+  return {
+    v: 1,
+    background: null,
+    bands:
+      kind === 'MARKSHEET'
+        ? {
+            header: Math.min(450, Math.floor(pageHeight / 3)),
+            footer: Math.min(350, Math.floor(pageHeight / 3)),
+          }
+        : null,
+    elements: [],
+  };
+}
