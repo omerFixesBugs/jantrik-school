@@ -10,21 +10,32 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
 import type { ModuleKey } from '@jantrik/db';
 import {
   createTemplateSchema,
+  documentPhotosSchema,
+  idCardPrintSchema,
   presetListQuerySchema,
+  previewDataQuerySchema,
   saveTemplateSchema,
   templateListQuerySchema,
+  type DocumentData,
+  type IdCardPrintData,
   type DocumentPresetItem,
   type DocumentTemplateDetail,
   type DocumentTemplateItem,
   type DocumentTemplateVersionDetail,
   type DocumentTemplateVersionItem,
 } from '@jantrik/shared';
+import type { Response } from 'express';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { InstituteProfileModule } from '../institute/institute-profile.module.js';
+import { DocumentDataService } from './document-data.service.js';
+import { IdCardsService } from './id-cards.service.js';
+import { DocumentPhotos } from './photos.js';
 import { TemplatesService } from './templates.service.js';
 
 /**
@@ -37,6 +48,9 @@ class CreateTemplateDto extends zodDto(createTemplateSchema) {}
 class SaveTemplateDto extends zodDto(saveTemplateSchema) {}
 class TemplateListQueryDto extends zodDto(templateListQuerySchema) {}
 class PresetListQueryDto extends zodDto(presetListQuerySchema) {}
+class PreviewDataQueryDto extends zodDto(previewDataQuerySchema) {}
+class IdCardPrintDto extends zodDto(idCardPrintSchema) {}
+class DocumentPhotosDto extends zodDto(documentPhotosSchema) {}
 
 const Id = () => Param('id', ParseUUIDPipe);
 
@@ -104,10 +118,47 @@ export class DocumentTemplatesController {
   }
 }
 
+/** Print data and photos for documents (sprint 1 P8): OWNER and ADMIN only (P8-E). */
+@Controller('documents')
+@RequireModule(DOCUMENTS_MODULE)
+@Roles('OWNER', 'ADMIN')
+export class DocumentPrintController {
+  constructor(
+    private readonly templates: TemplatesService,
+    private readonly data: DocumentDataService,
+    private readonly idCards: IdCardsService,
+    private readonly photos: DocumentPhotos,
+  ) {}
+
+  /** One student's values for a kind (the designer's live preview). */
+  @Get('preview-data')
+  async previewData(@Query() query: PreviewDataQueryDto): Promise<DocumentData> {
+    await this.templates.requireKind(query.kind);
+    return this.data.preview(query.kind, query.studentId);
+  }
+
+  @Post('id-cards/print-data')
+  @HttpCode(200)
+  printData(@Body() body: IdCardPrintDto): Promise<IdCardPrintData> {
+    return this.idCards.printData(body);
+  }
+
+  /** multipart/form-data: one part per student with a photo, named by the student's id. */
+  @Post('photos')
+  @HttpCode(200)
+  async photoBatch(@Body() body: DocumentPhotosDto, @Res() res: Response): Promise<void> {
+    const answer = await this.photos.batch(body.studentIds);
+    res.setHeader('Content-Type', answer.contentType);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(200).send(answer.body);
+  }
+}
+
 /** Documents: templates, presets, print data (sprint 1 P8). */
 @Module({
-  controllers: [DocumentTemplatesController],
-  providers: [TemplatesService],
-  exports: [TemplatesService],
+  imports: [InstituteProfileModule],
+  controllers: [DocumentTemplatesController, DocumentPrintController],
+  providers: [TemplatesService, DocumentDataService, IdCardsService, DocumentPhotos],
+  exports: [TemplatesService, DocumentDataService],
 })
 export class DocumentsModule {}

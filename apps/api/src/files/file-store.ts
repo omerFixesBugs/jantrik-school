@@ -46,6 +46,8 @@ export interface FileStore {
   get(id: string): Promise<(StoredFileMeta & { bytes: Buffer }) | null>;
   /** The file without its bytes, or null. */
   meta(id: string): Promise<StoredFileMeta | null>;
+  /** Several files without their bytes, in one query; unknown ids are left out (P8's prints). */
+  metaMany(ids: readonly string[]): Promise<StoredFileMeta[]>;
   /** Deletes a file (nothing may still point at it) and gives its size back to the total. */
   delete(id: string): Promise<void>;
   /** The institute's total and cap, in bytes. */

@@ -67,7 +67,8 @@ export interface DocumentEnrolment {
   section: string | null;
   groupBn: string | null;
   groupEn: string | null;
-  shift: string | null;
+  shiftBn: string | null;
+  shiftEn: string | null;
   roll: number | null;
 }
 

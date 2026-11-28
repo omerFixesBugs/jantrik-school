@@ -308,7 +308,7 @@ const FIELD_DEFS = {
     group: 'enrolment',
     kinds: 'all',
     format: 'text',
-    read: (d) => d.enrolment?.shift ?? null,
+    read: (d, locale) => (locale === 'bn' ? d.enrolment?.shiftBn : d.enrolment?.shiftEn) ?? null,
   },
   'enrolment.roll': {
     group: 'enrolment',
