@@ -54,17 +54,17 @@ verification code) and phones are ASCII in both languages; dates and years are i
 digits (Bangla digits in a `bn` template); labels are the institute's own words (`tenant_labels`:
 a coaching centre's "কোর্স" and "আইডি"). A field without a value prints nothing.
 
-| Group       | Keys                                                                                                        | Kinds                                        |
-| ----------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `institute` | names, short name, addresses, e-mail, website, head's title and name (bn/en), phone, EIIN, established year | all                                          |
-| `label`     | class_level, section, roll, student, study_group, academic_year, shift                                      | all                                          |
-| `student`   | names, father's and mother's names (bn/en), code                                                            | all                                          |
-| `student`   | date_of_birth, blood_group                                                                                  | ID card, TC, testimonial                     |
-| `student`   | gender, religion, birth_registration_no, present/permanent address, child_relation_en, pronoun_en           | TC, testimonial (P8-M)                       |
-| `enrolment` | year, class (bn/en), section, group (bn/en), shift, roll                                                    | all                                          |
-| `guardian`  | phone (the primary guardian)                                                                                | ID card (P8-M)                               |
-| `document`  | issue_date (today), valid_until (the academic year's end, P8-L)                                             | all / ID card                                |
-| `document`  | serial, verify_code (P9), duplicate_mark (P9)                                                               | registered kinds / leaving papers, marksheet |
+| Group       | Keys                                                                                                        | Kinds                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `institute` | names, short name, addresses, e-mail, website, head's title and name (bn/en), phone, EIIN, established year | all                                                                      |
+| `label`     | class_level, section, roll, student, study_group, academic_year, shift                                      | all                                                                      |
+| `student`   | names, father's and mother's names (bn/en), code                                                            | all (parents' names optional on ID cards: no preset prints them, P8-x13) |
+| `student`   | date_of_birth, blood_group                                                                                  | ID card, TC, testimonial                                                 |
+| `student`   | gender, religion, birth_registration_no, present/permanent address, child_relation_en, pronoun_en           | TC, testimonial (P8-M)                                                   |
+| `enrolment` | year, class (bn/en), section, group (bn/en), shift, roll                                                    | all                                                                      |
+| `guardian`  | phone (the primary guardian)                                                                                | ID card (P8-M)                                                           |
+| `document`  | issue_date (today), valid_until (the academic year's end, P8-L)                                             | all / ID card                                                            |
+| `document`  | serial, verify_code (P9), duplicate_mark (P9)                                                               | registered kinds / leaving papers, marksheet                             |
 
 `tc.*`, `board.*`, `exam.*` and `seat.*` are P9's and refused until then. `resolveText` turns a
 text's segments into the printed string, for the print page and the designer's preview alike.
