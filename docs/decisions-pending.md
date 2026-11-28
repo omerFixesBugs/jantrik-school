@@ -2311,6 +2311,16 @@ Review round 1 of #41 found no must-fix. Fixed on the same branch, each test fir
 - **A save must name its back and sheet** (`null` for none): zod 4 already refused a body without
   them (400); a test now holds it.
 
+After review round 2 (on the round 1 fixes):
+
+- **Switching part on the print page starts over:** the body is keyed by template, section and
+  part, and the image load is keyed by its print data, so Print waits for the new part's photos
+  (it came on with part 1's "done" before). A Playwright check holds part 2's photos.
+- **The photo throttle's 429 is waited out once** (Retry-After, at most 30 s), and photos decoded
+  for one part are kept for the page (`ImageCache`), so going back to a part fetches nothing.
+- **The C1 controls (U+0080–U+009F) are refused too**; Bangla with ZWNJ or ZWJ stays allowed.
+- **Shrink to fit sets the size it found without measuring again.**
+
 Decisions taken alone, for the owner to confirm:
 
 - **P8-x12. Per-person limits on documents:** one person may create 30 templates and save 120

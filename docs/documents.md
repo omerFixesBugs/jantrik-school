@@ -174,9 +174,13 @@ sends data, never PDFs.
   face and weight the template uses has loaded (and the Latin face, which draws the ASCII digits
   on a Bangla card) and every image has decoded. Photos are scaled in the browser to the size they
   print at (300 dpi, covering the photo's box), so 100 cards hold about 100 small bitmaps; every
-  object URL lives until the page closes.
-- **Shrink to fit (P8-I):** a text with `fit: shrink` steps down by 0.5 pt until it fits, at least
-  6 pt; still too long, the screen outlines it in red, the print clips it, and the page says how
+  object URL lives in the page's own image cache until the page closes. **Each part is its own
+  print:** switching part starts over (nothing loaded, no fonts waited for, no overflow counted),
+  while photos already decoded for another part are reused, so going back fetches nothing. A 429
+  from the photo throttle is waited out once (its `Retry-After`, at most 30 s) before the page
+  prints without the missing photos.
+- **Shrink to fit (P8-I):** a text with `fit: shrink` takes the largest size on the 0.5 pt grid
+  that fits (a binary search), at least 6 pt; still too long, the screen outlines it in red, the print clips it, and the page says how
   many cards have text that does not fit.
 - **The QR box prints empty until P9** (P8-A); the page says so. Cards printed with P8 alone carry
   no QR, so P8 should reach institutes together with P9.
