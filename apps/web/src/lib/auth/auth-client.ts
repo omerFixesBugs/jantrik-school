@@ -264,6 +264,11 @@ export class AuthClient {
     return (await this.request(path, {})).blob();
   }
 
+  /** An authenticated request answered with multipart/form-data (a print's photos, P8). */
+  async formData(path: string, init: RequestInit & { json?: unknown } = {}): Promise<FormData> {
+    return (await this.request(path, init)).formData();
+  }
+
   private async request(path: string, init: RequestInit & { json?: unknown }): Promise<Response> {
     if (this.tenantChanged) throw new TenantChangedError();
     const send = async (session: Session) => {

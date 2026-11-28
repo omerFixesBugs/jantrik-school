@@ -1,0 +1,34 @@
+{
+  "common": {
+    "kind": {
+      "ID_CARD": "ID cards",
+      "ADMIT_CARD": "Admit cards",
+      "TC": "Transfer certificates",
+      "TESTIMONIAL": "Testimonials",
+      "MARKSHEET": "Marksheet header and footer"
+    },
+    "page": {
+      "CR80": "Card (CR80)",
+      "A5": "A5 paper",
+      "A4": "A4 paper"
+    },
+    "orientation": {
+      "PORTRAIT": "Portrait",
+      "LANDSCAPE": "Landscape"
+    },
+    "language": {
+      "bn": "Bangla",
+      "en": "English"
+    },
+    "loadError": "Could not load this. Try again.",
+    "retry": "Try again",
+    "errors": {
+      "MODULE_DISABLED": "Admit cards and marksheets need the exams module turned on.",
+      "TEMPLATE_ARCHIVED": "This template is archived. Restore it first.",
+      "TEMPLATE_CHANGED": "Someone changed this template meanwhile. Open the page again.",
+      "KIND_MISMATCH": "This template is for another kind of document.",
+      "TOO_MANY": "A print holds at most 100 cards.",
+      "NOT_FOUND": "The template or the data was not found."
+    }
+  }
+}

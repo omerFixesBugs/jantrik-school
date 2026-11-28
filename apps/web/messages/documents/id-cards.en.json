@@ -1,0 +1,27 @@
+{
+  "idCards": {
+    "title": "Print ID cards",
+    "hint": "Pick a section and a design, set the paper, then prepare.",
+    "choose": "Choose",
+    "template": "Design",
+    "noTemplate": "Add an ID card design first.",
+    "addTemplate": "Add a design",
+    "paper": "Paper",
+    "paperSheet": "On A4 sheets ({cols} × {rows})",
+    "paperCard": "On a card printer",
+    "paperHint": "A card printer gets one card per page, exactly 85.6 × 54 mm.",
+    "sides": "Sides",
+    "sidesBoth": "Both sides",
+    "sidesFront": "Fronts only",
+    "sidesBack": "Backs only",
+    "sidesHint": "Without two-sided printing, print the fronts, turn the paper over, then print the backs.",
+    "duplex": "Where the printer turns the paper",
+    "duplexLong": "On the long edge",
+    "duplexShort": "On the short edge",
+    "duplexNone": "Without mirroring",
+    "parts": "{count} students: at most 100 at a time, so print in parts.",
+    "partsLabel": "Which part",
+    "part": "{from}–{to}",
+    "prepare": "Prepare"
+  }
+}

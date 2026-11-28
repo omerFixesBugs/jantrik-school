@@ -1,0 +1,20 @@
+{
+  "print": {
+    "back": "Back",
+    "print": "Print",
+    "testPage": "Printer test page",
+    "backToCards": "Back to the cards",
+    "preparingPhotos": "Preparing photos: {loaded} of {total}…",
+    "preparingFonts": "Preparing the fonts…",
+    "ready": "{count} cards ready to print.",
+    "part": "Part {part} of {parts}",
+    "overflow": "{count} cards have text that does not fit: see the parts outlined in red.",
+    "photosFailed": "Some photos could not be fetched; those cards print without them.",
+    "noQr": "The verification QR code does not print yet; its box stays empty.",
+    "hundredPercent": "Print at 100% scale (Fit to page off).",
+    "empty": "This part has no {student} to print.",
+    "testPageText": "Print this page at 100% scale. If the line below is exactly 100 mm and the box exactly one card, the printer's scale is right.",
+    "ruler": "100 mm",
+    "cr80Outline": "CR80 card: 85.6 × 54 mm"
+  }
+}
