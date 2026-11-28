@@ -330,6 +330,57 @@ const DEMO_TENANTS: DemoTenant[] = [
           { nameBn: 'আনোয়ার খান', nameEn: 'Anwar Khan', phone: '01411000601', relation: 'FATHER' },
         ],
       },
+      // The rest of the HSC batch (promotion demo: their annual exam is published).
+      {
+        code: 'ALO-26-004',
+        nameBn: 'তানজিলা আক্তার',
+        nameEn: 'Tanjila Akter',
+        gender: 'FEMALE',
+        dob: '2009-04-18',
+        classLevel: 'HSC_1',
+        section: 'HSC Batch 1',
+        roll: 2,
+        guardians: [
+          {
+            nameBn: 'রোকসানা আক্তার',
+            nameEn: 'Roksana Akter',
+            phone: '01411000602',
+            relation: 'MOTHER',
+          },
+        ],
+      },
+      {
+        code: 'ALO-26-005',
+        nameBn: 'মাহমুদুল হাসান',
+        nameEn: 'Mahmudul Hasan',
+        gender: 'MALE',
+        dob: '2008-12-05',
+        classLevel: 'HSC_1',
+        section: 'HSC Batch 1',
+        roll: 3,
+        guardians: [
+          {
+            nameBn: 'আব্দুর রহিম',
+            nameEn: 'Abdur Rahim',
+            phone: '01411000603',
+            relation: 'FATHER',
+          },
+        ],
+      },
+      {
+        code: 'ALO-26-006',
+        nameBn: 'সুমি রায়',
+        nameEn: 'Sumi Roy',
+        gender: 'FEMALE',
+        dob: '2009-06-30',
+        classLevel: 'HSC_1',
+        section: 'HSC Batch 1',
+        roll: 4,
+        religion: 'HINDUISM',
+        guardians: [
+          { nameBn: 'বিমল রায়', nameEn: 'Bimal Roy', phone: '01411000604', relation: 'FATHER' },
+        ],
+      },
     ],
   },
 ];
