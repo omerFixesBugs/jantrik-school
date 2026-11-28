@@ -204,7 +204,8 @@ Nothing a template holds reaches the page as markup, CSS or an address:
   real student, version history) at ≥ 1024 px with a read-only preview on phones; uploaded
   artwork (`PUT /documents/templates/:id/assets` through the image pipeline, at most 8); a blank
   template from the documents page (today `POST /documents/templates {kind, page, orientation,
-name}` exists, but without the designer there is nothing to put on it).
+name}` exists, but without the designer there is nothing to put on it); a student search on
+  the ID card page (`print-data` already takes chosen `studentIds`).
 - **P9:** issued documents with a serial and the stable per-student code (S31) behind the ID
   card's QR, revoked on reissue; the TC, testimonial, admit card and marksheet issued from these
   templates with their own fields (`tc.*`, `board.*`, `exam.*`, `seat.*`) and the exam routine

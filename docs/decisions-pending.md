@@ -2279,6 +2279,8 @@ Taken alone while building, each the narrower or safer option:
   common words stand in for a label an institute has no row for.
 - **P8-x10. The "New blank" template waits for the designer:** `POST /documents/templates {kind,
 page, orientation, name}` exists, but the documents page offers only the presets until P8b.
+  Likewise choosing single students: `print-data` takes `studentIds`, but the ID card page offers
+  a class and section only (the plan's "or search students" is left for P8b).
 - **P8-x11. The web's zod check follows shared modules in folders:** `browser-imports.test.ts` read
   only `packages/shared/src/*.ts`; it now reads `documents/` too, so the print page's helpers are
   checked to load no zod.
