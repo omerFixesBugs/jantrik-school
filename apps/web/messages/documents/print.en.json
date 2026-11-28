@@ -8,6 +8,8 @@
     "preparingFonts": "Preparing the fonts…",
     "ready": "{count} cards ready to print.",
     "part": "Part {part} of {parts}",
+    "parts": "{count} students: at most 100 at a time, so print in parts.",
+    "partRange": "{from}–{to}",
     "overflow": "{count} cards have text that does not fit: see the parts outlined in red.",
     "photosFailed": "Some photos could not be fetched; those cards print without them.",
     "noQr": "The verification QR code does not print yet; its box stays empty.",

@@ -19,9 +19,6 @@
     "duplexLong": "On the long edge",
     "duplexShort": "On the short edge",
     "duplexNone": "Without mirroring",
-    "parts": "{count} students: at most 100 at a time, so print in parts.",
-    "partsLabel": "Which part",
-    "part": "{from}–{to}",
     "prepare": "Prepare"
   }
 }

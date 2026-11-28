@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   A4_PAPER,
+  PRINT_MAX_STUDENTS,
   formatCount,
   pageSize,
   type DocumentFont,
@@ -11,7 +12,7 @@ import {
 } from '@jantrik/shared';
 import { ChevronLeftIcon, PrinterIcon, RulerIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -28,6 +29,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { documentKeys, useDocumentError, useFitZoom } from '@/lib/documents/api';
+import { partRanges } from '@/lib/documents/fit';
 import { usedFaces } from '@/lib/documents/print-assets';
 import { usePrintAssets } from '@/lib/documents/use-print-assets';
 import { useLabel } from '@/lib/hooks';
@@ -70,6 +72,7 @@ export default function IdCardPrintPage() {
   const locale = useLocale() as Locale;
   const label = useLabel();
   const params = useSearchParams();
+  const router = useRouter();
   const { client, session } = useAuth();
   const explain = useDocumentError();
   const tenantId = session?.tenant?.id;
@@ -196,6 +199,32 @@ export default function IdCardPrintPage() {
                 </p>
               )}
               {assets.failed && <p className="text-warning">{t('photosFailed')}</p>}
+              {data.parts > 1 && (
+                <div className="flex flex-col gap-2 pt-1" data-testid="doc-print-parts">
+                  <p className="text-muted-foreground">
+                    {t('parts', { count: formatCount(data.total, locale) })}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {partRanges(data.total, PRINT_MAX_STUDENTS).map((p) => (
+                      <Button
+                        key={p.part}
+                        variant={p.part === data.part ? 'default' : 'outline'}
+                        aria-pressed={p.part === data.part}
+                        onClick={() => {
+                          const query = new URLSearchParams(params.toString());
+                          query.set('part', String(p.part));
+                          router.replace(`/documents/id-cards/print?${query}`);
+                        }}
+                      >
+                        {t('partRange', {
+                          from: formatCount(p.from, locale),
+                          to: formatCount(p.to, locale),
+                        })}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

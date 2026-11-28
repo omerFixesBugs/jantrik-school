@@ -2,7 +2,6 @@
 
 import { useQuery } from '@tanstack/react-query';
 import {
-  PRINT_MAX_STUDENTS,
   defaultSheet,
   formatCount,
   type DocumentTemplateDetail,
@@ -14,7 +13,7 @@ import { PlusIcon, PrinterIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
-import { ChoiceChip, SectionCard, SelectField } from '@/components/form-kit';
+import { SectionCard, SelectField } from '@/components/form-kit';
 import { SegmentedControl } from '@/components/kit/segmented-control';
 import { PageGate } from '@/components/page-gate';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -30,8 +29,8 @@ type Duplex = 'long' | 'short' | 'none';
 
 /**
  * Print ID cards (sprint 1 P8): a section of this year, a template (its main design first), the
- * paper (A4 sheets or a card printer), the sides and the printer's flip; a section over 100 is
- * offered in parts (decision P8-J). "Prepare" opens the print page.
+ * paper (A4 sheets or a card printer), the sides and the printer's flip. "Prepare" opens the
+ * print page, which offers a section over 100 in parts from the API's own count (decision P8-J).
  */
 export default function IdCardsPage() {
   const t = useTranslations('documents.idCards');
@@ -63,7 +62,6 @@ export default function IdCardsPage() {
   const [paper, setPaper] = useState<Paper>('sheet');
   const [sides, setSides] = useState<Sides>('both');
   const [duplex, setDuplex] = useState<Duplex | ''>('');
-  const [part, setPart] = useState(1);
 
   const list = templates.data ?? [];
   const templateId = chosenTemplate || list.find((x) => x.isDefault)?.id || list[0]?.id || '';
@@ -86,15 +84,11 @@ export default function IdCardsPage() {
   const sectionOptions = (sections.data ?? [])
     .filter((s) => s.isActive && s.classLevelId === classId)
     .map((s) => ({ value: s.id, label: s.name }));
-  const section = (sections.data ?? []).find((s) => s.id === sectionId);
-  const count = section?.usage.enrolments ?? 0;
-  const parts = Math.max(1, Math.ceil(count / PRINT_MAX_STUDENTS));
 
   const prepare = () => {
     const query = new URLSearchParams({
       template: templateId,
       section: sectionId,
-      part: String(Math.min(part, parts)),
       paper: sheet ? paper : 'card',
       sides: twoSided ? sides : 'front',
       duplex: flip,
@@ -131,7 +125,6 @@ export default function IdCardsPage() {
                 onChange={(v) => {
                   setClassId(v);
                   setSectionId('');
-                  setPart(1);
                 }}
                 options={classOptions}
                 placeholder={t('choose')}
@@ -141,10 +134,7 @@ export default function IdCardsPage() {
                 id="id-cards-section"
                 label={label('section', 'Section')}
                 value={sectionId}
-                onChange={(v) => {
-                  setSectionId(v);
-                  setPart(1);
-                }}
+                onChange={setSectionId}
                 options={sectionOptions}
                 placeholder={t('choose')}
                 disabled={!classId}
@@ -206,30 +196,6 @@ export default function IdCardsPage() {
                   { value: 'none', label: t('duplexNone') },
                 ]}
               />
-            )}
-            {parts > 1 && (
-              <fieldset className="flex flex-col gap-2">
-                <legend className="mb-1 font-medium">{t('partsLabel')}</legend>
-                <p className="text-muted-foreground text-sm">
-                  {t('parts', { count: formatCount(count, locale) })}
-                </p>
-                <div className="flex flex-wrap gap-2" data-testid="id-cards-parts">
-                  {Array.from({ length: parts }, (_, i) => (
-                    <ChoiceChip
-                      key={i}
-                      type="radio"
-                      name="id-cards-part"
-                      checked={part === i + 1}
-                      onChange={() => setPart(i + 1)}
-                    >
-                      {t('part', {
-                        from: formatCount(i * PRINT_MAX_STUDENTS + 1, locale),
-                        to: formatCount(Math.min(count, (i + 1) * PRINT_MAX_STUDENTS), locale),
-                      })}
-                    </ChoiceChip>
-                  ))}
-                </div>
-              </fieldset>
             )}
             <div>
               <Button
