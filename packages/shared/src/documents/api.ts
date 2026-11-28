@@ -22,6 +22,18 @@ export const PHOTOS_PER_REQUEST = 20;
 /** Artwork per template (decision P8-C; uploads arrive with P8b). */
 export const ASSETS_PER_TEMPLATE = 8;
 
+/**
+ * How often one person may create and save templates (review round 1 of #41, decision P8-x12):
+ * per person, in a fixed window, over the API's own request limit. More is 429 with Retry-After.
+ */
+export const TEMPLATE_WRITE_LIMITS = {
+  create: { limit: 30, windowSec: 600 },
+  save: { limit: 120, windowSec: 600 },
+} as const;
+
+/** The version list's page size by default (at most 100 a page). */
+export const VERSIONS_PAGE_SIZE = 50;
+
 /** GET /documents/presets: a ready layout the institute may copy. */
 export interface DocumentPresetItem {
   key: string;
@@ -68,6 +80,15 @@ export interface DocumentTemplateVersionItem {
   createdAt: string;
   /** The staff member who saved it; null once their account is gone. */
   createdBy: PersonRef | null;
+}
+
+/** GET /documents/templates/:id/versions?page&pageSize: newest first. */
+export interface DocumentTemplateVersionPage {
+  items: DocumentTemplateVersionItem[];
+  page: number;
+  pageSize: number;
+  /** Every version of the template (on every page). */
+  total: number;
 }
 
 /** GET /documents/templates/:id/versions/:v: one version's layout (P9's reprints). */

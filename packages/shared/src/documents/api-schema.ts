@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PHOTOS_PER_REQUEST } from './api.js';
+import { PHOTOS_PER_REQUEST, VERSIONS_PAGE_SIZE } from './api.js';
 import { isPlainText } from './layout.js';
 import { DOCUMENT_KINDS, DOCUMENT_ORIENTATIONS, DOCUMENT_PAGES } from './pages.js';
 
@@ -85,6 +85,12 @@ export const templateListQuerySchema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((v) => v === 'true'),
+});
+
+/** GET /documents/templates/:id/versions: pages of at most 100, as the other lists. */
+export const versionListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(VERSIONS_PAGE_SIZE),
 });
 
 /** GET /documents/presets. */

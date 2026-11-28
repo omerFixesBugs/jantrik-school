@@ -111,24 +111,26 @@ upload route is P8b's).
 
 ## The API
 
-| Route                                                           | Does                                                                                                                                      |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /documents/presets?kind`                                   | presets for the institute's type (from its tenant row) and every type, its language's first                                               |
-| `GET /documents/templates?kind&archived`                        | the institute's live (or archived) templates                                                                                              |
-| `POST /documents/templates`                                     | `{presetKey}`, `{copyOf, name}` (artwork copied into new files) or `{kind, page, orientation, name}`; version 1                           |
-| `GET /documents/templates/:id`                                  | the template with its artwork's ids                                                                                                       |
-| `PUT /documents/templates/:id`                                  | the whole template with `expectedVersion`; 409 `TEMPLATE_CHANGED`, 422 `LAYOUT_INVALID`, 409 `TEMPLATE_ARCHIVED`                          |
-| `POST /documents/templates/:id/default`, `/archive`, `/restore` | the kind's default (the old one cleared), archive (a default stops being one), restore                                                    |
-| `GET /documents/templates/:id/versions`, `/versions/:v`         | who saved which version / one version's layout                                                                                            |
-| `GET /documents/preview-data?kind&studentId`                    | one student's values (the designer's preview, P8b)                                                                                        |
-| `POST /documents/id-cards/print-data`                           | `{templateId, sectionId, part?}` or `{templateId, studentIds}`: at most 100 students (422 `TOO_MANY` with the count); 422 `KIND_MISMATCH` |
-| `POST /documents/photos`                                        | `{studentIds}` (at most 20): one `multipart/form-data` part per student with a photo                                                      |
+| Route                                                                 | Does                                                                                                                                      |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /documents/presets?kind`                                         | presets for the institute's type (from its tenant row) and every type, its language's first                                               |
+| `GET /documents/templates?kind&archived`                              | the institute's live (or archived) templates                                                                                              |
+| `POST /documents/templates`                                           | `{presetKey}`, `{copyOf, name}` (artwork copied into new files) or `{kind, page, orientation, name}`; version 1                           |
+| `GET /documents/templates/:id`                                        | the template with its artwork's ids                                                                                                       |
+| `PUT /documents/templates/:id`                                        | the whole template with `expectedVersion`; 409 `TEMPLATE_CHANGED`, 422 `LAYOUT_INVALID`, 409 `TEMPLATE_ARCHIVED`                          |
+| `POST /documents/templates/:id/default`, `/archive`, `/restore`       | the kind's default (the old one cleared), archive (a default stops being one), restore                                                    |
+| `GET /documents/templates/:id/versions?page&pageSize`, `/versions/:v` | who saved which version, newest first, 50 a page (at most 100) / one version's layout                                                     |
+| `GET /documents/preview-data?kind&studentId`                          | one student's values (the designer's preview, P8b)                                                                                        |
+| `POST /documents/id-cards/print-data`                                 | `{templateId, sectionId, part?}` or `{templateId, studentIds}`: at most 100 students (422 `TOO_MANY` with the count); 422 `KIND_MISMATCH` |
+| `POST /documents/photos`                                              | `{studentIds}` (at most 20): one `multipart/form-data` part per student with a photo                                                      |
 
 - **A save** takes the template's row `FOR UPDATE`, compares the version, validates every side, the
   sheet (`sheetFits`) and the artwork (only this template's own assets, `unknown_asset`), writes
   the template and its next version, and audits `document_template` `UPDATE` with
-  `{fromVersion, toVersion}` (never the layout). Create, default, archive and restore are audited
-  too. Making a default takes the kind's lock (an advisory lock on the institute and the kind) before any
+  `{fromVersion, toVersion}` (never the layout). **A save that changes nothing writes nothing**
+  (the same version, no version row, no audit), so saving again and again does not grow the
+  history. One person may create 30 templates and save 120 times in 10 minutes (429 with
+  `Retry-After` past that, P8-x12). Create, default, archive and restore are audited too. Making a default takes the kind's lock (an advisory lock on the institute and the kind) before any
   row's, so two at once take turns.
 - **Document data** (`DocumentDataService`) comes from CORE rows in the request transaction: the
   institute profile (`InstituteProfileService`, its registered name standing in for a profile

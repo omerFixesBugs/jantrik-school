@@ -211,6 +211,21 @@ export function isPlainText(value: string, breaks: boolean): boolean {
   );
 }
 
+/**
+ * JSON with its object keys sorted: two values are the same document when these are equal (a
+ * jsonb read back has its own key order). Used to tell an unchanged save from a change.
+ */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
 /** Every static text of an element, joined (for the 500-character limit). */
 export const staticText = (content: readonly TextSegment[]): string =>
   content.map((c) => ('s' in c ? c.s : '')).join('');

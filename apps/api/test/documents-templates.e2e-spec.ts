@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { provisionTenant, withTenant, type Role } from '@jantrik/db';
-import type { DocumentTemplateDetail, Layout } from '@jantrik/shared';
+import { TEMPLATE_WRITE_LIMITS, type DocumentTemplateDetail, type Layout } from '@jantrik/shared';
 import {
   addMember,
   bearer,
@@ -206,8 +206,10 @@ describe('document templates', () => {
         .get(`/documents/templates/${t.id}/versions`)
         .set(bearer(school.owner))
         .expect(200);
-      expect((list.body as { version: number }[]).map((v) => v.version)).toEqual([2, 1]);
-      expect((list.body as { createdBy: { name: string } }[])[0]!.createdBy.name).toBe('Test User');
+      expect((list.body.items as { version: number }[]).map((v) => v.version)).toEqual([2, 1]);
+      expect((list.body.items as { createdBy: { name: string } }[])[0]!.createdBy.name).toBe(
+        'Test User',
+      );
 
       const stale = await save(school.owner, t).expect(409);
       expect(stale.body).toMatchObject({ code: 'TEMPLATE_CHANGED', currentVersion: 2 });
@@ -222,7 +224,11 @@ describe('document templates', () => {
 
     it('two saves at once: one 200, one 409', async () => {
       const t = await copyPreset(school.owner);
-      const results = await Promise.all([save(school.owner, t), save(school.admin, t)]);
+      // Two different changes (an unchanged save writes nothing, so it could not conflict).
+      const results = await Promise.all([
+        save(school.owner, t, { name: 'Owner’s card' }),
+        save(school.admin, t, { name: 'Admin’s card' }),
+      ]);
       expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
       const current = await http(h)
         .get(`/documents/templates/${t.id}`)
@@ -409,7 +415,7 @@ describe('document templates', () => {
       expect((await save(owner, archivedB).expect(409)).body.code).toBe('TEMPLATE_ARCHIVED');
       await http(h).post(`/documents/templates/${b.id}/default`).set(bearer(owner)).expect(409);
       await http(h).post(`/documents/templates/${b.id}/restore`).set(bearer(owner)).expect(200);
-      await save(owner, archivedB).expect(200);
+      await save(owner, archivedB, { name: 'Restored card' }).expect(200);
 
       const trail = (await audits(tenant.id, b.id)).map((r) => r.action);
       expect(trail).toEqual(['CREATE', 'UPDATE', 'UPDATE', 'UPDATE', 'UPDATE']);
@@ -446,6 +452,69 @@ describe('document templates', () => {
         expect(defaults).toHaveLength(1);
         expect([a.id, b.id]).toContain(defaults[0]!.id);
       }
+    });
+  });
+
+  // Review round 1 of #41: every save wrote a new version even when nothing changed, and nothing
+  // bounded how fast one person could create or save.
+  describe('bounded growth', () => {
+    it('an unchanged save writes nothing: the same version, no version row, no audit', async () => {
+      const t = await copyPreset(school.owner);
+      for (let i = 0; i < 5; i++) {
+        const res = await save(school.owner, t).expect(200);
+        expect(res.body.version).toBe(1);
+      }
+      const rows = await withTenant(h.prisma, school.tenantId, (tx) =>
+        tx.documentTemplateVersion.count({ where: { templateId: t.id } }),
+      );
+      expect(rows).toBe(1);
+      expect((await audits(school.tenantId, t.id)).map((a) => a.action)).toEqual(['CREATE']);
+      // A real change still saves.
+      const renamed = await save(school.owner, t, { name: `${t.name} 2` }).expect(200);
+      expect(renamed.body.version).toBe(2);
+    });
+
+    it('the versions list comes in pages, newest first', async () => {
+      const t = await copyPreset(school.owner);
+      const v2 = (await save(school.owner, t, { name: 'v2' }).expect(200)).body;
+      await save(school.owner, v2, { name: 'v3' }).expect(200);
+      const first = await http(h)
+        .get(`/documents/templates/${t.id}/versions?pageSize=2`)
+        .set(bearer(school.owner))
+        .expect(200);
+      expect(first.body).toMatchObject({ page: 1, pageSize: 2, total: 3 });
+      expect((first.body.items as { version: number }[]).map((v) => v.version)).toEqual([3, 2]);
+      const second = await http(h)
+        .get(`/documents/templates/${t.id}/versions?page=2&pageSize=2`)
+        .set(bearer(school.owner))
+        .expect(200);
+      expect((second.body.items as { version: number }[]).map((v) => v.version)).toEqual([1]);
+      await http(h)
+        .get(`/documents/templates/${t.id}/versions?pageSize=101`)
+        .set(bearer(school.owner))
+        .expect(400);
+    });
+
+    it(`one person creates at most ${TEMPLATE_WRITE_LIMITS.create.limit} templates in 10 minutes`, async () => {
+      const token = await login(school.tenantId, ['ADMIN']);
+      const blank = { kind: 'ID_CARD', page: 'CR80', orientation: 'LANDSCAPE', name: 'Blank' };
+      for (let i = 0; i < TEMPLATE_WRITE_LIMITS.create.limit; i++) {
+        await create(token, blank).expect(201);
+      }
+      const res = await create(token, blank).expect(429);
+      expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+      // Another person is not held back.
+      await create(school.owner, blank).expect(201);
+    });
+
+    it(`one person saves at most ${TEMPLATE_WRITE_LIMITS.save.limit} times in 10 minutes`, async () => {
+      const token = await login(school.tenantId, ['ADMIN']);
+      const t = await copyPreset(school.owner);
+      for (let i = 0; i < TEMPLATE_WRITE_LIMITS.save.limit; i++) {
+        await save(token, t).expect(200);
+      }
+      await save(token, t).expect(429);
+      await save(school.owner, t).expect(200);
     });
   });
 

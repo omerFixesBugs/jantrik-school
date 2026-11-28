@@ -2,7 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, type DocumentKind } from '@jantrik/db';
 import {
   LAYOUT_VERSION,
+  TEMPLATE_WRITE_LIMITS,
   blankLayout,
+  canonicalJson,
   defaultSheet,
   isExamDocumentKind,
   layoutAssetIds,
@@ -15,7 +17,7 @@ import {
   type DocumentTemplateDetail,
   type DocumentTemplateItem,
   type DocumentTemplateVersionDetail,
-  type DocumentTemplateVersionItem,
+  type DocumentTemplateVersionPage,
   type Layout,
   type LayoutIssue,
   type SaveTemplateInput,
@@ -25,6 +27,7 @@ import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
+import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 
@@ -87,7 +90,18 @@ export class TemplatesService {
     private readonly context: RequestContext,
     private readonly audit: AuditService,
     @Inject(FILE_STORE) private readonly files: FileStore,
+    private readonly limiter: RateLimiter,
   ) {}
+
+  /** One person's creates and saves, in a window (P8-x12); more is 429 with Retry-After. */
+  private throttle(action: keyof typeof TEMPLATE_WRITE_LIMITS): Promise<void> {
+    const { limit, windowSec } = TEMPLATE_WRITE_LIMITS[action];
+    return this.limiter.consume({
+      key: `document-template-${action}:${this.context.requirePrincipal().userId}`,
+      limit,
+      windowSec,
+    });
+  }
 
   // ── The institute ─────────────────────────────────────────────────────────────────────────
 
@@ -192,20 +206,32 @@ export class TemplatesService {
     };
   }
 
-  async versions(id: string): Promise<DocumentTemplateVersionItem[]> {
+  /** Who saved which version, newest first, a page at a time. */
+  async versions(
+    id: string,
+    query: { page: number; pageSize: number },
+  ): Promise<DocumentTemplateVersionPage> {
     await this.detailExists(id);
+    const total = await this.db.tx.documentTemplateVersion.count({ where: { templateId: id } });
     const rows = await this.db.tx.documentTemplateVersion.findMany({
       where: { templateId: id },
       select: { version: true, createdAt: true, createdById: true },
       orderBy: { version: 'desc' },
+      skip: (query.page - 1) * query.pageSize,
+      take: query.pageSize,
     });
     const ids = [...new Set(rows.flatMap((r) => (r.createdById ? [r.createdById] : [])))];
     const names = await staffNames(this.db.tx, ids);
-    return rows.map((r) => ({
-      version: r.version,
-      createdAt: r.createdAt.toISOString(),
-      createdBy: r.createdById ? staffRef(names, r.createdById) : null,
-    }));
+    return {
+      items: rows.map((r) => ({
+        version: r.version,
+        createdAt: r.createdAt.toISOString(),
+        createdBy: r.createdById ? staffRef(names, r.createdById) : null,
+      })),
+      page: query.page,
+      pageSize: query.pageSize,
+      total,
+    };
   }
 
   async version(id: string, version: number): Promise<DocumentTemplateVersionDetail> {
@@ -239,6 +265,7 @@ export class TemplatesService {
 
   /** A copy of a preset or of a template, or a blank one; version 1 written with it. */
   async create(input: CreateTemplateInput): Promise<DocumentTemplateDetail> {
+    await this.throttle('create');
     const tenantId = this.context.requireTenantId();
     const userId = this.context.requirePrincipal().userId;
     const tenant = await this.tenant();
@@ -439,6 +466,7 @@ export class TemplatesService {
    * numbers only, never the layout.
    */
   async save(id: string, input: SaveTemplateInput): Promise<DocumentTemplateDetail> {
+    await this.throttle('save');
     const locked = await this.lockLive(id);
     if (locked.version !== input.expectedVersion) {
       throw apiError(409, 'TEMPLATE_CHANGED', 'Someone saved this template meanwhile', {
@@ -486,6 +514,33 @@ export class TemplatesService {
     if (issues.length > 0 || !front.ok) {
       throw apiError(422, 'LAYOUT_INVALID', 'The template has errors', { issues });
     }
+
+    // Nothing changed: nothing is written (no version, no version row, no audit), so saving the
+    // same template again and again does not grow its history (review round 1 of #41).
+    const current = await this.db.tx.documentTemplate.findFirstOrThrow({
+      where: { id },
+      select: {
+        name: true,
+        locale: true,
+        page: true,
+        orientation: true,
+        sheet: true,
+        front: true,
+        back: true,
+      },
+    });
+    const same =
+      canonicalJson(current) ===
+      canonicalJson({
+        name: input.name,
+        locale: input.locale,
+        page: input.page,
+        orientation: input.orientation,
+        sheet,
+        front: front.value,
+        back,
+      });
+    if (same) return this.detail(id);
 
     const next = locked.version + 1;
     const data = {

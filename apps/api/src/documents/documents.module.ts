@@ -21,13 +21,14 @@ import {
   previewDataQuerySchema,
   saveTemplateSchema,
   templateListQuerySchema,
+  versionListQuerySchema,
   type DocumentData,
   type IdCardPrintData,
   type DocumentPresetItem,
   type DocumentTemplateDetail,
   type DocumentTemplateItem,
   type DocumentTemplateVersionDetail,
-  type DocumentTemplateVersionItem,
+  type DocumentTemplateVersionPage,
 } from '@jantrik/shared';
 import type { Response } from 'express';
 import { RequireModule, Roles } from '../common/decorators.js';
@@ -51,6 +52,7 @@ class PresetListQueryDto extends zodDto(presetListQuerySchema) {}
 class PreviewDataQueryDto extends zodDto(previewDataQuerySchema) {}
 class IdCardPrintDto extends zodDto(idCardPrintSchema) {}
 class DocumentPhotosDto extends zodDto(documentPhotosSchema) {}
+class VersionListQueryDto extends zodDto(versionListQuerySchema) {}
 
 const Id = () => Param('id', ParseUUIDPipe);
 
@@ -105,8 +107,11 @@ export class DocumentTemplatesController {
   }
 
   @Get('templates/:id/versions')
-  versions(@Id() id: string): Promise<DocumentTemplateVersionItem[]> {
-    return this.templates.versions(id);
+  versions(
+    @Id() id: string,
+    @Query() query: VersionListQueryDto,
+  ): Promise<DocumentTemplateVersionPage> {
+    return this.templates.versions(id, query);
   }
 
   @Get('templates/:id/versions/:version')
