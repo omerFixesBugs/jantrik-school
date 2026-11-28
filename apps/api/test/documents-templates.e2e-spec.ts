@@ -422,6 +422,31 @@ describe('document templates', () => {
         { fromVersion: 1, toVersion: 2 },
       ]);
     });
+    // Review round 1 of #41: each request locked its own row, then every row of the kind, so two
+    // at once deadlocked (one 409 BUSY). Now the kind's lock comes first and they take turns.
+    it('two templates of one kind made default at once: both 200, one default after', async () => {
+      const tenant = await createTenant(h, { modules: ['EXAMS'] });
+      const owner = await login(tenant.id, ['OWNER']);
+      const admin = await login(tenant.id, ['ADMIN']);
+      // A default to clear, as in real use.
+      const first = await copyPreset(owner);
+      await http(h).post(`/documents/templates/${first.id}/default`).set(bearer(owner)).expect(200);
+      for (let round = 0; round < 4; round++) {
+        const a = await copyPreset(owner);
+        const b = await copyPreset(owner);
+        const results = await Promise.all([
+          http(h).post(`/documents/templates/${a.id}/default`).set(bearer(owner)),
+          http(h).post(`/documents/templates/${b.id}/default`).set(bearer(admin)),
+        ]);
+        expect(results.map((r) => r.status)).toEqual([200, 200]);
+        const list = await http(h).get('/documents/templates').set(bearer(owner)).expect(200);
+        const defaults = (list.body as { id: string; isDefault: boolean }[]).filter(
+          (t) => t.isDefault,
+        );
+        expect(defaults).toHaveLength(1);
+        expect([a.id, b.id]).toContain(defaults[0]!.id);
+      }
+    });
   });
 
   describe('the exams module', () => {

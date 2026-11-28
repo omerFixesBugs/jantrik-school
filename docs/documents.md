@@ -128,7 +128,8 @@ upload route is P8b's).
   sheet (`sheetFits`) and the artwork (only this template's own assets, `unknown_asset`), writes
   the template and its next version, and audits `document_template` `UPDATE` with
   `{fromVersion, toVersion}` (never the layout). Create, default, archive and restore are audited
-  too. Making a default locks every template of the kind first, so two at once serialise.
+  too. Making a default takes the kind's lock (an advisory lock on the institute and the kind) before any
+  row's, so two at once take turns.
 - **Document data** (`DocumentDataService`) comes from CORE rows in the request transaction: the
   institute profile (`InstituteProfileService`, its registered name standing in for a profile
   not filled in), the labels, today in the institute's time zone and the year's end, and per

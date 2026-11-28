@@ -522,15 +522,23 @@ export class TemplatesService {
   }
 
   /**
-   * Makes the template its kind's default. Every template of the kind is locked first (in id
-   * order), so two at once serialise instead of both passing the one-default index.
+   * Makes the template its kind's default. The kind's lock (an advisory lock on the institute and
+   * the kind, held to the end of the transaction) is taken before any row's, so two at once take
+   * turns: the second waits, then finds the first's new default and clears it. (Locking the
+   * template's own row first and then every row of the kind deadlocked two at once: review round
+   * 1 of #41.)
    */
   async makeDefault(id: string): Promise<DocumentTemplateDetail> {
+    const target = await this.db.tx.documentTemplate.findFirst({
+      where: { id },
+      select: { kind: true },
+    });
+    if (!target) throw apiError(404, 'NOT_FOUND', 'No such template');
+    // The kind never changes (no UPDATE grant), so the lock read here still holds for the row.
+    const key = `document-default:${this.context.requireTenantId()}:${target.kind}`;
+    await this.db.tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
     const locked = await this.lockLive(id);
     if (!locked.is_default) {
-      await this.db.tx.$queryRaw`
-        SELECT id FROM public.document_templates
-        WHERE kind = ${locked.kind}::document_kind ORDER BY id FOR UPDATE`;
       const previous = await this.db.tx.documentTemplate.findFirst({
         where: { kind: locked.kind, isDefault: true },
         select: { id: true },

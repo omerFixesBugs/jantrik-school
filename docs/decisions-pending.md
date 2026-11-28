@@ -2273,8 +2273,10 @@ Taken alone while building, each the narrower or safer option:
 - **P8-x7. `FileStore.metaMany`** (one query for a print's photo hashes) and
   **`AuthClient.formData`** (the photo batch's multipart answer) were added; nothing else in P2's
   files or the auth client changed.
-- **P8-x8. Making a template the default locks every template of its kind first**, so two at once
-  serialise instead of one failing on the one-default index.
+- **P8-x8. Making a template the default takes the kind's lock first** (a transaction advisory
+  lock on the institute and the kind, before any row lock), so two at once take turns: the second
+  waits and clears the first's new default. Changed after review round 1 of #41: locking the
+  template's own row and then every row of the kind deadlocked two at once (one got 409 `BUSY`).
 - **P8-x9. The institute's registered name stands in** for a profile not filled in yet, and the
   common words stand in for a label an institute has no row for.
 - **P8-x10. The "New blank" template waits for the designer:** `POST /documents/templates {kind,
