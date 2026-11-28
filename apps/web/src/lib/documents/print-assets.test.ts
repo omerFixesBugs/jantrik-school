@@ -1,7 +1,9 @@
 import type { Layout } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  EMPTY_LOAD,
   chunk,
+  currentLoad,
   institutionImages,
   isObjectUrl,
   photoParts,
@@ -112,5 +114,33 @@ describe('print assets', () => {
     expect(isObjectUrl('https://evil.example/x.png')).toBe(false);
     expect(isObjectUrl('javascript:alert(1)')).toBe(false);
     expect(isObjectUrl(null)).toBe(false);
+  });
+});
+
+// Review round 2 of #41: switching part kept the previous part's load (done, failed, photos), so
+// Print came on before the new part's photos arrived.
+describe('the load of one print', () => {
+  const partOne = { part: 1 };
+  const partTwo = { part: 2 };
+  const done = {
+    ...EMPTY_LOAD,
+    key: partOne,
+    photos: new Map([['s1', 'blob:http://localhost/1']]),
+    institute: { 'institute.logo': 'blob:http://localhost/logo' },
+    loaded: 1,
+    done: true,
+    failed: true,
+  };
+
+  it('belongs to the data it was loaded for', () => {
+    expect(currentLoad(done, partOne)).toBe(done);
+  });
+
+  it('starts empty for other data: not done, nothing failed, no photos', () => {
+    const fresh = currentLoad(done, partTwo);
+    expect(fresh).toMatchObject({ key: partTwo, loaded: 0, done: false, failed: false });
+    expect(fresh.photos.size).toBe(0);
+    expect(fresh.institute).toEqual({});
+    expect(currentLoad(done, undefined)).toMatchObject({ done: false, loaded: 0 });
   });
 });
