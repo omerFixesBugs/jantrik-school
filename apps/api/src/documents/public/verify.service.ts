@@ -31,6 +31,13 @@ interface VerifyRow {
   status: PublicDocumentStatus;
 }
 
+/**
+ * Lookups at once in one API process (review of #56, 9): each holds a transaction on the API's
+ * shared pool (10 connections), so a flood of well-formed codes from many addresses never takes
+ * them all from the institutes' own requests. Past it: 503 with Retry-After, no lookup.
+ */
+export const VERIFY_LOOKUPS_AT_ONCE = 8;
+
 /** One answer for a malformed and an unknown code alike (review focus 1). */
 const notFound = () => apiError(404, 'DOCUMENT_NOT_FOUND', 'No document has this code');
 
@@ -47,6 +54,7 @@ const notFound = () => apiError(404, 'DOCUMENT_NOT_FOUND', 'No document has this
 export class DocumentVerifyService {
   private readonly logger = new Logger('DocumentVerify');
   private readonly limits: { perMin: number; perHour: number; missesPerHour: number };
+  private lookups = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -83,7 +91,12 @@ export class DocumentVerifyService {
     const bytes = decodeVerifyCode(code);
     if (bytes === null) return miss();
     const hash = DocumentCodes.hashOf(bytes);
+    if (this.lookups >= VERIFY_LOOKUPS_AT_ONCE) {
+      res.setHeader('Retry-After', '1');
+      throw apiError(503, 'BUSY', 'Busy right now; try again in a moment');
+    }
     let row: VerifyRow | null;
+    this.lookups++;
     try {
       row = await this.lookup(hash);
     } catch (error) {
@@ -91,6 +104,8 @@ export class DocumentVerifyService {
         `document_verify failed for hash ${hash.subarray(0, 4).toString('hex')}: ${(error as Error).name}`,
       );
       throw error;
+    } finally {
+      this.lookups--;
     }
     if (row === null) return miss();
     return {
