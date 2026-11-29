@@ -78,8 +78,11 @@ export function meritPositions(
   const compare = (a: MeritRow, b: MeritRow): number => {
     if (a.passed !== b.passed) return a.passed ? -1 : 1;
     for (const key of keys) {
-      const d = keyValue(b, key) - keyValue(a, key);
-      if (d !== 0) return d;
+      const va = keyValue(a, key);
+      const vb = keyValue(b, key);
+      // Equal first: two missing values (-Infinity each) would subtract to NaN.
+      if (va === vb) continue;
+      return vb > va ? 1 : -1;
     }
     return 0;
   };
