@@ -35,6 +35,10 @@ export class CalendarService {
   async update(input: CalendarSettingsInput): Promise<CalendarSettings> {
     const principal = this.context.requirePrincipal();
     const tenantId = principal.tenantId!;
+    // One save at a time per institute, taken before the row is read: of two first saves at once,
+    // the second sees the first one's row (an UPDATE with the right old values, not a second CREATE).
+    await this.db.tx
+      .$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('calendar-settings:' || (SELECT app_current_tenant_id())::text, 0))`;
     const { typeShowsHijri, row } = await this.load();
     const before = calendarOf(typeShowsHijri, row);
     const next: CalendarSettings = {
