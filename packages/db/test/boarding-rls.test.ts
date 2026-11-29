@@ -113,7 +113,7 @@ async function head(
     INSERT INTO fee_heads (id, tenant_id, name_bn, name_en, kind, frequency, due_day, audience,
                            meal_plan_id, updated_at)
     VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${`বোর্ডিং ${randomUUID().slice(0, 6)}`},
-            'Boarding', 'OTHER', ${frequency}::"FeeFrequency",
+            'Boarding', 'OTHER', ${frequency}::fee_frequency,
             ${frequency === 'MONTHLY' ? 15 : null}::smallint, ${audience}::fee_head_audience,
             ${opts.mealPlanId ?? null}::uuid, now())
     RETURNING id::text`;
@@ -280,20 +280,25 @@ describe('boarding: RLS, grants, seats and the fee head audience', () => {
   it('one seat per student at a time: an overlapping allotment is refused, the next day is fine', async () => {
     const s = await institute(app);
     const [st] = s.students;
-    await withTenant(app, s.tenantId, async (tx) => {
+    const { r1, first } = await withTenant(app, s.tenantId, async (tx) => {
       const r1 = await room(tx, s, 4);
-      const first = await allot(tx, s, st!, r1, d('03-01'));
-      // Created open only: an allotment with an end is refused.
-      await expect(
-        tx.$executeRaw`
+      return { r1, first: await allot(tx, s, st!, r1, d('03-01')) };
+    });
+    // Created open only: an allotment with an end is refused.
+    await expect(
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
           INSERT INTO boarding_allotments (id, tenant_id, student_id, room_id, from_date, to_date,
                                            end_reason, ended_by_id, ended_at, created_by_id, updated_at)
           VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${s.students[3]!}::uuid, ${r1}::uuid,
                   ${d('03-01')}::date, ${d('03-05')}::date, 'x', ${s.userId}::uuid, now(),
                   ${s.userId}::uuid, now())`,
-      ).rejects.toThrow(/BOARDING_CREATED_OPEN/);
-      await end(tx, s, 'boarding_allotments', first, d('03-14'));
-    });
+      ),
+    ).rejects.toThrow(/BOARDING_CREATED_OPEN/);
+    await withTenant(app, s.tenantId, (tx) => end(tx, s, 'boarding_allotments', first, d('03-14')));
     await expect(
       withTenant(app, s.tenantId, async (tx) =>
         allot(tx, s, st!, await room(tx, s, 4), d('03-14')),
@@ -321,12 +326,13 @@ describe('boarding: RLS, grants, seats and the fee head audience', () => {
     await expect(
       withTenant(app, s.tenantId, (tx) => allot(tx, s, s.students[1]!, taken, d('04-10'), 'A-1')),
     ).rejects.toThrow(/BOARDING_SEAT_TAKEN/);
-    await withTenant(app, s.tenantId, async (tx) => {
-      const r = await room(tx, s, 6);
-      const first = await allot(tx, s, s.students[0]!, r, d('04-01'), 'A-1');
-      await allot(tx, s, s.students[1]!, r, d('04-01'), 'A-2'); // another seat: fine
-      await end(tx, s, 'boarding_allotments', first, d('04-09'));
-      await allot(tx, s, s.students[2]!, r, d('04-10'), 'A-1'); // after it ended: fine
+    const t = await institute(app);
+    await withTenant(app, t.tenantId, async (tx) => {
+      const r = await room(tx, t, 6);
+      const first = await allot(tx, t, t.students[0]!, r, d('04-01'), 'A-1');
+      await allot(tx, t, t.students[1]!, r, d('04-01'), 'A-2'); // another seat: fine
+      await end(tx, t, 'boarding_allotments', first, d('04-09'));
+      await allot(tx, t, t.students[2]!, r, d('04-10'), 'A-1'); // after it ended: fine
     });
   });
 

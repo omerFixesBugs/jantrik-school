@@ -51,6 +51,8 @@ enum ModuleKey {
   EXAMS
   /// Lillah, zakat and donation funds (madrasa pack 2a): free until the S3 billing change (MD-2).
   DONATIONS
+  /// Boarding and food (madrasa pack 2b): free until the S3 billing change (MB-2).
+  BOARDING
 
   @@map("module_key")
 }
@@ -654,6 +656,15 @@ model User {
   fundTransfersRecorded     FundTransfer[]     @relation("FundTransferRecordedBy")
   fundTransfersVoided       FundTransfer[]     @relation("FundTransferVoidedBy")
 
+  // Madrasa pack 2b (docs/boarding.md).
+  boardingRoomsCreated      BoardingRoom[]      @relation("BoardingRoomCreatedBy")
+  boardingAllotmentsCreated BoardingAllotment[] @relation("BoardingAllotmentCreatedBy")
+  boardingAllotmentsEnded   BoardingAllotment[] @relation("BoardingAllotmentEndedBy")
+  mealPlansCreated          MealPlan[]          @relation("MealPlanCreatedBy")
+  mealPlanMembersCreated    MealPlanMember[]    @relation("MealPlanMemberCreatedBy")
+  mealPlanMembersEnded      MealPlanMember[]    @relation("MealPlanMemberEndedBy")
+  mealAbsencesCreated       MealAbsence[]       @relation("MealAbsenceCreatedBy")
+
   @@map("users")
 }
 
@@ -789,6 +800,13 @@ model Tenant {
   donations               Donation[]
   fundDisbursements       FundDisbursement[]
   fundTransfers           FundTransfer[]
+
+  // Madrasa pack 2b (docs/boarding.md).
+  boardingRooms      BoardingRoom[]
+  boardingAllotments BoardingAllotment[]
+  mealPlans          MealPlan[]
+  mealPlanMembers    MealPlanMember[]
+  mealAbsences       MealAbsence[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1189,6 +1207,10 @@ model Student {
   promotionRows           PromotionRunStudent[]
   /// Madrasa pack 2a: disbursements a student received (zakat, lillah).
   fundDisbursements       FundDisbursement[]
+  /// Madrasa pack 2b: seats, meal plans and meal absences.
+  boardingAllotments      BoardingAllotment[]
+  mealPlanMembers         MealPlanMember[]
+  mealAbsences            MealAbsence[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -2466,30 +2488,36 @@ model FeeSettings {
 
 /// What is charged (tuition, admission, exam…) and how often. Deactivated, never deleted.
 model FeeHead {
-  id              String       @id @default(uuid(7)) @db.Uuid
-  tenantId        String       @map("tenant_id") @db.Uuid
-  nameBn          String       @map("name_bn")
-  nameEn          String       @map("name_en")
+  id              String          @id @default(uuid(7)) @db.Uuid
+  tenantId        String          @map("tenant_id") @db.Uuid
+  nameBn          String          @map("name_bn")
+  nameEn          String          @map("name_en")
   kind            FeeHeadKind
   frequency       FeeFrequency
   /// MONTHLY only: day of the month the fee is due (1–28).
-  dueDay          Int?         @map("due_day") @db.SmallInt
+  dueDay          Int?            @map("due_day") @db.SmallInt
   /// YEARLY: days after the year starts; ONE_TIME: days after admission.
-  dueOffsetDays   Int          @default(0) @map("due_offset_days") @db.SmallInt
+  dueOffsetDays   Int             @default(0) @map("due_offset_days") @db.SmallInt
   /// ONE_TIME only: charged to students admitted on or after this date; null = never automatic.
-  oneTimeFrom     DateTime?    @map("one_time_from") @db.Date
-  fineType        FeeFineType  @default(NONE) @map("fine_type")
-  fineAmountPaisa Int          @default(0) @map("fine_amount_paisa")
+  oneTimeFrom     DateTime?       @map("one_time_from") @db.Date
+  fineType        FeeFineType     @default(NONE) @map("fine_type")
+  fineAmountPaisa Int             @default(0) @map("fine_amount_paisa")
   /// PER_DAY only: the most a due's fine can reach.
-  fineCapPaisa    Int?         @map("fine_cap_paisa")
+  fineCapPaisa    Int?            @map("fine_cap_paisa")
   /// The sibling discount applies to this head.
-  siblingEligible Boolean      @default(false) @map("sibling_eligible")
-  isActive        Boolean      @default(true) @map("is_active")
-  sortOrder       Int          @default(0) @map("sort_order")
-  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  siblingEligible Boolean         @default(false) @map("sibling_eligible")
+  isActive        Boolean         @default(true) @map("is_active")
+  sortOrder       Int             @default(0) @map("sort_order")
+  /// Who it charges (madrasa pack 2b): ALL (every head before 2b), BOARDERS or MEAL_PLAN; MONTHLY
+  /// only unless ALL, and never changed once created (MB-12, MB-14).
+  audience        FeeHeadAudience @default(ALL)
+  /// MEAL_PLAN only: the plan whose members it charges.
+  mealPlanId      String?         @map("meal_plan_id") @db.Uuid
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  mealPlan    MealPlan?       @relation(fields: [tenantId, mealPlanId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   amounts     FeeAmount[]
   concessions FeeConcession[]
   dues        FeeDue[]
@@ -4662,4 +4690,159 @@ model FundTransfer {
   @@index([tenantId, toFundId, status])
   @@index([tenantId, transferredOn])
   @@map("fund_transfers")
+}
+
+// ───────────────────────────── Boarding (madrasa pack 2b, docs/boarding.md) ─────────────────────────────
+
+/// Who a fee head charges (madrasa pack 2b): every enrolled student, students holding a seat on
+/// the due date, or members of one meal plan on it.
+enum FeeHeadAudience {
+  ALL
+  BOARDERS
+  MEAL_PLAN
+
+  @@map("fee_head_audience")
+}
+
+/// A meal a plan may include (MB-5); the kitchen sheet lists them in this order.
+enum MealKind {
+  BREAKFAST
+  LUNCH
+  DINNER
+  SEHRI
+  IFTAR
+
+  @@map("meal_kind")
+}
+
+/// A room of the boarding hall: a capacity (1–100) and optional building and floor (MB-6). Never
+/// deleted: deactivated once empty.
+model BoardingRoom {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  name        String
+  building    String?
+  floor       String?
+  capacity    Int      @db.SmallInt
+  note        String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy  User                @relation("BoardingRoomCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  allotments BoardingAllotment[]
+
+  @@unique([tenantId, id])
+  // Unique among active rooms only: a deactivated room frees its name.
+  @@unique([tenantId, name], map: "boarding_rooms_active_name", where: raw("is_active"))
+  @@index([tenantId, isActive])
+  @@map("boarding_rooms")
+}
+
+/// A student's seat in a room from a day; `to_date` is the last day held (NULL: still held). One
+/// seat per student at a time, one student per seat label, never more than the room's capacity on
+/// any day (triggers under the room's and the student's locks: MB-3, MB-4). Only the end changes,
+/// and only earlier; ending the day before the start removes a mistake (never held).
+model BoardingAllotment {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  studentId   String    @map("student_id") @db.Uuid
+  roomId      String    @map("room_id") @db.Uuid
+  /// An identifier (ASCII, `A-12`); optional.
+  seatLabel   String?   @map("seat_label")
+  fromDate    DateTime  @map("from_date") @db.Date
+  toDate      DateTime? @map("to_date") @db.Date
+  endReason   String?   @map("end_reason")
+  endedById   String?   @map("ended_by_id") @db.Uuid
+  endedAt     DateTime? @map("ended_at") @db.Timestamptz(3)
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student   Student      @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  room      BoardingRoom @relation(fields: [tenantId, roomId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User         @relation("BoardingAllotmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  endedBy   User?        @relation("BoardingAllotmentEndedBy", fields: [endedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, studentId, fromDate])
+  @@index([tenantId, roomId, fromDate])
+  @@map("boarding_allotments")
+}
+
+/// A meal plan (full board, lunch only, …): the meals it includes (MB-5). Its monthly charge is a
+/// fee head with the MEAL_PLAN audience. Never deleted: deactivated.
+model MealPlan {
+  id          String     @id @default(uuid(7)) @db.Uuid
+  tenantId    String     @map("tenant_id") @db.Uuid
+  nameBn      String     @map("name_bn")
+  nameEn      String?    @map("name_en")
+  meals       MealKind[]
+  isActive    Boolean    @default(true) @map("is_active")
+  createdById String     @map("created_by_id") @db.Uuid
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User             @relation("MealPlanCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  members   MealPlanMember[]
+  feeHeads  FeeHead[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nameBn], map: "meal_plans_active_name", where: raw("is_active"))
+  @@map("meal_plans")
+}
+
+/// A student's membership of a meal plan from a day: one plan per student at a time (a trigger,
+/// as allotments). A boarder is assumed to eat; only absences are recorded.
+model MealPlanMember {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  studentId   String    @map("student_id") @db.Uuid
+  mealPlanId  String    @map("meal_plan_id") @db.Uuid
+  fromDate    DateTime  @map("from_date") @db.Date
+  toDate      DateTime? @map("to_date") @db.Date
+  endReason   String?   @map("end_reason")
+  endedById   String?   @map("ended_by_id") @db.Uuid
+  endedAt     DateTime? @map("ended_at") @db.Timestamptz(3)
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student   Student  @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  mealPlan  MealPlan @relation(fields: [tenantId, mealPlanId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User     @relation("MealPlanMemberCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  endedBy   User?    @relation("MealPlanMemberEndedBy", fields: [endedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, studentId, fromDate])
+  @@index([tenantId, mealPlanId, fromDate])
+  @@map("meal_plan_members")
+}
+
+/// A member misses a meal on a day: for the kitchen count only (MB-10), so a mistaken one is
+/// deleted (no money effect).
+model MealAbsence {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  studentId   String   @map("student_id") @db.Uuid
+  onDate      DateTime @map("on_date") @db.Date
+  meal        MealKind
+  reason      String?
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student   Student @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User    @relation("MealAbsenceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, studentId, onDate, meal])
+  @@index([tenantId, onDate])
+  @@map("meal_absences")
 }
