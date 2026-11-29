@@ -2,7 +2,9 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  formatCount,
   formatTaka,
+  pageSpan,
   type DonationFundsResponse,
   type DonationFundView,
   type DonationReceiptsPage,
@@ -32,6 +34,9 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+
+/** The day's donations, a page at a time (the API gives at most 100 a page). */
+const DAY_PAGE_SIZE = 50;
 
 export default function DonationsPage() {
   return (
@@ -223,12 +228,17 @@ function TodayList() {
     queryFn: () => client.api<DonationFundsResponse>('/donations/funds'),
   });
   const today = funds.data?.today ?? '';
+  const [pageNo, setPageNo] = useState(1);
   const day = useQuery({
-    queryKey: donationKeys.day(tenantId, today),
+    queryKey: [...donationKeys.day(tenantId, today), pageNo],
     queryFn: () =>
-      client.api<DonationReceiptsPage>(`/donations/receipts?date=${today}&pageSize=100`),
+      client.api<DonationReceiptsPage>(
+        `/donations/receipts?date=${today}&page=${pageNo}&pageSize=${DAY_PAGE_SIZE}`,
+      ),
     enabled: !!today,
+    placeholderData: (previous) => previous,
   });
+  const span = day.data ? pageSpan(day.data) : null;
   return (
     <section
       data-slot="card"
@@ -270,6 +280,38 @@ function TodayList() {
             </li>
           ))}
         </ul>
+      )}
+      {span && day.data && day.data.total > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-muted-foreground" data-testid="donations-today-count">
+            {t('shown', {
+              first: formatCount(span.first, locale),
+              last: formatCount(span.last, locale),
+              total: formatCount(day.data.total, locale),
+            })}
+          </span>
+          {(span.hasPrevious || span.hasNext) && (
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!span.hasPrevious || day.isFetching}
+                onClick={() => setPageNo((n) => n - 1)}
+              >
+                {t('previous')}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!span.hasNext || day.isFetching}
+                onClick={() => setPageNo((n) => n + 1)}
+                data-testid="donations-today-next"
+              >
+                {t('next')}
+              </Button>
+            </div>
+          )}
+        </div>
       )}
     </section>
   );

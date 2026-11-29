@@ -66,7 +66,10 @@
     "askAdmin": "Ask the institute's owner or an admin to create the funds.",
     "statement": "Statement",
     "today": "Today's donations",
-    "noneToday": "Nothing received today yet."
+    "noneToday": "Nothing received today yet.",
+    "shown": "{first}–{last} of {total}",
+    "previous": "Previous",
+    "next": "Next"
   },
   "receive": {
     "title": "Receive a donation",

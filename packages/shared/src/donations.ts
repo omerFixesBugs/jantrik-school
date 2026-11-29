@@ -151,6 +151,18 @@ export function statementBounds(input: { from: IsoDate; to: IsoDate; today: IsoD
   };
 }
 
+/** A page of a list: the first and last row it shows (1-based; 0 when empty) and its neighbours. */
+export function pageSpan(input: { page: number; pageSize: number; total: number }): {
+  first: number;
+  last: number;
+  hasPrevious: boolean;
+  hasNext: boolean;
+} {
+  const first = input.total === 0 ? 0 : (input.page - 1) * input.pageSize + 1;
+  const last = Math.min(input.page * input.pageSize, input.total);
+  return { first, last, hasPrevious: input.page > 1, hasNext: last < input.total };
+}
+
 // ─────────────────────────── Balances ───────────────────────────
 
 /** A fund's entry, as the balance counts it. */
