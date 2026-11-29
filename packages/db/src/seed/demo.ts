@@ -13,6 +13,7 @@ import { findOrCreateUser } from '../tenancy/users.js';
 import { seedAloAdmission } from './demo-admission.js';
 import type { DemoContext } from './demo-common.js';
 import { seedDemoDevices } from './demo-devices.js';
+import { seedMadrasaDonations } from './demo-donations.js';
 import {
   seedAloExams,
   seedMadrasaExams,
@@ -101,6 +102,11 @@ interface DemoTenant {
   notices?: (tx: TenantTx, ctx: DemoContext) => Promise<{ notices: number; broadcasts?: number }>;
   /** Online payments in the review queue (needs `fees`): docs/payments.md. */
   onlinePayments?: boolean;
+  /** Donation funds, donors and entries (madrasa pack 2a): docs/donations.md. */
+  donations?: (
+    tx: TenantTx,
+    ctx: DemoContext,
+  ) => Promise<{ donations: number; disbursements: number; transfers: number }>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -453,8 +459,10 @@ const DEMO_TENANTS: DemoTenant[] = [
     slug: 'nur-madrasa',
     name: 'নূরুল উলূম কওমি মাদ্রাসা',
     instituteTypeKey: 'QAWMI',
-    modules: ['ATTENDANCE', 'EXAMS'],
+    // DONATIONS since the madrasa pack's 2a (lillah, zakat and donation funds; free for now).
+    modules: ['ATTENDANCE', 'EXAMS', 'DONATIONS'],
     exams: seedMadrasaExams,
+    donations: seedMadrasaDonations,
     studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -471,6 +479,13 @@ const DEMO_TENANTS: DemoTenant[] = [
         role: 'OWNER',
       },
       { phone: '01331000002', name: 'Hafez Yusuf Ali', nameBn: 'হাফেজ ইউসুফ আলী', role: 'TEACHER' },
+      // The donations accountant (madrasa pack 2a, MD-21): only donations.spec signs in as them.
+      {
+        phone: '01331000003',
+        name: 'Abdul Hai',
+        nameBn: 'আব্দুল হাই',
+        role: 'ACCOUNTANT',
+      },
     ],
     sectionTeachers: [
       { phone: '01331000002', section: 'MIZAN/ক', classTeacher: true },
@@ -678,6 +693,12 @@ async function seedTenantData(
   if (def.onlinePayments) {
     const { intents, items } = await seedDemoOnlinePayments(tx, ctx);
     notes.push(`${intents} online payments and ${items} money item to review`);
+  }
+  if (def.donations) {
+    const d = await def.donations(tx, ctx);
+    notes.push(
+      `${d.donations} donations, ${d.disbursements} payments out and ${d.transfers} transfer`,
+    );
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
