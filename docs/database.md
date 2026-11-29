@@ -1878,11 +1878,16 @@ archived_at)`.
   reference, 3-500 characters), a READY export has its time, expiry, size, SHA-256 and counts, a
   failure is a code. The invoker trigger `institute_exports_guard` (pinned `search_path`):
   created QUEUED; QUEUED → RUNNING → READY → EXPIRED, or FAILED; a finished export's facts never
-  change and its downloads only go up, and only while READY.
+  change and its downloads only go up, only while READY and only for the signed-in person
+  (`last_downloaded_by_id = app_current_user_id()`); READY → FAILED only as `KEY_ROTATED` or
+  `FILE_LOST`. One READY export per institute (partial unique `institute_exports_one_ready`).
 - **The platform's request** (`platform_request_institute_export(tenant, reason, ip)`, owned by
   `jantrik_platform`, EXECUTE for `jantrik_platform_app`; `platform_institute_exports(tenant)`
   lists metadata): `jantrik_platform` may read the metadata columns (never `sha256`) and insert
-  a request that names a platform admin, never an owner's. Audited in both logs.
+  a request that names a platform admin, never an owner's, and may fail a lost export as STALE
+  and nothing else (policy `platform_fail_stale`: only a row QUEUED for 6 hours or RUNNING for 35
+  minutes, only to `FAILED`/`STALE` with `finished_at` now). Audited in both logs. At most three
+  tries a day, as for the owner.
 - **One snapshot:** `TxOptions.isolationLevel` lets the export's job read every table in one
   REPEATABLE READ transaction (read-only, `TenantJobRunner.run(…, { snapshot: true })`).
 - Tests: `exit-classification.test.ts`, `exports-rls.test.ts`, the table list in

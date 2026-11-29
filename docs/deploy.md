@@ -515,7 +515,8 @@ Every night, from the deploy user's crontab (`crontab -e`):
   line `rclone copy /srv/jantrik-backups offsite:jantrik-backups`, as the same user). Pick the
   storage (the owner's decision).
 - **The export volume's size.** An institute keeps one ready export at a time, for 7 days, and
-  an export does not start with less than 1 GiB free on the volume (`DISK_FULL`). The named
+  an export does not start, and stops, with less than 1 GiB free on the volume (`DISK_FULL`;
+  checked again about every 64 MiB written). The named
   volume lives on the server's disk by default, so a large export takes the database's room: on
   a server with many institutes put `/var/lib/docker/volumes/jantrik-prod_exports` on a disk or
   partition of its own (or a filesystem with a quota), sized for the largest institutes' exports

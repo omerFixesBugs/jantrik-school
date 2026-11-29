@@ -60,22 +60,31 @@ access and the permanent delete) and X3 (retention limits for the SMS and audit 
   led by `tenant_id` and that have no `(tenant_id, key…)` index are sorted after an index scan on
   `tenant_id`: `audit_logs`, `memberships`, `platform_invoice_lines`, `platform_payments`,
   `student_guardians`, `tenant_labels`, `tenant_modules` (to look at in X1.5).
-- When it is complete the file is renamed to `.jxe` and the export becomes READY with its size,
-  SHA-256 (of the ZIP the owner gets), file and row counts, the key's fingerprint and
-  `expires_at` 7 days later. **The institute keeps one ready export:** an older one expires then
-  (audited `SUPERSEDED`) and its file is deleted. A failure deletes the partial file and records a
-  code, never a message (messages can hold row values): `ERROR`, `TIMEOUT`, `EXPORT_TOO_LARGE`
-  (over 4 GiB − 64 MiB or 65 535 entries: no ZIP64), `DISK_FULL` (less than 1 GiB free on the
-  volume when it starts), `DISK_ERROR` (the disk refused: full, read-only, no permission, too
-  many open files), `ACTOR_NOT_OWNER`, `STALE`. A failing disk fails the export, never the
-  worker: the ZIP writer always listens to the file's errors.
+- Each claim of an export writes its own part file (`<export>.jxe.<claim's start>.part`, created
+  exclusively). When it is complete, and only while this run's claim still holds (RUNNING, with
+  this run's start: a run another worker took over, or one failed as STALE at a shutdown,
+  publishes nothing), under the export's lock: an older ready export expires (audited
+  `SUPERSEDED`; a partial unique index keeps **one ready export per institute**), the part file is
+  renamed to `.jxe`, and the export becomes READY with its size, SHA-256 (of the ZIP the owner
+  gets), file and row counts, the key's fingerprint and `expires_at` 7 days later; the older
+  file is deleted. A failure deletes the partial file and records a code, never a message
+  (messages can hold row values): `ERROR`, `TIMEOUT`, `EXPORT_TOO_LARGE` (over 4 GiB − 64 MiB or
+  65 534 entries: no ZIP64, and 65 535 is ZIP64's marker), `DISK_FULL` (less than 1 GiB free on
+  the volume when it starts, or at a check about every 64 MiB written: the volume shares the
+  disk with the database by default, so an export stops before it fills it), `DISK_ERROR` (the
+  disk refused: full, read-only, no permission, too many open files), `ACTOR_NOT_OWNER`,
+  `STALE`. A failing disk fails the export, never the worker: the ZIP writer always listens to
+  the file's errors.
 - One export at a time per worker process (the processor's concurrency). A lost export fails as
   `STALE`, so a new one can start: QUEUED for 6 hours, or RUNNING for 35 minutes (its
   transaction stops at 30: a worker restart lost it), the next time the owner's page, the daily
-  sweep or a platform request looks. A QUEUED export whose job was lost (Redis failed after the
-  commit) gets its job again (one fixed id per export) when the owner's page looks after 2
-  minutes, or at the daily sweep: the institute is put in the Redis set `exports:open-tenants`
-  before its export is stored, and the sweep visits that set as well as the volume's folders.
+  sweep or a platform request looks. A worker that shuts down (a deploy) fails the export it is
+  writing as `STALE` at once. A QUEUED export whose job was lost (Redis failed after the commit)
+  gets its job again (one fixed id per export) when the owner's page looks after 2 minutes, or at
+  the daily sweep: the institute's lower-case id is put in the Redis sorted set
+  `exports:open-institutes` (scored by the time) before its export is stored; the sweep visits
+  that set as well as the volume's folders, drops members that are not an institute id, and
+  forgets an institute only if its score did not change meanwhile.
 
 ## Format (decision X-D)
 
@@ -128,7 +137,8 @@ and refresh tokens (`PERSON`), the platform's secrets and the context key (`JANT
 - an exported table has a `bytea` column that is neither a file nor excluded (it would reach a CSV);
 - an exported table has a column whose name looks like a secret (`hash`, `cipher`, `secret`,
   `token`, `password`, `otp`, `credential`, `session_ref`, a name ending in `key`, `nonce`,
-  `salt`, `sign…`, `hmac`, `mac`, `jwt`, `bearer`, `cookie`, `auth`, `pin`, `access_code`) that is
+  `salt`, `sign…`, `hmac`, `mac`, `jwt`, `bearer`, `cookie`, `auth`, `pin`, `access_code`, `passcode`, `pwd`, a name ending in `keys`, a PIN code, `private`,
+  `iv`) that is
   neither excluded nor listed under `reviewed` with why it is the institute's own data (today:
   `module_key`, `dedupe_key`, `period_key`, `name_key`, the components' and labels' `key`,
   `source_preset_key`, the head's signature file, the gateway account's hint, the merit list's
@@ -169,10 +179,17 @@ checks every exported table's row count in the ZIP.
   the same 404 `EXPORT_LINK_INVALID`. The file is decrypted chunk by chunk as it is sent
   (`Cache-Control: no-store`, `Content-Disposition: attachment`); a chunk that does not open cuts
   the download short rather than sending a corrupt file. The page shows the ZIP's SHA-256 to check
-  the downloaded file, and who downloaded it last, so the other owners see it. A `HEAD` of the
-  link checks it (signature, unspent, the owner, the export, the file's first chunk) without
-  spending or counting it: the page probes the link so before opening it, and a link that cannot
-  be used shows a message on the page, never the API's bare error.
+  the downloaded file, and who downloaded it last, so the other owners see it (the database
+  records a download only for the signed-in person). **In this order:** the person, the institute
+  and the export are checked first (else 404, the file is not looked at); then the file is opened
+  once and checked; only then is the link spent, the download counted and audited, and the file
+  streamed from that same handle. A file that is not there (ENOENT, ENOTDIR) or cannot be served
+  fails the export (410); any other trouble opening or reading it (too many open files, no
+  permission, an I/O error, busy) answers 503 `EXPORT_FILE_BUSY` and changes nothing, the link
+  not spent. A `HEAD` of the link does the same checks (signature, unspent, the owner, the
+  export, the file's first chunk) without spending or counting it, and may answer 503 the same
+  way: the page probes the link so before opening it, and a link that cannot be used shows a
+  message on the page, never the API's bare error.
 - **Audited:** the request (`institute_export`, CREATE: the owner, or the platform with its
   admin and reason), READY and FAILED (UPDATE), every download (UPDATE, `downloaded: true` and the
   count), the expiry (UPDATE, `fileDeleted: true`, written only after the file is deleted), a
@@ -204,8 +221,13 @@ only move forward (QUEUED → RUNNING → READY → EXPIRED, or FAILED; READY �
 finished export's facts (its start and key included) unchanged, counts downloads only up, only of
 a READY one and each with its time and person, the last download only moving forward.
 `jantrik_platform` reads its metadata columns (never `sha256`), inserts platform requests only,
-and may fail a lost export as `STALE` (its only UPDATE). Tests:
-`packages/db/test/exports-rls.test.ts`, `exports-review.test.ts`.
+and may fail a lost export as `STALE` and nothing else (its only UPDATE, policy
+`platform_fail_stale`: only a row QUEUED for 6 hours or RUNNING for 35 minutes, only to
+`FAILED`/`STALE` with `finished_at` now). One ready export per institute (partial unique index
+`institute_exports_one_ready`). One migration, `20261129160000_institute_exports` (review rounds
+1 and 2 were folded into it before anything was deployed: a development database that applied
+an earlier version of it, or `20261129160100_institute_exports_review`, is recreated). Tests:
+`packages/db/test/exports-rls.test.ts`, `exports-review.test.ts`, `exports-review-2.test.ts`.
 
 ## Environment
 
@@ -218,7 +240,7 @@ and may fail a lost export as `STALE` (its only UPDATE). Tests:
 
 The ZIP is streamed, so the limit is disk, not memory. Not yet measured on a seeded large
 institute (X1.5 needs a server; the night run of 29 Nov 2026 had none). Until then: one snapshot
-transaction of at most 30 minutes, and a ZIP of at most 4 GiB − 64 MiB and 65 535 entries
+transaction of at most 30 minutes, and a ZIP of at most 4 GiB − 64 MiB and 65 534 entries
 (`EXPORT_TOO_LARGE`; the writer makes no ZIP64: an institute with more than about 65 000 photos
 cannot be exported yet). Images are at most 1 GB per institute (docs/files.md), so a school should
 be far below both. Measure before the first large institute: rows per table, time, peak memory

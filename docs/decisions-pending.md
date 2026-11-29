@@ -2465,3 +2465,34 @@ confirm:
 - **X1-r1-h. The secret-like pattern** also catches names ending in `key`, `nonce`, `salt`,
   `sign…`, `hmac`, `mac`, `jwt`, `bearer`, `cookie`, `auth`, `pin` and `access_code`;
   today's matches are reviewed with their reasons (should-fix 9).
+
+### Institute exit X1 after the review (round 2)
+
+Review round 2 of #58: no must-fix, 3 should-fix, 9 nits, all fixed test-first
+([exit.md](exit.md)). Decided alone while fixing (night run 29 Nov 2026), for the owner to
+confirm:
+
+- **X1-r2-a. One migration.** `20261129160100_institute_exports_review` was folded into
+  `20261129160000_institute_exports` (neither had been deployed), so the CHECK that a ready export
+  has its key's fingerprint needs no backfill. A development database that applied either earlier
+  version is recreated (a fresh database and `pnpm db:deploy`; never `migrate reset` without the
+  owner).
+- **X1-r2-b. The platform's only UPDATE is narrow:** the policy itself holds the stale
+  conditions (QUEUED 6 hours, RUNNING 35 minutes) and allows only `FAILED`/`STALE` with
+  `finished_at` within a minute of now.
+- **X1-r2-c. Only "not there" is final:** ENOENT and ENOTDIR fail a ready export as `FILE_LOST`;
+  any other error opening or reading the file answers 503 `EXPORT_FILE_BUSY`, the link stays
+  unspent, and the owner retries.
+- **X1-r2-d. The free-space floor holds while writing:** checked again about every 64 MiB; under
+  1 GiB the export stops as `DISK_FULL`. No up-front estimate of the export's size (left for X1.5,
+  when sizes are measured).
+- **X1-r2-e. A deploy fails the export being written as STALE** (the worker's shutdown hook), and
+  each claim writes its own part file; a run publishes only while its claim holds, so a slow run
+  another worker took over never replaces a newer file.
+- **X1-r2-f. One ready export per institute is a database rule** (a partial unique index), the
+  older one expiring before the new one becomes READY; a download is recorded only for the
+  signed-in person.
+- **X1-r2-g. The open-exports set is a sorted set of lower-case ids** (`exports:open-institutes`,
+  a new key: the set of round 1 under `exports:open-tenants` held a different type, so an older
+  Redis copy of it is simply ignored), forgotten only if not tracked again meanwhile.
+- **X1-r2-h. At most 65 534 ZIP entries** (65 535 is ZIP64's marker).
