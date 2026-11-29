@@ -10,6 +10,7 @@ import {
   mustBeRestricted,
   normalizeDonationReference,
   normalizeReceiptPrefix,
+  pageSpan,
   statementBounds,
   statementRangeOk,
   type FundEntry,
@@ -241,5 +242,29 @@ describe('names are visible (round 2)', () => {
     expect(hasLetterOrDigit('12')).toBe(true);
     expect(donorSchema.safeParse({ name: '½' }).success).toBe(false);
     expect(donorSchema.safeParse({ name: cp(0x3164) }).success).toBe(false);
+  });
+});
+
+// Review round 2 of #54 (nit 7): the day's donations page by page, with how many there are.
+describe('pages of the day', () => {
+  it('names the first and last row shown and whether there is a page before or after', () => {
+    expect(pageSpan({ page: 1, pageSize: 50, total: 120 })).toEqual({
+      first: 1,
+      last: 50,
+      hasPrevious: false,
+      hasNext: true,
+    });
+    expect(pageSpan({ page: 3, pageSize: 50, total: 120 })).toEqual({
+      first: 101,
+      last: 120,
+      hasPrevious: true,
+      hasNext: false,
+    });
+    expect(pageSpan({ page: 1, pageSize: 50, total: 0 })).toEqual({
+      first: 0,
+      last: 0,
+      hasPrevious: false,
+      hasNext: false,
+    });
   });
 });
