@@ -112,12 +112,19 @@ export class DonationsService {
         'donations-trx:' || (SELECT app_current_tenant_id())::text || ':' || ${method} || ':' || ${reference}, 0))`;
   }
 
-  /** The funds' rows FOR UPDATE, in ascending id order (two writers never wait in a cycle). */
+  /**
+   * The funds' rows, written (`updated_at = updated_at`, nothing visible changes) in ascending id
+   * order, so two writers never wait in a cycle. A write, not only FOR UPDATE: under REPEATABLE
+   * READ or SERIALIZABLE a transaction whose snapshot predates another's committed change of the
+   * fund then fails to serialize (40001, answered 409 BUSY) instead of reading an old balance
+   * (review round 1 of #54; migration 20261129130300 does the same in the triggers).
+   */
   private async lockFunds(ids: string[]): Promise<Map<string, FundRow>> {
     const sorted = [...new Set(ids)].sort();
     for (const id of sorted) {
       const rows = await this.db.tx.$queryRaw<{ id: string }[]>`
-        SELECT id::text FROM public.donation_funds WHERE id = ${id}::uuid FOR UPDATE`;
+        UPDATE public.donation_funds SET updated_at = updated_at
+        WHERE id = ${id}::uuid RETURNING id::text`;
       if (rows.length !== 1) throw new NotFoundException('Fund not found');
     }
     const funds = await this.db.tx.donationFund.findMany({ where: { id: { in: sorted } } });
