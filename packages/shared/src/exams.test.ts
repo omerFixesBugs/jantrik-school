@@ -402,7 +402,7 @@ describe('studentResult: MARKS mode (coaching model tests)', () => {
     }),
   });
 
-  it('total, percent (2 decimals, half up), no GPA or letter', () => {
+  it('total, percent (2 decimals, cut), no GPA or letter', () => {
     expect(studentResult({ mode: 'MARKS', subjects: [subj(45), subj(30)] })).toMatchObject({
       totalH: h(75),
       fullMarks: 100,
@@ -412,7 +412,8 @@ describe('studentResult: MARKS mode (coaching model tests)', () => {
       passed: true,
     });
     expect(studentResult({ mode: 'MARKS', subjects: [subj(50), subj(50), subj(0)] })).toMatchObject(
-      { percentH: 6667, passed: false, failedSubjects: 1 },
+      // 66.666…% shows as 66.66: cut, never rounded up (review of #47).
+      { percentH: 6666, passed: false, failedSubjects: 1 },
     );
   });
 
@@ -565,6 +566,14 @@ describe('studentResult: DIVISION mode (Befaq-style results)', () => {
   it('each kitab keeps its own band', () => {
     expect(subj(81).result).toMatchObject({ letter: 'Mumtaz', passed: true });
     expect(subj(30).result).toMatchObject({ letter: 'Rasib', passed: false });
+  });
+
+  it('the shown percent is cut, not rounded, so it never shows above its band (review of #47)', () => {
+    // 399.98 of 500 is 79.996%: Jayyid Jiddan, shown as 79.99 (rounding would show 80.00).
+    expect(division([subj(399.98, 500, 165)])).toMatchObject({
+      percentH: 7999,
+      letter: 'Jayyid Jiddan',
+    });
   });
 
   it('no subjects: no division', () => {
