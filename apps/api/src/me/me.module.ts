@@ -30,6 +30,7 @@ import {
 } from '@jantrik/shared';
 import type { Request, Response } from 'express';
 import { appearanceOf } from '../appearance/appearance.module.js';
+import { calendarOf } from '../setup/calendar.js';
 import { listMemberships } from '../auth/login-lookup.js';
 import { CurrentUser, RequireModule, Roles, UserScoped } from '../common/decorators.js';
 import type { Principal } from '../common/request-context.js';
@@ -84,13 +85,14 @@ export class MeService {
       });
 
     const tx = this.db.tx;
-    const [tenant, labels, year, modules, roles, appearance] = await Promise.all([
+    const [tenant, labels, year, modules, roles, appearance, calendar] = await Promise.all([
       tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, include: { instituteType: true } }),
       tx.tenantLabel.findMany(),
       tx.academicYear.findFirst({ where: { isCurrent: true } }),
       this.access.getEnabledModules(tenantId),
       this.access.getRoles(tenantId, principal.userId),
       tx.appearanceSettings.findFirst({ select: { preset: true, accent: true } }),
+      tx.calendarSettings.findFirst({ select: { showHijri: true, hijriAdjustDays: true } }),
     ]);
 
     return {
@@ -118,6 +120,7 @@ export class MeService {
         : null,
       today: todayIn(tenant.timezone),
       appearance: appearanceOf(tenant.instituteType.defaultTheme, appearance),
+      calendar: calendarOf(tenant.instituteType.showHijri, calendar),
     };
   }
 
