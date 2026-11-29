@@ -84,8 +84,8 @@ export function VerifyFrame({ children }: { children: ReactNode }) {
   );
 }
 
-function Row({ label, value, ascii }: { label: string; value: string | null; ascii?: boolean }) {
-  if (!value) return null;
+function Row({ label, value, ascii }: { label: string; value: ReactNode; ascii?: boolean }) {
+  if (value === null || value === undefined || value === '') return null;
   return (
     <div className="flex flex-col gap-0.5 py-2">
       <dt className="text-muted-foreground text-sm">{label}</dt>
@@ -95,6 +95,10 @@ function Row({ label, value, ascii }: { label: string; value: string | null; asc
     </div>
   );
 }
+
+/** Text an institute typed, isolated from what is around it (review of #56, 7). */
+const Typed = ({ children }: { children: string | null }) =>
+  children ? <bdi data-testid="verify-typed">{children}</bdi> : null;
 
 /** One card: VALID, REVOKED or not found, then the S32 fields only. */
 export function VerifyResult({ state, onRetry }: { state: VerifyState; onRetry: () => void }) {
@@ -168,12 +172,33 @@ export function VerifyResult({ state, onRetry }: { state: VerifyState; onRetry: 
           <p className="text-foreground text-sm">{valid ? t('validNote') : t('revokedNote')}</p>
         </div>
       </div>
+      {/* The registered name leads the card: an institute cannot change it (P9-G). */}
+      <div className="flex flex-col gap-0.5">
+        <p className="text-muted-foreground text-sm">{t('institute')}</p>
+        <h3 className="text-xl font-semibold" data-testid="verify-institute">
+          <bdi>{doc.institute.name}</bdi>
+        </h3>
+      </div>
       <dl className="divide-y">
-        <Row label={t('institute')} value={doc.institute.name} />
         <Row label={t('kindLabel')} value={t(`kind.${doc.kind}`)} />
         <Row label={t('serial')} value={formatIdentifier(doc.serial)} ascii />
-        <Row label={t('student')} value={[name, other].filter(Boolean).join(' · ') || null} />
-        <Row label={t('classAtIssue')} value={cls} />
+        <Row
+          label={t('student')}
+          value={
+            name ? (
+              <>
+                <Typed>{name}</Typed>
+                {other && other !== name && (
+                  <>
+                    {' · '}
+                    <Typed>{other}</Typed>
+                  </>
+                )}
+              </>
+            ) : null
+          }
+        />
+        <Row label={t('classAtIssue')} value={cls ? <Typed>{cls}</Typed> : null} />
         <Row label={t('issuedOn')} value={formatDate(doc.issuedOn, locale, 'long')} />
       </dl>
       <p className="text-sm font-medium">{t('compare')}</p>

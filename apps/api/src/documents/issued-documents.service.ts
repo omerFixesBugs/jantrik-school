@@ -6,6 +6,7 @@ import {
   dateToDb,
   documentState,
   formatDocumentSerial,
+  publicDocumentText,
   todayAt,
   type DocumentData,
   type DocumentRevokeReason,
@@ -88,14 +89,18 @@ const listSelect = {
 
 type ListRow = Prisma.IssuedDocumentGetPayload<{ select: typeof listSelect }>;
 
-/** The public fields copied into the row at issue (S32): names and class at issue. */
+/**
+ * The public fields copied into the row at issue (S32): names and class at issue, without bidi or
+ * other hidden characters, so nothing an institute typed can reorder or hide what the public page
+ * shows (review of #56, 7).
+ */
 export function publicFields(data: DocumentData) {
   const e = data.enrolment;
   const label = (cls: string | null | undefined) =>
-    cls ? (e?.section ? `${cls}, ${e.section}` : cls).slice(0, 120) : null;
+    cls ? publicDocumentText(e?.section ? `${cls}, ${e.section}` : cls, 120) : null;
   return {
-    studentNameBn: data.student.nameBn?.slice(0, 200) || null,
-    studentNameEn: data.student.nameEn?.slice(0, 200) || null,
+    studentNameBn: publicDocumentText(data.student.nameBn, 200),
+    studentNameEn: publicDocumentText(data.student.nameEn, 200),
     classLabelBn: label(e?.classBn),
     classLabelEn: label(e?.classEn),
   };

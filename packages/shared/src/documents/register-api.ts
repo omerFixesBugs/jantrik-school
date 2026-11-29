@@ -30,6 +30,36 @@ export const CHOSEN_REVOKE_REASONS = [
   'OTHER',
 ] as const satisfies readonly DocumentRevokeReason[];
 
+/**
+ * Characters taken out of the public fields at issue (review of #56, 7; the rule of layout.ts's
+ * isPlainText, and more): C0 and C1 controls, the bidi embeddings, overrides, isolates and marks
+ * (U+061C, U+200E, U+200F, U+202A–202E, U+2066–2069), the invisible word joiner and operators
+ * (U+2060–2064) and the BOM. ZWNJ and ZWJ (U+200C, U+200D) stay: Bangla uses them to shape
+ * conjuncts.
+ */
+const HIDDEN =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+/** A surrogate without its pair (not valid Unicode; jsonb refuses it). */
+const LONE_SURROGATES = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+/** Line breaks and tabs fold into a space (before the controls go, so words stay apart). */
+const BREAKS = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
+
+/**
+ * A name or class as the public verification page may show it: the hidden characters above out,
+ * white space folded into one space, trimmed, at most `max` characters; nothing left is null.
+ */
+export function publicDocumentText(value: string | null | undefined, max: number): string | null {
+  if (value === null || value === undefined) return null;
+  const text = value
+    .replace(LONE_SURROGATES, '')
+    .replace(BREAKS, ' ')
+    .replace(HIDDEN, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text ? [...text].slice(0, max).join('') : null;
+}
+
 /** The register's page size (50 a page). */
 export const REGISTER_PAGE_SIZE = 50;
 /** Documents issued in one request (one section, decision P9 global constraints). */
