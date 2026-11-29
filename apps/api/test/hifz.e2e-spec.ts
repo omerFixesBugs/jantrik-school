@@ -334,6 +334,205 @@ describe('hifz', () => {
     });
   });
 
+  describe('review round 1 of #53', () => {
+    const para = async (studentId: string, n: number) => (await report(studentId)).paras[n - 1]!;
+    const voidIt = (id: string) =>
+      http(h)
+        .post(`/hifz/lessons/${id}/void`)
+        .set(bearer(s.admin))
+        .send({ reason: 'heard by mistake' })
+        .expect(200);
+
+    it('item 2: a sabaq fixed to another para, then voided, takes back what it gave', async () => {
+      const student = s.a[0]!;
+      const date = addDays(today, -5);
+      const at = { studentId: student, date, pageFrom: 3, pageTo: 4 };
+      const typed = (await put(s.admin, lesson({ ...at, paraFrom: 25, paraTo: 25 })).expect(200))
+        .body as HifzLessonResponse;
+      expect(await para(student, 25)).toMatchObject({ state: 'IN_PROGRESS', handState: null });
+      const fixed = (
+        await put(s.admin, lesson({ ...at, paraFrom: 7, paraTo: 7, baseVersion: 1 })).expect(200)
+      ).body as HifzLessonResponse;
+      expect(fixed.lesson.id).toBe(typed.lesson.id);
+      expect(await para(student, 25)).toMatchObject({ state: 'NOT_STARTED' });
+      expect(await para(student, 7)).toMatchObject({ state: 'IN_PROGRESS' });
+      await voidIt(fixed.lesson.id);
+      expect(await para(student, 7)).toMatchObject({ state: 'NOT_STARTED' });
+    });
+
+    it('item 2: a para begun by hand, memorised by a sabaq, goes back to begun when it is voided', async () => {
+      const student = s.a[0]!;
+      await http(h)
+        .put(`/hifz/students/${student}/paras/6`)
+        .set(bearer(s.teacher))
+        .send({ state: 'IN_PROGRESS', weak: false })
+        .expect(200);
+      const done = (
+        await put(
+          s.admin,
+          lesson({
+            studentId: student,
+            date: addDays(today, -6),
+            paraFrom: 6,
+            pageFrom: 19,
+            paraTo: 6,
+            pageTo: 20,
+            completesPara: true,
+          }),
+        ).expect(200)
+      ).body as HifzLessonResponse;
+      expect(await para(student, 6)).toMatchObject({
+        state: 'MEMORIZED',
+        memorizedOn: addDays(today, -6),
+        handState: 'IN_PROGRESS',
+      });
+      await voidIt(done.lesson.id);
+      expect(await para(student, 6)).toMatchObject({
+        state: 'IN_PROGRESS',
+        memorizedOn: null,
+        handState: 'IN_PROGRESS',
+      });
+    });
+
+    it('item 11: a para memorised by hand stays so, on its own date, through a completing sabaq and its void', async () => {
+      const student = s.a[2]!;
+      const done = (
+        await put(
+          s.admin,
+          lesson({
+            studentId: student,
+            date: addDays(today, -7),
+            paraFrom: 30,
+            pageFrom: 19,
+            paraTo: 30,
+            pageTo: 20,
+            completesPara: true,
+          }),
+        ).expect(200)
+      ).body as HifzLessonResponse;
+      const held = { state: 'MEMORIZED', memorizedOn: addDays(today, -40), handState: 'MEMORIZED' };
+      expect(await para(student, 30)).toMatchObject(held);
+      await voidIt(done.lesson.id);
+      expect(await para(student, 30)).toMatchObject(held);
+    });
+
+    it('item 3: the report tells the hand weak mark from a weak last revision', async () => {
+      // a[2]'s para 30 was marked weak by hand; a[0]'s paras 1–3 were heard WEAK in amukhta.
+      expect(await para(s.a[2]!, 30)).toMatchObject({ weak: true, weakByHand: true });
+      expect(await para(s.a[0]!, 1)).toMatchObject({ weak: true, weakByHand: false });
+    });
+
+    it('item 4: the day tells the prefill that the last sabaq completed its para', async () => {
+      const student = s.a[1]!;
+      await put(
+        s.admin,
+        lesson({
+          studentId: student,
+          date: addDays(today, -9),
+          paraFrom: 13,
+          pageFrom: 19,
+          paraTo: 13,
+          pageTo: 20,
+          completesPara: true,
+        }),
+      ).expect(200);
+      const day = (
+        await http(h)
+          .get(`/hifz/halaqas/${s.halaqaA}/day`)
+          .query({ date: addDays(today, -8) })
+          .set(bearer(s.admin))
+          .expect(200)
+      ).body as HifzDay;
+      expect(day.students.find((x) => x.id === student)!.last.SABAQ).toMatchObject({
+        paraTo: 13,
+        pageTo: 20,
+        completesPara: true,
+      });
+    });
+
+    it('item 6: two copies of one first save racing are one save and one replay', async () => {
+      const body = lesson({
+        studentId: s.a[1]!,
+        kind: 'AMUKHTA',
+        date: addDays(today, -10),
+        paraFrom: 1,
+        pageFrom: null,
+        paraTo: 2,
+        pageTo: null,
+      });
+      const results = await Promise.all([put(s.admin, body), put(s.admin, body)]);
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      const answers = results.map((r) => r.body as HifzLessonResponse);
+      expect(answers.map((a) => a.replayed).sort()).toEqual([false, true]);
+      expect(answers[0]!.lesson.id).toBe(answers[1]!.lesson.id);
+      expect(answers[0]!.lesson.submissionId).toBe(body.submissionId);
+    });
+
+    it('item 7: a para state set by hand on a para with no row is audited, even to NOT_STARTED', async () => {
+      const student = s.a[1]!;
+      await http(h)
+        .put(`/hifz/students/${student}/paras/29`)
+        .set(bearer(s.teacher))
+        .send({ state: 'NOT_STARTED', weak: false })
+        .expect(200);
+      const row = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.hifzParaStatus.findFirstOrThrow({ where: { studentId: student, para: 29 } }),
+      );
+      expect(await audits(row.id)).toEqual([
+        expect.objectContaining({ entity: 'hifz_para_status', action: 'CREATE' }),
+      ]);
+    });
+
+    it('item 5: saving and voiding never wait for a key-share lock on the lesson (the FK check)', async () => {
+      const first = (
+        await put(
+          s.admin,
+          lesson({
+            studentId: s.a[1]!,
+            kind: 'SABQI',
+            date: addDays(today, -11),
+            pageFrom: 1,
+            pageTo: 5,
+          }),
+        ).expect(200)
+      ).body as HifzLessonResponse;
+      const id = first.lesson.id;
+      const blocked = Symbol('blocked');
+      const within = <T>(p: Promise<T>) =>
+        Promise.race([p, new Promise<typeof blocked>((r) => setTimeout(() => r(blocked), 3000))]);
+      await withTenant(
+        h.prisma,
+        s.tenantId,
+        async (tx) => {
+          // What another transaction's foreign-key check holds while it writes a para row.
+          await tx.$queryRaw`SELECT 1 FROM hifz_lessons WHERE id = ${id}::uuid FOR KEY SHARE`;
+          const edit = await within(
+            put(
+              s.admin,
+              lesson({
+                studentId: s.a[1]!,
+                kind: 'SABQI',
+                date: addDays(today, -11),
+                pageFrom: 1,
+                pageTo: 6,
+                baseVersion: 1,
+              }),
+            ),
+          );
+          expect(edit).not.toBe(blocked);
+          const gone = await within(
+            http(h)
+              .post(`/hifz/lessons/${id}/void`)
+              .set(bearer(s.admin))
+              .send({ reason: 'twice heard' }),
+          );
+          expect(gone).not.toBe(blocked);
+        },
+        { timeout: 15_000 },
+      );
+    });
+  });
+
   describe('guardians and the overview', () => {
     it("a guardian reads their own child's map, never another's (404)", async () => {
       const own = (
