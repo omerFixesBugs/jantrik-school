@@ -3,6 +3,7 @@ import { createPrismaClient, withTenant, type PrismaClient, type TenantTx } from
 import {
   balanceOf,
   createFund,
+  nextReceiptNo,
   disburse,
   donate,
   donationsInstitute,
@@ -408,7 +409,9 @@ describe('donations: RLS, grants and fund separation', () => {
             ${today()}::date, ${Number(today().slice(0, 4))}, 1, ${s.userId}::uuid,
             gen_random_uuid(), now())`,
       ),
-    ).rejects.toThrow(/donations_tenant_id_fund_id_receipt_year_receipt_no_key|Unique/i);
+    ).rejects.toThrow(
+      /DONATION_RECEIPT_NOT_FROM_COUNTER|donations_tenant_id_fund_id_receipt_year_receipt_no_key|Unique/i,
+    );
   });
 
   it('a bKash TrxID counts once among live donations; cash has no reference', async () => {
@@ -469,6 +472,75 @@ describe('donations: RLS, grants and fund separation', () => {
           VALUES (gen_random_uuid(), ${s.tenantId}::uuid, 'x', '01711000999', ${s.userId}::uuid, now())`,
       ),
     ).rejects.toThrow(/donors_phone/);
+  });
+
+  // Review round 1 of #54 (nit 5): rules the database keeps for any caller, not only the API.
+  it('a closed fund takes no donation, payment out or transfer, also through raw SQL', async () => {
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    await withTenant(app, s.tenantId, async (tx) => {
+      await donate(tx, s, f.general, 10_000);
+      await donate(tx, s, f.zakat, 10_000);
+    });
+    await withTenant(
+      app,
+      s.tenantId,
+      (tx) =>
+        tx.$executeRaw`UPDATE donation_funds SET is_active = false WHERE id = ${f.general}::uuid`,
+    );
+    const CLOSED = /DONATION_FUND_INACTIVE/;
+    await expect(
+      withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 100)),
+    ).rejects.toThrow(CLOSED);
+    await expect(
+      withTenant(app, s.tenantId, (tx) => disburse(tx, s, f.general, 100, null)),
+    ).rejects.toThrow(CLOSED);
+    await expect(
+      withTenant(app, s.tenantId, (tx) => transfer(tx, s, f.general, f.lillah, 100)),
+    ).rejects.toThrow(CLOSED);
+    // Into a closed fund too (from an open one).
+    const other = await withTenant(app, s.tenantId, (tx) =>
+      createFund(tx, s, { kind: 'OTHER', prefix: 'O', restricted: false }),
+    );
+    await withTenant(app, s.tenantId, (tx) => donate(tx, s, other, 1_000));
+    await expect(
+      withTenant(app, s.tenantId, (tx) => transfer(tx, s, other, f.general, 100)),
+    ).rejects.toThrow(CLOSED);
+    // Its balance stays, and a void of an old entry still works (it adds nothing new).
+    expect(await withTenant(app, s.tenantId, (tx) => balanceOf(tx, f.general))).toBe(10_000);
+  });
+
+  it('a receipt number comes only from its counter, upserted in the same transaction', async () => {
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    const year = Number(today().slice(0, 4));
+    const insert = (tx: TenantTx, no: number, receiptYear = year, day = today()) =>
+      tx.$executeRaw`
+        INSERT INTO donations (id, tenant_id, fund_id, amount_paisa, method, received_on,
+          receipt_year, receipt_no, collected_by_id, client_request_id, updated_at)
+        VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.zakat}::uuid, 100, 'CASH',
+          ${day}::date, ${receiptYear}, ${no}, ${s.userId}::uuid, gen_random_uuid(), now())`;
+    const FROM_COUNTER = /DONATION_RECEIPT_NOT_FROM_COUNTER/;
+    // No counter at all: a made-up number (and a made-up date) is refused.
+    await expect(
+      withTenant(app, s.tenantId, (tx) => insert(tx, 999, 2025, '2025-03-01')),
+    ).rejects.toThrow(FROM_COUNTER);
+    // A number the counter gave out in another (committed) transaction is refused.
+    const given = await withTenant(app, s.tenantId, (tx) => nextReceiptNo(tx, f.zakat, year));
+    await expect(withTenant(app, s.tenantId, (tx) => insert(tx, given))).rejects.toThrow(
+      FROM_COUNTER,
+    );
+    // A number other than the one just taken is refused.
+    await expect(
+      withTenant(app, s.tenantId, async (tx) => {
+        const no = await nextReceiptNo(tx, f.zakat, year);
+        await insert(tx, no + 5);
+      }),
+    ).rejects.toThrow(FROM_COUNTER);
+    // The number just taken, in the same transaction, is accepted.
+    await withTenant(app, s.tenantId, async (tx) =>
+      insert(tx, await nextReceiptNo(tx, f.zakat, year)),
+    );
   });
 
   // Review round 1 of #54 (should-fix 1): a session left at REPEATABLE READ (SET SESSION
