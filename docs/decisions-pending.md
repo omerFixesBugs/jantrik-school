@@ -2441,11 +2441,12 @@ each of these was **decided alone (night run 29 Nov 2026), for the owner to conf
 - **MP-33. A para can be set back to "not started".** `hifz_para_state` has NOT_STARTED as well as
   IN_PROGRESS and MEMORIZED (the plan had two): rows are never deleted (no DELETE grant), so a
   correction needs a state for "not started". A missing row still means not started.
-- **MP-34. A para knows which sabaq memorised it** (`hifz_para_status.completed_by_lesson_id`).
-  A void or a changed sabaq recomputes only states that a lesson made: a para memorised by that
-  sabaq goes back to IN_PROGRESS (another live sabaq covers it) or NOT_STARTED. A state set by
-  hand (a student who joined with paras memorised) is never changed by a void. "Completes the
-  para" means the sabaq's last para (`para_to`).
+- **MP-34. A para keeps its hand state apart from the one shown** (changed in review round 1,
+  below): `hand_state` / `hand_memorized_on` hold what was set by hand, and the shown state is the
+  further of that and what the live sabaq lessons give (a completing sabaq: MEMORIZED, named in
+  `completed_by_lesson_id`; a covering one: IN_PROGRESS). So a fixed or voided sabaq takes back
+  only what it gave, and a hand state is never lost. "Completes the para" means the sabaq's last
+  para (`para_to`).
 - **MP-35. A sabaq names both pages** (the API and a CHECK); sabqi and amukhta may be whole paras
   (no pages).
 - **MP-36. Weak** is a hand mark or a last revision (sabqi or amukhta) heard WEAK or "hear again",
@@ -2470,3 +2471,23 @@ each of these was **decided alone (night run 29 Nov 2026), for the owner to conf
 - **MP-43. Demo:** five Hifz students in the madrasa's halaqa (three new, guardians
   `01831000113`–`01831000115`) and 15 working days of lessons; Playwright signs in as the ustad
   (`01331000002`) and Anas's father (`01831000111`), phones no other spec uses.
+
+### Madrasa pack 1b after the review (round 1)
+
+Review round 1 of #53 found no must-fix, four should-fix bugs (a stale day on the ustad's phone,
+a sabaq's IN_PROGRESS that a fix or void never took back, a computed "weak" made permanent by the
+para dialog, a prefill that stayed in a finished para) and seven nits (a lock-order deadlock
+through the foreign-key check, racing copies of one save, an unaudited new para row, a voided
+retry shown heard, a page count, the para row's key without the student, a test that never
+voided); all are fixed on the same branch, each test first. Choices that were new, **each decided
+alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-44. The shown para state is the further of the hand state and the lessons** (MP-34 as
+  changed): NOT_STARTED < IN_PROGRESS < MEMORIZED. A hand NOT_STARTED therefore gives way to a
+  live sabaq covering the para; the way to undo a lesson's effect is to fix or void the lesson.
+- **MP-45. After para 30 the sabaq prefill offers nothing** (the plain form, para 1 page 1), and a
+  para counts as finished for the prefill from page 20 on or after a completing sabaq.
+- **MP-46. A "today" day left open checks the server's today** on return to the tab and every 5
+  minutes, and loads the new day once it has passed (it stops writing to the old one first).
+- **MP-47. The phone remembers its last 5 unanswered submission ids per lesson** (also in the
+  draft) to tell its own lost save from someone else's change, as the marks drafts do.

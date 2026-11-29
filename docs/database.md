@@ -1471,10 +1471,15 @@ Three migrations (band `202611291100xx`):
 coalesce(page, 0)) <= (para, coalesce(page, 99))`), lines 1–600, counts 0–99, a note of 1–300
     characters, a sabaq of at most two paras with both pages, `completes_para` only on a sabaq,
     version ≥ 1, and the void fields set exactly when VOID (a reason of 3–300 characters).
-  - **`hifz_para_status`:** one row per student and para (unique), state, `memorized_on` (set
-    exactly when MEMORIZED), `weak`, `completed_by_lesson_id` (the completing sabaq, composite key
-    to `hifz_lessons`; only on a MEMORIZED row; NULL when set by hand), `updated_by_id`. Grants
-    SELECT, INSERT and UPDATE of the state columns only.
+  - **`hifz_para_status`:** one row per student and para (unique): the shown `state` and
+    `memorized_on` (set exactly when MEMORIZED), `weak` (the hand mark), the state set by hand
+    (`hand_state`, NULL when never; `hand_memorized_on` exactly when it is MEMORIZED), and
+    `completed_by_lesson_id` (the completing sabaq when the shown MEMORIZED comes from the
+    lessons; only on a MEMORIZED row, never beside a hand MEMORIZED), `updated_by_id`. The sabaq's
+    key is `(tenant_id, student_id, completed_by_lesson_id)` against `hifz_lessons (tenant_id,
+student_id, id)`, so a para names only its own student's sabaq. Grants SELECT, INSERT and
+    UPDATE of the state columns only. The API locks lessons `FOR NO KEY UPDATE` (the key check
+    takes `FOR KEY SHARE`).
 - `20261129110200_platform_module_hifz`: `platform_set_module` (CREATE OR REPLACE as
   `jantrik_platform`, same signature and grants) accepts HIFZ. The billing SQL is unchanged, so
   HIFZ is never invoiced (MP-14; backlog.md).
