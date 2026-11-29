@@ -1,5 +1,6 @@
 import type { MeContext, ModuleKey, Role } from '@jantrik/shared';
 import {
+  BedDoubleIcon,
   BookOpenCheckIcon,
   ClipboardPenLineIcon,
   CalendarCheckIcon,
@@ -24,6 +25,7 @@ export type NavKey =
   | 'attendance'
   | 'fees'
   | 'donations'
+  | 'boarding'
   | 'exams'
   | 'documents'
   | 'setup'
@@ -128,6 +130,16 @@ export const NAV_ITEMS: NavItem[] = [
     icon: HandHeartIcon,
     group: 'accounts',
     module: 'DONATIONS',
+    roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
+  },
+  {
+    // Boarding and food (madrasa pack 2b, docs/boarding.md): module BOARDING; OWNER/ADMIN manage,
+    // ACCOUNTANT reads (MB-13; the pages hide the writes from the accountant, the API refuses them).
+    key: 'boarding',
+    href: '/boarding',
+    icon: BedDoubleIcon,
+    group: 'accounts',
+    module: 'BOARDING',
     roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
   },
   {

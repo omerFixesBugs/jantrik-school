@@ -108,7 +108,8 @@
     "setup": "Institute setup",
     "staff": "Staff",
     "documents": "Documents",
-    "donations": "Donations"
+    "donations": "Donations",
+    "boarding": "Boarding and food"
   },
   "dashboard": {
     "subtitle": "Today at {institute}, at a glance.",
@@ -1281,7 +1282,8 @@
       "ATTENDANCE": "Attendance",
       "FEES": "Fees",
       "EXAMS": "Exams",
-      "DONATIONS": "Donations"
+      "DONATIONS": "Donations",
+      "BOARDING": "Boarding and food"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",
@@ -1400,7 +1402,7 @@
     "overdueBadge": "Overdue {amount}",
     "segmentsCost": "{count} segments; sent so far: {cost}",
     "freeForNow": "Free for now: never on an invoice",
-    "unpricedHint": "Some chosen modules (Donations) are free for now: they have no price yet, so they are never on an invoice."
+    "unpricedHint": "Some chosen modules (Donations, Boarding and food) are free for now: they have no price yet, so they are never on an invoice."
   },
   "platformBilling": {
     "title": "Billing",

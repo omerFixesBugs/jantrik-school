@@ -1,0 +1,196 @@
+'use client';
+
+import { useQuery } from '@tanstack/react-query';
+import {
+  formatDate,
+  type BoardingChangeResult,
+  type BoardingStudentRef,
+  type StudentsPage,
+} from '@jantrik/shared';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useLocale, useTranslations } from 'next-intl';
+import { useCallback, useState } from 'react';
+import { toast } from 'sonner';
+import { TextField } from '@/components/form-kit';
+import { Button } from '@/components/ui/button';
+import type { Locale } from '@/i18n/config';
+import { ApiError } from '@/lib/api/errors';
+import { useAuth } from '@/lib/auth/auth-provider';
+import { pick } from '@/lib/fees';
+import { useErrorMessage, useMeContext } from '@/lib/hooks';
+import { cn } from '@/lib/utils';
+
+/** A form's error line (announced). */
+export function FormError({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <p className="text-destructive text-sm" role="alert" data-testid="boarding-error">
+      {error}
+    </p>
+  );
+}
+
+/** Query keys: everything starts with 'boarding', so one invalidation refreshes the area. */
+export const boardingKeys = {
+  rooms: (tenant: string | undefined) => ['boarding', 'rooms', tenant] as const,
+  plans: (tenant: string | undefined) => ['boarding', 'meal-plans', tenant] as const,
+  members: (tenant: string | undefined, plan: string) =>
+    ['boarding', 'members', tenant, plan] as const,
+  sheet: (tenant: string | undefined, date: string) => ['boarding', 'sheet', tenant, date] as const,
+  kitchen: (tenant: string | undefined, date: string) =>
+    ['boarding', 'kitchen', tenant, date] as const,
+  boarder: (tenant: string | undefined, id: string) => ['boarding', 'boarder', tenant, id] as const,
+};
+
+/** OWNER/ADMIN manage boarding (MB-13); an accountant reads. The API checks it too. */
+export function useBoardingRoles(): { manages: boolean } {
+  const { data } = useMeContext();
+  const roles = data?.roles ?? [];
+  return { manages: roles.includes('OWNER') || roles.includes('ADMIN') };
+}
+
+/** A student's name in the UI language (the ID when there is none). */
+export function useStudentName() {
+  const locale = useLocale() as Locale;
+  return (s: Pick<BoardingStudentRef, 'nameBn' | 'nameEn' | 'studentCode'>) =>
+    pick(locale, s) || s.studentCode;
+}
+
+/** An API error in words: the boarding codes first, then the usual messages. */
+export function useBoardingError() {
+  const t = useTranslations('boarding.errors');
+  const describe = useErrorMessage();
+  return useCallback(
+    (error: unknown): string =>
+      error instanceof ApiError && error.code && t.has(error.code)
+        ? t(error.code)
+        : describe(error),
+    [t, describe],
+  );
+}
+
+/** After a seat or a membership changed: say which dues fees cancelled, or which stay uncharged. */
+export function useChangeNotice() {
+  const t = useTranslations('boarding.common');
+  const locale = useLocale() as Locale;
+  return (result: BoardingChangeResult<unknown>, done: string) => {
+    toast.success(done);
+    if (result.cancelledDues.length > 0) {
+      toast.info(t('cancelledDues', { count: result.cancelledDues.length }));
+    }
+    if (result.unchargedDues.length > 0) {
+      const months = result.unchargedDues
+        .map((d) => formatDate(d.dueDate, locale, 'medium'))
+        .join(', ');
+      toast.warning(t('unchargedDues', { months }), { duration: 12_000 });
+    }
+  };
+}
+
+type Tab = 'rooms' | 'meals' | 'setup';
+const TABS: { key: Tab; href: string; managersOnly?: boolean }[] = [
+  { key: 'rooms', href: '/boarding' },
+  { key: 'meals', href: '/boarding/meals' },
+  { key: 'setup', href: '/boarding/setup', managersOnly: true },
+];
+
+/** The boarding area's sections as a scrollable row of pills; never printed. */
+export function BoardingTabs() {
+  const t = useTranslations('boarding.tabs');
+  const pathname = usePathname();
+  const { manages } = useBoardingRoles();
+  const current = (href: string) =>
+    href === '/boarding'
+      ? pathname === '/boarding' || pathname.startsWith('/boarding/students')
+      : pathname === href || pathname.startsWith(`${href}/`);
+  return (
+    <nav aria-label={t('label')} className="-mx-1 overflow-x-auto px-1 print:hidden">
+      <ul className="flex w-max gap-2 py-1">
+        {TABS.filter((tab) => !tab.managersOnly || manages).map((tab) => (
+          <li key={tab.key}>
+            <Link
+              href={tab.href}
+              aria-current={current(tab.href) ? 'page' : undefined}
+              data-testid={`boarding-tab-${tab.key}`}
+              className={cn(
+                'inline-flex min-h-(--control-h) items-center rounded-full border px-4 text-sm font-medium whitespace-nowrap transition-colors',
+                'focus-visible:ring-ring focus-visible:ring-3 focus-visible:outline-none',
+                current(tab.href)
+                  ? 'border-primary-ink bg-primary-soft text-accent-foreground'
+                  : 'bg-card hover:bg-muted',
+              )}
+            >
+              {t(tab.key)}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** Find an active student by name or ID (the students search), then show who was chosen. */
+export function StudentPicker({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: { id: string; name: string } | null;
+  onChange: (student: { id: string; name: string } | null) => void;
+}) {
+  const t = useTranslations('boarding.common');
+  const locale = useLocale() as Locale;
+  const { client, session } = useAuth();
+  const [q, setQ] = useState('');
+  const term = q.trim();
+  const students = useQuery({
+    queryKey: ['boarding', 'students', session?.tenant?.id, term],
+    queryFn: () =>
+      client.api<StudentsPage>(`/students?q=${encodeURIComponent(term)}&pageSize=8&status=ACTIVE`),
+    enabled: !value && term.length >= 2,
+  });
+  if (value) {
+    return (
+      <p className="flex flex-wrap items-center gap-2" data-testid={`${id}-chosen`}>
+        {t('chosen', { name: value.name })}
+        <Button type="button" size="sm" variant="ghost" onClick={() => onChange(null)}>
+          {t('back')}
+        </Button>
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <TextField
+        id={id}
+        label={t('studentSearch')}
+        value={q}
+        onChange={setQ}
+        autoComplete="off"
+        required
+      />
+      {students.data && students.data.items.length > 0 && (
+        <ul className="divide-y rounded-md border">
+          {students.data.items.map((s) => {
+            const label = pick(locale, s) || s.studentCode;
+            return (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  className="hover:bg-muted flex min-h-(--control-h) w-full flex-col items-start px-3 py-2 text-start"
+                  onClick={() => onChange({ id: s.id, name: label })}
+                  data-testid={`${id}-option`}
+                >
+                  <span className="font-medium">{label}</span>
+                  <span className="text-muted-foreground font-mono text-sm">{s.studentCode}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
