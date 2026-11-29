@@ -2,12 +2,43 @@ import { z } from 'zod';
 import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
 import { toAsciiDigits } from './digits.js';
+import { isPlainText } from './documents/layout.js';
 import { addYears, LABEL_KEYS, type LabelKey } from './setup-values.js';
 
 // Institute setup (OWNER/ADMIN): academic years, class levels, sections, shifts, subjects, study
 // groups and labels. Things in use are deactivated, never deleted (409 IN_USE).
 
 const nameSchema = z.string().trim().min(1).max(80);
+/**
+ * An Arabic letter: the letters (Lo) of the Arabic blocks and presentation forms, the same ranges
+ * as the database CHECK (migration 20261129100000), so the two never disagree. Digits, punctuation,
+ * tatweel and the Arabic letter mark are not letters.
+ */
+export const ARABIC_LETTER =
+  /[\u0620-\u063f\u0641-\u064a\u066e\u066f\u0671-\u06d3\u06d5\u06ee\u06ef\u06fa-\u06fc\u06ff\u0750-\u077f\u08a0-\u08c8\ufb50-\ufbb1\ufbd3-\ufd3d\ufd50-\ufd8f\ufd92-\ufdc7\ufdf0-\ufdfb\ufe70-\ufe74\ufe76-\ufefc]/;
+/**
+ * What an Arabic name never holds: format characters (Cf: the bidi marks and controls, zero-width
+ * spaces and joiners, the byte order mark, the Arabic letter mark), line and paragraph separators
+ * (Zl, Zp) and controls (Cc). They only hide or reorder text.
+ */
+const HIDDEN_IN_NAME = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/**
+ * An optional Arabic name (madrasa pack 1a, MP-11): a Qawmi jamaat or kitab (الميزان). Display
+ * only. At most 120 characters with an Arabic letter; no control, format (bidi marks, zero-width,
+ * byte order mark) or separator characters, before trimming (the database CHECK refuses them too);
+ * empty clears it.
+ */
+export const nameArSchema = z
+  .string()
+  // Before trimming: trim() would quietly drop a byte order mark or a line separator at the ends.
+  .refine((v) => !HIDDEN_IN_NAME.test(v) && isPlainText(v, false), {
+    message: 'Invisible or control characters are not allowed',
+  })
+  .trim()
+  .max(120)
+  .refine((v) => v === '' || ARABIC_LETTER.test(v), { message: 'Arabic script only' })
+  .transform((v) => (v === '' ? null : v))
+  .nullable();
 const sortOrderSchema = z.number().int().min(0).max(9999);
 /** Machine code (CLASS_6, SCIENCE): letters, digits, _ and -, stored uppercase. */
 const codeSchema = z
@@ -49,17 +80,22 @@ export type AcademicYearInput = z.input<typeof createAcademicYearSchema>;
 // Update schemas are built from fields without defaults: under .partial() a default would still
 // fill in, so a PATCH of only { isActive } would silently reset sortOrder to 0.
 const codeNameFields = { code: codeSchema, nameBn: nameSchema, nameEn: nameSchema };
-export const createClassLevelSchema = z.object({
+export const createStudyGroupSchema = z.object({
   ...codeNameFields,
   sortOrder: sortOrderSchema.default(0),
 });
-export const updateClassLevelSchema = z
+export const updateStudyGroupSchema = z
   .object({ ...codeNameFields, sortOrder: sortOrderSchema })
   .partial()
   .extend({ isActive: z.boolean().optional() });
 
-export const createStudyGroupSchema = createClassLevelSchema;
-export const updateStudyGroupSchema = updateClassLevelSchema;
+/** Class levels also take an optional Arabic name (a Qawmi jamaat). */
+export const createClassLevelSchema = createStudyGroupSchema.extend({
+  nameAr: nameArSchema.optional(),
+});
+export const updateClassLevelSchema = updateStudyGroupSchema.extend({
+  nameAr: nameArSchema.optional(),
+});
 
 const shiftFields = z.object({
   nameBn: nameSchema,
@@ -128,6 +164,8 @@ export const createSubjectSchema = z.object({
   code: codeSchema,
   nameBn: nameSchema,
   nameEn: nameSchema,
+  /** An optional Arabic name (a kitab: ميزان الصرف). */
+  nameAr: nameArSchema.optional(),
   isOptional: z.boolean().default(false),
   sortOrder: sortOrderSchema.default(0),
 });
@@ -136,6 +174,7 @@ export const updateSubjectSchema = z.object({
   code: codeSchema.optional(),
   nameBn: nameSchema.optional(),
   nameEn: nameSchema.optional(),
+  nameAr: nameArSchema.optional(),
   isOptional: z.boolean().optional(),
   sortOrder: sortOrderSchema.optional(),
   isActive: z.boolean().optional(),
@@ -176,6 +215,8 @@ export interface SetupClassLevel {
   code: string;
   nameBn: string;
   nameEn: string;
+  /** Optional Arabic name (display only). */
+  nameAr: string | null;
   sortOrder: number;
   isActive: boolean;
   /** Anything > 0 means it cannot be deleted, only deactivated. */
@@ -223,6 +264,8 @@ export interface SetupSubject {
   code: string;
   nameBn: string;
   nameEn: string;
+  /** Optional Arabic name (display only). */
+  nameAr: string | null;
   isOptional: boolean;
   sortOrder: number;
   isActive: boolean;

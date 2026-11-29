@@ -135,10 +135,12 @@ enum ExamKind {
   @@map("exam_kind")
 }
 
-/// GPA (NCTB: grades, GPA and the 4th subject) or MARKS (total and percentage only).
+/// GPA (NCTB: grades, GPA and the 4th subject), MARKS (total and percentage only) or DIVISION
+/// (Befaq-style: the band of the percentage of the total; any failed subject gives the fail band).
 enum ExamResultMode {
   GPA
   MARKS
+  DIVISION
 
   @@map("exam_result_mode")
 }
@@ -384,20 +386,22 @@ model InstituteType {
 }
 
 model GradingSchemeTemplate {
-  id                 String       @id @default(uuid(7)) @db.Uuid
-  key                String       @unique
-  nameBn             String       @map("name_bn")
-  nameEn             String       @map("name_en")
-  roundingMode       RoundingMode @default(NONE) @map("rounding_mode")
+  id                 String          @id @default(uuid(7)) @db.Uuid
+  key                String          @unique
+  nameBn             String          @map("name_bn")
+  nameEn             String          @map("name_en")
+  roundingMode       RoundingMode    @default(NONE) @map("rounding_mode")
   /// GPA rules (data, not code): the cap, the 4th subject's bonus threshold (NULL: no bonus),
   /// how the GPA is cut, and whether one failed compulsory subject makes the GPA 0.
-  gpaMax             Decimal      @default(5.00) @map("gpa_max") @db.Decimal(3, 2)
-  optionalBonusAbove Decimal?     @default(2.00) @map("optional_bonus_above") @db.Decimal(3, 2)
-  gpaDecimals        Int          @default(2) @map("gpa_decimals") @db.SmallInt
-  gpaRounding        GpaRounding  @default(TRUNCATE) @map("gpa_rounding")
-  compulsoryFailZero Boolean      @default(true) @map("compulsory_fail_zero")
-  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  gpaMax             Decimal         @default(5.00) @map("gpa_max") @db.Decimal(3, 2)
+  optionalBonusAbove Decimal?        @default(2.00) @map("optional_bonus_above") @db.Decimal(3, 2)
+  gpaDecimals        Int             @default(2) @map("gpa_decimals") @db.SmallInt
+  gpaRounding        GpaRounding     @default(TRUNCATE) @map("gpa_rounding")
+  compulsoryFailZero Boolean         @default(true) @map("compulsory_fail_zero")
+  /// The mode a new graded exam gets on the form (GPA or DIVISION); NULL: GPA.
+  defaultResultMode  ExamResultMode? @map("default_result_mode")
+  createdAt          DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   bands          GradeBandTemplate[]
   instituteTypes InstituteType[]
@@ -414,6 +418,10 @@ model GradeBandTemplate {
   /// Informational upper bound shown to users (e.g. 70–79).
   maxPercent              Decimal  @map("max_percent") @db.Decimal(5, 2)
   letter                  String
+  /// Display names (a Befaq division: মুমতায, ممتاز); NULL: the letter is shown.
+  nameBn                  String?  @map("name_bn")
+  nameEn                  String?  @map("name_en")
+  nameAr                  String?  @map("name_ar")
   gradePoint              Decimal  @map("grade_point") @db.Decimal(3, 2)
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt               DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -431,6 +439,8 @@ model TemplateClassLevel {
   code            String
   nameBn          String   @map("name_bn")
   nameEn          String   @map("name_en")
+  /// Optional Arabic name (a Qawmi jamaat: الميزان); display only.
+  nameAr          String?  @map("name_ar")
   sortOrder       Int      @default(0) @map("sort_order")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -469,6 +479,8 @@ model TemplateSubject {
   code                 String
   nameBn               String   @map("name_bn")
   nameEn               String   @map("name_en")
+  /// Optional Arabic name (a kitab: ميزان الصرف); display only.
+  nameAr               String?  @map("name_ar")
   /// In the class's elective pool: taken only when chosen, as compulsory or as the 4th subject.
   isOptional           Boolean  @default(false) @map("is_optional")
   passRule             PassRule @default(PER_COMPONENT) @map("pass_rule")
@@ -860,22 +872,24 @@ model Shift {
 // ───────────────────────────── Academic structure ─────────────────────────────
 
 model GradingScheme {
-  id                 String       @id @default(uuid(7)) @db.Uuid
-  tenantId           String       @map("tenant_id") @db.Uuid
-  nameBn             String       @map("name_bn")
-  nameEn             String       @map("name_en")
-  roundingMode       RoundingMode @default(NONE) @map("rounding_mode")
+  id                 String          @id @default(uuid(7)) @db.Uuid
+  tenantId           String          @map("tenant_id") @db.Uuid
+  nameBn             String          @map("name_bn")
+  nameEn             String          @map("name_en")
+  roundingMode       RoundingMode    @default(NONE) @map("rounding_mode")
   /// GPA rules (data, not code): the cap, the 4th subject's bonus threshold (NULL: no bonus),
   /// how the GPA is cut, and whether one failed compulsory subject makes the GPA 0.
-  gpaMax             Decimal      @default(5.00) @map("gpa_max") @db.Decimal(3, 2)
-  optionalBonusAbove Decimal?     @default(2.00) @map("optional_bonus_above") @db.Decimal(3, 2)
-  gpaDecimals        Int          @default(2) @map("gpa_decimals") @db.SmallInt
-  gpaRounding        GpaRounding  @default(TRUNCATE) @map("gpa_rounding")
-  compulsoryFailZero Boolean      @default(true) @map("compulsory_fail_zero")
-  isDefault          Boolean      @default(false) @map("is_default")
-  sourceTemplateId   String?      @map("source_template_id") @db.Uuid
-  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  gpaMax             Decimal         @default(5.00) @map("gpa_max") @db.Decimal(3, 2)
+  optionalBonusAbove Decimal?        @default(2.00) @map("optional_bonus_above") @db.Decimal(3, 2)
+  gpaDecimals        Int             @default(2) @map("gpa_decimals") @db.SmallInt
+  gpaRounding        GpaRounding     @default(TRUNCATE) @map("gpa_rounding")
+  compulsoryFailZero Boolean         @default(true) @map("compulsory_fail_zero")
+  /// The mode a new graded exam gets on the form (GPA or DIVISION); NULL: GPA.
+  defaultResultMode  ExamResultMode? @map("default_result_mode")
+  isDefault          Boolean         @default(false) @map("is_default")
+  sourceTemplateId   String?         @map("source_template_id") @db.Uuid
+  createdAt          DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant         Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   sourceTemplate GradingSchemeTemplate? @relation(fields: [sourceTemplateId], references: [id], onDelete: SetNull)
@@ -896,6 +910,10 @@ model GradeBand {
   /// Informational upper bound shown to users (e.g. 70–79).
   maxPercent      Decimal  @map("max_percent") @db.Decimal(5, 2)
   letter          String
+  /// Display names (a Befaq division: মুমতায, ممتاز); NULL: the letter is shown.
+  nameBn          String?  @map("name_bn")
+  nameEn          String?  @map("name_en")
+  nameAr          String?  @map("name_ar")
   gradePoint      Decimal  @map("grade_point") @db.Decimal(3, 2)
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -915,6 +933,8 @@ model ClassLevel {
   code             String
   nameBn           String   @map("name_bn")
   nameEn           String   @map("name_en")
+  /// Optional Arabic name (a Qawmi jamaat: الميزان); display only, never searched.
+  nameAr           String?  @map("name_ar")
   sortOrder        Int      @default(0) @map("sort_order")
   /// Overrides the tenant's default grading scheme for this class level.
   gradingSchemeId  String?  @map("grading_scheme_id") @db.Uuid
@@ -981,6 +1001,8 @@ model Subject {
   code             String
   nameBn           String   @map("name_bn")
   nameEn           String   @map("name_en")
+  /// Optional Arabic name (a kitab: ميزان الصرف); display only, never searched.
+  nameAr           String?  @map("name_ar")
   /// In the class's elective pool: taken only when chosen per student (compulsory or as the
   /// 4th subject, student_subject_choices).
   isOptional       Boolean  @default(false) @map("is_optional")

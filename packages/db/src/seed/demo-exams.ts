@@ -306,6 +306,50 @@ export async function seedAloExams(tx: TenantTx, ctx: ExamSeedContext): Promise<
   for (const examClassId of annual.examClassIds) await publish(tx, ctx, examClassId);
 }
 
+/**
+ * The demo Qawmi madrasa (madrasa pack 1a, decision MP-12): a published annual exam in DIVISION
+ * mode for the Mizan jamaat, five kitabs of 100 marks each, so every division shows: Mumtaz
+ * (rolls 1–2), Jayyid Jiddan (3–4), Jayyid (5), Maqbul (6, 8) and Rasib by one failed kitab
+ * (roll 7: 90% elsewhere, 25 in Farsi). Band edges are the template's defaults, to verify against
+ * a real Befaq marksheet.
+ */
+export async function seedMadrasaExams(tx: TenantTx, ctx: ExamSeedContext): Promise<void> {
+  const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+  const mizan = await tx.classLevel.findFirstOrThrow({ where: { code: 'MIZAN' } });
+  const kitabs = await tx.subject.findMany({
+    where: {
+      classLevelId: mizan.id,
+      code: { in: ['MIZANUS_SARF', 'MUNSHAIB', 'PANJ_GANJ', 'URDU', 'FARSI'] },
+    },
+  });
+  const shares: Record<number, number> = {
+    1: 0.92,
+    2: 0.84,
+    3: 0.74,
+    4: 0.67,
+    5: 0.56,
+    6: 0.42,
+    7: 0.9,
+    8: 0.36,
+  };
+  const annual = await createExam(tx, ctx, {
+    academicYearId: year.id,
+    kind: 'ANNUAL',
+    nameBn: 'বার্ষিক পরীক্ষা',
+    nameEn: 'Annual examination',
+    startsOn: '2026-10-03',
+    endsOn: '2026-10-08',
+    resultMode: 'DIVISION',
+    classLevelIds: [mizan.id],
+    subjectIds: kitabs.map((k) => k.id),
+    lockedBy: ctx.userIdByPhone.get(phone('01331000001'))!,
+    score: (st, subject) =>
+      st.roll === 7 && subject === 'FARSI' ? 0.25 : (shares[st.roll ?? 0] ?? 0.6),
+    leaveEmpty: [],
+  });
+  for (const examClassId of annual.examClassIds) await publish(tx, ctx, examClassId);
+}
+
 // ─────────────────────────── Helpers ───────────────────────────
 
 async function createExam(
@@ -318,7 +362,7 @@ async function createExam(
     nameEn: string;
     startsOn: string;
     endsOn: string;
-    resultMode: 'GPA' | 'MARKS';
+    resultMode: 'GPA' | 'MARKS' | 'DIVISION';
     classLevelIds: string[];
     /** Only these subjects (default: every active subject of the class). */
     subjectIds?: string[];
@@ -617,6 +661,9 @@ async function publish(tx: TenantTx, ctx: ExamSeedContext, examClassId: string):
           maxPercent: b.maxPercent.toNumber(),
           letter: b.letter,
           gradePoint: b.gradePoint.toNumber(),
+          nameBn: b.nameBn,
+          nameEn: b.nameEn,
+          nameAr: b.nameAr,
         })),
         rules,
       },
