@@ -56,6 +56,8 @@ import { useCallback, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { ChildCalendar } from '@/components/attendance/child-calendar';
 import { ChildResultsSummary } from '@/components/exams/child-results-summary';
+import { ChildHifzLine } from '@/components/hifz/guardian';
+import { HifzTile } from '@/components/hifz/hifz-tile';
 import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
 import { BillingNoticeBanner } from '@/components/billing-notice';
 import {
@@ -733,13 +735,19 @@ function UnsentBanner({ count }: { count: number }) {
   );
 }
 
-/** The exams card: the exam whose marks are being entered, its sheets locked of all (and the caller's own). */
+/**
+ * The exams card: the exam whose marks are being entered, its sheets locked of all (and the
+ * caller's own); beside it, while HIFZ is on, today's sabaq heard (madrasa pack 1b).
+ */
 function ExamsCard({ context }: { context: MeContext }) {
   const t = useTranslations('dashboard');
-  if (!canSee(navItem('exams'), context)) return null;
+  const exams = canSee(navItem('exams'), context);
+  const hifz = canSee(navItem('hifz'), context);
+  if (!exams && !hifz) return null;
   return (
     <ul className="grid gap-(--gap) sm:grid-cols-2" aria-label={t('examsFigures')}>
-      <ExamsTile />
+      {exams && <ExamsTile />}
+      {hifz && <HifzTile />}
     </ul>
   );
 }
@@ -1227,6 +1235,7 @@ function GuardianDashboard({ context }: { context: MeContext }) {
                 showAttendance={context.modules.includes('ATTENDANCE')}
                 showFees={context.modules.includes('FEES')}
                 showExams={context.modules.includes('EXAMS')}
+                showHifz={context.modules.includes('HIFZ')}
               />
             ))}
           </ul>
@@ -1241,11 +1250,13 @@ function ChildCard({
   showAttendance,
   showFees,
   showExams,
+  showHifz,
 }: {
   child: GuardianChild;
   showAttendance: boolean;
   showFees: boolean;
   showExams: boolean;
+  showHifz: boolean;
 }) {
   const t = useTranslations('guardian');
   const tStudents = useTranslations('students');
@@ -1297,6 +1308,7 @@ function ChildCard({
       </dl>
       {showFees && <ChildFeesSummary childId={child.id} />}
       {showExams && <ChildResultsSummary childId={child.id} />}
+      {showHifz && <ChildHifzLine childId={child.id} />}
       {showAttendance && <ChildCalendar studentId={child.id} />}
       {!showExams && (
         <p className="bg-canvas text-muted-foreground flex items-center gap-2 border-t px-4 py-3 text-sm sm:px-5">

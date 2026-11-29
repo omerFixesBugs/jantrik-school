@@ -26,7 +26,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useErrorMessage, useLabel } from '@/lib/hooks';
+import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 
@@ -44,6 +44,8 @@ export default function ClassesPage() {
   const label = useLabel();
   const describe = useErrorMessage();
   const { client } = useAuth();
+  // Whether a class's sections are Hifz halaqas matters only while the institute runs HIFZ.
+  const hifzOn = useMeContext().data?.modules.includes('HIFZ') ?? false;
   const years = useSetupQuery<SetupAcademicYear[]>('/setup/academic-years');
   const classLevels = useSetupQuery<SetupClassLevel[]>('/setup/class-levels');
   const shifts = useSetupQuery<SetupShift[]>('/setup/shifts');
@@ -241,6 +243,7 @@ export default function ClassesPage() {
           codeHint={t('codeHintClass')}
           onClose={() => setDialog(null)}
           withArabic
+          withHifz={hifzOn}
         />
       )}
       {dialog?.kind === 'section' && year && (
