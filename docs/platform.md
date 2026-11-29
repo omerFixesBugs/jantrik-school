@@ -321,7 +321,7 @@ Platform admins are created from the server shell. There is no admin screen yet.
 - records every change in `platform_audit_logs`.
 
 ```bash
-# The db package must be built (it is, after `pnpm build`).
+# Builds the db package first (turbo-cached), so it never runs a stale dist/.
 pnpm platform:admin create --phone 01712345678 --name "Rahim Uddin" --email rahim@example.com
 #   asks for the password (hidden), at least 12 characters; or pipe it:
 printf '%s' "$PASSWORD" | pnpm platform:admin create --phone 01712345678 --name "Rahim Uddin" --password-stdin

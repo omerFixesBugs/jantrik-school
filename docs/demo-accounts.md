@@ -43,8 +43,8 @@ in. Guardians have no such menu item: they sign in with a code only.
 - The seed allows that set-up for 30 days. If the window has passed, run `pnpm db:seed` again
   (it reopens it while the admin is not set up).
 - Lost the authenticator in development? Run
-  `pnpm platform:admin reset-2fa --phone 01700000001 --reason "dev reset"` (after `pnpm build`),
-  then sign in again.
+  `pnpm platform:admin reset-2fa --phone 01700000001 --reason "dev reset"` (it builds the db
+  package first), then sign in again.
 - Real platform admins are created with `pnpm platform:admin` (see [platform.md](platform.md)).
 
 ## Fees (Shapla)
