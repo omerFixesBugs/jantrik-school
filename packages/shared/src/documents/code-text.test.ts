@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import {
+  VERIFY_CODE_BYTES,
+  VERIFY_CODE_LENGTH,
+  decodeVerifyCode,
+  encodeVerifyCode,
+  groupVerifyCode,
+  normaliseVerifyCode,
+} from './code-text.js';
+
+// Sprint 1 P9a (decision P9-C): the verification code's text, Crockford base32 of 16 bytes.
+describe('verification code text', () => {
+  const bytes = (fill: (i: number) => number) =>
+    new Uint8Array(Array.from({ length: VERIFY_CODE_BYTES }, (_, i) => fill(i)));
+
+  it('16 bytes are 26 upper-case characters and back', () => {
+    for (const b of [bytes(() => 0), bytes(() => 255), bytes((i) => i * 17), bytes((i) => 255 - i)]) {
+      const text = encodeVerifyCode(b);
+      expect(text).toHaveLength(VERIFY_CODE_LENGTH);
+      expect(text).toMatch(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
+      expect(decodeVerifyCode(text)).toEqual(b);
+    }
+    expect(encodeVerifyCode(bytes(() => 0))).toBe('0'.repeat(26));
+    expect(encodeVerifyCode(bytes(() => 255))).toBe(`7${'Z'.repeat(25)}`);
+  });
+
+  it('typed input is normalised: case, spaces, dashes, O for 0, I and L for 1', () => {
+    const b = bytes((i) => (i * 37 + 11) % 256);
+    const text = encodeVerifyCode(b);
+    const typed = groupVerifyCode(text)
+      .toLowerCase()
+      .replace(/0/g, 'o')
+      .replace(/1/g, 'l')
+      .replace(/ /g, ' - ');
+    expect(normaliseVerifyCode(typed)).toBe(text);
+    expect(decodeVerifyCode(typed)).toEqual(b);
+    expect(decodeVerifyCode(text.replace(/1/g, 'I'))).toEqual(b);
+  });
+
+  it('groups of four for print', () => {
+    expect(groupVerifyCode('7KQ2M9XD4HTP0ZRAC1VWE8N3FB')).toBe('7KQ2 M9XD 4HTP 0ZRA C1VW E8N3 FB');
+  });
+
+  it.each([
+    ['25 characters', '7KQ2M9XD4HTP0ZRAC1VWE8N3F'],
+    ['27 characters', '7KQ2M9XD4HTP0ZRAC1VWE8N3FBB'],
+    ['a U', '7KQ2M9XD4HTP0ZRAC1VWE8N3FU'],
+    ['a star', '7KQ2M9XD4HTP0ZRAC1VWE8N3F*'],
+    ['more than 128 bits (a first character above 7)', '8KQ2M9XD4HTP0ZRAC1VWE8N3FB'],
+    ['nothing', ''],
+    ['a very long text', 'A'.repeat(10_000)],
+  ])('refuses %s', (_what, text) => {
+    expect(decodeVerifyCode(text)).toBeNull();
+  });
+});
