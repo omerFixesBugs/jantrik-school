@@ -117,12 +117,28 @@ Tests: `packages/db/test/donations-rls.test.ts` (as `jantrik_app` in two institu
 out, transfers and voids: the database accepts and refuses exactly as an independent model, every
 balance equals the model's, none is negative, nothing ever left zakat or lillah by transfer).
 
-Since money review round 1 (migrations `20261129130300` to `20261129130500`), the database also
-refuses: any entry into or out of a **closed fund**; a donation whose **receipt number** did not
-come from its fund's counter in the same transaction (the counter row written by that transaction,
-and the number the one it just gave out); a bKash/Nagad TrxID not in the fees form. Every fund lock
-is a **write** of the fund's row, so a transaction left at REPEATABLE READ or SERIALIZABLE fails to
-serialize (409 `BUSY`) instead of reading an old balance.
+Since money review rounds 1 and 2 (migrations `20261129130300` to `20261129130800`), the
+database also refuses:
+
+- any entry into or out of a **closed fund**;
+- a donation whose **receipt number** is not the one its fund's counter just issued in the same
+  transaction (the counter's `issued_xact`, the top-level transaction, so a savepoint is fine);
+- a counter that does not start at receipt 1 or moves by anything but one (no skipped or reused
+  numbers, also from raw SQL);
+- a bKash/Nagad TrxID not in the fees form;
+- a name with control, separator or format characters (Bangla's joiners allowed), blank-looking
+  letters (the Hangul fillers, the blank Braille pattern), or nothing but spaces and punctuation.
+
+Every lock that guards a balance is a **write** of the fund's row (a payment out, a transfer, a
+void; the triggers do the same), so a transaction left at REPEATABLE READ or SERIALIZABLE fails to
+serialize (409 `BUSY`) instead of reading an old balance. A donation only takes its fund FOR SHARE
+(it never lowers a balance).
+
+**NOT VALID CHECKs** (`20261129130400`, `20261129130600`): PostgreSQL checks them on every new or
+changed row, and the fund lock's `UPDATE … updated_at = updated_at` changes the fund's row. So a
+fund row written before those rules that breaks them (an invisible name) blocks every payment out,
+transfer and void of that fund until it is renamed. That can only happen on a scratch or test
+database: production has no donation rows from before these migrations.
 
 ## What only the service checks
 
@@ -134,19 +150,24 @@ them; nothing else writes these tables):
   on a fixed day only the API knows (`JANTRIK_TEST_TODAY`).
 - **Idempotency:** a retry is answered only when every field and the person match (otherwise 422
   `IDEMPOTENCY_MISMATCH`).
-- **A TrxID already counted by the fees module** (MD-26), through the fees module's `FeeTrxIds`.
+- **A TrxID already counted by the fees module** (MD-26), through the fees module's `FeeTrxIds`
+  (at READ COMMITTED only). The reverse, fees refusing a TrxID a live donation uses, is not built
+  (MD-26, backlog.md), so one transaction can still be recorded as a donation first and as a fee
+  afterwards.
 - **Who may:** roles (MD-15), donor phones masked and addresses and notes hidden for an accountant
   (MD-9, MD-25), a disbursement's student not deleted.
 
 ## Locks (always in this order)
 
 1. the request id's advisory lock (`donations-req:<tenant>:<id>`), for writes;
-2. a bKash/Nagad TrxID's advisory lock (`donations-trx:…`), for donations;
-3. the fund rows, `FOR UPDATE`, in ascending id order (a transfer and its void lock both funds;
-   the triggers lock the fund they check the same way);
+2. for a bKash/Nagad donation, the fees module's per-TrxID advisory lock
+   (`fees-trx:<tenant>:<method>:<TrxID>`, through `FeeTrxIds`, which refuses to run outside READ
+   COMMITTED: 409 `TRANSACTION_ISOLATION`; MD-31);
+3. the fund rows, in ascending id order: **written** (`updated_at = updated_at`) by a payment out,
+   a transfer (both funds), a void (the fund it lowers; a transfer's void both funds) and a fund
+   edit, and the triggers write the fund they check the same way; a donation takes its fund
+   **FOR SHARE** only (it never lowers a balance), so donations do not wait on each other;
 4. the receipt counter row (through the upsert), for a donation only.
-
-A donation does not lock its fund (it never lowers a balance); its void does.
 
 ## Reports
 
