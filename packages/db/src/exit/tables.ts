@@ -1,0 +1,262 @@
+// The data inventory of "an institute leaves" (docs/exit.md, docs/plans/institute-exit-export-delete.md
+// → Data inventory): every table of the schema in exactly one class. The full export (X1) writes
+// the exported classes; the purge (X2) will delete by class. `test/exit-classification.test.ts`
+// fails when a table of the schema is missing here, so a new table is classified when it is added.
+
+/**
+ * - `INSTITUTE`: the institute's own data (tenant tables). Exported; deleted by the purge.
+ * - `WORKING`: counters and working rows (tenant tables). Exported as context; deleted.
+ * - `JANTRIK_ACCOUNTS`: Jantrik's billing of the institute (tenant tables). Exported (the
+ *   institute's invoices); kept for the legal period after the purge (X-H).
+ * - `PERSON`: global rows of people who may belong to other institutes too. Not exported as tables
+ *   (the institute's view of them is its own memberships, staff profiles and guardians; global
+ *   names stay private, decision #5); deleted only when nothing links them elsewhere (X-G).
+ * - `JANTRIK`: Jantrik's own global tables, and the `tenants` row. Never exported; kept (the
+ *   `tenants` row becomes a tombstone in X2).
+ */
+export type ExitTableClass = 'INSTITUTE' | 'WORKING' | 'JANTRIK_ACCOUNTS' | 'PERSON' | 'JANTRIK';
+
+export const EXPORTED_CLASSES: ReadonlySet<ExitTableClass> = new Set([
+  'INSTITUTE',
+  'WORKING',
+  'JANTRIK_ACCOUNTS',
+]);
+
+/** A column of raw bytes written as files of the export instead of a CSV cell. */
+export interface ExitFileColumn {
+  /** The bytea column. */
+  bytes: string;
+  /** The column naming the file (its id), and the one holding its MIME type. */
+  name: string;
+  mime: string;
+  /** The folder under `files/`. */
+  dir: string;
+}
+
+export interface ExitTable {
+  class: ExitTableClass;
+  /** Columns never exported, with the reason the export's README gives. */
+  exclude?: Readonly<Record<string, string>>;
+  /**
+   * Columns whose name looks like a secret (SECRET_LIKE_COLUMN) that were checked and are the
+   * institute's own data, with why.
+   */
+  reviewed?: Readonly<Record<string, string>>;
+  /** Raw bytes written under files/ (the CSV keeps the other columns). */
+  file?: ExitFileColumn;
+  /**
+   * The bytes are reached through the API's FileStore (stored_files: only PostgresFileStore
+   * touches that table, docs/files.md), not read by the generic table reader.
+   */
+  fileStore?: true;
+}
+
+const institute: ExitTable = { class: 'INSTITUTE' };
+const working: ExitTable = { class: 'WORKING' };
+const accounts: ExitTable = { class: 'JANTRIK_ACCOUNTS' };
+const person: ExitTable = { class: 'PERSON' };
+const jantrik: ExitTable = { class: 'JANTRIK' };
+
+/**
+ * Names of columns that may hold a credential, a key or a token. Every such column of an
+ * exported table must be excluded or reviewed (the classification test).
+ */
+export const SECRET_LIKE_COLUMN =
+  /(hash|cipher|secret|token|password|pepper|otp|credential|session_ref|session_key|api_key|private_key)/i;
+
+export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
+  // ── Setup ──
+  academic_years: institute,
+  branches: institute,
+  shifts: institute,
+  class_levels: institute,
+  sections: institute,
+  study_groups: institute,
+  subjects: institute,
+  subject_components: institute,
+  subject_pass_groups: institute,
+  grading_schemes: institute,
+  grade_bands: institute,
+  holidays: institute,
+  tenant_labels: institute,
+  tenant_modules: institute,
+  student_settings: institute,
+  appearance_settings: institute,
+  institute_profiles: institute,
+  section_teachers: institute,
+  section_subject_teachers: institute,
+
+  // ── People ──
+  students: institute,
+  guardians: institute,
+  student_guardians: institute,
+  enrolments: institute,
+  student_subject_choices: institute,
+  memberships: institute,
+  staff_profiles: institute,
+
+  // ── Attendance and devices ──
+  attendance_settings: institute,
+  attendance_sessions: institute,
+  attendance_records: institute,
+  staff_attendance_days: institute,
+  attendance_devices: institute,
+  device_people: institute,
+  device_commands: institute,
+  device_punches: institute,
+  device_source_ips: institute,
+
+  // ── Exams and results ──
+  exam_rooms: institute,
+  exams: institute,
+  exam_classes: institute,
+  exam_subjects: institute,
+  exam_subject_components: institute,
+  exam_subject_pass_groups: institute,
+  exam_candidates: institute,
+  exam_mark_sheets: institute,
+  exam_marks: institute,
+  exam_results: institute,
+
+  // ── Fees ──
+  fee_settings: institute,
+  fee_heads: institute,
+  fee_terms: institute,
+  fee_amounts: institute,
+  fee_concessions: institute,
+  fee_sibling_groups: institute,
+  fee_sibling_members: institute,
+  fee_mobile_accounts: institute,
+  fee_dues: institute,
+  fee_fine_waivers: institute,
+  fee_payments: institute,
+  fee_payment_allocations: institute,
+  fee_mobile_submissions: institute,
+  fee_mobile_submission_dues: institute,
+
+  // ── Online payments (P7) ──
+  payment_gateway_accounts: {
+    class: 'INSTITUTE',
+    exclude: {
+      credentials_ciphertext:
+        'the SSLCommerz store ID and password, encrypted with Jantrik’s key; the owner has them from SSLCommerz',
+    },
+    reviewed: {
+      credentials_hint: 'four characters of the store ID, shown to the owner on the setup page',
+      credentials_updated_at: 'when the credentials were saved',
+      credentials_updated_by_id: 'who saved them',
+      credentials_version: 'a counter of saves',
+    },
+  },
+  payment_intents: {
+    class: 'INSTITUTE',
+    exclude: {
+      session_ref: 'the gateway’s checkout session for the payment page (a live link while open)',
+      checkout_url: 'the gateway’s payment page address for that session',
+    },
+  },
+  payment_intent_dues: institute,
+  payment_gateway_events: institute,
+  payment_signal_reviews: institute,
+
+  // ── Admission (P3, P4) ──
+  admission_cycles: institute,
+  admission_cycle_classes: {
+    class: 'INSTITUTE',
+    reviewed: {
+      merit_inputs_hash: 'a fingerprint of the merit list’s inputs (a stale-list check), no secret',
+    },
+  },
+  admission_applications: institute,
+  admission_application_photos: {
+    class: 'INSTITUTE',
+    file: { bytes: 'bytes', name: 'application_id', mime: 'mime', dir: 'admission-photo' },
+  },
+
+  // ── Promotion (P5) ──
+  promotion_runs: institute,
+  promotion_run_students: institute,
+
+  // ── Notices and broadcasts (P6) ──
+  notices: institute,
+  notice_targets: institute,
+  notice_reads: institute,
+  sms_broadcasts: institute,
+  sms_broadcast_targets: institute,
+
+  // ── Documents (P8) ──
+  document_templates: institute,
+  document_template_versions: institute,
+  document_template_assets: institute,
+
+  // ── Files (P2) ──
+  stored_files: {
+    class: 'INSTITUTE',
+    exclude: { bytes: 'the image itself: written as a file under files/' },
+    fileStore: true,
+  },
+
+  // ── Logs ──
+  sms_logs: institute,
+  audit_logs: institute,
+
+  // ── Working data ──
+  student_code_counters: working,
+  fee_receipt_counters: working,
+  admission_counters: working,
+  onboarding_progress: working,
+  student_imports: working,
+  stored_file_usage: working,
+  institute_exports: working,
+
+  // ── Jantrik's accounts of the institute ──
+  tenant_subscriptions: accounts,
+  platform_invoices: accounts,
+  platform_invoice_lines: accounts,
+  platform_payments: accounts,
+
+  // ── People (global) ──
+  users: person,
+  sessions: person,
+  refresh_tokens: person,
+
+  // ── Jantrik's own ──
+  tenants: jantrik,
+  institute_types: jantrik,
+  template_labels: jantrik,
+  template_class_levels: jantrik,
+  template_study_groups: jantrik,
+  template_subjects: jantrik,
+  template_subject_components: jantrik,
+  template_subject_pass_groups: jantrik,
+  grading_scheme_templates: jantrik,
+  grade_band_templates: jantrik,
+  document_template_presets: jantrik,
+  platform_admins: jantrik,
+  platform_admin_backup_codes: jantrik,
+  platform_sessions: jantrik,
+  platform_audit_logs: jantrik,
+  platform_settings: jantrik,
+  platform_sms_logs: jantrik,
+  app_context_key: jantrik,
+  _prisma_migrations: jantrik,
+};
+
+/** The tables the full export writes as CSV, in a fixed order (by name). */
+export function exportedTables(): string[] {
+  return Object.entries(EXIT_TABLES)
+    .filter(([, spec]) => EXPORTED_CLASSES.has(spec.class))
+    .map(([table]) => table)
+    .sort();
+}
+
+/** Every column the export leaves out, with the reason (for the README and the manifest). */
+export function excludedColumns(): { table: string; column: string; reason: string }[] {
+  return exportedTables().flatMap((table) =>
+    Object.entries(EXIT_TABLES[table]!.exclude ?? {}).map(([column, reason]) => ({
+      table,
+      column,
+      reason,
+    })),
+  );
+}

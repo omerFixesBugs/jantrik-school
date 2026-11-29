@@ -625,6 +625,8 @@ model User {
   documentVersionsCreated  DocumentTemplateVersion[] @relation("DocumentTemplateVersionCreatedBy")
   documentAssetsCreated    DocumentTemplateAsset[]   @relation("DocumentTemplateAssetCreatedBy")
 
+  instituteExportsRequested InstituteExport[] @relation("InstituteExportRequestedBy")
+
   @@map("users")
 }
 
@@ -749,6 +751,8 @@ model Tenant {
   documentTemplates        DocumentTemplate[]
   documentTemplateVersions DocumentTemplateVersion[]
   documentTemplateAssets   DocumentTemplateAsset[]
+
+  instituteExports InstituteExport[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -2092,6 +2096,7 @@ model PlatformAdmin {
   auditLogs     PlatformAuditLog[]
   payments      PlatformPayment[]
   settingsEdits PlatformSettings[]
+  exportsRequested InstituteExport[]
 
   @@map("platform_admins")
 }
@@ -4370,4 +4375,60 @@ model DocumentTemplateAsset {
   @@unique([tenantId, fileId, fileKind])
   @@index([tenantId, templateId])
   @@map("document_template_assets")
+}
+
+// ───────────────────────────── Institute exit (X1) ─────────────────────────────
+
+/// docs/exit.md. QUEUED → RUNNING → READY → EXPIRED, or FAILED.
+enum InstituteExportStatus {
+  QUEUED
+  RUNNING
+  READY
+  FAILED
+  EXPIRED
+
+  @@map("institute_export_status")
+}
+
+/// One full export of an institute (X1, docs/exit.md): who asked and when, and the file on the
+/// export volume (encrypted with EXPORT_FILES_KEY, deleted when it expires). The row stays as
+/// history (no DELETE grant). One in progress per institute, and one that did not fail per
+/// institute and day (partial unique indexes; decision X-C).
+model InstituteExport {
+  id                         String                @id @default(uuid(7)) @db.Uuid
+  tenantId                   String                @map("tenant_id") @db.Uuid
+  status                     InstituteExportStatus @default(QUEUED)
+  /// The institute's own date of the request (its time zone): the once-a-day rule.
+  requestedOn                DateTime              @map("requested_on") @db.Date
+  requestedAt                DateTime              @default(now()) @map("requested_at") @db.Timestamptz(3)
+  /// The owner who asked, or (exactly one of the two, CHECK) the platform admin who asked on the
+  /// owner's written request, with that request's reference.
+  requestedById              String?               @map("requested_by_id") @db.Uuid
+  requestedByPlatformAdminId String?               @map("requested_by_platform_admin_id") @db.Uuid
+  requestReason              String?               @map("request_reason")
+  startedAt                  DateTime?             @map("started_at") @db.Timestamptz(3)
+  finishedAt                 DateTime?             @map("finished_at") @db.Timestamptz(3)
+  /// READY until then (7 days after it finished, decision X-E).
+  expiresAt                  DateTime?             @map("expires_at") @db.Timestamptz(3)
+  /// The ZIP's size and SHA-256 (hex), before encryption: what the owner downloads.
+  sizeBytes                  BigInt?               @map("size_bytes")
+  sha256                     String?               @db.Char(64)
+  fileCount                  Int?                  @map("file_count")
+  rowCount                   BigInt?               @map("row_count")
+  /// A fixed code (^[A-Z_]{1,40}$), never a message (messages can hold row values).
+  failure                    String?
+  downloadCount              Int                   @default(0) @map("download_count")
+  lastDownloadedAt           DateTime?             @map("last_downloaded_at") @db.Timestamptz(3)
+  createdAt                  DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                  DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant                  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy             User?          @relation("InstituteExportRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedByPlatformAdmin PlatformAdmin? @relation(fields: [requestedByPlatformAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId], map: "institute_exports_one_in_progress", where: raw("(status = ANY (ARRAY['QUEUED'::institute_export_status, 'RUNNING'::institute_export_status]))"))
+  @@unique([tenantId, requestedOn], map: "institute_exports_one_a_day", where: raw("(status <> 'FAILED'::institute_export_status)"))
+  @@index([tenantId, requestedAt])
+  @@map("institute_exports")
 }
