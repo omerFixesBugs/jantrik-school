@@ -58,6 +58,9 @@ export const ROUTE_MESSAGES = {
     'fees.guardian.submissions.status',
     'fees.guardian.summary',
     'guardian',
+    'hifz.common',
+    'hifz.dashboard',
+    'hifz.guardian',
     'notices.board',
     'notices.broadcasts.dashboard',
     'reports',
@@ -116,13 +119,19 @@ export const ROUTE_MESSAGES = {
     'exams.print',
     'fees.common',
     'fees.guardian',
+    'hifz.common',
+    'hifz.guardian',
+    'hifz.report',
     'setup',
   ],
+
+  /** The Hifz tracker (madrasa pack 1b): the ustad's day, a student's paras, the overview. */
+  hifz: ['hifz', 'setup'],
 
   /** The person's own account (the password page). */
   account: ['account'],
 
-  setup: ['appearance', 'setup'],
+  setup: ['appearance', 'calendarSettings', 'setup'],
   /** The new-year wizard and a promotion run (P5). */
   newYear: ['promotion'],
   setupWelcome: ['attendanceSettings', 'dashboard', 'onboarding', 'staff'],

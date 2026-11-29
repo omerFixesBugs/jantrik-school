@@ -18,9 +18,10 @@
     "db:migrate": "pnpm --filter @jantrik/db db:migrate",
     "db:deploy": "pnpm --filter @jantrik/db db:deploy",
     "db:studio": "pnpm --filter @jantrik/db db:studio",
-    "db:seed": "pnpm --filter @jantrik/db db:seed",
-    "db:reset": "pnpm --filter @jantrik/db db:reset",
-    "platform:admin": "pnpm --filter @jantrik/db platform:admin",
+    "db:prepare": "turbo run build --filter=\"@jantrik/db^...\" --output-logs=errors-only && pnpm --filter @jantrik/db db:generate",
+    "db:seed": "pnpm db:prepare && pnpm --filter @jantrik/db db:seed",
+    "db:reset": "pnpm db:prepare && pnpm --filter @jantrik/db db:reset",
+    "platform:admin": "turbo run build --filter=@jantrik/db --output-logs=errors-only && pnpm --filter @jantrik/db platform:admin",
     "device:sim": "pnpm --filter @jantrik/device-sim sim",
     "e2e": "pnpm --filter @jantrik/web e2e"
   },

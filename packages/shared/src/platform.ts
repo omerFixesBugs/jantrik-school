@@ -77,8 +77,13 @@ export interface PlatformAuditEntry {
 // ─────────────────────────── Institutes (part 2) ───────────────────────────
 
 /** Modules the platform switches on or off; CORE is always on. */
-export const PLATFORM_MODULES = ['ATTENDANCE', 'FEES', 'EXAMS'] as const;
+export const PLATFORM_MODULES = ['ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ'] as const;
 export type PlatformModule = (typeof PLATFORM_MODULES)[number];
+/**
+ * Modules with no price yet: never on an invoice (the billing SQL prices CORE, ATTENDANCE, FEES
+ * and EXAMS only). HIFZ is free until the S3 billing change (docs/backlog.md, decision MP-14).
+ */
+export const UNPRICED_MODULES: readonly PlatformModule[] = ['HIFZ'];
 export const INSTITUTE_STATUS_VALUES = ['TRIAL', 'ACTIVE', 'SUSPENDED', 'ARCHIVED'] as const;
 export type InstituteStatus = (typeof INSTITUTE_STATUS_VALUES)[number];
 

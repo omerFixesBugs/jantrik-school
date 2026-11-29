@@ -49,6 +49,8 @@ enum ModuleKey {
   ATTENDANCE
   FEES
   EXAMS
+  /// The Hifz tracker (madrasa pack 1b): free until the S3 billing change (MP-14).
+  HIFZ
 
   @@map("module_key")
 }
@@ -135,10 +137,12 @@ enum ExamKind {
   @@map("exam_kind")
 }
 
-/// GPA (NCTB: grades, GPA and the 4th subject) or MARKS (total and percentage only).
+/// GPA (NCTB: grades, GPA and the 4th subject), MARKS (total and percentage only) or DIVISION
+/// (Befaq-style: the band of the percentage of the total; any failed subject gives the fail band).
 enum ExamResultMode {
   GPA
   MARKS
+  DIVISION
 
   @@map("exam_result_mode")
 }
@@ -367,6 +371,8 @@ model InstituteType {
   attendanceMode                 AttendanceMode @default(DAILY) @map("attendance_mode")
   /// The theme an institute of this type gets until its owner picks another.
   defaultTheme                   ThemePreset    @default(SCHOOL) @map("default_theme")
+  /// Shows the Hijri date until an admin chooses (calendar_settings; madrasa pack 1c).
+  showHijri                      Boolean        @default(false) @map("show_hijri")
   isActive                       Boolean        @default(true) @map("is_active")
   sortOrder                      Int            @default(0) @map("sort_order")
   defaultGradingSchemeTemplateId String?        @map("default_grading_scheme_template_id") @db.Uuid
@@ -384,20 +390,22 @@ model InstituteType {
 }
 
 model GradingSchemeTemplate {
-  id                 String       @id @default(uuid(7)) @db.Uuid
-  key                String       @unique
-  nameBn             String       @map("name_bn")
-  nameEn             String       @map("name_en")
-  roundingMode       RoundingMode @default(NONE) @map("rounding_mode")
+  id                 String          @id @default(uuid(7)) @db.Uuid
+  key                String          @unique
+  nameBn             String          @map("name_bn")
+  nameEn             String          @map("name_en")
+  roundingMode       RoundingMode    @default(NONE) @map("rounding_mode")
   /// GPA rules (data, not code): the cap, the 4th subject's bonus threshold (NULL: no bonus),
   /// how the GPA is cut, and whether one failed compulsory subject makes the GPA 0.
-  gpaMax             Decimal      @default(5.00) @map("gpa_max") @db.Decimal(3, 2)
-  optionalBonusAbove Decimal?     @default(2.00) @map("optional_bonus_above") @db.Decimal(3, 2)
-  gpaDecimals        Int          @default(2) @map("gpa_decimals") @db.SmallInt
-  gpaRounding        GpaRounding  @default(TRUNCATE) @map("gpa_rounding")
-  compulsoryFailZero Boolean      @default(true) @map("compulsory_fail_zero")
-  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  gpaMax             Decimal         @default(5.00) @map("gpa_max") @db.Decimal(3, 2)
+  optionalBonusAbove Decimal?        @default(2.00) @map("optional_bonus_above") @db.Decimal(3, 2)
+  gpaDecimals        Int             @default(2) @map("gpa_decimals") @db.SmallInt
+  gpaRounding        GpaRounding     @default(TRUNCATE) @map("gpa_rounding")
+  compulsoryFailZero Boolean         @default(true) @map("compulsory_fail_zero")
+  /// The mode a new graded exam gets on the form (GPA or DIVISION); NULL: GPA.
+  defaultResultMode  ExamResultMode? @map("default_result_mode")
+  createdAt          DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   bands          GradeBandTemplate[]
   instituteTypes InstituteType[]
@@ -414,6 +422,10 @@ model GradeBandTemplate {
   /// Informational upper bound shown to users (e.g. 70–79).
   maxPercent              Decimal  @map("max_percent") @db.Decimal(5, 2)
   letter                  String
+  /// Display names (a Befaq division: মুমতায, ممتاز); NULL: the letter is shown.
+  nameBn                  String?  @map("name_bn")
+  nameEn                  String?  @map("name_en")
+  nameAr                  String?  @map("name_ar")
   gradePoint              Decimal  @map("grade_point") @db.Decimal(3, 2)
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt               DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -431,7 +443,11 @@ model TemplateClassLevel {
   code            String
   nameBn          String   @map("name_bn")
   nameEn          String   @map("name_en")
+  /// Optional Arabic name (a Qawmi jamaat: الميزان); display only.
+  nameAr          String?  @map("name_ar")
   sortOrder       Int      @default(0) @map("sort_order")
+  /// Its sections are Hifz halaqas (madrasa pack 1b): copied to class_levels.tracks_hifz.
+  tracksHifz      Boolean  @default(false) @map("tracks_hifz")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -469,6 +485,8 @@ model TemplateSubject {
   code                 String
   nameBn               String   @map("name_bn")
   nameEn               String   @map("name_en")
+  /// Optional Arabic name (a kitab: ميزان الصرف); display only.
+  nameAr               String?  @map("name_ar")
   /// In the class's elective pool: taken only when chosen, as compulsory or as the 4th subject.
   isOptional           Boolean  @default(false) @map("is_optional")
   passRule             PassRule @default(PER_COMPONENT) @map("pass_rule")
@@ -625,6 +643,12 @@ model User {
   documentVersionsCreated  DocumentTemplateVersion[] @relation("DocumentTemplateVersionCreatedBy")
   documentAssetsCreated    DocumentTemplateAsset[]   @relation("DocumentTemplateAssetCreatedBy")
 
+  hifzLessonsHeard        HifzLesson[]       @relation("HifzLessonHeardBy")
+  hifzLessonsVoided       HifzLesson[]       @relation("HifzLessonVoidedBy")
+  hifzParasUpdated        HifzParaStatus[]   @relation("HifzParaUpdatedBy")
+  // Madrasa pack 1c (docs/calendar.md).
+  calendarSettingsUpdated CalendarSettings[] @relation("CalendarSettingsUpdatedBy")
+
   @@map("users")
 }
 
@@ -750,6 +774,11 @@ model Tenant {
   documentTemplateVersions DocumentTemplateVersion[]
   documentTemplateAssets   DocumentTemplateAsset[]
 
+  hifzLessons      HifzLesson[]
+  hifzParaStates   HifzParaStatus[]
+  // Madrasa pack 1c (docs/calendar.md).
+  calendarSettings CalendarSettings?
+
   @@index([instituteTypeId])
   @@map("tenants")
 }
@@ -860,22 +889,24 @@ model Shift {
 // ───────────────────────────── Academic structure ─────────────────────────────
 
 model GradingScheme {
-  id                 String       @id @default(uuid(7)) @db.Uuid
-  tenantId           String       @map("tenant_id") @db.Uuid
-  nameBn             String       @map("name_bn")
-  nameEn             String       @map("name_en")
-  roundingMode       RoundingMode @default(NONE) @map("rounding_mode")
+  id                 String          @id @default(uuid(7)) @db.Uuid
+  tenantId           String          @map("tenant_id") @db.Uuid
+  nameBn             String          @map("name_bn")
+  nameEn             String          @map("name_en")
+  roundingMode       RoundingMode    @default(NONE) @map("rounding_mode")
   /// GPA rules (data, not code): the cap, the 4th subject's bonus threshold (NULL: no bonus),
   /// how the GPA is cut, and whether one failed compulsory subject makes the GPA 0.
-  gpaMax             Decimal      @default(5.00) @map("gpa_max") @db.Decimal(3, 2)
-  optionalBonusAbove Decimal?     @default(2.00) @map("optional_bonus_above") @db.Decimal(3, 2)
-  gpaDecimals        Int          @default(2) @map("gpa_decimals") @db.SmallInt
-  gpaRounding        GpaRounding  @default(TRUNCATE) @map("gpa_rounding")
-  compulsoryFailZero Boolean      @default(true) @map("compulsory_fail_zero")
-  isDefault          Boolean      @default(false) @map("is_default")
-  sourceTemplateId   String?      @map("source_template_id") @db.Uuid
-  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  gpaMax             Decimal         @default(5.00) @map("gpa_max") @db.Decimal(3, 2)
+  optionalBonusAbove Decimal?        @default(2.00) @map("optional_bonus_above") @db.Decimal(3, 2)
+  gpaDecimals        Int             @default(2) @map("gpa_decimals") @db.SmallInt
+  gpaRounding        GpaRounding     @default(TRUNCATE) @map("gpa_rounding")
+  compulsoryFailZero Boolean         @default(true) @map("compulsory_fail_zero")
+  /// The mode a new graded exam gets on the form (GPA or DIVISION); NULL: GPA.
+  defaultResultMode  ExamResultMode? @map("default_result_mode")
+  isDefault          Boolean         @default(false) @map("is_default")
+  sourceTemplateId   String?         @map("source_template_id") @db.Uuid
+  createdAt          DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant         Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   sourceTemplate GradingSchemeTemplate? @relation(fields: [sourceTemplateId], references: [id], onDelete: SetNull)
@@ -896,6 +927,10 @@ model GradeBand {
   /// Informational upper bound shown to users (e.g. 70–79).
   maxPercent      Decimal  @map("max_percent") @db.Decimal(5, 2)
   letter          String
+  /// Display names (a Befaq division: মুমতায, ممتاز); NULL: the letter is shown.
+  nameBn          String?  @map("name_bn")
+  nameEn          String?  @map("name_en")
+  nameAr          String?  @map("name_ar")
   gradePoint      Decimal  @map("grade_point") @db.Decimal(3, 2)
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -915,12 +950,16 @@ model ClassLevel {
   code             String
   nameBn           String   @map("name_bn")
   nameEn           String   @map("name_en")
+  /// Optional Arabic name (a Qawmi jamaat: الميزان); display only, never searched.
+  nameAr           String?  @map("name_ar")
   sortOrder        Int      @default(0) @map("sort_order")
   /// Overrides the tenant's default grading scheme for this class level.
   gradingSchemeId  String?  @map("grading_scheme_id") @db.Uuid
   sourceTemplateId String?  @map("source_template_id") @db.Uuid
   /// Deactivated instead of deleted once in use; hidden from pickers for new records.
   isActive         Boolean  @default(true) @map("is_active")
+  /// Its sections are Hifz halaqas (madrasa pack 1b, MP-15): any institute, any class.
+  tracksHifz       Boolean  @default(false) @map("tracks_hifz")
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -981,6 +1020,8 @@ model Subject {
   code             String
   nameBn           String   @map("name_bn")
   nameEn           String   @map("name_en")
+  /// Optional Arabic name (a kitab: ميزان الصرف); display only, never searched.
+  nameAr           String?  @map("name_ar")
   /// In the class's elective pool: taken only when chosen per student (compulsory or as the
   /// 4th subject, student_subject_choices).
   isOptional       Boolean  @default(false) @map("is_optional")
@@ -1045,6 +1086,7 @@ model Section {
 
   promotionRowsFrom    PromotionRunStudent[] @relation("PromotionRowFromSection")
   promotionRowsTargets PromotionRunStudent[] @relation("PromotionRowTargetSection")
+  hifzLessons          HifzLesson[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -1137,6 +1179,8 @@ model Student {
   devicePeople            DevicePerson[]
   admissionApplication    AdmissionApplication?
   promotionRows           PromotionRunStudent[]
+  hifzLessons             HifzLesson[]
+  hifzParaStates          HifzParaStatus[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -4370,4 +4414,149 @@ model DocumentTemplateAsset {
   @@unique([tenantId, fileId, fileKind])
   @@index([tenantId, templateId])
   @@map("document_template_assets")
+}
+
+// ───────────────────────────── Hifz (madrasa pack 1b, docs/hifz.md) ─────────────────────────────
+
+/// Sabaq: the new lesson heard today; sabqi: the recent lessons; amukhta: older paras (MP-16).
+enum HifzLessonKind {
+  SABAQ
+  SABQI
+  AMUKHTA
+
+  @@map("hifz_lesson_kind")
+}
+
+/// Four fixed levels (MP-18): ভালো, মোটামুটি, দুর্বল, আবার শোনাতে হবে.
+enum HifzQuality {
+  GOOD
+  FAIR
+  WEAK
+  REPEAT
+
+  @@map("hifz_quality")
+}
+
+/// A missing row is NOT_STARTED; a row is set back to NOT_STARTED by hand (never deleted).
+enum HifzParaState {
+  NOT_STARTED
+  IN_PROGRESS
+  MEMORIZED
+
+  @@map("hifz_para_state")
+}
+
+enum HifzLessonStatus {
+  ACTIVE
+  VOID
+
+  @@map("hifz_lesson_status")
+}
+
+/// One lesson heard: a student's sabaq, sabqi or amukhta on a day, in their halaqa (a section of
+/// a class with tracks_hifz). One ACTIVE lesson per student, day and kind; voided, never deleted.
+model HifzLesson {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  tenantId         String           @map("tenant_id") @db.Uuid
+  studentId        String           @map("student_id") @db.Uuid
+  sectionId        String           @map("section_id") @db.Uuid
+  lessonDate       DateTime         @map("lesson_date") @db.Date
+  kind             HifzLessonKind
+  /// Para (juz) 1–30 and page 1–30 on the 15-line mushaf (MP-17); a NULL page is the para's
+  /// start (from) or end (to).
+  paraFrom         Int              @map("para_from") @db.SmallInt
+  pageFrom         Int?             @map("page_from") @db.SmallInt
+  paraTo           Int              @map("para_to") @db.SmallInt
+  pageTo           Int?             @map("page_to") @db.SmallInt
+  lines            Int?             @db.SmallInt
+  quality          HifzQuality
+  mistakes         Int              @default(0) @db.SmallInt
+  /// আটকা: where the student stopped and needed a prompt.
+  stumbles         Int              @default(0) @db.SmallInt
+  note             String?
+  /// A sabaq that ends its para: the para becomes MEMORIZED in the same transaction.
+  completesPara    Boolean          @default(false) @map("completes_para")
+  heardById        String           @map("heard_by_id") @db.Uuid
+  /// Optimistic concurrency: a write names the version it was based on.
+  version          Int              @default(1)
+  /// The client's id for the last accepted write, so a retried request is answered, not re-applied.
+  lastSubmissionId String           @map("last_submission_id") @db.Uuid
+  status           HifzLessonStatus @default(ACTIVE)
+  voidedAt         DateTime?        @map("voided_at") @db.Timestamptz(3)
+  voidedById       String?          @map("voided_by_id") @db.Uuid
+  voidReason       String?          @map("void_reason")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student        Student          @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  section        Section          @relation(fields: [tenantId, sectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  heardBy        User             @relation("HifzLessonHeardBy", fields: [heardById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy       User?            @relation("HifzLessonVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  completedParas HifzParaStatus[]
+
+  @@unique([tenantId, id])
+  /// So a para state can name only its own student's sabaq.
+  @@unique([tenantId, studentId, id])
+  @@unique([tenantId, studentId, lessonDate, kind], map: "hifz_lessons_one_active", where: raw("status = 'ACTIVE'::hifz_lesson_status"))
+  @@index([tenantId, sectionId, lessonDate])
+  @@index([tenantId, studentId, lessonDate(sort: Desc)])
+  @@map("hifz_lessons")
+}
+
+/// A student's para (1–30). `state` is what is shown: the further of the state set by hand
+/// (`hand_state`) and the state the live sabaq lessons give (a completing sabaq: MEMORIZED, a
+/// covering one: IN_PROGRESS). A missing row is not started; rows are never deleted.
+model HifzParaStatus {
+  id                  String         @id @default(uuid(7)) @db.Uuid
+  tenantId            String         @map("tenant_id") @db.Uuid
+  studentId           String         @map("student_id") @db.Uuid
+  para                Int            @db.SmallInt
+  state               HifzParaState
+  /// Set exactly when MEMORIZED.
+  memorizedOn         DateTime?      @map("memorized_on") @db.Date
+  /// Marked weak by hand (a weak revision also shows the para weak, computed).
+  weak                Boolean        @default(false)
+  /// The state set by hand (a student who joined with paras memorised, a correction); NULL: never.
+  handState           HifzParaState? @map("hand_state")
+  /// Set exactly when the hand state is MEMORIZED.
+  handMemorizedOn     DateTime?      @map("hand_memorized_on") @db.Date
+  /// The sabaq that memorised it, when the shown MEMORIZED comes from the lessons (not by hand).
+  completedByLessonId String?        @map("completed_by_lesson_id") @db.Uuid
+  updatedById         String         @map("updated_by_id") @db.Uuid
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant            Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student           Student     @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  completedByLesson HifzLesson? @relation(fields: [tenantId, studentId, completedByLessonId], references: [tenantId, studentId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy         User        @relation("HifzParaUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, studentId, para])
+  @@index([tenantId, completedByLessonId])
+  @@map("hifz_para_status")
+}
+
+// Madrasa pack 1c: Hijri dates (docs/calendar.md)
+
+/// How an institute shows dates (madrasa pack 1c): at most one row, written on an admin's first
+/// save (PUT /setup/calendar). Until then: the institute type's show_hijri and no adjustment
+/// (defaults in code, no backfill). Every stored date stays Gregorian.
+model CalendarSettings {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @unique @map("tenant_id") @db.Uuid
+  /// Show the Hijri date beside the Gregorian and Bangla ones.
+  showHijri       Boolean  @map("show_hijri")
+  /// The institute's moon-sighting day: -1, 0 or +1 (CHECK), on top of the Bangladesh base.
+  hijriAdjustDays Int      @default(0) @map("hijri_adjust_days") @db.SmallInt
+  updatedById     String?  @map("updated_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("CalendarSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("calendar_settings")
 }

@@ -2,6 +2,7 @@
 
 import {
   PLATFORM_MODULES,
+  UNPRICED_MODULES,
   addMonths,
   formatBdPhone,
   formatCount,
@@ -451,6 +452,11 @@ function Modules({ d }: { d: PlatformInstituteDetail }) {
           <li key={m} className="flex items-center justify-between gap-3 px-3 py-3">
             <label htmlFor={`module-${m}`} className="font-medium">
               {tModules(m)}
+              {UNPRICED_MODULES.includes(m) && (
+                <span className="text-muted-foreground block text-sm font-normal">
+                  {t('freeForNow')}
+                </span>
+              )}
             </label>
             <input
               id={`module-${m}`}

@@ -1,12 +1,13 @@
 import type { Role } from './auth.js';
 import type { ThemePreset } from './themes.js';
+import type { CalendarSettings } from './hijri.js';
 
 /** Header the web app sends with the tenant a page was loaded for. */
 export const TENANT_HEADER = 'X-Jantrik-Tenant';
 /** Error code (409) when that header differs from the access token's tenant. */
 export const TENANT_MISMATCH = 'TENANT_MISMATCH';
 
-export type ModuleKey = 'CORE' | 'ATTENDANCE' | 'FEES' | 'EXAMS';
+export type ModuleKey = 'CORE' | 'ATTENDANCE' | 'FEES' | 'EXAMS' | 'HIFZ';
 
 /** GET /me/context — everything the web shell needs after login or switch. */
 export interface MeContext {
@@ -26,6 +27,8 @@ export interface MeContext {
   today: string;
   /** The institute's theme (docs/design.md → Themes). */
   appearance: Appearance;
+  /** The Hijri date: shown or not, and the institute's day (docs/calendar.md). */
+  calendar: CalendarSettings;
 }
 
 /** An institute's theme: the preset in force and the owner's accent, if any. */

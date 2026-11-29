@@ -1433,6 +1433,61 @@ Rules: [exams.md](exams.md). Fourteen tenant tables (forced RLS, composite keys,
   transaction that adds it).
 - Tests: `packages/db/test/exams-*-rls.test.ts`; the table list in `schema-safety.test.ts`.
 
+### Madrasa pack 1a (docs/madrasa.md)
+
+No new table, so no new RLS; three migrations change existing ones (band `202611291000xx`):
+
+- `20261129100000_madrasa_arabic_names`: `name_ar` (nullable) on `class_levels`, `subjects`,
+  `template_class_levels` and `template_subjects`. CHECKs: NULL, or 1–120 characters with an
+  Arabic letter and no C0/C1 controls, DEL or bidi formatting (U+202A–202E, U+2066–2069). Table
+  grants cover the column; `jantrik_admission`'s column grants on `class_levels` do not (the
+  schema-safety snapshot is unchanged).
+- `20261129100100_exam_result_mode_division`: `exam_result_mode` + `DIVISION`, alone.
+- `20261129100200_division_grading`: `name_bn`, `name_en`, `name_ar` (nullable, 1–40 characters,
+  the same character rules; `name_ar` Arabic) on `grade_bands` and `grade_band_templates`;
+  `default_result_mode` (nullable `exam_result_mode`, CHECK GPA or DIVISION) on `grading_schemes`
+  and `grading_scheme_templates`. Existing rows stay NULL; no backfill.
+- `provisionTenant()` copies the new columns. Tests: `packages/db/test/madrasa-qawmi.test.ts` (the
+  QAWMI template, the CHECKs as the app role and the owner), `institute-type-scan.test.ts`.
+
+### Madrasa pack 1b: the Hifz tracker (docs/hifz.md)
+
+Three migrations (band `202611291100xx`):
+
+- `20261129110000_module_key_hifz`: `module_key` + `HIFZ`, alone. No backfill: a missing row is
+  "off", and `platform_set_module` upserts it.
+- `20261129110100_hifz`: `class_levels.tracks_hifz` and `template_class_levels.tracks_hifz`
+  (boolean, default false; the QAWMI template's HIFZ class is true; provisioning copies it; table
+  grants cover the column, `jantrik_admission`'s column grants on `class_levels` do not). Enums
+  `hifz_lesson_kind`, `hifz_quality`, `hifz_para_state` (NOT_STARTED, IN_PROGRESS, MEMORIZED),
+  `hifz_lesson_status`. Two tenant tables, both forced RLS with the wrapped `tenant_isolation`
+  policy, composite `ON UPDATE RESTRICT` keys and indexes leading with `tenant_id`, **no DELETE**:
+  - **`hifz_lessons`:** student, section, `lesson_date`, kind, `para_from`/`page_from`,
+    `para_to`/`page_to`, lines, quality, mistakes, stumbles, note, `completes_para`, `heard_by_id`,
+    `version`, `last_submission_id`, `status` and the void fields. **One ACTIVE lesson per student,
+    day and kind** (partial unique `hifz_lessons_one_active`). Grants SELECT, INSERT and UPDATE of
+    the lesson's fields, version, submission, status and void fields only: its student, section,
+    day and kind never change. CHECKs: paras 1–30, pages 1–30, the span in order (`(para,
+coalesce(page, 0)) <= (para, coalesce(page, 99))`), lines 1–600, counts 0–99, a note of 1–300
+    characters, a sabaq of at most two paras with both pages, `completes_para` only on a sabaq,
+    version ≥ 1, and the void fields set exactly when VOID (a reason of 3–300 characters).
+  - **`hifz_para_status`:** one row per student and para (unique): the shown `state` and
+    `memorized_on` (set exactly when MEMORIZED), `weak` (the hand mark), the state set by hand
+    (`hand_state`, NULL when never; `hand_memorized_on` exactly when it is MEMORIZED), and
+    `completed_by_lesson_id` (the completing sabaq when the shown MEMORIZED comes from the
+    lessons; only on a MEMORIZED row, never beside a hand MEMORIZED), `updated_by_id`. The sabaq's
+    key is `(tenant_id, student_id, completed_by_lesson_id)` against `hifz_lessons (tenant_id,
+student_id, id)`, so a para names only its own student's sabaq. Grants SELECT, INSERT and
+    UPDATE of the state columns only. The API locks lessons `FOR NO KEY UPDATE` (the key check
+    takes `FOR KEY SHARE`).
+- `20261129110200_platform_module_hifz`: `platform_set_module` (CREATE OR REPLACE as
+  `jantrik_platform`, same signature and grants) accepts HIFZ. The billing SQL is unchanged, so
+  HIFZ is never invoiced (MP-14; backlog.md).
+- Tests: `packages/db/test/hifz-rls.test.ts` (two institutes, every grant, no DELETE, the live
+  lesson index, the composite keys, the CHECKs), the table list in `schema-safety.test.ts`, the
+  HIFZ switch on an institute without a row (`platform-institutes.test.ts`) and an invoice without
+  a HIFZ line (`platform-billing.test.ts`).
+
 ### Devices (step 11)
 
 Rules: [devices.md](devices.md). ZKTeco attendance devices. Five tenant tables (forced RLS,
@@ -1861,6 +1916,26 @@ archived_at)`.
   the grants: `packages/db/test/documents-rls.test.ts`; the presets per type and the seed:
   `document-presets.test.ts`; `schema-safety.test.ts` lists the three tenant tables and the
   presets as global and read-only.
+
+### Hijri dates (madrasa pack 1c, docs/calendar.md)
+
+The Hijri date is computed for display (`packages/shared/src/hijri.ts`); every stored date stays
+Gregorian. One migration, `20261129120000_calendar_settings` (band `202611291200xx`):
+
+- **`institute_types.show_hijri`** (`boolean NOT NULL DEFAULT false`): the type's default, set as
+  data in `templates.ts` (QAWMI true). Global; the app's table-level SELECT covers the column and
+  it cannot write it (`calendar-rls.test.ts`).
+- **`calendar_settings`** (tenant table, at most one row: `UNIQUE (tenant_id)`, plus
+  `UNIQUE (tenant_id, id)`): `show_hijri`, `hijri_adjust_days` (`smallint`, CHECK
+  `calendar_settings_hijri_adjust_days`: −1..1), `updated_by_id` → users (`ON DELETE SET NULL`).
+  - Written on an admin's first save (`PUT /setup/calendar`); no row means "the type's default and
+    no adjustment", so there is no backfill.
+  - Forced RLS, the wrapped `tenant_isolation` policy. Grants: `SELECT, INSERT` and
+    `UPDATE (show_hijri, hijri_adjust_days, updated_by_id, updated_at)`; **no DELETE** (changes
+    are audited as `calendar_settings`).
+  - Tests: `packages/db/test/calendar-rls.test.ts` (two institutes, no context, one row, no DELETE,
+    the column grants, the CHECK, the editor's foreign key, the types' defaults);
+    `schema-safety.test.ts` lists the table.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 

@@ -147,12 +147,17 @@ export const yearRange = (year: number) => ({
 
 export async function createTenant(
   h: Pick<Harness, 'prisma'> & Partial<Pick<Harness, 'clock'>>,
-  opts: { status?: TenantStatus; modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS')[] } = {},
+  opts: {
+    status?: TenantStatus;
+    modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'HIFZ')[];
+    /** An `institute_types.key` (template data); NCTB_SCHOOL_BN by default. */
+    instituteTypeKey?: string;
+  } = {},
 ) {
   return provisionTenant(h.prisma, {
     slug: `t-${Math.random().toString(36).slice(2, 10)}`,
     name: 'Test Institute',
-    instituteTypeKey: 'NCTB_SCHOOL_BN',
+    instituteTypeKey: opts.instituteTypeKey ?? 'NCTB_SCHOOL_BN',
     status: opts.status ?? 'ACTIVE',
     modules: opts.modules ?? [],
     academicYear: yearRange(testYear(h)),

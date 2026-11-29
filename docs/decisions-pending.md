@@ -2334,3 +2334,211 @@ Decided by the owner (29 Nov 2026):
   reach ID card print data. **The owner: allowed on ID cards as optional fields; each institute
   chooses.** As built, this already holds: the fields are offered for ID cards and no preset prints
   them, so a card shows them only if the institute puts them on its own template.
+
+## Madrasa pack, phase 1 (night run 2026-11-29)
+
+Plan: [plans/sprint-2-madrasa-phase-1.md](plans/sprint-2-madrasa-phase-1.md), from the owner's brief
+of 29 Nov 2026 (Qawmi classes and Befaq-style results, the Hifz tracker, Hijri dates). The sprint
+plan's M-1 to M-28 stay open; where phase 1 needed an answer it took one of these. **Each is
+decided alone (night run 29 Nov 2026), for the owner to confirm.** Every Befaq or board default
+below is to **verify against a real Befaq marksheet**.
+
+- **MP-1. Only the QAWMI type in phase 1** (M-4 had four). Aliya, Hafizia and Nurani wait; a Qawmi
+  madrasa with a Hifz department turns HIFZ on (1b).
+- **MP-2. No module key in 1a:** Qawmi classes and results sit in CORE and EXAMS; HIFZ comes with
+  1b, where its routes are. No backfill function: `platform_set_module` upserts the row and a
+  missing row means "off" (checked on main).
+- **MP-3. Labels:** `subject` is new (Qawmi কিতাব / Kitab; the other types বিষয় / Subject) and
+  Qawmi's class_level is জামাত / Jamaat. The `teacher` label (Ustad) waits: it would touch staff,
+  attendance and exams screens. The student label stays শিক্ষার্থী (M-6's ছাত্র is male-only, and
+  girls' madrasas exist).
+- **MP-4. No marhala table in phase 1:** jamaats are ordered class levels; docs/madrasa.md lists
+  their marhala (verify against a real Befaq marksheet).
+- **MP-5. DIVISION results** (M-8, M-9): the band of the percentage of the total; each kitab passes
+  on its own pass marks; any failed or absent kitab gives Rasib whatever the average (verify
+  against a real Befaq marksheet).
+- **MP-6. Band names are data** (`name_bn`, `name_en`, `name_ar` on bands); the band's letter is its
+  English name (Mumtaz, Jayyid Jiddan, Jayyid, Maqbul, Rasib) and its key.
+- **MP-7. The fail band stays "the band with grade point 0"** (no `fail_letter` column); division
+  bands carry ordinal points 4 to 0, never shown.
+- **MP-8. `grading_schemes.default_result_mode`** (GPA or DIVISION): the new-exam form gives it to
+  the kinds usually graded; class and model tests stay MARKS; editable per exam.
+- **MP-9. Merit under DIVISION:** passed first, then total marks, then the lower roll.
+- **MP-10. The Qawmi template:** classes 1 to 5, Hifzul Quran, then Mizan, Nahbemir, Hidayatun
+  Nahu, Kafiya, Sharhe Bekaya, Jalalain, Mishkat and Dawrah-e-Hadith with their kitabs; every kitab
+  WRITTEN 100 with pass marks 33 (Quran and Hifz ORAL 100); bands Mumtaz 80–100, Jayyid Jiddan
+  65–79, Jayyid 50–64, Maqbul 33–49, Rasib 0–32. All to verify against a real Befaq marksheet.
+- **MP-11. Arabic names:** optional `name_ar` on classes and subjects, at most 120 characters, at
+  least one Arabic letter, no control or bidi characters; display only, never searched.
+- **MP-12. The demo madrasa `nur-madrasa`** with ATTENDANCE and EXAMS (no fee demo data), on phones
+  of its own (0133…, 0183…).
+- **MP-13. Three PRs in order a, b, c**, each after the previous one's review.
+- **MP-14. HIFZ is free until the S3 billing change:** a module key with the platform switch, but
+  no price column or invoice line in 1b (backlog.md, "Module keys … before the first paid
+  invoice").
+- **MP-15. A halaqa is a section** of a class with the new `tracks_hifz` flag; its teachers are the
+  section's teachers.
+- **MP-16. The owner's terms:** sabaq, sabqi, amukhta; one live lesson per student, day and kind.
+- **MP-17. Positions:** para and page (1–30) on the 15-line mushaf, lines optional (verify with a
+  Hafizia).
+- **MP-18. Quality:** four fixed levels (ভালো, মোটামুটি, দুর্বল, আবার শোনাতে হবে); a scale per
+  institute later.
+- **MP-19. Lessons are voided with a reason** by OWNER/ADMIN, never deleted; a teacher edits within
+  the attendance edit window.
+- **MP-20. Para states** (IN_PROGRESS, MEMORIZED): a sabaq marked "completes the para" sets
+  MEMORIZED in the same transaction; staff may set a state by hand.
+- **MP-21. No Hifz SMS in phase 1**; guardians see the app.
+- **MP-22. Who:** the halaqa's teachers write their halaqa; OWNER/ADMIN any, and void; guardians
+  read their own children (404 otherwise).
+- **MP-23. Hifz assessments and the completion certificate** wait.
+- **MP-24. Hijri conversion:** Umm al-Qura month data kept in `packages/shared` (generated once
+  from ICU and tested against it for every day), never ICU at run time (devices differ, and its
+  Bangla era word is wrong); past the table, no Hijri date is shown.
+- **MP-25. The Bangladesh base** is Umm al-Qura's date of the previous day (Bangladesh usually
+  starts a month a day after Saudi Arabia; verify with the Islamic Foundation's announcements),
+  then the institute's −1, 0 or +1.
+- **MP-26. Where Hijri shows:** the dashboard, the attendance register's day, holidays and the
+  guardian's dashboard; on by default for QAWMI (type data), off for the other types.
+- **MP-27. Not in phase 1:** Hijri holidays, a platform month confirmation, Hijri fees.
+- **MP-28. `calendar_settings`** is a new table (at most one row per institute), defaults in code
+  until an admin saves.
+- **MP-29. e2e safety:** the demo madrasa's people use phones no spec uses; no spec counts
+  institutes or types (checked).
+- **MP-30. Plan and build in one run**, as the owner's brief asks (CLAUDE.md wants approval first):
+  each PR stays a draft for the owner.
+
+### Madrasa pack 1a after the review (round 1)
+
+Review round 1 of #47 found two must-fixes (an English "Subject" for institutes made before the
+subject label key, and the Labels screen's raw `setup.labelKey_subject`), a weak type-key scan and
+five small fixes; all are fixed on the same branch, each test first. Two choices were new, **each
+decided alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-31. `TYPICAL_EXAMS` stays keyed by type for now.** The stricter institute-type scan (every
+  key as a word in any case, comparisons and string tests on a type, the shared and database
+  packages too) finds the dashboard timeline's usual exam months keyed `NCTB_SCHOOL_BN` /
+  `NCTB_SCHOOL_EN` (`packages/shared/src/dashboard.ts`, on main before this pack). It is allowed by
+  name in the scan, with the theme preset names (in theme code only) and the generic institute-name
+  words of the password rule; moving it into template data is in backlog.md.
+- **MP-32. Percentages are cut to two decimals, not rounded** (every result mode): 399.98 of 500
+  shows 79.99%, never 80% beside a Jayyid Jiddan compared exactly, and no percentage shows more
+  than was earned (as GPA's TRUNCATE, #38). A coaching model test's 66.666…% now shows 66.66
+  instead of 66.67. Snapshots published before keep their stored value.
+
+The rest followed the reviewer's wording: `/me/context` fills missing label keys from the
+institute's type (no backfill for any future key); Arabic names need an Arabic letter (the same
+letter ranges in the API and the database CHECK) and refuse every control, format (bidi marks,
+zero-width characters, the byte order mark, the Arabic letter mark) and separator character; Bangla
+and English band names refuse the bidi marks, separators and the byte order mark but keep Bangla's
+joiners; merit ties with missing rolls share their place (a bug on main); the new-exam form waits
+for the grading schemes; the DIVISION report card's footer spans its two last columns.
+
+### Madrasa pack 1b: the Hifz tracker (night run 2026-11-29)
+
+Built from the plan's PR 1b section (MP-14 to MP-23 above). Where the plan left a choice open,
+each of these was **decided alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-33. A para can be set back to "not started".** `hifz_para_state` has NOT_STARTED as well as
+  IN_PROGRESS and MEMORIZED (the plan had two): rows are never deleted (no DELETE grant), so a
+  correction needs a state for "not started". A missing row still means not started.
+- **MP-34. A para keeps its hand state apart from the one shown** (changed in review round 1,
+  below): `hand_state` / `hand_memorized_on` hold what was set by hand, and the shown state is the
+  further of that and what the live sabaq lessons give (a completing sabaq: MEMORIZED, named in
+  `completed_by_lesson_id`; a covering one: IN_PROGRESS). So a fixed or voided sabaq takes back
+  only what it gave, and a hand state is never lost. "Completes the para" means the sabaq's last
+  para (`para_to`).
+- **MP-35. A sabaq names both pages** (the API and a CHECK); sabqi and amukhta may be whole paras
+  (no pages).
+- **MP-36. Weak** is a hand mark or a last revision (sabqi or amukhta) heard WEAK or "hear again",
+  computed, so hearing the para well clears it. The overview looks at the last 90 days of
+  revisions; the student's page at all of them.
+- **MP-37. Lessons may be written on weekly off days and holidays** (many Hifz madrasas hear every
+  day); the pace still counts working days only. The edit window, weekly off days and holidays are
+  the attendance settings' (their defaults when ATTENDANCE is off).
+- **MP-38. Pace and projection:** 20 pages a para and 15 lines a page (verify with a Hafizia), the
+  last 28 days from the first sabaq, the projection as a month in calendar days, none past 20
+  years.
+- **MP-39. A module that is off answers 403**, as the module guard does for every module (the plan
+  said 422 `MODULE_DISABLED`, which only the documents presets use).
+- **MP-40. HIFZ is shown as "free for now"** on the platform's institute page (`UNPRICED_MODULES`);
+  no price column, invoice line kind or plan field until the S3 billing change (MP-14). The
+  billing test pins that an institute with HIFZ on gets no HIFZ line.
+- **MP-41. The ustad's day needs the server to open.** Drafts are kept on the phone, counted on the
+  connection screen and sent when the day opens again or the connection is back; unlike the
+  attendance register, the day does not open from its draft alone.
+- **MP-42. The class dialog shows the Hifz switch only while HIFZ is on** (module data, not the
+  institute type); the API accepts `tracksHifz` on any class at any time.
+- **MP-43. Demo:** five Hifz students in the madrasa's halaqa (three new, guardians
+  `01831000113`–`01831000115`) and 15 working days of lessons; Playwright signs in as the ustad
+  (`01331000002`) and Anas's father (`01831000111`), phones no other spec uses.
+
+### Madrasa pack 1b after the review (round 1)
+
+Review round 1 of #53 found no must-fix, four should-fix bugs (a stale day on the ustad's phone,
+a sabaq's IN_PROGRESS that a fix or void never took back, a computed "weak" made permanent by the
+para dialog, a prefill that stayed in a finished para) and seven nits (a lock-order deadlock
+through the foreign-key check, racing copies of one save, an unaudited new para row, a voided
+retry shown heard, a page count, the para row's key without the student, a test that never
+voided); all are fixed on the same branch, each test first. Choices that were new, **each decided
+alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-44. The shown para state is the further of the hand state and the lessons** (MP-34 as
+  changed): NOT_STARTED < IN_PROGRESS < MEMORIZED. A hand NOT_STARTED therefore gives way to a
+  live sabaq covering the para; the way to undo a lesson's effect is to fix or void the lesson.
+- **MP-45. After para 30 the sabaq prefill offers nothing** (the plain form, para 1 page 1), and a
+  para counts as finished for the prefill from page 20 on or after a completing sabaq.
+- **MP-46. A "today" day left open checks the server's today** on return to the tab and every 5
+  minutes, and loads the new day once it has passed (it stops writing to the old one first).
+- **MP-47. The phone remembers its last 5 unanswered submission ids per lesson** (also in the
+  draft) to tell its own lost save from someone else's change, as the marks drafts do.
+
+### Madrasa pack 1c: Hijri dates (night run 2026-11-29)
+
+PR 1c builds MP-24 to MP-28 above ([calendar.md](calendar.md)). These came up while building it;
+**each is decided alone (night run 29 Nov 2026), for the owner to confirm.**
+
+- **MH-1. Month names as Bangladesh writes them.** bn in the Islamic Foundation's spelling
+  (মুহাররম, সফর, রবিউল আউয়াল, রবিউস সানি, জমাদিউল আউয়াল, জমাদিউস সানি, রজব, শাবান, রমজান,
+  শাওয়াল, জিলকদ, জিলহজ), era হিজরি; en as Bangladesh's newspapers write them (Muharram, Safar,
+  Rabiul Awal, Rabius Sani, Jamadiul Awal, Jamadius Sani, Rajab, Shaban, Ramadan, Shawwal, Zilqad,
+  Zilhaj), era AH, not the Saudi or ICU transliteration (Jumada al-Akhirah, Dhu al-Hijjah).
+- **MH-2. The table covers 1440–1480 AH** (11 Sep 2018 to 21 Jun 2058). Earlier days show no Hijri
+  date (with the Bangladesh base the first day shown is 12 Sep 2018); no screen in phase 1 shows a
+  date before that. A test fails from 2048, ten years before the end.
+- **MH-3. Owners and admins** read and change the setting (`GET/PUT /setup/calendar`, module CORE);
+  everyone else reads it only through `/me/context`. Any institute may turn it on or off: the
+  type's value is only the default.
+- **MH-4. No "back to the type's default".** Once saved, the institute's choice stays, as the
+  student code settings do. The adjustment is kept while the date is switched off.
+- **MH-5. Where it shows**, as MP-26: a third pill on the dashboard (the principal's hero, the
+  teacher's and the guardian's greeting), after the register's full date, and under each holiday's
+  dates (the start's, or start – end for a range). Not on printed documents, receipts, report
+  cards or SMS in phase 1.
+- **MH-6. An unchanged save writes nothing** and is not audited (as the appearance settings).
+- **MH-7. The plan's sample line** "… · ৮ জমাদিউস সানি ১৪৪৮ হিজরি" for 29 Nov 2026 was a slip: Umm
+  al-Qura says 19 Jamadius Sani, so Bangladesh shows the 18th (the test pins it).
+- **MH-8. No seed change:** the demo madrasa shows the Hijri date from its type's default; the seed
+  writes no calendar row.
+- **MH-9. One Hijri date per Gregorian day.** The Hijri day traditionally starts at Maghrib
+  (sunset), so after sunset it is already the next Hijri date. The app maps each Gregorian day to one
+  Hijri date, as newspaper mastheads do, and never changes it at sunset.
+
+## Seeding after a merge: `pnpm db:prepare` (night run 29 Nov 2026)
+
+Decided alone (night run 29 Nov 2026), for the owner to confirm:
+
+- **The root `db:seed` and `db:reset` rebuild first, not `pnpm install`.** Both run
+  `pnpm db:prepare` (turbo builds `@jantrik/shared`, cached when nothing changed, then
+  `prisma generate`). There is no root `postinstall`: the Docker image runs `pnpm install` with
+  only the package manifests copied, so a build there would fail, and a merge without a reinstall
+  would still leave stale builds. To change: add a `postinstall` and make the Dockerfile install
+  with `--ignore-scripts`.
+- **`pnpm platform:admin` builds the db package first** (it runs `dist/`). Checked that a password
+  piped to `--password-stdin` still reaches the CLI whole. Production is unchanged: it runs
+  `node dist/cli/main.js` in the migrate image. To change: drop the `turbo run build` prefix.
+- **`db:seed` does not apply migrations.** After a merge that adds migrations, `pnpm db:deploy`
+  (or `pnpm db:reset`) is still needed before `pnpm db:seed`. To change: add `pnpm db:deploy` to
+  the root `db:seed`.
+- **The package scripts stay raw** (`pnpm --filter @jantrik/db db:seed`): the e2e setup calls it
+  after `pnpm build`. CI's backup job calls the root `pnpm db:seed`, so it now runs the prepare
+  step too (a few seconds).

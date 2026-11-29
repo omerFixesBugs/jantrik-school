@@ -89,7 +89,9 @@
     "date": "তারিখ",
     "time": "সময়",
     "noSeats": "এখনো আসন বসানো হয়নি।",
-    "seatsCount": "{capacity}টি আসনের {count}টিতে বসানো"
+    "seatsCount": "{capacity}টি আসনের {count}টিতে বসানো",
+    "division": "ডিভিশন",
+    "divisionKey": "ডিভিশনের সীমা"
   },
   "remarks": {
     "back": "পরীক্ষায় ফিরুন",
