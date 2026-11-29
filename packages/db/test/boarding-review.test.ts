@@ -386,3 +386,147 @@ describe('boarding: money review round 1', () => {
     });
   });
 });
+
+/**
+ * Money review round 2 of #55 (boarding): cancelled_unheld belongs to boarding and meal dues only
+ * (item 2), and the room and plan row writes of round 1 hold when the two sides run at different
+ * isolation levels (item 6: a seat or membership at READ COMMITTED, the closing or cut at
+ * REPEATABLE READ).
+ */
+describe('boarding: money review round 2', () => {
+  let app: PrismaClient;
+
+  beforeAll(() => {
+    app = appClient();
+  });
+
+  afterAll(async () => {
+    await app.$disconnect();
+  });
+
+  it('item 2: only a due of a BOARDERS or MEAL_PLAN head can be cancelled as unheld', async () => {
+    const s = await institute(app);
+    const [st] = s.students;
+    const x = await withTenant(app, s.tenantId, async (tx) => {
+      const all = await head(tx, s, 'ALL');
+      const boarding = await head(tx, s, 'BOARDERS');
+      return {
+        allDue: await due(tx, s, st!, all, '03'),
+        boardingDue: await due(tx, s, st!, boarding, '03'),
+      };
+    });
+    await expect(
+      withTenant(app, s.tenantId, (tx) => cancel(tx, s, x.allDue, true)),
+    ).rejects.toThrow(/FEE_DUE_UNHELD_AUDIENCE/);
+    // An admin's cancel of the same due is untouched by the rule.
+    await withTenant(app, s.tenantId, (tx) => cancel(tx, s, x.allDue, false));
+    await withTenant(app, s.tenantId, (tx) => cancel(tx, s, x.boardingDue, true));
+  });
+
+  describe('item 6: mixed isolation levels', () => {
+    const at = async (level: string) => {
+      const client = createPrismaClient(APP_URL, { max: 1 });
+      await client.$executeRawUnsafe(
+        `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${level}`,
+      );
+      return client;
+    };
+    /** `first` at READ COMMITTED holds its transaction open; `second` at REPEATABLE READ starts inside it. */
+    async function mixed(
+      s: Institute,
+      first: (tx: TenantTx) => Promise<unknown>,
+      second: (tx: TenantTx) => Promise<unknown>,
+    ) {
+      const a = await at('READ COMMITTED');
+      const b = await at('REPEATABLE READ');
+      try {
+        return await Promise.allSettled([
+          withTenant(a, s.tenantId, async (tx) => {
+            await first(tx);
+            await tx.$executeRaw`SELECT pg_sleep(0.5)`;
+          }),
+          (async () => {
+            await new Promise((r) => setTimeout(r, 100));
+            return withTenant(b, s.tenantId, async (tx) => {
+              // Take the snapshot before the seat commits, as a long REPEATABLE READ session would.
+              await tx.$queryRaw`SELECT 1`;
+              await second(tx);
+            });
+          })(),
+        ]);
+      } finally {
+        await Promise.all([a.$disconnect(), b.$disconnect()]);
+      }
+    }
+    const seats = (s: Institute, roomId: string) =>
+      withTenant(app, s.tenantId, async (tx) => {
+        const [row] = await tx.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM boarding_allotments WHERE room_id = ${roomId}::uuid`;
+        return row!.n;
+      });
+
+    it('a seat at READ COMMITTED against the room closing at REPEATABLE READ: never a closed room with a seat', async () => {
+      const s = await institute(app);
+      const r = await withTenant(app, s.tenantId, (tx) => room(tx, s, 2));
+      const results = await mixed(
+        s,
+        (tx) => allot(tx, s, s.students[0]!, r, today()),
+        (tx) => tx.$executeRaw`UPDATE boarding_rooms SET is_active = false WHERE id = ${r}::uuid`,
+      );
+      expect(results.map((x) => x.status)).toEqual(['fulfilled', 'rejected']);
+      const [row] = await withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$queryRaw<{ is_active: boolean }[]>`
+          SELECT is_active FROM boarding_rooms WHERE id = ${r}::uuid`,
+      );
+      expect(row!.is_active).toBe(true);
+      expect(await seats(s, r)).toBe(1);
+    });
+
+    it('a seat at READ COMMITTED against a capacity cut at REPEATABLE READ: never more seats than the capacity', async () => {
+      const s = await institute(app);
+      const r = await withTenant(app, s.tenantId, async (tx) => {
+        const r = await room(tx, s, 2);
+        await allot(tx, s, s.students[0]!, r, today());
+        return r;
+      });
+      const results = await mixed(
+        s,
+        (tx) => allot(tx, s, s.students[1]!, r, today()),
+        (tx) => tx.$executeRaw`UPDATE boarding_rooms SET capacity = 1 WHERE id = ${r}::uuid`,
+      );
+      expect(results.map((x) => x.status)).toEqual(['fulfilled', 'rejected']);
+      const [row] = await withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$queryRaw<{ capacity: number }[]>`
+          SELECT capacity FROM boarding_rooms WHERE id = ${r}::uuid`,
+      );
+      expect(row!.capacity).toBe(2);
+      expect(await seats(s, r)).toBe(2);
+    });
+
+    it('a membership at READ COMMITTED against the plan closing at REPEATABLE READ: never a closed plan with a member', async () => {
+      const s = await institute(app);
+      const p = await withTenant(app, s.tenantId, (tx) => plan(tx, s));
+      const results = await mixed(
+        s,
+        (tx) => member(tx, s, s.students[0]!, p, today()),
+        (tx) => tx.$executeRaw`UPDATE meal_plans SET is_active = false WHERE id = ${p}::uuid`,
+      );
+      expect(results.map((x) => x.status)).toEqual(['fulfilled', 'rejected']);
+      const [row] = await withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$queryRaw<
+            { is_active: boolean }[]
+          >`SELECT is_active FROM meal_plans WHERE id = ${p}::uuid`,
+      );
+      expect(row!.is_active).toBe(true);
+    });
+  });
+});
