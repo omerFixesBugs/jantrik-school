@@ -156,8 +156,8 @@ export class HifzDayController {
 
   /** A change on the phone: kept at once, with a new submission id. */
   edit(studentId: string, kind: HifzLessonKind, patch: Partial<LessonForm>): void {
+    // While a save is on its way, a change becomes the next revision (sent after its answer).
     const e = this.entry(studentId, kind);
-    if (e.status.kind === 'sending') return;
     const form = { ...e.form, ...patch };
     const submissionId = this.opts.newId();
     this.keep(studentId, kind, { form, baseVersion: e.baseVersion, submissionId }, 'draft');
@@ -233,12 +233,14 @@ export class HifzDayController {
         this.set(studentId, kind, { saved: res.lesson, baseVersion: res.lesson.version });
       }
     } catch (error) {
+      // What the phone holds now (it may have changed while the request was on its way).
+      const now = this.entry(studentId, kind);
       if (error instanceof ApiError && error.status === 409 && error.code === 'VERSION_CONFLICT') {
         const theirs =
           (error.body as { lesson?: HifzLessonView | null } | undefined)?.lesson ?? null;
         // Our own earlier save whose answer was lost, or someone who saved the same: settled.
-        if (theirs && sameLesson(e.form, theirs)) return this.settle(studentId, kind, theirs);
-        this.keep(studentId, kind, e, 'draft');
+        if (theirs && sameLesson(now.form, theirs)) return this.settle(studentId, kind, theirs);
+        this.keep(studentId, kind, now, 'draft');
         this.set(studentId, kind, { status: { kind: 'conflict', theirs } });
         return;
       }
@@ -247,7 +249,7 @@ export class HifzDayController {
         this.scheduleRetry();
         return;
       }
-      this.keep(studentId, kind, e, 'draft');
+      this.keep(studentId, kind, now, 'draft');
       this.set(studentId, kind, { status: { kind: 'error', error } });
     }
   }
