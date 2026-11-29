@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { useLabel } from '@/lib/hooks';
 import { useExamMutation, useExamQuery, useExamRoles } from '@/lib/exams/api';
 import { LoadError, SheetStatusPill, useName } from './kit';
 
@@ -79,6 +80,7 @@ function TeacherSheets({ exam }: { exam: ExamDetail }) {
 
 function AdminGrid({ exam }: { exam: ExamDetail }) {
   const t = useTranslations('exams.detail');
+  const label = useLabel();
   const locale = useLocale() as Locale;
   const name = useName();
   const { client } = useAuth();
@@ -135,7 +137,7 @@ function AdminGrid({ exam }: { exam: ExamDetail }) {
                 <thead>
                   <tr className="text-muted-foreground border-b text-start">
                     <th scope="col" className="py-2 pe-3 text-start font-medium">
-                      {t('subject')}
+                      {label('subject', t('subject'))}
                     </th>
                     {c.sections.map((s) => (
                       <th key={s.id} scope="col" className="px-2 py-2 text-start font-medium">

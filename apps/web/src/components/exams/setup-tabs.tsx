@@ -47,7 +47,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useMeContext } from '@/lib/hooks';
+import { useLabel, useMeContext } from '@/lib/hooks';
 import { useExamMutation, useExamQuery } from '@/lib/exams/api';
 import { ExamDialog, LoadError, useName } from './kit';
 import { partsProblems } from '@/lib/exams/parts';
@@ -509,6 +509,7 @@ export function SubjectChoicesTab() {
 }
 
 function ChoicesForm({ view }: { view: SubjectChoicesView }) {
+  const label = useLabel();
   const t = useTranslations('exams.setup');
   const locale = useLocale() as Locale;
   const name = useName();
@@ -580,7 +581,7 @@ function ChoicesForm({ view }: { view: SubjectChoicesView }) {
         <div className="flex flex-wrap items-end gap-2">
           <NativeSelect
             id="bulk-subject"
-            aria-label={t('subject')}
+            aria-label={label('subject', t('subject'))}
             className="w-48"
             value={bulk.subjectId}
             onChange={(subjectId) => setBulk((b) => ({ ...b, subjectId }))}

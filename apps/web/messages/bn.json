@@ -624,12 +624,12 @@
   "setup": {
     "title": "প্রতিষ্ঠান সেটআপ",
     "tabClasses": "{classLevel} ও {section}",
-    "tabSubjects": "বিষয়",
+    "tabSubjects": "{subject}",
     "tabLabels": "নাম ও শব্দ",
     "add": "নতুন যোগ করুন",
     "addNamed": "নতুন {name}",
     "addYear": "নতুন {year}",
-    "addSubject": "নতুন বিষয়",
+    "addSubject": "নতুন {subject}",
     "addSectionTo": "{name}-এ নতুন {section}",
     "edit": "সম্পাদনা",
     "editTitle": "সম্পাদনা: {name}",
@@ -679,8 +679,8 @@
     "shiftsHint": "শিফট ঐচ্ছিক; চাইলে যেকোনো {section}-কে একটি শিফট দিতে পারেন।",
     "noShifts": "কোনো শিফট নেই।",
     "usedBySections": "{n, plural, =0 {এখনো ব্যবহার হয়নি} other {{count}টি {section} এই শিফটে}}",
-    "subjectsHint": "বিষয়গুলো প্রতিটি {classLevel}-এর আলাদা।",
-    "noSubjects": "এখানে কোনো বিষয় নেই।",
+    "subjectsHint": "{subject}গুলো প্রতিটি {classLevel}-এর আলাদা।",
+    "noSubjects": "এখানে কোনো {subject} নেই।",
     "optional": "ঐচ্ছিক",
     "optionalSubject": "ঐচ্ছিক বিষয় (৪র্থ বিষয়)",
     "optionalSubjectHint": "শিক্ষার্থী চাইলে নেবে",
@@ -763,7 +763,9 @@
     "imageSaved": "ছবি রাখা হয়েছে",
     "imageRemoved": "ছবি সরানো হয়েছে",
     "storageUsed": "ছবির জায়গা: {cap} MB-এর মধ্যে {used} MB ব্যবহৃত",
-    "newYearWizard": "উত্তরণ ও নতুন {year}"
+    "newYearWizard": "উত্তরণ ও নতুন {year}",
+    "nameAr": "আরবি নাম (ঐচ্ছিক)",
+    "nameArHint": "আরবি হরফে, যেমন الميزان। নামের পাশে দেখায়; খোঁজে কাজে লাগে না।"
   },
   "staff": {
     "title": "কর্মী ও শিক্ষক",

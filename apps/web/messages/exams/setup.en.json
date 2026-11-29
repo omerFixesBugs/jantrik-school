@@ -2,8 +2,8 @@
   "setup": {
     "tabsLabel": "Exams setup",
     "tab": {
-      "marks": "Subject marks",
-      "teachers": "Subject teachers",
+      "marks": "{subject} marks",
+      "teachers": "{subject} teachers",
       "choices": "4th subject",
       "rooms": "Rooms",
       "grading": "Grading"

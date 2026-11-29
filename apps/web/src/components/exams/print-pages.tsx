@@ -290,7 +290,7 @@ export function AdmitCardsPrint({ data, examId }: { data: AdmitCards; examId: st
                           {t('time')}
                         </th>
                         <th scope="col" className="py-1 text-start">
-                          {t('subject')}
+                          {label('subject', t('subject'))}
                         </th>
                       </tr>
                     </thead>

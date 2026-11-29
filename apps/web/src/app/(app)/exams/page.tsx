@@ -17,7 +17,7 @@ import { BookOpenCheckIcon, ChevronRightIcon, PlusIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ExamDialog,
   ExamStatusPill,
@@ -180,18 +180,16 @@ function CreateExamDialog({ onClose }: { onClose: () => void }) {
     nameEn: '',
     startsOn: '',
     endsOn: '',
-    resultMode: 'GPA' as ExamResultMode,
   });
-  // A graded kind takes the default scheme's mode (DIVISION for a Qawmi madrasa: data, MP-8).
+  // A graded kind takes the default scheme's mode (DIVISION for a Qawmi madrasa: data, MP-8)
+  // until the admin picks one; changing the kind goes back to the default.
   const schemes = useExamQuery<GradingSchemeView[]>('/exams/grading');
   const schemeMode = schemes.data?.find((s) => s.isDefault)?.defaultResultMode ?? null;
-  const [modeTouched, setModeTouched] = useState(false);
-  useEffect(() => {
-    if (!modeTouched) setForm((f) => ({ ...f, resultMode: newExamResultMode(f.kind, schemeMode) }));
-  }, [schemeMode, modeTouched]);
+  const [modeChoice, setModeChoice] = useState<ExamResultMode | null>(null);
+  const resultMode = modeChoice ?? newExamResultMode(form.kind, schemeMode);
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const create = useExamMutation(
-    () => client.api<ExamDetail>('/exams', { method: 'POST', json: form }),
+    () => client.api<ExamDetail>('/exams', { method: 'POST', json: { ...form, resultMode } }),
     { success: t('created'), onSuccess: (exam) => router.push(`/exams/${exam.id}?tab=setup`) },
   );
   return (
@@ -220,8 +218,8 @@ function CreateExamDialog({ onClose }: { onClose: () => void }) {
           value={form.kind}
           onChange={(v) => {
             const kind = v as ExamKind;
-            setModeTouched(false);
-            set({ kind, resultMode: newExamResultMode(kind, schemeMode) });
+            setModeChoice(null);
+            set({ kind });
           }}
           options={EXAM_KINDS.map((k) => ({ value: k, label: tKind(k) }))}
         />
@@ -258,11 +256,8 @@ function CreateExamDialog({ onClose }: { onClose: () => void }) {
         <SelectField
           id="exam-mode"
           label={t('mode')}
-          value={form.resultMode}
-          onChange={(v) => {
-            setModeTouched(true);
-            set({ resultMode: v as ExamResultMode });
-          }}
+          value={resultMode}
+          onChange={(v) => setModeChoice(v as ExamResultMode)}
           options={EXAM_RESULT_MODES.map((m) => ({ value: m, label: tMode(m) }))}
           hint={t('modeHint')}
         />

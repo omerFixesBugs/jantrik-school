@@ -2,8 +2,8 @@
   "setup": {
     "tabsLabel": "পরীক্ষার সেটআপ",
     "tab": {
-      "marks": "বিষয়ের নম্বর",
-      "teachers": "বিষয় শিক্ষক",
+      "marks": "{subject}ের নম্বর",
+      "teachers": "{subject} শিক্ষক",
       "choices": "৪র্থ বিষয়",
       "rooms": "কক্ষ",
       "grading": "গ্রেডিং"
