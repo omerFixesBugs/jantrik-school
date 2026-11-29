@@ -1879,6 +1879,26 @@ archived_at)`.
   `document-presets.test.ts`; `schema-safety.test.ts` lists the three tenant tables and the
   presets as global and read-only.
 
+### Hijri dates (madrasa pack 1c, docs/calendar.md)
+
+The Hijri date is computed for display (`packages/shared/src/hijri.ts`); every stored date stays
+Gregorian. One migration, `20261129120000_calendar_settings` (band `202611291200xx`):
+
+- **`institute_types.show_hijri`** (`boolean NOT NULL DEFAULT false`): the type's default, set as
+  data in `templates.ts` (QAWMI true). Global; the app's table-level SELECT covers the column and
+  it cannot write it (`calendar-rls.test.ts`).
+- **`calendar_settings`** (tenant table, at most one row: `UNIQUE (tenant_id)`, plus
+  `UNIQUE (tenant_id, id)`): `show_hijri`, `hijri_adjust_days` (`smallint`, CHECK
+  `calendar_settings_hijri_adjust_days`: −1..1), `updated_by_id` → users (`ON DELETE SET NULL`).
+  - Written on an admin's first save (`PUT /setup/calendar`); no row means "the type's default and
+    no adjustment", so there is no backfill.
+  - Forced RLS, the wrapped `tenant_isolation` policy. Grants: `SELECT, INSERT` and
+    `UPDATE (show_hijri, hijri_adjust_days, updated_by_id, updated_at)`; **no DELETE** (changes
+    are audited as `calendar_settings`).
+  - Tests: `packages/db/test/calendar-rls.test.ts` (two institutes, no context, one row, no DELETE,
+    the column grants, the CHECK, the editor's foreign key, the types' defaults);
+    `schema-safety.test.ts` lists the table.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

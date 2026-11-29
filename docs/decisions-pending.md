@@ -2406,3 +2406,31 @@ below is to **verify against a real Befaq marksheet**.
   institutes or types (checked).
 - **MP-30. Plan and build in one run**, as the owner's brief asks (CLAUDE.md wants approval first):
   each PR stays a draft for the owner.
+
+### Madrasa pack 1c: Hijri dates (night run 2026-11-29)
+
+PR 1c builds MP-24 to MP-28 above ([calendar.md](calendar.md)). These came up while building it;
+**each is decided alone (night run 29 Nov 2026), for the owner to confirm.**
+
+- **MH-1. Month names as Bangladesh writes them.** bn in the Islamic Foundation's spelling
+  (মুহাররম, সফর, রবিউল আউয়াল, রবিউস সানি, জমাদিউল আউয়াল, জমাদিউস সানি, রজব, শাবান, রমজান,
+  শাওয়াল, জিলকদ, জিলহজ), era হিজরি; en as Bangladesh's newspapers write them (Muharram, Safar,
+  Rabiul Awal, Rabius Sani, Jamadiul Awal, Jamadius Sani, Rajab, Shaban, Ramadan, Shawwal, Zilqad,
+  Zilhaj), era AH, not the Saudi or ICU transliteration (Jumada al-Akhirah, Dhu al-Hijjah).
+- **MH-2. The table covers 1440–1480 AH** (11 Sep 2018 to Jul 2058). Earlier days show no Hijri
+  date (with the Bangladesh base the first day shown is 12 Sep 2018); no screen in phase 1 shows a
+  date before that. A test fails from 2048, ten years before the end.
+- **MH-3. Owners and admins** read and change the setting (`GET/PUT /setup/calendar`, module CORE);
+  everyone else reads it only through `/me/context`. Any institute may turn it on or off: the
+  type's value is only the default.
+- **MH-4. No "back to the type's default".** Once saved, the institute's choice stays, as the
+  student code settings do. The adjustment is kept while the date is switched off.
+- **MH-5. Where it shows**, as MP-26: a third pill on the dashboard (the principal's hero, the
+  teacher's and the guardian's greeting), after the register's full date, and under each holiday's
+  dates (the start's, or start – end for a range). Not on printed documents, receipts, report
+  cards or SMS in phase 1.
+- **MH-6. An unchanged save writes nothing** and is not audited (as the appearance settings).
+- **MH-7. The plan's sample line** "… · ৮ জমাদিউস সানি ১৪৪৮ হিজরি" for 29 Nov 2026 was a slip: Umm
+  al-Qura says 19 Jamadius Sani, so Bangladesh shows the 18th (the test pins it).
+- **MH-8. No seed change:** the demo madrasa shows the Hijri date from its type's default; the seed
+  writes no calendar row.
