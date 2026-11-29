@@ -26,6 +26,15 @@ test.describe.serial('Hijri dates', () => {
   test.describe.configure({ timeout: 120_000 });
   let state: Awaited<ReturnType<BrowserContext['storageState']>> | undefined;
 
+  test.beforeAll(async () => {
+    // A retry starts from the madrasa's default day, whatever a failed attempt saved.
+    const owner = await apiLogin(DEMO.madrasaOwner);
+    await api(owner, '/setup/calendar', {
+      method: 'PUT',
+      json: { showHijri: true, hijriAdjustDays: 0 },
+    });
+  });
+
   test('bn at 390 px: a madrasa shows the Hijri date and moves it a day forward', async ({
     browser,
     baseURL,
@@ -39,7 +48,6 @@ test.describe.serial('Hijri dates', () => {
     const page = await context.newPage();
     await passwordLogin(page, DEMO.madrasaOwner);
     await expect(page).toHaveURL(/\/dashboard$/);
-    state = await context.storageState();
 
     // The dashboard: the Hijri date beside the others, in Bangla digits.
     const onDashboard = page.getByTestId('dashboard-hero').getByTestId('hijri-date');
@@ -71,6 +79,9 @@ test.describe.serial('Hijri dates', () => {
     await expect(onDashboard).toHaveText(hijri(1, 'bn'));
     expect(hijri(1, 'bn')).toBe('১০ জমাদিউল আউয়াল ১৪৪৮ হিজরি');
     await expectClean(page, 'dashboard 390');
+    // Taken last: every page load rotates the refresh token, so only the newest one signs in
+    // again (an older one is a reused token and ends the session).
+    state = await context.storageState();
     await context.close();
   });
 
