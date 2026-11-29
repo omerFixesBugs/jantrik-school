@@ -294,7 +294,12 @@ export interface FundTransferView {
 // ─────────────────────────── Reports ───────────────────────────
 
 export const fundStatementQuerySchema = z
-  .object({ from: isoDateSchema, to: isoDateSchema })
+  .object({
+    from: isoDateSchema,
+    to: isoDateSchema,
+    /** The CSV's language (headers, fund and method names). */
+    locale: z.enum(['bn', 'en']).default('bn'),
+  })
   .refine((q) => q.from <= q.to, { message: 'From must not be after to', path: ['to'] });
 
 export const DONATION_STATEMENT_KINDS = [
