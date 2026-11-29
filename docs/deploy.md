@@ -514,6 +514,13 @@ Every night, from the deploy user's crontab (`crontab -e`):
   such tool, so on this setup copy from the host after the cron job instead (e.g. a second cron
   line `rclone copy /srv/jantrik-backups offsite:jantrik-backups`, as the same user). Pick the
   storage (the owner's decision).
+- **The export volume's size.** An institute keeps one ready export at a time, for 7 days, and
+  an export does not start with less than 1 GiB free on the volume (`DISK_FULL`). The named
+  volume lives on the server's disk by default, so a large export takes the database's room: on
+  a server with many institutes put `/var/lib/docker/volumes/jantrik-prod_exports` on a disk or
+  partition of its own (or a filesystem with a quota), sized for the largest institutes' exports
+  together (about their photos plus their data, [exit.md](exit.md) → Size). Watch it with
+  `df -h` (Monitoring) and the worker's daily `Export sweep:` line.
 - **The export volume** (`exports`, mounted at `/var/lib/jantrik/exports` in the API and the
   worker) is **not backed up, on purpose**: it holds the institutes' full exports, which are
   copies of the database, encrypted, and deleted after 7 days ([exit.md](exit.md)). The backup
@@ -590,6 +597,10 @@ passwords and demo data).
   down) and `https://app.<your-domain>/login` (200). Point an external uptime checker at both,
   and a TCP check at `device.<your-domain>:4080`. `deploy/compose.sh ps` shows Docker's own health
   checks; Docker restarts a service that exits.
+- **The exports' sweep** logs `Export sweep: <n> institutes, <n> files deleted, <n> failures`
+  once a day (00:40 Asia/Dhaka) in the worker's log: alert when it is missing for two days or
+  reports failures (files left on the export volume), and on `Export … failed: DISK_FULL` or
+  `DISK_ERROR` ([exit.md](exit.md) → Monitoring).
 - **The worker** has no HTTP: watch `deploy/compose.sh logs --tail 100 worker` for errors, and
   queue growth in Redis (`deploy/compose.sh exec redis redis-cli --scan --pattern 'jantrik:*:wait'`
   then `LLEN` of each).

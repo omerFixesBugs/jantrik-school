@@ -2381,9 +2381,13 @@ for the owner to confirm**:
 Decided alone while building (night run 29 Nov 2026), each the narrower or safer option, for
 the owner to confirm:
 
-- **X1-a. The platform admin only starts an export; the file goes to the owner.** The plan says
-  delivery is "OWNER only"; the platform sees the state, size and download count, never the file,
-  a link or its SHA-256 (column grants), so Jantrik's staff never hold an institute's students.
+- **X1-a. The platform admin only starts an export; the file goes to the institute's owners.**
+  The plan says delivery is "OWNER only"; the platform module sees the state, size and download
+  count, never the file, a link or its SHA-256 (column grants). **Its limit (review round 1):** a
+  platform admin can invite an owner when none is active (step 8), on a phone they choose; that
+  owner could set a password and download. So the platform module never holds the file, but a
+  platform admin acting as an invited owner could. Every step of that is audited (the invitation
+  in both logs, the password set, the download with its person, shown to the other owners).
 - **X1-b. `users` is not exported as a table.** The plan's "the institute's view of them" is
   read as the institute's own rows about people (memberships, staff profiles, guardians,
   students): a person's global row (login name, email, other institutes) stays private
@@ -2424,3 +2428,40 @@ the owner to confirm:
 - **X1-m. `institute_exports` is `WORKING`** and is in the export itself (the history of exports,
   no file paths, no tokens).
 - **X1-n. `people/students.csv` leaves deleted students out;** they are in `data/students.csv`.
+
+### Institute exit X1 after the review (round 1)
+
+Review round 1 of #58: 1 must-fix, 9 should-fix, 10 nits, all fixed test-first
+([exit.md](exit.md)). Decided alone while fixing (night run 29 Nov 2026), for the owner to
+confirm:
+
+- **X1-r1-a. A download needs the password again** (should-fix 6), like the start: a session
+  someone left open cannot take the institute's data, and each wrong try counts against the
+  login's limit and is audited. The other owners are told by the export list ("last downloaded by
+  … at …") and the audit log; no SMS or push is sent (none exists for this yet).
+- **X1-r1-b. A failing disk fails the export, not the worker** (must-fix 1): `DISK_ERROR` for
+  any refusal of the disk, `DISK_FULL` when the volume has less than **1 GiB** free before an
+  export starts (a fixed minimum; X1.5 may change it). Both count as tries:
+  ordinary failures (three a day).
+- **X1-r1-c. Lost exports:** a RUNNING export fails as `STALE` after **35 minutes** (the 30-minute
+  transaction plus 5), a QUEUED one after 6 hours; a QUEUED export with no live job gets its job
+  again after 2 minutes (the owner's page) or at the daily sweep. `STALE`, `KEY_ROTATED` and
+  `FILE_LOST` use no try (for the platform's requests too). The platform's request may now fail
+  a lost export as STALE: `jantrik_platform` gained UPDATE of the state, failure and finish time,
+  limited by a policy to QUEUED or RUNNING rows becoming `FAILED`/`STALE`.
+- **X1-r1-d. One ready export per institute** (should-fix 10): a new one expires the older one
+  at once and its file is deleted. A separate disk or a quota for the export volume is documented
+  (deploy.md → Backups), not set up.
+- **X1-r1-e. A changed `EXPORT_FILES_KEY`** (should-fix 8): a file's header and row carry the
+  key's fingerprint (16 hex characters of a one-way hash of the root); a ready export of another
+  key, a missing file or one whose first chunk does not open fails as `KEY_ROTATED` or
+  `FILE_LOST` (the only READY → FAILED moves the trigger allows) and is never counted; the
+  download answers 410 `EXPORT_UNREADABLE`. The file format gained the fingerprint (header 23
+  bytes); no file of the earlier format exists outside tests.
+- **X1-r1-f. HEAD on a link** looks without spending or counting it (nit 13); the page probes the
+  link with it before opening it (nit 20), and shows a message when it cannot be used.
+- **X1-r1-g. More than 65 535 entries** fail as `EXPORT_TOO_LARGE` (should-fix 2), like the size
+  limit, until a ZIP64 writer is chosen (X1.5).
+- **X1-r1-h. The secret-like pattern** also catches names ending in `key`, `nonce`, `salt`,
+  `sign…`, `hmac`, `mac`, `jwt`, `bearer`, `cookie`, `auth`, `pin` and `access_code`;
+  today's matches are reviewed with their reasons (should-fix 9).

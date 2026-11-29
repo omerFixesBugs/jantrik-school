@@ -21,14 +21,22 @@ access and the permanent delete) and X3 (retention limits for the SMS and audit 
 - **Once a day per institute**: one export in progress at a time (409 `EXPORT_IN_PROGRESS`), and
   one that did not fail per institute and day (409 `EXPORT_DAILY_LIMIT`), both partial unique
   indexes, so two requests at once cannot both start one. The day is the institute's own date
-  (its time zone). A failed export may be tried again the same day, three tries a day at most.
+  (its time zone). A failed export may be tried again the same day, three tries a day at most
+  (for the platform too); a failure that was not the institute's doing (`STALE`, `KEY_ROTATED`,
+  `FILE_LOST`) uses no try.
 - **A platform admin on the owner's written request** (the custody agreement's "on request"
   copy): Platform → the institute → Data export, with the request's reference as the reason
   (`POST /platform/institutes/:id/exports {reason}`, the function
   `platform_request_institute_export`). It is audited in the platform's log and the institute's,
   shown to the owner ("started by Jantrik on your written request: …") and follows the same
-  once-a-day rule. **The file still goes to the owner only:** the platform sees the export's
-  state, size and download count, never the file, a link or its hash.
+  once-a-day rule. **The file goes to the institute's owners only:** the platform sees the
+  export's state, size and download count, never the file, a link or its hash.
+  - **The limit of that:** the platform can invite an owner when none is active (step 8). Such an
+    owner signs in with a code to the phone the platform typed, sets a password with another code,
+    and could then download. So "Jantrik never holds the file" holds against the platform module
+    and its database login, not against a platform admin who invites an owner on a phone they
+    control. Every step is audited (the invitation in both logs, the password set, the download
+    with its person), and the other owners see who downloaded last.
 
 ## How it is made (the job)
 
@@ -46,13 +54,28 @@ access and the permanent delete) and X3 (retention limits for the SMS and audit 
   `<EXPORT_DIR>/<institute>/<export>.jxe.part`: never the whole file, nor a whole table, in
   memory. Images are read through the `FileStore` (`exportPage`, 50 at a time), the only code
   that touches `stored_files` (docs/files.md).
+- The snapshot plans each cursor as a whole query (`SET LOCAL cursor_tuple_fraction = 1`): with
+  the default (plan for the first 10 % of rows) `audit_logs` walked its global primary key over
+  every institute's rows (1.1 s against 52 ms in review round 1). Tables whose primary key is not
+  led by `tenant_id` and that have no `(tenant_id, key…)` index are sorted after an index scan on
+  `tenant_id`: `audit_logs`, `memberships`, `platform_invoice_lines`, `platform_payments`,
+  `student_guardians`, `tenant_labels`, `tenant_modules` (to look at in X1.5).
 - When it is complete the file is renamed to `.jxe` and the export becomes READY with its size,
-  SHA-256 (of the ZIP the owner gets), file and row counts, and `expires_at` 7 days later. A
-  failure deletes the partial file and records a code (`ERROR`, `TIMEOUT`, `EXPORT_TOO_LARGE`,
-  `ACTOR_NOT_OWNER`, `STALE`), never a message (messages can hold row values).
-- One export at a time per worker process (the processor's concurrency). An export left QUEUED
-  or RUNNING for 6 hours (a crash, a lost job) fails as `STALE` the next time the owner's page or
-  the daily sweep looks, so a new one can start.
+  SHA-256 (of the ZIP the owner gets), file and row counts, the key's fingerprint and
+  `expires_at` 7 days later. **The institute keeps one ready export:** an older one expires then
+  (audited `SUPERSEDED`) and its file is deleted. A failure deletes the partial file and records a
+  code, never a message (messages can hold row values): `ERROR`, `TIMEOUT`, `EXPORT_TOO_LARGE`
+  (over 4 GiB − 64 MiB or 65 535 entries: no ZIP64), `DISK_FULL` (less than 1 GiB free on the
+  volume when it starts), `DISK_ERROR` (the disk refused: full, read-only, no permission, too
+  many open files), `ACTOR_NOT_OWNER`, `STALE`. A failing disk fails the export, never the
+  worker: the ZIP writer always listens to the file's errors.
+- One export at a time per worker process (the processor's concurrency). A lost export fails as
+  `STALE`, so a new one can start: QUEUED for 6 hours, or RUNNING for 35 minutes (its
+  transaction stops at 30: a worker restart lost it), the next time the owner's page, the daily
+  sweep or a platform request looks. A QUEUED export whose job was lost (Redis failed after the
+  commit) gets its job again (one fixed id per export) when the owner's page looks after 2
+  minutes, or at the daily sweep: the institute is put in the Redis set `exports:open-tenants`
+  before its export is stored, and the sweep visits that set as well as the volume's folders.
 
 ## Format (decision X-D)
 
@@ -72,8 +95,9 @@ CSV rules: UTF-8 with a BOM (Excel shows Bangla), CRLF, RFC 4180 quoting. Money 
 (`…_paisa`) get a `…_taka` column next to them; every time (`timestamptz`) is ISO in UTC plus a
 `…_local` column in the institute's time zone; dates `YYYY-MM-DD`; booleans `true`/`false`;
 arrays as JSON. Against spreadsheet formula injection a text that starts with `=`, `+`, `-`, `@`, a
-tab or a carriage return and is not a plain number or phone number gets a leading `'` (the README
-says so); numbers and phone numbers (`+8801…`) are written as they are. The institute's invoices
+tab or a carriage return gets a leading `'` (the README says so), unless it is a phone number
+(`^\+?\d[\d ]*$`, e.g. `+8801…`) or a plain number (`^-?\d+(\.\d+)?$`): arithmetic such as
+`-1-1` is neutralised too. The institute's invoices
 from Jantrik are in `data/platform_invoices.csv` and its neighbours.
 
 ## The table classification (X1.1)
@@ -103,8 +127,12 @@ and refresh tokens (`PERSON`), the platform's secrets and the context key (`JANT
 - an excluded or file column does not exist, or has no reason;
 - an exported table has a `bytea` column that is neither a file nor excluded (it would reach a CSV);
 - an exported table has a column whose name looks like a secret (`hash`, `cipher`, `secret`,
-  `token`, `password`, `otp`, `credential`, `session_ref`, …) that is neither excluded nor listed
-  under `reviewed` with why it is the institute's own data;
+  `token`, `password`, `otp`, `credential`, `session_ref`, a name ending in `key`, `nonce`,
+  `salt`, `sign…`, `hmac`, `mac`, `jwt`, `bearer`, `cookie`, `auth`, `pin`, `access_code`) that is
+  neither excluded nor listed under `reviewed` with why it is the institute's own data (today:
+  `module_key`, `dedupe_key`, `period_key`, `name_key`, the components' and labels' `key`,
+  `source_preset_key`, the head's signature file, the gateway account's hint, the merit list's
+  fingerprint);
 - an exported table has no primary key (the export reads in key order).
 
 **Adding a table:** put it in `EXIT_TABLES` with its class (and `exclude` / `reviewed` / `file`
@@ -113,18 +141,26 @@ checks every exported table's row count in the ZIP.
 
 ## Delivery and storage (decision X-E)
 
-- **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF from
-  `EXPORT_FILES_KEY` with the institute and the export as salt and info, so no file opens with
-  another's key. The file (`JXE1`) is AES-256-GCM in 64 KiB chunks, each with its own tag; a
-  chunk's nonce holds its number and a last-chunk flag and its additional data is the header. So
-  every chunk is checked before a byte of it is sent, chunks cannot be moved, and a file cut short
-  anywhere does not open. Folders 0700, files 0600, owned by the API's user.
+- **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
+  `EXPORT_FILES_KEY` (a key derived from it) with the export's id as the salt and
+  `jantrik/institute-export/v1/<institute id>` as the info, so no file opens with another's key.
+  The file (`JXE1`) starts with a 23-byte header (the chunk size, the key's fingerprint, a random
+  nonce prefix), then AES-256-GCM in 64 KiB chunks, each with its own tag; a chunk's nonce holds
+  its number and a last-chunk flag and its additional data is the header. So every chunk is
+  checked before a byte of it is sent, chunks cannot be moved, and a file cut short anywhere does
+  not open. Folders 0700, files 0600, owned by the API's user.
+- **A changed `EXPORT_FILES_KEY`.** The key's fingerprint (16 hex characters of a one-way hash)
+  is in every file's header and on its row. A ready export of another key, a missing file or one
+  whose first chunk does not open is never counted as downloaded: the export fails as
+  `KEY_ROTATED` or `FILE_LOST` (the owner's page shows it at once and offers a new one, no try
+  used) and the download answers 410 `EXPORT_UNREADABLE`.
 - **The volume.** Production keeps the files on the named volume `exports`
   (`/var/lib/jantrik/exports`, mounted in the API and the worker; `EXPORT_DIR`), **not in the
   backups**: the backup service never mounts it (exports are copies of the database and expire).
   Development and tests use `jantrik-exports` in the system's temporary folder.
-- **The download is a one-time link.** "Download" asks `POST /institute/exports/:id/link`
-  (OWNER) for a link valid **2 minutes**: `/institute-exports/download/<token>`, the token signed
+- **The download is a one-time link, after the password again.** "Download" asks for the
+  password, then `POST /institute/exports/:id/link {password}` (OWNER; a wrong one is 422 and
+  audited, as at the start) for a link valid **2 minutes**: `/institute-exports/download/<token>`, the token signed
   with a key derived from `EXPORT_FILES_KEY` (HMAC-SHA256) over the institute, the export, the
   person, the expiry and 128 random bits. The browser opens it as a plain download (no bearer
   token), so a large file goes to disk, never into the page's memory. The link is **spent on
@@ -133,27 +169,43 @@ checks every exported table's row count in the ZIP.
   the same 404 `EXPORT_LINK_INVALID`. The file is decrypted chunk by chunk as it is sent
   (`Cache-Control: no-store`, `Content-Disposition: attachment`); a chunk that does not open cuts
   the download short rather than sending a corrupt file. The page shows the ZIP's SHA-256 to check
-  the downloaded file.
+  the downloaded file, and who downloaded it last, so the other owners see it. A `HEAD` of the
+  link checks it (signature, unspent, the owner, the export, the file's first chunk) without
+  spending or counting it: the page probes the link so before opening it, and a link that cannot
+  be used shows a message on the page, never the API's bare error.
 - **Audited:** the request (`institute_export`, CREATE: the owner, or the platform with its
   admin and reason), READY and FAILED (UPDATE), every download (UPDATE, `downloaded: true` and the
-  count), the expiry (UPDATE, `fileDeleted: true`). The platform's request also in
-  `platform_audit_logs` (`INSTITUTE_EXPORT_REQUESTED`).
+  count), the expiry (UPDATE, `fileDeleted: true`, written only after the file is deleted), a
+  superseded export (UPDATE, `SUPERSEDED`, `fileDeletion: scheduled`), a wrong re-entered
+  password (`institute_export_password`, the person, `{ result: WRONG, step: start | link }`,
+  never the password; in a transaction of its own, as the request's rolls back). The platform's
+  request also in `platform_audit_logs` (`INSTITUTE_EXPORT_REQUESTED`).
 - **Expiry:** 7 days after it is ready the export shows EXPIRED and cannot be linked; the daily
-  `expire-exports` job (00:40 Asia/Dhaka) marks it EXPIRED and deletes its file, and deletes any
-  file of an export that is not live (a partial one a crash left). It visits only the institutes
-  that have a folder on the volume, one per transaction.
+  `expire-exports` job (00:40 Asia/Dhaka) deletes its file and only then marks it EXPIRED, deletes
+  any file of an export that is not live (superseded, failed, a partial one a crash left), fails
+  lost exports as `STALE` and queues lost jobs again. It visits the institutes that have a folder
+  on the volume or an export in progress, one per transaction.
+- **Monitoring:** the sweep logs one line a day, `Export sweep: <n> institutes, <n> files deleted,
+<n> failures`, and a line for each failure (no names, no ids). Watch the worker's log for it
+  (deploy.md → Monitoring): no line means the sweep did not run, failures mean files are left on
+  the volume. A job's failure is logged as `Export <id> failed: <code>`.
+- **Disk use:** at most one ready export per institute, 7 days at most; the export volume shares
+  the server's disk unless deploy.md's separate disk or quota is set up.
 
 ## The table
 
 `institute_exports` (tenant table, forced RLS, `tenant_isolation`): who asked (`requested_by_id`,
 or `requested_by_platform_admin_id` with `request_reason`; exactly one, CHECK), `requested_on`
 (the institute's date), the state and its times, the file's size, SHA-256 and counts, a failure
-code, downloads. `jantrik_app`: SELECT, INSERT, UPDATE of the step columns only; **no DELETE**
-(history). A trigger lets the state only move forward (QUEUED → RUNNING → READY → EXPIRED, or
-FAILED; a RUNNING export may be taken again after a crash), keeps a finished export's facts
-unchanged and counts downloads only up, and only of a READY one. `jantrik_platform` reads its
-metadata columns (never `sha256`) and inserts platform requests only. Tests:
-`packages/db/test/exports-rls.test.ts`.
+code, the key's fingerprint (`key_id`), downloads and who downloaded last. `jantrik_app`:
+SELECT, INSERT, UPDATE of the step columns only; **no DELETE** (history). A trigger lets the state
+only move forward (QUEUED → RUNNING → READY → EXPIRED, or FAILED; READY → FAILED only as
+`KEY_ROTATED` or `FILE_LOST`; a RUNNING export may be taken again after a crash), keeps a
+finished export's facts (its start and key included) unchanged, counts downloads only up, only of
+a READY one and each with its time and person, the last download only moving forward.
+`jantrik_platform` reads its metadata columns (never `sha256`), inserts platform requests only,
+and may fail a lost export as `STALE` (its only UPDATE). Tests:
+`packages/db/test/exports-rls.test.ts`, `exports-review.test.ts`.
 
 ## Environment
 
@@ -166,8 +218,9 @@ metadata columns (never `sha256`) and inserts platform requests only. Tests:
 
 The ZIP is streamed, so the limit is disk, not memory. Not yet measured on a seeded large
 institute (X1.5 needs a server; the night run of 29 Nov 2026 had none). Until then: one snapshot
-transaction of at most 30 minutes, and a ZIP of at most 4 GiB − 64 MiB (`EXPORT_TOO_LARGE`; the
-writer makes no ZIP64). Images are at most 1 GB per institute (docs/files.md), so a school should
+transaction of at most 30 minutes, and a ZIP of at most 4 GiB − 64 MiB and 65 535 entries
+(`EXPORT_TOO_LARGE`; the writer makes no ZIP64: an institute with more than about 65 000 photos
+cannot be exported yet). Images are at most 1 GB per institute (docs/files.md), so a school should
 be far below both. Measure before the first large institute: rows per table, time, peak memory
 of the worker, ZIP size, and how long the snapshot holds back vacuum.
 
