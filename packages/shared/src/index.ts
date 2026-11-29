@@ -63,3 +63,5 @@ export * from './payments-api.js';
 export * from './documents/index.js';
 export * from './hijri.js';
 export * from './calendar-schema.js';
+export * from './donations.js';
+export * from './donations-api.js';

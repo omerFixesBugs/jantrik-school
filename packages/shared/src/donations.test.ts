@@ -63,11 +63,11 @@ describe('receipt numbers and references', () => {
 
   it('names refuse control, bidi and separator characters but keep Bangla joiners', () => {
     expect(hasUnsafeText('যাকাত তহবিল')).toBe(false);
-    expect(hasUnsafeText('র‍্যাব')).toBe(false); // ZWJ inside a Bangla conjunct
-    expect(hasUnsafeText('a‮b')).toBe(true);
+    expect(hasUnsafeText('র\u200D্যাব')).toBe(false); // ZWJ inside a Bangla conjunct
+    expect(hasUnsafeText('a\u202Eb')).toBe(true);
     expect(hasUnsafeText('a\nb')).toBe(true);
-    expect(hasUnsafeText('a b')).toBe(true);
-    expect(hasUnsafeText('﻿a')).toBe(true);
+    expect(hasUnsafeText('a\u2028b')).toBe(true);
+    expect(hasUnsafeText('\uFEFFa')).toBe(true);
   });
 });
 
