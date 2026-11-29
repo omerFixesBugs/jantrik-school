@@ -159,15 +159,28 @@ export interface CancelledBoardingDue {
 }
 
 /**
- * A due cancelled earlier (when a seat or membership ended) that a new seat or membership would
- * cover again: a cancelled due is never generated again (fees), so that month stays uncharged
- * (MB-18). The office is told; it charges it by hand if it should.
+ * A due an admin cancelled (fees' own cancel) whose month a new seat or membership holds: fees
+ * never makes an admin-cancelled due again, so that month stays uncharged (MB-18). A month a seat's
+ * or membership's end cancelled (cancelled_unheld) is not listed: it is made again (review round 1
+ * of #55).
  */
 export interface UnchargedBoardingDue {
   periodKey: string;
   dueDate: IsoDate;
   head: { id: string; nameBn: string; nameEn: string };
 }
+
+/**
+ * GET /boarding/allotments/:id/end-preview?toDate and /boarding/meal-members/:id/end-preview: what
+ * an end on that day would do, changing nothing: the unpaid later dues it cancels, and the dues
+ * with money on them that refuse it (409 PAID_BOARDING_DUE until the payment is voided).
+ */
+export interface BoardingEndPreview {
+  cancels: CancelledBoardingDue[];
+  blockedBy: CancelledBoardingDue[];
+}
+
+export const endPreviewQuerySchema = z.object({ toDate: isoDateSchema });
 
 export interface BoardingChangeResult<T> {
   item: T;

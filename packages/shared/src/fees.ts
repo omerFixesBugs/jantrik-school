@@ -367,7 +367,19 @@ export function heldOn(ranges: readonly DateRange[], day: IsoDate): boolean {
 }
 
 /**
- * Does a head's audience include the student on this day (the due's own due date)? ALL always;
+ * The day a seat or a membership must be held for a due of an audience head (MB-17, review round 1
+ * of #55): the due's own due date, but never later than the last day of the due's month. The 7-day
+ * grace of a student admitted late in a month can move a due date into the next month; a month is
+ * still charged only for a seat held in that month. The planner, the fees service's cancellation
+ * and the database's paid-due guards all use this day.
+ */
+export function audienceDay(dueDate: IsoDate, periodStart: IsoDate): IsoDate {
+  const monthEnd = lastDayOfMonth(Number(periodStart.slice(0, 4)), Number(periodStart.slice(5, 7)));
+  return dueDate < monthEnd ? dueDate : monthEnd;
+}
+
+/**
+ * Does a head's audience include the student on this day (the audience day of the due)? ALL always;
  * BOARDERS when a seat is held on it; MEAL_PLAN when the head's plan is (review focus 4).
  */
 function inAudience(head: PlanHead, student: PlanInput['student'], day: IsoDate): boolean {
@@ -505,7 +517,7 @@ export function planStudentDues(input: PlanInput): PlannedDue[] {
         student.admittedOn > period.periodStart
           ? maxDate(period.dueDate, addDays(student.admittedOn, LATE_JOINER_GRACE_DAYS))
           : period.dueDate;
-      if (!inAudience(head, student, dueDate)) continue;
+      if (!inAudience(head, student, audienceDay(dueDate, period.periodStart))) continue;
       const manual =
         input.concessions.find(
           (c) =>
