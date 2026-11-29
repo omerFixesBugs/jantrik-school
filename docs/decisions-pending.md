@@ -2505,3 +2505,42 @@ Open for the owner:
 - Tasks 13 and 14 (admit cards through the designer, issued marksheets) are the rest of P9b.
 - **Not run locally:** Playwright (`e2e/documents-leaving.spec.ts` runs in CI) and the screenshots
   it takes (bn at 1366 and 390 px).
+
+### P9b after the review (round 1, night run 30 Nov 2026)
+
+Review round 1 of #57 found no must-fix in the money rules or the lock order. Fixed test first
+(the failing tests in one commit before the fixes); decided alone, for the owner to confirm:
+
+- **P9b-x16. An older TC design is refused while dues are owed or unknown:** a copy of the draft
+  made before P9b prints "has paid all dues" as static text, so without a `tc.dues_note` field
+  and with a balance other than zero (or no FEES) the TC is 422 `TEMPLATE_OUTDATED` ("add the TC
+  design again"). **No data migration of the copies:** migrations cannot see tenant rows (forced
+  RLS), and rewriting an institute's own template behind its back is riskier than asking it to
+  add the design again (P8 has not reached institutes yet).
+- **P9b-x17. A reissue for a leaver may correct the leaving** (the safer of the two options): P5's
+  new `StudentAdminService.correctLeaving` changes the status (never ACTIVE), date and reason,
+  audited with the old values; the student stays a leaver, so no dues are generated and the fees
+  engine is untouched. A first TC for a leaver still answers `ALREADY_LEFT`.
+- **P9b-x18. A TC's public class is the class it prints** (the typed last class, through
+  `publicDocumentText`, in both languages), so the page matches the paper; the last enrolment is
+  the latest year that had started by the leaving date (or today), the latest of all only when
+  none had.
+- **P9b-x19. A return revokes the live TC in the return's transaction** (CANCELLED, note
+  "শিক্ষার্থী ফিরে এসেছে / The student came back"), through `StudentReturnHooks` (registered by the
+  documents module at start, like `FeeOnlineHooks`), so P5's `returnStudent` imports nothing from
+  documents. A second leaving gets a new TC.
+- **P9b-x20. The wizard sends only the balance acknowledged on the dues step**; a refetched
+  balance that differs shows the step again from any step. The check is not refetched on focus or
+  reconnect, only after a `DUES_CHANGED`.
+- **P9b-x21. Payments still being checked are information on the dues step** (online in progress,
+  bKash/Nagad waiting), never a refusal: S25 lets a TC be issued with dues owed anyway.
+- **P9b-x22. The same exam:** names without case, spaces or punctuation, with the Bangla
+  abbreviations (এসএসসি, এইচএসসি, জেএসসি, জেডিসি, পিইসি) as their Latin letters, or the same
+  registration number in the same year. "মাধ্যমিক স্কুল সার্টিফিকেট" and "SSC" match only by the
+  registration number.
+- **P9b-x23. Sessions are one year or two consecutive ones; exam years from 1950** (alumni).
+- **P9b-x24. Every typed text of a TC or testimonial follows P8's text rule** (no C0/C1 control
+  but line breaks and tabs, no lone surrogate, no bidi control), the leaving reason and the
+  revocation note too.
+- **P9b-x25. Printing again counts every visit:** the print page and the ID card print page keep
+  nothing once closed (`gcTime: 0`).

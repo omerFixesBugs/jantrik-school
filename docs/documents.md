@@ -289,16 +289,27 @@ Tasks 10–12 and 15; S25, P9-M, P9-N; what was decided alone: [decisions-pendin
   class (prefilled with the last enrolment's class in the template's language), last exam (typed,
   or picked from the student's published exams of their last year through `ExamDocumentsReader`),
   remarks, the balance and the reason. A leaving paper's data carries the student's **last
-  enrolment** (latest year), not only the current year's, so a leaver of an earlier year prints
-  their class; it is also the register's "class at issue".
+  enrolment**: the latest one whose year had started by the leaving date (or today), so a leaver
+  of an earlier year prints their class and a promotion already applied into a year that has not
+  begun does not count; the latest of all only when no year had started. A TC's "class at issue"
+  (the register and the public page) is the last class it prints.
 - **Fields** (TC only): `tc.left_on` (a date in the template's digits), `tc.leave_status`,
   `tc.leave_reason` (the reason typed, else the status in words), `tc.conduct`, `tc.last_class`,
   `tc.last_exam`, `tc.remarks`, and `tc.dues_note`: "সকল পাওনা পরিশোধিত।" / "All dues paid."
   **only at a zero balance**, nothing with dues owed or without FEES (the paper never claims what
   is not true).
-- **Validity** (P9-I): a live TC is VALID while the student has left; a returned student's TC is
-  NOT_VALID ("came back") in the register and REVOKED on the public page, and a reprint is refused
-  (409 `DOCUMENT_NOT_VALID`).
+- **Validity** (P9-I): a live TC is VALID while the student has left. **A student who comes back
+  (P5's return) has their live TC revoked in the return's transaction** (CANCELLED, with a note;
+  `StudentReturnHooks`), so leaving again never makes the old paper valid again; a new leaving
+  gets a new TC.
+- **An older design** (a copy of the draft made before P9b, which prints "has paid all dues" as
+  static text) is refused while the balance is not zero or unknown: 422 `TEMPLATE_OUTDATED` (add
+  the TC design again). Copies are not migrated (P9b-x16).
+- **A reissue corrects the leaving too:** for a leaver, a reissue may send a `leaving`; P5's
+  `correctLeaving` changes the status, date and reason (audited with the old values; the student
+  stays a leaver, so no dues are generated). A first TC for a leaver still answers `ALREADY_LEFT`.
+- **The check** also shows payments still being checked (`pending`: dues an online payment in
+  progress names, bKash/Nagad submissions waiting) and lists published exams only with EXAMS on.
 
 | Route (CORE, OWNER/ADMIN)                  | Does                                                                                                                              |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -319,12 +330,14 @@ details are typed at issue and kept in the snapshot (P9-P), so a later change to
 changes it.
 
 - **Any student who is not deactivated**, still studying or left. Several per student, **one live
-  per exam and year** (the exam's name compared without case or extra spaces; checked under the
-  student's row lock, since the exam is in the snapshot): a second is 409
+  per exam and year** (the exam's names compared without case, spaces or punctuation, S.S.C., SSC
+  and এসএসসি alike, or the same registration number in that year; checked under the student's
+  row lock, since the exam is in the snapshot): a second is 409
   `TESTIMONIAL_EXISTS {serial}`; another exam or year is issued. Corrections by reissue.
 - **The board details** (`boardDetailsSchema`): exam and board (1–120 characters), roll (1–20)
   and registration number (1–30) as identifiers (stored ASCII, upper case: digits, letters, `/`
-  and `-`), the session (`2024`, `2024-25` or `2024-2025`), the year (2000–2100), and **a GPA or
+  and `-`), the session (`2024`, `2024-25` or `2024-2025`, consecutive years), the year (1950–2100,
+  alumni too), and **a GPA or
   the result in words**: a GPA typed as `৫.০০`, `5` or `4.5` (0.00–5.00, at most two decimals) is
   stored in hundredths (`gpaH` 500); a division or "Passed" goes in `resultText` (Sprint 2's
   madrasa DIVISION results). Bangla digits are accepted everywhere; a bad body is 400 with the
@@ -348,7 +361,9 @@ not print them. Presets are copied on "Add this": a copy made before P9b keeps i
 
 - **The TC wizard** (`/documents/tc/new?studentId=`, from the student page's Documents card):
   leaving (an ACTIVE student) → details → dues (the balance in the UI's digits; with dues a
-  warning and the reason, and Next stays off until it has 10 characters; no step without FEES) →
+  warning and the reason, and Next stays off until it has 10 characters as the API counts them;
+  payments still being checked are shown; no step without FEES; the TC sends only the balance
+  acknowledged there, and a balance that moved since brings the step back) →
   a preview of the paper (no serial, the QR box empty) → issue → the paper with its serial and QR,
   and Print.
 - **The testimonial form** (`/documents/testimonials/new?studentId=`): the board details →
@@ -356,7 +371,10 @@ not print them. Presets are copied on "Add this": a copy made before P9b keeps i
 - Both say the wording is a draft. `?reissue=<id>` (the register's Reissue for these kinds) opens
   the same form filled from the old paper, with the reason it is withdrawn.
 - **Print again** (`/documents/register/print?id=`, the register's button for these kinds): the
-  paper exactly as issued, counted, with the duplicate mark after the issue day.
+  paper exactly as issued, counted on every visit (nothing cached once the page closes), with the
+  duplicate mark after the issue day.
+- **Every typed text** follows P8's rule: no control character but line breaks and tabs, no lone
+  surrogate, no bidi control (400, never a 500 from the database).
 - One A4 paper renders through `PaperPrint` (`components/documents/paper-print.tsx`): the template
   version's layout and the snapshot, the QR, an image only while it is the same file it was at
   issue; Print waits for the faces and the images.

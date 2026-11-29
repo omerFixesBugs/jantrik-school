@@ -257,7 +257,13 @@ The documents module asks the fees module what a leaving student owes, never the
   student should have by today exactly as the ledger does (a month nobody opened yet still
   counts), then sums `dueBalance` over the open dues as of today. Null without FEES.
 - **It writes nothing else:** no payment, and no due beyond that generation (tested: the ledger
-  opened afterwards generates nothing more and lists no payment).
+  opened afterwards generates nothing more and lists no payment; a refused TC rolls the generation
+  back with it).
+- **Lock order, step 0:** the TC holds the student's row `FOR NO KEY UPDATE` before the fee locks,
+  so no fee path may lock or update the students row after taking them (`fee-locks.ts`). A counter
+  payment for that student waits for the TC's transaction (tested).
+- **`pending(studentId)`:** dues an online payment in progress names and bKash/Nagad submissions
+  waiting, shown on the TC's dues step so nobody overrides the dues or takes cash twice.
 - **The TC's rule (S25, P9-M):** above zero a TC is still allowed, with a reason of 10–500
   characters kept with the balance in the TC's snapshot and its audit row; a balance different
   from the one the person saw is `DUES_CHANGED` (as at the counter). Only at zero does the paper
