@@ -457,7 +457,6 @@ export class DonationsService {
     }
     const fund = await tx.donationFund.findUnique({ where: { id: input.fundId } });
     if (!fund) throw new NotFoundException('Fund not found');
-    if (!fund.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
     let donorId = input.donorId ?? null;
     if (donorId) {
       const donor = await tx.donor.findUnique({ where: { id: donorId }, select: { id: true } });
@@ -478,6 +477,11 @@ export class DonationsService {
         throw apiError(409, 'TRX_USED', 'This TrxID is already recorded');
       }
     }
+    // The fund's row FOR SHARE (lock step 3; donations do not wait on each other), then whether
+    // it is open: a concurrent closing waits for this donation or this sees it (review round 1).
+    const [shared] = await tx.$queryRaw<{ active: boolean }[]>`
+      SELECT is_active AS active FROM public.donation_funds WHERE id = ${fund.id}::uuid FOR SHARE`;
+    if (!shared?.active) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
     if (input.newDonor) donorId = (await this.createDonorRow(input.newDonor)).id;
     const { today } = await this.today();
     const year = Number(today.slice(0, 4));

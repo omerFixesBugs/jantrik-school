@@ -63,7 +63,6 @@ export async function seedMadrasaDonations(
   const rahima = await donor('মোছাঃ রহিমা বেগম', '+8801731000202', null);
   const nurul = await donor('আলহাজ্ব নুরুল ইসলাম', null, 'হাটহাজারী');
 
-  const counters = new Map<string, number>();
   const donate = async (
     offset: number,
     prefix: string,
@@ -75,9 +74,14 @@ export async function seedMadrasaDonations(
   ) => {
     const day = at(offset);
     const receiptYear = Number(day.slice(0, 4));
-    const key = `${prefix}:${receiptYear}`;
-    const receiptNo = (counters.get(key) ?? 0) + 1;
-    counters.set(key, receiptNo);
+    // The number comes from the fund's counter in this transaction (the database checks it).
+    const [counter] = await tx.$queryRaw<{ seq: number }[]>`
+      INSERT INTO public.donation_receipt_counters (id, tenant_id, fund_id, year, next_value, updated_at)
+      VALUES (gen_random_uuid(), ${tenantId}::uuid, ${fund(prefix)}::uuid, ${receiptYear}, 2, now())
+      ON CONFLICT (tenant_id, fund_id, year)
+        DO UPDATE SET next_value = donation_receipt_counters.next_value + 1, updated_at = now()
+      RETURNING next_value - 1 AS seq`;
+    const receiptNo = Number(counter!.seq);
     return (
       await tx.donation.create({
         data: {
@@ -107,12 +111,6 @@ export async function seedMadrasaDonations(
   const mistaken = await donate(-3, 'G', rahima, 100_000, accountant);
   await donate(0, 'Z', nurul, 200_000, accountant);
   await donate(0, 'L', karim, 150_000, accountant);
-  for (const [key, next] of counters) {
-    const [prefix, y] = key.split(':');
-    await tx.donationReceiptCounter.create({
-      data: { tenantId, fundId: fund(prefix!), year: Number(y), nextValue: next + 1 },
-    });
-  }
   // A donation written into the wrong fund, voided the same day (the receipt says VOID).
   await tx.donation.update({
     where: { id: mistaken },

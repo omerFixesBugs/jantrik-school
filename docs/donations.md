@@ -116,6 +116,27 @@ Tests: `packages/db/test/donations-rls.test.ts` (as `jantrik_app` in two institu
 out, transfers and voids: the database accepts and refuses exactly as an independent model, every
 balance equals the model's, none is negative, nothing ever left zakat or lillah by transfer).
 
+Since money review round 1 (migrations `20261129130300` to `20261129130500`), the database also
+refuses: any entry into or out of a **closed fund**; a donation whose **receipt number** did not
+come from its fund's counter in the same transaction (the counter row written by that transaction,
+and the number the one it just gave out); a bKash/Nagad TrxID not in the fees form. Every fund lock
+is a **write** of the fund's row, so a transaction left at REPEATABLE READ or SERIALIZABLE fails to
+serialize (409 `BUSY`) instead of reading an old balance.
+
+## What only the service checks
+
+These rules are the API's, not the database's (a raw SQL writer as `jantrik_app` could break
+them; nothing else writes these tables):
+
+- **The date:** an entry is dated the day it is recorded in the institute's timezone (MD-10), and
+  a void is stamped when it is made. The database cannot know "today": the end-to-end suite runs
+  on a fixed day only the API knows (`JANTRIK_TEST_TODAY`).
+- **Idempotency:** a retry is answered only when every field and the person match (otherwise 422
+  `IDEMPOTENCY_MISMATCH`).
+- **A TrxID already counted by the fees module** (MD-26), through the fees module's `FeeTrxIds`.
+- **Who may:** roles (MD-15), donor phones masked and addresses and notes hidden for an accountant
+  (MD-9, MD-25), a disbursement's student not deleted.
+
 ## Locks (always in this order)
 
 1. the request id's advisory lock (`donations-req:<tenant>:<id>`), for writes;
