@@ -231,7 +231,7 @@ export function StudentReport({
                   {formatDate(l.date, locale)}
                 </span>
                 <span className="font-medium">{tCommon(`kind.${l.kind}`)}</span>
-                <span className="min-w-0 flex-1 text-sm">{span(l)}</span>
+                <span className="flex-auto text-sm break-words">{span(l)}</span>
                 <QualityPill quality={l.quality} />
                 <span className="text-muted-foreground text-xs">
                   {tCommon('counts', { mistakes: f(l.mistakes), stumbles: f(l.stumbles) })}
