@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { isAllowedOrigin } from './config/dev-lan.js';
 import { parseTrustProxy, type Env } from './config/env.js';
+import { verifyPaths } from './documents/public/verify-paths.js';
 import { signalBodyReader } from './payments/public/signal-body.js';
 
 /** HTTP hardening shared by main.ts and the e2e tests. */
@@ -19,6 +20,11 @@ export function configureApp(app: INestApplication): void {
   // The gateway's return and IPN bodies (sprint 1 P7a2): read here, before the app's own
   // parsers, as a flat form of at most 16 KB (docs/payments.md → Signals).
   app.use('/public/payments', signalBodyReader);
+  // The public document verification (sprint 1 P9a, review of #56, 4 and 5): never cached, set
+  // before the guards so every answer has it (the API's own 429 too); and a path Express could not
+  // decode (a broken percent escape) is no code: it goes on as a malformed one, so it gets the same
+  // 404 as an unknown code, counted as a miss, instead of a 400 that echoes the segment.
+  app.use('/public/verify', verifyPaths);
   app.enableCors({
     // The CORS_ORIGINS allowlist; in development with DEV_LAN also http://<private IP>:3000.
     // No Origin header (curl, server-to-server): no CORS headers, as with a plain allowlist.

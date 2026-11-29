@@ -60,6 +60,9 @@ test('anyone checks a document by its QR code, and sees only what proves it', as
     const response = await page.goto(path(valid.verifyUrl));
     expect(response!.headers()['referrer-policy']).toBe('no-referrer');
     expect(response!.headers()['x-robots-tag']).toMatch(/noindex/);
+    // Never framed by another site (review of #56, 8).
+    expect(response!.headers()['x-frame-options']).toBe('DENY');
+    expect(response!.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
     const result = page.getByTestId('verify-result');
     await expect(result).toHaveAttribute('data-status', 'VALID');
     await expect(page.getByTestId('verify-status')).toHaveText('বৈধ');

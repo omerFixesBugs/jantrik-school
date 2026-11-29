@@ -1085,6 +1085,67 @@ describe('schema safety net', () => {
     ]);
   });
 
+  // Review of #56, 6: the snapshot above pins direct grants only. What the role can actually do,
+  // through PUBLIC or any role it is a member of, is swept here as for jantrik_login_app: a member
+  // of no role, owns no relation (only its function), writes nothing, reads only those columns of
+  // those three tables, and runs no function but its own and the validity rule (those PUBLIC may
+  // run aside).
+  it("jantrik_verify is a member of no role and its effective privileges are only the plan's", async () => {
+    const [role] = await app.$queryRaw<{ roles: string[]; owned: bigint; functions: bigint }[]>`
+      SELECT ARRAY(SELECT m.roleid::regrole::text FROM pg_auth_members m
+                   WHERE m.member = r.oid) AS roles,
+             (SELECT count(*) FROM pg_class c WHERE c.relowner = r.oid) AS owned,
+             (SELECT count(*) FROM pg_proc p WHERE p.proowner = r.oid) AS functions
+      FROM pg_roles r WHERE r.rolname = 'jantrik_verify'`;
+    expect(role).toEqual({ roles: [], owned: 0n, functions: 1n });
+    const writes = await app.$queryRaw<{ name: string }[]>`
+      SELECT c.relname::text AS name
+      FROM pg_class c
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+        AND CASE WHEN c.relkind = 'S'
+                 THEN has_sequence_privilege('jantrik_verify', c.oid, 'USAGE, SELECT, UPDATE')
+                 ELSE has_table_privilege('jantrik_verify', c.oid,
+                        'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+                   OR has_any_column_privilege('jantrik_verify', c.oid, 'INSERT, UPDATE, REFERENCES')
+            END`;
+    expect(writes).toEqual([]);
+    const reads = await app.$queryRaw<{ col: string }[]>`
+      SELECT c.relname || '.' || a.attname AS col
+      FROM pg_class c
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+        AND has_column_privilege('jantrik_verify', c.oid, a.attnum, 'SELECT')
+      ORDER BY 1`;
+    expect(reads.map((r) => r.col)).toEqual(
+      [
+        ...[
+          'class_label_bn',
+          'class_label_en',
+          'issued_on',
+          'kind',
+          'revoked_at',
+          'serial_no',
+          'serial_year',
+          'student_id',
+          'student_name_bn',
+          'student_name_en',
+          'tenant_id',
+          'verify_code_hash',
+        ].map((c) => `issued_documents.${c}`),
+        ...['deleted_at', 'id', 'status', 'tenant_id'].map((c) => `students.${c}`),
+        ...['id', 'name', 'status'].map((c) => `tenants.${c}`),
+      ].sort(),
+    );
+    const functions = await app.$queryRaw<{ fn: string }[]>`
+      SELECT p.proname::text AS fn
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND has_function_privilege('jantrik_verify', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('public', p.oid, 'EXECUTE')
+      ORDER BY 1`;
+    expect(functions.map((f) => f.fn)).toEqual(['document_validity', 'document_verify']);
+  });
+
   // The receiver parses internet input without a login: whatever it does goes through the
   // functions above, never a table or another definer function.
   it('jantrik_ingest_app has no privilege on any table, column or sequence, and no role', async () => {

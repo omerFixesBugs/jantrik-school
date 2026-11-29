@@ -400,6 +400,23 @@ describe('production env: document verification codes (sprint 1 P9a)', () => {
     }
   });
 
+  it('requires WEB_PUBLIC_URL to be an https origin: it is printed on every QR (review of #56, 2)', () => {
+    for (const url of [
+      'http://app.jantrik.com.bd',
+      'http://203.0.113.10:3000',
+      'https://app.jantrik.com.bd/some/path?x=',
+      'https://app.jantrik.com.bd/?x=1',
+      'https://app.jantrik.com.bd/#v',
+      'https://user:pw@app.jantrik.com.bd',
+      'https://localhost:3000',
+      'ftp://app.jantrik.com.bd',
+    ]) {
+      expect(apiError({ ...api, WEB_PUBLIC_URL: url }), url).toMatch(/WEB_PUBLIC_URL/);
+    }
+    expect(apiError({ ...api, WEB_PUBLIC_URL: 'https://app.jantrik.com.bd' })).toBe('');
+    expect(apiError({ ...api, WEB_PUBLIC_URL: 'https://app.jantrik.com.bd/' })).toBe('');
+  });
+
   it('never gives the key to the device receiver, and the production compose passes it to the API', () => {
     expect(API_ONLY_SECRETS).toContain('DOCUMENT_CODE_KEY');
     const compose = readFileSync(

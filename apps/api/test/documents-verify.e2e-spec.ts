@@ -188,6 +188,30 @@ describe('public document verification', () => {
     expect((await verify(code, randomIp()).expect(200)).body.status).toBe('VALID');
   });
 
+  it('a broken percent escape answers as an unknown code: the same 404, no-store, counted as a miss (review of #56, 4)', async () => {
+    const ip = randomIp();
+    const known = await verify(unknown(), ip).expect(404);
+    for (const path of [
+      `/public/verify/${code}%`,
+      '/public/verify/%E0%A4%A',
+      '/public/verify/%zz',
+    ]) {
+      const res = await http(h).get(path).set('X-Forwarded-For', ip);
+      expect(res.status, path).toBe(404);
+      expect(res.text, path).toBe(known.text);
+      expect(res.text).not.toContain(code);
+      expect(res.headers['cache-control'], path).toBe('no-store');
+    }
+    expect(Number(await h.redis.get(`rl:verify-miss:${ip}`))).toBe(4);
+  });
+
+  it("the API's own per-address limit answers with no-store too (review of #56, 5)", async () => {
+    const ip = randomIp();
+    await h.redis.set(`rl:req-ip:${ip}`, 1_000_000, 'EX', 60);
+    const res = await verify(code, ip).expect(429);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
   describe('limits (decision P9-Q)', () => {
     it('the 31st request in a minute from one address: 429 with Retry-After; another address is not affected', async () => {
       const ip = randomIp();
@@ -205,7 +229,24 @@ describe('public document verification', () => {
       await verify(code, `2001:db8:${group()}:${group()}::1`).expect(200);
     });
 
-    it('50 misses from one address: the 51st request (even a valid code) 429 for the hour; others still answer', async () => {
+    it('two IPv4-mapped IPv6 addresses are two IPv4 addresses, never one bucket (review of #56, 1)', async () => {
+      const [x, y] = randomBytes(2);
+      const a = `198.51.100.${(x! % 250) + 1}`;
+      const b = `203.0.113.${(y! % 250) + 1}`;
+      for (let i = 0; i < 50; i++) {
+        if (i % 25 === 0) {
+          await h.redis.del(`rl:verify-min:${a}`, 'rl:verify-min:0:0:0:0::/64');
+        }
+        await verify('bad', `::ffff:${a}`).expect(404);
+      }
+      // The other address still gets its own answers: a miss is a 404, not the first one's 429.
+      await verify(unknown(), `::ffff:${b}`).expect(404);
+      // And the first is counted as itself, the same as without the mapping.
+      expect(Number(await h.redis.get(`rl:verify-miss:${a}`))).toBe(50);
+      await verify(unknown(), a).expect(429);
+    });
+
+    it('50 misses from one address: later misses and malformed codes 429 for the hour, a valid code still answers (review of #56, 3)', async () => {
       const ip = randomIp();
       // Found documents never count as misses.
       for (let i = 0; i < 5; i++) await verify(code, ip).expect(200);
@@ -214,8 +255,16 @@ describe('public document verification', () => {
       await h.redis.del(`rl:verify-min:${ip}`);
       for (let i = 0; i < 25; i++) await verify('bad', ip).expect(404);
       await h.redis.del(`rl:verify-min:${ip}`);
-      const refused = await verify(code, ip).expect(429);
+      // Spent: a guess (unknown or malformed) waits out the hour…
+      const refused = await verify(unknown(), ip).expect(429);
       expect(Number(refused.headers['retry-after'])).toBeGreaterThan(60);
+      expect(refused.headers['cache-control']).toBe('no-store');
+      await verify('bad', ip).expect(429);
+      // …but a real paper checked from the same address (a school's Wi-Fi, a carrier's NAT) still
+      // answers, so nobody sharing the address can lock verification out (P9-Q changed).
+      const found = await verify(code, ip).expect(200);
+      expect(found.body.serial).toBe(serial);
+      expect(Number(await h.redis.get(`rl:verify-miss:${ip}`))).toBe(50);
       await verify(code, randomIp()).expect(200);
     });
 

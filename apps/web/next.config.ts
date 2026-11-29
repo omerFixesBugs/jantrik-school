@@ -37,11 +37,14 @@ const nextConfig: NextConfig = {
   // cacheComponents is off: the root layout reads the locale cookie, and every page is per-user
   // with data fetched in the browser, so prerendered/cached components would not help.
   // The public document verification page (sprint 1 P9a, decision P9-U): the code in its address
-  // is never sent on to another site, and search engines do not list it.
+  // is never sent on to another site, search engines do not list it, and no site may frame it.
   async headers() {
     const verify = [
       { key: 'Referrer-Policy', value: 'no-referrer' },
       { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+      // Never inside another site's frame (review of #56, 8): a forger's page cannot dress it up.
+      { key: 'X-Frame-Options', value: 'DENY' },
+      { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
     ];
     return [
       { source: '/v', headers: verify },
