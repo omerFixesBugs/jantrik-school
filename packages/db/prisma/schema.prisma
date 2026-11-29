@@ -625,7 +625,8 @@ model User {
   documentVersionsCreated  DocumentTemplateVersion[] @relation("DocumentTemplateVersionCreatedBy")
   documentAssetsCreated    DocumentTemplateAsset[]   @relation("DocumentTemplateAssetCreatedBy")
 
-  instituteExportsRequested InstituteExport[] @relation("InstituteExportRequestedBy")
+  instituteExportsRequested  InstituteExport[] @relation("InstituteExportRequestedBy")
+  instituteExportsDownloaded InstituteExport[] @relation("InstituteExportDownloadedBy")
 
   @@map("users")
 }
@@ -2091,11 +2092,11 @@ model PlatformAdmin {
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  backupCodes   PlatformAdminBackupCode[]
-  sessions      PlatformSession[]
-  auditLogs     PlatformAuditLog[]
-  payments      PlatformPayment[]
-  settingsEdits PlatformSettings[]
+  backupCodes      PlatformAdminBackupCode[]
+  sessions         PlatformSession[]
+  auditLogs        PlatformAuditLog[]
+  payments         PlatformPayment[]
+  settingsEdits    PlatformSettings[]
   exportsRequested InstituteExport[]
 
   @@map("platform_admins")
@@ -4417,14 +4418,20 @@ model InstituteExport {
   rowCount                   BigInt?               @map("row_count")
   /// A fixed code (^[A-Z_]{1,40}$), never a message (messages can hold row values).
   failure                    String?
+  /// A fingerprint of the EXPORT_FILES_KEY the file was written with (also in its header): a
+  /// file of another key is never served or counted (KEY_ROTATED).
+  keyId                      String?               @map("key_id") @db.Char(16)
   downloadCount              Int                   @default(0) @map("download_count")
   lastDownloadedAt           DateTime?             @map("last_downloaded_at") @db.Timestamptz(3)
+  /// Who downloaded it last (an owner): shown to the other owners.
+  lastDownloadedById         String?               @map("last_downloaded_by_id") @db.Uuid
   createdAt                  DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                  DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant                  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  requestedBy             User?          @relation("InstituteExportRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant                   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy              User?          @relation("InstituteExportRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   requestedByPlatformAdmin PlatformAdmin? @relation(fields: [requestedByPlatformAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lastDownloadedBy         User?          @relation("InstituteExportDownloadedBy", fields: [lastDownloadedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId], map: "institute_exports_one_in_progress", where: raw("(status = ANY (ARRAY['QUEUED'::institute_export_status, 'RUNNING'::institute_export_status]))"))

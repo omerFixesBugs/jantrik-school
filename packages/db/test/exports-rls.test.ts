@@ -62,6 +62,7 @@ describe('institute_exports', () => {
           expiresAt: new Date(now.getTime() + 7 * 86_400_000),
           sizeBytes: 1234n,
           sha256: 'a'.repeat(64),
+          keyId: '0123456789abcdef',
           fileCount: 3,
           rowCount: 10n,
         },
@@ -173,7 +174,7 @@ describe('institute_exports', () => {
     await asA((tx) =>
       tx.instituteExport.update({
         where: { id: e.id },
-        data: { downloadCount: 1, lastDownloadedAt: new Date() },
+        data: { downloadCount: 1, lastDownloadedAt: new Date(), lastDownloadedById: userA },
       }),
     );
     await asA((tx) =>
@@ -183,7 +184,7 @@ describe('institute_exports', () => {
       asA((tx) =>
         tx.instituteExport.update({
           where: { id: e.id },
-          data: { downloadCount: 2, lastDownloadedAt: new Date() },
+          data: { downloadCount: 2, lastDownloadedAt: new Date(), lastDownloadedById: userA },
         }),
       ),
     ).rejects.toThrow(CHECK);
@@ -294,6 +295,7 @@ describe('institute_exports', () => {
             expiresAt: new Date(now.getTime() + 86_400_000),
             sizeBytes: 10n,
             sha256: 'c'.repeat(64),
+            keyId: '0123456789abcdef',
             fileCount: 1,
             rowCount: 1n,
           },
@@ -331,7 +333,8 @@ describe('institute_exports', () => {
       await expect(
         owner.$transaction(async (tx) => {
           await tx.$executeRaw`SET LOCAL ROLE jantrik_platform`;
-          return tx.$executeRaw`UPDATE institute_exports SET status = 'FAILED'`;
+          // It may only fail a lost export as STALE (review round 1, should-fix 5): no other column.
+          return tx.$executeRaw`UPDATE institute_exports SET sha256 = NULL, request_reason = 'x'`;
         }),
       ).rejects.toThrow(DENIED);
       // It may not insert an owner's request in their name.

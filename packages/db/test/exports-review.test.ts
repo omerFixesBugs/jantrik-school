@@ -19,7 +19,8 @@ import {
 // day, a lost export the platform may fail as STALE, a finished export's times frozen, an
 // export whose file cannot open any more failing as KEY_ROTATED or FILE_LOST, and who downloaded.
 
-const CHECK = /violates check constraint|check_violation|cannot go from|does not change|only forward/i;
+const CHECK =
+  /violates check constraint|check_violation|cannot go from|does not change|only moves forward/i;
 
 describe('institute_exports after review round 1', () => {
   let app: PrismaClient;
@@ -39,6 +40,11 @@ describe('institute_exports after review round 1', () => {
         where: { id },
         data: { status: 'FAILED', failure, finishedAt: new Date() },
       }),
+    );
+  /** READY → FAILED when its file no longer opens: only the state and the code change. */
+  const failReady = (tenantId: string, id: string, failure: string) =>
+    withTenant(app, tenantId, (tx) =>
+      tx.instituteExport.update({ where: { id }, data: { status: 'FAILED', failure } }),
     );
   /** QUEUED → RUNNING → READY, as the job does. */
   const finish = (tx: TenantTx, id: string, keyId = 'a1b2c3d4e5f60718') =>
@@ -105,7 +111,9 @@ describe('institute_exports after review round 1', () => {
       ]),
     );
     const audit = await withTenant(app, c, (tx) =>
-      tx.auditLog.findFirst({ where: { entity: 'institute_export', entityId: lost, action: 'UPDATE' } }),
+      tx.auditLog.findFirst({
+        where: { entity: 'institute_export', entityId: lost, action: 'UPDATE' },
+      }),
     );
     expect(audit?.newValues).toMatchObject({ status: 'FAILED', failure: 'STALE' });
     // A run that is still alive (started 5 minutes ago) is not stale.
@@ -175,7 +183,7 @@ describe('institute_exports after review round 1', () => {
         data: { downloadCount: 1, lastDownloadedAt: new Date(), lastDownloadedById: user },
       }),
     );
-    await fail(t, a, 'KEY_ROTATED');
+    await failReady(t, a, 'KEY_ROTATED');
     await withTenant(app, t, (tx) =>
       tx.instituteExport.update({ where: { id: a }, data: { status: 'EXPIRED' } }),
     ).then(
@@ -183,9 +191,9 @@ describe('institute_exports after review round 1', () => {
       (e: Error) => expect(e.message).toMatch(CHECK),
     );
     const b = await make('2026-12-02');
-    await fail(t, b, 'FILE_LOST');
+    await failReady(t, b, 'FILE_LOST');
     const c = await make('2026-12-03');
-    await expect(fail(t, c, 'ERROR')).rejects.toThrow(CHECK);
+    await expect(failReady(t, c, 'ERROR')).rejects.toThrow(CHECK);
     // The key's fingerprint is on a ready export, 16 hex characters.
     await expect(
       withTenant(app, t, async (tx) => {

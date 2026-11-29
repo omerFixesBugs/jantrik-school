@@ -62,7 +62,7 @@ const jantrik: ExitTable = { class: 'JANTRIK' };
  * exported table must be excluded or reviewed (the classification test).
  */
 export const SECRET_LIKE_COLUMN =
-  /(hash|cipher|secret|token|password|pepper|otp|credential|session_ref|session_key|api_key|private_key)/i;
+  /(hash|cipher|secret|token|password|pepper|otp|credential|session_ref|session_key|api_key|private_key|(^|_)key$|nonce|salt|(^|_)sign|hmac|(^|_)mac$|jwt|bearer|cookie|auth|(^|_)pin$|access_code)/i;
 
 export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // ── Setup ──
@@ -73,16 +73,38 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   sections: institute,
   study_groups: institute,
   subjects: institute,
-  subject_components: institute,
+  subject_components: {
+    class: 'INSTITUTE',
+    reviewed: {
+      key: 'the part’s short name (theory, practical), not a key',
+    },
+  },
   subject_pass_groups: institute,
   grading_schemes: institute,
   grade_bands: institute,
   holidays: institute,
-  tenant_labels: institute,
-  tenant_modules: institute,
+  tenant_labels: {
+    class: 'INSTITUTE',
+    reviewed: {
+      key: 'which label (section, class…), not a key',
+    },
+  },
+  tenant_modules: {
+    class: 'INSTITUTE',
+    reviewed: {
+      module_key: 'which module (ATTENDANCE, FEES…)',
+    },
+  },
   student_settings: institute,
   appearance_settings: institute,
-  institute_profiles: institute,
+  institute_profiles: {
+    class: 'INSTITUTE',
+    reviewed: {
+      head_signature_file_id:
+        'which stored image is the head’s signature (the image is under files/signature)',
+      head_signature_file_kind: 'always SIGNATURE (the kind-bound foreign key)',
+    },
+  },
   section_teachers: institute,
   section_subject_teachers: institute,
 
@@ -111,7 +133,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   exams: institute,
   exam_classes: institute,
   exam_subjects: institute,
-  exam_subject_components: institute,
+  exam_subject_components: {
+    class: 'INSTITUTE',
+    reviewed: {
+      key: 'the part’s short name, copied from the subject',
+    },
+  },
   exam_subject_pass_groups: institute,
   exam_candidates: institute,
   exam_mark_sheets: institute,
@@ -127,7 +154,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   fee_sibling_groups: institute,
   fee_sibling_members: institute,
   fee_mobile_accounts: institute,
-  fee_dues: institute,
+  fee_dues: {
+    class: 'INSTITUTE',
+    reviewed: {
+      period_key: 'the fee period (a month or a term), not a key',
+    },
+  },
   fee_fine_waivers: institute,
   fee_payments: institute,
   fee_payment_allocations: institute,
@@ -167,7 +199,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
       merit_inputs_hash: 'a fingerprint of the merit list’s inputs (a stale-list check), no secret',
     },
   },
-  admission_applications: institute,
+  admission_applications: {
+    class: 'INSTITUTE',
+    reviewed: {
+      name_key: 'the applicant’s name folded for the duplicate check',
+    },
+  },
   admission_application_photos: {
     class: 'INSTITUTE',
     file: { bytes: 'bytes', name: 'application_id', mime: 'mime', dir: 'admission-photo' },
@@ -185,7 +222,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   sms_broadcast_targets: institute,
 
   // ── Documents (P8) ──
-  document_templates: institute,
+  document_templates: {
+    class: 'INSTITUTE',
+    reviewed: {
+      source_preset_key: 'the preset it was copied from',
+    },
+  },
   document_template_versions: institute,
   document_template_assets: institute,
 
@@ -197,7 +239,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   },
 
   // ── Logs ──
-  sms_logs: institute,
+  sms_logs: {
+    class: 'INSTITUTE',
+    reviewed: {
+      dedupe_key: 'the one-SMS-per-event key (absent:<student>:<date>), no secret',
+    },
+  },
   audit_logs: institute,
 
   // ── Working data ──
