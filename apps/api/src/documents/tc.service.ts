@@ -154,17 +154,22 @@ export class TcService implements OnModuleInit {
     }
     const template = await this.templates.forPrint(input.templateId, 'TC');
 
-    // 2. Leaving: an ACTIVE student leaves with the TC (P9-N); a leaver has left already.
+    // 2. Leaving: an ACTIVE student leaves with the TC (P9-N); a leaver has left already, and
+    // only a reissue may correct how and when (review round 1 of #57, item 5, P9b-x17).
     let leaving: LeaveInput | null = null;
+    let correction: LeaveInput | null = null;
     if (student.status === 'ACTIVE') {
       if (!input.leaving) {
         throw apiError(422, 'LEAVING_REQUIRED', 'Say how and when the student leaves');
       }
       leaving = input.leaving;
     } else if (input.leaving) {
-      throw apiError(422, 'ALREADY_LEFT', 'This student has already left', {
-        status: student.status,
-      });
+      if (!reissueOfId) {
+        throw apiError(422, 'ALREADY_LEFT', 'This student has already left', {
+          status: student.status,
+        });
+      }
+      correction = input.leaving;
     }
 
     // 3. Dues (S25, P9-M): the fees module's balance, generated as the ledger does.
@@ -197,10 +202,13 @@ export class TcService implements OnModuleInit {
       );
     }
 
-    // 4. The leaving itself, in this transaction (P5 audits it).
+    // 4. The leaving itself, or its correction, in this transaction (P5 audits both). The student
+    // stays a leaver either way, so no dues are generated for them.
     if (leaving) await this.students.leave(studentId, leaving);
-    const left = leaving
-      ? { status: leaving.status, leftOn: leaving.leftOn, reason: leaving.reason }
+    if (correction) await this.students.correctLeaving(studentId, correction);
+    const given = leaving ?? correction;
+    const left = given
+      ? { status: given.status, leftOn: given.leftOn, reason: given.reason }
       : {
           status: student.status as LeaveStatus,
           leftOn: student.leftOn,

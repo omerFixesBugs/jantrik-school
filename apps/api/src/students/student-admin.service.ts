@@ -783,6 +783,37 @@ export class StudentAdminService {
   }
 
   /**
+   * A leaver's leaving corrected (sprint 1 P9b: a TC reissued with the right date, status or
+   * reason; review round 1 of #57, item 5): the student stays a leaver (never ACTIVE here), so no
+   * dues are generated; audited with the old values.
+   */
+  async correctLeaving(studentId: string, input: LeaveInput): Promise<void> {
+    const before = await this.active(studentId);
+    if (before.status === 'ACTIVE') throw apiError(422, 'NOT_LEFT', 'This student has not left');
+    const { count } = await this.db.tx.student.updateMany({
+      where: { id: studentId, status: { not: 'ACTIVE' }, deletedAt: null },
+      data: { status: input.status, leftOn: dateToDb(input.leftOn), leaveReason: input.reason },
+    });
+    if (count === 0) throw apiError(422, 'NOT_LEFT', 'This student has not left');
+    await this.audit.record({
+      entity: 'student',
+      entityId: studentId,
+      action: 'UPDATE',
+      oldValues: {
+        status: before.status,
+        leftOn: before.leftOn,
+        leaveReason: before.leaveReason,
+      },
+      newValues: {
+        status: input.status,
+        leftOn: input.leftOn,
+        leaveReason: input.reason,
+        corrected: true,
+      },
+    });
+  }
+
+  /**
    * A leaver comes back (P5-J): ACTIVE again, the date and reason cleared. They count against
    * the student limit again, so the limit is checked as for an admission.
    */
