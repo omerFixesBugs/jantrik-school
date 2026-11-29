@@ -119,6 +119,19 @@ export const ROUTE_MESSAGES = {
     'setup',
   ],
 
+  /**
+   * Donations (madrasa pack 2a): funds, receipts, statements, the closing; the fee screens' money
+   * field, reason dialog and kit are reused.
+   */
+  donations: [
+    'donations',
+    'fees.common.money',
+    'fees.common.period',
+    'fees.counter.actions',
+    'fees.counter.search',
+    'setup',
+  ],
+
   /** The person's own account (the password page). */
   account: ['account'],
 

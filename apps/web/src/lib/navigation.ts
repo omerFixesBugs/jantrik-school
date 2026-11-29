@@ -3,6 +3,7 @@ import {
   BookOpenCheckIcon,
   ClipboardPenLineIcon,
   CalendarCheckIcon,
+  HandHeartIcon,
   IdCardIcon,
   LayoutDashboardIcon,
   MegaphoneIcon,
@@ -22,6 +23,7 @@ export type NavKey =
   | 'admission'
   | 'attendance'
   | 'fees'
+  | 'donations'
   | 'exams'
   | 'documents'
   | 'setup'
@@ -116,6 +118,16 @@ export const NAV_ITEMS: NavItem[] = [
     icon: WalletIcon,
     group: 'accounts',
     module: 'FEES',
+    roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
+  },
+  {
+    // Lillah, zakat and donation funds (madrasa pack 2a, docs/donations.md): module DONATIONS;
+    // OWNER/ADMIN/ACCOUNTANT (MD-15; the pages narrow setup, voids and payouts to OWNER/ADMIN).
+    key: 'donations',
+    href: '/donations',
+    icon: HandHeartIcon,
+    group: 'accounts',
+    module: 'DONATIONS',
     roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
   },
   {

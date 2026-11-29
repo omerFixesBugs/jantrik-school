@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  PLATFORM_MODULES,
   formatBdPhone,
   formatDate,
   formatTaka,
@@ -38,7 +39,7 @@ const KNOWN_ACTIONS = new Set([
   'INVOICE_VOID',
   'SETTINGS_SMS_COST',
 ]);
-const MODULES = new Set(['ATTENDANCE', 'FEES', 'EXAMS']);
+const MODULES = new Set<string>(PLATFORM_MODULES);
 
 const KNOWN_REASONS = new Set(['BAD_CODE', 'CODE_REUSED', 'BAD_BACKUP_CODE', 'TOO_MANY_ATTEMPTS']);
 

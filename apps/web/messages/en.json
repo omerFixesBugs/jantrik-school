@@ -107,7 +107,8 @@
     "exams": "Exams & results",
     "setup": "Institute setup",
     "staff": "Staff",
-    "documents": "Documents"
+    "documents": "Documents",
+    "donations": "Donations"
   },
   "dashboard": {
     "subtitle": "Today at {institute}, at a glance.",
@@ -1279,7 +1280,8 @@
       "CORE": "Core",
       "ATTENDANCE": "Attendance",
       "FEES": "Fees",
-      "EXAMS": "Exams"
+      "EXAMS": "Exams",
+      "DONATIONS": "Donations"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",
@@ -1396,7 +1398,9 @@
     "trialHint": "In trial: no invoices. Activate it when the trial ends; suspending stops everyone at once.",
     "overdueOnly": "Overdue only",
     "overdueBadge": "Overdue {amount}",
-    "segmentsCost": "{count} segments; sent so far: {cost}"
+    "segmentsCost": "{count} segments; sent so far: {cost}",
+    "freeForNow": "Free for now: never on an invoice",
+    "unpricedHint": "Some chosen modules (Donations) are free for now: they have no price yet, so they are never on an invoice."
   },
   "platformBilling": {
     "title": "Billing",

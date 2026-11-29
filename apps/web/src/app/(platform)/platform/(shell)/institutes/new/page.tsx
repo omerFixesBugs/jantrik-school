@@ -2,6 +2,7 @@
 
 import {
   PLATFORM_MODULES,
+  UNPRICED_MODULES,
   formatCount,
   instituteSlugSchema,
   normalizeBdPhone,
@@ -242,6 +243,11 @@ export default function NewInstitutePage() {
               ))}
             </div>
             <p className="text-muted-foreground text-sm">{t('modulesHint')}</p>
+            {form.modules.some((m) => UNPRICED_MODULES.includes(m)) && (
+              <p className="text-muted-foreground text-sm" data-testid="unpriced-hint">
+                {t('unpricedHint')}
+              </p>
+            )}
           </fieldset>
         </SectionCard>
 
