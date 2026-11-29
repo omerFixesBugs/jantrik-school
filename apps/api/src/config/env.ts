@@ -186,6 +186,22 @@ export const envSchema = z
       .string()
       .min(32, 'PAYMENT_CREDENTIALS_KEY must be at least 32 characters')
       .optional(),
+    // Issued documents and their public verification (sprint 1 P9a, docs/documents.md).
+    /**
+     * Derives each issued document's verification code (HMAC, decision P9-S). Required in
+     * production; elsewhere one is derived from OTP_PEPPER when unset. Changing it never breaks
+     * verification (only the codes' hashes are stored); reprints of older documents are refused
+     * and need a reissue. Back it up with the settings file.
+     */
+    DOCUMENT_CODE_KEY: z
+      .string()
+      .min(32, 'DOCUMENT_CODE_KEY must be at least 32 characters')
+      .optional(),
+    /** GET /public/verify/:code per address (IPv6 by /64), decision P9-Q. */
+    DOCUMENT_VERIFY_PER_ADDRESS_PER_MIN: positiveInt(30),
+    DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR: positiveInt(300),
+    /** Not-found answers per address an hour; then 429 for the rest of the hour. */
+    DOCUMENT_VERIFY_MISSES_PER_HOUR: positiveInt(50),
     /**
      * The API's public address (scheme, host and port): the base of the return and IPN addresses
      * SSLCommerz is given. Optional; an institute's account cannot be turned on without it.
@@ -276,6 +292,13 @@ export const envSchema = z
         code: 'custom',
         path: ['PLATFORM_TOTP_KEY'],
         message: 'PLATFORM_TOTP_KEY is required in production',
+      });
+    }
+    if (!env.DOCUMENT_CODE_KEY && env.NODE_ENV === 'production') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DOCUMENT_CODE_KEY'],
+        message: 'DOCUMENT_CODE_KEY is required in production (openssl rand -base64 48)',
       });
     }
     if (!env.PAYMENT_CREDENTIALS_KEY && env.NODE_ENV === 'production') {

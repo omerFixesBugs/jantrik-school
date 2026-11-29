@@ -208,6 +208,7 @@ export interface ApiProductionEnv {
   OTP_PEPPER: string;
   PLATFORM_TOTP_KEY?: string | undefined;
   PAYMENT_CREDENTIALS_KEY?: string | undefined;
+  DOCUMENT_CODE_KEY?: string | undefined;
   /** Normalised by env.ts (an origin when it is one). */
   API_PUBLIC_URL?: string | undefined;
   DATABASE_URL: string;
@@ -224,6 +225,7 @@ const SECRETS = [
   'OTP_PEPPER',
   'PLATFORM_TOTP_KEY',
   'PAYMENT_CREDENTIALS_KEY',
+  'DOCUMENT_CODE_KEY',
 ] as const;
 
 /**
@@ -339,6 +341,7 @@ export const API_ONLY_SECRETS = [
   'OTP_PEPPER',
   'PLATFORM_TOTP_KEY',
   'PAYMENT_CREDENTIALS_KEY',
+  'DOCUMENT_CODE_KEY',
 ] as const;
 
 /**

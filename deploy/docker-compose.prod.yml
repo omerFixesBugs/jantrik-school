@@ -41,6 +41,8 @@ x-api-env: &api-env
   # Online fee payments (docs/payments.md): the key of the institutes' SSLCommerz credentials, and
   # the API's own address, the base of the return and IPN addresses SSLCommerz is given.
   PAYMENT_CREDENTIALS_KEY: ${PAYMENT_CREDENTIALS_KEY:?}
+  # Issued documents (docs/documents.md): derives each document's verification code (the QR).
+  DOCUMENT_CODE_KEY: ${DOCUMENT_CODE_KEY:?}
   API_PUBLIC_URL: https://${API_DOMAIN:?}
   # The public admission form (docs/admission.md): Cloudflare Turnstile's secret and the web
   # app's address (the status page link in the "application received" SMS).
