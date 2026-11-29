@@ -193,6 +193,32 @@ describe('madrasa pack 1a: the QAWMI template, Arabic names and division grading
       await expect(setClassAr('م'.repeat(120))).resolves.toBeTruthy();
     });
 
+    it('refuses a name without a letter, and format or separator characters (review of #47)', async () => {
+      const bad = [
+        '؜', // the Arabic letter mark alone
+        '١٢٣', // Arabic digits only
+        '؟،', // punctuation only
+        'ـــ', // tatweel only
+        '﻿', // a byte order mark alone
+        'ميزان‏',
+        'ميزان‎',
+        'ميزان؜',
+        'ميزان​',
+        'مي‍زان',
+        '﻿ميزان',
+        'ميزان ',
+        'ميزان ',
+        'ميزان­',
+      ];
+      for (const value of bad) {
+        const label = JSON.stringify(value);
+        await expect(setClassAr(value), label).rejects.toThrow();
+        await expect(setSubjectAr(value), label).rejects.toThrow();
+      }
+      await expect(setSubjectAr('پنج گنج')).resolves.toMatchObject({ nameAr: 'پنج گنج' });
+      await expect(setClassAr('الصف ٥')).resolves.toMatchObject({ nameAr: 'الصف ٥' });
+    });
+
     it("a scheme's default mode is GPA or DIVISION, never MARKS", async () => {
       const setMode = (mode: 'GPA' | 'MARKS' | 'DIVISION' | null) =>
         withTenant(app, tenantId, (tx) =>
@@ -213,6 +239,15 @@ describe('madrasa pack 1a: the QAWMI template, Arabic names and division grading
       await expect(setNames({ nameAr: 'Mumtaz' })).rejects.toThrow();
       await expect(setNames({ nameEn: 'x'.repeat(41) })).rejects.toThrow();
       await expect(setNames({ nameBn: 'মুম⁦তায' })).rejects.toThrow();
+      // Review of #47: an Arabic band name needs a letter; no format or separator characters.
+      for (const nameAr of ['؜', '١', 'ممتاز‏', 'ممتاز​', 'ممتاز ', '﻿']) {
+        await expect(setNames({ nameAr }), JSON.stringify(nameAr)).rejects.toThrow();
+      }
+      for (const nameBn of ['মুমতায‎', 'মুমতায ', '﻿মুমতায']) {
+        await expect(setNames({ nameBn }), JSON.stringify(nameBn)).rejects.toThrow();
+      }
+      // Bangla keeps its joiners (র‍্যাব).
+      await expect(setNames({ nameBn: 'র‍্যাব' })).resolves.toBeTruthy();
     });
 
     it('an exam may be in DIVISION mode', async () => {
