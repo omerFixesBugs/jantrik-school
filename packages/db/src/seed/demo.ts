@@ -12,6 +12,7 @@ import { provisionTenant } from '../tenancy/provision.js';
 import { findOrCreateUser } from '../tenancy/users.js';
 import { seedAloAdmission } from './demo-admission.js';
 import type { DemoContext } from './demo-common.js';
+import { seedMadrasaBoarding } from './demo-boarding.js';
 import { seedDemoDevices } from './demo-devices.js';
 import { seedMadrasaDonations } from './demo-donations.js';
 import {
@@ -107,6 +108,11 @@ interface DemoTenant {
     tx: TenantTx,
     ctx: DemoContext,
   ) => Promise<{ donations: number; disbursements: number; transfers: number }>;
+  /** Rooms, seats, a meal plan and their monthly dues (madrasa pack 2b): docs/boarding.md. */
+  boarding?: (
+    tx: TenantTx,
+    ctx: DemoContext,
+  ) => Promise<{ rooms: number; boarders: number; dues: number }>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -459,10 +465,12 @@ const DEMO_TENANTS: DemoTenant[] = [
     slug: 'nur-madrasa',
     name: 'নূরুল উলূম কওমি মাদ্রাসা',
     instituteTypeKey: 'QAWMI',
-    // DONATIONS since the madrasa pack's 2a (lillah, zakat and donation funds; free for now).
-    modules: ['ATTENDANCE', 'EXAMS', 'DONATIONS'],
+    // DONATIONS since the madrasa pack's 2a (lillah, zakat and donation funds; free for now);
+    // FEES and BOARDING since 2b (seats, meal plans and their monthly dues; boarding free for now).
+    modules: ['ATTENDANCE', 'EXAMS', 'DONATIONS', 'FEES', 'BOARDING'],
     exams: seedMadrasaExams,
     donations: seedMadrasaDonations,
+    boarding: seedMadrasaBoarding,
     studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -699,6 +707,10 @@ async function seedTenantData(
     notes.push(
       `${d.donations} donations, ${d.disbursements} payments out and ${d.transfers} transfer`,
     );
+  }
+  if (def.boarding) {
+    const b = await def.boarding(tx, ctx);
+    notes.push(`${b.rooms} boarding rooms, ${b.boarders} boarders and ${b.dues} boarding dues`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
