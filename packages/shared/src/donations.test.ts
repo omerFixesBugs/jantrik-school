@@ -10,6 +10,8 @@ import {
   mustBeRestricted,
   normalizeDonationReference,
   normalizeReceiptPrefix,
+  statementBounds,
+  statementRangeOk,
   type FundEntry,
 } from './donations.js';
 import {
@@ -187,5 +189,36 @@ describe('limits', () => {
     });
     expect(donationReceiptsQuerySchema.safeParse({ pageSize: '101' }).success).toBe(false);
     expect(donationReceiptsQuerySchema.safeParse({ page: '0' }).success).toBe(false);
+  });
+});
+
+// Review round 2 of #54 (should-fix 2): the statement screen's date fields never allow a period
+// the API refuses (at most 366 days, never after today).
+describe('statement bounds', () => {
+  it('from is at most 365 days before to; to is at most today and 365 days after from', () => {
+    expect(statementBounds({ from: '2026-01-01', to: '2026-10-21', today: '2026-10-21' })).toEqual({
+      fromMin: '2025-10-21',
+      fromMax: '2026-10-21',
+      toMin: '2026-01-01',
+      toMax: '2026-10-21',
+    });
+    expect(statementBounds({ from: '2025-01-01', to: '2025-06-01', today: '2026-10-21' })).toEqual({
+      fromMin: '2024-06-01',
+      fromMax: '2025-06-01',
+      toMin: '2025-01-01',
+      toMax: '2026-01-01',
+    });
+  });
+
+  it('a range is fine within 366 days and in order; the API schema agrees', () => {
+    for (const [from, to, ok] of [
+      ['2025-01-01', '2026-01-01', true],
+      ['2025-01-01', '2026-01-02', false],
+      ['2026-02-01', '2026-01-01', false],
+      ['2026-01-01', '2026-01-01', true],
+    ] as const) {
+      expect(statementRangeOk(from, to)).toBe(ok);
+      expect(fundStatementQuerySchema.safeParse({ from, to }).success).toBe(ok);
+    }
   });
 });
