@@ -278,7 +278,7 @@ function DocumentPanel({
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-md" data-testid="register-panel">
         <SheetHeader>
-          <SheetTitle dir="ltr" className="text-start">
+          <SheetTitle dir="ltr" className="text-start" data-testid="register-panel-serial">
             {d ? formatIdentifier(d.serial) : ''}
           </SheetTitle>
           <SheetDescription>{d ? t(`kind.${d.kind}`) : ''}</SheetDescription>
