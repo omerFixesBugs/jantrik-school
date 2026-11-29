@@ -32,18 +32,24 @@ import {
 import type { Response } from 'express';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { ExamsModule } from '../exams/exams.module.js';
+import { FeesModule } from '../fees/fees.module.js';
 import { InstituteProfileModule } from '../institute/institute-profile.module.js';
+import { StudentsModule } from '../students/students.module.js';
 import { DocumentDataService } from './document-data.service.js';
 import { documentCodesProvider } from './document-codes.js';
 import { DOCUMENTS_MODULE } from './documents.constants.js';
 import { IdCardIssueService } from './id-card-issue.service.js';
 import { IssuedDocumentsService } from './issued-documents.service.js';
+import { LeavingPapersController } from './leaving.controller.js';
 import { DocumentVerifyController } from './public/verify.controller.js';
 import { DocumentVerifyService } from './public/verify.service.js';
 import { DocumentRegisterController } from './register.controller.js';
 import { IdCardsService } from './id-cards.service.js';
 import { DocumentPhotos } from './photos.js';
+import { TcService } from './tc.service.js';
 import { TemplatesService } from './templates.service.js';
+import { TestimonialService } from './testimonial.service.js';
 
 export { DOCUMENTS_MODULE } from './documents.constants.js';
 
@@ -161,14 +167,19 @@ export class DocumentPrintController {
   }
 }
 
-/** Documents: templates, presets, print data (sprint 1 P8); the register and verification (P9a). */
+/**
+ * Documents: templates, presets, print data (sprint 1 P8); the register and verification (P9a);
+ * transfer certificates and testimonials (P9b: leaving through StudentsModule, dues through
+ * FeesModule, published exams through ExamsModule, each module's own exported service).
+ */
 @Module({
-  imports: [InstituteProfileModule],
+  imports: [InstituteProfileModule, StudentsModule, FeesModule, ExamsModule],
   controllers: [
     DocumentTemplatesController,
     DocumentPrintController,
     DocumentRegisterController,
     DocumentVerifyController,
+    LeavingPapersController,
   ],
   providers: [
     TemplatesService,
@@ -179,6 +190,8 @@ export class DocumentPrintController {
     IssuedDocumentsService,
     IdCardIssueService,
     DocumentVerifyService,
+    TcService,
+    TestimonialService,
   ],
   exports: [TemplatesService, DocumentDataService, IssuedDocumentsService],
 })

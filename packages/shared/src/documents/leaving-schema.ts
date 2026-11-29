@@ -1,0 +1,126 @@
+// Request bodies of transfer certificates and testimonials (sprint 1 P9b). The API's DTOs; the
+// web imports only the zod-free tc.ts and testimonial.ts.
+
+import { z } from 'zod';
+import { toAsciiDigits } from '../digits.js';
+import { leaveSchema } from '../promotion-schema.js';
+import { CHOSEN_REVOKE_REASONS } from './register-api.js';
+import { TC_DUES_REASON_MAX } from './tc.js';
+import { parseGpa } from './testimonial.js';
+
+/** Text a person typed: trimmed, spaces folded, 1 to `max` characters. */
+const text = (max: number) =>
+  z
+    .string()
+    .transform((v) => v.replace(/\s+/g, ' ').trim())
+    .pipe(z.string().min(1).max(max));
+
+/** Optional text: empty is none. */
+const optionalText = (max: number) =>
+  z
+    .string()
+    .transform((v) => v.replace(/[^\S\n]+/g, ' ').trim())
+    .pipe(z.string().max(max))
+    .nullish()
+    .transform((v) => (v ? v : null));
+
+/** An identifier typed with ASCII or Bangla digits: stored ASCII, upper case, no spaces. */
+const identifier = (max: number) =>
+  z
+    .string()
+    .transform((v) => toAsciiDigits(v).replace(/\s+/g, '').toUpperCase())
+    .pipe(
+      z
+        .string()
+        .min(1)
+        .max(max)
+        .regex(/^[0-9A-Z][0-9A-Z/-]*$/),
+    );
+
+const revocation = {
+  reason: z.enum(CHOSEN_REVOKE_REASONS),
+  note: z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().max(500))
+    .nullish()
+    .transform((v) => (v ? v : null)),
+};
+
+const tcFields = {
+  templateId: z.uuid(),
+  /** For a student still ACTIVE: they leave in the TC's own transaction (P9-N). */
+  leaving: leaveSchema.optional(),
+  conduct: text(120),
+  lastClass: text(120),
+  lastExam: optionalText(120),
+  remarks: optionalText(500),
+  /** The balance the person saw (null: the institute has no FEES); a different one is DUES_CHANGED. */
+  expectedBalancePaisa: z.number().int().min(0).max(1_000_000_000_000).nullable(),
+  /** Why the TC is issued with dues unpaid (S25): needed above a zero balance, 10–500 characters. */
+  duesReason: optionalText(TC_DUES_REASON_MAX),
+};
+
+/** POST /documents/tc */
+export const tcIssueSchema = z.strictObject({ studentId: z.uuid(), ...tcFields });
+export type TcIssueInput = z.output<typeof tcIssueSchema>;
+
+/** POST /documents/tc/:id/reissue: the live TC is revoked with this reason, a corrected one issued. */
+export const tcReissueSchema = z.strictObject({ ...revocation, ...tcFields });
+export type TcReissueInput = z.output<typeof tcReissueSchema>;
+
+/** The board details as typed: digits in either script, the GPA as typed ("৫.০০"). */
+export const boardDetailsSchema = z
+  .strictObject({
+    exam: text(120),
+    board: text(120),
+    roll: identifier(20),
+    registrationNo: identifier(30),
+    session: z
+      .string()
+      .transform((v) => toAsciiDigits(v).replace(/\s+/g, '').replace(/[–—]/g, '-'))
+      .pipe(z.string().regex(/^\d{4}(-\d{2,4})?$/)),
+    year: z
+      .union([z.number(), z.string()])
+      .transform((v) => Number(toAsciiDigits(String(v)).trim()))
+      .pipe(z.number().int().min(2000).max(2100)),
+    gpa: z
+      .string()
+      .nullish()
+      .transform((v, ctx) => {
+        if (v === null || v === undefined || v.trim() === '') return null;
+        const h = parseGpa(v);
+        if (h === null) {
+          ctx.addIssue({ code: 'custom', message: 'A GPA from 0.00 to 5.00' });
+          return z.NEVER;
+        }
+        return h;
+      }),
+    resultText: optionalText(120),
+  })
+  .transform(({ gpa, ...rest }) => ({ ...rest, gpaH: gpa }))
+  .refine((b) => b.gpaH !== null || b.resultText !== null, {
+    message: 'A GPA or the result in words',
+    path: ['gpa'],
+  });
+
+const testimonialFields = {
+  templateId: z.uuid(),
+  board: boardDetailsSchema,
+  conduct: text(120),
+  remarks: optionalText(500),
+};
+
+/** POST /documents/testimonials */
+export const testimonialIssueSchema = z.strictObject({
+  studentId: z.uuid(),
+  ...testimonialFields,
+});
+export type TestimonialIssueInput = z.output<typeof testimonialIssueSchema>;
+
+/** POST /documents/testimonials/:id/reissue */
+export const testimonialReissueSchema = z.strictObject({ ...revocation, ...testimonialFields });
+export type TestimonialReissueInput = z.output<typeof testimonialReissueSchema>;
+
+/** GET /documents/tc/check?studentId */
+export const tcCheckQuerySchema = z.strictObject({ studentId: z.uuid() });

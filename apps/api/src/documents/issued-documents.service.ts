@@ -40,6 +40,8 @@ export interface IssueItem {
   examId?: string;
   /** The live document of this student this one replaces (a reissue), already revoked. */
   reissueOfId?: string;
+  /** More facts for the issue's audit row (a TC's dues override and balance, P9b); never the code. */
+  audit?: Record<string, string | number | boolean | null>;
 }
 
 export interface IssuedRow {
@@ -47,6 +49,8 @@ export interface IssuedRow {
   studentId: string;
   serial: string;
   code: DocumentCode;
+  /** The snapshot as stored (P9b prints a new paper from it at once). */
+  data: DocumentData;
 }
 
 const SERIAL_SEARCH = /^(ID|TC|TM|MS)-(\d{4})-(\d{1,8})$/i;
@@ -156,11 +160,12 @@ export class IssuedDocumentsService {
       const id = newDocumentId();
       const serialNo = first + i;
       const serial = formatDocumentSerial(kind, year, serialNo);
-      return { id, item, serialNo, serial, code: this.codes.forDocument(id) };
+      const data = snapshotOf(item.data, serial, issuedOn);
+      return { id, item, serialNo, serial, data, code: this.codes.forDocument(id) };
     });
     try {
       await this.db.tx.issuedDocument.createMany({
-        data: rows.map(({ id, item, serialNo, serial, code }) => ({
+        data: rows.map(({ id, item, serialNo, data, code }) => ({
           id,
           tenantId: this.tenantId,
           kind,
@@ -173,7 +178,7 @@ export class IssuedDocumentsService {
           codeKeyFp: this.codes.fingerprint,
           examId: item.examId ?? null,
           // The snapshot: everything printed, with the serial; never the code (P9-C).
-          data: snapshotOf(item.data, serial, issuedOn) as unknown as Prisma.InputJsonValue,
+          data: data as unknown as Prisma.InputJsonValue,
           ...publicFields(item.data),
           issuedOn: dateToDb(issuedOn),
           issuedById: this.userId,
@@ -200,6 +205,7 @@ export class IssuedDocumentsService {
           templateVersion: input.template.version,
           reissueOfId: r.item.reissueOfId ?? null,
           ...(r.item.examId ? { examId: r.item.examId } : {}),
+          ...r.item.audit,
         },
       });
     }
@@ -208,7 +214,32 @@ export class IssuedDocumentsService {
       studentId: r.item.studentId,
       serial: r.serial,
       code: r.code,
+      data: r.data,
     }));
+  }
+
+  /**
+   * The paper of a document just issued (sprint 1 P9b: a TC or testimonial prints at once): its
+   * snapshot with the code's text, the template version it was issued with, its QR address. The
+   * issue itself is its first print (print_count 1), so nothing more is counted.
+   */
+  async firstPrint(
+    kind: RegisteredDocumentKind,
+    row: IssuedRow,
+    template: PrintTemplate,
+  ): Promise<IssuedDocumentPrint> {
+    const prepared = await this.printable(row.id, row.data, null);
+    return {
+      id: row.id,
+      kind,
+      serial: row.serial,
+      template,
+      data: prepared.data,
+      verifyUrl: prepared.verifyUrl,
+      duplicate: false,
+      unchanged: prepared.unchanged,
+      printCount: 1,
+    };
   }
 
   /**
