@@ -51,6 +51,9 @@ import { displayName } from '@/lib/names';
 
 const registerKey = (tenantId: string | undefined) => [...documentKeys.all(tenantId), 'register'];
 
+/** Kinds printed again and corrected through their own pages (sprint 1 P9b). */
+const LEAVING_KINDS: ReadonlySet<RegisteredDocumentKind> = new Set(['TC', 'TESTIMONIAL']);
+
 export function StateBadge({ state }: { state: DocumentStateValue }) {
   const t = useTranslations('documents.register');
   const variant =
@@ -330,12 +333,14 @@ function DocumentPanel({
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
-                {d.kind === 'ID_CARD' && (
+                {(d.kind === 'ID_CARD' || LEAVING_KINDS.has(d.kind)) && (
                   <Button
                     disabled={d.state.state !== 'VALID'}
                     onClick={() =>
                       router.push(
-                        `/documents/id-cards/print?template=${d.templateId}&student=${d.student.id}&paper=card`,
+                        d.kind === 'ID_CARD'
+                          ? `/documents/id-cards/print?template=${d.templateId}&student=${d.student.id}&paper=card`
+                          : `/documents/register/print?id=${d.id}`,
                       )
                     }
                     data-testid="register-print"
@@ -346,10 +351,17 @@ function DocumentPanel({
                 )}
                 {d.state.state !== 'REVOKED' && (
                   <>
-                    {d.kind === 'ID_CARD' && (
+                    {(d.kind === 'ID_CARD' || LEAVING_KINDS.has(d.kind)) && (
                       <Button
                         variant="outline"
-                        onClick={() => setAction('reissue')}
+                        onClick={() =>
+                          d.kind === 'ID_CARD'
+                            ? setAction('reissue')
+                            : // TCs and testimonials are corrected through their own forms (P9b).
+                              router.push(
+                                `/documents/${d.kind === 'TC' ? 'tc' : 'testimonials'}/new?studentId=${d.student.id}&reissue=${d.id}`,
+                              )
+                        }
                         data-testid="register-reissue"
                       >
                         {t('reissue')}
@@ -535,6 +547,20 @@ export function StudentDocumentsCard({ studentId }: { studentId: string }) {
           className="text-primary-ink inline-flex min-h-(--control-h) items-center text-sm underline"
         >
           {t('studentCard.all')}
+        </Link>
+        <Link
+          href={`/documents/tc/new?studentId=${studentId}`}
+          className="text-primary-ink inline-flex min-h-(--control-h) items-center text-sm underline"
+          data-testid="profile-issue-tc"
+        >
+          {t('studentCard.issueTc')}
+        </Link>
+        <Link
+          href={`/documents/testimonials/new?studentId=${studentId}`}
+          className="text-primary-ink inline-flex min-h-(--control-h) items-center text-sm underline"
+          data-testid="profile-issue-testimonial"
+        >
+          {t('studentCard.issueTestimonial')}
         </Link>
       </div>
     </SectionCard>

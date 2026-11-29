@@ -71,7 +71,9 @@
       "title": "Documents",
       "empty": "No document issued yet.",
       "idCards": "ID cards",
-      "all": "All documents"
+      "all": "All documents",
+      "issueTc": "Issue a transfer certificate",
+      "issueTestimonial": "Issue a testimonial"
     },
     "kindLabel": "Document",
     "stateLabel": "State"

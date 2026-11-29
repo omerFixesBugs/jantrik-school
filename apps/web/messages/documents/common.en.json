@@ -36,7 +36,13 @@
       "CODE_KEY_CHANGED": "Its QR code can no longer be printed (the server's code key changed). Reissue it.",
       "ALREADY_ISSUED": "Someone issued a document for this student meanwhile. Reload the page.",
       "REISSUE_ELSEWHERE": "This kind of document is reissued from its own page.",
-      "DEACTIVATED": "The student was deactivated."
+      "DEACTIVATED": "The student was deactivated.",
+      "LEAVING_REQUIRED": "Say how and when the student leaves: a transfer certificate makes them leave.",
+      "ALREADY_LEFT": "This student has already left: issue the certificate without a leaving.",
+      "TC_EXISTS": "This student already has a transfer certificate. Reissue it from the register to correct it.",
+      "TC_DUES_UNPAID": "Dues are unpaid: give the reason (at least 10 characters) to issue it anyway.",
+      "DUES_CHANGED": "The dues changed meanwhile. Check them again.",
+      "TESTIMONIAL_EXISTS": "This student already has a testimonial for that exam and year. Reissue it from the register to correct it."
     }
   }
 }
