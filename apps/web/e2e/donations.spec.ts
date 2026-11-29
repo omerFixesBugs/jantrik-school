@@ -47,11 +47,13 @@ test.describe.serial('donations: zakat and lillah kept apart from everything els
 
     await page.getByTestId('donations-receive').click();
     await expect(page).toHaveURL(/\/donations\/receive/);
-    await page.getByLabel('তহবিল', { exact: true }).selectOption({ label: 'যাকাত তহবিল' });
+    await page
+      .getByRole('combobox', { name: 'তহবিল', exact: true })
+      .selectOption({ label: 'যাকাত তহবিল' });
     await page.getByTestId('donation-amount').fill('১২৫০');
     await page.getByRole('radio', { name: 'নতুন দাতা' }).check();
-    await page.getByLabel('নাম', { exact: true }).fill('মোঃ সাইফুল্লাহ');
-    await page.getByLabel('মোবাইল নম্বর (ঐচ্ছিক)').fill('01731000299');
+    await page.getByRole('textbox', { name: 'নাম', exact: true }).fill('মোঃ সাইফুল্লাহ');
+    await page.getByRole('textbox', { name: 'মোবাইল নম্বর (ঐচ্ছিক)' }).fill('01731000299');
     await expectClean(page, 'receive 390');
     await page.getByTestId('donation-submit').click();
 
@@ -70,7 +72,7 @@ test.describe.serial('donations: zakat and lillah kept apart from everything els
 
     // Moving money: only unrestricted funds are offered as the source (review focus 1).
     await page.goto('/donations/transfer');
-    const from = page.getByLabel('যে তহবিল থেকে');
+    const from = page.getByRole('combobox', { name: 'যে তহবিল থেকে' });
     await expect(from.locator('option', { hasText: 'সাধারণ দান' })).toHaveCount(1);
     await expect(from.locator('option', { hasText: 'যাকাত' })).toHaveCount(0);
     await expect(from.locator('option', { hasText: 'লিল্লাহ' })).toHaveCount(0);
