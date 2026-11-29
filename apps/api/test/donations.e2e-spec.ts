@@ -663,6 +663,90 @@ describe('donations', () => {
     });
   });
 
+  // Review round 1 of #54 (should-fix 4, MD-26): one bKash or Nagad transaction is never counted
+  // both as a fee and as a donation. The donations module asks the fees module (FeeTrxIds),
+  // under the fees module's own per-TrxID lock, never reading fee tables itself.
+  describe('a TrxID already used in fees', () => {
+    it('a live fee payment or a waiting fee submission with that TrxID refuses the donation', async () => {
+      const t = await donationsSchool(h, { modules: ['FEES', 'DONATIONS'] });
+      const owner = donationsApi(h, t.tokens.owner);
+      await owner.post('/donations/funds/defaults').expect(201);
+      const z = (await owner.fund('Z')).id;
+      const day = new Date(`${t.today}T00:00:00Z`);
+      await withTenant(h.prisma, t.tenantId, async (tx) => {
+        const account = await tx.feeMobileAccount.create({
+          data: {
+            tenantId: t.tenantId,
+            method: 'BKASH',
+            phone: '+8801711000123',
+            kind: 'PERSONAL',
+          },
+        });
+        await tx.feeMobileSubmission.create({
+          data: {
+            tenantId: t.tenantId,
+            studentId: t.studentIds[0]!,
+            method: 'BKASH',
+            accountId: account.id,
+            amountPaisa: 1_000,
+            trxId: 'FEESUB1234',
+            senderPhone: '+8801811000999',
+            sentOn: day,
+            submittedById: t.userIds.owner,
+            submitter: 'STAFF',
+            clientRequestId: randomUUID(),
+          },
+        });
+        await tx.feePayment.create({
+          data: {
+            tenantId: t.tenantId,
+            studentId: t.studentIds[1]!,
+            receiptYear: Number(t.today.slice(0, 4)),
+            receiptNo: 1,
+            method: 'NAGAD',
+            channel: 'MOBILE_MANUAL',
+            amountPaisa: 1_000,
+            paidOn: day,
+            recordedOn: day,
+            trxId: 'FEEPAY5678',
+            senderPhone: '+8801811000998',
+            collectedById: t.userIds.owner,
+            clientRequestId: randomUUID(),
+          },
+        });
+      });
+      for (const [method, reference] of [
+        ['BKASH', 'FEESUB1234'],
+        ['NAGAD', 'feepay-5678'],
+      ] as const) {
+        const res = await owner.post('/donations/receipts', {
+          fundId: z,
+          amountPaisa: 1_000,
+          method,
+          reference,
+          clientRequestId: randomUUID(),
+        });
+        expect([res.status, res.body.code], `${method} ${reference}`).toEqual([409, 'TRX_USED']);
+      }
+      // The same characters under the other service are another transaction.
+      const other = await owner.donate(z, 1_000, { method: 'NAGAD', reference: 'FEESUB1234' });
+      expect(other.reference).toBe('FEESUB1234');
+    });
+
+    it('a bKash or Nagad TrxID is 6–20 letters and digits, as in fees', async () => {
+      await accountant.donate(general, 100, { method: 'BKASH', reference: 'AB12' }, 400);
+      await accountant.donate(general, 100, { method: 'NAGAD', reference: 'A'.repeat(21) }, 400);
+      const ok = await accountant.donate(general, 100, {
+        method: 'BKASH',
+        reference: 'trx-77 66 55',
+      });
+      expect(ok.reference).toBe('TRX776655');
+      // A cheque keeps its hyphen.
+      const cheque = await accountant.donate(general, 100, { method: 'BANK', reference: 'chq-77' });
+      expect(cheque.reference).toBe('CHQ-77');
+    });
+  });
+
   describe('the closing', () => {
     it('per collector, method and fund; a void counts on the day it is made; an accountant sees their own', async () => {
       const t = await donationsSchool(h);
