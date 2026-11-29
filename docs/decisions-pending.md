@@ -2518,6 +2518,14 @@ to confirm):
 - **MD-29. Idempotency compares everything:** a retry is answered from the saved entry only when every field and the person (collector or recorder) match; a new donor matches only the donor that request created (its audit row records it). Otherwise 422 `IDEMPOTENCY_MISMATCH`.
 - **MD-30. The database also refuses:** an entry into or out of a closed fund, a donation receipt number not just issued by its counter in the same transaction, and a name made only of invisible characters or punctuation (every format character but Bangla's joiners). It does not check "today" (the e2e suite runs on a fixed day only the API knows): docs/donations.md lists the rules only the service keeps.
 
+**After money review round 2 of #54** (each decided alone, night run 29 Nov 2026, for the owner
+to confirm; MD-31 is a proposal, not done):
+
+- **MD-31. Pin request transactions to READ COMMITTED (not done; for the owner):** pin request transactions to READ COMMITTED in withContext (`prisma.$transaction(fn, { isolationLevel: 'ReadCommitted' })`). This closes the lock-then-read class for fees and donations, but touches the request context, which is Tier C. Not done; owner to decide. Meanwhile the fees TrxID check (`FeeTrxIds`) refuses to run outside READ COMMITTED (409 `TRANSACTION_ISOLATION`), and every fund lock is a write (MD-27).
+- **MD-30 (changed). What the database refuses, after round 2:** also blank-looking letters (the Hangul fillers U+115F, U+1160, U+3164, U+FFA0 and the blank Braille pattern U+2800) and every format character outside the BMP (tag characters and the others); a counter that does not start at receipt 1 or moves by anything but one; and the receipt check uses the counter's `issued_xact` (the top-level transaction), so a released savepoint is fine. The API now requires a letter or a decimal digit (`\p{L}`, `\p{Nd}`) in a name, as the database refuses a name like "½".
+- **MD-28 (changed). Bounded reads, on screen too:** the statement's date fields never allow more than 366 days or a day after today (`statementBounds`); a refused period is shown under the fields, which stay; the day's donations list says "x–y of N" and pages.
+- **MD-32. Ids in lower case:** the donation request schemas and route ids lower-case UUIDs (as the database returns them), so a retry with upper-case ids is a replay.
+
 **Boarding (2b, planned, not built yet):**
 
 - **MB-1.** Boarding is built although CLAUDE.md puts hostel outside the MVP, because the owner

@@ -106,6 +106,11 @@ expose a `DonationTrxIds` service (as fees' `FeeTrxIds`), and the fees paths tha
 `lockTrxId` would ask it under that lock. Touches existing fee money code (submissions,
 verification, recording), so it waits for the owner's decision and its own money review.
 
+When it is allowed, also make the fees module use its own `FeeTrxIds.inUse` in
+`FeeMobileService.assertTrxFree` (the two hold the same "TrxID in use" query today; review round 2
+of #54 asked not to change fee money code yet), and consider pinning request transactions to READ
+COMMITTED (MD-31).
+
 ## Test suite: unique phone numbers for test users (owner's note, 2026-11-15)
 
 The API e2e tests give each new test user `randomPhone()`, a random number out of 10⁸. A full run
