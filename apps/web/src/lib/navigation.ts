@@ -1,6 +1,7 @@
 import type { MeContext, ModuleKey, Role } from '@jantrik/shared';
 import {
   BedDoubleIcon,
+  BookMarkedIcon,
   BookOpenCheckIcon,
   ClipboardPenLineIcon,
   CalendarCheckIcon,
@@ -27,6 +28,7 @@ export type NavKey =
   | 'donations'
   | 'boarding'
   | 'exams'
+  | 'hifz'
   | 'documents'
   | 'setup'
   | 'staff';
@@ -148,6 +150,15 @@ export const NAV_ITEMS: NavItem[] = [
     icon: BookOpenCheckIcon,
     group: 'academic',
     module: 'EXAMS',
+    roles: STAFF,
+  },
+  {
+    // The Hifz tracker (madrasa pack 1b): a halaqa's teachers and OWNER/ADMIN; module HIFZ.
+    key: 'hifz',
+    href: '/hifz',
+    icon: BookMarkedIcon,
+    group: 'academic',
+    module: 'HIFZ',
     roles: STAFF,
   },
   {

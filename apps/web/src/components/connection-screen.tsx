@@ -10,10 +10,11 @@ import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { countAllDrafts } from '@/lib/attendance/drafts';
 import { countAllMarkDrafts } from '@/lib/exams/sheet-drafts';
+import { countAllHifzDrafts } from '@/lib/hifz/drafts';
 
 /**
  * Shown when the API can't be reached while the app starts. Nobody is signed out; the caller
- * keeps retrying. Unsent attendance and marks on the phone are shown as numbers only: without a
+ * keeps retrying. Unsent attendance, marks and Hifz lessons on the phone are shown as numbers only: without a
  * session we don't know whose drafts they are.
  */
 export function ConnectionScreen({ onRetry }: { onRetry: () => void }) {
@@ -21,6 +22,7 @@ export function ConnectionScreen({ onRetry }: { onRetry: () => void }) {
   const locale = useLocale() as Locale;
   const [drafts] = useState(() => countAllDrafts());
   const [markDrafts] = useState(() => countAllMarkDrafts());
+  const [hifzDrafts] = useState(() => countAllHifzDrafts());
 
   // Keep trying on our own: every 10 s and as soon as the browser is back online.
   useEffect(() => {
@@ -61,6 +63,14 @@ export function ConnectionScreen({ onRetry }: { onRetry: () => void }) {
             data-testid="connection-mark-drafts"
           >
             {t('markDrafts', { count: formatCount(markDrafts, locale) })}
+          </p>
+        )}
+        {hifzDrafts > 0 && (
+          <p
+            className="bg-card w-full rounded-xl border px-4 py-3 text-left text-sm"
+            data-testid="connection-hifz-drafts"
+          >
+            {t('hifzDrafts', { count: formatCount(hifzDrafts, locale) })}
           </p>
         )}
         <Button size="lg" className="mt-2 w-full" onClick={onRetry}>

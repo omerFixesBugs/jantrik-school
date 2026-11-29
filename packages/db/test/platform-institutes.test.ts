@@ -336,6 +336,43 @@ describe('platform institute functions', () => {
     expect(logs.map((l) => l.action)).toEqual(['INSTITUTE_MODULE_ON', 'INSTITUTE_MODULE_OFF']);
   });
 
+  it('HIFZ (madrasa pack 1b): switched on for an institute made before it, which has no row', async () => {
+    const t = await createTenant(app);
+    // An institute provisioned before HIFZ existed has no HIFZ row (no backfill): remove the row
+    // provisioning now writes, as the owner role in the institute's context.
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'HIFZ' } }),
+    );
+    const setModule = (enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, 'HIFZ', ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    // Off is already the state of a missing row: nothing to do, nothing audited.
+    expect(await setModule(false)).toBe(false);
+    expect(await setModule(true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'HIFZ' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    expect(await setModule(false)).toBe(true);
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(logs.map((l) => [l.action, l.entityId])).toEqual([
+      ['INSTITUTE_MODULE_ON', 'HIFZ'],
+      ['INSTITUTE_MODULE_OFF', 'HIFZ'],
+    ]);
+    // The institute still cannot add or change a module row itself.
+    await expect(
+      withTenant(app, t.id, (tx) =>
+        tx.tenantModule.updateMany({ where: { moduleKey: 'HIFZ' }, data: { enabled: true } }),
+      ),
+    ).rejects.toThrow(DENIED);
+  });
+
   it('limits: set on an institute without a plan, read by the institute', async () => {
     const t = await createTenant(app);
     await asPlatform(

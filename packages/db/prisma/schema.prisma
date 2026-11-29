@@ -49,6 +49,8 @@ enum ModuleKey {
   ATTENDANCE
   FEES
   EXAMS
+  /// The Hifz tracker (madrasa pack 1b): free until the S3 billing change (MP-14).
+  HIFZ
   /// Lillah, zakat and donation funds (madrasa pack 2a): free until the S3 billing change (MD-2).
   DONATIONS
   /// Boarding and food (madrasa pack 2b): free until the S3 billing change (MB-2).
@@ -448,6 +450,8 @@ model TemplateClassLevel {
   /// Optional Arabic name (a Qawmi jamaat: الميزان); display only.
   nameAr          String?  @map("name_ar")
   sortOrder       Int      @default(0) @map("sort_order")
+  /// Its sections are Hifz halaqas (madrasa pack 1b): copied to class_levels.tracks_hifz.
+  tracksHifz      Boolean  @default(false) @map("tracks_hifz")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -643,6 +647,9 @@ model User {
   documentVersionsCreated  DocumentTemplateVersion[] @relation("DocumentTemplateVersionCreatedBy")
   documentAssetsCreated    DocumentTemplateAsset[]   @relation("DocumentTemplateAssetCreatedBy")
 
+  hifzLessonsHeard        HifzLesson[]       @relation("HifzLessonHeardBy")
+  hifzLessonsVoided       HifzLesson[]       @relation("HifzLessonVoidedBy")
+  hifzParasUpdated        HifzParaStatus[]   @relation("HifzParaUpdatedBy")
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated CalendarSettings[] @relation("CalendarSettingsUpdatedBy")
 
@@ -790,6 +797,8 @@ model Tenant {
   documentTemplateVersions DocumentTemplateVersion[]
   documentTemplateAssets   DocumentTemplateAsset[]
 
+  hifzLessons      HifzLesson[]
+  hifzParaStates   HifzParaStatus[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings CalendarSettings?
 
@@ -987,6 +996,8 @@ model ClassLevel {
   sourceTemplateId String?  @map("source_template_id") @db.Uuid
   /// Deactivated instead of deleted once in use; hidden from pickers for new records.
   isActive         Boolean  @default(true) @map("is_active")
+  /// Its sections are Hifz halaqas (madrasa pack 1b, MP-15): any institute, any class.
+  tracksHifz       Boolean  @default(false) @map("tracks_hifz")
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1113,6 +1124,7 @@ model Section {
 
   promotionRowsFrom    PromotionRunStudent[] @relation("PromotionRowFromSection")
   promotionRowsTargets PromotionRunStudent[] @relation("PromotionRowTargetSection")
+  hifzLessons          HifzLesson[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -1205,6 +1217,8 @@ model Student {
   devicePeople            DevicePerson[]
   admissionApplication    AdmissionApplication?
   promotionRows           PromotionRunStudent[]
+  hifzLessons             HifzLesson[]
+  hifzParaStates          HifzParaStatus[]
   /// Madrasa pack 2a: disbursements a student received (zakat, lillah).
   fundDisbursements       FundDisbursement[]
   /// Madrasa pack 2b: seats, meal plans and meal absences.
@@ -4456,6 +4470,128 @@ model DocumentTemplateAsset {
   @@unique([tenantId, fileId, fileKind])
   @@index([tenantId, templateId])
   @@map("document_template_assets")
+}
+
+// ───────────────────────────── Hifz (madrasa pack 1b, docs/hifz.md) ─────────────────────────────
+
+/// Sabaq: the new lesson heard today; sabqi: the recent lessons; amukhta: older paras (MP-16).
+enum HifzLessonKind {
+  SABAQ
+  SABQI
+  AMUKHTA
+
+  @@map("hifz_lesson_kind")
+}
+
+/// Four fixed levels (MP-18): ভালো, মোটামুটি, দুর্বল, আবার শোনাতে হবে.
+enum HifzQuality {
+  GOOD
+  FAIR
+  WEAK
+  REPEAT
+
+  @@map("hifz_quality")
+}
+
+/// A missing row is NOT_STARTED; a row is set back to NOT_STARTED by hand (never deleted).
+enum HifzParaState {
+  NOT_STARTED
+  IN_PROGRESS
+  MEMORIZED
+
+  @@map("hifz_para_state")
+}
+
+enum HifzLessonStatus {
+  ACTIVE
+  VOID
+
+  @@map("hifz_lesson_status")
+}
+
+/// One lesson heard: a student's sabaq, sabqi or amukhta on a day, in their halaqa (a section of
+/// a class with tracks_hifz). One ACTIVE lesson per student, day and kind; voided, never deleted.
+model HifzLesson {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  tenantId         String           @map("tenant_id") @db.Uuid
+  studentId        String           @map("student_id") @db.Uuid
+  sectionId        String           @map("section_id") @db.Uuid
+  lessonDate       DateTime         @map("lesson_date") @db.Date
+  kind             HifzLessonKind
+  /// Para (juz) 1–30 and page 1–30 on the 15-line mushaf (MP-17); a NULL page is the para's
+  /// start (from) or end (to).
+  paraFrom         Int              @map("para_from") @db.SmallInt
+  pageFrom         Int?             @map("page_from") @db.SmallInt
+  paraTo           Int              @map("para_to") @db.SmallInt
+  pageTo           Int?             @map("page_to") @db.SmallInt
+  lines            Int?             @db.SmallInt
+  quality          HifzQuality
+  mistakes         Int              @default(0) @db.SmallInt
+  /// আটকা: where the student stopped and needed a prompt.
+  stumbles         Int              @default(0) @db.SmallInt
+  note             String?
+  /// A sabaq that ends its para: the para becomes MEMORIZED in the same transaction.
+  completesPara    Boolean          @default(false) @map("completes_para")
+  heardById        String           @map("heard_by_id") @db.Uuid
+  /// Optimistic concurrency: a write names the version it was based on.
+  version          Int              @default(1)
+  /// The client's id for the last accepted write, so a retried request is answered, not re-applied.
+  lastSubmissionId String           @map("last_submission_id") @db.Uuid
+  status           HifzLessonStatus @default(ACTIVE)
+  voidedAt         DateTime?        @map("voided_at") @db.Timestamptz(3)
+  voidedById       String?          @map("voided_by_id") @db.Uuid
+  voidReason       String?          @map("void_reason")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student        Student          @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  section        Section          @relation(fields: [tenantId, sectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  heardBy        User             @relation("HifzLessonHeardBy", fields: [heardById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy       User?            @relation("HifzLessonVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  completedParas HifzParaStatus[]
+
+  @@unique([tenantId, id])
+  /// So a para state can name only its own student's sabaq.
+  @@unique([tenantId, studentId, id])
+  @@unique([tenantId, studentId, lessonDate, kind], map: "hifz_lessons_one_active", where: raw("status = 'ACTIVE'::hifz_lesson_status"))
+  @@index([tenantId, sectionId, lessonDate])
+  @@index([tenantId, studentId, lessonDate(sort: Desc)])
+  @@map("hifz_lessons")
+}
+
+/// A student's para (1–30). `state` is what is shown: the further of the state set by hand
+/// (`hand_state`) and the state the live sabaq lessons give (a completing sabaq: MEMORIZED, a
+/// covering one: IN_PROGRESS). A missing row is not started; rows are never deleted.
+model HifzParaStatus {
+  id                  String         @id @default(uuid(7)) @db.Uuid
+  tenantId            String         @map("tenant_id") @db.Uuid
+  studentId           String         @map("student_id") @db.Uuid
+  para                Int            @db.SmallInt
+  state               HifzParaState
+  /// Set exactly when MEMORIZED.
+  memorizedOn         DateTime?      @map("memorized_on") @db.Date
+  /// Marked weak by hand (a weak revision also shows the para weak, computed).
+  weak                Boolean        @default(false)
+  /// The state set by hand (a student who joined with paras memorised, a correction); NULL: never.
+  handState           HifzParaState? @map("hand_state")
+  /// Set exactly when the hand state is MEMORIZED.
+  handMemorizedOn     DateTime?      @map("hand_memorized_on") @db.Date
+  /// The sabaq that memorised it, when the shown MEMORIZED comes from the lessons (not by hand).
+  completedByLessonId String?        @map("completed_by_lesson_id") @db.Uuid
+  updatedById         String         @map("updated_by_id") @db.Uuid
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant            Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student           Student     @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  completedByLesson HifzLesson? @relation(fields: [tenantId, studentId, completedByLessonId], references: [tenantId, studentId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy         User        @relation("HifzParaUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, studentId, para])
+  @@index([tenantId, completedByLessonId])
+  @@map("hifz_para_status")
 }
 
 // Madrasa pack 1c: Hijri dates (docs/calendar.md)

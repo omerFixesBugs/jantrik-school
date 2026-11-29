@@ -26,6 +26,7 @@ import { ZodValidationPipe } from './common/zod.js';
 import { validateEnv, type Env } from './config/env.js';
 import { DonationsModule } from './donations/donations.module.js';
 import { HealthModule } from './health/health.module.js';
+import { HifzModule } from './hifz/hifz.module.js';
 import { ImportsModule } from './imports/imports.module.js';
 import { InstituteProfileModule } from './institute/institute-profile.module.js';
 import { MeModule } from './me/me.module.js';
@@ -88,6 +89,7 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     PaymentsModule,
     ExamsModule,
     PromotionModule,
+    HifzModule,
     DonationsModule,
     BoardingModule,
     NoticesModule,
