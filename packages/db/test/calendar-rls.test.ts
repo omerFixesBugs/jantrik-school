@@ -124,5 +124,12 @@ describe('calendar settings (madrasa pack 1c)', () => {
     await expect(app.$executeRaw`UPDATE institute_types SET show_hijri = true`).rejects.toThrow(
       /permission denied/,
     );
+    // Provisioning writes no row: a new madrasa shows the Hijri date from its type (no backfill).
+    const madrasa = await createTenant(app, { instituteTypeKey: 'QAWMI' });
+    expect(await withTenant(app, madrasa.id, (tx) => tx.calendarSettings.findMany())).toEqual([]);
+    const tenant = await withTenant(app, madrasa.id, (tx) =>
+      tx.tenant.findFirstOrThrow({ select: { instituteType: { select: { showHijri: true } } } }),
+    );
+    expect(tenant.instituteType.showHijri).toBe(true);
   });
 });
