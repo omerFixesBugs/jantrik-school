@@ -2423,7 +2423,8 @@ Decided alone (night run 29 Nov 2026), for the owner to confirm:
 - **P9b-x1. The TC locks the student's row `FOR NO KEY UPDATE`**, not `FOR UPDATE` as the plan
   wrote: a fee payment holding the fee locks inserts rows that point at the student (a key-share
   check), which `FOR UPDATE` would block while the TC waits for those fee locks, a deadlock. Two
-  TCs, a TC and an ID card issue, or a TC and a leave still take turns on the row.
+  TCs, a TC and an ID card issue, or a TC and a leave still take turns on the row. A test runs a
+  TC and a counter payment at once four times: with `FOR UPDATE` it deadlocks (409 `BUSY`).
 - **P9b-x2. `FeeBalanceReader.owedToday` takes the counter's fee locks** (the tenant's shared, then
   the student's) and keeps them to the end of the TC's transaction, so no payment, void or waiver
   changes the balance between the check and the commit. It reads whether FEES is on in the
@@ -2465,9 +2466,12 @@ Decided alone (night run 29 Nov 2026), for the owner to confirm:
   422 `KIND_MISMATCH`.
 - **P9b-x14. Audit:** a TC's issue row adds `duesOverridden` and `balancePaisa` (never the reason's
   text, never the code); a testimonial's adds the exam's name and year.
-- **P9b-x15. The Playwright spec admits a student of its own** at the Bangla school (class 9, so
-  the school's fees give dues and no other spec's students change), with one browser sign-in
-  (password) and one API token for the owner, as P9a's spec.
+- **P9b-x15. The Playwright spec uses a seeded student, Rafi Ahmed (9 ক), and puts him back:**
+  the seed admits its students at the year's start, so the suite's fixed day decides his dues; a
+  student admitted during the run is admitted by the real clock, after that day, and owes nothing
+  (the spec would depend on the real date). Afterwards he comes back (P5's return) and both papers
+  are revoked, also before a retry. One browser sign-in (password) and one API token for the
+  owner, as P9a's spec.
 
 Open for the owner:
 

@@ -4,19 +4,20 @@ import {
   type DocumentTemplateItem,
   type IssuedDocumentPage,
   type PublicVerification,
-  type SetupClassLevel,
   type TcCheck,
 } from '@jantrik/shared';
 import { API_URL, DEMO, api, apiLogin, passwordLogin } from './helpers';
 import { findLayoutProblems } from './layout-check';
 
 // Transfer certificates and testimonials (sprint 1 P9b, Task 15), in Bangla, at the Bangla school
-// (its own TC and testimonial presets, drafts). A student of its own is admitted for this run
-// (class 9, so the institute's fees give them dues; nobody else's numbers change): the owner
-// issues the TC from the student page; the dues step shows the balance in Bangla digits and
-// refuses to go on without a reason; with one, the TC prints with its ASCII serial and the QR,
-// which verifies; the student page shows them as left. A testimonial typed with Bangla digits
-// prints the GPA as ৫.০০. One browser sign-in (password) and one API token for the owner.
+// (its own TC and testimonial presets, drafts), with Rafi Ahmed (9 ক), a seeded student who owes
+// this year's fees (the seed admits its students at the year's start, so the suite's fixed day
+// decides the dues, never the real clock). The owner issues the TC from the student page; the
+// dues step shows the balance in Bangla digits and refuses to go on without a reason; with one,
+// the TC prints with its ASCII serial and the QR, which verifies; the student page shows him as
+// left. A testimonial typed with Bangla digits prints the GPA as ৫.০০. Afterwards Rafi comes back
+// (P5's return) and both papers are revoked, so the specs after this one find him as seeded. One
+// browser sign-in (password) and one API token for the owner.
 
 async function expectClean(page: Page, where: string) {
   await page.waitForLoadState('networkidle');
@@ -24,8 +25,7 @@ async function expectClean(page: Page, where: string) {
   expect(problems, `${where}: ${JSON.stringify(problems, null, 1)}`).toEqual([]);
 }
 
-/** A mobile no other run has (the guardian of this run's student). */
-const phone = () => `0179${String(Date.now()).slice(-7)}`;
+const RAFI = 'SHS-2026-0004';
 
 test('the owner issues a TC with dues and a testimonial, and prints them', async ({ browser }) => {
   test.setTimeout(180_000);
@@ -42,21 +42,26 @@ test('the owner issues a TC with dues and a testimonial, and prints them', async
     }
   }
 
-  // This run's student: class 9, admitted today (the tuition and the admission fee fall due).
-  const me = await api<{ academicYear: { id: string } }>(token, '/me/context');
-  const nine = (await api<SetupClassLevel[]>(token, '/setup/class-levels')).find(
-    (c) => c.code === 'CLASS_9',
-  )!;
-  const student = await api<{ id: string; studentCode: string }>(token, '/students', {
-    method: 'POST',
-    json: {
-      nameBn: 'ছাড়পত্র পরীক্ষার্থী',
-      nameEn: 'Leaving Test',
-      guardians: [{ phone: phone(), relation: 'FATHER', isPrimary: true, nameBn: 'অভিভাবক' }],
-      enrolment: { academicYearId: me.academicYear.id, classLevelId: nine.id },
-    },
-  });
+  const student = (await api<{ items: { id: string }[] }>(token, `/students?q=${RAFI}`)).items[0]!;
+  /** Rafi as seeded: back if he left, and no live TC or testimonial (this run's or a retry's). */
+  const restore = async () => {
+    const profile = await api<{ status: string }>(token, `/students/${student.id}`);
+    if (profile.status !== 'ACTIVE') {
+      await api(token, `/students/${student.id}/return`, { method: 'POST' });
+    }
+    const docs = await api<IssuedDocumentPage>(token, `/documents/issued?studentId=${student.id}`);
+    for (const d of docs.items) {
+      if ((d.kind === 'TC' || d.kind === 'TESTIMONIAL') && !d.revokedAt) {
+        await api(token, `/documents/issued/${d.id}/revoke`, {
+          method: 'POST',
+          json: { reason: 'CANCELLED' },
+        });
+      }
+    }
+  };
+  await restore();
   const check = await api<TcCheck>(token, `/documents/tc/check?studentId=${student.id}`);
+  expect(check.student.status).toBe('ACTIVE');
   expect(check.balance?.paisa ?? 0).toBeGreaterThan(0);
   const owed = check.balance!.paisa;
 
@@ -168,5 +173,6 @@ test('the owner issues a TC with dues and a testimonial, and prints them', async
     expect(after.items[0]!.printCount).toBe(listed.items[0]!.printCount + 1);
   } finally {
     await context.close();
+    await restore();
   }
 });
