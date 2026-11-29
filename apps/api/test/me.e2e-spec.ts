@@ -1,4 +1,4 @@
-import { withContext } from '@jantrik/db';
+import { withContext, withTenant } from '@jantrik/db';
 import type { MeContext } from '@jantrik/shared';
 import { provisionTenant } from '@jantrik/db';
 import {
@@ -43,6 +43,25 @@ describe('/me and tenant-switch safety', () => {
       startDate: `${year}-01-01`,
       endDate: `${year}-12-31`,
     });
+  });
+
+  it('GET /me/context fills a label key the institute has no row for from its type (review #47)', async () => {
+    // An institute made before a label key existed (the `subject` key, madrasa pack 1a) has no
+    // row for it: the context gives its type's template word, never the screen's English one.
+    const t = await createTenant(h, { modules: ['ATTENDANCE'] });
+    await withTenant(h.prisma, t.id, async (tx) => {
+      await tx.tenantLabel.deleteMany({ where: { key: 'subject' } });
+      await tx.tenantLabel.update({
+        where: { tenantId_key: { tenantId: t.id, key: 'section' } },
+        data: { valueBn: 'দল', valueEn: 'Group' },
+      });
+    });
+    const login = await otpLogin(h, (await addMember(h, t.id, { roles: ['ADMIN'] })).phone);
+    const ctx = (await http(h).get('/me/context').set(bearer(login.accessToken)).expect(200))
+      .body as MeContext;
+    expect(ctx.labels['subject']).toEqual({ bn: 'বিষয়', en: 'Subject' });
+    // The institute's own word still wins over its type's.
+    expect(ctx.labels['section']).toEqual({ bn: 'দল', en: 'Group' });
   });
 
   it('GET /me/context for a coaching centre says "Batch"', async () => {
