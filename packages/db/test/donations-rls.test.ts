@@ -521,6 +521,39 @@ describe('donations: RLS, grants and fund separation', () => {
     );
   });
 
+  // Review round 2 of #54 (nit 3): the database refuses the same invisible names as the API.
+  it('Hangul fillers, the blank Braille pattern and tag characters are no name, in the database too', async () => {
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.zakat, 10_000));
+    const cp = (...points: number[]) => String.fromCodePoint(...points);
+    const pay = (name: string) =>
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
+          INSERT INTO fund_disbursements (id, tenant_id, fund_id, amount_paisa, paid_on, purpose,
+            beneficiary_name, recorded_by_id, client_request_id, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.zakat}::uuid, 100, ${today()}::date,
+            'বই', ${name}, ${s.userId}::uuid, gen_random_uuid(), now())`,
+      );
+    for (const name of [
+      cp(0x3164),
+      cp(0x115f, 0x1160),
+      cp(0xffa0),
+      cp(0x2800),
+      `a${cp(0xe0041)}b`,
+      `a${cp(0xe0001)}`,
+      '½',
+    ]) {
+      await expect(pay(name), JSON.stringify(name)).rejects.toThrow(
+        /fund_disbursements_beneficiary_name/,
+      );
+    }
+    await pay('한국어 이름');
+  });
+
   // Review round 1 of #54 (nit 5): rules the database keeps for any caller, not only the API.
   it('a closed fund takes no donation, payment out or transfer, also through raw SQL', async () => {
     const s = await donationsInstitute(app);

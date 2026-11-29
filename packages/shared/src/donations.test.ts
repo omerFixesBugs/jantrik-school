@@ -222,3 +222,24 @@ describe('statement bounds', () => {
     }
   });
 });
+
+// Review round 2 of #54 (nit 3): letters that show nothing, tag characters, and a name that is
+// only a fraction.
+describe('names are visible (round 2)', () => {
+  const cp = (...points: number[]) => String.fromCodePoint(...points);
+  it('Hangul fillers, the blank Braille pattern and tag characters are refused', () => {
+    for (const point of [0x115f, 0x1160, 0x3164, 0xffa0, 0x2800, 0xe0001, 0xe0041, 0xe007f]) {
+      expect(hasUnsafeText(`a${cp(point)}b`), point.toString(16)).toBe(true);
+    }
+    expect(hasUnsafeText('한국어 이름')).toBe(false);
+  });
+
+  it('a name needs a letter or a decimal digit: a fraction alone is not a name', () => {
+    expect(hasLetterOrDigit('½')).toBe(false);
+    expect(hasLetterOrDigit('²')).toBe(false);
+    expect(hasLetterOrDigit('১২')).toBe(true);
+    expect(hasLetterOrDigit('12')).toBe(true);
+    expect(donorSchema.safeParse({ name: '½' }).success).toBe(false);
+    expect(donorSchema.safeParse({ name: cp(0x3164) }).success).toBe(false);
+  });
+});
