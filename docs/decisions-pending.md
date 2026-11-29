@@ -2463,3 +2463,67 @@ PR 1c builds MP-24 to MP-28 above ([calendar.md](calendar.md)). These came up wh
 - **MH-9. One Hijri date per Gregorian day.** The Hijri day traditionally starts at Maghrib
   (sunset), so after sunset it is already the next Hijri date. The app maps each Gregorian day to one
   Hijri date, as newspaper mastheads do, and never changes it at sunset.
+
+## Madrasa pack, phase 2: donations and boarding (night run 2026-11-29)
+
+The plan is [plans/sprint-2-madrasa-phase-2.md](plans/sprint-2-madrasa-phase-2.md) (PR 2a builds
+donations; 2b, boarding, follows after the reviews). Money: Tier C, only the owner merges. **Each
+decision below is decided alone (night run 29 Nov 2026), for the owner to confirm.** The plan's
+table gives the reasons.
+
+**Donations (2a):**
+
+- **MD-1.** A module key `DONATIONS`, switched on by the platform (HIFZ's pattern); no backfill.
+- **MD-2.** Free until the S3 billing change (`UNPRICED_MODULES`; no price column, no invoice line).
+- **MD-3.** Fund kinds: ZAKAT, LILLAH, SADAQAH, GENERAL, CONSTRUCTION, HIDES, OTHER.
+- **MD-4.** ZAKAT and LILLAH are always restricted (a CHECK); any other fund may be made
+  restricted; a restriction is never lifted, by anyone (a trigger, also for the owner role).
+- **MD-5.** The usual funds: যাকাত তহবিল (Z), লিল্লাহ তহবিল (L), সাধারণ দান (G), made by one
+  button when missing; other funds (Qurbani hides, construction) are added by the institute.
+- **MD-6.** A receipt prefix per fund (1–4 capital letters), unique per institute, never changed.
+- **MD-7.** Receipt numbers per fund and calendar year (`Z-2026-000012`), gap-free.
+- **MD-8.** Donors stand alone (name, optional phone, address, note), never deleted; anonymous
+  donations have no donor.
+- **MD-9.** Receipts show the donor's name, never the phone; accountants see donor phones masked
+  and search only by a whole number.
+- **MD-10.** No back-dating: entries are dated the day they are recorded.
+- **MD-11.** No donor SMS in 2a.
+- **MD-12.** A restricted fund's disbursement needs a beneficiary (a student or a typed name).
+- **MD-13.** No fund ever goes below zero (disbursements, transfers out, voids of donations and of
+  transfers in); a bounced donation already spent is covered first by a transfer into the fund.
+- **MD-14.** Transfers may be voided; into a restricted fund only while it stays at or above zero.
+- **MD-15.** Roles: OWNER/ADMIN set up, edit donors, void, disburse, transfer; ACCOUNTANT records
+  donations, creates donors, prints, reads reports; TEACHER and GUARDIAN have no route.
+- **MD-16.** The donations closing is its own report; the fees closing is unchanged.
+- **MD-17.** A bKash/Nagad TrxID counts once among live donations; other references may repeat.
+- **MD-18.** Deactivated funds take no new entry; their balance and statement stay visible.
+- **MD-19.** No voucher numbers for disbursements in 2a.
+- **MD-20.** Paying a poor student's fees from a fund stays manual (a concession plus a
+  disbursement); in-kind gifts are recorded when sold.
+- **MD-21.** The demo madrasa gets DONATIONS, an accountant (`01331000003`) and a month of entries.
+- **MD-22.** One balance definition, the SQL function `donation_fund_balance`, for the triggers and
+  every API figure.
+- **MD-23.** Statements by date range; the opening balance is everything live before `from`.
+- **MD-24.** The plan and the build in one run, as the owner's brief asks (CLAUDE.md wants approval
+  first): the PR stays a draft and only the owner merges (Tier C).
+
+**Boarding (2b, planned, not built yet):**
+
+- **MB-1.** Boarding is built although CLAUDE.md puts hostel outside the MVP, because the owner
+  asked for it; kept light (seats, meal plans, monthly charges, meal absences).
+- **MB-2.** A module key `BOARDING`, free until the S3 billing change.
+- **MB-3.** One live seat per student; a room change ends one allotment and starts the next.
+- **MB-4.** Overlap and capacity by triggers under the room's row lock (no new extension).
+- **MB-5.** Meal plans as data (breakfast, lunch, dinner, sehri, iftar); one live membership.
+- **MB-6.** Rooms: capacity, optional building and floor; no gender column in 2b.
+- **MB-7.** Ending a seat cancels later untouched boarding dues through the fees service; an end
+  over a due with a live payment is refused (409).
+- **MB-8.** No proration: the full month when the seat is held on the due date.
+- **MB-9.** Boarding amounts per class level, as every fee head.
+- **MB-10.** Meal absences are for counts only; a mistaken one may be deleted.
+- **MB-11.** Lillah boarding = a FREE_FULL concession plus a lillah disbursement; nothing automatic.
+- **MB-12.** A fee head's audience never changes once created.
+- **MB-13.** No superintendent role: OWNER/ADMIN manage boarding; ACCOUNTANT reads.
+- **MB-14.** Audiences (BOARDERS, MEAL_PLAN) are MONTHLY heads only.
+- **MB-15.** BOARDING off → no boarding dues are generated; generated ones stay.
+- **MB-16.** The kitchen count = plan members with a seat that day, minus absences.
