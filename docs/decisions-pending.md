@@ -2433,6 +2433,65 @@ and English band names refuse the bidi marks, separators and the byte order mark
 joiners; merit ties with missing rolls share their place (a bug on main); the new-exam form waits
 for the grading schemes; the DIVISION report card's footer spans its two last columns.
 
+### Madrasa pack 1b: the Hifz tracker (night run 2026-11-29)
+
+Built from the plan's PR 1b section (MP-14 to MP-23 above). Where the plan left a choice open,
+each of these was **decided alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-33. A para can be set back to "not started".** `hifz_para_state` has NOT_STARTED as well as
+  IN_PROGRESS and MEMORIZED (the plan had two): rows are never deleted (no DELETE grant), so a
+  correction needs a state for "not started". A missing row still means not started.
+- **MP-34. A para keeps its hand state apart from the one shown** (changed in review round 1,
+  below): `hand_state` / `hand_memorized_on` hold what was set by hand, and the shown state is the
+  further of that and what the live sabaq lessons give (a completing sabaq: MEMORIZED, named in
+  `completed_by_lesson_id`; a covering one: IN_PROGRESS). So a fixed or voided sabaq takes back
+  only what it gave, and a hand state is never lost. "Completes the para" means the sabaq's last
+  para (`para_to`).
+- **MP-35. A sabaq names both pages** (the API and a CHECK); sabqi and amukhta may be whole paras
+  (no pages).
+- **MP-36. Weak** is a hand mark or a last revision (sabqi or amukhta) heard WEAK or "hear again",
+  computed, so hearing the para well clears it. The overview looks at the last 90 days of
+  revisions; the student's page at all of them.
+- **MP-37. Lessons may be written on weekly off days and holidays** (many Hifz madrasas hear every
+  day); the pace still counts working days only. The edit window, weekly off days and holidays are
+  the attendance settings' (their defaults when ATTENDANCE is off).
+- **MP-38. Pace and projection:** 20 pages a para and 15 lines a page (verify with a Hafizia), the
+  last 28 days from the first sabaq, the projection as a month in calendar days, none past 20
+  years.
+- **MP-39. A module that is off answers 403**, as the module guard does for every module (the plan
+  said 422 `MODULE_DISABLED`, which only the documents presets use).
+- **MP-40. HIFZ is shown as "free for now"** on the platform's institute page (`UNPRICED_MODULES`);
+  no price column, invoice line kind or plan field until the S3 billing change (MP-14). The
+  billing test pins that an institute with HIFZ on gets no HIFZ line.
+- **MP-41. The ustad's day needs the server to open.** Drafts are kept on the phone, counted on the
+  connection screen and sent when the day opens again or the connection is back; unlike the
+  attendance register, the day does not open from its draft alone.
+- **MP-42. The class dialog shows the Hifz switch only while HIFZ is on** (module data, not the
+  institute type); the API accepts `tracksHifz` on any class at any time.
+- **MP-43. Demo:** five Hifz students in the madrasa's halaqa (three new, guardians
+  `01831000113`–`01831000115`) and 15 working days of lessons; Playwright signs in as the ustad
+  (`01331000002`) and Anas's father (`01831000111`), phones no other spec uses.
+
+### Madrasa pack 1b after the review (round 1)
+
+Review round 1 of #53 found no must-fix, four should-fix bugs (a stale day on the ustad's phone,
+a sabaq's IN_PROGRESS that a fix or void never took back, a computed "weak" made permanent by the
+para dialog, a prefill that stayed in a finished para) and seven nits (a lock-order deadlock
+through the foreign-key check, racing copies of one save, an unaudited new para row, a voided
+retry shown heard, a page count, the para row's key without the student, a test that never
+voided); all are fixed on the same branch, each test first. Choices that were new, **each decided
+alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-44. The shown para state is the further of the hand state and the lessons** (MP-34 as
+  changed): NOT_STARTED < IN_PROGRESS < MEMORIZED. A hand NOT_STARTED therefore gives way to a
+  live sabaq covering the para; the way to undo a lesson's effect is to fix or void the lesson.
+- **MP-45. After para 30 the sabaq prefill offers nothing** (the plain form, para 1 page 1), and a
+  para counts as finished for the prefill from page 20 on or after a completing sabaq.
+- **MP-46. A "today" day left open checks the server's today** on return to the tab and every 5
+  minutes, and loads the new day once it has passed (it stops writing to the old one first).
+- **MP-47. The phone remembers its last 5 unanswered submission ids per lesson** (also in the
+  draft) to tell its own lost save from someone else's change, as the marks drafts do.
+
 ### Madrasa pack 1c: Hijri dates (night run 2026-11-29)
 
 PR 1c builds MP-24 to MP-28 above ([calendar.md](calendar.md)). These came up while building it;
@@ -2463,6 +2522,26 @@ PR 1c builds MP-24 to MP-28 above ([calendar.md](calendar.md)). These came up wh
 - **MH-9. One Hijri date per Gregorian day.** The Hijri day traditionally starts at Maghrib
   (sunset), so after sunset it is already the next Hijri date. The app maps each Gregorian day to one
   Hijri date, as newspaper mastheads do, and never changes it at sunset.
+
+## Seeding after a merge: `pnpm db:prepare` (night run 29 Nov 2026)
+
+Decided alone (night run 29 Nov 2026), for the owner to confirm:
+
+- **The root `db:seed` and `db:reset` rebuild first, not `pnpm install`.** Both run
+  `pnpm db:prepare` (turbo builds `@jantrik/shared`, cached when nothing changed, then
+  `prisma generate`). There is no root `postinstall`: the Docker image runs `pnpm install` with
+  only the package manifests copied, so a build there would fail, and a merge without a reinstall
+  would still leave stale builds. To change: add a `postinstall` and make the Dockerfile install
+  with `--ignore-scripts`.
+- **`pnpm platform:admin` builds the db package first** (it runs `dist/`). Checked that a password
+  piped to `--password-stdin` still reaches the CLI whole. Production is unchanged: it runs
+  `node dist/cli/main.js` in the migrate image. To change: drop the `turbo run build` prefix.
+- **`db:seed` does not apply migrations.** After a merge that adds migrations, `pnpm db:deploy`
+  (or `pnpm db:reset`) is still needed before `pnpm db:seed`. To change: add `pnpm db:deploy` to
+  the root `db:seed`.
+- **The package scripts stay raw** (`pnpm --filter @jantrik/db db:seed`): the e2e setup calls it
+  after `pnpm build`. CI's backup job calls the root `pnpm db:seed`, so it now runs the prepare
+  step too (a few seconds).
 
 ## Madrasa pack, phase 2: donations and boarding (night run 2026-11-29)
 

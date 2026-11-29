@@ -47,6 +47,8 @@ interface SubjectDef extends NamePair {
 
 interface ClassLevelDef extends NamePair {
   subjects: SubjectDef[];
+  /** Its sections are Hifz halaqas (madrasa pack 1b, MP-15). */
+  tracksHifz?: boolean;
 }
 
 interface InstituteTypeDef {
@@ -350,6 +352,8 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
     bn: 'হিফযুল কুরআন',
     en: 'Hifzul Quran',
     ar: 'حفظ القرآن الكريم',
+    // Its sections are the Hifz halaqas (the Hifz tracker, madrasa pack 1b).
+    tracksHifz: true,
     subjects: [
       oral('HIFZ', 'হিফয', 'Hifz', 'الحفظ'),
       oral('TAJWEED', 'তাজবীদ', 'Tajweed', 'التجويد'),
@@ -680,7 +684,13 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
     }
 
     for (const [order, c] of def.classLevels.entries()) {
-      const data = { nameBn: c.bn, nameEn: c.en, nameAr: c.ar ?? null, sortOrder: order };
+      const data = {
+        nameBn: c.bn,
+        nameEn: c.en,
+        nameAr: c.ar ?? null,
+        sortOrder: order,
+        tracksHifz: c.tracksHifz ?? false,
+      };
       const level = await owner.templateClassLevel.upsert({
         where: { instituteTypeId_code: { instituteTypeId, code: c.code } },
         create: { instituteTypeId, code: c.code, ...data },

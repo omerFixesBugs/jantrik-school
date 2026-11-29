@@ -1450,6 +1450,44 @@ No new table, so no new RLS; three migrations change existing ones (band `202611
 - `provisionTenant()` copies the new columns. Tests: `packages/db/test/madrasa-qawmi.test.ts` (the
   QAWMI template, the CHECKs as the app role and the owner), `institute-type-scan.test.ts`.
 
+### Madrasa pack 1b: the Hifz tracker (docs/hifz.md)
+
+Three migrations (band `202611291100xx`):
+
+- `20261129110000_module_key_hifz`: `module_key` + `HIFZ`, alone. No backfill: a missing row is
+  "off", and `platform_set_module` upserts it.
+- `20261129110100_hifz`: `class_levels.tracks_hifz` and `template_class_levels.tracks_hifz`
+  (boolean, default false; the QAWMI template's HIFZ class is true; provisioning copies it; table
+  grants cover the column, `jantrik_admission`'s column grants on `class_levels` do not). Enums
+  `hifz_lesson_kind`, `hifz_quality`, `hifz_para_state` (NOT_STARTED, IN_PROGRESS, MEMORIZED),
+  `hifz_lesson_status`. Two tenant tables, both forced RLS with the wrapped `tenant_isolation`
+  policy, composite `ON UPDATE RESTRICT` keys and indexes leading with `tenant_id`, **no DELETE**:
+  - **`hifz_lessons`:** student, section, `lesson_date`, kind, `para_from`/`page_from`,
+    `para_to`/`page_to`, lines, quality, mistakes, stumbles, note, `completes_para`, `heard_by_id`,
+    `version`, `last_submission_id`, `status` and the void fields. **One ACTIVE lesson per student,
+    day and kind** (partial unique `hifz_lessons_one_active`). Grants SELECT, INSERT and UPDATE of
+    the lesson's fields, version, submission, status and void fields only: its student, section,
+    day and kind never change. CHECKs: paras 1–30, pages 1–30, the span in order (`(para,
+coalesce(page, 0)) <= (para, coalesce(page, 99))`), lines 1–600, counts 0–99, a note of 1–300
+    characters, a sabaq of at most two paras with both pages, `completes_para` only on a sabaq,
+    version ≥ 1, and the void fields set exactly when VOID (a reason of 3–300 characters).
+  - **`hifz_para_status`:** one row per student and para (unique): the shown `state` and
+    `memorized_on` (set exactly when MEMORIZED), `weak` (the hand mark), the state set by hand
+    (`hand_state`, NULL when never; `hand_memorized_on` exactly when it is MEMORIZED), and
+    `completed_by_lesson_id` (the completing sabaq when the shown MEMORIZED comes from the
+    lessons; only on a MEMORIZED row, never beside a hand MEMORIZED), `updated_by_id`. The sabaq's
+    key is `(tenant_id, student_id, completed_by_lesson_id)` against `hifz_lessons (tenant_id,
+student_id, id)`, so a para names only its own student's sabaq. Grants SELECT, INSERT and
+    UPDATE of the state columns only. The API locks lessons `FOR NO KEY UPDATE` (the key check
+    takes `FOR KEY SHARE`).
+- `20261129110200_platform_module_hifz`: `platform_set_module` (CREATE OR REPLACE as
+  `jantrik_platform`, same signature and grants) accepts HIFZ. The billing SQL is unchanged, so
+  HIFZ is never invoiced (MP-14; backlog.md).
+- Tests: `packages/db/test/hifz-rls.test.ts` (two institutes, every grant, no DELETE, the live
+  lesson index, the composite keys, the CHECKs), the table list in `schema-safety.test.ts`, the
+  HIFZ switch on an institute without a row (`platform-institutes.test.ts`) and an invoice without
+  a HIFZ line (`platform-billing.test.ts`).
+
 ### Devices (step 11)
 
 Rules: [devices.md](devices.md). ZKTeco attendance devices. Five tenant tables (forced RLS,

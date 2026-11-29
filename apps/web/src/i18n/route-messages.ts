@@ -58,6 +58,9 @@ export const ROUTE_MESSAGES = {
     'fees.guardian.submissions.status',
     'fees.guardian.summary',
     'guardian',
+    'hifz.common',
+    'hifz.dashboard',
+    'hifz.guardian',
     'notices.board',
     'notices.broadcasts.dashboard',
     'reports',
@@ -116,8 +119,14 @@ export const ROUTE_MESSAGES = {
     'exams.print',
     'fees.common',
     'fees.guardian',
+    'hifz.common',
+    'hifz.guardian',
+    'hifz.report',
     'setup',
   ],
+
+  /** The Hifz tracker (madrasa pack 1b): the ustad's day, a student's paras, the overview. */
+  hifz: ['hifz', 'setup'],
 
   /**
    * Donations (madrasa pack 2a): funds, receipts, statements, the closing; the fee screens' money

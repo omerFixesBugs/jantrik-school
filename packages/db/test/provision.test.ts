@@ -50,6 +50,7 @@ describe('provisionTenant copies the institute type template', () => {
       'DONATIONS',
       'EXAMS',
       'FEES',
+      'HIFZ',
     ]);
     expect(
       modules

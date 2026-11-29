@@ -18,7 +18,7 @@ cp .env.example .env            # Windows PowerShell: Copy-Item .env.example .en
 docker compose up -d --wait     # start Postgres 16 + Redis; first start creates DB roles + databases
 pnpm db:generate                # generate the Prisma client
 pnpm db:deploy                  # apply migrations (tables, RLS, grants)
-pnpm db:seed                    # institute types, templates, GPA scheme + 2 demo tenants
+pnpm db:seed                    # institute types, templates, GPA scheme + 2 demo tenants (builds first)
 pnpm dev                        # start web + api (and watch shared packages)
 ```
 
@@ -60,8 +60,9 @@ All commands run from the repo root.
 | `pnpm db:generate`       | Regenerate the Prisma client after editing `schema.prisma`                                                   |
 | `pnpm db:migrate`        | Create + apply a dev migration (`prisma migrate dev`)                                                        |
 | `pnpm db:deploy`         | Apply pending migrations (production/CI)                                                                     |
-| `pnpm db:seed`           | Seed templates + demo tenants (idempotent)                                                                   |
-| `pnpm db:reset`          | Drop the local dev database, re-migrate and re-seed (see below)                                              |
+| `pnpm db:prepare`        | Build `@jantrik/shared` (turbo-cached) and regenerate the Prisma client: what the seed needs                 |
+| `pnpm db:seed`           | `db:prepare`, then seed templates + demo tenants (idempotent)                                                |
+| `pnpm db:reset`          | `db:prepare`, then drop the local dev database, re-migrate and re-seed (see below)                           |
 | `pnpm db:studio`         | Open Prisma Studio                                                                                           |
 | `pnpm device:sim`        | A simulated ZKTeco device against the receiver on :4080 (`--help`; [docs/devices.md](docs/devices.md))       |
 | `docker compose up -d`   | Start Postgres + Redis                                                                                       |
@@ -80,6 +81,14 @@ in again afterwards. It refuses to run unless all of these hold:
   by their test setups.
 
 `pnpm db:reset --dry-run` runs the same checks and prints the steps without changing anything.
+
+**After a merge or a pull** there is nothing to rebuild by hand: `pnpm db:seed` and `pnpm db:reset`
+first run `pnpm db:prepare`, which builds `@jantrik/shared` (the seed imports its `dist/`; turbo
+skips the build when nothing changed) and regenerates the Prisma client. `pnpm platform:admin`
+builds the db package first in the same way. The package scripts (`pnpm --filter @jantrik/db
+db:seed`) skip this step; the e2e setup uses them after `pnpm build`. Install does not build
+(no `postinstall`): the Docker image installs from the manifests alone, before the sources are
+copied.
 
 Run a command in a single package with a filter, e.g. `pnpm --filter @jantrik/api test`.
 
