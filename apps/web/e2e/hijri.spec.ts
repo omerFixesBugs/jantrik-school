@@ -65,6 +65,10 @@ test.describe.serial('Hijri dates', () => {
       'aria-checked',
       'true',
     );
+    // The help is the day choice's description, so a screen reader reads it with the choice.
+    await expect(
+      page.getByRole('radiogroup', { name: 'চাঁদ দেখা অনুযায়ী দিন' }),
+    ).toHaveAccessibleDescription(/আপনার এলাকার ঘোষণার সঙ্গে না মিললে/);
     const preview = page.getByTestId('hijri-preview-date');
     await expect(preview).toHaveText(hijri(0, 'bn'));
     await expectClean(page, 'calendar settings 390');
