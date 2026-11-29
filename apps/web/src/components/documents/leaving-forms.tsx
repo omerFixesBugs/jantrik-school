@@ -4,7 +4,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   CHOSEN_REVOKE_REASONS,
   LEAVE_STATUSES,
-  TC_DUES_REASON_MIN,
+  foldText,
+  tcDuesReasonOk,
+  tcDuesReview,
   formatCount,
   formatDate,
   formatIdentifier,
@@ -26,7 +28,7 @@ import { ChevronLeftIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -238,6 +240,10 @@ export function TcWizard() {
     queryKey: [...documentKeys.all(tenantId), 'tc-check', studentId],
     queryFn: () => client.api<TcCheck>(`/documents/tc/check?studentId=${studentId}`),
     enabled: !!tenantId && !!studentId,
+    // The dues the person answers stay put: refetched only after a DUES_CHANGED (item 2).
+    staleTime: Infinity,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
   });
   const [paper, setPaper] = useState<IssuedDocumentPrint | null>(null);
   const c = check.data;
@@ -377,6 +383,11 @@ function TcSteps({
   const [revokeReason, setRevokeReason] = useState<string>('WRONG_DATA');
   const [revokeNote, setRevokeNote] = useState('');
   const [duesNotice, setDuesNotice] = useState<string | null>(null);
+  /**
+   * The balance the person saw and went on with on the dues step, and the only one the TC sends
+   * (review round 1 of #57, item 2): a refetch that moves the balance shows the step again.
+   */
+  const [acknowledged, setAcknowledged] = useState<number | undefined>(undefined);
 
   const steps: TcStep[] = [
     ...(active ? (['leaving'] as const) : []),
@@ -384,24 +395,55 @@ function TcSteps({
     ...(c.balance ? (['dues'] as const) : []),
     'preview',
   ];
-  const at = steps.indexOf(step);
-  const go = (delta: 1 | -1) => setStep(steps[at + delta] ?? step);
+  const review = tcDuesReview(c.balance, acknowledged);
+  const shown: TcStep = review === 'CHANGED' ? 'dues' : step;
+  const at = steps.indexOf(shown);
+  const go = (delta: 1 | -1) => {
+    if (shown === 'dues' && delta === 1) {
+      setAcknowledged(c.balance?.paisa);
+      setDuesNotice(null);
+    }
+    setStep(steps[at + delta] ?? shown);
+  };
 
   const balance = c.balance?.paisa ?? null;
-  const duesOk =
-    balance === null || balance === 0 || duesReason.trim().length >= TC_DUES_REASON_MIN;
+  const duesOk = tcDuesReasonOk(balance, duesReason);
+  const ready = (review === 'NONE' || review === 'OK') && duesOk;
+  const notice = review === 'CHANGED' ? t('tc.duesChanged') : duesNotice;
 
-  const details: TcDetails = {
-    leftOn: active ? leftOn || null : c.student.leftOn,
-    leaveStatus: active ? status : (c.student.status as LeaveStatus),
-    leaveReason: active ? reason.trim() || null : c.student.leaveReason,
-    conduct: conduct.trim(),
-    lastClass: lastClass.trim(),
-    lastExam: lastExam.trim() || null,
-    remarks: remarks.trim() || null,
-    balancePaisa: balance,
-    duesReason: balance ? duesReason.trim() || null : null,
-  };
+  const leftBefore = c.student;
+  const details: TcDetails = useMemo(
+    () => ({
+      leftOn: active ? leftOn || null : leftBefore.leftOn,
+      leaveStatus: active ? status : (leftBefore.status as LeaveStatus),
+      leaveReason: active ? foldText(reason) || null : leftBefore.leaveReason,
+      conduct: foldText(conduct),
+      lastClass: foldText(lastClass),
+      lastExam: foldText(lastExam) || null,
+      remarks: foldText(remarks) || null,
+      balancePaisa: balance,
+      duesReason: balance ? foldText(duesReason) || null : null,
+    }),
+    [
+      active,
+      leftOn,
+      status,
+      reason,
+      conduct,
+      lastClass,
+      lastExam,
+      remarks,
+      balance,
+      duesReason,
+      leftBefore,
+    ],
+  );
+  // One object per change, so the preview's images and faces are not loaded again on every render.
+  const previewData = useMemo(
+    () => ({ ...preview, enrolment: preview.enrolment ?? enrolmentOf(c), tc: details }),
+    [preview, c, details],
+  );
+  const printTemplate = useMemo(() => asPrintTemplate(template), [template]);
 
   const issue = useMutation({
     mutationFn: () => {
@@ -412,7 +454,8 @@ function TcSteps({
         lastClass: details.lastClass,
         lastExam: details.lastExam,
         remarks: details.remarks,
-        expectedBalancePaisa: balance,
+        // Only what the person acknowledged on the dues step (item 2).
+        expectedBalancePaisa: c.balance ? (acknowledged ?? null) : null,
         duesReason: details.duesReason,
       };
       return reissueId
@@ -458,7 +501,7 @@ function TcSteps({
 
   return (
     <>
-      {step === 'leaving' && (
+      {shown === 'leaving' && (
         <SectionCard id="tc-step-leaving" title={stepTitle} hint={t('tc.leavingHint')}>
           <div className="grid gap-3 sm:grid-cols-3">
             <SelectField
@@ -487,7 +530,7 @@ function TcSteps({
           {nav(!!leftOn)}
         </SectionCard>
       )}
-      {step === 'details' && (
+      {shown === 'details' && (
         <SectionCard id="tc-step-details" title={stepTitle}>
           {!active && (
             <p className="text-muted-foreground text-sm" data-testid="tc-already-left">
@@ -558,11 +601,30 @@ function TcSteps({
           {nav(!!conduct.trim() && !!lastClass.trim())}
         </SectionCard>
       )}
-      {step === 'dues' && c.balance && (
+      {shown === 'dues' && c.balance && (
         <SectionCard id="tc-step-dues" title={stepTitle}>
-          {duesNotice && (
+          {notice && (
             <Alert className="border-warning/40 bg-warning-soft" data-testid="tc-dues-changed">
-              <AlertDescription>{duesNotice}</AlertDescription>
+              <AlertDescription>{notice}</AlertDescription>
+            </Alert>
+          )}
+          {c.pending && (c.pending.onlineDues > 0 || c.pending.submissions > 0) && (
+            <Alert data-testid="tc-dues-pending">
+              <AlertDescription className="flex flex-col gap-1">
+                {c.pending.onlineDues > 0 && (
+                  <span>
+                    {t('tc.pendingOnline', { count: formatCount(c.pending.onlineDues, locale) })}
+                  </span>
+                )}
+                {c.pending.submissions > 0 && (
+                  <span>
+                    {t('tc.pendingSubmissions', {
+                      count: formatCount(c.pending.submissions, locale),
+                      amount: formatTaka(c.pending.submissionsPaisa, locale),
+                    })}
+                  </span>
+                )}
+              </AlertDescription>
             </Alert>
           )}
           <p className="text-lg font-semibold" data-testid="tc-dues-balance">
@@ -588,7 +650,7 @@ function TcSteps({
                 maxLength={500}
                 required
                 error={
-                  duesReason.trim() && duesReason.trim().length < TC_DUES_REASON_MIN
+                  duesReason.trim() && !tcDuesReasonOk(c.balance.paisa, duesReason)
                     ? t('tc.duesReasonShort')
                     : null
                 }
@@ -598,7 +660,7 @@ function TcSteps({
           {nav(duesOk)}
         </SectionCard>
       )}
-      {step === 'preview' && (
+      {shown === 'preview' && (
         <SectionCard id="tc-step-preview" title={stepTitle} hint={t('preview')}>
           {issue.isError &&
             !(issue.error instanceof ApiError && issue.error.code === 'DUES_CHANGED') && (
@@ -607,12 +669,8 @@ function TcSteps({
               </Alert>
             )}
           <PaperPrint
-            template={asPrintTemplate(template)}
-            data={{
-              ...preview,
-              enrolment: preview.enrolment ?? enrolmentOf(c),
-              tc: details,
-            }}
+            template={printTemplate}
+            data={previewData}
             verifyUrl={null}
             unchanged={null}
             actions={
@@ -622,7 +680,7 @@ function TcSteps({
                 </Button>
                 <Button
                   onClick={() => issue.mutate()}
-                  disabled={issue.isPending || !duesOk}
+                  disabled={issue.isPending || !ready}
                   data-testid="tc-issue"
                 >
                   {reissueId ? t('tc.reissue') : t('tc.issue')}
@@ -794,20 +852,26 @@ function TestimonialFields({
     (gpa.trim() ? gpaH !== null : !!resultText.trim()) &&
     !!conduct.trim();
 
-  const details: TestimonialDetails = {
-    board: {
-      exam: exam.trim(),
-      board: board.trim(),
-      roll: toAsciiDigits(roll).replace(/\s+/g, '').toUpperCase(),
-      registrationNo: toAsciiDigits(registrationNo).replace(/\s+/g, '').toUpperCase(),
-      session: toAsciiDigits(session_).replace(/\s+/g, ''),
-      year: yearN,
-      gpaH,
-      resultText: resultText.trim() || null,
-    },
-    conduct: conduct.trim(),
-    remarks: remarks.trim() || null,
-  };
+  const details: TestimonialDetails = useMemo(
+    () => ({
+      board: {
+        exam: foldText(exam),
+        board: foldText(board),
+        roll: toAsciiDigits(roll).replace(/\s+/g, '').toUpperCase(),
+        registrationNo: toAsciiDigits(registrationNo).replace(/\s+/g, '').toUpperCase(),
+        session: toAsciiDigits(session_).replace(/\s+/g, ''),
+        year: yearN,
+        gpaH,
+        resultText: foldText(resultText) || null,
+      },
+      conduct: foldText(conduct),
+      remarks: foldText(remarks) || null,
+    }),
+    [exam, board, roll, registrationNo, session_, yearN, gpaH, resultText, conduct, remarks],
+  );
+  // One object per change, so the preview's images and faces are not loaded again on every render.
+  const previewData = useMemo(() => ({ ...preview, testimonial: details }), [preview, details]);
+  const printTemplate = useMemo(() => asPrintTemplate(template), [template]);
 
   const issue = useMutation({
     mutationFn: () => {
@@ -957,8 +1021,8 @@ function TestimonialFields({
             </Alert>
           )}
           <PaperPrint
-            template={asPrintTemplate(template)}
-            data={{ ...preview, testimonial: details }}
+            template={printTemplate}
+            data={previewData}
             verifyUrl={null}
             unchanged={null}
             actions={
@@ -996,11 +1060,14 @@ export function ReprintPage() {
   const explain = useDocumentError();
   const tenantId = session?.tenant?.id;
   const print = useQuery({
-    queryKey: [...registerKey(tenantId), 'reprint', id],
+    // Each visit is one more print, counted by the API: nothing is kept once the page closes
+    // (review round 1 of #57), and no register refresh refetches it.
+    queryKey: ['document-reprint', tenantId, id],
     queryFn: () =>
       client.api<IssuedDocumentPrint>(`/documents/issued/${id}/print`, { method: 'POST' }),
     enabled: !!tenantId && !!id,
     staleTime: Infinity,
+    gcTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
   });

@@ -50,6 +50,8 @@
       "duesWarning": "{amount} is still owed. The certificate can still be issued: give the reason, which is kept with it, and the paper will not say the dues are paid.",
       "duesReason": "Why issue it with dues unpaid",
       "duesReasonShort": "At least 10 characters.",
+      "pendingOnline": "An online payment is in progress for {count} of these dues: wait for it before taking cash or issuing.",
+      "pendingSubmissions": "{count} bKash/Nagad payments ({amount}) are waiting to be checked on the Fees page.",
       "duesChanged": "The dues changed meanwhile (a payment or a new due). Check them again.",
       "issue": "Issue the certificate",
       "reissue": "Issue the corrected certificate"
