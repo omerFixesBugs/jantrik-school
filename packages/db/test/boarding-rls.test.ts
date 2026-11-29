@@ -1,8 +1,20 @@
-import { randomUUID } from 'node:crypto';
-import { addDays, todayIn } from '@jantrik/shared';
+import { addDays } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { findOrCreateUser, withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
-import { appClient, createTenant, ownerClient, randomPhone, testYear } from './helpers.js';
+import { withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
+import {
+  allot,
+  d,
+  due,
+  end,
+  head,
+  institute,
+  member,
+  plan,
+  room,
+  today,
+  type Institute,
+} from './boarding-support.js';
+import { appClient, ownerClient } from './helpers.js';
 
 const TABLES = [
   'boarding_rooms',
@@ -13,137 +25,6 @@ const TABLES = [
 ] as const;
 
 const DENIED = /permission denied/i;
-const Y = testYear();
-const d = (md: string) => `${Y}-${md}`;
-const today = () => todayIn('Asia/Dhaka');
-
-interface Institute {
-  tenantId: string;
-  userId: string;
-  students: string[];
-  yearId: string;
-}
-
-async function institute(app: PrismaClient): Promise<Institute> {
-  const tenantId = (await createTenant(app)).id;
-  return withTenant(app, tenantId, async (tx) => {
-    const userId = await findOrCreateUser(tx, randomPhone(), 'Boarding Admin');
-    await tx.membership.create({ data: { tenantId, userId, role: 'ADMIN' } });
-    const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
-    const students: string[] = [];
-    for (let i = 0; i < 4; i++) {
-      const s = await tx.student.create({
-        data: { tenantId, studentCode: `B-${randomUUID().slice(0, 8)}`, nameEn: `Boarder ${i}` },
-      });
-      students.push(s.id);
-    }
-    return { tenantId, userId, students, yearId: year.id };
-  });
-}
-
-async function room(
-  tx: TenantTx,
-  s: Institute,
-  capacity: number,
-  name = `ঘর ${randomUUID().slice(0, 6)}`,
-) {
-  const [row] = await tx.$queryRaw<{ id: string }[]>`
-    INSERT INTO boarding_rooms (id, tenant_id, name, capacity, created_by_id, updated_at)
-    VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${name}, ${capacity}, ${s.userId}::uuid, now())
-    RETURNING id::text`;
-  return row!.id;
-}
-
-async function allot(
-  tx: TenantTx,
-  s: Institute,
-  studentId: string,
-  roomId: string,
-  from: string,
-  seat: string | null = null,
-) {
-  const [row] = await tx.$queryRaw<{ id: string }[]>`
-    INSERT INTO boarding_allotments (id, tenant_id, student_id, room_id, seat_label, from_date,
-                                     created_by_id, updated_at)
-    VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${studentId}::uuid, ${roomId}::uuid, ${seat},
-            ${from}::date, ${s.userId}::uuid, now())
-    RETURNING id::text`;
-  return row!.id;
-}
-
-async function end(tx: TenantTx, s: Institute, table: string, id: string, to: string | null) {
-  await tx.$executeRawUnsafe(
-    `UPDATE ${table} SET to_date = $1::date, end_reason = CASE WHEN $1::date IS NULL THEN NULL ELSE 'চলে গেছে' END,
-       ended_by_id = CASE WHEN $1::date IS NULL THEN NULL ELSE $2::uuid END,
-       ended_at = CASE WHEN $1::date IS NULL THEN NULL ELSE now() END, updated_at = now()
-     WHERE id = $3::uuid`,
-    to,
-    s.userId,
-    id,
-  );
-}
-
-async function plan(tx: TenantTx, s: Institute, meals = `{BREAKFAST,LUNCH,DINNER}`) {
-  const [row] = await tx.$queryRaw<{ id: string }[]>`
-    INSERT INTO meal_plans (id, tenant_id, name_bn, meals, created_by_id, updated_at)
-    VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${`পূর্ণ ${randomUUID().slice(0, 6)}`},
-            ${meals}::meal_kind[], ${s.userId}::uuid, now())
-    RETURNING id::text`;
-  return row!.id;
-}
-
-async function member(tx: TenantTx, s: Institute, studentId: string, planId: string, from: string) {
-  const [row] = await tx.$queryRaw<{ id: string }[]>`
-    INSERT INTO meal_plan_members (id, tenant_id, student_id, meal_plan_id, from_date,
-                                   created_by_id, updated_at)
-    VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${studentId}::uuid, ${planId}::uuid,
-            ${from}::date, ${s.userId}::uuid, now())
-    RETURNING id::text`;
-  return row!.id;
-}
-
-async function head(
-  tx: TenantTx,
-  s: Institute,
-  audience: string,
-  opts: { frequency?: string; mealPlanId?: string | null } = {},
-) {
-  const frequency = opts.frequency ?? 'MONTHLY';
-  const [row] = await tx.$queryRaw<{ id: string }[]>`
-    INSERT INTO fee_heads (id, tenant_id, name_bn, name_en, kind, frequency, due_day, audience,
-                           meal_plan_id, updated_at)
-    VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${`বোর্ডিং ${randomUUID().slice(0, 6)}`},
-            'Boarding', 'OTHER', ${frequency}::fee_frequency,
-            ${frequency === 'MONTHLY' ? 15 : null}::smallint, ${audience}::fee_head_audience,
-            ${opts.mealPlanId ?? null}::uuid, now())
-    RETURNING id::text`;
-  return row!.id;
-}
-
-/** A due for one month (as the generator writes it), optionally with something paid on it. */
-async function due(
-  tx: TenantTx,
-  s: Institute,
-  studentId: string,
-  headId: string,
-  month: string,
-  paidPaisa = 0,
-) {
-  const [row] = await tx.$queryRaw<{ id: string }[]>`
-    INSERT INTO fee_dues (id, tenant_id, student_id, fee_head_id, academic_year_id, period_key,
-                          period_start, due_date, amount_paisa, fine_type, fine_amount_paisa,
-                          updated_at)
-    VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${studentId}::uuid, ${headId}::uuid,
-            ${s.yearId}::uuid, ${`${Y}-${month}`}, ${d(`${month}-01`)}::date,
-            ${d(`${month}-15`)}::date, 100000, 'NONE', 0, now())
-    RETURNING id::text`;
-  if (paidPaisa > 0) {
-    await tx.$executeRaw`UPDATE fee_dues SET paid_principal_paisa = ${paidPaisa}
-                         WHERE id = ${row!.id}::uuid`;
-  }
-  return row!.id;
-}
-
 /**
  * Boarding (madrasa pack 2b, docs/boarding.md): RLS, grants and the database's own seat rules as
  * jantrik_app (the owner role where a rule must hold for it too). Review focus 4 and 5.
