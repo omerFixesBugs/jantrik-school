@@ -106,6 +106,7 @@ function CalendarForm({ initial }: { initial: CalendarSettings }) {
             value={adjust}
             onChange={setAdjust}
             label={t('adjust')}
+            describedBy="hijri-adjust-hint"
             testId="hijri-adjust"
             className="w-fit max-w-full"
             options={[
@@ -114,7 +115,9 @@ function CalendarForm({ initial }: { initial: CalendarSettings }) {
               { value: '1', label: t('plus') },
             ]}
           />
-          <p className="text-muted-foreground text-sm">{t('adjustHint')}</p>
+          <p id="hijri-adjust-hint" className="text-muted-foreground text-sm">
+            {t('adjustHint')}
+          </p>
         </div>
         <div
           className="bg-canvas flex flex-col gap-1 rounded-lg border p-3"
