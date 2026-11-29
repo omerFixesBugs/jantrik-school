@@ -135,10 +135,40 @@ describe('the exit classification of every table', () => {
       'session_ref',
       'download_token',
       'otp_code',
+      // Review round 1 of #58 (should-fix 9): keys, nonces, salts, signatures, MACs, PINs.
+      'comm_key',
+      'app_key',
+      'hmac_key',
+      'signing_key',
+      'encryption_key',
+      'webhook_key',
+      'key',
+      'nonce',
+      'salt',
+      'signature',
+      'webhook_signature',
+      'access_code',
+      'pin',
+      'device_pin',
+      'jwt',
+      'bearer',
+      'cookie',
+      'auth_header',
+      'mac',
+      'request_mac',
     ]) {
       expect(SECRET_LIKE_COLUMN.test(name), name).toBe(true);
     }
-    for (const name of ['name_en', 'sha256', 'phone', 'amount_paisa']) {
+    for (const name of [
+      'name_en',
+      'sha256',
+      'phone',
+      'amount_paisa',
+      'pinned',
+      'design_id',
+      'assigned_at',
+      'keyboard_layout',
+    ]) {
       expect(SECRET_LIKE_COLUMN.test(name), name).toBe(false);
     }
   });
