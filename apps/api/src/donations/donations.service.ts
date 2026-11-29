@@ -56,6 +56,10 @@ export const fundRef = (f: FundRow): DonationFundRef => ({
   isActive: f.isActive,
 });
 
+/** The same request id with another request, or from another person (review round 1). */
+const mismatch = () =>
+  apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
+
 const lowBalance = (balancePaisa: number) =>
   apiError(409, 'FUND_BALANCE_LOW', 'This would take the fund below zero', { balancePaisa });
 
@@ -402,26 +406,55 @@ export class DonationsService {
 
   // ─────────────────────────── Donations ───────────────────────────
 
+  /**
+   * Whether a saved donation is this very request (review round 1 of #54, should-fix 2): every
+   * field the client sent, and the same collector. A new donor matches only the donor that request
+   * created (its audit row says so: `donorCreated`), with the same details; an existing donor only
+   * by id, never one the request created.
+   */
+  private async sameDonation(
+    previous: Prisma.DonationGetPayload<{ include: { donor: true } }>,
+    input: DonationInput,
+  ): Promise<boolean> {
+    let createdWithIt = false;
+    if (previous.donor) {
+      const created = await this.db.tx.auditLog.findFirst({
+        where: { entity: 'donation', entityId: previous.id, action: 'CREATE' },
+        select: { newValues: true },
+      });
+      createdWithIt =
+        (created?.newValues as { donorCreated?: unknown } | null)?.donorCreated === true;
+    }
+    const donor = input.newDonor
+      ? createdWithIt &&
+        previous.donor!.name === input.newDonor.name &&
+        previous.donor!.phone === (input.newDonor.phone ?? null) &&
+        previous.donor!.address === (input.newDonor.address ?? null) &&
+        previous.donor!.note === (input.newDonor.note ?? null)
+      : input.donorId
+        ? previous.donorId === input.donorId && !createdWithIt
+        : previous.donorId === null;
+    return (
+      donor &&
+      previous.fundId === input.fundId &&
+      previous.amountPaisa === input.amountPaisa &&
+      previous.method === input.method &&
+      previous.reference === (input.reference ?? null) &&
+      previous.note === (input.note ?? null) &&
+      previous.collectedById === this.me()
+    );
+  }
+
   async record(input: DonationInput): Promise<DonationReceipt> {
     const tx = this.db.tx;
     await this.lockRequest(input.clientRequestId);
     // A retry of a request that already succeeded gets the same receipt (checked under the lock).
     const previous = await tx.donation.findFirst({
       where: { clientRequestId: input.clientRequestId },
-      select: { id: true, fundId: true, amountPaisa: true, method: true },
+      include: { donor: true },
     });
     if (previous) {
-      if (
-        previous.fundId !== input.fundId ||
-        previous.amountPaisa !== input.amountPaisa ||
-        previous.method !== input.method
-      ) {
-        throw apiError(
-          422,
-          'IDEMPOTENCY_MISMATCH',
-          'This request id was used for another donation',
-        );
-      }
+      if (!(await this.sameDonation(previous, input))) throw mismatch();
       return { ...(await this.receipt(previous.id)), replayed: true };
     }
     const fund = await tx.donationFund.findUnique({ where: { id: input.fundId } });
@@ -474,6 +507,8 @@ export class DonationsService {
         method: input.method,
         reference,
         donorId,
+        // A replay of this request is matched against the donor it created (sameDonation).
+        donorCreated: !!input.newDonor,
       },
     });
     return this.receipt(donation.id);
@@ -601,12 +636,17 @@ export class DonationsService {
     await this.lockRequest(input.clientRequestId);
     const previous = await tx.fundDisbursement.findFirst({
       where: { clientRequestId: input.clientRequestId },
-      select: { id: true, fundId: true, amountPaisa: true },
     });
     if (previous) {
-      if (previous.fundId !== input.fundId || previous.amountPaisa !== input.amountPaisa) {
-        throw apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
-      }
+      const same =
+        previous.fundId === input.fundId &&
+        previous.amountPaisa === input.amountPaisa &&
+        previous.purpose === input.purpose &&
+        previous.studentId === (input.studentId ?? null) &&
+        previous.beneficiaryName === (input.beneficiaryName ?? null) &&
+        previous.note === (input.note ?? null) &&
+        previous.recordedById === this.me();
+      if (!same) throw mismatch();
       return { ...(await this.disbursement(previous.id)), replayed: true };
     }
     const fund = (await this.lockFunds([input.fundId])).get(input.fundId)!;
@@ -712,16 +752,15 @@ export class DonationsService {
     await this.lockRequest(input.clientRequestId);
     const previous = await tx.fundTransfer.findFirst({
       where: { clientRequestId: input.clientRequestId },
-      select: { id: true, fromFundId: true, toFundId: true, amountPaisa: true },
     });
     if (previous) {
-      if (
-        previous.fromFundId !== input.fromFundId ||
-        previous.toFundId !== input.toFundId ||
-        previous.amountPaisa !== input.amountPaisa
-      ) {
-        throw apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
-      }
+      const same =
+        previous.fromFundId === input.fromFundId &&
+        previous.toFundId === input.toFundId &&
+        previous.amountPaisa === input.amountPaisa &&
+        previous.reason === input.reason &&
+        previous.recordedById === this.me();
+      if (!same) throw mismatch();
       return { ...(await this.transferView(previous.id)), replayed: true };
     }
     const funds = await this.lockFunds([input.fromFundId, input.toFundId]);
