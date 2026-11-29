@@ -554,6 +554,55 @@ describe('donations: RLS, grants and fund separation', () => {
     await pay('한국어 이름');
   });
 
+  // Review round 2 of #54 (nit 4): the counter check holds inside a released savepoint (the
+  // counter remembers the top-level transaction that moved it), and raw SQL cannot make a counter
+  // skip numbers.
+  it('a number taken inside a released savepoint is accepted; a counter only moves one step', async () => {
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    const year = Number(today().slice(0, 4));
+    await withTenant(app, s.tenantId, async (tx) => {
+      await tx.$executeRawUnsafe('SAVEPOINT take_number');
+      const no = await nextReceiptNo(tx, f.zakat, year);
+      await tx.$executeRawUnsafe('RELEASE SAVEPOINT take_number');
+      await tx.$executeRaw`
+        INSERT INTO donations (id, tenant_id, fund_id, amount_paisa, method, received_on,
+          receipt_year, receipt_no, collected_by_id, client_request_id, updated_at)
+        VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.zakat}::uuid, 100, 'CASH',
+          ${today()}::date, ${year}, ${no}, ${s.userId}::uuid, gen_random_uuid(), now())`;
+    });
+    const STEP = /DONATION_COUNTER_STEP/;
+    // A jump forward (numbers that would never be issued) or back (numbers issued twice).
+    for (const change of ['next_value + 5', 'next_value - 1', 'next_value']) {
+      await expect(
+        withTenant(app, s.tenantId, (tx) =>
+          tx.$executeRawUnsafe(
+            `UPDATE donation_receipt_counters SET next_value = ${change} WHERE fund_id = $1::uuid`,
+            f.zakat,
+          ),
+        ),
+        change,
+      ).rejects.toThrow(STEP);
+    }
+    // A new counter starts at receipt 1.
+    await expect(
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
+          INSERT INTO donation_receipt_counters (id, tenant_id, fund_id, year, next_value, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.general}::uuid, ${year}, 10, now())`,
+      ),
+    ).rejects.toThrow(STEP);
+    // The usual upsert still works, one number after another.
+    const numbers = await withTenant(app, s.tenantId, async (tx) => [
+      await nextReceiptNo(tx, f.general, year),
+      await nextReceiptNo(tx, f.general, year),
+    ]);
+    expect(numbers).toEqual([1, 2]);
+  });
+
   // Review round 1 of #54 (nit 5): rules the database keeps for any caller, not only the API.
   it('a closed fund takes no donation, payment out or transfer, also through raw SQL', async () => {
     const s = await donationsInstitute(app);
