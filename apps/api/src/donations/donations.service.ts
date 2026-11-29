@@ -1,0 +1,792 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@jantrik/db';
+import {
+  DEFAULT_DONATION_FUNDS,
+  DONATION_METHODS_WITH_TRX,
+  dateFromDb,
+  dateToDb,
+  donationReceiptNumber,
+  maskPhone,
+  normalizeBdPhone,
+  todayAt,
+  type createDisbursementSchema,
+  type createDonationFundSchema,
+  type createDonationSchema,
+  type createTransferSchema,
+  type DonationFundRef,
+  type DonationFundsResponse,
+  type DonationFundView,
+  type DonationReceipt,
+  type DonationSummary,
+  type DonationVoidView,
+  type donorSchema,
+  type DonorView,
+  type FundDisbursementView,
+  type FundTransferView,
+  type IsoDate,
+  type updateDonationFundSchema,
+  type updateDonorSchema,
+} from '@jantrik/shared';
+import type { z } from 'zod';
+import { AuditService } from '../audit/audit.module.js';
+import { apiError } from '../common/api-error.js';
+import { Clock } from '../common/clock.js';
+import { RequestContext } from '../common/request-context.js';
+import { staffNames, staffRef } from '../staff/staff.module.js';
+import { Db } from '../tenancy/db.service.js';
+import { TenantAccessService } from '../tenancy/tenant-access.service.js';
+
+type CreateFundInput = z.output<typeof createDonationFundSchema>;
+type UpdateFundInput = z.output<typeof updateDonationFundSchema>;
+type DonorInput = z.output<typeof donorSchema>;
+type UpdateDonorInput = z.output<typeof updateDonorSchema>;
+type DonationInput = z.output<typeof createDonationSchema>;
+type DisbursementInput = z.output<typeof createDisbursementSchema>;
+type TransferInput = z.output<typeof createTransferSchema>;
+type FundRow = Prisma.DonationFundGetPayload<object>;
+type DonorRow = Prisma.DonorGetPayload<object>;
+
+export const fundRef = (f: FundRow): DonationFundRef => ({
+  id: f.id,
+  kind: f.kind,
+  nameBn: f.nameBn,
+  nameEn: f.nameEn,
+  receiptPrefix: f.receiptPrefix,
+  restricted: f.restricted,
+  isActive: f.isActive,
+});
+
+const lowBalance = (balancePaisa: number) =>
+  apiError(409, 'FUND_BALANCE_LOW', 'This would take the fund below zero', { balancePaisa });
+
+/**
+ * Donations (madrasa pack 2a, docs/donations.md): funds, donors, donations with gap-free receipt
+ * numbers per fund and year, disbursements, transfers and voids. Money is never edited or deleted.
+ *
+ * The database enforces fund separation itself (migration 20261129130100: no transfer out of a
+ * restricted fund, a restricted disbursement names its beneficiary, no fund below zero); this
+ * service checks the same rules first, under the same locks, so a client gets a clear error code
+ * instead of the triggers' 500.
+ *
+ * Locks, always in this order (docs/donations.md → Locks): the request id's advisory lock; a
+ * bKash/Nagad TrxID's advisory lock; the fund rows FOR UPDATE in ascending id order; the receipt
+ * counter row (donations only). A donation does not lock its fund (it never lowers a balance).
+ */
+@Injectable()
+export class DonationsService {
+  constructor(
+    private readonly db: Db,
+    private readonly context: RequestContext,
+    private readonly audit: AuditService,
+    private readonly access: TenantAccessService,
+    private readonly clock: Clock,
+  ) {}
+
+  /** Today in the institute's timezone (entries are dated the day they are recorded, MD-10). */
+  async today(): Promise<{ today: IsoDate; timezone: string }> {
+    const t = await this.db.tx.tenant.findFirstOrThrow({ select: { timezone: true } });
+    return { today: todayAt(t.timezone, this.clock.now()), timezone: t.timezone };
+  }
+
+  /** OWNER or ADMIN (sees donor phones in full; may set up, void, disburse and transfer). */
+  async manages(): Promise<boolean> {
+    const me = this.context.requirePrincipal();
+    const roles = await this.access.getRoles(me.tenantId!, me.userId);
+    return roles.includes('OWNER') || roles.includes('ADMIN');
+  }
+
+  private me(): string {
+    return this.context.requirePrincipal().userId;
+  }
+
+  /** One writer per request id: a retry in flight waits for the first, then finds its row. */
+  private async lockRequest(clientRequestId: string): Promise<void> {
+    await this.db.tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(
+        'donations-req:' || (SELECT app_current_tenant_id())::text || ':' || ${clientRequestId}, 0))`;
+  }
+
+  private async lockTrx(method: string, reference: string): Promise<void> {
+    await this.db.tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(
+        'donations-trx:' || (SELECT app_current_tenant_id())::text || ':' || ${method} || ':' || ${reference}, 0))`;
+  }
+
+  /** The funds' rows FOR UPDATE, in ascending id order (two writers never wait in a cycle). */
+  private async lockFunds(ids: string[]): Promise<Map<string, FundRow>> {
+    const sorted = [...new Set(ids)].sort();
+    for (const id of sorted) {
+      const rows = await this.db.tx.$queryRaw<{ id: string }[]>`
+        SELECT id::text FROM public.donation_funds WHERE id = ${id}::uuid FOR UPDATE`;
+      if (rows.length !== 1) throw new NotFoundException('Fund not found');
+    }
+    const funds = await this.db.tx.donationFund.findMany({ where: { id: { in: sorted } } });
+    return new Map(funds.map((f) => [f.id, f]));
+  }
+
+  /** The fund's balance: the database's one definition (donation_fund_balance, MD-22). */
+  private async balance(fundId: string): Promise<number> {
+    const [row] = await this.db.tx.$queryRaw<{ balance: bigint }[]>`
+      SELECT public.donation_fund_balance(${fundId}::uuid) AS balance`;
+    return Number(row!.balance);
+  }
+
+  /** The next receipt number of a fund's year: rolls back with the donation (no gaps). */
+  private async nextReceiptNo(fundId: string, year: number): Promise<number> {
+    const [row] = await this.db.tx.$queryRaw<{ seq: number }[]>`
+      INSERT INTO public.donation_receipt_counters (id, tenant_id, fund_id, year, next_value, updated_at)
+      VALUES (gen_random_uuid(), (SELECT app_current_tenant_id()), ${fundId}::uuid, ${year}, 2, now())
+      ON CONFLICT (tenant_id, fund_id, year)
+        DO UPDATE SET next_value = donation_receipt_counters.next_value + 1, updated_at = now()
+      RETURNING next_value - 1 AS seq`;
+    return Number(row!.seq);
+  }
+
+  private async voidView(at: Date | null, reason: string | null, by: string | null) {
+    if (!at || !reason || !by) return null;
+    const names = await staffNames(this.db.tx, [by]);
+    return { at: at.toISOString(), reason, by: staffRef(names, by) } satisfies DonationVoidView;
+  }
+
+  // ─────────────────────────── Funds ───────────────────────────
+
+  async listFunds(): Promise<DonationFundsResponse> {
+    const tx = this.db.tx;
+    const { today } = await this.today();
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const [funds, figures] = await Promise.all([
+      tx.donationFund.findMany({ orderBy: [{ sortOrder: 'asc' }, { nameBn: 'asc' }] }),
+      tx.$queryRaw<{ id: string; balance: bigint; month_in: bigint; month_out: bigint }[]>`
+        SELECT f.id::text AS id,
+               public.donation_fund_balance(f.id) AS balance,
+               coalesce((SELECT sum(d.amount_paisa) FROM public.donations d
+                         WHERE d.fund_id = f.id AND d.status = 'ACTIVE'
+                           AND d.received_on >= ${monthStart}::date), 0)
+             + coalesce((SELECT sum(t.amount_paisa) FROM public.fund_transfers t
+                         WHERE t.to_fund_id = f.id AND t.status = 'ACTIVE'
+                           AND t.transferred_on >= ${monthStart}::date), 0) AS month_in,
+               coalesce((SELECT sum(x.amount_paisa) FROM public.fund_disbursements x
+                         WHERE x.fund_id = f.id AND x.status = 'ACTIVE'
+                           AND x.paid_on >= ${monthStart}::date), 0)
+             + coalesce((SELECT sum(t.amount_paisa) FROM public.fund_transfers t
+                         WHERE t.from_fund_id = f.id AND t.status = 'ACTIVE'
+                           AND t.transferred_on >= ${monthStart}::date), 0) AS month_out
+        FROM public.donation_funds f`,
+    ]);
+    const byId = new Map(figures.map((r) => [r.id, r]));
+    return {
+      today,
+      funds: funds.map((f): DonationFundView => {
+        const n = byId.get(f.id);
+        return {
+          ...fundRef(f),
+          sortOrder: f.sortOrder,
+          balancePaisa: Number(n?.balance ?? 0),
+          month: { inPaisa: Number(n?.month_in ?? 0), outPaisa: Number(n?.month_out ?? 0) },
+        };
+      }),
+      missingDefaults: DEFAULT_DONATION_FUNDS.filter(
+        (d) => !funds.some((f) => f.receiptPrefix === d.receiptPrefix),
+      ).length,
+    };
+  }
+
+  private async fundView(id: string): Promise<DonationFundView> {
+    const view = (await this.listFunds()).funds.find((f) => f.id === id);
+    if (!view) throw new NotFoundException('Fund not found');
+    return view;
+  }
+
+  private async assertNameFree(nameBn: string, exceptId: string | null): Promise<void> {
+    const taken = await this.db.tx.donationFund.findFirst({
+      where: { nameBn, isActive: true, ...(exceptId ? { id: { not: exceptId } } : {}) },
+      select: { id: true },
+    });
+    if (taken) throw apiError(409, 'NAME_TAKEN', 'Another active fund has this name');
+  }
+
+  async createFund(input: CreateFundInput): Promise<DonationFundView> {
+    const tx = this.db.tx;
+    const prefix = await tx.donationFund.findFirst({
+      where: { receiptPrefix: input.receiptPrefix },
+      select: { id: true },
+    });
+    if (prefix) throw apiError(409, 'PREFIX_TAKEN', 'Another fund has this receipt prefix');
+    await this.assertNameFree(input.nameBn, null);
+    const fund = await tx.donationFund.create({
+      data: {
+        tenantId: this.context.requireTenantId(),
+        kind: input.kind,
+        nameBn: input.nameBn,
+        nameEn: input.nameEn ?? null,
+        receiptPrefix: input.receiptPrefix,
+        restricted: input.restricted,
+        sortOrder: input.sortOrder,
+        createdById: this.me(),
+      },
+    });
+    await this.audit.record({
+      entity: 'donation_fund',
+      entityId: fund.id,
+      action: 'CREATE',
+      newValues: {
+        kind: fund.kind,
+        nameBn: fund.nameBn,
+        nameEn: fund.nameEn,
+        receiptPrefix: fund.receiptPrefix,
+        restricted: fund.restricted,
+      },
+    });
+    return this.fundView(fund.id);
+  }
+
+  /** "Create the usual funds" (MD-5): the defaults whose prefix the institute does not have. */
+  async createDefaultFunds(): Promise<{ created: number }> {
+    const tx = this.db.tx;
+    // One run at a time per institute (two clicks at once would race on the prefixes).
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(
+        'donations-defaults:' || (SELECT app_current_tenant_id())::text, 0))`;
+    const existing = await tx.donationFund.findMany({
+      select: { receiptPrefix: true, nameBn: true, isActive: true },
+    });
+    let created = 0;
+    for (const d of DEFAULT_DONATION_FUNDS) {
+      if (existing.some((f) => f.receiptPrefix === d.receiptPrefix)) continue;
+      if (existing.some((f) => f.isActive && f.nameBn === d.nameBn)) continue;
+      await this.createFund({ ...d, nameEn: d.nameEn });
+      created++;
+    }
+    return { created };
+  }
+
+  async updateFund(id: string, input: UpdateFundInput): Promise<DonationFundView> {
+    const fund = (await this.lockFunds([id])).get(id)!;
+    if (input.restricted === false && fund.restricted) {
+      throw apiError(422, 'RESTRICTION_PERMANENT', 'A restricted fund stays restricted');
+    }
+    const data: Prisma.DonationFundUpdateInput = {};
+    const oldValues: Record<string, unknown> = {};
+    const newValues: Record<string, unknown> = {};
+    const change = <K extends 'nameBn' | 'nameEn' | 'restricted' | 'isActive' | 'sortOrder'>(
+      key: K,
+      value: FundRow[K] | undefined,
+    ) => {
+      if (value === undefined || value === fund[key]) return;
+      (data as Record<string, unknown>)[key] = value;
+      oldValues[key] = fund[key];
+      newValues[key] = value;
+    };
+    change('nameBn', input.nameBn);
+    change('nameEn', input.nameEn);
+    change('restricted', input.restricted);
+    change('isActive', input.isActive);
+    change('sortOrder', input.sortOrder);
+    if (Object.keys(data).length === 0) return this.fundView(id);
+    const nextName = input.nameBn ?? fund.nameBn;
+    const nextActive = input.isActive ?? fund.isActive;
+    if (nextActive && ('nameBn' in data || 'isActive' in data))
+      await this.assertNameFree(nextName, id);
+    await this.db.tx.donationFund.update({ where: { id }, data });
+    await this.audit.record({
+      entity: 'donation_fund',
+      entityId: id,
+      action: 'UPDATE',
+      oldValues: oldValues as Prisma.InputJsonValue,
+      newValues: newValues as Prisma.InputJsonValue,
+    });
+    return this.fundView(id);
+  }
+
+  // ─────────────────────────── Donors ───────────────────────────
+
+  private async donorViews(rows: DonorRow[]): Promise<DonorView[]> {
+    if (rows.length === 0) return [];
+    const manages = await this.manages();
+    const totals = await this.db.tx.donation.groupBy({
+      by: ['donorId'],
+      where: { donorId: { in: rows.map((r) => r.id) }, status: 'ACTIVE' },
+      _count: { _all: true },
+      _sum: { amountPaisa: true },
+    });
+    const byDonor = new Map(totals.map((t) => [t.donorId, t]));
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      phone: r.phone ? (manages ? r.phone : maskPhone(r.phone)) : null,
+      address: r.address,
+      note: r.note,
+      donations: {
+        count: byDonor.get(r.id)?._count._all ?? 0,
+        totalPaisa: byDonor.get(r.id)?._sum.amountPaisa ?? 0,
+      },
+    }));
+  }
+
+  /**
+   * Donors by name (contains) or by a whole phone number only: a part of a number would let an
+   * accountant reveal the masked digits one guess at a time (MD-9). Empty: the latest 20.
+   */
+  async searchDonors(q: string): Promise<DonorView[]> {
+    const phone = q ? normalizeBdPhone(q) : null;
+    const where: Prisma.DonorWhereInput = !q
+      ? {}
+      : phone
+        ? { phone }
+        : { name: { contains: q, mode: 'insensitive' } };
+    const rows = await this.db.tx.donor.findMany({
+      where,
+      orderBy: [{ updatedAt: 'desc' }],
+      take: 20,
+    });
+    return this.donorViews(rows);
+  }
+
+  private async createDonorRow(input: DonorInput): Promise<DonorRow> {
+    const donor = await this.db.tx.donor.create({
+      data: {
+        tenantId: this.context.requireTenantId(),
+        name: input.name,
+        phone: input.phone ?? null,
+        address: input.address ?? null,
+        note: input.note ?? null,
+        createdById: this.me(),
+      },
+    });
+    await this.audit.record({
+      entity: 'donor',
+      entityId: donor.id,
+      action: 'CREATE',
+      newValues: { name: donor.name, phone: donor.phone, address: donor.address },
+    });
+    return donor;
+  }
+
+  async createDonor(input: DonorInput): Promise<DonorView> {
+    const [view] = await this.donorViews([await this.createDonorRow(input)]);
+    return view!;
+  }
+
+  async updateDonor(id: string, input: UpdateDonorInput): Promise<DonorView> {
+    const tx = this.db.tx;
+    const donor = await tx.donor.findUnique({ where: { id } });
+    if (!donor) throw new NotFoundException('Donor not found');
+    const data: Prisma.DonorUpdateInput = {};
+    const oldValues: Record<string, unknown> = {};
+    for (const key of ['name', 'phone', 'address', 'note'] as const) {
+      const value = input[key];
+      if (value === undefined || value === donor[key]) continue;
+      (data as Record<string, unknown>)[key] = value;
+      oldValues[key] = donor[key];
+    }
+    if (Object.keys(data).length > 0) {
+      await tx.donor.update({ where: { id }, data });
+      await this.audit.record({
+        entity: 'donor',
+        entityId: id,
+        action: 'UPDATE',
+        oldValues: oldValues as Prisma.InputJsonValue,
+        newValues: data as Prisma.InputJsonValue,
+      });
+    }
+    const [view] = await this.donorViews([await tx.donor.findUniqueOrThrow({ where: { id } })]);
+    return view!;
+  }
+
+  // ─────────────────────────── Donations ───────────────────────────
+
+  async record(input: DonationInput): Promise<DonationReceipt> {
+    const tx = this.db.tx;
+    await this.lockRequest(input.clientRequestId);
+    // A retry of a request that already succeeded gets the same receipt (checked under the lock).
+    const previous = await tx.donation.findFirst({
+      where: { clientRequestId: input.clientRequestId },
+      select: { id: true, fundId: true, amountPaisa: true, method: true },
+    });
+    if (previous) {
+      if (
+        previous.fundId !== input.fundId ||
+        previous.amountPaisa !== input.amountPaisa ||
+        previous.method !== input.method
+      ) {
+        throw apiError(
+          422,
+          'IDEMPOTENCY_MISMATCH',
+          'This request id was used for another donation',
+        );
+      }
+      return { ...(await this.receipt(previous.id)), replayed: true };
+    }
+    const fund = await tx.donationFund.findUnique({ where: { id: input.fundId } });
+    if (!fund) throw new NotFoundException('Fund not found');
+    if (!fund.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
+    let donorId = input.donorId ?? null;
+    if (donorId) {
+      const donor = await tx.donor.findUnique({ where: { id: donorId }, select: { id: true } });
+      if (!donor) throw new NotFoundException('Donor not found');
+    }
+    const reference = input.reference ?? null;
+    if (reference && DONATION_METHODS_WITH_TRX.includes(input.method)) {
+      await this.lockTrx(input.method, reference);
+      const used = await tx.donation.findFirst({
+        where: { method: input.method, reference, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (used) throw apiError(409, 'TRX_USED', 'This TrxID is already recorded');
+    }
+    if (input.newDonor) donorId = (await this.createDonorRow(input.newDonor)).id;
+    const { today } = await this.today();
+    const year = Number(today.slice(0, 4));
+    const receiptNo = await this.nextReceiptNo(fund.id, year);
+    const donation = await tx.donation.create({
+      data: {
+        tenantId: this.context.requireTenantId(),
+        fundId: fund.id,
+        donorId,
+        amountPaisa: input.amountPaisa,
+        method: input.method,
+        reference,
+        receivedOn: dateToDb(today),
+        receiptYear: year,
+        receiptNo,
+        note: input.note ?? null,
+        collectedById: this.me(),
+        clientRequestId: input.clientRequestId,
+      },
+      select: { id: true },
+    });
+    await this.audit.record({
+      entity: 'donation',
+      entityId: donation.id,
+      action: 'CREATE',
+      newValues: {
+        receiptNumber: donationReceiptNumber(fund.receiptPrefix, year, receiptNo),
+        fundId: fund.id,
+        fundKind: fund.kind,
+        amountPaisa: input.amountPaisa,
+        method: input.method,
+        reference,
+        donorId,
+      },
+    });
+    return this.receipt(donation.id);
+  }
+
+  async receipt(id: string): Promise<DonationReceipt> {
+    const tx = this.db.tx;
+    const d = await tx.donation.findUnique({
+      where: { id },
+      include: { fund: true, donor: { select: { id: true, name: true } } },
+    });
+    if (!d) throw new NotFoundException('Receipt not found');
+    const [tenant, names] = await Promise.all([
+      tx.tenant.findFirstOrThrow({ select: { name: true } }),
+      staffNames(tx, [d.collectedById]),
+    ]);
+    return {
+      id: d.id,
+      receiptNumber: donationReceiptNumber(d.fund.receiptPrefix, d.receiptYear, d.receiptNo),
+      status: d.status,
+      void: await this.voidView(d.voidedAt, d.voidReason, d.voidedById),
+      fund: fundRef(d.fund),
+      donor: d.donor,
+      amountPaisa: d.amountPaisa,
+      method: d.method,
+      reference: d.reference,
+      note: d.note,
+      receivedOn: dateFromDb(d.receivedOn),
+      createdAt: d.createdAt.toISOString(),
+      institute: { name: tenant.name },
+      collectedBy: staffRef(names, d.collectedById),
+    };
+  }
+
+  /** The day's donations (today by default), newest first, void ones included. */
+  async listReceipts(date?: IsoDate): Promise<DonationSummary[]> {
+    const day = date ?? (await this.today()).today;
+    const rows = await this.db.tx.donation.findMany({
+      where: { receivedOn: dateToDb(day) },
+      include: {
+        fund: { select: { id: true, nameBn: true, nameEn: true, receiptPrefix: true } },
+        donor: { select: { name: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }],
+      take: 500,
+    });
+    return rows.map((d) => ({
+      id: d.id,
+      receiptNumber: donationReceiptNumber(d.fund.receiptPrefix, d.receiptYear, d.receiptNo),
+      status: d.status,
+      fund: { id: d.fund.id, nameBn: d.fund.nameBn, nameEn: d.fund.nameEn },
+      donorName: d.donor?.name ?? null,
+      amountPaisa: d.amountPaisa,
+      method: d.method,
+      receivedOn: dateFromDb(d.receivedOn),
+    }));
+  }
+
+  /** OWNER/ADMIN: void a donation once; refused when its fund already spent the money (MD-13). */
+  async voidDonation(id: string, reason: string): Promise<DonationReceipt> {
+    const tx = this.db.tx;
+    const found = await tx.donation.findUnique({ where: { id }, select: { fundId: true } });
+    if (!found) throw new NotFoundException('Receipt not found');
+    await this.lockFunds([found.fundId]);
+    const d = await tx.donation.findUniqueOrThrow({ where: { id } });
+    if (d.status === 'VOID') throw apiError(409, 'ALREADY_VOID', 'This donation is already void');
+    const balance = await this.balance(d.fundId);
+    if (balance - d.amountPaisa < 0) throw lowBalance(balance);
+    await tx.donation.update({
+      where: { id },
+      data: {
+        status: 'VOID',
+        voidedAt: this.clock.now(),
+        voidedById: this.me(),
+        voidReason: reason,
+      },
+    });
+    await this.audit.record({
+      entity: 'donation',
+      entityId: id,
+      action: 'UPDATE',
+      oldValues: { status: 'ACTIVE' },
+      newValues: { status: 'VOID', reason },
+    });
+    return this.receipt(id);
+  }
+
+  // ─────────────────────────── Disbursements ───────────────────────────
+
+  async disbursement(id: string): Promise<FundDisbursementView> {
+    const tx = this.db.tx;
+    const d = await tx.fundDisbursement.findUnique({
+      where: { id },
+      include: {
+        fund: true,
+        student: { select: { id: true, studentCode: true, nameBn: true, nameEn: true } },
+      },
+    });
+    if (!d) throw new NotFoundException('Disbursement not found');
+    const names = await staffNames(tx, [d.recordedById]);
+    return {
+      id: d.id,
+      fund: fundRef(d.fund),
+      amountPaisa: d.amountPaisa,
+      paidOn: dateFromDb(d.paidOn),
+      purpose: d.purpose,
+      beneficiary: d.student
+        ? {
+            studentId: d.student.id,
+            studentCode: d.student.studentCode,
+            name: d.student.nameBn ?? d.student.nameEn ?? d.student.studentCode,
+          }
+        : d.beneficiaryName
+          ? { studentId: null, studentCode: null, name: d.beneficiaryName }
+          : null,
+      note: d.note,
+      status: d.status,
+      void: await this.voidView(d.voidedAt, d.voidReason, d.voidedById),
+      recordedBy: staffRef(names, d.recordedById),
+    };
+  }
+
+  async disburse(input: DisbursementInput): Promise<FundDisbursementView> {
+    const tx = this.db.tx;
+    await this.lockRequest(input.clientRequestId);
+    const previous = await tx.fundDisbursement.findFirst({
+      where: { clientRequestId: input.clientRequestId },
+      select: { id: true, fundId: true, amountPaisa: true },
+    });
+    if (previous) {
+      if (previous.fundId !== input.fundId || previous.amountPaisa !== input.amountPaisa) {
+        throw apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
+      }
+      return { ...(await this.disbursement(previous.id)), replayed: true };
+    }
+    const fund = (await this.lockFunds([input.fundId])).get(input.fundId)!;
+    if (!fund.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
+    const studentId = input.studentId ?? null;
+    if (studentId) {
+      const student = await tx.student.findFirst({
+        where: { id: studentId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!student) throw new NotFoundException('Student not found');
+    }
+    const beneficiaryName = input.beneficiaryName ?? null;
+    if (fund.restricted && !studentId && !beneficiaryName) {
+      throw apiError(422, 'BENEFICIARY_REQUIRED', 'A restricted fund pays a named beneficiary');
+    }
+    const balance = await this.balance(fund.id);
+    if (balance < input.amountPaisa) throw lowBalance(balance);
+    const { today } = await this.today();
+    const row = await tx.fundDisbursement.create({
+      data: {
+        tenantId: this.context.requireTenantId(),
+        fundId: fund.id,
+        amountPaisa: input.amountPaisa,
+        paidOn: dateToDb(today),
+        purpose: input.purpose,
+        studentId,
+        beneficiaryName,
+        note: input.note ?? null,
+        recordedById: this.me(),
+        clientRequestId: input.clientRequestId,
+      },
+      select: { id: true },
+    });
+    await this.audit.record({
+      entity: 'fund_disbursement',
+      entityId: row.id,
+      action: 'CREATE',
+      newValues: {
+        fundId: fund.id,
+        fundKind: fund.kind,
+        amountPaisa: input.amountPaisa,
+        purpose: input.purpose,
+        studentId,
+        beneficiaryName,
+      },
+    });
+    return this.disbursement(row.id);
+  }
+
+  async voidDisbursement(id: string, reason: string): Promise<FundDisbursementView> {
+    const tx = this.db.tx;
+    const found = await tx.fundDisbursement.findUnique({ where: { id }, select: { fundId: true } });
+    if (!found) throw new NotFoundException('Disbursement not found');
+    await this.lockFunds([found.fundId]);
+    const d = await tx.fundDisbursement.findUniqueOrThrow({ where: { id } });
+    if (d.status === 'VOID') throw apiError(409, 'ALREADY_VOID', 'This entry is already void');
+    await tx.fundDisbursement.update({
+      where: { id },
+      data: {
+        status: 'VOID',
+        voidedAt: this.clock.now(),
+        voidedById: this.me(),
+        voidReason: reason,
+      },
+    });
+    await this.audit.record({
+      entity: 'fund_disbursement',
+      entityId: id,
+      action: 'UPDATE',
+      oldValues: { status: 'ACTIVE' },
+      newValues: { status: 'VOID', reason },
+    });
+    return this.disbursement(id);
+  }
+
+  // ─────────────────────────── Transfers ───────────────────────────
+
+  async transferView(id: string): Promise<FundTransferView> {
+    const tx = this.db.tx;
+    const t = await tx.fundTransfer.findUnique({
+      where: { id },
+      include: { fromFund: true, toFund: true },
+    });
+    if (!t) throw new NotFoundException('Transfer not found');
+    const names = await staffNames(tx, [t.recordedById]);
+    return {
+      id: t.id,
+      from: fundRef(t.fromFund),
+      to: fundRef(t.toFund),
+      amountPaisa: t.amountPaisa,
+      transferredOn: dateFromDb(t.transferredOn),
+      reason: t.reason,
+      status: t.status,
+      void: await this.voidView(t.voidedAt, t.voidReason, t.voidedById),
+      recordedBy: staffRef(names, t.recordedById),
+    };
+  }
+
+  /** OWNER/ADMIN: never out of a restricted fund (review focus 1), never below zero. */
+  async transfer(input: TransferInput): Promise<FundTransferView> {
+    const tx = this.db.tx;
+    await this.lockRequest(input.clientRequestId);
+    const previous = await tx.fundTransfer.findFirst({
+      where: { clientRequestId: input.clientRequestId },
+      select: { id: true, fromFundId: true, toFundId: true, amountPaisa: true },
+    });
+    if (previous) {
+      if (
+        previous.fromFundId !== input.fromFundId ||
+        previous.toFundId !== input.toFundId ||
+        previous.amountPaisa !== input.amountPaisa
+      ) {
+        throw apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
+      }
+      return { ...(await this.transferView(previous.id)), replayed: true };
+    }
+    const funds = await this.lockFunds([input.fromFundId, input.toFundId]);
+    const from = funds.get(input.fromFundId)!;
+    const to = funds.get(input.toFundId)!;
+    if (!from.isActive || !to.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
+    if (from.restricted) {
+      throw apiError(
+        422,
+        'FUND_RESTRICTED',
+        'Nothing is ever transferred out of a restricted fund',
+      );
+    }
+    const balance = await this.balance(from.id);
+    if (balance < input.amountPaisa) throw lowBalance(balance);
+    const { today } = await this.today();
+    const row = await tx.fundTransfer.create({
+      data: {
+        tenantId: this.context.requireTenantId(),
+        fromFundId: from.id,
+        toFundId: to.id,
+        amountPaisa: input.amountPaisa,
+        transferredOn: dateToDb(today),
+        reason: input.reason,
+        recordedById: this.me(),
+        clientRequestId: input.clientRequestId,
+      },
+      select: { id: true },
+    });
+    await this.audit.record({
+      entity: 'fund_transfer',
+      entityId: row.id,
+      action: 'CREATE',
+      newValues: {
+        fromFundId: from.id,
+        toFundId: to.id,
+        amountPaisa: input.amountPaisa,
+        reason: input.reason,
+      },
+    });
+    return this.transferView(row.id);
+  }
+
+  /** A transfer's void takes the money back out of its destination: never below zero (MD-14). */
+  async voidTransfer(id: string, reason: string): Promise<FundTransferView> {
+    const tx = this.db.tx;
+    const found = await tx.fundTransfer.findUnique({
+      where: { id },
+      select: { fromFundId: true, toFundId: true },
+    });
+    if (!found) throw new NotFoundException('Transfer not found');
+    await this.lockFunds([found.fromFundId, found.toFundId]);
+    const t = await tx.fundTransfer.findUniqueOrThrow({ where: { id } });
+    if (t.status === 'VOID') throw apiError(409, 'ALREADY_VOID', 'This entry is already void');
+    const balance = await this.balance(t.toFundId);
+    if (balance - t.amountPaisa < 0) throw lowBalance(balance);
+    await tx.fundTransfer.update({
+      where: { id },
+      data: {
+        status: 'VOID',
+        voidedAt: this.clock.now(),
+        voidedById: this.me(),
+        voidReason: reason,
+      },
+    });
+    await this.audit.record({
+      entity: 'fund_transfer',
+      entityId: id,
+      action: 'UPDATE',
+      oldValues: { status: 'ACTIVE' },
+      newValues: { status: 'VOID', reason },
+    });
+    return this.transferView(id);
+  }
+}

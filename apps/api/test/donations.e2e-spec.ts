@@ -64,7 +64,12 @@ describe('donations', () => {
       await accountant.get('/donations/funds').expect(200);
       await accountant.post('/donations/funds/defaults').expect(403);
       await accountant
-        .post('/donations/funds', { kind: 'OTHER', nameBn: 'x', receiptPrefix: 'X', restricted: false })
+        .post('/donations/funds', {
+          kind: 'OTHER',
+          nameBn: 'x',
+          receiptPrefix: 'X',
+          restricted: false,
+        })
         .expect(403);
       await accountant.patch(`/donations/funds/${general}`, { nameBn: 'y' }).expect(403);
       const r = await accountant.donate(general, 1_000);
@@ -89,10 +94,20 @@ describe('donations', () => {
         ]),
       );
       await admin
-        .post('/donations/funds', { kind: 'ZAKAT', nameBn: 'যাকাত ২', receiptPrefix: 'ZB', restricted: false })
+        .post('/donations/funds', {
+          kind: 'ZAKAT',
+          nameBn: 'যাকাত ২',
+          receiptPrefix: 'ZB',
+          restricted: false,
+        })
         .expect(400);
       await admin
-        .post('/donations/funds', { kind: 'OTHER', nameBn: 'অন্য', receiptPrefix: 'Z', restricted: false })
+        .post('/donations/funds', {
+          kind: 'OTHER',
+          nameBn: 'অন্য',
+          receiptPrefix: 'Z',
+          restricted: false,
+        })
         .expect(409);
       const hides = (
         await admin
@@ -107,16 +122,24 @@ describe('donations', () => {
       ).body as { id: string; receiptPrefix: string };
       expect(hides.receiptPrefix).toBe('H');
       await admin.patch(`/donations/funds/${hides.id}`, { restricted: true }).expect(200);
-      const lifted = await admin.patch(`/donations/funds/${hides.id}`, { restricted: false }).expect(422);
+      const lifted = await admin
+        .patch(`/donations/funds/${hides.id}`, { restricted: false })
+        .expect(422);
       expect(lifted.body.code).toBe('RESTRICTION_PERMANENT');
       await admin.patch(`/donations/funds/${zakat}`, { restricted: false }).expect(422);
+      await admin.patch(`/donations/funds/${lillah}`, { restricted: false }).expect(422);
       expect((await audit('donation_fund')).length).toBeGreaterThanOrEqual(5);
     });
 
     it('a deactivated fund takes nothing new, and keeps its balance', async () => {
       const f = (
         await admin
-          .post('/donations/funds', { kind: 'OTHER', nameBn: 'পুরনো তহবিল', receiptPrefix: 'OLD', restricted: false })
+          .post('/donations/funds', {
+            kind: 'OTHER',
+            nameBn: 'পুরনো তহবিল',
+            receiptPrefix: 'OLD',
+            restricted: false,
+          })
           .expect(201)
       ).body as { id: string };
       await admin.donate(f.id, 5_000);
@@ -146,14 +169,18 @@ describe('donations', () => {
           .expect(201)
       ).body as DonorView;
       expect(created.phone).toBe('017•••••555');
-      const byName = (await accountant.get('/donations/donors?q=করিম').expect(200)).body as DonorView[];
+      const byName = (await accountant.get('/donations/donors?q=করিম').expect(200))
+        .body as DonorView[];
       expect(byName.map((d) => d.id)).toContain(created.id);
-      const byPhone = (await accountant.get(`/donations/donors?q=${phone}`).expect(200)).body as DonorView[];
+      const byPhone = (await accountant.get(`/donations/donors?q=${phone}`).expect(200))
+        .body as DonorView[];
       expect(byPhone.map((d) => d.id)).toEqual([created.id]);
       // A part of a number never searches by phone (it would reveal the hidden digits).
-      const part = (await accountant.get('/donations/donors?q=0171100').expect(200)).body as DonorView[];
+      const part = (await accountant.get('/donations/donors?q=0171100').expect(200))
+        .body as DonorView[];
       expect(part).toEqual([]);
-      const full = (await admin.get(`/donations/donors?q=${phone}`).expect(200)).body as DonorView[];
+      const full = (await admin.get(`/donations/donors?q=${phone}`).expect(200))
+        .body as DonorView[];
       expect(full[0]!.phone).toBe('+8801711000555');
       await accountant.patch(`/donations/donors/${created.id}`, { note: 'x' }).expect(403);
       const edited = (
@@ -182,7 +209,8 @@ describe('donations', () => {
         collectedBy: { id: s.userIds.accountant },
       });
       expect(JSON.stringify(r)).not.toContain('811000777');
-      const fetched = (await accountant.get(`/donations/receipts/${r.id}`).expect(200)).body as DonationReceipt;
+      const fetched = (await accountant.get(`/donations/receipts/${r.id}`).expect(200))
+        .body as DonationReceipt;
       expect(fetched.receiptNumber).toBe(r.receiptNumber);
       const other = await donationsSchool(h);
       await donationsApi(h, other.tokens.admin).get(`/donations/receipts/${r.id}`).expect(404);
@@ -191,10 +219,16 @@ describe('donations', () => {
     it('a retry returns the same receipt; the same id with other details is refused', async () => {
       const clientRequestId = randomUUID();
       const body = { fundId: general, amountPaisa: 7_000, method: 'CASH', clientRequestId };
-      const first = (await accountant.post('/donations/receipts', body).expect(201)).body as DonationReceipt;
+      const first = (await accountant.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
       const auditBefore = (await audit('donation')).length;
-      const again = (await accountant.post('/donations/receipts', body).expect(201)).body as DonationReceipt;
-      expect(again).toMatchObject({ id: first.id, receiptNumber: first.receiptNumber, replayed: true });
+      const again = (await accountant.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      expect(again).toMatchObject({
+        id: first.id,
+        receiptNumber: first.receiptNumber,
+        replayed: true,
+      });
       expect((await audit('donation')).length).toBe(auditBefore);
       const other = await accountant
         .post('/donations/receipts', { ...body, amountPaisa: 7_001 })
@@ -205,7 +239,10 @@ describe('donations', () => {
     it('bKash needs its TrxID, counted once among live donations; cash has none', async () => {
       await accountant.donate(general, 100, { method: 'BKASH' }, 400);
       await accountant.donate(general, 100, { method: 'CASH', reference: 'ABC123' }, 400);
-      const first = await accountant.donate(general, 100, { method: 'BKASH', reference: 'bk 99 88 77 x' });
+      const first = await accountant.donate(general, 100, {
+        method: 'BKASH',
+        reference: 'bk 99 88 77 x',
+      });
       expect(first.reference).toBe('BK998877X');
       const dup = await accountant
         .post('/donations/receipts', {
@@ -222,7 +259,12 @@ describe('donations', () => {
     it('receipt numbers stay gap-free per fund with donations at once and some rolled back', async () => {
       const fresh = (
         await admin
-          .post('/donations/funds', { kind: 'SADAQAH', nameBn: 'সদকা', receiptPrefix: 'S', restricted: false })
+          .post('/donations/funds', {
+            kind: 'SADAQAH',
+            nameBn: 'সদকা',
+            receiptPrefix: 'S',
+            restricted: false,
+          })
           .expect(201)
       ).body as { id: string };
       const results = await Promise.all([
@@ -255,16 +297,23 @@ describe('donations', () => {
     it('a void is final and needs an owner or admin; the day lists it', async () => {
       const r = await accountant.donate(general, 3_000);
       const voided = (
-        await admin.post(`/donations/receipts/${r.id}/void`, { reason: 'ভুল তহবিলে লেখা' }).expect(200)
+        await admin
+          .post(`/donations/receipts/${r.id}/void`, { reason: 'ভুল তহবিলে লেখা' })
+          .expect(200)
       ).body as DonationReceipt;
       expect(voided).toMatchObject({ status: 'VOID', void: { reason: 'ভুল তহবিলে লেখা' } });
-      const again = await admin.post(`/donations/receipts/${r.id}/void`, { reason: 'আবার' }).expect(409);
+      const again = await admin
+        .post(`/donations/receipts/${r.id}/void`, { reason: 'আবার' })
+        .expect(409);
       expect(again.body.code).toBe('ALREADY_VOID');
       const day = (await accountant.get(`/donations/receipts?date=${s.today}`).expect(200))
         .body as DonationSummary[];
       expect(day.find((d) => d.id === r.id)).toMatchObject({ status: 'VOID' });
       const rows = await audit('donation');
-      expect(rows.filter((a) => a.entityId === r.id).map((a) => a.action)).toEqual(['CREATE', 'UPDATE']);
+      expect(rows.filter((a) => a.entityId === r.id).map((a) => a.action)).toEqual([
+        'CREATE',
+        'UPDATE',
+      ]);
     });
   });
 
@@ -327,7 +376,9 @@ describe('donations', () => {
       expect(moved).toMatchObject({ from: { id: fund.general }, to: { id: fund.lillah } });
       // Lillah spends what came in, so the transfer can no longer be voided.
       await api.disburse(fund.lillah, 65_000, { beneficiaryName: 'লিল্লাহ বোর্ডিং' });
-      const undo = await api.post(`/donations/transfers/${moved.id}/void`, { reason: 'ভুল স্থানান্তর' });
+      const undo = await api.post(`/donations/transfers/${moved.id}/void`, {
+        reason: 'ভুল স্থানান্তর',
+      });
       expect([undo.status, undo.body.code]).toEqual([409, 'FUND_BALANCE_LOW']);
       // A donation already spent cannot be voided either.
       const gift = await api.donate(fund.lillah, 1_000);
@@ -337,7 +388,8 @@ describe('donations', () => {
       // Cover it from the general fund first (allowed), then void.
       await api.transfer(fund.general, fund.lillah, 1_000);
       await api.post(`/donations/receipts/${gift.id}/void`, { reason: 'চেক ফেরত' }).expect(200);
-      const funds = ((await api.get('/donations/funds').expect(200)).body as DonationFundsResponse).funds;
+      const funds = ((await api.get('/donations/funds').expect(200)).body as DonationFundsResponse)
+        .funds;
       const by = (id: string) => funds.find((f) => f.id === id)!;
       expect(by(fund.zakat).balancePaisa).toBe(60_000);
       expect(by(fund.lillah).balancePaisa).toBe(0);
@@ -349,7 +401,12 @@ describe('donations', () => {
     it('two disbursements at once: exactly one fits', async () => {
       const f = (
         await api
-          .post('/donations/funds', { kind: 'CONSTRUCTION', nameBn: 'নির্মাণ', receiptPrefix: 'C', restricted: false })
+          .post('/donations/funds', {
+            kind: 'CONSTRUCTION',
+            nameBn: 'নির্মাণ',
+            receiptPrefix: 'C',
+            restricted: false,
+          })
           .expect(201)
       ).body as { id: string };
       await api.donate(f.id, 1_000);
@@ -369,11 +426,15 @@ describe('donations', () => {
 
     it('voids of a disbursement and a transfer, once each, audited', async () => {
       const d = await api.disburse(fund.general, 1_000);
-      const voided = await api.post(`/donations/disbursements/${d.id}/void`, { reason: 'ফেরত এসেছে' }).expect(200);
+      const voided = await api
+        .post(`/donations/disbursements/${d.id}/void`, { reason: 'ফেরত এসেছে' })
+        .expect(200);
       expect(voided.body).toMatchObject({ status: 'VOID' });
       await api.post(`/donations/disbursements/${d.id}/void`, { reason: 'আবার' }).expect(409);
       const tr = await api.transfer(fund.general, fund.zakat, 500);
-      await api.post(`/donations/transfers/${tr.id}/void`, { reason: 'ভুল স্থানান্তর' }).expect(200);
+      await api
+        .post(`/donations/transfers/${tr.id}/void`, { reason: 'ভুল স্থানান্তর' })
+        .expect(200);
       await api.post(`/donations/transfers/${tr.id}/void`, { reason: 'আবার' }).expect(409);
       const rows = await withTenant(h.prisma, t.tenantId, (tx) =>
         tx.auditLog.findMany({ where: { entityId: { in: [d.id, tr.id] } } }),
@@ -388,14 +449,21 @@ describe('donations', () => {
 
     it('a statement: opening, entries (voided listed, not counted), closing = balance; and its CSV', async () => {
       const st = (
-        await api.get(`/donations/funds/${fund.lillah}/statement?from=${t.today}&to=${t.today}`).expect(200)
+        await api
+          .get(`/donations/funds/${fund.lillah}/statement?from=${t.today}&to=${t.today}`)
+          .expect(200)
       ).body as FundStatement;
       expect(st.openingPaisa).toBe(0);
       expect(st.closingPaisa).toBe((await api.fund('L')).balancePaisa);
       expect(st.closingPaisa).toBe(st.openingPaisa + st.inPaisa - st.outPaisa);
       const kinds = st.entries.map((e) => `${e.kind}:${e.status}`);
       expect(kinds).toEqual(
-        expect.arrayContaining(['DONATION:ACTIVE', 'DONATION:VOID', 'DISBURSEMENT:ACTIVE', 'TRANSFER_IN:ACTIVE']),
+        expect.arrayContaining([
+          'DONATION:ACTIVE',
+          'DONATION:VOID',
+          'DISBURSEMENT:ACTIVE',
+          'TRANSFER_IN:ACTIVE',
+        ]),
       );
       const live = st.entries.filter((e) => e.status === 'ACTIVE');
       expect(live.reduce((sum, e) => sum + e.signedPaisa, 0)).toBe(st.inPaisa - st.outPaisa);
@@ -404,7 +472,9 @@ describe('donations', () => {
         .expect(200);
       expect((next.body as FundStatement).openingPaisa).toBe(st.closingPaisa);
       const csv = await api
-        .get(`/donations/funds/${fund.lillah}/statement/csv?from=${t.today}&to=${t.today}&locale=en`)
+        .get(
+          `/donations/funds/${fund.lillah}/statement/csv?from=${t.today}&to=${t.today}&locale=en`,
+        )
         .expect(200);
       expect(csv.headers['content-type']).toContain('text/csv');
       expect(csv.text.charCodeAt(0)).toBe(0xfeff);
@@ -425,7 +495,9 @@ describe('donations', () => {
       await acc.donate(g, 2_000, { method: 'BKASH', reference: `BK${Date.now()}` });
       const gone = await acc.donate(g, 500);
       await owner.donate(g, 1_000);
-      await owner.post(`/donations/receipts/${gone.id}/void`, { reason: 'ভুল এন্ট্রি' }).expect(200);
+      await owner
+        .post(`/donations/receipts/${gone.id}/void`, { reason: 'ভুল এন্ট্রি' })
+        .expect(200);
       const all = (await owner.get('/donations/closing').expect(200)).body as DonationClosing;
       const mine = all.collectors.find((c) => c.collector.id === t.userIds.accountant)!;
       expect(mine.collected).toEqual({ count: 3, amountPaisa: 12_500 });

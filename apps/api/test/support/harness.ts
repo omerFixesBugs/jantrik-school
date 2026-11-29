@@ -27,6 +27,7 @@ import {
   EXPIRE_PUNCHES_JOB,
 } from '../../src/devices/devices.constants.js';
 import { DevicesModule } from '../../src/devices/devices.module.js';
+import { DonationsModule } from '../../src/donations/donations.module.js';
 import { ExamsModule } from '../../src/exams/exams.module.js';
 import { FeesModule } from '../../src/fees/fees.module.js';
 import { REDIS } from '../../src/redis/redis.constants.js';
@@ -61,7 +62,7 @@ export async function createHarness(
   const builder = Test.createTestingModule({
     // AttendanceModule, DevicesModule, FeesModule and ExamsModule again so TestController can
     // inject their exported services (same instances).
-    imports: [AppModule, AttendanceModule, DevicesModule, FeesModule, ExamsModule],
+    imports: [AppModule, AttendanceModule, DevicesModule, FeesModule, ExamsModule, DonationsModule],
     controllers: [TestController],
   });
   // Tests that need to control time pass a FakeClock (test/support/clock.ts).

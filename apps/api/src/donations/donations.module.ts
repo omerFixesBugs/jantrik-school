@@ -1,0 +1,193 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Module,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
+import type { Response } from 'express';
+import {
+  createDisbursementSchema,
+  createDonationFundSchema,
+  createDonationSchema,
+  createTransferSchema,
+  donationClosingQuerySchema,
+  donationReceiptsQuerySchema,
+  donationVoidSchema,
+  donorSchema,
+  donorSearchSchema,
+  fundStatementQuerySchema,
+  updateDonationFundSchema,
+  updateDonorSchema,
+  type DonationClosing,
+  type DonationFundsResponse,
+  type DonationFundView,
+  type DonationReceipt,
+  type DonationSummary,
+  type DonorView,
+  type FundDisbursementView,
+  type FundStatement,
+  type FundTransferView,
+} from '@jantrik/shared';
+import { RequireModule, Roles } from '../common/decorators.js';
+import { zodDto } from '../common/zod.js';
+import { DonationReportsService } from './donation-reports.service.js';
+import { DonationsService } from './donations.service.js';
+
+class CreateDonationFundDto extends zodDto(createDonationFundSchema) {}
+class UpdateDonationFundDto extends zodDto(updateDonationFundSchema) {}
+class DonorDto extends zodDto(donorSchema) {}
+class UpdateDonorDto extends zodDto(updateDonorSchema) {}
+class DonorSearchDto extends zodDto(donorSearchSchema) {}
+export class CreateDonationDto extends zodDto(createDonationSchema) {}
+class DonationVoidDto extends zodDto(donationVoidSchema) {}
+class DonationReceiptsQueryDto extends zodDto(donationReceiptsQuerySchema) {}
+class CreateDisbursementDto extends zodDto(createDisbursementSchema) {}
+class CreateTransferDto extends zodDto(createTransferSchema) {}
+class FundStatementQueryDto extends zodDto(fundStatementQuerySchema) {}
+class DonationClosingQueryDto extends zodDto(donationClosingQuerySchema) {}
+
+const Id = () => Param('id', ParseUUIDPipe);
+
+/** A CSV download (fees' pattern): UTF-8 with BOM, an ASCII filename, never cached. */
+function sendCsv(res: Response, file: { filename: string; csv: string }): string {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  return file.csv;
+}
+
+/**
+ * Donations (madrasa pack 2a, docs/donations.md), module DONATIONS: what an accountant does too
+ * (record donations, donors, receipts, statements, their own closing). Teachers and guardians
+ * have no route at all (MD-15).
+ */
+@Controller('donations')
+@RequireModule('DONATIONS')
+@Roles('OWNER', 'ADMIN', 'ACCOUNTANT')
+export class DonationsController {
+  constructor(
+    private readonly donations: DonationsService,
+    private readonly reports: DonationReportsService,
+  ) {}
+
+  @Get('funds')
+  funds(): Promise<DonationFundsResponse> {
+    return this.donations.listFunds();
+  }
+
+  @Get('funds/:id/statement')
+  statement(@Id() id: string, @Query() q: FundStatementQueryDto): Promise<FundStatement> {
+    return this.reports.statement(id, q.from, q.to);
+  }
+
+  @Get('funds/:id/statement/csv')
+  async statementCsv(
+    @Id() id: string,
+    @Query() q: FundStatementQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    return sendCsv(res, await this.reports.statementCsv(id, q.from, q.to, q.locale));
+  }
+
+  @Get('donors')
+  donors(@Query() q: DonorSearchDto): Promise<DonorView[]> {
+    return this.donations.searchDonors(q.q);
+  }
+
+  @Post('donors')
+  createDonor(@Body() dto: DonorDto): Promise<DonorView> {
+    return this.donations.createDonor(dto);
+  }
+
+  /** Record a donation and get its receipt. Idempotent per clientRequestId (safe to retry). */
+  @Post('receipts')
+  record(@Body() dto: CreateDonationDto): Promise<DonationReceipt> {
+    return this.donations.record(dto);
+  }
+
+  @Get('receipts')
+  receipts(@Query() q: DonationReceiptsQueryDto): Promise<DonationSummary[]> {
+    return this.donations.listReceipts(q.date);
+  }
+
+  @Get('receipts/:id')
+  receipt(@Id() id: string): Promise<DonationReceipt> {
+    return this.donations.receipt(id);
+  }
+
+  @Get('closing')
+  closing(@Query() q: DonationClosingQueryDto): Promise<DonationClosing> {
+    return this.reports.closing(q);
+  }
+}
+
+/** Setup, donor edits, voids, disbursements and transfers: OWNER/ADMIN only (MD-15). */
+@Controller('donations')
+@RequireModule('DONATIONS')
+@Roles('OWNER', 'ADMIN')
+export class DonationsAdminController {
+  constructor(private readonly donations: DonationsService) {}
+
+  @Post('funds')
+  createFund(@Body() dto: CreateDonationFundDto): Promise<DonationFundView> {
+    return this.donations.createFund(dto);
+  }
+
+  /** Create the usual funds (zakat, lillah, general) that are missing; safe to repeat. */
+  @Post('funds/defaults')
+  defaults(): Promise<{ created: number }> {
+    return this.donations.createDefaultFunds();
+  }
+
+  @Patch('funds/:id')
+  updateFund(@Id() id: string, @Body() dto: UpdateDonationFundDto): Promise<DonationFundView> {
+    return this.donations.updateFund(id, dto);
+  }
+
+  @Patch('donors/:id')
+  updateDonor(@Id() id: string, @Body() dto: UpdateDonorDto): Promise<DonorView> {
+    return this.donations.updateDonor(id, dto);
+  }
+
+  @Post('receipts/:id/void')
+  @HttpCode(200)
+  voidDonation(@Id() id: string, @Body() dto: DonationVoidDto): Promise<DonationReceipt> {
+    return this.donations.voidDonation(id, dto.reason);
+  }
+
+  @Post('disbursements')
+  disburse(@Body() dto: CreateDisbursementDto): Promise<FundDisbursementView> {
+    return this.donations.disburse(dto);
+  }
+
+  @Post('disbursements/:id/void')
+  @HttpCode(200)
+  voidDisbursement(@Id() id: string, @Body() dto: DonationVoidDto): Promise<FundDisbursementView> {
+    return this.donations.voidDisbursement(id, dto.reason);
+  }
+
+  @Post('transfers')
+  transfer(@Body() dto: CreateTransferDto): Promise<FundTransferView> {
+    return this.donations.transfer(dto);
+  }
+
+  @Post('transfers/:id/void')
+  @HttpCode(200)
+  voidTransfer(@Id() id: string, @Body() dto: DonationVoidDto): Promise<FundTransferView> {
+    return this.donations.voidTransfer(id, dto.reason);
+  }
+}
+
+@Module({
+  controllers: [DonationsController, DonationsAdminController],
+  providers: [DonationsService, DonationReportsService],
+  exports: [DonationsService],
+})
+export class DonationsModule {}
