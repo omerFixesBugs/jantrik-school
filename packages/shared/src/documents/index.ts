@@ -10,3 +10,4 @@ export * from './serial.js';
 export * from './code-text.js';
 export * from './state.js';
 export * from './register-api.js';
+export * from './register-schema.js';

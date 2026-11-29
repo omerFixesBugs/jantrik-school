@@ -152,7 +152,7 @@ test('the owner issues ID cards with their QR, and keeps the register', async ({
     await page.screenshot({ path: test.info().outputPath('register-bn-390.png'), fullPage: true });
     const student = byFirst.items[0]!.student.id;
     await page.goto(`/students/${student}`);
-    const list = page.getByTestId('profile-documents');
+    const list = page.getByTestId('profile-documents-list');
     await expect(list).toBeVisible();
     await expect(list.getByTestId('register-state').first()).toBeVisible();
     await expect(list).toContainText(first);

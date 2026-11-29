@@ -67,7 +67,7 @@ test('anyone checks a document by its QR code, and sees only what proves it', as
     await expect(result).toContainText(valid.serial);
     expect(valid.serial).toMatch(/^ID-2026-\d{4}$/);
     // The issue date in Bangla digits (E2E_TODAY: 21 October 2026).
-    await expect(result).toContainText('২১ অক্টোবর ২০২৬');
+    await expect(result).toContainText('২১ অক্টোবর, ২০২৬');
     const text = await page.locator('body').innerText();
     expect(text).not.toMatch(/\+?880|01[3-9]\d{8}|2014|জন্ম/);
     await expect(page.locator('main img')).toHaveCount(0);

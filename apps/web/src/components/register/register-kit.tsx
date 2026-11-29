@@ -508,7 +508,7 @@ export function StudentDocumentsCard({ studentId }: { studentId: string }) {
       ) : !list.data || list.data.items.length === 0 ? (
         <p className="text-muted-foreground text-sm">{t('studentCard.empty')}</p>
       ) : (
-        <ul className="divide-y" data-testid="profile-documents">
+        <ul className="divide-y" data-testid="profile-documents-list">
           {list.data.items.map((d) => (
             <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
               <span className="text-sm font-medium tabular-nums" dir="ltr">
