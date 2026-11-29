@@ -363,7 +363,7 @@ ALTER TABLE donations
   ADD CONSTRAINT donations_void CHECK (
     (status = 'ACTIVE' AND voided_at IS NULL AND voided_by_id IS NULL AND void_reason IS NULL)
     OR (status = 'VOID' AND voided_at IS NOT NULL AND voided_by_id IS NOT NULL
-        AND void_reason IS NOT NULL AND char_length(btrim(void_reason)) BETWEEN 3 AND 300
+        AND void_reason IS NOT NULL AND char_length(btrim(void_reason)) BETWEEN 3 AND 500
         AND void_reason !~ '[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]'));
 
 ALTER TABLE fund_disbursements
@@ -381,19 +381,19 @@ ALTER TABLE fund_disbursements
   ADD CONSTRAINT fund_disbursements_void CHECK (
     (status = 'ACTIVE' AND voided_at IS NULL AND voided_by_id IS NULL AND void_reason IS NULL)
     OR (status = 'VOID' AND voided_at IS NOT NULL AND voided_by_id IS NOT NULL
-        AND void_reason IS NOT NULL AND char_length(btrim(void_reason)) BETWEEN 3 AND 300
+        AND void_reason IS NOT NULL AND char_length(btrim(void_reason)) BETWEEN 3 AND 500
         AND void_reason !~ '[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]'));
 
 ALTER TABLE fund_transfers
   ADD CONSTRAINT fund_transfers_amount CHECK (amount_paisa BETWEEN 1 AND 1000000000),
   ADD CONSTRAINT fund_transfers_two_funds CHECK (from_fund_id <> to_fund_id),
   ADD CONSTRAINT fund_transfers_reason CHECK (
-    char_length(btrim(reason)) BETWEEN 3 AND 300
+    char_length(btrim(reason)) BETWEEN 3 AND 500
     AND reason !~ '[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]'),
   ADD CONSTRAINT fund_transfers_void CHECK (
     (status = 'ACTIVE' AND voided_at IS NULL AND voided_by_id IS NULL AND void_reason IS NULL)
     OR (status = 'VOID' AND voided_at IS NOT NULL AND voided_by_id IS NOT NULL
-        AND void_reason IS NOT NULL AND char_length(btrim(void_reason)) BETWEEN 3 AND 300
+        AND void_reason IS NOT NULL AND char_length(btrim(void_reason)) BETWEEN 3 AND 500
         AND void_reason !~ '[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]'));
 
 -- ───────────────────────────── Balances ─────────────────────────────

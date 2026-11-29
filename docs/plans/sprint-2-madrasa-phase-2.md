@@ -227,7 +227,7 @@ received_on)`, `(tenant_id, fund_id, status)`, `(tenant_id, donor_id)`.
      - FKs `(tenant_id, fund_id) → donation_funds`, `(tenant_id, donor_id) → donors`, users for
        the collector and the voider; all `ON DELETE RESTRICT ON UPDATE RESTRICT`.
      - CHECKs: `receipt_year = EXTRACT(YEAR FROM received_on)`; CASH has no reference; BKASH and
-       NAGAD have one; the void fields set exactly when VOID (reason 3–300 characters).
+       NAGAD have one; the void fields set exactly when VOID (reason 3–500 characters, as fees).
      - Grants `SELECT, INSERT, UPDATE (status, voided_at, voided_by_id, void_reason,
 updated_at)`; no DELETE.
    - **`fund_disbursements`**: id, tenant_id, fund_id, amount_paisa, paid_on `date`, purpose
@@ -235,7 +235,7 @@ updated_at)`; no DELETE.
      (nullable, 1–120), note, recorded_by_id, client_request_id, status, void fields, timestamps.
      CHECK: not both a student and a name. Grants as donations; no DELETE.
    - **`fund_transfers`**: id, tenant_id, from_fund_id, to_fund_id, amount_paisa, transferred_on
-     `date`, reason (3–300), recorded_by_id, client_request_id, status, void fields, timestamps.
+     `date`, reason (3–500), recorded_by_id, client_request_id, status, void fields, timestamps.
      CHECK `from_fund_id <> to_fund_id`. Indexes `(tenant_id, from_fund_id, status)`,
      `(tenant_id, to_fund_id, status)`. Grants as donations; no DELETE.
    - **Functions and triggers** (plain invoker plpgsql with `SET search_path = pg_catalog, public,

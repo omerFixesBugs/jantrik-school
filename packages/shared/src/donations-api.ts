@@ -41,7 +41,7 @@ const optionalText = (max: number) =>
     .nullable()
     .optional();
 const amountSchema = z.number().int().min(1).max(MAX_DONATION_PAISA);
-const reasonSchema = text(3, 300);
+const reasonSchema = text(3, 500);
 /** An optional phone: empty clears it. */
 const optionalPhone = z
   .union([z.literal('').transform(() => null), bdPhoneSchema])
