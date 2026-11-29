@@ -39,8 +39,8 @@ const notFound = () => apiError(404, 'DOCUMENT_NOT_FOUND', 'No document has this
  * no institute's transaction. In order: the address's limits (before any database call), the
  * address's not-found budget (read only), the code's text (malformed: a miss, no database), then
  * document_verify (owner jantrik_verify) in a transaction with no institute and no person. A
- * found document never spends the not-found budget, and no budget is shared between addresses
- * (decision P9-Q). The code is never logged; an error logs its hash's first 8 hex characters.
+ * found document never spends the not-found budget and is answered even once it is spent; no
+ * budget is shared between addresses (decision P9-Q, changed after the review of #56). The code is never logged; an error logs its hash's first 8 hex characters.
  * Nothing in this folder imports Db, TenantJobRunner or AuditService (no-tenant-access.spec.ts).
  */
 @Injectable()
@@ -67,15 +67,21 @@ export class DocumentVerifyService {
       { key: `verify-min:${bucket}`, limit: this.limits.perMin, windowSec: 60 },
       { key: `verify-hour:${bucket}`, limit: this.limits.perHour, windowSec: 3600 },
     );
-    // 2. The not-found budget, read only: an address that guessed too often waits out its hour.
+    // 2. The not-found budget, read only. Once it is spent, the address's guesses (malformed or
+    // unknown codes) wait out the hour, but a real paper still verifies: anyone sharing the
+    // address (a school's Wi-Fi, a carrier's NAT) cannot lock verification out (review of #56, 3).
     const misses = await this.limiter.peek(`verify-miss:${bucket}`);
-    if (misses.count >= this.limits.missesPerHour) {
-      res.setHeader('Retry-After', String(misses.retryAfter));
-      throw new HttpException('Too many requests', HttpStatus.TOO_MANY_REQUESTS);
-    }
+    const spent = misses.count >= this.limits.missesPerHour;
+    const miss = (): Promise<never> => {
+      if (spent) {
+        res.setHeader('Retry-After', String(misses.retryAfter));
+        throw new HttpException('Too many requests', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      return this.miss(bucket);
+    };
     // 3. The code: malformed is a miss, answered as an unknown code, without the database.
     const bytes = decodeVerifyCode(code);
-    if (bytes === null) return this.miss(bucket);
+    if (bytes === null) return miss();
     const hash = DocumentCodes.hashOf(bytes);
     let row: VerifyRow | null;
     try {
@@ -86,7 +92,7 @@ export class DocumentVerifyService {
       );
       throw error;
     }
-    if (row === null) return this.miss(bucket);
+    if (row === null) return miss();
     return {
       institute: { name: row.instituteName },
       kind: row.kind,
@@ -98,8 +104,8 @@ export class DocumentVerifyService {
     };
   }
 
-  /** Count a not-found answer on this address only, then answer it. */
-  private async miss(bucket: string): Promise<never> {
+  /** Count a not-found answer on this address only, then answer it (the same 404 for all). */
+  async miss(bucket: string): Promise<never> {
     await this.limiter.hit({
       key: `verify-miss:${bucket}`,
       limit: this.limits.missesPerHour,
