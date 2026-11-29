@@ -218,6 +218,9 @@ describe('schema safety net', () => {
   // And the gateway signals' (sprint 1 P7a2): before any context, the institute comes from the
   // slug and the intent from its own tran_id inside that institute.
   const isPayments = (fn: string) => fn.startsWith('payment_signal_');
+  // And the public document verification (sprint 1 P9a): no context at all; one document by the
+  // hash of its unguessable code.
+  const isVerify = (fn: string) => fn === 'document_verify';
   // admission_submit takes a cycle class id: it is checked against the slug's institute inside
   // (another institute's class is CLOSED, admission-functions.test.ts).
   const ADMISSION_UUID_ARGS = ['admission_submit'];
@@ -256,7 +259,8 @@ describe('schema safety net', () => {
         !isIngest(r.fn) &&
         !isContext(r.fn) &&
         !isAdmission(r.fn) &&
-        !isPayments(r.fn),
+        !isPayments(r.fn) &&
+        !isVerify(r.fn),
     );
     expect(scoped.map((r) => r.fn).sort()).toEqual([
       'app_find_or_create_user',
@@ -937,6 +941,147 @@ describe('schema safety net', () => {
       'payment_gateway_events.payments_signal:a',
       'payment_intents.payments_read:r',
       'tenants.payments_read:r',
+    ]);
+  });
+
+  // The public document verification (sprint 1 P9a, review focus 2): one definer function owned by
+  // the NOLOGIN jantrik_verify, run by jantrik_app only, and that role's grants exactly as written.
+  it('the verification function is owned by jantrik_verify, pins search_path, and only jantrik_app may run it', async () => {
+    const rows = await app.$queryRaw<
+      {
+        fn: string;
+        owner: string;
+        definer: boolean;
+        temp_last: boolean;
+        args: string;
+        app_exec: boolean;
+        platform_exec: boolean;
+        ingest_exec: boolean;
+        login_exec: boolean;
+        public_exec: boolean;
+      }[]
+    >`
+      SELECT p.proname AS fn, r.rolname AS owner, p.prosecdef AS definer,
+             'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig) AS temp_last,
+             pg_get_function_arguments(p.oid) AS args,
+             has_function_privilege('jantrik_app', p.oid, 'EXECUTE') AS app_exec,
+             has_function_privilege('jantrik_platform_app', p.oid, 'EXECUTE') AS platform_exec,
+             has_function_privilege('jantrik_ingest_app', p.oid, 'EXECUTE') AS ingest_exec,
+             has_function_privilege('jantrik_login_app', p.oid, 'EXECUTE') AS login_exec,
+             COALESCE(EXISTS (SELECT 1 FROM aclexplode(p.proacl) a
+                              WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'), true)
+               AS public_exec
+      FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND (p.proname = 'document_verify' OR p.proowner = 'jantrik_verify'::regrole)`;
+    expect(rows.map((r) => [r.fn, r.args])).toEqual([['document_verify', 'p_code_hash bytea']]);
+    expect(
+      rows.filter(
+        (r) =>
+          r.owner !== 'jantrik_verify' ||
+          !r.definer ||
+          !r.temp_last ||
+          !r.app_exec ||
+          r.platform_exec ||
+          r.ingest_exec ||
+          r.login_exec ||
+          r.public_exec,
+      ),
+    ).toEqual([]);
+    // The validity rule it calls: invoker rights, run by jantrik_verify only (and its owner).
+    const [validity] = await app.$queryRaw<
+      { definer: boolean; app_exec: boolean; verify_exec: boolean; public_exec: boolean }[]
+    >`
+      SELECT p.prosecdef AS definer,
+             has_function_privilege('jantrik_app', p.oid, 'EXECUTE') AS app_exec,
+             has_function_privilege('jantrik_verify', p.oid, 'EXECUTE') AS verify_exec,
+             COALESCE(EXISTS (SELECT 1 FROM aclexplode(p.proacl) a
+                              WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'), true)
+               AS public_exec
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'document_validity'`;
+    expect(validity).toEqual({
+      definer: false,
+      app_exec: false,
+      verify_exec: true,
+      public_exec: false,
+    });
+  });
+
+  it('jantrik_verify: NOLOGIN, no login is a member, the owner may SET ROLE to it but not inherit it', async () => {
+    const [role] = await app.$queryRaw<
+      { login: boolean; superuser: boolean; bypassrls: boolean; members: string[] }[]
+    >`
+      SELECT r.rolcanlogin AS login, r.rolsuper AS superuser, r.rolbypassrls AS bypassrls,
+             ARRAY(SELECT m.rolname || ':' || a.inherit_option || ':' || a.set_option
+                   FROM pg_auth_members a JOIN pg_roles m ON m.oid = a.member
+                   WHERE a.roleid = r.oid ORDER BY 1)::text[] AS members
+      FROM pg_roles r WHERE r.rolname = 'jantrik_verify'`;
+    expect(role).toEqual({
+      login: false,
+      superuser: false,
+      bypassrls: false,
+      members: ['jantrik_owner:false:true'],
+    });
+    const [r] = await app.$queryRaw<{ create: boolean; app_member: boolean }[]>`
+      SELECT has_schema_privilege('jantrik_verify', 'public', 'CREATE') AS create,
+             pg_has_role('jantrik_app', 'jantrik_verify', 'MEMBER') AS app_member`;
+    expect(r).toEqual({ create: false, app_member: false });
+  });
+
+  // A snapshot: widening what the verification function may read fails here (review focus 2).
+  it("jantrik_verify's table, column and function privileges and its policies are exactly the plan's", async () => {
+    const rows = await app.$queryRaw<{ grant: string }[]>`
+      SELECT c.relname || ':' || a.privilege_type || ':' || att.attname AS grant
+      FROM pg_class c
+      JOIN pg_attribute att ON att.attrelid = c.oid AND att.attnum > 0 AND NOT att.attisdropped
+      CROSS JOIN LATERAL aclexplode(att.attacl) a
+      WHERE c.relnamespace = 'public'::regnamespace AND a.grantee = 'jantrik_verify'::regrole
+      UNION
+      SELECT c.relname || ':' || a.privilege_type || ':*'
+      FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+      WHERE c.relnamespace = 'public'::regnamespace AND a.grantee = 'jantrik_verify'::regrole
+      UNION
+      SELECT 'function:' || a.privilege_type || ':' || p.proname
+      FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+      WHERE p.pronamespace = 'public'::regnamespace AND a.grantee = 'jantrik_verify'::regrole
+      ORDER BY 1`;
+    const got: Record<string, string[]> = {};
+    for (const { grant } of rows) {
+      const [table, privilege, column] = grant.split(':') as [string, string, string];
+      (got[`${table}:${privilege}`] ??= []).push(column);
+    }
+    for (const k of Object.keys(got)) got[k]!.sort();
+    const cols = (...c: string[]) => [...c].sort();
+    expect(got).toEqual({
+      'issued_documents:SELECT': cols(
+        'tenant_id',
+        'student_id',
+        'kind',
+        'serial_year',
+        'serial_no',
+        'verify_code_hash',
+        'student_name_bn',
+        'student_name_en',
+        'class_label_bn',
+        'class_label_en',
+        'issued_on',
+        'revoked_at',
+      ),
+      'tenants:SELECT': cols('id', 'name', 'status'),
+      'students:SELECT': cols('deleted_at', 'id', 'status', 'tenant_id'),
+      // The validity rule, and its own function (an owner's entry in its ACL).
+      'function:EXECUTE': ['document_validity', 'document_verify'],
+    });
+    const policies = await app.$queryRaw<{ policy: string }[]>`
+      SELECT c.relname || '.' || p.polname || ':' || p.polcmd::text AS policy
+      FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+      WHERE 'jantrik_verify'::regrole = ANY (p.polroles)
+      ORDER BY 1`;
+    expect(policies.map((p) => p.policy)).toEqual([
+      'issued_documents.verify_read:r',
+      'students.verify_read:r',
+      'tenants.verify_read:r',
     ]);
   });
 
