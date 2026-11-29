@@ -1972,7 +1972,9 @@ INSERT, DELETE` (no money effect: a mistaken absence is deleted, MB-10); no UPDA
 cancelled_unheld`, so a month a seat's end cancelled is made again when a seat holds it; an
   admin's cancel keeps the period. The column is false for every existing due, so the new index
   covers exactly the rows the old one did. `jantrik_app` may UPDATE it (with the cancel;
-  `fee_dues_cancel_final` keeps it afterwards).
+  `fee_dues_cancel_final` keeps it afterwards). Trigger `fee_dues_unheld_audience` (`20261129140600`,
+  round 2, `BEFORE UPDATE OF cancelled_unheld`, so no other fee write runs it) refuses the flag on
+  a due of an ALL head.
 - **Under REPEATABLE READ** (`20261129140500`, round 1): a new seat writes its room's row and a new
   membership its plan's (so a concurrent closing, capacity cut or seat fails with a serialization
   error), and the per-student rules refuse to run below READ COMMITTED's guarantees (SQLSTATE

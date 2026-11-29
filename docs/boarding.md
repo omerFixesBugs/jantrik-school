@@ -100,13 +100,24 @@ at commit (so a room change, which ends and starts in one transaction, passes); 
 student's fee lock and locks those dues, so a payment in flight is waited for. Memberships work
 the same with their plan's meal dues.
 
-**A month a seat's end cancelled comes back (MB-18, changed in money review round 1 of #55):** a
-due cancelled by an end (`cancelled_unheld`) does not keep its period: fees' one-live-due key is
-a partial unique index over the dues that are not `cancelled_unheld`. So a seat removed as a
-mistake and given again, or a student who leaves on the 10th and returns on the 12th, is charged
-those months again on the next ledger open or run; the cancelled row stays as history. A due an
-**admin** cancelled (fees' own cancel) still keeps its period and is never made again; if a new
-seat holds its month, the answer lists it (`unchargedDues`) and the screen says so.
+**A month a seat's end cancelled comes back (MB-18, changed in money review rounds 1 and 2 of
+#55):** a due cancelled by an end (`cancelled_unheld`, only ever on a boarding or meal head's due)
+does not keep its period: fees' one-live-due key is a partial unique index over the dues that are
+not `cancelled_unheld`. Giving a seat (or a membership, or a room change) makes the student's
+dues at once, in the same transaction (with FEES on), so this year's months come back right away:
+a seat removed as a mistake and given again, or a student who leaves on the 10th and returns on
+the 12th, is charged those months again; the cancelled row stays as history. The generator plans
+only the current academic year with active heads, so a month of an **earlier year**, a month of a
+head closed meanwhile, and a month an **admin** cancelled (fees' own cancel keeps its period) are
+not made again: the answer lists every held month that still has no live due (`unchargedDues`)
+and the screen says so, for the office to charge by hand.
+
+**An end never cancels a touched due (MB-28, round 2):** a due with money paid on it or a fine
+waived refuses the end (409 `PAID_BOARDING_DUE` or `TOUCHED_BOARDING_DUE`, and the preview names
+it). A remade month would be a new due at today's amount, its fine running from the old due date,
+without the waiver; so the office voids the payment, or cancels that due by hand (then it keeps
+its period), first. **A seat given in the wrong room is a room change**, not an end: change the
+room from the seat's first day; the dues stay exactly as they are (the end screen says so).
 
 **Lillah boarding (MB-11):** a poor boarder's seat and meal dues get a concession in fees
 (`FREE_FULL`, 100 %, with a reason) and the madrasa records the cost as a lillah payment out in

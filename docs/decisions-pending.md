@@ -2558,7 +2558,11 @@ to confirm; MD-31 is a proposal, not done):
   So the rule can be checked against the stored due, and the end's cancellation compares the same
   date. A child admitted on the 12th with a seat from the 18th (due day 15) is charged that month
   (due 19th), as their tuition is."
-- **MB-18 (changed in money review round 1 of #55).** **A month a seat's end cancelled comes back**
+- **MB-18 (changed in money review rounds 1 and 2 of #55).** Round 2: giving a seat, a
+  membership or a room change makes the student's dues at once (FEES on), so this year's months
+  come back right away; a month of an earlier academic year, of a head closed meanwhile, or that
+  an admin cancelled is **listed** to the office (`unchargedDues`), not made again (the generator
+  plans the current year and active heads only). Round 1: **A month a seat's end cancelled comes back**
   when a seat holds it again: such a due is marked `cancelled_unheld` and fees' one-live-due key
   becomes a partial unique index over the others, so the month is made again on the next ledger
   open or run. An admin's cancel still keeps its period (never made again). The end screen lists
@@ -2590,6 +2594,12 @@ to confirm:**
 - **MB-26.** **An end is made once**: ending an ended seat or membership again on the same day
   changes nothing through the API (the database refuses a changed reason, person or time); an end
   may still move earlier.
+- **MB-28 (money review round 2 of #55).** **An end never cancels a touched due**: money paid or a
+  fine waived on it (what recalculation counts as touched) refuses the end (409
+  `PAID_BOARDING_DUE` or `TOUCHED_BOARDING_DUE`), rather than cancelling it as admin-kept: a remade
+  month would be a new due at today's amount with its fine from the old due date and no waiver,
+  and refusing makes the office decide (void the payment, or cancel that due by hand). A wrong room
+  is corrected by a room change from the seat's first day, which keeps every due.
 - **MB-27.** **Paying ahead takes only live dues**: a period holding a cancelled due (and, since
   MB-18's change, perhaps also a new live one) is matched on its live due; a cancelled one cannot
   be paid (422 `INVALID_ADVANCE`, as a period the student does not have).
