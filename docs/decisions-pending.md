@@ -8,6 +8,10 @@ first review) or _Changed_ (done differently, as described).
 1. **_Approved._ CI did not run on pushed feature branches (only `main` and PRs).**
    - Default: Added `feature/**` to the `push` trigger in `.github/workflows/ci.yml`.
    - To change: Remove the line, or open a PR instead.
+   - **Changed by the owner (29 Nov 2026):** CI runs on pull requests and on pushes to `main`
+     only, one run per branch (a newer push cancels the older; `main` is never cancelled), and a
+     PR that changes only Markdown under `docs/` skips Playwright and the backup check. The aim
+     is cheap CI once the repository is private; `main` stays fully tested.
 2. **_Noted (environment only, no code)._ Disk: C: had ~3 GB free at the start (Docker's data lives there).**
    - Default: Kept going; nothing deleted outside this repo. If Docker stops, the phase is marked blocked here.
    - To change: Free space on C:.
