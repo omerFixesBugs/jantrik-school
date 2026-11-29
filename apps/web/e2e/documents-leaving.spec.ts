@@ -88,6 +88,7 @@ test('the owner issues a TC with dues and a testimonial, and prints them', async
     await expect(page.getByTestId('tc-dues-balance')).toContainText(formatTaka(owed, 'bn'));
     await expect(page.getByTestId('tc-dues-balance')).not.toContainText(/[0-9]/);
     await expect(page.getByTestId('tc-dues-warning')).toBeVisible();
+    await expectClean(page, 'TC dues (1366)');
     const next = page.getByTestId('tc-next');
     await expect(next).toBeDisabled();
     await page.locator('#tc-dues-reason').fill('পরে দেবে');
@@ -112,7 +113,6 @@ test('the owner issues a TC with dues and a testimonial, and prints them', async
     const url = (await qr.getAttribute('data-value'))!;
     expect(url).toMatch(/\/v\/[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
     await expect(page.getByTestId('print')).toBeEnabled();
-    await expectClean(page, 'TC issued (1366)');
     await page.screenshot({ path: test.info().outputPath('tc-bn-1366.png'), fullPage: true });
 
     // The QR verifies as VALID (the student has left).
@@ -126,7 +126,8 @@ test('the owner issues a TC with dues and a testimonial, and prints them', async
     await expect(page.getByTestId('left-notice')).toContainText('বদলি');
     await expect(page.getByTestId('profile-documents-list')).toContainText(serial);
 
-    // ── A testimonial typed with Bangla digits ──
+    // ── A testimonial typed with Bangla digits, at 390 px ──
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.getByTestId('profile-issue-testimonial').click();
     await expect(page).toHaveURL(/\/documents\/testimonials\/new\?studentId=/);
     await page.locator('#tm-exam').fill('মাধ্যমিক স্কুল সার্টিফিকেট');
@@ -137,6 +138,11 @@ test('the owner issues a TC with dues and a testimonial, and prints them', async
     await page.locator('#tm-year').fill('২০২৬');
     await page.locator('#tm-gpa').fill('৫.০০');
     await page.locator('#tm-conduct').fill('ভালো');
+    await expectClean(page, 'testimonial form (390)');
+    await page.screenshot({
+      path: test.info().outputPath('testimonial-bn-390.png'),
+      fullPage: true,
+    });
     await page.getByTestId('tm-next').click();
     await page.getByTestId('tm-issue').click();
     await expect(page.getByTestId('leaving-issued')).toBeVisible();
@@ -146,8 +152,7 @@ test('the owner issues a TC with dues and a testimonial, and prints them', async
     await expect(paper).toContainText('২০২৬ সালে');
     await expect(paper.locator('[data-doc-qr-svg]')).toBeVisible();
 
-    // ── At 390 px: print the TC again from the register (counted, the same QR) ──
-    await page.setViewportSize({ width: 390, height: 844 });
+    // ── Print the TC again from the register (counted, the same QR) ──
     const listed = await api<IssuedDocumentPage>(token, `/documents/issued?q=${serial}`);
     await page.goto('/documents/register');
     await page.locator('#register-search').fill(serial);
@@ -158,7 +163,6 @@ test('the owner issues a TC with dues and a testimonial, and prints them', async
     const again = page.getByTestId('doc-card').first();
     await expect(again).toHaveAttribute('data-serial', serial);
     await expect(again.locator('[data-doc-qr-svg]')).toHaveAttribute('data-value', url);
-    await expectClean(page, 'TC printed again (390)');
     await page.screenshot({ path: test.info().outputPath('tc-bn-390.png'), fullPage: true });
     const after = await api<IssuedDocumentPage>(token, `/documents/issued?q=${serial}`);
     expect(after.items[0]!.printCount).toBe(listed.items[0]!.printCount + 1);
