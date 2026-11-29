@@ -2460,3 +2460,6 @@ PR 1c builds MP-24 to MP-28 above ([calendar.md](calendar.md)). These came up wh
   al-Qura says 19 Jamadius Sani, so Bangladesh shows the 18th (the test pins it).
 - **MH-8. No seed change:** the demo madrasa shows the Hijri date from its type's default; the seed
   writes no calendar row.
+- **MH-9. One Hijri date per Gregorian day.** The Hijri day traditionally starts at Maghrib
+  (sunset), so after sunset it is already the next Hijri date. The app maps each Gregorian day to one
+  Hijri date, as newspaper mastheads do, and never changes it at sunset.

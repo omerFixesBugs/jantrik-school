@@ -3,7 +3,7 @@
 The owner's line (29 Nov 2026): "Hijri dates (display alongside Bangla/English dates; adjustable by
 a day per institute, since local moon-sighting differs)." Plan:
 [plans/sprint-2-madrasa-phase-1.md](plans/sprint-2-madrasa-phase-1.md) → PR 1c; decisions MP-24 to
-MP-28 and MH-1 to MH-8 in [decisions-pending.md](decisions-pending.md).
+MP-28 and MH-1 to MH-9 in [decisions-pending.md](decisions-pending.md).
 
 **Display only.** Every stored date stays Gregorian (`date` columns, UTC instants). The Hijri date
 is computed from the Gregorian day each time it is shown, on the server and in the browser alike.
@@ -23,6 +23,9 @@ The Bangla calendar date (বঙ্গাব্দ) is `formatBanglaCalendarDate
   announcements).
 - **The institute's day**: −1, 0 or +1 on top of the base (`hijri_adjust_days`), for an area whose
   announcement differs; anything else throws.
+- **One Hijri date per Gregorian day** (MH-9, for the owner to confirm): the Hijri day
+  traditionally starts at Maghrib (sunset), so a Gregorian day's evening already belongs to the
+  next Hijri date; this maps each Gregorian day to one Hijri date, as newspaper mastheads do.
 - **Outside the table, nothing** (`null`): never a guess. With the base looking a day back, the
   first day shown is 12 Sep 2018.
 
