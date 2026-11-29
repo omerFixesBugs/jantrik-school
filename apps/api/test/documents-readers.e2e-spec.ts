@@ -306,5 +306,86 @@ describe('the readers documents use', () => {
         ),
       ).resolves.toEqual([]);
     });
+
+    it('without the EXAMS module: none, whatever the tables hold (review round 1 of #57, nit)', async () => {
+      const t = await createTenant(h);
+      const year = testYear(h);
+      const f = await withTenant(h.prisma, t.id, async (tx) => {
+        const current = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+        const classLevel = await tx.classLevel.findFirstOrThrow({ orderBy: { sortOrder: 'asc' } });
+        const section = await tx.section.create({
+          data: {
+            tenantId: t.id,
+            academicYearId: current.id,
+            classLevelId: classLevel.id,
+            name: 'ক',
+          },
+        });
+        const student = await tx.student.create({
+          data: {
+            tenantId: t.id,
+            studentCode: `X-${randomUUID().slice(0, 8)}`,
+            nameEn: 'No exams',
+          },
+          select: { id: true },
+        });
+        const exam = await tx.exam.create({
+          data: {
+            tenantId: t.id,
+            academicYearId: current.id,
+            kind: 'OTHER',
+            nameBn: 'বার্ষিক',
+            nameEn: 'Annual',
+            startsOn: dateToDb(`${year}-11-20`),
+            endsOn: dateToDb(`${year}-11-20`),
+            resultMode: 'GPA',
+            meritOrder: ['GPA', 'TOTAL_MARKS', 'ROLL'],
+            failedRanking: 'AFTER_PASSED',
+            status: 'OPEN',
+          },
+        });
+        const ec = await tx.examClass.create({
+          data: {
+            tenantId: t.id,
+            examId: exam.id,
+            classLevelId: classLevel.id,
+            isPublished: true,
+            publishedVersion: 1,
+            publishedAt: new Date(),
+          },
+        });
+        await tx.examCandidate.create({
+          data: {
+            tenantId: t.id,
+            examId: exam.id,
+            studentId: student.id,
+            classLevelId: classLevel.id,
+            sectionId: section.id,
+          },
+        });
+        await tx.examResult.create({
+          data: {
+            tenantId: t.id,
+            examId: exam.id,
+            examClassId: ec.id,
+            classLevelId: classLevel.id,
+            studentId: student.id,
+            sectionId: section.id,
+            totalH: 50000,
+            fullMarks: 600,
+            percentH: 8333,
+            gpaH: 500,
+            passed: true,
+            failedSubjects: 0,
+            subjects: [],
+            publishedVersion: 1,
+          },
+        });
+        return { student: student.id, year: current.id };
+      });
+      await expect(
+        asJob(t.id, () => h.app.get(ExamDocumentsReader).publishedExamsOf(f.student, f.year)),
+      ).resolves.toEqual([]);
+    });
   });
 });

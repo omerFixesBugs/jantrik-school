@@ -26,6 +26,7 @@ describe('testimonials', () => {
   let tenantId: string;
   let owner: string;
   let teacher: string;
+  let admin: string;
   let template: DocumentTemplateDetail;
   let rolls = 1;
 
@@ -90,10 +91,11 @@ describe('testimonials', () => {
     h = await createHarness();
     const t = await createTenant(h);
     tenantId = t.id;
-    const login = async (roles: ('OWNER' | 'TEACHER')[]) =>
+    const login = async (roles: ('OWNER' | 'ADMIN' | 'TEACHER')[]) =>
       (await otpLogin(h, (await addMember(h, t.id, { roles })).phone)).accessToken;
     owner = await login(['OWNER']);
     teacher = await login(['TEACHER']);
+    admin = await login(['ADMIN']);
     template = (
       await http(h)
         .post('/documents/templates')
@@ -240,5 +242,48 @@ describe('testimonials', () => {
     const other = await createTenant(h);
     await issue(await student(other.id)).expect(404);
     await issue(await student(), {}, teacher).expect(403);
+  });
+
+  describe('review round 1 of #57', () => {
+    it('an ADMIN issues one (gap 10)', async () => {
+      await issue(await student(), {}, admin).expect(201);
+    });
+
+    it('a reissue that clashes with another live exam: 409, the old one stays live (gap 11)', async () => {
+      const id = await student();
+      await issue(id).expect(201);
+      const hsc = (
+        await issue(id, {
+          board: board({ exam: 'উচ্চ মাধ্যমিক', year: '2028', registrationNo: '77' }),
+        }).expect(201)
+      ).body as IssuedDocumentPrint;
+      const clash = await http(h)
+        .post(`/documents/testimonials/${hsc.id}/reissue`)
+        .set(bearer(owner))
+        .send({ reason: 'WRONG_DATA', templateId: template.id, board: board(), conduct: 'ভালো' })
+        .expect(409);
+      expect(clash.body.code).toBe('TESTIMONIAL_EXISTS');
+      const old = (await http(h).get(`/documents/issued/${hsc.id}`).set(bearer(owner)).expect(200))
+        .body as IssuedDocumentDetail;
+      expect(old.revokedAt).toBeNull();
+      expect(old.state.state).toBe('VALID');
+    });
+
+    it('the same exam however it is written, or by its registration number (nit)', async () => {
+      const id = await student();
+      await issue(id, { board: board({ exam: 'S.S.C.' }) }).expect(201);
+      expect(
+        (await issue(id, { board: board({ exam: 'এসএসসি', registrationNo: '1' }) }).expect(409))
+          .body.code,
+      ).toBe('TESTIMONIAL_EXISTS');
+      expect(
+        (await issue(id, { board: board({ exam: 'মাধ্যমিক স্কুল সার্টিফিকেট' }) }).expect(409)).body
+          .code,
+      ).toBe('TESTIMONIAL_EXISTS');
+    });
+
+    it('a typed NUL is a 400, never a 500 (nit)', async () => {
+      await issue(await student(), { conduct: 'ভালো\u0000' }).expect(400);
+    });
   });
 });

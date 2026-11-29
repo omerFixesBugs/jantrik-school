@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { withTenant } from '@jantrik/db';
 import {
   addDays,
+  dateFromDb,
   dateToDb,
   fieldText,
   type DocumentTemplateDetail,
@@ -13,6 +14,8 @@ import {
   type PublicVerification,
   type TcCheck,
 } from '@jantrik/shared';
+import { FeeBalanceReader } from '../src/fees/fee-balance-reader.js';
+import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { feesSchool, type FeesSchool } from './support/fees.js';
 import {
   addMember,
@@ -439,7 +442,7 @@ describe('transfer certificates', () => {
       expect((await tcs(id)).filter((d) => d.revokedAt === null)).toHaveLength(1);
     });
 
-    it('a returned student’s TC: NOT_VALID in the register, REVOKED on the public page', async () => {
+    it('a returned student’s TC is revoked with the return; leaving again leaves it revoked (item 4)', async () => {
       const id = await student(s.tenantId, '7');
       const paper = (await owner('/documents/tc').post(body(id)).expect(201))
         .body as IssuedDocumentPrint;
@@ -452,11 +455,29 @@ describe('transfer certificates', () => {
       await owner(`/students/${id}/return`).post().expect(200);
       const page = (await owner(`/documents/issued?studentId=${id}`).get().expect(200))
         .body as IssuedDocumentPage;
-      expect(page.items[0]!.state).toEqual({ state: 'NOT_VALID', why: 'RETURNED' });
+      expect(page.items[0]!).toMatchObject({
+        state: { state: 'REVOKED' },
+        revokeReason: 'CANCELLED',
+      });
+      const detail = (await owner(`/documents/issued/${paper.id}`).get().expect(200))
+        .body as IssuedDocumentDetail;
+      expect(detail.revokeNote).toContain('ফিরে');
+      const revoked = (await audits(paper.id, 'issued_document')).filter(
+        (a) => a.action === 'UPDATE',
+      );
+      expect(revoked.at(-1)!.newValues).toMatchObject({ revoked: true, revokeReason: 'CANCELLED' });
       expect((await publicly()).status).toBe('REVOKED');
-      // A reprint is refused while it is not valid.
+      // Leaving again does not bring the old TC back: it stays REVOKED, publicly too.
+      await owner(`/students/${id}/leave`)
+        .post({ status: 'TRANSFERRED', leftOn: s.today, reason: null })
+        .expect(200);
+      expect((await publicly()).status).toBe('REVOKED');
       const reprint = await owner(`/documents/issued/${paper.id}/print`).post().expect(409);
-      expect(reprint.body.code).toBe('DOCUMENT_NOT_VALID');
+      expect(reprint.body.code).toBe('DOCUMENT_REVOKED');
+      // A new TC can be issued for the new leaving.
+      await owner('/documents/tc')
+        .post(body(id, { leaving: undefined }))
+        .expect(201);
     });
 
     it('the snapshot stays as issued after the student is renamed', async () => {
@@ -519,6 +540,343 @@ describe('transfer certificates', () => {
         .post(body(id, { templateId: card.id }))
         .expect(422);
       expect(res.body.code).toBe('KIND_MISMATCH');
+      expect((await studentRow(id)).status).toBe('ACTIVE');
+    });
+  });
+
+  describe('review round 1 of #57', () => {
+    /** The student's enrolment in another year of this school (made once: `previous` or `next`). */
+    async function enrolIn(studentId: string, which: 'previous' | 'next', cls: '6' | '8') {
+      return withTenant(h.prisma, s.tenantId, async (tx) => {
+        const current = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+        let year = await tx.academicYear.findFirst({ where: { name: `review-${which}` } });
+        if (!year) {
+          const start =
+            which === 'next'
+              ? addDays(dateFromDb(current.endDate), 1)
+              : addDays(dateFromDb(current.startDate), -365);
+          const end =
+            which === 'next' ? addDays(start, 364) : addDays(dateFromDb(current.startDate), -1);
+          year = await tx.academicYear.create({
+            data: {
+              tenantId: s.tenantId,
+              name: `review-${which}`,
+              startDate: dateToDb(start),
+              endDate: dateToDb(end),
+              isCurrent: false,
+            },
+          });
+        }
+        const classLevel = await tx.classLevel.findFirstOrThrow({
+          where: { code: `CLASS_${cls}` },
+        });
+        const section =
+          (await tx.section.findFirst({
+            where: { academicYearId: year.id, classLevelId: classLevel.id },
+          })) ??
+          (await tx.section.create({
+            data: {
+              tenantId: s.tenantId,
+              academicYearId: year.id,
+              classLevelId: classLevel.id,
+              name: 'ক',
+            },
+          }));
+        await tx.enrolment.create({
+          data: {
+            tenantId: s.tenantId,
+            studentId,
+            academicYearId: year.id,
+            classLevelId: classLevel.id,
+            sectionId: section.id,
+            roll: rolls++,
+          },
+        });
+        return { yearStart: dateFromDb(year.startDate), yearName: year.name };
+      });
+    }
+
+    /** A student of this school with no enrolment yet. */
+    const bareStudent = () =>
+      withTenant(
+        h.prisma,
+        s.tenantId,
+        async (tx) =>
+          (
+            await tx.student.create({
+              data: {
+                tenantId: s.tenantId,
+                studentCode: `R-${randomUUID().slice(0, 8)}`,
+                nameBn: 'রিভিউ শিক্ষার্থী',
+                nameEn: 'Review Student',
+                createdAt: dateToDb(addDays(s.yearStart, -400)),
+              },
+              select: { id: true },
+            })
+          ).id,
+      );
+
+    const dueCount = (studentId: string) =>
+      withTenant(h.prisma, s.tenantId, (tx) => tx.feeDue.count({ where: { studentId } }));
+
+    const reason = 'অভিভাবক পরে পরিশোধের লিখিত অঙ্গীকার দিয়েছেন';
+
+    it('a TC design copied before P9b (no dues note) is refused unless nothing is owed (item 1)', async () => {
+      // A copy of the old draft: its dues sentence is static text, true or not.
+      const copy = (await owner('/documents/templates').post({ presetKey: 'tc-bn' }).expect(201))
+        .body as DocumentTemplateDetail;
+      const front = {
+        ...copy.front,
+        elements: copy.front.elements.map((e) =>
+          e.type === 'text'
+            ? {
+                ...e,
+                content: e.content.map((c) =>
+                  'f' in c && c.f === 'tc.dues_note'
+                    ? { s: 'সে প্রতিষ্ঠানের সব পাওনা পরিশোধ করেছে এবং ' }
+                    : c,
+                ),
+              }
+            : e,
+        ),
+      };
+      const saved = (
+        await http(h)
+          .put(`/documents/templates/${copy.id}`)
+          .set(bearer(s.tokens.owner))
+          .send({
+            expectedVersion: copy.version,
+            name: copy.name,
+            locale: copy.locale,
+            page: copy.page,
+            orientation: copy.orientation,
+            sheet: copy.sheet,
+            front,
+            back: copy.back,
+          })
+          .expect(200)
+      ).body as DocumentTemplateDetail;
+      expect(saved.version).toBe(copy.version + 1);
+
+      const owing = await student(s.tenantId, '9');
+      const refused = await owner('/documents/tc')
+        .post(
+          body(owing, {
+            templateId: copy.id,
+            expectedBalancePaisa: 150000,
+            duesReason: reason,
+          }),
+        )
+        .expect(422);
+      expect(refused.body.code).toBe('TEMPLATE_OUTDATED');
+      expect((await studentRow(owing)).status).toBe('ACTIVE');
+      expect(await tcs(owing)).toEqual([]);
+      // Nothing owed: the old sentence is true, so the old design still prints.
+      const paidUp = await student(s.tenantId, '7');
+      await owner('/documents/tc')
+        .post(body(paidUp, { templateId: copy.id }))
+        .expect(201);
+    });
+
+    it('the last class is the latest year that has started, not a promotion into next year (item 3)', async () => {
+      const id = await student(s.tenantId, '7');
+      await enrolIn(id, 'next', '8');
+      const c = await check(id);
+      expect(c.lastEnrolment).toMatchObject({ classBn: 'সপ্তম শ্রেণি', section: 'ক' });
+      const paper = (
+        await owner('/documents/tc')
+          .post(body(id, { lastClass: 'সপ্তম শ্রেণি (খ শাখা)' }))
+          .expect(201)
+      ).body as IssuedDocumentPrint;
+      expect(paper.data.enrolment).toMatchObject({ classBn: 'সপ্তম শ্রেণি' });
+      // The public class at issue is the class the paper prints.
+      const page = (await owner(`/documents/issued?studentId=${id}`).get().expect(200))
+        .body as IssuedDocumentPage;
+      expect(page.items[0]!.classAtIssue).toEqual({
+        bn: 'সপ্তম শ্রেণি (খ শাখা)',
+        en: 'সপ্তম শ্রেণি (খ শাখা)',
+      });
+      const code = paper.verifyUrl.split('/v/')[1]!;
+      const answer = (
+        await http(h).get(`/public/verify/${code}`).set('X-Forwarded-For', randomIp()).expect(200)
+      ).body as PublicVerification;
+      expect(answer.classAtIssue.bn).toBe('সপ্তম শ্রেণি (খ শাখা)');
+    });
+
+    it('only a year that has not started: that enrolment, as the last resort (item 3)', async () => {
+      const id = await bareStudent();
+      await enrolIn(id, 'next', '8');
+      expect((await check(id)).lastEnrolment).toMatchObject({ classBn: 'অষ্টম শ্রেণি' });
+    });
+
+    it('a leaver of an earlier year: the class of that year (P9b-x5, gap 9)', async () => {
+      const id = await bareStudent();
+      const previous = await enrolIn(id, 'previous', '6');
+      await owner(`/students/${id}/leave`)
+        .post({ status: 'TRANSFERRED', leftOn: addDays(s.yearStart, -10), reason: null })
+        .expect(200);
+      const c = await check(id);
+      expect(c.lastEnrolment).toMatchObject({ classBn: 'ষষ্ঠ শ্রেণি', year: previous.yearName });
+      const paper = (
+        await owner('/documents/tc')
+          .post(body(id, { leaving: undefined, lastClass: 'ষষ্ঠ শ্রেণি' }))
+          .expect(201)
+      ).body as IssuedDocumentPrint;
+      expect(paper.data.enrolment).toMatchObject({
+        year: previous.yearName,
+        classBn: 'ষষ্ঠ শ্রেণি',
+      });
+    });
+
+    it('a reissue for a leaver corrects the leaving it prints, with no new dues (item 5)', async () => {
+      const id = await student(s.tenantId, '9');
+      const first = (
+        await owner('/documents/tc')
+          .post(
+            body(id, {
+              leaving: { status: 'GRADUATED', leftOn: s.today, reason: 'ভুল কারণ' },
+              expectedBalancePaisa: 150000,
+              duesReason: reason,
+            }),
+          )
+          .expect(201)
+      ).body as IssuedDocumentPrint;
+      const dues = await dueCount(id);
+      const { studentId: _, ...fields } = body(id, {
+        leaving: { status: 'TRANSFERRED', leftOn: addDays(s.today, -3), reason: 'বাবার বদলি' },
+        expectedBalancePaisa: 150000,
+        duesReason: reason,
+      });
+      const second = (
+        await owner(`/documents/tc/${first.id}/reissue`)
+          .post({ ...fields, reason: 'WRONG_DATA' })
+          .expect(200)
+      ).body as IssuedDocumentPrint;
+      expect(second.data.tc).toMatchObject({
+        leaveStatus: 'TRANSFERRED',
+        leftOn: addDays(s.today, -3),
+        leaveReason: 'বাবার বদলি',
+      });
+      expect(await studentRow(id)).toEqual({
+        status: 'TRANSFERRED',
+        leftOn: dateToDb(addDays(s.today, -3)),
+        leaveReason: 'বাবার বদলি',
+      });
+      expect(await dueCount(id)).toBe(dues);
+      const corrected = (await audits(id, 'student')).at(-1)!;
+      expect(corrected).toMatchObject({
+        action: 'UPDATE',
+        oldValues: { status: 'GRADUATED', leftOn: s.today, leaveReason: 'ভুল কারণ' },
+        newValues: { status: 'TRANSFERRED', corrected: true },
+      });
+      // A first TC for a leaver still may not send a leaving.
+      const other = await student(s.tenantId, '7');
+      await owner(`/students/${other}/leave`)
+        .post({ status: 'GRADUATED', leftOn: s.today, reason: null })
+        .expect(200);
+      expect((await owner('/documents/tc').post(body(other)).expect(422)).body.code).toBe(
+        'ALREADY_LEFT',
+      );
+    });
+
+    it('the fee locks are held until the TC’s transaction ends: a counter payment waits (gap 6)', async () => {
+      const id = await student(s.tenantId, '9');
+      const ledger = (
+        await http(h)
+          .get(`/fees/students/${id}/ledger`)
+          .set(bearer(s.tokens.accountant))
+          .expect(200)
+      ).body as FeeLedger;
+      const due = ledger.dues.find((d) => d.status === 'OPEN')!;
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const ready = new Promise<void>((r) => (locked = r));
+      const job = h.app.get(TenantJobRunner).run(s.tenantId, async () => {
+        await h.app.get(FeeBalanceReader).owedToday(id);
+        locked();
+        await held;
+      });
+      await ready;
+      let paid = false;
+      const payment = http(h)
+        .post('/fees/payments')
+        .set(bearer(s.tokens.accountant))
+        .send({
+          studentId: id,
+          dueIds: [due.id],
+          amountPaisa: 50000,
+          expectedOutstandingPaisa: due.balance.total,
+          clientRequestId: randomUUID(),
+        })
+        .then((r) => {
+          paid = true;
+          return r;
+        });
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(paid).toBe(false);
+      release();
+      await job;
+      expect((await payment).status).toBe(201);
+    });
+
+    it('a refused TC rolls back the dues it generated (gap 7)', async () => {
+      const id = await student(s.tenantId, '9');
+      const runs = () =>
+        withTenant(h.prisma, s.tenantId, (tx) =>
+          tx.auditLog.count({ where: { entity: 'fee_dues_run' } }),
+        );
+      const before = await runs();
+      const res = await owner('/documents/tc')
+        .post(body(id, { expectedBalancePaisa: 0 }))
+        .expect(409);
+      expect(res.body).toMatchObject({ code: 'DUES_CHANGED', balancePaisa: 150000 });
+      expect(await dueCount(id)).toBe(0);
+      expect(await runs()).toBe(before);
+      expect((await studentRow(id)).status).toBe('ACTIVE');
+    });
+
+    it('a TC reissue with a balance: no reason 409, the old one stays live; with one, issued (gap 8)', async () => {
+      const id = await student(s.tenantId, '9');
+      const first = (
+        await owner('/documents/tc')
+          .post(body(id, { expectedBalancePaisa: 150000, duesReason: reason }))
+          .expect(201)
+      ).body as IssuedDocumentPrint;
+      const { studentId: _, leaving: __, ...fields } = body(id, { expectedBalancePaisa: 150000 });
+      const refused = await owner(`/documents/tc/${first.id}/reissue`)
+        .post({ ...fields, reason: 'WRONG_DATA' })
+        .expect(409);
+      expect(refused.body).toMatchObject({ code: 'TC_DUES_UNPAID', balancePaisa: 150000 });
+      const still = (await owner(`/documents/issued/${first.id}`).get().expect(200))
+        .body as IssuedDocumentDetail;
+      expect(still.state.state).toBe('VALID');
+      expect(still.revokedAt).toBeNull();
+      const second = (
+        await owner(`/documents/tc/${first.id}/reissue`)
+          .post({ ...fields, duesReason: reason, reason: 'WRONG_DATA' })
+          .expect(200)
+      ).body as IssuedDocumentPrint;
+      expect(second.data.tc).toMatchObject({ balancePaisa: 150000, duesReason: reason });
+    });
+
+    it('an ADMIN issues a TC; the check shows payments still being checked (gap 10, nit)', async () => {
+      const id = await student(s.tenantId, '7');
+      const c = (
+        await http(h)
+          .get(`/documents/tc/check?studentId=${id}`)
+          .set(bearer(s.tokens.admin))
+          .expect(200)
+      ).body as TcCheck;
+      expect(c.pending).toEqual({ onlineDues: 0, submissions: 0, submissionsPaisa: 0 });
+      await http(h).post('/documents/tc').set(bearer(s.tokens.admin)).send(body(id)).expect(201);
+    });
+
+    it('a typed NUL is a 400, never a 500 (nit)', async () => {
+      const id = await student(s.tenantId, '7');
+      await owner('/documents/tc')
+        .post(body(id, { conduct: 'ভালো\u0000' }))
+        .expect(400);
       expect((await studentRow(id)).status).toBe('ACTIVE');
     });
   });
