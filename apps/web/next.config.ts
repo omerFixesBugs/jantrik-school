@@ -36,6 +36,18 @@ const nextConfig: NextConfig = {
   ...(process.env['DEV_LAN'] === 'true' ? { allowedDevOrigins: LAN_DEV_ORIGINS } : {}),
   // cacheComponents is off: the root layout reads the locale cookie, and every page is per-user
   // with data fetched in the browser, so prerendered/cached components would not help.
+  // The public document verification page (sprint 1 P9a, decision P9-U): the code in its address
+  // is never sent on to another site, and search engines do not list it.
+  async headers() {
+    const verify = [
+      { key: 'Referrer-Policy', value: 'no-referrer' },
+      { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+    ];
+    return [
+      { source: '/v', headers: verify },
+      { source: '/v/:code*', headers: verify },
+    ];
+  },
   turbopack: {
     rules: {
       '*.css': {

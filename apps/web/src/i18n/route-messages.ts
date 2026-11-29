@@ -66,7 +66,13 @@ export const ROUTE_MESSAGES = {
 
   students: ['students'],
   studentNew: ['admission', 'setup'],
-  studentProfile: ['admission', 'profile', 'setup'],
+  studentProfile: [
+    'admission',
+    'documents.common.errors',
+    'documents.register',
+    'profile',
+    'setup',
+  ],
   studentImport: ['import', 'setup'],
 
   attendance: ['attendance', 'reports'],
@@ -144,8 +150,10 @@ export const ROUTE_MESSAGES = {
   notices: ['notices.board', 'setup'],
   noticesManage: ['notices.manage'],
   broadcasts: ['notices.broadcasts', 'setup'],
-  /** Document templates and ID card printing (sprint 1 P8). */
+  /** Document templates and ID card printing (sprint 1 P8), the register (P9a). */
   documents: ['documents', 'setup'],
+  /** The public document verification page (sprint 1 P9a): no login, no app shell. */
+  verify: ['documents.verify'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RouteArea = keyof typeof ROUTE_MESSAGES;

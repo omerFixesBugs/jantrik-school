@@ -29,7 +29,14 @@
       "KIND_MISMATCH": "This template is for another kind of document.",
       "TOO_MANY": "A print holds at most 100 cards.",
       "NOT_FOUND": "The template or the data was not found.",
-      "NOT_ACTIVE": "ID cards print only for students who are still here and active."
+      "NOT_ACTIVE": "ID cards print only for students who are still here and active.",
+      "ALREADY_REVOKED": "This document was already revoked.",
+      "DOCUMENT_REVOKED": "This document was revoked: it cannot be printed again. Reissue it instead.",
+      "DOCUMENT_NOT_VALID": "This document is no longer valid (the student left, came back or was deactivated).",
+      "CODE_KEY_CHANGED": "Its QR code can no longer be printed (the server's code key changed). Reissue it.",
+      "ALREADY_ISSUED": "Someone issued a document for this student meanwhile. Reload the page.",
+      "REISSUE_ELSEWHERE": "This kind of document is reissued from its own page.",
+      "DEACTIVATED": "The student was deactivated."
     }
   }
 }

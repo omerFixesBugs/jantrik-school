@@ -11,6 +11,8 @@ import {
   sheetPositions,
   type DocumentCommon,
   type DocumentPerson,
+  type IdCardVersionLayouts,
+  type IssuedCardPrint,
   type PrintTemplate,
   type Sheet,
   type UiLocale,
@@ -45,10 +47,15 @@ export function printSheet(template: PrintTemplate, duplex: Sheet['duplex'] | nu
   return duplex ? { ...base, duplex } : base;
 }
 
+/** A student of the print: the live data, and the live card when one was issued (P9a). */
+export type PrintPerson = DocumentPerson & { card?: IssuedCardPrint | null };
+
 export interface PrintPagesProps {
   template: PrintTemplate;
   common: DocumentCommon;
-  people: DocumentPerson[];
+  people: PrintPerson[];
+  /** The layouts of older versions issued cards were printed with (P9a). */
+  versions?: IdCardVersionLayouts;
   paper: PrintPaper;
   sides: PrintSides;
   duplex: Sheet['duplex'] | null;
@@ -66,6 +73,7 @@ export function PrintPages({
   template,
   common,
   people,
+  versions = {},
   paper,
   sides,
   duplex,
@@ -81,10 +89,25 @@ export function PrintPages({
   const card = pageSize(template.page, template.orientation);
   const locale = template.locale as UiLocale;
 
-  const side = (person: DocumentPerson, which: 'front' | 'back', style?: CSSProperties) => {
-    const layout = which === 'front' ? template.front : template.back;
+  const side = (person: PrintPerson, which: 'front' | 'back', style?: CSSProperties) => {
+    const card = person.card ?? null;
+    // An issued card prints exactly as issued: its snapshot, the layout of its version and its
+    // QR; an image only while it is the same file it was at issue (P9-J).
+    const source =
+      card && card.version !== template.version ? versions[String(card.version)] : template;
+    const layout = which === 'front' ? source?.front : source?.back;
     if (!layout) return null;
     const id = person.student.id;
+    const images: SideImages = card
+      ? {
+          'institute.logo': card.unchanged.logo ? (institute['institute.logo'] ?? null) : null,
+          'institute.signature': card.unchanged.signature
+            ? (institute['institute.signature'] ?? null)
+            : null,
+          'institute.seal': card.unchanged.seal ? (institute['institute.seal'] ?? null) : null,
+          'student.photo': card.unchanged.photo ? (photos.get(id) ?? null) : null,
+        }
+      : { ...institute, 'student.photo': photos.get(id) ?? null };
     return (
       <div
         key={`${id}:${which}`}
@@ -92,6 +115,7 @@ export function PrintPages({
         data-testid="doc-card"
         data-side={which}
         data-student={id}
+        data-serial={card?.serial}
         style={style}
       >
         <DocumentSide
@@ -99,9 +123,10 @@ export function PrintPages({
           layout={layout}
           page={template.page}
           orientation={template.orientation}
-          data={documentDataFor(common, person)}
+          data={card ? card.data : documentDataFor(common, person)}
           locale={locale}
-          images={{ ...institute, 'student.photo': photos.get(id) ?? null }}
+          images={images}
+          qr={card?.verifyUrl ?? null}
           fontsReady={fontsReady}
           onFit={(over) => onFit(`${id}:${which}`, over)}
         />
