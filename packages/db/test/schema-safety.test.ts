@@ -91,6 +91,8 @@ describe('schema safety net', () => {
         'document_templates',
         'document_template_versions',
         'document_template_assets',
+        'issued_documents',
+        'document_serial_counters',
       ]),
     );
     expect(tables.length).toBeGreaterThanOrEqual(18);

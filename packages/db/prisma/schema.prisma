@@ -624,6 +624,9 @@ model User {
   documentTemplatesUpdated DocumentTemplate[]        @relation("DocumentTemplateUpdatedBy")
   documentVersionsCreated  DocumentTemplateVersion[] @relation("DocumentTemplateVersionCreatedBy")
   documentAssetsCreated    DocumentTemplateAsset[]   @relation("DocumentTemplateAssetCreatedBy")
+  issuedDocumentsIssued    IssuedDocument[]          @relation("IssuedDocumentIssuedBy")
+  issuedDocumentsPrinted   IssuedDocument[]          @relation("IssuedDocumentPrintedBy")
+  issuedDocumentsRevoked   IssuedDocument[]          @relation("IssuedDocumentRevokedBy")
 
   @@map("users")
 }
@@ -749,6 +752,8 @@ model Tenant {
   documentTemplates        DocumentTemplate[]
   documentTemplateVersions DocumentTemplateVersion[]
   documentTemplateAssets   DocumentTemplateAsset[]
+  issuedDocuments          IssuedDocument[]
+  documentSerialCounters   DocumentSerialCounter[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1137,6 +1142,7 @@ model Student {
   devicePeople            DevicePerson[]
   admissionApplication    AdmissionApplication?
   promotionRows           PromotionRunStudent[]
+  issuedDocuments         IssuedDocument[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -1624,6 +1630,8 @@ model Exam {
   candidates ExamCandidate[]
 
   promotionRuns PromotionRun[]
+
+  issuedDocuments IssuedDocument[]
 
   @@unique([tenantId, id])
   /// So a promotion run's merit exam can be checked against its from-year (P5).
@@ -4343,6 +4351,8 @@ model DocumentTemplateVersion {
   template  DocumentTemplate @relation(fields: [tenantId, templateId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   createdBy User?            @relation("DocumentTemplateVersionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Restrict)
 
+  issuedDocuments IssuedDocument[]
+
   @@id([tenantId, templateId, version])
   @@map("document_template_versions")
 }
@@ -4370,4 +4380,107 @@ model DocumentTemplateAsset {
   @@unique([tenantId, fileId, fileKind])
   @@index([tenantId, templateId])
   @@map("document_template_assets")
+}
+
+// ───────────── The issued documents register (sprint 1 P9a, docs/documents.md) ─────────────
+
+/// Why a document was revoked (decision P9-L); never shown publicly. REPLACED is set only by a
+/// reissue.
+enum DocumentRevokeReason {
+  LOST
+  DAMAGED
+  WRONG_DATA
+  REPLACED
+  CANCELLED
+  OTHER
+
+  @@map("document_revoke_reason")
+}
+
+/// One issued document (ID card, TC, testimonial, marksheet; never an admit card): its serial,
+/// the exact template version it prints with (P8-B), a snapshot of everything printed (`data`)
+/// and the SHA-256 of its verification code (the code itself is never stored, P9-C).
+/// Insert-only except the printing counters and a one-way revocation (column grants and the
+/// restrictive policy issued_documents_frozen_when_revoked); no DELETE.
+model IssuedDocument {
+  /// UUIDv7, made by the API before the insert: the verification code is derived from it.
+  id              String                @id @db.Uuid
+  tenantId        String                @map("tenant_id") @db.Uuid
+  /// Never ADMIT_CARD (CHECK).
+  kind            DocumentKind
+  studentId       String                @map("student_id") @db.Uuid
+  templateId      String                @map("template_id") @db.Uuid
+  templateVersion Int                   @map("template_version")
+  /// The calendar year of issued_on (CHECK); the serial counts per institute, kind and year.
+  serialYear      Int                   @map("serial_year") @db.SmallInt
+  serialNo        Int                   @map("serial_no")
+  /// SHA-256 of the verification code (32 bytes, CHECK); unique across institutes.
+  verifyCodeHash  Bytes                 @unique @map("verify_code_hash")
+  /// The code key's fingerprint at issue: a reprint under another key is refused.
+  codeKeyFp       String                @map("code_key_fp") @db.Char(8)
+  /// A marksheet's exam (only a marksheet's, CHECK).
+  examId          String?               @map("exam_id") @db.Uuid
+  /// The snapshot of everything printed; a JSON object of at most 128 KB (CHECK).
+  data            Json
+  /// The public fields (S32), copied at issue: the student's names and class at issue.
+  studentNameBn   String?               @map("student_name_bn")
+  studentNameEn   String?               @map("student_name_en")
+  classLabelBn    String?               @map("class_label_bn")
+  classLabelEn    String?               @map("class_label_en")
+  /// The institute's calendar date of issue.
+  issuedOn        DateTime              @map("issued_on") @db.Date
+  issuedById      String?               @map("issued_by_id") @db.Uuid
+  printCount      Int                   @default(1) @map("print_count")
+  lastPrintedAt   DateTime?             @map("last_printed_at") @db.Timestamptz(3)
+  lastPrintedById String?               @map("last_printed_by_id") @db.Uuid
+  revokedAt       DateTime?             @map("revoked_at") @db.Timestamptz(3)
+  revokeReason    DocumentRevokeReason? @map("revoke_reason")
+  /// At most 500 characters, only on a revoked row (CHECK).
+  revokeNote      String?               @map("revoke_note")
+  revokedById     String?               @map("revoked_by_id") @db.Uuid
+  /// The document this one replaced (a reissue); each is reissued at most once.
+  reissueOfId     String?               @map("reissue_of_id") @db.Uuid
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student       Student                 @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  version       DocumentTemplateVersion @relation(fields: [tenantId, templateId, templateVersion], references: [tenantId, templateId, version], onDelete: Restrict, onUpdate: Restrict)
+  exam          Exam?                   @relation(fields: [tenantId, examId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  issuedBy      User?                   @relation("IssuedDocumentIssuedBy", fields: [issuedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  lastPrintedBy User?                   @relation("IssuedDocumentPrintedBy", fields: [lastPrintedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  revokedBy     User?                   @relation("IssuedDocumentRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  reissueOf     IssuedDocument?         @relation("IssuedDocumentReissue", fields: [tenantId, reissueOfId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  reissuedAs    IssuedDocument?         @relation("IssuedDocumentReissue")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, kind, serialYear, serialNo])
+  /// A row is reissued at most once.
+  @@unique([tenantId, reissueOfId])
+  /// One live ID card and one live TC per student.
+  @@unique([tenantId, studentId, kind], map: "issued_documents_one_live_per_student", where: raw("((kind = ANY (ARRAY['ID_CARD'::document_kind, 'TC'::document_kind])) AND (revoked_at IS NULL))"))
+  /// One live marksheet per student and exam.
+  @@unique([tenantId, studentId, examId], map: "issued_documents_one_live_marksheet", where: raw("((kind = 'MARKSHEET'::document_kind) AND (revoked_at IS NULL))"))
+  @@index([tenantId, studentId, kind])
+  @@index([tenantId, issuedOn(sort: Desc)])
+  @@map("issued_documents")
+}
+
+/// The next serial per institute, kind and calendar year (gap-free: reserved in the issuing
+/// transaction, so a rolled-back issue gives its numbers back, like fee_receipt_counters).
+model DocumentSerialCounter {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  tenantId  String       @map("tenant_id") @db.Uuid
+  kind      DocumentKind
+  year      Int          @db.SmallInt
+  /// The next serial to hand out (at least 2: a counter exists once 1 was taken).
+  nextValue Int          @map("next_value")
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, kind, year])
+  @@map("document_serial_counters")
 }
