@@ -113,7 +113,7 @@ describe('boarding dues', () => {
     expect(await charged(st)).toEqual([s.m.p2, s.m.p, s.m.c]);
     const res = await end(a.id, day(s.m.p, 10)).expect(200);
     const result = res.body as BoardingChangeResult<BoardingAllotmentView>;
-    expect(result.cancelledDues.map((d) => d.periodKey).sort()).toEqual([s.m.c, s.m.p]);
+    expect(result.cancelledDues.map((d) => d.periodKey).sort()).toEqual([s.m.p, s.m.c]);
     const dues = (await ledger(st)).dues.filter((d) => d.head.id === s.boardingHead.id);
     expect(dues.map((d) => [d.periodKey, d.status])).toEqual([
       [s.m.p2, 'OPEN'],
@@ -199,9 +199,9 @@ describe('boarding dues', () => {
 
   it('the nightly run gives the same dues as the ledger', async () => {
     const st = s.students[3]!.id; // class 9: no boarding amount, so no boarding due at all
-    await allot(st, day(s.m.p2, 1));
+    await allot(st, day(s.m.p2, 1), s.rooms.small);
     const fresh = s.students[0]!.id;
-    await allot(fresh, day(s.m.p, 16));
+    await allot(fresh, day(s.m.p, 16), s.rooms.small);
     await h.app.get(FeeDuesProcessor).generateAll();
     const rows = await withTenant(h.prisma, s.tenantId, (tx) =>
       tx.feeDue.findMany({
