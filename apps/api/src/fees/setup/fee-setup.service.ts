@@ -408,9 +408,11 @@ export class FeeSetupService {
         select: { feeHeadId: true, classLevelId: true, studyGroupId: true, amountPaisa: true },
       }),
     ]);
+    // A meal head's plan by name (review round 1 of #55, item 9).
+    const plans = await this.mealPlanNames(heads);
     return {
       academicYear: { id: year.id, name: year.name },
-      heads: heads.map((h) => toHeadView(h, new Map())),
+      heads: heads.map((h) => toHeadView(h, plans)),
       classLevels,
       studyGroups,
       amounts: rows,

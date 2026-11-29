@@ -128,7 +128,8 @@ describe('boarding dues', () => {
       }),
     );
     expect(audits).toHaveLength(2);
-    // A new seat over a month whose due was cancelled says that month stays uncharged (MB-18).
+    // A new seat over months a seat's end cancelled charges them again (MB-18 as changed in
+    // money review round 1 of #55): nothing is left uncharged, and the months are open again.
     const again = await admin()
       .post('/boarding/allotments', {
         studentId: st,
@@ -136,11 +137,8 @@ describe('boarding dues', () => {
         fromDate: day(s.m.p, 12),
       })
       .expect(201);
-    expect(
-      (again.body as BoardingChangeResult<BoardingAllotmentView>).unchargedDues.map(
-        (d) => d.periodKey,
-      ),
-    ).toEqual([s.m.p, s.m.c]);
+    expect((again.body as BoardingChangeResult<BoardingAllotmentView>).unchargedDues).toEqual([]);
+    expect(await charged(st)).toEqual([s.m.p2, s.m.p, s.m.c]);
   });
 
   it('an end over a due with money on it is refused (409 PAID_BOARDING_DUE); nothing changes', async () => {

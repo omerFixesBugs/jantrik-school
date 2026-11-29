@@ -12,6 +12,7 @@ import {
   type BoarderView,
   type BoardingAllotmentView,
   type BoardingChangeResult,
+  type BoardingEndPreview,
   type BoardingRoomsResponse,
   type BoardingRoomView,
   type BoardingStudentRef,
@@ -123,7 +124,9 @@ const planEnded = (toDate: IsoDate, reason: string) =>
  * The database enforces the seat rules itself (migration 20261129140100); this service checks the
  * same rules first, under the same locks, so a client gets a clear code instead of a 500. Locks,
  * always in this order: the student's fee locks (FeeDuesService.lockStudentForAudience), the
- * student's boarding lock (advisory), the room's row (FOR UPDATE).
+ * student's boarding lock (advisory, with the institute in its key), the room's row (written,
+ * so a concurrent closing or capacity cut fails under REPEATABLE READ instead of passing unseen:
+ * review round 1 of #55).
  */
 @Injectable()
 export class BoardingService {
@@ -151,7 +154,7 @@ export class BoardingService {
   private async lockStudent(studentId: string, kind: 'boarding-student' | 'meal-member') {
     await this.fees.lockStudentForAudience(studentId);
     await this.db.tx.$executeRaw`
-      SELECT pg_advisory_xact_lock(hashtextextended(${`${kind}:${studentId}`}, 0))`;
+      SELECT pg_advisory_xact_lock(hashtextextended(${`${kind}:${this.tenantId}:${studentId}`}, 0))`;
   }
 
   /** An active student of the institute (404 otherwise: another institute's is invisible). */
@@ -358,7 +361,8 @@ export class BoardingService {
   }): Promise<void> {
     const tx = this.db.tx;
     const [room] = await tx.$queryRaw<{ capacity: number; is_active: boolean }[]>`
-      SELECT capacity, is_active FROM boarding_rooms WHERE id = ${input.roomId}::uuid FOR UPDATE`;
+      UPDATE boarding_rooms SET updated_at = updated_at WHERE id = ${input.roomId}::uuid
+      RETURNING capacity, is_active`;
     if (!room) throw new NotFoundException('Room not found');
     if (!room.is_active) throw apiError(422, 'ROOM_INACTIVE', 'This room is closed');
     const open: DateRange = { from: input.fromDate, to: null };
@@ -466,6 +470,10 @@ export class BoardingService {
     const first = await this.allotmentRow(id);
     await this.lockStudent(first.studentId, 'boarding-student');
     const before = await this.allotmentRow(id);
+    // Ended on that very day already: nothing changes (who ended it and why stay; item 8).
+    if (before.toDate && dateFromDb(before.toDate) === input.toDate) {
+      return { item: allotmentView(before), cancelledDues: [], unchargedDues: [] };
+    }
     this.checkEnd(before, input.toDate);
     const row = await this.setEnd(id, input.toDate, input.reason);
     const cancelledDues = await this.fees.cancelUnheldAudienceDues({
@@ -486,6 +494,54 @@ export class BoardingService {
       },
     });
     return { item: allotmentView(row), cancelledDues, unchargedDues: [] };
+  }
+
+  /** The student's seats as they would be with this one ending on `toDate`. */
+  private async seatsIfEnded(row: AllotmentRow, toDate: IsoDate): Promise<DateRange[]> {
+    const seats = await this.db.tx.boardingAllotment.findMany({
+      where: { studentId: row.studentId },
+      select: { id: true, fromDate: true, toDate: true },
+    });
+    return seats.map((a) =>
+      a.id === row.id ? { from: dateFromDb(a.fromDate), to: toDate } : range(a),
+    );
+  }
+
+  /**
+   * What ending a seat on `toDate` would do, changing nothing: the unpaid boarding dues it would
+   * cancel and the paid ones that would refuse it (the end screen shows both before confirming).
+   */
+  async endPreview(id: string, toDate: IsoDate): Promise<BoardingEndPreview> {
+    const row = await this.allotmentRow(id);
+    if (row.toDate && dateFromDb(row.toDate) === toDate) return { cancels: [], blockedBy: [] };
+    this.checkEnd(row, toDate);
+    return this.fees.previewUnheldAudienceDues({
+      studentId: row.studentId,
+      audience: 'BOARDERS',
+      after: toDate,
+      ranges: await this.seatsIfEnded(row, toDate),
+    });
+  }
+
+  /** The same for a meal plan membership (its plan's meal dues). */
+  async memberEndPreview(id: string, toDate: IsoDate): Promise<BoardingEndPreview> {
+    const row = await this.db.tx.mealPlanMember.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Membership not found');
+    if (row.toDate && dateFromDb(row.toDate) === toDate) return { cancels: [], blockedBy: [] };
+    this.checkEnd(row, toDate);
+    const members = await this.db.tx.mealPlanMember.findMany({
+      where: { studentId: row.studentId, mealPlanId: row.mealPlanId },
+      select: { id: true, fromDate: true, toDate: true },
+    });
+    return this.fees.previewUnheldAudienceDues({
+      studentId: row.studentId,
+      audience: 'MEAL_PLAN',
+      mealPlanId: row.mealPlanId,
+      after: toDate,
+      ranges: members.map((m) =>
+        m.id === row.id ? { from: dateFromDb(m.fromDate), to: toDate } : range(m),
+      ),
+    });
   }
 
   /**
@@ -601,10 +657,27 @@ export class BoardingService {
   }
 
   async updateMealPlan(id: string, patch: PlanUpdate): Promise<MealPlanView> {
-    const before = await this.db.tx.mealPlan.findUnique({ where: { id } });
-    if (!before) throw new NotFoundException('Meal plan not found');
+    const [locked] = await this.db.tx.$queryRaw<{ id: string }[]>`
+      SELECT id::text FROM meal_plans WHERE id = ${id}::uuid FOR UPDATE`;
+    if (!locked) throw new NotFoundException('Meal plan not found');
+    const before = await this.db.tx.mealPlan.findUniqueOrThrow({ where: { id } });
     const nameBn = patch.nameBn ?? before.nameBn;
     const isActive = patch.isActive ?? before.isActive;
+    // Closed only when nobody is on it from today on: its members would go on being charged
+    // (review round 1 of #55, item 4; the trigger meal_plans_guard refuses the same).
+    if (before.isActive && !isActive) {
+      const today = dateToDb(await this.today());
+      const members = await this.db.tx.mealPlanMember.findMany({
+        where: { mealPlanId: id, OR: [{ toDate: null }, { toDate: { gte: today } }] },
+        select: { fromDate: true, toDate: true },
+      });
+      const inUse = members.filter((m) => !isRemovedRange(range(m))).length;
+      if (inUse > 0) {
+        throw apiError(409, 'MEAL_PLAN_IN_USE', 'Students are on this meal plan', {
+          members: inUse,
+        });
+      }
+    }
     if (isActive && (await this.planNameTaken(nameBn, id))) {
       throw apiError(409, 'DUPLICATE', 'Another meal plan already has this name', {
         field: 'nameBn',
@@ -659,7 +732,8 @@ export class BoardingService {
     await this.student(input.studentId);
     await this.lockStudent(input.studentId, 'meal-member');
     const [plan] = await this.db.tx.$queryRaw<{ is_active: boolean }[]>`
-      SELECT is_active FROM meal_plans WHERE id = ${planId}::uuid FOR SHARE`;
+      UPDATE meal_plans SET updated_at = updated_at WHERE id = ${planId}::uuid
+      RETURNING is_active`;
     if (!plan) throw new NotFoundException('Meal plan not found');
     if (!plan.is_active) throw apiError(422, 'MEAL_PLAN_INACTIVE', 'This meal plan is closed');
     const mine = await this.db.tx.mealPlanMember.findMany({
@@ -701,7 +775,13 @@ export class BoardingService {
     const first = await this.db.tx.mealPlanMember.findUnique({ where: { id } });
     if (!first) throw new NotFoundException('Membership not found');
     await this.lockStudent(first.studentId, 'meal-member');
-    const before = await this.db.tx.mealPlanMember.findUniqueOrThrow({ where: { id } });
+    const before = await this.db.tx.mealPlanMember.findUniqueOrThrow({
+      where: { id },
+      include: memberInclude,
+    });
+    if (before.toDate && dateFromDb(before.toDate) === input.toDate) {
+      return { item: memberView(before), cancelledDues: [], unchargedDues: [] };
+    }
     this.checkEnd(before, input.toDate);
     const row = await this.db.tx.mealPlanMember.update({
       where: { id },

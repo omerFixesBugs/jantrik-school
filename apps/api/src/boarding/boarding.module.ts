@@ -21,6 +21,7 @@ import {
   createMealMemberSchema,
   createMealPlanSchema,
   endAllotmentSchema,
+  endPreviewQuerySchema,
   endMealMemberSchema,
   moveAllotmentSchema,
   updateBoardingRoomSchema,
@@ -28,6 +29,7 @@ import {
   type BoarderView,
   type BoardingAllotmentView,
   type BoardingChangeResult,
+  type BoardingEndPreview,
   type BoardingRoomsResponse,
   type BoardingRoomView,
   type KitchenCountView,
@@ -55,6 +57,7 @@ class CreateMealMemberDto extends zodDto(createMealMemberSchema) {}
 class EndMealMemberDto extends zodDto(endMealMemberSchema) {}
 class BoardingDateQueryDto extends zodDto(boardingDateQuerySchema) {}
 class CreateMealAbsenceDto extends zodDto(createMealAbsenceSchema) {}
+class EndPreviewQueryDto extends zodDto(endPreviewQuerySchema) {}
 
 const Id = () => Param('id', ParseUUIDPipe);
 
@@ -133,6 +136,17 @@ export class BoardingAdminController {
     @Body() dto: MoveAllotmentDto,
   ): Promise<BoardingChangeResult<BoardingAllotmentView>> {
     return this.boarding.move(id, dto);
+  }
+
+  /** What an end on that day would cancel, and what would refuse it (changes nothing). */
+  @Get('allotments/:id/end-preview')
+  endPreview(@Id() id: string, @Query() q: EndPreviewQueryDto): Promise<BoardingEndPreview> {
+    return this.boarding.endPreview(id, q.toDate);
+  }
+
+  @Get('meal-members/:id/end-preview')
+  memberEndPreview(@Id() id: string, @Query() q: EndPreviewQueryDto): Promise<BoardingEndPreview> {
+    return this.boarding.memberEndPreview(id, q.toDate);
   }
 
   @Patch('allotments/:id/end')
