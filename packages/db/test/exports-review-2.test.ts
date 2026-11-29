@@ -105,6 +105,11 @@ describe('institute_exports after review round 2', () => {
     // Superseding the older one first, as the job does.
     await withTenant(app, t, async (tx) => {
       await tx.instituteExport.update({ where: { id: a.id }, data: { status: 'EXPIRED' } });
+      // (The refused attempt rolled back its RUNNING step too.)
+      await tx.instituteExport.update({
+        where: { id: b.id },
+        data: { status: 'RUNNING', startedAt: new Date() },
+      });
       const now = new Date();
       await tx.instituteExport.update({
         where: { id: b.id },
@@ -134,7 +139,11 @@ describe('institute_exports after review round 2', () => {
       withContext(app, { tenantId: t, userId: as }, (tx) =>
         tx.instituteExport.update({
           where: { id: ready!.id },
-          data: { downloadCount: { increment: 1 }, lastDownloadedAt: new Date(), lastDownloadedById: by },
+          data: {
+            downloadCount: { increment: 1 },
+            lastDownloadedAt: new Date(),
+            lastDownloadedById: by,
+          },
         }),
       );
     await expect(download(user, stranger)).rejects.toThrow(/signed-in person|check_violation/i);

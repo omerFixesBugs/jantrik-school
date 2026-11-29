@@ -62,7 +62,7 @@ const jantrik: ExitTable = { class: 'JANTRIK' };
  * exported table must be excluded or reviewed (the classification test).
  */
 export const SECRET_LIKE_COLUMN =
-  /(hash|cipher|secret|token|password|pepper|otp|credential|session_ref|session_key|api_key|private_key|(^|_)key$|nonce|salt|(^|_)sign|hmac|(^|_)mac$|jwt|bearer|cookie|auth|(^|_)pin$|access_code)/i;
+  /(hash|cipher|secret|token|password|pepper|otp|credential|session_ref|session_key|api_key|private_key|(^|_)key$|nonce|salt|(^|_)sign|hmac|(^|_)mac$|jwt|bearer|cookie|auth|(^|_)pin$|access_code|passcode|pwd|(^|_)keys$|pin_?code|private|(^|_)iv$)/i;
 
 export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // ── Setup ──

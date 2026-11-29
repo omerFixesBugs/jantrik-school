@@ -4436,6 +4436,8 @@ model InstituteExport {
   @@unique([tenantId, id])
   @@unique([tenantId], map: "institute_exports_one_in_progress", where: raw("(status = ANY (ARRAY['QUEUED'::institute_export_status, 'RUNNING'::institute_export_status]))"))
   @@unique([tenantId, requestedOn], map: "institute_exports_one_a_day", where: raw("(status <> 'FAILED'::institute_export_status)"))
+  /// One ready export per institute (review round 2 of #58): a new one supersedes the older first.
+  @@unique([tenantId], map: "institute_exports_one_ready", where: raw("(status = 'READY'::institute_export_status)"))
   @@index([tenantId, requestedAt])
   @@map("institute_exports")
 }

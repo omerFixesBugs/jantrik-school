@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   findOrCreateUser,
+  withContext,
   withPlatformSession,
   withTenant,
   type PrismaClient,
@@ -136,7 +137,7 @@ describe('institute_exports after review round 1', () => {
     );
     await withTenant(app, d, (tx) => finish(tx, e.id));
     const now = new Date();
-    await withTenant(app, d, (tx) =>
+    await withContext(app, { tenantId: d, userId: user }, (tx) =>
       tx.instituteExport.update({
         where: { id: e.id },
         data: { downloadCount: 1, lastDownloadedAt: now, lastDownloadedById: user },
@@ -177,7 +178,7 @@ describe('institute_exports after review round 1', () => {
       return e.id;
     };
     const a = await make('2026-12-01');
-    await withTenant(app, t, (tx) =>
+    await withContext(app, { tenantId: t, userId: user }, (tx) =>
       tx.instituteExport.update({
         where: { id: a },
         data: { downloadCount: 1, lastDownloadedAt: new Date(), lastDownloadedById: user },

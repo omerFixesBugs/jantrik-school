@@ -49,6 +49,11 @@ describe('institute_exports', () => {
   /** Moves an export through RUNNING to READY, as the job does. */
   const finish = (id: string) =>
     asA(async (tx) => {
+      // One ready export per institute: the job supersedes the older one first (review round 2).
+      await tx.instituteExport.updateMany({
+        where: { status: 'READY' },
+        data: { status: 'EXPIRED' },
+      });
       await tx.instituteExport.update({
         where: { id },
         data: { status: 'RUNNING', startedAt: new Date() },
@@ -171,7 +176,8 @@ describe('institute_exports', () => {
     await expect(
       asA((tx) => tx.instituteExport.update({ where: { id: e.id }, data: { downloadCount: 1 } })),
     ).rejects.toThrow(CHECK);
-    await asA((tx) =>
+    // Recorded for the signed-in person (review round 2).
+    await withContext(app, { tenantId: a, userId: userA }, (tx) =>
       tx.instituteExport.update({
         where: { id: e.id },
         data: { downloadCount: 1, lastDownloadedAt: new Date(), lastDownloadedById: userA },
@@ -181,7 +187,7 @@ describe('institute_exports', () => {
       tx.instituteExport.update({ where: { id: e.id }, data: { status: 'EXPIRED' } }),
     );
     await expect(
-      asA((tx) =>
+      withContext(app, { tenantId: a, userId: userA }, (tx) =>
         tx.instituteExport.update({
           where: { id: e.id },
           data: { downloadCount: 2, lastDownloadedAt: new Date(), lastDownloadedById: userA },
