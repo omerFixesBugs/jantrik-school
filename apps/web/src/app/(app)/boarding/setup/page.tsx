@@ -36,6 +36,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { canConfirmEnd } from '@/lib/boarding';
 import { canSee, navItem } from '@/lib/navigation';
 
 /** OWNER/ADMIN only (MB-13); the API refuses anyone else too. */
@@ -539,12 +540,12 @@ function Members({ plan }: { plan: MealPlanView }) {
                   required
                 />
                 <div className="sm:col-span-2">
-                  <EndPreviewNote preview={preview.data} />
+                  <EndPreviewNote preview={preview.data} error={preview.error} />
                 </div>
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={saving || reason.trim().length < 3 || blocked || !preview.data}
+                  disabled={!canConfirmEnd({ saving, reason, loading: preview.isLoading, blocked })}
                   className="self-start"
                 >
                   {t('endMember')}

@@ -46,11 +46,22 @@ export function useEndPreview(path: string, toDate: string) {
   });
 }
 
-/** The preview in words: the fees an end cancels, or the paid ones that block it. */
-export function EndPreviewNote({ preview }: { preview: BoardingEndPreview | undefined }) {
+/**
+ * The preview in words: the fees an end cancels, or the touched ones that block it. If the
+ * preview itself failed, its error is shown (the end may still be sent: the API checks again).
+ */
+export function EndPreviewNote({
+  preview,
+  error,
+}: {
+  preview: BoardingEndPreview | undefined;
+  error?: unknown;
+}) {
   const t = useTranslations('boarding.common');
   const locale = useLocale() as Locale;
   const period = usePeriodLabel();
+  const describe = useBoardingError();
+  if (error) return <FormError error={describe(error)} />;
   if (!preview) return null;
   const line = (d: CancelledBoardingDue) =>
     `${pick(locale, d.head)} · ${period(d)} (${formatDate(d.dueDate, locale)})`;

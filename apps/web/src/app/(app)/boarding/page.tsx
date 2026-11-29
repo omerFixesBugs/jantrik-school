@@ -34,6 +34,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { canConfirmEnd } from '@/lib/boarding';
 
 export default function BoardingPage() {
   return (
@@ -501,6 +502,7 @@ function EndForm({
     >
       <p className="font-medium">{t('endTitle', { name: name(occupant.student) })}</p>
       <p className="text-muted-foreground text-sm">{t('endHint')}</p>
+      <p className="text-muted-foreground text-sm">{t('wrongRoomHint')}</p>
       <TextField
         id={`end-to-${occupant.allotmentId}`}
         type="date"
@@ -517,13 +519,20 @@ function EndForm({
         maxLength={200}
         required
       />
-      <EndPreviewNote preview={preview.data} />
+      <EndPreviewNote preview={preview.data} error={preview.error} />
       <FormError error={change.error} />
       <div className="flex flex-wrap gap-2">
         <Button
           type="submit"
           size="sm"
-          disabled={change.saving || reason.trim().length < 3 || blocked || !preview.data}
+          disabled={
+            !canConfirmEnd({
+              saving: change.saving,
+              reason,
+              loading: preview.isLoading,
+              blocked,
+            })
+          }
           data-testid="boarding-end-submit"
         >
           {change.saving ? tCommon('saving') : t('confirm')}

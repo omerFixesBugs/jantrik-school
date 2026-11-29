@@ -27,10 +27,10 @@
     "open": "current",
     "inactive": "Closed",
     "cancelledDues": "{count} later unpaid dues were cancelled.",
-    "unchargedDues": "Note: the boarding or meal fee of {months} was cancelled by the office, so it will not be charged again. Collect it by hand if it should be.",
+    "unchargedDues": "Note: nobody will charge the boarding or meal fee of {months} (cancelled before: by the office, in an earlier year, or of a closed head). Collect it by hand if it should be.",
     "previewCancels": "Ending it cancels these unpaid fees:",
     "previewNone": "No fee is cancelled.",
-    "previewBlocked": "Money is paid on these, so it cannot end yet: void the payment first."
+    "previewBlocked": "Money is paid or a fine was waived on these, so it cannot end yet: void the payment, or cancel that fee by hand, first."
   },
   "rooms": {
     "title": "Rooms and seats",
@@ -54,10 +54,11 @@
     "moveDone": "Room changed.",
     "end": "Leave seat",
     "endTitle": "{name} leaves the seat",
-    "endHint": "Unpaid boarding fees of months after the last day are cancelled; a seat given again charges those months again. The day before the start removes a seat given by mistake.",
+    "endHint": "Boarding fees of months after the last day that nobody touched (nothing paid, no fine waived) are cancelled; a seat given again in this year charges those months again, an earlier year's months are only listed. The day before the start removes a seat given by mistake.",
     "endDone": "Seat left.",
     "confirm": "Confirm",
-    "boarder": "Details"
+    "boarder": "Details",
+    "wrongRoomHint": "Given the wrong room? Do not end the seat: use “Change room” from the seat's first day; the fees stay as they are."
   },
   "meals": {
     "title": "Meals and kitchen",
@@ -142,6 +143,7 @@
     "NOT_A_MEMBER": "The student does not have this meal that day.",
     "DUPLICATE": "This name is taken.",
     "BOARDING_OFF": "Boarding is not switched on for this institute.",
-    "MEAL_PLAN_IN_USE": "Students are still on this plan; end their memberships first."
+    "MEAL_PLAN_IN_USE": "Students are still on this plan; end their memberships first.",
+    "TOUCHED_BOARDING_DUE": "A fine was waived on a later fee: cancel that fee by hand first, then end the seat."
   }
 }
