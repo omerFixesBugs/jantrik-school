@@ -1,0 +1,75 @@
+import { randomBytes } from 'node:crypto';
+import { encodeVerifyCode } from '@jantrik/shared';
+import type { Response } from 'express';
+import { describe, expect, it, vi } from 'vitest';
+import type { PrismaService } from '../../prisma/prisma.service.js';
+import type { RateLimiter } from '../../redis/rate-limiter.service.js';
+import { DocumentVerifyService, VERIFY_LOOKUPS_AT_ONCE } from './verify.service.js';
+
+// Review of #56, 9: every lookup holds a transaction on the API's shared pool, so a flood of valid
+// codes from many addresses must not take every connection. At most VERIFY_LOOKUPS_AT_ONCE run at
+// once in a process; past that, 503 with Retry-After, and no lookup.
+describe('DocumentVerifyService: lookups at once', () => {
+  const limits: Record<string, number> = {
+    DOCUMENT_VERIFY_PER_ADDRESS_PER_MIN: 30,
+    DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR: 300,
+    DOCUMENT_VERIFY_MISSES_PER_HOUR: 50,
+  };
+  const make = () => {
+    const limiter = {
+      consumeIfAllowed: vi.fn(async () => undefined),
+      peek: vi.fn(async () => ({ count: 0, retryAfter: 1 })),
+      hit: vi.fn(async () => ({ allowed: true, retryAfter: 1 })),
+    };
+    const service = new DocumentVerifyService(
+      {} as PrismaService,
+      limiter as unknown as RateLimiter,
+      { get: (k: string) => limits[k] } as never,
+    );
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (open = r));
+    const lookup = vi
+      .spyOn(service as unknown as { lookup: () => Promise<null> }, 'lookup')
+      .mockImplementation(async () => {
+        await gate;
+        return null;
+      });
+    return { service, lookup, open: () => open() };
+  };
+  const res = () =>
+    ({ setHeader: vi.fn() }) as unknown as Response & { setHeader: ReturnType<typeof vi.fn> };
+  const code = () => encodeVerifyCode(new Uint8Array(randomBytes(16)));
+
+  it(`runs at most ${VERIFY_LOOKUPS_AT_ONCE} lookups at once; the next answers 503 with Retry-After`, async () => {
+    expect(VERIFY_LOOKUPS_AT_ONCE).toBe(8);
+    const { service, lookup, open } = make();
+    const running = Array.from({ length: VERIFY_LOOKUPS_AT_ONCE }, (_, i) =>
+      service.verify(code(), `203.0.113.${i + 1}`, res()),
+    );
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(VERIFY_LOOKUPS_AT_ONCE));
+    const busy = res();
+    await expect(service.verify(code(), '198.51.100.1', busy)).rejects.toMatchObject({
+      status: 503,
+    });
+    expect(busy.setHeader).toHaveBeenCalledWith('Retry-After', expect.stringMatching(/^\d+$/));
+    expect(lookup).toHaveBeenCalledTimes(VERIFY_LOOKUPS_AT_ONCE);
+    // A malformed code needs no lookup, so it is still answered (the same 404).
+    await expect(service.verify('bad', '198.51.100.2', res())).rejects.toMatchObject({
+      status: 404,
+    });
+    open();
+    await Promise.allSettled(running);
+    // The slots are given back, also by lookups that ended in a 404.
+    const again = service.verify(code(), '198.51.100.3', res());
+    await expect(again).rejects.toMatchObject({ status: 404 });
+    expect(lookup).toHaveBeenCalledTimes(VERIFY_LOOKUPS_AT_ONCE + 1);
+  });
+
+  it('gives a slot back when the lookup fails', async () => {
+    const { service, lookup } = make();
+    lookup.mockRejectedValue(new Error('down'));
+    for (let i = 0; i < VERIFY_LOOKUPS_AT_ONCE + 2; i++) {
+      await expect(service.verify(code(), '203.0.113.9', res())).rejects.toThrow('down');
+    }
+  });
+});
