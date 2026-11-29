@@ -188,6 +188,30 @@ describe('public document verification', () => {
     expect((await verify(code, randomIp()).expect(200)).body.status).toBe('VALID');
   });
 
+  it('a broken percent escape answers as an unknown code: the same 404, no-store, counted as a miss (review of #56, 4)', async () => {
+    const ip = randomIp();
+    const known = await verify(unknown(), ip).expect(404);
+    for (const path of [
+      `/public/verify/${code}%`,
+      '/public/verify/%E0%A4%A',
+      '/public/verify/%zz',
+    ]) {
+      const res = await http(h).get(path).set('X-Forwarded-For', ip);
+      expect(res.status, path).toBe(404);
+      expect(res.text, path).toBe(known.text);
+      expect(res.text).not.toContain(code);
+      expect(res.headers['cache-control'], path).toBe('no-store');
+    }
+    expect(Number(await h.redis.get(`rl:verify-miss:${ip}`))).toBe(4);
+  });
+
+  it("the API's own per-address limit answers with no-store too (review of #56, 5)", async () => {
+    const ip = randomIp();
+    await h.redis.set(`rl:req-ip:${ip}`, 1_000_000, 'EX', 60);
+    const res = await verify(code, ip).expect(429);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
   describe('limits (decision P9-Q)', () => {
     it('the 31st request in a minute from one address: 429 with Retry-After; another address is not affected', async () => {
       const ip = randomIp();
