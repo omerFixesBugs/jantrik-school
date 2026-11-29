@@ -4,6 +4,7 @@ import {
   dateFromDb,
   documentDataFor,
   type IssuedDocumentPrint,
+  type Layout,
   type LeaveInput,
   type LeaveStatus,
   type TcCheck,
@@ -160,6 +161,17 @@ export class TcService {
       }
     }
 
+    // 3b. A design copied before P9b prints "has paid all dues" as static text: only while true
+    // (review round 1 of #57, item 1). Adding the TC design again gives the dues note.
+    if (balance?.paisa !== 0 && !printsDuesNote(template)) {
+      throw apiError(
+        422,
+        'TEMPLATE_OUTDATED',
+        'This TC design says the dues are paid: add the TC design again from its preset',
+        { balancePaisa: balance?.paisa ?? null },
+      );
+    }
+
     // 4. The leaving itself, in this transaction (P5 audits it).
     if (leaving) await this.students.leave(studentId, leaving);
     const left = leaving
@@ -209,4 +221,13 @@ export class TcService {
     });
     return this.issued.firstPrint('TC', row!, template);
   }
+}
+
+/** Whether a TC layout prints the dues note (P9b presets) rather than a fixed sentence. */
+function printsDuesNote(template: { front: Layout; back: Layout | null }): boolean {
+  return [template.front, template.back].some((side) =>
+    side?.elements.some(
+      (e) => e.type === 'text' && e.content.some((c) => 'f' in c && c.f === 'tc.dues_note'),
+    ),
+  );
 }

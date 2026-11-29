@@ -42,6 +42,7 @@
       "TC_EXISTS": "This student already has a transfer certificate. Reissue it from the register to correct it.",
       "TC_DUES_UNPAID": "Dues are unpaid: give the reason (at least 10 characters) to issue it anyway.",
       "DUES_CHANGED": "The dues changed meanwhile. Check them again.",
+      "TEMPLATE_OUTDATED": "This transfer certificate design is older than the dues check: it says all dues are paid, which is not true here. Add the TC design again on the Documents page.",
       "TESTIMONIAL_EXISTS": "This student already has a testimonial for that exam and year. Reissue it from the register to correct it."
     }
   }
