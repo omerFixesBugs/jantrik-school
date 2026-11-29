@@ -1899,6 +1899,40 @@ Gregorian. One migration, `20261129120000_calendar_settings` (band `202611291200
     the column grants, the CHECK, the editor's foreign key, the types' defaults);
     `schema-safety.test.ts` lists the table.
 
+### Donations (madrasa pack 2a, docs/donations.md)
+
+Rules: [donations.md](donations.md). Module key `DONATIONS` (`20261129130000`, alone);
+`platform_set_module` accepts it (`20261129130200`, which also lists HIFZ and refuses a name the
+`module_key` type lacks). Six tenant tables (`20261129130100_donations`), all with forced RLS, the
+wrapped `tenant_isolation` policy, composite `ON DELETE RESTRICT ON UPDATE RESTRICT` keys and **no
+DELETE grant**:
+
+- **`donation_funds`**: kind (`donation_fund_kind`), names, `receipt_prefix` (unique per tenant,
+  `^[A-Z]{1,4}$`), `restricted`, `is_active`; a partial unique index on the active Bangla name.
+  UPDATE only on the names, `restricted`, `is_active`, `sort_order`. CHECK
+  `donation_funds_restricted_kinds` (zakat and lillah restricted); trigger `donation_funds_guard`
+  (kind, prefix, tenant and creator fixed; `restricted` never true → false, for the owner role too).
+- **`donors`**: name, phone (E.164 CHECK), address, note; UPDATE on those.
+- **`donation_receipt_counters`**: per tenant, fund and year; UPDATE on `next_value` only.
+- **`donations`**, **`fund_disbursements`**, **`fund_transfers`** (`donation_entry_status`
+  ACTIVE/VOID): UPDATE only on the void columns. Unique receipt number per fund and year, unique
+  `client_request_id` per table, a bKash/Nagad TrxID once among live donations (partial unique
+  index, declared as Postgres stores it: `= ANY (ARRAY[...])`). CHECKs: amounts 1–1 000 000 000
+  paisa, the receipt year is the year of `received_on`, the reference by method, one beneficiary
+  at most, two different funds, the void fields set exactly when VOID, no hidden characters in
+  names, purposes, reasons and notes.
+- **Functions** (invoker, pinned `search_path`, no context call): `donation_fund_balance(uuid)`
+  (SQL, STABLE; `jantrik_app` may run it: RLS applies, another institute's fund is 0) and
+  `donation_fund_require_balance(uuid)` (locks the fund's row, raises below zero).
+- **Triggers:** `donation_entries_insert_guard` (rows created live; no transfer out of a restricted
+  fund; a restricted payment out names its beneficiary; the fund's row locked FOR UPDATE),
+  `donation_entries_void_only` (ACTIVE → VOID once, every other column unchanged, compared as
+  jsonb), and the balance triggers (after a payment out, a transfer, the void of a donation or of
+  a transfer: the fund lowered must stay at or above zero).
+- Tests: `packages/db/test/donations-rls.test.ts` (two institutes, grants, every trigger, two
+  concurrent payments out of one fund), `donations-balance-property.test.ts` (the balance property
+  over random operations); `schema-safety.test.ts` lists the six tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

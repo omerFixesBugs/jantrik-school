@@ -93,6 +93,10 @@ Adding a key touches:
 - `tenant_modules` rows for existing institutes. A migration cannot backfill them: forced RLS hides
   tenant rows from the owner role, and `provisioning_only` blocks the app. Use a platform function.
 
+**DONATIONS** (madrasa pack 2a, decision MD-2) already has its key and its platform switch, and is
+free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here
+(`UNPRICED_MODULES` in `packages/shared/src/platform.ts` then loses it).
+
 ## Test suite: unique phone numbers for test users (owner's note, 2026-11-15)
 
 The API e2e tests give each new test user `randomPhone()`, a random number out of 10⁸. A full run

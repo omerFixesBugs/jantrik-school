@@ -22,6 +22,7 @@ database only through `pnpm db:reset`, which drops it first (README → Resettin
 | Guardian        | `01811000102` | OTP only        | mother of Tasnim (Shapla)                                                         |
 | Owner           | `01331000001` | password or OTP | নূরুল উলূম কওমি মাদ্রাসা (Nurul Uloom Qawmi Madrasa, `nur-madrasa`)               |
 | Teacher (ustad) | `01331000002` | password or OTP | the madrasa, class teacher of মীযান ক and of the Hifz halaqa                      |
+| Accountant      | `01331000003` | password or OTP | the madrasa's donations (receive, print, closing; no voids or payouts)            |
 
 **Setting a password (staff only).** Sign in as any staff account above (with the code or the
 demo password), open the user menu → "পাসওয়ার্ড" / "Password", send the code (it is printed in the
@@ -208,3 +209,13 @@ guardian has a phone of their own (`01831000101`–`01831000112`). The annual ex
 published for মীযান in DIVISION mode with five kitabs: rolls 1–2 Mumtaz, 3–4 Jayyid Jiddan, 5
 Jayyid, 6 and 8 Maqbul, and roll 7 (নাজমুল হুদা) Rasib by one failed kitab (25 in Farsi, 90 in the
 rest). Only `apps/web/e2e/madrasa.spec.ts` signs in as the owner.
+
+## Donations (madrasa pack 2a, the madrasa's owner `01331000001` and accountant `01331000003`)
+
+`nur-madrasa` has DONATIONS on ([donations.md](donations.md)): the usual funds যাকাত তহবিল (Z),
+লিল্লাহ তহবিল (L), সাধারণ দান (G) and কুরবানির চামড়া (H, restricted); three donors (হাজী মোঃ আব্দুল
+করিম `01731000201`, মোছাঃ রহিমা বেগম `01731000202`, আলহাজ্ব নুরুল ইসলাম without a phone); ten
+donations over the last three weeks (two today, one voided as written into the wrong fund), a
+zakat payment to the first student for books, a lillah payment to the boarding and a general →
+lillah transfer. Balances: zakat ৳55,000, lillah ৳8,500, general ৳5,500, hides ৳18,000. Only
+`apps/web/e2e/donations.spec.ts` signs in as the accountant.
