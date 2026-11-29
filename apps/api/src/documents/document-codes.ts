@@ -2,6 +2,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { encodeVerifyCode, VERIFY_CODE_BYTES } from '@jantrik/shared';
 import type { Env } from '../config/env.js';
+import { unsafeOrigin } from '../config/production-env.js';
 
 /** Where the QR points outside production when WEB_PUBLIC_URL is not set (the dev web app). */
 const DEV_WEB_URL = 'http://localhost:3000';
@@ -45,8 +46,14 @@ export class DocumentCodes {
   constructor(
     private readonly key: string,
     webPublicUrl: string,
+    opts: { production?: boolean } = {},
   ) {
     if (key.length < 32) throw new Error('DOCUMENT_CODE_KEY must be at least 32 characters');
+    // The QR's base is printed for good: in production only an https origin (review of #56, 2;
+    // env.ts refuses the rest at start-up too).
+    const why = opts.production ? unsafeOrigin(webPublicUrl) : null;
+    if (why)
+      throw new Error(`WEB_PUBLIC_URL must be an https origin for document QR codes: ${why}`);
     this.fingerprint = createHmac('sha256', key)
       .update('jantrik/doc-code/fingerprint')
       .digest('hex')
@@ -81,5 +88,6 @@ export const documentCodesProvider = {
         OTP_PEPPER: config.get('OTP_PEPPER', { infer: true }),
       }),
       config.get('WEB_PUBLIC_URL', { infer: true }) ?? DEV_WEB_URL,
+      { production: config.get('NODE_ENV', { infer: true }) === 'production' },
     ),
 };
