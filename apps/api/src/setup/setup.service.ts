@@ -32,8 +32,8 @@ interface CodeNameInput {
   sortOrder?: number;
   isActive?: boolean;
 }
-/** Class levels also take an optional Arabic name (madrasa pack 1a). */
-type ClassLevelInput = CodeNameInput & { nameAr?: string | null };
+/** Class levels also take an optional Arabic name (madrasa pack 1a) and the Hifz flag (1b). */
+type ClassLevelInput = CodeNameInput & { nameAr?: string | null; tracksHifz?: boolean };
 interface ShiftInput {
   nameBn?: string;
   nameEn?: string;
@@ -377,7 +377,10 @@ export class SetupService {
   }
 
   async createClassLevel(
-    input: Required<Omit<CodeNameInput, 'isActive'>> & { nameAr?: string | null },
+    input: Required<Omit<CodeNameInput, 'isActive'>> & {
+      nameAr?: string | null;
+      tracksHifz?: boolean;
+    },
   ): Promise<SetupClassLevel> {
     const tx = this.db.tx;
     if (await tx.classLevel.findFirst({ where: { code: input.code }, select: { id: true } }))
@@ -908,6 +911,7 @@ function toClassLevel(
       nameAr: string | null;
       sortOrder: number;
       isActive: boolean;
+      tracksHifz: boolean;
     },
     { sections: number; subjects: number; enrolments: number }
   >,
@@ -921,6 +925,7 @@ function toClassLevel(
     nameAr: rest.nameAr,
     sortOrder: rest.sortOrder,
     isActive: rest.isActive,
+    tracksHifz: rest.tracksHifz,
     usage: { ..._count },
   };
 }
@@ -1063,7 +1068,11 @@ const pickCodeName = (x: {
   sortOrder: x.sortOrder,
   isActive: x.isActive,
 });
-const pickClassLevel = (x: SetupClassLevel) => ({ ...pickCodeName(x), nameAr: x.nameAr });
+const pickClassLevel = (x: SetupClassLevel) => ({
+  ...pickCodeName(x),
+  nameAr: x.nameAr,
+  tracksHifz: x.tracksHifz,
+});
 const pickShift = ({ usage: _usage, id: _id, ...rest }: SetupShift) => rest;
 const pickSection = ({ usage: _usage, id: _id, ...rest }: SetupSection) => rest;
 const pickSubject = ({ usage: _usage, id: _id, ...rest }: SetupSubject) => rest;
