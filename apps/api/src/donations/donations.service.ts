@@ -121,7 +121,8 @@ export class DonationsService {
    * (review round 1 of #54; migration 20261129130300 does the same in the triggers).
    */
   private async lockFunds(ids: string[]): Promise<Map<string, FundRow>> {
-    const sorted = [...new Set(ids)].sort();
+    // Lower case, as the rows come back: a route id typed in upper case is found in the map.
+    const sorted = [...new Set(ids.map((id) => id.toLowerCase()))].sort();
     for (const id of sorted) {
       const rows = await this.db.tx.$queryRaw<{ id: string }[]>`
         UPDATE public.donation_funds SET updated_at = updated_at
@@ -269,7 +270,7 @@ export class DonationsService {
   }
 
   async updateFund(id: string, input: UpdateFundInput): Promise<DonationFundView> {
-    const fund = (await this.lockFunds([id])).get(id)!;
+    const fund = (await this.lockFunds([id])).get(id.toLowerCase())!;
     if (input.restricted === false && fund.restricted) {
       throw apiError(422, 'RESTRICTION_PERMANENT', 'A restricted fund stays restricted');
     }
