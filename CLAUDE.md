@@ -76,6 +76,39 @@ Do NOT build hostel, transport, AI tutor, virtual labs yet.
   themes, modes) only when the owner asks for a gallery.
 - If something in this file conflicts with a request, ask before proceeding.
 
+## Merge policy (approved by the owner, 29 Nov 2026)
+
+**Tier A: Claude may merge once CI is fully green.**
+- Docs, plans and reports.
+- Test-only changes.
+- Demo seed data.
+- Small UI or wording fixes that touch no server logic.
+
+**Tier B: Claude may merge after the review subagent finds no must-fix and CI is fully green.**
+- Features and fixes that touch nothing in Tier C, including ordinary migrations (new tables with
+  the full RLS checklist).
+
+**Tier C: only the owner merges, after the CTO review.**
+- Auth, OTP, sessions and passwords.
+- Database roles, grants, RLS policies on existing tables, definer functions, request context.
+- Money: fees, payments, refunds, the gateway, donation and zakat accounts.
+- The platform super-admin.
+- Anything that needs a new database role or a new `.env` line.
+- CI workflows, Dockerfiles and deploy files.
+- This file (CLAUDE.md) itself.
+- Deleting data (institute leaving).
+
+If unsure which tier, it is Tier C.
+
+Always:
+- **How to merge:** merge commits only (never squash or rebase-merge). Never force push `main`,
+  and never merge a red or pending CI.
+- **Chains:** merge them in their stated order. After each merge, update the PRs that depend on
+  it before merging the next.
+- **Afterwards:** tell the owner in one list what was merged and what they must run locally
+  (`git pull`, `pnpm install`, `pnpm db:migrate`, any reseed), plus any Tier C PRs waiting for
+  them.
+
 ## Commands
 Run from the repo root (see README.md for first-time setup).
 - `docker compose up -d --wait` — start Postgres 16 + Redis
