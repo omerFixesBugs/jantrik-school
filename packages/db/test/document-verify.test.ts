@@ -46,14 +46,19 @@ describe('document_verify (P9a)', () => {
   let serial = 0;
 
   const verify = async (hash: Uint8Array | null) => {
-    const [row] = await withContext(app, {}, (tx) =>
-      tx.$queryRaw<{ v: Record<string, unknown> | null }[]>`
+    const [row] = await withContext(
+      app,
+      {},
+      (tx) =>
+        tx.$queryRaw<{ v: Record<string, unknown> | null }[]>`
         SELECT public.document_verify(${hash === null ? null : Buffer.from(hash)}::bytea) AS v`,
     );
     return row!.v;
   };
 
-  async function school(opts: { status?: 'ACTIVE' | 'SUSPENDED' | 'TRIAL' | 'ARCHIVED'; name?: string } = {}) {
+  async function school(
+    opts: { status?: 'ACTIVE' | 'SUSPENDED' | 'TRIAL' | 'ARCHIVED'; name?: string } = {},
+  ) {
     const t = await createTenant(app, {
       ...(opts.status ? { status: opts.status } : {}),
       ...(opts.name ? { name: opts.name } : {}),
@@ -96,7 +101,8 @@ describe('document_verify (P9a)', () => {
     studentId?: string,
   ) {
     const student =
-      studentId ?? (await createStudent(app, s.tenantId, `S-${randomUUID().slice(0, 6)}`)).student.id;
+      studentId ??
+      (await createStudent(app, s.tenantId, `S-${randomUUID().slice(0, 6)}`)).student.id;
     const hash = sha(randomBytes(16));
     const id = randomUUID();
     await withTenant(app, s.tenantId, (tx) =>
@@ -140,7 +146,7 @@ describe('document_verify (P9a)', () => {
     await owner.$disconnect();
   });
 
-  it("a live ID card of an ACTIVE student: VALID with exactly the S32 fields", async () => {
+  it('a live ID card of an ACTIVE student: VALID with exactly the S32 fields', async () => {
     const { hash } = await issue(a);
     const v = await verify(hash);
     expect(Object.keys(v!).sort()).toEqual(S32_KEYS);
@@ -213,8 +219,11 @@ describe('document_verify (P9a)', () => {
       const { hash } = await issue(s);
       if (status === 'ARCHIVED') {
         // jantrik_app cannot change an institute's status (the platform does): as the owner.
-        await withTenant(owner, s.tenantId, (tx) =>
-          tx.$executeRaw`UPDATE tenants SET status = 'ARCHIVED' WHERE id = ${s.tenantId}::uuid`,
+        await withTenant(
+          owner,
+          s.tenantId,
+          (tx) =>
+            tx.$executeRaw`UPDATE tenants SET status = 'ARCHIVED' WHERE id = ${s.tenantId}::uuid`,
         );
       }
       expect((await verify(hash)) !== null).toBe(answers);
@@ -225,7 +234,11 @@ describe('document_verify (P9a)', () => {
     const b = await school({ name: 'Impostor Coaching' });
     await withTenant(app, b.tenantId, (tx) =>
       tx.instituteProfile.create({
-        data: { tenantId: b.tenantId, nameBn: 'শাপলা উচ্চ বিদ্যালয়', nameEn: 'Shapla High School' },
+        data: {
+          tenantId: b.tenantId,
+          nameBn: 'শাপলা উচ্চ বিদ্যালয়',
+          nameEn: 'Shapla High School',
+        },
       }),
     );
     const { hash } = await issue(b);
@@ -271,12 +284,16 @@ describe('document_verify (P9a)', () => {
 
     it('jantrik_app with no context still sees no issued_documents row (the TO jantrik_verify policies do not apply)', async () => {
       await issue(a);
-      const rows = await withContext(app, {}, (tx) =>
-        tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM issued_documents`,
+      const rows = await withContext(
+        app,
+        {},
+        (tx) => tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM issued_documents`,
       );
       expect(rows[0]!.n).toBe(0n);
-      const tenants = await withContext(app, {}, (tx) =>
-        tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM tenants`,
+      const tenants = await withContext(
+        app,
+        {},
+        (tx) => tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM tenants`,
       );
       expect(tenants[0]!.n).toBe(0n);
     });

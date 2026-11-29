@@ -9,3 +9,4 @@ export * from './api-schema.js';
 export * from './serial.js';
 export * from './code-text.js';
 export * from './state.js';
+export * from './register-api.js';
