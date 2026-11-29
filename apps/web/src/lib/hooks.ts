@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { formatCount, type MeContext } from '@jantrik/shared';
+import { formatCount, formatHijriDate, type IsoDate, type MeContext } from '@jantrik/shared';
 import { useLocale, useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -100,6 +100,23 @@ export function useLabel() {
       return opts?.inText ? labelInText(value, locale) : value;
     },
     [data, locale],
+  );
+}
+
+/**
+ * The Hijri date of a calendar day as this institute shows it (docs/calendar.md): "১৮ জমাদিউস
+ * সানি ১৪৪৮ হিজরি", or null when the institute does not show Hijri dates (its type's default or
+ * its own setting) or the day is outside the table. Never stored; the day stays Gregorian.
+ */
+export function useHijri() {
+  const locale = useLocale() as Locale;
+  const { data } = useMeContext();
+  // An older API's context has no calendar: show nothing rather than fail.
+  const calendar = (data as Partial<MeContext> | undefined)?.calendar;
+  return useCallback(
+    (date: IsoDate): string | null =>
+      calendar?.showHijri ? formatHijriDate(date, calendar.hijriAdjustDays, locale) : null,
+    [calendar, locale],
   );
 }
 

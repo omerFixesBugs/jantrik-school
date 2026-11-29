@@ -40,6 +40,7 @@ import {
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { CalendarController, CalendarService } from './calendar.js';
 import { OnboardingController, OnboardingService } from './onboarding.js';
 import { SetupService } from './setup.service.js';
 
@@ -227,8 +228,8 @@ export class SetupController {
 }
 
 @Module({
-  controllers: [SetupController, OnboardingController],
-  providers: [SetupService, OnboardingService],
+  controllers: [SetupController, OnboardingController, CalendarController],
+  providers: [SetupService, OnboardingService, CalendarService],
   exports: [SetupService],
 })
 export class SetupModule {}

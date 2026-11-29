@@ -107,7 +107,10 @@
     "exams": "Exams & results",
     "setup": "Institute setup",
     "staff": "Staff",
-    "documents": "Documents"
+    "documents": "Documents",
+    "hifz": "Hifz",
+    "donations": "Donations",
+    "boarding": "Boarding and food"
   },
   "dashboard": {
     "subtitle": "Today at {institute}, at a glance.",
@@ -425,7 +428,8 @@
     "drafts": "{count} attendance lists on this phone are waiting to be sent. They will go as soon as the connection is back.",
     "retry": "Try now",
     "login": "Go to sign in",
-    "markDrafts": "{count} mark sheets on this phone are waiting to be sent. They will go as soon as the connection is back."
+    "markDrafts": "{count} mark sheets on this phone are waiting to be sent. They will go as soon as the connection is back.",
+    "hifzDrafts": "{count} Hifz lessons on this phone are waiting to be sent. They go as soon as the connection is back."
   },
   "errorPage": {
     "title": "Something went wrong",
@@ -624,12 +628,12 @@
   "setup": {
     "title": "Institute setup",
     "tabClasses": "{classLevel} and {section}",
-    "tabSubjects": "Subjects",
+    "tabSubjects": "{subject}s",
     "tabLabels": "Names and words",
     "add": "Add",
     "addNamed": "New {name}",
     "addYear": "New {year}",
-    "addSubject": "New subject",
+    "addSubject": "New {subject}",
     "addSectionTo": "New {section} in {name}",
     "edit": "Edit",
     "editTitle": "Edit: {name}",
@@ -679,8 +683,8 @@
     "shiftsHint": "Shifts are optional; a {section} can have one.",
     "noShifts": "No shifts.",
     "usedBySections": "{n, plural, =0 {not used yet} other {{section}: {count}}}",
-    "subjectsHint": "Each {classLevel} has its own subjects.",
-    "noSubjects": "No subjects here.",
+    "subjectsHint": "Each {classLevel} has its own {subject}s.",
+    "noSubjects": "No {subject}s here.",
     "optional": "Optional",
     "optionalSubject": "Optional subject (4th subject)",
     "optionalSubjectHint": "Students may choose it",
@@ -696,6 +700,7 @@
     "labelKey_study_group": "Group",
     "labelKey_student": "Student",
     "labelKey_roll": "Roll / ID",
+    "labelKey_subject": "Subject / Kitab",
     "resetLabel": "Reset ({bn} / {en})",
     "bangla": "Bangla",
     "english": "English",
@@ -719,6 +724,7 @@
     "codeTokens": "Insert:",
     "codeNext": "Next admission: {code}",
     "tabAppearance": "Appearance",
+    "tabCalendar": "Hijri date",
     "tabProfile": "Institute profile",
     "profileHint": "Your institute's names, address and head. Admission forms, ID cards and certificates will use them.",
     "profileRegistered": "Registered name: {name}",
@@ -763,7 +769,11 @@
     "imageSaved": "Image saved",
     "imageRemoved": "Image removed",
     "storageUsed": "Image storage: {used} MB of {cap} MB used",
-    "newYearWizard": "Promotion and the new {year}"
+    "newYearWizard": "Promotion and the new {year}",
+    "nameAr": "Arabic name (optional)",
+    "nameArHint": "In Arabic script, e.g. الميزان. Shown beside the name; not used in search.",
+    "tracksHifz": "Its sections are Hifz halaqas",
+    "tracksHifzHint": "In Hifz, each of its sections gets sabaq, sabqi and amukhta, written by the section’s teachers."
   },
   "staff": {
     "title": "Staff",
@@ -1275,7 +1285,10 @@
       "CORE": "Core",
       "ATTENDANCE": "Attendance",
       "FEES": "Fees",
-      "EXAMS": "Exams"
+      "EXAMS": "Exams",
+      "HIFZ": "Hifz",
+      "DONATIONS": "Donations",
+      "BOARDING": "Boarding and food"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",
@@ -1392,7 +1405,9 @@
     "trialHint": "In trial: no invoices. Activate it when the trial ends; suspending stops everyone at once.",
     "overdueOnly": "Overdue only",
     "overdueBadge": "Overdue {amount}",
-    "segmentsCost": "{count} segments; sent so far: {cost}"
+    "segmentsCost": "{count} segments; sent so far: {cost}",
+    "freeForNow": "Free for now: never on an invoice",
+    "unpricedHint": "Some chosen modules (Hifz, Donations, Boarding and food) are free for now: they have no price yet, so they are never on an invoice."
   },
   "platformBilling": {
     "title": "Billing",
@@ -1657,5 +1672,20 @@
     "modeNote": "Light or dark is each person's own choice, in their menu.",
     "ownerOnly": "Only the institute's owner can change its look.",
     "accentHex": "Colour code (#rrggbb)"
+  },
+  "calendarSettings": {
+    "title": "Hijri date",
+    "hint": "Shows the Hijri date beside the English and Bangla dates on the dashboard, the attendance register and the holiday list. Every date is still kept as the English date.",
+    "show": "Show the Hijri date",
+    "showHint": "Everyone in your institute sees it: teachers, staff and guardians.",
+    "adjust": "Day by moon sighting",
+    "adjustHint": "In Bangladesh a month usually starts a day after Saudi Arabia, and that is how it is counted. If it does not match your area's announcement, move it a day back or forward.",
+    "minus": "−1 day",
+    "none": "No change",
+    "plus": "+1 day",
+    "preview": "Today",
+    "outside": "We have no Hijri reckoning for this date.",
+    "save": "Save",
+    "saved": "Hijri date setting saved."
   }
 }

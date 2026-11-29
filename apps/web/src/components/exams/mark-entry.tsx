@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  bandLabel,
   formatCount,
   formatIdentifier,
   formatMarks,
@@ -241,7 +242,9 @@ export function MarkEntry({
                     {t('preview', {
                       total: formatMarks(preview.obtainedH, locale),
                       full: formatCount(preview.fullMarks, locale),
-                      grade: preview.letter ?? (preview.passed ? t('pass') : t('fail')),
+                      grade:
+                        bandLabel(preview.letter, view.grading?.bands ?? [], locale) ??
+                        (preview.passed ? t('pass') : t('fail')),
                     })}
                   </span>
                 )}

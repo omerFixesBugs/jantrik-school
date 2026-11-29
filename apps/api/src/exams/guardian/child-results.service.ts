@@ -1,5 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { dateFromDb, type ChildResultItem, type ReportCards } from '@jantrik/shared';
+import {
+  dateFromDb,
+  type ChildResultItem,
+  type GradeBandView,
+  type ReportCards,
+} from '@jantrik/shared';
 import { RequestContext } from '../../common/request-context.js';
 import { Db } from '../../tenancy/db.service.js';
 import { ExamResultsService } from '../results/exam-results.service.js';
@@ -48,7 +53,10 @@ export class ChildResultsService {
     return rows
       .map((r) => {
         const exam = r.examClass.exam;
-        const snapshot = r.examClass.gradingSnapshot as { rules?: { gpaDecimals?: number } } | null;
+        const snapshot = r.examClass.gradingSnapshot as {
+          rules?: { gpaDecimals?: number };
+          bands?: GradeBandView[];
+        } | null;
         return {
           examClassId: r.examClassId,
           exam: {
@@ -60,6 +68,8 @@ export class ChildResultsService {
           gpaH: r.gpaH,
           gpaDecimals: snapshot?.rules?.gpaDecimals ?? 2,
           letter: r.letter,
+          // The published bands, for a division's name (মুমতায); GPA letters show as they are.
+          bands: exam.resultMode === 'MARKS' ? [] : (snapshot?.bands ?? []),
           totalH: r.totalH,
           fullMarks: r.fullMarks,
           percentH: r.percentH,

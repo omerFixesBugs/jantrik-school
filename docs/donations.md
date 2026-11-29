@@ -1,0 +1,204 @@
+# Donations: lillah, zakat and donation funds
+
+Module `DONATIONS` (madrasa pack 2a; plan: [plans/sprint-2-madrasa-phase-2.md](plans/sprint-2-madrasa-phase-2.md),
+decisions MD-1 to MD-24 in [decisions-pending.md](decisions-pending.md)). API:
+[`apps/api/src/donations`](../apps/api/src/donations). Rules shared by the API, the web app, the
+seed and the tests: [`packages/shared/src/donations.ts`](../packages/shared/src/donations.ts);
+request and response shapes: [`donations-api.ts`](../packages/shared/src/donations-api.ts). Web:
+[`apps/web/src/app/(app)/donations`](<../apps/web/src/app/(app)/donations>). Tables, RLS and
+grants: [database.md](database.md) → Donations.
+
+Donations are **not fees**: a fee payment always belongs to a student and pays that student's
+dues; a donation comes from anyone and goes into a fund. The two modules share no table. The money
+rules are the same as fees ([fees.md](fees.md)): integer paisa, gap-free receipt numbers, void
+instead of edit or delete, idempotent writes, audit, a daily closing.
+
+The module is switched on by the platform and is **free for now** (`UNPRICED_MODULES`, MD-2): it
+is never on an invoice until the S3 billing change ([backlog.md](backlog.md)).
+
+## Who does what (MD-15)
+
+| Who               | May                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| OWNER, ADMIN      | everything: funds setup, donors (create, edit), donations (record, void), pay out, move money, reports |
+| ACCOUNTANT        | donors (create, search), record donations, print receipts, statements, their own daily closing         |
+| TEACHER, GUARDIAN | no donations route at all (403)                                                                        |
+
+An accountant sees a donor's name and phone **masked** (`017•••••201`) only, never the address
+or the note (MD-25), and finds a donor by phone only with the whole number (as fees, decision
+#19). A receipt never shows a donor's phone (MD-9).
+
+## Funds
+
+- A fund has a **kind** (`ZAKAT`, `LILLAH`, `SADAQAH`, `GENERAL`, `CONSTRUCTION`, `HIDES`,
+  `OTHER`), a Bangla name (English optional), a **receipt prefix** (1–4 capital letters, unique in
+  the institute) and an order. The kind and the prefix never change.
+- **Restricted** funds keep their money apart: nothing is ever transferred out of them, and every
+  payment out of them names who received it. **Zakat and lillah are always restricted** (MD-4).
+  Any other fund may be made restricted (Qurbani hides, for example); a restriction is never
+  lifted, by anyone.
+- "Create the usual funds" makes যাকাত তহবিল (Z), লিল্লাহ তহবিল (L) and সাধারণ দান (G) when the
+  institute has no fund with that prefix (MD-5). Funds are closed (deactivated), never deleted; a
+  closed fund takes nothing new but keeps its balance and statement (MD-18).
+
+## Donors
+
+Someone who gives: a name (as typed, any script), an optional mobile number, address and note. A
+donor is not a student, guardian or user (MD-8) and is never deleted. A donation may be anonymous
+(no donor).
+
+## Donations and receipts
+
+`POST /donations/receipts`: a fund, an amount, how it was given (`CASH`, `BKASH`, `NAGAD`,
+`BANK`, `OTHER`), a reference (a bKash or Nagad TrxID is required and counts once among live
+donations; a cheque or bank reference is optional and may repeat; cash has none), the donor (an
+existing one, a new one, or nobody) and a note.
+
+- **Dated the day it is recorded** in the institute's timezone (MD-10; no back-dating in 2a).
+- **Receipt numbers per fund and calendar year** (MD-7): `Z-2026-000012`. The number comes from a
+  counter row (`donation_receipt_counters`) updated in the donation's transaction, so a donation
+  that rolls back gives its number back: **no gaps** (tested with 30 donations at once and 5
+  rolled back).
+- **Idempotent:** `clientRequestId` is new for every attempt and reused by a retry, which gets the
+  same receipt (`replayed: true`, no second audit row) only when every field and the person match
+  (MD-29); anything else is 422 `IDEMPOTENCY_MISMATCH`. Checked under an advisory lock on the id, so two retries in
+  flight never both write.
+- **The receipt** (A5 or 80 mm thermal, black on white, like the fee receipt): the institute, the
+  fund's name and kind, the receipt number (ASCII), the date, the donor's name (or "anonymous"),
+  the amount in figures and words (Bangla digits and words in bn), the method and reference, who
+  received it, and VOID with the reason once voided. No SMS in 2a (MD-11).
+
+## Paying out and moving money
+
+- **Pay out** (`POST /donations/disbursements`, OWNER/ADMIN): a fund, an amount, a purpose and the
+  beneficiary: a student of the institute or a typed name (never both). **A restricted fund pays a
+  named beneficiary only** (MD-12); an unrestricted fund may pay without one.
+- **Move money** (`POST /donations/transfers`, OWNER/ADMIN): from one fund to another, with a
+  reason. **Never out of a restricted fund**; into one is allowed. The web form lists only active,
+  unrestricted funds as the source.
+- **No fund ever goes below zero** (MD-13): a payment out, a transfer out, the void of a donation
+  and the void of a transfer in are refused (409 `FUND_BALANCE_LOW`, with the balance) when they
+  would. A bounced donation that was already spent is covered first by a transfer into its fund
+  (allowed), then voided.
+
+## Voids
+
+Money is never edited or deleted. OWNER/ADMIN void a donation (on its receipt), a payment out or a
+transfer (on the fund's statement), once, with a reason (409 `ALREADY_VOID` the second time). A
+voided entry stays listed, struck through, and no longer counts. Voiding gives no money back by
+itself: refunds happen outside the app. Voiding a transfer into a restricted fund only returns
+money that came from the other fund, and only while the fund stays at or above zero (MD-14).
+
+## Balances
+
+A fund's balance is **live donations − live payments out + live transfers in − live transfers
+out** (voids never count). It has one definition, the SQL function
+`donation_fund_balance(fund_id)` (MD-22), which every figure of the API and every database check
+uses. `fundBalance` in `packages/shared` does the same arithmetic for tests and screens.
+
+## What the database enforces itself (review focus 1)
+
+The service checks every rule first, with a clear error code; the database refuses the same
+things for any caller, the API's own login (`jantrik_app`) included
+(migration `20261129130100_donations`):
+
+- `donation_funds_restricted_kinds`: zakat and lillah are restricted;
+- trigger `donation_funds_guard`: a fund's kind, prefix, institute and creator never change; a
+  restriction is never lifted (for every role);
+- trigger `donation_entries_insert_guard`: entries are created live; **no transfer out of a
+  restricted fund**; a restricted fund's payment out names its beneficiary;
+- trigger `donation_entries_void_only`: ACTIVE → VOID once, nothing else changes;
+- balance triggers: after a payment out, a transfer, or the void of a donation or of a transfer,
+  the fund it lowers is locked and its balance must be at or above zero;
+- grants: no DELETE on any donations table; money rows may only be updated on their void columns.
+
+Tests: `packages/db/test/donations-rls.test.ts` (as `jantrik_app` in two institutes) and
+`packages/db/test/donations-balance-property.test.ts` (5 seeds × 150 random donations, payments
+out, transfers and voids: the database accepts and refuses exactly as an independent model, every
+balance equals the model's, none is negative, nothing ever left zakat or lillah by transfer).
+
+Since money review rounds 1 and 2 (migrations `20261129130300` to `20261129130800`), the
+database also refuses:
+
+- any entry into or out of a **closed fund**;
+- a donation whose **receipt number** is not the one its fund's counter just issued in the same
+  transaction (the counter's `issued_xact`, the top-level transaction, so a savepoint is fine);
+- a counter that does not start at receipt 1 or moves by anything but one (no skipped or reused
+  numbers, also from raw SQL);
+- a bKash/Nagad TrxID not in the fees form;
+- a name with control, separator or format characters (Bangla's joiners allowed), blank-looking
+  letters (the Hangul fillers, the blank Braille pattern), or nothing but spaces and punctuation.
+
+Every lock that guards a balance is a **write** of the fund's row (a payment out, a transfer, a
+void; the triggers do the same), so a transaction left at REPEATABLE READ or SERIALIZABLE fails to
+serialize (409 `BUSY`) instead of reading an old balance. A donation only takes its fund FOR SHARE
+(it never lowers a balance).
+
+**NOT VALID CHECKs** (`20261129130400`, `20261129130600`): PostgreSQL checks them on every new or
+changed row, and the fund lock's `UPDATE … updated_at = updated_at` changes the fund's row. So a
+fund row written before those rules that breaks them (an invisible name) blocks every payment out,
+transfer and void of that fund until it is renamed. That can only happen on a scratch or test
+database: production has no donation rows from before these migrations.
+
+## What only the service checks
+
+These rules are the API's, not the database's (a raw SQL writer as `jantrik_app` could break
+them; nothing else writes these tables):
+
+- **The date:** an entry is dated the day it is recorded in the institute's timezone (MD-10), and
+  a void is stamped when it is made. The database cannot know "today": the end-to-end suite runs
+  on a fixed day only the API knows (`JANTRIK_TEST_TODAY`).
+- **Idempotency:** a retry is answered only when every field and the person match (otherwise 422
+  `IDEMPOTENCY_MISMATCH`).
+- **A TrxID already counted by the fees module** (MD-26), through the fees module's `FeeTrxIds`
+  (at READ COMMITTED only). The reverse, fees refusing a TrxID a live donation uses, is not built
+  (MD-26, backlog.md), so one transaction can still be recorded as a donation first and as a fee
+  afterwards.
+- **Who may:** roles (MD-15), donor phones masked and addresses and notes hidden for an accountant
+  (MD-9, MD-25), a disbursement's student not deleted.
+
+## Locks (always in this order)
+
+1. the request id's advisory lock (`donations-req:<tenant>:<id>`), for writes;
+2. for a bKash/Nagad donation, the fees module's per-TrxID advisory lock
+   (`fees-trx:<tenant>:<method>:<TrxID>`, through `FeeTrxIds`, which refuses to run outside READ
+   COMMITTED: 409 `TRANSACTION_ISOLATION`; MD-31);
+3. the fund rows, in ascending id order: **written** (`updated_at = updated_at`) by a payment out,
+   a transfer (both funds), a void (the fund it lowers; a transfer's void both funds) and a fund
+   edit, and the triggers write the fund they check the same way; a donation takes its fund
+   **FOR SHARE** only (it never lowers a balance), so donations do not wait on each other;
+4. the receipt counter row (through the upsert), for a donation only.
+
+## Reports
+
+- **Funds** (`GET /donations/funds`): each fund's balance and this month's money in (donations,
+  transfers in) and out (payments out, transfers out).
+- **A fund's statement** (`GET /donations/funds/:id/statement?from&to`, and `/csv`; at most 366
+  days, MD-28): every entry counts on its own day and **its void counts on the day the void was
+  made**, as a reversal line (MD-23, as the closing), so a day once closed never changes and never
+  shows the fund below zero. The opening balance is everything dated before `from` less the voids
+  made before it; money in and out; the closing balance (for a period ending today, the fund's
+  balance). The CSV has a BOM, ASCII digits and formula-safe cells, in bn or en.
+- **The day's donations** (`GET /donations/receipts?date&page&pageSize`): newest first, in pages
+  of at most 100 (MD-28).
+- **The daily closing** (`GET /donations/closing?date&collectorId`): per collector, the donations
+  recorded that day, the voids made that day (deducted on the day they are made, so a closed day
+  never changes), by method and by fund, kept, and cash in hand. An accountant sees their own only
+  (403 `OWN_CLOSING_ONLY`). It is separate from the fees closing (MD-16).
+
+## Not here (later)
+
+Online donations through the payment gateway (a public donation page), donor SMS (MD-11), voucher
+numbers for payments out (MD-19), back-dating (MD-10), paying a poor student's fees from a fund
+automatically (until then: a fee concession plus a recorded payment out, MD-20), in-kind gifts
+(recorded when sold, MD-20).
+
+**Fiqh** (what zakat may be spent on, tamlik) is the madrasa's responsibility: the app keeps the
+money apart, demands a beneficiary for restricted funds and reports every taka.
+
+## Demo data
+
+`pnpm db:seed` gives the demo madrasa `nur-madrasa` the module, a donations accountant
+(`01331000003`), the usual funds plus Qurbani hides (restricted), three donors, ten donations over
+the last three weeks (one voided, two today), a zakat payment to a student, a lillah payment to the
+boarding and a general → lillah transfer ([demo-accounts.md](demo-accounts.md) → Donations).

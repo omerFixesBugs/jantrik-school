@@ -3,18 +3,23 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
+  audienceDay,
   dateFromDb,
   dateToDb,
   duesAdmissionDate,
+  heldOn,
   planStudentDues,
   siblingRanks,
   todayIn,
+  type CancelledBoardingDue,
   type ConcessionRule,
+  type DateRange,
   type IsoDate,
   type PlanAmount,
   type PlanHead,
   type PlannedDue,
   type PeriodTerm,
+  type UnchargedBoardingDue,
 } from '@jantrik/shared';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
@@ -23,6 +28,7 @@ import { apiError } from '../../common/api-error.js';
 import { RequestContext } from '../../common/request-context.js';
 import { REDIS } from '../../redis/redis.constants.js';
 import { Db } from '../../tenancy/db.service.js';
+import { FeeAudienceRoster } from '../fee-audience.js';
 import { lockStudentFees, lockTenantFees } from '../fee-locks.js';
 
 export const FEES_QUEUE = 'fees';
@@ -77,6 +83,7 @@ export class FeeDuesService implements OnModuleInit {
     private readonly context: RequestContext,
     private readonly audit: AuditService,
     @Inject(REDIS) private readonly redis: Redis,
+    private readonly roster: FeeAudienceRoster,
   ) {}
 
   /** One scheduler for all API instances (BullMQ upserts it by id). */
@@ -138,6 +145,8 @@ export class FeeDuesService implements OnModuleInit {
         siblingEligible: h.siblingEligible,
         isActive: h.isActive,
         fine: { type: h.fineType, amountPaisa: h.fineAmountPaisa, capPaisa: h.fineCapPaisa },
+        audience: h.audience,
+        mealPlanId: h.mealPlanId,
       })),
       terms: terms.map((t) => ({
         id: t.id,
@@ -195,7 +204,10 @@ export class FeeDuesService implements OnModuleInit {
     if (!ctx.year || !ctx.duesFrom || studentIds.length === 0) return [];
     const tx = this.db.tx;
     const year = ctx.year;
-    const [students, concessions, ranks] = await Promise.all([
+    // Boarding (madrasa pack 2b): seats and meal plans, asked of the boarding module only when an
+    // active head charges by them, so an institute without such a head runs exactly as before.
+    const byAudience = ctx.heads.some((h) => h.isActive && (h.audience ?? 'ALL') !== 'ALL');
+    const [students, concessions, ranks, audience] = await Promise.all([
       tx.student.findMany({
         where: {
           id: { in: studentIds },
@@ -220,6 +232,7 @@ export class FeeDuesService implements OnModuleInit {
         where: { studentId: { in: studentIds }, academicYearId: year.id },
       }),
       this.ranksFor(studentIds, year.id),
+      byAudience ? this.roster.rangesOf(studentIds) : new Map(),
     ]);
     return students.map((s) => ({
       studentId: s.id,
@@ -244,6 +257,8 @@ export class FeeDuesService implements OnModuleInit {
           classLevelId: s.enrolments[0]!.classLevelId,
           studyGroupId: s.enrolments[0]!.studyGroupId,
           siblingRank: ranks.get(s.id) ?? null,
+          seats: audience.get(s.id)?.seats ?? [],
+          mealPlans: audience.get(s.id)?.mealPlans ?? [],
         },
         concessions: concessions
           .filter((c) => c.studentId === s.id)
@@ -505,6 +520,228 @@ export class FeeDuesService implements OnModuleInit {
     });
   }
 
+  // ─────────────────────────── Boarding (madrasa pack 2b) ───────────────────────────
+
+  /**
+   * Before a seat or a meal plan membership of this student changes: the fee locks a payment
+   * takes (the tenant's, shared; then the student's), so a payment on one of their dues and the
+   * change never interleave. Always before the boarding module's own locks.
+   */
+  async lockStudentForAudience(studentId: string): Promise<void> {
+    await lockTenantFees(this.db.tx, 'shared');
+    await lockStudentFees(this.db.tx, studentId);
+  }
+
+  /** The student's ranges (after the change, in this transaction) for one audience. */
+  private async audienceRanges(
+    studentId: string,
+    audience: 'BOARDERS' | 'MEAL_PLAN',
+    mealPlanId: string | null,
+  ): Promise<DateRange[]> {
+    const ranges = (await this.roster.rangesOf([studentId])).get(studentId);
+    if (audience === 'BOARDERS') return ranges?.seats ?? [];
+    return (ranges?.mealPlans ?? [])
+      .filter((m) => m.planId === mealPlanId)
+      .flatMap((m) => m.ranges);
+  }
+
+  private audienceHeads(audience: 'BOARDERS' | 'MEAL_PLAN', mealPlanId: string | null) {
+    return audience === 'BOARDERS' ? { audience } : { audience, mealPlanId: mealPlanId ?? '' };
+  }
+
+  /**
+   * The open dues of that audience (and plan) the given ranges no longer hold on their audience
+   * day after `after` (MB-7, MB-17: the due date, never past its month's last day, as the planner
+   * and the database guards), and which of them have money paid on them.
+   */
+  private async unheldAudienceDues(
+    input: {
+      studentId: string;
+      audience: 'BOARDERS' | 'MEAL_PLAN';
+      mealPlanId: string | null;
+      after: IsoDate;
+    },
+    held: readonly DateRange[],
+  ) {
+    const dues = await this.db.tx.feeDue.findMany({
+      where: {
+        studentId: input.studentId,
+        status: 'OPEN',
+        dueDate: { gt: dateToDb(input.after) },
+        feeHead: this.audienceHeads(input.audience, input.mealPlanId),
+      },
+      include: { feeHead: { select: { id: true, nameBn: true, nameEn: true } } },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    const unheld = dues.filter((d) => {
+      const day = audienceDay(dateFromDb(d.dueDate), dateFromDb(d.periodStart));
+      return day > input.after && !heldOn(held, day);
+    });
+    // Touched, as recalculation counts it (money paid, or a fine waived): never cancelled by an
+    // end; it refuses the end instead (review round 2 of #55, MB-28). A remade month would be a
+    // new due without the waiver, its fine running from the old due date.
+    const paid = unheld.filter(
+      (d) =>
+        d.paidPrincipalPaisa > 0 || d.paidFinePaisa > 0 || d.fineWaivedPaisa > 0 || d.fineWaivedAll,
+    );
+    return { unheld, paid };
+  }
+
+  private static view(due: {
+    id: string;
+    periodKey: string;
+    dueDate: Date;
+    feeHead: { id: string; nameBn: string; nameEn: string };
+  }): CancelledBoardingDue {
+    return {
+      id: due.id,
+      periodKey: due.periodKey,
+      dueDate: dateFromDb(due.dueDate),
+      head: due.feeHead,
+    };
+  }
+
+  /**
+   * What an end would do, changing nothing (the end screen shows it before the office confirms):
+   * the unpaid dues it would cancel and the paid ones that would refuse it. `ranges` are the
+   * student's ranges for that audience as they would be after the end.
+   */
+  async previewUnheldAudienceDues(input: {
+    studentId: string;
+    audience: 'BOARDERS' | 'MEAL_PLAN';
+    mealPlanId?: string | null;
+    after: IsoDate;
+    ranges: readonly DateRange[];
+  }): Promise<{ cancels: CancelledBoardingDue[]; blockedBy: CancelledBoardingDue[] }> {
+    const { unheld, paid } = await this.unheldAudienceDues(
+      { ...input, mealPlanId: input.mealPlanId ?? null },
+      input.ranges,
+    );
+    const blocked = new Set(paid.map((d) => d.id));
+    return {
+      cancels: unheld.filter((d) => !blocked.has(d.id)).map(FeeDuesService.view),
+      blockedBy: paid.map(FeeDuesService.view),
+    };
+  }
+
+  /**
+   * MB-7: after a seat (BOARDERS) or a meal plan membership (MEAL_PLAN, of that plan) of this
+   * student ended, was set back or moved, the dues of that audience no longer held on their
+   * audience day after `after` are cancelled with the reason and audited, marked cancelled_unheld:
+   * such a due does not keep its period, so a seat that holds the month again makes it again
+   * (review round 1 of #55; an admin's cancel still keeps it). If money was paid on one, 409
+   * PAID_BOARDING_DUE and the whole change rolls back (the office voids the payment first,
+   * consciously). Call it in the change's transaction, after lockStudentForAudience.
+   */
+  async cancelUnheldAudienceDues(input: {
+    studentId: string;
+    audience: 'BOARDERS' | 'MEAL_PLAN';
+    mealPlanId?: string | null;
+    after: IsoDate;
+    reason: string;
+  }): Promise<CancelledBoardingDue[]> {
+    const tx = this.db.tx;
+    const mealPlanId = input.mealPlanId ?? null;
+    const held = await this.audienceRanges(input.studentId, input.audience, mealPlanId);
+    const { unheld, paid } = await this.unheldAudienceDues({ ...input, mealPlanId }, held);
+    const first = paid.find((d) => d.paidPrincipalPaisa > 0 || d.paidFinePaisa > 0) ?? paid[0];
+    if (first) {
+      const money = first.paidPrincipalPaisa > 0 || first.paidFinePaisa > 0;
+      throw apiError(
+        409,
+        money ? 'PAID_BOARDING_DUE' : 'TOUCHED_BOARDING_DUE',
+        money
+          ? 'Money was paid on a due this would no longer charge: void the payment first'
+          : 'A fine was waived on a due this would no longer charge: cancel that due by hand first',
+        { dueId: first.id, periodKey: first.periodKey, dueDate: dateFromDb(first.dueDate) },
+      );
+    }
+    const actor = this.context.requirePrincipal().userId;
+    const cancelled: CancelledBoardingDue[] = [];
+    for (const due of unheld) {
+      await tx.feeDue.update({
+        where: { id: due.id },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancelledById: actor,
+          cancelReason: input.reason,
+          cancelledUnheld: true,
+        },
+      });
+      await this.audit.record({
+        entity: 'fee_due',
+        entityId: due.id,
+        action: 'UPDATE',
+        oldValues: { status: 'OPEN' },
+        newValues: { status: 'CANCELLED', reason: input.reason, via: 'boarding', unheld: true },
+      });
+      cancelled.push(FeeDuesService.view(due));
+    }
+    return cancelled;
+  }
+
+  /**
+   * MB-18 (review round 2 of #55): the months of that audience the student's ranges now hold whose
+   * dues were cancelled (by an admin, or by a seat's or membership's end) and that still have no
+   * live due. Call it after ensureAfterAudienceChange: this year's months a seat's end cancelled
+   * are made again then, so what is left is what nobody will charge (an earlier academic year, a
+   * head closed meanwhile, an admin's cancel). The boarding module tells the office.
+   */
+  /**
+   * After a seat or a membership was made: the student's dues now, in the same transaction (as a
+   * ledger open would), when the institute has FEES on (with FEES off nothing is generated, as
+   * the nightly run skips it). This year's months a seat's end cancelled come back here.
+   */
+  async ensureAfterAudienceChange(studentId: string): Promise<void> {
+    const fees = await this.db.tx.tenantModule.findFirst({
+      where: { moduleKey: 'FEES', enabled: true },
+      select: { id: true },
+    });
+    if (!fees) return;
+    await this.ensureForStudents([studentId], { trigger: 'boarding' });
+  }
+
+  async cancelledAudienceDuesHeld(input: {
+    studentId: string;
+    audience: 'BOARDERS' | 'MEAL_PLAN';
+    mealPlanId?: string | null;
+  }): Promise<UnchargedBoardingDue[]> {
+    const mealPlanId = input.mealPlanId ?? null;
+    const held = await this.audienceRanges(input.studentId, input.audience, mealPlanId);
+    const [cancelled, live] = await Promise.all([
+      this.db.tx.feeDue.findMany({
+        where: {
+          studentId: input.studentId,
+          status: 'CANCELLED',
+          feeHead: this.audienceHeads(input.audience, mealPlanId),
+        },
+        include: { feeHead: { select: { id: true, nameBn: true, nameEn: true } } },
+        orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.db.tx.feeDue.findMany({
+        where: {
+          studentId: input.studentId,
+          status: 'OPEN',
+          feeHead: this.audienceHeads(input.audience, mealPlanId),
+        },
+        select: { feeHeadId: true, academicYearId: true, periodKey: true },
+      }),
+    ]);
+    const key = (d: { feeHeadId: string; academicYearId: string; periodKey: string }) =>
+      `${d.feeHeadId}|${d.academicYearId}|${d.periodKey}`;
+    const taken = new Set(live.map(key));
+    const listed = new Set<string>();
+    const out: UnchargedBoardingDue[] = [];
+    for (const d of cancelled) {
+      if (taken.has(key(d)) || listed.has(key(d))) continue;
+      if (!heldOn(held, audienceDay(dateFromDb(d.dueDate), dateFromDb(d.periodStart)))) continue;
+      listed.add(key(d));
+      out.push({ periodKey: d.periodKey, dueDate: dateFromDb(d.dueDate), head: d.feeHead });
+    }
+    return out;
+  }
+
   async waiveFine(
     id: string,
     input: { amountPaisa: number | null; reason: string },
@@ -608,6 +845,9 @@ export class FeeDuesService implements OnModuleInit {
       where: {
         studentId,
         academicYearId: ctx.year.id,
+        // Live dues only: a period may also hold a cancelled one (a boarding month a seat's end
+        // cancelled is made again; review round 1 of #55). A cancelled one cannot be paid.
+        status: 'OPEN',
         OR: periods.map((p) => ({ feeHeadId: p.headId, periodKey: p.periodKey })),
       },
       select: { id: true },

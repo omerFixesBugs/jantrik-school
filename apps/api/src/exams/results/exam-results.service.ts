@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
+  bandLabel,
   computeClassResults,
   dateFromDb,
   formatMarks,
@@ -30,6 +31,10 @@ import { ExamRosterService } from '../marks/exam-roster.service.js';
 import { ExamService } from '../structure/exam.service.js';
 
 const subjectRef = { select: { id: true, code: true, nameBn: true, nameEn: true } } as const;
+/** Classes and subjects also carry their optional Arabic name (a Qawmi jamaat or kitab). */
+const namedRef = {
+  select: { id: true, code: true, nameBn: true, nameEn: true, nameAr: true },
+} as const;
 
 /** One subject in the published snapshot (exam_results.subjects). */
 interface SnapshotSubject {
@@ -314,6 +319,13 @@ export class ExamResultsService {
       publishedVersion: ctx.examClass.publishedVersion,
       stale: await this.isStale(ctx),
       gpaDecimals: ctx.rules.gpaDecimals,
+      bands:
+        ctx.exam.resultMode === 'MARKS'
+          ? []
+          : ctx.examClass.isPublished
+            ? ((ctx.examClass.gradingSnapshot as { bands?: GradeBandView[] } | null)?.bands ??
+              ctx.bandViews)
+            : ctx.bandViews,
       subjects: ctx.subjects.map((s) => ({
         examSubjectId: s.id,
         subject: s.subject,
@@ -341,6 +353,9 @@ export class ExamResultsService {
     const t = await this.tabulation(examId, examClassId, sectionId);
     const L = CSV_LABELS[locale];
     const gpa = t.exam.resultMode === 'GPA';
+    const division = t.exam.resultMode === 'DIVISION';
+    const graded = gpa || division;
+    const grade = (letter: string | null) => bandLabel(letter, t.bands, locale) ?? '';
     const name = (x: { nameBn: string | null; nameEn: string | null }) =>
       locale === 'bn' ? (x.nameBn ?? x.nameEn ?? '') : (x.nameEn ?? x.nameBn ?? '');
     const header = [
@@ -350,11 +365,11 @@ export class ExamResultsService {
       L.id,
       L.name,
       ...t.subjects.flatMap((s) =>
-        gpa ? [s.subject.code, `${s.subject.code} ${L.grade}`] : [s.subject.code],
+        graded ? [s.subject.code, `${s.subject.code} ${L.grade}`] : [s.subject.code],
       ),
       L.total,
       L.percent,
-      ...(gpa ? [L.gpa, L.grade] : []),
+      ...(gpa ? [L.gpa, L.grade] : division ? [L.division] : []),
       L.result,
     ];
     const body = t.rows.map((r) => [
@@ -370,13 +385,15 @@ export class ExamResultsService {
             ? L.absent
             : formatMarks(cell.obtainedH, 'en')
           : '';
-        return gpa ? [marks, cell?.letter ?? ''] : [marks];
+        return graded ? [marks, grade(cell?.letter ?? null)] : [marks];
       }),
       formatMarks(r.totalH, 'en'),
       formatMarks(r.percentH, 'en'),
       ...(gpa
-        ? [r.gpaH === null ? '' : (r.gpaH / 100).toFixed(t.gpaDecimals), r.letter ?? '']
-        : []),
+        ? [r.gpaH === null ? '' : (r.gpaH / 100).toFixed(t.gpaDecimals), grade(r.letter)]
+        : division
+          ? [grade(r.letter)]
+          : []),
       r.complete ? (r.passed ? L.pass : L.fail) : '',
     ]);
     return {
@@ -433,11 +450,11 @@ export class ExamResultsService {
     const examClass = await tx.examClass.findUniqueOrThrow({
       where: { id: examClassId },
       include: {
-        classLevel: subjectRef,
+        classLevel: namedRef,
         exam: { include: { tenant: { select: { name: true } } } },
         subjects: {
           orderBy: { sortOrder: 'asc' },
-          include: { subject: subjectRef, components: { orderBy: { sortOrder: 'asc' } } },
+          include: { subject: namedRef, components: { orderBy: { sortOrder: 'asc' } } },
         },
       },
     });
@@ -562,7 +579,7 @@ export class ExamResultsService {
       publishedVersion: examClass.publishedVersion,
       publishedAt: examClass.publishedAt!.toISOString(),
       grading:
-        exam.resultMode === 'GPA' && snapshot
+        exam.resultMode !== 'MARKS' && snapshot
           ? {
               bands: snapshot.bands,
               gpaDecimals: snapshot.rules.gpaDecimals,
@@ -681,7 +698,14 @@ export class ExamResultsService {
       where: { id: examClassId, examId },
       include: {
         classLevel: {
-          select: { id: true, code: true, nameBn: true, nameEn: true, gradingSchemeId: true },
+          select: {
+            id: true,
+            code: true,
+            nameBn: true,
+            nameEn: true,
+            nameAr: true,
+            gradingSchemeId: true,
+          },
         },
       },
     });
@@ -691,7 +715,7 @@ export class ExamResultsService {
       where: { examClassId },
       orderBy: { sortOrder: 'asc' },
       include: {
-        subject: subjectRef,
+        subject: namedRef,
         components: { orderBy: { sortOrder: 'asc' } },
         passGroups: true,
       },
@@ -714,6 +738,9 @@ export class ExamResultsService {
         maxPercent: b.maxPercent.toNumber(),
         letter: b.letter,
         gradePoint: b.gradePoint.toNumber(),
+        nameBn: b.nameBn,
+        nameEn: b.nameEn,
+        nameAr: b.nameAr,
       })) ?? [];
     const rules = {
       gpaMax: scheme?.gpaMax.toNumber() ?? 5,
@@ -929,6 +956,7 @@ const CSV_LABELS = {
     total: 'মোট',
     percent: 'শতাংশ',
     gpa: 'জিপিএ',
+    division: 'ডিভিশন',
     result: 'ফলাফল',
     pass: 'পাস',
     fail: 'ফেল',
@@ -944,6 +972,7 @@ const CSV_LABELS = {
     total: 'Total',
     percent: 'Percent',
     gpa: 'GPA',
+    division: 'Division',
     result: 'Result',
     pass: 'Pass',
     fail: 'Fail',

@@ -89,7 +89,9 @@
     "date": "Date",
     "time": "Time",
     "noSeats": "No seats allocated yet.",
-    "seatsCount": "{count} of {capacity} seats used"
+    "seatsCount": "{count} of {capacity} seats used",
+    "division": "Division",
+    "divisionKey": "Division bands"
   },
   "remarks": {
     "back": "Back to the exam",
