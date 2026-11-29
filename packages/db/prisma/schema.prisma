@@ -4490,33 +4490,40 @@ model HifzLesson {
   completedParas HifzParaStatus[]
 
   @@unique([tenantId, id])
+  /// So a para state can name only its own student's sabaq.
+  @@unique([tenantId, studentId, id])
   @@unique([tenantId, studentId, lessonDate, kind], map: "hifz_lessons_one_active", where: raw("status = 'ACTIVE'::hifz_lesson_status"))
   @@index([tenantId, sectionId, lessonDate])
   @@index([tenantId, studentId, lessonDate(sort: Desc)])
   @@map("hifz_lessons")
 }
 
-/// A student's para (1–30): IN_PROGRESS or MEMORIZED (a missing row is not started). Set by a
-/// completing sabaq (completed_by_lesson_id) or by hand (NULL there); never deleted.
+/// A student's para (1–30). `state` is what is shown: the further of the state set by hand
+/// (`hand_state`) and the state the live sabaq lessons give (a completing sabaq: MEMORIZED, a
+/// covering one: IN_PROGRESS). A missing row is not started; rows are never deleted.
 model HifzParaStatus {
-  id                  String        @id @default(uuid(7)) @db.Uuid
-  tenantId            String        @map("tenant_id") @db.Uuid
-  studentId           String        @map("student_id") @db.Uuid
-  para                Int           @db.SmallInt
+  id                  String         @id @default(uuid(7)) @db.Uuid
+  tenantId            String         @map("tenant_id") @db.Uuid
+  studentId           String         @map("student_id") @db.Uuid
+  para                Int            @db.SmallInt
   state               HifzParaState
   /// Set exactly when MEMORIZED.
-  memorizedOn         DateTime?     @map("memorized_on") @db.Date
+  memorizedOn         DateTime?      @map("memorized_on") @db.Date
   /// Marked weak by hand (a weak revision also shows the para weak, computed).
-  weak                Boolean       @default(false)
-  /// The sabaq that completed it; NULL when set by hand. A void recomputes from the lessons.
-  completedByLessonId String?       @map("completed_by_lesson_id") @db.Uuid
-  updatedById         String        @map("updated_by_id") @db.Uuid
-  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  weak                Boolean        @default(false)
+  /// The state set by hand (a student who joined with paras memorised, a correction); NULL: never.
+  handState           HifzParaState? @map("hand_state")
+  /// Set exactly when the hand state is MEMORIZED.
+  handMemorizedOn     DateTime?      @map("hand_memorized_on") @db.Date
+  /// The sabaq that memorised it, when the shown MEMORIZED comes from the lessons (not by hand).
+  completedByLessonId String?        @map("completed_by_lesson_id") @db.Uuid
+  updatedById         String         @map("updated_by_id") @db.Uuid
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant            Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   student           Student     @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  completedByLesson HifzLesson? @relation(fields: [tenantId, completedByLessonId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  completedByLesson HifzLesson? @relation(fields: [tenantId, studentId, completedByLessonId], references: [tenantId, studentId, id], onDelete: Restrict, onUpdate: Restrict)
   updatedBy         User        @relation("HifzParaUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])

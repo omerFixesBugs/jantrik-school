@@ -31,7 +31,8 @@ const quality = (key: string): HifzQuality => {
 
 /**
  * The demo madrasa's Hifz halaqa (madrasa pack 1b, docs/hifz.md): para states for its five
- * students (set by hand: they joined with paras memorised) and three weeks of sabaq, sabqi and
+ * students (memorised paras set by hand: they joined with them; the sabaq's para in progress, as
+ * the lessons give it) and three weeks of sabaq, sabqi and
  * amukhta heard by its ustad, one page of sabaq a working day (off days and holidays skipped, a
  * few days missed), deterministic so every seed is the same. Today is left empty.
  */
@@ -74,13 +75,17 @@ export async function seedMadrasaHifz(
     const studentId = e.student.id;
     const code = e.student.studentCode;
     for (const [n, para] of plan.memorized.entries()) {
+      // Memorised one after another, a few weeks apart, before the lessons below; set by hand
+      // (the students joined the halaqa with them).
+      const on = dateToDb(addDays(dates[0] ?? today, -7 * (plan.memorized.length - n)));
       paras.push({
         tenantId: ctx.tenantId,
         studentId,
         para,
         state: 'MEMORIZED',
-        // Memorised one after another, a few weeks apart, before the lessons below.
-        memorizedOn: dateToDb(addDays(dates[0] ?? today, -7 * (plan.memorized.length - n))),
+        memorizedOn: on,
+        handState: 'MEMORIZED',
+        handMemorizedOn: on,
         weak: plan.weak?.includes(para) ?? false,
         updatedById: ustad,
       });

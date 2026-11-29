@@ -3,6 +3,9 @@
 -- forced RLS with the wrapped tenant_isolation policy, explicit grants and no DELETE: lessons are
 -- voided (MP-19), para states are set back by hand (NOT_STARTED), never deleted. Every write is
 -- audited by the API (entities hifz_lesson, hifz_para_status).
+-- Review round 1 of #53 (still unmerged, so edited in place): a para keeps the state set by hand
+-- apart from the one shown (hand_state, hand_memorized_on), and names only its own student's
+-- sabaq (the composite key includes student_id).
 -- CreateEnum
 CREATE TYPE "hifz_lesson_kind" AS ENUM ('SABAQ', 'SABQI', 'AMUKHTA');
 
@@ -61,6 +64,8 @@ CREATE TABLE "hifz_para_status" (
     "state" "hifz_para_state" NOT NULL,
     "memorized_on" DATE,
     "weak" BOOLEAN NOT NULL DEFAULT false,
+    "hand_state" "hifz_para_state",
+    "hand_memorized_on" DATE,
     "completed_by_lesson_id" UUID,
     "updated_by_id" UUID NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -77,6 +82,9 @@ CREATE INDEX "hifz_lessons_tenant_id_student_id_lesson_date_idx" ON "hifz_lesson
 
 -- CreateIndex
 CREATE UNIQUE INDEX "hifz_lessons_tenant_id_id_key" ON "hifz_lessons"("tenant_id", "id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "hifz_lessons_tenant_id_student_id_id_key" ON "hifz_lessons"("tenant_id", "student_id", "id");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "hifz_lessons_one_active" ON "hifz_lessons"("tenant_id", "student_id", "lesson_date", "kind") WHERE (status = 'ACTIVE'::hifz_lesson_status);
@@ -112,7 +120,7 @@ ALTER TABLE "hifz_para_status" ADD CONSTRAINT "hifz_para_status_tenant_id_fkey" 
 ALTER TABLE "hifz_para_status" ADD CONSTRAINT "hifz_para_status_tenant_id_student_id_fkey" FOREIGN KEY ("tenant_id", "student_id") REFERENCES "students"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 -- AddForeignKey
-ALTER TABLE "hifz_para_status" ADD CONSTRAINT "hifz_para_status_tenant_id_completed_by_lesson_id_fkey" FOREIGN KEY ("tenant_id", "completed_by_lesson_id") REFERENCES "hifz_lessons"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+ALTER TABLE "hifz_para_status" ADD CONSTRAINT "hifz_para_status_tenant_id_student_id_completed_by_lesson__fkey" FOREIGN KEY ("tenant_id", "student_id", "completed_by_lesson_id") REFERENCES "hifz_lessons"("tenant_id", "student_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 -- AddForeignKey
 ALTER TABLE "hifz_para_status" ADD CONSTRAINT "hifz_para_status_updated_by_id_fkey" FOREIGN KEY ("updated_by_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;
@@ -138,8 +146,8 @@ GRANT UPDATE (para_from, page_from, para_to, page_to, lines, quality, mistakes, 
   completes_para, heard_by_id, version, last_submission_id, status, voided_at, voided_by_id,
   void_reason, updated_at) ON hifz_lessons TO jantrik_app;
 GRANT SELECT, INSERT ON hifz_para_status TO jantrik_app;
-GRANT UPDATE (state, memorized_on, weak, completed_by_lesson_id, updated_by_id, updated_at)
-  ON hifz_para_status TO jantrik_app;
+GRANT UPDATE (state, memorized_on, weak, hand_state, hand_memorized_on, completed_by_lesson_id,
+  updated_by_id, updated_at) ON hifz_para_status TO jantrik_app;
 
 -- ───────────────────────────── Checks ─────────────────────────────
 -- Positions (MP-17): para 1–30, page 1–30 on the 15-line mushaf (verify with a Hafizia); a NULL
@@ -169,4 +177,10 @@ ALTER TABLE hifz_para_status
   -- memorized_on is set exactly when MEMORIZED; only a MEMORIZED para names its sabaq.
   ADD CONSTRAINT hifz_para_status_memorized_on CHECK ((state = 'MEMORIZED') = (memorized_on IS NOT NULL)),
   ADD CONSTRAINT hifz_para_status_completed_by CHECK (
-    completed_by_lesson_id IS NULL OR state = 'MEMORIZED');
+    completed_by_lesson_id IS NULL OR state = 'MEMORIZED'),
+  -- The state set by hand: its date exactly when it is MEMORIZED; a para memorised by hand names
+  -- no sabaq (the hand date is the one shown).
+  ADD CONSTRAINT hifz_para_status_hand_memorized_on CHECK (
+    (hand_state IS NOT DISTINCT FROM 'MEMORIZED') = (hand_memorized_on IS NOT NULL)),
+  ADD CONSTRAINT hifz_para_status_hand_or_sabaq CHECK (
+    completed_by_lesson_id IS NULL OR hand_state IS DISTINCT FROM 'MEMORIZED');
