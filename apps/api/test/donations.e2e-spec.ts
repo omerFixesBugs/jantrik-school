@@ -189,6 +189,49 @@ describe('donations', () => {
       expect(edited.note).toBe('প্রতি রমজানে');
       expect((await audit('donor')).map((a) => a.action)).toEqual(['CREATE', 'UPDATE']);
     });
+
+    // Review round 1 of #54 (should-fix 3, MD-25): an accountant sees a donor's name and a masked
+    // phone only; the address and the note (a home address, "do not publish my name") are for
+    // OWNER/ADMIN.
+    it('an accountant never sees the address or note of a donor; an owner or admin does', async () => {
+      const made = (
+        await admin
+          .post('/donations/donors', {
+            name: 'গোপন দাতা সাহেব',
+            phone: '01711000666',
+            address: 'বাড়ি ১২, রোড ৫, ধানমন্ডি',
+            note: 'নাম প্রকাশ করবেন না',
+          })
+          .expect(201)
+      ).body as DonorView;
+      expect(made).toMatchObject({
+        address: 'বাড়ি ১২, রোড ৫, ধানমন্ডি',
+        note: 'নাম প্রকাশ করবেন না',
+      });
+      const seen = (await accountant.get('/donations/donors?q=গোপন').expect(200))
+        .body as DonorView[];
+      expect(seen).toEqual([
+        expect.objectContaining({ id: made.id, phone: '017•••••666', address: null, note: null }),
+      ]);
+      const all = (await accountant.get('/donations/donors').expect(200)).body as DonorView[];
+      const listed = all.find((d) => d.id === made.id);
+      expect(listed).toMatchObject({ address: null, note: null });
+      const own = (
+        await accountant
+          .post('/donations/donors', {
+            name: 'আরেক দাতা',
+            address: 'গ্রাম ছোট হাট',
+            note: 'প্রতি মাসে',
+          })
+          .expect(201)
+      ).body as DonorView;
+      expect(own).toMatchObject({ address: null, note: null });
+      const full = (await admin.get('/donations/donors?q=গোপন').expect(200)).body as DonorView[];
+      expect(full[0]).toMatchObject({
+        address: 'বাড়ি ১২, রোড ৫, ধানমন্ডি',
+        note: 'নাম প্রকাশ করবেন না',
+      });
+    });
   });
 
   describe('donations and receipts', () => {
