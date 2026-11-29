@@ -395,18 +395,18 @@ like the rest of the demo; run only on the scratch DB, twice.
 
 ### 2a. Tasks (TDD; commit and push after each)
 
-- [ ] **T1. The plan** (this file), decisions in decisions-pending.md, the PR as a draft.
-- [ ] **T2. Shared rules** (`donations.ts`): failing tests first, then the code; the API schemas and
+- [x] **T1. The plan** (this file), decisions in decisions-pending.md, the PR as a draft.
+- [x] **T2. Shared rules** (`donations.ts`): failing tests first, then the code; the API schemas and
       views (`donations-api.ts`); `ModuleKey`, `PLATFORM_MODULES`, `UNPRICED_MODULES`.
-- [ ] **T3. DB tests first** (`donations-rls.test.ts`, the property test), committed failing (the
+- [x] **T3. DB tests first** (`donations-rls.test.ts`, the property test), committed failing (the
       tables do not exist).
-- [ ] **T4. Migrations and schema**, `db:generate`, the drift check, the DB tests green,
+- [x] **T4. Migrations and schema**, `db:generate`, the drift check, the DB tests green,
       schema-safety entries, the platform function and its test.
-- [ ] **T5. API e2e tests first**, then the service and controllers.
-- [ ] **T6. Web**: pages, receipt, i18n, navigation, the platform's module switch.
-- [ ] **T7. Seed** the demo madrasa's donations; run twice on the scratch DB; demo-accounts.md.
-- [ ] **T8. Playwright** `donations.spec.ts`.
-- [ ] **T9. Docs** (`docs/donations.md` new; database.md, platform.md, fees.md "what is not a
+- [x] **T5. API e2e tests first**, then the service and controllers.
+- [x] **T6. Web**: pages, receipt, i18n, navigation, the platform's module switch.
+- [x] **T7. Seed** the demo madrasa's donations; run twice on the scratch DB; demo-accounts.md.
+- [x] **T8. Playwright** `donations.spec.ts`.
+- [x] **T9. Docs** (`docs/donations.md` new; database.md, platform.md, fees.md "what is not a
       fee", decisions), the gates per package, push, CI green.
 
 ### 2a. Risks
