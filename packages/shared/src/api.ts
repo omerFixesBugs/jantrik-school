@@ -1,5 +1,6 @@
 import type { Role } from './auth.js';
 import type { ThemePreset } from './themes.js';
+import type { CalendarSettings } from './hijri.js';
 
 /** Header the web app sends with the tenant a page was loaded for. */
 export const TENANT_HEADER = 'X-Jantrik-Tenant';
@@ -26,6 +27,8 @@ export interface MeContext {
   today: string;
   /** The institute's theme (docs/design.md → Themes). */
   appearance: Appearance;
+  /** The Hijri date: shown or not, and the institute's day (docs/calendar.md). */
+  calendar: CalendarSettings;
 }
 
 /** An institute's theme: the preset in force and the owner's accent, if any. */

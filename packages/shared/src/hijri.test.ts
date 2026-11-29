@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { calendarSettingsSchema } from './calendar-schema.js';
 import { addDays, todayIn } from './dates.js';
 import {
   BANGLADESH_HIJRI_OFFSET,
@@ -147,5 +148,27 @@ describe('formatHijriDate', () => {
     }
     expect(HIJRI_MONTHS.bn[8]).toBe('রমজান');
     expect(HIJRI_MONTHS.ar[8]).toBe('رمضان');
+  });
+});
+
+describe('calendarSettingsSchema (PUT /setup/calendar)', () => {
+  it('takes a switch and −1, 0 or +1 only', () => {
+    for (const hijriAdjustDays of [-1, 0, 1]) {
+      expect(calendarSettingsSchema.parse({ showHijri: true, hijriAdjustDays })).toEqual({
+        showHijri: true,
+        hijriAdjustDays,
+      });
+    }
+    for (const bad of [
+      { showHijri: true, hijriAdjustDays: 2 },
+      { showHijri: true, hijriAdjustDays: -2 },
+      { showHijri: true, hijriAdjustDays: '1' },
+      { showHijri: true, hijriAdjustDays: 0.5 },
+      { showHijri: 'yes', hijriAdjustDays: 0 },
+      { showHijri: true },
+      { hijriAdjustDays: 0 },
+    ]) {
+      expect(calendarSettingsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 });
