@@ -91,7 +91,8 @@ export function sabaqPages(l: HifzSpan & { lines: number | null }): number {
   if (l.lines !== null) return l.lines / HIFZ_LINES_PER_PAGE;
   if (l.pageFrom === null || l.pageTo === null) return 0;
   if (l.paraFrom === l.paraTo) return Math.max(0, l.pageTo - l.pageFrom + 1);
-  const restOfFirst = Math.max(0, HIFZ_PAGES_PER_PARA - l.pageFrom + 1);
+  // The rest of the first para: at least its first page (a para may run past page 20).
+  const restOfFirst = Math.max(1, HIFZ_PAGES_PER_PARA - l.pageFrom + 1);
   const middle = Math.max(0, l.paraTo - l.paraFrom - 1) * HIFZ_PAGES_PER_PARA;
   return restOfFirst + middle + l.pageTo;
 }
@@ -108,9 +109,13 @@ export interface HifzLessonFact extends HifzSpan {
 /** A stored para state (hifz_para_status). */
 export interface HifzParaRow {
   para: number;
+  /** What is shown: the further of the hand state and the lessons (`hifzParaState`). */
   state: HifzParaState;
   memorizedOn: IsoDate | null;
+  /** The weak mark set by hand. */
   weak: boolean;
+  /** The state set by hand, if any. */
+  handState?: HifzParaState | null;
 }
 
 export interface HifzParaCell {
@@ -118,6 +123,10 @@ export interface HifzParaCell {
   state: HifzParaState;
   /** Marked weak by hand, or its last revision was weak or to be repeated. */
   weak: boolean;
+  /** The weak mark set by hand only (what the para dialog edits). */
+  weakByHand: boolean;
+  /** The state set by hand, if any (the lessons may show it further on). */
+  handState: HifzParaState | null;
   memorizedOn: IsoDate | null;
   /** The last sabqi or amukhta covering this para (voided lessons ignored). */
   lastRevisedOn: IsoDate | null;
@@ -142,11 +151,56 @@ export function hifzParaMap(rows: HifzParaRow[], lessons: HifzLessonFact[]): Hif
       para,
       state: row?.state ?? 'NOT_STARTED',
       weak: (row?.weak ?? false) || (rev !== null && HIFZ_WEAK_QUALITIES.includes(rev.quality)),
+      weakByHand: row?.weak ?? false,
+      handState: row?.handState ?? null,
       memorizedOn: row?.state === 'MEMORIZED' ? row.memorizedOn : null,
       lastRevisedOn: rev?.date ?? null,
       lastQuality: rev?.quality ?? null,
     };
   });
+}
+
+const PARA_RANK: Record<HifzParaState, number> = { NOT_STARTED: 0, IN_PROGRESS: 1, MEMORIZED: 2 };
+
+/** What decides a para's shown state (MP-34, review round 1 of #53). */
+export interface HifzParaFacts {
+  /** The state set by hand, with its date when MEMORIZED; null: never set by hand. */
+  hand: { state: HifzParaState; memorizedOn: IsoDate | null } | null;
+  /** The latest live sabaq that completes this para (ends in it, "completes the para"). */
+  completing: { lessonId: string; date: IsoDate } | null;
+  /** A live sabaq covers this para. */
+  covered: boolean;
+}
+
+/**
+ * A para's shown state: the further of the state set by hand and the state the live sabaq lessons
+ * give (a completing sabaq: MEMORIZED on its day, a covering one: IN_PROGRESS, none: NOT_STARTED).
+ * So a sabaq fixed to another para or voided takes back only what it gave, and a state set by
+ * hand (memorised before joining, a para begun before) is never lost. Memorised by hand keeps its
+ * own date and names no sabaq.
+ */
+export function hifzParaState(f: HifzParaFacts): {
+  state: HifzParaState;
+  memorizedOn: IsoDate | null;
+  completedByLessonId: string | null;
+} {
+  const fromLessons: HifzParaState = f.completing
+    ? 'MEMORIZED'
+    : f.covered
+      ? 'IN_PROGRESS'
+      : 'NOT_STARTED';
+  if (f.hand && PARA_RANK[f.hand.state] >= PARA_RANK[fromLessons]) {
+    return {
+      state: f.hand.state,
+      memorizedOn: f.hand.state === 'MEMORIZED' ? f.hand.memorizedOn : null,
+      completedByLessonId: null,
+    };
+  }
+  return {
+    state: fromLessons,
+    memorizedOn: f.completing?.date ?? null,
+    completedByLessonId: f.completing?.lessonId ?? null,
+  };
 }
 
 export interface HifzSummary {
@@ -241,6 +295,8 @@ export interface HifzLessonView extends HifzSpan {
   completesPara: boolean;
   status: HifzLessonStatus;
   version: number;
+  /** The client's id of the save that wrote this version (a phone tells its own lost save). */
+  submissionId: string;
   heardBy: PersonRef;
   updatedAt: string;
   voidReason: string | null;
@@ -266,7 +322,12 @@ export interface HifzDayStudent {
   /** The day's live lessons, by kind. */
   lessons: Partial<Record<HifzLessonKind, HifzLessonView>>;
   /** Each kind's last lesson before the day (the screen's prefill). */
-  last: Partial<Record<HifzLessonKind, HifzSpan & { date: IsoDate; lines: number | null }>>;
+  last: Partial<
+    Record<
+      HifzLessonKind,
+      HifzSpan & { date: IsoDate; lines: number | null; completesPara: boolean }
+    >
+  >;
   memorizedParas: number;
 }
 
