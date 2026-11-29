@@ -324,9 +324,11 @@ export class DonationsService {
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
+      // An accountant sees the name and a masked phone only (MD-9, MD-25): a home address or a
+      // note such as "do not publish my name" is for OWNER/ADMIN.
       phone: r.phone ? (manages ? r.phone : maskPhone(r.phone)) : null,
-      address: r.address,
-      note: r.note,
+      address: manages ? r.address : null,
+      note: manages ? r.note : null,
       donations: {
         count: byDonor.get(r.id)?._count._all ?? 0,
         totalPaisa: byDonor.get(r.id)?._sum.amountPaisa ?? 0,

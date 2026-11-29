@@ -133,7 +133,9 @@ export interface DonorView {
   name: string;
   /** In full for OWNER/ADMIN; masked (`018•••••101`) for an accountant (MD-9). */
   phone: string | null;
+  /** OWNER/ADMIN only; null for an accountant (MD-25). */
   address: string | null;
+  /** OWNER/ADMIN only; null for an accountant (MD-25). */
   note: string | null;
   /** Live donations: how many, and their total. */
   donations: { count: number; totalPaisa: number };
