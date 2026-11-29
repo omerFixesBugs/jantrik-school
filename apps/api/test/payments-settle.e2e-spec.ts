@@ -1449,27 +1449,36 @@ describe('online payments: confirmation and settle', () => {
   });
 
   it("a guardian's reads with a payment open ask SSLCommerz nothing and wait for nothing (the dashboard, the calendar, the fees page, the payment's page): the heal is only queued", async () => {
-    const due = await extraDue(h, s, child().id, { amountPaisa: 60000, dueDate: s.today });
-    const intent = await earlierIntent({
-      dueId: due.id,
-      principal: 60000,
-      fine: 0,
-      pricedOn: s.today,
-      ageMs: 5 * 60_000,
-    });
     const queue = h.app.get<Queue>(getQueueToken(PAYMENTS_QUEUE));
-    // No job runs meanwhile, so any call to SSLCommerz would be a request's own.
+    // No job runs meanwhile, so any call to SSLCommerz would be a request's own. Paused before the
+    // payment exists: making its session queues its reconciliation, and at 5 minutes old the first
+    // query (+5 min, P7b) is due at once. A worker that took it before the pause asked SSLCommerz
+    // inside the window on a slow run (CI: 179 requests against 178).
     await queue.pause();
-    // Redis slow to take the heal's job: a read must not wait for it either.
-    const add = queue.add.bind(queue);
-    const slowAdd = vi
-      .spyOn(queue, 'add')
-      .mockImplementation(async (...args: Parameters<Queue['add']>) => {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        return add(...args);
-      });
-    const before = fake.requests.length;
+    let slowAdd: { mockRestore(): void } | undefined;
     try {
+      const due = await extraDue(h, s, child().id, { amountPaisa: 60000, dueDate: s.today });
+      const intent = await earlierIntent({
+        dueId: due.id,
+        principal: 60000,
+        fine: 0,
+        pricedOn: s.today,
+        ageMs: 5 * 60_000,
+      });
+      // A job already running when the queue paused (an earlier test's retry) ends first.
+      await vi.waitFor(async () => expect(await queue.getActiveCount()).toBe(0), {
+        timeout: 10_000,
+        interval: 50,
+      });
+      // Redis slow to take the heal's job: a read must not wait for it either.
+      const add = queue.add.bind(queue);
+      slowAdd = vi
+        .spyOn(queue, 'add')
+        .mockImplementation(async (...args: Parameters<Queue['add']>) => {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          return add(...args);
+        });
+      const before = fake.requests.length;
       for (const path of [
         '/me/children',
         `/me/children/${child().id}/attendance`,
@@ -1488,7 +1497,7 @@ describe('online payments: confirmation and settle', () => {
       );
       expect(fake.requests.length).toBe(before);
     } finally {
-      slowAdd.mockRestore();
+      slowAdd?.mockRestore();
       await queue.resume();
     }
   });
