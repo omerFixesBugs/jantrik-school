@@ -356,11 +356,17 @@ export interface FundStatementEntry {
   signedPaisa: number;
   status: DonationEntryStatus;
   voidReason: string | null;
+  /**
+   * The void of an entry, on the day the void was made (`signedPaisa` the other way). The entry
+   * itself stays on its own day and counts there (review round 1 of #54).
+   */
+  reversal: boolean;
 }
 
 /**
- * GET /donations/funds/:id/statement: the opening balance (everything live before `from`), the
- * entries of the period (voided ones listed, not counted), and the closing balance.
+ * GET /donations/funds/:id/statement: the opening balance (everything dated before `from`, less
+ * the voids made before it), every entry of the period on its day and every void made in it on
+ * the void's day (a reversal line), and the closing balance. A day once closed never changes.
  */
 export interface FundStatement {
   fund: DonationFundRef;

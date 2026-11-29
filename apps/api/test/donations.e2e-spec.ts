@@ -508,8 +508,9 @@ describe('donations', () => {
           'TRANSFER_IN:ACTIVE',
         ]),
       );
-      const live = st.entries.filter((e) => e.status === 'ACTIVE');
-      expect(live.reduce((sum, e) => sum + e.signedPaisa, 0)).toBe(st.inPaisa - st.outPaisa);
+      // Every line counts: an entry on its day, its void (a reversal line) on the void's day.
+      expect(st.entries.reduce((sum, e) => sum + e.signedPaisa, 0)).toBe(st.inPaisa - st.outPaisa);
+      expect(st.entries.some((e) => e.reversal && e.kind === 'DONATION')).toBe(true);
       const next = await api
         .get(`/donations/funds/${fund.lillah}/statement?from=9999-01-01&to=9999-01-31`)
         .expect(200);

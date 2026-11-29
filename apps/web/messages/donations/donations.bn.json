@@ -163,6 +163,7 @@
       "TRANSFER_OUT": "অন্য তহবিলে গেছে"
     },
     "void": "বাতিল",
+    "voidOf": "বাতিল: {kind}",
     "voidTitle": "এই এন্ট্রি বাতিল করবেন?",
     "voidText": "{date}-এর {amount}। বাতিল আর ফেরানো যায় না।",
     "voidConfirm": "বাতিল করুন",

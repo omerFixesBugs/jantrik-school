@@ -163,6 +163,7 @@
       "TRANSFER_OUT": "Moved out"
     },
     "void": "Void",
+    "voidOf": "Void of: {kind}",
     "voidTitle": "Void this entry?",
     "voidText": "{amount} on {date}. A void cannot be undone.",
     "voidConfirm": "Void it",

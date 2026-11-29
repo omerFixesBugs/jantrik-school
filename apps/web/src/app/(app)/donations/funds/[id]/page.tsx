@@ -204,18 +204,19 @@ function StatementScreen() {
         <ul className="bg-card rounded-card divide-y border" data-testid="statement-entries">
           {st.entries.map((e) => {
             const isVoid = e.status === 'VOID';
-            const voidable = manages && !isVoid && e.kind !== 'DONATION';
+            const voidable = manages && !isVoid && !e.reversal && e.kind !== 'DONATION';
             return (
               <li
-                key={`${e.kind}-${e.id}`}
+                key={`${e.kind}-${e.id}-${e.reversal ? 'void' : 'entry'}`}
                 className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2"
                 data-testid="statement-entry"
-                data-kind={e.kind}
+                data-kind={e.reversal ? 'VOID' : e.kind}
                 data-status={e.status}
               >
-                <div className={`flex min-w-0 flex-col ${isVoid ? 'line-through' : ''}`}>
+                <div className="flex min-w-0 flex-col">
                   <span className="text-sm">
-                    {formatDate(e.date, locale)} · {t(`kind.${e.kind}`)}
+                    {formatDate(e.date, locale)} ·{' '}
+                    {e.reversal ? t('voidOf', { kind: t(`kind.${e.kind}`) }) : t(`kind.${e.kind}`)}
                   </span>
                   {e.kind === 'DONATION' ? (
                     <Link
@@ -232,7 +233,7 @@ function StatementScreen() {
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  {isVoid && <StatusPill kind="void">{tCommon('void')}</StatusPill>}
+                  {isVoid && !e.reversal && <StatusPill kind="void">{tCommon('void')}</StatusPill>}
                   <span
                     className={`font-semibold tabular-nums ${e.signedPaisa < 0 ? 'text-destructive' : ''}`}
                   >
