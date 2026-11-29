@@ -304,10 +304,17 @@ function Exports() {
       </SectionCard>
       <FormDialog
         open={downloading !== null}
-        onOpenChange={(open) => !open && setDownloading(null)}
+        onOpenChange={(open) => {
+          // The password never stays behind in the page once the dialog is closed.
+          if (!open) {
+            setDownloading(null);
+            setLinkPassword('');
+            setLinkProblem(null);
+          }
+        }}
         title={t('downloadTitle')}
         description={t('downloadHint')}
-        submitLabel={download.isPending ? t('starting') : t('download')}
+        submitLabel={download.isPending ? t('downloading') : t('download')}
         pending={download.isPending}
         onSubmit={() => {
           if (downloading && linkPassword) download.mutate(downloading);

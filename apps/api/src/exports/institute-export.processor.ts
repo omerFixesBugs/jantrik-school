@@ -1,7 +1,7 @@
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Inject, Logger, type OnModuleInit } from '@nestjs/common';
+import { Inject, Logger, type BeforeApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
 import { Clock } from '../common/clock.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
@@ -10,6 +10,7 @@ import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { ExportEncryptor, exportFileKey } from './export-crypto.js';
 import {
+  EXPORT_FREE_CHECK_BYTES,
   EXPORT_MIN_FREE_BYTES,
   EXPORT_RUN_JOB,
   EXPORT_SWEEP_JOB,
@@ -19,7 +20,7 @@ import {
   type ExportJobData,
 } from './export-files.js';
 import { writeInstituteExport } from './export-writer.js';
-import { ExportDiskError, ExportTooLarge, ExportZip } from './export-zip.js';
+import { ExportDiskError, ExportDiskFull, ExportTooLarge, ExportZip } from './export-zip.js';
 import { InstituteExportService } from './institute-export.service.js';
 
 /** Errors of the disk itself (full, read-only, no permission, too many open files…). */
@@ -41,6 +42,7 @@ const DISK_CODES = new Set([
 
 function failureCode(error: unknown, elapsedMs: number): string {
   if (error instanceof ExportTooLarge) return 'EXPORT_TOO_LARGE';
+  if (error instanceof ExportDiskFull) return 'DISK_FULL';
   if (error instanceof ExportDiskError) return 'DISK_ERROR';
   const code = (error as NodeJS.ErrnoException | null)?.code;
   if (code && DISK_CODES.has(code)) return 'DISK_ERROR';
@@ -57,7 +59,10 @@ function failureCode(error: unknown, elapsedMs: number): string {
  * `expire-exports` deletes expired and left-over files and queues lost jobs again.
  */
 @Processor(EXPORTS_QUEUE)
-export class InstituteExportProcessor extends WorkerHost implements OnModuleInit {
+export class InstituteExportProcessor
+  extends WorkerHost
+  implements OnModuleInit, BeforeApplicationShutdown
+{
   private readonly logger = new Logger(InstituteExportProcessor.name);
 
   constructor(
@@ -88,36 +93,64 @@ export class InstituteExportProcessor extends WorkerHost implements OnModuleInit
     await this.run(job.data);
   }
 
+  /**
+   * A worker that shuts down (a deploy, a restart) fails the export it is writing as STALE at
+   * once, so the owner may start again now rather than after 35 minutes (review round 2 of #58,
+   * nit 8). The run, if it goes on until the process stops, then publishes nothing.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    const current = this.current;
+    if (!current) return;
+    this.logger.warn(`Export ${current.exportId} stopped by a shutdown: STALE`);
+    await this.jobs
+      .run(current.tenantId, () => this.exports.fail(current.exportId, 'STALE', current.startedAt))
+      .catch((error: Error) => this.logger.error(`Shutdown: export not failed (${error.name})`));
+  }
+
+  /** The export this worker is writing (one at a time). */
+  private current: { tenantId: string; exportId: string; startedAt: Date } | null = null;
+
   /** One export, start to finish (also called directly by tests). */
   async run({ tenantId, exportId }: ExportJobData): Promise<void> {
     const claim = await this.jobs.run(tenantId, () => this.exports.claim(exportId));
     if (!claim) return;
     const opts = claim.requestedById ? { actorUserId: claim.requestedById } : {};
+    // Only while this run's claim holds: never another worker's run.
     const fail = (code: string) =>
-      this.jobs.run(tenantId, () => this.exports.fail(exportId, code), opts);
+      this.jobs.run(tenantId, () => this.exports.fail(exportId, code, claim.startedAt), opts);
     if (claim.requestedById) {
       const roles = await this.access.getRoles(tenantId, claim.requestedById);
       if (!roles.includes('OWNER')) return void (await fail('ACTOR_NOT_OWNER'));
     }
-    const part = this.files.partPath(tenantId, exportId);
+    // Each claim its own part file: a run another worker took over never writes into this one.
+    const part = this.files.partPath(tenantId, exportId, claim.startedAt.getTime());
     let file: WriteStream | null = null;
     const started = Date.now();
+    this.current = { tenantId, exportId, startedAt: claim.startedAt };
     try {
       if ((await this.files.freeBytes()) < EXPORT_MIN_FREE_BYTES) {
         this.logger.error(`Export ${exportId} not started: the export volume is nearly full`);
         return void (await fail('DISK_FULL'));
       }
       await this.files.prepare(tenantId);
-      file = createWriteStream(part, { mode: 0o600, flags: 'w' });
+      file = createWriteStream(part, { mode: 0o600, flags: 'wx' });
       const stream = file;
       const createdAt = this.clock.now();
-      // Listens to the file's errors from here on (ExportZip), before the file is even open.
+      // Listens to the file's errors from here on (ExportZip), before the file is even open; and
+      // stops with DISK_FULL when the volume falls under the floor while it writes.
       const zip = new ExportZip(
         stream,
         new ExportEncryptor(exportFileKey(this.files.keys, tenantId, exportId), {
           keyId: this.files.keys.id,
         }),
         createdAt,
+        {
+          freeSpace: {
+            check: () => this.files.freeBytes(),
+            min: EXPORT_MIN_FREE_BYTES,
+            every: EXPORT_FREE_CHECK_BYTES,
+          },
+        },
       );
       const contents = await this.jobs.run(
         tenantId,
@@ -139,18 +172,28 @@ export class InstituteExportProcessor extends WorkerHost implements OnModuleInit
         { snapshot: true, timeoutMs: EXPORT_TX_TIMEOUT_MS },
       );
       const facts = await zip.finish();
-      await rename(part, this.files.filePath(tenantId, exportId));
       const superseded = await this.jobs.run(
         tenantId,
         () =>
-          this.exports.ready(exportId, {
-            bytes: facts.bytes,
-            sha256: facts.sha256,
-            fileCount: contents.fileCount,
-            rowCount: contents.rowCount,
-          }),
+          this.exports.ready(
+            exportId,
+            claim.startedAt,
+            {
+              bytes: facts.bytes,
+              sha256: facts.sha256,
+              fileCount: contents.fileCount,
+              rowCount: contents.rowCount,
+            },
+            // Under the export's lock, only while this run's claim holds.
+            () => rename(part, this.files.filePath(tenantId, exportId)),
+          ),
         opts,
       );
+      if (superseded === null) {
+        this.logger.warn(`Export ${exportId}: the run lost its claim; its file is not kept`);
+        await rm(part, { force: true }).catch(() => undefined);
+        return;
+      }
       for (const old of superseded) {
         // Left for the daily sweep when it cannot go now.
         await this.files.remove(tenantId, old).catch((error: Error) => {
@@ -160,11 +203,12 @@ export class InstituteExportProcessor extends WorkerHost implements OnModuleInit
     } catch (error) {
       file?.destroy();
       await rm(part, { force: true }).catch(() => undefined);
-      await rm(this.files.filePath(tenantId, exportId), { force: true }).catch(() => undefined);
       const code = failureCode(error, Date.now() - started);
       // Not the message: database errors can contain row values (personal data).
       this.logger.error(`Export ${exportId} failed: ${code} (${(error as Error).name})`);
       await fail(code);
+    } finally {
+      if (this.current?.exportId === exportId) this.current = null;
     }
   }
 
@@ -176,10 +220,9 @@ export class InstituteExportProcessor extends WorkerHost implements OnModuleInit
    * stop the others. Logs one line with the counts (docs/exit.md → Monitoring).
    */
   async sweep(): Promise<void> {
-    const tenants = new Set([
-      ...(await this.files.institutes()),
-      ...(await this.exports.openTenants()),
-    ]);
+    // The set's scores as read now: an institute tracked again meanwhile is not forgotten.
+    const open = new Map((await this.exports.openTenants()).map((t) => [t.tenantId, t.score]));
+    const tenants = new Set([...(await this.files.institutes()), ...open.keys()]);
     let deleted = 0;
     let failures = 0;
     for (const tenantId of tenants) {
@@ -206,7 +249,8 @@ export class InstituteExportProcessor extends WorkerHost implements OnModuleInit
           );
         }
         for (const id of plan.queued) await this.exports.ensureQueued({ tenantId, exportId: id });
-        if (!plan.open) await this.exports.untrack(tenantId);
+        const score = open.get(tenantId);
+        if (!plan.open && score !== undefined) await this.exports.untrack(tenantId, score);
       } catch (error) {
         failures++;
         this.logger.error(`Export sweep of an institute failed (${(error as Error).name})`);

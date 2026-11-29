@@ -11,9 +11,10 @@ import type { ExportEncryptor } from './export-crypto.js';
 export const ZIP_MAX_BYTES = 4 * 1024 ** 3 - 64 * 1024 ** 2;
 /**
  * The entry count of a ZIP's end record is 16 bits: past it, without ZIP64, readers see only
- * the count modulo 65 536 (review round 1 of #58, should-fix 2). EXPORT_TOO_LARGE as well.
+ * the count modulo 65 536 (review round 1 of #58, should-fix 2), and 0xFFFF itself tells them to
+ * look for a ZIP64 record (round 2, nit 9). EXPORT_TOO_LARGE as well.
  */
-export const ZIP_MAX_ENTRIES = 65_535;
+export const ZIP_MAX_ENTRIES = 65_534;
 
 export class ExportTooLarge extends Error {
   constructor() {
@@ -23,6 +24,25 @@ export class ExportTooLarge extends Error {
 }
 
 /** The disk refused (full, read-only, no permission, too many files…): the export fails cleanly. */
+/** The volume fell under its free-space floor while the export was written: DISK_FULL. */
+export class ExportDiskFull extends Error {
+  constructor() {
+    super('DISK_FULL');
+    this.name = 'ExportDiskFull';
+  }
+}
+
+/**
+ * The volume's free space, checked about every `every` bytes written (review round 2 of #58,
+ * should-fix 3): the export volume shares the server's disk with the database by default, so an
+ * export stops before it fills the disk under Postgres.
+ */
+export interface FreeSpaceGuard {
+  check: () => Promise<number>;
+  min: number;
+  every: number;
+}
+
 export class ExportDiskError extends Error {
   constructor(override readonly cause: Error) {
     super(`DISK_ERROR: ${(cause as NodeJS.ErrnoException).code ?? cause.name}`);
@@ -67,16 +87,19 @@ export class ExportZip {
   private readonly maxEntries: number;
   /** Wakes a write that waits for 'drain' (or an error). */
   private wake: (() => void) | null = null;
+  private readonly freeSpace: FreeSpaceGuard | null;
+  private sinceCheck = 0;
 
   constructor(
     private readonly file: WriteStream,
     private readonly encryptor: ExportEncryptor,
     at: Date,
-    limits: { maxBytes?: number; maxEntries?: number } = {},
+    limits: { maxBytes?: number; maxEntries?: number; freeSpace?: FreeSpaceGuard } = {},
   ) {
     this.mtime = at;
     this.maxBytes = limits.maxBytes ?? ZIP_MAX_BYTES;
     this.maxEntries = limits.maxEntries ?? ZIP_MAX_ENTRIES;
+    this.freeSpace = limits.freeSpace ?? null;
     this.zip = new Zip((error, chunk) => {
       if (error) this.failure = error;
       else if (chunk.length > 0) this.out.push(chunk);
@@ -168,6 +191,11 @@ export class ExportZip {
     for (const chunk of chunks) {
       this.size += chunk.length;
       if (this.size > this.maxBytes) throw new ExportTooLarge();
+      this.sinceCheck += chunk.length;
+      if (this.freeSpace && this.sinceCheck >= this.freeSpace.every) {
+        this.sinceCheck = 0;
+        if ((await this.freeSpace.check()) < this.freeSpace.min) throw new ExportDiskFull();
+      }
       this.hash.update(chunk);
       await this.send(this.encryptor.update(chunk));
     }

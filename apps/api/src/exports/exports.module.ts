@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { BullModule } from '@nestjs/bullmq';
 import {
@@ -26,8 +26,8 @@ import { Public, RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import {
-  checkExportFile,
   exportDecryptor,
+  inspectExportFile,
   exportFileKey,
   verifyExportLink,
   type ExportLinkClaims,
@@ -71,11 +71,14 @@ export class InstituteExportsController {
 /**
  * The download behind a one-time link (no bearer token: the browser opens it as a plain download,
  * so a large file goes to disk, not into the page's memory). The link proves who and which
- * export; it is spent on first use, and the person must still be an active OWNER of an open
- * institute when it is used. Before anything is counted the file is checked: there, written with
- * this EXPORT_FILES_KEY, its first chunk opening; one that cannot be served fails the export
- * (KEY_ROTATED, FILE_LOST) and answers 410. Audited; decrypted chunk by chunk as it is sent. A
- * HEAD looks (the web page checks a link before opening it) without spending or counting.
+ * export; it is spent on first use. In this order (review round 2 of #58, nit 4): the link's
+ * person must still be an active OWNER of an open institute and the export READY and unexpired
+ * (else 404, nothing looked at); then the file is opened once and checked (written with this
+ * EXPORT_FILES_KEY, its first chunk opening): one that is not there or cannot be served fails the
+ * export (FILE_LOST, KEY_ROTATED) and answers 410, while passing trouble opening it (too many
+ * open files, no permission, an I/O error) answers 503 and changes nothing (should-fix 2); only
+ * then is the link spent, the download counted and audited, and the file streamed from that same
+ * handle, decrypted chunk by chunk. A HEAD does the same checks without spending or counting.
  */
 @Controller('institute-exports')
 @Public()
@@ -103,12 +106,47 @@ export class InstituteExportDownloadController {
     return claims;
   }
 
-  /** The file can be served, else the export fails as KEY_ROTATED or FILE_LOST (410). */
-  private async checkFile(claims: ExportLinkClaims): Promise<string> {
-    const path = this.files.filePath(claims.tenantId, claims.exportId);
-    const key = exportFileKey(this.files.keys, claims.tenantId, claims.exportId);
-    const state = await checkExportFile(path, key, this.files.keys.id);
-    if (state === 'OK') return path;
+  /** The person, the institute and the export (no count), or 404. */
+  private async valid(claims: ExportLinkClaims, count: boolean) {
+    const file = await this.jobs.run(
+      claims.tenantId,
+      () => this.exports.claimDownload(claims, { count }),
+      { actorUserId: claims.userId },
+    );
+    if (!file) throw this.gone();
+    return file;
+  }
+
+  /**
+   * The file opened and checked, its handle returned (the caller closes it). Not there or not
+   * servable: the export fails (FILE_LOST, KEY_ROTATED), 410. Passing trouble: 503, no change.
+   */
+  private async openChecked(claims: ExportLinkClaims): Promise<FileHandle> {
+    let handle: FileHandle | null;
+    try {
+      handle = await this.files.openExisting(claims.tenantId, claims.exportId);
+    } catch (error) {
+      this.logger.error(
+        `Export file could not be opened (${(error as NodeJS.ErrnoException).code ?? 'ERROR'})`,
+      );
+      throw apiError(503, 'EXPORT_FILE_BUSY', 'The export cannot be read just now: try again');
+    }
+    let state: 'OK' | 'KEY_ROTATED' | 'UNREADABLE' | 'MISSING' = 'MISSING';
+    if (handle) {
+      try {
+        state = await inspectExportFile(
+          handle,
+          exportFileKey(this.files.keys, claims.tenantId, claims.exportId),
+          this.files.keys.id,
+        );
+      } catch (error) {
+        await handle.close();
+        this.logger.error(`Export file could not be read (${(error as Error).name})`);
+        throw apiError(503, 'EXPORT_FILE_BUSY', 'The export cannot be read just now: try again');
+      }
+      if (state === 'OK') return handle;
+      await handle.close();
+    }
     const code = state === 'KEY_ROTATED' ? 'KEY_ROTATED' : 'FILE_LOST';
     this.logger.error(`Export file cannot be served: ${code}`);
     await this.jobs.run(claims.tenantId, () => this.exports.failReady(claims.exportId, code), {
@@ -135,13 +173,9 @@ export class InstituteExportDownloadController {
   async probe(@Param('token') token: string, @Res() res: Response): Promise<void> {
     const claims = this.claimsOf(token);
     if (await this.exports.linkSpent(claims)) throw this.gone();
-    const file = await this.jobs.run(
-      claims.tenantId,
-      () => this.exports.claimDownload(claims, { count: false }),
-      { actorUserId: claims.userId },
-    );
-    if (!file) throw this.gone();
-    await this.checkFile(claims);
+    const file = await this.valid(claims, false);
+    const handle = await this.openChecked(claims);
+    await handle.close();
     this.headers(res, file);
     res.end();
   }
@@ -149,19 +183,21 @@ export class InstituteExportDownloadController {
   @Get('download/:token')
   async download(@Param('token') token: string, @Res() res: Response): Promise<void> {
     const claims = this.claimsOf(token);
-    if (!(await this.exports.spendLink(claims))) throw this.gone();
-    const path = await this.checkFile(claims);
-    const file = await this.jobs.run(
-      claims.tenantId,
-      () => this.exports.claimDownload(claims, { count: true }),
-      { actorUserId: claims.userId },
-    );
-    if (!file) throw this.gone();
-    const source = createReadStream(path);
+    if (await this.exports.linkSpent(claims)) throw this.gone();
+    await this.valid(claims, false);
+    const handle = await this.openChecked(claims);
+    let file: { sizeBytes: number; fileName: string };
+    try {
+      if (!(await this.exports.spendLink(claims))) throw this.gone();
+      file = await this.valid(claims, true);
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
     this.headers(res, file);
     try {
       await pipeline(
-        source,
+        handle.createReadStream({ start: 0, autoClose: true }),
         exportDecryptor(exportFileKey(this.files.keys, claims.tenantId, claims.exportId)),
         res,
       );
@@ -171,6 +207,8 @@ export class InstituteExportDownloadController {
       this.logger.error(`Export download failed (${(error as Error).name})`);
       if (!res.headersSent) res.status(500);
       res.destroy();
+    } finally {
+      await handle.close().catch(() => undefined);
     }
   }
 }

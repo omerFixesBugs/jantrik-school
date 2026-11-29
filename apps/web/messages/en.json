@@ -1714,6 +1714,7 @@
     "unreadable": "This export can no longer be opened. Start a new export.",
     "linkFailed": "The download link did not work. Try again.",
     "lastDownload": "Last downloaded by {name}, {when}",
-    "failedFree": "The export was interrupted or can no longer be opened. You can start a new one today."
+    "failedFree": "The export was interrupted or can no longer be opened. You can start a new one today.",
+    "downloading": "Downloading…"
   }
 }

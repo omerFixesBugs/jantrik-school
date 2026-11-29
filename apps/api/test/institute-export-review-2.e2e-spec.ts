@@ -7,7 +7,14 @@ import { EXPORT_OPEN_TENANTS_KEY, ExportFiles } from '../src/exports/export-file
 import { InstituteExportProcessor } from '../src/exports/institute-export.processor.js';
 import { InstituteExportService } from '../src/exports/institute-export.service.js';
 import { REDIS } from '../src/redis/redis.constants.js';
-import { addMember, bearer, createHarness, http, otpLogin, type Harness } from './support/harness.js';
+import {
+  addMember,
+  bearer,
+  createHarness,
+  http,
+  otpLogin,
+  type Harness,
+} from './support/harness.js';
 import { school, type School } from './support/school.js';
 
 // Institute exit X1 after review round 2 of #58 (docs/exit.md): passing trouble opening a file
@@ -44,7 +51,9 @@ describe('the institute export after review round 2', () => {
         .expect(200)
     ).body as InstituteExportLink;
   const row = (id: string) =>
-    withTenant(h.prisma, a.tenantId, (tx) => tx.instituteExport.findUniqueOrThrow({ where: { id } }));
+    withTenant(h.prisma, a.tenantId, (tx) =>
+      tx.instituteExport.findUniqueOrThrow({ where: { id } }),
+    );
   const queued = () =>
     withContext(h.prisma, { tenantId: a.tenantId, userId: ownerA.userId }, async (tx) => {
       day++;
@@ -65,7 +74,11 @@ describe('the institute export after review round 2', () => {
     exportsService = h.app.get(InstituteExportService);
     redis = h.app.get<Redis>(REDIS);
     a = await school(h);
-    const m = await addMember(h, a.tenantId, { roles: ['OWNER'], name: 'Owner', password: PASSWORD });
+    const m = await addMember(h, a.tenantId, {
+      roles: ['OWNER'],
+      name: 'Owner',
+      password: PASSWORD,
+    });
     ownerA = { userId: m.userId, token: (await otpLogin(h, m.phone)).accessToken };
     readyId = await queued();
     await processor.run({ tenantId: a.tenantId, exportId: readyId });
@@ -102,13 +115,19 @@ describe('the institute export after review round 2', () => {
     const path = files.filePath(a.tenantId, readyId);
     const good = await stat(path);
     await withTenant(h.prisma, a.tenantId, (tx) =>
-      tx.membership.updateMany({ where: { userId: ownerA.userId, role: 'OWNER' }, data: { status: 'DISABLED' } }),
+      tx.membership.updateMany({
+        where: { userId: ownerA.userId, role: 'OWNER' },
+        data: { status: 'DISABLED' },
+      }),
     );
     const open = vi.spyOn(files, 'openExisting');
     await http(h).get(link.path).buffer(true).parse(binary).expect(404);
     expect(open).not.toHaveBeenCalled();
     await withTenant(h.prisma, a.tenantId, (tx) =>
-      tx.membership.updateMany({ where: { userId: ownerA.userId, role: 'OWNER' }, data: { status: 'ACTIVE' } }),
+      tx.membership.updateMany({
+        where: { userId: ownerA.userId, role: 'OWNER' },
+        data: { status: 'ACTIVE' },
+      }),
     );
     expect((await row(readyId)).status).toBe('READY');
     expect((await stat(path)).size).toBe(good.size);
@@ -158,7 +177,10 @@ describe('the institute export after review round 2', () => {
     vi.spyOn(files, 'prepare').mockImplementation(async (tenantId: string) => {
       // Another worker takes the export again (a new start) while this run goes on.
       await withTenant(h.prisma, a.tenantId, (tx) =>
-        tx.instituteExport.update({ where: { id }, data: { startedAt: new Date(Date.now() + 1000) } }),
+        tx.instituteExport.update({
+          where: { id },
+          data: { startedAt: new Date(Date.now() + 1000) },
+        }),
       );
       return prepare(tenantId);
     });

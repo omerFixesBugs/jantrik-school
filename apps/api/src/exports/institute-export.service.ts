@@ -45,7 +45,11 @@ const LIVE_JOB_STATES = new Set([
   'prioritized',
   'waiting-children',
 ]);
-const jobIdOf = (exportId: string) => `export-${exportId}`;
+const jobIdOf = (exportId: string) => `export-${exportId.toLowerCase()}`;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Removes a member only if its score is still the one read (the imports' sweep does the same). */
+const FORGET_IF_UNCHANGED = `if redis.call('ZSCORE', KEYS[1], ARGV[1]) == ARGV[2] then
+  return redis.call('ZREM', KEYS[1], ARGV[1]) end return 0`;
 
 /** What the daily sweep does in one institute. */
 export interface ExportSweepPlan {
@@ -257,21 +261,37 @@ export class InstituteExportService {
     return summary!;
   }
 
-  /** The institute has an export in progress (the sweep's set; see EXPORT_OPEN_TENANTS_KEY). */
+  /**
+   * The institute has an export in progress (the sweep's sorted set, EXPORT_OPEN_TENANTS_KEY): its
+   * lower-case id, scored now.
+   */
   async track(tenantId: string): Promise<void> {
-    await this.redis.sadd(EXPORT_OPEN_TENANTS_KEY, tenantId);
+    await this.redis.zadd(EXPORT_OPEN_TENANTS_KEY, Date.now(), tenantId.toLowerCase());
   }
 
-  async untrack(tenantId: string): Promise<void> {
-    await this.redis.srem(EXPORT_OPEN_TENANTS_KEY, tenantId);
+  /** Forgets the institute only if nobody tracked it again since `score` was read. */
+  async untrack(tenantId: string, score: string): Promise<void> {
+    await this.redis.eval(FORGET_IF_UNCHANGED, 1, EXPORT_OPEN_TENANTS_KEY, tenantId, score);
   }
 
-  async openTenants(): Promise<string[]> {
-    return this.redis.smembers(EXPORT_OPEN_TENANTS_KEY);
+  /**
+   * The institutes in the set, with their scores read now. Members that are not a lower-case
+   * institute id (written by hand, or by an older version) are dropped.
+   */
+  async openTenants(): Promise<{ tenantId: string; score: string }[]> {
+    const flat = await this.redis.zrange(EXPORT_OPEN_TENANTS_KEY, 0, -1, 'WITHSCORES');
+    const out: { tenantId: string; score: string }[] = [];
+    for (let i = 0; i < flat.length; i += 2) {
+      const tenantId = flat[i]!;
+      if (UUID.test(tenantId)) out.push({ tenantId, score: flat[i + 1]! });
+      else await this.redis.zrem(EXPORT_OPEN_TENANTS_KEY, tenantId);
+    }
+    return out;
   }
 
   /** Queues the job (also for a platform admin's request, after its function committed). */
-  async enqueue(data: ExportJobData): Promise<void> {
+  async enqueue(input: ExportJobData): Promise<void> {
+    const data = { tenantId: input.tenantId.toLowerCase(), exportId: input.exportId.toLowerCase() };
     await this.queue.add(EXPORT_RUN_JOB, data, {
       jobId: jobIdOf(data.exportId),
       attempts: 1,
@@ -414,35 +434,81 @@ export class InstituteExportService {
    */
   async claim(
     exportId: string,
-  ): Promise<{ requestedById: string | null; byPlatform: boolean } | null> {
+  ): Promise<{ requestedById: string | null; byPlatform: boolean; startedAt: Date } | null> {
     const tx = this.db.tx;
     await this.lock(exportId);
     const row = await tx.instituteExport.findUnique({ where: { id: exportId } });
     if (!row || (row.status !== 'QUEUED' && row.status !== 'RUNNING')) return null;
     const alive = new Date(this.clock.now().getTime() - EXPORT_RUNNING_STALE_MS);
     if (row.status === 'RUNNING' && row.startedAt && row.startedAt > alive) return null;
+    const startedAt = this.clock.now();
     await tx.instituteExport.update({
       where: { id: exportId },
-      data: { status: 'RUNNING', startedAt: this.clock.now() },
+      data: { status: 'RUNNING', startedAt },
       select: { id: true },
     });
     return {
       requestedById: row.requestedById,
       byPlatform: row.requestedByPlatformAdminId !== null,
+      startedAt,
     };
   }
 
+  /** Whether this run's claim still holds: RUNNING, started when this run claimed it. */
+  private async ownsClaim(exportId: string, startedAt: Date): Promise<boolean> {
+    await this.lock(exportId);
+    const row = await this.db.tx.instituteExport.findUnique({
+      where: { id: exportId },
+      select: { status: true, startedAt: true },
+    });
+    return row?.status === 'RUNNING' && row.startedAt?.getTime() === startedAt.getTime();
+  }
+
   /**
-   * READY, with the file's facts and its key's fingerprint. The institute keeps one ready export
-   * (should-fix 10): an older ready one expires now, and the ids of those whose files are to go
-   * are returned (the processor deletes them after commit; the sweep deletes any left).
+   * READY, with the file's facts and its key's fingerprint, if this run's claim still holds (a
+   * run another worker took over, or one failed as STALE at a shutdown, publishes nothing;
+   * review round 2 of #58, nit 8). `publish` puts the file in place (the rename) under the
+   * export's lock, before the row says READY. The institute keeps one ready export: an older
+   * one expires first (a partial unique index holds it), and the ids whose files are to go are
+   * returned. Null when the claim was lost (nothing was changed or published).
    */
   async ready(
     exportId: string,
+    startedAt: Date,
     facts: { bytes: number; sha256: string; fileCount: number; rowCount: number },
-  ): Promise<string[]> {
+    publish: () => Promise<void>,
+  ): Promise<string[] | null> {
+    const tx = this.db.tx;
+    if (!(await this.ownsClaim(exportId, startedAt))) return null;
+    const older = await tx.instituteExport.findMany({
+      where: { status: 'READY', id: { not: exportId } },
+      select: { id: true },
+    });
+    const superseded: string[] = [];
+    for (const o of older) {
+      await this.lock(o.id);
+      const { count } = await tx.instituteExport.updateMany({
+        where: { id: o.id, status: 'READY' },
+        data: { status: 'EXPIRED' },
+      });
+      if (count !== 1) continue;
+      superseded.push(o.id);
+      await this.audit.record({
+        entity: 'institute_export',
+        entityId: o.id,
+        action: 'UPDATE',
+        oldValues: { status: 'READY' },
+        newValues: {
+          status: 'EXPIRED',
+          reason: 'SUPERSEDED',
+          supersededBy: exportId,
+          fileDeletion: 'scheduled',
+        },
+      });
+    }
+    await publish();
     const now = this.clock.now();
-    await this.db.tx.instituteExport.update({
+    await tx.instituteExport.update({
       where: { id: exportId },
       data: {
         status: 'READY',
@@ -469,38 +535,21 @@ export class InstituteExportService {
         rowCount: facts.rowCount,
       },
     });
-    const older = await this.db.tx.instituteExport.findMany({
-      where: { status: 'READY', id: { not: exportId } },
-      select: { id: true },
-    });
-    for (const o of older) {
-      await this.db.tx.instituteExport.update({
-        where: { id: o.id },
-        data: { status: 'EXPIRED' },
-        select: { id: true },
-      });
-      await this.audit.record({
-        entity: 'institute_export',
-        entityId: o.id,
-        action: 'UPDATE',
-        oldValues: { status: 'READY' },
-        newValues: {
-          status: 'EXPIRED',
-          reason: 'SUPERSEDED',
-          supersededBy: exportId,
-          fileDeletion: 'scheduled',
-        },
-      });
-    }
-    return older.map((o) => o.id);
+    return superseded;
   }
 
-  async fail(exportId: string, code: string): Promise<void> {
+  /**
+   * FAILED with a code, if still QUEUED or RUNNING. With `startedAt` (a run failing its own
+   * export), only while that run's claim holds, so a run never fails another worker's.
+   */
+  async fail(exportId: string, code: string, startedAt?: Date): Promise<void> {
+    await this.lock(exportId);
     const row = await this.db.tx.instituteExport.findUnique({
       where: { id: exportId },
-      select: { status: true },
+      select: { status: true, startedAt: true },
     });
     if (!row || (row.status !== 'QUEUED' && row.status !== 'RUNNING')) return;
+    if (startedAt && row.startedAt?.getTime() !== startedAt.getTime()) return;
     await this.db.tx.instituteExport.update({
       where: { id: exportId },
       data: { status: 'FAILED', failure: code, finishedAt: this.clock.now() },
@@ -544,18 +593,14 @@ export class InstituteExportService {
     };
   }
 
-  /** After its file was deleted: EXPIRED, audited as deleted. */
+  /** After its file was deleted: EXPIRED, audited as deleted (only if it was still READY). */
   async markExpired(exportId: string): Promise<void> {
-    const row = await this.db.tx.instituteExport.findUnique({
-      where: { id: exportId },
-      select: { status: true },
-    });
-    if (row?.status !== 'READY') return;
-    await this.db.tx.instituteExport.update({
-      where: { id: exportId },
+    await this.lock(exportId);
+    const { count } = await this.db.tx.instituteExport.updateMany({
+      where: { id: exportId, status: 'READY' },
       data: { status: 'EXPIRED' },
-      select: { id: true },
     });
+    if (count !== 1) return;
     await this.audit.record({
       entity: 'institute_export',
       entityId: exportId,

@@ -295,8 +295,45 @@ export function readExportHeader(data: Buffer): { keyId: string; chunk: number }
 }
 
 /**
- * Whether an export file can be served: it is there, its header names this key, and its first
- * chunk opens with the export's key. Checked before a download is counted or a byte is sent.
+ * Whether an open export file can be served: its header names this key and its first chunk opens
+ * with the export's key. Checked before a download is counted or a byte is sent; the handle is
+ * left open (the download streams from it).
+ */
+export async function inspectExportFile(
+  handle: FileHandle,
+  key: Buffer,
+  keyId: string,
+): Promise<'OK' | 'KEY_ROTATED' | 'UNREADABLE'> {
+  const { size } = await handle.stat();
+  const head = Buffer.alloc(Math.min(size, HEADER));
+  await handle.read(head, 0, head.length, 0);
+  const parsed = readExportHeader(head);
+  if (!parsed) return 'UNREADABLE';
+  if (parsed.keyId !== keyId) return 'KEY_ROTATED';
+  const record = parsed.chunk + TAG;
+  const last = size - HEADER <= record;
+  const first = Buffer.alloc(Math.max(0, Math.min(size - HEADER, record)));
+  await handle.read(first, 0, first.length, HEADER);
+  if (first.length < TAG) return 'UNREADABLE';
+  try {
+    const decipher = createDecipheriv(
+      'aes-256-gcm',
+      key,
+      nonce(head.subarray(16, HEADER), 0, last),
+    );
+    decipher.setAAD(head);
+    decipher.setAuthTag(first.subarray(first.length - TAG));
+    decipher.update(first.subarray(0, first.length - TAG));
+    decipher.final();
+    return 'OK';
+  } catch {
+    return 'UNREADABLE';
+  }
+}
+
+/**
+ * The same for a path: MISSING only when it is not there (ENOENT, ENOTDIR); any other error
+ * opening it is thrown, never taken as a lost file (review round 2 of #58, should-fix 2).
  */
 export async function checkExportFile(
   file: string,
@@ -306,35 +343,13 @@ export async function checkExportFile(
   let handle: FileHandle;
   try {
     handle = await open(file, 'r');
-  } catch {
-    return 'MISSING';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 'MISSING';
+    throw error;
   }
   try {
-    const { size } = await handle.stat();
-    const head = Buffer.alloc(Math.min(size, HEADER));
-    await handle.read(head, 0, head.length, 0);
-    const parsed = readExportHeader(head);
-    if (!parsed) return 'UNREADABLE';
-    if (parsed.keyId !== keyId) return 'KEY_ROTATED';
-    const record = parsed.chunk + TAG;
-    const last = size - HEADER <= record;
-    const first = Buffer.alloc(Math.min(size - HEADER, record));
-    await handle.read(first, 0, first.length, HEADER);
-    if (first.length < TAG) return 'UNREADABLE';
-    try {
-      const decipher = createDecipheriv(
-        'aes-256-gcm',
-        key,
-        nonce(head.subarray(16, HEADER), 0, last),
-      );
-      decipher.setAAD(head);
-      decipher.setAuthTag(first.subarray(first.length - TAG));
-      decipher.update(first.subarray(0, first.length - TAG));
-      decipher.final();
-      return 'OK';
-    } catch {
-      return 'UNREADABLE';
-    }
+    return await inspectExportFile(handle, key, keyId);
   } finally {
     await handle.close();
   }
