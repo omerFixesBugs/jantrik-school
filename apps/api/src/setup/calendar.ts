@@ -41,7 +41,9 @@ export class CalendarService {
       showHijri: input.showHijri,
       hijriAdjustDays: input.hijriAdjustDays,
     };
-    if (before.showHijri === next.showHijri && before.hijriAdjustDays === next.hijriAdjustDays) {
+    // Compared with the stored row, not the settings in force: a first save equal to the type's
+    // default still writes the institute's own choice (MH-4), as the appearance settings do.
+    if (row && row.showHijri === next.showHijri && row.hijriAdjustDays === next.hijriAdjustDays) {
       return before;
     }
     const saved = await this.db.tx.calendarSettings.upsert({
