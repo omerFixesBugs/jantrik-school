@@ -4,7 +4,7 @@ import type {
   DonationClosing,
   DonationFundsResponse,
   DonationReceipt,
-  DonationSummary,
+  DonationReceiptsPage,
   DonorView,
   FundStatement,
 } from '@jantrik/shared';
@@ -349,9 +349,10 @@ describe('donations', () => {
         .post(`/donations/receipts/${r.id}/void`, { reason: 'আবার' })
         .expect(409);
       expect(again.body.code).toBe('ALREADY_VOID');
-      const day = (await accountant.get(`/donations/receipts?date=${s.today}`).expect(200))
-        .body as DonationSummary[];
-      expect(day.find((d) => d.id === r.id)).toMatchObject({ status: 'VOID' });
+      const day = (
+        await accountant.get(`/donations/receipts?date=${s.today}&pageSize=100`).expect(200)
+      ).body as DonationReceiptsPage;
+      expect(day.items.find((d) => d.id === r.id)).toMatchObject({ status: 'VOID' });
       const rows = await audit('donation');
       expect(rows.filter((a) => a.entityId === r.id).map((a) => a.action)).toEqual([
         'CREATE',
@@ -745,6 +746,26 @@ describe('donations', () => {
       // A cheque keeps its hyphen.
       const cheque = await accountant.donate(general, 100, { method: 'BANK', reference: 'chq-77' });
       expect(cheque.reference).toBe('CHQ-77');
+    });
+  });
+
+  // Review round 1 of #54 (nit 10): bounded reads.
+  describe('limits', () => {
+    it('a day of receipts comes in pages; a statement covers at most 366 days', async () => {
+      const page = (
+        await accountant.get(`/donations/receipts?date=${s.today}&pageSize=2`).expect(200)
+      ).body as DonationReceiptsPage;
+      expect(page.items).toHaveLength(2);
+      expect(page).toMatchObject({ page: 1, pageSize: 2 });
+      expect(page.total).toBeGreaterThan(2);
+      const next = (
+        await accountant.get(`/donations/receipts?date=${s.today}&pageSize=2&page=2`).expect(200)
+      ).body as DonationReceiptsPage;
+      expect(next.items.map((d) => d.id)).not.toContain(page.items[0]!.id);
+      await accountant.get('/donations/receipts?pageSize=500').expect(400);
+      await accountant
+        .get(`/donations/funds/${zakat}/statement?from=2024-01-01&to=2026-01-01`)
+        .expect(400);
     });
   });
 

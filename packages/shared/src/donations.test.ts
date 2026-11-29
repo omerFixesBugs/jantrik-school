@@ -15,7 +15,9 @@ import {
 import {
   createDisbursementSchema,
   createDonationFundSchema,
+  donationReceiptsQuerySchema,
   donorSchema,
+  fundStatementQuerySchema,
 } from './donations-api.js';
 
 describe('donation funds', () => {
@@ -157,5 +159,33 @@ describe('names are visible', () => {
     expect(
       createDonationFundSchema.safeParse({ ...fund, nameBn: 'তহবিল', nameEn: '\u2060' }).success,
     ).toBe(false);
+  });
+});
+
+// Review round 1 of #54 (nit 10): bounded reads.
+describe('limits', () => {
+  it('a statement covers at most 366 days', () => {
+    expect(
+      fundStatementQuerySchema.safeParse({ from: '2026-01-01', to: '2026-12-31' }).success,
+    ).toBe(true);
+    expect(
+      fundStatementQuerySchema.safeParse({ from: '2024-01-01', to: '2024-12-31' }).success,
+    ).toBe(true);
+    expect(
+      fundStatementQuerySchema.safeParse({ from: '2025-01-01', to: '2026-01-02' }).success,
+    ).toBe(false);
+    expect(
+      fundStatementQuerySchema.safeParse({ from: '2026-02-01', to: '2026-01-01' }).success,
+    ).toBe(false);
+  });
+
+  it('a day of receipts comes in pages of at most 100', () => {
+    expect(donationReceiptsQuerySchema.parse({})).toMatchObject({ page: 1, pageSize: 50 });
+    expect(donationReceiptsQuerySchema.parse({ page: '3', pageSize: '20' })).toMatchObject({
+      page: 3,
+      pageSize: 20,
+    });
+    expect(donationReceiptsQuerySchema.safeParse({ pageSize: '101' }).success).toBe(false);
+    expect(donationReceiptsQuerySchema.safeParse({ page: '0' }).success).toBe(false);
   });
 });
