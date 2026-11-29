@@ -54,6 +54,25 @@ describe('DocumentCodes', () => {
     expect(url).toBe(`https://app.example.com/v/${text}`);
   });
 
+  it('in production, refuses an address that is not an https origin (review of #56, 2)', () => {
+    for (const url of [
+      'http://app.example.com',
+      'ftp://app.example.com',
+      'https://app.example.com/x',
+    ]) {
+      expect(() => new DocumentCodes('k'.repeat(40), url, { production: true }), url).toThrow(
+        /WEB_PUBLIC_URL/,
+      );
+    }
+    expect(
+      new DocumentCodes('k'.repeat(40), 'https://app.example.com/', {
+        production: true,
+      }).forDocument(id).url,
+    ).toMatch(/^https:\/\/app\.example\.com\/v\//);
+    // Development and tests keep http://localhost.
+    expect(() => new DocumentCodes('k'.repeat(40), 'http://localhost:3000')).not.toThrow();
+  });
+
   it('refuses a key under 32 characters', () => {
     expect(() => new DocumentCodes('k'.repeat(31), 'https://app.example.com')).toThrow(/32/);
   });
