@@ -43,9 +43,10 @@ export function NoticesCard() {
         <ul className="flex flex-col divide-y">
           {top.map((n) => (
             <li key={n.id}>
+              {/* One tap target: 44 px tall on touch screens (--touch-min), whatever the language. */}
               <Link
                 href={`/notices/${n.id}`}
-                className="hover:bg-muted flex items-center gap-2 rounded-md px-1 py-2"
+                className="hover:bg-muted flex min-h-(--touch-min) items-center gap-2 rounded-md px-1 py-2"
               >
                 {!n.read && (
                   <span
