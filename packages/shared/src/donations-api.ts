@@ -19,6 +19,7 @@ import {
   type DonationFundKind,
   type DonationMethod,
 } from './donations.js';
+import { normalizeTrxId } from './fees.js';
 import { bdPhoneSchema } from './phone-schema.js';
 
 const safe = { message: 'Invisible or control characters are not allowed' };
@@ -184,6 +185,21 @@ export const createDonationSchema = z
   .refine((d) => !DONATION_METHODS_WITH_TRX.includes(d.method) || !!d.reference, {
     message: 'bKash and Nagad need the TrxID',
     path: ['reference'],
+  })
+  // A bKash/Nagad TrxID as fees keeps it (6–20 letters and digits, no hyphen), so the same
+  // transaction compares equal in both modules (MD-26).
+  .transform((d, ctx) => {
+    if (!DONATION_METHODS_WITH_TRX.includes(d.method) || !d.reference) return d;
+    const reference = normalizeTrxId(d.reference);
+    if (!reference) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'A TrxID is 6–20 letters and digits',
+        path: ['reference'],
+      });
+      return z.NEVER;
+    }
+    return { ...d, reference };
   });
 export type CreateDonationInput = z.input<typeof createDonationSchema>;
 

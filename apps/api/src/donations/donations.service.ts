@@ -31,6 +31,7 @@ import type { z } from 'zod';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
+import { FeeTrxIds, type MobileTrxMethod } from '../fees/fee-trx-ids.js';
 import { RequestContext } from '../common/request-context.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
@@ -84,6 +85,7 @@ export class DonationsService {
     private readonly audit: AuditService,
     private readonly access: TenantAccessService,
     private readonly clock: Clock,
+    private readonly feeTrxIds: FeeTrxIds,
   ) {}
 
   /** Today in the institute's timezone (entries are dated the day they are recorded, MD-10). */
@@ -108,12 +110,6 @@ export class DonationsService {
     await this.db.tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtextextended(
         'donations-req:' || (SELECT app_current_tenant_id())::text || ':' || ${clientRequestId}, 0))`;
-  }
-
-  private async lockTrx(method: string, reference: string): Promise<void> {
-    await this.db.tx.$executeRaw`
-      SELECT pg_advisory_xact_lock(hashtextextended(
-        'donations-trx:' || (SELECT app_current_tenant_id())::text || ':' || ${method} || ':' || ${reference}, 0))`;
   }
 
   /**
@@ -469,12 +465,18 @@ export class DonationsService {
     }
     const reference = input.reference ?? null;
     if (reference && DONATION_METHODS_WITH_TRX.includes(input.method)) {
-      await this.lockTrx(input.method, reference);
+      // One bKash/Nagad transaction is counted once: among live donations, and never when the
+      // fees module already counts it (MD-26). Under the fees module's own per-TrxID lock, so a
+      // fee submission of the same TrxID queues behind this donation, or this behind it.
+      const method = input.method as MobileTrxMethod;
+      await this.feeTrxIds.lock(method, reference);
       const used = await tx.donation.findFirst({
-        where: { method: input.method, reference, status: 'ACTIVE' },
+        where: { method, reference, status: 'ACTIVE' },
         select: { id: true },
       });
-      if (used) throw apiError(409, 'TRX_USED', 'This TrxID is already recorded');
+      if (used || (await this.feeTrxIds.inUse(method, reference))) {
+        throw apiError(409, 'TRX_USED', 'This TrxID is already recorded');
+      }
     }
     if (input.newDonor) donorId = (await this.createDonorRow(input.newDonor)).id;
     const { today } = await this.today();

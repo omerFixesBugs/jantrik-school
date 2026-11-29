@@ -88,6 +88,7 @@ import { FeeMobileService } from './mobile/fee-mobile.service.js';
 import { FeeRemindersService } from './reminders/fee-reminders.service.js';
 import { FeeReportsService } from './reports/fee-reports.service.js';
 import { FeeOnlineHooks } from './fee-online-hooks.js';
+import { FeeTrxIds } from './fee-trx-ids.js';
 import { FeeStudentsService } from './fee-students.service.js';
 import { FeeSetupService } from './setup/fee-setup.service.js';
 import { FeeSiblingsService } from './setup/fee-siblings.service.js';
@@ -540,9 +541,11 @@ export class FeeDuesController {
     FeeReportsService,
     FeeRemindersService,
     FeeOnlineHooks,
+    FeeTrxIds,
   ],
   // The payments module (sprint 1 P7a2): it records gateway money through FeeCollectionService,
   // reads the dues engine and the guardian check, and registers its FeeOnlineHooks at start.
-  exports: [FeeCollectionService, FeeDuesService, FeeMobileService, FeeOnlineHooks],
+  // The donations module (madrasa pack 2a) asks FeeTrxIds whether a bKash/Nagad TrxID is used.
+  exports: [FeeCollectionService, FeeDuesService, FeeMobileService, FeeOnlineHooks, FeeTrxIds],
 })
 export class FeesModule {}
