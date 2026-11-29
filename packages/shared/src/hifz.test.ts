@@ -3,6 +3,7 @@ import {
   HIFZ_PARAS,
   hifzPace,
   hifzParaMap,
+  hifzParaState,
   hifzProjection,
   hifzSpanProblems,
   hifzSummary,
@@ -333,5 +334,100 @@ describe('hifzLessonSchema', () => {
     expect(hifzParaStateSchema.parse({ state: 'MEMORIZED', weak: false })).toMatchObject({
       memorizedOn: null,
     });
+  });
+});
+
+// ─────────────────────────── Review round 1 of #53 ───────────────────────────
+
+describe('sabaqPages across a para end from past page 20 (review 1, item 9)', () => {
+  it('counts the first para’s pages even when its mushaf runs past 20', () => {
+    // A longer para 7 from page 21 on, into para 8: at least its first page counts.
+    expect(sabaqPages({ paraFrom: 7, pageFrom: 21, paraTo: 8, pageTo: 1, lines: null })).toBe(2);
+    expect(sabaqPages({ paraFrom: 7, pageFrom: 22, paraTo: 8, pageTo: 2, lines: null })).toBe(3);
+  });
+});
+
+describe('hifzParaState: the further of the hand state and the live sabaq lessons (review 1, item 2)', () => {
+  const none = { hand: null, completing: null, covered: false };
+  const done = { lessonId: 'lesson-1', date: '2026-11-10' };
+
+  it('without a hand state, the lessons decide: completing, covering or nothing', () => {
+    expect(hifzParaState({ ...none, completing: done, covered: true })).toEqual({
+      state: 'MEMORIZED',
+      memorizedOn: '2026-11-10',
+      completedByLessonId: 'lesson-1',
+    });
+    expect(hifzParaState({ ...none, covered: true })).toEqual({
+      state: 'IN_PROGRESS',
+      memorizedOn: null,
+      completedByLessonId: null,
+    });
+    // A sabaq fixed to another para, or voided: nothing covers it any more.
+    expect(hifzParaState(none)).toEqual({
+      state: 'NOT_STARTED',
+      memorizedOn: null,
+      completedByLessonId: null,
+    });
+  });
+
+  it('a hand IN_PROGRESS memorised by a sabaq goes back to IN_PROGRESS when it is voided', () => {
+    const hand = { state: 'IN_PROGRESS' as const, memorizedOn: null };
+    expect(hifzParaState({ hand, completing: done, covered: true }).state).toBe('MEMORIZED');
+    expect(hifzParaState({ hand, completing: null, covered: false })).toEqual({
+      state: 'IN_PROGRESS',
+      memorizedOn: null,
+      completedByLessonId: null,
+    });
+  });
+
+  it('memorised by hand stays memorised on its own date, naming no sabaq', () => {
+    const hand = { state: 'MEMORIZED' as const, memorizedOn: '2026-09-01' };
+    for (const facts of [
+      { hand, completing: done, covered: true },
+      { hand, completing: null, covered: false },
+    ]) {
+      expect(hifzParaState(facts)).toEqual({
+        state: 'MEMORIZED',
+        memorizedOn: '2026-09-01',
+        completedByLessonId: null,
+      });
+    }
+  });
+
+  it('a hand NOT_STARTED gives way to live lessons (fix the lesson, not the para)', () => {
+    const hand = { state: 'NOT_STARTED' as const, memorizedOn: null };
+    expect(hifzParaState({ hand, completing: null, covered: true }).state).toBe('IN_PROGRESS');
+    expect(hifzParaState({ hand, completing: null, covered: false }).state).toBe('NOT_STARTED');
+  });
+});
+
+describe('hifzParaMap keeps the hand marks apart from the computed ones (review 1, item 3)', () => {
+  it('weakByHand is the stored mark only; weak adds a weak last revision', () => {
+    const map = hifzParaMap(
+      [
+        {
+          para: 1,
+          state: 'MEMORIZED',
+          memorizedOn: '2026-09-01',
+          weak: false,
+          handState: 'MEMORIZED',
+        },
+        { para: 2, state: 'MEMORIZED', memorizedOn: '2026-09-01', weak: true, handState: null },
+      ],
+      [
+        lesson({
+          date: '2026-11-01',
+          kind: 'AMUKHTA',
+          paraFrom: 1,
+          paraTo: 1,
+          quality: 'WEAK',
+          pageFrom: null,
+          pageTo: null,
+        }),
+      ],
+    );
+    expect(map[0]).toMatchObject({ weak: true, weakByHand: false, handState: 'MEMORIZED' });
+    expect(map[1]).toMatchObject({ weak: true, weakByHand: true, handState: null });
+    expect(map[2]).toMatchObject({ weak: false, weakByHand: false, handState: null });
   });
 });
