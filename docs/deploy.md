@@ -126,7 +126,10 @@ Fill in every value of `deploy/.env.prod` (git-ignored, never commit it):
 - **Backups:** `BACKUP_HOST_DIR` (default `/srv/jantrik-backups`, outside the git checkout) and
   the deploy user's ids `BACKUP_UID` / `BACKUP_GID` (`id -u`, `id -g`; Backups below).
 - **Secrets** (`JWT_ACCESS_SECRET`, `OTP_PEPPER`, `PLATFORM_TOTP_KEY`,
-  `PAYMENT_CREDENTIALS_KEY`): `openssl rand -base64 48 | tr -d '\n'` each, all different.
+  `PAYMENT_CREDENTIALS_KEY`, `EXPORT_FILES_KEY`): `openssl rand -base64 48 | tr -d '\n'` each,
+  all different. `EXPORT_FILES_KEY` encrypts the institutes' full data exports on the export
+  volume and signs their download links ([exit.md](exit.md)); losing it only makes the exports
+  already made unreadable (owners start a new one).
 - Keep a copy of the file in a password manager. Losing `PLATFORM_TOTP_KEY` means every platform
   admin enrols their authenticator again; losing `PAYMENT_CREDENTIALS_KEY` means every institute's
   owner enters their SSLCommerz store ID and password again ([payments.md](payments.md)); losing
@@ -170,12 +173,13 @@ The API and the worker refuse:
 | `CORS_ORIGINS` with `http://`, localhost, `127.0.0.1`, `[::1]`, `0.0.0.0`, `*.localhost` or `*`; or empty                                                                                                    | the API answers browsers with credentials only from the real https origins                                                                                                                               |
 | a secret under 32 characters                                                                                                                                                                                 | too short to resist guessing                                                                                                                                                                             |
 | a secret with an example marker (`change-me`, `CHANGE_ME`, `dev-only`, `test-only`, `ci-only`, `dev_password`, `ci_password`, `placeholder`, `example`; the same list as `compose.sh` and `create-roles.sh`) | copied from `.env.example`, `deploy/.env.prod.example`, CI or a test config, not generated                                                                                                               |
-| two of `JWT_ACCESS_SECRET`, `OTP_PEPPER`, `PLATFORM_TOTP_KEY`, `PAYMENT_CREDENTIALS_KEY` equal                                                                                                               | one leak would open two doors                                                                                                                                                                            |
+| two of `JWT_ACCESS_SECRET`, `OTP_PEPPER`, `PLATFORM_TOTP_KEY`, `PAYMENT_CREDENTIALS_KEY`, `EXPORT_FILES_KEY` equal                                                                                           | one leak would open two doors                                                                                                                                                                            |
 | `DATABASE_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_LOGIN_URL` or `DATABASE_INGEST_URL` logging in as `jantrik_owner` or `postgres`, or naming no login                                                       | the owner and the superuser are not subject to the database's protections the app relies on                                                                                                              |
 | a password in `REDIS_URL` under 24 characters or with an example marker                                                                                                                                      | the published example would open Redis (its queues and sessions) to anything on the network. A URL without a password is allowed (Redis on a private network)                                            |
 | `DATABASE_MIGRATION_URL`, `POSTGRES_PASSWORD` or any `DB_*_PASSWORD` in its environment                                                                                                                      | the owner's and the superuser's credentials and the roles' raw passwords belong to Postgres and the migrate step only                                                                                    |
 | `PLATFORM_TOTP_KEY` missing                                                                                                                                                                                  | the platform admins' 2FA secrets need their own key                                                                                                                                                      |
 | `PAYMENT_CREDENTIALS_KEY` missing                                                                                                                                                                            | the institutes' SSLCommerz credentials are encrypted with their own key ([payments.md](payments.md))                                                                                                     |
+| `EXPORT_FILES_KEY` or `EXPORT_DIR` missing                                                                                                                                                                   | the institutes' full exports are encrypted with their own key and kept on the export volume ([exit.md](exit.md))                                                                                         |
 | `API_PUBLIC_URL` that is not https, is local, or is more than scheme, host and port                                                                                                                          | SSLCommerz sends the payer's browser and its notifications there                                                                                                                                         |
 | `SSLCOMMERZ_SANDBOX_STORE_ID` or `SSLCOMMERZ_SANDBOX_STORE_PASSWORD` set                                                                                                                                     | the owner's own sandbox store is for the two development commands only                                                                                                                                   |
 | `SSLCOMMERZ_BASE_URL` set                                                                                                                                                                                    | a fake SSLCommerz for development and tests; production always calls SSLCommerz itself                                                                                                                   |
@@ -350,6 +354,12 @@ it never runs a destructive command. CI runs the same check on the production co
 
 ## 11. Upgrades
 
+**Upgrading to the institutes' full data export (institute exit X1) needs one new line** in the
+settings file: `EXPORT_FILES_KEY` (`openssl rand -base64 48 | tr -d '\n'`, different from the
+other secrets). The compose file refuses to start without it and creates the new volume
+`exports` itself (the API image makes its mount point, owned by the app's user: rebuild the
+images). No new role; its migration runs with `migrate` as usual.
+
 **Upgrading to guardians paying online (sprint 1 P7a2) needs a new role first:** run
 `deploy/postgres/create-roles.sh` again after the checkout and before `migrate` (it creates
 `jantrik_payments`, the owner of the gateway signals' one function; the migration stops with a
@@ -504,6 +514,11 @@ Every night, from the deploy user's crontab (`crontab -e`):
   such tool, so on this setup copy from the host after the cron job instead (e.g. a second cron
   line `rclone copy /srv/jantrik-backups offsite:jantrik-backups`, as the same user). Pick the
   storage (the owner's decision).
+- **The export volume** (`exports`, mounted at `/var/lib/jantrik/exports` in the API and the
+  worker) is **not backed up, on purpose**: it holds the institutes' full exports, which are
+  copies of the database, encrypted, and deleted after 7 days ([exit.md](exit.md)). The backup
+  service never mounts it. Losing it loses only exports not yet downloaded (the owners start new
+  ones).
 - **Not in a backup:** the roles (they belong to the cluster: `create-roles.sh` makes them first
   on a new server), the settings file (keep it in the password manager), and Redis. Redis keeps
   the revoked-session markers, the roles-cache versions, rate-limit counters, OTP codes, platform
