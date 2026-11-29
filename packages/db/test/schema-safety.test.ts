@@ -100,6 +100,12 @@ describe('schema safety net', () => {
         'donations',
         'fund_disbursements',
         'fund_transfers',
+        // Madrasa pack 2b (docs/boarding.md).
+        'boarding_rooms',
+        'boarding_allotments',
+        'meal_plans',
+        'meal_plan_members',
+        'meal_absences',
       ]),
     );
     expect(tables.length).toBeGreaterThanOrEqual(18);
