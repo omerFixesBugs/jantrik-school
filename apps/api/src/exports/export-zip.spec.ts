@@ -25,7 +25,7 @@ describe('the export ZIP on a failing disk', () => {
 
   it('a full disk rejects the next step of the export (no unhandled error)', async () => {
     const file = createWriteStream(part('full'), { fs: fullDisk } as never);
-    const zip = new ExportZip(file, new ExportEncryptor(key), new Date());
+    const zip = new ExportZip(file, new ExportEncryptor(key, { keyId: 'a1b2c3d4e5f60718' }), new Date());
     const entry = zip.entry('data/academic_years.csv', { compress: true });
     await entry.write('﻿id,name\r\n');
     // The job goes back to the database while the disk answers.
@@ -42,21 +42,21 @@ describe('the export ZIP on a failing disk', () => {
 
   it('a file that cannot be opened rejects the export’s first step', async () => {
     const file = createWriteStream(path.join(tmpdir(), 'x1-no-such-folder', 'x.jxe.part'));
-    const zip = new ExportZip(file, new ExportEncryptor(key), new Date());
+    const zip = new ExportZip(file, new ExportEncryptor(key, { keyId: 'a1b2c3d4e5f60718' }), new Date());
     await new Promise((r) => setTimeout(r, 100));
     await expect(zip.put('README.md', 'x', { compress: true })).rejects.toThrow(/ENOENT/);
   });
 
   it('finish() rejects when the last write fails', async () => {
     const file = createWriteStream(part('big'), { fs: fullDisk } as never);
-    const zip = new ExportZip(file, new ExportEncryptor(key), new Date());
+    const zip = new ExportZip(file, new ExportEncryptor(key, { keyId: 'a1b2c3d4e5f60718' }), new Date());
     await expect(zip.finish()).rejects.toThrow(/ENOSPC/);
     file.destroy();
   });
 
   it('more entries than a ZIP without ZIP64 can name stop as EXPORT_TOO_LARGE (should-fix 2)', async () => {
     const file = createWriteStream(part('count'));
-    const zip = new ExportZip(file, new ExportEncryptor(key), new Date(), { maxEntries: 3 });
+    const zip = new ExportZip(file, new ExportEncryptor(key, { keyId: 'a1b2c3d4e5f60718' }), new Date(), { maxEntries: 3 });
     for (let i = 0; i < 3; i++) await zip.put(`files/${i}.jpg`, 'x', { compress: false });
     expect(() => zip.entry('files/3.jpg', { compress: false })).toThrow(ExportTooLarge);
     // The 16-bit entry count of a ZIP's end record.
