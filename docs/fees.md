@@ -75,6 +75,8 @@ A head with an audience (2b) also needs the seat or the meal plan membership hel
 due date; the generator asks the boarding module through `FeeAudienceRoster` (only when such a
 head exists, so other institutes run exactly as before). Ending a seat cancels the later unpaid
 boarding dues it no longer holds, or is refused over a paid one (409 `PAID_BOARDING_DUE`, MB-7).
+Such a due (`cancelled_unheld`) does not keep its period: a seat that holds the month again makes
+it again (one live due per student, head, year and period). An admin's cancel keeps it, as below.
 
 **The admission date** the dues count from (sprint 1 P3, decision P3-K, review focus 5) is the day
 the student was created, except for a child **admitted into a year that has not started and is not

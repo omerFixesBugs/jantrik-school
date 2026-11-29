@@ -2541,15 +2541,23 @@ to confirm):
 
 **Boarding (2b), decided alone while building (night run 29 Nov 2026), for the owner to confirm:**
 
-- **MB-17.** "Held a seat on the due date" uses **the due's own due date**: the head's day of the
+- **MB-17 (changed in money review round 1 of #55).** "Held a seat on the due date" uses the
+  **audience day**: the due's own due date, but never past the last day of the due's month (the
+  7-day grace of a late-admitted child can move a due date into the next month; that month's seat
+  must not charge the month before). Planner, fees cancellation and database guards agree.
+  Originally: "uses **the due's own due date**: the head's day of the
   month, or the later date a student admitted inside that month gets (7 days to pay, as every fee).
   So the rule can be checked against the stored due, and the end's cancellation compares the same
   date. A child admitted on the 12th with a seat from the 18th (due day 15) is charged that month
-  (due 19th), as their tuition is.
-- **MB-18.** **A due cancelled when a seat ended stays cancelled** (fees never generates a cancelled
-  due again). A new seat covering that month leaves it uncharged; the answer lists it and the
+  (due 19th), as their tuition is."
+- **MB-18 (changed in money review round 1 of #55).** **A month a seat's end cancelled comes back**
+  when a seat holds it again: such a due is marked `cancelled_unheld` and fees' one-live-due key
+  becomes a partial unique index over the others, so the month is made again on the next ledger
+  open or run. An admin's cancel still keeps its period (never made again). The end screen lists
+  what an end will cancel before it is confirmed. Originally: "**A due cancelled when a seat ended
+  stays cancelled** (fees never generates a cancelled due again). A new seat covering that month leaves it uncharged; the answer lists it and the
   screen says so, so the office charges it by hand if it should. To keep this rare, an end never
-  moves later or reopens (a database trigger).
+  moves later or reopens (a database trigger)."
 - **MB-19.** **The kitchen count needs no seat**: a member of a plan eats, seat or not (a day
   student on lunch only). The plan's MB-16 said "with a seat"; counting every member is the safer
   side for a kitchen.
@@ -2561,3 +2569,19 @@ to confirm):
   it began removes it as a mistake (it was never held, so it charges nothing).
 - **MB-23.** **The demo madrasa gets FEES** (it had none) so its boarders' dues exist; only the two
   boarding heads, so only boarders owe anything.
+
+**Boarding (2b), money review round 1 of #55, decided alone (night run 29 Nov 2026), for the owner
+to confirm:**
+
+- **MB-24.** **Seats and memberships are given under READ COMMITTED only**: the database refuses
+  them at any other isolation level with SQLSTATE 40001 (retry), as 2a's TrxId check; the API always
+  runs READ COMMITTED. A new seat (membership) writes its room's (plan's) row, so a concurrent
+  closing, capacity cut or seat fails instead of passing unseen.
+- **MB-25.** **A meal plan closes only when nobody is on it from today on** (409
+  `MEAL_PLAN_IN_USE`), as a room.
+- **MB-26.** **An end is made once**: ending an ended seat or membership again on the same day
+  changes nothing through the API (the database refuses a changed reason, person or time); an end
+  may still move earlier.
+- **MB-27.** **Paying ahead takes only live dues**: a period holding a cancelled due (and, since
+  MB-18's change, perhaps also a new live one) is matched on its live due; a cancelled one cannot
+  be paid (422 `INVALID_ADVANCE`, as a period the student does not have).

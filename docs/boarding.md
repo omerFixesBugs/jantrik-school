@@ -41,8 +41,16 @@ A hostel superintendent is an ADMIN for now (no own role).
 - **A room change** (`POST /boarding/allotments/:id/move`): the seat ends the day before the new
   one starts, in one transaction, so the month is charged once (MB-3). A planned end carries over.
 - **Ending a seat** (`PATCH /boarding/allotments/:id/end`): the last day held. An end only moves
-  earlier, never later and never reopens (a later end could bring back a month whose due was
-  cancelled). The day before the start removes a seat given by mistake (never held).
+  earlier, never later and never reopens, and is made once: ending an ended seat again on the
+  same day changes nothing (who ended it and why stay). The day before the start removes a seat
+  given by mistake (never held). Before the office confirms, the end screen shows what the end
+  would cancel and what blocks it (`GET /boarding/allotments/:id/end-preview?toDate`, changing
+  nothing).
+- **Seats and memberships are given under READ COMMITTED only** (the API's level): the
+  one-seat-per-student and one-plan-per-student rules cannot hold under REPEATABLE READ, so a
+  session at another level is refused with SQLSTATE 40001 (retry). A new seat writes its room's
+  row and a new membership its plan's, so a concurrent closing, capacity cut or seat fails instead
+  of passing unseen (money review round 1 of #55).
 - Back-dating is allowed: a seat from an earlier day makes the missing dues on the next ledger
   open, as any fee due.
 
@@ -61,9 +69,13 @@ module generates, collects, fines, receipts and voids them exactly as any other 
 
 **The rule (review focus 4):** a boarding due for a month exists exactly when the student held a
 seat on that due's due date (`from ≤ due date ≤ to`, an open seat runs on); a meal due likewise
-with the membership. No proration (MB-8): the full month. The due date is the due's own (MB-17):
-the head's day of the month, or later for a student admitted inside the month (the fees rule of 7
-days to pay). Examples, due day 15: joins on the 10th → charged; on the 20th → from the next month;
+with the membership. No proration (MB-8): the full month. The day tested is the **audience day**
+(MB-17, changed in money review round 1 of #55): the due's own due date (the head's day of the
+month, or later for a student admitted inside the month: the fees rule of 7 days to pay), but
+never past the last day of the due's month (`audienceDay` in `fees.ts`). So a child admitted on
+28 October with a seat from 1 November is not charged October, although October's due falls on 4
+November. The planner, the fees service's cancellation and the database guards use the same day.
+Examples, due day 15: joins on the 10th → charged; on the 20th → from the next month;
 leaves on the 20th → charged; on the 10th → not; joins on the 15th or leaves on the 15th → charged;
 a room change on the 15th → once; a month without a seat → not.
 
@@ -78,18 +90,23 @@ reads the boarding tables; the boarding module never writes the fee tables.
 
 **Ending or setting back a seat (MB-7):** in the same transaction, under the student's fee locks
 (taken first: the payment's order), the boarding module asks
-`FeeDuesService.cancelUnheldAudienceDues`: every open boarding due of the student due after the
-new last day that no seat holds any more is cancelled, with the reason «সিট ছেড়েছে (seat ended)
+`FeeDuesService.cancelUnheldAudienceDues`: every open boarding due of the student whose audience
+day is after the new last day and that no seat holds any more is cancelled (marked
+`cancelled_unheld`), with the reason «সিট ছেড়েছে (seat ended)
 <day>: <reason>», and audited by the fees module (`fee_due` UPDATE). If money was paid on one, the
 whole change is refused (409 `PAID_BOARDING_DUE`, with the due): the office voids that payment
 first, consciously; money is never silently orphaned. A deferred database trigger refuses the same
-at commit (so a room change, which ends and starts in one transaction, passes). Memberships work
+at commit (so a room change, which ends and starts in one transaction, passes); it takes the
+student's fee lock and locks those dues, so a payment in flight is waited for. Memberships work
 the same with their plan's meal dues.
 
-**A cancelled due stays cancelled (MB-18):** fees never generates a cancelled due again. If a new
-seat (or membership) covers the due date of one cancelled before, that month is not charged; the
-answer lists it (`unchargedDues`) and the screen says so, so the office charges it by hand if it
-should. Ending a seat by mistake therefore costs that month: the end screen says what it cancels.
+**A month a seat's end cancelled comes back (MB-18, changed in money review round 1 of #55):** a
+due cancelled by an end (`cancelled_unheld`) does not keep its period: fees' one-live-due key is
+a partial unique index over the dues that are not `cancelled_unheld`. So a seat removed as a
+mistake and given again, or a student who leaves on the 10th and returns on the 12th, is charged
+those months again on the next ledger open or run; the cancelled row stays as history. A due an
+**admin** cancelled (fees' own cancel) still keeps its period and is never made again; if a new
+seat holds its month, the answer lists it (`unchargedDues`) and the screen says so.
 
 **Lillah boarding (MB-11):** a poor boarder's seat and meal dues get a concession in fees
 (`FREE_FULL`, 100 %, with a reason) and the madrasa records the cost as a lillah payment out in
@@ -98,7 +115,8 @@ donations ([donations.md](donations.md)). Nothing moves between the modules by i
 ## Meal plans, absences and the kitchen
 
 - **Meal plans:** a Bangla name (unique among open plans), an optional English name, the meals
-  (breakfast, lunch, dinner, sehri, iftar: MB-5). Closed, never deleted.
+  (breakfast, lunch, dinner, sehri, iftar: MB-5). Closed only when nobody is on it from today on
+  (409 `MEAL_PLAN_IN_USE`: its members would go on being charged), never deleted.
 - **Members:** one plan per student at a time (a trigger, as seats); joined from a day, ended like a
   seat (later unpaid meal dues of that plan cancelled, MB-7). A member needs no seat (a day student
   on lunch only).

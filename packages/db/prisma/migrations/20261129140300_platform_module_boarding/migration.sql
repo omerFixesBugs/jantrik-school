@@ -8,6 +8,12 @@
 -- EXAMS, HIFZ (1b), DONATIONS (2a) and BOARDING (2b). A value the module_key type does not have
 -- (HIFZ before 1b is merged in) is refused as PLATFORM_BAD_MODULE, never as a cast error, as 2a's.
 --
+-- Merge order (review round 1 of #55): 1b (#53), then 2a (#54), then 2b. Prisma applies a
+-- migration it has not applied yet even when it sorts before applied ones, so 1b's
+-- 20261129110200 merged after this one would run last on an existing database and leave its own
+-- shorter list (no DONATIONS, no BOARDING). 1b's 20261129110200 must therefore be deployed before
+-- this migration; if it ever runs after it, apply this function again.
+--
 -- Billing is unchanged: platform_generate_invoices prices only CORE, ATTENDANCE, FEES and EXAMS,
 -- so BOARDING is free until the S3 billing change adds its price column and invoice line (MB-2).
 

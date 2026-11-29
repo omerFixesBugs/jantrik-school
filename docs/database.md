@@ -1966,16 +1966,33 @@ INSERT, DELETE` (no money effect: a mistaken absence is deleted, MB-10); no UPDA
   key to `meal_plans`). CHECKs `fee_heads_audience_monthly` and `fee_heads_audience_meal_plan`
   (true for every existing row). Its table-level grants are unchanged; trigger
   `fee_heads_audience_fixed` keeps the audience and the plan as created (MB-12, the owner role too).
+- **`fee_dues.cancelled_unheld`** (`20261129140400`, money review round 1 of #55): set by the boarding
+  module's end only (`cancelUnheldAudienceDues`, CHECK: on a cancelled due only). The one-live-due
+  key `fee_dues_live_period` (student, head, year, period) is a partial unique index `WHERE NOT
+cancelled_unheld`, so a month a seat's end cancelled is made again when a seat holds it; an
+  admin's cancel keeps the period. The column is false for every existing due, so the new index
+  covers exactly the rows the old one did. `jantrik_app` may UPDATE it (with the cancel;
+  `fee_dues_cancel_final` keeps it afterwards).
+- **Under REPEATABLE READ** (`20261129140500`, round 1): a new seat writes its room's row and a new
+  membership its plan's (so a concurrent closing, capacity cut or seat fails with a serialization
+  error), and the per-student rules refuse to run below READ COMMITTED's guarantees (SQLSTATE
+  40001 at any other level). The advisory keys name the institute. A meal plan closes only when
+  nobody is on it from today on (`MEAL_PLAN_IN_USE`); an ended row is not ended again on the same
+  day (`BOARDING_ALREADY_ENDED`).
 - **The paid-due guard** (same migration): deferred constraint triggers on `boarding_allotments` and
   `meal_plan_members` refuse, at commit, an end that leaves an open BOARDERS (MEAL_PLAN, of that
   plan) due with money paid on it, due after the new end, without a seat (membership) on its due
-  date. At commit, so a room change (end and next seat in one transaction) passes. They read
+  date (since round 1: the audience day, never past the due's month, and under the student's fee
+  lock with the dues locked FOR SHARE). At commit, so a room change (end and next seat in one
+  transaction) passes. They read
   `fee_dues` and `fee_heads` (invoker, RLS applies); the API's boarding module never writes fee
   tables (the fees service cancels the unpaid ones first).
 - Tests: `packages/db/test/boarding-rls.test.ts` (two institutes, no DELETE, the column grants,
   overlap, double booking, capacity also back-dated, two allotments at once into one free seat and
   for one student in two rooms, the ends, the rooms' guard, meal plans, the audience CHECKs and its
-  trigger, the paid-due guard and a room change over a paid due); `schema-safety.test.ts` lists the
+  trigger, the paid-due guard and a room change over a paid due), `boarding-review.test.ts` (round
+  1: the partial key, the audience day, every trigger under READ COMMITTED and REPEATABLE READ, a
+  payment racing an end, a plan in use, an end made once); `schema-safety.test.ts` lists the
   five tables; `platform-institutes.test.ts` (BOARDING switched on, the function's list).
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
