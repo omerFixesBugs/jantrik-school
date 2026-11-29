@@ -4,7 +4,9 @@ import { useQuery } from '@tanstack/react-query';
 import {
   formatDate,
   type BoardingChangeResult,
+  type BoardingEndPreview,
   type BoardingStudentRef,
+  type CancelledBoardingDue,
   type StudentsPage,
 } from '@jantrik/shared';
 import Link from 'next/link';
@@ -17,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { pick } from '@/lib/fees';
+import { pick, usePeriodLabel } from '@/lib/fees';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
@@ -28,6 +30,59 @@ export function FormError({ error }: { error: string | null }) {
     <p className="text-destructive text-sm" role="alert" data-testid="boarding-error">
       {error}
     </p>
+  );
+}
+
+/**
+ * What an end on `toDate` would do (`path`: the end-preview route), asked before the office
+ * confirms: the unpaid fees it cancels, and the paid ones that refuse it.
+ */
+export function useEndPreview(path: string, toDate: string) {
+  const { client, session } = useAuth();
+  return useQuery({
+    queryKey: ['boarding', 'end-preview', session?.tenant?.id, path, toDate],
+    queryFn: () => client.api<BoardingEndPreview>(`${path}?toDate=${encodeURIComponent(toDate)}`),
+    enabled: /^\d{4}-\d{2}-\d{2}$/.test(toDate),
+  });
+}
+
+/** The preview in words: the fees an end cancels, or the paid ones that block it. */
+export function EndPreviewNote({ preview }: { preview: BoardingEndPreview | undefined }) {
+  const t = useTranslations('boarding.common');
+  const locale = useLocale() as Locale;
+  const period = usePeriodLabel();
+  if (!preview) return null;
+  const line = (d: CancelledBoardingDue) =>
+    `${pick(locale, d.head)} · ${period(d)} (${formatDate(d.dueDate, locale)})`;
+  if (preview.blockedBy.length > 0) {
+    return (
+      <div
+        className="text-destructive flex flex-col gap-1 text-sm"
+        role="alert"
+        data-testid="end-preview-blocked"
+      >
+        <span>{t('previewBlocked')}</span>
+        <ul className="list-disc ps-5">
+          {preview.blockedBy.map((d) => (
+            <li key={d.id}>{line(d)}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1 text-sm" data-testid="end-preview">
+      <span className="font-medium">
+        {preview.cancels.length > 0 ? t('previewCancels') : t('previewNone')}
+      </span>
+      {preview.cancels.length > 0 && (
+        <ul className="list-disc ps-5">
+          {preview.cancels.map((d) => (
+            <li key={d.id}>{line(d)}</li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

@@ -27,7 +27,10 @@
     "open": "current",
     "inactive": "Closed",
     "cancelledDues": "{count} later unpaid dues were cancelled.",
-    "unchargedDues": "Note: the boarding or meal fee of {months} was cancelled before, so it will not be charged again. Collect it by hand if it should be."
+    "unchargedDues": "Note: the boarding or meal fee of {months} was cancelled by the office, so it will not be charged again. Collect it by hand if it should be.",
+    "previewCancels": "Ending it cancels these unpaid fees:",
+    "previewNone": "No fee is cancelled.",
+    "previewBlocked": "Money is paid on these, so it cannot end yet: void the payment first."
   },
   "rooms": {
     "title": "Rooms and seats",
@@ -51,7 +54,7 @@
     "moveDone": "Room changed.",
     "end": "Leave seat",
     "endTitle": "{name} leaves the seat",
-    "endHint": "Unpaid boarding fees of months after the last day are cancelled. The day before the start removes a seat given by mistake.",
+    "endHint": "Unpaid boarding fees of months after the last day are cancelled; a seat given again charges those months again. The day before the start removes a seat given by mistake.",
     "endDone": "Seat left.",
     "confirm": "Confirm",
     "boarder": "Details"
@@ -138,6 +141,7 @@
     "MEAL_PLAN_INACTIVE": "This plan is closed.",
     "NOT_A_MEMBER": "The student does not have this meal that day.",
     "DUPLICATE": "This name is taken.",
-    "BOARDING_OFF": "Boarding is not switched on for this institute."
+    "BOARDING_OFF": "Boarding is not switched on for this institute.",
+    "MEAL_PLAN_IN_USE": "Students are still on this plan; end their memberships first."
   }
 }

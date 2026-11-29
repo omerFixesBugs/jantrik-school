@@ -20,11 +20,13 @@ import { useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import {
   BoardingTabs,
+  EndPreviewNote,
   FormError,
   StudentPicker,
   boardingKeys,
   useBoardingError,
   useChangeNotice,
+  useEndPreview,
   useStudentName,
 } from '@/components/boarding/kit';
 import { LoadError } from '@/components/fees/counter/kit';
@@ -419,6 +421,11 @@ function Members({ plan }: { plan: MealPlanView }) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const preview = useEndPreview(
+    `/boarding/meal-members/${ending ?? 'none'}/end-preview`,
+    ending ? toDate || today : '',
+  );
+  const blocked = (preview.data?.blockedBy.length ?? 0) > 0;
 
   const send = async (path: string, method: 'POST' | 'PATCH', json: object, done: string) => {
     setError(null);
@@ -531,10 +538,13 @@ function Members({ plan }: { plan: MealPlanView }) {
                   maxLength={200}
                   required
                 />
+                <div className="sm:col-span-2">
+                  <EndPreviewNote preview={preview.data} />
+                </div>
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={saving || reason.trim().length < 3}
+                  disabled={saving || reason.trim().length < 3 || blocked || !preview.data}
                   className="self-start"
                 >
                   {t('endMember')}

@@ -16,12 +16,14 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import {
   BoardingTabs,
+  EndPreviewNote,
   FormError,
   StudentPicker,
   boardingKeys,
   useBoardingError,
   useBoardingRoles,
   useChangeNotice,
+  useEndPreview,
   useStudentName,
 } from '@/components/boarding/kit';
 import { EmptyState, LoadError } from '@/components/fees/counter/kit';
@@ -477,6 +479,9 @@ function EndForm({
   const [toDate, setToDate] = useState(today);
   const [reason, setReason] = useState('');
   const change = useSeatChange(t('endDone'), onDone);
+  // What this end would cancel, shown before confirming (review round 1 of #55).
+  const preview = useEndPreview(`/boarding/allotments/${occupant.allotmentId}/end-preview`, toDate);
+  const blocked = (preview.data?.blockedBy.length ?? 0) > 0;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!toDate || reason.trim().length < 3) return;
@@ -512,12 +517,13 @@ function EndForm({
         maxLength={200}
         required
       />
+      <EndPreviewNote preview={preview.data} />
       <FormError error={change.error} />
       <div className="flex flex-wrap gap-2">
         <Button
           type="submit"
           size="sm"
-          disabled={change.saving || reason.trim().length < 3}
+          disabled={change.saving || reason.trim().length < 3 || blocked || !preview.data}
           data-testid="boarding-end-submit"
         >
           {change.saving ? tCommon('saving') : t('confirm')}

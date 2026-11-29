@@ -82,6 +82,8 @@ test.describe.serial('boarding: seats, their monthly dues, the kitchen count', (
     await to.fill('০৫/১০/২০২৬');
     await to.blur();
     await end.getByRole('textbox', { name: 'কারণ' }).fill('বাড়ি চলে গেছে');
+    // Before confirming, the end says which unpaid fee it cancels (review round 1 of #55).
+    await expect(end.getByTestId('end-preview')).toContainText('সিট ভাড়া');
     await end.getByTestId('boarding-end-submit').click();
     await expect(
       page
