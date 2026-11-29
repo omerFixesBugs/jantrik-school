@@ -87,6 +87,7 @@ import { FeeLedgerService } from './dues/fee-ledger.service.js';
 import { FeeMobileService } from './mobile/fee-mobile.service.js';
 import { FeeRemindersService } from './reminders/fee-reminders.service.js';
 import { FeeReportsService } from './reports/fee-reports.service.js';
+import { FeeBalanceReader } from './fee-balance-reader.js';
 import { FeeOnlineHooks } from './fee-online-hooks.js';
 import { FeeStudentsService } from './fee-students.service.js';
 import { FeeSetupService } from './setup/fee-setup.service.js';
@@ -540,9 +541,17 @@ export class FeeDuesController {
     FeeReportsService,
     FeeRemindersService,
     FeeOnlineHooks,
+    FeeBalanceReader,
   ],
   // The payments module (sprint 1 P7a2): it records gateway money through FeeCollectionService,
   // reads the dues engine and the guardian check, and registers its FeeOnlineHooks at start.
-  exports: [FeeCollectionService, FeeDuesService, FeeMobileService, FeeOnlineHooks],
+  // The documents module (sprint 1 P9b): the TC's dues check through FeeBalanceReader.
+  exports: [
+    FeeCollectionService,
+    FeeDuesService,
+    FeeMobileService,
+    FeeOnlineHooks,
+    FeeBalanceReader,
+  ],
 })
 export class FeesModule {}
