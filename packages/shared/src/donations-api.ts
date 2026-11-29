@@ -11,6 +11,7 @@ import {
   DONATION_METHODS,
   DONATION_METHODS_WITH_TRX,
   MAX_DONATION_PAISA,
+  hasLetterOrDigit,
   hasUnsafeText,
   mustBeRestricted,
   normalizeDonationReference,
@@ -31,6 +32,20 @@ const text = (min: number, max: number) =>
     .trim()
     .min(min)
     .max(max);
+const visible = { message: 'A name needs a letter or a digit' };
+/** A required name (fund, donor, beneficiary, purpose): visible, with a letter or a digit. */
+const name = (max: number) => text(1, max).refine(hasLetterOrDigit, visible);
+/** An optional name: empty clears it (null); otherwise as `name`. */
+const optionalName = (max: number) =>
+  z
+    .string()
+    .refine((v) => !hasUnsafeText(v), safe)
+    .trim()
+    .max(max)
+    .refine((v) => v === '' || hasLetterOrDigit(v), visible)
+    .transform((v) => (v === '' ? null : v))
+    .nullable()
+    .optional();
 /** An optional single-line text: empty clears it (null). */
 const optionalText = (max: number) =>
   z
@@ -64,8 +79,8 @@ const receiptPrefixSchema = z.string().transform((value, ctx) => {
 export const createDonationFundSchema = z
   .object({
     kind: z.enum(DONATION_FUND_KINDS),
-    nameBn: text(1, 80),
-    nameEn: optionalText(80),
+    nameBn: name(80),
+    nameEn: optionalName(80),
     receiptPrefix: receiptPrefixSchema,
     restricted: z.boolean(),
     sortOrder: z.number().int().min(0).max(9999).default(0),
@@ -81,8 +96,8 @@ export type CreateDonationFundInput = z.input<typeof createDonationFundSchema>;
  * on (422 RESTRICTION_PERMANENT otherwise). The kind and the receipt prefix never change.
  */
 export const updateDonationFundSchema = z.object({
-  nameBn: text(1, 80).optional(),
-  nameEn: optionalText(80),
+  nameBn: name(80).optional(),
+  nameEn: optionalName(80),
   restricted: z.boolean().optional(),
   isActive: z.boolean().optional(),
   sortOrder: z.number().int().min(0).max(9999).optional(),
@@ -118,7 +133,7 @@ export interface DonationFundsResponse {
 
 /** POST /donations/donors (OWNER/ADMIN/ACCOUNTANT). */
 export const donorSchema = z.object({
-  name: text(1, 120),
+  name: name(120),
   phone: optionalPhone,
   address: optionalText(200),
   note: optionalText(300),
@@ -254,9 +269,9 @@ export const createDisbursementSchema = z
   .object({
     fundId: z.uuid(),
     amountPaisa: amountSchema,
-    purpose: text(1, 200),
+    purpose: name(200),
     studentId: z.uuid().nullable().optional(),
-    beneficiaryName: optionalText(120),
+    beneficiaryName: optionalName(120),
     note: optionalText(300),
     clientRequestId: z.uuid(),
   })

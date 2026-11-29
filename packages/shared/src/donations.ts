@@ -99,13 +99,21 @@ export function normalizeDonationReference(input: string): string | null {
 }
 
 /**
- * Characters a name, purpose or note never holds (the database CHECKs refuse the same set):
- * controls, line and paragraph separators, bidi marks and overrides, the byte order mark. Bangla's
- * zero-width joiners are allowed (conjuncts such as র\u200D্যা need them).
+ * Characters a name, purpose or note never holds (the database refuses the same set,
+ * donation_text_hidden): controls, line and paragraph separators, and every format character
+ * (Cf: bidi marks and overrides, zero-width space, word joiner, soft hyphen, the byte order mark,
+ * …), as 1a's Arabic-name rule. Bangla's zero-width non-joiner and joiner (U+200C, U+200D) are
+ * allowed: conjuncts such as র\u200D্যা need them.
  */
-const UNSAFE_TEXT = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]/u;
+const UNSAFE_TEXT = /[\p{Cc}\p{Zl}\p{Zp}]|(?![\u200C\u200D])\p{Cf}/u;
 export function hasUnsafeText(value: string): boolean {
   return UNSAFE_TEXT.test(value);
+}
+
+/** A name (of a fund, donor or beneficiary, or a purpose) has at least one letter or digit. */
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+export function hasLetterOrDigit(value: string): boolean {
+  return LETTER_OR_DIGIT.test(value);
 }
 
 // ─────────────────────────── Balances ───────────────────────────
