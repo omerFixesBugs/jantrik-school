@@ -155,7 +155,10 @@ export function exportDecryptor(key: Buffer): Transform {
       const decipher = createDecipheriv('aes-256-gcm', key, nonce(prefix, index++, last));
       decipher.setAAD(header!);
       decipher.setAuthTag(sealed.subarray(sealed.length - TAG));
-      return Buffer.concat([decipher.update(sealed.subarray(0, sealed.length - TAG)), decipher.final()]);
+      return Buffer.concat([
+        decipher.update(sealed.subarray(0, sealed.length - TAG)),
+        decipher.final(),
+      ]);
     } catch {
       throw new ExportFileUnreadable();
     }
@@ -212,7 +215,10 @@ export interface ExportLinkClaims {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** `<base64url claims>.<base64url HMAC>`: unguessable, bound to one export, one person, a time. */
-export function signExportLink(keys: ExportKeys, claims: Omit<ExportLinkClaims, 'nonce'>): {
+export function signExportLink(
+  keys: ExportKeys,
+  claims: Omit<ExportLinkClaims, 'nonce'>,
+): {
   token: string;
   claims: ExportLinkClaims;
 } {

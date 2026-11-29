@@ -381,7 +381,12 @@ describe('production env: the institute export (institute exit X1)', () => {
       'EXPORT_DIR is required in production',
     );
     expect(apiError({ ...api, EXPORT_FILES_KEY: 'k'.repeat(32) })).toBe('');
-    const dev = { ...api, NODE_ENV: 'development', EXPORT_FILES_KEY: undefined, EXPORT_DIR: undefined };
+    const dev = {
+      ...api,
+      NODE_ENV: 'development',
+      EXPORT_FILES_KEY: undefined,
+      EXPORT_DIR: undefined,
+    };
     expect(apiError(dev)).not.toMatch(/EXPORT_/);
   });
 

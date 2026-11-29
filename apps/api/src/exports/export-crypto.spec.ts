@@ -22,7 +22,8 @@ function seal(plain: Buffer, chunk = 1024, writes = 7): Buffer {
   const enc = new ExportEncryptor(key, chunk);
   const out: Buffer[] = [];
   const step = Math.max(1, Math.ceil(plain.length / writes));
-  for (let at = 0; at < plain.length; at += step) out.push(...enc.update(plain.subarray(at, at + step)));
+  for (let at = 0; at < plain.length; at += step)
+    out.push(...enc.update(plain.subarray(at, at + step)));
   out.push(...enc.final());
   return Buffer.concat(out);
 }
@@ -59,9 +60,7 @@ describe('export files at rest', () => {
     const flipped = Buffer.from(sealed);
     flipped[100]! ^= 1;
     await expect(open(flipped)).rejects.toBeInstanceOf(ExportFileUnreadable);
-    await expect(open(sealed.subarray(0, 15 + 1040))).rejects.toBeInstanceOf(
-      ExportFileUnreadable,
-    );
+    await expect(open(sealed.subarray(0, 15 + 1040))).rejects.toBeInstanceOf(ExportFileUnreadable);
     await expect(open(sealed.subarray(0, sealed.length - 1))).rejects.toBeInstanceOf(
       ExportFileUnreadable,
     );

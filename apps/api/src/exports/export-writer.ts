@@ -89,7 +89,10 @@ async function primaryKeyOf(tx: TenantTx, table: string): Promise<string[]> {
  * true/false, times in UTC (ISO) plus the institute's local time, money in paisa plus taka,
  * arrays as JSON. Excluded and byte columns are left out.
  */
-export function csvColumns(table: string, columns: ColumnInfo[]): { header: string[]; exprs: string[] } {
+export function csvColumns(
+  table: string,
+  columns: ColumnInfo[],
+): { header: string[]; exprs: string[] } {
   const spec = EXIT_TABLES[table]!;
   const header: string[] = [];
   const exprs: string[] = [];
@@ -141,7 +144,14 @@ async function writeTable(tx: TenantTx, zip: ExportZip, table: string): Promise<
     );
   }
   const facts = await entry.end();
-  return { ...facts, kind: 'table', table, class: EXIT_TABLES[table]!.class, rows, columns: header };
+  return {
+    ...facts,
+    kind: 'table',
+    table,
+    class: EXIT_TABLES[table]!.class,
+    rows,
+    columns: header,
+  };
 }
 
 const EXTENSIONS: Record<string, string> = {
@@ -152,7 +162,11 @@ const EXTENSIONS: Record<string, string> = {
 const ext = (mime: string) => EXTENSIONS[mime] ?? 'bin';
 
 /** Writes a table's byte column as files (admission photos): files/<dir>/<id>.<ext>. */
-async function writeTableFiles(tx: TenantTx, zip: ExportZip, table: string): Promise<ManifestFile[]> {
+async function writeTableFiles(
+  tx: TenantTx,
+  zip: ExportZip,
+  table: string,
+): Promise<ManifestFile[]> {
   const spec = EXIT_TABLES[table]!.file!;
   const order = (await primaryKeyOf(tx, table)).map((c) => `t.${quoteIdent(c)}`).join(', ');
   const sql =
@@ -160,7 +174,11 @@ async function writeTableFiles(tx: TenantTx, zip: ExportZip, table: string): Pro
     `t.${quoteIdent(spec.bytes)} AS bytes FROM public.${quoteIdent(table)} t ` +
     `WHERE t.tenant_id = ${THIS_INSTITUTE} ORDER BY ${order}`;
   const out: ManifestFile[] = [];
-  for await (const page of pages<{ name: string; mime: string; bytes: Uint8Array }>(tx, sql, FILE_PAGE)) {
+  for await (const page of pages<{ name: string; mime: string; bytes: Uint8Array }>(
+    tx,
+    sql,
+    FILE_PAGE,
+  )) {
     for (const row of page) {
       const facts = await zip.put(`files/${spec.dir}/${row.name}.${ext(row.mime)}`, row.bytes, {
         compress: false,
@@ -334,11 +352,9 @@ export async function writeInstituteExport(input: {
     written.push(...(await writeTableFiles(tx, zip, table)));
   }
   const excluded = excludedColumns();
-  const readme = await zip.put(
-    'README.md',
-    exportReadme({ ...input, files: written, excluded }),
-    { compress: true },
-  );
+  const readme = await zip.put('README.md', exportReadme({ ...input, files: written, excluded }), {
+    compress: true,
+  });
   written.push({ ...readme, kind: 'readme' });
   const rowCount = written.reduce((n, f) => n + (f.kind === 'table' ? (f.rows ?? 0) : 0), 0);
   const fileCount = written.filter((f) => f.kind === 'file').length;

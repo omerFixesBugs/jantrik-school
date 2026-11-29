@@ -75,7 +75,13 @@ export class InstituteExportDownloadController {
     if (!claims || !(await this.exports.spendLink(claims))) throw gone();
     const path = this.files.filePath(claims.tenantId, claims.exportId);
     // A file that is not there (deleted by the sweep, a lost volume) is not counted as downloaded.
-    if (!(await stat(path).then((s) => s.isFile(), () => false))) throw gone();
+    if (
+      !(await stat(path).then(
+        (s) => s.isFile(),
+        () => false,
+      ))
+    )
+      throw gone();
     const file = await this.jobs.run(claims.tenantId, () => this.exports.claimDownload(claims), {
       actorUserId: claims.userId,
     });

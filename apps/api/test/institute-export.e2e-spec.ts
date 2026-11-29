@@ -72,8 +72,7 @@ describe('the institute export', () => {
       },
       { timeout: 25_000, interval: 200 },
     );
-  const download = (path: string) =>
-    http(h).get(path).buffer(true).parse(binary);
+  const download = (path: string) => http(h).get(path).buffer(true).parse(binary);
   const linkFor = async (token: string, id: string) =>
     (await http(h).post(`/institute/exports/${id}/link`).set(bearer(token)).expect(200))
       .body as InstituteExportLink;
@@ -230,7 +229,9 @@ describe('the institute export', () => {
     expect(link.path).toMatch(/^\/institute-exports\/download\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     const res = await download(link.path).expect(200);
     expect(res.headers['content-type']).toBe('application/zip');
-    expect(res.headers['content-disposition']).toMatch(/^attachment; filename="jantrik-t-.*\.zip"$/);
+    expect(res.headers['content-disposition']).toMatch(
+      /^attachment; filename="jantrik-t-.*\.zip"$/,
+    );
     expect(res.headers['cache-control']).toBe('no-store');
     const body = res.body as Buffer;
     expect(body.length).toBe(ready.sizeBytes);
@@ -255,7 +256,14 @@ describe('the institute export', () => {
   it('holds every exported table complete, with matching hashes, a README and a manifest', async () => {
     const manifest = JSON.parse(strFromU8(zip['manifest.json']!)) as {
       institute: { id: string };
-      files: { path: string; sha256: string; bytes: number; rows?: number; table?: string; kind: string }[];
+      files: {
+        path: string;
+        sha256: string;
+        bytes: number;
+        rows?: number;
+        table?: string;
+        kind: string;
+      }[];
       excludedColumns: { table: string; column: string }[];
     };
     expect(manifest.institute.id).toBe(a.tenantId);
@@ -293,7 +301,7 @@ describe('the institute export', () => {
     const students = strFromU8(zip['data/students.csv']!);
     expect(Buffer.from(zip['data/students.csv']!).subarray(0, 3).toString('hex')).toBe('efbbbf');
     // (strFromU8 drops the BOM, as TextDecoder does.)
-    expect(students.replace(/^﻿/, '').startsWith('id,tenant_id,')).toBe(true);
+    expect(students.startsWith('id,tenant_id,')).toBe(true);
     expect(students).toContain(a.a[0]!.id);
     expect(students.split('\r\n')[0]).toContain('created_at,created_at_local');
     const readme = strFromU8(zip['README.md']!);
@@ -326,7 +334,9 @@ describe('the institute export', () => {
           `SELECT column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = 'id'`,
         );
         if (cols.length === 0) continue;
-        const rows = await tx.$queryRawUnsafe<{ id: string }[]>(`SELECT id::text AS id FROM public."${t}"`);
+        const rows = await tx.$queryRawUnsafe<{ id: string }[]>(
+          `SELECT id::text AS id FROM public."${t}"`,
+        );
         out.push(...rows.map((r) => r.id));
       }
       return out;
@@ -344,8 +354,13 @@ describe('the institute export', () => {
       .map(([, d]) => createHash('sha256').update(d).digest('hex'));
     expect(fileHashes).not.toContain(photoB.sha256);
     // No password hash (the owner has one), no ciphertext, no checkout session, no tokens.
-    const [hashRow] = await withContext(owner, { userId: ownerA.userId }, (tx) =>
-      tx.$queryRaw<{ h: string }[]>`SELECT password_hash AS h FROM users WHERE id = ${ownerA.userId}::uuid`,
+    const [hashRow] = await withContext(
+      owner,
+      { userId: ownerA.userId },
+      (tx) =>
+        tx.$queryRaw<
+          { h: string }[]
+        >`SELECT password_hash AS h FROM users WHERE id = ${ownerA.userId}::uuid`,
     );
     expect(hashRow!.h).toMatch(/^\$argon2/);
     expect(everything).not.toContain(hashRow!.h);
@@ -439,7 +454,9 @@ describe('the institute export', () => {
       .body as Buffer;
     const files = unzipSync(new Uint8Array(body));
     expect(strFromU8(files['README.md']!)).toContain('written request');
-    const manifest = JSON.parse(strFromU8(files['manifest.json']!)) as { institute: { id: string } };
+    const manifest = JSON.parse(strFromU8(files['manifest.json']!)) as {
+      institute: { id: string };
+    };
     expect(manifest.institute.id).toBe(b.tenantId);
   });
 

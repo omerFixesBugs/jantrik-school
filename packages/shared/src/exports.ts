@@ -5,7 +5,13 @@ import { z } from 'zod';
 // for 7 days through one-time links. A platform admin may start one on the owner's written
 // request; the file still goes to the owner only.
 
-export const INSTITUTE_EXPORT_STATUSES = ['QUEUED', 'RUNNING', 'READY', 'FAILED', 'EXPIRED'] as const;
+export const INSTITUTE_EXPORT_STATUSES = [
+  'QUEUED',
+  'RUNNING',
+  'READY',
+  'FAILED',
+  'EXPIRED',
+] as const;
 export type InstituteExportStatus = (typeof INSTITUTE_EXPORT_STATUSES)[number];
 
 /** Days an export can be downloaded after it is ready (decision X-E). */
@@ -23,8 +29,7 @@ export const platformExportRequestSchema = z.object({
 });
 
 export type InstituteExportRequester =
-  | { kind: 'OWNER'; userId: string; name: string | null }
-  | { kind: 'PLATFORM'; reason: string };
+  { kind: 'OWNER'; userId: string; name: string | null } | { kind: 'PLATFORM'; reason: string };
 
 export interface InstituteExportSummary {
   id: string;

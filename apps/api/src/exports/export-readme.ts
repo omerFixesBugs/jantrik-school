@@ -51,7 +51,7 @@ export function exportReadme(input: {
     '- `people/`: সহজ তালিকা — শিক্ষার্থী (অভিভাবক ও শ্রেণিসহ), কর্মী, অভিভাবক।',
     '- `files/`: ছবি, লোগো, স্বাক্ষর, সিল, ভর্তির আবেদনের ছবি।',
     '- `manifest.json`: প্রতিটি ফাইলের সারির সংখ্যা ও SHA-256, ফাইলটি অক্ষত কিনা মিলিয়ে দেখার জন্য।',
-    '- যে লেখা =, +, -, @ দিয়ে শুরু এবং সংখ্যা বা ফোন নম্বর নয়, তার আগে একটি `\'` যোগ করা হয়েছে, যাতে স্প্রেডশিট সেটিকে সূত্র হিসেবে না চালায়।',
+    "- যে লেখা =, +, -, @ দিয়ে শুরু এবং সংখ্যা বা ফোন নম্বর নয়, তার আগে একটি `'` যোগ করা হয়েছে, যাতে স্প্রেডশিট সেটিকে সূত্র হিসেবে না চালায়।",
     '- যা নেই: পাসওয়ার্ড, লগইন কোড ও সেশন, পেমেন্ট গেটওয়ের গোপন তথ্য, জন্ত্রিকের নিজস্ব চাবি। নিচের তালিকায় কারণসহ।',
     `- ডাউনলোডের লিংক তৈরি হওয়ার পর ${EXPORT_DAYS} দিন থাকে; তারপর ফাইলটি জন্ত্রিক থেকে মুছে যায়। ফাইলটি নিরাপদ জায়গায় রাখুন: এতে শিক্ষার্থী ও অভিভাবকদের ব্যক্তিগত তথ্য আছে।`,
     '',
@@ -62,9 +62,11 @@ export function exportReadme(input: {
     '- `data/<table>.csv`: one CSV per table (UTF-8 with a BOM, so Excel shows Bangla). Every row keeps its `id`, so rows can be joined (e.g. on `student_id`).',
     '- Money in paisa (`…_paisa`) and in taka (`…_taka`). Times in UTC (`…Z`) and in the institute’s local time (`…_local`). Dates as YYYY-MM-DD. Lists (arrays) as JSON.',
     '- `people/`: friendlier lists: students (with guardians and class), staff, guardians. Deleted students are only in `data/students.csv`.',
-    '- `files/`: photos, logo, signature, seal, document artwork, admission applicants’ photos (`files/<kind>/<id>.<ext>`; the id is the row in `data/${FILE_STORE_TABLE}.csv` or the application in `data/admission_applications.csv`).',
+    '- `files/`: photos, logo, signature, seal, document artwork, admission applicants’ photos (`files/<kind>/<id>.<ext>`; the id is the row in `data/' +
+      FILE_STORE_TABLE +
+      '.csv` or the application in `data/admission_applications.csv`).',
     '- `manifest.json`: every file’s row count and SHA-256, to check nothing changed.',
-    '- A text that starts with =, +, -, @ and is not a number or a phone number has a `\'` in front, so a spreadsheet does not run it as a formula.',
+    "- A text that starts with =, +, -, @ and is not a number or a phone number has a `'` in front, so a spreadsheet does not run it as a formula.",
     '- Not included: passwords, sign-in codes and sessions, the payment gateway’s secrets, Jantrik’s own keys. The list below gives the reasons. People’s global accounts (their login name and email) are not part of an institute’s data: staff, guardians and students are here as the institute recorded them.',
     `- The download stays available for ${EXPORT_DAYS} days after the export is ready, then Jantrik deletes the file. Keep it somewhere safe: it holds students’ and guardians’ personal data.`,
     '',
@@ -75,7 +77,9 @@ export function exportReadme(input: {
   );
   for (const f of tables) {
     const cls = CLASS_TEXT[f.class ?? ''] ?? { bn: f.class ?? '', en: f.class ?? '' };
-    add(`| \`${f.path}\` | ${f.rows ?? 0} | ${cls.en} / ${cls.bn} | ${(f.columns ?? []).join(', ')} |`);
+    add(
+      `| \`${f.path}\` | ${f.rows ?? 0} | ${cls.en} / ${cls.bn} | ${(f.columns ?? []).join(', ')} |`,
+    );
   }
   for (const f of people) {
     add(`| \`${f.path}\` | ${f.rows ?? 0} | people / তালিকা | ${(f.columns ?? []).join(', ')} |`);

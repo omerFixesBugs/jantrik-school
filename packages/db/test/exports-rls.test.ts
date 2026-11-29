@@ -22,7 +22,8 @@ import {
 // owner's written request that sees metadata only.
 
 const DENIED = /permission denied/i;
-const CHECK = /violates check constraint|check_violation|cannot go from|created QUEUED|does not change|cannot be downloaded/i;
+const CHECK =
+  /violates check constraint|check_violation|cannot go from|created QUEUED|does not change|cannot be downloaded/i;
 
 describe('institute_exports', () => {
   let app: PrismaClient;
@@ -114,7 +115,10 @@ describe('institute_exports', () => {
       `UPDATE institute_exports SET request_reason = 'x'`,
       `UPDATE institute_exports SET requested_at = now()`,
     ]) {
-      await expect(asA((tx) => tx.$executeRawUnsafe(sql)), sql).rejects.toThrow(DENIED);
+      await expect(
+        asA((tx) => tx.$executeRawUnsafe(sql)),
+        sql,
+      ).rejects.toThrow(DENIED);
     }
     await asA((tx) =>
       tx.instituteExport.update({
@@ -300,13 +304,19 @@ describe('institute_exports', () => {
 
     it('needs a live platform session, and only jantrik_platform_app may run it', async () => {
       await expect(
-        withPlatformSession(platform, 'f'.repeat(64), (tx) =>
-          tx.$queryRaw`SELECT platform_request_institute_export(${c}::uuid, 'a written request', NULL)`,
+        withPlatformSession(
+          platform,
+          'f'.repeat(64),
+          (tx) =>
+            tx.$queryRaw`SELECT platform_request_institute_export(${c}::uuid, 'a written request', NULL)`,
         ),
       ).rejects.toThrow(/PLATFORM_SESSION|platform session|not authenticated/i);
       await expect(
-        withContext(app, { tenantId: c }, (tx) =>
-          tx.$queryRaw`SELECT platform_request_institute_export(${c}::uuid, 'a written request', NULL)`,
+        withContext(
+          app,
+          { tenantId: c },
+          (tx) =>
+            tx.$queryRaw`SELECT platform_request_institute_export(${c}::uuid, 'a written request', NULL)`,
         ),
       ).rejects.toThrow(DENIED);
     });

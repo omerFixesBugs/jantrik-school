@@ -183,7 +183,12 @@ export class InstituteExportService {
       throw apiError(409, 'EXPORT_NOT_READY', 'This export cannot be downloaded');
     }
     const expiresAt = Math.floor(this.clock.now().getTime() / 1000) + EXPORT_LINK_SECONDS;
-    const { token } = signExportLink(this.files.keys, { tenantId, exportId: id, userId, expiresAt });
+    const { token } = signExportLink(this.files.keys, {
+      tenantId,
+      exportId: id,
+      userId,
+      expiresAt,
+    });
     return {
       path: `/institute-exports/download/${token}`,
       expiresAt: new Date(expiresAt * 1000).toISOString(),
