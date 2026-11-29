@@ -103,8 +103,7 @@ export function normalizeDonationReference(input: string): string | null {
  * controls, line and paragraph separators, bidi marks and overrides, the byte order mark. Bangla's
  * zero-width joiners are allowed (conjuncts such as র\u200D্যা need them).
  */
-const UNSAFE_TEXT =
-  /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]/;
+const UNSAFE_TEXT = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]/u;
 export function hasUnsafeText(value: string): boolean {
   return UNSAFE_TEXT.test(value);
 }
