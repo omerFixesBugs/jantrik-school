@@ -15,7 +15,9 @@ import { FeeSetupService } from '../setup/fee-setup.service.js';
 import { FeeDuesService } from './fee-dues.service.js';
 
 const dueInclude = {
-  feeHead: { select: { id: true, nameBn: true, nameEn: true, kind: true, sortOrder: true } },
+  feeHead: {
+    select: { id: true, nameBn: true, nameEn: true, kind: true, sortOrder: true, audience: true },
+  },
   academicYear: { select: { id: true, name: true } },
   feeTerm: { select: { nameBn: true, nameEn: true } },
 } as const;
@@ -101,6 +103,7 @@ export class FeeLedgerService {
             nameBn: d.feeHead.nameBn,
             nameEn: d.feeHead.nameEn,
             kind: d.feeHead.kind,
+            audience: d.feeHead.audience,
           },
           academicYear: d.academicYear,
           periodKey: d.periodKey,

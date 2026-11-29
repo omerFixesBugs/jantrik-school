@@ -6,15 +6,19 @@ import {
   dateFromDb,
   dateToDb,
   duesAdmissionDate,
+  heldOn,
   planStudentDues,
   siblingRanks,
   todayIn,
+  type CancelledBoardingDue,
   type ConcessionRule,
+  type DateRange,
   type IsoDate,
   type PlanAmount,
   type PlanHead,
   type PlannedDue,
   type PeriodTerm,
+  type UnchargedBoardingDue,
 } from '@jantrik/shared';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
@@ -23,6 +27,7 @@ import { apiError } from '../../common/api-error.js';
 import { RequestContext } from '../../common/request-context.js';
 import { REDIS } from '../../redis/redis.constants.js';
 import { Db } from '../../tenancy/db.service.js';
+import { FeeAudienceRoster } from '../fee-audience.js';
 import { lockStudentFees, lockTenantFees } from '../fee-locks.js';
 
 export const FEES_QUEUE = 'fees';
@@ -77,6 +82,7 @@ export class FeeDuesService implements OnModuleInit {
     private readonly context: RequestContext,
     private readonly audit: AuditService,
     @Inject(REDIS) private readonly redis: Redis,
+    private readonly roster: FeeAudienceRoster,
   ) {}
 
   /** One scheduler for all API instances (BullMQ upserts it by id). */
@@ -138,6 +144,8 @@ export class FeeDuesService implements OnModuleInit {
         siblingEligible: h.siblingEligible,
         isActive: h.isActive,
         fine: { type: h.fineType, amountPaisa: h.fineAmountPaisa, capPaisa: h.fineCapPaisa },
+        audience: h.audience,
+        mealPlanId: h.mealPlanId,
       })),
       terms: terms.map((t) => ({
         id: t.id,
@@ -195,7 +203,10 @@ export class FeeDuesService implements OnModuleInit {
     if (!ctx.year || !ctx.duesFrom || studentIds.length === 0) return [];
     const tx = this.db.tx;
     const year = ctx.year;
-    const [students, concessions, ranks] = await Promise.all([
+    // Boarding (madrasa pack 2b): seats and meal plans, asked of the boarding module only when an
+    // active head charges by them, so an institute without such a head runs exactly as before.
+    const byAudience = ctx.heads.some((h) => h.isActive && (h.audience ?? 'ALL') !== 'ALL');
+    const [students, concessions, ranks, audience] = await Promise.all([
       tx.student.findMany({
         where: {
           id: { in: studentIds },
@@ -220,6 +231,7 @@ export class FeeDuesService implements OnModuleInit {
         where: { studentId: { in: studentIds }, academicYearId: year.id },
       }),
       this.ranksFor(studentIds, year.id),
+      byAudience ? this.roster.rangesOf(studentIds) : new Map(),
     ]);
     return students.map((s) => ({
       studentId: s.id,
@@ -244,6 +256,8 @@ export class FeeDuesService implements OnModuleInit {
           classLevelId: s.enrolments[0]!.classLevelId,
           studyGroupId: s.enrolments[0]!.studyGroupId,
           siblingRank: ranks.get(s.id) ?? null,
+          seats: audience.get(s.id)?.seats ?? [],
+          mealPlans: audience.get(s.id)?.mealPlans ?? [],
         },
         concessions: concessions
           .filter((c) => c.studentId === s.id)
@@ -503,6 +517,127 @@ export class FeeDuesService implements OnModuleInit {
       oldValues: { status: 'OPEN' },
       newValues: { status: 'CANCELLED', reason },
     });
+  }
+
+  // ─────────────────────────── Boarding (madrasa pack 2b) ───────────────────────────
+
+  /**
+   * Before a seat or a meal plan membership of this student changes: the fee locks a payment
+   * takes (the tenant's, shared; then the student's), so a payment on one of their dues and the
+   * change never interleave. Always before the boarding module's own locks.
+   */
+  async lockStudentForAudience(studentId: string): Promise<void> {
+    await lockTenantFees(this.db.tx, 'shared');
+    await lockStudentFees(this.db.tx, studentId);
+  }
+
+  /** The student's ranges (after the change, in this transaction) for one audience. */
+  private async audienceRanges(
+    studentId: string,
+    audience: 'BOARDERS' | 'MEAL_PLAN',
+    mealPlanId: string | null,
+  ): Promise<DateRange[]> {
+    const ranges = (await this.roster.rangesOf([studentId])).get(studentId);
+    if (audience === 'BOARDERS') return ranges?.seats ?? [];
+    return (ranges?.mealPlans ?? [])
+      .filter((m) => m.planId === mealPlanId)
+      .flatMap((m) => m.ranges);
+  }
+
+  private audienceHeads(audience: 'BOARDERS' | 'MEAL_PLAN', mealPlanId: string | null) {
+    return audience === 'BOARDERS' ? { audience } : { audience, mealPlanId: mealPlanId ?? '' };
+  }
+
+  /**
+   * MB-7: after a seat (BOARDERS) or a meal plan membership (MEAL_PLAN, of that plan) of this
+   * student ended, was set back or moved, the dues of that audience due after `after` that are no
+   * longer held on their due date are cancelled with the reason, and audited; if money was paid on
+   * one, 409 PAID_BOARDING_DUE and the whole change rolls back (the office voids the payment
+   * first, consciously). Call it in the change's transaction, after lockStudentForAudience.
+   */
+  async cancelUnheldAudienceDues(input: {
+    studentId: string;
+    audience: 'BOARDERS' | 'MEAL_PLAN';
+    mealPlanId?: string | null;
+    after: IsoDate;
+    reason: string;
+  }): Promise<CancelledBoardingDue[]> {
+    const tx = this.db.tx;
+    const mealPlanId = input.mealPlanId ?? null;
+    const held = await this.audienceRanges(input.studentId, input.audience, mealPlanId);
+    const dues = await tx.feeDue.findMany({
+      where: {
+        studentId: input.studentId,
+        status: 'OPEN',
+        dueDate: { gt: dateToDb(input.after) },
+        feeHead: this.audienceHeads(input.audience, mealPlanId),
+      },
+      include: { feeHead: { select: { id: true, nameBn: true, nameEn: true } } },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    const unheld = dues.filter((d) => !heldOn(held, dateFromDb(d.dueDate)));
+    const paid = unheld.find((d) => d.paidPrincipalPaisa > 0 || d.paidFinePaisa > 0);
+    if (paid) {
+      throw apiError(
+        409,
+        'PAID_BOARDING_DUE',
+        'Money was paid on a due this would no longer charge: void the payment first',
+        { dueId: paid.id, periodKey: paid.periodKey, dueDate: dateFromDb(paid.dueDate) },
+      );
+    }
+    const actor = this.context.requirePrincipal().userId;
+    const cancelled: CancelledBoardingDue[] = [];
+    for (const due of unheld) {
+      await tx.feeDue.update({
+        where: { id: due.id },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancelledById: actor,
+          cancelReason: input.reason,
+        },
+      });
+      await this.audit.record({
+        entity: 'fee_due',
+        entityId: due.id,
+        action: 'UPDATE',
+        oldValues: { status: 'OPEN' },
+        newValues: { status: 'CANCELLED', reason: input.reason, via: 'boarding' },
+      });
+      cancelled.push({
+        id: due.id,
+        periodKey: due.periodKey,
+        dueDate: dateFromDb(due.dueDate),
+        head: due.feeHead,
+      });
+    }
+    return cancelled;
+  }
+
+  /**
+   * MB-18: dues of that audience cancelled earlier (when a seat or a membership ended) that the
+   * student's ranges now hold again. A cancelled due is never generated again, so those months
+   * stay uncharged; the boarding module tells the office.
+   */
+  async cancelledAudienceDuesHeld(input: {
+    studentId: string;
+    audience: 'BOARDERS' | 'MEAL_PLAN';
+    mealPlanId?: string | null;
+  }): Promise<UnchargedBoardingDue[]> {
+    const mealPlanId = input.mealPlanId ?? null;
+    const held = await this.audienceRanges(input.studentId, input.audience, mealPlanId);
+    const dues = await this.db.tx.feeDue.findMany({
+      where: {
+        studentId: input.studentId,
+        status: 'CANCELLED',
+        feeHead: this.audienceHeads(input.audience, mealPlanId),
+      },
+      include: { feeHead: { select: { id: true, nameBn: true, nameEn: true } } },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    return dues
+      .filter((d) => heldOn(held, dateFromDb(d.dueDate)))
+      .map((d) => ({ periodKey: d.periodKey, dueDate: dateFromDb(d.dueDate), head: d.feeHead }));
   }
 
   async waiveFine(
