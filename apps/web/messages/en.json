@@ -107,7 +107,8 @@
     "exams": "Exams & results",
     "setup": "Institute setup",
     "staff": "Staff",
-    "documents": "Documents"
+    "documents": "Documents",
+    "hifz": "Hifz"
   },
   "dashboard": {
     "subtitle": "Today at {institute}, at a glance.",
@@ -425,7 +426,8 @@
     "drafts": "{count} attendance lists on this phone are waiting to be sent. They will go as soon as the connection is back.",
     "retry": "Try now",
     "login": "Go to sign in",
-    "markDrafts": "{count} mark sheets on this phone are waiting to be sent. They will go as soon as the connection is back."
+    "markDrafts": "{count} mark sheets on this phone are waiting to be sent. They will go as soon as the connection is back.",
+    "hifzDrafts": "{count} Hifz lessons on this phone are waiting to be sent. They go as soon as the connection is back."
   },
   "errorPage": {
     "title": "Something went wrong",
@@ -767,7 +769,9 @@
     "storageUsed": "Image storage: {used} MB of {cap} MB used",
     "newYearWizard": "Promotion and the new {year}",
     "nameAr": "Arabic name (optional)",
-    "nameArHint": "In Arabic script, e.g. الميزان. Shown beside the name; not used in search."
+    "nameArHint": "In Arabic script, e.g. الميزان. Shown beside the name; not used in search.",
+    "tracksHifz": "Its sections are Hifz halaqas",
+    "tracksHifzHint": "In Hifz, each of its sections gets sabaq, sabqi and amukhta, written by the section’s teachers."
   },
   "staff": {
     "title": "Staff",
@@ -1279,7 +1283,8 @@
       "CORE": "Core",
       "ATTENDANCE": "Attendance",
       "FEES": "Fees",
-      "EXAMS": "Exams"
+      "EXAMS": "Exams",
+      "HIFZ": "Hifz"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",
@@ -1396,7 +1401,9 @@
     "trialHint": "In trial: no invoices. Activate it when the trial ends; suspending stops everyone at once.",
     "overdueOnly": "Overdue only",
     "overdueBadge": "Overdue {amount}",
-    "segmentsCost": "{count} segments; sent so far: {cost}"
+    "segmentsCost": "{count} segments; sent so far: {cost}",
+    "freeForNow": "Free for now: never on an invoice",
+    "unpricedHint": "The Hifz module is free for now: it has no price yet, so it is never on an invoice."
   },
   "platformBilling": {
     "title": "Billing",

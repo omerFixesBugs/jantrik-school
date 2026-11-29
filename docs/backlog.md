@@ -84,6 +84,14 @@ Agreed with the owner on 2026-11-14 (decision S3 of [plans/sprint-1.md](plans/sp
 Sprint 1 puts admission, notices and documents under CORE, and online payments under FEES, with no
 new module keys. **Module keys for admission, notices, documents and online payments must exist
 before the first paid invoice to any institute,** so each can be priced and switched on or off.
+
+**HIFZ** (the Hifz tracker, madrasa pack 1b, decision MP-14) already is a key with its platform
+switch, guards and pages, but it has **no price yet**: no `hifz_paisa` column in
+`tenant_subscriptions`, no `HIFZ` in `invoice_line_kind`, and `platform_generate_invoices` prices
+only CORE, ATTENDANCE, FEES and EXAMS, so an institute with HIFZ on is never billed for it (a
+test in `platform-billing.test.ts` pins that). The S3 change prices it with the others: the
+column, the line kind, the billing SQL and the plan form, and `UNPRICED_MODULES`
+(`packages/shared/src/platform.ts`) loses it.
 Adding a key touches:
 
 - the `module_key` enum and `PLATFORM_MODULES` (`packages/shared/src/platform.ts`);
@@ -102,16 +110,6 @@ flake (decisions-pending.md → P0-8). Fix: a phone unique per run instead of a 
 counter per test file and process (the worker id, the file, then a sequence) kept in the
 `+88017` range, in `apps/api/test/support/harness.ts` (`randomPhone`) and its callers. The same
 applies to `packages/db/test/helpers.ts` (`randomPhone`).
-
-## Test suite: the flaky payments-settle e2e test (owner's note, 2026-11-29)
-
-`apps/api/test/payments-settle.e2e-spec.ts`, "a guardian's reads with a payment open ask SSLCommerz
-nothing and wait for nothing …", counts the fake SSLCommerz's requests before and after the reads
-and expects no change (`fake.requests.length` to stay at `before`). It failed once with 179 against
-178 (push run 46162276257 on #41's `5c8608f8`); the pull request run on the same commit passed.
-Probably something from an earlier test (a queued heal or reconcile job) reached the fake inside
-the window. Fix: count only the requests for this test's own payment (its `tran_id` or session),
-or wait until the payments queue is idle before taking `before`.
 
 ## Dependencies: the `effect` advisory, waiting for Prisma (owner's decision, 2026-11-29)
 

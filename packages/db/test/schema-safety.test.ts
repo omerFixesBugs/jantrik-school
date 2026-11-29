@@ -91,6 +91,8 @@ describe('schema safety net', () => {
         'document_templates',
         'document_template_versions',
         'document_template_assets',
+        'hifz_lessons',
+        'hifz_para_status',
         // Madrasa pack 1c (docs/calendar.md).
         'calendar_settings',
       ]),

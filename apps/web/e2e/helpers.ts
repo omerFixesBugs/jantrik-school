@@ -33,6 +33,10 @@ export const DEMO = {
   arpitaGuardian: '01911000201',
   // The demo Qawmi madrasa's owner (madrasa pack 1a): only madrasa.spec signs in as them.
   madrasaOwner: '01331000001',
+  // The madrasa's ustad (the Hifz halaqa's teacher) and the guardian of Anas (the halaqa's roll
+  // 1, OTP only), madrasa pack 1b: only hifz.spec signs in as them.
+  madrasaUstad: '01331000002',
+  anasGuardian: '01831000111',
   // Platform admin (Jantrik staff, /platform): password + authenticator app; enrols on first login.
   platformAdmin: '01700000001',
 };

@@ -3,13 +3,14 @@
 import { toAsciiDigits } from '@jantrik/shared';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { TextField, useFieldErrors } from '@/components/form-kit';
+import { TextField, ToggleField, useFieldErrors } from '@/components/form-kit';
 import { FormDialog, useSetupMutation } from '@/components/setup/setup-kit';
 import { useAuth } from '@/lib/auth/auth-provider';
 
 /**
  * Create/edit a class level or study group (code + Bangla/English names + order). Class levels
- * also take an optional Arabic name (`withArabic`: a Qawmi jamaat, madrasa pack 1a).
+ * also take an optional Arabic name (`withArabic`: a Qawmi jamaat, madrasa pack 1a) and, while
+ * the institute runs HIFZ, whether their sections are Hifz halaqas (`withHifz`, madrasa pack 1b).
  */
 export function CodeNameDialog({
   path,
@@ -18,6 +19,7 @@ export function CodeNameDialog({
   codeHint,
   onClose,
   withArabic = false,
+  withHifz = false,
 }: {
   path: string;
   item: {
@@ -26,12 +28,14 @@ export function CodeNameDialog({
     nameBn: string;
     nameEn: string;
     nameAr?: string | null;
+    tracksHifz?: boolean;
     sortOrder: number;
   } | null;
   title: string;
   codeHint: string;
   onClose: () => void;
   withArabic?: boolean;
+  withHifz?: boolean;
 }) {
   const t = useTranslations('setup');
   const fieldErrors = useFieldErrors();
@@ -40,6 +44,7 @@ export function CodeNameDialog({
   const [nameBn, setNameBn] = useState(item?.nameBn ?? '');
   const [nameEn, setNameEn] = useState(item?.nameEn ?? '');
   const [nameAr, setNameAr] = useState(item?.nameAr ?? '');
+  const [tracksHifz, setTracksHifz] = useState(item?.tracksHifz ?? false);
   const [sortOrder, setSortOrder] = useState(String(item?.sortOrder ?? 0));
   const save = useSetupMutation(
     () => {
@@ -49,6 +54,7 @@ export function CodeNameDialog({
         nameEn,
         // Empty clears it; only class levels have one.
         ...(withArabic ? { nameAr } : {}),
+        ...(withHifz ? { tracksHifz } : {}),
         sortOrder: Number(toAsciiDigits(sortOrder)) || 0,
       };
       return item
@@ -99,6 +105,15 @@ export function CodeNameDialog({
           lang="ar"
           dir="rtl"
           error={errors['nameAr']}
+        />
+      )}
+      {withHifz && (
+        <ToggleField
+          id="cn-tracks-hifz"
+          checked={tracksHifz}
+          onChange={setTracksHifz}
+          label={t('tracksHifz')}
+          hint={t('tracksHifzHint')}
         />
       )}
       <div className="grid gap-3 sm:grid-cols-2">

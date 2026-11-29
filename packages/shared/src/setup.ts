@@ -89,12 +89,17 @@ export const updateStudyGroupSchema = z
   .partial()
   .extend({ isActive: z.boolean().optional() });
 
-/** Class levels also take an optional Arabic name (a Qawmi jamaat). */
+/**
+ * Class levels also take an optional Arabic name (a Qawmi jamaat) and whether their sections are
+ * Hifz halaqas (madrasa pack 1b: any institute, any class).
+ */
 export const createClassLevelSchema = createStudyGroupSchema.extend({
   nameAr: nameArSchema.optional(),
+  tracksHifz: z.boolean().optional(),
 });
 export const updateClassLevelSchema = updateStudyGroupSchema.extend({
   nameAr: nameArSchema.optional(),
+  tracksHifz: z.boolean().optional(),
 });
 
 const shiftFields = z.object({
@@ -219,6 +224,8 @@ export interface SetupClassLevel {
   nameAr: string | null;
   sortOrder: number;
   isActive: boolean;
+  /** Its sections are Hifz halaqas (the Hifz tracker, module HIFZ). */
+  tracksHifz: boolean;
   /** Anything > 0 means it cannot be deleted, only deactivated. */
   usage: { sections: number; subjects: number; enrolments: number };
 }

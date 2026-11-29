@@ -20,6 +20,7 @@ import {
   type ExamSeedContext,
 } from './demo-exams.js';
 import { seedDemoFees } from './demo-fees.js';
+import { seedMadrasaHifz } from './demo-hifz.js';
 import { seedAloNotices, seedShaplaNotices } from './demo-notices.js';
 import { seedDemoOnlinePayments } from './demo-payments.js';
 import { seedAloNextYear } from './demo-promotion.js';
@@ -90,6 +91,8 @@ interface DemoTenant {
   fees?: boolean;
   /** Exams, marks and published results: docs/exams.md. */
   exams?: (tx: TenantTx, ctx: ExamSeedContext) => Promise<void>;
+  /** Hifz para states and lessons (madrasa pack 1b): docs/hifz.md. */
+  hifz?: (tx: TenantTx, ctx: DemoContext) => Promise<{ lessons: number; paras: number }>;
   /** Two devices, device IDs and a month of staff attendance: docs/demo-accounts.md. */
   devices?: boolean;
   /**
@@ -453,8 +456,10 @@ const DEMO_TENANTS: DemoTenant[] = [
     slug: 'nur-madrasa',
     name: 'নূরুল উলূম কওমি মাদ্রাসা',
     instituteTypeKey: 'QAWMI',
-    modules: ['ATTENDANCE', 'EXAMS'],
+    // HIFZ since the madrasa pack's 1b (the Hifz tracker; free until the S3 billing change).
+    modules: ['ATTENDANCE', 'EXAMS', 'HIFZ'],
     exams: seedMadrasaExams,
+    hifz: seedMadrasaHifz,
     studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -482,6 +487,10 @@ const DEMO_TENANTS: DemoTenant[] = [
       madrasaStudent(10, ['তানভীর আহমদ', 'Tanvir Ahmad'], 'HIDAYATUN_NAHU', 2),
       madrasaStudent(11, ['আনাস বিন মালেক', 'Anas bin Malek'], 'HIFZ', 1),
       madrasaStudent(12, ['যুবায়ের হাসান', 'Zubayer Hasan'], 'HIFZ', 2),
+      // The halaqa's other three (madrasa pack 1b): five Hifz students in all.
+      madrasaStudent(13, ['মুআয ইবনে জাবাল', 'Muaz ibn Jabal'], 'HIFZ', 3),
+      madrasaStudent(14, ['খালিদ সাইফুল্লাহ', 'Khalid Saifullah'], 'HIFZ', 4),
+      madrasaStudent(15, ['সালমান ফারসি', 'Salman Farsi'], 'HIFZ', 5),
     ],
   },
 ];
@@ -670,6 +679,10 @@ async function seedTenantData(
     const { yearId } = await seedAloNextYear(tx, ctx);
     const { applications } = await seedAloAdmission(tx, ctx, yearId);
     notes.push(`the next year with its batches, an admission cycle (${applications} applications)`);
+  }
+  if (def.hifz) {
+    const { lessons, paras } = await def.hifz(tx, ctx);
+    notes.push(`${lessons} Hifz lessons and ${paras} para states`);
   }
   if (def.notices) {
     const { notices, broadcasts } = await def.notices(tx, ctx);
