@@ -13,7 +13,14 @@ import { InstituteExportProcessor } from '../src/exports/institute-export.proces
 import { Db } from '../src/tenancy/db.service.js';
 import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { FakeClock } from './support/clock.js';
-import { addMember, bearer, createHarness, http, otpLogin, type Harness } from './support/harness.js';
+import {
+  addMember,
+  bearer,
+  createHarness,
+  http,
+  otpLogin,
+  type Harness,
+} from './support/harness.js';
 import { school, type School } from './support/school.js';
 
 // Institute exit X1 after review round 1 of #58 (docs/exit.md): a failing disk fails the export
@@ -78,7 +85,11 @@ describe('the institute export after review round 1', () => {
       return e.id;
     });
   const ownerOf = async (s: School) => {
-    const m = await addMember(h, s.tenantId, { roles: ['OWNER'], name: 'Owner', password: PASSWORD });
+    const m = await addMember(h, s.tenantId, {
+      roles: ['OWNER'],
+      name: 'Owner',
+      password: PASSWORD,
+    });
     return { userId: m.userId, token: (await otpLogin(h, m.phone)).accessToken };
   };
 
@@ -154,7 +165,10 @@ describe('the institute export after review round 1', () => {
   it('a file of another EXPORT_FILES_KEY is never counted: the export fails as KEY_ROTATED (should-fix 8)', async () => {
     const other = exportKeys({ NODE_ENV: 'test', EXPORT_FILES_KEY: 'r'.repeat(40) });
     const enc = new ExportEncryptor(exportFileKey(other, a.tenantId, readyId), { keyId: other.id });
-    const body = Buffer.concat([...enc.update(Buffer.from('PK\u0003\u0004 pretend zip')), ...enc.final()]);
+    const body = Buffer.concat([
+      ...enc.update(Buffer.from('PK\u0003\u0004 pretend zip')),
+      ...enc.final(),
+    ]);
     await writeFile(files.filePath(a.tenantId, readyId), body);
     const link = await linkFor(ownerA.token, readyId);
     const res = await http(h).get(link.path).buffer(true).parse(binary).expect(410);
@@ -166,11 +180,17 @@ describe('the institute export after review round 1', () => {
     });
     const audits = await withTenant(h.prisma, a.tenantId, (tx) =>
       tx.auditLog.count({
-        where: { entity: 'institute_export', entityId: readyId, newValues: { path: ['downloaded'], equals: true } },
+        where: {
+          entity: 'institute_export',
+          entityId: readyId,
+          newValues: { path: ['downloaded'], equals: true },
+        },
       }),
     );
     expect(audits).toBe(1);
-    expect((await list(ownerA.token)).exports.find((e) => e.id === readyId)?.downloadable).toBe(false);
+    expect((await list(ownerA.token)).exports.find((e) => e.id === readyId)?.downloadable).toBe(
+      false,
+    );
   });
 
   it('the newest ready export replaces the older one, whose file goes (should-fix 10)', async () => {
@@ -188,15 +208,24 @@ describe('the institute export after review round 1', () => {
         orderBy: { createdAt: 'desc' },
       }),
     );
-    expect(audit.newValues).toMatchObject({ status: 'EXPIRED', reason: 'SUPERSEDED', supersededBy: second });
+    expect(audit.newValues).toMatchObject({
+      status: 'EXPIRED',
+      reason: 'SUPERSEDED',
+      supersededBy: second,
+    });
   });
 
   it('a full or unwritable disk fails the export as DISK_ERROR / DISK_FULL; the worker lives on (must-fix 1)', async () => {
     const broken = await queued(a.tenantId, ownerA.userId);
     vi.spyOn(files, 'prepare').mockResolvedValue();
-    vi.spyOn(files, 'partPath').mockReturnValue(path.join(tmpdir(), 'x1-no-such-folder', 'x.jxe.part'));
+    vi.spyOn(files, 'partPath').mockReturnValue(
+      path.join(tmpdir(), 'x1-no-such-folder', 'x.jxe.part'),
+    );
     await processor.run({ tenantId: a.tenantId, exportId: broken });
-    expect(await row(a.tenantId, broken)).toMatchObject({ status: 'FAILED', failure: 'DISK_ERROR' });
+    expect(await row(a.tenantId, broken)).toMatchObject({
+      status: 'FAILED',
+      failure: 'DISK_ERROR',
+    });
     vi.restoreAllMocks();
     const full = await queued(a.tenantId, ownerA.userId);
     vi.spyOn(files, 'freeBytes').mockResolvedValue(10 * 1024 * 1024);
@@ -216,7 +245,9 @@ describe('the institute export after review round 1', () => {
       a.tenantId,
       async () => {
         await prepareSnapshot(db.tx);
-        return db.tx.$queryRaw<{ f: string }[]>`SELECT current_setting('cursor_tuple_fraction') AS f`;
+        return db.tx.$queryRaw<
+          { f: string }[]
+        >`SELECT current_setting('cursor_tuple_fraction') AS f`;
       },
       { snapshot: true },
     );
@@ -226,7 +257,10 @@ describe('the institute export after review round 1', () => {
   it('a run lost to a worker restart fails as STALE after 35 minutes, and costs no try (should-fix 4)', async () => {
     const id = await queued(a.tenantId, ownerA.userId);
     await withTenant(h.prisma, a.tenantId, (tx) =>
-      tx.instituteExport.update({ where: { id }, data: { status: 'RUNNING', startedAt: clock.now() } }),
+      tx.instituteExport.update({
+        where: { id },
+        data: { status: 'RUNNING', startedAt: clock.now() },
+      }),
     );
     // The stalled job comes back within a minute: the run may still be alive, so it is left.
     clock.advance(MINUTE);
@@ -246,7 +280,11 @@ describe('the institute export after review round 1', () => {
       });
       await withContext(h.prisma, { tenantId: b.tenantId, userId: ownerB.userId }, async (tx) => {
         const e = await tx.instituteExport.create({
-          data: { tenantId: b.tenantId, requestedOn: new Date(today), requestedById: ownerB.userId },
+          data: {
+            tenantId: b.tenantId,
+            requestedOn: new Date(today),
+            requestedById: ownerB.userId,
+          },
         });
         await tx.instituteExport.update({
           where: { id: e.id },
@@ -283,7 +321,11 @@ describe('the institute export after review round 1', () => {
     expect((await row(a.tenantId, latest.id)).status).toBe('READY');
     const early = await withTenant(h.prisma, a.tenantId, (tx) =>
       tx.auditLog.count({
-        where: { entity: 'institute_export', entityId: latest.id, newValues: { path: ['fileDeleted'], equals: true } },
+        where: {
+          entity: 'institute_export',
+          entityId: latest.id,
+          newValues: { path: ['fileDeleted'], equals: true },
+        },
       }),
     );
     expect(early).toBe(0);

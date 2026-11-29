@@ -1693,7 +1693,7 @@
     "blocked_PASSWORD_NOT_SET": "Set a password of your own first to export.",
     "setPassword": "Set a password",
     "listTitle": "Exports",
-    "listHint": "Each download link works once; every download is written in the institute’s audit log.",
+    "listHint": "Every download asks the password again; each link works once; every download is written in the institute’s audit log, and the other owners see here who downloaded last.",
     "none": "No export yet.",
     "byOwner": "Asked for by {name}",
     "byPlatform": "Started by Jantrik on your written request: {reason}",
@@ -1708,6 +1708,12 @@
     "status_READY": "Ready",
     "status_FAILED": "Failed",
     "status_EXPIRED": "Expired",
-    "ownerOnly": "Only the owner can export all of the institute’s data."
+    "ownerOnly": "Only the owner can export all of the institute’s data.",
+    "downloadTitle": "Download the export",
+    "downloadHint": "Enter your password again to confirm. The download link lasts 2 minutes and works once.",
+    "unreadable": "This export can no longer be opened. Start a new export.",
+    "linkFailed": "The download link did not work. Try again.",
+    "lastDownload": "Last downloaded by {name}, {when}",
+    "failedFree": "The export was interrupted or can no longer be opened. You can start a new one today."
   }
 }

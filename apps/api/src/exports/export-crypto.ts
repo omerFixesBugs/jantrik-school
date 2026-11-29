@@ -7,6 +7,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto';
+import { open, type FileHandle } from 'node:fs/promises';
 import { Transform, type TransformCallback } from 'node:stream';
 
 // The export files at rest and their download links (institute exit X1, docs/exit.md → Storage,
@@ -19,6 +20,11 @@ export interface ExportKeys {
   files: Buffer;
   /** HMAC-SHA256 key of the one-time download links. */
   links: Buffer;
+  /**
+   * A one-way fingerprint of EXPORT_FILES_KEY (16 hex characters), in every file's header and on
+   * its row: a file written with another key is never served or counted (KEY_ROTATED).
+   */
+  id: string;
 }
 
 export function exportKeys(env: {
@@ -34,7 +40,11 @@ export function exportKeys(env: {
   }
   if (root.length < 32) throw new Error('EXPORT_FILES_KEY must be at least 32 characters');
   const derive = (purpose: string) => createHash('sha256').update(`${purpose}:${root}`).digest();
-  return { files: derive('institute-export-files'), links: derive('institute-export-links') };
+  return {
+    files: derive('institute-export-files'),
+    links: derive('institute-export-links'),
+    id: derive('institute-export-key-id').subarray(0, 8).toString('hex'),
+  };
 }
 
 /** One export's own AES-256 key: bound to its institute and its id, so no file opens with another's. */
@@ -51,7 +61,8 @@ export function exportFileKey(keys: ExportKeys, tenantId: string, exportId: stri
 }
 
 // ─────────────────────────── The file format ───────────────────────────
-// "JXE1", the chunk size (uint32 BE) and a random 7-byte nonce prefix (the header, 15 bytes),
+// "JXE1", the chunk size (uint32 BE), the key's fingerprint (8 bytes) and a random 7-byte nonce
+// prefix (the header, 23 bytes),
 // then records of AES-256-GCM: each chunk of at most CHUNK plaintext bytes, followed by its
 // 16-byte tag. A chunk's nonce is the prefix, its number (uint32 BE) and a last-chunk flag, and
 // its additional data is the header; so every chunk is checked before a byte of it is sent, a
@@ -60,7 +71,9 @@ export function exportFileKey(keys: ExportKeys, tenantId: string, exportId: stri
 const MAGIC = Buffer.from('JXE1', 'ascii');
 export const EXPORT_CHUNK = 64 * 1024;
 const TAG = 16;
-const HEADER = 15;
+const HEADER = 23;
+export const EXPORT_HEADER_BYTES = HEADER;
+const KEY_ID = /^[0-9a-f]{16}$/;
 
 function nonce(prefix: Buffer, index: number, last: boolean): Buffer {
   const n = Buffer.alloc(12);
@@ -80,13 +93,17 @@ export class ExportEncryptor {
   private headerSent = false;
   private finished = false;
 
+  private readonly chunk: number;
+
   constructor(
     private readonly key: Buffer,
-    private readonly chunk = EXPORT_CHUNK,
+    opts: { keyId: string; chunk?: number },
   ) {
+    if (!KEY_ID.test(opts.keyId)) throw new Error('ExportEncryptor: bad key id');
+    this.chunk = opts.chunk ?? EXPORT_CHUNK;
     const size = Buffer.alloc(4);
-    size.writeUInt32BE(chunk);
-    this.header = Buffer.concat([MAGIC, size, this.prefix]);
+    size.writeUInt32BE(this.chunk);
+    this.header = Buffer.concat([MAGIC, size, Buffer.from(opts.keyId, 'hex'), this.prefix]);
   }
 
   /** The encrypted bytes ready for `data` (whole chunks only; the rest waits). */
@@ -175,7 +192,7 @@ export function exportDecryptor(key: Buffer): Transform {
           const size = header.readUInt32BE(4);
           if (size < 1 || size > 16 * 1024 * 1024) throw new ExportFileUnreadable();
           record = size + TAG;
-          prefix = header.subarray(8, HEADER);
+          prefix = header.subarray(16, HEADER);
           buffered = buffered.subarray(HEADER);
         }
         // A whole record followed by more is never the last one.
@@ -267,4 +284,58 @@ export function verifyExportLink(
   }
   if (expiresAt <= nowSeconds) return null;
   return { tenantId, exportId, userId, expiresAt, nonce: nonceValue };
+}
+
+/** The header of an export file (its key's fingerprint and chunk size), or null. */
+export function readExportHeader(data: Buffer): { keyId: string; chunk: number } | null {
+  if (data.length < HEADER || !data.subarray(0, 4).equals(MAGIC)) return null;
+  const chunk = data.readUInt32BE(4);
+  if (chunk < 1 || chunk > 16 * 1024 * 1024) return null;
+  return { keyId: data.subarray(8, 16).toString('hex'), chunk };
+}
+
+/**
+ * Whether an export file can be served: it is there, its header names this key, and its first
+ * chunk opens with the export's key. Checked before a download is counted or a byte is sent.
+ */
+export async function checkExportFile(
+  file: string,
+  key: Buffer,
+  keyId: string,
+): Promise<'OK' | 'KEY_ROTATED' | 'UNREADABLE' | 'MISSING'> {
+  let handle: FileHandle;
+  try {
+    handle = await open(file, 'r');
+  } catch {
+    return 'MISSING';
+  }
+  try {
+    const { size } = await handle.stat();
+    const head = Buffer.alloc(Math.min(size, HEADER));
+    await handle.read(head, 0, head.length, 0);
+    const parsed = readExportHeader(head);
+    if (!parsed) return 'UNREADABLE';
+    if (parsed.keyId !== keyId) return 'KEY_ROTATED';
+    const record = parsed.chunk + TAG;
+    const last = size - HEADER <= record;
+    const first = Buffer.alloc(Math.min(size - HEADER, record));
+    await handle.read(first, 0, first.length, HEADER);
+    if (first.length < TAG) return 'UNREADABLE';
+    try {
+      const decipher = createDecipheriv(
+        'aes-256-gcm',
+        key,
+        nonce(head.subarray(16, HEADER), 0, last),
+      );
+      decipher.setAAD(head);
+      decipher.setAuthTag(first.subarray(first.length - TAG));
+      decipher.update(first.subarray(0, first.length - TAG));
+      decipher.final();
+      return 'OK';
+    } catch {
+      return 'UNREADABLE';
+    }
+  } finally {
+    await handle.close();
+  }
 }

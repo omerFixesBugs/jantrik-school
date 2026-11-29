@@ -48,6 +48,16 @@ export interface ExportContents {
   fileCount: number;
 }
 
+/**
+ * The snapshot's settings. A cursor is planned for its first rows (cursor_tuple_fraction 0.1),
+ * which made audit_logs walk the whole table's primary key, every institute's rows, and filter
+ * by institute (1.1 s against 52 ms in review round 1 of #58): the export reads every row, so it
+ * plans each cursor as a whole query.
+ */
+export async function prepareSnapshot(tx: TenantTx): Promise<void> {
+  await tx.$executeRawUnsafe('SET LOCAL cursor_tuple_fraction = 1');
+}
+
 /** Reads one SELECT through a cursor, a page at a time. */
 async function* pages<T>(tx: TenantTx, sql: string, size = PAGE): AsyncGenerator<T[]> {
   await tx.$executeRawUnsafe(`DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${sql}`);
@@ -343,6 +353,7 @@ export async function writeInstituteExport(input: {
   const [ctx] = await tx.$queryRaw<{ tenant: string | null }[]>`
     SELECT (SELECT public.app_current_tenant_id())::text AS tenant`;
   if (ctx?.tenant !== input.institute.id) throw new Error('EXPORT_CONTEXT_MISMATCH');
+  await prepareSnapshot(tx);
 
   const written: ManifestFile[] = [];
   for (const table of exportedTables()) written.push(await writeTable(tx, zip, table));

@@ -38,6 +38,8 @@ export interface InstituteExportSummary {
   failure: string | null;
   downloadCount: number;
   lastDownloadedAt: string | null;
+  /** The owner who downloaded it last: the other owners see it (review round 1 of #58). */
+  lastDownloadedBy: { userId: string; name: string | null } | null;
   /** READY and not past `expiresAt`. */
   downloadable: boolean;
 }

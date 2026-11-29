@@ -6,6 +6,9 @@ import { z } from 'zod';
 export const startInstituteExportSchema = z.object({ password: z.string().min(1).max(512) });
 export type StartInstituteExportInput = z.infer<typeof startInstituteExportSchema>;
 
+/** POST /institute/exports/:id/link: the password again for every download (review round 1). */
+export const instituteExportLinkSchema = startInstituteExportSchema;
+
 /** POST /platform/institutes/:id/exports: the owner's written request (its reference). */
 export const platformExportRequestSchema = z.object({
   reason: z.string().trim().min(3).max(500),

@@ -12,7 +12,17 @@ describe('export CSV cells', () => {
   });
 
   it('neutralises formulas, arithmetic included', () => {
-    for (const v of ['=1+1', '-1+cmd', '@SUM(1)', '+880 1711-000000a', '-1-1', '+1/0', '-12:30', '+5-2-3', '\t=1']) {
+    for (const v of [
+      '=1+1',
+      '-1+cmd',
+      '@SUM(1)',
+      '+880 1711-000000a',
+      '-1-1',
+      '+1/0',
+      '-12:30',
+      '+5-2-3',
+      '\t=1',
+    ]) {
       expect(exportCsvCell(v).replace(/^"/, '').startsWith("'"), v).toBe(true);
     }
   });

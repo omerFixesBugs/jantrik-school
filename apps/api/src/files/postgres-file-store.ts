@@ -116,7 +116,11 @@ export class PostgresFileStore implements FileStore {
     limit: number,
   ): Promise<(StoredFileMeta & { bytes: Buffer })[]> {
     const rows = await this.db.tx.storedFile.findMany({
-      where: after ? { id: { gt: after } } : {},
+      // RLS limits it to the context's institute; the query names it too (the export's rule).
+      where: {
+        tenantId: this.context.requireTenantId(),
+        ...(after ? { id: { gt: after } } : {}),
+      },
       orderBy: { id: 'asc' },
       take: limit,
       select: { ...META, bytes: true },

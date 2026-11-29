@@ -19,12 +19,16 @@ import { RequestContext } from '../common/request-context.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { staffNames } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
+import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { signExportLink, type ExportLinkClaims } from './export-crypto.js';
 import {
+  EXPORT_FREE_FAILURES,
+  EXPORT_OPEN_TENANTS_KEY,
+  EXPORT_QUEUED_STALE_MS,
+  EXPORT_REQUEUE_AFTER_MS,
   EXPORT_RUN_JOB,
-  EXPORT_STALE_MS,
+  EXPORT_RUNNING_STALE_MS,
   EXPORT_TRIES_PER_DAY,
-  EXPORT_TX_TIMEOUT_MS,
   EXPORTS_QUEUE,
   ExportFiles,
   type ExportJobData,
@@ -33,12 +37,33 @@ import {
 type Row = Prisma.InstituteExportGetPayload<object>;
 
 const DAY_MS = 86_400_000;
+/** BullMQ states in which a job will still run. */
+const LIVE_JOB_STATES = new Set([
+  'waiting',
+  'active',
+  'delayed',
+  'prioritized',
+  'waiting-children',
+]);
+const jobIdOf = (exportId: string) => `export-${exportId}`;
+
+/** What the daily sweep does in one institute. */
+export interface ExportSweepPlan {
+  /** READY past their 7 days: delete the file, then mark EXPIRED. */
+  due: string[];
+  /** Files on the volume of no live export (expired, failed, superseded, a crash's): delete. */
+  orphans: string[];
+  /** QUEUED exports: make sure their job exists. */
+  queued: string[];
+  /** Whether any export is still QUEUED or RUNNING (else the institute leaves the open set). */
+  open: boolean;
+}
 
 /**
  * An institute's full export (institute exit X1, docs/exit.md): the owner starts it (password
- * again, once a day), the worker writes it, the owner downloads it through one-time links for
- * EXPORT_DAYS. Request methods run in the request transaction; the job and download methods in
- * TenantJobRunner's.
+ * again, once a day), the worker writes it, the owner downloads it through one-time links (the
+ * password again) for EXPORT_DAYS. Request methods run in the request transaction; the job and
+ * download methods in TenantJobRunner's.
  */
 @Injectable()
 export class InstituteExportService {
@@ -49,6 +74,7 @@ export class InstituteExportService {
     private readonly auth: AuthService,
     private readonly clock: Clock,
     private readonly files: ExportFiles,
+    private readonly jobs: TenantJobRunner,
     @InjectQueue(EXPORTS_QUEUE) private readonly queue: Queue<ExportJobData>,
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
@@ -66,19 +92,44 @@ export class InstituteExportService {
     return row!.today;
   }
 
-  /** Exports lost on the way (a crash, a lost job) fail as STALE, so a new one can start. */
+  private lock(exportId: string) {
+    return this.db.tx
+      .$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('institute-export:' || ${exportId}, 0))`;
+  }
+
+  /**
+   * Exports lost on the way fail as STALE, so a new one can start (and the loss costs no try): a
+   * QUEUED one after 6 hours, a RUNNING one after 35 minutes (its transaction stops at 30: a
+   * worker restart lost it). Each is checked again under the export's lock.
+   */
   async failStale(): Promise<void> {
-    const before = new Date(this.clock.now().getTime() - EXPORT_STALE_MS);
-    const stale = await this.db.tx.instituteExport.findMany({
-      where: {
-        OR: [
-          { status: 'QUEUED', requestedAt: { lt: before } },
-          { status: 'RUNNING', startedAt: { lt: before } },
-        ],
-      },
+    const now = this.clock.now().getTime();
+    const queuedBefore = new Date(now - EXPORT_QUEUED_STALE_MS);
+    const runningBefore = new Date(now - EXPORT_RUNNING_STALE_MS);
+    const where = {
+      OR: [
+        { status: 'QUEUED' as const, requestedAt: { lt: queuedBefore } },
+        { status: 'RUNNING' as const, startedAt: { lt: runningBefore } },
+      ],
+    };
+    const stale = await this.db.tx.instituteExport.findMany({ where, select: { id: true } });
+    for (const s of stale) {
+      await this.lock(s.id);
+      const still = await this.db.tx.instituteExport.findFirst({
+        where: { id: s.id, ...where },
+        select: { id: true },
+      });
+      if (still) await this.fail(s.id, 'STALE');
+    }
+  }
+
+  /** Ready exports written with another EXPORT_FILES_KEY can never be served: KEY_ROTATED. */
+  private async failRotated(): Promise<void> {
+    const rotated = await this.db.tx.instituteExport.findMany({
+      where: { status: 'READY', keyId: { not: this.files.keys.id } },
       select: { id: true },
     });
-    for (const s of stale) await this.fail(s.id, 'STALE');
+    for (const r of rotated) await this.failReady(r.id, 'KEY_ROTATED');
   }
 
   private async block(today: string): Promise<InstituteExportBlock> {
@@ -86,11 +137,15 @@ export class InstituteExportService {
       where: {
         OR: [{ status: { in: ['QUEUED', 'RUNNING'] } }, { requestedOn: new Date(today) }],
       },
-      select: { status: true, requestedOn: true },
+      select: { status: true, requestedOn: true, failure: true },
     });
     if (rows.some((r) => r.status === 'QUEUED' || r.status === 'RUNNING')) return 'IN_PROGRESS';
-    const todays = rows.filter((r) => r.requestedOn.toISOString().slice(0, 10) === today);
-    if (todays.some((r) => r.status !== 'FAILED') || todays.length >= EXPORT_TRIES_PER_DAY) {
+    const tries = rows.filter(
+      (r) =>
+        r.requestedOn.toISOString().slice(0, 10) === today &&
+        !(r.failure && EXPORT_FREE_FAILURES.includes(r.failure)),
+    );
+    if (tries.some((r) => r.status !== 'FAILED') || tries.length >= EXPORT_TRIES_PER_DAY) {
       return 'DAILY_LIMIT';
     }
     return null;
@@ -105,20 +160,60 @@ export class InstituteExportService {
   private async summaries(rows: Row[]): Promise<InstituteExportSummary[]> {
     const names = await staffNames(
       this.db.tx,
-      rows.map((r) => r.requestedById).filter((id): id is string => !!id),
+      rows
+        .flatMap((r) => [r.requestedById, r.lastDownloadedById])
+        .filter((id): id is string => !!id),
     );
     const now = this.clock.now();
     return rows.map((r) => toSummary(r, names, now));
   }
 
+  /**
+   * The owner's password again (decision X-C; also for every link, should-fix 6 of review round
+   * 1). A wrong one is audited in the institute in a transaction of its own (the request's rolls
+   * back with the 422), never with the password.
+   */
+  private async reauthenticate(password: string, step: 'start' | 'link'): Promise<void> {
+    const { tenantId, userId } = this.me;
+    const check = await this.auth.verifyOwnPassword(userId, password);
+    if (check === 'NOT_SET') {
+      throw apiError(409, 'PASSWORD_NOT_SET', 'Set a password first (your account menu)');
+    }
+    if (check === 'WRONG') {
+      await this.jobs.run(
+        tenantId,
+        () =>
+          this.audit.record({
+            entity: 'institute_export_password',
+            entityId: userId,
+            action: 'UPDATE',
+            newValues: { result: 'WRONG', step },
+          }),
+        { actorUserId: userId },
+      );
+      throw apiError(422, 'PASSWORD_WRONG', 'The password is not right');
+    }
+  }
+
   // ─────────────────────────── The owner's routes ───────────────────────────
 
   async list(): Promise<InstituteExportList> {
+    const { tenantId } = this.me;
     await this.failStale();
+    await this.failRotated();
     const rows = await this.db.tx.instituteExport.findMany({
       orderBy: { requestedAt: 'desc' },
       take: 10,
     });
+    // A QUEUED export whose job was lost (Redis failed after the commit) gets it again.
+    const waiting = rows.filter(
+      (r) =>
+        r.status === 'QUEUED' &&
+        r.requestedAt.getTime() < this.clock.now().getTime() - EXPORT_REQUEUE_AFTER_MS,
+    );
+    for (const w of waiting) {
+      await this.context.afterCommit(() => this.ensureQueued({ tenantId, exportId: w.id }));
+    }
     const blocked = await this.block(await this.today());
     return {
       exports: await this.summaries(rows),
@@ -137,11 +232,9 @@ export class InstituteExportService {
     if (blocked === 'DAILY_LIMIT') {
       throw apiError(409, 'EXPORT_DAILY_LIMIT', 'One export a day: try again tomorrow');
     }
-    const check = await this.auth.verifyOwnPassword(userId, password);
-    if (check === 'NOT_SET') {
-      throw apiError(409, 'PASSWORD_NOT_SET', 'Set a password first (your account menu)');
-    }
-    if (check === 'WRONG') throw apiError(422, 'PASSWORD_WRONG', 'The password is not right');
+    await this.reauthenticate(password, 'start');
+    // Before the row is stored, so the daily sweep finds it even if its job is lost.
+    await this.track(tenantId);
     let row: Row;
     try {
       row = await this.db.tx.instituteExport.create({
@@ -164,24 +257,51 @@ export class InstituteExportService {
     return summary!;
   }
 
+  /** The institute has an export in progress (the sweep's set; see EXPORT_OPEN_TENANTS_KEY). */
+  async track(tenantId: string): Promise<void> {
+    await this.redis.sadd(EXPORT_OPEN_TENANTS_KEY, tenantId);
+  }
+
+  async untrack(tenantId: string): Promise<void> {
+    await this.redis.srem(EXPORT_OPEN_TENANTS_KEY, tenantId);
+  }
+
+  async openTenants(): Promise<string[]> {
+    return this.redis.smembers(EXPORT_OPEN_TENANTS_KEY);
+  }
+
   /** Queues the job (also for a platform admin's request, after its function committed). */
   async enqueue(data: ExportJobData): Promise<void> {
     await this.queue.add(EXPORT_RUN_JOB, data, {
-      jobId: `export-${data.exportId}`,
+      jobId: jobIdOf(data.exportId),
       attempts: 1,
       removeOnComplete: true,
       removeOnFail: 100,
     });
   }
 
-  /** A one-time link of EXPORT_LINK_SECONDS for a ready export; the download is what is audited. */
-  async link(id: string): Promise<InstituteExportLink> {
+  /**
+   * The export's job exists (one id per export, so this is idempotent): a finished or failed job
+   * of that id is removed first, a live one is left alone.
+   */
+  async ensureQueued(data: ExportJobData): Promise<void> {
+    const old = await this.queue.getJob(jobIdOf(data.exportId));
+    if (old) {
+      if (LIVE_JOB_STATES.has(await old.getState())) return;
+      await old.remove();
+    }
+    await this.enqueue(data);
+  }
+
+  /** A one-time link of EXPORT_LINK_SECONDS for a ready export, after the password again. */
+  async link(id: string, password: string): Promise<InstituteExportLink> {
     const { tenantId, userId } = this.me;
     const row = await this.db.tx.instituteExport.findUnique({ where: { id } });
     if (!row) throw apiError(404, 'NOT_FOUND', 'No such export');
-    if (!isDownloadable(row, this.clock.now())) {
+    if (!isDownloadable(row, this.clock.now()) || row.keyId !== this.files.keys.id) {
       throw apiError(409, 'EXPORT_NOT_READY', 'This export cannot be downloaded');
     }
+    await this.reauthenticate(password, 'link');
     const expiresAt = Math.floor(this.clock.now().getTime() / 1000) + EXPORT_LINK_SECONDS;
     const { token } = signExportLink(this.files.keys, {
       tenantId,
@@ -197,10 +317,14 @@ export class InstituteExportService {
 
   // ─────────────────────────── The download (in TenantJobRunner, as the link's person) ───────────────────────────
 
+  private linkKey(claims: ExportLinkClaims): string {
+    return `export-link:${claims.nonce}`;
+  }
+
   /** Spends a link's nonce: true the first time only. */
   async spendLink(claims: ExportLinkClaims): Promise<boolean> {
     const set = await this.redis.set(
-      `export-link:${claims.nonce}`,
+      this.linkKey(claims),
       '1',
       'EX',
       EXPORT_LINK_SECONDS + 60,
@@ -209,12 +333,19 @@ export class InstituteExportService {
     return set === 'OK';
   }
 
+  /** Whether a link was already used (a HEAD probe looks without spending it). */
+  async linkSpent(claims: ExportLinkClaims): Promise<boolean> {
+    return (await this.redis.exists(this.linkKey(claims))) === 1;
+  }
+
   /**
-   * The link's person is still an active OWNER of an open institute, and the export is ready:
-   * counts the download and audits it. Null when any of it fails (one answer, 404).
+   * The link's person is still an active OWNER of an open institute, and the export is ready
+   * with this key's file. `count`: count the download and audit it (GET); a HEAD only looks.
+   * Null when any of it fails (one answer, 404).
    */
   async claimDownload(
     claims: ExportLinkClaims,
+    opts: { count: boolean },
   ): Promise<{ sizeBytes: number; fileName: string } | null> {
     const tx = this.db.tx;
     const [tenant, owner, row] = await Promise.all([
@@ -227,38 +358,68 @@ export class InstituteExportService {
     ]);
     const now = this.clock.now();
     if (!tenant || !['ACTIVE', 'TRIAL'].includes(tenant.status) || !owner || !row) return null;
-    if (!isDownloadable(row, now)) return null;
-    await tx.instituteExport.update({
-      where: { id: row.id },
-      data: { downloadCount: { increment: 1 }, lastDownloadedAt: now },
+    if (!isDownloadable(row, now) || row.keyId !== this.files.keys.id) return null;
+    if (opts.count) {
+      await tx.instituteExport.update({
+        where: { id: row.id },
+        data: {
+          downloadCount: { increment: 1 },
+          lastDownloadedAt: now,
+          lastDownloadedById: claims.userId,
+        },
+        select: { id: true },
+      });
+      await this.audit.record({
+        entity: 'institute_export',
+        entityId: row.id,
+        action: 'UPDATE',
+        oldValues: { downloadCount: row.downloadCount },
+        newValues: { downloaded: true, downloadCount: row.downloadCount + 1 },
+      });
+    }
+    const day = row.finishedAt!.toISOString().slice(0, 10);
+    return { sizeBytes: Number(row.sizeBytes), fileName: `jantrik-${tenant.slug}-${day}.zip` };
+  }
+
+  /**
+   * A ready export whose file cannot be served any more fails, so the owner can start again:
+   * KEY_ROTATED (written with another EXPORT_FILES_KEY), FILE_LOST (gone or damaged).
+   */
+  async failReady(exportId: string, code: 'KEY_ROTATED' | 'FILE_LOST'): Promise<void> {
+    await this.lock(exportId);
+    const row = await this.db.tx.instituteExport.findUnique({
+      where: { id: exportId },
+      select: { status: true },
+    });
+    if (row?.status !== 'READY') return;
+    await this.db.tx.instituteExport.update({
+      where: { id: exportId },
+      data: { status: 'FAILED', failure: code },
       select: { id: true },
     });
     await this.audit.record({
       entity: 'institute_export',
-      entityId: row.id,
+      entityId: exportId,
       action: 'UPDATE',
-      oldValues: { downloadCount: row.downloadCount },
-      newValues: { downloaded: true, downloadCount: row.downloadCount + 1 },
+      oldValues: { status: 'READY' },
+      newValues: { status: 'FAILED', failure: code },
     });
-    const day = row.finishedAt!.toISOString().slice(0, 10);
-    return { sizeBytes: Number(row.sizeBytes), fileName: `jantrik-${tenant.slug}-${day}.zip` };
   }
 
   // ─────────────────────────── The job's steps (in TenantJobRunner) ───────────────────────────
 
   /**
-   * Takes a queued export (or a running one again, after a crash): RUNNING, started now. Null
-   * when it is not to run (finished, failed, or not found).
+   * Takes a queued export (or a running one again, once its run cannot still be alive): RUNNING,
+   * started now. Null when it is not to run (finished, failed, still running, or not found).
    */
   async claim(
     exportId: string,
   ): Promise<{ requestedById: string | null; byPlatform: boolean } | null> {
     const tx = this.db.tx;
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('institute-export:' || ${exportId}, 0))`;
+    await this.lock(exportId);
     const row = await tx.instituteExport.findUnique({ where: { id: exportId } });
     if (!row || (row.status !== 'QUEUED' && row.status !== 'RUNNING')) return null;
-    // A RUNNING export is taken again only once its run cannot still be alive (a crash).
-    const alive = new Date(this.clock.now().getTime() - EXPORT_TX_TIMEOUT_MS - 5 * 60_000);
+    const alive = new Date(this.clock.now().getTime() - EXPORT_RUNNING_STALE_MS);
     if (row.status === 'RUNNING' && row.startedAt && row.startedAt > alive) return null;
     await tx.instituteExport.update({
       where: { id: exportId },
@@ -271,10 +432,15 @@ export class InstituteExportService {
     };
   }
 
+  /**
+   * READY, with the file's facts and its key's fingerprint. The institute keeps one ready export
+   * (should-fix 10): an older ready one expires now, and the ids of those whose files are to go
+   * are returned (the processor deletes them after commit; the sweep deletes any left).
+   */
   async ready(
     exportId: string,
     facts: { bytes: number; sha256: string; fileCount: number; rowCount: number },
-  ): Promise<void> {
+  ): Promise<string[]> {
     const now = this.clock.now();
     await this.db.tx.instituteExport.update({
       where: { id: exportId },
@@ -286,6 +452,7 @@ export class InstituteExportService {
         sha256: facts.sha256,
         fileCount: facts.fileCount,
         rowCount: BigInt(facts.rowCount),
+        keyId: this.files.keys.id,
       },
       select: { id: true },
     });
@@ -302,6 +469,30 @@ export class InstituteExportService {
         rowCount: facts.rowCount,
       },
     });
+    const older = await this.db.tx.instituteExport.findMany({
+      where: { status: 'READY', id: { not: exportId } },
+      select: { id: true },
+    });
+    for (const o of older) {
+      await this.db.tx.instituteExport.update({
+        where: { id: o.id },
+        data: { status: 'EXPIRED' },
+        select: { id: true },
+      });
+      await this.audit.record({
+        entity: 'institute_export',
+        entityId: o.id,
+        action: 'UPDATE',
+        oldValues: { status: 'READY' },
+        newValues: {
+          status: 'EXPIRED',
+          reason: 'SUPERSEDED',
+          supersededBy: exportId,
+          fileDeletion: 'scheduled',
+        },
+      });
+    }
+    return older.map((o) => o.id);
   }
 
   async fail(exportId: string, code: string): Promise<void> {
@@ -324,37 +515,54 @@ export class InstituteExportService {
     });
   }
 
-  /**
-   * The daily sweep, for one institute: ready exports past their time become EXPIRED, lost ones
-   * fail. Returns the ids whose files may go (every export of the institute but a live one).
-   */
-  async expire(fileIds: string[]): Promise<string[]> {
+  // ─────────────────────────── The daily sweep (in TenantJobRunner) ───────────────────────────
+
+  /** What the sweep does in this institute, given the export ids that have a file on the volume. */
+  async sweepPlan(fileIds: string[]): Promise<ExportSweepPlan> {
     await this.failStale();
+    await this.failRotated();
     const now = this.clock.now();
-    const due = await this.db.tx.instituteExport.findMany({
-      where: { status: 'READY', expiresAt: { lte: now } },
+    const rows = await this.db.tx.instituteExport.findMany({
+      where: {
+        OR: [{ id: { in: fileIds } }, { status: { in: ['QUEUED', 'RUNNING', 'READY'] } }],
+      },
+      select: { id: true, status: true, expiresAt: true },
+    });
+    const due = rows
+      .filter((r) => r.status === 'READY' && r.expiresAt !== null && r.expiresAt <= now)
+      .map((r) => r.id);
+    const live = new Set(
+      rows
+        .filter((r) => r.status === 'QUEUED' || r.status === 'RUNNING' || r.status === 'READY')
+        .map((r) => r.id),
+    );
+    return {
+      due,
+      orphans: fileIds.filter((id) => !live.has(id)),
+      queued: rows.filter((r) => r.status === 'QUEUED').map((r) => r.id),
+      open: rows.some((r) => r.status === 'QUEUED' || r.status === 'RUNNING'),
+    };
+  }
+
+  /** After its file was deleted: EXPIRED, audited as deleted. */
+  async markExpired(exportId: string): Promise<void> {
+    const row = await this.db.tx.instituteExport.findUnique({
+      where: { id: exportId },
+      select: { status: true },
+    });
+    if (row?.status !== 'READY') return;
+    await this.db.tx.instituteExport.update({
+      where: { id: exportId },
+      data: { status: 'EXPIRED' },
       select: { id: true },
     });
-    for (const d of due) {
-      await this.db.tx.instituteExport.update({
-        where: { id: d.id },
-        data: { status: 'EXPIRED' },
-        select: { id: true },
-      });
-      await this.audit.record({
-        entity: 'institute_export',
-        entityId: d.id,
-        action: 'UPDATE',
-        oldValues: { status: 'READY' },
-        newValues: { status: 'EXPIRED', fileDeleted: true },
-      });
-    }
-    const live = await this.db.tx.instituteExport.findMany({
-      where: { id: { in: fileIds }, status: { in: ['QUEUED', 'RUNNING', 'READY'] } },
-      select: { id: true },
+    await this.audit.record({
+      entity: 'institute_export',
+      entityId: exportId,
+      action: 'UPDATE',
+      oldValues: { status: 'READY' },
+      newValues: { status: 'EXPIRED', fileDeleted: true },
     });
-    const keep = new Set(live.map((l) => l.id));
-    return fileIds.filter((id) => !keep.has(id));
   }
 }
 
@@ -385,6 +593,9 @@ function toSummary(
     failure: r.failure,
     downloadCount: r.downloadCount,
     lastDownloadedAt: iso(r.lastDownloadedAt),
+    lastDownloadedBy: r.lastDownloadedById
+      ? { userId: r.lastDownloadedById, name: names.get(r.lastDownloadedById)?.name ?? null }
+      : null,
     downloadable: isDownloadable(r, now),
   };
 }

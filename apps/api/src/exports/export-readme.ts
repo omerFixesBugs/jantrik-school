@@ -1,4 +1,4 @@
-import { EXPORT_DAYS } from '@jantrik/shared';
+import { EXPORT_DAYS, EXPORT_LINK_SECONDS, toBanglaDigits } from '@jantrik/shared';
 import { FILE_STORE_TABLE, type ExportInstitute, type ManifestFile } from './export-writer.js';
 
 // The export's README.md, in Bangla and English (docs/exit.md → Format, decision X-D): what each
@@ -53,7 +53,7 @@ export function exportReadme(input: {
     '- `manifest.json`: প্রতিটি ফাইলের সারির সংখ্যা ও SHA-256, ফাইলটি অক্ষত কিনা মিলিয়ে দেখার জন্য।',
     "- যে লেখা =, +, -, @ দিয়ে শুরু এবং সংখ্যা বা ফোন নম্বর নয়, তার আগে একটি `'` যোগ করা হয়েছে, যাতে স্প্রেডশিট সেটিকে সূত্র হিসেবে না চালায়।",
     '- যা নেই: পাসওয়ার্ড, লগইন কোড ও সেশন, পেমেন্ট গেটওয়ের গোপন তথ্য, জন্ত্রিকের নিজস্ব চাবি। নিচের তালিকায় কারণসহ।',
-    `- ডাউনলোডের লিংক তৈরি হওয়ার পর ${EXPORT_DAYS} দিন থাকে; তারপর ফাইলটি জন্ত্রিক থেকে মুছে যায়। ফাইলটি নিরাপদ জায়গায় রাখুন: এতে শিক্ষার্থী ও অভিভাবকদের ব্যক্তিগত তথ্য আছে।`,
+    `- এক্সপোর্টটি তৈরি হওয়ার পর ${toBanglaDigits(String(EXPORT_DAYS))} দিন ডাউনলোড করা যায়; তারপর ফাইলটি জন্ত্রিক থেকে মুছে যায়। প্রতিটি ডাউনলোডের লিংক ${toBanglaDigits(String(EXPORT_LINK_SECONDS / 60))} মিনিট থাকে এবং একবারই কাজ করে। ফাইলটি নিরাপদ জায়গায় রাখুন: এতে শিক্ষার্থী ও অভিভাবকদের ব্যক্তিগত তথ্য আছে।`,
     '',
     '## English',
     '',
@@ -68,7 +68,7 @@ export function exportReadme(input: {
     '- `manifest.json`: every file’s row count and SHA-256, to check nothing changed.',
     "- A text that starts with =, +, -, @ and is not a number or a phone number has a `'` in front, so a spreadsheet does not run it as a formula.",
     '- Not included: passwords, sign-in codes and sessions, the payment gateway’s secrets, Jantrik’s own keys. The list below gives the reasons. People’s global accounts (their login name and email) are not part of an institute’s data: staff, guardians and students are here as the institute recorded them.',
-    `- The download stays available for ${EXPORT_DAYS} days after the export is ready, then Jantrik deletes the file. Keep it somewhere safe: it holds students’ and guardians’ personal data.`,
+    `- The export can be downloaded for ${EXPORT_DAYS} days after it is ready, then Jantrik deletes the file. Each download link lasts ${EXPORT_LINK_SECONDS / 60} minutes and works once. Keep it somewhere safe: it holds students’ and guardians’ personal data.`,
     '',
     '## Files / ফাইল',
     '',

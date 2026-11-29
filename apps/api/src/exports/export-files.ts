@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Injectable } from '@nestjs/common';
@@ -11,10 +11,26 @@ export const EXPORT_RUN_JOB = 'run';
 export const EXPORT_SWEEP_JOB = 'expire-exports';
 /** The snapshot transaction's limit (docs/exit.md → Size; to be measured in X1.5). */
 export const EXPORT_TX_TIMEOUT_MS = 30 * 60_000;
-/** A QUEUED or RUNNING export older than this was lost (a crash, a lost job): it fails as STALE. */
-export const EXPORT_STALE_MS = 6 * 3600_000;
+/** A QUEUED export older than this was lost (its job too, and the sweep could not queue it). */
+export const EXPORT_QUEUED_STALE_MS = 6 * 3600_000;
+/**
+ * A RUNNING export older than this cannot still be running (its transaction stops at 30 minutes):
+ * a worker restart lost it. It fails as STALE (review round 1 of #58, should-fix 4).
+ */
+export const EXPORT_RUNNING_STALE_MS = EXPORT_TX_TIMEOUT_MS + 5 * 60_000;
+/** A QUEUED export with no live job for this long gets its job again (should-fix 5). */
+export const EXPORT_REQUEUE_AFTER_MS = 2 * 60_000;
 /** Exports a day per institute, failed ones included (only one may succeed, decision X-C). */
 export const EXPORT_TRIES_PER_DAY = 3;
+/** Failures that are not the institute's doing (a restart, a key change, a lost volume): no try used. */
+export const EXPORT_FREE_FAILURES = ['STALE', 'KEY_ROTATED', 'FILE_LOST'];
+/** An export does not start with less free space on the volume (must-fix 1): FAILED DISK_FULL. */
+export const EXPORT_MIN_FREE_BYTES = 1024 ** 3;
+/**
+ * The institutes with an export QUEUED or RUNNING (a Redis set, added before the row is stored):
+ * the daily sweep visits them besides the folders on the volume, so a lost job is queued again.
+ */
+export const EXPORT_OPEN_TENANTS_KEY = 'exports:open-tenants';
 
 export interface ExportJobData {
   tenantId: string;
@@ -56,6 +72,13 @@ export class ExportFiles {
 
   partPath(tenantId: string, exportId: string): string {
     return `${this.filePath(tenantId, exportId)}.part`;
+  }
+
+  /** Free bytes on the export volume (for an unprivileged user). */
+  async freeBytes(): Promise<number> {
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    const s = await statfs(this.dir);
+    return Number(s.bavail) * Number(s.bsize);
   }
 
   async prepare(tenantId: string): Promise<void> {

@@ -52,9 +52,16 @@ test.describe('the institute export on a phone', () => {
     const sha = (await ready.locator('code').innerText()).trim();
     expect(sha).toMatch(/^[0-9a-f]{64}$/);
 
+    // Every download asks the password again (review round 1 of #58).
+    await ready.getByTestId('export-download').tap();
+    const dialog = page.getByTestId('export-download-dialog');
+    await dialog.getByLabel('আপনার পাসওয়ার্ড').fill('not-the-password-0');
+    await dialog.getByRole('button', { name: 'ডাউনলোড' }).tap();
+    await expect(dialog.getByTestId('export-download-problem')).toContainText('পাসওয়ার্ড মেলেনি।');
+    await dialog.getByLabel('আপনার পাসওয়ার্ড').fill(DEMO.password);
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      ready.getByTestId('export-download').tap(),
+      dialog.getByRole('button', { name: 'ডাউনলোড' }).tap(),
     ]);
     expect(download.suggestedFilename()).toMatch(/^jantrik-alo-[a-z0-9-]*-\d{4}-\d{2}-\d{2}\.zip$/);
     const file = await readFile((await download.path())!);

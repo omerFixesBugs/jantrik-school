@@ -229,6 +229,8 @@ export class PlatformInstitutesService {
    * only: the platform never downloads it. Queued after the platform transaction commits.
    */
   async requestExport(id: string, reason: string, ip: string): Promise<PlatformInstituteExport[]> {
+    // Before the row is stored, so the daily sweep finds it even if its job is lost.
+    await this.exports.track(id);
     const [row] = await this.db.tx.$queryRaw<{ id: string }[]>`
       SELECT platform_request_institute_export(${id}::uuid, ${reason}, ${ip})::text AS id`.catch(
       platformDbError,

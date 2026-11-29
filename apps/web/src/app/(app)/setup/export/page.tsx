@@ -15,7 +15,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useId, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { SectionCard } from '@/components/form-kit';
-import { SetupPage } from '@/components/setup/setup-kit';
+import { FormDialog, SetupPage } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -35,6 +35,9 @@ import { useErrorMessage, useMeContext } from '@/lib/hooks';
  */
 
 const PATH = '/institute/exports';
+
+/** Failures that were not the institute's doing: a new export may start at once. */
+const FREE_FAILURES = new Set(['STALE', 'KEY_ROTATED', 'FILE_LOST']);
 
 const STATUS_VARIANT = {
   QUEUED: 'info',
@@ -102,12 +105,40 @@ function Exports() {
     },
   });
 
+  // A download asks the password again (review round 1 of #58), then a one-time link.
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [linkPassword, setLinkPassword] = useState('');
+  const [linkProblem, setLinkProblem] = useState<string | null>(null);
+  const linkPasswordId = useId();
   const download = useMutation({
-    mutationFn: (id: string) =>
-      client.api<InstituteExportLink>(`${PATH}/${id}/link`, { method: 'POST' }),
+    mutationFn: async (id: string) => {
+      const link = await client.api<InstituteExportLink>(`${PATH}/${id}/link`, {
+        method: 'POST',
+        json: { password: linkPassword },
+      });
+      const url = new URL(link.path, API_URL).href;
+      // Looked at first (HEAD spends nothing): a link that cannot be used never leaves the page
+      // for the API's bare error.
+      const probe = await fetch(url, { method: 'HEAD' }).catch(() => null);
+      if (!probe?.ok) throw new Error(probe?.status === 410 ? 'UNREADABLE' : 'LINK');
+      return url;
+    },
     // A plain navigation: the browser saves the file itself, so a large one never sits in memory.
-    onSuccess: (link) => window.location.assign(new URL(link.path, API_URL).href),
-    onError: (error) => toast.error(describe(error)),
+    onSuccess: (url) => {
+      setDownloading(null);
+      setLinkPassword('');
+      setLinkProblem(null);
+      window.location.assign(url);
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
+    onError: (error) => {
+      const code = error instanceof ApiError ? error.code : (error as Error).message;
+      if (code === 'PASSWORD_WRONG') setLinkProblem(t('passwordWrong'));
+      else if (code === 'UNREADABLE') setLinkProblem(t('unreadable'));
+      else if (code === 'LINK') setLinkProblem(t('linkFailed'));
+      else setLinkProblem(describe(error));
+      if (code === 'UNREADABLE') void queryClient.invalidateQueries({ queryKey: key });
+    },
   });
 
   const submit = (e: FormEvent) => {
@@ -224,8 +255,21 @@ function Exports() {
                       })}
                     </span>
                   )}
+                  {e.lastDownloadedAt && (
+                    <span
+                      className="text-muted-foreground text-sm"
+                      data-testid="export-last-download"
+                    >
+                      {t('lastDownload', {
+                        name: e.lastDownloadedBy?.name ?? '—',
+                        when: when(e.lastDownloadedAt),
+                      })}
+                    </span>
+                  )}
                   {e.status === 'FAILED' && (
-                    <span className="text-destructive text-sm">{t('failed')}</span>
+                    <span className="text-destructive text-sm">
+                      {e.failure && FREE_FAILURES.has(e.failure) ? t('failedFree') : t('failed')}
+                    </span>
                   )}
                   {e.sha256 && e.status === 'READY' && (
                     <span className="text-muted-foreground flex min-w-0 items-start gap-1 text-xs">
@@ -242,7 +286,10 @@ function Exports() {
                 {e.downloadable && (
                   <Button
                     variant="outline"
-                    onClick={() => download.mutate(e.id)}
+                    onClick={() => {
+                      setLinkProblem(null);
+                      setDownloading(e.id);
+                    }}
                     disabled={download.isPending}
                     data-testid="export-download"
                   >
@@ -255,6 +302,35 @@ function Exports() {
           </ul>
         )}
       </SectionCard>
+      <FormDialog
+        open={downloading !== null}
+        onOpenChange={(open) => !open && setDownloading(null)}
+        title={t('downloadTitle')}
+        description={t('downloadHint')}
+        submitLabel={download.isPending ? t('starting') : t('download')}
+        pending={download.isPending}
+        onSubmit={() => {
+          if (downloading && linkPassword) download.mutate(downloading);
+        }}
+        testId="export-download-dialog"
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={linkPasswordId}>{t('password')}</Label>
+          <Input
+            id={linkPasswordId}
+            type="password"
+            autoComplete="current-password"
+            value={linkPassword}
+            onChange={(e) => setLinkPassword(e.target.value)}
+            required
+          />
+        </div>
+        {linkProblem && (
+          <Alert variant="destructive" data-testid="export-download-problem">
+            <AlertDescription>{linkProblem}</AlertDescription>
+          </Alert>
+        )}
+      </FormDialog>
     </div>
   );
 }

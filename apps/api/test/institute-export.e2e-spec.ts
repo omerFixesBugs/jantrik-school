@@ -74,8 +74,13 @@ describe('the institute export', () => {
     );
   const download = (path: string) => http(h).get(path).buffer(true).parse(binary);
   const linkFor = async (token: string, id: string) =>
-    (await http(h).post(`/institute/exports/${id}/link`).set(bearer(token)).expect(200))
-      .body as InstituteExportLink;
+    (
+      await http(h)
+        .post(`/institute/exports/${id}/link`)
+        .set(bearer(token))
+        .send({ password: PASSWORD })
+        .expect(200)
+    ).body as InstituteExportLink;
 
   const ownerOf = async (s: School, password?: string) => {
     const m = await addMember(h, s.tenantId, {
@@ -383,7 +388,11 @@ describe('the institute export', () => {
 
   it('another institute’s owner, a demoted owner and a link past its time get nothing', async () => {
     // Another institute's owner cannot see or link A's export.
-    await http(h).post(`/institute/exports/${ready.id}/link`).set(bearer(ownerB.token)).expect(404);
+    await http(h)
+      .post(`/institute/exports/${ready.id}/link`)
+      .set(bearer(ownerB.token))
+      .send({ password: PASSWORD })
+      .expect(404);
     expect((await list(ownerB.token)).exports).toEqual([]);
     // A link of a person no longer an owner.
     const link = await linkFor(ownerA.token, ready.id);
@@ -465,7 +474,11 @@ describe('the institute export', () => {
     clock.advance(8 * DAY);
     const row = (await list(ownerA.token)).exports.find((e) => e.id === ready.id)!;
     expect(row).toMatchObject({ status: 'EXPIRED', downloadable: false });
-    await http(h).post(`/institute/exports/${ready.id}/link`).set(bearer(ownerA.token)).expect(409);
+    await http(h)
+      .post(`/institute/exports/${ready.id}/link`)
+      .set(bearer(ownerA.token))
+      .send({ password: PASSWORD })
+      .expect(409);
     await h.app.get(InstituteExportProcessor).sweep();
     await expect(stat(files.filePath(a.tenantId, ready.id))).rejects.toThrow(/ENOENT/);
     const stored = await withTenant(h.prisma, a.tenantId, (tx) =>
