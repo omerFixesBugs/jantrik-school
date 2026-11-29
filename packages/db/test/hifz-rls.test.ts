@@ -260,4 +260,83 @@ describe('Hifz RLS', () => {
     await expect(add({ para: 22 })).rejects.toThrow(/Unique constraint/i);
     await add({ para: 23, state: 'NOT_STARTED' });
   });
+
+  it('the state set by hand: its date exactly when MEMORIZED, never beside a completing sabaq (review 1)', async () => {
+    const add = (data: Record<string, unknown>) =>
+      withTenant(app, a.tenantId, (tx) =>
+        tx.$executeRawUnsafe(
+          `INSERT INTO hifz_para_status (id, tenant_id, student_id, para, state, memorized_on,
+             hand_state, hand_memorized_on, completed_by_lesson_id, updated_by_id)
+           VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4::hifz_para_state, $5::date,
+             $6::hifz_para_state, $7::date, $8::uuid, $9::uuid)`,
+          a.tenantId,
+          a.studentId,
+          data['para'],
+          data['state'] ?? 'MEMORIZED',
+          data['memorizedOn'] ?? '2026-02-01',
+          data['handState'] ?? null,
+          data['handMemorizedOn'] ?? null,
+          data['lessonId'] ?? null,
+          a.userId,
+        ),
+      );
+    const lesson = await addLesson(a, { paraFrom: 10, paraTo: 10, completesPara: true });
+    for (const [name, data] of [
+      ['memorised by hand without its date', { para: 10, handState: 'MEMORIZED' }],
+      [
+        'a hand date when not memorised by hand',
+        { para: 11, handState: 'IN_PROGRESS', handMemorizedOn: '2026-01-01' },
+      ],
+      ['a hand date with no hand state', { para: 12, handMemorizedOn: '2026-01-01' }],
+      [
+        'memorised by hand and by a sabaq',
+        { para: 13, handState: 'MEMORIZED', handMemorizedOn: '2026-01-01', lessonId: lesson.id },
+      ],
+    ] as const) {
+      await expect(add(data), name).rejects.toThrow(/check constraint/i);
+    }
+    await add({ para: 14, handState: 'MEMORIZED', handMemorizedOn: '2026-01-01' });
+    await add({ para: 15, handState: 'IN_PROGRESS', lessonId: lesson.id });
+  });
+
+  it("a para state names only its own student's sabaq (review 1)", async () => {
+    const other = await withTenant(app, a.tenantId, async (tx) => {
+      const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+      const s = await tx.student.create({
+        data: {
+          tenantId: a.tenantId,
+          studentCode: `H-${randomUUID().slice(0, 6)}`,
+          nameEn: 'Other',
+        },
+      });
+      const section = await tx.section.findUniqueOrThrow({ where: { id: a.sectionId } });
+      await tx.enrolment.create({
+        data: {
+          tenantId: a.tenantId,
+          studentId: s.id,
+          academicYearId: year.id,
+          classLevelId: section.classLevelId,
+          sectionId: a.sectionId,
+          roll: 2,
+        },
+      });
+      return s.id;
+    });
+    const theirs = await addLesson({ ...a, studentId: other }, { completesPara: true });
+    await expect(
+      withTenant(app, a.tenantId, (tx) =>
+        tx.hifzParaStatus.create({
+          data: {
+            tenantId: a.tenantId,
+            studentId: a.studentId,
+            para: 7,
+            state: 'MEMORIZED',
+            memorizedOn: new Date('2026-01-02'),
+            completedByLessonId: theirs.id,
+            updatedById: a.userId,
+          },
+        }),
+      ),
+    ).rejects.toThrow(/foreign key/i);
+  });
 });
