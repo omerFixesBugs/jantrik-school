@@ -483,6 +483,143 @@ describe('donations', () => {
     });
   });
 
+  // Review round 1 of #54 (should-fix 2): a retry is answered from the saved entry only when it is
+  // the same request in every field and from the same person; anything else is
+  // 422 IDEMPOTENCY_MISMATCH, never a silent replay of something else.
+  describe('idempotency: every field and the person', () => {
+    let t: DonationsSchool;
+    let owner: ReturnType<typeof donationsApi>;
+    let acc: ReturnType<typeof donationsApi>;
+    let z: string;
+    let g: string;
+
+    beforeAll(async () => {
+      t = await donationsSchool(h);
+      owner = donationsApi(h, t.tokens.owner);
+      acc = donationsApi(h, t.tokens.accountant);
+      await owner.post('/donations/funds/defaults').expect(201);
+      z = (await owner.fund('Z')).id;
+      g = (await owner.fund('G')).id;
+      await owner.donate(z, 100_000);
+      await owner.donate(g, 100_000);
+    });
+
+    const mismatch = async (res: { status: number; body: { code?: string } }) =>
+      expect([res.status, res.body.code]).toEqual([422, 'IDEMPOTENCY_MISMATCH']);
+
+    it('a donation: another TrxID, donor, note or person is a mismatch; the same is a replay', async () => {
+      const clientRequestId = randomUUID();
+      const body = {
+        fundId: z,
+        amountPaisa: 50_000,
+        method: 'BKASH',
+        reference: 'ABC1234',
+        clientRequestId,
+      };
+      const first = (await acc.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      await mismatch(
+        await acc.post('/donations/receipts', {
+          ...body,
+          reference: 'ABC1235',
+          newDonor: { name: 'নতুন দাতা' },
+        }),
+      );
+      await mismatch(await acc.post('/donations/receipts', { ...body, reference: 'ABC1235' }));
+      await mismatch(await acc.post('/donations/receipts', { ...body, note: 'অন্য নোট' }));
+      await mismatch(
+        await acc.post('/donations/receipts', { ...body, newDonor: { name: 'নতুন দাতা' } }),
+      );
+      // The owner sending the accountant's request id gets no one else's receipt.
+      await mismatch(await owner.post('/donations/receipts', body));
+      const again = (await acc.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      expect(again).toMatchObject({
+        id: first.id,
+        reference: 'ABC1234',
+        donor: null,
+        replayed: true,
+      });
+    });
+
+    it('a donation from a new donor replays only with the same donor details', async () => {
+      const body = {
+        fundId: g,
+        amountPaisa: 2_000,
+        method: 'CASH',
+        newDonor: { name: 'হাজী সাহেব', phone: '01711000888', address: 'হাটহাজারী' },
+        clientRequestId: randomUUID(),
+      };
+      const first = (await acc.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      await mismatch(
+        await acc.post('/donations/receipts', {
+          ...body,
+          newDonor: { ...body.newDonor, name: 'অন্য কেউ' },
+        }),
+      );
+      await mismatch(
+        await acc.post('/donations/receipts', {
+          ...body,
+          newDonor: undefined,
+          donorId: first.donor!.id,
+        }),
+      );
+      const again = (await acc.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      expect(again).toMatchObject({ id: first.id, replayed: true });
+      const donors = await withTenant(h.prisma, t.tenantId, (tx) =>
+        tx.donor.count({ where: { name: 'হাজী সাহেব' } }),
+      );
+      expect(donors).toBe(1);
+    });
+
+    it('a disbursement: another beneficiary, purpose, note or person is a mismatch', async () => {
+      const body = {
+        fundId: z,
+        amountPaisa: 5_000,
+        purpose: 'বই কেনা',
+        studentId: t.studentIds[0],
+        clientRequestId: randomUUID(),
+      };
+      const first = (await owner.post('/donations/disbursements', body).expect(201)).body as {
+        id: string;
+      };
+      await mismatch(
+        await owner.post('/donations/disbursements', {
+          ...body,
+          studentId: null,
+          beneficiaryName: 'অন্য কেউ',
+        }),
+      );
+      await mismatch(
+        await owner.post('/donations/disbursements', { ...body, studentId: t.studentIds[1] }),
+      );
+      await mismatch(await owner.post('/donations/disbursements', { ...body, purpose: 'খাতা' }));
+      await mismatch(await owner.post('/donations/disbursements', { ...body, note: 'নোট' }));
+      await mismatch(await donationsApi(h, t.tokens.admin).post('/donations/disbursements', body));
+      const again = await owner.post('/donations/disbursements', body).expect(201);
+      expect(again.body).toMatchObject({ id: first.id, replayed: true });
+    });
+
+    it('a transfer: another reason, fund or person is a mismatch', async () => {
+      const body = {
+        fromFundId: g,
+        toFundId: z,
+        amountPaisa: 1_000,
+        reason: 'যাকাত তহবিলে সহায়তা',
+        clientRequestId: randomUUID(),
+      };
+      const first = (await owner.post('/donations/transfers', body).expect(201)).body as {
+        id: string;
+      };
+      await mismatch(await owner.post('/donations/transfers', { ...body, reason: 'অন্য কারণ' }));
+      await mismatch(await donationsApi(h, t.tokens.admin).post('/donations/transfers', body));
+      const again = await owner.post('/donations/transfers', body).expect(201);
+      expect(again.body).toMatchObject({ id: first.id, replayed: true });
+    });
+  });
+
   describe('the closing', () => {
     it('per collector, method and fund; a void counts on the day it is made; an accountant sees their own', async () => {
       const t = await donationsSchool(h);
