@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  audienceDay,
   heldOn,
   planStudentDues,
   type DateRange,
@@ -250,6 +251,49 @@ describe('planStudentDues with an audience (BOARDERS)', () => {
     const dues = planStudentDues(plan).filter((d) => d.feeHeadId === 'boarding');
     expect(dues).toHaveLength(6);
     expect(dues.every((d) => d.concessionPaisa === 100000 && d.concessionId === 'k1')).toBe(true);
+  });
+});
+
+describe('the audience day: the 7-day grace never reaches into the next month (review round 1 of #55, item 2)', () => {
+  it('audienceDay is the due date, but never later than the last day of the period’s month', () => {
+    expect(audienceDay('2026-03-19', '2026-03-01')).toBe('2026-03-19');
+    expect(audienceDay('2026-11-04', '2026-10-01')).toBe('2026-10-31');
+    expect(audienceDay('2027-01-04', '2026-12-01')).toBe('2026-12-31');
+    expect(audienceDay('2026-03-04', '2026-02-01')).toBe('2026-02-28');
+  });
+
+  it('admitted 28 Oct, seat and meal plan from 1 Nov: October is not charged (no October day held), November is', () => {
+    const plan = input(
+      {
+        seats: [seat('2026-11-01')],
+        mealPlans: [{ planId: 'full', ranges: [seat('2026-11-01')] }],
+      },
+      { asOf: '2026-11-30' },
+    );
+    plan.student.admittedOn = '2026-10-28';
+    expect(months(plan)).toEqual(['2026-11']);
+    expect(months(plan, 'meals-full')).toEqual(['2026-11']);
+    // The month's ALL head still gets its grace into November, as before.
+    const tuitionOct = planStudentDues(plan).find(
+      (d) => d.feeHeadId === 'tuition' && d.periodKey === '2026-10',
+    );
+    expect(tuitionOct?.dueDate).toBe('2026-11-04');
+  });
+
+  it('admitted 28 Dec with a seat from 1 Jan of the next year: the old year’s December is not charged', () => {
+    const plan = input({ seats: [seat('2027-01-01')] }, { asOf: '2026-12-31' });
+    plan.student.admittedOn = '2026-12-28';
+    expect(months(plan)).toEqual([]);
+  });
+
+  it('admitted 28 Oct with a seat from 28 Oct: October is charged (held on 31 Oct), its due still on 4 Nov', () => {
+    const plan = input({ seats: [seat('2026-10-28')] }, { asOf: '2026-11-30' });
+    plan.student.admittedOn = '2026-10-28';
+    const dues = planStudentDues(plan).filter((d) => d.feeHeadId === 'boarding');
+    expect(dues.map((d) => [d.periodKey, d.dueDate])).toEqual([
+      ['2026-10', '2026-11-04'],
+      ['2026-11', '2026-11-15'],
+    ]);
   });
 });
 
