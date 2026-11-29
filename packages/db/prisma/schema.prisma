@@ -2704,6 +2704,10 @@ model FeeDue {
   cancelledAt        DateTime?           @map("cancelled_at") @db.Timestamptz(3)
   cancelledById      String?             @map("cancelled_by_id") @db.Uuid
   cancelReason       String?             @map("cancel_reason")
+  /// Madrasa pack 2b (review round 1 of #55): cancelled because a seat or a meal plan membership
+  /// no longer held its month (FeeDuesService.cancelUnheldAudienceDues). Such a due does not keep
+  /// its period: a seat that holds the month again makes it again. An admin's cancel does keep it.
+  cancelledUnheld    Boolean             @default(false) @map("cancelled_unheld")
   createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -2722,7 +2726,9 @@ model FeeDue {
   @@unique([tenantId, id])
   /// Composite target for rows that must name the due's own student (allocations, waivers).
   @@unique([tenantId, id, studentId])
-  @@unique([tenantId, studentId, feeHeadId, academicYearId, periodKey])
+  // One live due per student, head, year and period; a due cancelled because a seat ended
+  // (cancelled_unheld) frees its period (review round 1 of #55).
+  @@unique([tenantId, studentId, feeHeadId, academicYearId, periodKey], map: "fee_dues_live_period", where: raw("(NOT cancelled_unheld)"))
   @@unique([tenantId, studentId, feeHeadId], map: "fee_dues_one_time_once", where: raw("period_key = 'ONCE'"))
   @@index([tenantId, academicYearId, status, dueDate])
   @@map("fee_dues")
