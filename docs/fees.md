@@ -246,6 +246,24 @@ Rules of the promotion itself: [promotion.md](promotion.md).
     from the new year's first day; one already there on that head is skipped (P5-N); one ending
     in the new year keeps its end date. The audit row lists the copied student and head pairs.
 
+## Transfer certificates (sprint 1 P9b, S25)
+
+The documents module asks the fees module what a leaving student owes, never the fee tables
+([documents.md](documents.md) → Transfer certificates): `FeeBalanceReader.owedToday(studentId)`
+(`apps/api/src/fees/fee-balance-reader.ts`, exported by `FeesModule`).
+
+- **The ledger's answer:** it takes the fee locks as the counter does (the tenant's shared lock,
+  then the student's) and keeps them to the end of the TC's transaction, generates the dues the
+  student should have by today exactly as the ledger does (a month nobody opened yet still
+  counts), then sums `dueBalance` over the open dues as of today. Null without FEES.
+- **It writes nothing else:** no payment, and no due beyond that generation (tested: the ledger
+  opened afterwards generates nothing more and lists no payment).
+- **The TC's rule (S25, P9-M):** above zero a TC is still allowed, with a reason of 10–500
+  characters kept with the balance in the TC's snapshot and its audit row; a balance different
+  from the one the person saw is `DUES_CHANGED` (as at the counter). Only at zero does the paper
+  say "All dues paid". Leaving with the TC stops new dues (only ACTIVE students get dues); what
+  is owed stays on the ledger and in "Leavers with dues".
+
 ## SMS
 
 Receipts and reminders share the institute's daily SMS cap with absent SMS (one budget; the cap is

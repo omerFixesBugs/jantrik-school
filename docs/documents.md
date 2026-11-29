@@ -66,7 +66,8 @@ a coaching centre's "কোর্স" and "আইডি"). A field without a val
 | `document`  | issue_date (today), valid_until (the academic year's end, P8-L)                                             | all / ID card                                                            |
 | `document`  | serial, verify_code (P9), duplicate_mark (P9)                                                               | registered kinds / leaving papers, marksheet                             |
 
-`tc.*`, `board.*`, `exam.*` and `seat.*` are P9's and refused until then. `resolveText` turns a
+`tc.*` (TC), `board.*` and `testimonial.*` (testimonial) are P9b's (Transfer certificates,
+Testimonials); `exam.*` and `seat.*` are refused until admit cards and marksheets come. `resolveText` turns a
 text's segments into the printed string, for the print page and the designer's preview alike.
 
 ## Presets per institute type
@@ -90,8 +91,9 @@ type (`apps/api/src/documents/no-type-keys.spec.ts` scans every documents folder
   to", the institute's address and phone, the guardian's phone, the seal, the head's signature
   and title.
 - **The TC and testimonial wordings are drafts (P8-P)**, to be checked with the owner and one real
-  school's papers before release; P9's fields (date and reason of leaving, the board result) are
-  blank lines until then. Each institute edits its own copy.
+  school's papers before release; P9b put its fields (date and reason of leaving, the board
+  result) where the blank lines were (Testimonials → The presets stay drafts). Each institute
+  edits its own copy.
 - Coaching centres get no TC or testimonial; madrasa presets (Sprint 2, M1) are new rows in the
   same file.
 
@@ -253,6 +255,112 @@ decided alone: [decisions-pending.md](decisions-pending.md) → Sprint 1, P9a.
   or new cards for everyone, and prints each issued card with its QR; the student page has a
   "Documents" card (OWNER/ADMIN).
 
+## Transfer certificates (sprint 1 P9b)
+
+A transfer certificate (ছাড়পত্র, `TC-2026-0007`) is issued to a leaver through the register,
+with its serial and the verification QR, from the institute's TC template (the school presets are
+drafts, P8-P). Plan: [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md),
+Tasks 10–12 and 15; S25, P9-M, P9-N; what was decided alone: [decisions-pending.md](decisions-pending.md)
+→ Sprint 1, P9b. Admit cards and marksheets (Tasks 13 and 14) are not built yet.
+
+- **Who and when.** OWNER and ADMIN (P9-B), module CORE. A student who has left (graduated,
+  transferred, dropped out, inactive) gets one as they are; a student still ACTIVE leaves in the
+  TC's own transaction (the wizard's first step: status, date, reason, through P5's
+  `StudentAdminService.leave`, audited there). A deactivated student gets none (409
+  `DEACTIVATED`). **One live TC per student** (the register's partial unique index, and the
+  student's row lock before it): a second is 409 `TC_EXISTS {serial}`; corrections are a reissue
+  (`POST /documents/tc/:id/reissue`: the live TC is revoked with the reason given, the corrected one
+  gets a new serial and QR, `reissue_of` links them, the dues are checked again).
+- **The transaction, in order:** the student's row `FOR NO KEY UPDATE` (not `FOR UPDATE`: a fee
+  payment holding the fee locks inserts rows pointing at the student, a key-share check that
+  `FOR UPDATE` would block while the TC waits for those fee locks: a deadlock); a live TC; the
+  template (`KIND_MISMATCH`, `TEMPLATE_ARCHIVED`); the leaving rule (ACTIVE without `leaving`: 422
+  `LEAVING_REQUIRED`; a leaver with one: 422 `ALREADY_LEFT`); the dues; the leaving; the issue.
+  **Any refusal rolls back all of it, the leaving included.**
+- **The dues (S25, P9-M)** come from the fees module's own `FeeBalanceReader.owedToday` (the
+  ledger's answer, after generating the student's dues as the ledger does; [fees.md](fees.md) →
+  Transfer certificates). The balance the person saw (`expectedBalancePaisa`, null without FEES)
+  must still be the balance, or 409 `DUES_CHANGED {balancePaisa}` (the wizard shows the dues step
+  again). Above zero a reason of 10–500 characters is required, or 409
+  `TC_DUES_UNPAID {balancePaisa}`. The balance and the reason are kept in the snapshot; the audit
+  row (`issued_document` CREATE) adds `duesOverridden` and `balancePaisa` (never the reason's text,
+  never the code). Without FEES there is no check and no claim.
+- **What it records** (the snapshot's `tc`): the leaving date, status and reason, conduct, last
+  class (prefilled with the last enrolment's class in the template's language), last exam (typed,
+  or picked from the student's published exams of their last year through `ExamDocumentsReader`),
+  remarks, the balance and the reason. A leaving paper's data carries the student's **last
+  enrolment** (latest year), not only the current year's, so a leaver of an earlier year prints
+  their class; it is also the register's "class at issue".
+- **Fields** (TC only): `tc.left_on` (a date in the template's digits), `tc.leave_status`,
+  `tc.leave_reason` (the reason typed, else the status in words), `tc.conduct`, `tc.last_class`,
+  `tc.last_exam`, `tc.remarks`, and `tc.dues_note`: "সকল পাওনা পরিশোধিত।" / "All dues paid."
+  **only at a zero balance**, nothing with dues owed or without FEES (the paper never claims what
+  is not true).
+- **Validity** (P9-I): a live TC is VALID while the student has left; a returned student's TC is
+  NOT_VALID ("came back") in the register and REVOKED on the public page, and a reprint is refused
+  (409 `DOCUMENT_NOT_VALID`).
+
+| Route (CORE, OWNER/ADMIN)                  | Does                                                                                                                              |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /documents/tc/check?studentId`        | the student and their leaving, the last enrolment, its year's published exams, `balance {paisa, asOf}` or null, the live TC       |
+| `POST /documents/tc`                       | `{studentId, templateId, leaving?, conduct, lastClass, lastExam?, remarks?, expectedBalancePaisa, duesReason?}`: issue, the paper |
+| `POST /documents/tc/:id/reissue`           | `{reason, note?, …the same fields}`: revoke the live TC, issue the corrected one                                                  |
+| `POST /documents/testimonials`             | `{studentId, templateId, board, conduct, remarks?}`: issue, the paper                                                             |
+| `POST /documents/testimonials/:id/reissue` | `{reason, note?, …the same fields}`                                                                                               |
+
+Each issue answers with the paper to print at once (`IssuedDocumentPrint`: the version's layout,
+the snapshot with the serial and the code's text, `verifyUrl`); the issue is its first print
+(`print_count` 1). Printing it again is the register's `POST /documents/issued/:id/print`.
+
+## Testimonials (sprint 1 P9b)
+
+A testimonial (প্রশংসাপত্র, `TM-2026-0003`) speaks of a public exam the student sat; its board
+details are typed at issue and kept in the snapshot (P9-P), so a later change to the student never
+changes it.
+
+- **Any student who is not deactivated**, still studying or left. Several per student, **one live
+  per exam and year** (the exam's name compared without case or extra spaces; checked under the
+  student's row lock, since the exam is in the snapshot): a second is 409
+  `TESTIMONIAL_EXISTS {serial}`; another exam or year is issued. Corrections by reissue.
+- **The board details** (`boardDetailsSchema`): exam and board (1–120 characters), roll (1–20)
+  and registration number (1–30) as identifiers (stored ASCII, upper case: digits, letters, `/`
+  and `-`), the session (`2024`, `2024-25` or `2024-2025`), the year (2000–2100), and **a GPA or
+  the result in words**: a GPA typed as `৫.০০`, `5` or `4.5` (0.00–5.00, at most two decimals) is
+  stored in hundredths (`gpaH` 500); a division or "Passed" goes in `resultText` (Sprint 2's
+  madrasa DIVISION results). Bangla digits are accepted everywhere; a bad body is 400 with the
+  paths.
+- **Fields** (testimonial only): `board.exam`, `board.board`, `board.roll`,
+  `board.registration_no` (ASCII always), `board.session` and `board.year` (the template's
+  digits), `board.gpa` (`৫.০০` / `5.00`), `board.result` ("জিপিএ ৫.০০" / "GPA 5.00", else the result
+  in words), `testimonial.conduct`, `testimonial.remarks`. The audit adds the exam and its year.
+- **Validity:** VALID until revoked, or until the student is deactivated.
+
+### The presets stay drafts (P8-P)
+
+The owner keeps the TC and testimonial wordings as drafts until real samples arrive. P9b changed
+only what its fields need: the blank lines became the fields (the leaving date and reason; the
+exam's year, name, board and result), the TC's "has paid all dues" became `tc.dues_note` (so it
+prints only when true), and the TC's class became `tc.last_class`. The conduct, last exam,
+remarks, roll, registration number and session are fields an institute may place; the drafts do
+not print them. Presets are copied on "Add this": a copy made before P9b keeps its blank lines.
+
+### The pages
+
+- **The TC wizard** (`/documents/tc/new?studentId=`, from the student page's Documents card):
+  leaving (an ACTIVE student) → details → dues (the balance in the UI's digits; with dues a
+  warning and the reason, and Next stays off until it has 10 characters; no step without FEES) →
+  a preview of the paper (no serial, the QR box empty) → issue → the paper with its serial and QR,
+  and Print.
+- **The testimonial form** (`/documents/testimonials/new?studentId=`): the board details →
+  preview → issue → print.
+- Both say the wording is a draft. `?reissue=<id>` (the register's Reissue for these kinds) opens
+  the same form filled from the old paper, with the reason it is withdrawn.
+- **Print again** (`/documents/register/print?id=`, the register's button for these kinds): the
+  paper exactly as issued, counted, with the duplicate mark after the issue day.
+- One A4 paper renders through `PaperPrint` (`components/documents/paper-print.tsx`): the template
+  version's layout and the snapshot, the QR, an image only while it is the same file it was at
+  issue; Print waits for the faces and the images.
+
 ## Public verification (sprint 1 P9a)
 
 `GET /public/verify/:code` (`apps/api/src/documents/public/`) is `@Public()`, opens no
@@ -312,6 +420,6 @@ Nothing a template holds reaches the page as markup, CSS or an address:
   template from the documents page (today `POST /documents/templates {kind, page, orientation,
 name}` exists, but without the designer there is nothing to put on it); a student search on
   the ID card page (`print-data` already takes chosen `studentIds`).
-- **P9b:** the TC, testimonial, admit card and marksheet issued from these templates with their
-  own fields (`tc.*`, `board.*`, `exam.*`, `seat.*`) and the exam routine block, through the
-  register above.
+- **P9b, the rest (Tasks 13 and 14):** admit cards through the template (`exam.*`, `seat.*` and
+  the exam routine block) and issued marksheets (the MARKSHEET layout around the report card,
+  S29). TCs and testimonials are built (above).

@@ -2407,3 +2407,72 @@ Open for the owner:
   [deploy.md](deploy.md) → Upgrades.
 - `WEB_PUBLIC_URL` is now printed on every paper's QR: it must stay valid (a permanent redirect of
   `/v/*` if the domain ever moves, P9-D).
+
+## Sprint 1, P9b (part): transfer certificates and testimonials (night run 29 Nov 2026)
+
+P9b's TC and testimonial part ([documents.md](documents.md) → Transfer certificates,
+Testimonials; plan [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md),
+Tasks 10, 11, 12, 15 and 16): `FeeBalanceReader` and `ExamDocumentsReader`, the TC (leaving and the
+TC in one transaction, the dues rule of S25), the testimonial (board details typed at issue), the
+`tc.*` and `board.*` fields, the TC wizard, the testimonial form and printing them again. **Not
+built: Tasks 13 and 14** (admit cards through the template, issued marksheets). No migration: the
+register's tables are P9a's. The wordings stay drafts (P8-P, the owner on 29 Nov 2026).
+
+Decided alone (night run 29 Nov 2026), for the owner to confirm:
+
+- **P9b-x1. The TC locks the student's row `FOR NO KEY UPDATE`**, not `FOR UPDATE` as the plan
+  wrote: a fee payment holding the fee locks inserts rows that point at the student (a key-share
+  check), which `FOR UPDATE` would block while the TC waits for those fee locks, a deadlock. Two
+  TCs, a TC and an ID card issue, or a TC and a leave still take turns on the row.
+- **P9b-x2. `FeeBalanceReader.owedToday` takes the counter's fee locks** (the tenant's shared, then
+  the student's) and keeps them to the end of the TC's transaction, so no payment, void or waiver
+  changes the balance between the check and the commit. It reads whether FEES is on in the
+  request transaction (`tenant_modules`), not from the guard's cache.
+- **P9b-x3. The exams reader is only what the TC needs:** `ExamDocumentsReader.publishedExamsOf`
+  (a new file; P5's `ExamResultsReader` is unchanged). The marksheet readers come with Task 14.
+- **P9b-x4. The last class and the last exam are typed text** (120 characters), the class
+  prefilled with the last enrolment's in the template's language, the exam offered from the
+  student's published exams of their last year; not an exam id.
+- **P9b-x5. A leaving paper carries the student's last enrolment** (the latest year's), not only
+  the current year's, so a leaver of an earlier year prints their class; it is also the register's
+  "class at issue" (S32).
+- **P9b-x6. The draft presets changed only where the plan's fields go:** the blank lines became
+  `tc.left_on`, `tc.leave_reason`, `board.year`, `board.exam`, `board.board` and `board.result`;
+  the TC's unconditional "has paid all dues" became `tc.dues_note`; its class became
+  `tc.last_class`. Conduct, last exam, remarks, the board roll, registration number and session
+  are recorded and are fields, but the drafts do not print them: that is for the wording review
+  with real samples. A copy added before P9b keeps its blank lines.
+- **P9b-x7. "All dues paid" is `সকল পাওনা পরিশোধিত।` / `All dues paid.`** (the plan's words with the
+  sentence's full stop and a space), so the TC's sentence reads whole with or without it.
+- **P9b-x8. `tc.leave_reason` prints the reason typed, else the leaving status in words**
+  ("অন্য প্রতিষ্ঠানে বদলি"), so the line is never empty.
+- **P9b-x9. Dues reasons:** with dues owed, a reason under 10 characters is 409 `TC_DUES_UNPAID`
+  like a missing one; at a zero balance a reason is dropped. With FEES on, a body that claims no
+  balance (`expectedBalancePaisa: null`) is `DUES_CHANGED`; without FEES the claim is ignored.
+  Validation errors are 400 (the API's pipe), not 422 as the plan wrote.
+- **P9b-x10. Any leaving status gets a TC** (graduated, transferred, dropped out, inactive); an old
+  leaver without a recorded date prints no leaving date.
+- **P9b-x11. Testimonials:** any student not deactivated, still studying or left; "the same exam"
+  compares the exam's names without case or extra spaces; the GPA is 0.00–5.00 with at most two
+  decimals; the session is `YYYY`, `YYYY-YY` or `YYYY-YYYY`; the roll (20) and registration number
+  (30) are digits, letters, `/` and `-`.
+- **P9b-x12. An issue answers with the paper** (`IssuedDocumentPrint`) and is its first print
+  (`print_count` 1); "Print again" is the page `/documents/register/print?id=`, which counts a print
+  each time it loads (as the ID card print data does).
+- **P9b-x13. TCs and testimonials are corrected through their own forms** (`?reissue=<id>`,
+  prefilled from the old snapshot, the reason picked there); the register's generic reissue stays
+  for ID cards (422 `REISSUE_ELSEWHERE`). Another kind's document or template on these routes is
+  422 `KIND_MISMATCH`.
+- **P9b-x14. Audit:** a TC's issue row adds `duesOverridden` and `balancePaisa` (never the reason's
+  text, never the code); a testimonial's adds the exam's name and year.
+- **P9b-x15. The Playwright spec admits a student of its own** at the Bangla school (class 9, so
+  the school's fees give dues and no other spec's students change), with one browser sign-in
+  (password) and one API token for the owner, as P9a's spec.
+
+Open for the owner:
+
+- The TC and testimonial wording (P8-P), including whether the conduct, the last exam, the board
+  roll and registration number print.
+- Tasks 13 and 14 (admit cards through the designer, issued marksheets) are the rest of P9b.
+- **Not run locally:** Playwright (`e2e/documents-leaving.spec.ts` runs in CI) and the screenshots
+  it takes (bn at 1366 and 390 px).
