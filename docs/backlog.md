@@ -97,6 +97,15 @@ Adding a key touches:
 free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here
 (`UNPRICED_MODULES` in `packages/shared/src/platform.ts` then loses it).
 
+## Fees: refuse a bKash/Nagad TrxID a live donation uses (MD-26, for the owner)
+
+A donation is refused when the fees module already counts its TrxID (madrasa pack 2a, money
+review round 1 of #54). The reverse is not built: a guardian's or staff bKash/Nagad submission,
+its verification and a recorded fee payment do not check donations. The donations module would
+expose a `DonationTrxIds` service (as fees' `FeeTrxIds`), and the fees paths that already take
+`lockTrxId` would ask it under that lock. Touches existing fee money code (submissions,
+verification, recording), so it waits for the owner's decision and its own money review.
+
 ## Test suite: unique phone numbers for test users (owner's note, 2026-11-15)
 
 The API e2e tests give each new test user `randomPhone()`, a random number out of 10⁸. A full run

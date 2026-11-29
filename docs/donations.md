@@ -24,8 +24,9 @@ is never on an invoice until the S3 billing change ([backlog.md](backlog.md)).
 | ACCOUNTANT        | donors (create, search), record donations, print receipts, statements, their own daily closing         |
 | TEACHER, GUARDIAN | no donations route at all (403)                                                                        |
 
-An accountant sees donor phones **masked** (`017•••••201`) and finds a donor by phone only with
-the whole number (as fees, decision #19). A receipt never shows a donor's phone (MD-9).
+An accountant sees a donor's name and phone **masked** (`017•••••201`) only, never the address
+or the note (MD-25), and finds a donor by phone only with the whole number (as fees, decision
+#19). A receipt never shows a donor's phone (MD-9).
 
 ## Funds
 
@@ -59,8 +60,8 @@ existing one, a new one, or nobody) and a note.
   that rolls back gives its number back: **no gaps** (tested with 30 donations at once and 5
   rolled back).
 - **Idempotent:** `clientRequestId` is new for every attempt and reused by a retry, which gets the
-  same receipt (`replayed: true`, no second audit row); the same id with another fund, amount or
-  method is 422 `IDEMPOTENCY_MISMATCH`. Checked under an advisory lock on the id, so two retries in
+  same receipt (`replayed: true`, no second audit row) only when every field and the person match
+  (MD-29); anything else is 422 `IDEMPOTENCY_MISMATCH`. Checked under an advisory lock on the id, so two retries in
   flight never both write.
 - **The receipt** (A5 or 80 mm thermal, black on white, like the fee receipt): the institute, the
   fund's name and kind, the receipt number (ASCII), the date, the donor's name (or "anonymous"),
@@ -151,10 +152,14 @@ A donation does not lock its fund (it never lowers a balance); its void does.
 
 - **Funds** (`GET /donations/funds`): each fund's balance and this month's money in (donations,
   transfers in) and out (payments out, transfers out).
-- **A fund's statement** (`GET /donations/funds/:id/statement?from&to`, and `/csv`): the opening
-  balance (everything live dated before `from`, MD-23), every entry of the period (voided ones
-  listed, not counted), money in and out, the closing balance. The CSV has a BOM, ASCII digits and
-  formula-safe cells, in bn or en.
+- **A fund's statement** (`GET /donations/funds/:id/statement?from&to`, and `/csv`; at most 366
+  days, MD-28): every entry counts on its own day and **its void counts on the day the void was
+  made**, as a reversal line (MD-23, as the closing), so a day once closed never changes and never
+  shows the fund below zero. The opening balance is everything dated before `from` less the voids
+  made before it; money in and out; the closing balance (for a period ending today, the fund's
+  balance). The CSV has a BOM, ASCII digits and formula-safe cells, in bn or en.
+- **The day's donations** (`GET /donations/receipts?date&page&pageSize`): newest first, in pages
+  of at most 100 (MD-28).
 - **The daily closing** (`GET /donations/closing?date&collectorId`): per collector, the donations
   recorded that day, the voids made that day (deducted on the day they are made, so a closed day
   never changes), by method and by fund, kept, and cash in hand. An accountant sees their own only
