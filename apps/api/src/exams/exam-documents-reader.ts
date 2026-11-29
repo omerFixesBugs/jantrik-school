@@ -23,11 +23,19 @@ export interface StudentPublishedExam {
 export class ExamDocumentsReader {
   constructor(private readonly db: Db) {}
 
-  /** The exams of a year in which the student has a published result, in date order. */
+  /**
+   * The exams of a year in which the student has a published result, in date order; none without
+   * the EXAMS module, whatever its tables hold (review round 1 of #57).
+   */
   async publishedExamsOf(
     studentId: string,
     academicYearId: string,
   ): Promise<StudentPublishedExam[]> {
+    const exams = await this.db.tx.tenantModule.findFirst({
+      where: { moduleKey: 'EXAMS', enabled: true },
+      select: { id: true },
+    });
+    if (!exams) return [];
     const rows = await this.db.tx.examResult.findMany({
       where: {
         studentId,

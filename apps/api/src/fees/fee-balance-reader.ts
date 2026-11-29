@@ -3,6 +3,7 @@ import type { IsoDate } from '@jantrik/shared';
 import { Db } from '../tenancy/db.service.js';
 import { FeeCollectionService } from './collection/fee-collection.service.js';
 import { FeeDuesService } from './dues/fee-dues.service.js';
+import { FeeOnlineHooks } from './fee-online-hooks.js';
 import { lockStudentFees, lockTenantFees } from './fee-locks.js';
 
 /** What a student owes today, and the institute's day it was counted on. */
@@ -22,7 +23,40 @@ export class FeeBalanceReader {
     private readonly db: Db,
     private readonly dues: FeeDuesService,
     private readonly collection: FeeCollectionService,
+    private readonly online: FeeOnlineHooks,
   ) {}
+
+  private async feesOn(): Promise<boolean> {
+    const row = await this.db.tx.tenantModule.findFirst({
+      where: { moduleKey: 'FEES', enabled: true },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
+  /**
+   * Payments of the student still being checked (review round 1 of #57): the dues an online
+   * payment in progress names, and the bKash/Nagad submissions waiting for a person. Information
+   * for whoever decides on a TC, so nobody overrides the dues or takes cash twice. Null without FEES.
+   */
+  async pending(
+    studentId: string,
+  ): Promise<{ onlineDues: number; submissions: number; submissionsPaisa: number } | null> {
+    if (!(await this.feesOn())) return null;
+    const [online, submissions] = await Promise.all([
+      this.online.pendingDueIds(studentId),
+      this.db.tx.feeMobileSubmission.aggregate({
+        where: { studentId, status: 'PENDING' },
+        _count: { _all: true },
+        _sum: { amountPaisa: true },
+      }),
+    ]);
+    return {
+      onlineDues: online.size,
+      submissions: submissions._count._all,
+      submissionsPaisa: submissions._sum.amountPaisa ?? 0,
+    };
+  }
 
   /**
    * What the student owes today over every open due, after generating the dues they should have
@@ -35,11 +69,7 @@ export class FeeBalanceReader {
    */
   async owedToday(studentId: string): Promise<FeeBalance | null> {
     const tx = this.db.tx;
-    const fees = await tx.tenantModule.findFirst({
-      where: { moduleKey: 'FEES', enabled: true },
-      select: { id: true },
-    });
-    if (!fees) return null;
+    if (!(await this.feesOn())) return null;
     await lockTenantFees(tx, 'shared');
     await lockStudentFees(tx, studentId);
     const ctx = await this.dues.planContext();

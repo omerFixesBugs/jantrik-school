@@ -4,6 +4,10 @@ import type { TenantTx } from '@jantrik/db';
  * Advisory locks of the fee module (docs/fees.md → Locks), always taken in this order so two
  * transactions never wait on each other in a cycle:
  *
+ * 0. (outside the fee module) a caller may already hold the student's row FOR NO KEY UPDATE: the
+ *    TC (sprint 1 P9b, FeeBalanceReader) locks it before these. So no fee path may lock or
+ *    update the students row after taking the fee locks (a key-share check of a row pointing at
+ *    the student is fine: it does not conflict with FOR NO KEY UPDATE);
  * 1. the tenant's fee lock: shared by payments, exclusive for bulk recalculation;
  * 2. one student's lock (payments, voids, waivers, cancels, verification of that student);
  *    2a. an online payment intent's row (FOR UPDATE, `lockPaymentIntent`): every writer of an

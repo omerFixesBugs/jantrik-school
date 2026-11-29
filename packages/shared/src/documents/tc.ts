@@ -26,6 +26,33 @@ export interface TcDetails {
 export const TC_DUES_REASON_MIN = 10;
 export const TC_DUES_REASON_MAX = 500;
 
+/** Typed text as the API keeps it: runs of spaces and tabs folded into one, trimmed (lines kept). */
+export function foldText(value: string): string {
+  return value.replace(/[^\S\n]+/g, ' ').trim();
+}
+
+/** Whether a dues reason is enough for this balance, counted as the API counts it. */
+export function tcDuesReasonOk(balancePaisa: number | null, reason: string): boolean {
+  return !balancePaisa || foldText(reason).length >= TC_DUES_REASON_MIN;
+}
+
+/**
+ * The dues the person acknowledged on the wizard's dues step against the balance the API shows
+ * now (review round 1 of #57, item 2): NONE without FEES, PENDING before the step, OK while they
+ * agree, CHANGED once the balance moved (the step must be seen again). The TC sends only what was
+ * acknowledged.
+ */
+export type TcDuesReview = 'NONE' | 'PENDING' | 'OK' | 'CHANGED';
+
+export function tcDuesReview(
+  balance: { paisa: number } | null,
+  acknowledged: number | undefined,
+): TcDuesReview {
+  if (!balance) return 'NONE';
+  if (acknowledged === undefined) return 'PENDING';
+  return acknowledged === balance.paisa ? 'OK' : 'CHANGED';
+}
+
 /**
  * What `tc.dues_note` prints, only at a zero balance (P9-M): the paper never claims what is not
  * true, so with dues owed or without FEES it prints nothing.
@@ -77,4 +104,9 @@ export interface TcCheck {
   balance: { paisa: number; asOf: IsoDate } | null;
   /** The live TC, when there is one (one live TC per student). */
   liveTc: { id: string; serial: string } | null;
+  /**
+   * Payments still being checked, shown on the dues step so nobody overrides or takes cash twice:
+   * dues an online payment in progress names, bKash/Nagad submissions waiting; null without FEES.
+   */
+  pending: { onlineDues: number; submissions: number; submissionsPaisa: number } | null;
 }

@@ -111,6 +111,7 @@ export class TcService implements OnModuleInit {
       })),
       balance: await this.fees.owedToday(studentId),
       liveTc: live ? { id: live.id, serial: live.serial } : null,
+      pending: await this.fees.pending(studentId),
     };
   }
 

@@ -59,11 +59,31 @@ export function boardResultText(board: BoardDetails, locale: UiLocale): string |
   return board.resultText;
 }
 
-/** The same exam and year (one live testimonial each, P9-P): names compared without case or spaces. */
-export function sameBoardExam(
-  a: Pick<BoardDetails, 'exam' | 'year'>,
-  b: Pick<BoardDetails, 'exam' | 'year'>,
-): boolean {
-  const key = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
-  return a.year === b.year && key(a.exam) === key(b.exam);
+/** Bangla abbreviations of the public exams, as their Latin letters (examKey). */
+const EXAM_ALIASES: [RegExp, string][] = [
+  [/এসএসসি/g, 'ssc'],
+  [/এইচএসসি/g, 'hsc'],
+  [/জেএসসি/g, 'jsc'],
+  [/জেডিসি/g, 'jdc'],
+  [/পিইসি/g, 'pec'],
+];
+
+/** An exam's name as compared: no case, spaces or punctuation; S.S.C., SSC and এসএসসি alike. */
+export function examKey(exam: string): string {
+  let key = exam.normalize('NFC').toLowerCase();
+  for (const [re, latin] of EXAM_ALIASES) key = key.replace(re, latin);
+  return key.replace(/[\s.,()\-_/]+/g, '');
+}
+
+type ExamOfYear = Pick<BoardDetails, 'exam' | 'year'> & { registrationNo?: string | null };
+
+/**
+ * The same exam and year (one live testimonial each, P9-P): the names alike however written, or
+ * the same registration number in that year (a candidate's registration is one exam's; review
+ * round 1 of #57).
+ */
+export function sameBoardExam(a: ExamOfYear, b: ExamOfYear): boolean {
+  if (a.year !== b.year) return false;
+  if (examKey(a.exam) === examKey(b.exam)) return true;
+  return !!a.registrationNo && a.registrationNo === b.registrationNo;
 }

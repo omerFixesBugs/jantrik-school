@@ -230,7 +230,7 @@ describe('the forms', () => {
     expect(boardDetailsSchema.safeParse({ ...board, exam: 'x'.repeat(121) }).success).toBe(false);
     expect(boardDetailsSchema.safeParse({ ...board, roll: '12<34' }).success).toBe(false);
     expect(boardDetailsSchema.safeParse({ ...board, roll: '1'.repeat(21) }).success).toBe(false);
-    expect(boardDetailsSchema.safeParse({ ...board, year: '1999' }).success).toBe(false);
+    expect(boardDetailsSchema.safeParse({ ...board, year: '1949' }).success).toBe(false);
     expect(boardDetailsSchema.safeParse({ ...board, session: '24-25' }).success).toBe(false);
     const ok = {
       studentId: '00000000-0000-4000-8000-000000000001',

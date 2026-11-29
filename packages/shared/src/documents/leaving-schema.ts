@@ -4,22 +4,29 @@
 import { z } from 'zod';
 import { toAsciiDigits } from '../digits.js';
 import { leaveSchema } from '../promotion-schema.js';
+import { isPlainText } from './layout.js';
 import { CHOSEN_REVOKE_REASONS } from './register-api.js';
-import { TC_DUES_REASON_MAX } from './tc.js';
+import { TC_DUES_REASON_MAX, foldText } from './tc.js';
 import { parseGpa } from './testimonial.js';
+
+/**
+ * A typed string with nothing hidden in it, P8's text rule (review round 1 of #57): no C0 or C1
+ * control but line breaks and tabs, no lone surrogate, no bidi control. PostgreSQL refuses a NUL
+ * (a 500 before); the others only hide or reorder what the paper shows.
+ */
+const plain = () =>
+  z.string().refine((v) => isPlainText(v, true), { message: 'invalid_characters' });
 
 /** Text a person typed: trimmed, spaces folded, 1 to `max` characters. */
 const text = (max: number) =>
-  z
-    .string()
+  plain()
     .transform((v) => v.replace(/\s+/g, ' ').trim())
     .pipe(z.string().min(1).max(max));
 
 /** Optional text: empty is none. */
 const optionalText = (max: number) =>
-  z
-    .string()
-    .transform((v) => v.replace(/[^\S\n]+/g, ' ').trim())
+  plain()
+    .transform(foldText)
     .pipe(z.string().max(max))
     .nullish()
     .transform((v) => (v ? v : null));
@@ -37,10 +44,17 @@ const identifier = (max: number) =>
         .regex(/^[0-9A-Z][0-9A-Z/-]*$/),
     );
 
+/** `2024`, `2024-25` or `2024-2025`: one year, or two consecutive ones (review round 1 of #57). */
+function consecutiveSession(session: string): boolean {
+  const [first, second] = session.split('-');
+  if (second === undefined) return true;
+  const start = Number(first);
+  return second.length === 2 ? Number(second) === (start + 1) % 100 : Number(second) === start + 1;
+}
+
 const revocation = {
   reason: z.enum(CHOSEN_REVOKE_REASONS),
-  note: z
-    .string()
+  note: plain()
     .transform((v) => v.trim())
     .pipe(z.string().max(500))
     .nullish()
@@ -50,7 +64,12 @@ const revocation = {
 const tcFields = {
   templateId: z.uuid(),
   /** For a student still ACTIVE: they leave in the TC's own transaction (P9-N). */
-  leaving: leaveSchema.optional(),
+  leaving: leaveSchema
+    .refine((l) => l.reason === null || isPlainText(l.reason, true), {
+      message: 'invalid_characters',
+      path: ['reason'],
+    })
+    .optional(),
   conduct: text(120),
   lastClass: text(120),
   lastExam: optionalText(120),
@@ -79,11 +98,13 @@ export const boardDetailsSchema = z
     session: z
       .string()
       .transform((v) => toAsciiDigits(v).replace(/\s+/g, '').replace(/[–—]/g, '-'))
-      .pipe(z.string().regex(/^\d{4}(-\d{2,4})?$/)),
+      .pipe(z.string().regex(/^\d{4}(-\d{2}|-\d{4})?$/))
+      .refine(consecutiveSession, { message: 'Consecutive years' }),
     year: z
       .union([z.number(), z.string()])
       .transform((v) => Number(toAsciiDigits(String(v)).trim()))
-      .pipe(z.number().int().min(2000).max(2100)),
+      // From 1950: alumni ask for testimonials too (review round 1 of #57).
+      .pipe(z.number().int().min(1950).max(2100)),
     gpa: z
       .string()
       .nullish()

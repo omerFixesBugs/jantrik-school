@@ -216,7 +216,7 @@ describe('testimonials', () => {
     await issue(id, { board: board({ exam: 'x'.repeat(121) }) }).expect(400);
     await issue(id, { conduct: 'x'.repeat(121) }).expect(400);
     await issue(id, { remarks: 'x'.repeat(501) }).expect(400);
-    await issue(id, { board: board({ year: '1999' }) }).expect(400);
+    await issue(id, { board: board({ year: '1949' }) }).expect(400);
     await issue(id, { extra: true }).expect(400);
     const none = await withTenant(h.prisma, tenantId, (tx) =>
       tx.issuedDocument.count({ where: { studentId: id } }),
