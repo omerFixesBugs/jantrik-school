@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { withTenant } from '@jantrik/db';
+import { createPrismaClient, withTenant } from '@jantrik/db';
 import type {
   DonationClosing,
   DonationFundsResponse,
@@ -8,6 +8,8 @@ import type {
   DonorView,
   FundStatement,
 } from '@jantrik/shared';
+import { FeeTrxIds } from '../src/fees/fee-trx-ids.js';
+import type { Db } from '../src/tenancy/db.service.js';
 import { donationsApi, donationsSchool, type DonationsSchool } from './support/donations.js';
 import { createHarness, type Harness } from './support/harness.js';
 
@@ -766,6 +768,85 @@ describe('donations', () => {
       await accountant
         .get(`/donations/funds/${zakat}/statement?from=2024-01-01&to=2026-01-01`)
         .expect(400);
+    });
+  });
+
+  // Review round 2 of #54 (should-fix 1): under REPEATABLE READ the snapshot predates the wait
+  // for the TrxID's lock, so a fee that committed meanwhile would be missed. The check refuses to
+  // run outside READ COMMITTED (the API's own transactions are READ COMMITTED; MD-31).
+  describe('the fees TrxID check runs only at READ COMMITTED', () => {
+    const inTransaction = async (level: 'READ COMMITTED' | 'REPEATABLE READ') => {
+      const client = createPrismaClient(process.env['DATABASE_URL']!, { max: 1 });
+      await client.$executeRawUnsafe(
+        `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${level}`,
+      );
+      try {
+        return await withTenant(client, s.tenantId, async (tx) => {
+          const ids = new FeeTrxIds({ tx } as unknown as Db);
+          await ids.lock('BKASH', 'RRCHECK123');
+          return ids.inUse('BKASH', 'RRCHECK123');
+        });
+      } finally {
+        await client.$disconnect();
+      }
+    };
+
+    it('answers at READ COMMITTED and refuses at REPEATABLE READ', async () => {
+      expect(await inTransaction('READ COMMITTED')).toBe(false);
+      await expect(inTransaction('REPEATABLE READ')).rejects.toThrow(/READ COMMITTED/);
+    });
+  });
+
+  // Review round 2 of #54 (nit 5): ids may arrive in upper case (z.uuid() accepts it); the
+  // database returns lower case. A retry must still be a replay, and nothing may 500.
+  describe('upper-case ids', () => {
+    it('donations, disbursements, transfers and a fund edit accept them; a retry replays', async () => {
+      const t = await donationsSchool(h);
+      const owner = donationsApi(h, t.tokens.owner);
+      await owner.post('/donations/funds/defaults').expect(201);
+      const Z = (await owner.fund('Z')).id.toUpperCase();
+      const G = (await owner.fund('G')).id.toUpperCase();
+      const gift = {
+        fundId: G,
+        amountPaisa: 50_000,
+        method: 'CASH',
+        clientRequestId: randomUUID().toUpperCase(),
+      };
+      const first = (await owner.post('/donations/receipts', gift).expect(201))
+        .body as DonationReceipt;
+      const again = (await owner.post('/donations/receipts', gift).expect(201))
+        .body as DonationReceipt;
+      expect(again).toMatchObject({ id: first.id, replayed: true });
+      await owner.donate(Z.toLowerCase(), 50_000);
+
+      const pay = {
+        fundId: Z,
+        amountPaisa: 1_000,
+        purpose: 'বই',
+        studentId: t.studentIds[0]!.toUpperCase(),
+        clientRequestId: randomUUID().toUpperCase(),
+      };
+      const paid = await owner.post('/donations/disbursements', pay).expect(201);
+      const paidAgain = await owner.post('/donations/disbursements', pay).expect(201);
+      expect(paidAgain.body).toMatchObject({ id: paid.body.id, replayed: true });
+
+      const move = {
+        fromFundId: G,
+        toFundId: Z,
+        amountPaisa: 1_000,
+        reason: 'যাকাতে সহায়তা',
+        clientRequestId: randomUUID().toUpperCase(),
+      };
+      const moved = await owner.post('/donations/transfers', move).expect(201);
+      const movedAgain = await owner.post('/donations/transfers', move).expect(201);
+      expect(movedAgain.body).toMatchObject({ id: moved.body.id, replayed: true });
+
+      await owner.patch(`/donations/funds/${G}`, { sortOrder: 7 }).expect(200);
+      await owner
+        .post(`/donations/disbursements/${(paid.body as { id: string }).id.toUpperCase()}/void`, {
+          reason: 'ভুল এন্ট্রি',
+        })
+        .expect(200);
     });
   });
 

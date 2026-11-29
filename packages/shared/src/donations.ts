@@ -4,7 +4,9 @@
  * paisa. The database enforces fund separation itself (the triggers of migration
  * 20261129130100_donations); these functions only mirror its rules for screens and tests.
  */
+import { addDays, type IsoDate } from './dates.js';
 import { toAsciiDigits } from './digits.js';
+import { daysBetween } from './fees.js';
 
 export const DONATION_FUND_KINDS = [
   'ZAKAT',
@@ -105,15 +107,60 @@ export function normalizeDonationReference(input: string): string | null {
  * …), as 1a's Arabic-name rule. Bangla's zero-width non-joiner and joiner (U+200C, U+200D) are
  * allowed: conjuncts such as র\u200D্যা need them.
  */
-const UNSAFE_TEXT = /[\p{Cc}\p{Zl}\p{Zp}]|(?![\u200C\u200D])\p{Cf}/u;
+const UNSAFE_TEXT = /[\p{Cc}\p{Zl}\p{Zp}\u115F\u1160\u2800\u3164\uFFA0]|(?![\u200C\u200D])\p{Cf}/u;
 export function hasUnsafeText(value: string): boolean {
   return UNSAFE_TEXT.test(value);
 }
 
-/** A name (of a fund, donor or beneficiary, or a purpose) has at least one letter or digit. */
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+/**
+ * A name (of a fund, donor or beneficiary, or a purpose) has a letter or a decimal digit: a
+ * fraction alone (½) is not a name, as the database also refuses (review round 2 of #54).
+ */
+const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 export function hasLetterOrDigit(value: string): boolean {
   return LETTER_OR_DIGIT.test(value);
+}
+
+// ─────────────────────────── Statements ───────────────────────────
+
+/** A statement covers at most 366 days (MD-28): `to` at most 365 days after `from`. */
+export const MAX_STATEMENT_SPAN_DAYS = 365;
+
+/** Whether a statement period is in order and at most 366 days long (the API refuses others). */
+export function statementRangeOk(from: IsoDate, to: IsoDate): boolean {
+  return from <= to && daysBetween(from, to) <= MAX_STATEMENT_SPAN_DAYS;
+}
+
+/**
+ * What a statement screen's two date fields may hold, given the other one and today (review
+ * round 2 of #54): `from` from 365 days before `to` up to `to`; `to` from `from` up to the
+ * earlier of today and 365 days after `from`.
+ */
+export function statementBounds(input: { from: IsoDate; to: IsoDate; today: IsoDate }): {
+  fromMin: IsoDate;
+  fromMax: IsoDate;
+  toMin: IsoDate;
+  toMax: IsoDate;
+} {
+  const latest = addDays(input.from, MAX_STATEMENT_SPAN_DAYS);
+  return {
+    fromMin: addDays(input.to, -MAX_STATEMENT_SPAN_DAYS),
+    fromMax: input.to,
+    toMin: input.from,
+    toMax: latest < input.today ? latest : input.today,
+  };
+}
+
+/** A page of a list: the first and last row it shows (1-based; 0 when empty) and its neighbours. */
+export function pageSpan(input: { page: number; pageSize: number; total: number }): {
+  first: number;
+  last: number;
+  hasPrevious: boolean;
+  hasNext: boolean;
+} {
+  const first = input.total === 0 ? 0 : (input.page - 1) * input.pageSize + 1;
+  const last = Math.min(input.page * input.pageSize, input.total);
+  return { first, last, hasPrevious: input.page > 1, hasNext: last < input.total };
 }
 
 // ─────────────────────────── Balances ───────────────────────────

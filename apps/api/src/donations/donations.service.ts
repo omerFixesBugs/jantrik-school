@@ -74,9 +74,11 @@ const lowBalance = (balancePaisa: number) =>
  * service checks the same rules first, under the same locks, so a client gets a clear error code
  * instead of the triggers' 500.
  *
- * Locks, always in this order (docs/donations.md → Locks): the request id's advisory lock; a
- * bKash/Nagad TrxID's advisory lock; the fund rows FOR UPDATE in ascending id order; the receipt
- * counter row (donations only). A donation does not lock its fund (it never lowers a balance).
+ * Locks, always in this order (docs/donations.md → Locks): the request id's advisory lock; for a
+ * bKash/Nagad donation the fees module's per-TrxID advisory lock (FeeTrxIds, READ COMMITTED only);
+ * the fund rows, in ascending id order: written (`updated_at = updated_at`) by a payment out, a
+ * transfer, a void and a fund edit, taken FOR SHARE by a donation (which never lowers a balance);
+ * the receipt counter row (donations only).
  */
 @Injectable()
 export class DonationsService {
@@ -121,7 +123,8 @@ export class DonationsService {
    * (review round 1 of #54; migration 20261129130300 does the same in the triggers).
    */
   private async lockFunds(ids: string[]): Promise<Map<string, FundRow>> {
-    const sorted = [...new Set(ids)].sort();
+    // Lower case, as the rows come back: a route id typed in upper case is found in the map.
+    const sorted = [...new Set(ids.map((id) => id.toLowerCase()))].sort();
     for (const id of sorted) {
       const rows = await this.db.tx.$queryRaw<{ id: string }[]>`
         UPDATE public.donation_funds SET updated_at = updated_at
@@ -269,7 +272,7 @@ export class DonationsService {
   }
 
   async updateFund(id: string, input: UpdateFundInput): Promise<DonationFundView> {
-    const fund = (await this.lockFunds([id])).get(id)!;
+    const fund = (await this.lockFunds([id])).get(id.toLowerCase())!;
     if (input.restricted === false && fund.restricted) {
       throw apiError(422, 'RESTRICTION_PERMANENT', 'A restricted fund stays restricted');
     }
@@ -465,9 +468,10 @@ export class DonationsService {
     }
     const reference = input.reference ?? null;
     if (reference && DONATION_METHODS_WITH_TRX.includes(input.method)) {
-      // One bKash/Nagad transaction is counted once: among live donations, and never when the
-      // fees module already counts it (MD-26). Under the fees module's own per-TrxID lock, so a
-      // fee submission of the same TrxID queues behind this donation, or this behind it.
+      // A bKash/Nagad TrxID counts once among live donations, and a donation is refused when the
+      // fees module already counts it (MD-26; the reverse, fees refusing a TrxID a donation uses,
+      // is not built yet). Under the fees module's own per-TrxID lock, so this check and a fee
+      // submission of the same TrxID never run at the same time.
       const method = input.method as MobileTrxMethod;
       await this.feeTrxIds.lock(method, reference);
       const used = await tx.donation.findFirst({

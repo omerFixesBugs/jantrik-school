@@ -10,6 +10,9 @@ import {
   mustBeRestricted,
   normalizeDonationReference,
   normalizeReceiptPrefix,
+  pageSpan,
+  statementBounds,
+  statementRangeOk,
   type FundEntry,
 } from './donations.js';
 import {
@@ -187,5 +190,81 @@ describe('limits', () => {
     });
     expect(donationReceiptsQuerySchema.safeParse({ pageSize: '101' }).success).toBe(false);
     expect(donationReceiptsQuerySchema.safeParse({ page: '0' }).success).toBe(false);
+  });
+});
+
+// Review round 2 of #54 (should-fix 2): the statement screen's date fields never allow a period
+// the API refuses (at most 366 days, never after today).
+describe('statement bounds', () => {
+  it('from is at most 365 days before to; to is at most today and 365 days after from', () => {
+    expect(statementBounds({ from: '2026-01-01', to: '2026-10-21', today: '2026-10-21' })).toEqual({
+      fromMin: '2025-10-21',
+      fromMax: '2026-10-21',
+      toMin: '2026-01-01',
+      toMax: '2026-10-21',
+    });
+    expect(statementBounds({ from: '2025-01-01', to: '2025-06-01', today: '2026-10-21' })).toEqual({
+      fromMin: '2024-06-01',
+      fromMax: '2025-06-01',
+      toMin: '2025-01-01',
+      toMax: '2026-01-01',
+    });
+  });
+
+  it('a range is fine within 366 days and in order; the API schema agrees', () => {
+    for (const [from, to, ok] of [
+      ['2025-01-01', '2026-01-01', true],
+      ['2025-01-01', '2026-01-02', false],
+      ['2026-02-01', '2026-01-01', false],
+      ['2026-01-01', '2026-01-01', true],
+    ] as const) {
+      expect(statementRangeOk(from, to)).toBe(ok);
+      expect(fundStatementQuerySchema.safeParse({ from, to }).success).toBe(ok);
+    }
+  });
+});
+
+// Review round 2 of #54 (nit 3): letters that show nothing, tag characters, and a name that is
+// only a fraction.
+describe('names are visible (round 2)', () => {
+  const cp = (...points: number[]) => String.fromCodePoint(...points);
+  it('Hangul fillers, the blank Braille pattern and tag characters are refused', () => {
+    for (const point of [0x115f, 0x1160, 0x3164, 0xffa0, 0x2800, 0xe0001, 0xe0041, 0xe007f]) {
+      expect(hasUnsafeText(`a${cp(point)}b`), point.toString(16)).toBe(true);
+    }
+    expect(hasUnsafeText('한국어 이름')).toBe(false);
+  });
+
+  it('a name needs a letter or a decimal digit: a fraction alone is not a name', () => {
+    expect(hasLetterOrDigit('½')).toBe(false);
+    expect(hasLetterOrDigit('²')).toBe(false);
+    expect(hasLetterOrDigit('১২')).toBe(true);
+    expect(hasLetterOrDigit('12')).toBe(true);
+    expect(donorSchema.safeParse({ name: '½' }).success).toBe(false);
+    expect(donorSchema.safeParse({ name: cp(0x3164) }).success).toBe(false);
+  });
+});
+
+// Review round 2 of #54 (nit 7): the day's donations page by page, with how many there are.
+describe('pages of the day', () => {
+  it('names the first and last row shown and whether there is a page before or after', () => {
+    expect(pageSpan({ page: 1, pageSize: 50, total: 120 })).toEqual({
+      first: 1,
+      last: 50,
+      hasPrevious: false,
+      hasNext: true,
+    });
+    expect(pageSpan({ page: 3, pageSize: 50, total: 120 })).toEqual({
+      first: 101,
+      last: 120,
+      hasPrevious: true,
+      hasNext: false,
+    });
+    expect(pageSpan({ page: 1, pageSize: 50, total: 0 })).toEqual({
+      first: 0,
+      last: 0,
+      hasPrevious: false,
+      hasNext: false,
+    });
   });
 });

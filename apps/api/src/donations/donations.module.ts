@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  type PipeTransform,
   Post,
   Query,
   Res,
@@ -54,7 +55,14 @@ class CreateTransferDto extends zodDto(createTransferSchema) {}
 class FundStatementQueryDto extends zodDto(fundStatementQuerySchema) {}
 class DonationClosingQueryDto extends zodDto(donationClosingQuerySchema) {}
 
-const Id = () => Param('id', ParseUUIDPipe);
+/**
+ * A route id, checked and in lower case as the database returns it (review round 2 of #54): the
+ * service compares ids as strings (a fund's view, a transfer's direction on a statement).
+ */
+const lowerCase: PipeTransform<string, string> = {
+  transform: (value: string) => value.toLowerCase(),
+};
+const Id = () => Param('id', ParseUUIDPipe, lowerCase);
 
 /** A CSV download (fees' pattern): UTF-8 with BOM, an ASCII filename, never cached. */
 function sendCsv(res: Response, file: { filename: string; csv: string }): string {

@@ -4573,13 +4573,15 @@ model Donor {
 /// The next receipt number of a fund's year: upserted in the donation's transaction, so a
 /// rolled-back donation gives its number back (no gaps). Never deleted.
 model DonationReceiptCounter {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  tenantId  String   @map("tenant_id") @db.Uuid
-  fundId    String   @map("fund_id") @db.Uuid
-  year      Int
-  nextValue Int      @map("next_value")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id         String               @id @default(uuid(7)) @db.Uuid
+  tenantId   String               @map("tenant_id") @db.Uuid
+  fundId     String               @map("fund_id") @db.Uuid
+  year       Int
+  nextValue  Int                  @map("next_value")
+  /// The top-level transaction that last moved it (a trigger sets it); a donation must be in it.
+  issuedXact Unsupported("xid8")? @map("issued_xact")
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   fund   DonationFund @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)

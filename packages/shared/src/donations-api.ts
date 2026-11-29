@@ -16,11 +16,12 @@ import {
   mustBeRestricted,
   normalizeDonationReference,
   normalizeReceiptPrefix,
+  statementRangeOk,
   type DonationEntryStatus,
   type DonationFundKind,
   type DonationMethod,
 } from './donations.js';
-import { daysBetween, normalizeTrxId } from './fees.js';
+import { normalizeTrxId } from './fees.js';
 import { bdPhoneSchema } from './phone-schema.js';
 
 const safe = { message: 'Invisible or control characters are not allowed' };
@@ -56,6 +57,11 @@ const optionalText = (max: number) =>
     .transform((v) => (v === '' ? null : v))
     .nullable()
     .optional();
+/**
+ * A UUID in lower case, as the database returns it (review round 2 of #54): an id sent in upper
+ * case still matches its saved row, so a retry is a replay and a fund is found in the lock map.
+ */
+const uuidSchema = z.uuid().transform((v) => v.toLowerCase());
 const amountSchema = z.number().int().min(1).max(MAX_DONATION_PAISA);
 const reasonSchema = text(3, 500);
 /** An optional phone: empty clears it. */
@@ -180,14 +186,14 @@ const referenceSchema = z
  */
 export const createDonationSchema = z
   .object({
-    fundId: z.uuid(),
+    fundId: uuidSchema,
     amountPaisa: amountSchema,
     method: z.enum(DONATION_METHODS),
     reference: referenceSchema,
-    donorId: z.uuid().nullable().optional(),
+    donorId: uuidSchema.nullable().optional(),
     newDonor: donorSchema.nullable().optional(),
     note: optionalText(300),
-    clientRequestId: z.uuid(),
+    clientRequestId: uuidSchema,
   })
   .refine((d) => !(d.donorId && d.newDonor), {
     message: 'Choose a donor or add a new one, not both',
@@ -280,13 +286,13 @@ export interface DonationSummary {
  */
 export const createDisbursementSchema = z
   .object({
-    fundId: z.uuid(),
+    fundId: uuidSchema,
     amountPaisa: amountSchema,
     purpose: name(200),
-    studentId: z.uuid().nullable().optional(),
+    studentId: uuidSchema.nullable().optional(),
     beneficiaryName: optionalName(120),
     note: optionalText(300),
-    clientRequestId: z.uuid(),
+    clientRequestId: uuidSchema,
   })
   .refine((d) => !(d.studentId && d.beneficiaryName), {
     message: 'Choose a student or type a name, not both',
@@ -297,11 +303,11 @@ export type CreateDisbursementInput = z.input<typeof createDisbursementSchema>;
 /** POST /donations/transfers (OWNER/ADMIN). Never out of a restricted fund (the database too). */
 export const createTransferSchema = z
   .object({
-    fromFundId: z.uuid(),
-    toFundId: z.uuid(),
+    fromFundId: uuidSchema,
+    toFundId: uuidSchema,
     amountPaisa: amountSchema,
     reason: reasonSchema,
-    clientRequestId: z.uuid(),
+    clientRequestId: uuidSchema,
   })
   .refine((t) => t.fromFundId !== t.toFundId, {
     message: 'Choose two different funds',
@@ -347,8 +353,8 @@ export const fundStatementQuerySchema = z
     locale: z.enum(['bn', 'en']).default('bn'),
   })
   .refine((q) => q.from <= q.to, { message: 'From must not be after to', path: ['to'] })
-  // At most 366 days in one statement (nit 10): a longer period is asked a year at a time.
-  .refine((q) => q.from > q.to || daysBetween(q.from, q.to) <= 365, {
+  // At most 366 days in one statement (MD-28): a longer period is asked a year at a time.
+  .refine((q) => q.from > q.to || statementRangeOk(q.from, q.to), {
     message: 'A statement covers at most 366 days',
     path: ['to'],
   });
@@ -399,7 +405,7 @@ export interface FundStatement {
 
 export const donationClosingQuerySchema = z.object({
   date: isoDateSchema.optional(),
-  collectorId: z.uuid().optional(),
+  collectorId: uuidSchema.optional(),
 });
 
 export interface DonationClosingCollector {
