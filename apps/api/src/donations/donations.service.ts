@@ -17,6 +17,7 @@ import {
   type DonationFundsResponse,
   type DonationFundView,
   type DonationReceipt,
+  type DonationReceiptsPage,
   type DonationSummary,
   type DonationVoidView,
   type donorSchema,
@@ -552,18 +553,27 @@ export class DonationsService {
   }
 
   /** The day's donations (today by default), newest first, void ones included. */
-  async listReceipts(date?: IsoDate): Promise<DonationSummary[]> {
-    const day = date ?? (await this.today()).today;
-    const rows = await this.db.tx.donation.findMany({
-      where: { receivedOn: dateToDb(day) },
-      include: {
-        fund: { select: { id: true, nameBn: true, nameEn: true, receiptPrefix: true } },
-        donor: { select: { name: true } },
-      },
-      orderBy: [{ createdAt: 'desc' }],
-      take: 500,
-    });
-    return rows.map((d) => ({
+  async listReceipts(query: {
+    date?: IsoDate;
+    page: number;
+    pageSize: number;
+  }): Promise<DonationReceiptsPage> {
+    const day = query.date ?? (await this.today()).today;
+    const where = { receivedOn: dateToDb(day) };
+    const [rows, total] = await Promise.all([
+      this.db.tx.donation.findMany({
+        where,
+        include: {
+          fund: { select: { id: true, nameBn: true, nameEn: true, receiptPrefix: true } },
+          donor: { select: { name: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+      this.db.tx.donation.count({ where }),
+    ]);
+    const items = rows.map((d): DonationSummary => ({
       id: d.id,
       receiptNumber: donationReceiptNumber(d.fund.receiptPrefix, d.receiptYear, d.receiptNo),
       status: d.status,
@@ -573,6 +583,7 @@ export class DonationsService {
       method: d.method,
       receivedOn: dateFromDb(d.receivedOn),
     }));
+    return { items, page: query.page, pageSize: query.pageSize, total };
   }
 
   /** OWNER/ADMIN: void a donation once; refused when its fund already spent the money (MD-13). */

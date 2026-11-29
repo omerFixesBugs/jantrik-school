@@ -20,7 +20,7 @@ import {
   type DonationFundKind,
   type DonationMethod,
 } from './donations.js';
-import { normalizeTrxId } from './fees.js';
+import { daysBetween, normalizeTrxId } from './fees.js';
 import { bdPhoneSchema } from './phone-schema.js';
 
 const safe = { message: 'Invisible or control characters are not allowed' };
@@ -219,7 +219,12 @@ export const createDonationSchema = z
 export type CreateDonationInput = z.input<typeof createDonationSchema>;
 
 export const donationVoidSchema = z.object({ reason: reasonSchema });
-export const donationReceiptsQuerySchema = z.object({ date: isoDateSchema.optional() });
+/** GET /donations/receipts: one day's donations, newest first, a page at a time (nit 10). */
+export const donationReceiptsQuerySchema = z.object({
+  date: isoDateSchema.optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+});
 
 export interface DonationVoidView {
   at: string;
@@ -246,6 +251,14 @@ export interface DonationReceipt {
   collectedBy: PersonRef;
   /** A retried request answered with the receipt it already made. */
   replayed?: boolean;
+}
+
+export interface DonationReceiptsPage {
+  items: DonationSummary[];
+  page: number;
+  pageSize: number;
+  /** All the day's donations (every page). */
+  total: number;
 }
 
 export interface DonationSummary {
@@ -333,7 +346,12 @@ export const fundStatementQuerySchema = z
     /** The CSV's language (headers, fund and method names). */
     locale: z.enum(['bn', 'en']).default('bn'),
   })
-  .refine((q) => q.from <= q.to, { message: 'From must not be after to', path: ['to'] });
+  .refine((q) => q.from <= q.to, { message: 'From must not be after to', path: ['to'] })
+  // At most 366 days in one statement (nit 10): a longer period is asked a year at a time.
+  .refine((q) => q.from > q.to || daysBetween(q.from, q.to) <= 365, {
+    message: 'A statement covers at most 366 days',
+    path: ['to'],
+  });
 
 export const DONATION_STATEMENT_KINDS = [
   'DONATION',

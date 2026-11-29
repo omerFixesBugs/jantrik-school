@@ -29,7 +29,7 @@ import {
   type DonationFundsResponse,
   type DonationFundView,
   type DonationReceipt,
-  type DonationSummary,
+  type DonationReceiptsPage,
   type DonorView,
   type FundDisbursementView,
   type FundStatement,
@@ -114,8 +114,8 @@ export class DonationsController {
   }
 
   @Get('receipts')
-  receipts(@Query() q: DonationReceiptsQueryDto): Promise<DonationSummary[]> {
-    return this.donations.listReceipts(q.date);
+  receipts(@Query() q: DonationReceiptsQueryDto): Promise<DonationReceiptsPage> {
+    return this.donations.listReceipts(q);
   }
 
   @Get('receipts/:id')
