@@ -10,6 +10,7 @@ import {
   dateToDb,
   hifzPace,
   hifzParaMap,
+  hifzParaState,
   hifzProjection,
   hifzSummary,
   type HifzDay,
@@ -195,10 +196,11 @@ export class HifzService {
               para_to: number;
               page_to: number | null;
               lines: number | null;
+              completes_para: boolean;
             }[]
           >`
             SELECT DISTINCT ON (student_id, kind) student_id::text, kind, lesson_date, para_from,
-                   page_from, para_to, page_to, lines
+                   page_from, para_to, page_to, lines, completes_para
             FROM hifz_lessons
             WHERE student_id = ANY(${ids}::uuid[]) AND lesson_date < ${dateToDb(day)}::date
               AND status = 'ACTIVE'
@@ -234,6 +236,7 @@ export class HifzService {
                   paraTo: l.para_to,
                   pageTo: l.page_to,
                   lines: l.lines,
+                  completesPara: l.completes_para,
                 },
               ]),
           ),
@@ -276,12 +279,14 @@ export class HifzService {
     }
 
     const date = dateToDb(input.date);
-    // The live lesson (if any), locked: two saves of it are applied one after the other.
+    // The live lesson (if any), locked: two saves of it are applied one after the other. FOR NO KEY
+    // UPDATE, not FOR UPDATE: a para row's foreign-key check (FOR KEY SHARE on the sabaq it names)
+    // in another transaction must not wait for this one, or a void and a save deadlock.
     const [locked] = await tx.$queryRaw<{ id: string }[]>`
       SELECT id::text FROM hifz_lessons
       WHERE student_id = ${input.studentId}::uuid AND lesson_date = ${date}::date
         AND kind = ${input.kind}::hifz_lesson_kind AND status = 'ACTIVE'
-      FOR UPDATE`;
+      FOR NO KEY UPDATE`;
     const fields = {
       paraFrom: input.paraFrom,
       pageFrom: input.pageFrom,
@@ -372,6 +377,8 @@ export class HifzService {
       const theirs = await tx.hifzLesson.findFirst({
         where: { studentId: input.studentId, lessonDate: date, kind: input.kind, status: 'ACTIVE' },
       });
+      // A copy of this very request (a retry racing the first): answered from the row.
+      if (theirs?.lastSubmissionId === input.submissionId) return this.answer(theirs, tenant, true);
       throw apiError(409, 'VERSION_CONFLICT', 'Someone else just heard this lesson', {
         lesson: theirs ? (await this.views([theirs]))[0] : null,
       });
@@ -399,7 +406,7 @@ export class HifzService {
     const tenant = await this.settings.load();
     const caller = await this.caller();
     const [locked] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id::text FROM hifz_lessons WHERE id = ${id}::uuid FOR UPDATE`;
+      SELECT id::text FROM hifz_lessons WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
     if (!locked) throw new NotFoundException('Lesson not found');
     const current = await tx.hifzLesson.findUniqueOrThrow({ where: { id } });
     if (current.status === 'VOID') return this.answer(current, tenant, false);
@@ -436,134 +443,112 @@ export class HifzService {
     if (memorizedOn && memorizedOn > tenant.today) {
       throw apiError(422, 'FUTURE_DATE', 'A para cannot be memorised on a future date');
     }
-    const row = await this.lockPara(studentId, para, caller);
-    const next = {
+    await this.settlePara(studentId, para, caller, {
       state: input.state,
-      memorizedOn: memorizedOn ? dateToDb(memorizedOn) : null,
+      memorizedOn,
       weak: input.weak,
-      completedByLessonId: null,
-    };
-    const same =
-      row.state === next.state &&
-      row.weak === next.weak &&
-      row.completedByLessonId === null &&
-      (row.memorizedOn ? dateFromDb(row.memorizedOn) : null) === memorizedOn;
-    if (!same) {
-      await this.db.tx.hifzParaStatus.update({
-        where: { id: row.id },
-        data: { ...next, updatedById: caller.userId },
-      });
-      await this.audit.record({
-        entity: 'hifz_para_status',
-        entityId: row.id,
-        action: 'UPDATE',
-        oldValues: paraJson(row),
-        newValues: { para, state: next.state, memorizedOn, weak: next.weak, byHand: true },
-      });
-    }
+    });
     return this.report(studentId, tenant, true);
   }
 
-  /**
-   * Bring the student's para rows for these paras in line with the live sabaq lessons, in para
-   * order: a para is MEMORIZED by its latest completing sabaq, IN_PROGRESS while a live sabaq
-   * covers it. A state set by hand (no completing lesson named) is never changed, except that a
-   * para not started becomes in progress once a sabaq covers it.
-   */
+  /** The paras a changed or voided sabaq covered, in para order (the lesson row is locked). */
   private async syncParas(studentId: string, paras: number[], caller: Caller): Promise<void> {
-    const tx = this.db.tx;
     for (const para of [...new Set(paras)].sort((x, y) => x - y)) {
-      const sabaqs = await tx.hifzLesson.findMany({
-        where: {
-          studentId,
-          kind: 'SABAQ',
-          status: 'ACTIVE',
-          paraFrom: { lte: para },
-          paraTo: { gte: para },
-        },
-        orderBy: [{ lessonDate: 'desc' }, { id: 'desc' }],
-        select: { id: true, lessonDate: true, paraTo: true, completesPara: true },
-      });
-      const completing = sabaqs.find((l) => l.completesPara && l.paraTo === para) ?? null;
-      const row = await this.lockPara(studentId, para, caller, { create: false });
-      let next: {
-        state: HifzParaState;
-        memorizedOn: Date | null;
-        completedByLessonId: string | null;
-      } | null = null;
-      const byHand = row !== null && row.completedByLessonId === null;
-      if (completing) {
-        if (!row || !(byHand && row.state === 'MEMORIZED')) {
-          next = {
-            state: 'MEMORIZED',
-            memorizedOn: completing.lessonDate,
-            completedByLessonId: completing.id,
-          };
-        }
-      } else if (row && !byHand) {
-        // Its completing sabaq is gone (voided or changed).
-        next = {
-          state: sabaqs.length > 0 ? 'IN_PROGRESS' : 'NOT_STARTED',
-          memorizedOn: null,
-          completedByLessonId: null,
-        };
-      } else if (sabaqs.length > 0 && (!row || row.state === 'NOT_STARTED')) {
-        next = { state: 'IN_PROGRESS', memorizedOn: null, completedByLessonId: null };
-      }
-      if (!next) continue;
-      const target = row ?? (await this.lockPara(studentId, para, caller));
-      if (
-        target.state === next.state &&
-        target.completedByLessonId === next.completedByLessonId &&
-        target.memorizedOn?.getTime() === next.memorizedOn?.getTime()
-      ) {
-        continue;
-      }
+      await this.settlePara(studentId, para, caller);
+    }
+  }
+
+  /**
+   * A para's row from its hand state (`byHand`: the new one, set now) and the live sabaq lessons:
+   * the further of the two is shown (`hifzParaState`, MP-34). The row is created (and that is
+   * audited) when missing, then locked; the lessons are read after the lock, so a save of this
+   * para's sabaq that held it has committed by then. Every change is audited.
+   */
+  private async settlePara(
+    studentId: string,
+    para: number,
+    caller: Caller,
+    byHand?: { state: HifzParaState; memorizedOn: IsoDate | null; weak: boolean },
+  ): Promise<void> {
+    const tx = this.db.tx;
+    const { row, created } = await this.lockPara(studentId, para, caller);
+    const sabaqs = await tx.hifzLesson.findMany({
+      where: {
+        studentId,
+        kind: 'SABAQ',
+        status: 'ACTIVE',
+        paraFrom: { lte: para },
+        paraTo: { gte: para },
+      },
+      orderBy: [{ lessonDate: 'desc' }, { id: 'desc' }],
+      select: { id: true, lessonDate: true, paraTo: true, completesPara: true },
+    });
+    const completing = sabaqs.find((l) => l.completesPara && l.paraTo === para) ?? null;
+    const hand = byHand
+      ? { state: byHand.state, memorizedOn: byHand.memorizedOn }
+      : row.handState
+        ? {
+            state: row.handState,
+            memorizedOn: row.handMemorizedOn ? dateFromDb(row.handMemorizedOn) : null,
+          }
+        : null;
+    const shown = hifzParaState({
+      hand,
+      completing: completing && {
+        lessonId: completing.id,
+        date: dateFromDb(completing.lessonDate),
+      },
+      covered: sabaqs.length > 0,
+    });
+    const next = {
+      state: shown.state,
+      memorizedOn: shown.memorizedOn,
+      completedByLessonId: shown.completedByLessonId,
+      handState: hand?.state ?? null,
+      handMemorizedOn: hand?.state === 'MEMORIZED' ? hand.memorizedOn : null,
+      weak: byHand ? byHand.weak : row.weak,
+    };
+    const before = paraJson(row);
+    const same = (Object.keys(next) as (keyof typeof next)[]).every((k) => before[k] === next[k]);
+    if (!same) {
       await tx.hifzParaStatus.update({
-        where: { id: target.id },
-        data: { ...next, updatedById: caller.userId },
+        where: { id: row.id },
+        data: {
+          ...next,
+          memorizedOn: next.memorizedOn ? dateToDb(next.memorizedOn) : null,
+          handMemorizedOn: next.handMemorizedOn ? dateToDb(next.handMemorizedOn) : null,
+          updatedById: caller.userId,
+        },
       });
+    }
+    if (!same || created) {
       await this.audit.record({
         entity: 'hifz_para_status',
-        entityId: target.id,
-        action: 'UPDATE',
-        oldValues: paraJson(target),
-        newValues: {
-          para,
-          state: next.state,
-          memorizedOn: next.memorizedOn ? dateFromDb(next.memorizedOn) : null,
-          lessonId: next.completedByLessonId,
-        },
+        entityId: row.id,
+        action: created ? 'CREATE' : 'UPDATE',
+        ...(created ? {} : { oldValues: before }),
+        newValues: { para, ...next, byHand: byHand !== undefined },
       });
     }
   }
 
   /**
-   * The student's row for a para, locked (FOR UPDATE). Created NOT_STARTED first when missing
-   * (ON CONFLICT DO NOTHING, so a concurrent creator does not fail this transaction), unless
-   * `create` is false: then a missing row is null.
+   * The student's row for a para, locked (FOR UPDATE), created NOT_STARTED first when missing
+   * (ON CONFLICT DO NOTHING, so a concurrent creator does not fail this transaction).
    */
   private async lockPara(
     studentId: string,
     para: number,
     caller: Caller,
-    opts: { create: false },
-  ): Promise<HifzParaStatus | null>;
-  private async lockPara(studentId: string, para: number, caller: Caller): Promise<HifzParaStatus>;
-  private async lockPara(
-    studentId: string,
-    para: number,
-    caller: Caller,
-    opts: { create: boolean } = { create: true },
-  ): Promise<HifzParaStatus | null> {
+  ): Promise<{ row: HifzParaStatus; created: boolean }> {
     const tx = this.db.tx;
     const lock = () => tx.$queryRaw<{ id: string }[]>`
       SELECT id::text FROM hifz_para_status
       WHERE student_id = ${studentId}::uuid AND para = ${para}::smallint FOR UPDATE`;
     let [found] = await lock();
+    let created = false;
     if (!found) {
-      if (!opts.create) return null;
-      await tx.hifzParaStatus.createMany({
+      const { count } = await tx.hifzParaStatus.createMany({
         data: [
           {
             tenantId: this.context.requirePrincipal().tenantId!,
@@ -575,9 +560,13 @@ export class HifzService {
         ],
         skipDuplicates: true,
       });
+      created = count === 1;
       [found] = await lock();
     }
-    return tx.hifzParaStatus.findUniqueOrThrow({ where: { id: found!.id } });
+    return {
+      row: await tx.hifzParaStatus.findUniqueOrThrow({ where: { id: found!.id } }),
+      created,
+    };
   }
 
   // ─────────────────────────── Reports ───────────────────────────
@@ -875,6 +864,7 @@ export class HifzService {
       completesPara: r.completesPara,
       status: r.status,
       version: r.version,
+      submissionId: r.lastSubmissionId,
       heardBy: staffRef(names, r.heardById),
       updatedAt: r.updatedAt.toISOString(),
       voidReason: r.voidReason,
@@ -903,14 +893,16 @@ const paraRow = (r: HifzParaStatus) => ({
   state: r.state,
   memorizedOn: r.memorizedOn ? dateFromDb(r.memorizedOn) : null,
   weak: r.weak,
+  handState: r.handState,
 });
 
 const paraJson = (r: HifzParaStatus) => ({
-  para: r.para,
   state: r.state,
   memorizedOn: r.memorizedOn ? dateFromDb(r.memorizedOn) : null,
+  completedByLessonId: r.completedByLessonId,
+  handState: r.handState,
+  handMemorizedOn: r.handMemorizedOn ? dateFromDb(r.handMemorizedOn) : null,
   weak: r.weak,
-  lessonId: r.completedByLessonId,
 });
 
 const fact = (
