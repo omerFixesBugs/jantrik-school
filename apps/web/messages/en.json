@@ -719,6 +719,7 @@
     "codeTokens": "Insert:",
     "codeNext": "Next admission: {code}",
     "tabAppearance": "Appearance",
+    "tabCalendar": "Hijri date",
     "tabProfile": "Institute profile",
     "profileHint": "Your institute's names, address and head. Admission forms, ID cards and certificates will use them.",
     "profileRegistered": "Registered name: {name}",
@@ -1659,5 +1660,20 @@
     "modeNote": "Light or dark is each person's own choice, in their menu.",
     "ownerOnly": "Only the institute's owner can change its look.",
     "accentHex": "Colour code (#rrggbb)"
+  },
+  "calendarSettings": {
+    "title": "Hijri date",
+    "hint": "Shows the Hijri date beside the English and Bangla dates on the dashboard, the attendance register and the holiday list. Every date is still kept as the English date.",
+    "show": "Show the Hijri date",
+    "showHint": "Everyone in your institute sees it: teachers, staff and guardians.",
+    "adjust": "Day by moon sighting",
+    "adjustHint": "In Bangladesh a month usually starts a day after Saudi Arabia, and that is how it is counted. If it does not match your area's announcement, move it a day back or forward.",
+    "minus": "−1 day",
+    "none": "No change",
+    "plus": "+1 day",
+    "preview": "Today",
+    "outside": "We have no Hijri reckoning for this date.",
+    "save": "Save",
+    "saved": "Hijri date setting saved."
   }
 }

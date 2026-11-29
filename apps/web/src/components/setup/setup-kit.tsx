@@ -42,6 +42,7 @@ export type SetupTab =
   | 'labels'
   | 'studentCode'
   | 'profile'
+  | 'calendar'
   | 'appearance';
 
 const TABS: { key: SetupTab; href: string }[] = [
@@ -54,6 +55,8 @@ const TABS: { key: SetupTab; href: string }[] = [
   { key: 'studentCode', href: '/setup/student-code' },
   // The institute's names, contact, head, logo, signature and seal (sprint 1 P2).
   { key: 'profile', href: '/setup/profile' },
+  // The Hijri date beside the others, and the institute's day (madrasa pack 1c).
+  { key: 'calendar', href: '/setup/calendar' },
   // The institute's look is the owner's choice (shown to owners only).
   { key: 'appearance', href: '/setup/appearance' },
 ];
@@ -76,6 +79,7 @@ export function SetupTabs({ active }: { active: SetupTab }) {
     labels: t('tabLabels'),
     studentCode: t('tabStudentCode', { student: label('student', 'Student', { inText: true }) }),
     profile: t('tabProfile'),
+    calendar: t('tabCalendar'),
     appearance: t('tabAppearance'),
   };
   return (

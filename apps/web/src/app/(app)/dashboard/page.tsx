@@ -92,7 +92,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { listDrafts } from '@/lib/attendance/drafts';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
+import { useErrorMessage, useHijri, useLabel, useMeContext } from '@/lib/hooks';
 import { bnGenitive, classLevelName, displayName, displayUserName } from '@/lib/names';
 import { canSee, isStaff, navItem } from '@/lib/navigation';
 import { BroadcastAlerts } from '@/components/notices/broadcast-alerts';
@@ -139,6 +139,7 @@ function Greeting({ subtitle, today }: { subtitle: ReactNode; today: IsoDate }) 
   const { session } = useAuth();
   const key = GREETING[dayPeriod(dhakaHour(new Date()))];
   const day = dateToDb(today);
+  const hijri = useHijri()(today);
   return (
     <div className="flex flex-col gap-3">
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
@@ -154,6 +155,15 @@ function Greeting({ subtitle, today }: { subtitle: ReactNode; today: IsoDate }) 
           {formatBanglaCalendarDate(day, locale)}
           <span className="sr-only"> ({t('banglaDate')})</span>
         </span>
+        {hijri && (
+          <span
+            className="bg-primary-soft text-foreground inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium"
+            data-testid="hijri-date"
+          >
+            <span aria-hidden className="bg-primary size-1.5 rounded-full" />
+            {hijri}
+          </span>
+        )}
       </div>
       <div className="flex flex-col gap-1">
         <h2 className="text-2xl font-semibold sm:text-3xl">
@@ -180,6 +190,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
   const t = useTranslations('dashboard');
   const locale = useLocale() as Locale;
   const label = useLabel();
+  const hijriOf = useHijri();
   const { client, session } = useAuth();
   const tenantId = session?.tenant?.id;
   const isAdmin = context.roles.some((r) => r === 'OWNER' || r === 'ADMIN');
@@ -437,6 +448,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
 
   // The date is the server's (phones often have the wrong one); the greeting's hour the device's.
   const todayDate = dateToDb(context.today);
+  const hijri = hijriOf(context.today);
   return (
     <>
       <DashboardHero
@@ -453,6 +465,14 @@ function StaffDashboard({ context }: { context: MeContext }) {
               {formatBanglaCalendarDate(todayDate, locale)}
               <span className="sr-only"> ({t('banglaDate')})</span>
             </span>
+            {hijri && (
+              <span
+                className="border-hero-foreground/30 inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium"
+                data-testid="hijri-date"
+              >
+                {hijri}
+              </span>
+            )}
           </>
         }
         greeting={t(GREETING[dayPeriod(dhakaHour(new Date()))], {
