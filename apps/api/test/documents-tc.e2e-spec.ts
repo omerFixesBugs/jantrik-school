@@ -294,6 +294,40 @@ describe('transfer certificates', () => {
       expect(ledger.totals.balance).toBe(150000);
     });
 
+    it('a TC and a counter payment for one student at once: they take turns, never a deadlock', async () => {
+      for (let i = 0; i < 4; i++) {
+        const id = await student(s.tenantId, '9');
+        const seen = (await check(id)).balance!.paisa;
+        const ledger = (
+          await http(h)
+            .get(`/fees/students/${id}/ledger`)
+            .set(bearer(s.tokens.accountant))
+            .expect(200)
+        ).body as FeeLedger;
+        const due = ledger.dues.find((d) => d.status === 'OPEN')!;
+        const [tc, payment] = await Promise.all([
+          owner('/documents/tc').post(
+            body(id, { expectedBalancePaisa: seen, duesReason: 'বাকি টাকা পরে দেবে বলেছেন' }),
+          ),
+          http(h)
+            .post('/fees/payments')
+            .set(bearer(s.tokens.accountant))
+            .send({
+              studentId: id,
+              dueIds: [due.id],
+              amountPaisa: 50000,
+              expectedOutstandingPaisa: due.balance.total,
+              clientRequestId: randomUUID(),
+            }),
+        ]);
+        // The payment always lands (a leaver may still pay); the TC either saw the old balance
+        // and committed first, or saw the payment and answered DUES_CHANGED.
+        expect(payment.status).toBe(201);
+        expect([201, 409]).toContain(tc.status);
+        if (tc.status === 409) expect(tc.body.code).toBe('DUES_CHANGED');
+      }
+    });
+
     it('the balance changed meanwhile (a payment at the counter): 409 DUES_CHANGED', async () => {
       const id = await student(s.tenantId, '9');
       const seen = (await check(id)).balance!.paisa;
