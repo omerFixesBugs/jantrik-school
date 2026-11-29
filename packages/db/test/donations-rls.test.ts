@@ -474,6 +474,53 @@ describe('donations: RLS, grants and fund separation', () => {
     ).rejects.toThrow(/donors_phone/);
   });
 
+  // Review round 1 of #54 (nit 6): an invisible name is no name, in the database too.
+  it('a beneficiary, donor or fund name with format characters or no letter is refused', async () => {
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.zakat, 10_000));
+    const pay = (name: string) =>
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
+          INSERT INTO fund_disbursements (id, tenant_id, fund_id, amount_paisa, paid_on, purpose,
+            beneficiary_name, recorded_by_id, client_request_id, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.zakat}::uuid, 100, ${today()}::date,
+            'বই', ${name}, ${s.userId}::uuid, gen_random_uuid(), now())`,
+      );
+    for (const name of ['\u200B', 'a\u2060b', '\u00AD', '--']) {
+      await expect(pay(name), JSON.stringify(name)).rejects.toThrow(
+        /fund_disbursements_beneficiary_name/,
+      );
+    }
+    await pay('রহিমা খাতুন');
+    await expect(
+      withTenant(app, s.tenantId, (tx) =>
+        createFund(tx, s, { kind: 'OTHER', prefix: 'O', restricted: false, name: 'তহ\u200Bবিল' }),
+      ),
+    ).rejects.toThrow(/donation_funds_names/);
+    await expect(
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`INSERT INTO donors (id, tenant_id, name, created_by_id, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, '...', ${s.userId}::uuid, now())`,
+      ),
+    ).rejects.toThrow(/donors_name/);
+    // Bangla's joiners stay allowed.
+    await withTenant(app, s.tenantId, (tx) =>
+      createFund(tx, s, {
+        kind: 'OTHER',
+        prefix: 'R',
+        restricted: false,
+        name: 'র\u200D্যাব তহবিল',
+      }),
+    );
+  });
+
   // Review round 1 of #54 (nit 5): rules the database keeps for any caller, not only the API.
   it('a closed fund takes no donation, payment out or transfer, also through raw SQL', async () => {
     const s = await donationsInstitute(app);
