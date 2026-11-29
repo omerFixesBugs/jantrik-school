@@ -16,11 +16,12 @@ import {
   mustBeRestricted,
   normalizeDonationReference,
   normalizeReceiptPrefix,
+  statementRangeOk,
   type DonationEntryStatus,
   type DonationFundKind,
   type DonationMethod,
 } from './donations.js';
-import { daysBetween, normalizeTrxId } from './fees.js';
+import { normalizeTrxId } from './fees.js';
 import { bdPhoneSchema } from './phone-schema.js';
 
 const safe = { message: 'Invisible or control characters are not allowed' };
@@ -347,8 +348,8 @@ export const fundStatementQuerySchema = z
     locale: z.enum(['bn', 'en']).default('bn'),
   })
   .refine((q) => q.from <= q.to, { message: 'From must not be after to', path: ['to'] })
-  // At most 366 days in one statement (nit 10): a longer period is asked a year at a time.
-  .refine((q) => q.from > q.to || daysBetween(q.from, q.to) <= 365, {
+  // At most 366 days in one statement (MD-28): a longer period is asked a year at a time.
+  .refine((q) => q.from > q.to || statementRangeOk(q.from, q.to), {
     message: 'A statement covers at most 366 days',
     path: ['to'],
   });

@@ -4,7 +4,9 @@
  * paisa. The database enforces fund separation itself (the triggers of migration
  * 20261129130100_donations); these functions only mirror its rules for screens and tests.
  */
+import { addDays, type IsoDate } from './dates.js';
 import { toAsciiDigits } from './digits.js';
+import { daysBetween } from './fees.js';
 
 export const DONATION_FUND_KINDS = [
   'ZAKAT',
@@ -114,6 +116,36 @@ export function hasUnsafeText(value: string): boolean {
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 export function hasLetterOrDigit(value: string): boolean {
   return LETTER_OR_DIGIT.test(value);
+}
+
+// ─────────────────────────── Statements ───────────────────────────
+
+/** A statement covers at most 366 days (MD-28): `to` at most 365 days after `from`. */
+export const MAX_STATEMENT_SPAN_DAYS = 365;
+
+/** Whether a statement period is in order and at most 366 days long (the API refuses others). */
+export function statementRangeOk(from: IsoDate, to: IsoDate): boolean {
+  return from <= to && daysBetween(from, to) <= MAX_STATEMENT_SPAN_DAYS;
+}
+
+/**
+ * What a statement screen's two date fields may hold, given the other one and today (review
+ * round 2 of #54): `from` from 365 days before `to` up to `to`; `to` from `from` up to the
+ * earlier of today and 365 days after `from`.
+ */
+export function statementBounds(input: { from: IsoDate; to: IsoDate; today: IsoDate }): {
+  fromMin: IsoDate;
+  fromMax: IsoDate;
+  toMin: IsoDate;
+  toMax: IsoDate;
+} {
+  const latest = addDays(input.from, MAX_STATEMENT_SPAN_DAYS);
+  return {
+    fromMin: addDays(input.to, -MAX_STATEMENT_SPAN_DAYS),
+    fromMax: input.to,
+    toMin: input.from,
+    toMax: latest < input.today ? latest : input.today,
+  };
 }
 
 // ─────────────────────────── Balances ───────────────────────────

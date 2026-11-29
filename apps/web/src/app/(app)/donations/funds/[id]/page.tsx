@@ -5,6 +5,8 @@ import {
   canTransferFrom,
   formatDate,
   formatTaka,
+  statementBounds,
+  statementRangeOk,
   type DonationFundsResponse,
   type FundStatement,
   type FundStatementEntry,
@@ -71,31 +73,33 @@ function StatementScreen() {
   const [to, setTo] = useState('');
   const start = from || (today ? `${today.slice(0, 7)}-01` : '');
   const end = to || today;
+  // The fields never offer a period the API refuses (at most 366 days, never after today); a
+  // period typed past them is not asked for (review round 2 of #54).
+  const bounds = today ? statementBounds({ from: start, to: end, today }) : null;
+  const rangeOk = !!start && !!end && statementRangeOk(start, end) && end <= today;
   const statement = useQuery({
     queryKey: donationKeys.statement(tenantId, id, start, end),
     queryFn: () =>
       client.api<FundStatement>(`/donations/funds/${id}/statement?from=${start}&to=${end}`),
-    enabled: !!start && !!end && start <= end,
+    enabled: rangeOk,
   });
   const [voiding, setVoiding] = useState<FundStatementEntry | null>(null);
   const [downloading, setDownloading] = useState(false);
 
-  if (funds.isPending || (statement.isPending && statement.fetchStatus !== 'idle')) {
-    return <Skeleton className="h-96 w-full" aria-busy="true" />;
-  }
-  const failed = funds.error ?? statement.error;
-  if (failed) {
-    const gone = failed instanceof ApiError && failed.status === 404;
+  // Only the fund list can take the whole screen; the statement's own state stays below the
+  // date fields, so a refused period can always be corrected.
+  if (funds.isPending) return <Skeleton className="h-96 w-full" aria-busy="true" />;
+  if (funds.isError) {
     return (
       <LoadError
-        message={gone ? tCommon('notFound') : `${tCommon('loadFailed')} ${describe(failed)}`}
-        onRetry={gone ? undefined : () => void statement.refetch()}
+        message={`${tCommon('loadFailed')} ${describe(funds.error)}`}
+        onRetry={() => void funds.refetch()}
       />
     );
   }
-  const fund = funds.data?.funds.find((f) => f.id === id);
-  const st = statement.data;
-  if (!fund || !st) return null;
+  const fund = funds.data.funds.find((f) => f.id === id);
+  if (!fund) return <LoadError message={tCommon('notFound')} />;
+  const st = rangeOk ? statement.data : undefined;
 
   const csv = async () => {
     setDownloading(true);
@@ -151,7 +155,7 @@ function StatementScreen() {
             variant="outline"
             size="sm"
             onClick={() => void csv()}
-            disabled={downloading}
+            disabled={downloading || !st}
             data-testid="statement-csv"
           >
             <DownloadIcon aria-hidden />
@@ -167,7 +171,8 @@ function StatementScreen() {
           type="date"
           value={start}
           onChange={setFrom}
-          max={end}
+          min={bounds?.fromMin}
+          max={bounds?.fromMax}
         />
         <TextField
           id="statement-to"
@@ -175,11 +180,79 @@ function StatementScreen() {
           type="date"
           value={end}
           onChange={setTo}
-          min={start}
-          max={today}
+          min={bounds?.toMin}
+          max={bounds?.toMax}
         />
       </div>
 
+      {!rangeOk ? (
+        <p className="text-destructive text-sm" role="alert" data-testid="statement-range">
+          {t('tooLong')}
+        </p>
+      ) : statement.isPending ? (
+        <Skeleton className="h-64 w-full" aria-busy="true" />
+      ) : statement.isError ? (
+        <LoadError
+          message={
+            statement.error instanceof ApiError && statement.error.status === 400
+              ? t('tooLong')
+              : `${tCommon('loadFailed')} ${describe(statement.error)}`
+          }
+          onRetry={
+            statement.error instanceof ApiError && statement.error.status === 400
+              ? undefined
+              : () => void statement.refetch()
+          }
+        />
+      ) : st ? (
+        <StatementBody st={st} manages={manages} onVoid={setVoiding} />
+      ) : null}
+
+      {voiding && (
+        <ReasonDialog
+          open
+          onOpenChange={(open) => !open && setVoiding(null)}
+          title={t('voidTitle')}
+          description={t('voidText', {
+            amount: formatTaka(voiding.amountPaisa, locale),
+            date: formatDate(voiding.date, locale),
+          })}
+          confirmLabel={t('voidConfirm')}
+          errorText={describe}
+          onConfirm={async (reason) => {
+            const path =
+              voiding.kind === 'DISBURSEMENT'
+                ? `/donations/disbursements/${voiding.id}/void`
+                : `/donations/transfers/${voiding.id}/void`;
+            try {
+              await client.api(path, { method: 'POST', json: { reason } });
+              toast.success(t('voided'));
+              setVoiding(null);
+            } finally {
+              void queryClient.invalidateQueries({ queryKey: ['donations'] });
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A statement's totals and its lines (an entry on its day, a void on the void's day). */
+function StatementBody({
+  st,
+  manages,
+  onVoid,
+}: {
+  st: FundStatement;
+  manages: boolean;
+  onVoid: (entry: FundStatementEntry) => void;
+}) {
+  const t = useTranslations('donations.statement');
+  const tCommon = useTranslations('donations.common');
+  const locale = useLocale() as Locale;
+  return (
+    <>
       <dl className="grid grid-cols-2 gap-(--gap) sm:grid-cols-4" data-testid="statement-totals">
         {(
           [
@@ -244,7 +317,7 @@ function StatementScreen() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => setVoiding(e)}
+                      onClick={() => onVoid(e)}
                       data-testid="statement-void"
                     >
                       {t('void')}
@@ -256,33 +329,6 @@ function StatementScreen() {
           })}
         </ul>
       )}
-
-      {voiding && (
-        <ReasonDialog
-          open
-          onOpenChange={(open) => !open && setVoiding(null)}
-          title={t('voidTitle')}
-          description={t('voidText', {
-            amount: formatTaka(voiding.amountPaisa, locale),
-            date: formatDate(voiding.date, locale),
-          })}
-          confirmLabel={t('voidConfirm')}
-          errorText={describe}
-          onConfirm={async (reason) => {
-            const path =
-              voiding.kind === 'DISBURSEMENT'
-                ? `/donations/disbursements/${voiding.id}/void`
-                : `/donations/transfers/${voiding.id}/void`;
-            try {
-              await client.api(path, { method: 'POST', json: { reason } });
-              toast.success(t('voided'));
-              setVoiding(null);
-            } finally {
-              void queryClient.invalidateQueries({ queryKey: ['donations'] });
-            }
-          }}
-        />
-      )}
-    </div>
+    </>
   );
 }

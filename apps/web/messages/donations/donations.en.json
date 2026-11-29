@@ -156,6 +156,7 @@
     "out": "Out",
     "closing": "Closing balance",
     "empty": "Nothing in this period.",
+    "tooLong": "A statement covers at most 366 days, up to today. Choose a shorter period.",
     "kind": {
       "DONATION": "Donation",
       "DISBURSEMENT": "Paid out",
