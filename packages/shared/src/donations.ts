@@ -107,13 +107,16 @@ export function normalizeDonationReference(input: string): string | null {
  * …), as 1a's Arabic-name rule. Bangla's zero-width non-joiner and joiner (U+200C, U+200D) are
  * allowed: conjuncts such as র\u200D্যা need them.
  */
-const UNSAFE_TEXT = /[\p{Cc}\p{Zl}\p{Zp}]|(?![\u200C\u200D])\p{Cf}/u;
+const UNSAFE_TEXT = /[\p{Cc}\p{Zl}\p{Zp}\u115F\u1160\u2800\u3164\uFFA0]|(?![\u200C\u200D])\p{Cf}/u;
 export function hasUnsafeText(value: string): boolean {
   return UNSAFE_TEXT.test(value);
 }
 
-/** A name (of a fund, donor or beneficiary, or a purpose) has at least one letter or digit. */
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+/**
+ * A name (of a fund, donor or beneficiary, or a purpose) has a letter or a decimal digit: a
+ * fraction alone (½) is not a name, as the database also refuses (review round 2 of #54).
+ */
+const LETTER_OR_DIGIT = /[\p{L}\p{Nd}]/u;
 export function hasLetterOrDigit(value: string): boolean {
   return LETTER_OR_DIGIT.test(value);
 }
