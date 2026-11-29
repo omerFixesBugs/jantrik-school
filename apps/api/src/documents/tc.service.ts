@@ -62,7 +62,11 @@ export class TcService {
     });
     if (!s) throw apiError(404, 'NOT_FOUND', 'No such student');
     if (s.deletedAt) throw apiError(409, 'DEACTIVATED', 'The student was deactivated');
-    const last = await lastEnrolment(this.db.tx, studentId);
+    const last = await lastEnrolment(
+      this.db.tx,
+      studentId,
+      s.leftOn ? dateFromDb(s.leftOn) : await this.issued.today(),
+    );
     const exams = last
       ? await this.exams.publishedExamsOf(studentId, last.last.academicYearId)
       : [];
@@ -186,7 +190,11 @@ export class TcService {
     const [person] = await this.data.people('TC', [studentId]);
     if (!person) throw apiError(409, 'DEACTIVATED', 'The student was deactivated');
     const common = await this.data.common();
-    const enrolment = await lastEnrolment(tx, studentId);
+    const enrolment = await lastEnrolment(
+      tx,
+      studentId,
+      left.leftOn ?? (await this.issued.today()),
+    );
     const tc: TcDetails = {
       leftOn: left.leftOn,
       leaveStatus: left.status,
@@ -210,6 +218,8 @@ export class TcService {
             tc,
           },
           ...(reissueOfId ? { reissueOfId } : {}),
+          // The public class at issue is the class the paper prints (review round 1, item 3).
+          classAtIssue: { bn: input.lastClass, en: input.lastClass },
           // 6. The audit: whether the dues were overridden and the balance (never the code).
           audit: {
             duesOverridden: duesReason !== null,

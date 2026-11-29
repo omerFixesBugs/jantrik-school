@@ -43,6 +43,8 @@ export interface IssueItem {
   reissueOfId?: string;
   /** More facts for the issue's audit row (a TC's dues override and balance, P9b); never the code. */
   audit?: Record<string, string | number | boolean | null>;
+  /** The class at issue the public page shows, when it is not the enrolment's (a TC's printed class). */
+  classAtIssue?: { bn: string; en: string };
 }
 
 export interface IssuedRow {
@@ -185,6 +187,12 @@ export class IssuedDocumentsService {
           // The snapshot: everything printed, with the serial; never the code (P9-C).
           data: data as unknown as Prisma.InputJsonValue,
           ...publicFields(item.data),
+          ...(item.classAtIssue
+            ? {
+                classLabelBn: publicDocumentText(item.classAtIssue.bn, 120),
+                classLabelEn: publicDocumentText(item.classAtIssue.en, 120),
+              }
+            : {}),
           issuedOn: dateToDb(issuedOn),
           issuedById: this.userId,
           reissueOfId: item.reissueOfId ?? null,

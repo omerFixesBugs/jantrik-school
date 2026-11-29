@@ -77,7 +77,7 @@ export class TestimonialService {
     const [person] = await this.data.people('TESTIMONIAL', [studentId]);
     if (!person) throw apiError(409, 'DEACTIVATED', 'The student was deactivated');
     const common = await this.data.common();
-    const enrolment = await lastEnrolment(tx, studentId);
+    const enrolment = await lastEnrolment(tx, studentId, await this.issued.today());
     const [row] = await this.issued.issue({
       kind: 'TESTIMONIAL',
       template: { id: template.id, version: template.version },

@@ -1,6 +1,7 @@
 import type { TenantTx } from '@jantrik/db';
 import {
   dateFromDb,
+  dateToDb,
   formatDocumentSerial,
   type DocumentEnrolment,
   type DocumentStudentStatus,
@@ -48,23 +49,34 @@ export async function lockStudent(tx: TenantTx, studentId: string): Promise<Lock
   };
 }
 
-/** The student's latest enrolment (by its year's start), in both the TC's and the data's shapes. */
+/**
+ * The student's last enrolment, in both the TC's and the data's shapes: the latest one whose year
+ * had started by `onOrBefore` (the leaving date, else today), so a promotion already applied into
+ * a year that has not begun is not the class they attended (review round 1 of #57, item 3); the
+ * latest of all only when no year had started.
+ */
 export async function lastEnrolment(
   tx: TenantTx,
   studentId: string,
+  onOrBefore: IsoDate,
 ): Promise<{ last: TcLastEnrolment; data: DocumentEnrolment } | null> {
-  const e = await tx.enrolment.findFirst({
-    where: { studentId },
-    orderBy: [{ academicYear: { startDate: 'desc' } }, { createdAt: 'desc' }],
-    select: {
-      academicYearId: true,
-      roll: true,
-      academicYear: { select: { name: true } },
-      classLevel: { select: { nameBn: true, nameEn: true } },
-      section: { select: { name: true, shift: { select: { nameBn: true, nameEn: true } } } },
-      studyGroup: { select: { nameBn: true, nameEn: true } },
-    },
-  });
+  const latest = (started: boolean) =>
+    tx.enrolment.findFirst({
+      where: {
+        studentId,
+        ...(started ? { academicYear: { startDate: { lte: dateToDb(onOrBefore) } } } : {}),
+      },
+      orderBy: [{ academicYear: { startDate: 'desc' } }, { createdAt: 'desc' }],
+      select: {
+        academicYearId: true,
+        roll: true,
+        academicYear: { select: { name: true } },
+        classLevel: { select: { nameBn: true, nameEn: true } },
+        section: { select: { name: true, shift: { select: { nameBn: true, nameEn: true } } } },
+        studyGroup: { select: { nameBn: true, nameEn: true } },
+      },
+    });
+  const e = (await latest(true)) ?? (await latest(false));
   if (!e) return null;
   return {
     last: {

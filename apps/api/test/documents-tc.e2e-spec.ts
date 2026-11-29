@@ -219,7 +219,7 @@ describe('transfer certificates', () => {
     expect(page.items[0]).toMatchObject({
       serial: paper.serial,
       state: { state: 'VALID' },
-      classAtIssue: { bn: 'সপ্তম শ্রেণি, ক' },
+      classAtIssue: { bn: 'নবম শ্রেণি', en: 'নবম শ্রেণি' },
     });
   });
 
