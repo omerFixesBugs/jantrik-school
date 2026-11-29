@@ -2443,7 +2443,7 @@ PR 1c builds MP-24 to MP-28 above ([calendar.md](calendar.md)). These came up wh
   শাওয়াল, জিলকদ, জিলহজ), era হিজরি; en as Bangladesh's newspapers write them (Muharram, Safar,
   Rabiul Awal, Rabius Sani, Jamadiul Awal, Jamadius Sani, Rajab, Shaban, Ramadan, Shawwal, Zilqad,
   Zilhaj), era AH, not the Saudi or ICU transliteration (Jumada al-Akhirah, Dhu al-Hijjah).
-- **MH-2. The table covers 1440–1480 AH** (11 Sep 2018 to Jul 2058). Earlier days show no Hijri
+- **MH-2. The table covers 1440–1480 AH** (11 Sep 2018 to 21 Jun 2058). Earlier days show no Hijri
   date (with the Bangladesh base the first day shown is 12 Sep 2018); no screen in phase 1 shows a
   date before that. A test fails from 2048, ten years before the end.
 - **MH-3. Owners and admins** read and change the setting (`GET/PUT /setup/calendar`, module CORE);

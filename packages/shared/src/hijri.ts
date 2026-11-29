@@ -2,9 +2,9 @@
  * The Hijri date (madrasa pack 1c, docs/calendar.md): shown beside the Gregorian and Bangla dates,
  * never stored. Every stored date stays Gregorian.
  *
- * - **Umm al-Qura month lengths as data** (MP-24), 1440–1480 AH (Sep 2018 – Jul 2058), generated
- *   once from Node's ICU by `scripts/gen-hijri-table.mjs` and checked against ICU for every day
- *   (hijri.test.ts). Never ICU at run time: each phone ships its own ICU, the three Islamic
+ * - **Umm al-Qura month lengths as data** (MP-24), 1440–1480 AH (11 Sep 2018 – 21 Jun 2058),
+ *   generated once from Node's ICU by `scripts/gen-hijri-table.mjs` and checked against ICU for
+ *   every day (hijri.test.ts). Never ICU at run time: each phone ships its own ICU, the three Islamic
  *   calendars disagree by a day, and the server and a phone could show different dates.
  * - **The Bangladesh base** (MP-25): Bangladesh's moon-sighting committee usually starts a month a
  *   day after Saudi Arabia (Ramadan and both Eids, 2023–2025), so the date shown is Umm al-Qura's

@@ -13,8 +13,8 @@ The Bangla calendar date (বঙ্গাব্দ) is `formatBanglaCalendarDate
 
 - **Umm al-Qura month lengths as data** (MP-24): one string per Hijri year 1440–1480 AH, a character
   per month ('1' = 30 days, '0' = 29), from 1 Muharram 1440 = 11 Sep 2018 to the end of Zilhaj
-  1480 (Jul 2058). Generated once from Node's ICU (`islamic-umalqura`) and checked against ICU for
-  **every day** of the table (`hijri.test.ts`). The app never asks ICU at run time: each phone and
+  1480 (21 Jun 2058). Generated once from Node's ICU (`islamic-umalqura`) and checked against ICU
+  for **every day** of the table (`hijri.test.ts`). The app never asks ICU at run time: each phone and
   browser ships its own ICU, the three Islamic calendars disagree by a day, and the server and a
   phone could otherwise show different dates.
 - **The Bangladesh base** (MP-25): Bangladesh's national moon-sighting committee usually starts a
