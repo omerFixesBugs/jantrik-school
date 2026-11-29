@@ -2,6 +2,7 @@ import { Controller, Get, Param, Req, Res } from '@nestjs/common';
 import type { PublicVerification } from '@jantrik/shared';
 import type { Request, Response } from 'express';
 import { Public } from '../../common/decorators.js';
+import { clientAddress } from '../../ingest/ingest.service.js';
 import { DocumentVerifyService } from './verify.service.js';
 
 /**
@@ -22,6 +23,8 @@ export class DocumentVerifyController {
   ): Promise<PublicVerification> {
     // Set first, so the 404 and 429 answers carry it too.
     res.setHeader('Cache-Control', 'no-store');
-    return this.verifier.verify(code, req.ip ?? null, res);
+    // An IPv4-mapped IPv6 address (::ffff:a.b.c.d, a dual-stack socket) counts as its IPv4
+    // address, never as the one /64 every mapped address shares (review of #56, 1).
+    return this.verifier.verify(code, clientAddress(req.ip), res);
   }
 }
