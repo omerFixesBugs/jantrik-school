@@ -18,20 +18,29 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
+import { useEffect } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { dayIsOver } from '@/lib/hifz/day-query';
 import { useHifzDayController, useHifzDayQuery } from '@/lib/hifz/use-hifz-day';
 import { displayName } from '@/lib/names';
 import { HifzLoadError } from './text';
 import { StudentCard } from './student-card';
 
-/** GET /hifz/halaqas: the caller's halaqas (teachers) or all (OWNER/ADMIN). */
-export function useHalaqas() {
+/**
+ * GET /hifz/halaqas: the caller's halaqas (teachers) or all (OWNER/ADMIN), and the server's today.
+ * `watchToday`: asked again when the phone comes back to the tab and every 5 minutes, so a day
+ * left open overnight notices the new day.
+ */
+export function useHalaqas(opts: { watchToday?: boolean } = {}) {
   const { client, session } = useAuth();
   return useQuery({
     queryKey: ['hifz-halaqas', session?.tenant?.id],
     queryFn: () => client.api<HifzHalaqasResponse>('/hifz/halaqas'),
+    ...(opts.watchToday
+      ? { refetchOnWindowFocus: 'always' as const, refetchInterval: 5 * 60_000 }
+      : {}),
   });
 }
 
@@ -111,12 +120,26 @@ export function DayView({
   showBack: boolean;
 }) {
   const q = useHifzDayQuery(sectionId, date);
-  if (q.isPending) return <Skeleton className="h-64" />;
+  const todayView = date === undefined;
+  const halaqas = useHalaqas({ watchToday: todayView });
+  const over =
+    q.data !== undefined &&
+    dayIsOver({ shownDate: q.data.date, serverToday: halaqas.data?.today, todayView });
+  const { refetch } = q;
+  // A new day began while the screen was open: load it (the new date remounts the day below).
+  useEffect(() => {
+    if (over) void refetch();
+  }, [over, refetch]);
   if (q.isError) return <HifzLoadError onRetry={() => void q.refetch()} />;
-  return <Day key={`${q.data.section.id}:${q.data.date}`} day={q.data} showBack={showBack} />;
+  // Never start from a snapshot in the cache (a lesson heard or voided since): wait for this
+  // visit's own load (review round 1 of #53).
+  if (q.isPending || !q.isFetchedAfterMount) return <Skeleton className="h-64" />;
+  return (
+    <Day key={`${q.data.section.id}:${q.data.date}`} day={q.data} showBack={showBack} over={over} />
+  );
 }
 
-function Day({ day, showBack }: { day: HifzDay; showBack: boolean }) {
+function Day({ day, showBack, over }: { day: HifzDay; showBack: boolean; over: boolean }) {
   const t = useTranslations('hifz.entry');
   const tCommon = useTranslations('hifz.common');
   const locale = useLocale() as Locale;
@@ -183,7 +206,12 @@ function Day({ day, showBack }: { day: HifzDay; showBack: boolean }) {
       ) : (
         <ul className="grid gap-4 lg:grid-cols-2" data-testid="hifz-students">
           {day.students.map((s) => (
-            <StudentCard key={s.id} student={s} controller={controller} canWrite={day.canWrite} />
+            <StudentCard
+              key={s.id}
+              student={s}
+              controller={controller}
+              canWrite={day.canWrite && !over}
+            />
           ))}
         </ul>
       )}

@@ -32,6 +32,8 @@ export interface HifzDraftEntry {
   submissionId: string;
   /** draft: only on the phone; pending: sent, waiting for the server to confirm. */
   state: 'draft' | 'pending';
+  /** Submission ids sent whose answer never came (the server may hold one: then it was ours). */
+  sent?: string[];
 }
 
 export interface HifzDraft {

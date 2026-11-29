@@ -1,6 +1,7 @@
 import {
   HIFZ_MAX_COUNT,
   HIFZ_MAX_PAGE,
+  HIFZ_PAGES_PER_PARA,
   HIFZ_PARAS,
   hifzSpanProblems,
   toAsciiDigits,
@@ -8,6 +9,8 @@ import {
   type HifzLessonInput,
   type HifzLessonKind,
   type HifzLessonView,
+  type HifzParaCell,
+  type HifzParaState,
   type HifzQuality,
   type HifzSpanProblem,
   type IsoDate,
@@ -44,8 +47,10 @@ export const formOf = (l: HifzLessonView): LessonForm => ({
 
 /**
  * Where a lesson not heard yet starts: the sabaq goes on from the page after the last one, the
- * same length; sabqi and amukhta repeat where they were (the ustad moves them on). With nothing
- * before, para 1 (a sabaq from page 1).
+ * same length; after the last pages of a para (20 on the 15-line mushaf) or a sabaq that
+ * completed its para, from page 1 of the next para; after para 30, nothing is offered (the plain
+ * form). Sabqi and amukhta repeat where they were (the ustad moves them on). With nothing before,
+ * para 1 (a sabaq from page 1).
  */
 export function prefill(kind: HifzLessonKind, student: Pick<HifzDayStudent, 'last'>): LessonForm {
   const last = student.last[kind];
@@ -68,9 +73,10 @@ export function prefill(kind: HifzLessonKind, student: Pick<HifzDayStudent, 'las
   const length =
     last.paraFrom === last.paraTo && last.pageFrom !== null ? Math.max(0, end - last.pageFrom) : 0;
   const start = end + 1;
-  if (start > HIFZ_MAX_PAGE) {
-    // The para ran out of pages: the next para's first page.
-    const para = clamp(last.paraTo + 1, 1, HIFZ_PARAS);
+  if (last.completesPara || end >= HIFZ_PAGES_PER_PARA || start > HIFZ_MAX_PAGE) {
+    // The para is done: the next para's first page, or nothing after the last para.
+    if (last.paraTo >= HIFZ_PARAS) return prefill(kind, { last: {} });
+    const para = last.paraTo + 1;
     return { paraFrom: para, pageFrom: 1, paraTo: para, pageTo: 1 + length, ...blank };
   }
   return {
@@ -132,6 +138,18 @@ export function sameLesson(f: LessonForm, l: HifzLessonView | null | undefined):
     g.note === f.note.trim() &&
     g.completesPara === f.completesPara
   );
+}
+
+/**
+ * Where the para dialog starts: the state shown, the weak mark set by hand (a para shown weak
+ * only because its last revision was weak starts unmarked, so saving never makes that permanent),
+ * and the day memorised (today for a para not memorised yet).
+ */
+export function paraDialogStart(
+  cell: HifzParaCell,
+  today: IsoDate,
+): { state: HifzParaState; weak: boolean; memorizedOn: IsoDate } {
+  return { state: cell.state, weak: cell.weakByHand, memorizedOn: cell.memorizedOn ?? today };
 }
 
 /** A count typed on the phone: Bangla digits accepted; out of range or not a number → null. */

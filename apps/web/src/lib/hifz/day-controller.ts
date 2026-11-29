@@ -40,7 +40,14 @@ export interface EntryState {
   status: EntryStatus;
   /** False until the ustad changes it (or it was heard): an untouched prefill is never sent. */
   touched: boolean;
+  /**
+   * The submission ids of sends whose answer never came (at most 5): if the server later holds one
+   * of them, that save was this phone's own, and the lesson goes on from it without a conflict.
+   */
+  unanswered: string[];
 }
+
+const UNANSWERED_KEPT = 5;
 
 const RETRY_MS = 15_000;
 
@@ -79,6 +86,7 @@ export class HifzDayController {
           submissionId: kept?.submissionId ?? opts.newId(),
           status: kept ? { kind: 'draft' } : { kind: 'idle' },
           touched: Boolean(kept || saved),
+          unanswered: kept?.sent ?? [],
         });
         // A kept draft the server already holds word for word needs no send.
         if (kept && saved && sameLesson(kept.form, saved) && kept.baseVersion === saved.version) {
@@ -167,15 +175,22 @@ export class HifzDayController {
   private keep(
     studentId: string,
     kind: HifzLessonKind,
-    e: Pick<EntryState, 'form' | 'baseVersion' | 'submissionId'>,
+    e: Pick<EntryState, 'form' | 'baseVersion' | 'submissionId'> & { unanswered?: string[] },
     state: 'draft' | 'pending',
   ): void {
     const s = this.student(studentId);
+    const sent = e.unanswered ?? this.entry(studentId, kind).unanswered;
     writeHifzEntry(
       { ...this.key, sectionName: this.opts.sectionName },
       { id: s.id, roll: s.roll, nameBn: s.nameBn, nameEn: s.nameEn },
       kind,
-      { form: e.form, baseVersion: e.baseVersion, submissionId: e.submissionId, state },
+      {
+        form: e.form,
+        baseVersion: e.baseVersion,
+        submissionId: e.submissionId,
+        state,
+        ...(sent.length > 0 ? { sent } : {}),
+      },
     );
   }
 
@@ -189,6 +204,7 @@ export class HifzDayController {
       submissionId: this.opts.newId(),
       status: { kind: 'idle' },
       touched: lesson !== null,
+      unanswered: [],
     });
   }
 
@@ -218,6 +234,13 @@ export class HifzDayController {
         }),
       );
       const now = this.entry(studentId, kind);
+      if (res.lesson.status === 'VOID') {
+        // A retry answered from a lesson voided since: it is not heard any more.
+        if (now.submissionId === sent) return this.settle(studentId, kind, null);
+        this.keep(studentId, kind, { ...now, baseVersion: null, unanswered: [] }, 'draft');
+        this.set(studentId, kind, { saved: null, baseVersion: null, unanswered: [] });
+        return;
+      }
       if (now.submissionId === sent) {
         removeHifzEntry(this.key, studentId, kind, sent);
         this.set(studentId, kind, {
@@ -226,6 +249,7 @@ export class HifzDayController {
           form: formOf(res.lesson),
           submissionId: this.opts.newId(),
           status: { kind: 'idle' },
+          unanswered: [],
         });
       } else {
         // Changed again while it was on its way: the newer change goes on from this version.
@@ -238,14 +262,32 @@ export class HifzDayController {
       if (error instanceof ApiError && error.status === 409 && error.code === 'VERSION_CONFLICT') {
         const theirs =
           (error.body as { lesson?: HifzLessonView | null } | undefined)?.lesson ?? null;
-        // Our own earlier save whose answer was lost, or someone who saved the same: settled.
+        // Someone who saved the same: settled.
         if (theirs && sameLesson(now.form, theirs)) return this.settle(studentId, kind, theirs);
+        if (theirs && now.unanswered.includes(theirs.submissionId)) {
+          // This phone's own earlier save whose answer was lost: go on from it, silently.
+          const rebased = { ...now, saved: theirs, baseVersion: theirs.version, unanswered: [] };
+          this.keep(studentId, kind, rebased, 'draft');
+          this.set(studentId, kind, { ...rebased, status: { kind: 'draft' } });
+          return this.send(studentId, kind);
+        }
         this.keep(studentId, kind, now, 'draft');
         this.set(studentId, kind, { status: { kind: 'conflict', theirs } });
         return;
       }
-      if (error instanceof NetworkError || (error instanceof ApiError && error.status >= 500)) {
-        this.set(studentId, kind, { status: { kind: 'retrying' } });
+      const busy = error instanceof ApiError && error.status === 409 && error.code === 'BUSY';
+      if (
+        error instanceof NetworkError ||
+        busy ||
+        (error instanceof ApiError && error.status >= 500)
+      ) {
+        // Kept, and sent again by itself. Its answer may have been lost after the save (not when
+        // the server was busy: nothing was saved then).
+        const unanswered = busy
+          ? now.unanswered
+          : [...now.unanswered.filter((x) => x !== sent), sent].slice(-UNANSWERED_KEPT);
+        this.keep(studentId, kind, { ...now, unanswered }, 'pending');
+        this.set(studentId, kind, { status: { kind: 'retrying' }, unanswered });
         this.scheduleRetry();
         return;
       }

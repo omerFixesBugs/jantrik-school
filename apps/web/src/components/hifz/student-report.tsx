@@ -30,6 +30,8 @@ import {
 } from '@/components/ui/dialog';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { paraDialogStart } from '@/lib/hifz/entry';
+import { invalidateHifz } from '@/lib/hifz/invalidate';
 import { useErrorMessage } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
@@ -281,9 +283,11 @@ function ParaDialog({
   const describe = useErrorMessage();
   const { client, session } = useAuth();
   const queryClient = useQueryClient();
-  const [state, setState] = useState<HifzParaState>(cell.state);
-  const [weak, setWeak] = useState(cell.weak);
-  const [memorizedOn, setMemorizedOn] = useState(cell.memorizedOn ?? today);
+  // The hand marks, never the computed weak (review round 1 of #53, item 3).
+  const [start] = useState(() => paraDialogStart(cell, today));
+  const [state, setState] = useState<HifzParaState>(start.state);
+  const [weak, setWeak] = useState(start.weak);
+  const [memorizedOn, setMemorizedOn] = useState(start.memorizedOn);
   const save = useMutation({
     mutationFn: () =>
       client.api<HifzStudentReport>(`/hifz/students/${studentId}/paras/${cell.para}`, {
@@ -292,6 +296,7 @@ function ParaDialog({
       }),
     onSuccess: (report) => {
       queryClient.setQueryData(['hifz-student', session?.tenant?.id, studentId, 'staff'], report);
+      invalidateHifz(queryClient, session?.tenant?.id);
       toast.success(t('stateSaved'));
       onClose();
     },
@@ -332,6 +337,11 @@ function ParaDialog({
           </label>
         )}
         <ToggleField id="para-weak" checked={weak} onChange={setWeak} label={t('markWeak')} />
+        {cell.weak && !cell.weakByHand && (
+          <p className="text-muted-foreground text-sm" data-testid="para-weak-by-revision">
+            {t('weakByRevision')}
+          </p>
+        )}
         {save.isError && <p className="text-destructive text-sm">{describe(save.error)}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -356,9 +366,7 @@ function VoidDialog({ lesson, onClose }: { lesson: HifzLessonView; onClose: () =
     mutationFn: () =>
       client.api(`/hifz/lessons/${lesson.id}/void`, { method: 'POST', json: { reason } }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ['hifz-student', session?.tenant?.id, lesson.studentId],
-      });
+      invalidateHifz(queryClient, session?.tenant?.id, lesson.studentId);
       toast.success(t('voided'));
       onClose();
     },

@@ -6,20 +6,15 @@ import { useEffect, useReducer, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { randomId } from '@/lib/uuid';
 import { HifzDayController } from './day-controller';
+import { hifzDayQueryOptions } from './day-query';
+import { invalidateHifz } from './invalidate';
 
-/** GET /hifz/halaqas/:sectionId/day (the date from the server when left out). */
+/** GET /hifz/halaqas/:sectionId/day, fetched again whenever the day opens (day-query.ts). */
 export function useHifzDayQuery(sectionId: string, date?: IsoDate) {
   const { client, session } = useAuth();
-  return useQuery({
-    queryKey: ['hifz-day', session?.tenant?.id, sectionId, date ?? 'today'],
-    queryFn: () =>
-      client.api<HifzDay>(
-        `/hifz/halaqas/${sectionId}/day${date ? `?date=${encodeURIComponent(date)}` : ''}`,
-      ),
-    // The screen keeps its own state from the first load; a refetch would not replace it.
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-  });
+  return useQuery(
+    hifzDayQueryOptions((path) => client.api(path), session?.tenant?.id, sectionId, date),
+  );
 }
 
 /** The day's rules bound to React: one controller per loaded day (a new day remounts). */
@@ -38,10 +33,7 @@ export function useHifzDayController(day: HifzDay, sectionName: string) {
             method: 'PUT',
             json: input,
           });
-          void queryClient.invalidateQueries({ queryKey: ['hifz-halaqas'] });
-          void queryClient.invalidateQueries({
-            queryKey: ['hifz-student', session?.tenant?.id, input.studentId],
-          });
+          invalidateHifz(queryClient, session?.tenant?.id, input.studentId);
           return res;
         },
         newId: randomId,

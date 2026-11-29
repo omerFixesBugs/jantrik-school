@@ -115,7 +115,8 @@
     "voidReason": "Reason",
     "voidConfirm": "Void",
     "voided": "Lesson voided",
-    "noHalaqa": "This student is in no Hifz halaqa this year."
+    "noHalaqa": "This student is in no Hifz halaqa this year.",
+    "weakByRevision": "Shown weak because its last revision was weak; that clears itself once it is heard well. Marking it here keeps it weak by hand."
   },
   "overview": {
     "title": "Hifz overview",
