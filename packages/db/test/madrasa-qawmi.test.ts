@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { tenantClient, withTenant, type PrismaClient } from '../src/index.js';
 import { INSTITUTE_TYPES } from '../src/reference-data/templates.js';
@@ -124,6 +126,21 @@ describe('madrasa pack 1a: the QAWMI template, Arabic names and division grading
       expect(scheme.defaultResultMode).toBeNull();
       expect(scheme.bands.every((b) => b.nameBn === null && b.nameAr === null)).toBe(true);
       expect(await db.classLevel.count({ where: { nameAr: { not: null } } })).toBe(0);
+    });
+
+    it('the Qawmi defaults are marked "verify against a real Befaq marksheet" (the owner)', () => {
+      const source = readFileSync(
+        path.resolve(import.meta.dirname, '../src/reference-data/templates.ts'),
+        'utf8',
+      )
+        .toLowerCase()
+        // Comments wrap: join their lines.
+        .replace(/\s*(\/\/|\*)\s*/g, ' ')
+        .replace(/\s+/g, ' ');
+      // The division scheme's comment, the Qawmi classes' comment and the two part helpers.
+      expect(
+        source.split('verify against a real befaq marksheet').length - 1,
+      ).toBeGreaterThanOrEqual(4);
     });
 
     it('every type has a subject label and unique subject codes per class', () => {
