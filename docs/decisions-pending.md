@@ -2407,3 +2407,28 @@ Open for the owner:
   [deploy.md](deploy.md) → Upgrades.
 - `WEB_PUBLIC_URL` is now printed on every paper's QR: it must stay valid (a permanent redirect of
   `/v/*` if the domain ever moves, P9-D).
+
+### P9a after the security review (round 1, night run 30 Nov 2026)
+
+No must-fix. Fixed test-first; decided alone, for the owner to confirm:
+
+- **P9a-x16. P9-Q changed: a spent not-found budget no longer locks verification.** The plan's
+  rule (after 50 misses an address gets 429 for the rest of the hour, even for a valid code) let
+  anyone sharing an address (a school's Wi-Fi, a carrier's NAT) stop every real check there for an
+  hour with 50 typed guesses. Now a well-formed code is still looked up: found → 200; unknown or
+  malformed → 429 while the budget is spent. The 30 a minute and 300 an hour per address stay, and
+  guessing a 128-bit code stays hopeless either way.
+- **P9a-x17. At most 8 lookups at once per API process**, then 503 `BUSY` with `Retry-After: 1`
+  (each lookup holds a transaction on the shared pool of 10).
+- **P9a-x18. An IPv4-mapped address counts as its IPv4 address** (`clientAddress`, as the device
+  receiver does): before, every `::ffff:a.b.c.d` shared one /64 bucket.
+- **P9a-x19. Production requires `WEB_PUBLIC_URL` to be the web app's https origin** (the rule of
+  `API_PUBLIC_URL`), and `DocumentCodes` refuses another base in production.
+- **P9a-x20. Hidden characters out of the public fields at issue:** C0/C1 controls, bidi
+  embeddings, overrides, isolates and marks, U+2060–2064 and the BOM; ZWNJ and ZWJ stay (Bangla
+  conjuncts); line breaks fold into a space. The card leads with the registered name and isolates
+  typed text in `<bdi>`.
+- **P9a-x21. `/public/verify` answers are all `no-store`** (set before the guards, so the API's
+  own 429 too), and an undecodable path is the same counted 404.
+- **P9a-x22. `/v` cannot be framed** (`X-Frame-Options: DENY`, `frame-ancestors 'none'`); no
+  wider Content-Security-Policy yet (none of the app's pages has one).

@@ -264,16 +264,29 @@ revoked.
 
 - **In order:** the address's limits (30 a minute and 300 an hour, `rl:verify-min:` and
   `rl:verify-hour:`, counted only when both have room) before any database call; then the
-  address's not-found budget, read only (`rl:verify-miss:`, 50 an hour: past it, 429 for the rest
-  of that hour, even for a valid code); then the code's text (malformed: a miss, no database);
-  then `public.document_verify(sha256)` in a transaction with no institute and no person.
-  A found document never spends the not-found budget; no budget is shared between addresses
-  (an IPv6 address counts by its /64). The API's own limit of 600 unauthenticated requests a
-  minute per address applies as well. Variables: `DOCUMENT_VERIFY_PER_ADDRESS_PER_MIN`,
+  address's not-found budget, read only (`rl:verify-miss:`, 50 an hour); then the code's text
+  (malformed: a miss, no database); then `public.document_verify(sha256)` in a transaction with no
+  institute and no person. A found document never spends the not-found budget, **and once the
+  budget is spent a found document is still answered**: only guesses (unknown or malformed codes)
+  get 429 for the rest of that hour, so nobody sharing an address (a school's Wi-Fi, a carrier's
+  NAT) can lock verification out (P9-Q as changed after the review of #56). No budget is shared
+  between addresses: an IPv6 address counts by its /64, an IPv4-mapped one (`::ffff:a.b.c.d`) as
+  its IPv4 address. The API's own limit of 600 unauthenticated requests a minute per address
+  applies as well. Variables: `DOCUMENT_VERIFY_PER_ADDRESS_PER_MIN`,
   `DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR`, `DOCUMENT_VERIFY_MISSES_PER_HOUR`.
-- **A malformed and an unknown code answer byte for byte alike:** 404 `DOCUMENT_NOT_FOUND`.
-  Every answer, errors too, carries `Cache-Control: no-store`. An error logs the hash's first 8
-  hex characters, never the code.
+- **At most 8 lookups at once per API process** (`VERIFY_LOOKUPS_AT_ONCE`): each holds a
+  transaction on the API's shared pool, so a flood of well-formed codes never takes the
+  institutes' connections; past it, 503 `BUSY` with `Retry-After: 1`.
+- **A malformed and an unknown code answer byte for byte alike:** 404 `DOCUMENT_NOT_FOUND`. A path
+  Express cannot decode (a broken percent escape) is the same counted 404, never a 400 that echoes
+  it (`verify-paths.ts`, mounted before the guards). Every answer, errors and the API's own 429
+  too, carries `Cache-Control: no-store`. An error logs the hash's first 8 hex characters, never
+  the code.
+- **What the institute typed is shown as text only:** the names and class copied at issue lose
+  bidi and other hidden format characters (`publicDocumentText`; ZWNJ and ZWJ stay for Bangla),
+  and the page isolates them in `<bdi>`.
+- **`WEB_PUBLIC_URL` must be an https origin in production** (no path, query, fragment or login,
+  not a local host): the API refuses to start otherwise, and `DocumentCodes` checks it again.
 - **The institute shown is Jantrik's registered name** (`tenants.name`, which an institute cannot
   change, P9-G), so an impostor cannot borrow a famous school's name through its profile. Papers
   of TRIAL, ACTIVE and SUSPENDED institutes verify; an ARCHIVED institute's answer "not found"
@@ -284,9 +297,10 @@ revoked.
   `jantrik_app` can call it with any hash: it learns no more than the public page.
 - **The page** `/v/<code>` (what the QR opens) and `/v` (type the code): `(public)` group, no
   session restored, fetched from the browser with no credentials (P3-U), bn by default with the
-  language switch; `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex, nofollow`
-  (`next.config.ts`); one card: VALID (success) or not valid (destructive) or "no document has this
-  code", then the registered institute, the kind, the serial, the student, the class at issue and
+  language switch; `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`,
+  `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` (`next.config.ts`);
+  one card: VALID (success) or not valid (destructive) or "no document has this code", then the
+  registered institute as its heading, the kind, the serial, the student, the class at issue and
   the date, and "check that the name and class match the paper in your hand" (the page proves a
   document exists, not that the paper in hand is unaltered). Size budget: the login page's.
 
