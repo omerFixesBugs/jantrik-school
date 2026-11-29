@@ -205,6 +205,23 @@ describe('public document verification', () => {
       await verify(code, `2001:db8:${group()}:${group()}::1`).expect(200);
     });
 
+    it('two IPv4-mapped IPv6 addresses are two IPv4 addresses, never one bucket (review of #56, 1)', async () => {
+      const [x, y] = randomBytes(2);
+      const a = `198.51.100.${(x! % 250) + 1}`;
+      const b = `203.0.113.${(y! % 250) + 1}`;
+      for (let i = 0; i < 50; i++) {
+        if (i % 25 === 0) {
+          await h.redis.del(`rl:verify-min:${a}`, 'rl:verify-min:0:0:0:0::/64');
+        }
+        await verify('bad', `::ffff:${a}`).expect(404);
+      }
+      // The other address still gets its own answers: a miss is a 404, not the first one's 429.
+      await verify(unknown(), `::ffff:${b}`).expect(404);
+      // And the first is counted as itself, the same as without the mapping.
+      expect(Number(await h.redis.get(`rl:verify-miss:${a}`))).toBe(50);
+      await verify(unknown(), a).expect(429);
+    });
+
     it('50 misses from one address: the 51st request (even a valid code) 429 for the hour; others still answer', async () => {
       const ip = randomIp();
       // Found documents never count as misses.
