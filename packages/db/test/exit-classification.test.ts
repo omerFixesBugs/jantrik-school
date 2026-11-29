@@ -156,6 +156,16 @@ describe('the exit classification of every table', () => {
       'auth_header',
       'mac',
       'request_mac',
+      // Review round 2 of #58 (nit 12).
+      'passcode',
+      'pwd',
+      'admin_pwd',
+      'api_keys',
+      'signing_keys',
+      'pin_code',
+      'private',
+      'iv',
+      'aes_iv',
     ]) {
       expect(SECRET_LIKE_COLUMN.test(name), name).toBe(true);
     }
@@ -168,6 +178,10 @@ describe('the exit classification of every table', () => {
       'design_id',
       'assigned_at',
       'keyboard_layout',
+      'archive_reason',
+      'is_active',
+      'derivative',
+      'monkeys',
     ]) {
       expect(SECRET_LIKE_COLUMN.test(name), name).toBe(false);
     }
