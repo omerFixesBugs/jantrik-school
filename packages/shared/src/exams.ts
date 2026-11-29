@@ -380,7 +380,7 @@ export interface StudentResult {
   /** All subjects, the 4th included. */
   totalH: number;
   fullMarks: number;
-  /** Hundredths of a percent, rounded half up. */
+  /** Hundredths of a percent, cut (never rounded up). */
   percentH: number;
   passed: boolean;
   /** Failed compulsory subjects (GPA mode); failed subjects (MARKS mode). */
@@ -428,8 +428,9 @@ export function studentResult(input: StudentResultInput): StudentResult {
   const subjects = input.subjects;
   const totalH = subjects.reduce((n, s) => n + s.result.obtainedH, 0);
   const fullMarks = subjects.reduce((n, s) => n + s.result.fullMarks, 0);
-  const percentH =
-    fullMarks === 0 ? 0 : Math.floor((2 * totalH * 100 + fullMarks) / (2 * fullMarks));
+  // Cut to 2 decimals, never rounded up: 399.98 of 500 shows 79.99%, never 80% beside a band
+  // compared exactly (review of #47).
+  const percentH = fullMarks === 0 ? 0 : Math.floor((totalH * 100) / fullMarks);
   const complete = subjects.every((s) => s.result.status !== 'INCOMPLETE');
   const base = { complete, totalH, fullMarks, percentH };
 
