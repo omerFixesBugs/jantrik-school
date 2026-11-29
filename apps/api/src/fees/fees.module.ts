@@ -89,6 +89,7 @@ import { FeeRemindersService } from './reminders/fee-reminders.service.js';
 import { FeeReportsService } from './reports/fee-reports.service.js';
 import { FeeAudienceRoster } from './fee-audience.js';
 import { FeeOnlineHooks } from './fee-online-hooks.js';
+import { FeeTrxIds } from './fee-trx-ids.js';
 import { FeeStudentsService } from './fee-students.service.js';
 import { FeeSetupService } from './setup/fee-setup.service.js';
 import { FeeSiblingsService } from './setup/fee-siblings.service.js';
@@ -542,9 +543,11 @@ export class FeeDuesController {
     FeeRemindersService,
     FeeOnlineHooks,
     FeeAudienceRoster,
+    FeeTrxIds,
   ],
   // The payments module (sprint 1 P7a2): it records gateway money through FeeCollectionService,
   // reads the dues engine and the guardian check, and registers its FeeOnlineHooks at start.
+  // The donations module (madrasa pack 2a) asks FeeTrxIds whether a bKash/Nagad TrxID is used.
   // The boarding module (madrasa pack 2b) registers its FeeAudienceRoster at start and asks
   // FeeDuesService to cancel the dues a seat or a membership no longer holds (MB-7).
   exports: [
@@ -552,6 +555,7 @@ export class FeeDuesController {
     FeeDuesService,
     FeeMobileService,
     FeeOnlineHooks,
+    FeeTrxIds,
     FeeAudienceRoster,
   ],
 })

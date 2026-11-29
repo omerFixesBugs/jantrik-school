@@ -29,7 +29,7 @@ import {
   type DonationFundsResponse,
   type DonationFundView,
   type DonationReceipt,
-  type DonationSummary,
+  type DonationReceiptsPage,
   type DonorView,
   type FundDisbursementView,
   type FundStatement,
@@ -37,6 +37,7 @@ import {
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { FeesModule } from '../fees/fees.module.js';
 import { DonationReportsService } from './donation-reports.service.js';
 import { DonationsService } from './donations.service.js';
 
@@ -113,8 +114,8 @@ export class DonationsController {
   }
 
   @Get('receipts')
-  receipts(@Query() q: DonationReceiptsQueryDto): Promise<DonationSummary[]> {
-    return this.donations.listReceipts(q.date);
+  receipts(@Query() q: DonationReceiptsQueryDto): Promise<DonationReceiptsPage> {
+    return this.donations.listReceipts(q);
   }
 
   @Get('receipts/:id')
@@ -186,6 +187,8 @@ export class DonationsAdminController {
 }
 
 @Module({
+  // FeeTrxIds: whether a bKash/Nagad TrxID is already a fee (MD-26), through the fees module.
+  imports: [FeesModule],
   controllers: [DonationsController, DonationsAdminController],
   providers: [DonationsService, DonationReportsService],
   exports: [DonationsService],

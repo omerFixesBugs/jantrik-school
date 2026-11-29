@@ -11,6 +11,7 @@ import {
   DONATION_METHODS,
   DONATION_METHODS_WITH_TRX,
   MAX_DONATION_PAISA,
+  hasLetterOrDigit,
   hasUnsafeText,
   mustBeRestricted,
   normalizeDonationReference,
@@ -19,6 +20,7 @@ import {
   type DonationFundKind,
   type DonationMethod,
 } from './donations.js';
+import { daysBetween, normalizeTrxId } from './fees.js';
 import { bdPhoneSchema } from './phone-schema.js';
 
 const safe = { message: 'Invisible or control characters are not allowed' };
@@ -30,6 +32,20 @@ const text = (min: number, max: number) =>
     .trim()
     .min(min)
     .max(max);
+const visible = { message: 'A name needs a letter or a digit' };
+/** A required name (fund, donor, beneficiary, purpose): visible, with a letter or a digit. */
+const name = (max: number) => text(1, max).refine(hasLetterOrDigit, visible);
+/** An optional name: empty clears it (null); otherwise as `name`. */
+const optionalName = (max: number) =>
+  z
+    .string()
+    .refine((v) => !hasUnsafeText(v), safe)
+    .trim()
+    .max(max)
+    .refine((v) => v === '' || hasLetterOrDigit(v), visible)
+    .transform((v) => (v === '' ? null : v))
+    .nullable()
+    .optional();
 /** An optional single-line text: empty clears it (null). */
 const optionalText = (max: number) =>
   z
@@ -63,8 +79,8 @@ const receiptPrefixSchema = z.string().transform((value, ctx) => {
 export const createDonationFundSchema = z
   .object({
     kind: z.enum(DONATION_FUND_KINDS),
-    nameBn: text(1, 80),
-    nameEn: optionalText(80),
+    nameBn: name(80),
+    nameEn: optionalName(80),
     receiptPrefix: receiptPrefixSchema,
     restricted: z.boolean(),
     sortOrder: z.number().int().min(0).max(9999).default(0),
@@ -80,8 +96,8 @@ export type CreateDonationFundInput = z.input<typeof createDonationFundSchema>;
  * on (422 RESTRICTION_PERMANENT otherwise). The kind and the receipt prefix never change.
  */
 export const updateDonationFundSchema = z.object({
-  nameBn: text(1, 80).optional(),
-  nameEn: optionalText(80),
+  nameBn: name(80).optional(),
+  nameEn: optionalName(80),
   restricted: z.boolean().optional(),
   isActive: z.boolean().optional(),
   sortOrder: z.number().int().min(0).max(9999).optional(),
@@ -117,7 +133,7 @@ export interface DonationFundsResponse {
 
 /** POST /donations/donors (OWNER/ADMIN/ACCOUNTANT). */
 export const donorSchema = z.object({
-  name: text(1, 120),
+  name: name(120),
   phone: optionalPhone,
   address: optionalText(200),
   note: optionalText(300),
@@ -133,7 +149,9 @@ export interface DonorView {
   name: string;
   /** In full for OWNER/ADMIN; masked (`018•••••101`) for an accountant (MD-9). */
   phone: string | null;
+  /** OWNER/ADMIN only; null for an accountant (MD-25). */
   address: string | null;
+  /** OWNER/ADMIN only; null for an accountant (MD-25). */
   note: string | null;
   /** Live donations: how many, and their total. */
   donations: { count: number; totalPaisa: number };
@@ -182,11 +200,31 @@ export const createDonationSchema = z
   .refine((d) => !DONATION_METHODS_WITH_TRX.includes(d.method) || !!d.reference, {
     message: 'bKash and Nagad need the TrxID',
     path: ['reference'],
+  })
+  // A bKash/Nagad TrxID as fees keeps it (6–20 letters and digits, no hyphen), so the same
+  // transaction compares equal in both modules (MD-26).
+  .transform((d, ctx) => {
+    if (!DONATION_METHODS_WITH_TRX.includes(d.method) || !d.reference) return d;
+    const reference = normalizeTrxId(d.reference);
+    if (!reference) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'A TrxID is 6–20 letters and digits',
+        path: ['reference'],
+      });
+      return z.NEVER;
+    }
+    return { ...d, reference };
   });
 export type CreateDonationInput = z.input<typeof createDonationSchema>;
 
 export const donationVoidSchema = z.object({ reason: reasonSchema });
-export const donationReceiptsQuerySchema = z.object({ date: isoDateSchema.optional() });
+/** GET /donations/receipts: one day's donations, newest first, a page at a time (nit 10). */
+export const donationReceiptsQuerySchema = z.object({
+  date: isoDateSchema.optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+});
 
 export interface DonationVoidView {
   at: string;
@@ -215,6 +253,14 @@ export interface DonationReceipt {
   replayed?: boolean;
 }
 
+export interface DonationReceiptsPage {
+  items: DonationSummary[];
+  page: number;
+  pageSize: number;
+  /** All the day's donations (every page). */
+  total: number;
+}
+
 export interface DonationSummary {
   id: string;
   receiptNumber: string;
@@ -236,9 +282,9 @@ export const createDisbursementSchema = z
   .object({
     fundId: z.uuid(),
     amountPaisa: amountSchema,
-    purpose: text(1, 200),
+    purpose: name(200),
     studentId: z.uuid().nullable().optional(),
-    beneficiaryName: optionalText(120),
+    beneficiaryName: optionalName(120),
     note: optionalText(300),
     clientRequestId: z.uuid(),
   })
@@ -300,7 +346,12 @@ export const fundStatementQuerySchema = z
     /** The CSV's language (headers, fund and method names). */
     locale: z.enum(['bn', 'en']).default('bn'),
   })
-  .refine((q) => q.from <= q.to, { message: 'From must not be after to', path: ['to'] });
+  .refine((q) => q.from <= q.to, { message: 'From must not be after to', path: ['to'] })
+  // At most 366 days in one statement (nit 10): a longer period is asked a year at a time.
+  .refine((q) => q.from > q.to || daysBetween(q.from, q.to) <= 365, {
+    message: 'A statement covers at most 366 days',
+    path: ['to'],
+  });
 
 export const DONATION_STATEMENT_KINDS = [
   'DONATION',
@@ -323,11 +374,17 @@ export interface FundStatementEntry {
   signedPaisa: number;
   status: DonationEntryStatus;
   voidReason: string | null;
+  /**
+   * The void of an entry, on the day the void was made (`signedPaisa` the other way). The entry
+   * itself stays on its own day and counts there (review round 1 of #54).
+   */
+  reversal: boolean;
 }
 
 /**
- * GET /donations/funds/:id/statement: the opening balance (everything live before `from`), the
- * entries of the period (voided ones listed, not counted), and the closing balance.
+ * GET /donations/funds/:id/statement: the opening balance (everything dated before `from`, less
+ * the voids made before it), every entry of the period on its day and every void made in it on
+ * the void's day (a reversal line), and the closing balance. A day once closed never changes.
  */
 export interface FundStatement {
   fund: DonationFundRef;

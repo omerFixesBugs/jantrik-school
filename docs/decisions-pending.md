@@ -2507,6 +2507,17 @@ table gives the reasons.
 - **MD-24.** The plan and the build in one run, as the owner's brief asks (CLAUDE.md wants approval
   first): the PR stays a draft and only the owner merges (Tier C).
 
+**After money review round 1 of #54** (each decided alone, night run 29 Nov 2026, for the owner
+to confirm):
+
+- **MD-23 (changed). Statements count a void on the day it is made:** a voided entry stays on its own day and counts there, and its void is a reversal line on the day of the void (as the daily closing), so a day once closed never changes and never shows a fund below zero. The opening balance is everything dated before `from` less the voids made before it. Was: voids not counted at all, which could show an earlier day below zero.
+- **MD-25. Accountants see a donor's name and masked phone only:** no address and no note (a home address, "do not publish my name"); OWNER/ADMIN see them.
+- **MD-26. A bKash/Nagad TrxID the fees module counts refuses the donation:** checked through the fees module's `FeeTrxIds` under its own per-TrxID lock (a live fee payment, or a waiting or verified submission); donation TrxIDs take the fees form (6–20 letters and digits). **The reverse direction is not built:** the fees module does not yet refuse a TrxID a live donation uses (it would change existing fee money code: submissions, verification, recording). For the owner to decide; noted in backlog.md.
+- **MD-27. The fund lock is a write:** every lock of a fund row (service and triggers) updates the row (`updated_at = updated_at`), so a transaction at REPEATABLE READ or SERIALIZABLE fails to serialize (409 `BUSY`, retry) instead of reading an old balance. Transactions are not refused for running at REPEATABLE READ.
+- **MD-28. Bounded reads:** a statement covers at most 366 days; the day's donations come in pages of at most 100 (50 by default).
+- **MD-29. Idempotency compares everything:** a retry is answered from the saved entry only when every field and the person (collector or recorder) match; a new donor matches only the donor that request created (its audit row records it). Otherwise 422 `IDEMPOTENCY_MISMATCH`.
+- **MD-30. The database also refuses:** an entry into or out of a closed fund, a donation receipt number not just issued by its counter in the same transaction, and a name made only of invisible characters or punctuation (every format character but Bangla's joiners). It does not check "today" (the e2e suite runs on a fixed day only the API knows): docs/donations.md lists the rules only the service keeps.
+
 **Boarding (2b, planned, not built yet):**
 
 - **MB-1.** Boarding is built although CLAUDE.md puts hostel outside the MVP, because the owner

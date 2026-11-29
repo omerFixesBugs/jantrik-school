@@ -3,10 +3,13 @@
 -- the owner (jantrik_platform) keeps its grants (EXECUTE for jantrik_platform_app only). An
 -- institute made before 2a has no DONATIONS row: the upsert creates it (no backfill).
 --
--- The list also names HIFZ (madrasa pack 1b, 20261129110200, which defines this function with
--- HIFZ): whichever of the two definitions runs last, both modules can be switched. A value the
--- module_key type does not have (HIFZ before 1b is merged in) is refused as PLATFORM_BAD_MODULE,
--- never as a cast error.
+-- The list also names HIFZ (madrasa pack 1b). 1b's 20261129110200 defines this function too,
+-- with HIFZ but without DONATIONS, and sorts before this migration: on a database that applies
+-- them in that order (the stated merge order, 1b before 2a) this definition is the last one and
+-- both modules can be switched. Were 20261129110200 applied after this one (1b deployed after 2a),
+-- its definition would replace this and DONATIONS could no longer be switched: merge 1b first. A
+-- value the module_key type does not have (HIFZ before 1b is merged in) is refused as
+-- PLATFORM_BAD_MODULE, never as a cast error.
 --
 -- Billing is unchanged: platform_generate_invoices prices only CORE, ATTENDANCE, FEES and EXAMS,
 -- so DONATIONS is free until the S3 billing change adds its price column and invoice line (MD-2).

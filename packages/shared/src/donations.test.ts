@@ -5,12 +5,20 @@ import {
   canTransferFrom,
   donationReceiptNumber,
   fundBalance,
+  hasLetterOrDigit,
   hasUnsafeText,
   mustBeRestricted,
   normalizeDonationReference,
   normalizeReceiptPrefix,
   type FundEntry,
 } from './donations.js';
+import {
+  createDisbursementSchema,
+  createDonationFundSchema,
+  donationReceiptsQuerySchema,
+  donorSchema,
+  fundStatementQuerySchema,
+} from './donations-api.js';
 
 describe('donation funds', () => {
   it('zakat and lillah must be restricted; the other kinds may be either', () => {
@@ -104,5 +112,80 @@ describe('fund balances', () => {
 
   it('a fund with no entries is at zero', () => {
     expect(fundBalance(zakat, [])).toBe(0);
+  });
+});
+
+// Review round 1 of #54 (nit 6): no invisible beneficiary, donor or fund name.
+describe('names are visible', () => {
+  it('format characters are refused (zero-width space, word joiner, soft hyphen, …) but not Bangla joiners', () => {
+    for (const hidden of ['\u200B', '\u2060', '\u00AD', '\u2061', '\u180E', '\u0600', '\uFFF9']) {
+      expect(hasUnsafeText(`a${hidden}b`), JSON.stringify(hidden)).toBe(true);
+    }
+    expect(hasUnsafeText('র\u200D্যাব')).toBe(false);
+    expect(hasUnsafeText('কর্\u200Cমী')).toBe(false);
+  });
+
+  it('a name needs a letter or a digit', () => {
+    expect(hasLetterOrDigit('আব্দুল্লাহ')).toBe(true);
+    expect(hasLetterOrDigit('১২')).toBe(true);
+    expect(hasLetterOrDigit('- . ,')).toBe(false);
+    expect(hasLetterOrDigit('')).toBe(false);
+  });
+
+  it('the schemas refuse an invisible or letterless beneficiary, donor or fund name', () => {
+    const base = {
+      fundId: '0194d2a0-0000-7000-8000-000000000001',
+      amountPaisa: 100,
+      purpose: 'বই',
+      clientRequestId: '0194d2a0-0000-7000-8000-000000000002',
+    };
+    expect(createDisbursementSchema.safeParse({ ...base, beneficiaryName: '\u200B' }).success).toBe(
+      false,
+    );
+    expect(createDisbursementSchema.safeParse({ ...base, beneficiaryName: '--' }).success).toBe(
+      false,
+    );
+    expect(createDisbursementSchema.safeParse({ ...base, purpose: '\u2060' }).success).toBe(false);
+    expect(createDisbursementSchema.safeParse({ ...base, beneficiaryName: 'রহিমা' }).success).toBe(
+      true,
+    );
+    expect(donorSchema.safeParse({ name: '\u00AD' }).success).toBe(false);
+    expect(donorSchema.safeParse({ name: '...' }).success).toBe(false);
+    const fund = { kind: 'OTHER', receiptPrefix: 'O', restricted: false };
+    expect(createDonationFundSchema.safeParse({ ...fund, nameBn: '\u200Bতহবিল' }).success).toBe(
+      false,
+    );
+    expect(createDonationFundSchema.safeParse({ ...fund, nameBn: '—' }).success).toBe(false);
+    expect(
+      createDonationFundSchema.safeParse({ ...fund, nameBn: 'তহবিল', nameEn: '\u2060' }).success,
+    ).toBe(false);
+  });
+});
+
+// Review round 1 of #54 (nit 10): bounded reads.
+describe('limits', () => {
+  it('a statement covers at most 366 days', () => {
+    expect(
+      fundStatementQuerySchema.safeParse({ from: '2026-01-01', to: '2026-12-31' }).success,
+    ).toBe(true);
+    expect(
+      fundStatementQuerySchema.safeParse({ from: '2024-01-01', to: '2024-12-31' }).success,
+    ).toBe(true);
+    expect(
+      fundStatementQuerySchema.safeParse({ from: '2025-01-01', to: '2026-01-02' }).success,
+    ).toBe(false);
+    expect(
+      fundStatementQuerySchema.safeParse({ from: '2026-02-01', to: '2026-01-01' }).success,
+    ).toBe(false);
+  });
+
+  it('a day of receipts comes in pages of at most 100', () => {
+    expect(donationReceiptsQuerySchema.parse({})).toMatchObject({ page: 1, pageSize: 50 });
+    expect(donationReceiptsQuerySchema.parse({ page: '3', pageSize: '20' })).toMatchObject({
+      page: 3,
+      pageSize: 20,
+    });
+    expect(donationReceiptsQuerySchema.safeParse({ pageSize: '101' }).success).toBe(false);
+    expect(donationReceiptsQuerySchema.safeParse({ page: '0' }).success).toBe(false);
   });
 });

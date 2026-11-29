@@ -17,6 +17,7 @@ import {
   type DonationFundsResponse,
   type DonationFundView,
   type DonationReceipt,
+  type DonationReceiptsPage,
   type DonationSummary,
   type DonationVoidView,
   type donorSchema,
@@ -31,6 +32,7 @@ import type { z } from 'zod';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
+import { FeeTrxIds, type MobileTrxMethod } from '../fees/fee-trx-ids.js';
 import { RequestContext } from '../common/request-context.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
@@ -56,6 +58,10 @@ export const fundRef = (f: FundRow): DonationFundRef => ({
   isActive: f.isActive,
 });
 
+/** The same request id with another request, or from another person (review round 1). */
+const mismatch = () =>
+  apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
+
 const lowBalance = (balancePaisa: number) =>
   apiError(409, 'FUND_BALANCE_LOW', 'This would take the fund below zero', { balancePaisa });
 
@@ -80,6 +86,7 @@ export class DonationsService {
     private readonly audit: AuditService,
     private readonly access: TenantAccessService,
     private readonly clock: Clock,
+    private readonly feeTrxIds: FeeTrxIds,
   ) {}
 
   /** Today in the institute's timezone (entries are dated the day they are recorded, MD-10). */
@@ -106,18 +113,19 @@ export class DonationsService {
         'donations-req:' || (SELECT app_current_tenant_id())::text || ':' || ${clientRequestId}, 0))`;
   }
 
-  private async lockTrx(method: string, reference: string): Promise<void> {
-    await this.db.tx.$executeRaw`
-      SELECT pg_advisory_xact_lock(hashtextextended(
-        'donations-trx:' || (SELECT app_current_tenant_id())::text || ':' || ${method} || ':' || ${reference}, 0))`;
-  }
-
-  /** The funds' rows FOR UPDATE, in ascending id order (two writers never wait in a cycle). */
+  /**
+   * The funds' rows, written (`updated_at = updated_at`, nothing visible changes) in ascending id
+   * order, so two writers never wait in a cycle. A write, not only FOR UPDATE: under REPEATABLE
+   * READ or SERIALIZABLE a transaction whose snapshot predates another's committed change of the
+   * fund then fails to serialize (40001, answered 409 BUSY) instead of reading an old balance
+   * (review round 1 of #54; migration 20261129130300 does the same in the triggers).
+   */
   private async lockFunds(ids: string[]): Promise<Map<string, FundRow>> {
     const sorted = [...new Set(ids)].sort();
     for (const id of sorted) {
       const rows = await this.db.tx.$queryRaw<{ id: string }[]>`
-        SELECT id::text FROM public.donation_funds WHERE id = ${id}::uuid FOR UPDATE`;
+        UPDATE public.donation_funds SET updated_at = updated_at
+        WHERE id = ${id}::uuid RETURNING id::text`;
       if (rows.length !== 1) throw new NotFoundException('Fund not found');
     }
     const funds = await this.db.tx.donationFund.findMany({ where: { id: { in: sorted } } });
@@ -313,9 +321,11 @@ export class DonationsService {
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
+      // An accountant sees the name and a masked phone only (MD-9, MD-25): a home address or a
+      // note such as "do not publish my name" is for OWNER/ADMIN.
       phone: r.phone ? (manages ? r.phone : maskPhone(r.phone)) : null,
-      address: r.address,
-      note: r.note,
+      address: manages ? r.address : null,
+      note: manages ? r.note : null,
       donations: {
         count: byDonor.get(r.id)?._count._all ?? 0,
         totalPaisa: byDonor.get(r.id)?._sum.amountPaisa ?? 0,
@@ -395,31 +405,59 @@ export class DonationsService {
 
   // ─────────────────────────── Donations ───────────────────────────
 
+  /**
+   * Whether a saved donation is this very request (review round 1 of #54, should-fix 2): every
+   * field the client sent, and the same collector. A new donor matches only the donor that request
+   * created (its audit row says so: `donorCreated`), with the same details; an existing donor only
+   * by id, never one the request created.
+   */
+  private async sameDonation(
+    previous: Prisma.DonationGetPayload<{ include: { donor: true } }>,
+    input: DonationInput,
+  ): Promise<boolean> {
+    let createdWithIt = false;
+    if (previous.donor) {
+      const created = await this.db.tx.auditLog.findFirst({
+        where: { entity: 'donation', entityId: previous.id, action: 'CREATE' },
+        select: { newValues: true },
+      });
+      createdWithIt =
+        (created?.newValues as { donorCreated?: unknown } | null)?.donorCreated === true;
+    }
+    const donor = input.newDonor
+      ? createdWithIt &&
+        previous.donor!.name === input.newDonor.name &&
+        previous.donor!.phone === (input.newDonor.phone ?? null) &&
+        previous.donor!.address === (input.newDonor.address ?? null) &&
+        previous.donor!.note === (input.newDonor.note ?? null)
+      : input.donorId
+        ? previous.donorId === input.donorId && !createdWithIt
+        : previous.donorId === null;
+    return (
+      donor &&
+      previous.fundId === input.fundId &&
+      previous.amountPaisa === input.amountPaisa &&
+      previous.method === input.method &&
+      previous.reference === (input.reference ?? null) &&
+      previous.note === (input.note ?? null) &&
+      previous.collectedById === this.me()
+    );
+  }
+
   async record(input: DonationInput): Promise<DonationReceipt> {
     const tx = this.db.tx;
     await this.lockRequest(input.clientRequestId);
     // A retry of a request that already succeeded gets the same receipt (checked under the lock).
     const previous = await tx.donation.findFirst({
       where: { clientRequestId: input.clientRequestId },
-      select: { id: true, fundId: true, amountPaisa: true, method: true },
+      include: { donor: true },
     });
     if (previous) {
-      if (
-        previous.fundId !== input.fundId ||
-        previous.amountPaisa !== input.amountPaisa ||
-        previous.method !== input.method
-      ) {
-        throw apiError(
-          422,
-          'IDEMPOTENCY_MISMATCH',
-          'This request id was used for another donation',
-        );
-      }
+      if (!(await this.sameDonation(previous, input))) throw mismatch();
       return { ...(await this.receipt(previous.id)), replayed: true };
     }
     const fund = await tx.donationFund.findUnique({ where: { id: input.fundId } });
     if (!fund) throw new NotFoundException('Fund not found');
-    if (!fund.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
     let donorId = input.donorId ?? null;
     if (donorId) {
       const donor = await tx.donor.findUnique({ where: { id: donorId }, select: { id: true } });
@@ -427,13 +465,24 @@ export class DonationsService {
     }
     const reference = input.reference ?? null;
     if (reference && DONATION_METHODS_WITH_TRX.includes(input.method)) {
-      await this.lockTrx(input.method, reference);
+      // One bKash/Nagad transaction is counted once: among live donations, and never when the
+      // fees module already counts it (MD-26). Under the fees module's own per-TrxID lock, so a
+      // fee submission of the same TrxID queues behind this donation, or this behind it.
+      const method = input.method as MobileTrxMethod;
+      await this.feeTrxIds.lock(method, reference);
       const used = await tx.donation.findFirst({
-        where: { method: input.method, reference, status: 'ACTIVE' },
+        where: { method, reference, status: 'ACTIVE' },
         select: { id: true },
       });
-      if (used) throw apiError(409, 'TRX_USED', 'This TrxID is already recorded');
+      if (used || (await this.feeTrxIds.inUse(method, reference))) {
+        throw apiError(409, 'TRX_USED', 'This TrxID is already recorded');
+      }
     }
+    // The fund's row FOR SHARE (lock step 3; donations do not wait on each other), then whether
+    // it is open: a concurrent closing waits for this donation or this sees it (review round 1).
+    const [shared] = await tx.$queryRaw<{ active: boolean }[]>`
+      SELECT is_active AS active FROM public.donation_funds WHERE id = ${fund.id}::uuid FOR SHARE`;
+    if (!shared?.active) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
     if (input.newDonor) donorId = (await this.createDonorRow(input.newDonor)).id;
     const { today } = await this.today();
     const year = Number(today.slice(0, 4));
@@ -467,6 +516,8 @@ export class DonationsService {
         method: input.method,
         reference,
         donorId,
+        // A replay of this request is matched against the donor it created (sameDonation).
+        donorCreated: !!input.newDonor,
       },
     });
     return this.receipt(donation.id);
@@ -502,18 +553,27 @@ export class DonationsService {
   }
 
   /** The day's donations (today by default), newest first, void ones included. */
-  async listReceipts(date?: IsoDate): Promise<DonationSummary[]> {
-    const day = date ?? (await this.today()).today;
-    const rows = await this.db.tx.donation.findMany({
-      where: { receivedOn: dateToDb(day) },
-      include: {
-        fund: { select: { id: true, nameBn: true, nameEn: true, receiptPrefix: true } },
-        donor: { select: { name: true } },
-      },
-      orderBy: [{ createdAt: 'desc' }],
-      take: 500,
-    });
-    return rows.map((d) => ({
+  async listReceipts(query: {
+    date?: IsoDate;
+    page: number;
+    pageSize: number;
+  }): Promise<DonationReceiptsPage> {
+    const day = query.date ?? (await this.today()).today;
+    const where = { receivedOn: dateToDb(day) };
+    const [rows, total] = await Promise.all([
+      this.db.tx.donation.findMany({
+        where,
+        include: {
+          fund: { select: { id: true, nameBn: true, nameEn: true, receiptPrefix: true } },
+          donor: { select: { name: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+      this.db.tx.donation.count({ where }),
+    ]);
+    const items = rows.map((d): DonationSummary => ({
       id: d.id,
       receiptNumber: donationReceiptNumber(d.fund.receiptPrefix, d.receiptYear, d.receiptNo),
       status: d.status,
@@ -523,6 +583,7 @@ export class DonationsService {
       method: d.method,
       receivedOn: dateFromDb(d.receivedOn),
     }));
+    return { items, page: query.page, pageSize: query.pageSize, total };
   }
 
   /** OWNER/ADMIN: void a donation once; refused when its fund already spent the money (MD-13). */
@@ -594,12 +655,17 @@ export class DonationsService {
     await this.lockRequest(input.clientRequestId);
     const previous = await tx.fundDisbursement.findFirst({
       where: { clientRequestId: input.clientRequestId },
-      select: { id: true, fundId: true, amountPaisa: true },
     });
     if (previous) {
-      if (previous.fundId !== input.fundId || previous.amountPaisa !== input.amountPaisa) {
-        throw apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
-      }
+      const same =
+        previous.fundId === input.fundId &&
+        previous.amountPaisa === input.amountPaisa &&
+        previous.purpose === input.purpose &&
+        previous.studentId === (input.studentId ?? null) &&
+        previous.beneficiaryName === (input.beneficiaryName ?? null) &&
+        previous.note === (input.note ?? null) &&
+        previous.recordedById === this.me();
+      if (!same) throw mismatch();
       return { ...(await this.disbursement(previous.id)), replayed: true };
     }
     const fund = (await this.lockFunds([input.fundId])).get(input.fundId)!;
@@ -705,16 +771,15 @@ export class DonationsService {
     await this.lockRequest(input.clientRequestId);
     const previous = await tx.fundTransfer.findFirst({
       where: { clientRequestId: input.clientRequestId },
-      select: { id: true, fromFundId: true, toFundId: true, amountPaisa: true },
     });
     if (previous) {
-      if (
-        previous.fromFundId !== input.fromFundId ||
-        previous.toFundId !== input.toFundId ||
-        previous.amountPaisa !== input.amountPaisa
-      ) {
-        throw apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
-      }
+      const same =
+        previous.fromFundId === input.fromFundId &&
+        previous.toFundId === input.toFundId &&
+        previous.amountPaisa === input.amountPaisa &&
+        previous.reason === input.reason &&
+        previous.recordedById === this.me();
+      if (!same) throw mismatch();
       return { ...(await this.transferView(previous.id)), replayed: true };
     }
     const funds = await this.lockFunds([input.fromFundId, input.toFundId]);

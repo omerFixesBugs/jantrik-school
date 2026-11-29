@@ -4,7 +4,7 @@ import type {
   DonationClosing,
   DonationFundsResponse,
   DonationReceipt,
-  DonationSummary,
+  DonationReceiptsPage,
   DonorView,
   FundStatement,
 } from '@jantrik/shared';
@@ -189,6 +189,49 @@ describe('donations', () => {
       expect(edited.note).toBe('প্রতি রমজানে');
       expect((await audit('donor')).map((a) => a.action)).toEqual(['CREATE', 'UPDATE']);
     });
+
+    // Review round 1 of #54 (should-fix 3, MD-25): an accountant sees a donor's name and a masked
+    // phone only; the address and the note (a home address, "do not publish my name") are for
+    // OWNER/ADMIN.
+    it('an accountant never sees the address or note of a donor; an owner or admin does', async () => {
+      const made = (
+        await admin
+          .post('/donations/donors', {
+            name: 'গোপন দাতা সাহেব',
+            phone: '01711000666',
+            address: 'বাড়ি ১২, রোড ৫, ধানমন্ডি',
+            note: 'নাম প্রকাশ করবেন না',
+          })
+          .expect(201)
+      ).body as DonorView;
+      expect(made).toMatchObject({
+        address: 'বাড়ি ১২, রোড ৫, ধানমন্ডি',
+        note: 'নাম প্রকাশ করবেন না',
+      });
+      const seen = (await accountant.get('/donations/donors?q=গোপন').expect(200))
+        .body as DonorView[];
+      expect(seen).toEqual([
+        expect.objectContaining({ id: made.id, phone: '017•••••666', address: null, note: null }),
+      ]);
+      const all = (await accountant.get('/donations/donors').expect(200)).body as DonorView[];
+      const listed = all.find((d) => d.id === made.id);
+      expect(listed).toMatchObject({ address: null, note: null });
+      const own = (
+        await accountant
+          .post('/donations/donors', {
+            name: 'আরেক দাতা',
+            address: 'গ্রাম ছোট হাট',
+            note: 'প্রতি মাসে',
+          })
+          .expect(201)
+      ).body as DonorView;
+      expect(own).toMatchObject({ address: null, note: null });
+      const full = (await admin.get('/donations/donors?q=গোপন').expect(200)).body as DonorView[];
+      expect(full[0]).toMatchObject({
+        address: 'বাড়ি ১২, রোড ৫, ধানমন্ডি',
+        note: 'নাম প্রকাশ করবেন না',
+      });
+    });
   });
 
   describe('donations and receipts', () => {
@@ -306,9 +349,10 @@ describe('donations', () => {
         .post(`/donations/receipts/${r.id}/void`, { reason: 'আবার' })
         .expect(409);
       expect(again.body.code).toBe('ALREADY_VOID');
-      const day = (await accountant.get(`/donations/receipts?date=${s.today}`).expect(200))
-        .body as DonationSummary[];
-      expect(day.find((d) => d.id === r.id)).toMatchObject({ status: 'VOID' });
+      const day = (
+        await accountant.get(`/donations/receipts?date=${s.today}&pageSize=100`).expect(200)
+      ).body as DonationReceiptsPage;
+      expect(day.items.find((d) => d.id === r.id)).toMatchObject({ status: 'VOID' });
       const rows = await audit('donation');
       expect(rows.filter((a) => a.entityId === r.id).map((a) => a.action)).toEqual([
         'CREATE',
@@ -465,8 +509,9 @@ describe('donations', () => {
           'TRANSFER_IN:ACTIVE',
         ]),
       );
-      const live = st.entries.filter((e) => e.status === 'ACTIVE');
-      expect(live.reduce((sum, e) => sum + e.signedPaisa, 0)).toBe(st.inPaisa - st.outPaisa);
+      // Every line counts: an entry on its day, its void (a reversal line) on the void's day.
+      expect(st.entries.reduce((sum, e) => sum + e.signedPaisa, 0)).toBe(st.inPaisa - st.outPaisa);
+      expect(st.entries.some((e) => e.reversal && e.kind === 'DONATION')).toBe(true);
       const next = await api
         .get(`/donations/funds/${fund.lillah}/statement?from=9999-01-01&to=9999-01-31`)
         .expect(200);
@@ -480,6 +525,247 @@ describe('donations', () => {
       expect(csv.text.charCodeAt(0)).toBe(0xfeff);
       expect(csv.text).toContain('Opening balance');
       expect(csv.text).toContain('লিল্লাহ বোর্ডিং');
+    });
+  });
+
+  // Review round 1 of #54 (should-fix 2): a retry is answered from the saved entry only when it is
+  // the same request in every field and from the same person; anything else is
+  // 422 IDEMPOTENCY_MISMATCH, never a silent replay of something else.
+  describe('idempotency: every field and the person', () => {
+    let t: DonationsSchool;
+    let owner: ReturnType<typeof donationsApi>;
+    let acc: ReturnType<typeof donationsApi>;
+    let z: string;
+    let g: string;
+
+    beforeAll(async () => {
+      t = await donationsSchool(h);
+      owner = donationsApi(h, t.tokens.owner);
+      acc = donationsApi(h, t.tokens.accountant);
+      await owner.post('/donations/funds/defaults').expect(201);
+      z = (await owner.fund('Z')).id;
+      g = (await owner.fund('G')).id;
+      await owner.donate(z, 100_000);
+      await owner.donate(g, 100_000);
+    });
+
+    const mismatch = async (res: { status: number; body: { code?: string } }) =>
+      expect([res.status, res.body.code]).toEqual([422, 'IDEMPOTENCY_MISMATCH']);
+
+    it('a donation: another TrxID, donor, note or person is a mismatch; the same is a replay', async () => {
+      const clientRequestId = randomUUID();
+      const body = {
+        fundId: z,
+        amountPaisa: 50_000,
+        method: 'BKASH',
+        reference: 'ABC1234',
+        clientRequestId,
+      };
+      const first = (await acc.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      await mismatch(
+        await acc.post('/donations/receipts', {
+          ...body,
+          reference: 'ABC1235',
+          newDonor: { name: 'নতুন দাতা' },
+        }),
+      );
+      await mismatch(await acc.post('/donations/receipts', { ...body, reference: 'ABC1235' }));
+      await mismatch(await acc.post('/donations/receipts', { ...body, note: 'অন্য নোট' }));
+      await mismatch(
+        await acc.post('/donations/receipts', { ...body, newDonor: { name: 'নতুন দাতা' } }),
+      );
+      // The owner sending the accountant's request id gets no one else's receipt.
+      await mismatch(await owner.post('/donations/receipts', body));
+      const again = (await acc.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      expect(again).toMatchObject({
+        id: first.id,
+        reference: 'ABC1234',
+        donor: null,
+        replayed: true,
+      });
+    });
+
+    it('a donation from a new donor replays only with the same donor details', async () => {
+      const body = {
+        fundId: g,
+        amountPaisa: 2_000,
+        method: 'CASH',
+        newDonor: { name: 'হাজী সাহেব', phone: '01711000888', address: 'হাটহাজারী' },
+        clientRequestId: randomUUID(),
+      };
+      const first = (await acc.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      await mismatch(
+        await acc.post('/donations/receipts', {
+          ...body,
+          newDonor: { ...body.newDonor, name: 'অন্য কেউ' },
+        }),
+      );
+      await mismatch(
+        await acc.post('/donations/receipts', {
+          ...body,
+          newDonor: undefined,
+          donorId: first.donor!.id,
+        }),
+      );
+      const again = (await acc.post('/donations/receipts', body).expect(201))
+        .body as DonationReceipt;
+      expect(again).toMatchObject({ id: first.id, replayed: true });
+      const donors = await withTenant(h.prisma, t.tenantId, (tx) =>
+        tx.donor.count({ where: { name: 'হাজী সাহেব' } }),
+      );
+      expect(donors).toBe(1);
+    });
+
+    it('a disbursement: another beneficiary, purpose, note or person is a mismatch', async () => {
+      const body = {
+        fundId: z,
+        amountPaisa: 5_000,
+        purpose: 'বই কেনা',
+        studentId: t.studentIds[0],
+        clientRequestId: randomUUID(),
+      };
+      const first = (await owner.post('/donations/disbursements', body).expect(201)).body as {
+        id: string;
+      };
+      await mismatch(
+        await owner.post('/donations/disbursements', {
+          ...body,
+          studentId: null,
+          beneficiaryName: 'অন্য কেউ',
+        }),
+      );
+      await mismatch(
+        await owner.post('/donations/disbursements', { ...body, studentId: t.studentIds[1] }),
+      );
+      await mismatch(await owner.post('/donations/disbursements', { ...body, purpose: 'খাতা' }));
+      await mismatch(await owner.post('/donations/disbursements', { ...body, note: 'নোট' }));
+      await mismatch(await donationsApi(h, t.tokens.admin).post('/donations/disbursements', body));
+      const again = await owner.post('/donations/disbursements', body).expect(201);
+      expect(again.body).toMatchObject({ id: first.id, replayed: true });
+    });
+
+    it('a transfer: another reason, fund or person is a mismatch', async () => {
+      const body = {
+        fromFundId: g,
+        toFundId: z,
+        amountPaisa: 1_000,
+        reason: 'যাকাত তহবিলে সহায়তা',
+        clientRequestId: randomUUID(),
+      };
+      const first = (await owner.post('/donations/transfers', body).expect(201)).body as {
+        id: string;
+      };
+      await mismatch(await owner.post('/donations/transfers', { ...body, reason: 'অন্য কারণ' }));
+      await mismatch(await donationsApi(h, t.tokens.admin).post('/donations/transfers', body));
+      const again = await owner.post('/donations/transfers', body).expect(201);
+      expect(again.body).toMatchObject({ id: first.id, replayed: true });
+    });
+  });
+
+  // Review round 1 of #54 (should-fix 4, MD-26): one bKash or Nagad transaction is never counted
+  // both as a fee and as a donation. The donations module asks the fees module (FeeTrxIds),
+  // under the fees module's own per-TrxID lock, never reading fee tables itself.
+  describe('a TrxID already used in fees', () => {
+    it('a live fee payment or a waiting fee submission with that TrxID refuses the donation', async () => {
+      const t = await donationsSchool(h, { modules: ['FEES', 'DONATIONS'] });
+      const owner = donationsApi(h, t.tokens.owner);
+      await owner.post('/donations/funds/defaults').expect(201);
+      const z = (await owner.fund('Z')).id;
+      const day = new Date(`${t.today}T00:00:00Z`);
+      await withTenant(h.prisma, t.tenantId, async (tx) => {
+        const account = await tx.feeMobileAccount.create({
+          data: {
+            tenantId: t.tenantId,
+            method: 'BKASH',
+            phone: '+8801711000123',
+            kind: 'PERSONAL',
+          },
+        });
+        await tx.feeMobileSubmission.create({
+          data: {
+            tenantId: t.tenantId,
+            studentId: t.studentIds[0]!,
+            method: 'BKASH',
+            accountId: account.id,
+            amountPaisa: 1_000,
+            trxId: 'FEESUB1234',
+            senderPhone: '+8801811000999',
+            sentOn: day,
+            submittedById: t.userIds.owner,
+            submitter: 'STAFF',
+            clientRequestId: randomUUID(),
+          },
+        });
+        await tx.feePayment.create({
+          data: {
+            tenantId: t.tenantId,
+            studentId: t.studentIds[1]!,
+            receiptYear: Number(t.today.slice(0, 4)),
+            receiptNo: 1,
+            method: 'NAGAD',
+            channel: 'MOBILE_MANUAL',
+            amountPaisa: 1_000,
+            paidOn: day,
+            recordedOn: day,
+            trxId: 'FEEPAY5678',
+            senderPhone: '+8801811000998',
+            collectedById: t.userIds.owner,
+            clientRequestId: randomUUID(),
+          },
+        });
+      });
+      for (const [method, reference] of [
+        ['BKASH', 'FEESUB1234'],
+        ['NAGAD', 'feepay-5678'],
+      ] as const) {
+        const res = await owner.post('/donations/receipts', {
+          fundId: z,
+          amountPaisa: 1_000,
+          method,
+          reference,
+          clientRequestId: randomUUID(),
+        });
+        expect([res.status, res.body.code], `${method} ${reference}`).toEqual([409, 'TRX_USED']);
+      }
+      // The same characters under the other service are another transaction.
+      const other = await owner.donate(z, 1_000, { method: 'NAGAD', reference: 'FEESUB1234' });
+      expect(other.reference).toBe('FEESUB1234');
+    });
+
+    it('a bKash or Nagad TrxID is 6–20 letters and digits, as in fees', async () => {
+      await accountant.donate(general, 100, { method: 'BKASH', reference: 'AB12' }, 400);
+      await accountant.donate(general, 100, { method: 'NAGAD', reference: 'A'.repeat(21) }, 400);
+      const ok = await accountant.donate(general, 100, {
+        method: 'BKASH',
+        reference: 'trx-77 66 55',
+      });
+      expect(ok.reference).toBe('TRX776655');
+      // A cheque keeps its hyphen.
+      const cheque = await accountant.donate(general, 100, { method: 'BANK', reference: 'chq-77' });
+      expect(cheque.reference).toBe('CHQ-77');
+    });
+  });
+
+  // Review round 1 of #54 (nit 10): bounded reads.
+  describe('limits', () => {
+    it('a day of receipts comes in pages; a statement covers at most 366 days', async () => {
+      const page = (
+        await accountant.get(`/donations/receipts?date=${s.today}&pageSize=2`).expect(200)
+      ).body as DonationReceiptsPage;
+      expect(page.items).toHaveLength(2);
+      expect(page).toMatchObject({ page: 1, pageSize: 2 });
+      expect(page.total).toBeGreaterThan(2);
+      const next = (
+        await accountant.get(`/donations/receipts?date=${s.today}&pageSize=2&page=2`).expect(200)
+      ).body as DonationReceiptsPage;
+      expect(next.items.map((d) => d.id)).not.toContain(page.items[0]!.id);
+      await accountant.get('/donations/receipts?pageSize=500').expect(400);
+      await accountant
+        .get(`/donations/funds/${zakat}/statement?from=2024-01-01&to=2026-01-01`)
+        .expect(400);
     });
   });
 

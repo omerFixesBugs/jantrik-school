@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { withTenant, type PrismaClient } from '../src/index.js';
+import { createPrismaClient, withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import {
   balanceOf,
   createFund,
+  nextReceiptNo,
   disburse,
   donate,
   donationsInstitute,
@@ -11,6 +12,7 @@ import {
   voidEntry,
   type DonationsInstitute,
 } from './donations-support.js';
+import { APP_URL } from './env.js';
 import { appClient, ownerClient } from './helpers.js';
 
 const TABLES = [
@@ -407,7 +409,9 @@ describe('donations: RLS, grants and fund separation', () => {
             ${today()}::date, ${Number(today().slice(0, 4))}, 1, ${s.userId}::uuid,
             gen_random_uuid(), now())`,
       ),
-    ).rejects.toThrow(/donations_tenant_id_fund_id_receipt_year_receipt_no_key|Unique/i);
+    ).rejects.toThrow(
+      /DONATION_RECEIPT_NOT_FROM_COUNTER|donations_tenant_id_fund_id_receipt_year_receipt_no_key|Unique/i,
+    );
   });
 
   it('a bKash TrxID counts once among live donations; cash has no reference', async () => {
@@ -468,5 +472,214 @@ describe('donations: RLS, grants and fund separation', () => {
           VALUES (gen_random_uuid(), ${s.tenantId}::uuid, 'x', '01711000999', ${s.userId}::uuid, now())`,
       ),
     ).rejects.toThrow(/donors_phone/);
+  });
+
+  // Review round 1 of #54 (nit 6): an invisible name is no name, in the database too.
+  it('a beneficiary, donor or fund name with format characters or no letter is refused', async () => {
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.zakat, 10_000));
+    const pay = (name: string) =>
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
+          INSERT INTO fund_disbursements (id, tenant_id, fund_id, amount_paisa, paid_on, purpose,
+            beneficiary_name, recorded_by_id, client_request_id, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.zakat}::uuid, 100, ${today()}::date,
+            'বই', ${name}, ${s.userId}::uuid, gen_random_uuid(), now())`,
+      );
+    for (const name of ['\u200B', 'a\u2060b', '\u00AD', '--']) {
+      await expect(pay(name), JSON.stringify(name)).rejects.toThrow(
+        /fund_disbursements_beneficiary_name/,
+      );
+    }
+    await pay('রহিমা খাতুন');
+    await expect(
+      withTenant(app, s.tenantId, (tx) =>
+        createFund(tx, s, { kind: 'OTHER', prefix: 'O', restricted: false, name: 'তহ\u200Bবিল' }),
+      ),
+    ).rejects.toThrow(/donation_funds_names/);
+    await expect(
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`INSERT INTO donors (id, tenant_id, name, created_by_id, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, '...', ${s.userId}::uuid, now())`,
+      ),
+    ).rejects.toThrow(/donors_name/);
+    // Bangla's joiners stay allowed.
+    await withTenant(app, s.tenantId, (tx) =>
+      createFund(tx, s, {
+        kind: 'OTHER',
+        prefix: 'R',
+        restricted: false,
+        name: 'র\u200D্যাব তহবিল',
+      }),
+    );
+  });
+
+  // Review round 1 of #54 (nit 5): rules the database keeps for any caller, not only the API.
+  it('a closed fund takes no donation, payment out or transfer, also through raw SQL', async () => {
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    await withTenant(app, s.tenantId, async (tx) => {
+      await donate(tx, s, f.general, 10_000);
+      await donate(tx, s, f.zakat, 10_000);
+    });
+    await withTenant(
+      app,
+      s.tenantId,
+      (tx) =>
+        tx.$executeRaw`UPDATE donation_funds SET is_active = false WHERE id = ${f.general}::uuid`,
+    );
+    const CLOSED = /DONATION_FUND_INACTIVE/;
+    await expect(
+      withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 100)),
+    ).rejects.toThrow(CLOSED);
+    await expect(
+      withTenant(app, s.tenantId, (tx) => disburse(tx, s, f.general, 100, null)),
+    ).rejects.toThrow(CLOSED);
+    await expect(
+      withTenant(app, s.tenantId, (tx) => transfer(tx, s, f.general, f.lillah, 100)),
+    ).rejects.toThrow(CLOSED);
+    // Into a closed fund too (from an open one).
+    const other = await withTenant(app, s.tenantId, (tx) =>
+      createFund(tx, s, { kind: 'OTHER', prefix: 'O', restricted: false }),
+    );
+    await withTenant(app, s.tenantId, (tx) => donate(tx, s, other, 1_000));
+    await expect(
+      withTenant(app, s.tenantId, (tx) => transfer(tx, s, other, f.general, 100)),
+    ).rejects.toThrow(CLOSED);
+    // Its balance stays, and a void of an old entry still works (it adds nothing new).
+    expect(await withTenant(app, s.tenantId, (tx) => balanceOf(tx, f.general))).toBe(10_000);
+  });
+
+  it('a receipt number comes only from its counter, upserted in the same transaction', async () => {
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    const year = Number(today().slice(0, 4));
+    const insert = (tx: TenantTx, no: number, receiptYear = year, day = today()) =>
+      tx.$executeRaw`
+        INSERT INTO donations (id, tenant_id, fund_id, amount_paisa, method, received_on,
+          receipt_year, receipt_no, collected_by_id, client_request_id, updated_at)
+        VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.zakat}::uuid, 100, 'CASH',
+          ${day}::date, ${receiptYear}, ${no}, ${s.userId}::uuid, gen_random_uuid(), now())`;
+    const FROM_COUNTER = /DONATION_RECEIPT_NOT_FROM_COUNTER/;
+    // No counter at all: a made-up number (and a made-up date) is refused.
+    await expect(
+      withTenant(app, s.tenantId, (tx) => insert(tx, 999, 2025, '2025-03-01')),
+    ).rejects.toThrow(FROM_COUNTER);
+    // A number the counter gave out in another (committed) transaction is refused.
+    const given = await withTenant(app, s.tenantId, (tx) => nextReceiptNo(tx, f.zakat, year));
+    await expect(withTenant(app, s.tenantId, (tx) => insert(tx, given))).rejects.toThrow(
+      FROM_COUNTER,
+    );
+    // A number other than the one just taken is refused.
+    await expect(
+      withTenant(app, s.tenantId, async (tx) => {
+        const no = await nextReceiptNo(tx, f.zakat, year);
+        await insert(tx, no + 5);
+      }),
+    ).rejects.toThrow(FROM_COUNTER);
+    // The number just taken, in the same transaction, is accepted.
+    await withTenant(app, s.tenantId, async (tx) =>
+      insert(tx, await nextReceiptNo(tx, f.zakat, year)),
+    );
+  });
+
+  // Review round 1 of #54 (should-fix 1): a session left at REPEATABLE READ (SET SESSION
+  // CHARACTERISTICS, or a role's default_transaction_isolation) must not let a fund go below zero.
+  // A transaction that waited for the fund's lock would otherwise read the balance of its own,
+  // older snapshot. Each side has its own connection with that session default.
+  describe('under REPEATABLE READ (a session default left behind)', () => {
+    const SERIALIZE = /could not serialize|40001/i;
+    const rrClient = async () => {
+      const client = createPrismaClient(APP_URL, { max: 1 });
+      await client.$executeRawUnsafe(
+        'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ',
+      );
+      return client;
+    };
+    /**
+     * The first transaction writes and holds the fund a moment; the second takes its snapshot
+     * before the first commits, then writes the same fund.
+     */
+    async function race(
+      s: DonationsInstitute,
+      first: (tx: TenantTx) => Promise<unknown>,
+      second: (tx: TenantTx) => Promise<unknown>,
+    ) {
+      const a = await rrClient();
+      const b = await rrClient();
+      const level = async (tx: TenantTx) => {
+        const [row] = await tx.$queryRaw<{ level: string }[]>`
+          SELECT current_setting('transaction_isolation') AS level`;
+        expect(row!.level).toBe('repeatable read');
+      };
+      try {
+        return await Promise.allSettled([
+          withTenant(a, s.tenantId, async (tx) => {
+            await level(tx);
+            await first(tx);
+            await tx.$executeRaw`SELECT pg_sleep(0.5)`;
+          }),
+          (async () => {
+            await new Promise((r) => setTimeout(r, 100));
+            return withTenant(b, s.tenantId, async (tx) => {
+              await level(tx);
+              await second(tx);
+            });
+          })(),
+        ]);
+      } finally {
+        await Promise.all([a.$disconnect(), b.$disconnect()]);
+      }
+    }
+
+    it('two disbursements of 60 from 100: one commits, the other fails to serialize', async () => {
+      const s = await donationsInstitute(app);
+      const f = await funds(s);
+      await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 100));
+      const results = await race(
+        s,
+        (tx) => disburse(tx, s, f.general, 60, null),
+        (tx) => disburse(tx, s, f.general, 60, null),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const failed = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+      expect(String(failed.reason)).toMatch(SERIALIZE);
+      expect(await withTenant(app, s.tenantId, (tx) => balanceOf(tx, f.general))).toBe(40);
+    });
+
+    it('the void of a zakat donation racing a zakat disbursement: never below zero', async () => {
+      const s = await donationsInstitute(app);
+      const f = await funds(s);
+      const gift = await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.zakat, 100));
+      const results = await race(
+        s,
+        (tx) => voidEntry(tx, s, 'donations', gift),
+        (tx) => disburse(tx, s, f.zakat, 100, 'student'),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const failed = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+      expect(String(failed.reason)).toMatch(SERIALIZE);
+      expect(await withTenant(app, s.tenantId, (tx) => balanceOf(tx, f.zakat))).toBe(0);
+    });
+
+    it('the other way round: the disbursement first, the void second', async () => {
+      const s = await donationsInstitute(app);
+      const f = await funds(s);
+      const gift = await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.zakat, 100));
+      const results = await race(
+        s,
+        (tx) => disburse(tx, s, f.zakat, 100, 'name'),
+        (tx) => voidEntry(tx, s, 'donations', gift),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(await withTenant(app, s.tenantId, (tx) => balanceOf(tx, f.zakat))).toBe(0);
+    });
   });
 });

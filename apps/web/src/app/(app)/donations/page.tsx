@@ -5,7 +5,7 @@ import {
   formatTaka,
   type DonationFundsResponse,
   type DonationFundView,
-  type DonationSummary,
+  type DonationReceiptsPage,
 } from '@jantrik/shared';
 import {
   ArrowLeftRightIcon,
@@ -225,7 +225,8 @@ function TodayList() {
   const today = funds.data?.today ?? '';
   const day = useQuery({
     queryKey: donationKeys.day(tenantId, today),
-    queryFn: () => client.api<DonationSummary[]>(`/donations/receipts?date=${today}`),
+    queryFn: () =>
+      client.api<DonationReceiptsPage>(`/donations/receipts?date=${today}&pageSize=100`),
     enabled: !!today,
   });
   return (
@@ -241,11 +242,11 @@ function TodayList() {
         <Skeleton className="h-16 w-full" />
       ) : day.isError ? (
         <p className="text-destructive text-sm">{tCommon('loadFailed')}</p>
-      ) : day.data.length === 0 ? (
+      ) : day.data.items.length === 0 ? (
         <p className="text-muted-foreground text-sm">{t('noneToday')}</p>
       ) : (
         <ul className="divide-y" data-testid="donations-today">
-          {day.data.map((d) => (
+          {day.data.items.map((d) => (
             <li key={d.id}>
               <Link
                 href={`/donations/receipts/${d.id}`}
