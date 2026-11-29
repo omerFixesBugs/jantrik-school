@@ -696,6 +696,7 @@
     "labelKey_study_group": "বিভাগ",
     "labelKey_student": "শিক্ষার্থী",
     "labelKey_roll": "রোল / আইডি",
+    "labelKey_subject": "বিষয় / কিতাব",
     "resetLabel": "আগের মতো ({bn} / {en})",
     "bangla": "বাংলা",
     "english": "ইংরেজি",
