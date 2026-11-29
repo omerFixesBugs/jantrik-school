@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 // An institute's full data export (institute exit X1, docs/exit.md): the owner starts one from
 // Setup → Data export (password again, once a day), the worker writes it, the owner downloads it
 // for 7 days through one-time links. A platform admin may start one on the owner's written
@@ -18,15 +16,6 @@ export type InstituteExportStatus = (typeof INSTITUTE_EXPORT_STATUSES)[number];
 export const EXPORT_DAYS = 7;
 /** Seconds a download link works, once (it is made when the owner presses download). */
 export const EXPORT_LINK_SECONDS = 120;
-
-/** POST /institute/exports: the owner's password again (decision X-C). */
-export const startInstituteExportSchema = z.object({ password: z.string().min(1).max(512) });
-export type StartInstituteExportInput = z.infer<typeof startInstituteExportSchema>;
-
-/** POST /platform/institutes/:id/exports: the owner's written request (its reference). */
-export const platformExportRequestSchema = z.object({
-  reason: z.string().trim().min(3).max(500),
-});
 
 export type InstituteExportRequester =
   { kind: 'OWNER'; userId: string; name: string | null } | { kind: 'PLATFORM'; reason: string };
