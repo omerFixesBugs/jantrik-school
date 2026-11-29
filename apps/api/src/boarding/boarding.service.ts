@@ -16,6 +16,7 @@ import {
   type BoardingRoomsResponse,
   type BoardingRoomView,
   type BoardingStudentRef,
+  type UnchargedBoardingDue,
   type createAllotmentSchema,
   type createBoardingRoomSchema,
   type createMealAbsenceSchema,
@@ -411,9 +412,10 @@ export class BoardingService {
 
   /** A seat from a day (back-dating allowed: the missing dues appear on the next ledger open). */
   async allot(input: AllotInput): Promise<BoardingChangeResult<BoardingAllotmentView>> {
-    await this.student(input.studentId);
-    await this.lockStudent(input.studentId, 'boarding-student');
-    const seat = { ...input, seatLabel: input.seatLabel ?? null };
+    // The stored id, never the request's string: the locks' keys are text (review round 2).
+    const studentId = (await this.student(input.studentId)).id;
+    await this.lockStudent(studentId, 'boarding-student');
+    const seat = { ...input, studentId, seatLabel: input.seatLabel ?? null };
     await this.checkSeat(seat);
     const row = await this.insertAllotment(seat);
     await this.audit.record({
@@ -430,11 +432,23 @@ export class BoardingService {
     return {
       item: allotmentView(row),
       cancelledDues: [],
-      unchargedDues: await this.fees.cancelledAudienceDuesHeld({
-        studentId: input.studentId,
-        audience: 'BOARDERS',
-      }),
+      unchargedDues: await this.unchargedAfter(studentId, 'BOARDERS'),
     };
+  }
+
+  /**
+   * After a seat or a membership is made (review round 2 of #55, item 1): the student's dues are
+   * made now, in this transaction (this year's months a seat's end cancelled come back), and every
+   * month of that audience the student's ranges hold that still has no live due is listed, so the
+   * office knows what nobody will charge (an earlier year, a closed head, an admin's cancel).
+   */
+  private async unchargedAfter(
+    studentId: string,
+    audience: 'BOARDERS' | 'MEAL_PLAN',
+    mealPlanId: string | null = null,
+  ): Promise<UnchargedBoardingDue[]> {
+    await this.fees.ensureAfterAudienceChange(studentId);
+    return this.fees.cancelledAudienceDuesHeld({ studentId, audience, mealPlanId });
   }
 
   /** Set the last day of a seat (the row is locked by the update itself). */
@@ -592,7 +606,11 @@ export class BoardingService {
       action: 'CREATE',
       newValues: { ...seat, movedFrom: id },
     });
-    return { item: allotmentView(next), cancelledDues, unchargedDues: [] };
+    return {
+      item: allotmentView(next),
+      cancelledDues,
+      unchargedDues: await this.unchargedAfter(before.studentId, 'BOARDERS'),
+    };
   }
 
   // ─────────────────────────── Meal plans ───────────────────────────
@@ -729,15 +747,15 @@ export class BoardingService {
     planId: string,
     input: MemberCreate,
   ): Promise<BoardingChangeResult<MealPlanMemberView>> {
-    await this.student(input.studentId);
-    await this.lockStudent(input.studentId, 'meal-member');
+    const studentId = (await this.student(input.studentId)).id;
+    await this.lockStudent(studentId, 'meal-member');
     const [plan] = await this.db.tx.$queryRaw<{ is_active: boolean }[]>`
       UPDATE meal_plans SET updated_at = updated_at WHERE id = ${planId}::uuid
       RETURNING is_active`;
     if (!plan) throw new NotFoundException('Meal plan not found');
     if (!plan.is_active) throw apiError(422, 'MEAL_PLAN_INACTIVE', 'This meal plan is closed');
     const mine = await this.db.tx.mealPlanMember.findMany({
-      where: { studentId: input.studentId },
+      where: { studentId },
       select: { fromDate: true, toDate: true },
     });
     if (mine.some((m) => rangesOverlap(range(m), { from: input.fromDate, to: null }))) {
@@ -746,7 +764,7 @@ export class BoardingService {
     const row = await this.db.tx.mealPlanMember.create({
       data: {
         tenantId: this.tenantId,
-        studentId: input.studentId,
+        studentId,
         mealPlanId: planId,
         fromDate: dateToDb(input.fromDate),
         createdById: this.actor,
@@ -762,11 +780,7 @@ export class BoardingService {
     return {
       item: memberView(row),
       cancelledDues: [],
-      unchargedDues: await this.fees.cancelledAudienceDuesHeld({
-        studentId: input.studentId,
-        audience: 'MEAL_PLAN',
-        mealPlanId: planId,
-      }),
+      unchargedDues: await this.unchargedAfter(studentId, 'MEAL_PLAN', planId),
     };
   }
 

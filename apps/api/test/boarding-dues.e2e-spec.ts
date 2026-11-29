@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { withTenant } from '@jantrik/db';
+import { dateToDb } from '@jantrik/shared';
 import type {
   BoardingAllotmentView,
   BoardingChangeResult,
@@ -227,12 +228,27 @@ describe('boarding dues', () => {
       .put(`/platform/institutes/${t.tenantId}/modules/BOARDING`)
       .send({ enabled: false })
       .expect(200);
-    const dues = async () =>
+    const dues = async (student: string) =>
       (
-        (await api(h, t.tokens.accountant).get(`/fees/students/${st}/ledger`).expect(200))
+        (await api(h, t.tokens.accountant).get(`/fees/students/${student}/ledger`).expect(200))
           .body as FeeLedger
       ).dues.filter((d) => d.head.id === t.boardingHead.id);
-    expect(await dues()).toEqual([]);
+    // Giving the seat made its dues at once (as a ledger open would, review round 2): they stay.
+    expect((await dues(st)).map((d) => d.status)).toEqual(['OPEN', 'OPEN', 'OPEN']);
+    // A seat that exists while BOARDING is off (written straight to the table) makes no due.
+    const other = t.boarders[1]!;
+    await withTenant(h.prisma, t.tenantId, (tx) =>
+      tx.boardingAllotment.create({
+        data: {
+          tenantId: t.tenantId,
+          studentId: other,
+          roomId: t.rooms.small,
+          fromDate: dateToDb(day(t.m.p2, 1)),
+          createdById: t.userIds.admin,
+        },
+      }),
+    );
+    expect(await dues(other)).toEqual([]);
     await api(h, t.tokens.admin)
       .post('/fees/heads', {
         nameBn: 'আরেক সিট',

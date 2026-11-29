@@ -29,6 +29,9 @@ const optionalText = (max: number) =>
     .nullable()
     .optional();
 
+/** An id as Postgres prints it (lower case): the locks' keys are text (review round 2 of #55). */
+const id = () => z.uuid().transform((v) => v.toLowerCase());
+
 /** A seat label: typed loosely, stored as `A-12` (an identifier, ASCII); empty = no label. */
 const seatLabelSchema = z
   .string()
@@ -106,8 +109,8 @@ export interface BoardingRoomsResponse {
 
 /** POST /boarding/allotments (OWNER/ADMIN): a seat from a day (back-dating allowed). */
 export const createAllotmentSchema = z.object({
-  studentId: z.uuid(),
-  roomId: z.uuid(),
+  studentId: id(),
+  roomId: id(),
   seatLabel: seatLabelSchema,
   fromDate: isoDateSchema,
 });
@@ -118,7 +121,7 @@ export type CreateAllotmentInput = z.input<typeof createAllotmentSchema>;
  * new one starts on it (MB-3), in one step: the month is charged once.
  */
 export const moveAllotmentSchema = z.object({
-  roomId: z.uuid(),
+  roomId: id(),
   seatLabel: seatLabelSchema,
   onDate: isoDateSchema,
 });
@@ -134,8 +137,8 @@ export const endAllotmentSchema = z.object({
 });
 
 export const allotmentsQuerySchema = z.object({
-  studentId: z.uuid().optional(),
-  roomId: z.uuid().optional(),
+  studentId: id().optional(),
+  roomId: id().optional(),
 });
 
 export interface BoardingAllotmentView {
@@ -225,7 +228,7 @@ export interface MealPlanView {
 
 /** POST /boarding/meal-plans/:id/members (OWNER/ADMIN): one plan per student at a time (MB-5). */
 export const createMealMemberSchema = z.object({
-  studentId: z.uuid(),
+  studentId: id(),
   fromDate: isoDateSchema,
 });
 
@@ -248,7 +251,7 @@ export const boardingDateQuerySchema = z.object({ date: isoDateSchema.optional()
 
 /** POST /boarding/absences (OWNER/ADMIN): a member misses a meal (counts only: MB-10). */
 export const createMealAbsenceSchema = z.object({
-  studentId: z.uuid(),
+  studentId: id(),
   date: isoDateSchema,
   meal: z.enum(MEAL_KINDS),
   reason: optionalText(200),
