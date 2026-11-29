@@ -52,6 +52,48 @@ describe('calendar settings (Hijri dates)', () => {
     expect(await withTenant(h.prisma, t.id, (tx) => tx.calendarSettings.findMany())).toEqual([]);
   });
 
+  const audits = (tenantId: string) =>
+    withTenant(h.prisma, tenantId, (tx) =>
+      tx.auditLog.findMany({
+        where: { entity: 'calendar_settings' },
+        orderBy: { createdAt: 'asc' },
+      }),
+    );
+
+  it('a first save equal to the default still writes the choice; the same save again does not', async () => {
+    const t = await typed('QAWMI');
+    const owner = await member(t.id, 'OWNER');
+    const same: CalendarSettings = { showHijri: true, hijriAdjustDays: 0 };
+    await http(h).put('/setup/calendar').set(bearer(owner.token)).send(same).expect(200);
+    // The institute's own choice now (MH-4), not the type's default any more.
+    const row = await withTenant(h.prisma, t.id, (tx) => tx.calendarSettings.findFirstOrThrow());
+    expect(row).toMatchObject({ ...same, updatedById: owner.userId });
+    expect(
+      (await audits(t.id)).map((r) => [r.action, r.entityId, r.oldValues, r.newValues]),
+    ).toEqual([['CREATE', row.id, same, same]]);
+    await http(h).put('/setup/calendar').set(bearer(owner.token)).send(same).expect(200);
+    expect(await audits(t.id)).toHaveLength(1);
+  });
+
+  it('two first saves at once: one creates, the other updates from what the first saved', async () => {
+    const t = await typed('NCTB_SCHOOL_BN');
+    const [x, y] = await Promise.all([member(t.id, 'OWNER'), member(t.id, 'ADMIN')]);
+    const one: CalendarSettings = { showHijri: true, hijriAdjustDays: 1 };
+    const two: CalendarSettings = { showHijri: true, hijriAdjustDays: -1 };
+    await Promise.all([
+      http(h).put('/setup/calendar').set(bearer(x.token)).send(one).expect(200),
+      http(h).put('/setup/calendar').set(bearer(y.token)).send(two).expect(200),
+    ]);
+    const rows = await audits(t.id);
+    expect(rows.map((r) => r.action)).toEqual(['CREATE', 'UPDATE']);
+    // The second save saw the first one's row: its old values are what the first one saved.
+    expect(rows[1]!.oldValues).toEqual(rows[0]!.newValues);
+    const row = await withTenant(h.prisma, t.id, (tx) => tx.calendarSettings.findFirstOrThrow());
+    expect({ showHijri: row.showHijri, hijriAdjustDays: row.hijriAdjustDays }).toEqual(
+      rows[1]!.newValues,
+    );
+  });
+
   it('an admin saves; every member sees it; another institute does not; audited', async () => {
     const a = await typed('QAWMI');
     const b = await typed('QAWMI');
