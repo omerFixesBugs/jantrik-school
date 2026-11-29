@@ -13,14 +13,19 @@ import { findOrCreateUser } from '../tenancy/users.js';
 import { seedAloAdmission } from './demo-admission.js';
 import type { DemoContext } from './demo-common.js';
 import { seedDemoDevices } from './demo-devices.js';
-import { seedAloExams, seedShaplaExams, type ExamSeedContext } from './demo-exams.js';
+import {
+  seedAloExams,
+  seedMadrasaExams,
+  seedShaplaExams,
+  type ExamSeedContext,
+} from './demo-exams.js';
 import { seedDemoFees } from './demo-fees.js';
 import { seedAloNotices, seedShaplaNotices } from './demo-notices.js';
 import { seedDemoOnlinePayments } from './demo-payments.js';
 import { seedAloNextYear } from './demo-promotion.js';
 import { seedPastAttendance } from './past-attendance.js';
 
-// Two demo tenants for local development. Created through provisionTenant() as the app role,
+// Three demo tenants for local development (the Qawmi madrasa since the madrasa pack, 1a). Created through provisionTenant() as the app role,
 // exactly like a real signup. Idempotent: an existing tenant (same slug) is skipped.
 
 const ALL_MODULES: ModuleKey[] = ['ATTENDANCE', 'FEES', 'EXAMS'];
@@ -71,6 +76,8 @@ interface DemoTenant {
   slug: string;
   name: string;
   instituteTypeKey: string;
+  /** The modules switched on (all three when left out). */
+  modules?: ModuleKey[];
   /** student_code settings matching the demo codes below. */
   studentCode: { prefix: string; pattern: string };
   shifts: { nameBn: string; nameEn: string; start: string; end: string }[];
@@ -161,6 +168,45 @@ const class6Students = (): DemoStudent[] =>
       ],
     };
   });
+
+/**
+ * The demo madrasa's Mizan jamaat (madrasa pack 1a): eight students, rolls 1–8, each with a
+ * guardian of their own on a phone no other demo person or spec uses (018310001xx).
+ */
+const MIZAN_NAMES: [bn: string, en: string][] = [
+  ['আব্দুল্লাহ আল মামুন', 'Abdullah Al Mamun'],
+  ['মুহাম্মাদ ইয়াসিন', 'Muhammad Yasin'],
+  ['উমর ফারুক', 'Umar Faruk'],
+  ['হাসান মাহমুদ', 'Hasan Mahmud'],
+  ['আবু বকর সিদ্দিক', 'Abu Bakar Siddik'],
+  ['সাইফুল ইসলাম', 'Saiful Islam'],
+  ['নাজমুল হুদা', 'Najmul Huda'],
+  ['রিদওয়ান আহমদ', 'Ridwan Ahmad'],
+];
+const madrasaStudent = (
+  n: number,
+  [nameBn, nameEn]: [string, string],
+  classLevel: string,
+  roll: number,
+): DemoStudent => ({
+  code: `NUR-2026-${String(n).padStart(4, '0')}`,
+  nameBn,
+  nameEn,
+  gender: 'MALE',
+  dob: `2013-${String((n % 12) + 1).padStart(2, '0')}-${String((n % 27) + 1).padStart(2, '0')}`,
+  classLevel,
+  section: 'ক',
+  roll,
+  religion: 'ISLAM',
+  guardians: [
+    {
+      nameBn: `${nameBn.split(' ').at(-1)} পরিবারের অভিভাবক`,
+      nameEn: `Guardian of ${nameEn}`,
+      phone: `01831${String(100 + n).padStart(6, '0')}`,
+      relation: 'FATHER',
+    },
+  ],
+});
 
 const DEMO_TENANTS: DemoTenant[] = [
   {
@@ -401,6 +447,43 @@ const DEMO_TENANTS: DemoTenant[] = [
       },
     ],
   },
+  {
+    // Madrasa pack 1a (MP-12): a Qawmi madrasa from the QAWMI template (jamaats, kitabs, the
+    // division scheme), with a published annual in DIVISION mode. No fees demo.
+    slug: 'nur-madrasa',
+    name: 'নূরুল উলূম কওমি মাদ্রাসা',
+    instituteTypeKey: 'QAWMI',
+    modules: ['ATTENDANCE', 'EXAMS'],
+    exams: seedMadrasaExams,
+    studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
+    shifts: [],
+    sections: [
+      { classLevel: 'MIZAN', name: 'ক', capacity: 40 },
+      { classLevel: 'HIDAYATUN_NAHU', name: 'ক', capacity: 40 },
+      // The Hifz department's halaqa (the Hifz tracker, 1b, uses it).
+      { classLevel: 'HIFZ', name: 'ক', capacity: 25 },
+    ],
+    staff: [
+      {
+        phone: '01331000001',
+        name: 'Mufti Abdur Rahman',
+        nameBn: 'মুফতি আব্দুর রহমান',
+        role: 'OWNER',
+      },
+      { phone: '01331000002', name: 'Hafez Yusuf Ali', nameBn: 'হাফেজ ইউসুফ আলী', role: 'TEACHER' },
+    ],
+    sectionTeachers: [
+      { phone: '01331000002', section: 'MIZAN/ক', classTeacher: true },
+      { phone: '01331000002', section: 'HIFZ/ক', classTeacher: true },
+    ],
+    students: [
+      ...MIZAN_NAMES.map((names, i) => madrasaStudent(i + 1, names, 'MIZAN', i + 1)),
+      madrasaStudent(9, ['ইমরান হোসাইন', 'Imran Hossain'], 'HIDAYATUN_NAHU', 1),
+      madrasaStudent(10, ['তানভীর আহমদ', 'Tanvir Ahmad'], 'HIDAYATUN_NAHU', 2),
+      madrasaStudent(11, ['আনাস বিন মালেক', 'Anas bin Malek'], 'HIFZ', 1),
+      madrasaStudent(12, ['যুবায়ের হাসান', 'Zubayer Hasan'], 'HIFZ', 2),
+    ],
+  },
 ];
 
 /** What has to be set on users afterwards, as each user (users RLS: update yourself only). */
@@ -622,7 +705,7 @@ export async function seedDemo(app: PrismaClient, owner: PrismaClient): Promise<
         name: def.name,
         instituteTypeKey: def.instituteTypeKey,
         status: 'ACTIVE',
-        modules: ALL_MODULES,
+        modules: def.modules ?? ALL_MODULES,
         academicYear: {
           name: '2026',
           startDate: new Date('2026-01-01'),
