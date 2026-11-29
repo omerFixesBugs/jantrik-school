@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError } from '@/lib/api/errors';
 import { HifzDayController } from './day-controller';
 import { countAllHifzDrafts, readHifzDraft } from './drafts';
-import { parseCount, prefill, sameLesson } from './entry';
+import { paraDialogStart, parseCount, prefill, sameLesson } from './entry';
 
 // The phone's storage and page events, as the controller uses them (no browser here).
 const store = new Map<string, string>();
@@ -70,6 +70,7 @@ const view = (input: HifzLessonInput, version = 1): HifzLessonView => ({
   completesPara: input.completesPara ?? false,
   status: 'ACTIVE',
   version,
+  submissionId: input.submissionId,
   heardBy: { id: 'u', name: 'Ustad', nameBn: null },
   updatedAt: '2026-11-14T04:00:00.000Z',
   voidReason: null,
@@ -105,6 +106,7 @@ describe('entry rules', () => {
           paraTo: 7,
           pageTo: 13,
           lines: null,
+          completesPara: false,
         },
         AMUKHTA: {
           date: '2026-11-13',
@@ -113,6 +115,7 @@ describe('entry rules', () => {
           paraTo: 3,
           pageTo: null,
           lines: null,
+          completesPara: false,
         },
       },
     });
@@ -238,5 +241,123 @@ describe('HifzDayController', () => {
     await c.save('a');
     expect(send).not.toHaveBeenCalled();
     expect(c.entry('a', 'SABAQ').status).toEqual({ kind: 'error', error: 'INVALID' });
+  });
+});
+
+// ─────────────────────────── Review round 1 of #53 ───────────────────────────
+
+const lastSabaq = (
+  paraFrom: number,
+  pageFrom: number,
+  paraTo: number,
+  pageTo: number,
+  completesPara = false,
+) =>
+  student('a', {
+    last: {
+      SABAQ: { date: '2026-11-13', paraFrom, pageFrom, paraTo, pageTo, lines: null, completesPara },
+    },
+  });
+
+describe('the sabaq prefill at a para end (item 4)', () => {
+  it('after the last pages of a para (20 a para) the next para starts at page 1, the same length', () => {
+    expect(prefill('SABAQ', lastSabaq(12, 19, 12, 20))).toMatchObject({
+      paraFrom: 13,
+      pageFrom: 1,
+      paraTo: 13,
+      pageTo: 2,
+    });
+  });
+
+  it('a sabaq that completed its para moves on too, wherever its pages ended', () => {
+    expect(prefill('SABAQ', lastSabaq(12, 17, 12, 17, true))).toMatchObject({
+      paraFrom: 13,
+      pageFrom: 1,
+      paraTo: 13,
+      pageTo: 1,
+    });
+  });
+
+  it('after para 30 there is no next para: no prefill, the plain form', () => {
+    expect(prefill('SABAQ', lastSabaq(30, 19, 30, 20))).toEqual(prefill('SABAQ', student('a')));
+    expect(prefill('SABAQ', lastSabaq(30, 29, 30, 30))).toEqual(prefill('SABAQ', student('a')));
+  });
+});
+
+describe('the para dialog starts from the hand marks (item 3)', () => {
+  it('a para weak only by its last revision opens with the hand mark off', () => {
+    expect(
+      paraDialogStart(
+        {
+          para: 4,
+          state: 'MEMORIZED',
+          weak: true,
+          weakByHand: false,
+          handState: 'MEMORIZED',
+          memorizedOn: '2026-09-01',
+          lastRevisedOn: '2026-11-01',
+          lastQuality: 'WEAK',
+        },
+        '2026-11-14',
+      ),
+    ).toEqual({ state: 'MEMORIZED', weak: false, memorizedOn: '2026-09-01' });
+  });
+});
+
+describe('HifzDayController after review round 1', () => {
+  it('item 5: a busy server (409 BUSY) is tried again, as a lost connection', async () => {
+    const c = make(day([student('a')]), () => Promise.reject(new ApiError(409, 'BUSY', 'busy', 2)));
+    c.edit('a', 'SABAQ', { quality: 'GOOD' });
+    await c.save('a');
+    expect(c.entry('a', 'SABAQ').status.kind).toBe('retrying');
+    c.destroy();
+  });
+
+  it('item 6: my own save whose answer was lost, then an edit: no conflict with myself', async () => {
+    let saved: HifzLessonView | null = null;
+    const send = vi.fn((input: HifzLessonInput): Promise<HifzLessonResponse> => {
+      if (send.mock.calls.length === 1) {
+        // The server saved it; the answer never came.
+        saved = { ...view(input, 1), submissionId: input.submissionId };
+        return Promise.reject(new NetworkError());
+      }
+      if (input.baseVersion === null) {
+        return Promise.reject(
+          new ApiError(409, 'VERSION_CONFLICT', 'x', undefined, { lesson: saved }),
+        );
+      }
+      return Promise.resolve({
+        today: DATE,
+        lesson: { ...view(input, 2), submissionId: input.submissionId },
+        replayed: false,
+      });
+    });
+    const c = make(day([student('a')]), send);
+    c.edit('a', 'SABAQ', { quality: 'GOOD' });
+    await c.save('a');
+    expect(c.entry('a', 'SABAQ').status.kind).toBe('retrying');
+    c.edit('a', 'SABAQ', { quality: 'FAIR' });
+    await c.save('a');
+    expect(c.entry('a', 'SABAQ')).toMatchObject({ status: { kind: 'idle' }, baseVersion: 2 });
+    expect(send.mock.calls.at(-1)![0]).toMatchObject({ baseVersion: 1, quality: 'FAIR' });
+    c.destroy();
+  });
+
+  it('item 8: a retry answered from a lesson voided since shows it not heard', async () => {
+    const c = make(day([student('a')]), (input) =>
+      Promise.resolve({
+        today: DATE,
+        lesson: { ...view(input, 2), status: 'VOID' as const, voidReason: 'wrong student' },
+        replayed: true,
+      }),
+    );
+    c.edit('a', 'SABQI', { quality: 'GOOD' });
+    await c.save('a');
+    expect(c.entry('a', 'SABQI')).toMatchObject({
+      saved: null,
+      touched: false,
+      status: { kind: 'idle' },
+    });
+    expect(countAllHifzDrafts()).toBe(0);
   });
 });
