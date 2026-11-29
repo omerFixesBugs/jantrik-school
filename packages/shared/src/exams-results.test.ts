@@ -34,6 +34,15 @@ const row = (id: string, data: Partial<MeritRow> = {}): MeritRow => ({
 });
 
 describe('meritPositions: tie-breakers, shared places, failed students', () => {
+  it('students without a roll tied on every key share the place (review of #47)', () => {
+    // ROLL as a key gave -Infinity - -Infinity = NaN, which never compared equal.
+    const rows = [row('a'), row('b'), row('c', { totalH: 40_000 })];
+    const p = meritPositions(rows, ['TOTAL_MARKS', 'ROLL'], 'AFTER_PASSED', 'MARKS');
+    expect([p.get('a'), p.get('b'), p.get('c')]).toEqual([1, 1, 3]);
+    const q = meritPositions(rows, ['ROLL'], 'AFTER_PASSED', 'DIVISION');
+    expect([q.get('a'), q.get('b'), q.get('c')]).toEqual([1, 1, 1]);
+  });
+
   it('orders by the keys in turn; full ties share the place (1, 2, 2, 4)', () => {
     const rows = [
       row('a', { gpaH: 500, totalH: 80_000 }),

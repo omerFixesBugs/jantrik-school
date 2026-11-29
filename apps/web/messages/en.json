@@ -696,6 +696,7 @@
     "labelKey_study_group": "Group",
     "labelKey_student": "Student",
     "labelKey_roll": "Roll / ID",
+    "labelKey_subject": "Subject / Kitab",
     "resetLabel": "Reset ({bn} / {en})",
     "bangla": "Bangla",
     "english": "English",

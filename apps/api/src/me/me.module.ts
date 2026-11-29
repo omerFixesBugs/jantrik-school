@@ -85,7 +85,7 @@ export class MeService {
       });
 
     const tx = this.db.tx;
-    const [tenant, labels, year, modules, roles, appearance, calendar] = await Promise.all([
+    const [tenant, own, year, modules, roles, appearance, calendar] = await Promise.all([
       tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, include: { instituteType: true } }),
       tx.tenantLabel.findMany(),
       tx.academicYear.findFirst({ where: { isCurrent: true } }),
@@ -94,6 +94,15 @@ export class MeService {
       tx.appearanceSettings.findFirst({ select: { preset: true, accent: true } }),
       tx.calendarSettings.findFirst({ select: { showHijri: true, hijriAdjustDays: true } }),
     ]);
+
+    // The institute's own words over its type's template words: a key added after the institute
+    // was made (no row of its own yet) still gets its type's word, as GET /setup/labels does.
+    const defaults = await tx.templateLabel.findMany({
+      where: { instituteTypeId: tenant.instituteTypeId },
+    });
+    const labels = Object.fromEntries(
+      [...defaults, ...own].map((l) => [l.key, { bn: l.valueBn, en: l.valueEn }]),
+    );
 
     return {
       tenant: {
@@ -107,7 +116,7 @@ export class MeService {
           nameEn: tenant.instituteType.nameEn,
         },
       },
-      labels: Object.fromEntries(labels.map((l) => [l.key, { bn: l.valueBn, en: l.valueEn }])),
+      labels,
       modules,
       roles,
       academicYear: year

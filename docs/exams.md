@@ -128,6 +128,8 @@ preview shows each student's total and grade. Drafts follow the attendance regis
   `gpa_rounding`, all in integers. A failed 4th subject adds nothing and never fails the student.
   The letter comes from the shown GPA. The GPA without the 4th subject and the total including it
   are kept too.
+- **Percentages** (the total and each result) are cut to two decimals, never rounded up: 399.98
+  of 500 shows 79.99% (decision MP-32).
 - **MARKS mode** (coaching model tests): total, full marks and percentage; no GPA or letter. A
   subject passes when every part with a pass mark is passed.
 - **DIVISION mode** (Befaq-style, madrasa pack 1a; [madrasa.md](madrasa.md)): every subject is

@@ -223,12 +223,12 @@ function ReportCardPage({
               {formatPercentH(card.percentH, locale)}%
             </td>
             <td
-              colSpan={gpa ? 2 : division ? 1 : 1}
+              colSpan={gpa || division ? 2 : 1}
               className="font-numeric ps-2 py-1.5 text-end whitespace-nowrap sm:hidden print:hidden"
             >
               {formatPercentH(card.percentH, locale)}%
             </td>
-            <td colSpan={gpa ? 2 : 1} className={WIDE} />
+            <td colSpan={gpa || division ? 2 : 1} className={WIDE} />
           </tr>
         </tfoot>
       </table>

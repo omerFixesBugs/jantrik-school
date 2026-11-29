@@ -53,7 +53,6 @@ test.describe.serial('a Qawmi madrasa: jamaats, kitabs and Befaq-style results',
     const page = await context.newPage();
     await passwordLogin(page, DEMO.madrasaOwner);
     await expect(page).toHaveURL(/\/dashboard$/);
-    state = await context.storageState();
 
     // Classes are jamaats, each with its Arabic name beside it.
     await page.goto('/setup/classes');
@@ -92,6 +91,9 @@ test.describe.serial('a Qawmi madrasa: jamaats, kitabs and Befaq-style results',
     await expect(card).toContainText('ممتاز');
     await expect(card).not.toContainText('জিপিএ');
     await expectClean(page, 'report card 390');
+    // Taken last: every page load rotates the refresh token, so only the newest one signs in
+    // again (an older one is a reused token and ends the session).
+    state = await context.storageState();
     await context.close();
   });
 

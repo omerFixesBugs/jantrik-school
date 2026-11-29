@@ -187,6 +187,9 @@ function CreateExamDialog({ onClose }: { onClose: () => void }) {
   const schemeMode = schemes.data?.find((s) => s.isDefault)?.defaultResultMode ?? null;
   const [modeChoice, setModeChoice] = useState<ExamResultMode | null>(null);
   const resultMode = modeChoice ?? newExamResultMode(form.kind, schemeMode);
+  // Never submit the GPA fallback by mistake: wait for the schemes, or for the admin's own pick
+  // when they cannot be read.
+  const modeReady = schemes.isSuccess || modeChoice !== null;
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const create = useExamMutation(
     () => client.api<ExamDetail>('/exams', { method: 'POST', json: { ...form, resultMode } }),
@@ -198,7 +201,7 @@ function CreateExamDialog({ onClose }: { onClose: () => void }) {
       title={t('newTitle')}
       description={t('newHint')}
       submitLabel={t('create')}
-      pending={create.isPending}
+      pending={create.isPending || !modeReady}
       onSubmit={() => create.mutate(undefined)}
       testId="exam-new-dialog"
       submitTestId="exam-new-submit"

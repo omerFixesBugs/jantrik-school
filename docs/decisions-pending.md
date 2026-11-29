@@ -2407,6 +2407,32 @@ below is to **verify against a real Befaq marksheet**.
 - **MP-30. Plan and build in one run**, as the owner's brief asks (CLAUDE.md wants approval first):
   each PR stays a draft for the owner.
 
+### Madrasa pack 1a after the review (round 1)
+
+Review round 1 of #47 found two must-fixes (an English "Subject" for institutes made before the
+subject label key, and the Labels screen's raw `setup.labelKey_subject`), a weak type-key scan and
+five small fixes; all are fixed on the same branch, each test first. Two choices were new, **each
+decided alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-31. `TYPICAL_EXAMS` stays keyed by type for now.** The stricter institute-type scan (every
+  key as a word in any case, comparisons and string tests on a type, the shared and database
+  packages too) finds the dashboard timeline's usual exam months keyed `NCTB_SCHOOL_BN` /
+  `NCTB_SCHOOL_EN` (`packages/shared/src/dashboard.ts`, on main before this pack). It is allowed by
+  name in the scan, with the theme preset names (in theme code only) and the generic institute-name
+  words of the password rule; moving it into template data is in backlog.md.
+- **MP-32. Percentages are cut to two decimals, not rounded** (every result mode): 399.98 of 500
+  shows 79.99%, never 80% beside a Jayyid Jiddan compared exactly, and no percentage shows more
+  than was earned (as GPA's TRUNCATE, #38). A coaching model test's 66.666…% now shows 66.66
+  instead of 66.67. Snapshots published before keep their stored value.
+
+The rest followed the reviewer's wording: `/me/context` fills missing label keys from the
+institute's type (no backfill for any future key); Arabic names need an Arabic letter (the same
+letter ranges in the API and the database CHECK) and refuse every control, format (bidi marks,
+zero-width characters, the byte order mark, the Arabic letter mark) and separator character; Bangla
+and English band names refuse the bidi marks, separators and the byte order mark but keep Bangla's
+joiners; merit ties with missing rolls share their place (a bug on main); the new-exam form waits
+for the grading schemes; the DIVISION report card's footer spans its two last columns.
+
 ### Madrasa pack 1c: Hijri dates (night run 2026-11-29)
 
 PR 1c builds MP-24 to MP-28 above ([calendar.md](calendar.md)). These came up while building it;

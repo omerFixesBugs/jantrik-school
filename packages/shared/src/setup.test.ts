@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createClassLevelSchema, createShiftSchema, updateLabelsSchema } from './setup.js';
+import {
+  createClassLevelSchema,
+  createShiftSchema,
+  nameArSchema,
+  updateLabelsSchema,
+} from './setup.js';
 import { suggestNextYear } from './setup-values.js';
 
 describe('suggestNextYear', () => {
@@ -75,5 +80,35 @@ describe('setup schemas', () => {
         ],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('nameArSchema: an Arabic name (madrasa pack 1a, review of #47)', () => {
+  it('accepts Arabic and Persian letters, trims, and clears on empty', () => {
+    expect(nameArSchema.parse(' ميزان الصرف ')).toBe('ميزان الصرف');
+    expect(nameArSchema.parse('پنج گنج')).toBe('پنج گنج');
+    expect(nameArSchema.parse('الصف ٥')).toBe('الصف ٥');
+    expect(nameArSchema.parse('')).toBeNull();
+    expect(nameArSchema.parse(null)).toBeNull();
+  });
+
+  it.each([
+    ['no letter: the Arabic letter mark alone', '\u061c'],
+    ['no letter: Arabic digits only', '١٢٣'],
+    ['no letter: punctuation only', '؟،'],
+    ['no letter: tatweel only', 'ـــ'],
+    ['Latin', 'Mizan'],
+    ['a right-to-left mark', 'ميزان\u200f'],
+    ['a left-to-right mark', 'ميزان\u200e'],
+    ['the Arabic letter mark', 'ميزان\u061c'],
+    ['a zero-width space', 'ميزان\u200b'],
+    ['a zero-width joiner', 'مي\u200dزان'],
+    ['a byte order mark', '\ufeffميزان'],
+    ['a line separator', 'ميزان\u2028'],
+    ['a paragraph separator', 'ميزان\u2029'],
+    ['an override', 'ميزان\u202e'],
+    ['a control', 'ميزان\u0007'],
+  ])('refuses %s', (_what, value) => {
+    expect(nameArSchema.safeParse(value).success).toBe(false);
   });
 });
