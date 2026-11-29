@@ -49,6 +49,8 @@ enum ModuleKey {
   ATTENDANCE
   FEES
   EXAMS
+  /// Lillah, zakat and donation funds (madrasa pack 2a): free until the S3 billing change (MD-2).
+  DONATIONS
 
   @@map("module_key")
 }
@@ -642,6 +644,16 @@ model User {
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated CalendarSettings[] @relation("CalendarSettingsUpdatedBy")
 
+  // Madrasa pack 2a (docs/donations.md).
+  donationFundsCreated      DonationFund[]     @relation("DonationFundCreatedBy")
+  donorsCreated             Donor[]            @relation("DonorCreatedBy")
+  donationsCollected        Donation[]         @relation("DonationCollectedBy")
+  donationsVoided           Donation[]         @relation("DonationVoidedBy")
+  fundDisbursementsRecorded FundDisbursement[] @relation("FundDisbursementRecordedBy")
+  fundDisbursementsVoided   FundDisbursement[] @relation("FundDisbursementVoidedBy")
+  fundTransfersRecorded     FundTransfer[]     @relation("FundTransferRecordedBy")
+  fundTransfersVoided       FundTransfer[]     @relation("FundTransferVoidedBy")
+
   @@map("users")
 }
 
@@ -769,6 +781,14 @@ model Tenant {
 
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings CalendarSettings?
+
+  // Madrasa pack 2a (docs/donations.md).
+  donationFunds           DonationFund[]
+  donors                  Donor[]
+  donationReceiptCounters DonationReceiptCounter[]
+  donations               Donation[]
+  fundDisbursements       FundDisbursement[]
+  fundTransfers           FundTransfer[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1167,6 +1187,8 @@ model Student {
   devicePeople            DevicePerson[]
   admissionApplication    AdmissionApplication?
   promotionRows           PromotionRunStudent[]
+  /// Madrasa pack 2a: disbursements a student received (zakat, lillah).
+  fundDisbursements       FundDisbursement[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -4423,4 +4445,221 @@ model CalendarSettings {
 
   @@unique([tenantId, id])
   @@map("calendar_settings")
+}
+
+// ───────────────────────── Donations (madrasa pack 2a, docs/donations.md) ─────────────────────────
+
+/// MD-3. ZAKAT and LILLAH are always restricted (CHECK donation_funds_restricted_kinds).
+enum DonationFundKind {
+  ZAKAT
+  LILLAH
+  SADAQAH
+  GENERAL
+  CONSTRUCTION
+  HIDES
+  OTHER
+
+  @@map("donation_fund_kind")
+}
+
+enum DonationMethod {
+  CASH
+  BKASH
+  NAGAD
+  BANK
+  OTHER
+
+  @@map("donation_method")
+}
+
+/// Donations, disbursements and transfers: created ACTIVE, voided once (triggers), never deleted.
+enum DonationEntryStatus {
+  ACTIVE
+  VOID
+
+  @@map("donation_entry_status")
+}
+
+/// A fund (zakat, lillah, general, …). Its kind and receipt prefix never change; a restricted fund
+/// never becomes unrestricted, and nothing is ever transferred out of it (triggers). Deactivated,
+/// never deleted. Its balance is donation_fund_balance(id) (MD-22).
+model DonationFund {
+  id            String           @id @default(uuid(7)) @db.Uuid
+  tenantId      String           @map("tenant_id") @db.Uuid
+  kind          DonationFundKind
+  nameBn        String           @map("name_bn")
+  nameEn        String?          @map("name_en")
+  /// 1–4 capital letters, unique per institute: receipts are <prefix>-<year>-<seq> (MD-6, MD-7).
+  receiptPrefix String           @map("receipt_prefix")
+  restricted    Boolean
+  isActive      Boolean          @default(true) @map("is_active")
+  sortOrder     Int              @default(0) @map("sort_order")
+  createdById   String           @map("created_by_id") @db.Uuid
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy     User                     @relation("DonationFundCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  counters      DonationReceiptCounter[]
+  donations     Donation[]
+  disbursements FundDisbursement[]
+  transfersOut  FundTransfer[]           @relation("FundTransferFrom")
+  transfersIn   FundTransfer[]           @relation("FundTransferTo")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, receiptPrefix])
+  /// A deactivated fund frees its name.
+  @@unique([tenantId, nameBn], map: "donation_funds_active_name", where: raw("is_active"))
+  @@map("donation_funds")
+}
+
+/// Someone who gives (MD-8): not a student, guardian or user. Never deleted (donations keep them).
+model Donor {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// As typed, any script.
+  name        String
+  /// E.164; masked for an accountant (MD-9). Not unique: a family may share one.
+  phone       String?
+  address     String?
+  note        String?
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User       @relation("DonorCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  donations Donation[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, phone])
+  @@map("donors")
+}
+
+/// The next receipt number of a fund's year: upserted in the donation's transaction, so a
+/// rolled-back donation gives its number back (no gaps). Never deleted.
+model DonationReceiptCounter {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  fundId    String   @map("fund_id") @db.Uuid
+  year      Int
+  nextValue Int      @map("next_value")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fund   DonationFund @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, fundId, year])
+  @@map("donation_receipt_counters")
+}
+
+/// Money given into one fund. Never edited or deleted: voided once, with a reason.
+model Donation {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  fundId          String              @map("fund_id") @db.Uuid
+  /// NULL: anonymous.
+  donorId         String?             @map("donor_id") @db.Uuid
+  amountPaisa     Int                 @map("amount_paisa")
+  method          DonationMethod
+  /// A TrxID, cheque number or bank reference (upper-case ASCII); none for cash.
+  reference       String?
+  /// The day it was recorded, in the institute's timezone (MD-10).
+  receivedOn      DateTime            @map("received_on") @db.Date
+  receiptYear     Int                 @map("receipt_year")
+  receiptNo       Int                 @map("receipt_no")
+  note            String?
+  collectedById   String              @map("collected_by_id") @db.Uuid
+  clientRequestId String              @map("client_request_id") @db.Uuid
+  status          DonationEntryStatus @default(ACTIVE)
+  voidedAt        DateTime?           @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?             @map("voided_by_id") @db.Uuid
+  voidReason      String?             @map("void_reason")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fund        DonationFund @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  donor       Donor?       @relation(fields: [tenantId, donorId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  collectedBy User         @relation("DonationCollectedBy", fields: [collectedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy    User?        @relation("DonationVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, fundId, receiptYear, receiptNo])
+  @@unique([tenantId, clientRequestId])
+  /// A bKash/Nagad TrxID counts once among live donations (MD-17).
+  @@unique([tenantId, method, reference], map: "donations_live_trx", where: raw("(status = 'ACTIVE'::donation_entry_status) AND (method = ANY (ARRAY['BKASH'::donation_method, 'NAGAD'::donation_method]))"))
+  @@index([tenantId, receivedOn])
+  @@index([tenantId, fundId, status])
+  @@index([tenantId, donorId])
+  @@map("donations")
+}
+
+/// Money paid out of one fund. A restricted fund's names its beneficiary (trigger). Voided once.
+model FundDisbursement {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  fundId          String              @map("fund_id") @db.Uuid
+  amountPaisa     Int                 @map("amount_paisa")
+  paidOn          DateTime            @map("paid_on") @db.Date
+  purpose         String
+  /// The beneficiary: a student of the institute, or a typed name (never both).
+  studentId       String?             @map("student_id") @db.Uuid
+  beneficiaryName String?             @map("beneficiary_name")
+  note            String?
+  recordedById    String              @map("recorded_by_id") @db.Uuid
+  clientRequestId String              @map("client_request_id") @db.Uuid
+  status          DonationEntryStatus @default(ACTIVE)
+  voidedAt        DateTime?           @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?             @map("voided_by_id") @db.Uuid
+  voidReason      String?             @map("void_reason")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fund       DonationFund @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  student    Student?     @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User         @relation("FundDisbursementRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy   User?        @relation("FundDisbursementVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
+  @@index([tenantId, fundId, status])
+  @@index([tenantId, paidOn])
+  @@index([tenantId, studentId])
+  @@map("fund_disbursements")
+}
+
+/// Money moved between two funds: never out of a restricted fund (trigger). Voided once.
+model FundTransfer {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  fromFundId      String              @map("from_fund_id") @db.Uuid
+  toFundId        String              @map("to_fund_id") @db.Uuid
+  amountPaisa     Int                 @map("amount_paisa")
+  transferredOn   DateTime            @map("transferred_on") @db.Date
+  reason          String
+  recordedById    String              @map("recorded_by_id") @db.Uuid
+  clientRequestId String              @map("client_request_id") @db.Uuid
+  status          DonationEntryStatus @default(ACTIVE)
+  voidedAt        DateTime?           @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?             @map("voided_by_id") @db.Uuid
+  voidReason      String?             @map("void_reason")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fromFund   DonationFund @relation("FundTransferFrom", fields: [tenantId, fromFundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  toFund     DonationFund @relation("FundTransferTo", fields: [tenantId, toFundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User         @relation("FundTransferRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy   User?        @relation("FundTransferVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
+  @@index([tenantId, fromFundId, status])
+  @@index([tenantId, toFundId, status])
+  @@index([tenantId, transferredOn])
+  @@map("fund_transfers")
 }

@@ -93,6 +93,13 @@ describe('schema safety net', () => {
         'document_template_assets',
         // Madrasa pack 1c (docs/calendar.md).
         'calendar_settings',
+        // Madrasa pack 2a (docs/donations.md).
+        'donation_funds',
+        'donors',
+        'donation_receipt_counters',
+        'donations',
+        'fund_disbursements',
+        'fund_transfers',
       ]),
     );
     expect(tables.length).toBeGreaterThanOrEqual(18);

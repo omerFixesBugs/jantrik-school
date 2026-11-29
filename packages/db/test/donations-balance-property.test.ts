@@ -117,7 +117,14 @@ describe('donations: the fund balance property', () => {
             id = await donate(tx, s, f.id, amount);
           });
           if (accepted) {
-            entries.push({ id, table: 'donations', type: 'DONATION', fundId: f.id, amountPaisa: amount, status: 'ACTIVE' });
+            entries.push({
+              id,
+              table: 'donations',
+              type: 'DONATION',
+              fundId: f.id,
+              amountPaisa: amount,
+              status: 'ACTIVE',
+            });
           }
         } else if (roll <= 60) {
           const f = rnd.pick(funds);
@@ -127,10 +134,23 @@ describe('donations: the fund balance property', () => {
           expected = (!f.restricted || named) && balance(f) - amount >= 0;
           let id = '';
           accepted = await attempt(async (tx) => {
-            id = await disburse(tx, s, f.id, amount, named ? rnd.pick(['student', 'name'] as const) : null);
+            id = await disburse(
+              tx,
+              s,
+              f.id,
+              amount,
+              named ? rnd.pick(['student', 'name'] as const) : null,
+            );
           });
           if (accepted) {
-            entries.push({ id, table: 'fund_disbursements', type: 'DISBURSEMENT', fundId: f.id, amountPaisa: amount, status: 'ACTIVE' });
+            entries.push({
+              id,
+              table: 'fund_disbursements',
+              type: 'DISBURSEMENT',
+              fundId: f.id,
+              amountPaisa: amount,
+              status: 'ACTIVE',
+            });
           }
         } else if (roll <= 85) {
           const from = rnd.pick(funds);
@@ -143,7 +163,15 @@ describe('donations: the fund balance property', () => {
             id = await transfer(tx, s, from.id, to.id, amount);
           });
           if (accepted) {
-            entries.push({ id, table: 'fund_transfers', type: 'TRANSFER', fromFundId: from.id, toFundId: to.id, amountPaisa: amount, status: 'ACTIVE' });
+            entries.push({
+              id,
+              table: 'fund_transfers',
+              type: 'TRANSFER',
+              fromFundId: from.id,
+              toFundId: to.id,
+              amountPaisa: amount,
+              status: 'ACTIVE',
+            });
           }
         } else if (roll <= 98 && entries.length > 0) {
           const e = rnd.pick(entries);
@@ -165,8 +193,9 @@ describe('donations: the fund balance property', () => {
           const f = funds[3]!;
           what = `restrict ${f.name}`;
           expected = true;
-          accepted = await attempt((tx) =>
-            tx.$executeRaw`UPDATE donation_funds SET restricted = true WHERE id = ${f.id}::uuid`,
+          accepted = await attempt(
+            (tx) =>
+              tx.$executeRaw`UPDATE donation_funds SET restricted = true WHERE id = ${f.id}::uuid`,
           );
           if (accepted) f.restricted = true;
         }
@@ -180,12 +209,18 @@ describe('donations: the fund balance property', () => {
           return out;
         });
         expect(actual, context).toEqual(funds.map(balance));
-        expect(actual.every((b) => b >= 0), context).toBe(true);
+        expect(
+          actual.every((b) => b >= 0),
+          context,
+        ).toBe(true);
       }
 
       // A refused operation left no row: the tables hold exactly the model's entries.
-      const counts = await withTenant(app, s.tenantId, (tx) =>
-        tx.$queryRaw<{ table: string; n: bigint; voided: bigint }[]>`
+      const counts = await withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$queryRaw<{ table: string; n: bigint; voided: bigint }[]>`
           SELECT 'donations' AS table, count(*) AS n, count(*) FILTER (WHERE status = 'VOID') AS voided FROM donations
           UNION ALL SELECT 'fund_disbursements', count(*), count(*) FILTER (WHERE status = 'VOID') FROM fund_disbursements
           UNION ALL SELECT 'fund_transfers', count(*), count(*) FILTER (WHERE status = 'VOID') FROM fund_transfers`,
@@ -198,8 +233,11 @@ describe('donations: the fund balance property', () => {
         ]);
       }
       // Nothing left zakat or lillah by transfer, ever (live or void).
-      const [out] = await withTenant(app, s.tenantId, (tx) =>
-        tx.$queryRaw<{ n: bigint }[]>`
+      const [out] = await withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$queryRaw<{ n: bigint }[]>`
           SELECT count(*) AS n FROM fund_transfers t
           JOIN donation_funds f ON f.id = t.from_fund_id
           WHERE f.kind IN ('ZAKAT', 'LILLAH')`,

@@ -88,7 +88,11 @@ describe('donations: RLS, grants and fund separation', () => {
     ).rejects.toThrow();
     await expect(
       withTenant(app, b.tenantId, (tx) =>
-        createFund(tx, { ...b, tenantId: a.tenantId }, { kind: 'OTHER', prefix: 'X', restricted: false }),
+        createFund(
+          tx,
+          { ...b, tenantId: a.tenantId },
+          { kind: 'OTHER', prefix: 'X', restricted: false },
+        ),
       ),
     ).rejects.toThrow();
     // B's balance of A's fund: nothing visible, so zero.
@@ -116,8 +120,9 @@ describe('donations: RLS, grants and fund separation', () => {
   });
 
   it('money columns, a fund kind and its prefix cannot be updated', async () => {
-    const f = await funds(a);
-    const id = await withTenant(app, a.tenantId, (tx) => donate(tx, a, f.general, 1_000));
+    const s = await donationsInstitute(app);
+    const f = await funds(s);
+    const id = await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 1_000));
     const attempts = [
       `UPDATE donations SET amount_paisa = 1 WHERE id = '${id}'`,
       `UPDATE donations SET fund_id = '${f.zakat}' WHERE id = '${id}'`,
@@ -130,7 +135,7 @@ describe('donations: RLS, grants and fund separation', () => {
     ];
     for (const sql of attempts) {
       await expect(
-        withTenant(app, a.tenantId, (tx) => tx.$executeRawUnsafe(sql)),
+        withTenant(app, s.tenantId, (tx) => tx.$executeRawUnsafe(sql)),
         sql,
       ).rejects.toThrow(DENIED);
     }
@@ -155,25 +160,37 @@ describe('donations: RLS, grants and fund separation', () => {
       }),
     }));
     // Turning a restriction on is allowed …
-    await withTenant(app, a.tenantId, (tx) =>
-      tx.$executeRaw`UPDATE donation_funds SET restricted = true WHERE id = ${construction}::uuid`,
+    await withTenant(
+      app,
+      a.tenantId,
+      (tx) =>
+        tx.$executeRaw`UPDATE donation_funds SET restricted = true WHERE id = ${construction}::uuid`,
     );
     // … turning it off never, not even as the owner role (FORCE RLS: in the institute's context).
     for (const client of [app, owner]) {
       await expect(
-        withTenant(client, a.tenantId, (tx) =>
-          tx.$executeRaw`UPDATE donation_funds SET restricted = false WHERE id = ${construction}::uuid`,
+        withTenant(
+          client,
+          a.tenantId,
+          (tx) =>
+            tx.$executeRaw`UPDATE donation_funds SET restricted = false WHERE id = ${construction}::uuid`,
         ),
       ).rejects.toThrow(/DONATION_FUND_RESTRICTION_PERMANENT/);
     }
     await expect(
-      withTenant(owner, a.tenantId, (tx) =>
-        tx.$executeRaw`UPDATE donation_funds SET kind = 'GENERAL' WHERE id = ${construction}::uuid`,
+      withTenant(
+        owner,
+        a.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE donation_funds SET kind = 'GENERAL' WHERE id = ${construction}::uuid`,
       ),
     ).rejects.toThrow(/DONATION_FUND_FIXED/);
     await expect(
-      withTenant(owner, a.tenantId, (tx) =>
-        tx.$executeRaw`UPDATE donation_funds SET receipt_prefix = 'Q' WHERE id = ${construction}::uuid`,
+      withTenant(
+        owner,
+        a.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE donation_funds SET receipt_prefix = 'Q' WHERE id = ${construction}::uuid`,
       ),
     ).rejects.toThrow(/DONATION_FUND_FIXED/);
   });
@@ -201,8 +218,10 @@ describe('donations: RLS, grants and fund separation', () => {
     }
     await withTenant(app, s.tenantId, (tx) => transfer(tx, s, f.general, f.zakat, 20_000));
     await withTenant(app, s.tenantId, (tx) => transfer(tx, s, other, f.general, 1_000));
-    await withTenant(app, s.tenantId, (tx) =>
-      tx.$executeRaw`UPDATE donation_funds SET restricted = true WHERE id = ${other}::uuid`,
+    await withTenant(
+      app,
+      s.tenantId,
+      (tx) => tx.$executeRaw`UPDATE donation_funds SET restricted = true WHERE id = ${other}::uuid`,
     );
     await expect(
       withTenant(app, s.tenantId, (tx) => transfer(tx, s, other, f.general, 1_000)),
@@ -234,8 +253,11 @@ describe('donations: RLS, grants and fund separation', () => {
       await disburse(tx, s, f.general, 1_000, null);
     });
     await expect(
-      withTenant(app, s.tenantId, (tx) =>
-        tx.$executeRaw`
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
           INSERT INTO fund_disbursements (id, tenant_id, fund_id, amount_paisa, paid_on, purpose,
             student_id, beneficiary_name, recorded_by_id, client_request_id, updated_at)
           VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.general}::uuid, 100, ${today()}::date,
@@ -253,23 +275,32 @@ describe('donations: RLS, grants and fund separation', () => {
       withTenant(app, s.tenantId, (tx) => voidEntry(tx, s, 'donations', id)),
     ).rejects.toThrow(/DONATION_ENTRY_VOID_ONLY/);
     await expect(
-      withTenant(app, s.tenantId, (tx) =>
-        tx.$executeRaw`UPDATE donations SET void_reason = 'another reason' WHERE id = ${id}::uuid`,
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE donations SET void_reason = 'another reason' WHERE id = ${id}::uuid`,
       ),
     ).rejects.toThrow(/DONATION_ENTRY_VOID_ONLY/);
     // The owner role has every column, and still cannot change a donation's money.
     const live = await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 5_000));
     await expect(
-      withTenant(owner, s.tenantId, (tx) =>
-        tx.$executeRaw`UPDATE donations SET status = 'VOID', voided_at = now(),
+      withTenant(
+        owner,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE donations SET status = 'VOID', voided_at = now(),
           voided_by_id = ${s.userId}::uuid, void_reason = 'mistake', amount_paisa = 1
           WHERE id = ${live}::uuid`,
       ),
     ).rejects.toThrow(/DONATION_ENTRY_VOID_ONLY/);
     // A row cannot be created void (or half void).
     await expect(
-      withTenant(app, s.tenantId, (tx) =>
-        tx.$executeRaw`
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
           INSERT INTO fund_transfers (id, tenant_id, from_fund_id, to_fund_id, amount_paisa,
             transferred_on, reason, recorded_by_id, client_request_id, status, voided_at,
             voided_by_id, void_reason, updated_at)
@@ -353,8 +384,11 @@ describe('donations: RLS, grants and fund separation', () => {
       }),
     ).rejects.toThrow(Rollback);
     await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.zakat, 100));
-    const rows = await withTenant(app, s.tenantId, (tx) =>
-      tx.$queryRaw<{ prefix: string; no: number }[]>`
+    const rows = await withTenant(
+      app,
+      s.tenantId,
+      (tx) =>
+        tx.$queryRaw<{ prefix: string; no: number }[]>`
         SELECT f.receipt_prefix AS prefix, d.receipt_no AS no
         FROM donations d JOIN donation_funds f ON f.id = d.fund_id
         ORDER BY f.receipt_prefix, d.receipt_no`,
@@ -362,8 +396,11 @@ describe('donations: RLS, grants and fund separation', () => {
     expect(rows.map((r) => `${r.prefix}${r.no}`)).toEqual(['G1', 'Z1', 'Z2', 'Z3']);
     // A receipt number is used once per fund and year.
     await expect(
-      withTenant(app, s.tenantId, (tx) =>
-        tx.$executeRaw`
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
           INSERT INTO donations (id, tenant_id, fund_id, amount_paisa, method, received_on,
             receipt_year, receipt_no, collected_by_id, client_request_id, updated_at)
           VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${f.zakat}::uuid, 100, 'CASH',
@@ -416,15 +453,18 @@ describe('donations: RLS, grants and fund separation', () => {
       ),
     ).rejects.toThrow(/donation_funds_receipt_prefix/);
     const f = await funds(s);
-    await expect(
-      withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 0)),
-    ).rejects.toThrow(/donations_amount/);
+    await expect(withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 0))).rejects.toThrow(
+      /donations_amount/,
+    );
     await expect(
       withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 1_000_000_001)),
     ).rejects.toThrow(/donations_amount/);
     await expect(
-      withTenant(app, s.tenantId, (tx) =>
-        tx.$executeRaw`INSERT INTO donors (id, tenant_id, name, phone, created_by_id, updated_at)
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`INSERT INTO donors (id, tenant_id, name, phone, created_by_id, updated_at)
           VALUES (gen_random_uuid(), ${s.tenantId}::uuid, 'x', '01711000999', ${s.userId}::uuid, now())`,
       ),
     ).rejects.toThrow(/donors_phone/);
