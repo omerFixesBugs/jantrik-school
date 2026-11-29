@@ -85,7 +85,9 @@
     "marksRange": "নম্বর (%)",
     "letter": "গ্রেড",
     "point": "পয়েন্ট",
-    "deleteRoomLabel": "{name} মুছুন"
+    "deleteRoomLabel": "{name} মুছুন",
+    "defaultMode": "নতুন পরীক্ষার ফলাফলের ধরন",
+    "defaultModeHint": "অর্ধবার্ষিক, বার্ষিক ও টেস্ট পরীক্ষা এভাবে শুরু হয়; শ্রেণি পরীক্ষা ও মডেল টেস্ট নম্বরেই থাকে।"
   },
   "setupPanel": {
     "classes": "যেসব শ্রেণির পরীক্ষা",

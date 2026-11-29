@@ -28,7 +28,8 @@
     },
     "mode": {
       "GPA": "GPA (grades)",
-      "MARKS": "Marks and percentage"
+      "MARKS": "Marks and percentage",
+      "DIVISION": "Division (Mumtaz, Jayyid…)"
     },
     "componentKind": {
       "CQ": "Creative (CQ)",
@@ -84,7 +85,7 @@
     "startsOn": "Starts",
     "endsOn": "Ends",
     "mode": "Results",
-    "modeHint": "GPA for school exams; coaching model tests usually use marks and percentage.",
+    "modeHint": "GPA for school exams; Division for a Qawmi madrasa; marks and percentage for coaching model tests.",
     "classes": "{n, plural, one {{count} class} other {{count} classes}} · {published} published",
     "emptyTitle": "No exams this year yet",
     "emptyAdmin": "Start by creating the half-yearly or the annual exam.",

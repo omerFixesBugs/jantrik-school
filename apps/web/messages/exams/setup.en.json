@@ -85,7 +85,9 @@
     "marksRange": "Marks (%)",
     "letter": "Grade",
     "point": "Point",
-    "deleteRoomLabel": "Delete {name}"
+    "deleteRoomLabel": "Delete {name}",
+    "defaultMode": "Result type of new exams",
+    "defaultModeHint": "Half-yearly, annual and test exams start with it; class and model tests stay on marks."
   },
   "setupPanel": {
     "classes": "Classes in this exam",

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  bandLabel,
   GPA_ROUNDINGS,
   ROUNDING_MODES,
   formatCount,
@@ -31,6 +32,7 @@ import {
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
+import { ArabicName } from '@/components/arabic-name';
 import { EmptyState, NativeSelect, localDigits, parseWhole } from '@/components/fees/setup/kit';
 import {
   InactiveBadge,
@@ -833,7 +835,10 @@ export function GradingTab() {
   return (
     <div className="flex flex-col gap-(--section-gap)">
       {(schemes.data ?? []).map((s) => (
-        <GradingCard key={s.id + s.gpaMax + s.gpaRounding + s.roundingMode} scheme={s} />
+        <GradingCard
+          key={s.id + s.gpaMax + s.gpaRounding + s.roundingMode + s.defaultResultMode}
+          scheme={s}
+        />
       ))}
       {(schemes.data ?? []).length === 0 && (
         <p className="text-muted-foreground">{t('noSchemes')}</p>
@@ -852,6 +857,7 @@ const parseDecimal = (text: string): number | null => {
 function GradingCard({ scheme }: { scheme: GradingSchemeView }) {
   const t = useTranslations('exams.setup');
   const tRound = useTranslations('exams.setup.rounding');
+  const tMode = useTranslations('exams.common.mode');
   const locale = useLocale() as Locale;
   const name = useName();
   const { client } = useAuth();
@@ -862,8 +868,11 @@ function GradingCard({ scheme }: { scheme: GradingSchemeView }) {
     gpaDecimals: String(scheme.gpaDecimals),
     gpaRounding: scheme.gpaRounding as string,
     compulsoryFailZero: scheme.compulsoryFailZero,
+    defaultResultMode: (scheme.defaultResultMode ?? 'GPA') as 'GPA' | 'DIVISION',
   });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  // Band names (a Befaq division: মুমতায); a GPA band shows its letter.
+  const named = scheme.bands.some((b) => b.nameBn || b.nameEn);
   const gpaMax = parseDecimal(form.gpaMax);
   const bonus =
     form.optionalBonusAbove.trim() === '' ? null : parseDecimal(form.optionalBonusAbove);
@@ -879,6 +888,7 @@ function GradingCard({ scheme }: { scheme: GradingSchemeView }) {
           gpaDecimals: Number(form.gpaDecimals),
           gpaRounding: form.gpaRounding,
           compulsoryFailZero: form.compulsoryFailZero,
+          defaultResultMode: form.defaultResultMode,
         },
       }),
     { success: t('saved') },
@@ -901,6 +911,14 @@ function GradingCard({ scheme }: { scheme: GradingSchemeView }) {
         }}
       >
         <FormGrid>
+          <SelectField
+            id={`${scheme.id}-default-mode`}
+            label={t('defaultMode')}
+            hint={t('defaultModeHint')}
+            value={form.defaultResultMode}
+            onChange={(v) => set({ defaultResultMode: v as 'GPA' | 'DIVISION' })}
+            options={(['GPA', 'DIVISION'] as const).map((m) => ({ value: m, label: tMode(m) }))}
+          />
           <SelectField
             id={`${scheme.id}-rounding`}
             label={t('roundingMode')}
@@ -973,7 +991,10 @@ function GradingCard({ scheme }: { scheme: GradingSchemeView }) {
                   <td className="font-numeric py-1">
                     {formatCount(b.minPercent, locale)}–{formatCount(b.maxPercent, locale)}
                   </td>
-                  <td className="py-1 text-center">{b.letter}</td>
+                  <td className="py-1 text-center">
+                    {named ? bandLabel(b.letter, [b], locale) : b.letter}
+                    <ArabicName value={b.nameAr} />
+                  </td>
                   <td className="font-numeric py-1 text-end">
                     {localDigits(b.gradePoint.toFixed(2), locale)}
                   </td>
