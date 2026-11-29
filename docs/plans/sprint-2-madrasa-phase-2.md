@@ -425,8 +425,9 @@ like the rest of the demo; run only on the scratch DB, twice.
 
 ## PR 2b: boarding and food
 
-Branch `feature/madrasa-2b-boarding` from 2a after its reviews (the coordinator sends it).
-Migrations band `202611291400xx`. Not started in this run.
+Branch `feature/madrasa-2b-boarding` from 2a's tip (17df3db6; 2a's review fixes are merged in by
+the coordinator). Migrations band `202611291400xx`. Built in the same night run; the decisions
+taken while building are MB-17 to MB-23 (decisions-pending.md).
 
 ### 2b. Model (MB-1 to MB-6)
 
@@ -529,12 +530,12 @@ kitchen?date` (counts per meal for a day), reports (occupancy, free seats). OWNE
 
 ### 2b. Tasks
 
-- [ ] T1. Shared planner: failing join/leave tests, then `heldOn` and the audience in the planner.
-- [ ] T2. Migrations, schema, RLS tests (capacity under concurrency, overlap refused), schema-safety.
-- [ ] T3. The port and the fees changes (generator, cancel on end), e2e tests first.
-- [ ] T4. Boarding API, e2e tests first; the platform switch.
-- [ ] T5. Web, i18n; seed (twice on the scratch DB); Playwright.
-- [ ] T6. Docs (`docs/boarding.md`, fees.md "audience", database.md, decisions), gates, CI.
+- [x] T1. Shared planner: failing join/leave tests, then `heldOn` and the audience in the planner.
+- [x] T2. Migrations, schema, RLS tests (capacity under concurrency, overlap refused), schema-safety.
+- [x] T3. The port and the fees changes (generator, cancel on end), e2e tests first.
+- [x] T4. Boarding API, e2e tests first; the platform switch.
+- [x] T5. Web, i18n; seed (twice on the scratch DB); Playwright.
+- [x] T6. Docs (`docs/boarding.md`, fees.md "audience", database.md, decisions), gates, CI.
 
 ### 2b. Risks
 
