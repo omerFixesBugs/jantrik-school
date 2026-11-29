@@ -20,6 +20,7 @@ import { Db } from '../tenancy/db.service.js';
 import { GuardianLinker } from './guardian-linker.service.js';
 import { StudentAccess } from './student-access.service.js';
 import { StudentCodesService } from './student-codes.service.js';
+import { StudentReturnHooks } from './student-return-hooks.js';
 
 export interface StudentFieldsInput {
   nameBn?: string | null;
@@ -110,6 +111,7 @@ export class StudentAdminService {
     private readonly attendanceUsage: AttendanceUsage,
     private readonly examUsage: ExamUsage,
     private readonly feeUsage: FeeUsage,
+    private readonly returnHooks: StudentReturnHooks,
   ) {}
 
   private get tenantId(): string {
@@ -804,6 +806,8 @@ export class StudentAdminService {
       },
       newValues: { status: 'ACTIVE', returned: true },
     });
+    // In this transaction: the documents module revokes the live TC (sprint 1 P9b).
+    await this.returnHooks.returned(studentId);
     return this.profile(studentId);
   }
 

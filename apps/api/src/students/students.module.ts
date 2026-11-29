@@ -57,6 +57,7 @@ import { Db } from '../tenancy/db.service.js';
 import { GuardianLinker } from './guardian-linker.service.js';
 import { StudentAdminService } from './student-admin.service.js';
 import { StudentAccess } from './student-access.service.js';
+import { StudentReturnHooks } from './student-return-hooks.js';
 import { StudentCodesService } from './student-codes.service.js';
 import { StudentPhotoService } from './student-photo.service.js';
 
@@ -520,7 +521,15 @@ export class GuardiansController {
     StudentPhotoService,
     GuardianLinker,
     StudentAccess,
+    StudentReturnHooks,
   ],
-  exports: [StudentAdminService, StudentCodesService, GuardianLinker, StudentAccess],
+  // StudentReturnHooks: the documents module revokes a returned student's TC (sprint 1 P9b).
+  exports: [
+    StudentAdminService,
+    StudentCodesService,
+    GuardianLinker,
+    StudentAccess,
+    StudentReturnHooks,
+  ],
 })
 export class StudentsModule {}

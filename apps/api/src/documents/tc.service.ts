@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, type OnModuleInit } from '@nestjs/common';
 import {
   TC_DUES_REASON_MIN,
   dateFromDb,
@@ -16,6 +16,7 @@ import { apiError } from '../common/api-error.js';
 import { ExamDocumentsReader } from '../exams/exam-documents-reader.js';
 import { FeeBalanceReader } from '../fees/fee-balance-reader.js';
 import { StudentAdminService } from '../students/student-admin.service.js';
+import { StudentReturnHooks } from '../students/student-return-hooks.js';
 import { Db } from '../tenancy/db.service.js';
 import { DocumentDataService } from './document-data.service.js';
 import { IssuedDocumentsService } from './issued-documents.service.js';
@@ -23,6 +24,9 @@ import { lastEnrolment, liveDocuments, lockStudent } from './leaving-common.js';
 import { TemplatesService } from './templates.service.js';
 
 type TcFields = Omit<TcIssueInput, 'studentId'>;
+
+/** The note of a TC revoked because its student came back. */
+const RETURNED_NOTE = 'শিক্ষার্থী ফিরে এসেছে / The student came back';
 
 /**
  * Transfer certificates (sprint 1 P9b, docs/documents.md → Transfer certificates; S25, P9-M,
@@ -34,7 +38,7 @@ type TcFields = Omit<TcIssueInput, 'studentId'>;
  * it, the leaving included. One live TC per student; corrections by reissue.
  */
 @Injectable()
-export class TcService {
+export class TcService implements OnModuleInit {
   constructor(
     private readonly db: Db,
     private readonly templates: TemplatesService,
@@ -43,7 +47,24 @@ export class TcService {
     private readonly students: StudentAdminService,
     private readonly fees: FeeBalanceReader,
     private readonly exams: ExamDocumentsReader,
+    private readonly returns: StudentReturnHooks,
   ) {}
+
+  /**
+   * A leaver who comes back (P5-J) is no longer the leaver a TC speaks of: their live TC is revoked
+   * in the return's transaction (CANCELLED, with a note; audited by the register), so leaving
+   * again never makes the old paper valid again (review round 1 of #57, item 4).
+   */
+  onModuleInit(): void {
+    this.returns.register(async (studentId) => {
+      const live = await liveDocuments(this.db.tx, studentId, 'TC');
+      await this.issued.revokeMany(
+        live.map((d) => d.id),
+        'CANCELLED',
+        RETURNED_NOTE,
+      );
+    });
+  }
 
   /** What the wizard needs: the student, the last class, its published exams, the dues, a live TC. */
   async check(studentId: string): Promise<TcCheck> {
