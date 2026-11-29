@@ -34,6 +34,8 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   PLATFORM_INVOICE_CLOSED: [409, 'INVOICE_CLOSED', 'The invoice is already paid or void'],
   PLATFORM_INVOICE_HAS_PAYMENTS: [409, 'HAS_PAYMENTS', 'An invoice with payments cannot be voided'],
   PLATFORM_AMOUNT_TOO_LARGE: [422, 'AMOUNT_TOO_LARGE', 'The invoice amount is too large'],
+  PLATFORM_EXPORT_IN_PROGRESS: [409, 'EXPORT_IN_PROGRESS', 'An export is already being made'],
+  PLATFORM_EXPORT_DAILY_LIMIT: [409, 'EXPORT_DAILY_LIMIT', 'One export a day: try again tomorrow'],
 };
 
 export function platformDbError(error: unknown): never {
