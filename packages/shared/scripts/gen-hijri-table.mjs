@@ -23,11 +23,13 @@ const parts = (ms) => {
 };
 
 const DAY = 86_400_000;
-// Find 1 Muharram of the first year: walk back from a day inside it.
-let ms = Date.UTC(firstYear - 579, 0, 1);
-while (parts(ms).year > firstYear) ms -= 30 * DAY;
+// Find 1 Muharram of the first year: start near it (1 January of the Gregorian year firstYear +
+// 579), walk back a month at a time into the year before it, then forward a day at a time to the
+// first day of the first year, which is its 1 Muharram.
+let ms = Date.UTC(firstYear + 579, 0, 1);
+while (parts(ms).year >= firstYear) ms -= 30 * DAY;
 while (parts(ms).year < firstYear) ms += DAY;
-while (parts(ms).month !== 1 || parts(ms).day !== 1) ms += DAY;
+if (parts(ms).month !== 1 || parts(ms).day !== 1) throw new Error('not 1 Muharram');
 const epoch = new Date(ms).toISOString().slice(0, 10);
 
 const years = [];
