@@ -2432,3 +2432,41 @@ zero-width characters, the byte order mark, the Arabic letter mark) and separato
 and English band names refuse the bidi marks, separators and the byte order mark but keep Bangla's
 joiners; merit ties with missing rolls share their place (a bug on main); the new-exam form waits
 for the grading schemes; the DIVISION report card's footer spans its two last columns.
+
+### Madrasa pack 1b: the Hifz tracker (night run 2026-11-29)
+
+Built from the plan's PR 1b section (MP-14 to MP-23 above). Where the plan left a choice open,
+each of these was **decided alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-33. A para can be set back to "not started".** `hifz_para_state` has NOT_STARTED as well as
+  IN_PROGRESS and MEMORIZED (the plan had two): rows are never deleted (no DELETE grant), so a
+  correction needs a state for "not started". A missing row still means not started.
+- **MP-34. A para knows which sabaq memorised it** (`hifz_para_status.completed_by_lesson_id`).
+  A void or a changed sabaq recomputes only states that a lesson made: a para memorised by that
+  sabaq goes back to IN_PROGRESS (another live sabaq covers it) or NOT_STARTED. A state set by
+  hand (a student who joined with paras memorised) is never changed by a void. "Completes the
+  para" means the sabaq's last para (`para_to`).
+- **MP-35. A sabaq names both pages** (the API and a CHECK); sabqi and amukhta may be whole paras
+  (no pages).
+- **MP-36. Weak** is a hand mark or a last revision (sabqi or amukhta) heard WEAK or "hear again",
+  computed, so hearing the para well clears it. The overview looks at the last 90 days of
+  revisions; the student's page at all of them.
+- **MP-37. Lessons may be written on weekly off days and holidays** (many Hifz madrasas hear every
+  day); the pace still counts working days only. The edit window, weekly off days and holidays are
+  the attendance settings' (their defaults when ATTENDANCE is off).
+- **MP-38. Pace and projection:** 20 pages a para and 15 lines a page (verify with a Hafizia), the
+  last 28 days from the first sabaq, the projection as a month in calendar days, none past 20
+  years.
+- **MP-39. A module that is off answers 403**, as the module guard does for every module (the plan
+  said 422 `MODULE_DISABLED`, which only the documents presets use).
+- **MP-40. HIFZ is shown as "free for now"** on the platform's institute page (`UNPRICED_MODULES`);
+  no price column, invoice line kind or plan field until the S3 billing change (MP-14). The
+  billing test pins that an institute with HIFZ on gets no HIFZ line.
+- **MP-41. The ustad's day needs the server to open.** Drafts are kept on the phone, counted on the
+  connection screen and sent when the day opens again or the connection is back; unlike the
+  attendance register, the day does not open from its draft alone.
+- **MP-42. The class dialog shows the Hifz switch only while HIFZ is on** (module data, not the
+  institute type); the API accepts `tracksHifz` on any class at any time.
+- **MP-43. Demo:** five Hifz students in the madrasa's halaqa (three new, guardians
+  `01831000113`–`01831000115`) and 15 working days of lessons; Playwright signs in as the ustad
+  (`01331000002`) and Anas's father (`01831000111`), phones no other spec uses.

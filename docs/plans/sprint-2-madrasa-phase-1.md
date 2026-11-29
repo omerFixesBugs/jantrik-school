@@ -440,15 +440,19 @@ states (one at 12 paras, one at 29) and two weeks of lessons. Run twice on the s
 
 ### 1b. Tasks
 
-- [ ] T1. Shared `hifz.ts`: positions, the para map from rows, pace and projection (tests first:
+- [x] T1. Shared `hifz.ts`: positions, the para map from rows, pace and projection (tests first:
       weekly off days and holidays excluded from the pace; a voided lesson ignored).
-- [ ] T2. Migrations, schema, RLS tests, schema-safety entries.
-- [ ] T3. API service and controller, e2e tests first (retry, conflict, 403, 404, void, para
+- [x] T2. Migrations, schema, RLS tests, schema-safety entries.
+- [x] T3. API service and controller, e2e tests first (retry, conflict, 403, 404, void, para
       complete, guardian, module off → 422 `MODULE_DISABLED`).
-- [ ] T4. Platform: the HIFZ switch (shared list, the function, the platform form's checkbox).
-- [ ] T5. Web pages, drafts, i18n; Playwright `hifz.spec.ts` (ustad at 360 px, guardian at 390 px;
+- [x] T4. Platform: the HIFZ switch (shared list, the function, the platform form's checkbox).
+- [x] T5. Web pages, drafts, i18n; Playwright `hifz.spec.ts` (ustad at 360 px, guardian at 390 px;
       one sign-in each per file, phones of their own).
-- [ ] T6. Seed, docs (`docs/hifz.md`, database.md, platform.md), gates, CI.
+- [x] T6. Seed, docs (`docs/hifz.md`, database.md, platform.md), gates, CI.
+
+Built on `feature/madrasa-1b-hifz`, stacked on 1a (#47). Choices the build made where this plan
+left one open: MP-33 to MP-43 in [decisions-pending.md](../decisions-pending.md) (a stored
+NOT_STARTED, the completing sabaq named on the para, 403 for a module that is off, …).
 
 ### 1b. Risks
 

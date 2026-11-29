@@ -84,6 +84,14 @@ Agreed with the owner on 2026-11-14 (decision S3 of [plans/sprint-1.md](plans/sp
 Sprint 1 puts admission, notices and documents under CORE, and online payments under FEES, with no
 new module keys. **Module keys for admission, notices, documents and online payments must exist
 before the first paid invoice to any institute,** so each can be priced and switched on or off.
+
+**HIFZ** (the Hifz tracker, madrasa pack 1b, decision MP-14) already is a key with its platform
+switch, guards and pages, but it has **no price yet**: no `hifz_paisa` column in
+`tenant_subscriptions`, no `HIFZ` in `invoice_line_kind`, and `platform_generate_invoices` prices
+only CORE, ATTENDANCE, FEES and EXAMS, so an institute with HIFZ on is never billed for it (a
+test in `platform-billing.test.ts` pins that). The S3 change prices it with the others: the
+column, the line kind, the billing SQL and the plan form, and `UNPRICED_MODULES`
+(`packages/shared/src/platform.ts`) loses it.
 Adding a key touches:
 
 - the `module_key` enum and `PLATFORM_MODULES` (`packages/shared/src/platform.ts`);
