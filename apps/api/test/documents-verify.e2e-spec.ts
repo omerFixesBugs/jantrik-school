@@ -222,7 +222,7 @@ describe('public document verification', () => {
       await verify(unknown(), a).expect(429);
     });
 
-    it('50 misses from one address: the 51st request (even a valid code) 429 for the hour; others still answer', async () => {
+    it('50 misses from one address: later misses and malformed codes 429 for the hour, a valid code still answers (review of #56, 3)', async () => {
       const ip = randomIp();
       // Found documents never count as misses.
       for (let i = 0; i < 5; i++) await verify(code, ip).expect(200);
@@ -231,8 +231,16 @@ describe('public document verification', () => {
       await h.redis.del(`rl:verify-min:${ip}`);
       for (let i = 0; i < 25; i++) await verify('bad', ip).expect(404);
       await h.redis.del(`rl:verify-min:${ip}`);
-      const refused = await verify(code, ip).expect(429);
+      // Spent: a guess (unknown or malformed) waits out the hour…
+      const refused = await verify(unknown(), ip).expect(429);
       expect(Number(refused.headers['retry-after'])).toBeGreaterThan(60);
+      expect(refused.headers['cache-control']).toBe('no-store');
+      await verify('bad', ip).expect(429);
+      // …but a real paper checked from the same address (a school's Wi-Fi, a carrier's NAT) still
+      // answers, so nobody sharing the address can lock verification out (P9-Q changed).
+      const found = await verify(code, ip).expect(200);
+      expect(found.body.serial).toBe(serial);
+      expect(Number(await h.redis.get(`rl:verify-miss:${ip}`))).toBe(50);
       await verify(code, randomIp()).expect(200);
     });
 
