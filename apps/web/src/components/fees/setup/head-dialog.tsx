@@ -1,11 +1,15 @@
 'use client';
 
+import { useQuery } from '@tanstack/react-query';
 import {
   FEE_FINE_TYPES,
   FEE_FREQUENCIES,
+  FEE_HEAD_AUDIENCES,
   FEE_HEAD_KINDS,
   type FeeFineType,
   type FeeFrequency,
+  type FeeHeadAudience,
+  type MealPlanView,
   type FeeHeadInput,
   type FeeHeadKind,
   type FeeHeadView,
@@ -17,6 +21,7 @@ import { ChoiceChip, SelectField, TextField, ToggleField } from '@/components/fo
 import { MoneyField } from '@/components/fees/money-field';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { useMeContext } from '@/lib/hooks';
 import { FeeDialog, fieldsFromError, localDigits, parseWhole, useFeeMutation } from './kit';
 
 /** One fine step (flat, or per day) is at most ৳1 lakh (the API's limit). */
@@ -35,6 +40,9 @@ interface HeadForm {
   fineCapPaisa: number | null;
   siblingEligible: boolean;
   sortOrder: string;
+  /** Madrasa pack 2b: who it charges; fixed once created (MB-12). */
+  audience: FeeHeadAudience;
+  mealPlanId: string;
 }
 
 const toForm = (h: FeeHeadView | null, nextSort: number, locale: string): HeadForm => ({
@@ -50,6 +58,8 @@ const toForm = (h: FeeHeadView | null, nextSort: number, locale: string): HeadFo
   fineCapPaisa: h?.fine.capPaisa ?? null,
   siblingEligible: h?.siblingEligible ?? false,
   sortOrder: localDigits(String(h?.sortOrder ?? nextSort), locale),
+  audience: h?.audience ?? 'ALL',
+  mealPlanId: h?.mealPlan?.id ?? '',
 });
 
 /** Create or change a fee head: what it is for, how often, when it falls due, the late fine. */
@@ -67,7 +77,16 @@ export function HeadDialog({
   const t = useTranslations('fees.setup.heads');
   const tCommon = useTranslations('fees.common');
   const locale = useLocale() as Locale;
-  const { client } = useAuth();
+  const { client, session } = useAuth();
+  const me = useMeContext();
+  // Boarding and meal heads (madrasa pack 2b): offered only with BOARDING on, and only when the
+  // head is created; an existing head shows who it charges, never changes it.
+  const boarding = me.data?.modules.includes('BOARDING') ?? false;
+  const plans = useQuery({
+    queryKey: ['boarding', 'meal-plans', session?.tenant?.id],
+    queryFn: () => client.api<MealPlanView[]>('/boarding/meal-plans'),
+    enabled: boarding && !head,
+  });
   const [form, setForm] = useState<HeadForm>(() => toForm(head, nextSort, locale));
   const [tried, setTried] = useState(false);
   const [server, setServer] = useState<Set<string>>(new Set());
@@ -85,6 +104,9 @@ export function HeadDialog({
   if (!form.nameEn.trim()) errors.nameEn = t('errorRequired');
   if (usesOffset && (offset === null || offset > 365)) errors.dueOffsetDays = t('errorOffset');
   if (sort === null || sort > 9999) errors.sortOrder = t('errorSort');
+  if (form.audience !== 'ALL' && form.frequency !== 'MONTHLY')
+    errors.frequency = t('errorAudience');
+  if (form.audience === 'MEAL_PLAN' && !form.mealPlanId) errors.mealPlanId = t('errorMealPlan');
   if (fineOn && (!form.fineAmountPaisa || form.fineAmountPaisa > FINE_STEP_MAX))
     errors['fine.amountPaisa'] = t('errorFineAmount');
   if (
@@ -129,6 +151,12 @@ export function HeadDialog({
       },
       siblingEligible: form.siblingEligible,
       sortOrder: sort!,
+      ...(head
+        ? {}
+        : {
+            audience: form.audience,
+            mealPlanId: form.audience === 'MEAL_PLAN' ? form.mealPlanId : null,
+          }),
     });
   };
 
@@ -177,12 +205,74 @@ export function HeadDialog({
           onChange={(v) => set('kind', v as FeeHeadKind)}
           options={FEE_HEAD_KINDS.map((k) => ({ value: k, label: tCommon(`kind.${k}`) }))}
         />
+        {(boarding || (head && head.audience !== 'ALL')) && (
+          <div className="flex flex-col gap-2 sm:col-span-2">
+            {head ? (
+              <p className="text-sm" data-testid="fee-head-audience">
+                <span className="font-medium">{t('audience')}: </span>
+                {t(`audienceOption.${head.audience}`)}
+                {head.mealPlan &&
+                  ` · ${locale === 'en' && head.mealPlan.nameEn ? head.mealPlan.nameEn : head.mealPlan.nameBn}`}
+              </p>
+            ) : (
+              <>
+                <span className="text-sm font-medium" id="head-audience-label">
+                  {t('audience')}
+                </span>
+                <div
+                  className="flex flex-wrap gap-2"
+                  role="radiogroup"
+                  aria-labelledby="head-audience-label"
+                >
+                  {FEE_HEAD_AUDIENCES.map((a) => (
+                    <ChoiceChip
+                      key={a}
+                      type="radio"
+                      name="head-audience"
+                      checked={form.audience === a}
+                      onChange={() => {
+                        set('audience', a);
+                        if (a !== 'ALL') set('frequency', 'MONTHLY');
+                      }}
+                    >
+                      {t(`audienceOption.${a}`)}
+                    </ChoiceChip>
+                  ))}
+                </div>
+                <span className="text-muted-foreground text-sm">{t('audienceHint')}</span>
+              </>
+            )}
+          </div>
+        )}
+        {!head && form.audience === 'MEAL_PLAN' && (
+          <SelectField
+            id="head-meal-plan"
+            label={t('mealPlan')}
+            value={form.mealPlanId}
+            onChange={(v) => set('mealPlanId', v)}
+            placeholder="—"
+            options={(plans.data ?? [])
+              .filter((p) => p.isActive)
+              .map((p) => ({
+                value: p.id,
+                label: locale === 'en' && p.nameEn ? p.nameEn : p.nameBn,
+              }))}
+            error={shown('mealPlanId')}
+            required
+          />
+        )}
         <SelectField
           id="head-frequency"
           label={t('frequency')}
           value={form.frequency}
           onChange={(v) => set('frequency', v as FeeFrequency)}
-          options={FEE_FREQUENCIES.map((f) => ({ value: f, label: tCommon(`frequency.${f}`) }))}
+          options={(form.audience === 'ALL' ? FEE_FREQUENCIES : (['MONTHLY'] as const)).map(
+            (f) => ({
+              value: f,
+              label: tCommon(`frequency.${f}`),
+            }),
+          )}
+          error={shown('frequency')}
         />
 
         {form.frequency === 'MONTHLY' && (

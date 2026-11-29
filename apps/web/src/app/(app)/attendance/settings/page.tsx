@@ -49,7 +49,7 @@ import {
   deviceValues,
   type DeviceValues,
 } from '@/lib/attendance/device-settings';
-import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
+import { useErrorMessage, useHijri, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 
@@ -507,6 +507,7 @@ function TemplateEditor({
 function Holidays() {
   const t = useTranslations('attendanceSettings');
   const locale = useLocale() as Locale;
+  const hijriOf = useHijri();
   const describe = useErrorMessage();
   const { client, session } = useAuth();
   const queryClient = useQueryClient();
@@ -561,11 +562,25 @@ function Holidays() {
               h.startDate === h.endDate
                 ? formatDate(dateToDb(h.startDate), locale, 'long')
                 : `${formatDate(dateToDb(h.startDate), locale, 'medium')} – ${formatDate(dateToDb(h.endDate), locale, 'medium')}`;
+            // Beside the dates when the institute shows them (docs/calendar.md).
+            const hijriStart = hijriOf(h.startDate);
+            const hijriEnd = hijriOf(h.endDate);
+            const hijri =
+              hijriStart && hijriEnd
+                ? h.startDate === h.endDate
+                  ? hijriStart
+                  : `${hijriStart} – ${hijriEnd}`
+                : null;
             return (
               <li key={h.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="font-medium break-words">{name}</span>
                   <span className="text-muted-foreground text-sm">{dates}</span>
+                  {hijri && (
+                    <span className="text-muted-foreground text-sm" data-testid="holiday-hijri">
+                      {hijri}
+                    </span>
+                  )}
                 </span>
                 {confirmDelete === h.id ? (
                   <span className="flex flex-wrap items-center gap-2">

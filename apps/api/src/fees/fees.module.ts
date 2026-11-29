@@ -87,8 +87,10 @@ import { FeeLedgerService } from './dues/fee-ledger.service.js';
 import { FeeMobileService } from './mobile/fee-mobile.service.js';
 import { FeeRemindersService } from './reminders/fee-reminders.service.js';
 import { FeeReportsService } from './reports/fee-reports.service.js';
+import { FeeAudienceRoster } from './fee-audience.js';
 import { FeeBalanceReader } from './fee-balance-reader.js';
 import { FeeOnlineHooks } from './fee-online-hooks.js';
+import { FeeTrxIds } from './fee-trx-ids.js';
 import { FeeStudentsService } from './fee-students.service.js';
 import { FeeSetupService } from './setup/fee-setup.service.js';
 import { FeeSiblingsService } from './setup/fee-siblings.service.js';
@@ -541,16 +543,23 @@ export class FeeDuesController {
     FeeReportsService,
     FeeRemindersService,
     FeeOnlineHooks,
+    FeeAudienceRoster,
+    FeeTrxIds,
     FeeBalanceReader,
   ],
   // The payments module (sprint 1 P7a2): it records gateway money through FeeCollectionService,
   // reads the dues engine and the guardian check, and registers its FeeOnlineHooks at start.
+  // The donations module (madrasa pack 2a) asks FeeTrxIds whether a bKash/Nagad TrxID is used.
+  // The boarding module (madrasa pack 2b) registers its FeeAudienceRoster at start and asks
+  // FeeDuesService to cancel the dues a seat or a membership no longer holds (MB-7).
   // The documents module (sprint 1 P9b): the TC's dues check through FeeBalanceReader.
   exports: [
     FeeCollectionService,
     FeeDuesService,
     FeeMobileService,
     FeeOnlineHooks,
+    FeeTrxIds,
+    FeeAudienceRoster,
     FeeBalanceReader,
   ],
 })

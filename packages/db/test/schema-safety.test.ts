@@ -91,6 +91,23 @@ describe('schema safety net', () => {
         'document_templates',
         'document_template_versions',
         'document_template_assets',
+        'hifz_lessons',
+        'hifz_para_status',
+        // Madrasa pack 1c (docs/calendar.md).
+        'calendar_settings',
+        // Madrasa pack 2a (docs/donations.md).
+        'donation_funds',
+        'donors',
+        'donation_receipt_counters',
+        'donations',
+        'fund_disbursements',
+        'fund_transfers',
+        // Madrasa pack 2b (docs/boarding.md).
+        'boarding_rooms',
+        'boarding_allotments',
+        'meal_plans',
+        'meal_plan_members',
+        'meal_absences',
         'issued_documents',
         'document_serial_counters',
       ]),

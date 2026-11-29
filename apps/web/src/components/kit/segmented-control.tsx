@@ -13,6 +13,7 @@ export function SegmentedControl<T extends string>({
   onChange,
   options,
   label,
+  describedBy,
   className,
   testId,
 }: {
@@ -21,6 +22,8 @@ export function SegmentedControl<T extends string>({
   options: readonly { value: T; label: string }[];
   /** Names the group for screen readers ("সময়"). */
   label: string;
+  /** The id of the text that explains the choice (a hint below it), read with the group. */
+  describedBy?: string;
   className?: string;
   testId?: string;
 }) {
@@ -53,6 +56,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
+      aria-describedby={describedBy}
       data-testid={testId}
       onKeyDown={onKey}
       className={cn('bg-muted inline-flex gap-1 rounded-full p-1', className)}

@@ -2,10 +2,11 @@ import type { ExamComponentView, GradeBandView } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
 import { partsProblems, withPassGroups, type PartsValue } from './parts';
 
+const unnamed = { nameBn: null, nameEn: null, nameAr: null };
 const BANDS: GradeBandView[] = [
-  { minPercent: 80, maxPercent: 100, letter: 'A+', gradePoint: 5 },
-  { minPercent: 33, maxPercent: 39, letter: 'D', gradePoint: 1 },
-  { minPercent: 0, maxPercent: 32, letter: 'F', gradePoint: 0 },
+  { minPercent: 80, maxPercent: 100, letter: 'A+', gradePoint: 5, ...unnamed },
+  { minPercent: 33, maxPercent: 39, letter: 'D', gradePoint: 1, ...unnamed },
+  { minPercent: 0, maxPercent: 32, letter: 'F', gradePoint: 0, ...unnamed },
 ];
 
 const part = (

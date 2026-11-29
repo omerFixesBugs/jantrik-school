@@ -208,6 +208,7 @@ function HeadRow({
           <span className="font-semibold wrap-break-word">{name}</span>
           <span className="flex flex-wrap gap-1.5">
             <Pill tone="accent">{tCommon(`frequency.${h.frequency}`)}</Pill>
+            {h.audience !== 'ALL' && <Pill>{t(`audienceOption.${h.audience}`)}</Pill>}
             <Pill>{tCommon(`kind.${h.kind}`)}</Pill>
             {h.siblingEligible && (
               <Pill tone="info">
