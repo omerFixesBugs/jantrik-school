@@ -11,6 +11,13 @@ export const FEE_HEAD_KINDS = ['ADMISSION', 'TUITION', 'EXAM', 'SESSION', 'OTHER
 export type FeeHeadKind = (typeof FEE_HEAD_KINDS)[number];
 export const FEE_FREQUENCIES = ['ONE_TIME', 'MONTHLY', 'PER_TERM', 'YEARLY'] as const;
 export type FeeFrequency = (typeof FEE_FREQUENCIES)[number];
+/**
+ * Who a head charges (madrasa pack 2b, docs/boarding.md): ALL enrolled students (every head before
+ * 2b), BOARDERS (students holding a seat on the due date) or MEAL_PLAN (members of one plan on the
+ * due date). BOARDERS and MEAL_PLAN heads are MONTHLY only (MB-14).
+ */
+export const FEE_HEAD_AUDIENCES = ['ALL', 'BOARDERS', 'MEAL_PLAN'] as const;
+export type FeeHeadAudience = (typeof FEE_HEAD_AUDIENCES)[number];
 export const FEE_FINE_TYPES = ['NONE', 'FLAT', 'PER_DAY'] as const;
 export type FeeFineType = (typeof FEE_FINE_TYPES)[number];
 export const FEE_AMOUNT_TYPES = ['FIXED', 'PERCENT'] as const;
@@ -332,6 +339,52 @@ export interface PlanHead extends PeriodHead {
   siblingEligible: boolean;
   isActive: boolean;
   fine: FineRule;
+  /** Who the head charges (2b); missing = ALL, as every head before it. */
+  audience?: FeeHeadAudience;
+  /** MEAL_PLAN only: the plan whose members it charges. */
+  mealPlanId?: string | null;
+}
+
+/** A seat or a meal plan membership: both days count; `to` null = still held. */
+export interface DateRange {
+  from: IsoDate;
+  to: IsoDate | null;
+}
+
+/** One meal plan's memberships of a student. */
+export interface StudentMealPlanRanges {
+  planId: string;
+  ranges: readonly DateRange[];
+}
+
+/**
+ * Was a seat (or a membership) held on this day? Some range with `from ≤ day ≤ to` (an open end
+ * runs on). A range that ends the day before it begins (an allotment removed as a mistake) is
+ * never held.
+ */
+export function heldOn(ranges: readonly DateRange[], day: IsoDate): boolean {
+  return ranges.some((r) => r.from <= day && (r.to === null || day <= r.to));
+}
+
+/**
+ * Does a head's audience include the student on this day (the due's own due date)? ALL always;
+ * BOARDERS when a seat is held on it; MEAL_PLAN when the head's plan is (review focus 4).
+ */
+function inAudience(head: PlanHead, student: PlanInput['student'], day: IsoDate): boolean {
+  switch (head.audience ?? 'ALL') {
+    case 'ALL':
+      return true;
+    case 'BOARDERS':
+      return heldOn(student.seats ?? [], day);
+    case 'MEAL_PLAN': {
+      const planId = head.mealPlanId ?? null;
+      if (planId === null) return false;
+      const ranges = (student.mealPlans ?? [])
+        .filter((m) => m.planId === planId)
+        .flatMap((m) => m.ranges);
+      return heldOn(ranges, day);
+    }
+  }
 }
 
 export interface PlanAmount {
@@ -369,6 +422,10 @@ export interface PlanInput {
     studyGroupId: string | null;
     /** Rank in a confirmed family (siblingRanks), null when not in one. */
     siblingRank: number | null;
+    /** Boarding (2b): the student's seats (allotments); missing = none. */
+    seats?: readonly DateRange[];
+    /** Boarding (2b): the student's meal plan memberships; missing = none. */
+    mealPlans?: readonly StudentMealPlanRanges[];
   };
   /** The student's manual concessions for this year (active or ended). */
   concessions: readonly PlanConcession[];
@@ -401,7 +458,9 @@ function amountFor(input: PlanInput, headId: string): number | null {
  * paying ahead). Idempotent by design: the caller inserts them with ON CONFLICT DO NOTHING on
  * (student, head, year, period). A due exists when the period has started (or is paid ahead),
  * starts on or after `dues_from`, has not ended before the student was admitted, and the
- * student's class (or study group) has an amount for an active head.
+ * student's class (or study group) has an amount for an active head. A BOARDERS or MEAL_PLAN head
+ * (2b) also needs the seat or the membership held on the due's own due date, and charges only
+ * monthly (MB-14); an ALL head ignores both.
  */
 export function planStudentDues(input: PlanInput): PlannedDue[] {
   if (!input.duesFrom) return [];
@@ -412,6 +471,8 @@ export function planStudentDues(input: PlanInput): PlannedDue[] {
 
   for (const head of input.heads) {
     if (!head.isActive) continue;
+    // An audience head is MONTHLY only (a CHECK in the database): anything else never charges.
+    if ((head.audience ?? 'ALL') !== 'ALL' && head.frequency !== 'MONTHLY') continue;
     const amount = amountFor(input, head.id);
     if (!amount) continue;
 
@@ -444,6 +505,7 @@ export function planStudentDues(input: PlanInput): PlannedDue[] {
         student.admittedOn > period.periodStart
           ? maxDate(period.dueDate, addDays(student.admittedOn, LATE_JOINER_GRACE_DAYS))
           : period.dueDate;
+      if (!inAudience(head, student, dueDate)) continue;
       const manual =
         input.concessions.find(
           (c) =>

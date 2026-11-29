@@ -7,7 +7,7 @@ export const TENANT_HEADER = 'X-Jantrik-Tenant';
 /** Error code (409) when that header differs from the access token's tenant. */
 export const TENANT_MISMATCH = 'TENANT_MISMATCH';
 
-export type ModuleKey = 'CORE' | 'ATTENDANCE' | 'FEES' | 'EXAMS' | 'DONATIONS';
+export type ModuleKey = 'CORE' | 'ATTENDANCE' | 'FEES' | 'EXAMS' | 'DONATIONS' | 'BOARDING';
 
 /** GET /me/context — everything the web shell needs after login or switch. */
 export interface MeContext {
