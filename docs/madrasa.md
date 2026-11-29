@@ -51,9 +51,11 @@ each new madrasa like any other type.
 ## Arabic names
 
 `name_ar` (optional) on class levels and subjects, and on their templates; `name_ar` (and
-`name_bn`, `name_en`) on grade bands. At most 120 characters (bands 40), at least one Arabic
-letter, no control or bidi formatting characters: the API (`nameArSchema`) and the database
-CHECKs refuse the rest. Display only: never a code, never searched, never sent to the public
+`name_bn`, `name_en`) on grade bands. At most 120 characters (bands 40), at least one Arabic letter (the letters of the Arabic
+blocks: not digits, punctuation, tatweel or the Arabic letter mark), and no control, format (bidi
+marks and controls, zero-width characters, the byte order mark) or line or paragraph separator
+character: the API (`nameArSchema`, checked before trimming) and the database CHECKs (the same
+letter ranges) refuse the rest. Display only: never a code, never searched, never sent to the public
 admission form. The web shows it in its own element (`<ArabicName>`: `lang="ar" dir="rtl"`, Noto
 Naskh Arabic, loaded only when Arabic text appears) beside the Bangla name in setup and on report
 cards.
