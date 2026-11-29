@@ -22,7 +22,7 @@ an orientation, an optional A4 sheet, and one or two sides. A side (`Layout`,
 | ------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `text`  | 1–40 segments, each static text or a field (`{ s }` / `{ f }`); one of four faces; size; colour                             |
 | `image` | `student.photo`, `institute.logo`, `institute.signature`, `institute.seal` or the template's own artwork (`{ asset }`, P8b) |
-| `qr`    | the verification QR (P9 supplies its address per document; until then the box prints empty, P8-A)                           |
+| `qr`    | the verification QR: an issued document's address (P9a); a document not issued yet prints the box empty (P8-A)              |
 | `rect`  | a fill and a stroke                                                                                                         |
 | `line`  | a line across its box (rotate 90° for a vertical one)                                                                       |
 | `block` | `exam_routine`, the admit card's routine (P9 fills it)                                                                      |
@@ -182,8 +182,9 @@ sends data, never PDFs.
 - **Shrink to fit (P8-I):** a text with `fit: shrink` takes the largest size on the 0.5 pt grid
   that fits (a binary search), at least 6 pt; still too long, the screen outlines it in red, the print clips it, and the page says how
   many cards have text that does not fit.
-- **The QR box prints empty until P9** (P8-A); the page says so. Cards printed with P8 alone carry
-  no QR, so P8 should reach institutes together with P9.
+- **The QR** (P9a): an issued card prints its QR (and its snapshot, see The register); a student
+  without a live card prints with the QR box empty, and the page counts both. "Issue cards for the
+  N without one" and "Issue new cards for everyone" are on this page.
 - **The test page** (a 100 mm ruler and a CR80 outline) checks the printer's scale. Print at 100 %
   ("Fit to page" off); a card printer needs its driver's CR80 paper. There is no bleed: cards
   butt, so a coloured background to the edge can show a hairline after a slightly off cut (the
@@ -191,6 +192,103 @@ sends data, never PDFs.
 - **Bangla in print:** the faces are the app's own (P8-G: Noto Sans Bengali, Anek Bangla 600,
   Plus Jakarta Sans, Noto Naskh Arabic); Chrome shapes conjuncts and embeds the subset faces in
   "Save as PDF".
+
+## The register (sprint 1 P9a)
+
+Every issued ID card (and, with P9b, transfer certificate, testimonial and marksheet) is one row of
+`issued_documents` ([database.md](database.md) → Documents): its kind, student, the exact template
+version it prints with (P8-B), a gap-free serial, a snapshot of everything printed (`data`), the
+public fields copied at issue (the student's names and class, S32) and the SHA-256 of its
+verification code. Admit cards are printed, never registered (P9-F). Plan and decisions P9-A to
+P9-V: [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md); what was
+decided alone: [decisions-pending.md](decisions-pending.md) → Sprint 1, P9a.
+
+- **Two numbers, two jobs.** The **serial** (`ID-2026-0412`, `TC-2026-0007`, `TM-…`, `MS-…`,
+  `formatDocumentSerial`) is for people: per institute, kind and the calendar year of the issue
+  date, gap-free (`document_serial_counters`, reserved in one statement in the issuing
+  transaction, so a rolled-back issue gives its numbers back), ASCII always. The **verification
+  code** is for the QR: 128 bits, `HMAC-SHA256(DOCUMENT_CODE_KEY, "jantrik/doc-code/v1:" + id)`
+  truncated, as 26 Crockford base32 characters (`code-text.ts`; typed input is normalised: case,
+  spaces, dashes, `O` → `0`, `I`/`L` → `1`). The public page never takes a serial.
+- **The code is never stored, logged, audited or put in Redis or a job.** The row keeps
+  `SHA-256(code bytes)` and `code_key_fp` (8 hex of the key's HMAC fingerprint); the API derives
+  the code again for each print (`DocumentCodes`), so a reprint carries the same QR. A reprint
+  after `DOCUMENT_CODE_KEY` changed is refused (409 `CODE_KEY_CHANGED`: reissue instead);
+  verification never needs the key. A test scans every text, jsonb and bytea column, the audit
+  log, the captured logs and every Redis key and value for the code.
+- **The QR** holds `WEB_PUBLIC_URL/v/<code>` (P9-D), byte mode, ECC M: for a base of up to 40
+  characters at most version 5 (37 × 37 modules). The renderer draws it as an SVG of
+  `QRCode.create`'s module matrix (`components/documents/qr-code.tsx`), with a 2-module quiet zone;
+  with `showCode` the code prints under it in groups of four (P9-R; off on the ID card presets).
+- **Issued means immutable.** `jantrik_app` may only INSERT and UPDATE the printing counters and
+  the one-way revocation (column grants); a revoked row never changes again (the restrictive
+  policy `issued_documents_frozen_when_revoked`); no DELETE. Editing the student, the profile or
+  the template never changes what an issued document shows; images print only while they are the
+  same file they were at issue (P9-J).
+- **Validity is computed, not copied** (P9-I, `state.ts` and the database's `document_validity`,
+  tested to agree): a revoked document is REVOKED; a deactivated student's documents are not
+  valid; a live ID card is valid only while its student is ACTIVE (a leaver's card: not valid,
+  "the student left"); a live TC only once the student has left ("came back" otherwise);
+  testimonials and marksheets stay valid. The register shows VALID, REVOKED or NOT_VALID with why;
+  the public page only VALID or REVOKED.
+
+| Route (CORE, OWNER/ADMIN, P9-B)                                      | Does                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /documents/issued?kind&year&state&q&studentId&page`             | the register, newest first, 50 a page: serial, kind, student, class at issue, issued on and by, state, prints; `q` is a serial (`id-2026-0412`), a student code or part of a name (Bangla digits accepted)                                             |
+| `GET /documents/issued/:id`                                          | the row, its snapshot, its template version, the chain (`reissueOf`, `reissuedAs`)                                                                                                                                                                     |
+| `POST /documents/issued/:id/print`                                   | one more print of exactly what was issued: the version's layout, the snapshot with the serial and code, `verifyUrl`, `duplicate` (after the issue day), which images are `unchanged`; 409 `DOCUMENT_REVOKED`, `DOCUMENT_NOT_VALID`, `CODE_KEY_CHANGED` |
+| `POST /documents/issued/:id/revoke` `{reason, note?}`                | LOST, DAMAGED, WRONG_DATA, CANCELLED or OTHER, a note of at most 500 (REPLACED is a reissue's); 409 `ALREADY_REVOKED` (two at once: one wins)                                                                                                          |
+| `POST /documents/issued/:id/reissue` `{reason, note?}`               | ID cards (P9a): revokes it with the reason and issues a new one from current data (a new serial and code, `reissue_of`); two at once give one new card                                                                                                 |
+| `POST /documents/id-cards/issue` `{templateId, studentIds, replace}` | at most 100: a card for each active student without a live one (`alreadyIssued` otherwise); with `replace`, the live ones are revoked as REPLACED and new ones issued; leavers and deactivated students are `skipped`                                  |
+| `POST /documents/id-cards/print-data` (P8's, extended)               | each student with a live card carries it (`card`: its snapshot, serial, `verifyUrl`, version, unchanged images) and counts a print; `versions` holds older layouts of the template; cards of another design: `elsewhere`                               |
+
+- **Issuing** reserves the serials in one statement, makes each row's id (UUIDv7) and code in the
+  API, inserts the rows and audits each (`issued_document` CREATE: kind, serial, student, template
+  version, reissue of). Revocations and prints are audited too (UPDATE: the reason; the print
+  count); never the code, never the snapshot. The students' rows are locked first, so two issues
+  for one student take turns; the partial unique index (one live ID card and one live TC per
+  student, one live marksheet per student and exam) stands behind it.
+- **The web:** `/documents/register` (filters, search, a side panel with the facts, the chain,
+  Print again, Revoke, Reissue); the ID card print page issues cards for the students without one
+  or new cards for everyone, and prints each issued card with its QR; the student page has a
+  "Documents" card (OWNER/ADMIN).
+
+## Public verification (sprint 1 P9a)
+
+`GET /public/verify/:code` (`apps/api/src/documents/public/`) is `@Public()`, opens no
+institute's transaction (a code scan keeps `Db`, `TenantJobRunner` and `AuditService` out of the
+folder) and answers exactly the S32 fields:
+`{institute: {name}, kind, serial, student: {nameBn, nameEn}, classAtIssue: {bn, en}, issuedOn,
+status: 'VALID' | 'REVOKED'}`. Never a photo, a date of birth, a phone, the snapshot or why it was
+revoked.
+
+- **In order:** the address's limits (30 a minute and 300 an hour, `rl:verify-min:` and
+  `rl:verify-hour:`, counted only when both have room) before any database call; then the
+  address's not-found budget, read only (`rl:verify-miss:`, 50 an hour: past it, 429 for the rest
+  of that hour, even for a valid code); then the code's text (malformed: a miss, no database);
+  then `public.document_verify(sha256)` in a transaction with no institute and no person.
+  A found document never spends the not-found budget; no budget is shared between addresses
+  (an IPv6 address counts by its /64). The API's own limit of 600 unauthenticated requests a
+  minute per address applies as well. Variables: `DOCUMENT_VERIFY_PER_ADDRESS_PER_MIN`,
+  `DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR`, `DOCUMENT_VERIFY_MISSES_PER_HOUR`.
+- **A malformed and an unknown code answer byte for byte alike:** 404 `DOCUMENT_NOT_FOUND`.
+  Every answer, errors too, carries `Cache-Control: no-store`. An error logs the hash's first 8
+  hex characters, never the code.
+- **The institute shown is Jantrik's registered name** (`tenants.name`, which an institute cannot
+  change, P9-G), so an impostor cannot borrow a famous school's name through its profile. Papers
+  of TRIAL, ACTIVE and SUSPENDED institutes verify; an ARCHIVED institute's answer "not found"
+  (P9-H).
+- **The function and its role:** `document_verify` is owned by the NOLOGIN `jantrik_verify`,
+  which reads only the register's public columns, the tenant's name and status and the student's
+  status and deactivation ([database.md](database.md) → Documents). An SQL injection running as
+  `jantrik_app` can call it with any hash: it learns no more than the public page.
+- **The page** `/v/<code>` (what the QR opens) and `/v` (type the code): `(public)` group, no
+  session restored, fetched from the browser with no credentials (P3-U), bn by default with the
+  language switch; `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex, nofollow`
+  (`next.config.ts`); one card: VALID (success) or not valid (destructive) or "no document has this
+  code", then the registered institute, the kind, the serial, the student, the class at issue and
+  the date, and "check that the name and class match the paper in your hand" (the page proves a
+  document exists, not that the paper in hand is unaltered). Size budget: the login page's.
 
 ## Template safety (review focus 1)
 
@@ -214,7 +312,6 @@ Nothing a template holds reaches the page as markup, CSS or an address:
   template from the documents page (today `POST /documents/templates {kind, page, orientation,
 name}` exists, but without the designer there is nothing to put on it); a student search on
   the ID card page (`print-data` already takes chosen `studentIds`).
-- **P9:** issued documents with a serial and the stable per-student code (S31) behind the ID
-  card's QR, revoked on reissue; the TC, testimonial, admit card and marksheet issued from these
-  templates with their own fields (`tc.*`, `board.*`, `exam.*`, `seat.*`) and the exam routine
-  block.
+- **P9b:** the TC, testimonial, admit card and marksheet issued from these templates with their
+  own fields (`tc.*`, `board.*`, `exam.*`, `seat.*`) and the exam routine block, through the
+  register above.

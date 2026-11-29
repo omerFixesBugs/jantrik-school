@@ -2334,3 +2334,76 @@ Decided by the owner (29 Nov 2026):
   reach ID card print data. **The owner: allowed on ID cards as optional fields; each institute
   chooses.** As built, this already holds: the fields are offered for ID cards and no preset prints
   them, so a card shows them only if the institute puts them on its own template.
+
+## Sprint 1, P9a: the issued documents register and public QR verification (night run 29 Nov 2026)
+
+P9a ([documents.md](documents.md) → The register, Public verification; plan
+[plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md), Tasks 1–9):
+`issued_documents` and `document_serial_counters`, verification codes and serials, the validity
+rule, the issue engine and the register API, ID cards with their QR, the NOLOGIN role
+`jantrik_verify` and `document_verify(code_hash)`, `GET /public/verify/:code`, the public page
+`/v` and `/v/<code>`, the register page and the student page's documents. TC, testimonial, admit
+cards and marksheets are P9b. S25, S29, S31 and S32 stand as approved.
+
+**P9-A to P9-V are built at the plan's defaults; none was approved by the owner.** The plan was
+written while the owner was away and P9a was built on the night run's brief ("P9 documents …
+review subagent (public endpoint)"). Each default stands until the owner changes it.
+
+Decided alone (night run 29 Nov 2026), for the owner to confirm:
+
+- **P9a-x1. The public call runs in a transaction with no institute and no person**
+  (`withContext(prisma, {})`), as the admission form and the gateway signals do, not "outside any
+  transaction" as the plan wrote: since P1-J8 the app's own queries outside `withContext` run in
+  transactions too, and the no-tenant-access scan checks for exactly this form.
+- **P9a-x2. The not-found budget is read with the limiter's existing `peek`**, so no new
+  `RateLimiter.count`. Concurrent misses from one address may pass the 50 by a few before the
+  429 (each is still within 30 a minute); no budget is shared between addresses.
+- **P9a-x3. Issuing locks the students' rows first** (`FOR UPDATE`, in id order): two issues
+  for one student take turns and the second reports the card as already issued (200), instead of
+  the plan's 409 from the unique index (which still stands behind it: 409 `ALREADY_ISSUED`).
+- **P9a-x4. One unique index for "one live ID card and one live TC per student"**
+  (`(tenant_id, student_id, kind) WHERE kind IN ('ID_CARD', 'TC') AND revoked_at IS NULL`)
+  instead of two (Prisma allows one compound unique per field list).
+- **P9a-x5. The validity rule in SQL is its own function, `document_validity(kind, revoked,
+status, deactivated)`** (invoker, STRICT, run by `jantrik_verify` only), so a test can check it
+  against the shared `documentState` for every combination; `document_verify` calls it. The
+  register filters by state with the same rule written as Prisma conditions (tested against the
+  computed state).
+- **P9a-x6. The verification code's text puts its two padding bits first:** 128 bits in 26
+  Crockford characters, most significant first, so the first character is 0–7 (the plan's sample
+  `7KQ2…` is such a code). A longer typed input (over 64 characters) is refused before it is read.
+- **P9a-x7. `verify_code_hash` is SHA-256 of the code's 16 bytes**, not of its text, so any way of
+  typing it gives the same hash.
+- **P9a-x8. A section's ID card print prints a live card exactly as issued:** its snapshot with
+  the layout of its own template version (older versions of the same template come with the print
+  data), and an image only while it is the same file it was at issue (P9-J). A live card issued
+  with another template, a version of another page or sheet, or before the code key changed is
+  left out of that print, and the page says how many ("print them again from the register, or
+  issue new cards").
+- **P9a-x9. "Issue cards for the N without one" and "Issue new cards for everyone" are on the ID
+  card print page** (which already holds the section's students), not on the choose page; `POST
+/documents/id-cards/issue` returns what was issued, skipped and replaced, and the page reloads
+  its print data (the plan: "returns the print payload").
+- **P9a-x10. The register's "Print again" for an ID card opens the ID card print page for that
+  student** (`?student=`), which prints its snapshot and QR and counts the print; `POST
+/documents/issued/:id/print` (the exact reprint of any kind, with the duplicate flag) is built
+  and tested for P9b's A4 papers.
+- **P9a-x11. The register's side panel shows what was issued as facts** (names, class, dates,
+  prints, revocation, the chain), not a rendered preview of the paper; the print page renders it.
+- **P9a-x12. Messages live under `documents.register` and `documents.verify`** (the documents
+  folder's files), not a top-level `verify` namespace; the public page's route sends only
+  `documents.verify`.
+- **P9a-x13. The Playwright specs use the coaching centre (alo-coaching)**, not school class 6 ক,
+  so P8's print spec (class 6 ক) is never affected by live cards issued here.
+- **P9a-x14. The public answer shows the student's name in both languages** (the page leads with
+  the UI language's) and the class at issue in the UI language: both are S32 fields.
+- **P9a-x15. `DOCUMENT_CODE_KEY` is also refused on the device receiver** (API-only secret), must
+  differ from the other secrets, and the production compose passes it to the API and worker
+  (`${DOCUMENT_CODE_KEY:?}`): the compose refuses to start without it.
+
+Open for the owner:
+
+- The role must be created on every existing Postgres before the migrations (P9-T): see
+  [deploy.md](deploy.md) → Upgrades.
+- `WEB_PUBLIC_URL` is now printed on every paper's QR: it must stay valid (a permanent redirect of
+  `/v/*` if the domain ever moves, P9-D).

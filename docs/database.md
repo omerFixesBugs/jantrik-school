@@ -37,6 +37,7 @@ the template.
 | `jantrik_ingest_app`   | The device receiver (`DATABASE_INGEST_URL`)                      | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the four `ingest_*` functions (`jantrik_app` has none), and that is all it has: a member of no role, no table, column or sequence grants. Its statements stop after 5 s (`statement_timeout`, decision #79): set on the role and sent by the receiver's pool.                                                                                                                                     |
 | `jantrik_admission`    | Owner of the `admission_*` functions (the public admission form) | Same rules as `jantrik_auth`, with `TO jantrik_admission` policies and column grants on tenants, institute profiles, years, classes, groups and the admission tables only (pinned by `schema-safety.test.ts`). `jantrik_app` may run its three functions but is **not** a member. Sprint 1 P3b.                                                                                                                                                                                    |
 | `jantrik_payments`     | Owner of `payment_signal_record` (the gateway's return and IPN)  | Same rules as `jantrik_auth`, with `TO jantrik_payments` policies and column grants on `tenants (id, slug)`, `payment_intents (tenant_id, id, student_id, tran_id)` (read) and RETURN/IPN rows of `payment_gateway_events` (insert) only, and may run `app_verified_context()` (an INSERT checks the `tenant_isolation` policy too; it answers "no institute") (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P7a2. |
+| `jantrik_verify`       | Owner of `document_verify` (the public document verification)    | Same rules as `jantrik_auth`, with `TO jantrik_verify` SELECT policies and column grants on `issued_documents` (the public columns, the kind, student, hash and revocation time), `tenants (id, name, status)` and `students (tenant_id, id, status, deleted_at)` only, and EXECUTE on `document_validity` (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P9a.                                                      |
 | `jantrik_login_app`    | The password login (`DATABASE_LOGIN_URL`, P1-J)                  | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on `auth_find_user_for_password_login`, the one way to a password hash (`jantrik_app` has none), and on `auth_context_key()` (P1-J8, the request context key, read once at start-up), and that is all it has: a member of no role, no table, column or sequence grants. Used by `AuthService.loginWithPassword` and the key load only (`LoginPrismaService`).                                        |
 
 **Every running service checks its login at start-up** (`readLoginPrivileges` in
@@ -76,6 +77,8 @@ docker compose exec postgres psql -U postgres \
   -c "GRANT jantrik_admission TO jantrik_owner WITH INHERIT FALSE, SET TRUE" \
   -c "CREATE ROLE jantrik_payments NOLOGIN NOSUPERUSER NOBYPASSRLS" \
   -c "GRANT jantrik_payments TO jantrik_owner WITH INHERIT FALSE, SET TRUE" \
+  -c "CREATE ROLE jantrik_verify NOLOGIN NOSUPERUSER NOBYPASSRLS" \
+  -c "GRANT jantrik_verify TO jantrik_owner WITH INHERIT FALSE, SET TRUE" \
   -c "CREATE DATABASE jantrik_e2e OWNER jantrik_owner"
 # A volume that already granted jantrik_app to jantrik_platform_app (early step 8): take it back.
 docker compose exec postgres psql -U postgres -c "REVOKE jantrik_app FROM jantrik_platform_app"
@@ -1857,6 +1860,40 @@ archived_at)`.
   remove one still attached. **Insert-only** (no DELETE: an asset lives as long as its template, so
   every version naming it can be printed). At most 8 per template (the service; the upload route
   is P8b's).
+- **`issued_documents`** (sprint 1 P9a, migration `20261129150000_issued_documents`, enum
+  `document_revoke_reason`): the register ([documents.md](documents.md) → The register). Kind
+  (never `ADMIT_CARD`), the student and the exact template version (composite keys to `students`
+  and `document_template_versions (tenant_id, template_id, version)`), `serial_year` (= the issue
+  date's year) and `serial_no` (UNIQUE per institute, kind and year), `verify_code_hash` (32 bytes,
+  UNIQUE across institutes), `code_key_fp` (8 hex), a marksheet's `exam_id` (composite key; only
+  and always on a marksheet), `data` (the snapshot: an object of at most 128 KB), the public fields
+  (`student_name_bn/en`, at least one, ≤ 200; `class_label_bn/en` ≤ 120), `issued_on`, who issued
+  it, `print_count` (≥ 1) and the last print, the revocation (time and reason together, a note of
+  at most 500 only on a revoked row, who) and `reissue_of_id` (composite self key, UNIQUE, never
+  itself). Partial unique indexes: one live ID card and one live TC per student
+  (`issued_documents_one_live_per_student`), one live marksheet per student and exam. Grants:
+  SELECT, INSERT, and UPDATE of `print_count`, `last_printed_at`, `last_printed_by_id`,
+  `revoked_at`, `revoke_reason`, `revoke_note`, `revoked_by_id`, `updated_at` only; **no DELETE**.
+  The restrictive policy `issued_documents_frozen_when_revoked` (FOR UPDATE USING `revoked_at IS
+NULL` WITH CHECK `true`) lets the revocation be written and nothing after it.
+- **`document_serial_counters`** (P9a): the next serial per institute, kind (never `ADMIT_CARD`)
+  and year (2000–2100), `next_value` ≥ 2; S I and UPDATE of `next_value`, `updated_at`; no DELETE.
+  Reserved by `INSERT … ON CONFLICT DO UPDATE … RETURNING` in the issuing transaction.
+- **Public verification** (P9a, migrations `20261129150100_document_verify_access` and
+  `20261129150200_document_verify_function`): `document_verify(p_code_hash bytea) RETURNS jsonb`,
+  STABLE SECURITY DEFINER, pinned `search_path`, owned by the NOLOGIN `jantrik_verify`, EXECUTE for
+  `jantrik_app` only (not PUBLIC, not the platform, receiver or login logins). NULL unless the
+  input is 32 bytes, a row has that hash and its institute is TRIAL, ACTIVE or SUSPENDED; otherwise
+  exactly `{instituteName, kind, serialYear, serialNo, studentNameBn, studentNameEn, classLabelBn,
+classLabelEn, issuedOn, status}`. The validity rule is `document_validity(kind, revoked, status,
+deactivated)` (IMMUTABLE STRICT, invoker, EXECUTE for `jantrik_verify` only), the same as
+  `documentState` in `@jantrik/shared`. The role is created outside migrations (`01-roles.sh`,
+  `create-roles.sh`, the commands above); the access migration stops with the exact command when
+  it is missing; `CREATE` on `public` is granted only for the hand-over and revoked in the same
+  migration. **What an SQL injection running as `jantrik_app` can do with it:** look a hash up, as
+  the public page does. Tests: `documents-register-rls.test.ts`, `document-verify.test.ts`,
+  `schema-safety.test.ts` (the role's grants, policies and memberships, the function's owner and
+  runners).
 - Policies use the wrapped `(SELECT app_current_tenant_id())`. Isolation, the keys, the CHECKs and
   the grants: `packages/db/test/documents-rls.test.ts`; the presets per type and the seed:
   `document-presets.test.ts`; `schema-safety.test.ts` lists the three tenant tables and the
