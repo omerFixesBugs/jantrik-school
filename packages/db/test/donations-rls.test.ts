@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { withTenant, type PrismaClient } from '../src/index.js';
+import { createPrismaClient, withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import {
   balanceOf,
   createFund,
@@ -11,6 +11,7 @@ import {
   voidEntry,
   type DonationsInstitute,
 } from './donations-support.js';
+import { APP_URL } from './env.js';
 import { appClient, ownerClient } from './helpers.js';
 
 const TABLES = [
@@ -468,5 +469,98 @@ describe('donations: RLS, grants and fund separation', () => {
           VALUES (gen_random_uuid(), ${s.tenantId}::uuid, 'x', '01711000999', ${s.userId}::uuid, now())`,
       ),
     ).rejects.toThrow(/donors_phone/);
+  });
+
+  // Review round 1 of #54 (should-fix 1): a session left at REPEATABLE READ (SET SESSION
+  // CHARACTERISTICS, or a role's default_transaction_isolation) must not let a fund go below zero.
+  // A transaction that waited for the fund's lock would otherwise read the balance of its own,
+  // older snapshot. Each side has its own connection with that session default.
+  describe('under REPEATABLE READ (a session default left behind)', () => {
+    const SERIALIZE = /could not serialize|40001/i;
+    const rrClient = async () => {
+      const client = createPrismaClient(APP_URL, { max: 1 });
+      await client.$executeRawUnsafe(
+        'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ',
+      );
+      return client;
+    };
+    /**
+     * The first transaction writes and holds the fund a moment; the second takes its snapshot
+     * before the first commits, then writes the same fund.
+     */
+    async function race(
+      s: DonationsInstitute,
+      first: (tx: TenantTx) => Promise<unknown>,
+      second: (tx: TenantTx) => Promise<unknown>,
+    ) {
+      const a = await rrClient();
+      const b = await rrClient();
+      const level = async (tx: TenantTx) => {
+        const [row] = await tx.$queryRaw<{ level: string }[]>`
+          SELECT current_setting('transaction_isolation') AS level`;
+        expect(row!.level).toBe('repeatable read');
+      };
+      try {
+        return await Promise.allSettled([
+          withTenant(a, s.tenantId, async (tx) => {
+            await level(tx);
+            await first(tx);
+            await tx.$executeRaw`SELECT pg_sleep(0.5)`;
+          }),
+          (async () => {
+            await new Promise((r) => setTimeout(r, 100));
+            return withTenant(b, s.tenantId, async (tx) => {
+              await level(tx);
+              await second(tx);
+            });
+          })(),
+        ]);
+      } finally {
+        await Promise.all([a.$disconnect(), b.$disconnect()]);
+      }
+    }
+
+    it('two disbursements of 60 from 100: one commits, the other fails to serialize', async () => {
+      const s = await donationsInstitute(app);
+      const f = await funds(s);
+      await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.general, 100));
+      const results = await race(
+        s,
+        (tx) => disburse(tx, s, f.general, 60, null),
+        (tx) => disburse(tx, s, f.general, 60, null),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const failed = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+      expect(String(failed.reason)).toMatch(SERIALIZE);
+      expect(await withTenant(app, s.tenantId, (tx) => balanceOf(tx, f.general))).toBe(40);
+    });
+
+    it('the void of a zakat donation racing a zakat disbursement: never below zero', async () => {
+      const s = await donationsInstitute(app);
+      const f = await funds(s);
+      const gift = await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.zakat, 100));
+      const results = await race(
+        s,
+        (tx) => voidEntry(tx, s, 'donations', gift),
+        (tx) => disburse(tx, s, f.zakat, 100, 'student'),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const failed = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+      expect(String(failed.reason)).toMatch(SERIALIZE);
+      expect(await withTenant(app, s.tenantId, (tx) => balanceOf(tx, f.zakat))).toBe(0);
+    });
+
+    it('the other way round: the disbursement first, the void second', async () => {
+      const s = await donationsInstitute(app);
+      const f = await funds(s);
+      const gift = await withTenant(app, s.tenantId, (tx) => donate(tx, s, f.zakat, 100));
+      const results = await race(
+        s,
+        (tx) => disburse(tx, s, f.zakat, 100, 'name'),
+        (tx) => voidEntry(tx, s, 'donations', gift),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(await withTenant(app, s.tenantId, (tx) => balanceOf(tx, f.zakat))).toBe(0);
+    });
   });
 });
