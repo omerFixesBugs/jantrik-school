@@ -151,7 +151,9 @@ describe('the issued documents register (P9a)', () => {
       await expect(
         insert(a, { kind: 'MARKSHEET', examId: b.examId, studentId: await newStudent(a) }),
       ).rejects.toThrow(FK);
-      const bRow = await insert(b, { studentId: (await createStudent(app, b.tenantId, 'S-x1')).student.id });
+      const bRow = await insert(b, {
+        studentId: (await createStudent(app, b.tenantId, 'S-x1')).student.id,
+      });
       await expect(
         insert(a, { reissueOfId: bRow, studentId: await newStudent(a) }),
       ).rejects.toThrow(FK);
@@ -190,9 +192,9 @@ describe('the issued documents register (P9a)', () => {
 
     it('refuses a reissue of itself', async () => {
       const id = randomUUID();
-      await expect(insert(a, { id, reissueOfId: id, studentId: await newStudent(a) })).rejects.toThrow(
-        CHECK,
-      );
+      await expect(
+        insert(a, { id, reissueOfId: id, studentId: await newStudent(a) }),
+      ).rejects.toThrow(CHECK);
     });
 
     it('accepts a revoked row with its reason and a note of at most 500 characters', async () => {
@@ -219,12 +221,14 @@ describe('the issued documents register (P9a)', () => {
     it('the same code hash twice is refused, also across institutes', async () => {
       const hash = new Uint8Array(createHash('sha256').update(randomBytes(16)).digest());
       await insert(a, { verifyCodeHash: hash, studentId: await newStudent(a) });
-      await expect(insert(a, { verifyCodeHash: hash, studentId: await newStudent(a) })).rejects.toThrow(
-        UNIQUE,
-      );
+      await expect(
+        insert(a, { verifyCodeHash: hash, studentId: await newStudent(a) }),
+      ).rejects.toThrow(UNIQUE);
       const bStudent = (await createStudent(app, b.tenantId, `S-${randomUUID().slice(0, 6)}`))
         .student.id;
-      await expect(insert(b, { verifyCodeHash: hash, studentId: bStudent })).rejects.toThrow(UNIQUE);
+      await expect(insert(b, { verifyCodeHash: hash, studentId: bStudent })).rejects.toThrow(
+        UNIQUE,
+      );
     });
 
     it('the same serial of a kind and year twice is refused; another kind may use it', async () => {
@@ -255,14 +259,18 @@ describe('the issued documents register (P9a)', () => {
     it('one live marksheet per student and exam', async () => {
       const s = await newStudent(a);
       await insert(a, { studentId: s, kind: 'MARKSHEET', examId: a.examId });
-      await expect(insert(a, { studentId: s, kind: 'MARKSHEET', examId: a.examId })).rejects.toThrow(
-        UNIQUE,
-      );
+      await expect(
+        insert(a, { studentId: s, kind: 'MARKSHEET', examId: a.examId }),
+      ).rejects.toThrow(UNIQUE);
     });
 
     it('a row is reissued at most once', async () => {
       const s = await newStudent(a);
-      const old = await insert(a, { studentId: s, revokedAt: new Date(), revokeReason: 'REPLACED' });
+      const old = await insert(a, {
+        studentId: s,
+        revokedAt: new Date(),
+        revokeReason: 'REPLACED',
+      });
       await insert(a, { studentId: s, reissueOfId: old });
       await expect(
         insert(a, {
@@ -279,9 +287,9 @@ describe('the issued documents register (P9a)', () => {
     it('the app cannot DELETE a row, nor UPDATE what was issued', async () => {
       const id = await insert(a, { studentId: await newStudent(a) });
       await withTenant(app, a.tenantId, async (tx) => {
-        await expect(tx.$executeRaw`DELETE FROM issued_documents WHERE id = ${id}::uuid`).rejects.toThrow(
-          DENIED,
-        );
+        await expect(
+          tx.$executeRaw`DELETE FROM issued_documents WHERE id = ${id}::uuid`,
+        ).rejects.toThrow(DENIED);
       });
       for (const set of [
         `data = '{}'::jsonb`,
@@ -304,13 +312,19 @@ describe('the issued documents register (P9a)', () => {
 
     it('a live row can be printed again and revoked; after that nothing changes (zero rows)', async () => {
       const id = await insert(a, { studentId: await newStudent(a) });
-      const printed = await withTenant(app, a.tenantId, (tx) =>
-        tx.$executeRaw`UPDATE issued_documents SET print_count = print_count + 1,
+      const printed = await withTenant(
+        app,
+        a.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE issued_documents SET print_count = print_count + 1,
           last_printed_at = now() WHERE id = ${id}::uuid`,
       );
       expect(printed).toBe(1);
-      const revoked = await withTenant(app, a.tenantId, (tx) =>
-        tx.$executeRaw`UPDATE issued_documents SET revoked_at = now(), revoke_reason = 'LOST',
+      const revoked = await withTenant(
+        app,
+        a.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE issued_documents SET revoked_at = now(), revoke_reason = 'LOST',
           revoke_note = 'হারিয়ে গেছে' WHERE id = ${id}::uuid`,
       );
       expect(revoked).toBe(1);
@@ -344,24 +358,34 @@ describe('the issued documents register (P9a)', () => {
         expect(r!.n).toBe(1);
       });
       await expect(
-        withTenant(app, a.tenantId, (tx) =>
-          tx.$executeRaw`DELETE FROM document_serial_counters WHERE year = 2001`,
+        withTenant(
+          app,
+          a.tenantId,
+          (tx) => tx.$executeRaw`DELETE FROM document_serial_counters WHERE year = 2001`,
         ),
       ).rejects.toThrow(DENIED);
       await expect(
-        withTenant(app, a.tenantId, (tx) =>
-          tx.$executeRaw`UPDATE document_serial_counters SET year = 2002 WHERE year = 2001`,
+        withTenant(
+          app,
+          a.tenantId,
+          (tx) => tx.$executeRaw`UPDATE document_serial_counters SET year = 2002 WHERE year = 2001`,
         ),
       ).rejects.toThrow(DENIED);
       await expect(
-        withTenant(app, a.tenantId, (tx) =>
-          tx.$executeRaw`INSERT INTO document_serial_counters (id, tenant_id, kind, year, next_value, updated_at)
+        withTenant(
+          app,
+          a.tenantId,
+          (tx) =>
+            tx.$executeRaw`INSERT INTO document_serial_counters (id, tenant_id, kind, year, next_value, updated_at)
             VALUES (gen_random_uuid(), ${a.tenantId}::uuid, 'ADMIT_CARD', 2001, 2, now())`,
         ),
       ).rejects.toThrow(CHECK);
       await expect(
-        withTenant(app, a.tenantId, (tx) =>
-          tx.$executeRaw`INSERT INTO document_serial_counters (id, tenant_id, kind, year, next_value, updated_at)
+        withTenant(
+          app,
+          a.tenantId,
+          (tx) =>
+            tx.$executeRaw`INSERT INTO document_serial_counters (id, tenant_id, kind, year, next_value, updated_at)
             VALUES (gen_random_uuid(), ${a.tenantId}::uuid, 'TC', 1999, 2, now())`,
         ),
       ).rejects.toThrow(CHECK);

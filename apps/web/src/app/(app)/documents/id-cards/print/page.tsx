@@ -185,7 +185,14 @@ function PrintBody({ cache }: { cache: ImageCache }) {
         method: 'POST',
         json: {
           templateId,
-          studentIds: replace ? data!.students.map((s) => s.student.id) : withoutCard,
+          // Everyone: also the students whose live card has another design (left out of the
+          // print), so new cards in this design replace theirs too.
+          studentIds: replace
+            ? [
+                ...data!.students.map((s) => s.student.id),
+                ...data!.elsewhere.map((e) => e.studentId),
+              ]
+            : withoutCard,
           replace,
         },
       }),
@@ -289,7 +296,7 @@ function PrintBody({ cache }: { cache: ImageCache }) {
                       {t('issueMissing', { count: formatCount(withoutCard.length, locale) })}
                     </Button>
                   )}
-                  {withCard > 0 && (
+                  {withCard + data.elsewhere.length > 0 && (
                     <Button
                       variant="outline"
                       onClick={() => setConfirmAll(true)}
@@ -372,7 +379,12 @@ function PrintBody({ cache }: { cache: ImageCache }) {
           <DialogHeader>
             <DialogTitle>{t('issueAll')}</DialogTitle>
             <DialogDescription>
-              {t('issueAllConfirm', { count: formatCount(data?.students.length ?? 0, locale) })}
+              {t('issueAllConfirm', {
+                count: formatCount(
+                  (data?.students.length ?? 0) + (data?.elsewhere.length ?? 0),
+                  locale,
+                ),
+              })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

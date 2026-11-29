@@ -63,9 +63,9 @@ describe('DocumentCodes', () => {
       expect(() => documentCodeKey({ NODE_ENV: 'production', OTP_PEPPER: 'p'.repeat(40) })).toThrow(
         /DOCUMENT_CODE_KEY/,
       );
-      expect(
-        documentCodeKey({ NODE_ENV: 'production', DOCUMENT_CODE_KEY: 'd'.repeat(40) }),
-      ).toBe('d'.repeat(40));
+      expect(documentCodeKey({ NODE_ENV: 'production', DOCUMENT_CODE_KEY: 'd'.repeat(40) })).toBe(
+        'd'.repeat(40),
+      );
     });
 
     it('development and tests derive one from OTP_PEPPER, different from the pepper itself', () => {

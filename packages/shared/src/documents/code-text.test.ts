@@ -14,7 +14,12 @@ describe('verification code text', () => {
     new Uint8Array(Array.from({ length: VERIFY_CODE_BYTES }, (_, i) => fill(i)));
 
   it('16 bytes are 26 upper-case characters and back', () => {
-    for (const b of [bytes(() => 0), bytes(() => 255), bytes((i) => i * 17), bytes((i) => 255 - i)]) {
+    for (const b of [
+      bytes(() => 0),
+      bytes(() => 255),
+      bytes((i) => i * 17),
+      bytes((i) => 255 - i),
+    ]) {
       const text = encodeVerifyCode(b);
       expect(text).toHaveLength(VERIFY_CODE_LENGTH);
       expect(text).toMatch(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);

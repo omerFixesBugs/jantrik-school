@@ -31,9 +31,9 @@ describe('documentState', () => {
   });
 
   it('an ID card: VALID while ACTIVE, NOT_VALID (left) once the student left', () => {
-    expect(documentState('ID_CARD', { revoked: false, status: 'ACTIVE', deactivated: false })).toEqual(
-      { state: 'VALID', why: null },
-    );
+    expect(
+      documentState('ID_CARD', { revoked: false, status: 'ACTIVE', deactivated: false }),
+    ).toEqual({ state: 'VALID', why: null });
     for (const status of left) {
       expect(documentState('ID_CARD', { revoked: false, status, deactivated: false })).toEqual({
         state: 'NOT_VALID',
