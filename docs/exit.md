@@ -429,8 +429,11 @@ owner's rule: **nothing is removed before its period ends.**
 | Platform logs (`platform_audit_logs`, `platform_sms_logs`) | Not touched: Jantrik's own records, not the institute's (X3-f)                                                | —                                      |
 
 - **Ages** are the row's `created_at` against the database's own `now()`, counted on the UTC
-  calendar (90 days, 13 months, 2 and 7 years): a row exactly at its limit goes, one a millisecond
-  younger stays. Not the API's clock: the limits must not move with a caller's.
+  calendar: a row goes once `created_at <= now() - period` (90 days, 13 months, 2 and 7 years,
+  PostgreSQL's calendar arithmetic in UTC). Never before its period ends, and at a month's end up
+  to 3 days after it: `now() - 13 months` never lands on a day the earlier month lacks, so rows of
+  29, 30 and 31 January all go on 1 March 13 months later, and one of 29 February goes on 1 March
+  2 or 7 years later. Otherwise the cut-off is exact to the millisecond. Not the API's clock: the limits must not move with a caller's.
 - **An SMS still waiting to be sent** (`QUEUED`, `HELD_OVER_LIMIT`) keeps its text (it would be sent
   as the marker); the job logs how many. Its row goes at 13 months like any other.
 - **Money and marks** (7 years) are, by entity: fees (setup, dues, concessions, payments,

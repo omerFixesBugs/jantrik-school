@@ -3715,8 +3715,12 @@ owner to confirm**:
   function run in the same transaction, so `now()` is identical: each limit is tested to the
   millisecond (day 89, 90 and 91; 13 months and 1 ms less; 2 and 7 years and 1 ms less).
 - **X3-h. Ages on the UTC calendar, from `created_at`:** 90 days are 90 × 24 hours; 13 months and
-  the years are calendar months and years in UTC. A row exactly at its limit goes. Not `local_date`
-  (the institute's day): the brief asks for the row's own timestamp, and the two differ by at most
+  the years are calendar months and years in UTC; a row goes once
+  `created_at <= now() - period`. **Corrected after review round 1 (nit 3):** not "exactly at its
+  limit" at month ends: `now() - 13 months` never lands on a day the earlier month lacks, so rows
+  of 29, 30 and 31 January all go on 1 March 13 months later (up to 3 days after the period ends,
+  never before). Not `local_date` (the institute's day): the brief asks for the row's own
+  timestamp, and the two differ by at most
   a day.
 - **X3-i. An SMS still waiting to be sent keeps its text** (QUEUED, HELD_OVER_LIMIT: the sender
   would send the marker); the job logs how many, every day, as a warning. Its row goes at 13
