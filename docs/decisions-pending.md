@@ -3757,14 +3757,18 @@ owner to confirm**:
   note, test-year PR) is not in CI. A row is inserted with `created_at` set from `now()` and the
   function run in the same transaction, so `now()` is identical: each limit is tested to the
   millisecond (day 89, 90 and 91; 13 months and 1 ms less; 2 and 7 years and 1 ms less).
-- **X3-h. Ages on the UTC calendar, from `created_at`:** 90 days are 90 × 24 hours; 13 months and
-  the years are calendar months and years in UTC; a row goes once
-  `created_at <= now() - period`. **Corrected after review round 1 (nit 3):** not "exactly at its
-  limit" at month ends: `now() - 13 months` never lands on a day the earlier month lacks, so rows
-  of 29, 30 and 31 January all go on 1 March 13 months later (up to 3 days after the period ends,
-  never before). Not `local_date` (the institute's day): the brief asks for the row's own
-  timestamp, and the two differ by at most
-  a day.
+- **X3-h. Ages from `created_at`, never early on the institute's calendar or on UTC's**
+  (**corrected after review round 2, MF1**; it said "on the UTC calendar"): 90 days are 90 × 24
+  hours; 13 months and the years are calendar months and years; a row goes once
+  `created_at <= retention_cut(now(), period)`, which is `now() - period` on the UTC calendar or
+  on Asia/Dhaka's, whichever is earlier (X3-v). On UTC's alone a row went early on the
+  institute's: an SMS made at 01:00 in Dhaka on 1 March (28 February in UTC) went on 29 March 13
+  months later, 3 days early, and audit entries a day early at a leap year. At a month's end a
+  row can go late, never early: up to a day and 6 hours after its period ends in Dhaka (a row of
+  31 January goes on 1 March 13 months later; PostgreSQL ends its period on 28 February), up to 3
+  days after it ends in UTC (round 1's nit 3 and round 2's nit 3: the two calendars' cut-offs
+  differ by up to 3 days, not "at most a day"). Not `local_date` (the institute's day): the brief
+  asks for the row's own timestamp.
 - **X3-i. An SMS still waiting to be sent keeps its text** (QUEUED, HELD_OVER_LIMIT: the sender
   would send the marker); the job logs how many, every day, as a warning. Its row goes at 13
   months like any other (a job for a deleted row sends nothing).
@@ -3819,7 +3823,8 @@ fixing (day run 30 Nov 2026), for the owner to confirm:
   the counts its certificate records.
 - **X3-u. Month ends** (nit 3): a row goes once `created_at <= now() - period`, so at a month's
   end up to 3 days after its period (rows of 29 to 31 January go on 1 March 13 months later),
-  never before. Corrected in X3-h and exit.md.
+  never before. Corrected in X3-h and exit.md. (Round 2: that was on the UTC calendar only; on
+  the institute's a row could still go early, X3-v.)
 - **Tests only** (nits 4 to 7): `jantrik_app`'s exact UPDATE columns on `sms_logs`;
   `jantrik_auth`'s restrictive policies to the millisecond; `retention_institutes()` refused in a
   person-only context; it has its own entry in `schema-safety.test.ts`'s allowlist with the
@@ -3827,3 +3832,21 @@ fixing (day run 30 Nov 2026), for the owner to confirm:
 - **Noted:** the app reads a few audit entries (a mark sheet's history, a result SMS run's
   recipients, a donation's first entry); all are 7-year entities, so after 7 years a mark sheet's
   history shows only its newer changes.
+
+### Institute exit X3 after the review (round 2)
+
+Review round 2 of #70: 1 must-fix, 2 should-fix and nits 1, 2, 3 and 5 (4 and 6 skipped, as
+asked), fixed test-first (one commit of tests, all red, then one fix commit per item). #69's
+round-2 tip is merged in. Decided alone while fixing (day run 30 Nov 2026), **for the owner to
+confirm**:
+
+- **X3-v. The cut-off is the earlier of the UTC and the Asia/Dhaka calendars'** (MF1;
+  `retention_cut(now, period)`, one pure SQL function used by the three functions, the three
+  restrictive policies and the job's check). On the UTC calendar alone a row went up to 3 days
+  before its period ended on the institute's; on Dhaka's alone one could go 2 hours before it
+  ended on UTC's (a row of 30 January 20:00 UTC, 13 months). The earlier cut-off is never early
+  on either, and late by at most a day and 6 hours in Dhaka, 3 days in UTC, at month ends. **Not
+  `tenants.timezone`:** every institute's is Asia/Dhaka (its default; no route or role changes
+  it), and reading it would put a `tenants` read into every restrictive policy and make the
+  cut-off depend on a row (an unknown zone name would stop every deletion). An institute in
+  another zone needs `retention_cut` changed in a migration (X3-h).

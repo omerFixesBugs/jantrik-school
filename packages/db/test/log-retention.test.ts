@@ -357,7 +357,7 @@ describe('log retention (X-J, X-K)', () => {
         'sms_logs.retention_redact_only',
       ]);
       for (const p of policies) {
-        expect(p.expr, p.policy).toMatch(/created_at <= (public\.)?retention_cut\(now\(\), /);
+        expect(p.expr, p.policy).toMatch(/created_at <= (public\.)?retention_cut\(now\(\),\s/);
         expect(p.expr, p.policy).not.toMatch(/AT TIME ZONE|timezone\(/i);
       }
     });
@@ -598,6 +598,7 @@ describe('log retention (X-J, X-K)', () => {
                      ORDER BY 1) AS runners
         FROM pg_proc p
         WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'retention\\_%'
+          AND p.proname <> 'retention_cut'
         ORDER BY 1`;
       expect(rows).toEqual(
         [
@@ -613,6 +614,13 @@ describe('log retention (X-J, X-K)', () => {
           runners: ['jantrik_app'],
         })),
       );
+      // The cut-off (review round 2, MF1): arithmetic on its two arguments, no table read and no
+      // definer, so any role may compute it.
+      const [cut] = await owner.$queryRaw<{ definer: boolean; volatility: string; lang: string }[]>`
+        SELECT p.prosecdef AS definer, p.provolatile::text AS volatility, l.lanname::text AS lang
+        FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+        WHERE p.oid = 'public.retention_cut(timestamptz, interval)'::regprocedure`;
+      expect(cut).toEqual({ definer: false, volatility: 'i', lang: 'sql' });
     });
   });
 

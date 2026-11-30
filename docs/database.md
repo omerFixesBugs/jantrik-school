@@ -1261,8 +1261,17 @@ Four migrations (band `202611302100xx`):
 One migration, `20261130220000_log_retention` (decisions X-J and X-K; the rules in
 [exit.md](exit.md) → Retention). The limits are fixed in the database, so no caller can pass a
 shorter period: SMS text 90 days, SMS row 13 months, audit entry 7 years (money and marks) or 2
-years (`audit_two_year_entities()`), each from the row's `created_at` against `now()` on the UTC
-calendar (`((now() AT TIME ZONE 'UTC') - interval …) AT TIME ZONE 'UTC'`).
+years (`audit_two_year_entities()`), each from the row's `created_at` against `now()`: a row is
+past its period once `created_at <= retention_cut(now(), period)`.
+
+- **`retention_cut(p_now, p_period)`**: an immutable SQL function (not a definer, no table read)
+  returning `p_now - p_period` on the UTC calendar or on Asia/Dhaka's, whichever is earlier, so a
+  period never ends early on the institute's calendar or on UTC's (review round 2: UTC's alone
+  removed an SMS made at 01:00 in Dhaka on 1 March 3 days early, 13 months later; and audit
+  entries a day early at a leap year). At a month's end a row can go up to a day and 6 hours
+  late in Dhaka, 3 days in UTC. The three functions, the three restrictive policies and the
+  API's check after the run all call it; it is tested with fixed times. Asia/Dhaka is every
+  institute's timezone today; another zone needs this function changed.
 
 - **Four definer functions, owned by `jantrik_auth`, EXECUTE for `jantrik_app` only** (pinned
   `search_path`; not PUBLIC; the API and the worker share `jantrik_app`, there is no worker-only
@@ -1309,8 +1318,9 @@ send_after, sent_at, cost_paisa, error, updated_at)`, what the API's sending and
   the marker as a literal so a cached plan can use it).
 - **Not touched:** `platform_audit_logs`, `platform_sms_logs` (Jantrik's own, decision X3-f).
 - Tests: `log-retention.test.ts` (every limit to the millisecond, inserting rows already old and
-  calling the function in the same transaction, so `now()` is the same; other institutes; a second
-  run; batches; the privileges of both roles; the classification against the database's list and
+  calling the function in the same transaction, so `now()` is the same; `retention_cut` with fixed
+  times, never early on either calendar; other institutes; a second run; batches; the privileges
+  of both roles; the classification against the database's list and
   the database functions' own audit writes), `schema-safety.test.ts` (the pinned definer
   functions).
 

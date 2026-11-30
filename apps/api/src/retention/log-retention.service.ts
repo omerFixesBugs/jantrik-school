@@ -150,7 +150,8 @@ export class LogRetentionService {
   }
 
   /**
-   * What is still past a limit in the institute (the same limits, read with the app's own SELECT):
+   * What is still past a limit in the institute, read with the app's own SELECT and the database
+   * functions' own cut-offs (`retention_cut`: never early on the Asia/Dhaka or the UTC calendar):
    * SMS rows, texts not waiting to be sent, texts waiting to be sent (kept on purpose), audit
    * entries past 7 years, and the two-year entities' past 2. Past by more than CHECK_MARGIN_HOURS:
    * this runs in a later transaction than the steps, so a row that crossed its limit meanwhile is
@@ -163,14 +164,14 @@ export class LogRetentionService {
     >`
       WITH c AS (
         SELECT (SELECT public.app_current_tenant_id()) AS tenant,
-               ((now() AT TIME ZONE 'UTC') - make_interval(months => ${SMS_ROW_MONTHS}::int))
-                 AT TIME ZONE 'UTC' - ${margin} AS row_cut,
-               ((now() AT TIME ZONE 'UTC') - make_interval(days => ${SMS_TEXT_DAYS}::int))
-                 AT TIME ZONE 'UTC' - ${margin} AS text_cut,
-               ((now() AT TIME ZONE 'UTC') - make_interval(years => ${AUDIT_RETENTION_YEARS.MONEY_MARKS}::int))
-                 AT TIME ZONE 'UTC' - ${margin} AS long_cut,
-               ((now() AT TIME ZONE 'UTC') - make_interval(years => ${AUDIT_RETENTION_YEARS.OTHER}::int))
-                 AT TIME ZONE 'UTC' - ${margin} AS short_cut)
+               public.retention_cut(now(), make_interval(months => ${SMS_ROW_MONTHS}::int))
+                 - ${margin} AS row_cut,
+               public.retention_cut(now(), make_interval(days => ${SMS_TEXT_DAYS}::int))
+                 - ${margin} AS text_cut,
+               public.retention_cut(now(), make_interval(years => ${AUDIT_RETENTION_YEARS.MONEY_MARKS}::int))
+                 - ${margin} AS long_cut,
+               public.retention_cut(now(), make_interval(years => ${AUDIT_RETENTION_YEARS.OTHER}::int))
+                 - ${margin} AS short_cut)
       SELECT
         (SELECT count(*) FROM public.sms_logs s, c
          WHERE s.tenant_id = c.tenant AND s.created_at <= c.row_cut)::int AS sms_rows,

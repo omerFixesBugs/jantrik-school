@@ -9,9 +9,11 @@
 --     years after for the entities audit_two_year_entities() lists; an entity not listed is kept
 --     7 years (packages/db/src/exit/retention.ts classifies every entity; a test compares).
 --
--- Ages are the row's own created_at against the database's now(), on the UTC calendar. The limits
--- are fixed in the functions below and in jantrik_auth's restrictive policies: no caller can pass
--- a shorter period. Each function works for the signed institute only (RLS, and its own
+-- Ages are the row's own created_at against the database's now(). A period never ends early on
+-- the institute's calendar (Asia/Dhaka) or on UTC's: the cut-off is the earlier of the two
+-- calendars' (retention_cut), so at a month's end a row can go a day or so late, never early. The
+-- limits are fixed in the functions below and in jantrik_auth's restrictive policies: no caller can
+-- pass a shorter period. Each function works for the signed institute only (RLS, and its own
 -- tenant_id condition), at most p_max rows per call; the API's daily job calls it again, each call
 -- its own transaction, until a call does less than p_max (resumable, idempotent).
 --
@@ -47,6 +49,20 @@ AS $$
   ]::text[]
 $$;
 
+-- ─── 1b. The cut-off: a row made at or before it is past the period ───
+-- now - period on the UTC calendar and on Asia/Dhaka's, whichever is earlier. Months and years
+-- are calendar ones; on one calendar alone a row could go early on the other, by up to 3 days at a
+-- month's end (an SMS of 1 Mar 01:00 Dhaka, 28 Feb 19:00 UTC, would go on 29 Mar 13 months later,
+-- not 1 Apr). Every institute's timezone is Asia/Dhaka (tenants.timezone's default; nothing
+-- changes it); another zone would need this function changed. Pure (no table read), so it is
+-- tested with fixed times; the functions, the policies and the API's check all call it.
+CREATE FUNCTION retention_cut(p_now timestamptz, p_period interval) RETURNS timestamptz
+  LANGUAGE sql IMMUTABLE PARALLEL SAFE
+AS $$
+  SELECT LEAST(((p_now AT TIME ZONE 'UTC') - p_period) AT TIME ZONE 'UTC',
+               ((p_now AT TIME ZONE 'Asia/Dhaka') - p_period) AT TIME ZONE 'Asia/Dhaka')
+$$;
+
 -- ─── 2. jantrik_app: UPDATE of the sending columns only ───
 -- Everything the API updates (status, send_after, sent_at, cost_paisa, error; Prisma's updated_at).
 -- No longer: the text, the number, the times it was made, the key, the purpose.
@@ -63,17 +79,16 @@ GRANT SELECT (id, tenant_id, entity, created_at), DELETE ON audit_logs TO jantri
 
 CREATE POLICY retention_redact_only ON sms_logs AS RESTRICTIVE FOR UPDATE TO jantrik_auth
   USING (status NOT IN ('QUEUED', 'HELD_OVER_LIMIT')
-         AND created_at <= ((now() AT TIME ZONE 'UTC') - interval '90 days') AT TIME ZONE 'UTC')
+         AND created_at <= public.retention_cut(now(), interval '90 days'))
   WITH CHECK (body = '[text removed after 90 days]');
 
 CREATE POLICY retention_delete_only ON sms_logs AS RESTRICTIVE FOR DELETE TO jantrik_auth
-  USING (created_at <= ((now() AT TIME ZONE 'UTC') - interval '13 months') AT TIME ZONE 'UTC');
+  USING (created_at <= public.retention_cut(now(), interval '13 months'));
 
 CREATE POLICY retention_delete_only ON audit_logs AS RESTRICTIVE FOR DELETE TO jantrik_auth
-  USING (created_at <= ((now() AT TIME ZONE 'UTC')
-                        - CASE WHEN entity = ANY (public.audit_two_year_entities())
-                               THEN interval '2 years' ELSE interval '7 years' END)
-                       AT TIME ZONE 'UTC');
+  USING (created_at <= public.retention_cut(
+                         now(), CASE WHEN entity = ANY (public.audit_two_year_entities())
+                                     THEN interval '2 years' ELSE interval '7 years' END));
 
 -- ─── 4. The functions (jantrik_auth, run by jantrik_app) ───
 -- Privileges are set before the owner changes (docs/database.md: only the owner may change them).
@@ -86,7 +101,7 @@ CREATE FUNCTION retention_sms_redact(p_max integer) RETURNS integer
 AS $$
 DECLARE
   v_tenant uuid := (SELECT public.app_current_tenant_id());
-  v_cut timestamptz := ((now() AT TIME ZONE 'UTC') - interval '90 days') AT TIME ZONE 'UTC';
+  v_cut timestamptz := public.retention_cut(now(), interval '90 days');
   v_done integer;
 BEGIN
   IF v_tenant IS NULL THEN
@@ -119,7 +134,7 @@ CREATE FUNCTION retention_sms_delete(p_max integer) RETURNS integer
 AS $$
 DECLARE
   v_tenant uuid := (SELECT public.app_current_tenant_id());
-  v_cut timestamptz := ((now() AT TIME ZONE 'UTC') - interval '13 months') AT TIME ZONE 'UTC';
+  v_cut timestamptz := public.retention_cut(now(), interval '13 months');
   v_done integer;
 BEGIN
   IF v_tenant IS NULL THEN
@@ -152,8 +167,8 @@ CREATE FUNCTION retention_audit_delete(p_max integer) RETURNS integer
 AS $$
 DECLARE
   v_tenant uuid := (SELECT public.app_current_tenant_id());
-  v_long timestamptz := ((now() AT TIME ZONE 'UTC') - interval '7 years') AT TIME ZONE 'UTC';
-  v_short timestamptz := ((now() AT TIME ZONE 'UTC') - interval '2 years') AT TIME ZONE 'UTC';
+  v_long timestamptz := public.retention_cut(now(), interval '7 years');
+  v_short timestamptz := public.retention_cut(now(), interval '2 years');
   v_done integer;
   v_more integer := 0;
 BEGIN

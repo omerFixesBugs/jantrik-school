@@ -438,12 +438,18 @@ owner's rule: **nothing is removed before its period ends.**
 | Audit entry, every other entity                            | Deleted                                                                                                       | 2 years                                |
 | Platform logs (`platform_audit_logs`, `platform_sms_logs`) | Not touched: Jantrik's own records, not the institute's (X3-f)                                                | —                                      |
 
-- **Ages** are the row's `created_at` against the database's own `now()`, counted on the UTC
-  calendar: a row goes once `created_at <= now() - period` (90 days, 13 months, 2 and 7 years,
-  PostgreSQL's calendar arithmetic in UTC). Never before its period ends, and at a month's end up
-  to 3 days after it: `now() - 13 months` never lands on a day the earlier month lacks, so rows of
-  29, 30 and 31 January all go on 1 March 13 months later, and one of 29 February goes on 1 March
-  2 or 7 years later. Otherwise the cut-off is exact to the millisecond. Not the API's clock: the limits must not move with a caller's.
+- **Ages** are the row's `created_at` against the database's own `now()`. A row goes once
+  `created_at <= retention_cut(now(), period)`: `now() - period` (90 days, 13 months, 2 and 7
+  years; calendar months and years) on the UTC calendar and on the institute's, Asia/Dhaka,
+  whichever is earlier. So **a period never ends early, on the institute's calendar or on UTC's**
+  (review round 2: on UTC's alone, an SMS made at 01:00 in Dhaka on 1 March, still 28 February in
+  UTC, went on 29 March 13 months later, 3 days before its period ended in Dhaka). At a month's
+  end a row can go late, never early: up to a day and 6 hours after its period ends in Dhaka (a
+  row of 31 January goes on 1 March 13 months later; PostgreSQL ends its period on 28 February),
+  and up to 3 days after it ends in UTC. Otherwise the cut-off is exact to the millisecond. Not
+  the API's clock: the limits must not move with a caller's. Every institute's timezone is
+  Asia/Dhaka today (nothing changes `tenants.timezone`); another zone would need `retention_cut`
+  changed.
 - **An SMS still waiting to be sent** (`QUEUED`, `HELD_OVER_LIMIT`) keeps its text (it would be sent
   as the marker); the job logs how many. Its row goes at 13 months like any other.
 - **Money and marks** (7 years) are, by entity: fees (setup, dues, concessions, payments,
@@ -499,14 +505,18 @@ owner's rule: **nothing is removed before its period ends.**
 - **What the export shows:** an SMS older than 90 days has the marker as its `body`; rows and
   entries past their period are no longer there.
 - **Tests:** `packages/db/test/log-retention.test.ts` (each limit to the millisecond: SMS text at
-  89, 90 and 91 days, rows at 13 months, audit entries at 2 and 7 years; another institute's rows
-  untouched; a second run; batches; the privileges of `jantrik_app` (its update columns exactly)
-  and `jantrik_auth` (the restrictive policies to the millisecond); the listing, deleted
-  institutes left out; the classification), `apps/api/test/log-retention.e2e-spec.ts` (the job:
-  every institute but deleted ones, read-only too, batches, the logs, a failing institute, rows
-  left behind, the check's hour), `admission-result-sms.e2e-spec.ts` (a move up's entries),
-  `apps/api/src/audit/audit-entities.spec.ts`. The tests insert rows already old (their
-  `created_at` set from the database's `now()`) rather than moving the clock (X3-g).
+  89, 90 and 91 days, rows at 13 months, audit entries at 2 and 7 years; `retention_cut` with
+  fixed times: the month-end and leap-year cases, and four years of times made, never early on
+  either calendar; another institute's rows untouched; a second run; batches; the privileges of
+  `jantrik_app` (its update columns exactly) and `jantrik_auth` (the restrictive policies to the
+  millisecond); the listing, deleted institutes left out; the classification),
+  `apps/api/test/log-retention.e2e-spec.ts` (the job: every institute but deleted ones, read-only
+  too, batches, the logs, a failing institute, rows left behind, the check's hour),
+  `admission-result-sms.e2e-spec.ts` (a move up's entries),
+  `apps/api/src/audit/audit-entities.spec.ts`, `apps/api/src/retention/log-retention.service.spec.ts`
+  (the check's cut-offs). The tests insert rows already old (their `created_at` set from the
+  database's `now()`, on whichever calendar gives the earlier time) rather than moving the clock
+  (X3-g).
 
 ## Not built here
 
