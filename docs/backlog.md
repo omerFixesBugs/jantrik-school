@@ -103,16 +103,6 @@ counter per test file and process (the worker id, the file, then a sequence) kep
 `+88017` range, in `apps/api/test/support/harness.ts` (`randomPhone`) and its callers. The same
 applies to `packages/db/test/helpers.ts` (`randomPhone`).
 
-## Test suite: the flaky payments-settle e2e test (owner's note, 2026-11-29)
-
-`apps/api/test/payments-settle.e2e-spec.ts`, "a guardian's reads with a payment open ask SSLCommerz
-nothing and wait for nothing …", counts the fake SSLCommerz's requests before and after the reads
-and expects no change (`fake.requests.length` to stay at `before`). It failed once with 179 against
-178 (push run 46162276257 on #41's `5c8608f8`); the pull request run on the same commit passed.
-Probably something from an earlier test (a queued heal or reconcile job) reached the fake inside
-the window. Fix: count only the requests for this test's own payment (its `tran_id` or session),
-or wait until the payments queue is idle before taking `before`.
-
 ## Dependencies: the `effect` advisory, waiting for Prisma (owner's decision, 2026-11-29)
 
 `pnpm audit` reports one high advisory left after #40: `effect` < 3.22.1, GHSA-7589-6fvf-x4pw (a
