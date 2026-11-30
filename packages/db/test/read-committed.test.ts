@@ -410,14 +410,22 @@ function withoutComments(source: string): string {
     .replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
 }
 
+/** The read-only snapshot is the export job's only (review round 2 of #67, nit 7). */
+const ASKS_SNAPSHOT = /\bsnapshot\s*:\s*true\b/g;
+const SNAPSHOT_ALLOWED = 'apps/api/src/exports/institute-export.processor.ts';
+
 /**
- * The lines (1-based) where `code` chooses a level or opens a transaction by hand: each match of
- * the whole comment-stripped source, by the line it starts on.
+ * The lines (1-based) where `code`, standing in `file`, chooses a level, opens a transaction by
+ * hand or asks for the snapshot: each match of the whole comment-stripped source, by the line it
+ * starts on.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function choicesIn(code: string, file = SAMPLE_FILE): number[] {
   const source = withoutComments(code);
-  return [...source.matchAll(CHOOSES)].map((m) => source.slice(0, m.index).split('\n').length);
+  const matches = [
+    ...(ALLOWED.has(file) ? [] : source.matchAll(CHOOSES)),
+    ...(file === SNAPSHOT_ALLOWED ? [] : source.matchAll(ASKS_SNAPSHOT)),
+  ];
+  return matches.map((m) => source.slice(0, m.index).split('\n').length).sort((a, b) => a - b);
 }
 
 function sourceFiles(dir: string): string[] {
@@ -434,7 +442,6 @@ describe('MD-31: no other code chooses an isolation level', () => {
     for (const dir of SCANNED) {
       for (const file of sourceFiles(path.join(ROOT, dir))) {
         const rel = path.relative(ROOT, file).replaceAll('\\', '/');
-        if (ALLOWED.has(rel)) continue;
         const source = readFileSync(file, 'utf8');
         const lines = source.split('\n');
         for (const n of choicesIn(source, rel))
