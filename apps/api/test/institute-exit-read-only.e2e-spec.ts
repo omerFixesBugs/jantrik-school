@@ -1,0 +1,529 @@
+import { randomUUID } from 'node:crypto';
+import { getQueueToken } from '@nestjs/bullmq';
+import { withTenant } from '@jantrik/db';
+import {
+  addDays,
+  type AuthResponse,
+  type ExitNotice,
+  type IsoDate,
+  type MeContext,
+  type PlatformInstituteDetail,
+  type PlatformInstituteExit,
+} from '@jantrik/shared';
+import type { Job, Queue } from 'bullmq';
+import { AdmissionSmsProcessor } from '../src/admission/admission-sms.processor.js';
+import { AdmissionApprovalProcessor } from '../src/admission/approval.processor.js';
+import { BULK_APPROVE_JOB } from '../src/admission/approval.service.js';
+import { ADMISSION_OTP_JOB } from '../src/admission/public/admission-otp.service.js';
+import { AdmissionResultSmsProcessor } from '../src/admission/result-sms.processor.js';
+import { SEND_ADMISSION_RESULT_SMS_JOB } from '../src/admission/result-sms.service.js';
+import { PROCESS_PUNCHES_JOB } from '../src/devices/devices.constants.js';
+import { DevicesProcessor } from '../src/devices/devices.processor.js';
+import { ResultSmsProcessor } from '../src/exams/results/result-sms.processor.js';
+import { SEND_RESULT_SMS_JOB } from '../src/exams/results/result-sms.service.js';
+import { InstituteExitService } from '../src/exits/institute-exit.service.js';
+import { EXPORTS_QUEUE } from '../src/exports/export-files.js';
+import { InstituteExportProcessor } from '../src/exports/institute-export.processor.js';
+import { FEES_QUEUE, GENERATE_TENANT_JOB } from '../src/fees/dues/fee-dues.service.js';
+import { FeeDuesProcessor } from '../src/fees/dues/fee-dues.processor.js';
+import { StudentImportProcessor } from '../src/imports/imports.module.js';
+import { BROADCAST_SEND_JOB } from '../src/notices/broadcasts.service.js';
+import { NoticesProcessor } from '../src/notices/notices.processor.js';
+import { PaymentCredentialsService } from '../src/payments/payment-credentials.service.js';
+import { CONFIRM_JOB } from '../src/payments/payments.constants.js';
+import { PaymentsProcessor } from '../src/payments/payments.module.js';
+import { PROMOTION_APPLY_JOB } from '../src/promotion/promotion-queue.js';
+import { PromotionProcessor } from '../src/promotion/promotion.processor.js';
+import { SMS_QUEUE, SmsProcessor } from '../src/sms/sms.service.js';
+import { InstituteClosedError, TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
+import { FakeClock } from './support/clock.js';
+import {
+  addMember,
+  bearer,
+  createHarness,
+  createTenant,
+  http,
+  otpLogin,
+  randomIp,
+  testToday,
+  type Harness,
+} from './support/harness.js';
+import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
+
+// Institute exit X2.2 (docs/exit.md → Read-only; decisions X-B, X-N, X-O, X-P): from its exit's
+// access_ends_on (the institute's own day, by the test clock) an institute is ARCHIVED: staff and
+// guardians are signed out and refused, its owners read and export only, no job runs for it and
+// its queued jobs are dropped, its devices are unlinked and its payment gateway switched off. The
+// move comes from the daily sweep, a sign-in or refresh, or the platform recording an exit that
+// ends today. Nothing is deleted.
+
+const PASSWORD = 'Exit-Owner-Pass-2027!';
+const DAY = 86_400_000;
+
+describe('institute exit: read-only from access_ends_on (X2.2)', () => {
+  // 10:00 in Dhaka on 1 March 2027.
+  const clock = new FakeClock('2027-03-01T04:00:00.000Z');
+  let h: Harness;
+  let cookie: string;
+  let exits: InstituteExitService;
+
+  const p = () => platform(h, cookie);
+  const today = (): IsoDate => testToday(h);
+  const login = async (phone: string) => {
+    const res = await otpLogin(h, phone);
+    return { access: res.accessToken, refresh: res.refreshToken!, tenant: res.tenant };
+  };
+  /** An institute with an owner (with a password), a teacher, a guardian, a device and SMS. */
+  const school = async () => {
+    const t = await createTenant(h, { modules: ['ATTENDANCE', 'FEES'] });
+    const owner = await addMember(h, t.id, { roles: ['OWNER'], password: PASSWORD });
+    const teacher = await addMember(h, t.id, { roles: ['TEACHER'] });
+    const guardian = await addMember(h, t.id, { roles: ['GUARDIAN'] });
+    const device = await withTenant(h.prisma, t.id, (tx) =>
+      tx.attendanceDevice.create({
+        data: {
+          tenantId: t.id,
+          serialNo: `X2${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`,
+          name: 'Gate',
+          direction: 'BOTH',
+        },
+      }),
+    );
+    return {
+      id: t.id,
+      slug: t.slug,
+      owner,
+      teacher,
+      guardian,
+      deviceId: device.id,
+      ownerLogin: await login(owner.phone),
+      teacherLogin: await login(teacher.phone),
+      guardianLogin: await login(guardian.phone),
+    };
+  };
+  const recordExit = (t: { id: string; slug: string }, accessEndsOn: IsoDate) =>
+    p()
+      .post(`/platform/institutes/${t.id}/exits`)
+      .send({ confirmSlug: t.slug, reason: 'The contract ended', accessEndsOn })
+      .expect(201);
+  const statusOf = async (id: string) =>
+    ((await p().get(`/platform/institutes/${id}`).expect(200)).body as PlatformInstituteDetail)
+      .status;
+  const exitsOf = async (id: string) =>
+    (await p().get(`/platform/institutes/${id}/exits`).expect(200)).body as PlatformInstituteExit[];
+  /** Rows of every tenant table of the institute (the owner role, in its context). */
+  const counts = async (tenantId: string) => {
+    const owner = ownerClient();
+    try {
+      const tables = await owner.$queryRaw<{ t: string }[]>`
+        SELECT c.relname AS t FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+          AND a.attname = 'tenant_id' AND NOT a.attisdropped ORDER BY 1`;
+      return await withTenant(owner, tenantId, async (tx) => {
+        const out: Record<string, number> = {};
+        for (const { t } of tables) {
+          const [row] = await tx.$queryRawUnsafe<{ n: number }[]>(
+            `SELECT count(*)::int AS n FROM public."${t}"`,
+          );
+          out[t] = row!.n;
+        }
+        return out;
+      });
+    } finally {
+      await owner.$disconnect();
+    }
+  };
+  const refresh = (token: string) =>
+    http(h).post('/auth/refresh').set('X-Forwarded-For', randomIp()).send({ refreshToken: token });
+
+  beforeAll(async () => {
+    h = await createHarness({ clock });
+    cookie = await platformAdminCookie(h);
+    exits = h.app.get(InstituteExitService);
+  });
+
+  afterAll(async () => {
+    await h.close();
+  });
+
+  describe('the daily sweep at access_ends_on', () => {
+    let a: Awaited<ReturnType<typeof school>>;
+    let smsLogId: string;
+    let accountId: string;
+    let before: Record<string, number>;
+    let jobs: { sms: Job; fees: Job; exports: Job };
+
+    beforeAll(async () => {
+      clock.set('2027-03-01T04:00:00.000Z');
+      a = await school();
+      // An SMS waiting to go and its job, another queued job, and an export job (kept).
+      const sms = await withTenant(h.prisma, a.id, (tx) =>
+        tx.smsLog.create({
+          data: {
+            tenantId: a.id,
+            phone: a.guardian.phone,
+            purpose: 'BROADCAST',
+            status: 'QUEUED',
+            segments: 1,
+            body: 'A notice',
+            localDate: new Date(`${today()}T00:00:00Z`),
+          },
+        }),
+      );
+      smsLogId = sms.id;
+      const queue = (name: string) => h.app.get<Queue>(getQueueToken(name));
+      jobs = {
+        sms: await queue(SMS_QUEUE).add(
+          'tenant',
+          { tenantId: a.id, smsLogId },
+          { delay: 3600_000, jobId: `x2a-sms-${a.id}` },
+        ),
+        fees: await queue(FEES_QUEUE).add(
+          GENERATE_TENANT_JOB,
+          { tenantId: a.id },
+          { delay: 3600_000, jobId: `x2a-fees-${a.id}` },
+        ),
+        exports: await queue(EXPORTS_QUEUE).add(
+          'run',
+          { tenantId: a.id, exportId: randomUUID() },
+          { delay: 3600_000, jobId: `x2a-export-${a.id}` },
+        ),
+      };
+      // The SSLCommerz account, saved, tested and switched on.
+      const account = await withTenant(h.prisma, a.id, (tx) =>
+        tx.paymentGatewayAccount.create({ data: { tenantId: a.id, provider: 'SSLCOMMERZ' } }),
+      );
+      accountId = account.id;
+      await h.app
+        .get(TenantJobRunner)
+        .run(a.id, () =>
+          h.app
+            .get(PaymentCredentialsService)
+            .save(
+              accountId,
+              { storeId: 'exitstore01', storePassword: 'Exit-Store-Pw-1' },
+              { actorUserId: a.owner.userId, now: new Date() },
+            ),
+        );
+      await withTenant(h.prisma, a.id, (tx) =>
+        tx.paymentGatewayAccount.update({
+          where: { id: accountId },
+          data: {
+            lastTestAt: new Date(),
+            lastTestResult: 'OK',
+            lastTestedById: a.owner.userId,
+            enabled: true,
+          },
+        }),
+      );
+      await recordExit(a, addDays(today(), 1));
+      before = await counts(a.id);
+    });
+
+    afterAll(async () => {
+      await jobs.exports.remove().catch(() => undefined);
+    });
+
+    it('does nothing before the day', async () => {
+      await exits.sweep();
+      expect(await statusOf(a.id)).toBe('ACTIVE');
+      await http(h).get('/me/context').set(bearer(a.teacherLogin.access)).expect(200);
+      expect((await exitsOf(a.id))[0]!.archivedAt).toBeNull();
+    });
+
+    it('makes the institute read-only on the day', async () => {
+      clock.set('2027-03-02T04:00:00.000Z');
+      await exits.sweep();
+      expect(await statusOf(a.id)).toBe('ARCHIVED');
+      const [exit] = await exitsOf(a.id);
+      expect(exit!.archivedAt).not.toBeNull();
+      expect(exit!.previousStatus).toBe('ACTIVE');
+    });
+
+    it('deleted no row of institute data', async () => {
+      expect(await counts(a.id)).toEqual(before);
+    });
+
+    it('signed staff and guardians out: their tokens and refresh tokens stop', async () => {
+      for (const who of [a.teacherLogin, a.guardianLogin]) {
+        await http(h).get('/me/context').set(bearer(who.access)).expect(401);
+        await refresh(who.refresh).expect(401);
+      }
+    });
+
+    it('refuses staff and guardians at sign-in', async () => {
+      for (const who of [a.teacher, a.guardian]) {
+        const again = await login(who.phone);
+        expect(again.tenant).toBeUndefined();
+        await http(h)
+          .post('/auth/switch-tenant')
+          .set(bearer(again.access))
+          .send({ tenantId: a.id })
+          .expect(403);
+        const memberships = (
+          await http(h).get('/auth/memberships').set(bearer(again.access)).expect(200)
+        ).body as { tenant: { id: string }; selectable: boolean }[];
+        expect(memberships.find((m) => m.tenant.id === a.id)?.selectable).toBe(false);
+      }
+    });
+
+    it('keeps the owner in, read-only: reads pass, writes are refused, the export is allowed', async () => {
+      const token = a.ownerLogin.access;
+      const context = (await http(h).get('/me/context').set(bearer(token)).expect(200))
+        .body as MeContext;
+      expect(context.readOnly).toBe(true);
+      expect(
+        ((await http(h).get('/me/exit-notice').set(bearer(token)).expect(200)).body as ExitNotice)
+          .exit,
+      ).toMatchObject({ readOnly: true, accessEndsOn: '2027-03-02' });
+      await http(h).get('/students').set(bearer(token)).expect(200);
+      const write = await http(h)
+        .post('/students')
+        .set(bearer(token))
+        .send({ nameEn: 'New Student' })
+        .expect(403);
+      expect(write.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
+      await http(h)
+        .put('/settings/appearance')
+        .set(bearer(token))
+        .send({ preset: null, accent: null })
+        .expect(403);
+      await http(h)
+        .post('/institute/exports')
+        .set(bearer(token))
+        .send({ password: PASSWORD })
+        .expect(202);
+      // A password sign-in still works for the owner (and only for the owner).
+      const pw = await http(h)
+        .post('/auth/login')
+        .set('X-Forwarded-For', randomIp())
+        .send({ identifier: a.owner.phone, password: PASSWORD, client: 'mobile' })
+        .expect(200);
+      expect((pw.body as AuthResponse).tenant?.id).toBe(a.id);
+      await refresh(a.ownerLogin.refresh).expect(200);
+    });
+
+    it('unlinked the devices and switched the payment gateway off, audited', async () => {
+      const [device, account, sms, audit] = await withTenant(h.prisma, a.id, (tx) =>
+        Promise.all([
+          tx.attendanceDevice.findUniqueOrThrow({ where: { id: a.deviceId } }),
+          tx.paymentGatewayAccount.findUniqueOrThrow({ where: { id: accountId } }),
+          tx.smsLog.findUniqueOrThrow({ where: { id: smsLogId } }),
+          tx.auditLog.findMany({
+            where: { entity: { in: ['attendance_device', 'payment_gateway_account', 'tenant'] } },
+          }),
+        ]),
+      );
+      expect(device.isActive).toBe(false);
+      expect(account.enabled).toBe(false);
+      expect(sms.status).toBe('CANCELLED');
+      // The move's own entries (each names the exit; the account's earlier saves are not counted).
+      const moved = audit.filter((r) => (r.newValues as { exit?: boolean } | null)?.exit === true);
+      expect(moved.map((r) => `${r.entity}:${r.entityId}`).sort()).toEqual(
+        [
+          `attendance_device:${a.deviceId}`,
+          `payment_gateway_account:${accountId}`,
+          `tenant:${a.id}`,
+        ].sort(),
+      );
+      expect(moved.every((r) => r.actorUserId === null)).toBe(true);
+      const tenantRow = moved.find((r) => r.entity === 'tenant')!;
+      expect(tenantRow.newValues).toMatchObject({
+        status: 'ARCHIVED',
+        sessionsRevoked: 2,
+        devicesUnlinked: 1,
+        gatewayAccountsOff: 1,
+        smsCancelled: 1,
+      });
+    });
+
+    it('dropped its queued jobs, but not its export', async () => {
+      const queue = (name: string) => h.app.get<Queue>(getQueueToken(name));
+      expect(await queue(SMS_QUEUE).getJob(jobs.sms.id!)).toBeUndefined();
+      expect(await queue(FEES_QUEUE).getJob(jobs.fees.id!)).toBeUndefined();
+      expect(await queue(EXPORTS_QUEUE).getJob(jobs.exports.id!)).toBeDefined();
+    });
+
+    it('runs no job for it: the job runner refuses, and every worker skips it', async () => {
+      const runner = h.app.get(TenantJobRunner);
+      let ran = false;
+      await expect(runner.run(a.id, async () => void (ran = true))).rejects.toBeInstanceOf(
+        InstituteClosedError,
+      );
+      expect(ran).toBe(false);
+      await runner.run(a.id, async () => void (ran = true), { allowClosed: true });
+      expect(ran).toBe(true);
+
+      const attempted = new Set<string>();
+      const executed = new Set<string>();
+      const original = runner.run.bind(runner);
+      const spy = vi.spyOn(runner, 'run').mockImplementation((tenantId, fn, opts) => {
+        attempted.add(tenantId);
+        return original(
+          tenantId,
+          async () => {
+            executed.add(tenantId);
+            return fn();
+          },
+          opts,
+        );
+      });
+      const job = (name: string, data: Record<string, unknown>) =>
+        ({
+          id: randomUUID(),
+          name,
+          data: { tenantId: a.id, ...data },
+          opts: { attempts: 1 },
+          attemptsMade: 0,
+          updateData: async () => undefined,
+        }) as unknown as Job;
+      const actor = { actorUserId: a.owner.userId };
+      const workers: [string, () => Promise<unknown>][] = [
+        ['sms', () => h.app.get(SmsProcessor).process(job('tenant', { smsLogId }))],
+        [
+          'imports',
+          () => h.app.get(StudentImportProcessor).process(job('run', { importId: randomUUID() })),
+        ],
+        ['fees', () => h.app.get(FeeDuesProcessor).process(job(GENERATE_TENANT_JOB, actor))],
+        ['devices', () => h.app.get(DevicesProcessor).process(job(PROCESS_PUNCHES_JOB, {}))],
+        [
+          'exams',
+          () =>
+            h.app.get(ResultSmsProcessor).process(
+              job(SEND_RESULT_SMS_JOB, {
+                ...actor,
+                runId: randomUUID(),
+                examClassId: randomUUID(),
+                version: 1,
+              }),
+            ),
+        ],
+        [
+          'notices',
+          () =>
+            h.app
+              .get(NoticesProcessor)
+              .process(job(BROADCAST_SEND_JOB, { broadcastId: randomUUID() })),
+        ],
+        [
+          'payments',
+          () => h.app.get(PaymentsProcessor).process(job(CONFIRM_JOB, { intentId: randomUUID() })),
+        ],
+        [
+          'promotions',
+          () =>
+            h.app
+              .get(PromotionProcessor)
+              .process(job(PROMOTION_APPLY_JOB, { ...actor, runId: randomUUID() })),
+        ],
+        [
+          'admission-sms',
+          () =>
+            h.app
+              .get(AdmissionSmsProcessor)
+              .process(
+                job(ADMISSION_OTP_JOB, { phone: a.guardian.phone, code: '123456', locale: 'bn' }),
+              ),
+        ],
+        [
+          'admission',
+          () =>
+            h.app.get(AdmissionApprovalProcessor).process(
+              job(BULK_APPROVE_JOB, {
+                ...actor,
+                cycleClassId: randomUUID(),
+                sectionId: null,
+              }),
+            ),
+        ],
+        [
+          'admission-results',
+          () =>
+            h.app.get(AdmissionResultSmsProcessor).process(
+              job(SEND_ADMISSION_RESULT_SMS_JOB, {
+                ...actor,
+                runId: randomUUID(),
+                cycleClassId: randomUUID(),
+                version: 1,
+              }),
+            ),
+        ],
+      ];
+      try {
+        for (const [queue, work] of workers) {
+          attempted.clear();
+          executed.clear();
+          const error = await work().then(
+            () => null,
+            (e: unknown) => e,
+          );
+          // Refused (unrecoverable), or caught by the worker itself: never run, never retried.
+          if (error) expect(error, queue).toBeInstanceOf(InstituteClosedError);
+          expect(attempted.has(a.id), `${queue}: the worker tried the institute`).toBe(true);
+          expect(executed.has(a.id), `${queue}: nothing ran for it`).toBe(false);
+        }
+        // The export is what is left: its job runs (here: an export that does not exist).
+        attempted.clear();
+        executed.clear();
+        await h.app.get(InstituteExportProcessor).run({ tenantId: a.id, exportId: randomUUID() });
+        expect(executed.has(a.id)).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+      // Nothing was sent to its phones meanwhile.
+      expect(h.sms.sentTo(a.guardian.phone).filter((m) => m.includes('notice'))).toEqual([]);
+    });
+
+    it('a cancel returns it to ACTIVE; staff sign in again; devices and gateway stay off', async () => {
+      await p()
+        .post(`/platform/institutes/${a.id}/exits/cancel`)
+        .send({ reason: 'The school stays after all' })
+        .expect(200);
+      expect(await statusOf(a.id)).toBe('ACTIVE');
+      const again = await login(a.teacher.phone);
+      expect(again.tenant?.id).toBe(a.id);
+      await http(h).get('/me/context').set(bearer(again.access)).expect(200);
+      const [device, account] = await withTenant(h.prisma, a.id, (tx) =>
+        Promise.all([
+          tx.attendanceDevice.findUniqueOrThrow({ where: { id: a.deviceId } }),
+          tx.paymentGatewayAccount.findUniqueOrThrow({ where: { id: accountId } }),
+        ]),
+      );
+      expect(device.isActive).toBe(false);
+      expect(account.enabled).toBe(false);
+    });
+  });
+
+  it('is never late: a sign-in on the day makes the institute read-only first', async () => {
+    clock.set('2027-03-05T04:00:00.000Z');
+    const b = await school();
+    await recordExit(b, addDays(today(), 1));
+    clock.set(new Date(clock.now().getTime() + DAY));
+    // No sweep has run: the teacher's sign-in moves it, and is refused.
+    const teacher = await login(b.teacher.phone);
+    expect(teacher.tenant).toBeUndefined();
+    expect(await statusOf(b.id)).toBe('ARCHIVED');
+    await http(h).get('/me/context').set(bearer(b.teacherLogin.access)).expect(401);
+    // The owner's refresh keeps the institute (read-only).
+    const owner = (await refresh(b.ownerLogin.refresh).expect(200)).body as AuthResponse;
+    expect(owner.tenant?.id).toBe(b.id);
+  });
+
+  it('a refresh on the day makes it read-only too, and signs the refreshing teacher out', async () => {
+    clock.set('2027-03-08T04:00:00.000Z');
+    const c = await school();
+    await recordExit(c, addDays(today(), 1));
+    clock.set(new Date(clock.now().getTime() + DAY));
+    await refresh(c.teacherLogin.refresh).expect(401);
+    expect(await statusOf(c.id)).toBe('ARCHIVED');
+  });
+
+  it('an exit whose access ends today makes the institute read-only at once', async () => {
+    clock.set('2027-03-12T04:00:00.000Z');
+    const d = await school();
+    await recordExit(d, today());
+    expect(await statusOf(d.id)).toBe('ARCHIVED');
+    await http(h).get('/me/context').set(bearer(d.teacherLogin.access)).expect(401);
+    await http(h).get('/me/context').set(bearer(d.ownerLogin.access)).expect(200);
+  });
+});
