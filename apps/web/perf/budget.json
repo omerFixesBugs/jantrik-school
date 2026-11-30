@@ -7,6 +7,8 @@
     "/attendance": 294,
     "/fees": 291,
     "/exams/[id]/sheet": 301,
-    "/login": 246
+    "/login": 246,
+    "/v": 246,
+    "/v/[code]": 246
   }
 }

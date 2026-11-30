@@ -27,6 +27,8 @@ import {
   EXPIRE_PUNCHES_JOB,
 } from '../../src/devices/devices.constants.js';
 import { DevicesModule } from '../../src/devices/devices.module.js';
+import { DocumentCodes } from '../../src/documents/document-codes.js';
+import { DonationsModule } from '../../src/donations/donations.module.js';
 import { ExamsModule } from '../../src/exams/exams.module.js';
 import { EXPORT_SWEEP_JOB, EXPORTS_QUEUE } from '../../src/exports/export-files.js';
 import { FeesModule } from '../../src/fees/fees.module.js';
@@ -57,16 +59,26 @@ export interface Harness {
  * can reach the real one. Tests may change the object's fields later (app.get(PAYMENTS_CONFIG)).
  */
 export async function createHarness(
-  opts: { clock?: Clock; payments?: Partial<PaymentsConfig> } = {},
+  opts: {
+    clock?: Clock;
+    payments?: Partial<PaymentsConfig>;
+    /** Another DOCUMENT_CODE_KEY (a second instance after the key changed, P9a). */
+    documentCodeKey?: string;
+  } = {},
 ): Promise<Harness> {
   const builder = Test.createTestingModule({
     // AttendanceModule, DevicesModule, FeesModule and ExamsModule again so TestController can
     // inject their exported services (same instances).
-    imports: [AppModule, AttendanceModule, DevicesModule, FeesModule, ExamsModule],
+    imports: [AppModule, AttendanceModule, DevicesModule, FeesModule, ExamsModule, DonationsModule],
     controllers: [TestController],
   });
   // Tests that need to control time pass a FakeClock (test/support/clock.ts).
   if (opts.clock) builder.overrideProvider(Clock).useValue(opts.clock);
+  if (opts.documentCodeKey) {
+    builder
+      .overrideProvider(DocumentCodes)
+      .useValue(new DocumentCodes(opts.documentCodeKey, 'http://localhost:3000'));
+  }
   if (opts.payments) {
     const payments: PaymentsConfig = {
       apiPublicUrl: null,
@@ -150,12 +162,17 @@ export const yearRange = (year: number) => ({
 
 export async function createTenant(
   h: Pick<Harness, 'prisma'> & Partial<Pick<Harness, 'clock'>>,
-  opts: { status?: TenantStatus; modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS')[] } = {},
+  opts: {
+    status?: TenantStatus;
+    modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'HIFZ' | 'DONATIONS' | 'BOARDING')[];
+    /** An `institute_types.key` (template data); NCTB_SCHOOL_BN by default. */
+    instituteTypeKey?: string;
+  } = {},
 ) {
   return provisionTenant(h.prisma, {
     slug: `t-${Math.random().toString(36).slice(2, 10)}`,
     name: 'Test Institute',
-    instituteTypeKey: 'NCTB_SCHOOL_BN',
+    instituteTypeKey: opts.instituteTypeKey ?? 'NCTB_SCHOOL_BN',
     status: opts.status ?? 'ACTIVE',
     modules: opts.modules ?? [],
     academicYear: yearRange(testYear(h)),

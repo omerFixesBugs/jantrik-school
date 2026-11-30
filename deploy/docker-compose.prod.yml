@@ -41,6 +41,8 @@ x-api-env: &api-env
   # Online fee payments (docs/payments.md): the key of the institutes' SSLCommerz credentials, and
   # the API's own address, the base of the return and IPN addresses SSLCommerz is given.
   PAYMENT_CREDENTIALS_KEY: ${PAYMENT_CREDENTIALS_KEY:?}
+  # Issued documents (docs/documents.md): derives each document's verification code (the QR).
+  DOCUMENT_CODE_KEY: ${DOCUMENT_CODE_KEY:?}
   API_PUBLIC_URL: https://${API_DOMAIN:?}
   # An institute's full data export (docs/exit.md): the worker writes it to the export volume,
   # encrypted with this key; the API serves it to the owner from there.

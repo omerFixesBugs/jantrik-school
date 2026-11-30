@@ -1,0 +1,35 @@
+{
+  "verify": {
+    "title": "Check a document",
+    "intro": "Scan the QR code on a student ID card or certificate, or type the code printed under it.",
+    "codeLabel": "Verification code",
+    "codeHint": "26 letters and digits, as printed under the QR code. Spaces and dashes do not matter.",
+    "check": "Check",
+    "badCode": "This is not a verification code. Check what you typed.",
+    "checking": "Checking…",
+    "valid": "Valid",
+    "validNote": "This document is genuine and still valid.",
+    "revoked": "Not valid",
+    "revokedNote": "This document was cancelled or is no longer valid. Ask the institute.",
+    "notFound": "No document has this code",
+    "notFoundNote": "Check the code, or ask the institute that issued the paper.",
+    "limited": "Too many checks from this connection. Try again later.",
+    "network": "Could not reach the server. Check the connection and try again.",
+    "retry": "Try again",
+    "institute": "Institute",
+    "kindLabel": "Document",
+    "serial": "Serial number",
+    "student": "Student",
+    "classAtIssue": "Class when issued",
+    "issuedOn": "Issued on",
+    "compare": "Check that the name and class match the paper in your hand.",
+    "another": "Check another code",
+    "kind": {
+      "ID_CARD": "Student ID card",
+      "TC": "Transfer certificate",
+      "TESTIMONIAL": "Testimonial",
+      "MARKSHEET": "Marksheet"
+    },
+    "footer": "Verified by Jantrik School. The institute's name is the one registered with Jantrik."
+  }
+}

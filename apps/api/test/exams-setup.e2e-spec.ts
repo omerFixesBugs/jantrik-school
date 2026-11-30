@@ -432,12 +432,17 @@ describe('exams setup (OWNER/ADMIN)', () => {
         gpaRounding: 'TRUNCATE',
         compulsoryFailZero: true,
       });
+      // GPA bands have no display names (a Befaq division's have: madrasa pack 1a).
       expect(scheme.bands[0]).toEqual({
         minPercent: 80,
         maxPercent: 100,
         letter: 'A+',
         gradePoint: 5,
+        nameBn: null,
+        nameEn: null,
+        nameAr: null,
       });
+      expect(scheme.defaultResultMode).toBeNull();
       const rules = {
         roundingMode: 'ROUND_HALF_UP',
         gpaMax: 5,

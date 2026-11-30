@@ -162,9 +162,16 @@ describe('document fields', () => {
     expect(fieldsForKind('TC')).not.toContain('document.valid_until');
   });
 
-  it('reserves P9 prefixes: no tc, board, exam or seat field exists yet', () => {
-    expect([...DOCUMENT_FIELDS.keys()].filter((k) => /^(tc|board|exam|seat)\./.test(k))).toEqual(
-      [],
-    );
+  it('reserves the P9 prefixes still to come: no exam or seat field exists yet', () => {
+    expect([...DOCUMENT_FIELDS.keys()].filter((k) => /^(exam|seat)\./.test(k))).toEqual([]);
+  });
+
+  it('TC fields only on a TC, board fields only on a testimonial (sprint 1 P9b)', () => {
+    expect(fieldAllowed('TC', 'tc.left_on')).toBe(true);
+    expect(fieldAllowed('TESTIMONIAL', 'tc.left_on')).toBe(false);
+    expect(fieldAllowed('ID_CARD', 'tc.dues_note')).toBe(false);
+    expect(fieldAllowed('TESTIMONIAL', 'board.gpa')).toBe(true);
+    expect(fieldAllowed('TC', 'board.gpa')).toBe(false);
+    expect(fieldAllowed('MARKSHEET', 'board.roll')).toBe(false);
   });
 });

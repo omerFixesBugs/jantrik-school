@@ -58,6 +58,9 @@ export const ROUTE_MESSAGES = {
     'fees.guardian.submissions.status',
     'fees.guardian.summary',
     'guardian',
+    'hifz.common',
+    'hifz.dashboard',
+    'hifz.guardian',
     'notices.board',
     'notices.broadcasts.dashboard',
     'reports',
@@ -66,7 +69,13 @@ export const ROUTE_MESSAGES = {
 
   students: ['students'],
   studentNew: ['admission', 'setup'],
-  studentProfile: ['admission', 'profile', 'setup'],
+  studentProfile: [
+    'admission',
+    'documents.common.errors',
+    'documents.register',
+    'profile',
+    'setup',
+  ],
   studentImport: ['import', 'setup'],
 
   attendance: ['attendance', 'reports'],
@@ -116,13 +125,45 @@ export const ROUTE_MESSAGES = {
     'exams.print',
     'fees.common',
     'fees.guardian',
+    'hifz.common',
+    'hifz.guardian',
+    'hifz.report',
+    'setup',
+  ],
+
+  /** The Hifz tracker (madrasa pack 1b): the ustad's day, a student's paras, the overview. */
+  hifz: ['hifz', 'setup'],
+
+  /**
+   * Donations (madrasa pack 2a): funds, receipts, statements, the closing; the fee screens' money
+   * field, reason dialog and kit are reused.
+   */
+  donations: [
+    'donations',
+    'fees.common.money',
+    'fees.common.period',
+    'fees.counter.actions',
+    'fees.counter.search',
+    'setup',
+  ],
+
+  /**
+   * Boarding (madrasa pack 2b): rooms and seats, meals and the kitchen, setup, one boarder (its
+   * fee dues with the fee screens' period and status words).
+   */
+  boarding: [
+    'boarding',
+    'fees.common.money',
+    'fees.common.period',
+    'fees.common.status',
+    'fees.counter.search',
     'setup',
   ],
 
   /** The person's own account (the password page). */
   account: ['account'],
 
-  setup: ['appearance', 'instituteExport', 'setup'],
+  setup: ['appearance', 'calendarSettings', 'instituteExport', 'setup'],
   /** The new-year wizard and a promotion run (P5). */
   newYear: ['promotion'],
   setupWelcome: ['attendanceSettings', 'dashboard', 'onboarding', 'staff'],
@@ -144,8 +185,10 @@ export const ROUTE_MESSAGES = {
   notices: ['notices.board', 'setup'],
   noticesManage: ['notices.manage'],
   broadcasts: ['notices.broadcasts', 'setup'],
-  /** Document templates and ID card printing (sprint 1 P8). */
+  /** Document templates and ID card printing (sprint 1 P8), the register (P9a). */
   documents: ['documents', 'setup'],
+  /** The public document verification page (sprint 1 P9a): no login, no app shell. */
+  verify: ['documents.verify'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RouteArea = keyof typeof ROUTE_MESSAGES;

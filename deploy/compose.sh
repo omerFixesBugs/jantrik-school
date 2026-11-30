@@ -93,7 +93,7 @@ while IFS= read -r line || [ -n "$line" ]; do
       passwords="$passwords$value
 "
       ;;
-    JWT_ACCESS_SECRET | OTP_PEPPER | PLATFORM_TOTP_KEY | PAYMENT_CREDENTIALS_KEY | EXPORT_FILES_KEY)
+    JWT_ACCESS_SECRET | OTP_PEPPER | PLATFORM_TOTP_KEY | PAYMENT_CREDENTIALS_KEY | DOCUMENT_CODE_KEY | EXPORT_FILES_KEY)
       if is_example "$value"; then add "$key is an example value"; fi
       ;;
   esac

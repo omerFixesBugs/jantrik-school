@@ -13,6 +13,7 @@ import type {
   DocumentStudent,
 } from './data.js';
 import type { Layout, Sheet } from './layout.js';
+import type { IdCardElsewhere, IdCardPrintStudent, IdCardVersionLayouts } from './register-api.js';
 import type { DocumentKind, DocumentOrientation, DocumentPage } from './pages.js';
 
 /** The most students one print holds (decision P8-J); a bigger section prints in parts. */
@@ -149,11 +150,18 @@ export interface PrintTemplate {
   back: Layout | null;
 }
 
-/** POST /documents/id-cards/print-data: up to 100 students in roll order. */
+/**
+ * POST /documents/id-cards/print-data: up to 100 students in roll order. A student with a live card
+ * (P9a) carries it: its snapshot, serial and QR address; it prints with the layout of the version
+ * it was issued with (`versions` holds the older ones). Live cards issued with another design are
+ * left out (`elsewhere`).
+ */
 export interface IdCardPrintData {
   template: PrintTemplate;
   common: DocumentCommon;
-  students: DocumentPerson[];
+  students: IdCardPrintStudent[];
+  versions: IdCardVersionLayouts;
+  elsewhere: IdCardElsewhere[];
   /** A section's whole size, its part (from 1) and how many parts it has (100 each). */
   total: number;
   part: number;

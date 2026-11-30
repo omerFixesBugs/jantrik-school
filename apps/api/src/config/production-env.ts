@@ -208,6 +208,9 @@ export interface ApiProductionEnv {
   OTP_PEPPER: string;
   PLATFORM_TOTP_KEY?: string | undefined;
   PAYMENT_CREDENTIALS_KEY?: string | undefined;
+  DOCUMENT_CODE_KEY?: string | undefined;
+  /** The web app's address: printed on every issued document's QR (sprint 1 P9a). */
+  WEB_PUBLIC_URL?: string | undefined;
   EXPORT_FILES_KEY?: string | undefined;
   /** Normalised by env.ts (an origin when it is one). */
   API_PUBLIC_URL?: string | undefined;
@@ -225,6 +228,7 @@ const SECRETS = [
   'OTP_PEPPER',
   'PLATFORM_TOTP_KEY',
   'PAYMENT_CREDENTIALS_KEY',
+  'DOCUMENT_CODE_KEY',
   'EXPORT_FILES_KEY',
 ] as const;
 
@@ -294,6 +298,17 @@ export function apiProductionProblems(env: ApiProductionEnv): EnvProblem[] {
       );
     }
   }
+  if (env.WEB_PUBLIC_URL !== undefined) {
+    // Every issued document's QR holds WEB_PUBLIC_URL/v/<code>, for as long as the paper is kept
+    // (sprint 1 P9a, review of #56, 2): only the web app's own https origin.
+    const why = unsafeOrigin(env.WEB_PUBLIC_URL);
+    if (why) {
+      add(
+        'WEB_PUBLIC_URL',
+        `WEB_PUBLIC_URL must be the web app's own https address (https://app.<domain>, no path, query or fragment): it is printed on every document's QR; it is ${why}`,
+      );
+    }
+  }
   const secrets = SECRETS.filter((key) => env[key] !== undefined);
   for (const key of secrets) {
     if (isPlaceholderSecret(env[key]!)) {
@@ -341,6 +356,7 @@ export const API_ONLY_SECRETS = [
   'OTP_PEPPER',
   'PLATFORM_TOTP_KEY',
   'PAYMENT_CREDENTIALS_KEY',
+  'DOCUMENT_CODE_KEY',
   'EXPORT_FILES_KEY',
 ] as const;
 

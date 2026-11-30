@@ -2,6 +2,7 @@
 
 import {
   LAYOUT_LIMITS,
+  groupVerifyCode,
   pageSize,
   resolveText,
   type DocumentData,
@@ -17,6 +18,7 @@ import {
 import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { fitSize } from '@/lib/documents/fit';
 import { isObjectUrl } from '@/lib/documents/print-assets';
+import { QrCodeSvg } from './qr-code';
 
 // The document renderer (sprint 1 P8, review focus 1). A side is drawn from validated data only:
 // every element an absolutely placed box with numeric styles (millimetres, points) built here,
@@ -59,6 +61,8 @@ export interface DocumentSideProps {
   fontsReady?: boolean;
   /** Called after fitting with whether any text still does not fit. */
   onFit?: (overflowing: boolean) => void;
+  /** The verification QR's address (an issued document, P9a); without it the box stays empty. */
+  qr?: string | null;
   className?: string;
   testId?: string;
 }
@@ -74,6 +78,7 @@ export function DocumentSide({
   images,
   fontsReady = false,
   onFit,
+  qr = null,
   className,
   testId,
 }: DocumentSideProps) {
@@ -133,6 +138,7 @@ export function DocumentSide({
           data={data}
           locale={locale}
           images={images}
+          qr={qr}
         />
       ))}
     </div>
@@ -173,6 +179,7 @@ function Element({
   data,
   locale,
   images,
+  qr,
 }: {
   element: LayoutElement;
   z: number;
@@ -180,6 +187,7 @@ function Element({
   data: DocumentData;
   locale: UiLocale;
   images: SideImages;
+  qr: string | null;
 }) {
   const style: CSSProperties = {
     position: 'absolute',
@@ -230,9 +238,40 @@ function Element({
         </div>
       );
     }
-    case 'qr':
-      // P9 draws the verification QR here (decision P8-A); until then the box prints empty.
-      return <div data-doc-qr="" className="doc-placeholder" style={style} />;
+    case 'qr': {
+      // An issued document's verification QR (P9a), drawn from its module matrix; a document not
+      // issued yet prints the box empty (decision P8-A). With showCode, the code in groups of four
+      // on one line under it (P9-R).
+      if (!qr) return <div data-doc-qr="" className="doc-placeholder" style={style} />;
+      const code = e.showCode ? data.document.verifyCode : null;
+      const side = code ? Math.min(e.w, e.h - 40) : Math.min(e.w, e.h);
+      return (
+        <div
+          data-doc-qr={qr}
+          style={{ ...style, display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+        >
+          <div style={{ width: mm(side), height: mm(side) }}>
+            <QrCodeSvg value={qr} />
+          </div>
+          {code && (
+            <span
+              data-doc-qr-code=""
+              style={{
+                display: 'block',
+                fontFamily: FONT_STACK.latin,
+                fontSize: '5.5pt',
+                lineHeight: 1,
+                marginTop: '0.6mm',
+                whiteSpace: 'nowrap',
+                letterSpacing: '0.02em',
+              }}
+            >
+              {groupVerifyCode(code)}
+            </span>
+          )}
+        </div>
+      );
+    }
     case 'rect':
       return (
         <div

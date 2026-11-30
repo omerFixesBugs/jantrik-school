@@ -232,8 +232,9 @@ the script on its first start (an empty volume) with the passwords from the sett
   security applies to it), `jantrik_app` (the API), `jantrik_platform_app` (the API's platform
   module), `jantrik_ingest_app` (the receiver), `jantrik_login_app` (the password login only:
   the one role that may look up a password hash), and the function owners `jantrik_auth`,
-  `jantrik_search`, `jantrik_platform`, `jantrik_ingest`, `jantrik_admission` and
-  `jantrik_payments` (no login; the owner may `SET ROLE` to them but never inherits them), exactly
+  `jantrik_search`, `jantrik_platform`, `jantrik_ingest`, `jantrik_admission`,
+  `jantrik_payments` and `jantrik_verify` (no login; the owner may `SET ROLE` to them but never
+  inherits them), exactly
   as `docker/postgres/init/01-roles.sh` does for development ([database.md](database.md) →
   Database roles);
 - creates the production database only (`POSTGRES_DB_NAME`, default `jantrik`), owned by
@@ -359,6 +360,24 @@ settings file: `EXPORT_FILES_KEY` (`openssl rand -base64 48 | tr -d '\n'`, diffe
 other secrets). The compose file refuses to start without it and creates the new volume
 `exports` itself (the API image makes its mount point, owned by the app's user: rebuild the
 images). No new role; its migration runs with `migrate` as usual.
+
+**Upgrading to the issued documents register and QR verification (sprint 1 P9a) needs a new role
+and a new secret first:**
+
+1. Run `deploy/postgres/create-roles.sh` again after the checkout and before `migrate` (it creates
+   `jantrik_verify`, the owner of the public verification's one function; the migration
+   `20261129150100_document_verify_access` stops with a clear message until the role exists). By
+   hand on an existing Postgres, as the superuser:
+   `CREATE ROLE jantrik_verify NOLOGIN NOSUPERUSER NOBYPASSRLS; GRANT jantrik_verify TO
+jantrik_owner WITH INHERIT FALSE, SET TRUE;`
+2. Add `DOCUMENT_CODE_KEY` to the settings file (`openssl rand -base64 48 | tr -d '\n'`, different
+   from the other secrets). The compose file and the API refuse to start without it. **Back it up
+   with the settings file:** if it is lost or changed, verification keeps working (only the codes'
+   hashes are stored) but documents issued before cannot be printed again (409
+   `CODE_KEY_CHANGED`) and need a reissue (a new serial and QR).
+3. `WEB_PUBLIC_URL` is now printed in every document's QR (`WEB_PUBLIC_URL/v/<code>`): **it must
+   stay valid for as long as the papers do** (a TC is kept for decades). If the web address ever
+   moves, keep the old domain answering with a permanent redirect of `/v/*` to the new one.
 
 **Upgrading to guardians paying online (sprint 1 P7a2) needs a new role first:** run
 `deploy/postgres/create-roles.sh` again after the checkout and before `migrate` (it creates

@@ -54,6 +54,11 @@ GRANT jantrik_admission TO jantrik_owner WITH INHERIT FALSE, SET TRUE;
 -- rules as jantrik_auth; jantrik_app may run the function but is NOT a member of this role.
 CREATE ROLE jantrik_payments NOLOGIN NOSUPERUSER NOBYPASSRLS;
 GRANT jantrik_payments TO jantrik_owner WITH INHERIT FALSE, SET TRUE;
+-- Owns document_verify, the one function behind the public document verification page (sprint 1
+-- P9a): one register row by the hash of its code, the S32 fields only. Same rules as jantrik_auth;
+-- jantrik_app may run the function but is NOT a member of this role.
+CREATE ROLE jantrik_verify NOLOGIN NOSUPERUSER NOBYPASSRLS;
+GRANT jantrik_verify TO jantrik_owner WITH INHERIT FALSE, SET TRUE;
 
 -- Runtime role of the device receiver only (DATABASE_INGEST_URL). It may run the ingest_*
 -- functions and nothing else: no table grants and NOT a member of jantrik_app, so a device

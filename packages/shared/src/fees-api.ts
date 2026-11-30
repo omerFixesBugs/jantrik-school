@@ -12,6 +12,7 @@ import {
   FEE_FINE_TYPES,
   FEE_FREQUENCIES,
   FEE_COLLECTION_GROUPS,
+  FEE_HEAD_AUDIENCES,
   FEE_HEAD_KINDS,
   FEE_MOBILE_ACCOUNT_KINDS,
   FEE_MOBILE_METHODS,
@@ -22,6 +23,7 @@ import {
   type FeeConcessionCategory,
   type FeeFineType,
   type FeeFrequency,
+  type FeeHeadAudience,
   type FeeHeadKind,
   type FeeMobileMethod,
   type FeePaymentChannel,
@@ -101,6 +103,10 @@ export interface FeeHeadShape {
   dueDay: number | null;
   oneTimeFrom: IsoDate | null;
   fine: { type: FeeFineType; amountPaisa: number; capPaisa: number | null };
+  /** Who it charges (madrasa pack 2b); missing = ALL. */
+  audience?: FeeHeadAudience;
+  /** MEAL_PLAN only: the plan. */
+  mealPlanId?: string | null;
 }
 
 /**
@@ -123,6 +129,11 @@ export function normalizeFeeHead<T extends FeeHeadShape>(head: T): { head: T; pr
   };
   const problems: string[] = [];
   if (out.frequency === 'MONTHLY' && out.dueDay === null) problems.push('dueDay');
+  // Boarding and meal heads are monthly only (MB-14), and a meal head names its plan.
+  const audience = out.audience ?? 'ALL';
+  if (audience !== 'ALL' && out.frequency !== 'MONTHLY') problems.push('frequency');
+  if (audience === 'MEAL_PLAN' && !out.mealPlanId) problems.push('mealPlanId');
+  if (audience !== 'MEAL_PLAN' && out.mealPlanId) problems.push('mealPlanId');
   if (fine.type !== 'NONE' && fine.amountPaisa < 1) problems.push('fine.amountPaisa');
   if (fine.type === 'PER_DAY' && (fine.capPaisa === null || fine.capPaisa < fine.amountPaisa)) {
     problems.push('fine.capPaisa');
@@ -140,6 +151,12 @@ export const createFeeHeadSchema = z
     fine: feeFineRuleSchema.default({ type: 'NONE', amountPaisa: 0, capPaisa: null }),
     siblingEligible: feeHeadFields.siblingEligible.default(false),
     sortOrder: feeHeadFields.sortOrder.default(0),
+    /**
+     * Who the head charges (madrasa pack 2b): ALL (default), BOARDERS or MEAL_PLAN (with its
+     * plan). Fixed once created (MB-12): the update schema has neither field.
+     */
+    audience: z.enum(FEE_HEAD_AUDIENCES).default('ALL'),
+    mealPlanId: z.uuid().nullable().default(null),
   })
   .superRefine((head, ctx) => {
     for (const path of normalizeFeeHead(head).problems) {
@@ -170,6 +187,10 @@ export interface FeeHeadView {
   siblingEligible: boolean;
   isActive: boolean;
   sortOrder: number;
+  /** Who it charges (madrasa pack 2b): ALL, BOARDERS or MEAL_PLAN. Never changes (MB-12). */
+  audience: FeeHeadAudience;
+  /** MEAL_PLAN: the plan (its names for the setup list). */
+  mealPlan: { id: string; nameBn: string; nameEn: string | null } | null;
 }
 
 // ─────────────────────────── Terms ───────────────────────────
@@ -388,7 +409,14 @@ export const recalculateFeeDuesSchema = z.object({
 
 export interface FeeDueView {
   id: string;
-  head: { id: string; nameBn: string; nameEn: string; kind: FeeHeadKind };
+  head: {
+    id: string;
+    nameBn: string;
+    nameEn: string;
+    kind: FeeHeadKind;
+    /** Madrasa pack 2b: a boarding or meal head (BOARDERS, MEAL_PLAN), or ALL. */
+    audience?: FeeHeadAudience;
+  };
   academicYear: { id: string; name: string };
   periodKey: string;
   /** Term dues: the term's names. */

@@ -14,7 +14,8 @@ Choices that are still to be checked against a real marksheet:
 
 Nothing Bangladesh-specific is an `if` in code. It lives in rows the institute can change:
 
-- **Grading scheme** (`grading_schemes`, `grade_bands`): the bands, the percentage rounding
+- **Grading scheme** (`grading_schemes`, `grade_bands`; bands may have display names): the
+  bands, the default result mode of new graded exams, the percentage rounding
   (`rounding_mode`: NONE, ROUND_HALF_UP, CEIL), and the GPA rules: `gpa_max` (5.00),
   `optional_bonus_above` (2.00; NULL means the 4th subject adds nothing), `gpa_decimals` (2),
   `gpa_rounding` (TRUNCATE by default, or ROUND_HALF_UP) and `compulsory_fail_zero` (true). The
@@ -127,8 +128,22 @@ preview shows each student's total and grade. Drafts follow the attendance regis
   `gpa_rounding`, all in integers. A failed 4th subject adds nothing and never fails the student.
   The letter comes from the shown GPA. The GPA without the 4th subject and the total including it
   are kept too.
+- **Percentages** (the total and each result) are cut to two decimals, never rounded up: 399.98
+  of 500 shows 79.99% (decision MP-32).
 - **MARKS mode** (coaching model tests): total, full marks and percentage; no GPA or letter. A
   subject passes when every part with a pass mark is passed.
+- **DIVISION mode** (Befaq-style, madrasa pack 1a; [madrasa.md](madrasa.md)): every subject is
+  graded by the scheme's bands as in GPA mode, but there is no GPA and no 4th subject (every
+  subject counts the same). The student's division is the band of the **percentage of the total**;
+  any failed or absent subject gives the fail band (the band with grade point 0, Rasib) whatever
+  the average, and an incomplete student has none. A band may carry display names (`name_bn`,
+  `name_en`, `name_ar` on `grade_bands`): screens, the CSV, report cards and the SMS show the
+  name in the language (মুমতায / Mumtaz), else the letter. Merit: passed first, then total marks,
+  then roll (GPA keys are ignored). The QAWMI template's bands and the fail rule are defaults to
+  verify against a real Befaq marksheet (decisions MP-5 to MP-10).
+- **The mode a new exam gets:** the exam form gives half-yearly, annual, test and other exams the
+  default scheme's `default_result_mode` (GPA or DIVISION; editable under Exams → Setup →
+  Grading), and class and model tests MARKS. The exam stores its own mode.
 - **Merit** (`meritPositions`): the exam's `merit_order` keys (`GPA`, `GPA_WITHOUT_OPTIONAL`,
   `TOTAL_MARKS`, `PERCENT`, `FEWER_FAILED_SUBJECTS`, `SUBJECT:<id>`, `ROLL`); GPA keys are ignored in
   MARKS mode. Default: passed first, then GPA (or total), then total, then the lower roll. Students
@@ -160,6 +175,13 @@ it FOR UPDATE), then the `exam_classes` row FOR SHARE (publish and unpublish tak
 then the sheet FOR UPDATE. Remarks take the exam (and require it OPEN) and the exam class FOR
 SHARE. See `lockForMarks` in
 [mark-sheet.service.ts](../apps/api/src/exams/marks/mark-sheet.service.ts).
+
+### Published results for documents (sprint 1 P9b)
+
+`ExamDocumentsReader` (`apps/api/src/exams/exam-documents-reader.ts`, exported by `ExamsModule`):
+`publishedExamsOf(studentId, academicYearId)` lists the exams of a year in which the student has
+a result of a class published now, at that class's current published version, in date order (the
+TC wizard's "last exam"). The documents module reads exams only through it.
 
 ## Printouts (browser print / Save as PDF)
 

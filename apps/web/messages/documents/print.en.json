@@ -12,11 +12,19 @@
     "partRange": "{from}–{to}",
     "overflow": "{count} cards have text that does not fit: see the parts outlined in red.",
     "photosFailed": "Some photos could not be fetched; those cards print without them.",
-    "noQr": "The verification QR code does not print yet; its box stays empty.",
     "hundredPercent": "Print at 100% scale (Fit to page off).",
     "empty": "This part has no {student} to print.",
     "testPageText": "Print this page at 100% scale. If the line below is exactly 100 mm and the box exactly one card, the printer's scale is right.",
     "ruler": "100 mm",
-    "cr80Outline": "CR80 card: 85.6 × 54 mm"
+    "cr80Outline": "CR80 card: 85.6 × 54 mm",
+    "qrState": "{issued} cards carry their verification QR; {notIssued} are not issued yet and print with an empty QR box.",
+    "issueMissing": "Issue cards for the {count} without one",
+    "issueAll": "Issue new cards for everyone",
+    "issueAllConfirm": "Issue new cards for all {count}? Their old cards stop being valid.",
+    "issueAllYes": "Yes, issue new cards",
+    "cancel": "Cancel",
+    "issued": "{count} cards issued.",
+    "skipped": "{count} students were left out (not active).",
+    "elsewhere": "{count} cards were issued with another design or version and are not in this print: print them again from the register, or issue new cards."
   }
 }

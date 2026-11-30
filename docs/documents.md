@@ -22,7 +22,7 @@ an orientation, an optional A4 sheet, and one or two sides. A side (`Layout`,
 | ------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `text`  | 1–40 segments, each static text or a field (`{ s }` / `{ f }`); one of four faces; size; colour                             |
 | `image` | `student.photo`, `institute.logo`, `institute.signature`, `institute.seal` or the template's own artwork (`{ asset }`, P8b) |
-| `qr`    | the verification QR (P9 supplies its address per document; until then the box prints empty, P8-A)                           |
+| `qr`    | the verification QR: an issued document's address (P9a); a document not issued yet prints the box empty (P8-A)              |
 | `rect`  | a fill and a stroke                                                                                                         |
 | `line`  | a line across its box (rotate 90° for a vertical one)                                                                       |
 | `block` | `exam_routine`, the admit card's routine (P9 fills it)                                                                      |
@@ -66,7 +66,8 @@ a coaching centre's "কোর্স" and "আইডি"). A field without a val
 | `document`  | issue_date (today), valid_until (the academic year's end, P8-L)                                             | all / ID card                                                            |
 | `document`  | serial, verify_code (P9), duplicate_mark (P9)                                                               | registered kinds / leaving papers, marksheet                             |
 
-`tc.*`, `board.*`, `exam.*` and `seat.*` are P9's and refused until then. `resolveText` turns a
+`tc.*` (TC), `board.*` and `testimonial.*` (testimonial) are P9b's (Transfer certificates,
+Testimonials); `exam.*` and `seat.*` are refused until admit cards and marksheets come. `resolveText` turns a
 text's segments into the printed string, for the print page and the designer's preview alike.
 
 ## Presets per institute type
@@ -90,8 +91,9 @@ type (`apps/api/src/documents/no-type-keys.spec.ts` scans every documents folder
   to", the institute's address and phone, the guardian's phone, the seal, the head's signature
   and title.
 - **The TC and testimonial wordings are drafts (P8-P)**, to be checked with the owner and one real
-  school's papers before release; P9's fields (date and reason of leaving, the board result) are
-  blank lines until then. Each institute edits its own copy.
+  school's papers before release; P9b put its fields (date and reason of leaving, the board
+  result) where the blank lines were (Testimonials → The presets stay drafts). Each institute
+  edits its own copy.
 - Coaching centres get no TC or testimonial; madrasa presets (Sprint 2, M1) are new rows in the
   same file.
 
@@ -182,8 +184,9 @@ sends data, never PDFs.
 - **Shrink to fit (P8-I):** a text with `fit: shrink` takes the largest size on the 0.5 pt grid
   that fits (a binary search), at least 6 pt; still too long, the screen outlines it in red, the print clips it, and the page says how
   many cards have text that does not fit.
-- **The QR box prints empty until P9** (P8-A); the page says so. Cards printed with P8 alone carry
-  no QR, so P8 should reach institutes together with P9.
+- **The QR** (P9a): an issued card prints its QR (and its snapshot, see The register); a student
+  without a live card prints with the QR box empty, and the page counts both. "Issue cards for the
+  N without one" and "Issue new cards for everyone" are on this page.
 - **The test page** (a 100 mm ruler and a CR80 outline) checks the printer's scale. Print at 100 %
   ("Fit to page" off); a card printer needs its driver's CR80 paper. There is no bleed: cards
   butt, so a coloured background to the edge can show a hairline after a slightly off cut (the
@@ -191,6 +194,241 @@ sends data, never PDFs.
 - **Bangla in print:** the faces are the app's own (P8-G: Noto Sans Bengali, Anek Bangla 600,
   Plus Jakarta Sans, Noto Naskh Arabic); Chrome shapes conjuncts and embeds the subset faces in
   "Save as PDF".
+
+## The register (sprint 1 P9a)
+
+Every issued ID card (and, with P9b, transfer certificate, testimonial and marksheet) is one row of
+`issued_documents` ([database.md](database.md) → Documents): its kind, student, the exact template
+version it prints with (P8-B), a gap-free serial, a snapshot of everything printed (`data`), the
+public fields copied at issue (the student's names and class, S32) and the SHA-256 of its
+verification code. Admit cards are printed, never registered (P9-F). Plan and decisions P9-A to
+P9-V: [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md); what was
+decided alone: [decisions-pending.md](decisions-pending.md) → Sprint 1, P9a.
+
+- **Two numbers, two jobs.** The **serial** (`ID-2026-0412`, `TC-2026-0007`, `TM-…`, `MS-…`,
+  `formatDocumentSerial`) is for people: per institute, kind and the calendar year of the issue
+  date, gap-free (`document_serial_counters`, reserved in one statement in the issuing
+  transaction, so a rolled-back issue gives its numbers back), ASCII always. The **verification
+  code** is for the QR: 128 bits, `HMAC-SHA256(DOCUMENT_CODE_KEY, "jantrik/doc-code/v1:" + id)`
+  truncated, as 26 Crockford base32 characters (`code-text.ts`; typed input is normalised: case,
+  spaces, dashes, `O` → `0`, `I`/`L` → `1`). The public page never takes a serial.
+- **The code is never stored, logged, audited or put in Redis or a job.** The row keeps
+  `SHA-256(code bytes)` and `code_key_fp` (8 hex of the key's HMAC fingerprint); the API derives
+  the code again for each print (`DocumentCodes`), so a reprint carries the same QR. A reprint
+  after `DOCUMENT_CODE_KEY` changed is refused (409 `CODE_KEY_CHANGED`: reissue instead);
+  verification never needs the key. A test scans every text, jsonb and bytea column, the audit
+  log, the captured logs and every Redis key and value for the code.
+- **The QR** holds `WEB_PUBLIC_URL/v/<code>` (P9-D), byte mode, ECC M: for a base of up to 40
+  characters at most version 5 (37 × 37 modules). The renderer draws it as an SVG of
+  `QRCode.create`'s module matrix (`components/documents/qr-code.tsx`), with a 2-module quiet zone;
+  with `showCode` the code prints under it in groups of four (P9-R; off on the ID card presets).
+- **Issued means immutable.** `jantrik_app` may only INSERT and UPDATE the printing counters and
+  the one-way revocation (column grants); a revoked row never changes again (the restrictive
+  policy `issued_documents_frozen_when_revoked`); no DELETE. Editing the student, the profile or
+  the template never changes what an issued document shows; images print only while they are the
+  same file they were at issue (P9-J).
+- **Validity is computed, not copied** (P9-I, `state.ts` and the database's `document_validity`,
+  tested to agree): a revoked document is REVOKED; a deactivated student's documents are not
+  valid; a live ID card is valid only while its student is ACTIVE (a leaver's card: not valid,
+  "the student left"); a live TC only once the student has left ("came back" otherwise);
+  testimonials and marksheets stay valid. The register shows VALID, REVOKED or NOT_VALID with why;
+  the public page only VALID or REVOKED.
+
+| Route (CORE, OWNER/ADMIN, P9-B)                                      | Does                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /documents/issued?kind&year&state&q&studentId&page`             | the register, newest first, 50 a page: serial, kind, student, class at issue, issued on and by, state, prints; `q` is a serial (`id-2026-0412`), a student code or part of a name (Bangla digits accepted)                                             |
+| `GET /documents/issued/:id`                                          | the row, its snapshot, its template version, the chain (`reissueOf`, `reissuedAs`)                                                                                                                                                                     |
+| `POST /documents/issued/:id/print`                                   | one more print of exactly what was issued: the version's layout, the snapshot with the serial and code, `verifyUrl`, `duplicate` (after the issue day), which images are `unchanged`; 409 `DOCUMENT_REVOKED`, `DOCUMENT_NOT_VALID`, `CODE_KEY_CHANGED` |
+| `POST /documents/issued/:id/revoke` `{reason, note?}`                | LOST, DAMAGED, WRONG_DATA, CANCELLED or OTHER, a note of at most 500 (REPLACED is a reissue's); 409 `ALREADY_REVOKED` (two at once: one wins)                                                                                                          |
+| `POST /documents/issued/:id/reissue` `{reason, note?}`               | ID cards (P9a): revokes it with the reason and issues a new one from current data (a new serial and code, `reissue_of`); two at once give one new card                                                                                                 |
+| `POST /documents/id-cards/issue` `{templateId, studentIds, replace}` | at most 100: a card for each active student without a live one (`alreadyIssued` otherwise); with `replace`, the live ones are revoked as REPLACED and new ones issued; leavers and deactivated students are `skipped`                                  |
+| `POST /documents/id-cards/print-data` (P8's, extended)               | each student with a live card carries it (`card`: its snapshot, serial, `verifyUrl`, version, unchanged images) and counts a print; `versions` holds older layouts of the template; cards of another design: `elsewhere`                               |
+
+- **Issuing** reserves the serials in one statement, makes each row's id (UUIDv7) and code in the
+  API, inserts the rows and audits each (`issued_document` CREATE: kind, serial, student, template
+  version, reissue of). Revocations and prints are audited too (UPDATE: the reason; the print
+  count); never the code, never the snapshot. The students' rows are locked first, so two issues
+  for one student take turns; the partial unique index (one live ID card and one live TC per
+  student, one live marksheet per student and exam) stands behind it.
+- **The web:** `/documents/register` (filters, search, a side panel with the facts, the chain,
+  Print again, Revoke, Reissue); the ID card print page issues cards for the students without one
+  or new cards for everyone, and prints each issued card with its QR; the student page has a
+  "Documents" card (OWNER/ADMIN).
+
+## Transfer certificates (sprint 1 P9b)
+
+A transfer certificate (ছাড়পত্র, `TC-2026-0007`) is issued to a leaver through the register,
+with its serial and the verification QR, from the institute's TC template (the school presets are
+drafts, P8-P). Plan: [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md),
+Tasks 10–12 and 15; S25, P9-M, P9-N; what was decided alone: [decisions-pending.md](decisions-pending.md)
+→ Sprint 1, P9b. Admit cards and marksheets (Tasks 13 and 14) are not built yet.
+
+- **Who and when.** OWNER and ADMIN (P9-B), module CORE. A student who has left (graduated,
+  transferred, dropped out, inactive) gets one as they are; a student still ACTIVE leaves in the
+  TC's own transaction (the wizard's first step: status, date, reason, through P5's
+  `StudentAdminService.leave`, audited there). A deactivated student gets none (409
+  `DEACTIVATED`). **One live TC per student** (the register's partial unique index, and the
+  student's row lock before it): a second is 409 `TC_EXISTS {serial}`; corrections are a reissue
+  (`POST /documents/tc/:id/reissue`: the live TC is revoked with the reason given, the corrected one
+  gets a new serial and QR, `reissue_of` links them, the dues are checked again).
+- **The transaction, in order:** the student's row `FOR NO KEY UPDATE` (not `FOR UPDATE`: a fee
+  payment holding the fee locks inserts rows pointing at the student, a key-share check that
+  `FOR UPDATE` would block while the TC waits for those fee locks: a deadlock); a live TC; the
+  template (`KIND_MISMATCH`, `TEMPLATE_ARCHIVED`); the leaving rule (ACTIVE without `leaving`: 422
+  `LEAVING_REQUIRED`; a leaver with one: 422 `ALREADY_LEFT`); the dues; the leaving; the issue.
+  **Any refusal rolls back all of it, the leaving included.**
+- **The dues (S25, P9-M)** come from the fees module's own `FeeBalanceReader.owedToday` (the
+  ledger's answer, after generating the student's dues as the ledger does; [fees.md](fees.md) →
+  Transfer certificates). The balance the person saw (`expectedBalancePaisa`, null without FEES)
+  must still be the balance, or 409 `DUES_CHANGED {balancePaisa}` (the wizard shows the dues step
+  again). Above zero a reason of 10–500 characters is required, or 409
+  `TC_DUES_UNPAID {balancePaisa}`. The balance and the reason are kept in the snapshot; the audit
+  row (`issued_document` CREATE) adds `duesOverridden` and `balancePaisa` (never the reason's text,
+  never the code). Without FEES there is no check and no claim.
+- **What it records** (the snapshot's `tc`): the leaving date, status and reason, conduct, last
+  class (prefilled with the last enrolment's class in the template's language), last exam (typed,
+  or picked from the student's published exams of their last year through `ExamDocumentsReader`),
+  remarks, the balance and the reason. A leaving paper's data carries the student's **last
+  enrolment**: the latest one whose year had started by the leaving date (or today), so a leaver
+  of an earlier year prints their class and a promotion already applied into a year that has not
+  begun does not count; the latest of all only when no year had started. A TC's "class at issue"
+  (the register and the public page) is the last class it prints.
+- **Fields** (TC only): `tc.left_on` (a date in the template's digits), `tc.leave_status`,
+  `tc.leave_reason` (the reason typed, else the status in words), `tc.conduct`, `tc.last_class`,
+  `tc.last_exam`, `tc.remarks`, and `tc.dues_note`: "সকল পাওনা পরিশোধিত।" / "All dues paid."
+  **only at a zero balance**, nothing with dues owed or without FEES (the paper never claims what
+  is not true).
+- **Validity** (P9-I): a live TC is VALID while the student has left. **A student who comes back
+  (P5's return) has their live TC revoked in the return's transaction** (CANCELLED, with a note;
+  `StudentReturnHooks`), so leaving again never makes the old paper valid again; a new leaving
+  gets a new TC.
+- **An older design** (a copy of the draft made before P9b, which prints "has paid all dues" as
+  static text) is refused while the balance is not zero or unknown: 422 `TEMPLATE_OUTDATED` (add
+  the TC design again). Copies are not migrated (P9b-x16).
+- **A reissue corrects the leaving too:** for a leaver, a reissue may send a `leaving`; P5's
+  `correctLeaving` changes the status, date and reason (audited with the old values; the student
+  stays a leaver, so no dues are generated). A first TC for a leaver still answers `ALREADY_LEFT`.
+- **The check** also shows payments still being checked (`pending`: dues an online payment in
+  progress names, bKash/Nagad submissions waiting) and lists published exams only with EXAMS on.
+
+| Route (CORE, OWNER/ADMIN)                  | Does                                                                                                                              |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /documents/tc/check?studentId`        | the student and their leaving, the last enrolment, its year's published exams, `balance {paisa, asOf}` or null, the live TC       |
+| `POST /documents/tc`                       | `{studentId, templateId, leaving?, conduct, lastClass, lastExam?, remarks?, expectedBalancePaisa, duesReason?}`: issue, the paper |
+| `POST /documents/tc/:id/reissue`           | `{reason, note?, …the same fields}`: revoke the live TC, issue the corrected one                                                  |
+| `POST /documents/testimonials`             | `{studentId, templateId, board, conduct, remarks?}`: issue, the paper                                                             |
+| `POST /documents/testimonials/:id/reissue` | `{reason, note?, …the same fields}`                                                                                               |
+
+Each issue answers with the paper to print at once (`IssuedDocumentPrint`: the version's layout,
+the snapshot with the serial and the code's text, `verifyUrl`); the issue is its first print
+(`print_count` 1). Printing it again is the register's `POST /documents/issued/:id/print`.
+
+## Testimonials (sprint 1 P9b)
+
+A testimonial (প্রশংসাপত্র, `TM-2026-0003`) speaks of a public exam the student sat; its board
+details are typed at issue and kept in the snapshot (P9-P), so a later change to the student never
+changes it.
+
+- **Any student who is not deactivated**, still studying or left. Several per student, **one live
+  per exam and year** (the exam's names compared without case, spaces or punctuation, S.S.C., SSC
+  and এসএসসি alike, or the same registration number in that year; checked under the student's
+  row lock, since the exam is in the snapshot): a second is 409
+  `TESTIMONIAL_EXISTS {serial}`; another exam or year is issued. Corrections by reissue.
+- **The board details** (`boardDetailsSchema`): exam and board (1–120 characters), roll (1–20)
+  and registration number (1–30) as identifiers (stored ASCII, upper case: digits, letters, `/`
+  and `-`), the session (`2024`, `2024-25` or `2024-2025`, consecutive years), the year (1950–2100,
+  alumni too), and **a GPA or
+  the result in words**: a GPA typed as `৫.০০`, `5` or `4.5` (0.00–5.00, at most two decimals) is
+  stored in hundredths (`gpaH` 500); a division or "Passed" goes in `resultText` (Sprint 2's
+  madrasa DIVISION results). Bangla digits are accepted everywhere; a bad body is 400 with the
+  paths.
+- **Fields** (testimonial only): `board.exam`, `board.board`, `board.roll`,
+  `board.registration_no` (ASCII always), `board.session` and `board.year` (the template's
+  digits), `board.gpa` (`৫.০০` / `5.00`), `board.result` ("জিপিএ ৫.০০" / "GPA 5.00", else the result
+  in words), `testimonial.conduct`, `testimonial.remarks`. The audit adds the exam and its year.
+- **Validity:** VALID until revoked, or until the student is deactivated.
+
+### The presets stay drafts (P8-P)
+
+The owner keeps the TC and testimonial wordings as drafts until real samples arrive. P9b changed
+only what its fields need: the blank lines became the fields (the leaving date and reason; the
+exam's year, name, board and result), the TC's "has paid all dues" became `tc.dues_note` (so it
+prints only when true), and the TC's class became `tc.last_class`. The conduct, last exam,
+remarks, roll, registration number and session are fields an institute may place; the drafts do
+not print them. Presets are copied on "Add this": a copy made before P9b keeps its blank lines.
+
+### The pages
+
+- **The TC wizard** (`/documents/tc/new?studentId=`, from the student page's Documents card):
+  leaving (an ACTIVE student) → details → dues (the balance in the UI's digits; with dues a
+  warning and the reason, and Next stays off until it has 10 characters as the API counts them;
+  payments still being checked are shown; no step without FEES; the TC sends only the balance
+  acknowledged there, and a balance that moved since brings the step back) →
+  a preview of the paper (no serial, the QR box empty) → issue → the paper with its serial and QR,
+  and Print.
+- **The testimonial form** (`/documents/testimonials/new?studentId=`): the board details →
+  preview → issue → print.
+- Both say the wording is a draft. `?reissue=<id>` (the register's Reissue for these kinds) opens
+  the same form filled from the old paper, with the reason it is withdrawn.
+- **Print again** (`/documents/register/print?id=`, the register's button for these kinds): the
+  paper exactly as issued, counted on every visit (nothing cached once the page closes), with the
+  duplicate mark after the issue day.
+- **Every typed text** follows P8's rule: no control character but line breaks and tabs, no lone
+  surrogate, no bidi control (400, never a 500 from the database).
+- One A4 paper renders through `PaperPrint` (`components/documents/paper-print.tsx`): the template
+  version's layout and the snapshot, the QR, an image only while it is the same file it was at
+  issue; Print waits for the faces and the images.
+
+## Public verification (sprint 1 P9a)
+
+`GET /public/verify/:code` (`apps/api/src/documents/public/`) is `@Public()`, opens no
+institute's transaction (a code scan keeps `Db`, `TenantJobRunner` and `AuditService` out of the
+folder) and answers exactly the S32 fields:
+`{institute: {name}, kind, serial, student: {nameBn, nameEn}, classAtIssue: {bn, en}, issuedOn,
+status: 'VALID' | 'REVOKED'}`. Never a photo, a date of birth, a phone, the snapshot or why it was
+revoked.
+
+- **In order:** the address's limits (30 a minute and 300 an hour, `rl:verify-min:` and
+  `rl:verify-hour:`, counted only when both have room) before any database call; then the
+  address's not-found budget, read only (`rl:verify-miss:`, 50 an hour); then the code's text
+  (malformed: a miss, no database); then `public.document_verify(sha256)` in a transaction with no
+  institute and no person. A found document never spends the not-found budget, **and once the
+  budget is spent a found document is still answered**: only guesses (unknown or malformed codes)
+  get 429 for the rest of that hour, so nobody sharing an address (a school's Wi-Fi, a carrier's
+  NAT) can lock verification out (P9-Q as changed after the review of #56). No budget is shared
+  between addresses: an IPv6 address counts by its /64, an IPv4-mapped one (`::ffff:a.b.c.d`) as
+  its IPv4 address. The API's own limit of 600 unauthenticated requests a minute per address
+  applies as well. Variables: `DOCUMENT_VERIFY_PER_ADDRESS_PER_MIN`,
+  `DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR`, `DOCUMENT_VERIFY_MISSES_PER_HOUR`.
+- **At most 8 lookups at once per API process** (`VERIFY_LOOKUPS_AT_ONCE`): each holds a
+  transaction on the API's shared pool, so a flood of well-formed codes never takes the
+  institutes' connections; past it, 503 `BUSY` with `Retry-After: 1`.
+- **A malformed and an unknown code answer byte for byte alike:** 404 `DOCUMENT_NOT_FOUND`. A path
+  Express cannot decode (a broken percent escape) is the same counted 404, never a 400 that echoes
+  it (`verify-paths.ts`, mounted before the guards). Every answer, errors and the API's own 429
+  too, carries `Cache-Control: no-store`. An error logs the hash's first 8 hex characters, never
+  the code.
+- **What the institute typed is shown as text only:** the names and class copied at issue lose
+  bidi and other hidden format characters (`publicDocumentText`; ZWNJ and ZWJ stay for Bangla),
+  and the page isolates them in `<bdi>`.
+- **`WEB_PUBLIC_URL` must be an https origin in production** (no path, query, fragment or login,
+  not a local host): the API refuses to start otherwise, and `DocumentCodes` checks it again.
+- **The institute shown is Jantrik's registered name** (`tenants.name`, which an institute cannot
+  change, P9-G), so an impostor cannot borrow a famous school's name through its profile. Papers
+  of TRIAL, ACTIVE and SUSPENDED institutes verify; an ARCHIVED institute's answer "not found"
+  (P9-H).
+- **The function and its role:** `document_verify` is owned by the NOLOGIN `jantrik_verify`,
+  which reads only the register's public columns, the tenant's name and status and the student's
+  status and deactivation ([database.md](database.md) → Documents). An SQL injection running as
+  `jantrik_app` can call it with any hash: it learns no more than the public page.
+- **The page** `/v/<code>` (what the QR opens) and `/v` (type the code): `(public)` group, no
+  session restored, fetched from the browser with no credentials (P3-U), bn by default with the
+  language switch; `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`,
+  `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` (`next.config.ts`);
+  one card: VALID (success) or not valid (destructive) or "no document has this code", then the
+  registered institute as its heading, the kind, the serial, the student, the class at issue and
+  the date, and "check that the name and class match the paper in your hand" (the page proves a
+  document exists, not that the paper in hand is unaltered). Size budget: the login page's.
 
 ## Template safety (review focus 1)
 
@@ -214,7 +452,6 @@ Nothing a template holds reaches the page as markup, CSS or an address:
   template from the documents page (today `POST /documents/templates {kind, page, orientation,
 name}` exists, but without the designer there is nothing to put on it); a student search on
   the ID card page (`print-data` already takes chosen `studentIds`).
-- **P9:** issued documents with a serial and the stable per-student code (S31) behind the ID
-  card's QR, revoked on reissue; the TC, testimonial, admit card and marksheet issued from these
-  templates with their own fields (`tc.*`, `board.*`, `exam.*`, `seat.*`) and the exam routine
-  block.
+- **P9b, the rest (Tasks 13 and 14):** admit cards through the template (`exam.*`, `seat.*` and
+  the exam routine block) and issued marksheets (the MARKSHEET layout around the report card,
+  S29). TCs and testimonials are built (above).

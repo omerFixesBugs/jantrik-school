@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  bandLabel,
   formatCount,
   formatDate,
   formatGpa,
@@ -11,6 +12,7 @@ import {
   type ReportCards,
 } from '@jantrik/shared';
 import { useLocale, useTranslations } from 'next-intl';
+import { ArabicName } from '@/components/arabic-name';
 import { StudentPhoto } from '@/components/student-photo';
 import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
@@ -57,6 +59,10 @@ function ReportCardPage({
   const name = (x: { nameBn: string | null; nameEn: string | null }) =>
     displayName(x.nameBn, x.nameEn, locale);
   const gpa = data.exam.resultMode === 'GPA';
+  const division = data.exam.resultMode === 'DIVISION';
+  // GPA and DIVISION grade each subject; only GPA has points.
+  const graded = gpa || division;
+  const grade = (letter: string | null) => bandLabel(letter, data.grading?.bands ?? [], locale);
   const decimals = data.grading?.gpaDecimals ?? 2;
   const father =
     locale === 'bn'
@@ -89,7 +95,9 @@ function ReportCardPage({
             {label('class_level', t('class'))}
           </dt>
           <dd>
-            {name(data.classLevel)} · {label('section', t('section'))} {card.section.name}
+            {name(data.classLevel)}
+            <ArabicName value={data.classLevel.nameAr} /> · {label('section', t('section'))}{' '}
+            {card.section.name}
             {card.studyGroup && ` · ${name(card.studyGroup)}`}
           </dd>
           <dt className="text-muted-foreground print:text-black">{label('roll', t('roll'))}</dt>
@@ -119,7 +127,7 @@ function ReportCardPage({
         <thead>
           <tr className="border-y">
             <th scope="col" className="py-1.5 pe-2 text-start">
-              {t('subject')}
+              {label('subject', t('subject'))}
             </th>
             <th scope="col" className={cn(WIDE, 'px-2 py-1.5 text-start')}>
               {t('parts')}
@@ -130,9 +138,9 @@ function ReportCardPage({
             <th scope="col" className={cn(WIDE, 'px-2 py-1.5 text-end')}>
               {t('highest')}
             </th>
-            {gpa && (
+            {graded && (
               <th scope="col" className="px-2 py-1.5 text-center">
-                {t('grade')}
+                {division ? t('division') : t('grade')}
               </th>
             )}
             {gpa && (
@@ -159,6 +167,7 @@ function ReportCardPage({
               <tr key={s.subject.id} className="border-b">
                 <th scope="row" className="py-1.5 pe-2 text-start font-medium">
                   {name(s.subject)}
+                  <ArabicName value={s.subject.nameAr} />
                   {s.optional && (
                     <span className="text-muted-foreground ms-1 text-xs print:text-black">
                       ({t('fourth')})
@@ -177,14 +186,14 @@ function ReportCardPage({
                 <td className={cn(WIDE, 'font-numeric px-2 py-1.5 text-end whitespace-nowrap')}>
                   {s.highestH != null ? formatMarks(s.highestH, locale) : '—'}
                 </td>
-                {gpa && (
+                {graded && (
                   <td
                     className={cn(
                       'px-2 py-1.5 text-center font-semibold',
                       !s.passed && 'text-destructive print:text-black',
                     )}
                   >
-                    {s.letter ?? '—'}
+                    {grade(s.letter) ?? '—'}
                   </td>
                 )}
                 {gpa && (
@@ -214,12 +223,12 @@ function ReportCardPage({
               {formatPercentH(card.percentH, locale)}%
             </td>
             <td
-              colSpan={gpa ? 2 : 1}
+              colSpan={gpa || division ? 2 : 1}
               className="font-numeric ps-2 py-1.5 text-end whitespace-nowrap sm:hidden print:hidden"
             >
               {formatPercentH(card.percentH, locale)}%
             </td>
-            <td colSpan={gpa ? 2 : 1} className={WIDE} />
+            <td colSpan={gpa || division ? 2 : 1} className={WIDE} />
           </tr>
         </tfoot>
       </table>
@@ -241,6 +250,14 @@ function ReportCardPage({
                 {card.gpaWithoutOptionalH != null
                   ? formatGpa(card.gpaWithoutOptionalH, decimals, locale)
                   : '—'}
+              </dd>
+            </>
+          )}
+          {division && (
+            <>
+              <dt>{t('division')}</dt>
+              <dd className="text-base font-bold" data-testid="report-card-division">
+                {grade(card.letter) ?? '—'}
               </dd>
             </>
           )}
@@ -278,18 +295,23 @@ function ReportCardPage({
           )}
         </dl>
         {data.grading && (
-          <table className="w-full rounded-lg border text-xs" aria-label={t('gradingKey')}>
+          <table
+            className="w-full rounded-lg border text-xs"
+            aria-label={division ? t('divisionKey') : t('gradingKey')}
+          >
             <thead>
               <tr className="border-b">
                 <th scope="col" className="px-2 py-1 text-start">
                   {t('marksRange')}
                 </th>
                 <th scope="col" className="px-2 py-1 text-center">
-                  {t('grade')}
+                  {division ? t('division') : t('grade')}
                 </th>
-                <th scope="col" className="px-2 py-1 text-end">
-                  {t('point')}
-                </th>
+                {gpa && (
+                  <th scope="col" className="px-2 py-1 text-end">
+                    {t('point')}
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -298,10 +320,15 @@ function ReportCardPage({
                   <td className="font-numeric px-2 py-0.5">
                     {formatCount(b.minPercent, locale)}–{formatCount(b.maxPercent, locale)}
                   </td>
-                  <td className="px-2 py-0.5 text-center">{b.letter}</td>
-                  <td className="font-numeric px-2 py-0.5 text-end">
-                    {formatGpa(Math.round(b.gradePoint * 100), 2, locale)}
+                  <td className="px-2 py-0.5 text-center">
+                    {grade(b.letter)}
+                    <ArabicName value={b.nameAr} />
                   </td>
+                  {gpa && (
+                    <td className="font-numeric px-2 py-0.5 text-end">
+                      {formatGpa(Math.round(b.gradePoint * 100), 2, locale)}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

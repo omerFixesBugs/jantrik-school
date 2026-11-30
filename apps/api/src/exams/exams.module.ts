@@ -85,6 +85,7 @@ import { MarkSheetService } from './marks/mark-sheet.service.js';
 import { ChildResultsService } from './guardian/child-results.service.js';
 import { ExamResultsService } from './results/exam-results.service.js';
 import { ExamResultsReader } from './results/exam-results-reader.js';
+import { ExamDocumentsReader } from './exam-documents-reader.js';
 import { SubjectChoicesModule } from './setup/subject-choices-copier.js';
 import { ExamSummaryService } from './results/exam-summary.service.js';
 import { ResultSmsProcessor } from './results/result-sms.processor.js';
@@ -586,8 +587,10 @@ export class ChildResultsController {
     ExamSummaryService,
     ChildResultsService,
     ExamResultsReader,
+    ExamDocumentsReader,
   ],
   // MarkSheetService: test-only routes (rollback checks) inject it. ExamResultsReader: promotion.
-  exports: [MarkSheetService, ExamResultsReader, SubjectChoicesModule],
+  // ExamDocumentsReader: documents (sprint 1 P9b, the TC's last exam).
+  exports: [MarkSheetService, ExamResultsReader, ExamDocumentsReader, SubjectChoicesModule],
 })
 export class ExamsModule {}

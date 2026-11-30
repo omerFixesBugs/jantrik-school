@@ -1,16 +1,17 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   A4_PAPER,
   PRINT_MAX_STUDENTS,
   formatCount,
   pageSize,
   type DocumentFont,
+  type IdCardIssueResult,
   type IdCardPrintData,
   type Sheet,
 } from '@jantrik/shared';
-import { ChevronLeftIcon, PrinterIcon, RulerIcon } from 'lucide-react';
+import { BadgeCheckIcon, ChevronLeftIcon, PrinterIcon, RulerIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -25,6 +26,14 @@ import {
 import { PageGate } from '@/components/page-gate';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -73,7 +82,9 @@ export default function IdCardPrintPage() {
   // Another part (or template, or section) is another print: its body starts over, with nothing
   // loaded, no fonts waited for and no overflow counted. A change of search params alone keeps a
   // page mounted in the App Router, so the key does it (review round 2 of #41).
-  const print = ['template', 'section', 'part'].map((k) => params.get(k) ?? '').join('|');
+  const print = ['template', 'section', 'part', 'student']
+    .map((k) => params.get(k) ?? '')
+    .join('|');
   // The images decoded so far, for every part: a part opened again fetches nothing; all are
   // revoked when the page closes.
   const [cache] = useState(() => new ImageCache());
@@ -95,6 +106,8 @@ function PrintBody({ cache }: { cache: ImageCache }) {
   const templateId = params.get('template') ?? '';
   const sectionId = params.get('section') ?? '';
   const part = Math.max(1, Number(params.get('part')) || 1);
+  // One student's card (the register's "Print again", P9a) instead of a section's part.
+  const studentId = params.get('student') ?? '';
   const paper: PrintPaper = params.get('paper') === 'card' ? 'card' : 'sheet';
   const sidesParam = params.get('sides');
   const sides: PrintSides = sidesParam === 'front' || sidesParam === 'back' ? sidesParam : 'both';
@@ -105,14 +118,24 @@ function PrintBody({ cache }: { cache: ImageCache }) {
       : null;
 
   const print = useQuery({
-    queryKey: [...documentKeys.all(tenantId), 'id-card-print', templateId, sectionId, part],
+    queryKey: [
+      ...documentKeys.all(tenantId),
+      'id-card-print',
+      templateId,
+      sectionId,
+      part,
+      studentId,
+    ],
     queryFn: () =>
       client.api<IdCardPrintData>('/documents/id-cards/print-data', {
         method: 'POST',
-        json: { templateId, sectionId, part },
+        json: studentId ? { templateId, studentIds: [studentId] } : { templateId, sectionId, part },
       }),
-    enabled: !!templateId && !!sectionId,
+    enabled: !!templateId && (!!sectionId || !!studentId),
     staleTime: Infinity,
+    // Issued cards count a print on every load: nothing kept once the page closes, so printing
+    // again within minutes is counted too (review round 1 of #57).
+    gcTime: 0,
     refetchOnWindowFocus: false,
   });
   const data = print.data;
@@ -122,7 +145,8 @@ function PrintBody({ cache }: { cache: ImageCache }) {
   useEffect(() => {
     if (!data) return;
     let live = true;
-    void loadFaces(usedFaces([data.template.front, data.template.back])).then(() => {
+    const older = Object.values(data.versions ?? {}).flatMap((v) => [v.front, v.back]);
+    void loadFaces(usedFaces([data.template.front, data.template.back, ...older])).then(() => {
       if (live) setFontsReady(true);
     });
     return () => {
@@ -151,6 +175,43 @@ function PrintBody({ cache }: { cache: ImageCache }) {
   const [fitRef, zoom] = useFitZoom(testPage ? A4_PAPER.w / 10 : widthMm);
 
   const ready = !!data && assets.done && fontsReady;
+
+  // Issuing (P9a, S31): cards for the students of this part without one, or new cards for all
+  // (the old ones are revoked as replaced). The print data then carries each card's QR.
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [issuedNote, setIssuedNote] = useState<string | null>(null);
+  const withoutCard = data?.students.filter((s) => !s.card).map((s) => s.student.id) ?? [];
+  const withCard = data ? data.students.length - withoutCard.length : 0;
+  const issue = useMutation({
+    mutationFn: (replace: boolean) =>
+      client.api<IdCardIssueResult>('/documents/id-cards/issue', {
+        method: 'POST',
+        json: {
+          templateId,
+          // Everyone: also the students whose live card has another design (left out of the
+          // print), so new cards in this design replace theirs too.
+          studentIds: replace
+            ? [
+                ...data!.students.map((s) => s.student.id),
+                ...data!.elsewhere.map((e) => e.studentId),
+              ]
+            : withoutCard,
+          replace,
+        },
+      }),
+    onSuccess: async (r) => {
+      setConfirmAll(false);
+      setIssuedNote(
+        [
+          t('issued', { count: formatCount(r.issued.length, locale) }),
+          r.skipped.length ? t('skipped', { count: formatCount(r.skipped.length, locale) }) : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
+      await print.refetch();
+    },
+  });
   const hasQr =
     !!data &&
     [data.template.front, data.template.back].some((s) => s?.elements.some((e) => e.type === 'qr'));
@@ -207,7 +268,49 @@ function PrintBody({ cache }: { cache: ImageCache }) {
                   })}`}
               </p>
               <p className="text-muted-foreground">{t('hundredPercent')}</p>
-              {hasQr && <p className="text-muted-foreground">{t('noQr')}</p>}
+              {hasQr && (
+                <p className="text-muted-foreground" data-testid="doc-print-qr-state">
+                  {t('qrState', {
+                    issued: formatCount(withCard, locale),
+                    notIssued: formatCount(withoutCard.length, locale),
+                  })}
+                </p>
+              )}
+              {data.elsewhere.length > 0 && (
+                <p className="text-warning" data-testid="doc-print-elsewhere">
+                  {t('elsewhere', { count: formatCount(data.elsewhere.length, locale) })}
+                </p>
+              )}
+              {issuedNote && (
+                <p className="text-success" role="status" data-testid="doc-print-issued">
+                  {issuedNote}
+                </p>
+              )}
+              {issue.isError && <p className="text-destructive">{explain(issue.error)}</p>}
+              {data.students.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {withoutCard.length > 0 && (
+                    <Button
+                      onClick={() => issue.mutate(false)}
+                      disabled={issue.isPending}
+                      data-testid="doc-issue-missing"
+                    >
+                      <BadgeCheckIcon aria-hidden />
+                      {t('issueMissing', { count: formatCount(withoutCard.length, locale) })}
+                    </Button>
+                  )}
+                  {withCard + data.elsewhere.length > 0 && (
+                    <Button
+                      variant="outline"
+                      onClick={() => setConfirmAll(true)}
+                      disabled={issue.isPending}
+                      data-testid="doc-issue-all"
+                    >
+                      {t('issueAll')}
+                    </Button>
+                  )}
+                </div>
+              )}
               {overflowingCards > 0 && fontsReady && (
                 <p className="text-destructive" data-testid="doc-print-overflow">
                   {t('overflow', { count: formatCount(overflowingCards, locale) })}
@@ -261,6 +364,7 @@ function PrintBody({ cache }: { cache: ImageCache }) {
               template={data.template}
               common={data.common}
               people={data.students}
+              versions={data.versions}
               paper={paper}
               sides={sides}
               duplex={duplex}
@@ -273,6 +377,34 @@ function PrintBody({ cache }: { cache: ImageCache }) {
           ) : null}
         </div>
       </div>
+      <Dialog open={confirmAll} onOpenChange={(o) => !o && setConfirmAll(false)}>
+        <DialogContent className="sm:max-w-md" data-testid="doc-issue-all-dialog">
+          <DialogHeader>
+            <DialogTitle>{t('issueAll')}</DialogTitle>
+            <DialogDescription>
+              {t('issueAllConfirm', {
+                count: formatCount(
+                  (data?.students.length ?? 0) + (data?.elsewhere.length ?? 0),
+                  locale,
+                ),
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmAll(false)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => issue.mutate(true)}
+              disabled={issue.isPending}
+              data-testid="doc-issue-all-confirm"
+            >
+              {t('issueAllYes')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageGate>
   );
 }

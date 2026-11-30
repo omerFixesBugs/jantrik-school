@@ -674,7 +674,12 @@ export class ExamService {
     endsOn: IsoDate,
   ): Promise<{ from: IsoDate; to: IsoDate }> {
     const previous = await this.db.tx.exam.findFirst({
-      where: { academicYearId: year.id, resultMode: 'GPA', endsOn: { lt: dateToDb(startsOn) } },
+      // The previous graded exam (GPA or a Befaq-style DIVISION), not a class test.
+      where: {
+        academicYearId: year.id,
+        resultMode: { in: ['GPA', 'DIVISION'] },
+        endsOn: { lt: dateToDb(startsOn) },
+      },
       orderBy: { endsOn: 'desc' },
       select: { endsOn: true },
     });

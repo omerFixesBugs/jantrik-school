@@ -4,6 +4,8 @@
 
 import type { BloodGroup, Gender, Religion } from '../students-values.js';
 import type { IsoDate } from '../dates.js';
+import type { TcDetails } from './tc.js';
+import type { TestimonialDetails } from './testimonial.js';
 
 /** A stored image the print page fetches (never a URL): its id and hash. */
 export interface DocumentImageRef {
@@ -97,4 +99,8 @@ export interface DocumentData {
     signature: DocumentImageRef | null;
     seal: DocumentImageRef | null;
   };
+  /** A transfer certificate's own details (sprint 1 P9b), in its snapshot only. */
+  tc?: TcDetails | null;
+  /** A testimonial's board exam details (sprint 1 P9b), in its snapshot only. */
+  testimonial?: TestimonialDetails | null;
 }

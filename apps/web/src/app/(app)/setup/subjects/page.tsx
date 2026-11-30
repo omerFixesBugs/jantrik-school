@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { ArabicName } from '@/components/arabic-name';
 import { useErrorMessage, useLabel } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 
@@ -57,6 +58,7 @@ export default function SubjectsPage() {
   const { editing, setEditing, close } = useEditing<SetupSubject>();
   const [deleting, setDeleting] = useState<SetupSubject | null>(null);
   const classLabel = label('class_level', 'Class');
+  const subject = label('subject', 'Subject', { inText: true });
 
   const toggle = useSetupMutation(
     (s: SetupSubject) =>
@@ -76,13 +78,16 @@ export default function SubjectsPage() {
     <SetupPage tab="subjects">
       <SectionCard
         id="setup-subjects"
-        title={t('tabSubjects')}
-        hint={t('subjectsHint', { classLevel: label('class_level', 'Class', { inText: true }) })}
+        title={t('tabSubjects', { subject: label('subject', 'Subject') })}
+        hint={t('subjectsHint', {
+          classLevel: label('class_level', 'Class', { inText: true }),
+          subject,
+        })}
         actions={
           classLevel && (
             <Button onClick={() => setEditing('new')} data-testid="add-subject">
               <PlusIcon aria-hidden />
-              {t('addSubject')}
+              {t('addSubject', { subject })}
             </Button>
           )
         }
@@ -108,7 +113,7 @@ export default function SubjectsPage() {
             <AlertDescription>{describe(classLevels.error ?? subjects.error)}</AlertDescription>
           </Alert>
         ) : !subjects.data || subjects.data.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{t('noSubjects')}</p>
+          <p className="text-muted-foreground text-sm">{t('noSubjects', { subject })}</p>
         ) : (
           <ul className="flex flex-col divide-y rounded-lg border" data-testid="subject-list">
             {subjects.data.map((s) => {
@@ -119,6 +124,7 @@ export default function SubjectsPage() {
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold break-words">{name}</span>
+                      <ArabicName value={s.nameAr} className="ms-0" />
                       <span className="text-muted-foreground font-mono text-xs" dir="ltr">
                         {s.code}
                       </span>
@@ -185,6 +191,7 @@ function SubjectDialog({
   const [code, setCode] = useState(item?.code ?? '');
   const [nameBn, setNameBn] = useState(item?.nameBn ?? '');
   const [nameEn, setNameEn] = useState(item?.nameEn ?? '');
+  const [nameAr, setNameAr] = useState(item?.nameAr ?? '');
   const [studyGroupId, setGroup] = useState(item?.studyGroupId ?? '');
   const [isOptional, setOptional] = useState(item?.isOptional ?? false);
   const [sortOrder, setSortOrder] = useState(String(item?.sortOrder ?? 0));
@@ -194,6 +201,7 @@ function SubjectDialog({
         code,
         nameBn,
         nameEn,
+        nameAr,
         studyGroupId: studyGroupId || null,
         isOptional,
         sortOrder: Number(toAsciiDigits(sortOrder)) || 0,
@@ -212,7 +220,7 @@ function SubjectDialog({
       title={
         item
           ? t('editTitle', { name: displayName(item.nameBn, item.nameEn, locale) })
-          : t('addSubject')
+          : t('addSubject', { subject: label('subject', 'Subject', { inText: true }) })
       }
       submitLabel={t('save')}
       pending={save.isPending}
@@ -238,6 +246,17 @@ function SubjectDialog({
         maxLength={80}
         lang="en"
         error={errors['nameEn']}
+      />
+      <TextField
+        id="subject-ar"
+        label={t('nameAr')}
+        hint={t('nameArHint')}
+        value={nameAr}
+        onChange={setNameAr}
+        maxLength={120}
+        lang="ar"
+        dir="rtl"
+        error={errors['nameAr']}
       />
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField
