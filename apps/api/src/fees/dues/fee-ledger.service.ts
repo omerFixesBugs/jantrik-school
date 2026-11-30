@@ -15,7 +15,9 @@ import { FeeSetupService } from '../setup/fee-setup.service.js';
 import { FeeDuesService } from './fee-dues.service.js';
 
 const dueInclude = {
-  feeHead: { select: { id: true, nameBn: true, nameEn: true, kind: true, sortOrder: true } },
+  feeHead: {
+    select: { id: true, nameBn: true, nameEn: true, kind: true, sortOrder: true, audience: true },
+  },
   academicYear: { select: { id: true, name: true } },
   feeTerm: { select: { nameBn: true, nameEn: true } },
 } as const;
@@ -101,6 +103,7 @@ export class FeeLedgerService {
             nameBn: d.feeHead.nameBn,
             nameEn: d.feeHead.nameEn,
             kind: d.feeHead.kind,
+            audience: d.feeHead.audience,
           },
           academicYear: d.academicYear,
           periodKey: d.periodKey,
@@ -128,7 +131,8 @@ export class FeeLedgerService {
     if (ctx.year) {
       const existing = new Set(
         rows
-          .filter((r) => r.academicYearId === ctx.year!.id)
+          // A due a seat's end cancelled does not keep its period (review round 1 of #55).
+          .filter((r) => r.academicYearId === ctx.year!.id && !r.cancelledUnheld)
           .map((r) => `${r.feeHeadId}|${r.periodKey}`),
       );
       const [planned] = await this.dues.plan([studentId], ctx, opts.upTo ?? ctx.year.endDate);

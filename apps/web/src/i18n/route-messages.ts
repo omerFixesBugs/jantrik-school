@@ -141,6 +141,19 @@ export const ROUTE_MESSAGES = {
     'setup',
   ],
 
+  /**
+   * Boarding (madrasa pack 2b): rooms and seats, meals and the kitchen, setup, one boarder (its
+   * fee dues with the fee screens' period and status words).
+   */
+  boarding: [
+    'boarding',
+    'fees.common.money',
+    'fees.common.period',
+    'fees.common.status',
+    'fees.counter.search',
+    'setup',
+  ],
+
   /** The person's own account (the password page). */
   account: ['account'],
 

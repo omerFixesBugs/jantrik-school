@@ -1971,6 +1971,70 @@ DELETE grant**:
   concurrent payments out of one fund), `donations-balance-property.test.ts` (the balance property
   over random operations); `schema-safety.test.ts` lists the six tables.
 
+### Boarding (madrasa pack 2b, docs/boarding.md)
+
+Rules: [boarding.md](boarding.md). Module key `BOARDING` (`20261129140000`, alone);
+`platform_set_module` accepts it (`20261129140300`: the last definition in the chain; 2a's body
+with BOARDING added to the list that names HIFZ and DONATIONS, and the same refusal of a name the
+`module_key` type lacks). Five tenant tables (`20261129140100_boarding`), all with forced RLS, the
+wrapped `tenant_isolation` policy and composite `ON DELETE RESTRICT ON UPDATE RESTRICT` keys:
+
+- **`boarding_rooms`**: name (unique among open rooms, partial index), building, floor, capacity
+  (CHECK 1–100), note, `is_active`. Grants `SELECT, INSERT, UPDATE` (name, building, floor,
+  capacity, note, is_active); no DELETE. Trigger `boarding_rooms_guard`: the institute and creator
+  fixed; capacity never below the peak of seats held from today (the institute's timezone) on;
+  closed only when empty from today on.
+- **`boarding_allotments`**: student, room, `seat_label` (CHECK: an ASCII identifier of 1–10
+  letters, digits or hyphens), `from_date`, `to_date` (CHECK: at least the day before `from_date`,
+  which removes a mistake), the end's reason, who and when (all set exactly when ended). Grants
+  `SELECT, INSERT, UPDATE (to_date, end_reason, ended_by_id, ended_at)`; no DELETE. Triggers:
+  `boarding_allotments_insert_guard` (created open; under the student's advisory lock no
+  overlapping seat of theirs, then under the room's lock the room open, the label free from that
+  day on, and the room's peak below its capacity); `boarding_allotments_end_only` (only the end
+  columns change, compared as jsonb; the end only moves earlier, never reopens; for the owner role
+  too).
+- **`meal_plans`**: names, `meals meal_kind[]` (CHECK 1–5), `is_active`. UPDATE on the names, the
+  meals and `is_active`; no DELETE.
+- **`meal_plan_members`**: student, plan, from, to, the end's fields. As allotments: created open,
+  one membership per student at a time across plans (advisory lock), the end only earlier.
+- **`meal_absences`**: student, day, meal, reason; unique per student, day and meal. `SELECT,
+INSERT, DELETE` (no money effect: a mistaken absence is deleted, MB-10); no UPDATE.
+- **`fee_heads`** (`20261129140200_fee_head_audience`): `audience fee_head_audience NOT NULL DEFAULT
+'ALL'` (no backfill: every existing head is ALL, its dues unchanged) and `meal_plan_id` (composite
+  key to `meal_plans`). CHECKs `fee_heads_audience_monthly` and `fee_heads_audience_meal_plan`
+  (true for every existing row). Its table-level grants are unchanged; trigger
+  `fee_heads_audience_fixed` keeps the audience and the plan as created (MB-12, the owner role too).
+- **`fee_dues.cancelled_unheld`** (`20261129140400`, money review round 1 of #55): set by the boarding
+  module's end only (`cancelUnheldAudienceDues`, CHECK: on a cancelled due only). The one-live-due
+  key `fee_dues_live_period` (student, head, year, period) is a partial unique index `WHERE NOT
+cancelled_unheld`, so a month a seat's end cancelled is made again when a seat holds it; an
+  admin's cancel keeps the period. The column is false for every existing due, so the new index
+  covers exactly the rows the old one did. `jantrik_app` may UPDATE it (with the cancel;
+  `fee_dues_cancel_final` keeps it afterwards). Trigger `fee_dues_unheld_audience` (`20261129140600`,
+  round 2, `BEFORE UPDATE OF cancelled_unheld`, so no other fee write runs it) refuses the flag on
+  a due of an ALL head.
+- **Under REPEATABLE READ** (`20261129140500`, round 1): a new seat writes its room's row and a new
+  membership its plan's (so a concurrent closing, capacity cut or seat fails with a serialization
+  error), and the per-student rules refuse to run below READ COMMITTED's guarantees (SQLSTATE
+  40001 at any other level). The advisory keys name the institute. A meal plan closes only when
+  nobody is on it from today on (`MEAL_PLAN_IN_USE`); an ended row is not ended again on the same
+  day (`BOARDING_ALREADY_ENDED`).
+- **The paid-due guard** (same migration): deferred constraint triggers on `boarding_allotments` and
+  `meal_plan_members` refuse, at commit, an end that leaves an open BOARDERS (MEAL_PLAN, of that
+  plan) due with money paid on it, due after the new end, without a seat (membership) on its due
+  date (since round 1: the audience day, never past the due's month, and under the student's fee
+  lock with the dues locked FOR SHARE). At commit, so a room change (end and next seat in one
+  transaction) passes. They read
+  `fee_dues` and `fee_heads` (invoker, RLS applies); the API's boarding module never writes fee
+  tables (the fees service cancels the unpaid ones first).
+- Tests: `packages/db/test/boarding-rls.test.ts` (two institutes, no DELETE, the column grants,
+  overlap, double booking, capacity also back-dated, two allotments at once into one free seat and
+  for one student in two rooms, the ends, the rooms' guard, meal plans, the audience CHECKs and its
+  trigger, the paid-due guard and a room change over a paid due), `boarding-review.test.ts` (round
+  1: the partial key, the audience day, every trigger under READ COMMITTED and REPEATABLE READ, a
+  payment racing an end, a plan in use, an end made once); `schema-safety.test.ts` lists the
+  five tables; `platform-institutes.test.ts` (BOARDING switched on, the function's list).
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

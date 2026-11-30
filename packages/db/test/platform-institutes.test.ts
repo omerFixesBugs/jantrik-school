@@ -416,4 +416,29 @@ describe('platform institute functions', () => {
       ['INSTITUTE_MODULE_OFF', 'DONATIONS'],
     ]);
   });
+
+  it('BOARDING (madrasa pack 2b): switched on for an institute made before it; the last definition lists every module', async () => {
+    const t = await createTenant(app);
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'BOARDING' } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    expect(await setModule('BOARDING', true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'BOARDING' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    // DONATIONS still switches (2a's value), and a name the type lacks is refused as a bad module.
+    expect(await setModule('DONATIONS', true)).toBe(true);
+    await expect(setModule('NO_SUCH_MODULE', true)).rejects.toThrow(/PLATFORM_BAD_MODULE/);
+    // The function's own list names HIFZ (1b), DONATIONS (2a) and BOARDING (2b).
+    const [def] = await owner.$queryRaw<{ src: string }[]>`
+      SELECT prosrc AS src FROM pg_proc WHERE proname = 'platform_set_module'`;
+    expect(def!.src).toContain("'ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING'");
+  });
 });
