@@ -371,6 +371,8 @@ model InstituteType {
   attendanceMode                 AttendanceMode @default(DAILY) @map("attendance_mode")
   /// The theme an institute of this type gets until its owner picks another.
   defaultTheme                   ThemePreset    @default(SCHOOL) @map("default_theme")
+  /// Shows the Hijri date until an admin chooses (calendar_settings; madrasa pack 1c).
+  showHijri                      Boolean        @default(false) @map("show_hijri")
   isActive                       Boolean        @default(true) @map("is_active")
   sortOrder                      Int            @default(0) @map("sort_order")
   defaultGradingSchemeTemplateId String?        @map("default_grading_scheme_template_id") @db.Uuid
@@ -641,9 +643,11 @@ model User {
   documentVersionsCreated  DocumentTemplateVersion[] @relation("DocumentTemplateVersionCreatedBy")
   documentAssetsCreated    DocumentTemplateAsset[]   @relation("DocumentTemplateAssetCreatedBy")
 
-  hifzLessonsHeard  HifzLesson[]     @relation("HifzLessonHeardBy")
-  hifzLessonsVoided HifzLesson[]     @relation("HifzLessonVoidedBy")
-  hifzParasUpdated  HifzParaStatus[] @relation("HifzParaUpdatedBy")
+  hifzLessonsHeard        HifzLesson[]       @relation("HifzLessonHeardBy")
+  hifzLessonsVoided       HifzLesson[]       @relation("HifzLessonVoidedBy")
+  hifzParasUpdated        HifzParaStatus[]   @relation("HifzParaUpdatedBy")
+  // Madrasa pack 1c (docs/calendar.md).
+  calendarSettingsUpdated CalendarSettings[] @relation("CalendarSettingsUpdatedBy")
 
   @@map("users")
 }
@@ -770,8 +774,10 @@ model Tenant {
   documentTemplateVersions DocumentTemplateVersion[]
   documentTemplateAssets   DocumentTemplateAsset[]
 
-  hifzLessons    HifzLesson[]
-  hifzParaStates HifzParaStatus[]
+  hifzLessons      HifzLesson[]
+  hifzParaStates   HifzParaStatus[]
+  // Madrasa pack 1c (docs/calendar.md).
+  calendarSettings CalendarSettings?
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -4530,4 +4536,27 @@ model HifzParaStatus {
   @@unique([tenantId, studentId, para])
   @@index([tenantId, completedByLessonId])
   @@map("hifz_para_status")
+}
+
+// Madrasa pack 1c: Hijri dates (docs/calendar.md)
+
+/// How an institute shows dates (madrasa pack 1c): at most one row, written on an admin's first
+/// save (PUT /setup/calendar). Until then: the institute type's show_hijri and no adjustment
+/// (defaults in code, no backfill). Every stored date stays Gregorian.
+model CalendarSettings {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @unique @map("tenant_id") @db.Uuid
+  /// Show the Hijri date beside the Gregorian and Bangla ones.
+  showHijri       Boolean  @map("show_hijri")
+  /// The institute's moon-sighting day: -1, 0 or +1 (CHECK), on top of the Bangladesh base.
+  hijriAdjustDays Int      @default(0) @map("hijri_adjust_days") @db.SmallInt
+  updatedById     String?  @map("updated_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("CalendarSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("calendar_settings")
 }

@@ -93,6 +93,8 @@ describe('schema safety net', () => {
         'document_template_assets',
         'hifz_lessons',
         'hifz_para_status',
+        // Madrasa pack 1c (docs/calendar.md).
+        'calendar_settings',
       ]),
     );
     expect(tables.length).toBeGreaterThanOrEqual(18);

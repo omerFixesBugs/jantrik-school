@@ -46,7 +46,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { conflictDiff, type SyncState } from '@/lib/attendance/register-controller';
 import { useRegister } from '@/lib/attendance/use-register';
-import { useCountdown, useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
+import { useCountdown, useErrorMessage, useHijri, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 import { registerHref } from '@/lib/attendance/register-href';
@@ -79,6 +79,7 @@ export function RegisterView({ sectionId, periodNo, date, sectionName, showBack 
   const tReports = useTranslations('reports');
   const locale = useLocale() as Locale;
   const label = useLabel();
+  const hijriOf = useHijri();
   const describe = useErrorMessage();
   const router = useRouter();
   const { data: context } = useMeContext();
@@ -110,6 +111,7 @@ export function RegisterView({ sectionId, periodNo, date, sectionName, showBack 
   const needsOverride = !!nonWorkingDay && isAdmin && !draft.allowNonWorkingDay;
   const blocked = sheet ? !sheet.canSubmit : false;
   const editable = !blocked && !needsOverride && sync.kind !== 'sending';
+  const hijri = hijriOf(draft.date);
   const title = sheet
     ? `${displayName(sheet.section.classLevel.nameBn, sheet.section.classLevel.nameEn, locale)}, ${sheet.section.name}`
     : draft.sectionName;
@@ -163,6 +165,7 @@ export function RegisterView({ sectionId, periodNo, date, sectionName, showBack 
             </h2>
             <p className="text-muted-foreground text-sm">
               {formatDate(dateToDb(draft.date), locale, 'full')}
+              {hijri && <span data-testid="register-hijri"> · {hijri}</span>}
             </p>
           </div>
           <SyncPill sync={sync} byDevice={savedByDevice} onRetry={() => void controller.submit()} />

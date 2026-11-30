@@ -60,6 +60,8 @@ interface InstituteTypeDef {
   attendanceMode: AttendanceMode;
   /** The theme its institutes get until the owner picks another (packages/shared themes). */
   defaultTheme: ThemePreset;
+  /** Shows the Hijri date until an admin chooses (calendar_settings, madrasa pack 1c). */
+  showHijri?: boolean;
   gradingScheme: string;
   labels: Record<string, [bn: string, en: string]>;
   studyGroups: NamePair[];
@@ -571,6 +573,8 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     defaultLocale: 'bn',
     attendanceMode: 'DAILY',
     defaultTheme: 'MADRASA',
+    // Madrasa pack 1c (MP-26): a madrasa sees the Hijri date beside the others from the start.
+    showHijri: true,
     gradingScheme: 'QAWMI_DIVISION',
     labels: {
       class_level: ['জামাত', 'Jamaat'],
@@ -649,6 +653,7 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
       defaultLocale: def.defaultLocale,
       attendanceMode: def.attendanceMode,
       defaultTheme: def.defaultTheme,
+      showHijri: def.showHijri ?? false,
       sortOrder: i,
       defaultGradingSchemeTemplateId: schemeIds.get(def.gradingScheme) ?? null,
     };
