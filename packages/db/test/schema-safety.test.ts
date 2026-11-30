@@ -184,6 +184,7 @@ describe('schema safety net', () => {
     'jantrik_app: auth_find_refresh_token', // the token's session and user ids
     'jantrik_app: auth_find_user_for_login', // id, name, locale
     'jantrik_app: auth_list_my_memberships', // memberships of the verified person
+    'jantrik_app: auth_my_institute_exit', // the context institute's open exit: its dates (X2.1)
     'jantrik_app: auth_my_password_is_set', // a boolean for the verified person (P1-J2)
     'jantrik_app: auth_resolve_tenant', // the institute of a slug
     'jantrik_login_app: auth_context_key', // the request context key (P1-J8), not the hash
@@ -283,6 +284,7 @@ describe('schema safety net', () => {
     expect(scoped.map((r) => r.fn).sort()).toEqual([
       'app_find_or_create_user',
       'auth_list_my_memberships',
+      'auth_my_institute_exit',
       'auth_my_password_is_set',
       'search_student_ids',
     ]);

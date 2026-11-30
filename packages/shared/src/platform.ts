@@ -92,7 +92,13 @@ export type PlatformModule = (typeof PLATFORM_MODULES)[number];
  * are free until the S3 billing change (docs/backlog.md).
  */
 export const UNPRICED_MODULES: readonly PlatformModule[] = ['HIFZ', 'DONATIONS', 'BOARDING'];
-export const INSTITUTE_STATUS_VALUES = ['TRIAL', 'ACTIVE', 'SUSPENDED', 'ARCHIVED'] as const;
+export const INSTITUTE_STATUS_VALUES = [
+  'TRIAL',
+  'ACTIVE',
+  'SUSPENDED',
+  'ARCHIVED',
+  'DELETED',
+] as const;
 export type InstituteStatus = (typeof INSTITUTE_STATUS_VALUES)[number];
 
 /** Slugs that would clash with app routes or future subdomains. */

@@ -36,6 +36,34 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   PLATFORM_AMOUNT_TOO_LARGE: [422, 'AMOUNT_TOO_LARGE', 'The invoice amount is too large'],
   PLATFORM_EXPORT_IN_PROGRESS: [409, 'EXPORT_IN_PROGRESS', 'An export is already being made'],
   PLATFORM_EXPORT_DAILY_LIMIT: [409, 'EXPORT_DAILY_LIMIT', 'One export a day: try again tomorrow'],
+  // An institute's exit (docs/exit.md → The exit lifecycle).
+  PLATFORM_SLUG_MISMATCH: [
+    422,
+    'SLUG_MISMATCH',
+    'Type the institute’s link name exactly to confirm',
+    'confirmSlug',
+  ],
+  PLATFORM_EXIT_OPEN: [409, 'EXIT_OPEN', 'The institute already has an exit'],
+  PLATFORM_EXIT_ACCESS_DATE: [
+    422,
+    'EXIT_ACCESS_DATE',
+    'Access must end today or later, within a year',
+    'accessEndsOn',
+  ],
+  PLATFORM_EXIT_EXPORT_DATE: [
+    422,
+    'EXIT_EXPORT_DATE',
+    'The export window must last at least 30 days after access ends, at most a year',
+    'exportUntil',
+  ],
+  PLATFORM_EXIT_DELETE_DATE: [
+    422,
+    'EXIT_DELETE_DATE',
+    'Deletion must come after the export window, within a year of its end',
+    'deleteAfter',
+  ],
+  PLATFORM_NO_OPEN_EXIT: [409, 'NO_OPEN_EXIT', 'The institute has no exit to cancel'],
+  PLATFORM_EXIT_PURGED: [409, 'EXIT_PURGED', 'The institute’s data was already deleted'],
 };
 
 export function platformDbError(error: unknown): never {

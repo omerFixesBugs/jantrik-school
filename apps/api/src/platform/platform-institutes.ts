@@ -16,16 +16,20 @@ import {
   INVITATION_DAYS,
   PLATFORM_MODULES,
   platformCreateInstituteSchema,
+  platformCancelExitSchema,
   platformExportRequestSchema,
   platformInstituteListQuerySchema,
+  platformRecordExitSchema,
   platformLimitsSchema,
   platformSetPlanSchema,
   platformModuleSchema,
   platformOwnerSchema,
   platformStatusChangeSchema,
+  todayAt,
   todayIn,
   type IsoDate,
   type PlatformInstituteDetail,
+  type PlatformInstituteExit,
   type PlatformInstituteExport,
   type PlatformInstituteListItem,
   type PlatformInstituteOptions,
@@ -37,6 +41,7 @@ import {
 } from '@jantrik/shared';
 import type { Request } from 'express';
 import type { z } from 'zod';
+import { Clock } from '../common/clock.js';
 import { PlatformRoute, PlatformTxTimeout } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
@@ -53,6 +58,8 @@ class LimitsDto extends zodDto(platformLimitsSchema) {}
 class SetPlanDto extends zodDto(platformSetPlanSchema) {}
 class OwnerDto extends zodDto(platformOwnerSchema) {}
 class ExportRequestDto extends zodDto(platformExportRequestSchema) {}
+class RecordExitDto extends zodDto(platformRecordExitSchema) {}
+class CancelExitDto extends zodDto(platformCancelExitSchema) {}
 
 const INVITE_MS = INVITATION_DAYS * 24 * 3600 * 1000;
 /** Institutes are created in Dhaka time unless the type says otherwise (all do today). */
@@ -96,6 +103,7 @@ export class PlatformInstitutesService {
     private readonly provisioning: InstituteProvisioning,
     private readonly access: TenantAccessService,
     private readonly exports: InstituteExportService,
+    private readonly clock: Clock,
   ) {}
 
   private get adminId(): string {
@@ -244,6 +252,39 @@ export class PlatformInstitutesService {
     const [row] = await this.db.tx.$queryRaw<{ v: PlatformInstituteExport[] }[]>`
       SELECT platform_institute_exports(${id}::uuid) AS v`.catch(platformDbError);
     return row!.v;
+  }
+
+  /** The institute's exits, newest first (docs/exit.md → The exit lifecycle). */
+  async listExits(id: string): Promise<PlatformInstituteExit[]> {
+    const [row] = await this.db.tx.$queryRaw<{ v: PlatformInstituteExit[] }[]>`
+      SELECT platform_institute_exits(${id}::uuid) AS v`.catch(platformDbError);
+    return row!.v;
+  }
+
+  /**
+   * Records the institute's exit (decisions X-A, X-L): its link name typed to confirm, a reason
+   * and the dates. "Today" is the institute's date by the API's clock (the test clock in tests).
+   * Nothing is blocked yet; the owners see the dates on their dashboard.
+   */
+  async recordExit(
+    id: string,
+    input: z.output<typeof platformRecordExitSchema>,
+    ip: string,
+  ): Promise<PlatformInstituteExit[]> {
+    const { timezone } = await this.detail(id);
+    const today = todayAt(timezone, this.clock.now());
+    await this.db.tx.$queryRaw`
+      SELECT platform_record_exit(${id}::uuid, ${input.confirmSlug}, ${input.reason},
+        ${today}::date, ${input.accessEndsOn}::date, ${input.exportUntil ?? null}::date,
+        ${input.deleteAfter ?? null}::date, ${ip})::text AS id`.catch(platformDbError);
+    return this.listExits(id);
+  }
+
+  /** Cancels the open exit (X-M): an institute already read-only returns to its status. */
+  async cancelExit(id: string, reason: string, ip: string): Promise<PlatformInstituteExit[]> {
+    await this.db.tx.$queryRaw`
+      SELECT platform_cancel_exit(${id}::uuid, ${reason}, ${ip}) AS status`.catch(platformDbError);
+    return this.listExits(id);
   }
 
   async setModule(id: string, module: PlatformModule, enabled: boolean, ip: string) {
@@ -422,6 +463,31 @@ export class PlatformInstitutesController {
     @Req() req: Request,
   ): Promise<PlatformInstituteExport[]> {
     return this.institutes.requestExport(id, dto.reason, ipOf(req));
+  }
+
+  @Get(':id/exits')
+  exits(@Param('id', ParseUUIDPipe) id: string): Promise<PlatformInstituteExit[]> {
+    return this.institutes.listExits(id);
+  }
+
+  /** Records the institute's exit: its link name typed to confirm, a reason, the dates. */
+  @Post(':id/exits')
+  recordExit(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecordExitDto,
+    @Req() req: Request,
+  ): Promise<PlatformInstituteExit[]> {
+    return this.institutes.recordExit(id, dto, ipOf(req));
+  }
+
+  @Post(':id/exits/cancel')
+  @HttpCode(200)
+  cancelExit(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelExitDto,
+    @Req() req: Request,
+  ): Promise<PlatformInstituteExit[]> {
+    return this.institutes.cancelExit(id, dto.reason, ipOf(req));
   }
 
   @Post(':id/suspend')
