@@ -43,6 +43,8 @@ const WIDE = 'hidden sm:table-cell print:table-cell';
 
 const mm = (tenths: number) => `${tenths / 10}mm`;
 
+const NO_IMAGES: DocumentCommon['images'] = { logo: null, signature: null, seal: null };
+
 /**
  * The MARKSHEET layout around a card (sprint 1 P9b, S29): its version, the values its header and
  * footer print, the institute's images as object URLs, the QR of an issued marksheet.
@@ -103,7 +105,8 @@ export function ReportCardsPrint({
   as?: 'staff' | 'guardian';
 }) {
   const template = useMemo(() => (data.layout ? layoutTemplate(data.layout) : null), [data.layout]);
-  const images = useBandImages(data.common.images, null);
+  // Today's header needs none of the institute's images: fetched only for a layout's bands.
+  const images = useBandImages(template ? data.common.images : NO_IMAGES, null);
   const fontsReady = useFacesReady(template);
   return (
     <div className="exam-print print-area flex flex-col gap-6" data-testid="report-cards">
