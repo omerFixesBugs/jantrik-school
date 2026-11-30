@@ -2595,7 +2595,7 @@ to confirm):
 
 - **MD-23 (changed). Statements count a void on the day it is made:** a voided entry stays on its own day and counts there, and its void is a reversal line on the day of the void (as the daily closing), so a day once closed never changes and never shows a fund below zero. The opening balance is everything dated before `from` less the voids made before it. Was: voids not counted at all, which could show an earlier day below zero.
 - **MD-25. Accountants see a donor's name and masked phone only:** no address and no note (a home address, "do not publish my name"); OWNER/ADMIN see them.
-- **MD-26. A bKash/Nagad TrxID the fees module counts refuses the donation:** checked through the fees module's `FeeTrxIds` under its own per-TrxID lock (a live fee payment, or a waiting or verified submission); donation TrxIDs take the fees form (6–20 letters and digits). **The reverse direction is not built:** the fees module does not yet refuse a TrxID a live donation uses (it would change existing fee money code: submissions, verification, recording). For the owner to decide; noted in backlog.md.
+- **MD-26. A bKash/Nagad TrxID the fees module counts refuses the donation:** checked through the fees module's `FeeTrxIds` under its own per-TrxID lock (a live fee payment, or a waiting or verified submission); donation TrxIDs take the fees form (6–20 letters and digits). **The reverse direction is not built:** the fees module does not yet refuse a TrxID a live donation uses (it would change existing fee money code: submissions, verification, recording). For the owner to decide; noted in backlog.md. (Built since, on the owner's decision of 30 Nov 2026: see "MD-26: fees refuse a donation's TrxID (day run 30 Nov 2026)" below.)
 - **MD-27. The fund lock is a write:** every lock of a fund row (service and triggers) updates the row (`updated_at = updated_at`), so a transaction at REPEATABLE READ or SERIALIZABLE fails to serialize (409 `BUSY`, retry) instead of reading an old balance. Transactions are not refused for running at REPEATABLE READ.
 - **MD-28. Bounded reads:** a statement covers at most 366 days; the day's donations come in pages of at most 100 (50 by default).
 - **MD-29. Idempotency compares everything:** a retry is answered from the saved entry only when every field and the person (collector or recorder) match; a new donor matches only the donor that request created (its audit row records it). Otherwise 422 `IDEMPOTENCY_MISMATCH`.
@@ -3125,3 +3125,75 @@ Decided alone (day run 30 Nov 2026), for the owner to confirm:
   (audit values, `payment_gateway_events.fields`, `device_commands.payload`) are not inspected.
   Looked at here: the gateway's fields are a whitelist and the device payloads carry names, so
   nothing secret today. A later look at JSON keys is left open.
+
+## MD-26: fees refuse a donation's TrxID (day run 30 Nov 2026)
+
+**Decided by the owner on 30 Nov 2026** ("The owner's decisions of 30 Nov 2026", above): MD-26's
+reverse direction is built, as its own small Tier C PR, and merged (with MD-31's) before any real
+money flows. Until now a donation was refused when the fees module counted its bKash/Nagad TrxID,
+but the fees module never asked about donations, so one transfer could be recorded as a donation
+first and as a fee afterwards.
+
+Built: the donations module offers `DonationTrxIds.inUse` (a live donation of that method with that
+TrxID; `apps/api/src/donations/donation-trx-ids.ts`), and the fees module asks it through
+`FeeTrxIds.lockAgainstDonations` under its own per-TrxID lock, the lock a donation takes before it
+asks `FeeTrxIds.inUse`. So a fee and a donation of one TrxID never both commit, in either order or
+at once (tested in both orders with the lock held by the test). The rule of fees.md, donations.md
+and payments.md; tests in `apps/api/test/fees-donation-trxid.e2e-spec.ts` and
+`payments-review.e2e-spec.ts`. No migration.
+
+Decided alone (day run 30 Nov 2026), for the owner to confirm:
+
+- **MD26-a. Every fees path that takes a TrxID:** a guardian's submission, staff recording one for
+  a student, verifying a submission, and every live bKash/Nagad payment `recordPayment` writes (a
+  verified transfer; the gateway's, posted by settle or applied from review). The counter takes
+  cash only: its payments have no TrxID (the CHECK `fee_payments_channel`), so there is nothing to
+  check there.
+- **MD26-b. The gateway shares the TrxID space, so it is checked too.** A gateway payment's
+  `bank_tran_id` is its TrxID (P7a-I), the fees module's own unique index
+  (`fee_payments_live_trx`) and its submission check already count gateway payments with manual
+  ones, and a donation is already refused when a live bKash/Nagad gateway payment holds its TrxID.
+  Without this side, the other order (donation first, gateway payment after) would let both stand.
+  What happens: settle handles the refusal as it handles a duplicate `bank_tran_id` (the intent
+  goes to review as `DUPLICATE` with the money recorded on it, no payment, no receipt), and
+  applying it from review is 409 `TRX_ID_USED` until the donation is voided; refunded outside
+  works as before. Compared exactly as stored: a `bank_tran_id` may have lower case or dots, a
+  donation's TrxID never does, so only an upper-case one of 6–20 letters and digits can match.
+  Only bKash and Nagad gateway payments are compared (donations have no Rocket or card TrxIDs).
+- **MD26-c. The same answer as fees: 409 `TRX_ID_USED`, "This TrxID has already been used"**, not a
+  new code. It is true whoever holds the TrxID, and it tells a guardian nothing about donations
+  (the guardian's text stays "This TrxID has already been used. Check it against the SMS.").
+  Three staff texts did say where it was held and would have misled once a donation can hold it:
+  the verify dialog ("Money has already been taken with this TrxID"), the online review's
+  `TRX_ID_USED` ("already recorded as a payment") and the `DUPLICATE` review reason ("Money for
+  this payment arrived twice"). They now add "as a fee or as a donation" (bn and en), so the
+  office looks in both places. Donations keep their own `TRX_USED`.
+- **MD26-d. DONATIONS off: still checked.** The reader ignores the module: the donations and their
+  money still exist, and the module may be switched on again.
+- **MD26-e. Every fees TrxID check now refuses to run outside READ COMMITTED** (409
+  `TRANSACTION_ISOLATION`, MD-27 and MD-31), not only the one donations call: the fees side reads
+  donations after the lock, and no database rule spans the two modules' tables. The API's requests
+  and its jobs (settle included) run READ COMMITTED; the only REPEATABLE READ transaction, the
+  export's snapshot, takes no TrxID. `withContext` is unchanged (MD-31 is its own PR).
+- **MD26-f. `recordPayment` checks every live bKash/Nagad payment itself**, not only the paths
+  before it: a verified transfer is checked twice in one transaction (the lock is taken again, the
+  answer cannot change), and settle and apply, which took no TrxID lock before, now take it after
+  the student's lock and the intent's row and before the receipt counter (fee-locks.ts, step 3).
+  Settle takes the money's val_id lock before it; apply's commit-time check
+  (`payment_intents_refunded_item_check`) takes its own val_id lock after it. The two meet only on
+  one intent's own money, and then they already queue on that student's lock first. A donation
+  takes no student, intent, val_id or fee counter lock. So no wait forms a cycle.
+- **MD26-g. One "TrxID in use" query on the fees side:** `FeeMobileService.assertTrxFree` now asks
+  `FeeTrxIds.inUse` (leaving out the submission being verified), the query the donations module
+  asks, as the removed backlog item suggested once fee money code could change.
+- **MD26-h. No database guard.** CLAUDE.md keeps modules to their own tables, and a cross-table
+  trigger would read the other module's table. The services' checks under the shared lock keep
+  the API right in every order; as before for the forward direction, a raw SQL writer as
+  `jantrik_app` could still put one TrxID on a donation and on a fee (donations.md → What only the
+  service checks).
+- **MD26-i. A donation's void takes no TrxID lock.** Until the void commits, a fee of that TrxID
+  is refused (the donation still reads live): the safe side. After it, the TrxID is free.
+- **MD26-j. Nothing already recorded is changed.** A pair recorded before this PR (one TrxID on a
+  live donation and on a waiting submission) blocks the submission's verification until one side
+  is voided or rejected (tested); live fee payments stay as they are. No institute has real money
+  in the app yet, so no data check is needed before deploying.
