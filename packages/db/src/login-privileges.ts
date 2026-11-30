@@ -52,6 +52,13 @@ export interface LoginPrivileges {
    * connection pooler that drops it), and `loginStartupVerdict` refuses the start.
    */
   defaultIsolation: string;
+  /**
+   * Where that value comes from (`pg_settings.source`): `client` for the start-up option. Any other
+   * source means the option was lost even if the value is READ COMMITTED (the server's own
+   * default): a later `ALTER DATABASE` or `ALTER ROLE … SET default_transaction_isolation` would
+   * then change it for new connections unseen (review round 2 of #67).
+   */
+  defaultIsolationSource: string;
 }
 
 /**
@@ -73,6 +80,7 @@ export async function readLoginPrivileges(client: PrismaClient): Promise<LoginPr
       temp: boolean;
       role_settings: string[];
       default_isolation: string;
+      default_isolation_source: string;
     }[]
   >`
     SELECT session_user::text AS login, r.rolsuper AS superuser, r.rolbypassrls AS bypass_rls,
@@ -89,7 +97,9 @@ export async function readLoginPrivileges(client: PrismaClient): Promise<LoginPr
                    AND d.setdatabase IN (0, (SELECT oid FROM pg_database
                                              WHERE datname = current_database()))
                  ORDER BY 1) AS role_settings,
-           current_setting('default_transaction_isolation') AS default_isolation
+           current_setting('default_transaction_isolation') AS default_isolation,
+           (SELECT s.source FROM pg_settings s
+             WHERE s.name = 'default_transaction_isolation') AS default_isolation_source
       FROM pg_roles r
       LEFT JOIN pg_roles o
         ON o.rolname <> session_user
@@ -109,6 +119,7 @@ export async function readLoginPrivileges(client: PrismaClient): Promise<LoginPr
     temp: row.temp,
     roleSettings: row.role_settings,
     defaultIsolation: row.default_isolation,
+    defaultIsolationSource: row.default_isolation_source,
   };
 }
 
@@ -136,8 +147,10 @@ export interface LoginStartupOptions {
 
 /**
  * A runtime login's start-up verdict (P1-J8 review). Always refused: `loginPrivilegeProblems`,
- * and connections that do not start at READ COMMITTED (MD-31: statements outside a transaction
- * would run at another level; review round 1 of #67).
+ * and connections that do not start at READ COMMITTED from the start-up option (MD-31: statements
+ * outside a transaction would run at another level, now or after a later change of the server's,
+ * database's or role's default; review rounds 1 and 2 of #67). Those are also listed apart in
+ * `connection`, for a message of their own (`connectionRefusal`): the login itself may be right.
  * Refused in production, a warning elsewhere: TEMP (an injection could leave a temporary object
  * for the next request on a pooled connection) and role settings the login is not meant to have
  * (an injection could store one, e.g. a 1 ms statement timeout, that outlives restarts).
@@ -145,13 +158,14 @@ export interface LoginStartupOptions {
 export function loginStartupVerdict(
   p: LoginPrivileges,
   options: LoginStartupOptions,
-): { problems: string[]; warnings: string[] } {
-  const always: string[] = [];
-  if (p.defaultIsolation !== 'read committed') {
-    always.push(
-      `starts its connections at ${p.defaultIsolation}, not READ COMMITTED ` +
-        '(default_transaction_isolation; MD-31: the start-up option was lost, e.g. to a ' +
-        'connection pooler)',
+): { problems: string[]; warnings: string[]; connection: string[] } {
+  // READ COMMITTED from the start-up option itself, not only READ COMMITTED (review round 2 of #67).
+  const connection: string[] = [];
+  if (p.defaultIsolation !== 'read committed' || p.defaultIsolationSource !== 'client') {
+    connection.push(
+      `default_transaction_isolation is ${p.defaultIsolation} from "${p.defaultIsolationSource}", ` +
+        'not read committed from the start-up option ("client"; MD-31: the option was lost, ' +
+        'e.g. to a connection pooler)',
     );
   }
   const strict: string[] = [];
@@ -174,6 +188,22 @@ export function loginStartupVerdict(
     );
   }
   return options.production
-    ? { problems: [...loginPrivilegeProblems(p), ...always, ...strict], warnings: [] }
-    : { problems: [...loginPrivilegeProblems(p), ...always], warnings: advice };
+    ? {
+        problems: [...loginPrivilegeProblems(p), ...connection, ...strict],
+        warnings: [],
+        connection,
+      }
+    : { problems: [...loginPrivilegeProblems(p), ...connection], warnings: advice, connection };
+}
+
+/**
+ * A service's start-up refusal when its connections do not start at READ COMMITTED from the
+ * start-up option (`loginStartupVerdict(…).connection`): a message of its own, naming the setting
+ * (e.g. `DATABASE_URL`), since the login itself may be right (review round 2 of #67).
+ */
+export function connectionRefusal(setting: string, connection: readonly string[]): string {
+  return (
+    `${setting}: the connections do not start at READ COMMITTED: ${connection.join('; ')}. ` +
+    'The login itself may be right; see docs/database.md → Querying → The isolation level.'
+  );
 }

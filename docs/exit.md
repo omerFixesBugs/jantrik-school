@@ -57,12 +57,14 @@ X1 or X2a deletes an institute's data.** Code: [`apps/api/src/exports`](../apps/
   [database.md](database.md) → Querying → The isolation level).
   `withContext(…, { snapshot: true })` makes it REPEATABLE READ and read-only
   (`SET TRANSACTION READ ONLY` before the context is signed) and reads both back before the job's
-  code runs. No other level can be asked for:
-  `withContext` takes no `isolationLevel`, so the snapshot can be neither writable nor
-  SERIALIZABLE, and every other request and job transaction is READ COMMITTED. The money paths
-  that lock and then read refuse to run in it anyway (the fees TrxID check: 409
-  `TRANSACTION_ISOLATION`; a boarding seat: 40001). The export writes nothing in it; its own lock
-  is taken only in the READ COMMITTED steps around it (the claim, and READY).
+  code runs. No other level can be asked for: `withContext` takes no `isolationLevel`, so the
+  snapshot can be neither writable nor SERIALIZABLE, every other request and job transaction is
+  READ COMMITTED, and a code scan refuses `snapshot: true` outside the export job. The money paths
+  that lock and then read cannot run in it anyway: the fees TrxID check refuses it (409
+  `TRANSACTION_ISOLATION`), and a write such as a boarding seat fails first as a write in a
+  read-only transaction (25006), before its own READ COMMITTED guard is reached. The export
+  writes nothing in it; its own lock is taken only in the READ COMMITTED steps around it (the
+  claim, and READY).
 - Tables are read in primary-key order through a cursor, 1 000 rows at a time, and written
   straight into a streamed ZIP (fflate) and on through the encryptor to
   `<EXPORT_DIR>/<institute>/<export>.jxe.part`: never the whole file, nor a whole table, in

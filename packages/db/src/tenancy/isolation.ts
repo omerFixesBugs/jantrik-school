@@ -37,7 +37,8 @@ export interface PinnedTransactionOptions {
 
 const WHY =
   "every transaction runs READ COMMITTED, and the only other is the export's read-only " +
-  'snapshot, { snapshot: true } of withContext (MD-31, docs/database.md → Querying)';
+  "snapshot, withContext's snapshot option, for the export's job only (MD-31, " +
+  'docs/database.md → Querying)';
 
 /**
  * Prisma's options for one transaction of withContext (`allowSnapshot`) or withPlatformSession.

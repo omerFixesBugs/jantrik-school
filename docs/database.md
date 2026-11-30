@@ -1328,10 +1328,13 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   check, the platform CLI and the seeds.
 - **Every connection starts at READ COMMITTED:** `createPrismaClient` sends
   `-c default_transaction_isolation=read\ committed` as the connection's start-up `options`,
-  after the options the connection would have had: the connection string's own (a string with an
-  `options` parameter is parsed by node-postgres' own parser, `pg-connection-string`, so one the
-  WHATWG URL parser refuses, such as an empty host with the socket in `?host=`, keeps both; one
-  node-postgres cannot read throws), else `PGOPTIONS` (an empty `options=` counts as none). A
+  after the options the connection would have had: the connection string's own, else `PGOPTIONS`
+  (an empty `options=` counts as none). Every string is parsed by node-postgres' own parser,
+  `pg-connection-string`, so its options are found as node-postgres finds them (an encoded name
+  such as `op%74ions`, a string the WHATWG URL parser refuses such as an empty host with the
+  socket in `?host=`); a string it cannot read throws. Only the options move into the pool's
+  config: the string stays the string without them (checked by parsing it again), so its other
+  parameters stay connection parameters and never become pool or client settings. A
   start-up option wins over the server's, the database's and the role's setting, so statements
   outside any transaction run READ COMMITTED too: the device receiver's `ingest_*` calls (which
   lock a device row and read after it), the logins' lookups, the start-up checks, and the
@@ -1340,10 +1343,15 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   A trailing backslash in the string's own options would escape the space before ours: that is a
   malformed setting, not handled.
 - **And every service checks it at start-up:** `readLoginPrivileges` also reads the connection's
-  `default_transaction_isolation`, and `loginStartupVerdict` refuses to start at anything but READ
-  COMMITTED, in every environment: the API's four logins (app, platform, password login,
-  receiver) and the worker fail closed if the start-up option is lost, e.g. to a connection pooler
-  that drops `options` (PgBouncer refuses them unless told to ignore them, which drops them).
+  `default_transaction_isolation` and where it comes from (`pg_settings.source`), and
+  `loginStartupVerdict` refuses anything but READ COMMITTED from the start-up option itself
+  (source `client`), in every environment. So the API's four logins (app, platform, password
+  login, receiver) and the worker fail closed if the start-up option is lost, e.g. to a connection
+  pooler that drops `options` (PgBouncer refuses them unless told to ignore them, which drops
+  them), also while the server's own default happens to be READ COMMITTED: a later
+  `ALTER DATABASE` or `ALTER ROLE … SET default_transaction_isolation` would otherwise change new
+  connections unseen. The refusal has its own message (`connectionRefusal`: "DATABASE_URL: the
+  connections do not start at READ COMMITTED: …"), since the login itself may be right.
 - **The one exception** is the institute export's snapshot (X1-d, [exit.md](exit.md)):
   `withContext(…, { snapshot: true })`, used only through the job runner's
   `TenantJobRunner.run(…, { snapshot: true })`, is REPEATABLE READ and read-only from its first
@@ -1353,11 +1361,12 @@ opens (`packages/db/src/tenancy/isolation.ts`):
   one (whatever its value), any option but `timeout`, `maxWait` and `snapshot`, and a `snapshot`
   that is not true or false, with a TypeError before a transaction opens. `withPlatformSession`
   takes no `snapshot`. A code scan (`read-committed.test.ts`, over each whole file, so SQL over
-  several lines is found) refuses `isolationLevel`, `SET TRANSACTION ISOLATION LEVEL`, setting
+  several lines is found) refuses `isolationLevel`, the SQL forms of `… ISOLATION LEVEL`, setting
   the level or the session's or database's default (`SET`, `ALTER … SET`, `set_config`, a `-c`
   option) and a hand-written `BEGIN` (also after a `;`) or `START TRANSACTION` anywhere in
   `apps/api/src` and `packages/db/src` but `isolation.ts` and `client.ts`. Reading either
-  (`current_setting`) is fine.
+  (`current_setting`) is fine. It also refuses `snapshot: true` anywhere but the export job
+  (`apps/api/src/exports/institute-export.processor.ts`).
 - **What it does not cover:** a `SET` of the session's default (what an SQL injection could leave
   on a pooled connection, The request context above) still changes it for later statements outside
   a transaction on that connection, and for Prisma's own implicit transactions there: single
@@ -1373,8 +1382,8 @@ opens (`packages/db/src/tenancy/isolation.ts`):
 - Tests: `read-committed.test.ts` (a login whose stored default is REPEATABLE READ, a session left
   at REPEATABLE READ or SERIALIZABLE, the snapshot, the refusals, the read-back, the scan),
   `client-options.test.ts` (the start-up option, what node-postgres reads from a string),
-  `login-privileges.test.ts` and the four services' specs (the start-up check), the TrxID checks in `donations.e2e-spec.ts` and
-  `fees-donation-trxid.e2e-spec.ts`, the export job's levels in
+  `login-privileges.test.ts` and the four services' specs (the start-up check), the TrxID checks
+  in `donations.e2e-spec.ts` and `fees-donation-trxid.e2e-spec.ts`, the export job's levels in
   `institute-export-review.e2e-spec.ts`.
 
 ## Other conventions
