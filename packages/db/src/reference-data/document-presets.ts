@@ -158,6 +158,8 @@ const WORDS = {
     admitCard: 'প্রবেশপত্র',
     name: 'নাম: ',
     admitNote: 'পরীক্ষার হলে এই প্রবেশপত্র সঙ্গে আনতে হবে।',
+    seat: 'আসন: ',
+    candidateSign: 'পরীক্ষার্থীর স্বাক্ষর',
     eiin: 'ইআইআইএন: ',
     marksheet: 'ফলাফলপত্র',
     issued: 'প্রকাশের তারিখ: ',
@@ -176,6 +178,8 @@ const WORDS = {
     admitCard: 'Admit Card',
     name: 'Name: ',
     admitNote: 'Bring this admit card to the examination hall.',
+    seat: 'Seat: ',
+    candidateSign: "Student's signature",
     eiin: 'EIIN: ',
     marksheet: 'Academic Transcript',
     issued: 'Date of issue: ',
@@ -388,7 +392,11 @@ function idCard(lang: Lang, portrait: boolean): DocumentPresetDef {
 
 // ─────────────────────────────── admit card ───────────────────────────────
 
-/** Today's admit card as a layout: two per A4 sheet; P9 fills the exam's name and routine. */
+/**
+ * Today's admit card as a layout (sprint 1 P9b, P9-V): two per A4 sheet; the institute, the exam,
+ * the student and their class, the seat, the student's own routine (the `exam_routine` block),
+ * the student's and the head's signature lines. Never registered: no serial, no QR (P9-F).
+ */
 function admitCard(lang: Lang): DocumentPresetDef {
   const w = WORDS[lang];
   const t = (o: TextOpts = {}): TextOpts => ({ font: w.font, ...o });
@@ -411,28 +419,35 @@ function admitCard(lang: Lang): DocumentPresetDef {
       image('logo', [110, 100, 180, 180], 'institute.logo'),
       text(
         'inst',
-        [320, 100, 1440, 100],
+        [320, 90, 1440, 100],
         [f(lang, 'institute.name')],
         t({ font: w.heading, weight: w.headingWeight, size: 160, align: 'center' }),
       ),
       text(
         'addr',
-        [320, 200, 1440, 60],
+        [320, 190, 1440, 55],
         [f(lang, 'institute.address')],
         t({ size: 90, align: 'center' }),
       ),
-      rect('pill', [850, 290, 400, 90], { fill: GREEN, radius: 45 }),
+      text(
+        'exam',
+        [320, 250, 1440, 65],
+        [f(lang, 'exam.name')],
+        t({ weight: 600, size: 115, align: 'center' }),
+      ),
+      rect('pill', [850, 330, 400, 80], { fill: GREEN, radius: 40 }),
       text(
         'title',
-        [850, 290, 400, 90],
+        [850, 330, 400, 80],
         [w.admitCard],
-        t({ font: w.heading, weight: w.headingWeight, size: 140, color: WHITE, align: 'center' }),
+        t({ font: w.heading, weight: w.headingWeight, size: 130, color: WHITE, align: 'center' }),
       ),
       image('photo', [1790, 100, 220, 270], 'student.photo', { fit: 'cover', border: true }),
       text(
         'name',
         [110, 420, 1630, 70],
-        [w.name, f(lang, 'student.name')],
+        // The name in the card's language, else the other one (the old card's fallback).
+        [w.name, 'student.name'],
         t({ weight: 600, size: 115 }),
       ),
       ...pair(
@@ -450,18 +465,21 @@ function admitCard(lang: Lang): DocumentPresetDef {
         ['group', ['label.study_group', ': ', f(lang, 'enrolment.group')]],
         ['year', ['label.academic_year', ': ', 'enrolment.year']],
       ),
+      text('seat', [110, 710, 1630, 60], [w.seat, 'seat.place'], t({ size: 100 })),
       {
         id: 'routine',
         type: 'block',
-        ...box([110, 730, 1880, 500]),
+        ...box([110, 790, 1880, 400]),
         block: 'exam_routine',
       } as LayoutElement,
-      text('note', [110, 1300, 1300, 60], [w.admitNote], t({ size: 85, color: MUTED })),
-      image('sign', [1640, 1180, 300, 110], 'institute.signature'),
-      line('signline', [1600, 1300, 380, 2]),
+      text('note', [110, 1200, 1300, 55], [w.admitNote], t({ size: 85, color: MUTED })),
+      line('candline', [110, 1330, 420, 2]),
+      text('cand', [110, 1338, 420, 50], [w.candidateSign], t({ size: 85, align: 'center' })),
+      image('sign', [1640, 1215, 300, 110], 'institute.signature'),
+      line('signline', [1600, 1330, 380, 2]),
       text(
         'head',
-        [1600, 1310, 380, 50],
+        [1600, 1338, 380, 50],
         [f(lang, 'institute.head_title')],
         t({ size: 85, align: 'center' }),
       ),

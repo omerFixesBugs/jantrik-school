@@ -22,7 +22,16 @@ export type FieldFormat = 'text' | 'identifier' | 'phone' | 'year' | 'date' | 'l
 
 /** Where a field is grouped in the designer's picker. */
 export type FieldGroup =
-  'institute' | 'label' | 'student' | 'enrolment' | 'guardian' | 'document' | 'tc' | 'board';
+  | 'institute'
+  | 'label'
+  | 'student'
+  | 'enrolment'
+  | 'guardian'
+  | 'document'
+  | 'tc'
+  | 'board'
+  | 'exam'
+  | 'seat';
 
 export interface FieldDef {
   group: FieldGroup;
@@ -39,6 +48,9 @@ const LEAVING: readonly DocumentKind[] = ['TC', 'TESTIMONIAL'];
 /** A transfer certificate's or a testimonial's own details (sprint 1 P9b). */
 const TC_ONLY: readonly DocumentKind[] = ['TC'];
 const TESTIMONIAL_ONLY: readonly DocumentKind[] = ['TESTIMONIAL'];
+/** The exam's own documents (sprint 1 P9b): its admit cards and marksheets. */
+const EXAM_PAPERS: readonly DocumentKind[] = ['ADMIT_CARD', 'MARKSHEET'];
+const ADMIT_CARD_ONLY: readonly DocumentKind[] = ['ADMIT_CARD'];
 
 const GENDER_NAMES: Record<UiLocale, Record<Gender, string>> = {
   bn: { MALE: 'ছেলে', FEMALE: 'মেয়ে', OTHER: 'অন্যান্য' },
@@ -66,7 +78,7 @@ const label =
   (d: DocumentData, locale: UiLocale): string | null =>
     d.labels[key]?.[locale] ?? null;
 
-/** Every field a layout may name. Keys `exam.*` and `seat.*` are P9's admit cards and marksheets. */
+/** Every field a layout may name. */
 const FIELD_DEFS = {
   'institute.name_bn': {
     group: 'institute',
@@ -187,6 +199,19 @@ const FIELD_DEFS = {
     kinds: 'all',
     format: 'text',
     read: (d) => d.student.nameEn,
+  },
+  /**
+   * The name in the template's language, else the other one (sprint 1 P9b): a coaching centre's
+   * students may have only one, and the admit card always showed whichever there was.
+   */
+  'student.name': {
+    group: 'student',
+    kinds: 'all',
+    format: 'text',
+    read: (d, locale) =>
+      locale === 'bn'
+        ? (d.student.nameBn ?? d.student.nameEn)
+        : (d.student.nameEn ?? d.student.nameBn),
   },
   'student.father_name_bn': {
     group: 'student',
@@ -473,6 +498,62 @@ const FIELD_DEFS = {
     format: 'text',
     read: (d) => d.testimonial?.remarks ?? null,
   },
+
+  // The exam of an admit card or a marksheet, and an admit card's seat (sprint 1 P9b).
+  'exam.name_bn': {
+    group: 'exam',
+    kinds: EXAM_PAPERS,
+    format: 'text',
+    read: (d) => d.exam?.nameBn ?? null,
+  },
+  'exam.name_en': {
+    group: 'exam',
+    kinds: EXAM_PAPERS,
+    format: 'text',
+    read: (d) => d.exam?.nameEn ?? null,
+  },
+  'exam.starts_on': {
+    group: 'exam',
+    kinds: EXAM_PAPERS,
+    format: 'date',
+    read: (d) => d.exam?.startsOn ?? null,
+  },
+  'exam.ends_on': {
+    group: 'exam',
+    kinds: EXAM_PAPERS,
+    format: 'date',
+    read: (d) => d.exam?.endsOn ?? null,
+  },
+  'seat.room': {
+    group: 'seat',
+    kinds: ADMIT_CARD_ONLY,
+    format: 'text',
+    read: (d) => d.seat?.room ?? null,
+  },
+  /** A count, not an identifier: in the template's digits, as the admit card always showed it. */
+  'seat.number': {
+    group: 'seat',
+    kinds: ADMIT_CARD_ONLY,
+    format: 'text',
+    read: (d, locale) =>
+      d.seat
+        ? locale === 'bn'
+          ? toBanglaDigits(String(d.seat.number))
+          : String(d.seat.number)
+        : null,
+  },
+  /** "কক্ষ ১০১, আসন ৭" / "Room 101, seat 7": nothing without a seat (a blank to fill by hand). */
+  'seat.place': {
+    group: 'seat',
+    kinds: ADMIT_CARD_ONLY,
+    format: 'text',
+    read: (d, locale) =>
+      d.seat
+        ? locale === 'bn'
+          ? `${d.seat.room}, আসন ${toBanglaDigits(String(d.seat.number))}`
+          : `${d.seat.room}, seat ${d.seat.number}`
+        : null,
+  },
 } as const satisfies Record<string, FieldDef>;
 
 export type DocumentFieldKey = keyof typeof FIELD_DEFS;
@@ -484,9 +565,6 @@ export type DocumentFieldKey = keyof typeof FIELD_DEFS;
 export const DOCUMENT_FIELDS: ReadonlyMap<string, FieldDef> = new Map(
   Object.entries(FIELD_DEFS) as [string, FieldDef][],
 );
-
-/** Prefixes P9 still defines (admit cards' and marksheets' exam and seat details): refused until then. */
-export const RESERVED_FIELD_PREFIXES = ['exam.', 'seat.'] as const;
 
 /** Whether `key` is a field `kind` may print. */
 export function fieldAllowed(kind: DocumentKind, key: string): boolean {

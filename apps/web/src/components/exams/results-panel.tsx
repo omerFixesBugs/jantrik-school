@@ -9,6 +9,7 @@ import {
   type ResultSmsRun,
 } from '@jantrik/shared';
 import {
+  BadgeCheckIcon,
   CircleAlertIcon,
   EyeOffIcon,
   FileTextIcon,
@@ -160,6 +161,14 @@ function ClassResults({
                   <EyeOffIcon aria-hidden />
                   {t('unpublish')}
                 </Button>
+                <ButtonLink
+                  href={`/exams/${exam.id}/marksheets?class=${examClass.id}`}
+                  variant="outline"
+                  data-testid={`marksheets-${code}`}
+                >
+                  <BadgeCheckIcon aria-hidden />
+                  {t('issueMarksheets')}
+                </ButtonLink>
               </>
             )}
             <ButtonLink
@@ -177,15 +186,26 @@ function ClassResults({
                 <li key={s.id} className="flex flex-wrap items-center gap-2">
                   <span className="min-w-24 font-medium">{s.name}</span>
                   {c.isPublished && (
-                    <ButtonLink
-                      href={`/exams/${exam.id}/report-cards?section=${s.id}`}
-                      variant="ghost"
-                      size="sm"
-                      data-testid={`report-cards-${code}-${s.name}`}
-                    >
-                      <FileTextIcon aria-hidden />
-                      {t('reportCards')}
-                    </ButtonLink>
+                    <>
+                      <ButtonLink
+                        href={`/exams/${exam.id}/report-cards?section=${s.id}`}
+                        variant="ghost"
+                        size="sm"
+                        data-testid={`report-cards-${code}-${s.name}`}
+                      >
+                        <FileTextIcon aria-hidden />
+                        {t('reportCards')}
+                      </ButtonLink>
+                      <ButtonLink
+                        href={`/exams/${exam.id}/marksheets?class=${examClass.id}&section=${s.id}`}
+                        variant="ghost"
+                        size="sm"
+                        data-testid={`marksheets-${code}-${s.name}`}
+                      >
+                        <BadgeCheckIcon aria-hidden />
+                        {t('issueMarksheets')}
+                      </ButtonLink>
+                    </>
                   )}
                   <ButtonLink
                     href={`/exams/${exam.id}/remarks?section=${s.id}`}

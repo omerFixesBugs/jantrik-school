@@ -23,6 +23,8 @@ import { AttendanceStatsService } from '../../attendance/attendance-stats.servic
 import { AuditService } from '../../audit/audit.module.js';
 import { apiError } from '../../common/api-error.js';
 import { RequestContext } from '../../common/request-context.js';
+import { DocumentDataService } from '../../documents/document-data.service.js';
+import { DocumentLayouts } from '../../documents/document-layouts.service.js';
 import { StudentAccess } from '../../students/student-access.service.js';
 import { Db } from '../../tenancy/db.service.js';
 import { TenantAccessService } from '../../tenancy/tenant-access.service.js';
@@ -52,6 +54,9 @@ interface SnapshotSubject {
 
 type ClassContext = Awaited<ReturnType<ExamResultsService['classContext']>>;
 
+/** A class's published cards before the print's layout and profile are added. */
+export type ReportCardsBody = Omit<ReportCards, 'layout' | 'common'>;
+
 /**
  * Results (docs/exams.md): a class's results are computed from its marks with the shared rules
  * (computeClassResults). Before publish the tabulation is a live preview; publishing stores a
@@ -70,6 +75,8 @@ export class ExamResultsService {
     private readonly studentAccess: StudentAccess,
     private readonly attendance: AttendanceStatsService,
     private readonly tenantAccess: TenantAccessService,
+    private readonly layouts: DocumentLayouts,
+    private readonly documentData: DocumentDataService,
   ) {}
 
   private get tenantId(): string {
@@ -426,11 +433,12 @@ export class ExamResultsService {
     await this.assertSectionReader(caller, first.sectionId);
     if (filter.sectionId && filter.sectionId !== first.sectionId) throw new NotFoundException();
     // Only the section just checked (the filters already imply it; this keeps it so if they change).
-    return this.buildCards(
+    const body = await this.buildCards(
       first.examClassId,
       { ...where, examClassId: first.examClassId, sectionId: first.sectionId },
       { asGuardian: false },
     );
+    return this.withLayout(body, caller.isAdmin);
   }
 
   /** A guardian's own child's published report card (the caller is checked by the caller). */
@@ -438,20 +446,51 @@ export class ExamResultsService {
     const where = { examClassId, studentId, examClass: { isPublished: true } };
     const found = await this.db.tx.examResult.findFirst({ where, select: { id: true } });
     if (!found) throw new NotFoundException('No published result');
-    return this.buildCards(examClassId, where, { asGuardian: true });
+    return this.withLayout(await this.buildCards(examClassId, where, { asGuardian: true }), false);
+  }
+
+  /**
+   * A published class's cards (or one section's) for issued marksheets (sprint 1 P9b, Task 14),
+   * at the class's current published version; through ExamDocumentsReader only, after it has
+   * taken the class FOR SHARE. OWNER/ADMIN (the route's roles): parents' names included (#19).
+   */
+  async cardsForDocuments(examClassId: string, sectionId?: string): Promise<ReportCardsBody> {
+    return this.buildCards(
+      examClassId,
+      { examClassId, examClass: { isPublished: true }, ...(sectionId ? { sectionId } : {}) },
+      { asGuardian: false },
+    );
+  }
+
+  /**
+   * The print's layout and profile (sprint 1 P9b, S29): the default MARKSHEET template's header,
+   * footer and watermark (null: today's header), and the profile's fields. The head's signature
+   * and the seal only for OWNER/ADMIN (F1), as their own image routes are.
+   */
+  private async withLayout(body: ReportCardsBody, withSignatures: boolean): Promise<ReportCards> {
+    return {
+      ...body,
+      layout: await this.layouts.marksheetLayout(),
+      common: await this.documentData.commonFor(withSignatures),
+    };
   }
 
   private async buildCards(
     examClassId: string,
     where: Prisma.ExamResultWhereInput,
     opts: { asGuardian: boolean },
-  ): Promise<ReportCards> {
+  ): Promise<ReportCardsBody> {
     const tx = this.db.tx;
     const examClass = await tx.examClass.findUniqueOrThrow({
       where: { id: examClassId },
       include: {
         classLevel: namedRef,
-        exam: { include: { tenant: { select: { name: true } } } },
+        exam: {
+          include: {
+            tenant: { select: { name: true } },
+            academicYear: { select: { name: true } },
+          },
+        },
         subjects: {
           orderBy: { sortOrder: 'asc' },
           include: { subject: namedRef, components: { orderBy: { sortOrder: 'asc' } } },
@@ -562,6 +601,7 @@ export class ExamResultsService {
     });
     return {
       institute: { name: exam.tenant.name },
+      academicYear: exam.academicYear.name,
       exam: {
         id: exam.id,
         nameBn: exam.nameBn,
