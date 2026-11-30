@@ -8,6 +8,8 @@ import {
 } from '@jantrik/shared';
 import { AuditService } from '../../audit/audit.module.js';
 import { apiError } from '../../common/api-error.js';
+import { DocumentDataService } from '../../documents/document-data.service.js';
+import { DocumentLayouts } from '../../documents/document-layouts.service.js';
 import { Db } from '../../tenancy/db.service.js';
 import { ExamService } from '../structure/exam.service.js';
 
@@ -24,6 +26,8 @@ export class SeatPlanService {
     private readonly db: Db,
     private readonly audit: AuditService,
     private readonly exams: ExamService,
+    private readonly layouts: DocumentLayouts,
+    private readonly documentData: DocumentDataService,
   ) {}
 
   async allocate(examId: string, roomIds: string[]): Promise<SeatPlan> {
@@ -145,7 +149,11 @@ export class SeatPlanService {
     return { rooms: out, unseated };
   }
 
-  /** One card per enrolled candidate: who, where they sit, and their own papers' routine. */
+  /**
+   * One card per enrolled candidate: who, where they sit, and their own papers' routine; printed
+   * through the institute's ADMIT_CARD template, else the preset (sprint 1 P9b, Task 13), with the
+   * profile's fields and images (OWNER/ADMIN: the signature and seal too). Never registered.
+   */
   async admitCards(
     examId: string,
     filter: { sectionId?: string; classLevelId?: string },
@@ -156,6 +164,7 @@ export class SeatPlanService {
       where: { id: examId },
       include: {
         tenant: { select: { name: true } },
+        academicYear: { select: { name: true } },
         classes: {
           include: {
             subjects: {
@@ -194,6 +203,7 @@ export class SeatPlanService {
       },
       select: { studentId: true, subjectId: true, kind: true },
     });
+    const photos = await this.documentData.refs(candidates.map((c) => c.student.photoFileId));
     return {
       institute: { name: exam.tenant.name },
       exam: {
@@ -202,7 +212,11 @@ export class SeatPlanService {
         nameEn: exam.nameEn,
         startsOn: dateFromDb(exam.startsOn),
         endsOn: dateFromDb(exam.endsOn),
+        academicYear: exam.academicYear.name,
       },
+      layout: await this.layouts.admitCardLayout(),
+      // The route is OWNER/ADMIN only: the signature and seal print (F1).
+      common: await this.documentData.commonFor(true),
       cards: candidates.map((c) => {
         const subjects =
           exam.classes.find((ec) => ec.classLevelId === c.classLevelId)?.subjects ?? [];
@@ -220,11 +234,13 @@ export class SeatPlanService {
         return {
           candidateId: c.id,
           student: {
+            id: c.studentId,
             studentCode: c.student.studentCode,
             nameBn: c.student.nameBn,
             nameEn: c.student.nameEn,
             photoId: c.student.photoFileId,
           },
+          photo: c.student.photoFileId ? (photos.get(c.student.photoFileId) ?? null) : null,
           classLevel: c.examClass.classLevel,
           section: c.section,
           studyGroup: c.studyGroup,

@@ -31,7 +31,10 @@ Nothing Bangladesh-specific is an `if` in code. It lives in rows the institute c
   - Under either rule, being absent in any part fails the subject.
 - **Templates:** the NCTB 6–10 template carries default parts, pass rules and combined marks;
   new institutes get them at provisioning, existing ones with **Fill in NCTB defaults** (fills only
-  subjects that have no parts). The defaults table is in decisions-pending #38.
+  subjects that have no parts). The defaults table is in decisions-pending #38. The Aliya
+  template ([aliya.md](aliya.md)) reuses them for Dakhil 6–10 with NCTB's scheme `BD_GPA_5`, its
+  Islamic subjects CQ 70 + MCQ 30, and Arabic 1st and 2nd paper passed together like English (66
+  of 200); Ibtedayi and Alim have no default parts (to verify against a real Dakhil/Alim marksheet).
 
 ## Exams
 
@@ -178,10 +181,21 @@ SHARE. See `lockForMarks` in
 
 ### Published results for documents (sprint 1 P9b)
 
-`ExamDocumentsReader` (`apps/api/src/exams/exam-documents-reader.ts`, exported by `ExamsModule`):
-`publishedExamsOf(studentId, academicYearId)` lists the exams of a year in which the student has
-a result of a class published now, at that class's current published version, in date order (the
-TC wizard's "last exam"). The documents module reads exams only through it.
+`ExamDocumentsReader` (`apps/api/src/exams/exam-documents-reader.ts`, exported by `ExamsModule`).
+The documents module reads exams only through it:
+
+- `publishedExamsOf(studentId, academicYearId)` lists the exams of a year in which the student has
+  a result of a class published now, at that class's current published version, in date order (the
+  TC wizard's "last exam").
+- `lockPublishedClass(examId, examClassId)` takes the exam FOR SHARE, then the exam class FOR
+  SHARE, to the end of the request's transaction (the lock order below: publish and unpublish wait
+  for an issue of marksheets, and the issue waits for a publish), and refuses a class that is not
+  published (422 `NOT_PUBLISHED`). `publishedCards(examClassId, sectionId?)` then reads the
+  class's (or a section's) report cards at its current published version (sprint 1 P9b, issued
+  marksheets: [documents.md](documents.md) → Marksheets).
+- `publications(examClassIds)` gives each class's `isPublished` and `published_version` now: the
+  register shows an issued marksheet as "changed since issue" when its class was republished or
+  unpublished since (P9-O).
 
 ## Printouts (browser print / Save as PDF)
 
@@ -189,13 +203,19 @@ TC wizard's "last exam"). The documents module reads exams only through it.
   subject's marks and grade, total, %, GPA, place; A4 landscape with the header repeated. CSV with
   a BOM, ASCII digits and formula-safe cells; no phones or parents.
 - **Report cards** (`/exams/[id]/report-cards?section=|student=`): Bangla first, A4 portrait, one per
-  page (the named page `exam-a4` in `globals.css`). Institute, exam, student, ID, class, section,
+  page (the named page `exam-a4` in `globals.css`). With the institute's default MARKSHEET
+  template (sprint 1 P9b, S29) its header, footer and watermark frame the card on an exact A4 page
+  (`doc-a4-p`), for the office, teachers and guardians alike; the head's signature and the seal
+  print only for OWNER/ADMIN (F1). OWNER/ADMIN issue a published class's (or section's)
+  marksheets, with a serial and a QR, from the results tab ([documents.md](documents.md) →
+  Marksheets). Institute, exam, student, ID, class, section,
   roll, group, photo; parents' names only where decision #19 allows (and to the guardian of their
   own child); each subject's parts, total, class highest, letter and point; total, GPA with and
   without the 4th subject, places, attendance, remarks, the grading key and signature lines. On a
   phone the parts go under the subject name.
-- **Admit cards** (`/exams/[id]/admit-cards?section=`): two per A4 sheet with a cut line: student,
-  room and seat, the student's own routine.
+- **Admit cards** (`/exams/[id]/admit-cards?section=`): two per A4 sheet through the institute's
+  ADMIT_CARD template, else the preset that reproduces the old card (sprint 1 P9b): student, room and
+  seat, the student's own routine; never registered ([documents.md](documents.md) → Admit cards).
 - **Seat plan** (`/exams/[id]/seats`): rooms (`exam_rooms`, rows × columns, at most 500 seats) are
   institute-wide; seating alternates classes column by column over the chosen rooms (409
   `CAPACITY_SHORT` with the shortfall); printed per room.
@@ -221,7 +241,9 @@ A manual action after publishing, never automatic.
 - **Over the daily cap a result SMS is skipped, not held** (`overCap: 'SKIP'`): a held message's
   dedupe key could never be sent again. Skipped students can be sent another day.
 - The relevance check cancels a queued SMS if the class was unpublished or republished meanwhile.
-- The text is fixed Bangla (`resultSmsText`): GPA and letter, or marks and %, and the class place.
+- The text is fixed Bangla (`resultSmsText`): GPA and letter, or marks and %, or the division's
+  Bangla name with the marks and % (without the "প্রাপ্ত নম্বর" label, so the longest name,
+  জায়্যিদ জিদ্দান, stays within two SMS parts), and the class place.
 
 ## Tests
 

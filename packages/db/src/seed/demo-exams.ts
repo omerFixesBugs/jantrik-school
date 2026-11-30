@@ -350,6 +350,90 @@ export async function seedMadrasaExams(tx: TenantTx, ctx: ExamSeedContext): Prom
   for (const examClassId of annual.examClassIds) await publish(tx, ctx, examClassId);
 }
 
+/**
+ * The demo Aliya madrasa (Aliya madrasa support, decision AL-15): the Science students of দশম
+ * শ্রেণি ক record their 4th subject, and a published half-yearly in GPA mode for the class shows
+ * the NCTB machinery on the Aliya template: roll 1 a capped 5.00 with the 4th subject, roll 2 4.18
+ * (the 4th subject's bonus), roll 3 Arabic passed only by its two papers together (25 + 45 of 200),
+ * roll 4 a Humanities 3.50, roll 5 a failed Hadith (GPA 0.00, F) and roll 6 a failed 4th subject
+ * that changes nothing (4.00). The same marks as packages/db/test/madrasa-aliya.test.ts. Every
+ * board rule is the template's default, to verify against a real Dakhil/Alim marksheet.
+ */
+export async function seedAliyaExams(tx: TenantTx, ctx: ExamSeedContext): Promise<void> {
+  const { tenantId } = ctx;
+  const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+  const class10 = await tx.classLevel.findFirstOrThrow({ where: { code: 'CLASS_10' } });
+  const subjectId = async (code: string) =>
+    (await tx.subject.findFirstOrThrow({ where: { classLevelId: class10.id, code } })).id;
+  const bio = await subjectId('BIO');
+  const hmath = await subjectId('HMATH');
+  // Roll → [the pool subject taken as compulsory, the 4th subject] (Science students only).
+  const pool: Record<number, [string, string]> = {
+    1: [bio, hmath],
+    2: [hmath, bio],
+    3: [bio, hmath],
+    6: [bio, hmath],
+  };
+  const enrolments = await tx.enrolment.findMany({
+    where: { academicYearId: year.id, classLevelId: class10.id },
+  });
+  for (const e of enrolments) {
+    const choice = pool[e.roll ?? 0];
+    if (!choice) continue;
+    await tx.studentSubjectChoice.createMany({
+      data: [
+        {
+          tenantId,
+          academicYearId: year.id,
+          studentId: e.studentId,
+          subjectId: choice[0],
+          kind: 'COMPULSORY',
+        },
+        {
+          tenantId,
+          academicYearId: year.id,
+          studentId: e.studentId,
+          subjectId: choice[1],
+          kind: 'OPTIONAL',
+        },
+      ],
+    });
+  }
+
+  const half = await createExam(tx, ctx, {
+    academicYearId: year.id,
+    kind: 'HALF_YEARLY',
+    nameBn: 'অর্ধবার্ষিক পরীক্ষা ২০২৬',
+    nameEn: 'Half-yearly exam 2026',
+    startsOn: '2026-06-01',
+    endsOn: '2026-06-15',
+    resultMode: 'GPA',
+    classLevelIds: [class10.id],
+    lockedBy: ctx.userIdByPhone.get(phone('01341000001'))!,
+    score: (st, subject, part) => {
+      switch (st.roll) {
+        case 1:
+          return 0.9;
+        case 2:
+          return 0.75;
+        case 3:
+          // Arabic 1st paper 25 of 100 (under 33 on its own), 2nd paper 45: 70 of 200 passes.
+          return subject === 'ARB' ? (part === 'P1' ? 0.25 : 0.45) : 0.65;
+        case 4:
+          return 0.6;
+        case 5:
+          // Hadith CQ 15 of 70 (pass 23): a failed compulsory subject.
+          return subject === 'HADITH' && part === 'CQ' ? 15 / 70 : 0.7;
+        default:
+          // Roll 6: Higher Maths, the 4th subject, failed.
+          return subject === 'HMATH' ? 0.2 : 0.72;
+      }
+    },
+    leaveEmpty: [],
+  });
+  for (const examClassId of half.examClassIds) await publish(tx, ctx, examClassId);
+}
+
 // ─────────────────────────── Helpers ───────────────────────────
 
 async function createExam(

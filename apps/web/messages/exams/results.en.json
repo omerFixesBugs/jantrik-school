@@ -33,7 +33,8 @@
     "smsCapLeft": "Left in today's limit",
     "smsSkipped": "{count} are over today's limit and will not go now; you can send them another day.",
     "smsSend": "Send {count}",
-    "smsQueued": "{count} SMS queued"
+    "smsQueued": "{count} SMS queued",
+    "issueMarksheets": "Issue marksheets"
   },
   "print": {
     "back": "Back to the exam",
@@ -91,7 +92,14 @@
     "noSeats": "No seats allocated yet.",
     "seatsCount": "{count} of {capacity} seats used",
     "division": "Division",
-    "divisionKey": "Division bands"
+    "divisionKey": "Division bands",
+    "admitReady": "{count} admit cards ready. Print at 100 % (with \"Fit to page\" off).",
+    "admitPreparing": "Preparing the fonts and photos…",
+    "admitDesign": "Design: {name}",
+    "admitPresetDesign": "Design: the ready design (add your own on the Documents page)",
+    "admitOverflow": "Text does not fit on {count} admit cards.",
+    "admitImagesFailed": "Some images could not be loaded; they print without them.",
+    "admitNone": "No candidates in this section."
   },
   "remarks": {
     "back": "Back to the exam",
@@ -102,5 +110,23 @@
     "saved": "Remarks saved",
     "unsaved": "Unsaved remarks for {count} students",
     "allSaved": "All saved"
+  },
+  "marksheets": {
+    "title": "Issue marksheets",
+    "hint": "Each student's marksheet is issued from the published results, with a serial number and the verification QR. If the results are published again later, an issued paper keeps the marks it was issued with.",
+    "design": "Design",
+    "mainDesign": "{name} (main design)",
+    "noDesign": "No marksheet design yet (A4 portrait). Add one on the Documents page.",
+    "openDocuments": "Open the Documents page",
+    "replace": "Also issue new ones to those who already have one",
+    "replaceHint": "Their earlier marksheets are revoked (replaced); their QR no longer shows as valid.",
+    "issue": "Issue",
+    "issued": "{count} marksheets issued. Check them below and print.",
+    "nothingNew": "No new marksheet was issued.",
+    "replaced": "{count} earlier marksheets revoked (replaced).",
+    "alreadyIssued": "{count} already have one: print them again from the register, or turn on the option above to issue new ones.",
+    "register": "Register",
+    "skipped": "{count} deactivated students: not issued.",
+    "tooMany": "At most 100 marksheets can be issued at a time: issue them section by section."
   }
 }
