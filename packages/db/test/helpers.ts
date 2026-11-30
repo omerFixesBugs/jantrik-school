@@ -49,6 +49,35 @@ export async function setSignedContext(
   await tx.$executeRaw`SELECT set_config('app.context', ${value}, true)`;
 }
 
+export type IsolationLevelName = 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
+const PRISMA_LEVEL = {
+  'READ COMMITTED': 'ReadCommitted',
+  'REPEATABLE READ': 'RepeatableRead',
+  SERIALIZABLE: 'Serializable',
+} as const;
+
+/**
+ * A signed institute transaction at a level the app itself never opens (MD-31: withContext runs
+ * READ COMMITTED, and its one exception, the export's snapshot, is read-only). The database's own
+ * guards against such a transaction (MD-27's fund lock as a write, MB-24's refusal of a seat) stay
+ * tested with it as defence in depth: a hand-written transaction or another client could still
+ * open one.
+ */
+export function withTenantAt<T>(
+  prisma: PrismaClient,
+  tenantId: string,
+  level: IsolationLevelName,
+  fn: (tx: TenantTx) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      await setSignedContext(tx, { tenantId });
+      return fn(tx);
+    },
+    { isolationLevel: PRISMA_LEVEL[level] },
+  );
+}
+
 export const appClient = (): PrismaClient => createPrismaClient(APP_URL);
 
 /**

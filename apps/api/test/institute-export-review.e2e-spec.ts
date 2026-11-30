@@ -254,6 +254,29 @@ describe('the institute export after review round 1', () => {
     expect(r?.f).toBe('1');
   });
 
+  it('MD-31: the snapshot is the one REPEATABLE READ transaction, read-only; every other job run is READ COMMITTED', async () => {
+    const jobs = h.app.get(TenantJobRunner);
+    const db = h.app.get(Db);
+    const level = async () => {
+      const [row] = await db.tx.$queryRaw<{ level: string; read_only: string }[]>`
+        SELECT current_setting('transaction_isolation') AS level,
+               current_setting('transaction_read_only') AS read_only`;
+      return row;
+    };
+    expect(await jobs.run(a.tenantId, level, { snapshot: true })).toEqual({
+      level: 'repeatable read',
+      read_only: 'on',
+    });
+    expect(await jobs.run(a.tenantId, level)).toEqual({
+      level: 'read committed',
+      read_only: 'off',
+    });
+    expect(await jobs.run(a.tenantId, level, { actorUserId: ownerA.userId })).toEqual({
+      level: 'read committed',
+      read_only: 'off',
+    });
+  });
+
   it('a run lost to a worker restart fails as STALE after 35 minutes, and costs no try (should-fix 4)', async () => {
     const id = await queued(a.tenantId, ownerA.userId);
     await withTenant(h.prisma, a.tenantId, (tx) =>

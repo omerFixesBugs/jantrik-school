@@ -773,29 +773,46 @@ describe('donations', () => {
   });
 
   // Review round 2 of #54 (should-fix 1): under REPEATABLE READ the snapshot predates the wait
-  // for the TrxID's lock, so a fee that committed meanwhile would be missed. The check refuses to
-  // run outside READ COMMITTED (the API's own transactions are READ COMMITTED; MD-31).
+  // for the TrxID's lock, so a fee that committed meanwhile would be missed. MD-31 pins every
+  // transaction of the API at READ COMMITTED, so a session (or database) default of REPEATABLE
+  // READ no longer reaches the check; the check still refuses to run outside READ COMMITTED
+  // (defence in depth), e.g. in the export's read-only snapshot, the one REPEATABLE READ
+  // transaction left.
   describe('the fees TrxID check runs only at READ COMMITTED', () => {
-    const inTransaction = async (level: 'READ COMMITTED' | 'REPEATABLE READ') => {
+    const inTransaction = async (
+      session: 'READ COMMITTED' | 'REPEATABLE READ',
+      snapshot = false,
+    ) => {
       const client = createPrismaClient(process.env['DATABASE_URL']!, { max: 1 });
       await client.$executeRawUnsafe(
-        `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${level}`,
+        `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${session}`,
       );
       try {
-        return await withTenant(client, s.tenantId, async (tx) => {
-          const db = { tx } as unknown as Db;
-          const ids = new FeeTrxIds(db, new DonationTrxIds(db));
-          await ids.lock('BKASH', 'RRCHECK123');
-          return ids.inUse('BKASH', 'RRCHECK123');
-        });
+        return await withTenant(
+          client,
+          s.tenantId,
+          async (tx) => {
+            const db = { tx } as unknown as Db;
+            const ids = new FeeTrxIds(db, new DonationTrxIds(db));
+            await ids.lock('BKASH', 'RRCHECK123');
+            return ids.inUse('BKASH', 'RRCHECK123');
+          },
+          { snapshot },
+        );
       } finally {
         await client.$disconnect();
       }
     };
 
-    it('answers at READ COMMITTED and refuses at REPEATABLE READ', async () => {
+    it('answers at READ COMMITTED, also with the session left at REPEATABLE READ (MD-31)', async () => {
       expect(await inTransaction('READ COMMITTED')).toBe(false);
-      await expect(inTransaction('REPEATABLE READ')).rejects.toThrow(/READ COMMITTED/);
+      expect(await inTransaction('REPEATABLE READ')).toBe(false);
+    });
+
+    it('refuses in the read-only REPEATABLE READ snapshot', async () => {
+      await expect(inTransaction('READ COMMITTED', true)).rejects.toMatchObject({
+        response: { code: 'TRANSACTION_ISOLATION' },
+      });
     });
   });
 

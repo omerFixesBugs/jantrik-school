@@ -17,11 +17,45 @@ vi.mock('@prisma/adapter-pg', async (importOriginal) => {
   return { ...real, PrismaPg: RecordingPrismaPg };
 });
 
+/** Every connection starts at READ COMMITTED (MD-31), whatever the server, database or role say. */
+const READ_COMMITTED = String.raw`-c default_transaction_isolation=read\ committed`;
+
 describe('createPrismaClient pool options', () => {
-  it("passes only the connection string by default (node-postgres' own defaults)", () => {
+  it("passes the connection string and READ COMMITTED by default (node-postgres' own defaults otherwise)", () => {
     configs.length = 0;
     createPrismaClient('postgresql://u:p@127.0.0.1:1/x');
-    expect(configs).toEqual([{ connectionString: 'postgresql://u:p@127.0.0.1:1/x' }]);
+    expect(configs).toEqual([
+      { connectionString: 'postgresql://u:p@127.0.0.1:1/x', options: READ_COMMITTED },
+    ]);
+  });
+
+  it("keeps the connection string's own options (node-postgres prefers them) and adds READ COMMITTED after them", () => {
+    configs.length = 0;
+    createPrismaClient('postgresql://u:p@127.0.0.1:1/x?options=-c%20search_path%3Dpublic');
+    expect(configs).toHaveLength(1);
+    const config = configs[0] as { connectionString: string; options?: string };
+    expect(config.options).toBeUndefined();
+    expect(new URL(config.connectionString).searchParams.get('options')).toBe(
+      `-c search_path=public ${READ_COMMITTED}`,
+    );
+  });
+
+  it('keeps PGOPTIONS (node-postgres reads it only without options) and adds READ COMMITTED after it', () => {
+    configs.length = 0;
+    const saved = process.env['PGOPTIONS'];
+    process.env['PGOPTIONS'] = '-c work_mem=8MB';
+    try {
+      createPrismaClient('postgresql://u:p@127.0.0.1:1/x');
+    } finally {
+      if (saved === undefined) delete process.env['PGOPTIONS'];
+      else process.env['PGOPTIONS'] = saved;
+    }
+    expect(configs).toEqual([
+      {
+        connectionString: 'postgresql://u:p@127.0.0.1:1/x',
+        options: `-c work_mem=8MB ${READ_COMMITTED}`,
+      },
+    ]);
   });
 
   it('passes the connection timeout and keep-alive (with its first probe delay) when given', () => {
@@ -37,6 +71,7 @@ describe('createPrismaClient pool options', () => {
         connectionTimeoutMillis: 5000,
         keepAlive: true,
         keepAliveInitialDelayMillis: 30_000,
+        options: READ_COMMITTED,
       },
     ]);
   });
@@ -45,8 +80,26 @@ describe('createPrismaClient pool options', () => {
     configs.length = 0;
     createPrismaClient('postgresql://u:p@127.0.0.1:1/x', { statement_timeout: 5000 });
     expect(configs).toEqual([
-      { connectionString: 'postgresql://u:p@127.0.0.1:1/x', statement_timeout: 5000 },
+      {
+        connectionString: 'postgresql://u:p@127.0.0.1:1/x',
+        statement_timeout: 5000,
+        options: READ_COMMITTED,
+      },
     ]);
+  });
+
+  it('the server takes READ COMMITTED as the connection default', async () => {
+    const client = createPrismaClient(INGEST_URL);
+    try {
+      const [row] = await client.$queryRaw<{ level: string }[]>`
+        SELECT current_setting('default_transaction_isolation') AS level`;
+      expect(row!.level).toBe('read committed');
+      const [source] = await client.$queryRaw<{ source: string }[]>`
+        SELECT source FROM pg_settings WHERE name = 'default_transaction_isolation'`;
+      expect(source!.source).toBe('client');
+    } finally {
+      await client.$disconnect();
+    }
   });
 
   it('the server enforces statement_timeout: a longer query is cancelled (57014)', async () => {

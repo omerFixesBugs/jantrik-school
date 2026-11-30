@@ -323,26 +323,37 @@ describe('fees refuse a TrxID a live donation uses (MD-26)', () => {
     });
   });
 
-  // MD-27 and MD-31: the check reads after the lock, so it is right only at READ COMMITTED; the
-  // fees module's own check refuses any other level, as FeeTrxIds.lock does for donations.
+  // MD-27 and MD-31: the check reads after the lock, so it is right only at READ COMMITTED. Every
+  // transaction of the API is pinned there (MD-31), so a session left at REPEATABLE READ no longer
+  // reaches the check; the fees module's own check still refuses any other level (defence in
+  // depth, as FeeTrxIds.lock does for donations), e.g. the export's read-only snapshot.
   describe("the fees module's donation check runs only at READ COMMITTED", () => {
-    const inTransaction = async (level: 'READ COMMITTED' | 'REPEATABLE READ', trxId: string) => {
+    const inTransaction = async (
+      session: 'READ COMMITTED' | 'REPEATABLE READ',
+      trxId: string,
+      snapshot = false,
+    ) => {
       const client = createPrismaClient(process.env['DATABASE_URL']!, { max: 1 });
       await client.$executeRawUnsafe(
-        `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${level}`,
+        `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${session}`,
       );
       try {
-        return await withTenant(client, s.tenantId, async (tx) => {
-          const db = { tx } as unknown as Db;
-          await new FeeTrxIds(db, new DonationTrxIds(db)).lockAgainstDonations('BKASH', trxId);
-          return 'free';
-        });
+        return await withTenant(
+          client,
+          s.tenantId,
+          async (tx) => {
+            const db = { tx } as unknown as Db;
+            await new FeeTrxIds(db, new DonationTrxIds(db)).lockAgainstDonations('BKASH', trxId);
+            return 'free';
+          },
+          { snapshot },
+        );
       } finally {
         await client.$disconnect();
       }
     };
 
-    it('answers at READ COMMITTED (free, or 409 for a live donation) and refuses at REPEATABLE READ', async () => {
+    it('answers at READ COMMITTED (free, or 409 for a live donation), also with the session left at REPEATABLE READ', async () => {
       const taken = trx('IL');
       await insertDonation(h, s.tenantId, {
         method: 'BKASH',
@@ -353,7 +364,17 @@ describe('fees refuse a TrxID a live donation uses (MD-26)', () => {
       await expect(inTransaction('READ COMMITTED', taken)).rejects.toMatchObject({
         response: { code: 'TRX_ID_USED' },
       });
-      await expect(inTransaction('REPEATABLE READ', trx('IR'))).rejects.toThrow(/READ COMMITTED/);
+      // MD-31: the session's default no longer changes the API's transactions.
+      expect(await inTransaction('REPEATABLE READ', trx('IR'))).toBe('free');
+      await expect(inTransaction('REPEATABLE READ', taken)).rejects.toMatchObject({
+        response: { code: 'TRX_ID_USED' },
+      });
+    });
+
+    it('refuses in the read-only REPEATABLE READ snapshot', async () => {
+      await expect(inTransaction('READ COMMITTED', trx('IS'), true)).rejects.toMatchObject({
+        response: { code: 'TRANSACTION_ISOLATION' },
+      });
     });
   });
 });
