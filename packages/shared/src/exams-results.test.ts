@@ -272,8 +272,7 @@ describe('resultSmsText: fixed Bangla, two segments at most', () => {
       percentH: 7550,
       classPosition: null,
     });
-    expect(text).toContain('৭৫.৫/১০০');
-    expect(text).toContain('৭৫.৫%');
+    expect(text).toContain('প্রাপ্ত নম্বর ৭৫.৫/১০০ (৭৫.৫%)');
     expect(text).not.toContain('মেধাক্রম');
   });
 });
@@ -383,7 +382,41 @@ describe('resultSmsText: DIVISION mode', () => {
       classPosition: 1,
     });
     expect(text).toBe(
-      'নূরুল উলূম: আব্দুল্লাহ, বার্ষিক ফলাফল — ডিভিশন মুমতায, প্রাপ্ত নম্বর ২৫৫/৩০০ (৮৫%), মেধাক্রম ১।',
+      'নূরুল উলূম: আব্দুল্লাহ, বার্ষিক ফলাফল — ডিভিশন মুমতায, ২৫৫/৩০০ (৮৫%), মেধাক্রম ১।',
     );
+  });
+
+  // The longest QAWMI band name: its Bangla name, or the letter where the band has none.
+  const longest = [
+    ['bn', 'জায়্যিদ জিদ্দান'],
+    ['en', 'Jayyid Jiddan'],
+  ] as const;
+  const madrasaSms = (letter: string, marks: Partial<Parameters<typeof resultSmsText>[0]> = {}) =>
+    resultSmsText({
+      institute: 'নূরুল উলূম কওমি মাদ্রাসা',
+      student: 'আব্দুল্লাহ আল মামুন',
+      exam: 'বার্ষিক পরীক্ষা',
+      mode: 'DIVISION',
+      gpaH: null,
+      gpaDecimals: 2,
+      letter,
+      totalH: 38500,
+      fullMarks: 500,
+      percentH: 7700,
+      classPosition: 10,
+      ...marks,
+    });
+
+  it.each(longest)('two segments at most with the longest division name (%s)', (_, letter) => {
+    expect(smsLength(madrasaSms(letter)).segments).toBeLessThanOrEqual(2);
+    // A long case: fractional marks, four-digit full marks, a three-digit place.
+    const long = madrasaSms(letter, {
+      totalH: 77325,
+      fullMarks: 1000,
+      percentH: 7732,
+      classPosition: 100,
+    });
+    expect(long).toContain('৭৭৩.২৫/১,০০০ (৭৭.৩২%)');
+    expect(smsLength(long).segments).toBeLessThanOrEqual(2);
   });
 });
