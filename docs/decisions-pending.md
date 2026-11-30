@@ -3218,3 +3218,70 @@ Open for the owner:
   → Not yet).
 - **Not run locally:** Playwright (`e2e/documents-exams.spec.ts` runs in CI) and its screenshots (bn
   at 1366 and 390 px).
+
+## Exams: a subject without marks parts (day run 30 Nov 2026)
+
+Found on main by the review of #66 (Aliya). A subject whose parts were never set has full marks 0,
+and in NONE rounding every band's "at least min% of 0 marks" held, so `subjectResult` gave it A+
+(5.0) and a pass; a scheme with ROUND_HALF_UP or CEIL threw instead (a 500 on the preview and the
+publish check). NCTB classes 1–5, the coaching templates, and Aliya's Ibtedayi and Alim have no
+default parts. What it did on main (`apps/api/test/exams-partless.e2e-spec.ts`, run on main first):
+the sheet preview showed "0/0 · A+" for every student and the live tabulation 5.00 for the class;
+a part-less sheet with students could not be saved at all (409 `ROSTER_CHANGED`, so the office
+saw "not locked" sheets and no reason); and a part-less sheet submitted while its section was still
+empty could be locked, so after students joined (roster sync) the class **published** A+ and 5.00
+for everyone, to guardians, report cards and the result SMS. **Each item below is decided alone
+(day run 30 Nov 2026), for the owner to confirm.** The PR is Tier B and stays a draft for the
+owner: it changes exam behaviour nobody asked for.
+
+- **EX-1. A subject with full marks 0 is INCOMPLETE** (`subjectResult`), like one with a blank
+  part: no letter, no grade point, not passed. It counts like a missing subject: the student is
+  incomplete, with no GPA, pass or division and no merit place, and the subject's stats leave them
+  out. Chosen over "F" (a fail nobody earned either) and over leaving the subject out of the
+  student's result (a GPA over fewer subjects than the class sits).
+- **EX-2. `gradeForMarks` refuses full marks 0** (RangeError) in every rounding mode, so no other
+  caller can grade "out of nothing" again.
+- **EX-3. Publish is refused while a subject that someone on the roster sits has no parts:** 422
+  `SUBJECT_WITHOUT_MARKS` with `subjects` (exam subject id and subject), checked before the
+  "lock every sheet" check (409 `NOT_READY`), because setting the parts is what the office must do
+  first. The publish check lists them as a blocker (`subjectsWithoutMarks`); the results screen
+  names them and keeps Publish off, and a refused publish's toast names them in bn and en. A
+  part-less subject nobody sits (an elective nobody chose, a group without students) does not
+  block: it grades nobody.
+- **EX-4. A part-less sheet cannot be saved or submitted** (422 `SUBJECT_WITHOUT_MARKS`), even with
+  no students yet, so it is never submitted, and so never locked, empty. This blocks no normal
+  work: there is nothing to enter, and on main a save with students already failed (as
+  `ROSTER_CHANGED`). The sheet screen says the parts are not set, keeps Submit off, counts nobody
+  as entered and previews "অসম্পূর্ণ / Incomplete". Lock is not checked on its own: it needs a
+  submitted sheet, and a part-less sheet submitted before this change, if any, can still be locked
+  (publish still refuses the class).
+- **EX-5. Creating and opening an exam are unchanged:** offices set parts after creating the exam,
+  and the parts of an open exam's subject can still change while it has no marks (as before).
+- **EX-6. Published snapshots are not recomputed or rewritten.** A class published on main with a
+  part-less subject keeps its stored A+ and 5.00 for guardians, report cards and the SMS until the
+  office sets the parts, enters the marks and republishes (tested). Its results screen now shows
+  the blocker. To find such classes (read-only, as `postgres` on the institute database):
+
+  ```sql
+  SELECT t.slug, e.name_en, cl.code, ec.published_version, count(DISTINCT r.student_id) AS students
+  FROM exam_classes ec
+  JOIN exams e ON e.id = ec.exam_id
+  JOIN class_levels cl ON cl.id = ec.class_level_id
+  JOIN tenants t ON t.id = ec.tenant_id
+  JOIN exam_results r ON r.exam_class_id = ec.id
+  WHERE ec.is_published
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.subjects) s WHERE (s->>'fullMarks')::int = 0)
+  GROUP BY 1, 2, 3, 4;
+  ```
+
+- **EX-7. No migration, no change to roles, grants, RLS or auth.** Tier B.
+
+Open for the owner:
+
+- **Already published results** found by the query above: unpublish (with a reason) or leave them
+  until the parts are set and the class is republished. Nothing was changed for them.
+- **Default parts** for NCTB classes 1–5, coaching, Ibtedayi and Alim stay out of scope (AL-3,
+  AL-16); with this fix a missing default blocks publishing instead of grading A+.
+- **Not run locally:** Playwright and screenshots (no dev servers in the day run). No Playwright
+  spec was added: the e2e seed has no exam with a part-less subject, and adding one changes the
+  demo data; the API e2e test covers the refusals.

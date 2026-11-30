@@ -35,6 +35,11 @@ Nothing Bangladesh-specific is an `if` in code. It lives in rows the institute c
   template ([aliya.md](aliya.md)) reuses them for Dakhil 6–10 with NCTB's scheme `BD_GPA_5`, its
   Islamic subjects CQ 70 + MCQ 30, and Arabic 1st and 2nd paper passed together like English (66
   of 200); Ibtedayi and Alim have no default parts (to verify against a real Dakhil/Alim marksheet).
+- **A subject without parts** (NCTB classes 1–5, coaching, Ibtedayi and Alim have no defaults) has
+  full marks 0 and is never graded: it is incomplete. An exam opens without parts (the office sets
+  them afterwards), but its sheets cannot be saved or submitted and results cannot be published
+  until they are set (422 `SUBJECT_WITHOUT_MARKS`, below; decisions-pending → "Exams: a subject
+  without marks parts").
 
 ## Exams
 
@@ -78,7 +83,10 @@ One sheet per exam subject and section (`exam_mark_sheets`), created on the firs
   entered. Absent counts 0 and fails the subject; all parts absent shows the subject as absent.
 - **States:** `DRAFT` → `SUBMITTED` → `LOCKED`.
   - The teacher can fix and resubmit until the sheet is locked; editing a submitted sheet puts it
-    back to draft. A sheet with blanks cannot be submitted (422 `INCOMPLETE` with the count).
+    back to draft. A sheet with blanks cannot be submitted (422 `INCOMPLETE` with the count). A
+    sheet whose subject has no parts cannot be saved or submitted at all (422
+    `SUBJECT_WITHOUT_MARKS`), even with no students yet, so it is never locked empty; the screen
+    says so and keeps Submit off.
   - OWNER/ADMIN return a sheet with a note (back to draft), lock it, lock all submitted sheets of
     a class, or unlock it with a reason.
   - After lock only OWNER/ADMIN change marks, through **corrections** with a reason.
@@ -124,7 +132,10 @@ preview shows each student's total and grade. Drafts follow the attendance regis
 
 - **Subject result** (`subjectResult`): any absent part → F; under `PER_COMPONENT` any part under
   its pass mark → F; under `COMBINED` any kind's sum under its combined mark → F; otherwise the band
-  of the total percentage. Pass checks compare the raw marks (22.5 of 70 against 23 fails).
+  of the total percentage. Pass checks compare the raw marks (22.5 of 70 against 23 fails). A
+  subject without parts (full marks 0) is `INCOMPLETE`, like a blank part: no letter, no point, not
+  passed, so the student has no GPA, pass or division and no place (before 30 Nov 2026 every band
+  matched 0 of 0 and it showed A+; `gradeForMarks` now refuses full marks 0).
 - **GPA mode** (`studentResult`): with `compulsory_fail_zero`, any compulsory F gives GPA 0 (F).
   Otherwise GPA = (Σ compulsory points + max(0, 4th-subject point − `optional_bonus_above`)) ÷
   number of compulsory subjects, capped at `gpa_max`, then cut to `gpa_decimals` with
@@ -159,13 +170,19 @@ preview shows each student's total and grade. Drafts follow the attendance regis
 ### Publish
 
 - **The publish check** (`GET …/publish-check`) lists blockers (sheets not locked, students with
-  missing marks) and warnings (roster drift, missing 4th-subject choices).
-- **Publish** (`POST …/publish` with `baseVersion`) needs every non-empty sheet locked. It
+  missing marks, `subjectsWithoutMarks`: subjects someone sits that have no parts) and warnings
+  (roster drift, missing 4th-subject choices). The results screen names the part-less subjects
+  and keeps Publish off.
+- **Publish** (`POST …/publish` with `baseVersion`) refuses a class with a part-less subject that
+  someone sits first (422 `SUBJECT_WITHOUT_MARKS`, with `subjects`), then needs every non-empty
+  sheet locked and every student complete (409 `NOT_READY`). A subject nobody sits does not block. It
   computes the class in one pass and stores a **snapshot** (`exam_results`, one row per student,
   with the grading used in `exam_classes.grading_snapshot`), bumping `published_version`. Five
   concurrent publishes give one version (the exam class is locked FOR UPDATE; a stale `baseVersion`
   gets 409 `PUBLISH_CHANGED`). 600 students publish well inside the 15 s transaction.
-- **Guardians, report cards and SMS read the snapshot**, so places never move silently. A
+- **Guardians, report cards and SMS read the snapshot**, so places never move silently (nor did the
+  part-less fix of 30 Nov 2026 change a snapshot published before it: such a class shows the
+  blocker until its parts are set, marks entered and it is republished). A
   correction or remark after publishing shows the class as "changed since publish" (computed:
   a sheet's `updatedAt` or a remark's time after `published_at`); republishing shows it.
 - **Unpublish** needs a reason; guardians stop seeing the results.
@@ -251,6 +268,6 @@ A manual action after publishing, never automatic.
   COMBINED, rounding, merit ties).
 - Tables: `packages/db/test/exams-*-rls.test.ts` (isolation, grants, triggers).
 - API: `apps/api/test/exams-*.e2e-spec.ts` (roles, assignments, drafts, lock and corrections,
-  publish, guardians, SMS, privacy).
+  publish, guardians, SMS, privacy; `exams-partless` for a subject without parts).
 - Browser: `apps/web/e2e/exams.spec.ts` (bn and en: a teacher at 360 px, the office at 1366 px, a
   guardian at 390 px, PDFs and CSV), plus the exam screens in `layout`, `themes` and `numerals`.
