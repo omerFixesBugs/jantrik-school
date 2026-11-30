@@ -185,8 +185,10 @@ GRANT EXECUTE ON FUNCTION retention_audit_delete(integer) TO jantrik_app;
 ALTER FUNCTION retention_audit_delete(integer) OWNER TO jantrik_auth;
 
 -- The institutes the daily job visits: every institute's id, nothing else (jantrik_auth already
--- sees the tenants rows, auth_lookup). Only outside any context: a request always runs in one, so
--- no request can list the institutes; the job lists them first, then signs each in turn.
+-- sees the tenants rows, auth_lookup). Only outside any context; the job lists them first, then
+-- signs each in turn. Not a barrier against a request: SQL in a request may set its own context
+-- to the empty one first, so an SQL injection in any request could list the ids. Accepted: ids
+-- only (auth_resolve_tenant already turns any slug into its id).
 CREATE FUNCTION retention_institutes() RETURNS TABLE (institute_id uuid)
   LANGUAGE plpgsql STABLE SECURITY DEFINER
   SET search_path = pg_catalog, public, pg_temp

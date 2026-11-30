@@ -3678,8 +3678,9 @@ owner to confirm**:
   either log, no UPDATE of the audit log. One test that backdated an SMS's day now does it as the
   schema owner.
 - **X3-c. How the job finds the institutes: `retention_institutes()`** (jantrik_auth, ids only),
-  callable only outside any context, so no request can list the institutes (every request runs in
-  one). Not a Redis list as the other daily sweeps use: Redis is not backed up, and an institute
+  callable only outside any context. **Corrected after review round 1 (SF2):** that is no barrier
+  against a request, which may set its own context to the empty one first, so an SQL injection in
+  any request could list every institute's id; accepted because it is ids only. Not a Redis list as the other daily sweeps use: Redis is not backed up, and an institute
   missing from a list would be skipped silently, its data kept past the promised period. The job
   then signs each institute in turn. This is the one new read across institutes `jantrik_app` gets
   (ids only; `auth_resolve_tenant` already turns any slug into its id).

@@ -1277,10 +1277,12 @@ calendar (`((now() AT TIME ZONE 'UTC') - interval …) AT TIME ZONE 'UTC'`).
     names the institute itself (`tenant_id = app_current_tenant_id()`) besides RLS. Oldest first;
     a call is one batch, the API calls again while a call removes a whole batch.
   - `retention_institutes()`: every institute's id (`jantrik_auth` sees the `tenants` rows,
-    `auth_lookup`), **only outside any context** (42501 inside an institute's or a person's):
-    every request runs in a context, so no request can list the institutes; the daily job lists
-    them first, then signs each in turn. The one function here not scoped to the context's
-    institute; it returns ids only.
+    `auth_lookup`), **only outside any context** (42501 inside an institute's or a person's);
+    the daily job lists them first, then signs each in turn. The one function here not scoped to
+    the context's institute. **Not a barrier against a request:** SQL in a request may set its
+    own context to the empty one (`set_config('app.context', '', true)`) and then list every
+    institute's id, so an SQL injection in any request could. Accepted (X3-c): ids only, and
+    `auth_resolve_tenant` already turns any slug into its id (`log-retention.test.ts` pins it).
 - **What `jantrik_auth` gained, each held by a RESTRICTIVE policy** (so neither these functions
   nor any other it owns can remove anything early; `tenant_isolation`, which applies to every role,
   keeps it to the signed institute): `sms_logs` SELECT of `(id, tenant_id, status, body,
