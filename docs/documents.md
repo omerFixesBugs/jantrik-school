@@ -25,7 +25,7 @@ an orientation, an optional A4 sheet, and one or two sides. A side (`Layout`,
 | `qr`    | the verification QR: an issued document's address (P9a); a document not issued yet prints the box empty (P8-A)              |
 | `rect`  | a fill and a stroke                                                                                                         |
 | `line`  | a line across its box (rotate 90° for a vertical one)                                                                       |
-| `block` | `exam_routine`, the admit card's routine (P9 fills it)                                                                      |
+| `block` | `exam_routine`, the admit card's routine: the student's own papers (date, time, subject), P9b                               |
 
 - **Units:** every number is an integer: positions and sizes in 0.1 mm, font sizes in 0.1 pt.
   The screen scales; print is exact.
@@ -58,16 +58,18 @@ a coaching centre's "কোর্স" and "আইডি"). A field without a val
 | ----------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `institute` | names, short name, addresses, e-mail, website, head's title and name (bn/en), phone, EIIN, established year | all                                                                      |
 | `label`     | class_level, section, roll, student, study_group, academic_year, shift                                      | all                                                                      |
-| `student`   | names, father's and mother's names (bn/en), code                                                            | all (parents' names optional on ID cards: no preset prints them, P8-x13) |
+| `student`   | names, father's and mother's names (bn/en), code; `name` (the template's language, else the other, P9b)     | all (parents' names optional on ID cards: no preset prints them, P8-x13) |
 | `student`   | date_of_birth, blood_group                                                                                  | ID card, TC, testimonial                                                 |
 | `student`   | gender, religion, birth_registration_no, present/permanent address, child_relation_en, pronoun_en           | TC, testimonial (P8-M)                                                   |
 | `enrolment` | year, class (bn/en), section, group (bn/en), shift, roll                                                    | all                                                                      |
 | `guardian`  | phone (the primary guardian)                                                                                | ID card (P8-M)                                                           |
 | `document`  | issue_date (today), valid_until (the academic year's end, P8-L)                                             | all / ID card                                                            |
 | `document`  | serial, verify_code (P9), duplicate_mark (P9)                                                               | registered kinds / leaving papers, marksheet                             |
+| `exam`      | name (bn/en), starts_on, ends_on (P9b)                                                                      | admit card, marksheet                                                    |
+| `seat`      | room, number (a count, the template's digits), place ("কক্ষ ১০১, আসন ৭"; nothing without a seat) (P9b)      | admit card                                                               |
 
 `tc.*` (TC), `board.*` and `testimonial.*` (testimonial) are P9b's (Transfer certificates,
-Testimonials); `exam.*` and `seat.*` are refused until admit cards and marksheets come. `resolveText` turns a
+Testimonials); `exam.*` and `seat.*` are the admit card's and the marksheet's (Admit cards, Marksheets). `resolveText` turns a
 text's segments into the printed string, for the print page and the designer's preview alike.
 
 ## Presets per institute type
@@ -81,7 +83,7 @@ type (`apps/api/src/documents/no-type-keys.spec.ts` scans every documents folder
 | ---------------------------------------------- | -------------- | --------------- | --------------------------------------- |
 | `id-card-landscape-bn`, `id-card-landscape-en` | every type     | ID card         | CR80 landscape, 2 × 5 on A4, two sides  |
 | `id-card-portrait-bn`, `id-card-portrait-en`   | every type     | ID card         | CR80 portrait, 3 × 3 on A4, two sides   |
-| `admit-card-bn`, `admit-card-en`               | every type     | admit card      | A5 landscape, 1 × 2 on A4               |
+| `admit-card-bn`, `admit-card-en`               | every type     | admit card      | A5 landscape, 1 × 2 on A4 (P9b's card)  |
 | `marksheet-header-bn`, `marksheet-header-en`   | every type     | marksheet       | A4 portrait, header 45 mm, footer 35 mm |
 | `tc-bn`, `testimonial-bn`                      | NCTB_SCHOOL_BN | TC, testimonial | A4 portrait                             |
 | `tc-en`, `testimonial-en`                      | NCTB_SCHOOL_EN | TC, testimonial | A4 portrait                             |
@@ -232,7 +234,9 @@ decided alone: [decisions-pending.md](decisions-pending.md) → Sprint 1, P9a.
   valid; a live ID card is valid only while its student is ACTIVE (a leaver's card: not valid,
   "the student left"); a live TC only once the student has left ("came back" otherwise);
   testimonials and marksheets stay valid. The register shows VALID, REVOKED or NOT_VALID with why;
-  the public page only VALID or REVOKED.
+  the public page only VALID or REVOKED. A marksheet whose class was published again (or
+  unpublished) since its issue is also shown as **changed since issue** (`changedSinceIssue`,
+  computed, P9-O): it stays valid, and a reprint shows the marks it was issued with.
 
 | Route (CORE, OWNER/ADMIN, P9-B)                                      | Does                                                                                                                                                                                                                                                   |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -261,7 +265,7 @@ A transfer certificate (ছাড়পত্র, `TC-2026-0007`) is issued to a
 with its serial and the verification QR, from the institute's TC template (the school presets are
 drafts, P8-P). Plan: [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md),
 Tasks 10–12 and 15; S25, P9-M, P9-N; what was decided alone: [decisions-pending.md](decisions-pending.md)
-→ Sprint 1, P9b. Admit cards and marksheets (Tasks 13 and 14) are not built yet.
+→ Sprint 1, P9b. Admit cards and marksheets (Tasks 13 and 14) are below (Admit cards, Marksheets).
 
 - **Who and when.** OWNER and ADMIN (P9-B), module CORE. A student who has left (graduated,
   transferred, dropped out, inactive) gets one as they are; a student still ACTIVE leaves in the
@@ -379,6 +383,95 @@ not print them. Presets are copied on "Add this": a copy made before P9b keeps i
   version's layout and the snapshot, the QR, an image only while it is the same file it was at
   issue; Print waits for the faces and the images.
 
+## Admit cards (sprint 1 P9b, Task 13)
+
+Exam admit cards print through the document designer (P9-V): the institute's default
+`ADMIT_CARD` template at its current version, or, without one, the preset in the institute's
+language (`admit-card-bn` / `admit-card-en`), which reproduces the old card: the institute, the
+exam, "প্রবেশপত্র", the photo, the name, class, section, roll, ID, group, year, the seat, the
+student's routine, a note, the student's and the head's signature lines. **Admit cards are printed,
+never registered (P9-F):** no serial, no QR, no row in the register; a QR is refused on their
+layouts.
+
+- **The API** (`GET /exams/:id/admit-cards?sectionId|classLevelId`, module EXAMS, OWNER/ADMIN, as
+  before) adds `layout` (`DocumentLayout`: the template's id and version, or the preset's key;
+  page, sheet and sides), `common` (the profile's fields, the labels, today, the logo, signature and
+  seal ids and hashes; `DocumentDataService.commonFor`) and per card the student's id, the photo's
+  id and hash and `exam.academicYear`. The exams module reads the layout through `DocumentLayouts`
+  (`apps/api/src/documents/document-layouts.service.ts`), exported with `DocumentDataService` by the
+  documents' own `DocumentDataModule`, which imports nothing from exams (the documents module
+  imports the exams module's readers, so neither imports the other's whole module).
+- **The values** (`admitCardData`, `packages/shared/src/documents/admit-card-data.ts`, tested): the
+  student and the class they sit the exam in (the roster's section, roll and group, the exam's
+  year: never today's enrolment), the exam (`exam.*`), the seat (`seat.*`: nothing without one, a
+  blank to fill by hand) and the routine. No guardian, no personal details.
+- **The routine block** (`exam_routine`) draws the student's papers as a table in the template's
+  language: date and time in its digits ("—" when not set), the subject's name in it (else the
+  other); its type follows the rows (6–9 pt) so the routine fills the block; rows past the box are
+  clipped.
+- **The page** (`/exams/[id]/admit-cards?section=`) prints with the ID card print's renderer
+  (`PrintPages`): two A5 landscape cards to an A4 sheet (the template's sheet), `data-testid`
+  `admit-card` on each; Print waits for the faces and the photos (`POST /documents/photos`), says
+  which design prints and how many cards have text that does not fit.
+
+## Marksheets (sprint 1 P9b, Task 14)
+
+A marksheet is the published report card with the institute's `MARKSHEET` header, footer and
+watermark around it (S29: the body stays the report card's own data-driven table). Every report
+card print gets the layout; OWNER/ADMIN may also **issue** a class's marksheets through the
+register (P9-O): `MS-2026-0001` and the verification QR.
+
+- **Report cards** (`GET /exams/:id/report-cards`, the guardian's
+  `GET /me/children/:id/results/:examClassId`) add `layout` (the default `MARKSHEET` template at
+  its current version when it is A4 portrait, the report card's page; null prints today's header),
+  `common` and `academicYear`. **The head's signature and the seal only for OWNER/ADMIN (F1):** a
+  teacher's or a guardian's answer has them null (their image routes are OWNER/ADMIN only too); the
+  logo comes to everyone.
+- **On paper** (`report-card.tsx`): one exact A4 page with no margin (the named page `doc-a4-p`),
+  the header and footer bands at their size, the card's body between them, the watermark behind it;
+  with a layout the body leaves out the institute's name and the signature lines (the bands carry
+  them). A body too long for the space moves the footer to a second page rather than being cut. On
+  screen (a guardian's phone) the bands are strips scaled to the card's width above and below the
+  phone's body. An unissued card prints its QR box empty.
+- **Issue** (`POST /exams/:id/classes/:examClassId/marksheets` `{sectionId?, templateId,
+replace}`, module EXAMS, OWNER/ADMIN, served by the documents module, `MarksheetIssueService`), in
+  one transaction:
+  1. the exam FOR SHARE, then its class FOR SHARE (`ExamDocumentsReader.lockPublishedClass`, the
+     exams module's lock order: publish and unpublish take the class FOR UPDATE, so an issue and a
+     publish take turns and an issue never mixes two versions); 404 for another exam's or
+     institute's class; 422 `NOT_PUBLISHED`;
+  2. the template: a live `MARKSHEET` one (422 `KIND_MISMATCH`, 409 `TEMPLATE_ARCHIVED`) on A4
+     portrait (422 `TEMPLATE_PAGE`);
+  3. the class's (or section's) published cards through `ExamDocumentsReader.publishedCards`; more
+     than 100 is 422 `TOO_MANY {count, max}`;
+  4. the students' rows FOR NO KEY UPDATE in id order (the TC's lock, P9b-x1), so two issues for
+     one student take turns; deactivated students are `skipped`;
+  5. the live marksheets of this exam (the register's partial unique index): `alreadyIssued`, or,
+     with `replace`, revoked as REPLACED and issued anew (`reissue_of` links them);
+  6. the issue: each snapshot (`data.marksheet`: the exam class, its published version, what the
+     class's cards share and the card itself) with the student, the class the exam was sat in
+     (the register's "class at issue"), the exam and the photo's hash; audited with
+     `examClassId` and `publishedVersion`.
+
+  It answers `issued`, `alreadyIssued`, `replaced`, `skipped`, the template version and the
+  papers to print at once (`MarksheetIssueResult`).
+
+- **Changed since issue** (P9-O, computed): the register compares each marksheet's snapshot (its
+  exam class and published version, read out of `data` alone) with the class's publication now,
+  through `ExamDocumentsReader.publications`; republished or unpublished means changed. Validity is
+  untouched (a marksheet stays VALID), and a reprint (`POST /documents/issued/:id/print`) prints
+  the snapshot: the marks as issued.
+- **The public page** shows for a marksheet exactly its seven fields, as for every kind: the
+  status, the registered institute, the kind, the serial, the student's names, the class at issue
+  and the issue date; never marks, GPA, phone, photo, address or money (`document_verify` is
+  unchanged: it reads only the register's public columns).
+- **The pages:** "নম্বরপত্র ইস্যু" on a published class's results and on each of its sections
+  (`/exams/[id]/marksheets?class=&section=`: the design, the default first; "also issue new ones to
+  those who already have one"; the result; the papers with their serials and QR, Print waiting for
+  the faces); the register's Print again prints a marksheet as issued
+  (`/documents/register/print?id=`); its panel and list mark one changed since issue. Marksheets
+  are corrected by issuing again with "replace", not by the register's Reissue.
+
 ## Public verification (sprint 1 P9a)
 
 `GET /public/verify/:code` (`apps/api/src/documents/public/`) is `@Public()`, opens no
@@ -452,6 +545,6 @@ Nothing a template holds reaches the page as markup, CSS or an address:
   template from the documents page (today `POST /documents/templates {kind, page, orientation,
 name}` exists, but without the designer there is nothing to put on it); a student search on
   the ID card page (`print-data` already takes chosen `studentIds`).
-- **P9b, the rest (Tasks 13 and 14):** admit cards through the template (`exam.*`, `seat.*` and
-  the exam routine block) and issued marksheets (the MARKSHEET layout around the report card,
-  S29). TCs and testimonials are built (above).
+- **Marksheets, later:** issuing a whole exam in one go (today a class or a section, at most
+  100), a print of a section's live marksheets in one page (today the issue prints the new ones and
+  the register prints one at a time), and a student photo in the bands.

@@ -111,4 +111,7 @@ Accounts and results: [demo-accounts.md](demo-accounts.md) → "The Aliya madras
 Board registration, candidate lists and exports; the JDC exam; Fazil and Kamil (university level);
 the Mujabbid and Business Studies groups; default parts for Ibtedayi and Alim; the dashboard's
 typical-exam marks (`TYPICAL_EXAMS` is keyed by type until it moves into template data, MP-31,
-AL-14).
+AL-14). No transfer certificate or testimonial preset for `ALIYA` yet (the document presets in
+`document-presets.ts` give them to the NCTB schools only; an Aliya madrasa gets the ID card, admit
+card and marksheet presets every type has): new rows in that file once a real Dakhil/Alim TC and
+testimonial are seen ([documents.md](documents.md) → Presets per institute type).
