@@ -3322,9 +3322,12 @@ Decided alone (day run 30 Nov 2026), for the owner to confirm:
   Reading the level stays allowed (the fees TrxID guard does).
 - **MD31-f. What it does not cover, accepted:** a `SET` of the session's default (what an SQL
   injection could leave on a pooled connection) still changes it for later statements outside a
-  transaction on that connection. Those are single statements, and the receiver's pool runs no SQL
-  built from a request (fixed function calls with parameters); every transaction states its own
-  level. Not refused at start-up.
+  transaction on that connection, and for Prisma's own implicit transactions there (a nested write
+  outside `$transaction`, chunked queries: they state no level and follow the connection's
+  default; no app path locks and then reads that way). Those are single statements, and the
+  receiver's pool runs no SQL built from a request (fixed function calls with parameters); every
+  transaction the app opens states its own level. A session `SET` made after start-up is not
+  caught by the start-up check (MD31-k).
 - **MD31-g. Cost:** one more round trip per transaction (`SET TRANSACTION` after `BEGIN`; the
   adapter sends them separately), two for the export's snapshot (`READ ONLY`). Measured on this
   PC (Windows, Docker Desktop Postgres 16) in an interleaved A/B with plain `pg` (BEGIN, one
@@ -3348,3 +3351,34 @@ default_transaction_isolation = 'repeatable read'`, dropped after). The other te
 - **MD31-j. No database-side default is set** (`ALTER DATABASE … SET default_transaction_isolation`
   in the migrations or `database-setup.sql`): the client already overrides any default and checks
   the level; a server setting would be one more place for the value to drift.
+
+### MD-31 after the review (round 1)
+
+Review round 1 of #67: no must-fix, 2 should-fix and 4 nits, all done test-first (the fifth nit,
+a trailing backslash in a URL's own options, is a malformed setting: one line in database.md).
+Decided alone while fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **MD31-k. The connections' default is checked at start-up, in `readLoginPrivileges` /
+  `loginStartupVerdict`** (S2), not only in the receiver's own check: the same query every
+  service already runs reads `default_transaction_isolation`, so the API's four logins (app,
+  platform, password login, receiver) and the worker all fail closed with one change. Refused in
+  **every environment**, not only production (unlike TEMP and stored role settings): the start-up
+  option makes it READ COMMITTED everywhere, so it only trips when the option was lost (a pooler),
+  and then the money paths outside a transaction would be wrong. Checked once, on one connection,
+  at start-up: every connection of a pool gets the same start-up options; a later session `SET`
+  is MD31-f.
+- **MD31-l. `pg-connection-string` (2.14.1, the version `pg` 8.23.1 uses) is a direct dependency
+  of `@jantrik/db`** (N2): a connection string with an `options` parameter (empty or not) is
+  parsed by it and handed to node-postgres as fields, so what node-postgres reads and what we
+  merge cannot differ (an empty host, the socket in `?host=`). A string without one is passed as
+  before. A string with options node-postgres cannot read throws at `createPrismaClient` (it would
+  fail at connect anyway).
+- **MD31-m. An empty `options=` counts as none** (N2): `PGOPTIONS` is kept before ours, as
+  node-postgres itself falls back to it.
+- **MD31-n. The isolation scan reads whole files** (S1): matches over newlines, `BEGIN` after a
+  `;` too, reported by the line a match starts on. To let the start-up check read the default, it
+  now refuses only setting the level or the default (`SET`, `ALTER … SET`, `set_config`, a `-c`
+  option), not every mention of `default_transaction_isolation`; reading with `current_setting`
+  is allowed.
+- **MD31-o. The test file's temporary login expires within the hour** (N4, `VALID UNTIL`), so a
+  crashed run leaves no working login on a shared cluster (the role itself stays until dropped).

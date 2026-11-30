@@ -669,9 +669,10 @@ To use a provider's Postgres 16 instead of the `postgres` service:
 4. Connect directly, or through a pooler that passes the start-up `options` through: every
    connection sends `-c default_transaction_isolation=read\ committed` (MD-31,
    [database.md](database.md) → Querying → The isolation level). PgBouncer refuses it unless told
-   to ignore it, and `ignore_startup_parameters = options` drops it: the transactions still state
-   READ COMMITTED themselves, but statements outside a transaction, such as the receiver's, would
-   follow the server's default, which must then be READ COMMITTED.
+   to ignore it, and `ignore_startup_parameters = options` drops it. The API, the worker and the
+   receiver read the connection's `default_transaction_isolation` at start-up and refuse to start
+   unless it is READ COMMITTED (statements outside a transaction, such as the receiver's, run at
+   it).
 
 ## Checklist
 

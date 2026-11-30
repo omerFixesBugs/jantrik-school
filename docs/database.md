@@ -1265,8 +1265,8 @@ at READ COMMITTED, where each statement sees what committed before it. At REPEAT
 SERIALIZABLE the snapshot is taken at the transaction's first statement, so the read after the
 lock misses what committed during the wait. Postgres' default is READ COMMITTED, but
 `default_transaction_isolation` set on the server, the database, a role or a session would have
-silently changed every transaction. So the level is never left to it
-(`packages/db/src/tenancy/isolation.ts`):
+silently changed every transaction. So the level is never left to it for any transaction the app
+opens (`packages/db/src/tenancy/isolation.ts`):
 
 - **Every context transaction states it.** `withContext` (so `withTenant`, `tenantClient`, the
   request transaction of `TenantContextInterceptor` and `RequestTransaction.run`,
@@ -1282,12 +1282,23 @@ silently changed every transaction. So the level is never left to it
   (the client's `transactionOptions`): the refresh-token lookup, the SMS rate read, the health
   check, the platform CLI and the seeds.
 - **Every connection starts at READ COMMITTED:** `createPrismaClient` sends
-  `-c default_transaction_isolation=read\ committed` as the connection's start-up `options` (after
-  the URL's own `options` or `PGOPTIONS`, which it keeps). A start-up option wins over the
-  server's, the database's and the role's setting, so statements outside any transaction run
-  READ COMMITTED too: the device receiver's `ingest_*` calls (which lock a device row and read
-  after it), the logins' lookups, the start-up checks. A connection pooler in front of Postgres
-  would have to pass `options` through (PgBouncer does not by default).
+  `-c default_transaction_isolation=read\ committed` as the connection's start-up `options`,
+  after the options the connection would have had: the connection string's own (a string with an
+  `options` parameter is parsed by node-postgres' own parser, `pg-connection-string`, so one the
+  WHATWG URL parser refuses, such as an empty host with the socket in `?host=`, keeps both; one
+  node-postgres cannot read throws), else `PGOPTIONS` (an empty `options=` counts as none). A
+  start-up option wins over the server's, the database's and the role's setting, so statements
+  outside any transaction run READ COMMITTED too: the device receiver's `ingest_*` calls (which
+  lock a device row and read after it), the logins' lookups, the start-up checks, and the
+  transactions Prisma opens itself (a nested write outside `$transaction`, chunked queries), which
+  state no level and follow the connection's default. No app path locks and then reads that way.
+  A trailing backslash in the string's own options would escape the space before ours: that is a
+  malformed setting, not handled.
+- **And every service checks it at start-up:** `readLoginPrivileges` also reads the connection's
+  `default_transaction_isolation`, and `loginStartupVerdict` refuses to start at anything but READ
+  COMMITTED, in every environment: the API's four logins (app, platform, password login,
+  receiver) and the worker fail closed if the start-up option is lost, e.g. to a connection pooler
+  that drops `options` (PgBouncer refuses them unless told to ignore them, which drops them).
 - **The one exception** is the institute export's snapshot (X1-d, [exit.md](exit.md)):
   `withContext(…, { snapshot: true })`, used only through the job runner's
   `TenantJobRunner.run(…, { snapshot: true })`, is REPEATABLE READ and read-only from its first
@@ -1296,15 +1307,18 @@ silently changed every transaction. So the level is never left to it
 - **Nothing else can be asked for.** `TxOptions` has no `isolationLevel`; `withContext` refuses
   one (whatever its value), any option but `timeout`, `maxWait` and `snapshot`, and a `snapshot`
   that is not true or false, with a TypeError before a transaction opens. `withPlatformSession`
-  takes no `snapshot`. A code scan (`read-committed.test.ts`) refuses `isolationLevel`,
-  `SET TRANSACTION ISOLATION LEVEL`, session or database defaults and a hand-written `BEGIN` or
-  `START TRANSACTION` anywhere in `apps/api/src` and `packages/db/src` but `isolation.ts` and
-  `client.ts`. Reading the level (`current_setting('transaction_isolation')`) is fine.
+  takes no `snapshot`. A code scan (`read-committed.test.ts`, over each whole file, so SQL over
+  several lines is found) refuses `isolationLevel`, `SET TRANSACTION ISOLATION LEVEL`, setting
+  the level or the session's or database's default (`SET`, `ALTER … SET`, `set_config`, a `-c`
+  option) and a hand-written `BEGIN` (also after a `;`) or `START TRANSACTION` anywhere in
+  `apps/api/src` and `packages/db/src` but `isolation.ts` and `client.ts`. Reading either
+  (`current_setting`) is fine.
 - **What it does not cover:** a `SET` of the session's default (what an SQL injection could leave
   on a pooled connection, The request context above) still changes it for later statements outside
-  a transaction on that connection: single statements, and the receiver, whose own pool runs no
-  SQL built from a request (fixed function calls with parameters). Every transaction states its
-  own level, so none of them follows it.
+  a transaction on that connection, and for Prisma's own implicit transactions there: single
+  statements, and the receiver, whose own pool runs no SQL built from a request (fixed function
+  calls with parameters). Every transaction the app opens states its own level, so none of them
+  follows it.
 - **The per-path guards stay, as defence in depth:** fund locks are writes (MD-27), the fees
   TrxID check refuses any other level (409 `TRANSACTION_ISOLATION`, MD26-e), the boarding seat
   and membership triggers refuse it (40001, MB-24) and write the room's or plan's row. They now
@@ -1313,7 +1327,8 @@ silently changed every transaction. So the level is never left to it
   `packages/db/test/helpers.ts`), and the TrxID checks are tested inside the export's snapshot.
 - Tests: `read-committed.test.ts` (a login whose stored default is REPEATABLE READ, a session left
   at REPEATABLE READ or SERIALIZABLE, the snapshot, the refusals, the read-back, the scan),
-  `client-options.test.ts` (the start-up option), the TrxID checks in `donations.e2e-spec.ts` and
+  `client-options.test.ts` (the start-up option, what node-postgres reads from a string),
+  `login-privileges.test.ts` and the four services' specs (the start-up check), the TrxID checks in `donations.e2e-spec.ts` and
   `fees-donation-trxid.e2e-spec.ts`, the export job's levels in
   `institute-export-review.e2e-spec.ts`.
 
