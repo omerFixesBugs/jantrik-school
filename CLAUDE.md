@@ -17,7 +17,9 @@ Scope ONLY:
 - Exams & results module (marks entry, grading by scheme, report card PDF)
 - Guardian notifications (SMS + app)
 Launch institute types for MVP: **coaching centre** and **NCTB school (Bangla/English version)**.
-Do NOT build hostel, transport, AI tutor, virtual labs yet.
+Do NOT build transport, AI tutor, virtual labs yet. Boarding (hostel seats, meal plans and monthly
+boarding charges through fees) is in scope at the owner's request (30 Nov 2026), kept light:
+no superintendent role, no proration, no gender rules (docs/boarding.md).
 
 ## Tech stack (decided — do not change without asking)
 - Monorepo: pnpm workspaces + Turborepo
