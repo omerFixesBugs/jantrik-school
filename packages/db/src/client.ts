@@ -116,14 +116,16 @@ const withReadCommitted = (own: string | undefined): string =>
  * (review round 1 of #67).
  */
 function poolConfig(connectionString: string, pool: PoolOptions): pg.PoolConfig {
-  if (!/[?&]options(?:[=&#]|$)/.test(connectionString)) {
+  // Always parsed, as node-postgres parses it (it decodes parameter names: `op%74ions` is
+  // options; review round 2 of #67, nit 3). A string it cannot read throws here.
+  const { options, ...fields } = parseConnectionString(connectionString);
+  if (options === undefined) {
     return {
       connectionString,
       ...pool,
       options: withReadCommitted(process.env['PGOPTIONS']),
     };
   }
-  const { options, ...fields } = parseConnectionString(connectionString);
   // node-postgres merges these fields over its config, as it would have merged the string's.
   return {
     ...pool,
