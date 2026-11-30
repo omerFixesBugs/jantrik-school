@@ -101,7 +101,8 @@ describe('log retention: the daily job', () => {
     unsentText: 'Paid 500 taka',
     newText: 'Paid 500 taka',
     oldRow: null,
-    keptRow: 'Paid 500 taka',
+    // The row stays 13 months; its text goes at 90 days like any other.
+    keptRow: SMS_TEXT_REMOVED,
     oldEntry: false,
     moneyEntry: true,
     oldMoneyEntry: false,
@@ -113,7 +114,7 @@ describe('log retention: the daily job', () => {
     const ids = await seed(t.id);
     expect(await retention.runInstitute(t.id)).toEqual({
       smsDeleted: 1,
-      textsRemoved: 1,
+      textsRemoved: 2,
       auditDeleted: 2,
       textsKeptUnsent: 1,
       leftBehind: 0,
@@ -194,10 +195,10 @@ describe('log retention: the daily job', () => {
       ]);
       const lines = info.mock.calls.map((c) => c[0]);
       expect(lines).toContain(
-        `Log retention for ${a.id}: 1 SMS texts removed, 1 SMS deleted, 2 audit entries deleted`,
+        `Log retention for ${a.id}: 2 SMS texts removed, 1 SMS deleted, 2 audit entries deleted`,
       );
       expect(lines).toContain(
-        'Log retention: 3 institutes, 2 SMS texts removed, 2 SMS deleted, 4 audit entries deleted, 1 failures',
+        'Log retention: 3 institutes, 4 SMS texts removed, 2 SMS deleted, 4 audit entries deleted, 1 failures',
       );
     });
 
@@ -217,7 +218,7 @@ describe('log retention: the daily job', () => {
       await retention.sweep();
 
       expect(errors.mock.calls.map((c) => c[0])).toEqual([
-        `Log retention for ${t.id} left 1 rows past their limit`,
+        `Log retention for ${t.id} left 2 rows past their limit`,
       ]);
       expect(info.mock.calls.map((c) => c[0])).toContain(
         'Log retention: 1 institutes, 0 SMS texts removed, 1 SMS deleted, 2 audit entries deleted, 1 failures',

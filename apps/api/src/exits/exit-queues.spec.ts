@@ -33,7 +33,7 @@ describe('the queues dropped at read-only', () => {
     expect(names.filter((n) => n === undefined)).toEqual([]);
     expect(processed.size).toBeGreaterThanOrEqual(12);
     expect([...new Set(names)].sort()).toEqual([...DROPPED_QUEUES, ...KEPT_QUEUES].sort());
-    expect(KEPT_QUEUES).toEqual(['institute-exports', 'institute-exits']);
+    expect(KEPT_QUEUES).toEqual(['institute-exports', 'institute-exits', 'log-retention']);
   });
 
   it("registers no other module's queue again (a second Queue of a name is another instance)", () => {

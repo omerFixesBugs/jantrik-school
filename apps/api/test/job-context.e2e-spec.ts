@@ -24,20 +24,20 @@ describe('jobs without an actor', () => {
       .run(tenantId, () =>
         h.app
           .get(AuditService)
-          .record({ entity: 'job_test', entityId, action: 'CREATE', newValues: { n: 1 } }),
+          .record({ entity: 'student_import', entityId, action: 'CREATE', newValues: { n: 1 } }),
       );
     const rows = await withTenant(h.prisma, tenantId, (tx) =>
       tx.auditLog.findMany({ where: { entityId } }),
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ tenantId, actorUserId: null, entity: 'job_test' });
+    expect(rows[0]).toMatchObject({ tenantId, actorUserId: null, entity: 'student_import' });
   });
 
   it('still refuses audit rows outside any request or job', async () => {
     await expect(
       h.app
         .get(AuditService)
-        .record({ entity: 'job_test', entityId: randomUUID(), action: 'CREATE' }),
+        .record({ entity: 'student_import', entityId: randomUUID(), action: 'CREATE' }),
     ).rejects.toThrow();
   });
 

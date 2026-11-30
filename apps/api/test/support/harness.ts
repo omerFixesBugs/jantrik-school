@@ -34,6 +34,7 @@ import { EXIT_SWEEP_JOB, EXITS_QUEUE } from '../../src/exits/exit-queues.js';
 import { EXPORT_SWEEP_JOB, EXPORTS_QUEUE } from '../../src/exports/export-files.js';
 import { FeesModule } from '../../src/fees/fees.module.js';
 import { REDIS } from '../../src/redis/redis.constants.js';
+import { RETENTION_JOB, RETENTION_QUEUE } from '../../src/retention/log-retention.constants.js';
 import { SMS_PROVIDER, type MemorySmsProvider } from '../../src/sms/sms.providers.js';
 import { TenantAccessService } from '../../src/tenancy/tenant-access.service.js';
 import { Clock } from '../../src/common/clock.js';
@@ -108,6 +109,8 @@ export async function createHarness(
   await app.get<Queue>(getQueueToken(EXPORTS_QUEUE)).removeJobScheduler(EXPORT_SWEEP_JOB);
   // Nor the exits' (tests call InstituteExitService.sweep).
   await app.get<Queue>(getQueueToken(EXITS_QUEUE)).removeJobScheduler(EXIT_SWEEP_JOB);
+  // Nor the log retention (tests call LogRetentionService.sweep).
+  await app.get<Queue>(getQueueToken(RETENTION_QUEUE)).removeJobScheduler(RETENTION_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,

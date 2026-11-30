@@ -25,8 +25,11 @@ export const DROPPED_QUEUES = [
   'admission-results',
 ] as const;
 
-/** Kept on purpose: the export (what a read-only institute's owners are left with), and this. */
-export const KEPT_QUEUES = ['institute-exports', EXITS_QUEUE] as const;
+/**
+ * Kept on purpose: the export (what a read-only institute's owners are left with), this, and the
+ * daily log retention (its one job carries no institute; it runs for read-only institutes too).
+ */
+export const KEPT_QUEUES = ['institute-exports', EXITS_QUEUE, 'log-retention'] as const;
 
 /**
  * Institutes with an exit not yet read-only (a sorted set of lower-case ids, scored by the time

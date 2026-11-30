@@ -86,9 +86,13 @@ describe('log retention (X-J, X-K)', () => {
   };
 
   const redact = async (tx: TenantTx, max = 1000) =>
-    Number((await tx.$queryRaw<{ n: number }[]>`SELECT retention_sms_redact(${max}::int) AS n`)[0]!.n);
+    Number(
+      (await tx.$queryRaw<{ n: number }[]>`SELECT retention_sms_redact(${max}::int) AS n`)[0]!.n,
+    );
   const deleteSms = async (tx: TenantTx, max = 1000) =>
-    Number((await tx.$queryRaw<{ n: number }[]>`SELECT retention_sms_delete(${max}::int) AS n`)[0]!.n);
+    Number(
+      (await tx.$queryRaw<{ n: number }[]>`SELECT retention_sms_delete(${max}::int) AS n`)[0]!.n,
+    );
   const deleteAudit = async (tx: TenantTx, max = 1000) =>
     Number(
       (await tx.$queryRaw<{ n: number }[]>`SELECT retention_audit_delete(${max}::int) AS n`)[0]!.n,
@@ -328,8 +332,12 @@ describe('log retention (X-J, X-K)', () => {
           return tx.$executeRawUnsafe(sql);
         });
       const marker = SMS_TEXT_REMOVED.replaceAll("'", "''");
-      expect(await asAuth(`UPDATE sms_logs SET body = '${marker}' WHERE id = '${ids.recentText}'`)).toBe(0);
-      expect(await asAuth(`UPDATE sms_logs SET body = '${marker}' WHERE id = '${ids.queued}'`)).toBe(0);
+      expect(
+        await asAuth(`UPDATE sms_logs SET body = '${marker}' WHERE id = '${ids.recentText}'`),
+      ).toBe(0);
+      expect(
+        await asAuth(`UPDATE sms_logs SET body = '${marker}' WHERE id = '${ids.queued}'`),
+      ).toBe(0);
       await expect(
         asAuth(`UPDATE sms_logs SET body = 'other' WHERE id = '${ids.oldText}'`),
       ).rejects.toThrow(/row-level security/i);
@@ -340,7 +348,9 @@ describe('log retention (X-J, X-K)', () => {
       expect(await asAuth(`DELETE FROM audit_logs WHERE id = '${ids.recentEntry}'`)).toBe(0);
       expect(await asAuth(`DELETE FROM audit_logs WHERE id = '${ids.moneyEntry}'`)).toBe(0);
       // What is past its limit: allowed.
-      expect(await asAuth(`UPDATE sms_logs SET body = '${marker}' WHERE id = '${ids.oldText}'`)).toBe(1);
+      expect(
+        await asAuth(`UPDATE sms_logs SET body = '${marker}' WHERE id = '${ids.oldText}'`),
+      ).toBe(1);
       expect(await asAuth(`DELETE FROM audit_logs WHERE id = '${ids.oldEntry}'`)).toBe(1);
     });
 
@@ -362,9 +372,18 @@ describe('log retention (X-J, X-K)', () => {
         WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'retention\\_%'
         ORDER BY 1`;
       expect(rows).toEqual(
-        ['retention_audit_delete', 'retention_institutes', 'retention_sms_delete', 'retention_sms_redact'].map(
-          (fn) => ({ fn, owner: 'jantrik_auth', definer: true, pinned: true, runners: ['jantrik_app'] }),
-        ),
+        [
+          'retention_audit_delete',
+          'retention_institutes',
+          'retention_sms_delete',
+          'retention_sms_redact',
+        ].map((fn) => ({
+          fn,
+          owner: 'jantrik_auth',
+          definer: true,
+          pinned: true,
+          runners: ['jantrik_app'],
+        })),
       );
     });
   });
@@ -373,8 +392,13 @@ describe('log retention (X-J, X-K)', () => {
     it('lists every institute, and only outside any institute or person context', async () => {
       const a = await createTenant(app);
       const b = await createTenant(app);
-      const ids = await withContext(app, {}, (tx) =>
-        tx.$queryRaw<{ id: string }[]>`SELECT institute_id::text AS id FROM retention_institutes()`,
+      const ids = await withContext(
+        app,
+        {},
+        (tx) =>
+          tx.$queryRaw<
+            { id: string }[]
+          >`SELECT institute_id::text AS id FROM retention_institutes()`,
       );
       expect(ids.map((r) => r.id)).toEqual(expect.arrayContaining([a.id, b.id]));
       await expect(
