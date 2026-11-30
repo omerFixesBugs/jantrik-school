@@ -45,6 +45,13 @@ export interface LoginPrivileges {
    * after restarts (P1-J8 review round 2).
    */
   roleSettings: string[];
+  /**
+   * The connection's `default_transaction_isolation`: what a statement outside a transaction runs
+   * at (the device receiver's ingest_* calls, the logins' lookups). createPrismaClient makes it
+   * READ COMMITTED with a start-up option (MD-31); anything else means the option was lost (a
+   * connection pooler that drops it), and `loginStartupVerdict` refuses the start.
+   */
+  defaultIsolation: string;
 }
 
 /**
@@ -65,6 +72,7 @@ export async function readLoginPrivileges(client: PrismaClient): Promise<LoginPr
       can_become: string[];
       temp: boolean;
       role_settings: string[];
+      default_isolation: string;
     }[]
   >`
     SELECT session_user::text AS login, r.rolsuper AS superuser, r.rolbypassrls AS bypass_rls,
@@ -80,7 +88,8 @@ export async function readLoginPrivileges(client: PrismaClient): Promise<LoginPr
                  WHERE d.setrole = r.oid
                    AND d.setdatabase IN (0, (SELECT oid FROM pg_database
                                              WHERE datname = current_database()))
-                 ORDER BY 1) AS role_settings
+                 ORDER BY 1) AS role_settings,
+           current_setting('default_transaction_isolation') AS default_isolation
       FROM pg_roles r
       LEFT JOIN pg_roles o
         ON o.rolname <> session_user
@@ -99,6 +108,7 @@ export async function readLoginPrivileges(client: PrismaClient): Promise<LoginPr
     canBecome: row.can_become,
     temp: row.temp,
     roleSettings: row.role_settings,
+    defaultIsolation: row.default_isolation,
   };
 }
 
@@ -125,7 +135,9 @@ export interface LoginStartupOptions {
 }
 
 /**
- * A runtime login's start-up verdict (P1-J8 review). Always refused: `loginPrivilegeProblems`.
+ * A runtime login's start-up verdict (P1-J8 review). Always refused: `loginPrivilegeProblems`,
+ * and connections that do not start at READ COMMITTED (MD-31: statements outside a transaction
+ * would run at another level; review round 1 of #67).
  * Refused in production, a warning elsewhere: TEMP (an injection could leave a temporary object
  * for the next request on a pooled connection) and role settings the login is not meant to have
  * (an injection could store one, e.g. a 1 ms statement timeout, that outlives restarts).
@@ -134,6 +146,14 @@ export function loginStartupVerdict(
   p: LoginPrivileges,
   options: LoginStartupOptions,
 ): { problems: string[]; warnings: string[] } {
+  const always: string[] = [];
+  if (p.defaultIsolation !== 'read committed') {
+    always.push(
+      `starts its connections at ${p.defaultIsolation}, not READ COMMITTED ` +
+        '(default_transaction_isolation; MD-31: the start-up option was lost, e.g. to a ' +
+        'connection pooler)',
+    );
+  }
   const strict: string[] = [];
   const advice: string[] = [];
   if (p.temp) {
@@ -154,6 +174,6 @@ export function loginStartupVerdict(
     );
   }
   return options.production
-    ? { problems: [...loginPrivilegeProblems(p), ...strict], warnings: [] }
-    : { problems: loginPrivilegeProblems(p), warnings: advice };
+    ? { problems: [...loginPrivilegeProblems(p), ...always, ...strict], warnings: [] }
+    : { problems: [...loginPrivilegeProblems(p), ...always], warnings: advice };
 }

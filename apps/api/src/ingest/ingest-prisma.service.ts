@@ -51,7 +51,8 @@ export const INGEST_POOL: PoolOptions = {
  * institute's rows. Each function runs as its own statement in READ COMMITTED (never inside a
  * longer transaction): the per-device row lock relies on every statement taking a new snapshot.
  * READ COMMITTED is this pool's connection default whatever the database or role says
- * (createPrismaClient, MD-31).
+ * (createPrismaClient, MD-31), and the start-up check refuses a connection that does not start at
+ * it (loginStartupVerdict: the start-up option lost, e.g. to a pooler).
  * Provided by IngestAppModule only (ingest-isolation.spec.ts checks who imports it).
  */
 @Injectable()

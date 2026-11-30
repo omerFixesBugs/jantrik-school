@@ -351,9 +351,10 @@ const CHOOSES = new RegExp(
     String.raw`isolationLevel`,
     String.raw`ISOLATION\s+LEVEL`,
     String.raw`SESSION\s+CHARACTERISTICS`,
-    String.raw`default_transaction_isolation`,
-    String.raw`\btransaction_isolation['"]?\s*(=|\bTO\b)`,
-    String.raw`set_config\(\s*'transaction_isolation'`,
+    // Setting the level or the default (SET, ALTER … SET, set_config, a `-c` option); reading
+    // either with current_setting is fine (the fees TrxID guard, the start-up check).
+    String.raw`\b(default_)?transaction_isolation['"]?\s*(=|\bTO\b)`,
+    String.raw`set_config\(\s*'(default_)?transaction_isolation'`,
     String.raw`START\s+TRANSACTION`,
     String.raw`['"\x60;]\s*BEGIN\b`,
   ].join('|'),
@@ -409,6 +410,9 @@ describe('MD-31: no other code chooses an isolation level', () => {
       'await tx.$executeRawUnsafe("SET default_transaction_isolation = \'serializable\'");',
       "await tx.$executeRawUnsafe('SET transaction_isolation = 1');",
       "await tx.$queryRaw`SELECT set_config('transaction_isolation', 'serializable', true)`;",
+      "await tx.$queryRaw`SELECT set_config('default_transaction_isolation', 'serializable', false)`;",
+      `await su.$executeRawUnsafe("ALTER ROLE x SET default_transaction_isolation TO 'serializable'");`,
+      "const options = '-c default_transaction_isolation=serializable';",
       "await client.query('BEGIN');",
       'await tx.$executeRaw`START TRANSACTION`;',
       // Review round 1 of #67 (S1): SQL over several lines, and BEGIN after another statement.
@@ -420,6 +424,7 @@ describe('MD-31: no other code chooses an isolation level', () => {
     for (const code of caught) expect(choicesIn(code), code).not.toEqual([]);
     const allowed = [
       "SELECT current_setting('transaction_isolation') AS level",
+      "SELECT current_setting('default_transaction_isolation') AS default_isolation",
       '// a comment may say isolationLevel or BEGIN',
       'this.context.beginTransaction(tx);',
       'await tx.$executeRaw`SET TRANSACTION READ ONLY`;',
