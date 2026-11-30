@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   AUDIT_RETENTION_YEARS,
+  Prisma,
   AUDIT_TWO_YEAR_ENTITIES,
   SMS_ROW_MONTHS,
   SMS_TEXT_DAYS,
@@ -9,6 +10,9 @@ import {
 import { Db } from '../tenancy/db.service.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { RETENTION_BATCH, type RetentionStep } from './log-retention.constants.js';
+
+/** How far past a limit a row must be for the check after the steps to report it. */
+export const CHECK_MARGIN_HOURS = 1;
 
 /** What one institute's run did, and what it left. */
 export interface InstituteRetention {
@@ -142,22 +146,25 @@ export class LogRetentionService {
   /**
    * What is still past a limit in the institute (the same limits, read with the app's own SELECT):
    * SMS rows, texts not waiting to be sent, texts waiting to be sent (kept on purpose), audit
-   * entries past 7 years, and the two-year entities' past 2.
+   * entries past 7 years, and the two-year entities' past 2. Past by more than CHECK_MARGIN_HOURS:
+   * this runs in a later transaction than the steps, so a row that crossed its limit meanwhile is
+   * not reported (the next day's run takes it).
    */
   private async pastLimits() {
+    const margin = Prisma.sql`make_interval(hours => ${CHECK_MARGIN_HOURS}::int)`;
     const [row] = await this.db.tx.$queryRaw<
       { sms_rows: number; texts: number; unsent: number; audit_long: number; audit_short: number }[]
     >`
       WITH c AS (
         SELECT (SELECT public.app_current_tenant_id()) AS tenant,
                ((now() AT TIME ZONE 'UTC') - make_interval(months => ${SMS_ROW_MONTHS}::int))
-                 AT TIME ZONE 'UTC' AS row_cut,
+                 AT TIME ZONE 'UTC' - ${margin} AS row_cut,
                ((now() AT TIME ZONE 'UTC') - make_interval(days => ${SMS_TEXT_DAYS}::int))
-                 AT TIME ZONE 'UTC' AS text_cut,
+                 AT TIME ZONE 'UTC' - ${margin} AS text_cut,
                ((now() AT TIME ZONE 'UTC') - make_interval(years => ${AUDIT_RETENTION_YEARS.MONEY_MARKS}::int))
-                 AT TIME ZONE 'UTC' AS long_cut,
+                 AT TIME ZONE 'UTC' - ${margin} AS long_cut,
                ((now() AT TIME ZONE 'UTC') - make_interval(years => ${AUDIT_RETENTION_YEARS.OTHER}::int))
-                 AT TIME ZONE 'UTC' AS short_cut)
+                 AT TIME ZONE 'UTC' - ${margin} AS short_cut)
       SELECT
         (SELECT count(*) FROM public.sms_logs s, c
          WHERE s.tenant_id = c.tenant AND s.created_at <= c.row_cut)::int AS sms_rows,
