@@ -3382,3 +3382,104 @@ Decided alone while fixing (day run 30 Nov 2026), for the owner to confirm:
   is allowed.
 - **MD31-o. The test file's temporary login expires within the hour** (N4, `VALID UNTIL`), so a
   crashed run leaves no working login on a shared cluster (the role itself stays until dropped).
+
+## Institute exit X2a (day run 30 Nov 2026)
+
+X2.1 and X2.2 of [plans/institute-exit-export-delete.md](plans/institute-exit-export-delete.md)
+([exit.md](exit.md) → The exit lifecycle, Read-only): `tenant_exits`, the `DELETED` status,
+recording and cancelling an exit, the owners' notice, and read-only `ARCHIVED` from
+`access_ends_on`. **Nothing here deletes institute data:** the purge (X2.3-X2.7) is X2b, the next
+PR. The owner's rule for all of X2: a platform admin only, typed confirmation, a waiting period,
+nothing removed before it ends.
+
+**The owner approved the plan's defaults X-A to X-R on 30 Nov 2026.** Built here at those defaults:
+X-A (a platform table `tenant_exits` and `DELETED`; `ARCHIVED` is read-only, export only), X-B (the
+owners only, read-only, export allowed; staff and guardians signed out), X-L (export 30 days after
+access ends, deletion only after that), X-M (cancel until the purge), X-N (no SMS, no jobs; queued
+ones dropped at the start of read-only), X-O (devices unlinked at read-only), X-P (the gateway
+switched off at read-only; its credentials go in the purge).
+
+Decided alone while building (day run 30 Nov 2026), each the narrower or safer option, **for the
+owner to confirm**:
+
+- **X2a-a. `tenant_exits` names the institute `institute_id`, not `tenant_id`.** It is a platform
+  table (Jantrik's, not a tenant table), and the schema tests take any table with a `tenant_id`
+  column for a tenant table that needs RLS; `platform_audit_logs.target_tenant_id` is the
+  precedent. Every other column is the plan's (`requested_by`, `deleted_by`, `certificate`, …).
+- **X2a-b. How an institute becomes `ARCHIVED`:** at the first of (1) a daily sweep at 00:05 Dhaka
+  over a Redis list of institutes with an exit not yet read-only (listed when it is recorded and
+  whenever the platform looks at it; no cross-institute query, as the other sweeps), (2) any
+  sign-in (code or password) or refresh of a session with an institute selected, by any of its
+  members, for each of the person's institutes whose day has come, before the answer, and (3) the
+  platform recording an exit whose access ends today. So the move is never later than anyone's
+  next use; an institute nobody uses and the sweep missed waits for the next sweep, its jobs
+  running until then (X2a-f refuses them from the move on). One more small transaction per sign-in
+  and per refresh with an institute selected.
+- **X2a-c. The move is a `jantrik_auth` definer function** (`auth_archive_due_exit`, run by
+  `jantrik_app` in the institute's own signed context), not a new database role (a new NOLOGIN
+  owner, like `jantrik_payments`, would need the owner to create it on every database first) and
+  not a platform function (only the platform login may run those, and the sweep has no platform
+  session). `jantrik_auth` gained exactly what it needs, each held by a RESTRICTIVE policy: tenants
+  only INTO `ARCHIVED`, sessions only revoked as `INSTITUTE_ARCHIVED`, the exit's read-only
+  columns. "Today" is passed by the API (its clock, so tests use the test clock), as the receiver's
+  `p_now`: an SQL injection inside an institute could at most start its own institute's recorded
+  exit early, which a cancel undoes.
+- **X2a-d. Who is signed out:** the sessions that have the institute selected, of everyone but its
+  active owners (`INSTITUTE_ARCHIVED`); their access tokens stop at once (the revocation list) and
+  their refresh tokens with the session. A person who also belongs to other institutes keeps their
+  other sessions (a session with no institute or another one selected stays; it cannot select this
+  one any more). Refused at sign-in: the institute is not selectable for them.
+- **X2a-e. One read-only check, in the request transaction's institute check**
+  (`assertTenantAccess`), which every institute request passes, the upload routes included: an
+  `ARCHIVED` institute is open to its active owners only; GET, HEAD and OPTIONS pass; any other
+  method is 403 `INSTITUTE_READ_ONLY` unless the route is `@AllowedWhenReadOnly()`: starting the
+  export, its download link, and the person's own password code and set (an owner who signs in
+  with a code needs a password to export). The download link accepts `ARCHIVED`. GETs that tidy up
+  as they read still do (a lost export failed as STALE; an import's expired raw cells cleared, as
+  they would be anyway). Not a read-only database transaction: that would need a new `withContext`
+  option beside MD-31's pinned ones, and would break those GETs.
+- **X2a-f. No jobs:** `TenantJobRunner.run` reads the institute's status first and refuses
+  `ARCHIVED` and `DELETED` (`InstituteClosedError`, BullMQ's unrecoverable error, so never retried)
+  unless `allowClosed` (the export's job, download and sweep, and the move itself): every worker
+  goes through it. At the move, the institute's waiting, delayed and prioritised jobs in the eleven
+  queues that act for one institute are removed (the export's queue is kept; a test fails on a new
+  queue in neither list); a job a worker already took is refused. Payment steps and broadcasts
+  listed in Redis stay listed: their re-queued jobs are refused, and they resume if the exit is
+  cancelled (the purge removes them). The per-minute device tick skips a closed institute without
+  logging; the daily sweeps log one line for it.
+- **X2a-g. SMS not sent yet** (`QUEUED`, `HELD_OVER_LIMIT`) become `CANCELLED` at the move (an
+  UPDATE, not a delete), so nothing waits to be sent and the export shows what never went out.
+- **X2a-h. Devices and the gateway:** every active device is deactivated (`is_active` false: the
+  receiver refuses its punches, its rows stay; already refused as `INSTITUTE_INACTIVE` too) and
+  every switched-on gateway account switched off, each audited. **A cancel switches neither back
+  on:** the institute does, as an ordinary admin action (a device's serial number may have been
+  registered elsewhere meanwhile; a gateway is switched on only after a test).
+- **X2a-i. In-flight online payments at the move (money, for the owner to confirm):** their
+  confirm and reconcile jobs are refused like every other job. A payment a guardian completes at
+  SSLCommerz after the move is kept as its stored signal (and exported) but not posted; the money
+  is in the institute's own SSLCommerz account, and SSLCommerz's records are the institute's (X-P:
+  outside Jantrik). If the exit is cancelled, the listed steps run again and post it.
+- **X2a-j. Cancel** needs a reason (no typed link name: it restores rather than removes). After
+  read-only the institute returns to its previous status and a suspension's details; staff sign in
+  again.
+- **X2a-k. Dates:** each at most a year after the one before (typing mistakes); `access_ends_on`
+  may be today (read-only at once); `delete_after` defaults to the export window's last day.
+- **X2a-l. Which institutes may get an exit:** TRIAL, ACTIVE or SUSPENDED (not one already
+  read-only or deleted). A SUSPENDED one becomes `ARCHIVED` at `access_ends_on`, so its owners can
+  then export (a suspension alone does not allow it, X1).
+- **X2a-m. The typed link name is compared exactly** (spaces trimmed; no lower-casing).
+- **X2a-n. Audit:** recording and cancelling in both logs (`INSTITUTE_EXIT_RECORDED`,
+  `INSTITUTE_EXIT_CANCELLED`, and `tenant_exit` in the institute's, with the reason); the move in
+  the institute's log only (no actor; the institute's entry with the revoked session ids and the
+  counts, one per device and gateway account, each marked `exit: true`), since no admin acted; the
+  platform page shows "read-only since …".
+- **X2a-o. The owners' notice** is on the dashboard (owners, bn and en, before and during
+  read-only, with the three dates and a link to the export), from `GET /me/exit-notice`, which
+  reads only the open exit's dates (`auth_my_institute_exit`), never the reason or the admin; and
+  every page of a read-only institute shows a short read-only strip.
+- **X2a-p. `DELETED`** is in the shared status type, the platform's status filter and badge, with
+  its words in bn and en, though nothing sets it before X2b.
+- **X2a-q. No Playwright spec:** not cheap here (a platform login with an authenticator, then a
+  change of day on the test clock across two servers); the API tests run the whole flow on the
+  test clock. The API tests clear a phone's code cooldown in their Redis between two sign-ins of
+  one phone (as `password-set.e2e-spec.ts` does).

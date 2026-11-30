@@ -1,8 +1,10 @@
 # An institute leaves: full export and permanent delete (plan)
 
-**Status: X1 (the export) built on the night run of 29 Nov 2026 at the plan's defaults, for the
-owner to confirm ([exit.md](../exit.md); decisions-pending.md → Institute exit X1). X2 and X3 not
-built. Originally: plan only (day run 2026-11-27), not approved, no code.** The owner asked for it as a
+**Status: the owner approved X-A to X-R on 30 Nov 2026. X1 (the export) built on the night run of
+29 Nov 2026; X2a (X2.1-X2.2: the exit lifecycle and read-only access, nothing deleted) built on
+the day run of 30 Nov 2026 ([exit.md](../exit.md); decisions-pending.md → Institute exit X1,
+Institute exit X2a). X2b (X2.3-X2.7, the purge) and X3 not built. Originally: plan only (day run
+2026-11-27).** The owner asked for it as a
 plan: it is needed before go-live and is promised in the contract drafts (#30:
 `school-data-custody-agreement.md` 8.4, 12.3, 13.1–13.3; `privacy-policy.md` → retention;
 `docs/legal/README.md` questions 6 and the owner's list items 5 and 7). Every choice below has a
