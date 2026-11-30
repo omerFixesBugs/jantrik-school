@@ -61,3 +61,5 @@ export * from './broadcasts-schema.js';
 export * from './payments.js';
 export * from './payments-api.js';
 export * from './documents/index.js';
+export * from './hifz.js';
+export * from './hifz-schema.js';

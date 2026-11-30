@@ -91,6 +91,8 @@ describe('schema safety net', () => {
         'document_templates',
         'document_template_versions',
         'document_template_assets',
+        'hifz_lessons',
+        'hifz_para_status',
       ]),
     );
     expect(tables.length).toBeGreaterThanOrEqual(18);

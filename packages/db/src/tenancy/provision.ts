@@ -155,6 +155,7 @@ export async function provisionTenant(
           nameEn: c.nameEn,
           nameAr: c.nameAr,
           sortOrder: c.sortOrder,
+          tracksHifz: c.tracksHifz,
           sourceTemplateId: c.id,
         })),
       });
