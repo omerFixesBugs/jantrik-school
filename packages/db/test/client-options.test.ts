@@ -94,6 +94,41 @@ describe('createPrismaClient pool options', () => {
     expect(sentBy('postgresql://u:p@127.0.0.1:1/x?options=').params.options).toBe(READ_COMMITTED);
   });
 
+  // Review round 2 of #67 (nit 2): the string's other parameters stay node-postgres' to read, as
+  // connection parameters; they never become pool or client settings.
+  it('keeps a string with options a string: its other parameters never become pool settings', () => {
+    const { config, params } = sentBy(
+      'postgresql://u:p@127.0.0.1:1/x?max=50&keepAlive=true&binary=true&options=-c%20work_mem%3D8MB',
+    );
+    const pool = config as Record<string, unknown>;
+    expect([pool['max'], pool['keepAlive'], pool['binary']]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(typeof pool['connectionString']).toBe('string');
+    expect(params).toMatchObject({
+      host: '127.0.0.1',
+      port: 1,
+      database: 'x',
+      user: 'u',
+      options: `-c work_mem=8MB ${READ_COMMITTED}`,
+    });
+  });
+
+  // Review round 2 of #67 (nit 3): node-postgres decodes the parameter names, so an encoded
+  // `options` (or `+` for a space) is options too.
+  it('an options parameter with an encoded name, or + for a space, keeps READ COMMITTED last', () => {
+    expect(
+      sentBy(
+        'postgresql://u:p@127.0.0.1:1/x?op%74ions=-c%20default_transaction_isolation%3Dserializable',
+      ).params.options,
+    ).toBe(`-c default_transaction_isolation=serializable ${READ_COMMITTED}`);
+    expect(sentBy('postgresql://u:p@127.0.0.1:1/x?options=-c+work_mem%3D8MB').params.options).toBe(
+      `-c work_mem=8MB ${READ_COMMITTED}`,
+    );
+  });
+
   it('refuses a connection string with options that node-postgres cannot read', () => {
     expect(() => createPrismaClient('postgresql://u:p@[bad/x?options=-c%20a%3Db')).toThrow();
   });

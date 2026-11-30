@@ -14,6 +14,7 @@ const SAFE: LoginPrivileges = {
   temp: false,
   roleSettings: [],
   defaultIsolation: 'read committed',
+  defaultIsolationSource: 'client',
 };
 
 /** The database server not answering, as the driver adapter reports it. */
@@ -46,6 +47,7 @@ function serviceIn(production: boolean, ...answers: (LoginPrivileges | Error)[])
               role_settings: a.roleSettings,
               can_become: a.canBecome,
               default_isolation: a.defaultIsolation,
+              default_isolation_source: a.defaultIsolationSource,
             },
           ]),
     );
@@ -89,17 +91,35 @@ describe('PrismaService, TEMP and role settings (P1-J8 review)', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/ALTER ROLE jantrik_app RESET ALL/));
   });
 
-  // Review round 1 of #67 (S2): statements outside a transaction run at the connection's
-  // default; a connection that lost the start-up option (a pooler) is refused, everywhere.
-  it('refuses, in production and elsewhere, a login whose connections start at REPEATABLE READ (MD-31)', async () => {
-    for (const production of [true, false]) {
-      await expect(
-        serviceIn(production, { ...SAFE, defaultIsolation: 'repeatable read' }).s.onModuleInit(),
-      ).rejects.toThrow(
-        /DATABASE_URL.*starts its connections at repeatable read, not READ COMMITTED/,
-      );
-    }
-  });
+  // Review rounds 1 and 2 of #67: statements outside a transaction run at the connection's
+  // default; a connection without the start-up option (a pooler dropped it) is refused,
+  // everywhere, also at READ COMMITTED from elsewhere, and in a message of its own (the login
+  // itself is not the problem).
+  it.each([
+    ['repeatable read', 'client'],
+    ['read committed', 'default'],
+  ])(
+    'refuses, in production and elsewhere, connections at %s from "%s" (MD-31)',
+    async (level, source) => {
+      for (const production of [true, false]) {
+        const error = await serviceIn(production, {
+          ...SAFE,
+          defaultIsolation: level,
+          defaultIsolationSource: source,
+        })
+          .s.onModuleInit()
+          .then(
+            () => null,
+            (e: Error) => e,
+          );
+        expect(error?.message).toMatch(
+          `DATABASE_URL: the connections do not start at READ COMMITTED: ` +
+            `default_transaction_isolation is ${level} from "${source}"`,
+        );
+        expect(error?.message).not.toMatch(/must use/);
+      }
+    },
+  );
 
   it('says nothing about TEMP when the login has none', async () => {
     const { s, warn } = serviceIn(true, SAFE);

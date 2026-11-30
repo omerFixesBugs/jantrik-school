@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  connectionRefusal,
   createPrismaClient,
   loginPrivilegeProblems,
   loginStartupVerdict,
@@ -67,13 +68,16 @@ describe('login privileges', () => {
     }
   });
 
-  it("reads the connections' default isolation level: READ COMMITTED for every login (MD-31)", async () => {
+  it("reads the connections' default isolation level and its source: READ COMMITTED from the start-up option, every login (MD-31)", async () => {
     for (const url of [APP_URL, PLATFORM_URL, INGEST_URL, LOGIN_URL, OWNER_URL]) {
       const p = await withClient(url, readLoginPrivileges);
-      expect({ login: p.login, level: p.defaultIsolation }).toEqual({
-        login: p.login,
-        level: 'read committed',
-      });
+      expect({ login: p.login, level: p.defaultIsolation, from: p.defaultIsolationSource }).toEqual(
+        {
+          login: p.login,
+          level: 'read committed',
+          from: 'client',
+        },
+      );
     }
   });
 
@@ -232,6 +236,7 @@ describe('loginPrivilegeProblems', () => {
     roleSettings: [],
     canBecome: [],
     defaultIsolation: 'read committed',
+    defaultIsolationSource: 'client',
   };
 
   it('lists nothing for a plain login', () => {
@@ -261,10 +266,12 @@ describe('loginPrivilegeProblems', () => {
   });
 });
 
-// Review round 1 of #67 (S2): statements outside a transaction (the receiver's ingest_* calls, the
+// Review rounds 1 and 2 of #67: statements outside a transaction (the receiver's ingest_* calls, the
 // logins' lookups) run at the connection's default, which the start-up option makes READ
-// COMMITTED. A connection that lost it is refused at start-up, in every environment.
-describe('loginStartupVerdict: the connections start at READ COMMITTED (MD-31)', () => {
+// COMMITTED. A connection without it is refused at start-up, in every environment, also when the
+// default is READ COMMITTED anyway (round 2, should-fix 1: a later ALTER DATABASE … SET would
+// change it unseen), and with a message of its own: the login itself is fine (round 2, nit 4).
+describe('loginStartupVerdict: the connections start at READ COMMITTED from the start-up option (MD-31)', () => {
   const safe: LoginPrivileges = {
     login: 'jantrik_ingest_app',
     superuser: false,
@@ -275,25 +282,50 @@ describe('loginStartupVerdict: the connections start at READ COMMITTED (MD-31)',
     roleSettings: [],
     canBecome: [],
     defaultIsolation: 'read committed',
+    defaultIsolationSource: 'client',
   };
+  const lost = (level: string, source: string) =>
+    `default_transaction_isolation is ${level} from "${source}", not read committed from the ` +
+    'start-up option ("client"; MD-31: the option was lost, e.g. to a connection pooler)';
 
-  it('passes READ COMMITTED', () => {
+  it('passes READ COMMITTED from the start-up option', () => {
     for (const production of [false, true]) {
-      expect(loginStartupVerdict(safe, { production })).toEqual({ problems: [], warnings: [] });
+      expect(loginStartupVerdict(safe, { production })).toEqual({
+        problems: [],
+        warnings: [],
+        connection: [],
+      });
     }
   });
 
   for (const level of ['repeatable read', 'serializable', 'read uncommitted']) {
     it(`refuses ${level}, in production and elsewhere`, () => {
       for (const production of [false, true]) {
-        expect(
-          loginStartupVerdict({ ...safe, defaultIsolation: level }, { production }).problems,
-        ).toEqual([
-          `starts its connections at ${level}, not READ COMMITTED ` +
-            '(default_transaction_isolation; MD-31: the start-up option was lost, e.g. to a ' +
-            'connection pooler)',
-        ]);
+        const verdict = loginStartupVerdict({ ...safe, defaultIsolation: level }, { production });
+        expect(verdict.connection).toEqual([lost(level, 'client')]);
+        expect(verdict.problems).toEqual(verdict.connection);
       }
     });
   }
+
+  for (const source of ['default', 'configuration file', 'database', 'user', 'database user']) {
+    it(`refuses READ COMMITTED from "${source}": the start-up option was lost`, () => {
+      for (const production of [false, true]) {
+        const verdict = loginStartupVerdict(
+          { ...safe, defaultIsolationSource: source },
+          { production },
+        );
+        expect(verdict.connection).toEqual([lost('read committed', source)]);
+        expect(verdict.problems).toEqual(verdict.connection);
+      }
+    });
+  }
+
+  it('says so in a message of its own, naming the setting, not the login', () => {
+    expect(connectionRefusal('DATABASE_URL', [lost('read committed', 'default')])).toBe(
+      'DATABASE_URL: the connections do not start at READ COMMITTED: ' +
+        lost('read committed', 'default') +
+        '. The login itself may be right; see docs/database.md → Querying → The isolation level.',
+    );
+  });
 });

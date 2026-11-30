@@ -3138,6 +3138,90 @@ the 4th subject and the grade bands) is to **verify against a real Dakhil/Alim m
   template's comments, checked by `packages/db/test/madrasa-aliya.test.ts`; the same words in the
   plan, aliya.md and these decisions.
 
+## P8b: admit cards and marksheets (day run 30 Nov 2026)
+
+The rest of P9b, Tasks 13 and 14 of [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md)
+([documents.md](documents.md) → Admit cards, Marksheets): admit cards print through the
+institute's ADMIT_CARD template (or the preset), report cards through its MARKSHEET header, footer
+and watermark, and OWNER/ADMIN issue a published class's marksheets through the register. P9-A to
+P9-V and decision F1 stand as approved. No migration, no change to `document_verify`, its role,
+grants or RLS. **Each item below is decided alone (day run 30 Nov 2026), for the owner to
+confirm.**
+
+- **P8b-x1. The exams module reads layouts through the documents' own `DocumentDataModule`**
+  (`DocumentLayouts` and `DocumentDataService`, which import nothing from exams), so admit cards
+  and report cards gain their layout in the exams module's own routes, as the plan says, without a
+  cycle (the documents module imports the exams module's readers). The marksheet issue route,
+  `POST /exams/:id/classes/:examClassId/marksheets`, is served by the documents module (it issues
+  through the register) and still gated by EXAMS.
+- **P8b-x2. Without its own ADMIT_CARD template an institute prints the preset in its language**
+  (its type's, else every type's), so admit cards never stop printing for want of a design.
+  Archiving the default template brings the preset back.
+- **P8b-x3. The admit card preset changed to reproduce the old card:** it now prints the exam's
+  name, the seat ("আসন: কক্ষ ১০১, আসন ৭"; blank without a seat plan), and the student's
+  signature line beside the head's. Copies added before keep their layout (as P9b-x16: no
+  migration of an institute's copy). The seat number is a count in the template's digits, as the
+  old card showed it (a roll stays ASCII).
+- **P8b-x4. New fields:** `exam.name_bn`, `exam.name_en`, `exam.starts_on`, `exam.ends_on` (admit
+  cards and marksheets), `seat.room`, `seat.number`, `seat.place` (admit cards only), and
+  `student.name` (every kind: the name in the template's language, else the other one; the admit
+  card presets use it, because the old card showed whichever name a coaching centre's student
+  had). The other presets are unchanged.
+- **P8b-x5. The routine block** prints a table (date, time, subject) in the template's language,
+  its type 6–9 pt so the rows fill the block; rows past the box are clipped. Its headings are fixed
+  words (তারিখ, সময়, বিষয় / Date, Time, Subject), not the institute's labels.
+- **P8b-x6. A marksheet layout is used only on A4 portrait** (the report card's page): report
+  cards ignore a default MARKSHEET template of another page (today's header prints), and an issue
+  with one is 422 `TEMPLATE_PAGE`.
+- **P8b-x7. With a MARKSHEET layout the card's body leaves out what the bands carry:** the
+  institute's name and "report card" title above the body, and the class teacher's, head's and
+  guardian's signature lines below it (S29: the signatures are the layout's). The body is
+  otherwise unchanged. A body too long for the space between the bands moves the footer to a
+  second page rather than being cut.
+- **P8b-x8. On a phone the bands are strips** scaled to the card's width above and below the
+  responsive body, and the watermark prints only on paper (its place is the A4 page's). A student
+  photo placed in a band is not drawn there (the body shows the photo); an issued marksheet's body
+  shows the photo only while it is the file it was at issue (P9-J).
+- **P8b-x9. F1 in the answers:** report cards for a teacher and the guardian's own child's card
+  carry the logo's id but never the signature's or the seal's (null), whatever the layout places;
+  admit cards (OWNER/ADMIN) and issued marksheets (OWNER/ADMIN) carry all three.
+- **P8b-x10. An issue takes the exam and its class FOR SHARE, then the students FOR NO KEY
+  UPDATE** (the TC's lock, P9b-x1), then issues; a publish waits for an issue and an issue for a
+  publish, so a snapshot is always one published version (tested by holding the class as a publish
+  would). Deactivated students are skipped; leavers are issued (their results are history).
+- **P8b-x11. Issue scope:** a class or one section, at most 100 students (422 `TOO_MANY` with the
+  count). Without `replace` the students with a live marksheet of this exam are reported
+  (`alreadyIssued`, with their serials) and not printed again; with `replace` they are revoked as
+  REPLACED and reissued with `reissue_of`. Marksheets are corrected this way, not by the
+  register's Reissue (as TCs and testimonials have their own forms).
+- **P8b-x12. The issue answers with the papers just issued** (one template version for all; the
+  issue is their first print). Printing an already issued one again is the register's Print again,
+  one at a time. A one-page print of a section's live marksheets is left for later
+  ([documents.md](documents.md) → What comes next).
+- **P8b-x13. "Changed since issue" also covers an unpublished class:** a marksheet is flagged when
+  its class's published version moved past the snapshot's, or the class is not published now. It
+  stays VALID (P9-I) everywhere, the public page included.
+- **P8b-x14. The snapshot holds the card as the OWNER/ADMIN sees it** (parents' names included,
+  decision #19), the class the exam was sat in (the register's "class at issue": "ষষ্ঠ শ্রেণি,
+  ক"), the exam, and what the class's cards share (the exam, the class, the grading, when
+  published). The public page shows only its seven fields for a marksheet, as for every kind
+  (tested: no marks, GPA, phone or photo).
+- **P8b-x15. The audit of an issued marksheet** adds the exam class and its published version to
+  the register's usual row (`issued_document` CREATE).
+- **P8b-x16. UI words:** the office's word for an issued marksheet is "নম্বরপত্র" (the register's
+  kind), the preset's printed title stays "ফলাফলপত্র".
+- **P8b-x17. The Playwright spec uses the coaching centre's annual exam** (alo-coaching, one
+  sign-in, as P9a-x13), so the school's report cards in the exams spec keep today's header; it
+  archives the designs it adds and revokes its marksheets afterwards and before a retry.
+
+Open for the owner:
+
+- **Aliya madrasas have no TC or testimonial preset yet** (the presets give them to the NCTB
+  schools only): new rows once a real Dakhil/Alim TC and testimonial are seen ([aliya.md](aliya.md)
+  → Not yet).
+- **Not run locally:** Playwright (`e2e/documents-exams.spec.ts` runs in CI) and its screenshots (bn
+  at 1366 and 390 px).
+
 ## Export: wider secret-name check (day run 30 Nov 2026)
 
 The security review of 30 Nov 2026 found no leak in the export but one should-fix:
@@ -3382,6 +3466,48 @@ Decided alone while fixing (day run 30 Nov 2026), for the owner to confirm:
   is allowed.
 - **MD31-o. The test file's temporary login expires within the hour** (N4, `VALID UNTIL`), so a
   crashed run leaves no working login on a shared cluster (the role itself stays until dropped).
+  (Round 2: it no longer GRANTs CONNECT on the database, see MD31-u.)
+
+### MD-31 after the review (round 2)
+
+Review round 2 of #67: no must-fix, 1 should-fix and 5 nits (two more were skipped by the
+coordinator), all done test-first. Decided alone while fixing (day run 30 Nov 2026), for the owner
+to confirm:
+
+- **MD31-p. The start-up check wants the start-up option itself** (should-fix 1):
+  `readLoginPrivileges` also reads `pg_settings.source` of `default_transaction_isolation` in the
+  same query, and `loginStartupVerdict` refuses anything but `read committed` from `client`. So a
+  pooler that drops the option is caught even while the server's own default is READ COMMITTED
+  (a later `ALTER DATABASE` or `ALTER ROLE … SET` would change new connections unseen). Any other
+  source is refused: `default`, `configuration file`, `database`, `user`, `database user`.
+- **MD31-q. Its own message** (nit 4): `loginStartupVerdict` lists the refusal apart
+  (`connection`) and `connectionRefusal(setting, connection)` words it as "<SETTING>: the
+  connections do not start at READ COMMITTED: … The login itself may be right; see
+  docs/database.md → Querying → The isolation level." The four services answer with it first.
+  It also stays in `problems`, so a service that read only those would still fail closed.
+- **MD31-r. Every connection string is parsed by `pg-connection-string`** (nit 3), not tested
+  with a regex: whether it carries options is node-postgres' own answer (an encoded name such as
+  `op%74ions`, `+` for a space). A string it cannot read throws at `createPrismaClient`, for
+  strings without options too; it would fail at the first connection anyway. SSL files named in
+  the string are read once more there.
+- **MD31-s. A string with options stays a string** (nit 2): only its `options` parameters (any
+  spelling of the name) are taken out, by text, and go into the pool's config with READ COMMITTED
+  after them. The stripped string is parsed again and must give no options and every other field
+  exactly as before, else `createPrismaClient` throws. So `?max=50`, `keepAlive` or `binary` in a
+  string stay connection parameters, as without options, and never become pool or client settings.
+- **MD31-t. The scan keeps the snapshot to the export job** (nit 7): `snapshot: true` is refused
+  in `apps/api/src` and `packages/db/src` except `apps/api/src/exports/institute-export.processor.ts`.
+  The job runner forwards a variable (`snapshot: opts.snapshot === true`), which is allowed. The
+  refusal text in `isolation.ts` no longer spells the option. Found while fixing: the scan's
+  case-insensitive `ISOLATION LEVEL` matched the new refusal's pointer to "The isolation level"
+  in the docs. It now matches the SQL forms only: SET TRANSACTION, or BEGIN [WORK | TRANSACTION],
+  then ISOLATION LEVEL.
+- **MD31-u. The test login no longer GRANTs CONNECT on the database:** PUBLIC has it on the test
+  databases, and the GRANT raced the same GRANT in `login-privileges.test.ts`, run at the same time
+  (XX000 "tuple concurrently updated", seen once in this round's red run).
+- **MD31-v. Nit 5:** exit.md now says a boarding seat fails in the snapshot as a write in a
+  read-only transaction (25006) before its READ COMMITTED guard; the fees TrxID check is the one
+  that answers 409 `TRANSACTION_ISOLATION` there.
 
 ## Institute exit X2a (day run 30 Nov 2026)
 
@@ -3483,87 +3609,3 @@ owner to confirm**:
   change of day on the test clock across two servers); the API tests run the whole flow on the
   test clock. The API tests clear a phone's code cooldown in their Redis between two sign-ins of
   one phone (as `password-set.e2e-spec.ts` does).
-
-## P8b: admit cards and marksheets (day run 30 Nov 2026)
-
-The rest of P9b, Tasks 13 and 14 of [plans/sprint-1-p9-documents-register.md](plans/sprint-1-p9-documents-register.md)
-([documents.md](documents.md) → Admit cards, Marksheets): admit cards print through the
-institute's ADMIT_CARD template (or the preset), report cards through its MARKSHEET header, footer
-and watermark, and OWNER/ADMIN issue a published class's marksheets through the register. P9-A to
-P9-V and decision F1 stand as approved. No migration, no change to `document_verify`, its role,
-grants or RLS. **Each item below is decided alone (day run 30 Nov 2026), for the owner to
-confirm.**
-
-- **P8b-x1. The exams module reads layouts through the documents' own `DocumentDataModule`**
-  (`DocumentLayouts` and `DocumentDataService`, which import nothing from exams), so admit cards
-  and report cards gain their layout in the exams module's own routes, as the plan says, without a
-  cycle (the documents module imports the exams module's readers). The marksheet issue route,
-  `POST /exams/:id/classes/:examClassId/marksheets`, is served by the documents module (it issues
-  through the register) and still gated by EXAMS.
-- **P8b-x2. Without its own ADMIT_CARD template an institute prints the preset in its language**
-  (its type's, else every type's), so admit cards never stop printing for want of a design.
-  Archiving the default template brings the preset back.
-- **P8b-x3. The admit card preset changed to reproduce the old card:** it now prints the exam's
-  name, the seat ("আসন: কক্ষ ১০১, আসন ৭"; blank without a seat plan), and the student's
-  signature line beside the head's. Copies added before keep their layout (as P9b-x16: no
-  migration of an institute's copy). The seat number is a count in the template's digits, as the
-  old card showed it (a roll stays ASCII).
-- **P8b-x4. New fields:** `exam.name_bn`, `exam.name_en`, `exam.starts_on`, `exam.ends_on` (admit
-  cards and marksheets), `seat.room`, `seat.number`, `seat.place` (admit cards only), and
-  `student.name` (every kind: the name in the template's language, else the other one; the admit
-  card presets use it, because the old card showed whichever name a coaching centre's student
-  had). The other presets are unchanged.
-- **P8b-x5. The routine block** prints a table (date, time, subject) in the template's language,
-  its type 6–9 pt so the rows fill the block; rows past the box are clipped. Its headings are fixed
-  words (তারিখ, সময়, বিষয় / Date, Time, Subject), not the institute's labels.
-- **P8b-x6. A marksheet layout is used only on A4 portrait** (the report card's page): report
-  cards ignore a default MARKSHEET template of another page (today's header prints), and an issue
-  with one is 422 `TEMPLATE_PAGE`.
-- **P8b-x7. With a MARKSHEET layout the card's body leaves out what the bands carry:** the
-  institute's name and "report card" title above the body, and the class teacher's, head's and
-  guardian's signature lines below it (S29: the signatures are the layout's). The body is
-  otherwise unchanged. A body too long for the space between the bands moves the footer to a
-  second page rather than being cut.
-- **P8b-x8. On a phone the bands are strips** scaled to the card's width above and below the
-  responsive body, and the watermark prints only on paper (its place is the A4 page's). A student
-  photo placed in a band is not drawn there (the body shows the photo); an issued marksheet's body
-  shows the photo only while it is the file it was at issue (P9-J).
-- **P8b-x9. F1 in the answers:** report cards for a teacher and the guardian's own child's card
-  carry the logo's id but never the signature's or the seal's (null), whatever the layout places;
-  admit cards (OWNER/ADMIN) and issued marksheets (OWNER/ADMIN) carry all three.
-- **P8b-x10. An issue takes the exam and its class FOR SHARE, then the students FOR NO KEY
-  UPDATE** (the TC's lock, P9b-x1), then issues; a publish waits for an issue and an issue for a
-  publish, so a snapshot is always one published version (tested by holding the class as a publish
-  would). Deactivated students are skipped; leavers are issued (their results are history).
-- **P8b-x11. Issue scope:** a class or one section, at most 100 students (422 `TOO_MANY` with the
-  count). Without `replace` the students with a live marksheet of this exam are reported
-  (`alreadyIssued`, with their serials) and not printed again; with `replace` they are revoked as
-  REPLACED and reissued with `reissue_of`. Marksheets are corrected this way, not by the
-  register's Reissue (as TCs and testimonials have their own forms).
-- **P8b-x12. The issue answers with the papers just issued** (one template version for all; the
-  issue is their first print). Printing an already issued one again is the register's Print again,
-  one at a time. A one-page print of a section's live marksheets is left for later
-  ([documents.md](documents.md) → What comes next).
-- **P8b-x13. "Changed since issue" also covers an unpublished class:** a marksheet is flagged when
-  its class's published version moved past the snapshot's, or the class is not published now. It
-  stays VALID (P9-I) everywhere, the public page included.
-- **P8b-x14. The snapshot holds the card as the OWNER/ADMIN sees it** (parents' names included,
-  decision #19), the class the exam was sat in (the register's "class at issue": "ষষ্ঠ শ্রেণি,
-  ক"), the exam, and what the class's cards share (the exam, the class, the grading, when
-  published). The public page shows only its seven fields for a marksheet, as for every kind
-  (tested: no marks, GPA, phone or photo).
-- **P8b-x15. The audit of an issued marksheet** adds the exam class and its published version to
-  the register's usual row (`issued_document` CREATE).
-- **P8b-x16. UI words:** the office's word for an issued marksheet is "নম্বরপত্র" (the register's
-  kind), the preset's printed title stays "ফলাফলপত্র".
-- **P8b-x17. The Playwright spec uses the coaching centre's annual exam** (alo-coaching, one
-  sign-in, as P9a-x13), so the school's report cards in the exams spec keep today's header; it
-  archives the designs it adds and revokes its marksheets afterwards and before a retry.
-
-Open for the owner:
-
-- **Aliya madrasas have no TC or testimonial preset yet** (the presets give them to the NCTB
-  schools only): new rows once a real Dakhil/Alim TC and testimonial are seen ([aliya.md](aliya.md)
-  → Not yet).
-- **Not run locally:** Playwright (`e2e/documents-exams.spec.ts` runs in CI) and its screenshots (bn
-  at 1366 and 390 px).

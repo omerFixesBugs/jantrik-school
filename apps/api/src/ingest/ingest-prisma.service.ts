@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  connectionRefusal,
   createPrismaClient,
   loginStartupVerdict,
   readLoginPrivileges,
@@ -123,11 +124,13 @@ export class IngestPrismaService implements OnModuleInit, OnModuleDestroy {
           );
         }
         // Its 5 s statement timeout is a role setting on purpose (decision #79).
-        const { problems, warnings } = loginStartupVerdict(privileges, {
+        const { problems, warnings, connection } = loginStartupVerdict(privileges, {
           production: this.production,
           expectedSettings: [`statement_timeout=${STATEMENT_TIMEOUT_SETTING}`],
         });
         for (const w of warnings) this.logger.warn(w);
+        // The connections, not the login (MD-31): a message of its own.
+        if (connection.length > 0) return connectionRefusal('DATABASE_INGEST_URL', connection);
         return problems.length === 0
           ? true
           : `DATABASE_INGEST_URL must use the device receiver login (jantrik_ingest_app): ` +

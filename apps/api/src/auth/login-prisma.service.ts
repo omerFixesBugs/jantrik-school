@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  connectionRefusal,
   createPrismaClient,
   loadRequestContextKey,
   loginStartupVerdict,
@@ -75,8 +76,12 @@ export class LoginPrismaService implements OnModuleInit, OnModuleDestroy {
     await runStartupCheck({
       run: () => readLoginPrivileges(this.client),
       verdict: (p) => {
-        const { problems, warnings } = loginStartupVerdict(p, { production: this.production });
+        const { problems, warnings, connection } = loginStartupVerdict(p, {
+          production: this.production,
+        });
         for (const w of warnings) this.logger.warn(w);
+        // The connections, not the login (MD-31): a message of its own.
+        if (connection.length > 0) return connectionRefusal('DATABASE_LOGIN_URL', connection);
         return problems.length === 0
           ? true
           : `DATABASE_LOGIN_URL must use the password login's login (jantrik_login_app): ` +

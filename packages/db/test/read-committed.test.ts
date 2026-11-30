@@ -39,6 +39,10 @@ const READ_COMMITTED = { level: 'read committed', read_only: 'off' };
 const SNAPSHOT = { level: 'repeatable read', read_only: 'on' };
 /** Any 64 hex digits: withPlatformSession only sets it (the platform functions check it). */
 const PLATFORM_HASH = 'ab'.repeat(32);
+/** The start-up check's refusal of a connection without the start-up option (MD-31). */
+const lostOption = (level: string, source: string) =>
+  `default_transaction_isolation is ${level} from "${source}", not read committed from the ` +
+  'start-up option ("client"; MD-31: the option was lost, e.g. to a connection pooler)';
 /** A well-formed tenant id nobody has (the refusals come before it is used). */
 const NOBODY = '00000000-0000-4000-8000-000000000000';
 
@@ -60,7 +64,6 @@ describe('MD-31: READ COMMITTED pinned', () => {
     let rr: PrismaClient;
     let rrUrl = '';
     const role = `md31_rr_${randomBytes(6).toString('hex')}`;
-    const database = new URL(APP_URL).pathname.slice(1);
 
     beforeAll(async () => {
       su = createPrismaClient(superuserUrl());
@@ -71,7 +74,9 @@ describe('MD-31: READ COMMITTED pinned', () => {
       await su.$executeRawUnsafe(
         `CREATE ROLE ${role} LOGIN PASSWORD '${password}' VALID UNTIL '${until}'`,
       );
-      await su.$executeRawUnsafe(`GRANT CONNECT ON DATABASE ${database} TO ${role}`);
+      // No GRANT CONNECT on the database: PUBLIC has it, and a GRANT on the database at the same
+      // time as another test file's failed with XX000 "tuple concurrently updated" (review round
+      // 2 of #67).
       await su.$executeRawUnsafe(`GRANT jantrik_app TO ${role}`);
       await su.$executeRawUnsafe(
         `ALTER ROLE ${role} SET default_transaction_isolation = 'repeatable read'`,
@@ -85,7 +90,6 @@ describe('MD-31: READ COMMITTED pinned', () => {
 
     afterAll(async () => {
       await rr?.$disconnect();
-      await su.$executeRawUnsafe(`REVOKE CONNECT ON DATABASE ${database} FROM ${role}`);
       await su.$executeRawUnsafe(`DROP ROLE IF EXISTS ${role}`);
       await su.$disconnect();
     });
@@ -161,21 +165,54 @@ describe('MD-31: READ COMMITTED pinned', () => {
       }) as unknown as PrismaClient;
       try {
         const lost = await readLoginPrivileges(plain);
-        expect(lost.defaultIsolation).toBe('repeatable read');
+        expect([lost.defaultIsolation, lost.defaultIsolationSource]).toEqual([
+          'repeatable read',
+          'user',
+        ]);
         for (const production of [false, true]) {
-          expect(loginStartupVerdict(lost, { production }).problems).toContain(
-            'starts its connections at repeatable read, not READ COMMITTED ' +
-              '(default_transaction_isolation; MD-31: the start-up option was lost, e.g. to a ' +
-              'connection pooler)',
-          );
+          const verdict = loginStartupVerdict(lost, { production });
+          expect(verdict.connection).toEqual([lostOption('repeatable read', 'user')]);
+          expect(verdict.problems).toEqual(expect.arrayContaining(verdict.connection));
         }
       } finally {
         await plain.$disconnect();
       }
       const ours = await readLoginPrivileges(rr);
-      expect(ours.defaultIsolation).toBe('read committed');
+      expect([ours.defaultIsolation, ours.defaultIsolationSource]).toEqual([
+        'read committed',
+        'client',
+      ]);
       expect(loginStartupVerdict(ours, { production: false }).problems).toEqual([]);
     });
+  });
+
+  // Review round 2 of #67 (should-fix 1): with READ COMMITTED as the server's own default, a
+  // connection without the start-up option is READ COMMITTED too, until someone sets ALTER
+  // DATABASE or ROLE … default_transaction_isolation: then new connections would follow it
+  // unseen. So the start-up check wants the start-up option itself as the setting's source.
+  it('a connection without the start-up option is refused even when the default is READ COMMITTED', async () => {
+    const plain = new GeneratedPrismaClient({
+      adapter: new PrismaPg({ connectionString: APP_URL, max: 1 }),
+      omit: CLIENT_OMIT,
+    }) as unknown as PrismaClient;
+    try {
+      const lost = await readLoginPrivileges(plain);
+      expect(lost.defaultIsolation).toBe('read committed');
+      expect(lost.defaultIsolationSource).not.toBe('client');
+      for (const production of [false, true]) {
+        expect(loginStartupVerdict(lost, { production }).connection).toEqual([
+          lostOption('read committed', lost.defaultIsolationSource),
+        ]);
+      }
+    } finally {
+      await plain.$disconnect();
+    }
+    const ours = await readLoginPrivileges(app);
+    expect([ours.defaultIsolation, ours.defaultIsolationSource]).toEqual([
+      'read committed',
+      'client',
+    ]);
+    expect(loginStartupVerdict(ours, { production: false }).problems).toEqual([]);
   });
 
   // What an SQL injection could leave on a pooled connection (docs/database.md → The request
@@ -349,7 +386,9 @@ const ALLOWED = new Set(['packages/db/src/tenancy/isolation.ts', 'packages/db/sr
 const CHOOSES = new RegExp(
   [
     String.raw`isolationLevel`,
-    String.raw`ISOLATION\s+LEVEL`,
+    // The SQL forms (SET TRANSACTION, BEGIN [WORK | TRANSACTION] … ISOLATION LEVEL), not the
+    // words in prose (a message pointing at "The isolation level" in the docs).
+    String.raw`\b(TRANSACTION|BEGIN|WORK)\s+ISOLATION\s+LEVEL`,
     String.raw`SESSION\s+CHARACTERISTICS`,
     // Setting the level or the default (SET, ALTER … SET, set_config, a `-c` option); reading
     // either with current_setting is fine (the fees TrxID guard, the start-up check).
@@ -363,6 +402,9 @@ const CHOOSES = new RegExp(
   'gi',
 );
 
+/** Where the samples below stand (no allowance applies there). */
+const SAMPLE_FILE = 'apps/api/src/sample.ts';
+
 /** Comments blanked out, line numbers kept. */
 function withoutComments(source: string): string {
   return source
@@ -370,13 +412,22 @@ function withoutComments(source: string): string {
     .replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
 }
 
+/** The read-only snapshot is the export job's only (review round 2 of #67, nit 7). */
+const ASKS_SNAPSHOT = /\bsnapshot\s*:\s*true\b/g;
+const SNAPSHOT_ALLOWED = 'apps/api/src/exports/institute-export.processor.ts';
+
 /**
- * The lines (1-based) where `code` chooses a level or opens a transaction by hand: each match of
- * the whole comment-stripped source, by the line it starts on.
+ * The lines (1-based) where `code`, standing in `file`, chooses a level, opens a transaction by
+ * hand or asks for the snapshot: each match of the whole comment-stripped source, by the line it
+ * starts on.
  */
-function choicesIn(code: string): number[] {
+function choicesIn(code: string, file = SAMPLE_FILE): number[] {
   const source = withoutComments(code);
-  return [...source.matchAll(CHOOSES)].map((m) => source.slice(0, m.index).split('\n').length);
+  const matches = [
+    ...(ALLOWED.has(file) ? [] : source.matchAll(CHOOSES)),
+    ...(file === SNAPSHOT_ALLOWED ? [] : source.matchAll(ASKS_SNAPSHOT)),
+  ];
+  return matches.map((m) => source.slice(0, m.index).split('\n').length).sort((a, b) => a - b);
 }
 
 function sourceFiles(dir: string): string[] {
@@ -393,10 +444,10 @@ describe('MD-31: no other code chooses an isolation level', () => {
     for (const dir of SCANNED) {
       for (const file of sourceFiles(path.join(ROOT, dir))) {
         const rel = path.relative(ROOT, file).replaceAll('\\', '/');
-        if (ALLOWED.has(rel)) continue;
         const source = readFileSync(file, 'utf8');
         const lines = source.split('\n');
-        for (const n of choicesIn(source)) problems.push(`${rel}:${n}: ${lines[n - 1]!.trim()}`);
+        for (const n of choicesIn(source, rel))
+          problems.push(`${rel}:${n}: ${lines[n - 1]!.trim()}`);
       }
     }
     expect(problems).toEqual([]);
@@ -420,6 +471,7 @@ describe('MD-31: no other code chooses an isolation level', () => {
       'await tx.$executeRaw`\n START\n TRANSACTION`;',
       'await tx.$executeRaw`SET TRANSACTION ISOLATION\n LEVEL SERIALIZABLE`;',
       "await tx.$executeRawUnsafe('COMMIT; BEGIN');",
+      'await tx.$executeRaw`begin work isolation level serializable`;',
     ];
     for (const code of caught) expect(choicesIn(code), code).not.toEqual([]);
     const allowed = [
@@ -427,9 +479,21 @@ describe('MD-31: no other code chooses an isolation level', () => {
       "SELECT current_setting('default_transaction_isolation') AS default_isolation",
       '// a comment may say isolationLevel or BEGIN',
       'this.context.beginTransaction(tx);',
+      "'The login itself may be right; see docs/database.md → Querying → The isolation level.'",
       'await tx.$executeRaw`SET TRANSACTION READ ONLY`;',
     ];
     for (const code of allowed) expect(choicesIn(code), code).toEqual([]);
+  });
+
+  // Review round 2 of #67 (nit 7): the snapshot is the export's only, by the scan, not only by
+  // convention.
+  it('allows { snapshot: true } only in the export job', () => {
+    const code = 'await this.jobs.run(tenantId, fn, { snapshot: true, timeoutMs: 1 });';
+    expect(choicesIn(code, 'apps/api/src/fees/fee-jobs.ts')).toEqual([1]);
+    expect(choicesIn(code, 'packages/db/src/tenancy/isolation.ts')).toEqual([1]);
+    expect(choicesIn('const o = {\n  snapshot:\n    true,\n};')).toEqual([2]);
+    expect(choicesIn(code, 'apps/api/src/exports/institute-export.processor.ts')).toEqual([]);
+    expect(choicesIn('{ snapshot: opts.snapshot === true }')).toEqual([]);
   });
 
   it('names the line where a match starts', () => {

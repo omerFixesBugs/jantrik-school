@@ -35,6 +35,7 @@ const SAFE: LoginPrivileges = {
   roleSettings: ['statement_timeout=5s'],
   canBecome: [],
   defaultIsolation: 'read committed',
+  defaultIsolationSource: 'client',
 };
 
 /**
@@ -71,6 +72,7 @@ function serviceWith(privileges: LoginPrivileges, ...answers: (Check | Error | t
         role_settings: privileges.roleSettings,
         can_become: privileges.canBecome,
         default_isolation: privileges.defaultIsolation,
+        default_isolation_source: privileges.defaultIsolationSource,
       },
     ]),
   );
@@ -178,14 +180,27 @@ describe('IngestPrismaService startup check', () => {
     await expect(s.onModuleInit()).rejects.toThrow(/DATABASE_INGEST_URL.*can become postgres/);
   });
 
-  // Review round 1 of #67 (S2): the receiver's ingest_* calls run outside a transaction, at the
-  // connection's default (they lock a device row and read after it). A connection that lost the
-  // start-up option (a pooler) is refused.
-  it('refuses a receiver login whose connections start at REPEATABLE READ (MD-31)', async () => {
-    const { s } = serviceWith({ ...SAFE, defaultIsolation: 'repeatable read' }, PASS);
-    await expect(s.onModuleInit()).rejects.toThrow(
-      /DATABASE_INGEST_URL.*starts its connections at repeatable read, not READ COMMITTED/,
+  // Review rounds 1 and 2 of #67: the receiver's ingest_* calls run outside a transaction, at the
+  // connection's default (they lock a device row and read after it). A connection without the
+  // start-up option (a pooler dropped it) is refused, also at READ COMMITTED from elsewhere, in a
+  // message of its own (the login is fine).
+  it.each([
+    ['repeatable read', 'client'],
+    ['read committed', 'default'],
+  ])('refuses receiver connections at %s from "%s" (MD-31)', async (level, source) => {
+    const { s } = serviceWith(
+      { ...SAFE, defaultIsolation: level, defaultIsolationSource: source },
+      PASS,
     );
+    const error = await s.onModuleInit().then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(error?.message).toMatch(
+      `DATABASE_INGEST_URL: the connections do not start at READ COMMITTED: ` +
+        `default_transaction_isolation is ${level} from "${source}"`,
+    );
+    expect(error?.message).not.toMatch(/must use/);
   });
 
   it('refuses a superuser receiver login', async () => {
