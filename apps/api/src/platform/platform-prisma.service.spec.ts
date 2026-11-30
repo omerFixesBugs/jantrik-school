@@ -10,6 +10,7 @@ const SAFE: LoginPrivileges = {
   temp: false,
   roleSettings: [],
   canBecome: [],
+  defaultIsolation: 'read committed',
 };
 
 /** The privilege query's row (readLoginPrivileges reads pg_roles). */
@@ -22,6 +23,7 @@ const privilegeRow = (p: LoginPrivileges) => ({
   temp: p.temp,
   role_settings: p.roleSettings,
   can_become: p.canBecome,
+  default_isolation: p.defaultIsolation,
 });
 
 /**
@@ -96,6 +98,13 @@ describe('PlatformPrismaService login privileges (fail closed)', () => {
   it('refuses a login with BYPASSRLS', async () => {
     const { s } = service(true, false, [{ ...SAFE, bypassRls: true }]);
     await expect(s.onModuleInit()).rejects.toThrow(/DATABASE_PLATFORM_URL.*has BYPASSRLS/);
+  });
+
+  it('refuses a login whose connections start at REPEATABLE READ (MD-31, review round 1 of #67)', async () => {
+    const { s } = service(true, false, [{ ...SAFE, defaultIsolation: 'repeatable read' }]);
+    await expect(s.onModuleInit()).rejects.toThrow(
+      /DATABASE_PLATFORM_URL.*starts its connections at repeatable read, not READ COMMITTED/,
+    );
   });
 
   it('refuses a login that can become a superuser role', async () => {

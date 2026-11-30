@@ -13,6 +13,7 @@ const SAFE: LoginPrivileges = {
   canBecome: [],
   temp: false,
   roleSettings: [],
+  defaultIsolation: 'read committed',
 };
 
 /** The database server not answering, as the driver adapter reports it. */
@@ -44,6 +45,7 @@ function serviceIn(production: boolean, ...answers: (LoginPrivileges | Error)[])
               temp: a.temp,
               role_settings: a.roleSettings,
               can_become: a.canBecome,
+              default_isolation: a.defaultIsolation,
             },
           ]),
     );
@@ -85,6 +87,18 @@ describe('PrismaService, TEMP and role settings (P1-J8 review)', () => {
     const { s, warn } = serviceIn(false, tampered);
     await expect(s.onModuleInit()).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/ALTER ROLE jantrik_app RESET ALL/));
+  });
+
+  // Review round 1 of #67 (S2): statements outside a transaction run at the connection's
+  // default; a connection that lost the start-up option (a pooler) is refused, everywhere.
+  it('refuses, in production and elsewhere, a login whose connections start at REPEATABLE READ (MD-31)', async () => {
+    for (const production of [true, false]) {
+      await expect(
+        serviceIn(production, { ...SAFE, defaultIsolation: 'repeatable read' }).s.onModuleInit(),
+      ).rejects.toThrow(
+        /DATABASE_URL.*starts its connections at repeatable read, not READ COMMITTED/,
+      );
+    }
   });
 
   it('says nothing about TEMP when the login has none', async () => {

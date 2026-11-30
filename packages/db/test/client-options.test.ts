@@ -1,5 +1,6 @@
 import { createServer, type Socket } from 'node:net';
 import type * as AdapterPg from '@prisma/adapter-pg';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createPrismaClient } from '../src/index.js';
 import { INGEST_URL } from './env.js';
@@ -20,6 +21,38 @@ vi.mock('@prisma/adapter-pg', async (importOriginal) => {
 /** Every connection starts at READ COMMITTED (MD-31), whatever the server, database or role say. */
 const READ_COMMITTED = String.raw`-c default_transaction_isolation=read\ committed`;
 
+interface Params {
+  host?: string;
+  port?: number;
+  database?: string;
+  user?: string;
+  options?: string;
+}
+
+/**
+ * The pool config createPrismaClient builds for `connectionString` (with PGOPTIONS set to `env`
+ * meanwhile), and what node-postgres makes of it: the parameters a client of that pool would
+ * connect with (its own merge of the string, the config and PGOPTIONS).
+ */
+function sentBy(connectionString: string, env?: string): { config: unknown; params: Params } {
+  const saved = process.env['PGOPTIONS'];
+  if (env === undefined) delete process.env['PGOPTIONS'];
+  else process.env['PGOPTIONS'] = env;
+  try {
+    configs.length = 0;
+    createPrismaClient(connectionString);
+    expect(configs).toHaveLength(1);
+    const config = configs[0];
+    const client = new pg.Client(config as pg.ClientConfig) as unknown as {
+      connectionParameters: Params;
+    };
+    return { config, params: client.connectionParameters };
+  } finally {
+    if (saved === undefined) delete process.env['PGOPTIONS'];
+    else process.env['PGOPTIONS'] = saved;
+  }
+}
+
 describe('createPrismaClient pool options', () => {
   it("passes the connection string and READ COMMITTED by default (node-postgres' own defaults otherwise)", () => {
     configs.length = 0;
@@ -30,14 +63,39 @@ describe('createPrismaClient pool options', () => {
   });
 
   it("keeps the connection string's own options (node-postgres prefers them) and adds READ COMMITTED after them", () => {
-    configs.length = 0;
-    createPrismaClient('postgresql://u:p@127.0.0.1:1/x?options=-c%20search_path%3Dpublic');
-    expect(configs).toHaveLength(1);
-    const config = configs[0] as { connectionString: string; options?: string };
-    expect(config.options).toBeUndefined();
-    expect(new URL(config.connectionString).searchParams.get('options')).toBe(
-      `-c search_path=public ${READ_COMMITTED}`,
+    const { params } = sentBy('postgresql://u:p@127.0.0.1:1/x?options=-c%20search_path%3Dpublic');
+    expect(params).toMatchObject({
+      host: '127.0.0.1',
+      port: 1,
+      database: 'x',
+      user: 'u',
+      options: `-c search_path=public ${READ_COMMITTED}`,
+    });
+  });
+
+  // Review round 1 of #67 (N2): what node-postgres itself reads, for strings the WHATWG URL parser
+  // refuses (an empty host, the socket in ?host=) and for an empty options.
+  it('a socket URL (empty host) with its own options: both kept, READ COMMITTED last', () => {
+    const { params } = sentBy(
+      'postgresql://u:p@/db?host=/var/run/postgresql&options=-c%20default_transaction_isolation%3Dserializable',
     );
+    expect(params).toMatchObject({
+      host: '/var/run/postgresql',
+      database: 'db',
+      user: 'u',
+      options: `-c default_transaction_isolation=serializable ${READ_COMMITTED}`,
+    });
+  });
+
+  it('an empty options in the URL counts as none: PGOPTIONS is kept, READ COMMITTED added', () => {
+    expect(
+      sentBy('postgresql://u:p@127.0.0.1:1/x?options=', '-c work_mem=8MB').params.options,
+    ).toBe(`-c work_mem=8MB ${READ_COMMITTED}`);
+    expect(sentBy('postgresql://u:p@127.0.0.1:1/x?options=').params.options).toBe(READ_COMMITTED);
+  });
+
+  it('refuses a connection string with options that node-postgres cannot read', () => {
+    expect(() => createPrismaClient('postgresql://u:p@[bad/x?options=-c%20a%3Db')).toThrow();
   });
 
   it('keeps PGOPTIONS (node-postgres reads it only without options) and adds READ COMMITTED after it', () => {
@@ -97,6 +155,20 @@ describe('createPrismaClient pool options', () => {
       const [source] = await client.$queryRaw<{ source: string }[]>`
         SELECT source FROM pg_settings WHERE name = 'default_transaction_isolation'`;
       expect(source!.source).toBe('client');
+    } finally {
+      await client.$disconnect();
+    }
+  });
+
+  it("the server takes both a URL's own options and READ COMMITTED (review round 1 of #67, N3)", async () => {
+    const url = new URL(INGEST_URL);
+    url.searchParams.set('options', '-c work_mem=8MB');
+    const client = createPrismaClient(url.toString());
+    try {
+      const [row] = await client.$queryRaw<{ work_mem: string; level: string }[]>`
+        SELECT current_setting('work_mem') AS work_mem,
+               current_setting('default_transaction_isolation') AS level`;
+      expect(row).toEqual({ work_mem: '8MB', level: 'read committed' });
     } finally {
       await client.$disconnect();
     }

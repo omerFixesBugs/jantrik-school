@@ -8,7 +8,7 @@ import {
   type LoginPrivileges,
   type PrismaClient,
 } from '../src/index.js';
-import { APP_URL, INGEST_URL, OWNER_URL, PLATFORM_URL, superuserUrl } from './env.js';
+import { APP_URL, INGEST_URL, LOGIN_URL, OWNER_URL, PLATFORM_URL, superuserUrl } from './env.js';
 
 // Every running service checks its database login at start-up and refuses one that is a
 // superuser, bypasses RLS, has REPLICATION or CREATEROLE, or can become a role that does (or one
@@ -64,6 +64,16 @@ describe('login privileges', () => {
     for (const url of [APP_URL, PLATFORM_URL, INGEST_URL, OWNER_URL]) {
       const p = await withClient(url, readLoginPrivileges);
       expect(loginPrivilegeProblems(p)).toEqual([]);
+    }
+  });
+
+  it("reads the connections' default isolation level: READ COMMITTED for every login (MD-31)", async () => {
+    for (const url of [APP_URL, PLATFORM_URL, INGEST_URL, LOGIN_URL, OWNER_URL]) {
+      const p = await withClient(url, readLoginPrivileges);
+      expect({ login: p.login, level: p.defaultIsolation }).toEqual({
+        login: p.login,
+        level: 'read committed',
+      });
     }
   });
 
@@ -221,6 +231,7 @@ describe('loginPrivilegeProblems', () => {
     temp: false,
     roleSettings: [],
     canBecome: [],
+    defaultIsolation: 'read committed',
   };
 
   it('lists nothing for a plain login', () => {
@@ -248,4 +259,41 @@ describe('loginPrivilegeProblems', () => {
       loginPrivilegeProblems({ ...safe, superuser: true, bypassRls: true, canBecome: ['x'] }),
     ).toEqual(['is a superuser']);
   });
+});
+
+// Review round 1 of #67 (S2): statements outside a transaction (the receiver's ingest_* calls, the
+// logins' lookups) run at the connection's default, which the start-up option makes READ
+// COMMITTED. A connection that lost it is refused at start-up, in every environment.
+describe('loginStartupVerdict: the connections start at READ COMMITTED (MD-31)', () => {
+  const safe: LoginPrivileges = {
+    login: 'jantrik_ingest_app',
+    superuser: false,
+    bypassRls: false,
+    replication: false,
+    createRole: false,
+    temp: false,
+    roleSettings: [],
+    canBecome: [],
+    defaultIsolation: 'read committed',
+  };
+
+  it('passes READ COMMITTED', () => {
+    for (const production of [false, true]) {
+      expect(loginStartupVerdict(safe, { production })).toEqual({ problems: [], warnings: [] });
+    }
+  });
+
+  for (const level of ['repeatable read', 'serializable', 'read uncommitted']) {
+    it(`refuses ${level}, in production and elsewhere`, () => {
+      for (const production of [false, true]) {
+        expect(
+          loginStartupVerdict({ ...safe, defaultIsolation: level }, { production }).problems,
+        ).toEqual([
+          `starts its connections at ${level}, not READ COMMITTED ` +
+            '(default_transaction_isolation; MD-31: the start-up option was lost, e.g. to a ' +
+            'connection pooler)',
+        ]);
+      }
+    });
+  }
 });

@@ -1,10 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PrismaClient as GeneratedPrismaClient } from '../src/generated/prisma/client.js';
 import {
+  CLIENT_OMIT,
   createPrismaClient,
+  loginStartupVerdict,
+  readLoginPrivileges,
   tenantClient,
   withContext,
   withPlatformSession,
@@ -60,7 +65,12 @@ describe('MD-31: READ COMMITTED pinned', () => {
     beforeAll(async () => {
       su = createPrismaClient(superuserUrl());
       const password = randomBytes(18).toString('hex');
-      await su.$executeRawUnsafe(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
+      // It expires within the hour (review round 1 of #67, N4): a crashed run leaves no working
+      // login on the shared cluster.
+      const until = new Date(Date.now() + 3_600_000).toISOString();
+      await su.$executeRawUnsafe(
+        `CREATE ROLE ${role} LOGIN PASSWORD '${password}' VALID UNTIL '${until}'`,
+      );
       await su.$executeRawUnsafe(`GRANT CONNECT ON DATABASE ${database} TO ${role}`);
       await su.$executeRawUnsafe(`GRANT jantrik_app TO ${role}`);
       await su.$executeRawUnsafe(
@@ -139,6 +149,32 @@ describe('MD-31: READ COMMITTED pinned', () => {
     it('the export snapshot is still REPEATABLE READ and read-only', async () => {
       const s = await institute(app);
       expect(await withTenant(rr, s.tenantId, levelOf, { snapshot: true })).toEqual(SNAPSHOT);
+    });
+
+    // Review round 1 of #67 (S2): statements outside a transaction rely on the start-up option
+    // alone. A connection that lost it (a pooler that drops `options`) is refused at start-up by
+    // every service's check (readLoginPrivileges → loginStartupVerdict), here and in production.
+    it('a connection that lost the start-up option is refused at start-up; ours passes', async () => {
+      const plain = new GeneratedPrismaClient({
+        adapter: new PrismaPg({ connectionString: rrUrl, max: 1 }),
+        omit: CLIENT_OMIT,
+      }) as unknown as PrismaClient;
+      try {
+        const lost = await readLoginPrivileges(plain);
+        expect(lost.defaultIsolation).toBe('repeatable read');
+        for (const production of [false, true]) {
+          expect(loginStartupVerdict(lost, { production }).problems).toContain(
+            'starts its connections at repeatable read, not READ COMMITTED ' +
+              '(default_transaction_isolation; MD-31: the start-up option was lost, e.g. to a ' +
+              'connection pooler)',
+          );
+        }
+      } finally {
+        await plain.$disconnect();
+      }
+      const ours = await readLoginPrivileges(rr);
+      expect(ours.defaultIsolation).toBe('read committed');
+      expect(loginStartupVerdict(ours, { production: false }).problems).toEqual([]);
     });
   });
 
@@ -331,6 +367,17 @@ function withoutComments(source: string): string {
     .replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
 }
 
+/** The lines (1-based) where `code` chooses a level or opens a transaction by hand. */
+function choicesIn(code: string): number[] {
+  const lines: number[] = [];
+  withoutComments(code)
+    .split('\n')
+    .forEach((line, i) => {
+      if (CHOOSES.test(line)) lines.push(i + 1);
+    });
+  return lines;
+}
+
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
@@ -346,11 +393,9 @@ describe('MD-31: no other code chooses an isolation level', () => {
       for (const file of sourceFiles(path.join(ROOT, dir))) {
         const rel = path.relative(ROOT, file).replaceAll('\\', '/');
         if (ALLOWED.has(rel)) continue;
-        withoutComments(readFileSync(file, 'utf8'))
-          .split('\n')
-          .forEach((line, i) => {
-            if (CHOOSES.test(line)) problems.push(`${rel}:${i + 1}: ${line.trim()}`);
-          });
+        const source = readFileSync(file, 'utf8');
+        const lines = source.split('\n');
+        for (const n of choicesIn(source)) problems.push(`${rel}:${n}: ${lines[n - 1]!.trim()}`);
       }
     }
     expect(problems).toEqual([]);
@@ -366,14 +411,31 @@ describe('MD-31: no other code chooses an isolation level', () => {
       "await tx.$queryRaw`SELECT set_config('transaction_isolation', 'serializable', true)`;",
       "await client.query('BEGIN');",
       'await tx.$executeRaw`START TRANSACTION`;',
+      // Review round 1 of #67 (S1): SQL over several lines, and BEGIN after another statement.
+      'await tx.$executeRawUnsafe(`\n  BEGIN;\n  SELECT 1`);',
+      'await tx.$executeRaw`\n START\n TRANSACTION`;',
+      'await tx.$executeRaw`SET TRANSACTION ISOLATION\n LEVEL SERIALIZABLE`;',
+      "await tx.$executeRawUnsafe('COMMIT; BEGIN');",
     ];
-    for (const code of caught) expect(CHOOSES.test(withoutComments(code)), code).toBe(true);
+    for (const code of caught) expect(choicesIn(code), code).not.toEqual([]);
     const allowed = [
       "SELECT current_setting('transaction_isolation') AS level",
       '// a comment may say isolationLevel or BEGIN',
       'this.context.beginTransaction(tx);',
       'await tx.$executeRaw`SET TRANSACTION READ ONLY`;',
     ];
-    for (const code of allowed) expect(CHOOSES.test(withoutComments(code)), code).toBe(false);
+    for (const code of allowed) expect(choicesIn(code), code).toEqual([]);
+  });
+
+  it('names the line where a match starts', () => {
+    const code = [
+      'const a = 1;',
+      '// BEGIN in a comment',
+      'await tx.$executeRaw`SET TRANSACTION ISOLATION',
+      '  LEVEL SERIALIZABLE`;',
+      'await tx.$executeRawUnsafe(`',
+      '  BEGIN;`);',
+    ].join('\n');
+    expect(choicesIn(code)).toEqual([3, 5]);
   });
 });
