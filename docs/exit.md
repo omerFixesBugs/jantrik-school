@@ -1,15 +1,18 @@
-# An institute leaves: the full export (X1) and the exit lifecycle (X2a)
+# An institute leaves: the full export (X1), the exit lifecycle (X2a) and log retention (X3)
 
-How an institute gets one complete copy of everything it keeps in Jantrik, and how its exit is
-recorded and makes it read-only (plan:
+How an institute gets one complete copy of everything it keeps in Jantrik, how its exit is
+recorded and makes it read-only, and how long its SMS log and audit log are kept (plan:
 [plans/institute-exit-export-delete.md](plans/institute-exit-export-delete.md), decisions X-A to
 X-R, approved by the owner on 30 Nov 2026). **Built: X1, the export; X2a, the exit lifecycle and
-read-only access** ([The exit lifecycle](#the-exit-lifecycle-x21), [Read-only](#read-only-x22)).
+read-only access** ([The exit lifecycle](#the-exit-lifecycle-x21), [Read-only](#read-only-x22));
+**X3, retention of the SMS and audit logs** ([Retention](#retention-of-the-sms-and-audit-logs-x3)).
 Not built yet: X2b (the permanent delete: the purge, shared persons, Redis and files, the
-certificate, the restore guard) and X3 (retention limits for the SMS and audit logs). **Nothing in
-X1 or X2a deletes an institute's data.** Code: [`apps/api/src/exports`](../apps/api/src/exports),
-[`apps/api/src/exits`](../apps/api/src/exits), the classification in
-[`packages/db/src/exit/tables.ts`](../packages/db/src/exit/tables.ts).
+certificate, the restore guard). **Nothing in X1 or X2a deletes an institute's data; X3 deletes
+only SMS and audit rows past their period, in every institute.** Code:
+[`apps/api/src/exports`](../apps/api/src/exports), [`apps/api/src/exits`](../apps/api/src/exits),
+[`apps/api/src/retention`](../apps/api/src/retention), the classification in
+[`packages/db/src/exit/tables.ts`](../packages/db/src/exit/tables.ts) and the audit entities' in
+[`packages/db/src/exit/retention.ts`](../packages/db/src/exit/retention.ts).
 
 ## Who and when (decision X-C)
 
@@ -371,7 +374,8 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   STALE, an import's expired raw rows cleared) still do.
 - **No SMS and no jobs** (X-N): `TenantJobRunner` refuses a job of an `ARCHIVED` or `DELETED`
   institute before its work runs (`InstituteClosedError`, unrecoverable: BullMQ does not retry it)
-  unless the job says `allowClosed` (the export's job, download and sweep, and the move itself).
+  unless the job says `allowClosed` (the export's job, download and sweep, the move itself, and
+  the log retention of X3).
   Every worker goes through it, so the SMS, imports, fees (dues, reminders), exams, devices
   (punches, cutoffs, retention), notices, payments (confirm, reconcile), promotions and admission
   queues all skip the institute; the per-minute device tick skips it without a log line. At the
@@ -379,7 +383,9 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   `apps/api/src/exits/exit-queues.ts`; `exit-queues.spec.ts` fails on a queue in neither list)
   are removed; one a worker already took is refused. Payment steps and broadcasts listed in Redis
   stay listed: their re-queued jobs are refused, and they resume if the exit is cancelled (the
-  purge removes them, X2b). The export queue is kept: the owners export during read-only.
+  purge removes them, X2b). The export queue is kept: the owners export during read-only. So is
+  the log retention's (`KEPT_QUEUES`): its one daily job names no institute, and the periods run
+  on during the export window.
 - **Tests:** `packages/db/test/exits.test.ts` (the table, grants, functions, dates, one open exit,
   cancel, CHECKs, the notice), `exits-read-only.test.ts` (the move, sessions, no row deleted, the
   restrictive policies), `apps/api/test/institute-exit.e2e-spec.ts` (X2.1),
@@ -387,9 +393,74 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   the owner's reads and refused writes, the export, devices, gateway, SMS, dropped jobs, every
   worker, a cancel, no row deleted).
 
+## Retention of the SMS and audit logs (X3)
+
+The two logs that otherwise grow without end get an end date (decisions X-J and X-K, approved by
+the owner on 30 Nov 2026; **the audit periods are still to be confirmed by the lawyer**, #30). The
+owner's rule: **nothing is removed before its period ends.**
+
+| Log                                                        | What happens                                                                                                  | When (from the row's own `created_at`) |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| SMS text (`sms_logs.body`)                                 | Replaced by `[text removed after 90 days]`; the row (number, purpose, status, segments, cost, day, key) stays | 90 days                                |
+| SMS row                                                    | Deleted (billing and disputes need it until then; Jantrik's invoices keep their totals)                       | 13 months                              |
+| Audit entry, money and marks entities                      | Deleted                                                                                                       | 7 years                                |
+| Audit entry, every other entity                            | Deleted                                                                                                       | 2 years                                |
+| Platform logs (`platform_audit_logs`, `platform_sms_logs`) | Not touched: Jantrik's own records, not the institute's (X3-f)                                                | —                                      |
+
+- **Ages** are the row's `created_at` against the database's own `now()`, counted on the UTC
+  calendar (90 days, 13 months, 2 and 7 years): a row exactly at its limit goes, one a millisecond
+  younger stays. Not the API's clock: the limits must not move with a caller's.
+- **An SMS still waiting to be sent** (`QUEUED`, `HELD_OVER_LIMIT`) keeps its text (it would be sent
+  as the marker); the job logs how many. Its row goes at 13 months like any other.
+- **Money and marks** (7 years) are, by entity: fees (setup, dues, concessions, payments,
+  submissions, reminders), online payments and the gateway, donations and funds, boarding seats and
+  meal plan memberships (they make the dues), Jantrik's billing of the institute (invoices, plan,
+  modules, status), marks and what turns them into results (mark sheets, remarks, full and pass
+  marks, components, grading, the exam itself, optional subjects), publishing results and telling
+  guardians, the admission test's scores and merit list, Hifz lessons and paras, and issued
+  documents (marksheets, transfer certificates). Everything else is 2 years.
+  [`AUDIT_ENTITIES`](../packages/db/src/exit/retention.ts) lists every entity with its class.
+- **A new audited entity must be classified:** `AuditService.record` takes only an `AuditEntity`
+  (TypeScript), `audit-entities.spec.ts` checks the direct writes and constants, and
+  `log-retention.test.ts` the database functions' own audit writes. The database keeps an entity it
+  does not list as two-year for 7 years, so a missing one is kept longer, never shorter. Changing
+  the two-year list is a migration (`audit_two_year_entities()`), compared with the constant by
+  `log-retention.test.ts`.
+- **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
+  (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
+  any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during
+  the export window). For each, in the institute's own signed context, it calls the database
+  functions in this order, each call its own transaction of at most 5 000 rows, again while a call
+  removes a whole batch: SMS rows, SMS texts, audit entries. A crash loses nothing: the next run
+  takes up where it stopped, and a second run finds nothing to do.
+- **Nothing is skipped silently.** After the steps the job counts, with the app's own reads, what
+  is still past a limit in the institute: unsent SMS texts kept are a warning
+  (`Log retention for <id>: <n> SMS older than 90 days not sent yet, their text kept`), anything
+  else an error (`Log retention for <id> left <n> rows past their limit`). A failing institute is
+  logged by its id and the error's name (never the message: it can hold row values) and stops none
+  of the rest. Each run ends with one line, `Log retention: <n> institutes, <n> SMS texts removed,
+<n> SMS deleted, <n> audit entries deleted, <n> failures` (deploy.md → Monitoring).
+- **Who may delete** (decision X3-a): the limits are fixed inside four `jantrik_auth` definer
+  functions that `jantrik_app` runs (`retention_sms_redact`, `retention_sms_delete`,
+  `retention_audit_delete`, each for the signed institute only, and `retention_institutes`), so no
+  caller can pass a shorter period; restrictive policies hold `jantrik_auth` to the same limits in
+  every function it owns. `jantrik_app` still has no DELETE on either log and no UPDATE of the
+  audit log, and may now update only the sending columns of an SMS (status, `send_after`,
+  `sent_at`, `cost_paisa`, `error`, `updated_at`): never its text or the time it was made, so no
+  request can backdate a row into an early delete. The worker needs no new login or secret:
+  [database.md](database.md) → Institute exit X3.
+- **What the export shows:** an SMS older than 90 days has the marker as its `body`; rows and
+  entries past their period are no longer there.
+- **Tests:** `packages/db/test/log-retention.test.ts` (each limit to the millisecond: SMS text at
+  89, 90 and 91 days, rows at 13 months, audit entries at 2 and 7 years; another institute's rows
+  untouched; a second run; batches; the privileges of `jantrik_app` and `jantrik_auth`; the
+  classification), `apps/api/test/log-retention.e2e-spec.ts` (the job: every institute, read-only
+  too, batches, the logs, a failing institute, rows left behind),
+  `apps/api/src/audit/audit-entities.spec.ts`. The tests insert rows already old (their
+  `created_at` set from the database's `now()`) rather than moving the clock (X3-g).
+
 ## Not built here
 
 - X2b: the purge (`DELETED`, the tombstone), shared persons, Redis keys and export files, the
   certificate, the restore guard. The purge will delete by `EXIT_TABLES` class.
-- X3: retention for the SMS and audit logs.
 - X1.5: the large-institute measurement (above).

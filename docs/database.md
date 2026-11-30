@@ -29,7 +29,7 @@ the template.
 | `postgres`             | Docker admin only                                                | Superuser. Only the init script uses it.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `jantrik_owner`        | `prisma migrate`, template seed (`DATABASE_MIGRATION_URL`)       | Owns all tables. **Not** a superuser, so `FORCE ROW LEVEL SECURITY` applies to it too. Has `CREATEDB` for Prisma's shadow database.                                                                                                                                                                                                                                                                                                                                                |
 | `jantrik_app`          | API runtime, demo seed (`DATABASE_URL`)                          | `NOSUPERUSER NOBYPASSRLS`, owns nothing. Gets only the grants written in migrations.                                                                                                                                                                                                                                                                                                                                                                                               |
-| `jantrik_auth`         | Owner of the auth `SECURITY DEFINER` functions                   | `NOLOGIN`, **not** BYPASSRLS: sees rows only through explicit `TO jantrik_auth` policies on users, memberships, tenants, sessions, refresh_tokens. `jantrik_owner` may `SET ROLE` to it but does **not inherit** it (otherwise those policies would let the owner see everything).                                                                                                                                                                                                 |
+| `jantrik_auth`         | Owner of the auth `SECURITY DEFINER` functions                   | `NOLOGIN`, **not** BYPASSRLS: sees rows only through explicit `TO jantrik_auth` policies on users, memberships, tenants, sessions, refresh_tokens. In an institute's signed context it also deletes or clears that institute's SMS and audit rows past their retention period, nothing else (restrictive policies, Institute exit X3). `jantrik_owner` may `SET ROLE` to it but does **not inherit** it (otherwise those policies would let the owner see everything).             |
 | `jantrik_search`       | Owner of `search_student_ids()`                                  | Same rules as `jantrik_auth`, with SELECT-only `TO jantrik_search` policies on students, guardians, student_guardians. See "Student search" below.                                                                                                                                                                                                                                                                                                                                 |
 | `jantrik_platform`     | Owner of the `platform_*` functions (Jantrik's own admins)       | Same rules as `jantrik_auth`. Grants on the platform tables and explicit `TO jantrik_platform` policies for institute metadata only, never student/guardian/attendance rows. See [platform.md](platform.md).                                                                                                                                                                                                                                                                       |
 | `jantrik_platform_app` | The API's platform module (`DATABASE_PLATFORM_URL`)              | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the `platform_*` functions (`jantrik_app` has none), and that is all it has: not a member of `jantrik_app`, no table grants, so it never reads an institute's rows.                                                                                                                                                                                                                               |
@@ -1252,6 +1252,58 @@ Four migrations (band `202611302100xx`):
   count of every tenant table before and after the move), `exit-classification.test.ts`,
   `schema-safety.test.ts` (the pinned definer functions).
 
+### Institute exit X3: retention of the SMS and audit logs (docs/exit.md)
+
+One migration, `20261130220000_log_retention` (decisions X-J and X-K; the rules in
+[exit.md](exit.md) → Retention). The limits are fixed in the database, so no caller can pass a
+shorter period: SMS text 90 days, SMS row 13 months, audit entry 7 years (money and marks) or 2
+years (`audit_two_year_entities()`), each from the row's `created_at` against `now()` on the UTC
+calendar (`((now() AT TIME ZONE 'UTC') - interval …) AT TIME ZONE 'UTC'`).
+
+- **Four definer functions, owned by `jantrik_auth`, EXECUTE for `jantrik_app` only** (pinned
+  `search_path`; not PUBLIC; the API and the worker share `jantrik_app`, there is no worker-only
+  login):
+  - `retention_sms_redact(p_max)`: at most `p_max` (1-10 000) SMS of the signed institute, 90 days
+    old, not `QUEUED` or `HELD_OVER_LIMIT`, text not yet the marker: `body` becomes
+    `[text removed after 90 days]`, `updated_at` now. Returns how many.
+  - `retention_sms_delete(p_max)`: at most `p_max` SMS rows 13 months old, deleted.
+  - `retention_audit_delete(p_max)`: at most `p_max` audit entries, first those 7 years old (every
+    entity), then the two-year entities' 2 years old. Each step reads only what it deletes: the
+    `(tenant_id, created_at)` index, and the new `(tenant_id, entity, created_at)` one, never the
+    money entries it keeps.
+  - Each raises 42501 without an institute context and 22023 for a `p_max` outside 1-10 000, and
+    names the institute itself (`tenant_id = app_current_tenant_id()`) besides RLS. Oldest first;
+    a call is one batch, the API calls again while a call removes a whole batch.
+  - `retention_institutes()`: every institute's id (`jantrik_auth` sees the `tenants` rows,
+    `auth_lookup`), **only outside any context** (42501 inside an institute's or a person's):
+    every request runs in a context, so no request can list the institutes; the daily job lists
+    them first, then signs each in turn. The one function here not scoped to the context's
+    institute; it returns ids only.
+- **What `jantrik_auth` gained, each held by a RESTRICTIVE policy** (so neither these functions
+  nor any other it owns can remove anything early; `tenant_isolation`, which applies to every role,
+  keeps it to the signed institute): `sms_logs` SELECT of `(id, tenant_id, status, body,
+created_at)`, UPDATE of `(body, updated_at)` only on rows 90 days old and not waiting to be sent,
+  and only to the marker (`retention_redact_only`), DELETE only of rows 13 months old
+  (`retention_delete_only`); `audit_logs` SELECT of `(id, tenant_id, entity, created_at)`, DELETE
+  only of entries past their period (`retention_delete_only`).
+- **`audit_two_year_entities()`**: an immutable SQL function (not a definer) returning the sorted
+  list of entities kept 2 years; everything else is kept 7. It must equal `AUDIT_TWO_YEAR_ENTITIES`
+  in [`src/exit/retention.ts`](../packages/db/src/exit/retention.ts) (tested); changing it is a new
+  migration.
+- **`jantrik_app` on `sms_logs`:** the table-wide UPDATE is replaced by UPDATE of `(status,
+send_after, sent_at, cost_paisa, error, updated_at)`, what the API's sending and cancelling
+  write. It can no longer change an SMS's text, number, key, purpose, segments or times: a
+  backdated `created_at` would otherwise have the retention remove a recent row. Still no DELETE
+  on either log, no UPDATE of `audit_logs`. A test that needs another column changed does it as
+  the owner (`attendance-reports.e2e-spec.ts`).
+- **Index:** `audit_logs (tenant_id, entity, created_at)`.
+- **Not touched:** `platform_audit_logs`, `platform_sms_logs` (Jantrik's own, decision X3-f).
+- Tests: `log-retention.test.ts` (every limit to the millisecond, inserting rows already old and
+  calling the function in the same transaction, so `now()` is the same; other institutes; a second
+  run; batches; the privileges of both roles; the classification against the database's list and
+  the database functions' own audit writes), `schema-safety.test.ts` (the pinned definer
+  functions).
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
@@ -1390,7 +1442,8 @@ opens (`packages/db/src/tenancy/isolation.ts`):
 
 - UUIDv7 primary keys (`@default(uuid(7))`), snake_case names via `@map` / `@@map`, and
   `created_at` / `updated_at` (`timestamptz(3)`) on every table. `audit_logs` is append-only:
-  it has `created_at` only, and the app role has only SELECT and INSERT on it.
+  it has `created_at` only, and the app role has only SELECT and INSERT on it. Entries past their
+  period (7 or 2 years) are deleted only by `retention_audit_delete` (Institute exit X3).
 - Money is integer paisa. Dates are UTC. `date` columns hold calendar dates; shift times are local
   wall-clock times.
 - Phone numbers are E.164 Bangladeshi mobiles (`+8801XXXXXXXXX`), enforced by a CHECK constraint.
@@ -1398,7 +1451,8 @@ opens (`packages/db/src/tenancy/isolation.ts`):
 - Students are soft-deleted (`deleted_at`). Queries must filter `deletedAt: null` themselves.
 - **History tables have no DELETE grant:** `attendance_sessions`, `attendance_records`,
   `staff_attendance_days` and `sms_logs` (we bill from it) can be inserted and updated by the app,
-  never deleted.
+  never deleted. `sms_logs`: the app updates only the sending columns, and rows of 13 months (texts
+  of 90 days) go only through the retention functions (Institute exit X3).
 - **Register sources (step 11):** `attendance_sessions.source` and `attendance_records.source`
   (`attendance_source`: `MANUAL` | `DEVICE`, default `MANUAL`). Only a DEVICE register (written by
   the device job at the cutoff) may have no taker: `taken_by_id` and `updated_by_id` are nullable,
