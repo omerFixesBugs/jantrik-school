@@ -253,11 +253,11 @@ runs it; it is never run locally.
 
 ## Tasks
 
-- [ ] T1. This plan (first commit).
-- [ ] T2. Failing tests: `madrasa-aliya.test.ts` (shape, markers, provisioning, Dakhil GPA).
-- [ ] T3. The `ALIYA` template; the tests pass; the type scan unchanged.
-- [ ] T4. The demo tenant; seed twice on the scratch DB.
-- [ ] T5. Docs; Playwright spec; gates per package; PR (draft), CI green.
+- [x] T1. This plan (first commit).
+- [x] T2. Failing tests: `madrasa-aliya.test.ts` (shape, markers, provisioning, Dakhil GPA).
+- [x] T3. The `ALIYA` template; the tests pass; the type scan unchanged.
+- [x] T4. The demo tenant; seed twice on the scratch DB.
+- [x] T5. Docs; Playwright spec; gates per package; PR (draft), CI green.
 
 ## Decisions taken alone (day run 30 Nov 2026), for the owner to confirm
 
