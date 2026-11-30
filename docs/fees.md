@@ -8,7 +8,8 @@ request and response shapes: [`fees-api.ts`](../packages/shared/src/fees-api.ts)
 grants: [database.md](database.md) → Fees.
 
 Donations (lillah, zakat and other funds) are **not fees**: they come from anyone, not a
-student, and live in their own module and tables ([donations.md](donations.md)). Boarding and meal
+student, and live in their own module and tables ([donations.md](donations.md)); one bKash/Nagad
+TrxID is never both a fee and a donation (MD-26, below). Boarding and meal
 charges **are** fees: ordinary monthly dues of heads with an audience ([boarding.md](boarding.md)).
 
 Money is integer paisa everywhere. Dates are calendar dates in the tenant's timezone; "today"
@@ -184,6 +185,10 @@ receipt (S23). Everything about it: [payments.md](payments.md).
 - **The counter** sees a due being paid online (`onlinePending`, a badge) and still takes cash;
   the online money then waits for review (`DUES_CHANGED`), never on a due, never twice.
 - **Voids:** voiding an online payment sends its online payment back to review (`VOIDED`, P7a-G).
+- **A TrxID a donation holds** (MD-26): a bKash or Nagad gateway payment whose `bank_tran_id` a
+  live donation of that method uses (compared exactly as stored) is not posted: settle sends it to
+  review as `DUPLICATE`, the money recorded on it, and applying it is 409 `TRX_ID_USED` until the
+  donation is voided.
 - **Daily closing:** online payments are under no collector (P7a-V) and have their own line in the
   whole-institute closing (P7b-L, above); the collections report by collector shows them as one
   "Online (SSLCommerz)" line.
@@ -216,6 +221,28 @@ receipt (S23). Everything about it: [payments.md](payments.md).
 A TrxID is open once per method (waiting or verified submissions, live payments): checked under a
 per-TrxID lock and by partial unique indexes; free again after a reject or a void. The sender's
 number is masked for the accountant.
+
+**A TrxID a live donation uses is refused too** (MD-26, both directions since the day run of 30
+Nov 2026; [donations.md](donations.md)), with the same 409 `TRX_ID_USED`:
+
+- **Where:** submitting (a guardian, or staff for a student), verifying a submission, and every
+  live bKash/Nagad payment `recordPayment` writes (a verified transfer, and the gateway's: below).
+  The counter takes cash only and has no TrxID.
+- **How:** the fees module asks the donations module's `DonationTrxIds` (never its tables) through
+  `FeeTrxIds.lockAgainstDonations`, under the same per-TrxID lock a donation takes before it checks
+  fees (`FeeTrxIds.lock`). Whichever commits first, the other sees it, so a fee and a donation of
+  one TrxID never both commit, in either order or at once (tested both ways with the lock held).
+- **The same TrxID:** the same method and the same characters as stored (`normalizeTrxId`: a
+  donation's bKash/Nagad TrxID takes the fees form). A Nagad donation never blocks a bKash fee.
+  Cheque, bank and other donation references, and cash, are never compared.
+- **Live:** a voided donation frees its TrxID. The DONATIONS module being off changes nothing: the
+  donations, and their money, still exist.
+- **READ COMMITTED only:** the check reads after the lock, so every fees path that takes a TrxID
+  refuses any other isolation level (409 `TRANSACTION_ISOLATION`; MD-27, MD-31). The API's
+  requests and jobs run READ COMMITTED.
+
+Tests: `apps/api/test/fees-donation-trxid.e2e-spec.ts` (and the gateway's in
+`payments-review.e2e-spec.ts`).
 
 ## Reports and reminders
 

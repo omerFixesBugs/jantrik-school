@@ -63,7 +63,7 @@
       "HIGH_RISK": "SSLCommerz marked this payment as risky: verify the payer before applying",
       "DUES_CHANGED": "These dues were paid another way, or changed, while this payment was in progress",
       "LATE_SUCCESS": "The payment went through after it had been closed",
-      "DUPLICATE": "Money for this payment arrived twice",
+      "DUPLICATE": "Money for this payment arrived twice, or its bank transaction is already recorded (as a fee or as a donation)",
       "UNMATCHED": "Money paid to the institute's SSLCommerz store that no payment of ours asked for",
       "VOIDED": "Its receipt was voided: apply the money again or record it as refunded"
     },
@@ -140,7 +140,7 @@
       "CURRENCY_NOT_APPLICABLE": "Money in another currency is refunded, never applied.",
       "AMOUNT_UNKNOWN": "SSLCommerz did not report a usable amount: record it as refunded.",
       "TRX_ID_UNUSABLE": "SSLCommerz did not report a usable transaction ID: record it as refunded.",
-      "TRX_ID_USED": "This bank transaction is already recorded as a payment.",
+      "TRX_ID_USED": "This bank transaction is already recorded, as a fee payment or as a donation.",
       "ALREADY_REFUNDED": "This money is already recorded as refunded: dismiss this record as a repeat.",
       "HELD_BY_PAYMENT": "This money belongs to an online payment: decide it on that payment.",
       "PAYMENT_VOIDED": "The payment this request recorded was voided since: reload and decide again.",

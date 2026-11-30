@@ -50,9 +50,9 @@ donor is not a student, guardian or user (MD-8) and is never deleted. A donation
 ## Donations and receipts
 
 `POST /donations/receipts`: a fund, an amount, how it was given (`CASH`, `BKASH`, `NAGAD`,
-`BANK`, `OTHER`), a reference (a bKash or Nagad TrxID is required and counts once among live
-donations; a cheque or bank reference is optional and may repeat; cash has none), the donor (an
-existing one, a new one, or nobody) and a note.
+`BANK`, `OTHER`), a reference (a bKash or Nagad TrxID is required, counts once among live
+donations and is never a fee too, MD-26 below; a cheque or bank reference is optional and may
+repeat; cash has none), the donor (an existing one, a new one, or nobody) and a note.
 
 - **Dated the day it is recorded** in the institute's timezone (MD-10; no back-dating in 2a).
 - **Receipt numbers per fund and calendar year** (MD-7): `Z-2026-000012`. The number comes from a
@@ -150,10 +150,23 @@ them; nothing else writes these tables):
   on a fixed day only the API knows (`JANTRIK_TEST_TODAY`).
 - **Idempotency:** a retry is answered only when every field and the person match (otherwise 422
   `IDEMPOTENCY_MISMATCH`).
-- **A TrxID already counted by the fees module** (MD-26), through the fees module's `FeeTrxIds`
-  (at READ COMMITTED only). The reverse, fees refusing a TrxID a live donation uses, is not built
-  (MD-26, backlog.md), so one transaction can still be recorded as a donation first and as a fee
-  afterwards.
+- **One bKash/Nagad TrxID is never both a donation and a fee** (MD-26, both directions since the
+  day run of 30 Nov 2026). The modules ask each other's services, never each other's tables:
+  - a donation is refused (409 `TRX_USED`) when the fees module counts its TrxID (a live fee
+    payment, or a waiting or verified submission), through the fees module's `FeeTrxIds.inUse`;
+  - the fees module refuses (409 `TRX_ID_USED`) a TrxID a live donation uses, through this
+    module's `DonationTrxIds.inUse` (`apps/api/src/donations/donation-trx-ids.ts`, in a small Nest
+    module of its own, `DonationTrxIdsModule`, so `FeesModule` imports it while this module
+    imports `FeesModule`): on a submission, its verification and every bKash/Nagad payment
+    recorded, the gateway's too ([fees.md](fees.md) → bKash/Nagad without the gateway). Donations
+    check their own TrxIDs through the same reader (MD-17).
+
+  Both checks run under the fees module's per-TrxID lock (below), at READ COMMITTED only, so
+  whichever commits first, the other sees it: the two never both commit, in either order or at
+  once. A voided donation frees its TrxID for fees; a voided fee payment or a rejected submission
+  frees it for donations. The fees side checks donations whether DONATIONS is on or off. Cheque,
+  bank and other references are never compared.
+
 - **Who may:** roles (MD-15), donor phones masked and addresses and notes hidden for an accountant
   (MD-9, MD-25), a disbursement's student not deleted.
 
@@ -162,7 +175,9 @@ them; nothing else writes these tables):
 1. the request id's advisory lock (`donations-req:<tenant>:<id>`), for writes;
 2. for a bKash/Nagad donation, the fees module's per-TrxID advisory lock
    (`fees-trx:<tenant>:<method>:<TrxID>`, through `FeeTrxIds`, which refuses to run outside READ
-   COMMITTED: 409 `TRANSACTION_ISOLATION`; MD-31);
+   COMMITTED: 409 `TRANSACTION_ISOLATION`; MD-31). The fees module takes the same lock before it
+   asks `DonationTrxIds` (MD-26). A donation's void takes no TrxID lock: until it commits, a fee
+   of that TrxID is refused (the safe side);
 3. the fund rows, in ascending id order: **written** (`updated_at = updated_at`) by a payment out,
    a transfer (both funds), a void (the fund it lowers; a transfer's void both funds) and a fund
    edit, and the triggers write the fund they check the same way; a donation takes its fund

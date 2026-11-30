@@ -62,7 +62,7 @@
       "notNow": "Not now",
       "verified": "Verified. Receipt {number}",
       "errAlreadyReviewed": "This payment has already been checked. The list has been refreshed.",
-      "errTrxUsed": "Money has already been taken with this TrxID. The same money cannot be taken twice, so return this one.",
+      "errTrxUsed": "Money has already been taken with this TrxID, as a fee or as a donation. The same money cannot be taken twice, so return this one.",
       "errAmountExceeds": "Some of the dues this money was sent for have been paid since, so the amount is now more than they owe. Choose dues or months to pay ahead below, or return the payment.",
       "repickTitle": "Which dues it pays",
       "repickDues": "Dues",

@@ -27,8 +27,9 @@ import { FeeCollectionService } from '../collection/fee-collection.service.js';
 import { FeeDuesService } from '../dues/fee-dues.service.js';
 import { FeeLedgerService } from '../dues/fee-ledger.service.js';
 import { FeeStudentsService } from '../fee-students.service.js';
-import { lockStudentFees, lockTenantFees, lockTrxId } from '../fee-locks.js';
+import { lockStudentFees, lockTenantFees } from '../fee-locks.js';
 import { FeeOnlineHooks } from '../fee-online-hooks.js';
+import { FeeTrxIds, trxIdUsed } from '../fee-trx-ids.js';
 
 type AccountCreate = z.output<typeof createMobileAccountSchema>;
 type AccountUpdate = z.output<typeof updateMobileAccountSchema>;
@@ -84,7 +85,8 @@ const toAccountView = (a: Prisma.FeeMobileAccountGetPayload<object>): FeeMobileA
  * Manual bKash/Nagad (docs/fees.md): the institute's own numbers (OWNER), "I paid" submissions
  * with the TrxID (guardian or staff), and staff review: verify → a payment and receipt dated the
  * day it was sent, or reject with a reason. A TrxID is open once per method: checked against
- * open submissions and live payments under a per-TrxID lock (and by partial unique indexes).
+ * open submissions and live payments under a per-TrxID lock (and by partial unique indexes), and
+ * against live donations through the donations module (FeeTrxIds.lockAgainstDonations, MD-26).
  */
 @Injectable()
 export class FeeMobileService {
@@ -98,6 +100,7 @@ export class FeeMobileService {
     private readonly students: FeeStudentsService,
     private readonly limiter: RateLimiter,
     private readonly online: FeeOnlineHooks,
+    private readonly trxIds: FeeTrxIds,
   ) {}
 
   // ─────────────────────────── The institute's numbers ───────────────────────────
@@ -229,29 +232,17 @@ export class FeeMobileService {
     return this.submit(student.id, input, 'STAFF');
   }
 
-  /** Under the TrxID's lock: is it open somewhere (a waiting or verified submission, a live payment)? */
+  /**
+   * Under the TrxID's lock (READ COMMITTED only): is it open somewhere (a live donation, MD-26; a
+   * waiting or verified submission other than this one; a live payment)? 409 TRX_ID_USED.
+   */
   private async assertTrxFree(
     method: 'BKASH' | 'NAGAD',
     trxId: string,
     exceptSubmissionId?: string,
   ) {
-    const tx = this.db.tx;
-    await lockTrxId(tx, method, trxId);
-    const [submission, payment] = await Promise.all([
-      tx.feeMobileSubmission.findFirst({
-        where: {
-          method,
-          trxId,
-          status: { in: ['PENDING', 'VERIFIED'] },
-          ...(exceptSubmissionId ? { id: { not: exceptSubmissionId } } : {}),
-        },
-        select: { id: true },
-      }),
-      tx.feePayment.findFirst({ where: { method, trxId, status: 'ACTIVE' }, select: { id: true } }),
-    ]);
-    if (submission || payment) {
-      throw apiError(409, 'TRX_ID_USED', 'This TrxID has already been used');
-    }
+    await this.trxIds.lockAgainstDonations(method, trxId);
+    if (await this.trxIds.inUse(method, trxId, exceptSubmissionId)) throw trxIdUsed();
   }
 
   private async submit(

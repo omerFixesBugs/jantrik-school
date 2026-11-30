@@ -73,6 +73,7 @@ import {
   type FeeLeaversReport,
 } from '@jantrik/shared';
 import { AttendanceModule } from '../attendance/attendance.module.js';
+import { DonationTrxIdsModule } from '../donations/donation-trx-ids.js';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { FeeCollectionService } from './collection/fee-collection.service.js';
@@ -519,7 +520,9 @@ export class FeeDuesController {
 
 @Module({
   // AttendanceModule: the shared daily SMS cap (AttendanceSettingsService.smsDailyCap).
-  imports: [BullModule.registerQueue({ name: FEES_QUEUE }), AttendanceModule],
+  // DonationTrxIdsModule: whether a live donation uses a bKash/Nagad TrxID (MD-26), through the
+  // donations module's reader; its own small module, as DonationsModule imports this one.
+  imports: [BullModule.registerQueue({ name: FEES_QUEUE }), AttendanceModule, DonationTrxIdsModule],
   controllers: [
     FeeSetupController,
     FeeStudentsController,
@@ -549,7 +552,8 @@ export class FeeDuesController {
   ],
   // The payments module (sprint 1 P7a2): it records gateway money through FeeCollectionService,
   // reads the dues engine and the guardian check, and registers its FeeOnlineHooks at start.
-  // The donations module (madrasa pack 2a) asks FeeTrxIds whether a bKash/Nagad TrxID is used.
+  // The donations module (madrasa pack 2a) asks FeeTrxIds whether a bKash/Nagad TrxID is used
+  // (and fees ask its DonationTrxIds the reverse, MD-26).
   // The boarding module (madrasa pack 2b) registers its FeeAudienceRoster at start and asks
   // FeeDuesService to cancel the dues a seat or a membership no longer holds (MB-7).
   // The documents module (sprint 1 P9b): the TC's dues check through FeeBalanceReader.

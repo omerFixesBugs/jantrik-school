@@ -13,7 +13,10 @@ import type { TenantTx } from '@jantrik/db';
  *    2a. an online payment intent's row (FOR UPDATE, `lockPaymentIntent`): every writer of an
  *        intent (checkout, abandon, the init job, settle, the void hook) holds the student's
  *        lock first, so the counter, a void and three gateway signals queue up on the student;
- * 3. one transaction ID's lock (bKash/Nagad);
+ * 3. one transaction ID's lock (bKash/Nagad): submissions, their verification and every bKash/Nagad
+ *    payment `recordPayment` writes (the gateway's too), and the donations module before it
+ *    records a bKash/Nagad donation; each side checks the other's TrxIDs under it (FeeTrxIds,
+ *    MD-26);
  * 4. the receipt counter row (FOR UPDATE through the upsert);
  * 5. the SMS lock TenantSmsService.queue takes itself.
  *
