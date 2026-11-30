@@ -102,14 +102,28 @@ export class InstituteExitService {
   /**
    * Of a person's institutes with an exit not yet read-only (auth_my_pending_exits, read by the
    * sign-in), those whose access has ended by their own day become read-only now: before the
-   * sign-in or refresh is answered, so the move is never later than anyone's next use.
+   * sign-in, refresh or switch is answered, so the move is never later than anyone's next use.
+   *
+   * One failing stops none of the rest (review round 2): returned (lower-case ids), and the caller
+   * leaves those institutes out of its answer, since their access has ended (the request check
+   * reads only the status, so it would let an unmoved one in). Tried again at the next sign-in,
+   * refresh, switch or sweep.
    */
-  async settle(pending: { tenantId: string; accessEndsOn: IsoDate; timezone: string }[]) {
+  async settle(
+    pending: { tenantId: string; accessEndsOn: IsoDate; timezone: string }[],
+  ): Promise<Set<string>> {
+    const failed = new Set<string>();
     for (const p of pending) {
-      if (p.accessEndsOn <= todayAt(p.timezone, this.clock.now())) {
+      if (p.accessEndsOn > todayAt(p.timezone, this.clock.now())) continue;
+      try {
         await this.archiveIfDue(p.tenantId);
+      } catch (error) {
+        failed.add(p.tenantId.toLowerCase());
+        // Not the message: database errors can contain row values.
+        this.logger.error(`Exit: the move failed for ${p.tenantId}: ${(error as Error).name}`);
       }
     }
+    return failed;
   }
 
   /** The move, if the institute's open exit's access has ended by its own day. Idempotent. */

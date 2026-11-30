@@ -32,6 +32,12 @@ import { ACCESS_TOKEN_TTL_SEC, TokenService } from './token.service.js';
 
 const invalidCredentials = () => new UnauthorizedException('Invalid credentials');
 
+/** The institutes whose move to read-only failed just now: not selectable in this answer. */
+const closeFailed = (memberships: MembershipSummary[], failed: Set<string>) =>
+  failed.size === 0
+    ? memberships
+    : memberships.map((m) => (failed.has(m.tenant.id) ? { ...m, selectable: false } : m));
+
 type ResponseUser = AuthResponse['user'];
 
 @Injectable()
@@ -54,10 +60,13 @@ export class AuthService {
    * The person's institutes whose exit's access has ended become read-only before a sign-in, a
    * refresh or a switch of institute is answered (docs/exit.md → Read-only): the daily sweep may
    * be late, a sign-in never.
-   * Staff and guardians of such an institute are then refused; its owners get it read-only.
+   * Staff and guardians of such an institute are then refused; its owners get it read-only. An
+   * institute whose move failed is left out (closed: its access has ended), and the person's other
+   * institutes answer as usual (review round 2).
    */
-  private async settleExits(userId: string): Promise<void> {
-    await this.exits.settle(await listPendingExits(this.prisma.client, userId));
+  private async settledMemberships(userId: string): Promise<MembershipSummary[]> {
+    const failed = await this.exits.settle(await listPendingExits(this.prisma.client, userId));
+    return closeFailed(await listMembershipsFor(this.prisma.client, userId), failed);
   }
 
   requestOtp(phone: string, ip: string): Promise<void> {
@@ -101,10 +110,9 @@ export class AuthService {
     const ok = await this.passwords.verify(found?.password_hash, password);
     if (!found || !ok) throw invalidCredentials();
     const user: LoginUser = { id: found.id, name: found.name, locale: found.locale };
-    await this.settleExits(user.id);
     // Passwords are for staff (sprint 1 P1): an active staff membership in an open institute.
     // Anyone else gets the same answer as a wrong password, and it counts as a failed attempt.
-    const memberships = await listMembershipsFor(this.prisma.client, user.id);
+    const memberships = await this.settledMemberships(user.id);
     if (!memberships.some((m) => m.selectable && m.roles.some(isStaffRole))) {
       throw invalidCredentials();
     }
@@ -169,10 +177,9 @@ export class AuthService {
       colorScheme,
     };
     // A password login settled them before its staff check.
-    if (!memberships) await this.settleExits(login.id);
-    const selectable = (
-      memberships ?? (await listMembershipsFor(this.prisma.client, user.id))
-    ).filter((m) => m.selectable);
+    const selectable = (memberships ?? (await this.settledMemberships(user.id))).filter(
+      (m) => m.selectable,
+    );
     const active = selectable.length === 1 ? selectable[0] : undefined;
     const { sessionId, refreshToken } = await this.sessions.create({
       userId: user.id,
@@ -217,9 +224,9 @@ export class AuthService {
       let active: MembershipSummary | undefined;
       if (activeTenantId) {
         // Its institute may have become read-only today: this session is then revoked (unless the
-        // person owns it), and the rotation below answers 401.
-        await this.settleExits(userId);
-        active = (await listMembershipsFor(this.prisma.client, userId)).find(
+        // person owns it), and the rotation below answers 401. If its move failed, the session
+        // continues without it (as for a suspended one).
+        active = (await this.settledMemberships(userId)).find(
           (m) => m.selectable && m.tenant.id === activeTenantId,
         );
       }
@@ -293,9 +300,9 @@ export class AuthService {
     // As a sign-in: the person's institutes whose access has ended become read-only first, so a
     // session with none selected cannot switch into one and get a fresh token (review round 2,
     // nit 1). Read in this request's transaction; the move commits on its own, then the list
-    // below sees it (READ COMMITTED).
-    await this.exits.settle(await pendingExits(this.db.tx));
-    const membership = (await listMemberships(this.db.tx)).find(
+    // below sees it (READ COMMITTED). One whose move failed stays closed (refused here).
+    const failed = await this.exits.settle(await pendingExits(this.db.tx));
+    const membership = closeFailed(await listMemberships(this.db.tx), failed).find(
       (m) => m.tenant.id === tenantId && m.selectable,
     );
     if (!membership) throw new ForbiddenException('No access to this tenant');
