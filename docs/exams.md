@@ -31,7 +31,10 @@ Nothing Bangladesh-specific is an `if` in code. It lives in rows the institute c
   - Under either rule, being absent in any part fails the subject.
 - **Templates:** the NCTB 6–10 template carries default parts, pass rules and combined marks;
   new institutes get them at provisioning, existing ones with **Fill in NCTB defaults** (fills only
-  subjects that have no parts). The defaults table is in decisions-pending #38.
+  subjects that have no parts). The defaults table is in decisions-pending #38. The Aliya
+  template ([aliya.md](aliya.md)) reuses them for Dakhil 6–10 with NCTB's scheme `BD_GPA_5`, its
+  Islamic subjects CQ 70 + MCQ 30, and Arabic 1st and 2nd paper passed together like English (66
+  of 200); Ibtedayi and Alim have no default parts (to verify against a real Dakhil/Alim marksheet).
 
 ## Exams
 
@@ -221,7 +224,9 @@ A manual action after publishing, never automatic.
 - **Over the daily cap a result SMS is skipped, not held** (`overCap: 'SKIP'`): a held message's
   dedupe key could never be sent again. Skipped students can be sent another day.
 - The relevance check cancels a queued SMS if the class was unpublished or republished meanwhile.
-- The text is fixed Bangla (`resultSmsText`): GPA and letter, or marks and %, and the class place.
+- The text is fixed Bangla (`resultSmsText`): GPA and letter, or marks and %, or the division's
+  Bangla name with the marks and % (without the "প্রাপ্ত নম্বর" label, so the longest name,
+  জায়্যিদ জিদ্দান, stays within two SMS parts), and the class place.
 
 ## Tests
 

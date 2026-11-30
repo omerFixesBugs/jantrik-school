@@ -3085,6 +3085,59 @@ stay marked "verify against a real Befaq marksheet". With these follow-ups:
   the registered institute name, the kind, the serial, the student's names, the class at issue and
   the issue date, never a phone number, photo, address or money amount, for every kind.
 
+## Aliya madrasa (day run 30 Nov 2026)
+
+Plan: [plans/aliya-madrasa.md](plans/aliya-madrasa.md), from the owner's brief of 30 Nov 2026
+("Aliya madrasa support: Ibtedayi, Dakhil and Alim; results GPA like NCTB"); the type is described
+in [aliya.md](aliya.md). **Each is decided alone (day run 30 Nov 2026), for the owner to confirm.**
+Every board rule below (the subject lists, full and pass marks, which papers combine, the groups,
+the 4th subject and the grade bands) is to **verify against a real Dakhil/Alim marksheet**.
+
+- **AL-1. Plan and build in one PR**, as the brief asks (CLAUDE.md wants approval first for
+  database work; this PR has no migration). The PR stays a draft.
+- **AL-2. All twelve classes are templated:** Ibtedayi 1–5, Dakhil 6–10, Alim 1st and 2nd year,
+  each with its subjects (a class missing from the template is one the office must type in by hand
+  with every subject).
+- **AL-3. Default exam parts only for Dakhil 6–10:** the NCTB school's parts for the same class,
+  the Islamic subjects NCTB's default CQ 70 + MCQ 30. None for Ibtedayi (as NCTB's 1–5) or Alim
+  (no HSC defaults to reuse): the office sets them, or a later change fills them in from a real
+  marksheet (verify against a real Dakhil/Alim marksheet).
+- **AL-4. Arabic 1st and 2nd paper are one subject with two papers**, written 100 each, passed
+  together at 66 of 200 (pass rule COMBINED, as NCTB's English 9–10): one grade, one grade point.
+  If the board grades the papers apart, the institute splits the subject (verify against a real
+  Dakhil/Alim marksheet).
+- **AL-5. Grading reuses NCTB's `BD_GPA_5`**, not a copy: the same bands, the 5.00 cap, the 4th
+  subject above 2.00, a failed compulsory subject gives 0, two decimals cut (verify against a real
+  Dakhil/Alim marksheet).
+- **AL-6. Groups: Science and Humanities** (মানবিক; "সাধারণ / General" on older Dakhil marksheets)
+  for Dakhil 9–10 and Alim. Mujabbid and Business Studies are not templated (verify against a real
+  Dakhil/Alim marksheet).
+- **AL-7. The 4th subject:** Biology and Higher Maths in the Science group's pool, as NCTB's; no
+  pool for Humanities (verify against a real Dakhil/Alim marksheet).
+- **AL-8. Labels:** the school ones (শ্রেণি, বিষয়, শাখা, বিভাগ …); no new label key.
+- **AL-9. Theme MADRASA**, locale bn, daily attendance, and the Hijri date shown by default
+  (`show_hijri`, type data, as QAWMI).
+- **AL-10. Arabic names** on every class, on the Islamic subjects and on Arabic; none on the
+  general subjects (as the Qawmi template).
+- **AL-11. Plain class names** (প্রথম … দশম শ্রেণি, আলিম ১ম/২য় বর্ষ), codes `CLASS_1`–`CLASS_10`,
+  `ALIM_1`, `ALIM_2`; the stage (Ibtedayi, Dakhil, Alim) is documented, not stored (as MP-4).
+- **AL-12. No migration:** every template column already exists.
+- **AL-13. No UI change:** labels, report cards and results already handle it. Exams → Setup's
+  "Fill in NCTB defaults" fills from the institute's own type template; a neutral wording is a
+  possible small follow-up, not done here.
+- **AL-14. The dashboard's typical-exam marks stay off for Aliya:** `TYPICAL_EXAMS` is keyed by type
+  (MP-31), and adding ALIYA there would need a new allowance in the type scan. They follow when that
+  list moves into template data.
+- **AL-15. The demo `aliya-madrasa`** (দারুল হুদা আলিয়া মাদ্রাসা, a made-up name), ATTENDANCE and
+  EXAMS, phones `0134100000x` (staff) and `018410001xx` (guardians) that nothing else uses, a
+  published half-yearly in GPA mode for দশম শ্রেণি ([demo-accounts.md](demo-accounts.md)).
+- **AL-16. Out of scope:** board registration and exports, the JDC exam, Fazil and Kamil, the
+  Mujabbid group, default parts for Ibtedayi and Alim.
+- **AL-17. One Playwright spec** (`aliya.spec.ts`: the owner, bn at 390 px), signing in once.
+- **AL-18. The "verify against a real Dakhil/Alim marksheet" markers:** one per board topic in the
+  template's comments, checked by `packages/db/test/madrasa-aliya.test.ts`; the same words in the
+  plan, aliya.md and these decisions.
+
 ## Export: wider secret-name check (day run 30 Nov 2026)
 
 The security review of 30 Nov 2026 found no leak in the export but one should-fix:

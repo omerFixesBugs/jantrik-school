@@ -516,15 +516,25 @@ Rules: [exams.md](exams.md). Fourteen tenant tables (forced RLS, composite keys,
 No new table, so no new RLS; three migrations change existing ones (band `202611291000xx`):
 
 - `20261129100000_madrasa_arabic_names`: `name_ar` (nullable) on `class_levels`, `subjects`,
-  `template_class_levels` and `template_subjects`. CHECKs: NULL, or 1–120 characters with an
-  Arabic letter and no C0/C1 controls, DEL or bidi formatting (U+202A–202E, U+2066–2069). Table
-  grants cover the column; `jantrik_admission`'s column grants on `class_levels` do not (the
-  schema-safety snapshot is unchanged).
+  `template_class_levels` and `template_subjects`. CHECKs: NULL, or 1–120 characters with at least
+  one Arabic letter from named ranges (the letters of the Arabic blocks and presentation forms,
+  the same ranges as `ARABIC_LETTER` behind the API's `nameArSchema` in
+  `packages/shared/src/setup.ts`; digits, punctuation, tatweel and the Arabic letter mark are not
+  letters), and no control (Cc), format (Cf: the bidi marks and controls, zero-width spaces and
+  joiners, the soft hyphen, the byte order mark) or line or paragraph separator (Zl, Zp)
+  character. PostgreSQL regexes have no Unicode classes, so the CHECK lists those characters'
+  code points in the BMP; the API also refuses Cf outside it. Table grants cover the column;
+  `jantrik_admission`'s column grants on `class_levels` do not (the schema-safety snapshot is
+  unchanged).
 - `20261129100100_exam_result_mode_division`: `exam_result_mode` + `DIVISION`, alone.
-- `20261129100200_division_grading`: `name_bn`, `name_en`, `name_ar` (nullable, 1–40 characters,
-  the same character rules; `name_ar` Arabic) on `grade_bands` and `grade_band_templates`;
-  `default_result_mode` (nullable `exam_result_mode`, CHECK GPA or DIVISION) on `grading_schemes`
-  and `grading_scheme_templates`. Existing rows stay NULL; no backfill.
+- `20261129100200_division_grading`: `name_bn`, `name_en`, `name_ar` (nullable, 1–40 characters)
+  on `grade_bands` and `grade_band_templates`. `name_ar` follows the rule above (an Arabic letter;
+  no Cc, Cf, Zl or Zp). `name_bn` and `name_en` refuse the controls (C0, DEL, C1), the bidi marks
+  and controls (U+061C, U+200E, U+200F, U+202A–202E, U+2066–2069), the line and paragraph
+  separators (U+2028, U+2029) and the byte order mark (U+FEFF), but keep the zero-width joiners
+  Bangla needs (U+200C, U+200D). `default_result_mode` (nullable `exam_result_mode`, CHECK GPA or
+  DIVISION) on `grading_schemes` and `grading_scheme_templates`. Existing rows stay NULL; no
+  backfill.
 - `provisionTenant()` copies the new columns. Tests: `packages/db/test/madrasa-qawmi.test.ts` (the
   QAWMI template, the CHECKs as the app role and the owner), `institute-type-scan.test.ts`.
 

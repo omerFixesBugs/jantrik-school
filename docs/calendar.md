@@ -47,8 +47,8 @@ block in `hijri.ts`, run `pnpm --filter @jantrik/shared test`.
 
 ## The setting
 
-- **`institute_types.show_hijri`** (template data, `templates.ts`): QAWMI on, the others off
-  (MP-26). No code checks a type: an NCTB school may turn it on, a madrasa off.
+- **`institute_types.show_hijri`** (template data, `templates.ts`): QAWMI and ALIYA on, the
+  others off (MP-26, AL-9). No code checks a type: an NCTB school may turn it on, a madrasa off.
 - **`calendar_settings`** (tenant, at most one row): `show_hijri`, `hijri_adjust_days` (CHECK −1..1),
   `updated_by_id`. Written on the first save; until then the type's default and no adjustment
   (no backfill, as `appearance_settings`). Database details: [database.md](database.md) → Hijri
@@ -79,8 +79,8 @@ printed documents and SMS.
 
 ## Demo and tests
 
-- The demo madrasa (`nur-madrasa`, a QAWMI institute) shows the Hijri date from its type's default;
-  the seed writes no calendar row.
+- The demo madrasas (`nur-madrasa`, a QAWMI institute, and `aliya-madrasa`, an ALIYA one) show the
+  Hijri date from their type's default; the seed writes no calendar row.
 - `packages/shared/src/hijri.test.ts`: every day against ICU, the edges, the Bangladesh days, the
   adjustment across month and year ends, the formats, the request schema.
 - `packages/db/test/calendar-rls.test.ts`: isolation between institutes, one row each, no DELETE,

@@ -13,7 +13,7 @@ import type { PrismaClient, TransactionClient } from '../client.js';
 import { DOCUMENT_PRESETS } from './document-presets.js';
 
 // Global reference data: institute types and the templates copied into each new tenant.
-// Adding an institute type (ALIYA, ENGLISH_MEDIUM, TECHNICAL, ...) means adding an entry here (or
+// Adding an institute type (ENGLISH_MEDIUM, TECHNICAL, ...) means adding an entry here (or
 // rows via an admin tool later) — never code branches on the type key (a code scan checks it:
 // packages/db/test/institute-type-scan.test.ts).
 
@@ -492,6 +492,135 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
   },
 ];
 
+// ───── Aliya madrasa (docs/aliya.md; decisions AL-1 to AL-18) ─────
+// Institutes under the Bangladesh Madrasah Education Board: Ibtedayi (classes 1–5), Dakhil (6–10)
+// and Alim (1st and 2nd year), with GPA results as an NCTB school's. The general subjects are
+// NCTB's; the Islamic subjects and Arabic carry Arabic names. Every board rule here is a default
+// each institute edits in its own copy:
+// - The subject lists of every class are to VERIFY AGAINST A REAL DAKHIL/ALIM MARKSHEET.
+// - Full and pass marks, to VERIFY AGAINST A REAL DAKHIL/ALIM MARKSHEET: Dakhil 6–10 take the NCTB
+//   school's parts for the same class (the Islamic subjects NCTB's default CQ 70 + MCQ 30), and
+//   Ibtedayi and Alim have none yet (as NCTB's classes 1–5, and there is no HSC template to reuse).
+// - Which papers combine, to VERIFY AGAINST A REAL DAKHIL/ALIM MARKSHEET: Arabic 1st and 2nd paper
+//   are one subject passed on both papers together, as NCTB's English (decision AL-4).
+// - The groups (Science and Humanities in Dakhil 9–10 and Alim, no Mujabbid or Business Studies
+//   group yet) are to VERIFY AGAINST A REAL DAKHIL/ALIM MARKSHEET.
+// - The 4th subject (Biology or Higher Maths, the Science group's pool, as NCTB's) is to VERIFY
+//   AGAINST A REAL DAKHIL/ALIM MARKSHEET.
+// - The grade bands are NCTB's BD_GPA_5 (the board publishes on the same GPA scale), to VERIFY
+//   AGAINST A REAL DAKHIL/ALIM MARKSHEET.
+const QURAN_TAJWEED = s('QURAN_TAJWEED', 'কুরআন মাজিদ ও তাজবীদ', 'Quran Majid and Tajweed', {
+  ar: 'القرآن المجيد والتجويد',
+});
+const HADITH = s('HADITH', 'হাদিস শরিফ', 'Hadith Sharif', { ar: 'الحديث الشريف' });
+const AQAID_FIQH = s('AQAID_FIQH', 'আকাইদ ও ফিকহ', 'Aqaid and Fiqh', { ar: 'العقائد والفقه' });
+const FIQH = s('FIQH', 'ফিকহ ও উসূলুল ফিকহ', 'Fiqh and Usul al-Fiqh', {
+  ar: 'الفقه وأصول الفقه',
+});
+const ARB = s('ARB', 'আরবি', 'Arabic', { ar: 'اللغة العربية' });
+const ISLAMIC_HISTORY = s('ISLAMIC_HISTORY', 'ইসলামের ইতিহাস', 'Islamic History', {
+  ar: 'التاريخ الإسلامي',
+});
+const BALAGHA_MANTIQ = s('BALAGHA_MANTIQ', 'বালাগাত ও মানতিক', 'Balagha and Mantiq', {
+  ar: 'البلاغة والمنطق',
+});
+const ECON = s('ECON', 'অর্থনীতি', 'Economics');
+
+/** The Science group's subjects, Biology and Higher Maths in the pool (as NCTB's 9–10). */
+const ALIYA_SCIENCE: SubjectDef[] = [
+  { ...PHY, group: 'SCIENCE' },
+  { ...CHEM, group: 'SCIENCE' },
+  { ...BIO, group: 'SCIENCE', optional: true },
+  { ...HMATH, group: 'SCIENCE', optional: true },
+];
+
+/** Ibtedayi and Dakhil subjects of class n (1–10). */
+function aliyaSubjectList(n: number): SubjectDef[] {
+  if (n <= 2) return [QURAN_TAJWEED, ARB, BAN, ENG, MATH];
+  if (n <= 5) return [QURAN_TAJWEED, AQAID_FIQH, ARB, BAN, ENG, MATH, BGS, SCI];
+  if (n <= 8) return [QURAN_TAJWEED, HADITH, AQAID_FIQH, ARB, BAN, ENG, MATH, SCI, BGS, ICT];
+  return [
+    QURAN_TAJWEED,
+    HADITH,
+    ARB,
+    AQAID_FIQH,
+    BAN,
+    ENG,
+    MATH,
+    ICT,
+    ...ALIYA_SCIENCE,
+    { ...ISLAMIC_HISTORY, group: 'HUMANITIES' },
+    { ...BGS, code: 'BGS_HUM', group: 'HUMANITIES' },
+    { ...SCI, code: 'SCI_HUM', group: 'HUMANITIES' },
+  ];
+}
+
+/**
+ * A subject's default parts in class n: none in Ibtedayi; in Dakhil, Arabic's two written papers
+ * passed together (66 of 200) and NCTB's parts for every other code (CQ 70 + MCQ 30 by default).
+ */
+function aliyaMarks(code: string, n: number): Partial<SubjectDef> {
+  if (n < 6) return {};
+  if (code === 'ARB') {
+    return twoPapers([{ kind: 'WRITTEN', bn: 'লিখিত', en: 'Written', full: 100 }]);
+  }
+  return nctbMarks(code, n);
+}
+
+/** Alim 1st and 2nd year: no default parts yet (decision AL-3). */
+const ALIM_SUBJECTS: SubjectDef[] = [
+  QURAN_TAJWEED,
+  HADITH,
+  FIQH,
+  ARB,
+  BAN,
+  ENG,
+  ICT,
+  ...ALIYA_SCIENCE,
+  { ...ISLAMIC_HISTORY, group: 'HUMANITIES' },
+  { ...BALAGHA_MANTIQ, group: 'HUMANITIES' },
+  { ...ECON, group: 'HUMANITIES' },
+];
+
+const ALIYA_CLASS_AR = [
+  ...QAWMI_PRIMARY_AR,
+  'الصف السادس',
+  'الصف السابع',
+  'الصف الثامن',
+  'الصف التاسع',
+  'الصف العاشر',
+];
+
+const ALIYA_CLASS_LEVELS: ClassLevelDef[] = [
+  ...ALIYA_CLASS_AR.map((ar, i) => ({
+    code: `CLASS_${i + 1}`,
+    bn: `${BN_ORDINALS[i]} শ্রেণি`,
+    en: `Class ${i + 1}`,
+    ar,
+    subjects: aliyaSubjectList(i + 1).map((sub) => ({ ...sub, ...aliyaMarks(sub.code, i + 1) })),
+  })),
+  {
+    code: 'ALIM_1',
+    bn: 'আলিম ১ম বর্ষ',
+    en: 'Alim 1st year',
+    ar: 'العالم - السنة الأولى',
+    subjects: ALIM_SUBJECTS,
+  },
+  {
+    code: 'ALIM_2',
+    bn: 'আলিম ২য় বর্ষ',
+    en: 'Alim 2nd year',
+    ar: 'العالم - السنة الثانية',
+    subjects: ALIM_SUBJECTS,
+  },
+];
+
+/** Science and Humanities (মানবিক; "সাধারণ / General" on older Dakhil marksheets). */
+const ALIYA_STUDY_GROUPS: NamePair[] = [
+  { code: 'SCIENCE', bn: 'বিজ্ঞান', en: 'Science' },
+  { code: 'HUMANITIES', bn: 'মানবিক', en: 'Humanities' },
+];
+
 export const INSTITUTE_TYPES: InstituteTypeDef[] = [
   {
     key: 'COACHING',
@@ -589,6 +718,22 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     },
     studyGroups: [],
     classLevels: QAWMI_CLASS_LEVELS,
+  },
+  {
+    // Added at the owner's request (day run 30 Nov 2026, Aliya madrasa support). Everything Aliya
+    // is data above, to verify against a real Dakhil/Alim marksheet. The school labels (classes,
+    // subjects, groups), the madrasa theme and the Hijri date by default (decisions AL-8, AL-9).
+    key: 'ALIYA',
+    bn: 'আলিয়া মাদ্রাসা',
+    en: 'Aliya Madrasa',
+    defaultLocale: 'bn',
+    attendanceMode: 'DAILY',
+    defaultTheme: 'MADRASA',
+    showHijri: true,
+    gradingScheme: 'BD_GPA_5',
+    labels: SCHOOL_LABELS,
+    studyGroups: ALIYA_STUDY_GROUPS,
+    classLevels: ALIYA_CLASS_LEVELS,
   },
 ];
 
