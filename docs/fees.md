@@ -7,6 +7,10 @@ request and response shapes: [`fees-api.ts`](../packages/shared/src/fees-api.ts)
 [`/children/[id]/fees`](<../apps/web/src/app/(app)/children>) for guardians. Tables, RLS and
 grants: [database.md](database.md) → Fees.
 
+Donations (lillah, zakat and other funds) are **not fees**: they come from anyone, not a
+student, and live in their own module and tables ([donations.md](donations.md)). Boarding and meal
+charges **are** fees: ordinary monthly dues of heads with an audience ([boarding.md](boarding.md)).
+
 Money is integer paisa everywhere. Dates are calendar dates in the tenant's timezone; "today"
 always comes from the server. The bKash gateway (tokenized checkout) is not built yet: see
 [backlog.md](backlog.md).
@@ -43,6 +47,11 @@ a time). OWNER/ADMIN see phones in full (decision #19).
     after "charge from" (empty: never automatically).
     Late fine per head: none, a fixed amount once late, or an amount per day up to a cap. Heads
     are deactivated, never deleted (a deactivated head frees its name).
+- **Audience** (madrasa pack 2b, [boarding.md](boarding.md)): who a head charges, chosen when it is
+  made and never changed (MB-12): `ALL` (every enrolled student with an amount: every head before
+  2b, and the default), `BOARDERS` (students holding a seat on the due date) or `MEAL_PLAN`
+  (members of one meal plan on it). Boarding and meal heads are monthly only and need the BOARDING
+  module (422 `BOARDING_OFF`).
 - **Amounts:** per year, head and class level; a study-group row overrides the class row (0 =
   free for that group). "Copy from another year" fills only what is missing.
 - **Concessions:** per student, head and year: fixed or %, full (100 %) or half (50 %) free
@@ -62,6 +71,15 @@ A due is what one student owes for one head and period (`YYYY-MM`, `T:<term>`, `
 exists when the period has started (or is paid ahead at the counter), starts on or after
 `dues_from`, has not ended before the student was admitted, and the student's class (or group)
 has an amount for an active head. A student admitted inside a period gets at least 7 days to pay.
+A head with an audience (2b) also needs the seat or the meal plan membership held on that due's
+due date; the generator asks the boarding module through `FeeAudienceRoster` (only when such a
+head exists, so other institutes run exactly as before). Ending a seat cancels the later unpaid
+boarding dues it no longer holds, or is refused over a paid one (409 `PAID_BOARDING_DUE`, MB-7).
+Such a due (`cancelled_unheld`, only on a boarding or meal head's due) does not keep its period:
+a seat that holds the month again makes it again in the current academic year (one live due per
+student, head, year and period); a month of an earlier year is listed to the office, not made
+again. An admin's cancel keeps it, as below. A due someone touched (paid, or a fine waived) is
+never cancelled by an end: the end is refused.
 
 **The admission date** the dues count from (sprint 1 P3, decision P3-K, review focus 5) is the day
 the student was created, except for a child **admitted into a year that has not started and is not
@@ -245,6 +263,30 @@ Rules of the promotion itself: [promotion.md](promotion.md).
     running on the old year's last day, for students still ACTIVE and enrolled in the new year,
     from the new year's first day; one already there on that head is skipped (P5-N); one ending
     in the new year keeps its end date. The audit row lists the copied student and head pairs.
+
+## Transfer certificates (sprint 1 P9b, S25)
+
+The documents module asks the fees module what a leaving student owes, never the fee tables
+([documents.md](documents.md) → Transfer certificates): `FeeBalanceReader.owedToday(studentId)`
+(`apps/api/src/fees/fee-balance-reader.ts`, exported by `FeesModule`).
+
+- **The ledger's answer:** it takes the fee locks as the counter does (the tenant's shared lock,
+  then the student's) and keeps them to the end of the TC's transaction, generates the dues the
+  student should have by today exactly as the ledger does (a month nobody opened yet still
+  counts), then sums `dueBalance` over the open dues as of today. Null without FEES.
+- **It writes nothing else:** no payment, and no due beyond that generation (tested: the ledger
+  opened afterwards generates nothing more and lists no payment; a refused TC rolls the generation
+  back with it).
+- **Lock order, step 0:** the TC holds the student's row `FOR NO KEY UPDATE` before the fee locks,
+  so no fee path may lock or update the students row after taking them (`fee-locks.ts`). A counter
+  payment for that student waits for the TC's transaction (tested).
+- **`pending(studentId)`:** dues an online payment in progress names and bKash/Nagad submissions
+  waiting, shown on the TC's dues step so nobody overrides the dues or takes cash twice.
+- **The TC's rule (S25, P9-M):** above zero a TC is still allowed, with a reason of 10–500
+  characters kept with the balance in the TC's snapshot and its audit row; a balance different
+  from the one the person saw is `DUES_CHANGED` (as at the counter). Only at zero does the paper
+  say "All dues paid". Leaving with the TC stops new dues (only ACTIVE students get dues); what
+  is owed stays on the ledger and in "Leavers with dues".
 
 ## SMS
 

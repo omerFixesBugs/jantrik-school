@@ -174,7 +174,13 @@ API returns nothing about an institute's students, guardians or attendance beyon
 - **Suspend / reactivate** (a reason is required): access ends or returns on the institute's next
   request (the tenant interceptor checks the status on every request). Reactivation returns to the
   status it had (TRIAL or ACTIVE). Data is kept.
-- **Modules:** ATTENDANCE, FEES and EXAMS on or off (CORE always on). The modules cache is
+- **Modules:** ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS and BOARDING on or off (CORE always on).
+  HIFZ (the Hifz tracker, madrasa pack 1b, [hifz.md](hifz.md)), DONATIONS (lillah, zakat and
+  donation funds, 2a, [donations.md](donations.md)) and BOARDING (boarding and food, 2b,
+  [boarding.md](boarding.md)) have no price yet: they are never on an invoice and the institute's
+  module list says "free for now" (`UNPRICED_MODULES`, decisions MP-14, MD-2, MB-2) until the S3
+  billing change in [backlog.md](backlog.md). An institute made before them has no row for them;
+  switching one on creates it (`platform_set_module` upserts). The modules cache is
   versioned like the roles cache and bumped after commit, so a request that raced the change
   cannot cache the old modules again. An institute cannot change its own status or modules,
   even through a bug: `jantrik_app` has no UPDATE or DELETE on `tenants` and `tenant_modules`,
@@ -317,7 +323,7 @@ Platform admins are created from the server shell. There is no admin screen yet.
 - records every change in `platform_audit_logs`.
 
 ```bash
-# The db package must be built (it is, after `pnpm build`).
+# Builds the db package first (turbo-cached), so it never runs a stale dist/.
 pnpm platform:admin create --phone 01712345678 --name "Rahim Uddin" --email rahim@example.com
 #   asks for the password (hidden), at least 12 characters; or pipe it:
 printf '%s' "$PASSWORD" | pnpm platform:admin create --phone 01712345678 --name "Rahim Uddin" --password-stdin

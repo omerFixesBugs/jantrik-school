@@ -9,6 +9,7 @@ export {
   type TransactionClient,
 } from './client.js';
 export * from './generated/prisma/client.js';
+export * from './exit/tables.js';
 export * from './login-privileges.js';
 export * from './payments/secrets.js';
 export * from './platform/context.js';

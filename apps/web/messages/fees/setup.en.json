@@ -191,7 +191,17 @@
       "save": "Save",
       "create": "Add fee head",
       "saved": "Fee head saved",
-      "created": "Fee head added"
+      "created": "Fee head added",
+      "audience": "Who pays it",
+      "audienceHint": "Boarders: students holding a seat on the month's due date; meal plan: members of that plan on it. It cannot be changed later; these are monthly only.",
+      "audienceOption": {
+        "ALL": "All students",
+        "BOARDERS": "Boarders",
+        "MEAL_PLAN": "Meal plan members"
+      },
+      "mealPlan": "Meal plan",
+      "errorAudience": "Boarding and meal fees are monthly only",
+      "errorMealPlan": "Choose a meal plan"
     },
     "amounts": {
       "title": "Amounts",

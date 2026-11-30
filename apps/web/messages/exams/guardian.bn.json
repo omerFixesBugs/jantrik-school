@@ -13,6 +13,7 @@
     "position": "মেধাক্রম {position} ({size} জনের মধ্যে)",
     "publishedOn": "প্রকাশ: {date}",
     "notFoundTitle": "ফলাফল পাওয়া যায়নি",
-    "notFoundText": "এই ফলাফলটি প্রকাশিত নেই, বা আপনার সন্তানের নয়।"
+    "notFoundText": "এই ফলাফলটি প্রকাশিত নেই, বা আপনার সন্তানের নয়।",
+    "division": "{division} ({percent}%)"
   }
 }

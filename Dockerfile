@@ -71,6 +71,9 @@ WORKDIR /app
 COPY --from=build-api --chown=root:root /out/api/package.json ./
 COPY --from=build-api --chown=root:root /out/api/node_modules ./node_modules
 COPY --from=build-api --chown=root:root /out/api/dist ./dist
+# The export volume's mount point (docs/exit.md): a new named volume takes this folder's owner and
+# mode, so the API and the worker (user node) can write there and nobody else can read it.
+RUN mkdir -p /var/lib/jantrik/exports && chown node:node /var/lib/jantrik/exports   && chmod 700 /var/lib/jantrik/exports
 USER node
 EXPOSE 4000 4080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 \

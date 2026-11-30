@@ -1,8 +1,11 @@
 import type { MeContext, ModuleKey, Role } from '@jantrik/shared';
 import {
+  BedDoubleIcon,
+  BookMarkedIcon,
   BookOpenCheckIcon,
   ClipboardPenLineIcon,
   CalendarCheckIcon,
+  HandHeartIcon,
   IdCardIcon,
   LayoutDashboardIcon,
   MegaphoneIcon,
@@ -22,7 +25,10 @@ export type NavKey =
   | 'admission'
   | 'attendance'
   | 'fees'
+  | 'donations'
+  | 'boarding'
   | 'exams'
+  | 'hifz'
   | 'documents'
   | 'setup'
   | 'staff';
@@ -119,11 +125,40 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
   },
   {
+    // Lillah, zakat and donation funds (madrasa pack 2a, docs/donations.md): module DONATIONS;
+    // OWNER/ADMIN/ACCOUNTANT (MD-15; the pages narrow setup, voids and payouts to OWNER/ADMIN).
+    key: 'donations',
+    href: '/donations',
+    icon: HandHeartIcon,
+    group: 'accounts',
+    module: 'DONATIONS',
+    roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
+  },
+  {
+    // Boarding and food (madrasa pack 2b, docs/boarding.md): module BOARDING; OWNER/ADMIN manage,
+    // ACCOUNTANT reads (MB-13; the pages hide the writes from the accountant, the API refuses them).
+    key: 'boarding',
+    href: '/boarding',
+    icon: BedDoubleIcon,
+    group: 'accounts',
+    module: 'BOARDING',
+    roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
+  },
+  {
     key: 'exams',
     href: '/exams',
     icon: BookOpenCheckIcon,
     group: 'academic',
     module: 'EXAMS',
+    roles: STAFF,
+  },
+  {
+    // The Hifz tracker (madrasa pack 1b): a halaqa's teachers and OWNER/ADMIN; module HIFZ.
+    key: 'hifz',
+    href: '/hifz',
+    icon: BookMarkedIcon,
+    group: 'academic',
+    module: 'HIFZ',
     roles: STAFF,
   },
   {

@@ -76,6 +76,39 @@ Do NOT build hostel, transport, AI tutor, virtual labs yet.
   themes, modes) only when the owner asks for a gallery.
 - If something in this file conflicts with a request, ask before proceeding.
 
+## Merge policy (approved by the owner, 29 Nov 2026)
+
+**Tier A: Claude may merge once CI is fully green.**
+- Docs, plans and reports.
+- Test-only changes.
+- Demo seed data.
+- Small UI or wording fixes that touch no server logic.
+
+**Tier B: Claude may merge after the review subagent finds no must-fix and CI is fully green.**
+- Features and fixes that touch nothing in Tier C, including ordinary migrations (new tables with
+  the full RLS checklist).
+
+**Tier C: only the owner merges, after the CTO review.**
+- Auth, OTP, sessions and passwords.
+- Database roles, grants, RLS policies on existing tables, definer functions, request context.
+- Money: fees, payments, refunds, the gateway, donation and zakat accounts.
+- The platform super-admin.
+- Anything that needs a new database role or a new `.env` line.
+- CI workflows, Dockerfiles and deploy files.
+- This file (CLAUDE.md) itself.
+- Deleting data (institute leaving).
+
+If unsure which tier, it is Tier C.
+
+Always:
+- **How to merge:** merge commits only (never squash or rebase-merge). Never force push `main`,
+  and never merge a red or pending CI.
+- **Chains:** merge them in their stated order. After each merge, update the PRs that depend on
+  it before merging the next.
+- **Afterwards:** tell the owner in one list what was merged and what they must run locally
+  (`git pull`, `pnpm install`, `pnpm db:migrate`, any reseed), plus any Tier C PRs waiting for
+  them.
+
 ## Commands
 Run from the repo root (see README.md for first-time setup).
 - `docker compose up -d --wait` — start Postgres 16 + Redis
@@ -85,9 +118,12 @@ Run from the repo root (see README.md for first-time setup).
 - `pnpm lint` / `pnpm typecheck` / `pnpm format:check` — must pass before a task is done
 - `pnpm db:generate` — regenerate Prisma client after schema changes
 - `pnpm db:migrate` — `prisma migrate dev` in packages/db
-- `pnpm db:seed` — templates + demo tenants (shapla-school, alo-coaching)
+- `pnpm db:seed` — templates + demo tenants (shapla-school, alo-coaching). Runs `pnpm db:prepare`
+  first (builds `@jantrik/shared`, turbo-cached, and regenerates the Prisma client), so a merge
+  never leaves it on stale builds; `pnpm --filter @jantrik/db db:seed` skips that step
 - `pnpm db:reset` — drop + re-migrate + re-seed the local `jantrik` DB only (refuses production,
-  remote hosts and any other DB name; `--dry-run` to check). Destructive: ask before running it
+  remote hosts and any other DB name; `--dry-run` to check). Runs `pnpm db:prepare` first, like
+  `db:seed`. Destructive: ask before running it
 - Database rules, RLS and the new-table checklist: docs/database.md
 - Auth, request pipeline, Db.tx / afterCommit rules for services: docs/auth.md
 - UI design system (colours, Bangla type scale, density, components): docs/design.md
@@ -103,4 +139,6 @@ Run from the repo root (see README.md for first-time setup).
 - Exams rules (grading as data, marks entry, publish, report cards, result SMS): docs/exams.md
 - Promotion and the new session (leaving, runs, apply and resume, rolls, the switch check): docs/promotion.md
 - Production (images, compose, DB roles, env checks, backups, upgrades): docs/deploy.md
+- An institute's full data export (who, the job, the format, the table classification every new
+  table needs): docs/exit.md
 - Single package: `pnpm --filter @jantrik/api <script>`

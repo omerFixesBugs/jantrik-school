@@ -2,6 +2,7 @@
 
 import {
   PLATFORM_MODULES,
+  UNPRICED_MODULES,
   addMonths,
   formatBdPhone,
   formatCount,
@@ -39,6 +40,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { Field, SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { InvoiceDialog, InvoiceList } from '@/components/platform/billing-kit';
+import { InstituteExportCard } from '@/components/platform/institute-export-card';
 import {
   InstituteStatusBadge,
   OwnerStatusBadge,
@@ -138,6 +140,7 @@ export default function PlatformInstitutePage() {
           <Plan d={d} locale={locale} />
           <Billing d={d} locale={locale} />
           <Limits d={d} />
+          <InstituteExportCard tenantId={d.id} />
         </div>
       </div>
     </div>
@@ -451,6 +454,11 @@ function Modules({ d }: { d: PlatformInstituteDetail }) {
           <li key={m} className="flex items-center justify-between gap-3 px-3 py-3">
             <label htmlFor={`module-${m}`} className="font-medium">
               {tModules(m)}
+              {UNPRICED_MODULES.includes(m) && (
+                <span className="text-muted-foreground block text-sm font-normal">
+                  {t('freeForNow')}
+                </span>
+              )}
             </label>
             <input
               id={`module-${m}`}

@@ -3,6 +3,7 @@ import type {
   ExamComponentView,
   ExamRoomInput,
   ExamRoomView,
+  ExamResultMode,
   ExamSetupSubjects,
   GradeBandView,
   GradingRulesInput,
@@ -28,11 +29,17 @@ const toBand = (b: {
   maxPercent: Decimalish;
   letter: string;
   gradePoint: Decimalish;
+  nameBn: string | null;
+  nameEn: string | null;
+  nameAr: string | null;
 }): GradeBandView => ({
   minPercent: b.minPercent.toNumber(),
   maxPercent: b.maxPercent.toNumber(),
   letter: b.letter,
   gradePoint: b.gradePoint.toNumber(),
+  nameBn: b.nameBn,
+  nameEn: b.nameEn,
+  nameAr: b.nameAr,
 });
 
 const toComponent = (c: {
@@ -336,6 +343,7 @@ function toScheme(s: {
   gpaDecimals: number;
   gpaRounding: GradingSchemeView['gpaRounding'];
   compulsoryFailZero: boolean;
+  defaultResultMode: ExamResultMode | null;
   bands: Parameters<typeof toBand>[0][];
   classLevels: { id: string; nameBn: string; nameEn: string }[];
 }): GradingSchemeView {
@@ -350,6 +358,8 @@ function toScheme(s: {
     gpaDecimals: s.gpaDecimals,
     gpaRounding: s.gpaRounding,
     compulsoryFailZero: s.compulsoryFailZero,
+    // The CHECK allows only GPA or DIVISION here.
+    defaultResultMode: s.defaultResultMode === 'MARKS' ? null : s.defaultResultMode,
     bands: s.bands.map(toBand),
     classLevels: s.classLevels,
   };
@@ -362,6 +372,7 @@ const rulesOf = (s: GradingSchemeView) => ({
   gpaDecimals: s.gpaDecimals,
   gpaRounding: s.gpaRounding,
   compulsoryFailZero: s.compulsoryFailZero,
+  defaultResultMode: s.defaultResultMode,
 });
 
 const roomData = (r: { name: string; rows: number; cols: number; isActive?: boolean }) => ({

@@ -1,0 +1,198 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  EXIT_TABLES,
+  EXPORTED_CLASSES,
+  SECRET_LIKE_COLUMN,
+  exportedTables,
+  type ExitTableClass,
+  type PrismaClient,
+} from '../src/index.js';
+import { ownerClient } from './helpers.js';
+
+// Institute exit X1.1 (docs/exit.md → The table classification): every table of the schema is in
+// exactly one class of docs/plans/institute-exit-export-delete.md, so the export (X1) and the purge
+// (X2) cannot miss one. A new table fails here until it is classified in src/exit/tables.ts.
+
+interface Column {
+  table: string;
+  column: string;
+  type: string;
+}
+
+const TENANT_CLASSES: ExitTableClass[] = ['INSTITUTE', 'WORKING', 'JANTRIK_ACCOUNTS'];
+const GLOBAL_CLASSES: ExitTableClass[] = ['PERSON', 'JANTRIK'];
+
+describe('the exit classification of every table', () => {
+  let owner: PrismaClient;
+  let tables: { table: string; tenant: boolean }[];
+  let columns: Column[];
+
+  beforeAll(async () => {
+    owner = ownerClient();
+    tables = await owner.$queryRaw<{ table: string; tenant: boolean }[]>`
+      SELECT c.relname AS table,
+             EXISTS (SELECT 1 FROM pg_attribute a
+                     WHERE a.attrelid = c.oid AND a.attname = 'tenant_id'
+                       AND NOT a.attisdropped) AS tenant
+      FROM pg_class c
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+      ORDER BY 1`;
+    columns = await owner.$queryRaw<Column[]>`
+      SELECT c.relname AS table, a.attname AS column, t.typname AS type
+      FROM pg_class c
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+      JOIN pg_type t ON t.oid = a.atttypid
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+      ORDER BY 1, a.attnum`;
+  });
+
+  afterAll(async () => {
+    await owner.$disconnect();
+  });
+
+  it('classifies every table of the schema (a new table fails here until it is classified)', () => {
+    const missing = tables.map((t) => t.table).filter((t) => !(t in EXIT_TABLES));
+    expect(missing, 'add these to packages/db/src/exit/tables.ts (docs/exit.md)').toEqual([]);
+  });
+
+  it('names no table that does not exist', () => {
+    const known = new Set(tables.map((t) => t.table));
+    expect(Object.keys(EXIT_TABLES).filter((t) => !known.has(t))).toEqual([]);
+  });
+
+  it('puts every tenant table in a tenant class and every global table in a global one', () => {
+    const wrong = tables
+      .filter(({ table, tenant }) => {
+        const cls = EXIT_TABLES[table]?.class;
+        if (!cls) return false;
+        // tenants is the institute's own row (RLS on id): Jantrik's, reduced to a tombstone in X2.
+        if (table === 'tenants') return cls !== 'JANTRIK';
+        return tenant ? !TENANT_CLASSES.includes(cls) : !GLOBAL_CLASSES.includes(cls);
+      })
+      .map((t) => `${t.table}: ${EXIT_TABLES[t.table]!.class}`);
+    expect(wrong).toEqual([]);
+  });
+
+  it('exports exactly the institute, working and Jantrik-accounts tables', () => {
+    expect([...EXPORTED_CLASSES].sort()).toEqual([...TENANT_CLASSES].sort());
+    const expected = tables
+      .filter((t) => t.tenant && t.table !== 'tenants')
+      .map((t) => t.table)
+      .sort();
+    expect(exportedTables().sort()).toEqual(expected);
+  });
+
+  it('every excluded or file column exists, and every reason is written down', () => {
+    const known = new Set(columns.map((c) => `${c.table}.${c.column}`));
+    const named = Object.entries(EXIT_TABLES).flatMap(([table, spec]) => [
+      ...Object.entries(spec.exclude ?? {}).map(([column, reason]) => ({ table, column, reason })),
+      ...(spec.file ? [{ table, column: spec.file.bytes, reason: 'file' }] : []),
+    ]);
+    expect(named.filter((n) => !known.has(`${n.table}.${n.column}`))).toEqual([]);
+    expect(named.filter((n) => n.reason.trim().length < 4)).toEqual([]);
+  });
+
+  it('no exported table puts raw bytes in a CSV: every bytea column is a file or excluded', () => {
+    const exported = new Set(exportedTables());
+    const raw = columns
+      .filter((c) => exported.has(c.table) && c.type === 'bytea')
+      .filter((c) => {
+        const spec = EXIT_TABLES[c.table]!;
+        return spec.file?.bytes !== c.column && !(c.column in (spec.exclude ?? {}));
+      })
+      .map((c) => `${c.table}.${c.column}`);
+    expect(raw).toEqual([]);
+  });
+
+  it('every secret-like column of an exported table is excluded or reviewed as not a secret', () => {
+    // Credential hashes, ciphertexts and tokens never leave Jantrik (the plan's "never exported").
+    // A new column whose name looks like one must be decided here: excluded, or listed under
+    // `reviewed` with why it is the institute's own data.
+    const exported = new Set(exportedTables());
+    const undecided = columns
+      .filter((c) => exported.has(c.table) && SECRET_LIKE_COLUMN.test(c.column))
+      .filter((c) => {
+        const spec = EXIT_TABLES[c.table]!;
+        return !(c.column in (spec.exclude ?? {})) && !(c.column in (spec.reviewed ?? {}));
+      })
+      .map((c) => `${c.table}.${c.column}`);
+    expect(undecided).toEqual([]);
+    // The plan's list, by name.
+    expect(EXIT_TABLES['payment_gateway_accounts']?.exclude).toHaveProperty(
+      'credentials_ciphertext',
+    );
+    for (const t of ['users', 'sessions', 'refresh_tokens', 'app_context_key']) {
+      expect(EXPORTED_CLASSES.has(EXIT_TABLES[t]!.class), t).toBe(false);
+    }
+  });
+
+  it('the pattern finds what it looks for', () => {
+    for (const name of [
+      'password_hash',
+      'token_hash',
+      'credentials_ciphertext',
+      'totp_secret',
+      'session_ref',
+      'download_token',
+      'otp_code',
+      // Review round 1 of #58 (should-fix 9): keys, nonces, salts, signatures, MACs, PINs.
+      'comm_key',
+      'app_key',
+      'hmac_key',
+      'signing_key',
+      'encryption_key',
+      'webhook_key',
+      'key',
+      'nonce',
+      'salt',
+      'signature',
+      'webhook_signature',
+      'access_code',
+      'pin',
+      'device_pin',
+      'jwt',
+      'bearer',
+      'cookie',
+      'auth_header',
+      'mac',
+      'request_mac',
+      // Review round 2 of #58 (nit 12).
+      'passcode',
+      'pwd',
+      'admin_pwd',
+      'api_keys',
+      'signing_keys',
+      'pin_code',
+      'private',
+      'iv',
+      'aes_iv',
+    ]) {
+      expect(SECRET_LIKE_COLUMN.test(name), name).toBe(true);
+    }
+    for (const name of [
+      'name_en',
+      'sha256',
+      'phone',
+      'amount_paisa',
+      'pinned',
+      'design_id',
+      'assigned_at',
+      'keyboard_layout',
+      'archive_reason',
+      'is_active',
+      'derivative',
+      'monkeys',
+    ]) {
+      expect(SECRET_LIKE_COLUMN.test(name), name).toBe(false);
+    }
+  });
+
+  it('every exported table has a primary key, so the export reads it in a fixed order', async () => {
+    const rows = await owner.$queryRaw<{ table: string }[]>`
+      SELECT c.relname AS table FROM pg_class c
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+        AND EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary)`;
+    const keyed = new Set(rows.map((r) => r.table));
+    expect(exportedTables().filter((t) => !keyed.has(t))).toEqual([]);
+  });
+});

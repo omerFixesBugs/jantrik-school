@@ -781,8 +781,9 @@ export class MarkSheetService {
     );
     const names = await staffNames(tx, [...new Set(people)]);
     const ref = (id: string | null | undefined) => (id ? staffRef(names, id) : null);
+    // The live grade preview: GPA and DIVISION grade by the bands; MARKS has no letters.
     const scheme =
-      ctx.exam.resultMode === 'GPA'
+      ctx.exam.resultMode !== 'MARKS'
         ? await tx.gradingScheme.findFirst({
             where: ctx.section.classLevel.gradingSchemeId
               ? { id: ctx.section.classLevel.gradingSchemeId }
@@ -860,6 +861,9 @@ export class MarkSheetService {
               maxPercent: b.maxPercent.toNumber(),
               letter: b.letter,
               gradePoint: b.gradePoint.toNumber(),
+              nameBn: b.nameBn,
+              nameEn: b.nameEn,
+              nameAr: b.nameAr,
             })),
           }
         : null,

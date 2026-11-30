@@ -97,6 +97,37 @@ export class AuthService {
     return this.completeLogin(user, client, meta, memberships);
   }
 
+  /**
+   * The signed-in person's own password again, for a step that needs it re-entered (the full
+   * export, docs/exit.md, decision X-C). Runs in the request transaction (their own users row,
+   * for the phone they sign in with), then the password login's lookup on its own login, as a
+   * login does. Wrong guesses count against the same per-account limit as the login (5 in 15
+   * minutes, then 429), so this is no second door for guessing. Answers 'NOT_SET' when the person
+   * has no password (they set one first), never 401 (the web client would sign them out).
+   */
+  async verifyOwnPassword(userId: string, password: string): Promise<'OK' | 'WRONG' | 'NOT_SET'> {
+    const me = await this.db.tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { phone: true },
+    });
+    const accountKey = `login-id:${me.phone}`;
+    await this.limiter.consume({
+      key: accountKey,
+      limit: this.config.get('LOGIN_PER_IDENTIFIER_PER_15MIN', { infer: true }),
+      windowSec: 900,
+    });
+    const found = await findUserForPasswordLogin(this.login.client, { phone: me.phone });
+    // Always one argon2 verification (a dummy without a hash), so timing tells nothing either.
+    const ok = await this.passwords.verify(
+      found?.id === userId ? found.password_hash : null,
+      password,
+    );
+    if (found?.id !== userId || !found.password_hash) return 'NOT_SET';
+    if (!ok) return 'WRONG';
+    await this.limiter.reset(accountKey);
+    return 'OK';
+  }
+
   /** Users with exactly one selectable tenant are switched into it automatically. */
   private async completeLogin(
     login: LoginUser,

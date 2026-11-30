@@ -29,7 +29,21 @@
       "KIND_MISMATCH": "This template is for another kind of document.",
       "TOO_MANY": "A print holds at most 100 cards.",
       "NOT_FOUND": "The template or the data was not found.",
-      "NOT_ACTIVE": "ID cards print only for students who are still here and active."
+      "NOT_ACTIVE": "ID cards print only for students who are still here and active.",
+      "ALREADY_REVOKED": "This document was already revoked.",
+      "DOCUMENT_REVOKED": "This document was revoked: it cannot be printed again. Reissue it instead.",
+      "DOCUMENT_NOT_VALID": "This document is no longer valid (the student left, came back or was deactivated).",
+      "CODE_KEY_CHANGED": "Its QR code can no longer be printed (the server's code key changed). Reissue it.",
+      "ALREADY_ISSUED": "Someone issued a document for this student meanwhile. Reload the page.",
+      "REISSUE_ELSEWHERE": "This kind of document is reissued from its own page.",
+      "DEACTIVATED": "The student was deactivated.",
+      "LEAVING_REQUIRED": "Say how and when the student leaves: a transfer certificate makes them leave.",
+      "ALREADY_LEFT": "This student has already left: issue the certificate without a leaving.",
+      "TC_EXISTS": "This student already has a transfer certificate. Reissue it from the register to correct it.",
+      "TC_DUES_UNPAID": "Dues are unpaid: give the reason (at least 10 characters) to issue it anyway.",
+      "DUES_CHANGED": "The dues changed meanwhile. Check them again.",
+      "TEMPLATE_OUTDATED": "This transfer certificate design is older than the dues check: it says all dues are paid, which is not true here. Add the TC design again on the Documents page.",
+      "TESTIMONIAL_EXISTS": "This student already has a testimonial for that exam and year. Reissue it from the register to correct it."
     }
   }
 }

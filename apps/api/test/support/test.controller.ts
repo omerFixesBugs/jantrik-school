@@ -10,6 +10,8 @@ import {
 import { Clock } from '../../src/common/clock.js';
 import { Public, RequireModule, Roles } from '../../src/common/decorators.js';
 import { AttendanceService, type SubmitInput } from '../../src/attendance/attendance.service.js';
+import { CreateDonationDto } from '../../src/donations/donations.module.js';
+import { DonationsService } from '../../src/donations/donations.service.js';
 import { SaveMarkSheetDto } from '../../src/exams/exams.module.js';
 import { MarkSheetService } from '../../src/exams/marks/mark-sheet.service.js';
 import { FeeCollectionService } from '../../src/fees/collection/fee-collection.service.js';
@@ -27,6 +29,7 @@ export class TestController {
     private readonly fees: FeeCollectionService,
     private readonly markSheets: MarkSheetService,
     private readonly clock: Clock,
+    private readonly donations: DonationsService,
   ) {}
 
   /** The injected Clock's time (the tests install a FakeClock). */
@@ -86,6 +89,13 @@ export class TestController {
   async feesCollectThenFail(@Body() body: CollectFeeDto) {
     await this.fees.collect(body);
     throw new BadRequestException('handler failed after collecting a fee');
+  }
+
+  /** Records a donation (receipt number) and then fails: nothing may be saved or used up. */
+  @Post('donations-record-then-fail')
+  async donationsRecordThenFail(@Body() body: CreateDonationDto) {
+    await this.donations.record(body);
+    throw new BadRequestException('handler failed after recording a donation');
   }
 
   @Post('sms-ok')

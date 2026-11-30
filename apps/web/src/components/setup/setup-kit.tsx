@@ -42,7 +42,9 @@ export type SetupTab =
   | 'labels'
   | 'studentCode'
   | 'profile'
-  | 'appearance';
+  | 'calendar'
+  | 'appearance'
+  | 'export';
 
 const TABS: { key: SetupTab; href: string }[] = [
   { key: 'years', href: '/setup' },
@@ -54,9 +56,16 @@ const TABS: { key: SetupTab; href: string }[] = [
   { key: 'studentCode', href: '/setup/student-code' },
   // The institute's names, contact, head, logo, signature and seal (sprint 1 P2).
   { key: 'profile', href: '/setup/profile' },
+  // The Hijri date beside the others, and the institute's day (madrasa pack 1c).
+  { key: 'calendar', href: '/setup/calendar' },
   // The institute's look is the owner's choice (shown to owners only).
   { key: 'appearance', href: '/setup/appearance' },
+  // The full data export (institute exit X1, docs/exit.md): the owner's too.
+  { key: 'export', href: '/setup/export' },
 ];
+
+/** Tabs only the owner sees (their routes are OWNER only). */
+const OWNER_TABS: ReadonlySet<SetupTab> = new Set(['appearance', 'export']);
 
 /** The setup area's pages, labelled with the institute's own words. Wraps on narrow phones. */
 export function SetupTabs({ active }: { active: SetupTab }) {
@@ -71,17 +80,19 @@ export function SetupTabs({ active }: { active: SetupTab }) {
       section: label('section', 'Section', { inText: true }),
     }),
     shifts: label('shift', 'Shift'),
-    subjects: t('tabSubjects'),
+    subjects: t('tabSubjects', { subject: label('subject', 'Subject') }),
     groups: label('study_group', 'Group'),
     labels: t('tabLabels'),
     studentCode: t('tabStudentCode', { student: label('student', 'Student', { inText: true }) }),
     profile: t('tabProfile'),
+    calendar: t('tabCalendar'),
     appearance: t('tabAppearance'),
+    export: t('tabExport'),
   };
   return (
     <nav aria-label={t('title')}>
       <ul className="flex flex-wrap gap-2">
-        {TABS.filter((tab) => tab.key !== 'appearance' || owner).map((tab) => (
+        {TABS.filter((tab) => !OWNER_TABS.has(tab.key) || owner).map((tab) => (
           <li key={tab.key} className="min-w-0">
             <Link
               href={tab.href}

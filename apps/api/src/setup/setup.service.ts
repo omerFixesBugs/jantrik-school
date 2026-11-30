@@ -32,6 +32,8 @@ interface CodeNameInput {
   sortOrder?: number;
   isActive?: boolean;
 }
+/** Class levels also take an optional Arabic name (madrasa pack 1a) and the Hifz flag (1b). */
+type ClassLevelInput = CodeNameInput & { nameAr?: string | null; tracksHifz?: boolean };
 interface ShiftInput {
   nameBn?: string;
   nameEn?: string;
@@ -61,6 +63,7 @@ interface SubjectCreate {
   code: string;
   nameBn: string;
   nameEn: string;
+  nameAr?: string | null;
   isOptional: boolean;
   sortOrder: number;
 }
@@ -374,7 +377,10 @@ export class SetupService {
   }
 
   async createClassLevel(
-    input: Required<Omit<CodeNameInput, 'isActive'>>,
+    input: Required<Omit<CodeNameInput, 'isActive'>> & {
+      nameAr?: string | null;
+      tracksHifz?: boolean;
+    },
   ): Promise<SetupClassLevel> {
     const tx = this.db.tx;
     if (await tx.classLevel.findFirst({ where: { code: input.code }, select: { id: true } }))
@@ -389,7 +395,7 @@ export class SetupService {
     return this.classLevel(row.id);
   }
 
-  async updateClassLevel(id: string, input: CodeNameInput): Promise<SetupClassLevel> {
+  async updateClassLevel(id: string, input: ClassLevelInput): Promise<SetupClassLevel> {
     const tx = this.db.tx;
     const before = await this.classLevel(id);
     if (
@@ -406,8 +412,8 @@ export class SetupService {
       entity: 'class_level',
       entityId: id,
       action: 'UPDATE',
-      oldValues: pickCodeName(before),
-      newValues: pickCodeName(after),
+      oldValues: pickClassLevel(before),
+      newValues: pickClassLevel(after),
     });
     return after;
   }
@@ -420,7 +426,7 @@ export class SetupService {
       entity: 'class_level',
       entityId: id,
       action: 'DELETE',
-      oldValues: pickCodeName(before),
+      oldValues: pickClassLevel(before),
     });
   }
 
@@ -902,8 +908,10 @@ function toClassLevel(
       code: string;
       nameBn: string;
       nameEn: string;
+      nameAr: string | null;
       sortOrder: number;
       isActive: boolean;
+      tracksHifz: boolean;
     },
     { sections: number; subjects: number; enrolments: number }
   >,
@@ -914,8 +922,10 @@ function toClassLevel(
     code: rest.code,
     nameBn: rest.nameBn,
     nameEn: rest.nameEn,
+    nameAr: rest.nameAr,
     sortOrder: rest.sortOrder,
     isActive: rest.isActive,
+    tracksHifz: rest.tracksHifz,
     usage: { ..._count },
   };
 }
@@ -1012,6 +1022,7 @@ function toSubject(
       code: string;
       nameBn: string;
       nameEn: string;
+      nameAr: string | null;
       isOptional: boolean;
       sortOrder: number;
       isActive: boolean;
@@ -1026,6 +1037,7 @@ function toSubject(
     code: s.code,
     nameBn: s.nameBn,
     nameEn: s.nameEn,
+    nameAr: s.nameAr,
     isOptional: s.isOptional,
     sortOrder: s.sortOrder,
     isActive: s.isActive,
@@ -1055,6 +1067,11 @@ const pickCodeName = (x: {
   nameEn: x.nameEn,
   sortOrder: x.sortOrder,
   isActive: x.isActive,
+});
+const pickClassLevel = (x: SetupClassLevel) => ({
+  ...pickCodeName(x),
+  nameAr: x.nameAr,
+  tracksHifz: x.tracksHifz,
 });
 const pickShift = ({ usage: _usage, id: _id, ...rest }: SetupShift) => rest;
 const pickSection = ({ usage: _usage, id: _id, ...rest }: SetupSection) => rest;

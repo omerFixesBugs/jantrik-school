@@ -50,6 +50,11 @@ export interface FileStore {
   metaMany(ids: readonly string[]): Promise<StoredFileMeta[]>;
   /** Deletes a file (nothing may still point at it) and gives its size back to the total. */
   delete(id: string): Promise<void>;
+  /**
+   * The institute's files with their bytes, in id order after `after` (null: from the first),
+   * at most `limit`: the full export reads them page by page (docs/exit.md).
+   */
+  exportPage(after: string | null, limit: number): Promise<(StoredFileMeta & { bytes: Buffer })[]>;
   /** The institute's total and cap, in bytes. */
   usage(): Promise<{ bytesUsed: number; capBytes: number }>;
 }

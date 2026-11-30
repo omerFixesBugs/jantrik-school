@@ -30,6 +30,7 @@ import { apiError } from '../../common/api-error.js';
 import { RequestContext } from '../../common/request-context.js';
 import { Db } from '../../tenancy/db.service.js';
 import { FeeDuesService } from '../dues/fee-dues.service.js';
+import { FeeAudienceRoster } from '../fee-audience.js';
 
 type SettingsInput = z.output<typeof feeSettingsSchema>;
 type HeadCreate = z.output<typeof createFeeHeadSchema>;
@@ -53,8 +54,10 @@ const duplicate = (field: string) =>
   apiError(409, 'DUPLICATE', `Another one already has this ${field}`, { field });
 
 type HeadRow = Prisma.FeeHeadGetPayload<object>;
+/** Meal plan names for MEAL_PLAN heads (from the boarding module, FeeAudienceRoster). */
+type MealPlanNames = Map<string, { id: string; nameBn: string; nameEn: string | null }>;
 
-export function toHeadView(h: HeadRow): FeeHeadView {
+export function toHeadView(h: HeadRow, plans: MealPlanNames = new Map()): FeeHeadView {
   return {
     id: h.id,
     nameBn: h.nameBn,
@@ -68,6 +71,13 @@ export function toHeadView(h: HeadRow): FeeHeadView {
     siblingEligible: h.siblingEligible,
     isActive: h.isActive,
     sortOrder: h.sortOrder,
+    audience: h.audience,
+    mealPlan: h.mealPlanId
+      ? (() => {
+          const p = plans.get(h.mealPlanId);
+          return { id: h.mealPlanId, nameBn: p?.nameBn ?? '', nameEn: p?.nameEn ?? null };
+        })()
+      : null,
   };
 }
 
@@ -115,6 +125,7 @@ export class FeeSetupService {
     private readonly context: RequestContext,
     private readonly audit: AuditService,
     private readonly dues: FeeDuesService,
+    private readonly roster: FeeAudienceRoster,
   ) {}
 
   private get tenantId(): string {
@@ -187,7 +198,13 @@ export class FeeSetupService {
     const rows = await this.db.tx.feeHead.findMany({
       orderBy: [{ sortOrder: 'asc' }, { nameBn: 'asc' }],
     });
-    return rows.map(toHeadView);
+    const plans = await this.mealPlanNames(rows);
+    return rows.map((h) => toHeadView(h, plans));
+  }
+
+  private async mealPlanNames(rows: HeadRow[]): Promise<MealPlanNames> {
+    const ids = [...new Set(rows.map((h) => h.mealPlanId).filter((id): id is string => !!id))];
+    return this.roster.mealPlans(ids);
   }
 
   private async activeNameTaken(nameBn: string, exceptId?: string): Promise<boolean> {
@@ -198,7 +215,7 @@ export class FeeSetupService {
     return row !== null;
   }
 
-  private headData(head: Omit<FeeHeadView, 'id' | 'isActive'>) {
+  private headData(head: Omit<FeeHeadView, 'id' | 'isActive' | 'audience' | 'mealPlan'>) {
     return {
       nameBn: head.nameBn,
       nameEn: head.nameEn,
@@ -218,10 +235,26 @@ export class FeeSetupService {
   async createHead(input: HeadCreate): Promise<FeeHeadView> {
     if (await this.activeNameTaken(input.nameBn)) throw duplicate('nameBn');
     const { head } = normalizeFeeHead(input);
+    // Boarding and meal heads (madrasa pack 2b) need the boarding module, and a meal head an
+    // active meal plan of this institute (asked of the boarding module, never its tables).
+    if (head.audience !== 'ALL') {
+      if (!(await this.roster.enabled())) {
+        throw apiError(422, 'BOARDING_OFF', 'Boarding is not switched on for this institute');
+      }
+      if (head.audience === 'MEAL_PLAN') {
+        const plan = (await this.roster.mealPlans([head.mealPlanId!])).get(head.mealPlanId!);
+        if (!plan?.isActive) throw new NotFoundException('Meal plan not found');
+      }
+    }
     const row = await this.db.tx.feeHead.create({
-      data: { tenantId: this.tenantId, ...this.headData(head) },
+      data: {
+        tenantId: this.tenantId,
+        ...this.headData(head),
+        audience: head.audience,
+        mealPlanId: head.audience === 'MEAL_PLAN' ? head.mealPlanId : null,
+      },
     });
-    const view = toHeadView(row);
+    const view = toHeadView(row, await this.mealPlanNames([row]));
     await this.audit.record({
       entity: 'fee_head',
       entityId: row.id,
@@ -234,8 +267,16 @@ export class FeeSetupService {
   async updateHead(id: string, patch: HeadUpdate): Promise<FeeHeadView> {
     const row = await this.db.tx.feeHead.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Fee head not found');
-    const before = toHeadView(row);
-    const merged = { ...before, ...patch, fine: patch.fine ?? before.fine };
+    const plans = await this.mealPlanNames([row]);
+    const before = toHeadView(row, plans);
+    // The audience and its plan never change (MB-12): they are checked with the merged head (a
+    // boarding head stays monthly) but never written by an update.
+    const merged = {
+      ...before,
+      mealPlanId: row.mealPlanId,
+      ...patch,
+      fine: patch.fine ?? before.fine,
+    };
     const { head, problems } = normalizeFeeHead(merged);
     if (problems.length > 0) {
       throw apiError(422, 'INVALID_HEAD', 'This change leaves the fee head incomplete', {
@@ -247,7 +288,7 @@ export class FeeSetupService {
       where: { id },
       data: { ...this.headData(head), isActive: head.isActive },
     });
-    const view = toHeadView(updated);
+    const view = toHeadView(updated, plans);
     await this.audit.record({
       entity: 'fee_head',
       entityId: id,
@@ -367,9 +408,11 @@ export class FeeSetupService {
         select: { feeHeadId: true, classLevelId: true, studyGroupId: true, amountPaisa: true },
       }),
     ]);
+    // A meal head's plan by name (review round 1 of #55, item 9).
+    const plans = await this.mealPlanNames(heads);
     return {
       academicYear: { id: year.id, name: year.name },
-      heads: heads.map(toHeadView),
+      heads: heads.map((h) => toHeadView(h, plans)),
       classLevels,
       studyGroups,
       amounts: rows,

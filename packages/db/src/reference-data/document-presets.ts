@@ -633,8 +633,6 @@ function leavingPaper(lang: Lang, title: string, paragraphs: Run[][]): Layout {
   ]);
 }
 
-const BLANK = '____________';
-
 const TC_BN: Run[][] = [
   [
     'এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, ',
@@ -646,7 +644,7 @@ const TC_BN: Run[][] = [
     ', স্থায়ী ঠিকানা: ',
     'student.permanent_address',
     ', এই প্রতিষ্ঠানে ',
-    'enrolment.class_bn',
+    'tc.last_class',
     ' (',
     'label.roll',
     ': ',
@@ -658,7 +656,13 @@ const TC_BN: Run[][] = [
     '।',
   ],
   [
-    `প্রতিষ্ঠান ত্যাগের তারিখ: ${BLANK}। ত্যাগের কারণ: ${BLANK}। সে প্রতিষ্ঠানের সব পাওনা পরিশোধ করেছে এবং অভিভাবকের আবেদনে তাকে এই ছাড়পত্র দেওয়া হলো।`,
+    'প্রতিষ্ঠান ত্যাগের তারিখ: ',
+    'tc.left_on',
+    '। ত্যাগের কারণ: ',
+    'tc.leave_reason',
+    '। ',
+    'tc.dues_note',
+    'অভিভাবকের আবেদনে তাকে এই ছাড়পত্র দেওয়া হলো।',
   ],
   [
     'আমার জানামতে সে রাষ্ট্র ও শৃঙ্খলাবিরোধী কোনো কাজে জড়িত ছিল না। আমি তার সর্বাঙ্গীণ মঙ্গল কামনা করি।',
@@ -682,7 +686,15 @@ const TESTIMONIAL_BN: Run[][] = [
     '।',
   ],
   [
-    `সে ${BLANK} সালে অনুষ্ঠিত ${BLANK} পরীক্ষায় ${BLANK} বোর্ড থেকে অংশ নিয়ে জিপিএ ${BLANK} পেয়েছে।`,
+    'সে ',
+    'board.year',
+    ' সালে অনুষ্ঠিত ',
+    'board.exam',
+    ' পরীক্ষায় ',
+    'board.board',
+    ' বোর্ড থেকে অংশ নিয়ে ',
+    'board.result',
+    ' পেয়েছে।',
   ],
   [
     'আমার জানামতে সে চরিত্রবান এবং রাষ্ট্র ও সমাজবিরোধী কোনো কাজে জড়িত ছিল না। আমি তার উজ্জ্বল ভবিষ্যৎ কামনা করি।',
@@ -702,7 +714,7 @@ const TC_EN: Run[][] = [
     ', of ',
     'student.permanent_address',
     ', was a regular student of this institution in ',
-    'enrolment.class_en',
+    'tc.last_class',
     ' (',
     'label.roll',
     ': ',
@@ -714,7 +726,13 @@ const TC_EN: Run[][] = [
     '.',
   ],
   [
-    `Date of leaving: ${BLANK}. Reason for leaving: ${BLANK}. All dues to the institution have been paid, and this certificate is issued at the guardian's request.`,
+    'Date of leaving: ',
+    'tc.left_on',
+    '. Reason for leaving: ',
+    'tc.leave_reason',
+    '. ',
+    'tc.dues_note',
+    "This certificate is issued at the guardian's request.",
   ],
   [
     'To the best of my knowledge, the student took no part in any activity against the state or discipline. I wish the student every success.',
@@ -740,7 +758,15 @@ const TESTIMONIAL_EN: Run[][] = [
     '.',
   ],
   [
-    `The student passed the ${BLANK} examination held in ${BLANK} under the ${BLANK} board with GPA ${BLANK}.`,
+    'The student passed the ',
+    'board.exam',
+    ' examination held in ',
+    'board.year',
+    ' under the ',
+    'board.board',
+    ' board with ',
+    'board.result',
+    '.',
   ],
   [
     'To the best of my knowledge, the student bears a good moral character and took no part in any activity against the state or society. I wish the student a bright future.',

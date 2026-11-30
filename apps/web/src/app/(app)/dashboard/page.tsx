@@ -56,6 +56,8 @@ import { useCallback, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { ChildCalendar } from '@/components/attendance/child-calendar';
 import { ChildResultsSummary } from '@/components/exams/child-results-summary';
+import { ChildHifzLine } from '@/components/hifz/guardian';
+import { HifzTile } from '@/components/hifz/hifz-tile';
 import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
 import { BillingNoticeBanner } from '@/components/billing-notice';
 import {
@@ -92,7 +94,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { listDrafts } from '@/lib/attendance/drafts';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
+import { useErrorMessage, useHijri, useLabel, useMeContext } from '@/lib/hooks';
 import { bnGenitive, classLevelName, displayName, displayUserName } from '@/lib/names';
 import { canSee, isStaff, navItem } from '@/lib/navigation';
 import { BroadcastAlerts } from '@/components/notices/broadcast-alerts';
@@ -139,6 +141,7 @@ function Greeting({ subtitle, today }: { subtitle: ReactNode; today: IsoDate }) 
   const { session } = useAuth();
   const key = GREETING[dayPeriod(dhakaHour(new Date()))];
   const day = dateToDb(today);
+  const hijri = useHijri()(today);
   return (
     <div className="flex flex-col gap-3">
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
@@ -154,6 +157,15 @@ function Greeting({ subtitle, today }: { subtitle: ReactNode; today: IsoDate }) 
           {formatBanglaCalendarDate(day, locale)}
           <span className="sr-only"> ({t('banglaDate')})</span>
         </span>
+        {hijri && (
+          <span
+            className="bg-primary-soft text-foreground inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium"
+            data-testid="hijri-date"
+          >
+            <span aria-hidden className="bg-primary size-1.5 rounded-full" />
+            {hijri}
+          </span>
+        )}
       </div>
       <div className="flex flex-col gap-1">
         <h2 className="text-2xl font-semibold sm:text-3xl">
@@ -180,6 +192,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
   const t = useTranslations('dashboard');
   const locale = useLocale() as Locale;
   const label = useLabel();
+  const hijriOf = useHijri();
   const { client, session } = useAuth();
   const tenantId = session?.tenant?.id;
   const isAdmin = context.roles.some((r) => r === 'OWNER' || r === 'ADMIN');
@@ -437,6 +450,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
 
   // The date is the server's (phones often have the wrong one); the greeting's hour the device's.
   const todayDate = dateToDb(context.today);
+  const hijri = hijriOf(context.today);
   return (
     <>
       <DashboardHero
@@ -453,6 +467,14 @@ function StaffDashboard({ context }: { context: MeContext }) {
               {formatBanglaCalendarDate(todayDate, locale)}
               <span className="sr-only"> ({t('banglaDate')})</span>
             </span>
+            {hijri && (
+              <span
+                className="border-hero-foreground/30 inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium"
+                data-testid="hijri-date"
+              >
+                {hijri}
+              </span>
+            )}
           </>
         }
         greeting={t(GREETING[dayPeriod(dhakaHour(new Date()))], {
@@ -733,13 +755,19 @@ function UnsentBanner({ count }: { count: number }) {
   );
 }
 
-/** The exams card: the exam whose marks are being entered, its sheets locked of all (and the caller's own). */
+/**
+ * The exams card: the exam whose marks are being entered, its sheets locked of all (and the
+ * caller's own); beside it, while HIFZ is on, today's sabaq heard (madrasa pack 1b).
+ */
 function ExamsCard({ context }: { context: MeContext }) {
   const t = useTranslations('dashboard');
-  if (!canSee(navItem('exams'), context)) return null;
+  const exams = canSee(navItem('exams'), context);
+  const hifz = canSee(navItem('hifz'), context);
+  if (!exams && !hifz) return null;
   return (
     <ul className="grid gap-(--gap) sm:grid-cols-2" aria-label={t('examsFigures')}>
-      <ExamsTile />
+      {exams && <ExamsTile />}
+      {hifz && <HifzTile />}
     </ul>
   );
 }
@@ -1227,6 +1255,7 @@ function GuardianDashboard({ context }: { context: MeContext }) {
                 showAttendance={context.modules.includes('ATTENDANCE')}
                 showFees={context.modules.includes('FEES')}
                 showExams={context.modules.includes('EXAMS')}
+                showHifz={context.modules.includes('HIFZ')}
               />
             ))}
           </ul>
@@ -1241,11 +1270,13 @@ function ChildCard({
   showAttendance,
   showFees,
   showExams,
+  showHifz,
 }: {
   child: GuardianChild;
   showAttendance: boolean;
   showFees: boolean;
   showExams: boolean;
+  showHifz: boolean;
 }) {
   const t = useTranslations('guardian');
   const tStudents = useTranslations('students');
@@ -1297,6 +1328,7 @@ function ChildCard({
       </dl>
       {showFees && <ChildFeesSummary childId={child.id} />}
       {showExams && <ChildResultsSummary childId={child.id} />}
+      {showHifz && <ChildHifzLine childId={child.id} />}
       {showAttendance && <ChildCalendar studentId={child.id} />}
       {!showExams && (
         <p className="bg-canvas text-muted-foreground flex items-center gap-2 border-t px-4 py-3 text-sm sm:px-5">
