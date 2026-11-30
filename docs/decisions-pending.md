@@ -3058,3 +3058,26 @@ confirm:
   a new key: the set of round 1 under `exports:open-tenants` held a different type, so an older
   Redis copy of it is simply ignored), forgotten only if not tracked again meanwhile.
 - **X1-r2-h. At most 65 534 ZIP entries** (65 535 is ZIP64's marker).
+
+## The owner's decisions of 30 Nov 2026 (after the night run)
+
+**The owner approved every default in the night run's decisions table (#45) as built:** the
+madrasa pack (MP-1 to MP-47, MH-1 to MH-9), donations (MD-1 to MD-32), boarding (MB-1 to MB-28),
+P9 (P9-A to P9-V, P9a-x1 to x22, P9b-x1 to x25), institute exit X1 (X-A to X-R, X1-a to X1-n,
+X1-r1-a to h, X1-r2-a to h), seeding (`db:prepare`), CI (#52) and MP-31/MP-32. The Befaq numbers
+stay marked "verify against a real Befaq marksheet". With these follow-ups:
+
+- **MD-26 and MD-31:** each its own small Tier C PR; MD-31 (READ COMMITTED pinned in
+  `withContext`) with two review rounds. **Both must be merged before any real money flows.**
+- **MB-1:** boarding stays, kept light; CLAUDE.md's hostel line is updated in a small Tier C PR.
+- **`docs/database.md`:** its repeated first part is removed (this PR, Tier A).
+- **#47's re-review nits N1, N2 and N4:** one Tier B PR.
+- **Plans:** payroll (PY-1 to PY-30) and homework/diary (HW-1 to HW-26) approved; their "verify"
+  items wait for real samples.
+- **The export's secret-column check** (the review of 88d89979): a wider name pattern, the new
+  matches marked reviewed, a test that every excluded column is missing from its CSV, and the rule
+  in exit.md, as one small Tier C PR; `institute_exports.key_id` excluded; `verify_code_hash` stays
+  excluded.
+- **The public `/v/<code>` page** was checked against the owner's rule: it shows only the status,
+  the registered institute name, the kind, the serial, the student's names, the class at issue and
+  the issue date, never a phone number, photo, address or money amount, for every kind.
