@@ -79,6 +79,8 @@ export const AUDIT_ENTITIES = {
   subject_components: 'MONEY_MARKS',
   // ── Marks and results: the admission test and its merit list ──
   admission_merit_build: 'MONEY_MARKS',
+  /** A change to the published merit list: a move up from the waitlist, positions renumbered. */
+  admission_merit_move_up: 'MONEY_MARKS',
   admission_merit_publish: 'MONEY_MARKS',
   admission_result_sms_run: 'MONEY_MARKS',
   admission_test_score: 'MONEY_MARKS',
