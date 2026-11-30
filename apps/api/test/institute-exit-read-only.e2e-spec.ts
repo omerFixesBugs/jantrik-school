@@ -70,6 +70,9 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
   const p = () => platform(h, cookie);
   const today = (): IsoDate => testToday(h);
   const login = async (phone: string) => {
+    // A phone signs in again within a minute here: simulate the code's cooldown passing (as
+    // password-set.e2e-spec.ts does; the daily cap is left alone).
+    await h.redis.del(`rl:otp-phone-cooldown:${phone}`, `rl:otp-phone-15m:${phone}`);
     const res = await otpLogin(h, phone);
     return { access: res.accessToken, refresh: res.refreshToken!, tenant: res.tenant };
   };
@@ -241,7 +244,11 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
     });
 
     it('deleted no row of institute data', async () => {
-      expect(await counts(a.id)).toEqual(before);
+      const after = await counts(a.id);
+      // Only rows added: the move's three audit entries (device, gateway, the institute).
+      const changed = Object.keys(before).filter((t) => after[t] !== before[t]);
+      expect(changed).toEqual(['audit_logs']);
+      expect(after['audit_logs']! - before['audit_logs']!).toBe(3);
     });
 
     it('signed staff and guardians out: their tokens and refresh tokens stop', async () => {

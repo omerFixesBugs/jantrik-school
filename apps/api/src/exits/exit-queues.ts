@@ -1,0 +1,35 @@
+// Institute exit X2.2 (docs/exit.md → Read-only; decision X-N): the queues and keys of the move to
+// read-only. Names only (no imports of the modules), so this file never joins an import cycle;
+// exit-queues.spec.ts checks the lists against every @Processor in the source.
+
+/** The exits' own queue: the daily sweep. */
+export const EXITS_QUEUE = 'institute-exits';
+export const EXIT_SWEEP_JOB = 'archive-due';
+
+/**
+ * Every queue whose jobs act for one institute (`job.data.tenantId`): its waiting and delayed jobs
+ * are dropped when the institute becomes read-only, and the job runner refuses any that still
+ * runs. (The SMS queue's login codes carry no institute and are kept.)
+ */
+export const DROPPED_QUEUES = [
+  'sms',
+  'student-import',
+  'fees',
+  'exams',
+  'devices',
+  'notices',
+  'payments',
+  'promotions',
+  'admission',
+  'admission-sms',
+  'admission-results',
+] as const;
+
+/** Kept on purpose: the export (what a read-only institute's owners are left with), and this. */
+export const KEPT_QUEUES = ['institute-exports', EXITS_QUEUE] as const;
+
+/**
+ * Institutes with an exit not yet read-only (a sorted set of lower-case ids, scored by the time
+ * they were listed): what the daily sweep visits, so it never queries across institutes.
+ */
+export const EXITS_OPEN_KEY = 'exits:open-institutes';

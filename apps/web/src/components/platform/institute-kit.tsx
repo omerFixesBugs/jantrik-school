@@ -11,6 +11,7 @@ const STATUS_VARIANT = {
   ACTIVE: 'success',
   SUSPENDED: 'destructive',
   ARCHIVED: 'secondary',
+  DELETED: 'outline',
 } as const;
 
 /** An institute's status as a pill with a dot (never colour alone). */

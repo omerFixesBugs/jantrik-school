@@ -45,6 +45,7 @@ import { Clock } from '../common/clock.js';
 import { PlatformRoute, PlatformTxTimeout } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
+import { InstituteExitService } from '../exits/institute-exit.service.js';
 import { InstituteExportService } from '../exports/institute-export.service.js';
 import { InstituteProvisioning } from '../tenancy/institute-provisioning.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
@@ -104,6 +105,7 @@ export class PlatformInstitutesService {
     private readonly access: TenantAccessService,
     private readonly exports: InstituteExportService,
     private readonly clock: Clock,
+    private readonly exitAccess: InstituteExitService,
   ) {}
 
   private get adminId(): string {
@@ -258,7 +260,12 @@ export class PlatformInstitutesService {
   async listExits(id: string): Promise<PlatformInstituteExit[]> {
     const [row] = await this.db.tx.$queryRaw<{ v: PlatformInstituteExit[] }[]>`
       SELECT platform_institute_exits(${id}::uuid) AS v`.catch(platformDbError);
-    return row!.v;
+    const exits = row!.v;
+    // An exit not read-only yet stays listed for the daily sweep (a lost list heals here too).
+    if (exits.some((e) => !e.cancelledAt && !e.archivedAt && !e.deletedAt)) {
+      await this.exitAccess.track(id);
+    }
+    return exits;
   }
 
   /**
@@ -273,10 +280,17 @@ export class PlatformInstitutesService {
   ): Promise<PlatformInstituteExit[]> {
     const { timezone } = await this.detail(id);
     const today = todayAt(timezone, this.clock.now());
+    // Listed for the daily sweep before the exit is stored, so it is found even if this request's
+    // after-commit step is lost.
+    await this.exitAccess.track(id);
     await this.db.tx.$queryRaw`
       SELECT platform_record_exit(${id}::uuid, ${input.confirmSlug}, ${input.reason},
         ${today}::date, ${input.accessEndsOn}::date, ${input.exportUntil ?? null}::date,
         ${input.deleteAfter ?? null}::date, ${ip})::text AS id`.catch(platformDbError);
+    // Access ends today: read-only at once, in the institute's own transaction after this commits.
+    if (input.accessEndsOn <= today) {
+      await this.context.afterCommit(() => this.exitAccess.archiveIfDue(id));
+    }
     return this.listExits(id);
   }
 

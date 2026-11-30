@@ -11,6 +11,7 @@ import {
 import { apiError } from '../common/api-error.js';
 import type { Principal } from '../common/request-context.js';
 import type { Env } from '../config/env.js';
+import { InstituteExitService } from '../exits/institute-exit.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RateLimiter } from '../redis/rate-limiter.service.js';
 import { Db } from '../tenancy/db.service.js';
@@ -19,6 +20,7 @@ import {
   findUserForPasswordLogin,
   listMemberships,
   listMembershipsFor,
+  listPendingExits,
   type LoginUser,
 } from './login-lookup.js';
 import { LoginPrismaService } from './login-prisma.service.js';
@@ -44,7 +46,17 @@ export class AuthService {
     private readonly access: TenantAccessService,
     private readonly limiter: RateLimiter,
     private readonly config: ConfigService<Env, true>,
+    private readonly exits: InstituteExitService,
   ) {}
+
+  /**
+   * The person's institutes whose exit's access has ended become read-only before a sign-in or a
+   * refresh is answered (docs/exit.md → Read-only): the daily sweep may be late, a sign-in never.
+   * Staff and guardians of such an institute are then refused; its owners get it read-only.
+   */
+  private async settleExits(userId: string): Promise<void> {
+    await this.exits.settle(await listPendingExits(this.prisma.client, userId));
+  }
 
   requestOtp(phone: string, ip: string): Promise<void> {
     return this.otp.request(phone, ip);
@@ -87,6 +99,7 @@ export class AuthService {
     const ok = await this.passwords.verify(found?.password_hash, password);
     if (!found || !ok) throw invalidCredentials();
     const user: LoginUser = { id: found.id, name: found.name, locale: found.locale };
+    await this.settleExits(user.id);
     // Passwords are for staff (sprint 1 P1): an active staff membership in an open institute.
     // Anyone else gets the same answer as a wrong password, and it counts as a failed attempt.
     const memberships = await listMembershipsFor(this.prisma.client, user.id);
@@ -153,6 +166,8 @@ export class AuthService {
       locale: login.locale,
       colorScheme,
     };
+    // A password login settled them before its staff check.
+    if (!memberships) await this.settleExits(login.id);
     const selectable = (
       memberships ?? (await listMembershipsFor(this.prisma.client, user.id))
     ).filter((m) => m.selectable);
@@ -199,6 +214,9 @@ export class AuthService {
       );
       let active: MembershipSummary | undefined;
       if (activeTenantId) {
+        // Its institute may have become read-only today: this session is then revoked (unless the
+        // person owns it), and the rotation below answers 401.
+        await this.settleExits(userId);
         active = (await listMembershipsFor(this.prisma.client, userId)).find(
           (m) => m.selectable && m.tenant.id === activeTenantId,
         );

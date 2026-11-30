@@ -197,9 +197,10 @@ describe('read-only from access_ends_on (auth_archive_due_exit)', () => {
         }
         return out;
       });
+    // Recorded first (its own audit row is an addition); then nothing is removed by the move.
+    await record(t, TODAY);
     const before = await counts();
     expect(Object.values(before).reduce((s, n) => s + n, 0)).toBeGreaterThan(10);
-    await record(t, TODAY);
     expect((await archive(t.id, TODAY)).archived).toBe(true);
     expect(await counts()).toEqual(before);
   });

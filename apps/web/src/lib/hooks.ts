@@ -19,6 +19,8 @@ export function useErrorMessage() {
       if (error instanceof NetworkError) return t('network');
       if (error instanceof ApiError) {
         if (error.status === 401) return t('invalidCredentials');
+        // A read-only institute (its exit, docs/exit.md): only reading and the export are left.
+        if (error.status === 403 && error.code === 'INSTITUTE_READ_ONLY') return t('readOnly');
         if (error.status === 403) return t('forbidden');
         if (error.status === 429)
           return t('rateLimited', { seconds: formatCount(error.retryAfter ?? 60, locale) });

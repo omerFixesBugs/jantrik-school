@@ -181,11 +181,15 @@ describe('schema safety net', () => {
     'jantrik_app: app_context_key_id', // a one-way fingerprint of the context key (P1-J8)
     'jantrik_app: app_find_or_create_user', // the id only
     'jantrik_app: app_verified_context', // the caller's own verified institute and person (P1-J8)
+    // The move to read-only (X2.2): a flag and the revoked sessions' ids.
+    'jantrik_app: auth_archive_due_exit',
     'jantrik_app: auth_find_refresh_token', // the token's session and user ids
     'jantrik_app: auth_find_user_for_login', // id, name, locale
     'jantrik_app: auth_list_my_memberships', // memberships of the verified person
     'jantrik_app: auth_my_institute_exit', // the context institute's open exit: its dates (X2.1)
     'jantrik_app: auth_my_password_is_set', // a boolean for the verified person (P1-J2)
+    // The verified person's institutes with an exit not yet read-only: ids, a date, a zone (X2.2).
+    'jantrik_app: auth_my_pending_exits',
     'jantrik_app: auth_resolve_tenant', // the institute of a slug
     'jantrik_login_app: auth_context_key', // the request context key (P1-J8), not the hash
     'jantrik_login_app: auth_find_user_for_password_login', // the hash: the password login only
@@ -283,9 +287,11 @@ describe('schema safety net', () => {
     );
     expect(scoped.map((r) => r.fn).sort()).toEqual([
       'app_find_or_create_user',
+      'auth_archive_due_exit',
       'auth_list_my_memberships',
       'auth_my_institute_exit',
       'auth_my_password_is_set',
+      'auth_my_pending_exits',
       'search_student_ids',
     ]);
     expect(scoped.filter((r) => !r.scoped)).toEqual([]);

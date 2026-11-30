@@ -26,7 +26,8 @@
     "imageCannotShrink": "This image could not be made small enough. Choose another one.",
     "fileTooLarge": "The file is larger than 5 MB. Choose a smaller one.",
     "storageFull": "The institute's storage for images is full. Remove old images or contact Jantrik.",
-    "imageBusy": "Many images are being prepared right now. Try again in a moment."
+    "imageBusy": "Many images are being prepared right now. Try again in a moment.",
+    "readOnly": "This institute is read-only: only reading and the data export are allowed."
   },
   "login": {
     "title": "Sign in",
@@ -93,7 +94,9 @@
     "schemeSaveFailed": "Your light/dark choice could not be saved. Try again.",
     "schemeToDark": "Switch to dark",
     "password": "Password",
-    "unreadNotices": "{count} unread notices"
+    "unreadNotices": "{count} unread notices",
+    "readOnly": "This institute is read-only: its access with Jantrik has ended. Owners can still read everything and download the full data export.",
+    "readOnlyExport": "Data export"
   },
   "nav": {
     "dashboard": "Dashboard",

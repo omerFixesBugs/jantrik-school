@@ -1,0 +1,219 @@
+import { getQueueToken } from '@nestjs/bullmq';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { todayAt, type IsoDate } from '@jantrik/shared';
+import type { Queue } from 'bullmq';
+import type { Redis } from 'ioredis';
+import { AuditService } from '../audit/audit.module.js';
+import { ACCESS_TOKEN_TTL_SEC } from '../auth/token.service.js';
+import { Clock } from '../common/clock.js';
+import { revokedSessionKey } from '../common/revocation.js';
+import { REDIS } from '../redis/redis.constants.js';
+import { Db } from '../tenancy/db.service.js';
+import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
+import { DROPPED_QUEUES, EXITS_OPEN_KEY } from './exit-queues.js';
+
+/** Where an institute's exit stands for the move to read-only. */
+export type ExitMove = 'ARCHIVED' | 'NOT_DUE' | 'NONE';
+
+interface Moved {
+  revoked: string[];
+}
+
+/** Forgets a listed institute only if it was not listed again meanwhile (its score unchanged). */
+const FORGET =
+  "if redis.call('zscore', KEYS[1], ARGV[1]) == ARGV[2] then return redis.call('zrem', KEYS[1], ARGV[1]) else return 0 end";
+
+const isoDate = (d: Date): IsoDate => d.toISOString().slice(0, 10) as IsoDate;
+
+/**
+ * The move of an institute to read-only (ARCHIVED) on its exit's access_ends_on (docs/exit.md →
+ * Read-only; decisions X-B, X-N, X-O, X-P). In the institute's own signed context, one
+ * transaction: auth_archive_due_exit (the status, what it was, everyone but the owners signed out
+ * of it), its devices unlinked so punches stop, its payment gateway switched off, its SMS not yet
+ * sent cancelled, each audited (no actor: the move is the exit's, recorded by the platform).
+ * After commit: the revoked sessions' access tokens stop at once and its queued jobs are dropped.
+ * Nothing is deleted.
+ *
+ * It happens at the first of: the daily sweep (00:05 in Dhaka), the platform recording an exit
+ * whose access ends today, or a sign-in or refresh of one of its members on the day (so it is
+ * never later than anyone's next use, and jobs are refused from then on by the job runner).
+ */
+@Injectable()
+export class InstituteExitService {
+  private readonly logger = new Logger(InstituteExitService.name);
+
+  constructor(
+    private readonly jobs: TenantJobRunner,
+    private readonly db: Db,
+    private readonly audit: AuditService,
+    private readonly clock: Clock,
+    private readonly moduleRef: ModuleRef,
+    @Inject(REDIS) private readonly redis: Redis,
+  ) {}
+
+  /** Lists the institute for the daily sweep (before its exit is stored: a lost list is healed
+   * by the sign-in check and by the platform's next look). */
+  async track(tenantId: string): Promise<void> {
+    await this.redis.zadd(EXITS_OPEN_KEY, Date.now(), tenantId.toLowerCase());
+  }
+
+  /** The daily sweep: every listed institute, one by one; one failing stops none of the rest. */
+  async sweep(): Promise<void> {
+    const listed = await this.redis.zrange(EXITS_OPEN_KEY, 0, -1, 'WITHSCORES');
+    let moved = 0;
+    let failures = 0;
+    for (let i = 0; i < listed.length; i += 2) {
+      const tenantId = listed[i]!;
+      const score = listed[i + 1]!;
+      try {
+        const state = await this.archiveIfDue(tenantId);
+        if (state === 'ARCHIVED') moved++;
+        // Read-only now, cancelled or gone: nothing left for the sweep to do.
+        if (state !== 'NOT_DUE') await this.redis.eval(FORGET, 1, EXITS_OPEN_KEY, tenantId, score);
+      } catch (error) {
+        failures++;
+        // Not the message: database errors can contain row values.
+        this.logger.error(`Exit sweep failed for ${tenantId}: ${(error as Error).name}`);
+      }
+    }
+    this.logger.log(
+      `Exit sweep: ${listed.length / 2} institutes, ${moved} read-only, ${failures} failures`,
+    );
+  }
+
+  /**
+   * Of a person's institutes with an exit not yet read-only (auth_my_pending_exits, read by the
+   * sign-in), those whose access has ended by their own day become read-only now: before the
+   * sign-in or refresh is answered, so the move is never later than anyone's next use.
+   */
+  async settle(pending: { tenantId: string; accessEndsOn: IsoDate; timezone: string }[]) {
+    for (const p of pending) {
+      if (p.accessEndsOn <= todayAt(p.timezone, this.clock.now())) {
+        await this.archiveIfDue(p.tenantId);
+      }
+    }
+  }
+
+  /** The move, if the institute's open exit's access has ended by its own day. Idempotent. */
+  async archiveIfDue(tenantId: string): Promise<ExitMove> {
+    const result = await this.jobs.run(tenantId, () => this.moveInTransaction(tenantId), {
+      allowClosed: true,
+    });
+    if (typeof result === 'string') return result;
+    await this.afterMove(tenantId, result);
+    return 'ARCHIVED';
+  }
+
+  private async moveInTransaction(
+    tenantId: string,
+  ): Promise<Exclude<ExitMove, 'ARCHIVED'> | Moved> {
+    const tx = this.db.tx;
+    const [exit] = await tx.$queryRaw<{ access_ends_on: Date; archived_at: Date | null }[]>`
+      SELECT access_ends_on, archived_at FROM public.auth_my_institute_exit()`;
+    if (!exit || exit.archived_at) return 'NONE';
+    const tenant = await tx.tenant.findFirstOrThrow({ select: { status: true, timezone: true } });
+    const today = todayAt(tenant.timezone, this.clock.now());
+    if (isoDate(exit.access_ends_on) > today) return 'NOT_DUE';
+    const [row] = await tx.$queryRaw<{ archived: boolean; revoked: string[] }[]>`
+      SELECT archived, revoked_session_ids::text[] AS revoked
+      FROM public.auth_archive_due_exit(${today}::date)`;
+    if (!row?.archived) return 'NONE';
+    const exitNote = { exit: true, reason: 'INSTITUTE_ARCHIVED' } as const;
+
+    // X-O: devices unlinked, so the receiver refuses their punches (their rows stay).
+    const devices = await tx.attendanceDevice.findMany({
+      where: { isActive: true },
+      select: { id: true },
+    });
+    for (const d of devices) {
+      await tx.attendanceDevice.update({ where: { id: d.id }, data: { isActive: false } });
+      await this.audit.record({
+        entity: 'attendance_device',
+        entityId: d.id,
+        action: 'UPDATE',
+        oldValues: { isActive: true },
+        newValues: { isActive: false, ...exitNote },
+      });
+    }
+    // X-P: the payment gateway switched off (its credentials stay until the purge).
+    const accounts = await tx.paymentGatewayAccount.findMany({
+      where: { enabled: true },
+      select: { id: true },
+    });
+    for (const a of accounts) {
+      await tx.paymentGatewayAccount.update({ where: { id: a.id }, data: { enabled: false } });
+      await this.audit.record({
+        entity: 'payment_gateway_account',
+        entityId: a.id,
+        action: 'UPDATE',
+        oldValues: { enabled: true },
+        newValues: { enabled: false, ...exitNote },
+      });
+    }
+    // X-N: no SMS from read-only on: those not sent yet are cancelled (their jobs are dropped).
+    const sms = await tx.smsLog.updateMany({
+      where: { status: { in: ['QUEUED', 'HELD_OVER_LIMIT'] } },
+      data: { status: 'CANCELLED' },
+    });
+    await this.audit.record({
+      entity: 'tenant',
+      entityId: tenantId,
+      action: 'UPDATE',
+      oldValues: { status: tenant.status },
+      newValues: {
+        status: 'ARCHIVED',
+        ...exitNote,
+        sessionsRevoked: row.revoked.length,
+        sessionIds: row.revoked,
+        devicesUnlinked: devices.length,
+        gatewayAccountsOff: accounts.length,
+        smsCancelled: sms.count,
+      },
+    });
+    return { revoked: row.revoked };
+  }
+
+  /**
+   * After commit, never failing the move (it stands): access tokens of the revoked sessions stop
+   * at once (else at most 15 minutes later: their refresh fails already), queued jobs dropped
+   * (else refused by the job runner when they come due).
+   */
+  private async afterMove(tenantId: string, moved: Moved): Promise<void> {
+    try {
+      for (const id of moved.revoked) {
+        await this.redis.set(revokedSessionKey(id), '1', 'EX', ACCESS_TOKEN_TTL_SEC);
+      }
+    } catch (error) {
+      this.logger.error(`Exit: revocation list not updated: ${(error as Error).name}`);
+    }
+    let dropped = 0;
+    try {
+      dropped = await this.dropQueuedJobs(tenantId);
+    } catch (error) {
+      this.logger.error(`Exit: queued jobs not dropped: ${(error as Error).name}`);
+    }
+    this.logger.log(
+      `Institute ${tenantId} is read-only (exit): ${moved.revoked.length} sessions ended, ${dropped} queued jobs dropped`,
+    );
+  }
+
+  /** The institute's waiting and delayed jobs in every queue that acts for one (X-N). */
+  async dropQueuedJobs(tenantId: string): Promise<number> {
+    let dropped = 0;
+    for (const name of DROPPED_QUEUES) {
+      const queue = this.moduleRef.get<Queue>(getQueueToken(name), { strict: false });
+      const jobs = await queue.getJobs(['waiting', 'delayed', 'prioritized']);
+      for (const job of jobs) {
+        const data = job?.data as { tenantId?: unknown } | undefined;
+        if (!job || data?.tenantId !== tenantId) continue;
+        // A job a worker took meanwhile cannot be removed: the job runner refuses it.
+        await job.remove().then(
+          () => dropped++,
+          () => undefined,
+        );
+      }
+    }
+    return dropped;
+  }
+}
