@@ -146,7 +146,7 @@ test('admit cards and marksheets print through the institute’s designs', async
     await page.goto(`/exams/${annual.id}?tab=results`);
     await page.getByTestId(`marksheets-${examClass.classLevel.code}-${section.name}`).click();
     await expect(page.getByTestId('marksheet-issue-for')).toBeVisible();
-    await page.getByTestId('marksheet-issue').click();
+    await page.getByTestId('marksheet-issue-submit').click();
     await expect(page.getByTestId('marksheet-issued-count')).toBeVisible();
     const sheets = page.getByTestId('report-card');
     await expect(sheets.first()).toBeVisible();

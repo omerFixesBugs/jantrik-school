@@ -129,7 +129,7 @@ export function MarksheetIssuePage() {
                 <Button
                   onClick={() => issue.mutate()}
                   disabled={!templateId || !examClassId || issue.isPending}
-                  data-testid="marksheet-issue"
+                  data-testid="marksheet-issue-submit"
                 >
                   <BadgeCheckIcon aria-hidden />
                   {t('issue')}
