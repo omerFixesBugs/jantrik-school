@@ -176,6 +176,13 @@ then the sheet FOR UPDATE. Remarks take the exam (and require it OPEN) and the e
 SHARE. See `lockForMarks` in
 [mark-sheet.service.ts](../apps/api/src/exams/marks/mark-sheet.service.ts).
 
+### Published results for documents (sprint 1 P9b)
+
+`ExamDocumentsReader` (`apps/api/src/exams/exam-documents-reader.ts`, exported by `ExamsModule`):
+`publishedExamsOf(studentId, academicYearId)` lists the exams of a year in which the student has
+a result of a class published now, at that class's current published version, in date order (the
+TC wizard's "last exam"). The documents module reads exams only through it.
+
 ## Printouts (browser print / Save as PDF)
 
 - **Tabulation sheet** (`/exams/[id]/tabulation?class=&section=`): one row per student, every

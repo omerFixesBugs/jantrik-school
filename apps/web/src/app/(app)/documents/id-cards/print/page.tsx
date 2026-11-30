@@ -133,6 +133,9 @@ function PrintBody({ cache }: { cache: ImageCache }) {
       }),
     enabled: !!templateId && (!!sectionId || !!studentId),
     staleTime: Infinity,
+    // Issued cards count a print on every load: nothing kept once the page closes, so printing
+    // again within minutes is counted too (review round 1 of #57).
+    gcTime: 0,
     refetchOnWindowFocus: false,
   });
   const data = print.data;

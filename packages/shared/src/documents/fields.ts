@@ -3,12 +3,15 @@
 // identifiers (codes, rolls, phones, EIIN, blood group) are always ASCII, dates and years follow
 // the template's language. A field without a value prints nothing.
 
+import { toBanglaDigits } from '../digits.js';
 import { formatDate, formatIdentifier, formatYear, type UiLocale } from '../format.js';
 import { formatBdPhone } from '../phone.js';
 import { BLOOD_GROUP_LABEL, type Gender, type Religion } from '../students-values.js';
 import type { DocumentData, DocumentLabelKey } from './data.js';
 import type { TextSegment } from './layout.js';
 import { REGISTERED_KINDS, type DocumentKind } from './pages.js';
+import { LEAVE_STATUS_WORDS, TC_DUES_PAID_NOTE } from './tc.js';
+import { boardResultText, formatBoardGpa } from './testimonial.js';
 
 /**
  * How a value prints: `text` as stored; `identifier` and `phone` in ASCII digits; `year` and
@@ -18,7 +21,8 @@ import { REGISTERED_KINDS, type DocumentKind } from './pages.js';
 export type FieldFormat = 'text' | 'identifier' | 'phone' | 'year' | 'date' | 'label' | 'enum';
 
 /** Where a field is grouped in the designer's picker. */
-export type FieldGroup = 'institute' | 'label' | 'student' | 'enrolment' | 'guardian' | 'document';
+export type FieldGroup =
+  'institute' | 'label' | 'student' | 'enrolment' | 'guardian' | 'document' | 'tc' | 'board';
 
 export interface FieldDef {
   group: FieldGroup;
@@ -32,6 +36,9 @@ export interface FieldDef {
 const PERSONAL: readonly DocumentKind[] = ['ID_CARD', 'TC', 'TESTIMONIAL'];
 /** The leaving papers only: never on an ID card (P8-M). */
 const LEAVING: readonly DocumentKind[] = ['TC', 'TESTIMONIAL'];
+/** A transfer certificate's or a testimonial's own details (sprint 1 P9b). */
+const TC_ONLY: readonly DocumentKind[] = ['TC'];
+const TESTIMONIAL_ONLY: readonly DocumentKind[] = ['TESTIMONIAL'];
 
 const GENDER_NAMES: Record<UiLocale, Record<Gender, string>> = {
   bn: { MALE: 'ছেলে', FEMALE: 'মেয়ে', OTHER: 'অন্যান্য' },
@@ -59,7 +66,7 @@ const label =
   (d: DocumentData, locale: UiLocale): string | null =>
     d.labels[key]?.[locale] ?? null;
 
-/** Every field a layout may name. Keys `tc.*`, `board.*`, `exam.*` and `seat.*` are P9's. */
+/** Every field a layout may name. Keys `exam.*` and `seat.*` are P9's admit cards and marksheets. */
 const FIELD_DEFS = {
   'institute.name_bn': {
     group: 'institute',
@@ -354,6 +361,118 @@ const FIELD_DEFS = {
     format: 'text',
     read: (d) => d.document.duplicateMark,
   },
+
+  // A transfer certificate's own details (sprint 1 P9b), typed in the wizard, kept in the snapshot.
+  'tc.left_on': { group: 'tc', kinds: TC_ONLY, format: 'date', read: (d) => d.tc?.leftOn ?? null },
+  'tc.leave_status': {
+    group: 'tc',
+    kinds: TC_ONLY,
+    format: 'enum',
+    read: (d, locale) => (d.tc ? LEAVE_STATUS_WORDS[locale][d.tc.leaveStatus] : null),
+  },
+  /** The reason typed, else the leaving status in words. */
+  'tc.leave_reason': {
+    group: 'tc',
+    kinds: TC_ONLY,
+    format: 'text',
+    read: (d, locale) =>
+      d.tc ? (d.tc.leaveReason ?? LEAVE_STATUS_WORDS[locale][d.tc.leaveStatus]) : null,
+  },
+  'tc.conduct': { group: 'tc', kinds: TC_ONLY, format: 'text', read: (d) => d.tc?.conduct ?? null },
+  'tc.last_class': {
+    group: 'tc',
+    kinds: TC_ONLY,
+    format: 'text',
+    read: (d) => d.tc?.lastClass ?? null,
+  },
+  'tc.last_exam': {
+    group: 'tc',
+    kinds: TC_ONLY,
+    format: 'text',
+    read: (d) => d.tc?.lastExam ?? null,
+  },
+  'tc.remarks': { group: 'tc', kinds: TC_ONLY, format: 'text', read: (d) => d.tc?.remarks ?? null },
+  /**
+   * "All dues paid." (with the space after it) only at a zero balance; nothing with dues owed or
+   * without FEES (P9-M: the paper never claims what is not true).
+   */
+  'tc.dues_note': {
+    group: 'tc',
+    kinds: TC_ONLY,
+    format: 'text',
+    read: (d, locale) => (d.tc?.balancePaisa === 0 ? `${TC_DUES_PAID_NOTE[locale]} ` : null),
+  },
+
+  // A testimonial's board exam details (sprint 1 P9b, P9-P), typed at issue.
+  'board.exam': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'text',
+    read: (d) => d.testimonial?.board.exam ?? null,
+  },
+  'board.board': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'text',
+    read: (d) => d.testimonial?.board.board ?? null,
+  },
+  'board.roll': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'identifier',
+    read: (d) => d.testimonial?.board.roll ?? null,
+  },
+  'board.registration_no': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'identifier',
+    read: (d) => d.testimonial?.board.registrationNo ?? null,
+  },
+  /** A span of years: in the template's digits, as a year is. */
+  'board.session': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'text',
+    read: (d, locale) => {
+      const s = d.testimonial?.board.session;
+      return s ? (locale === 'bn' ? toBanglaDigits(s) : s) : null;
+    },
+  },
+  'board.year': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'year',
+    read: (d) => d.testimonial?.board.year ?? null,
+  },
+  /** Two decimals in the template's digits: "৫.০০" / "5.00". */
+  'board.gpa': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'text',
+    read: (d, locale) => {
+      const h = d.testimonial?.board.gpaH;
+      return h === null || h === undefined ? null : formatBoardGpa(h, locale);
+    },
+  },
+  /** "জিপিএ ৫.০০" / "GPA 5.00", else the result in words. */
+  'board.result': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'text',
+    read: (d, locale) => (d.testimonial ? boardResultText(d.testimonial.board, locale) : null),
+  },
+  'testimonial.conduct': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'text',
+    read: (d) => d.testimonial?.conduct ?? null,
+  },
+  'testimonial.remarks': {
+    group: 'board',
+    kinds: TESTIMONIAL_ONLY,
+    format: 'text',
+    read: (d) => d.testimonial?.remarks ?? null,
+  },
 } as const satisfies Record<string, FieldDef>;
 
 export type DocumentFieldKey = keyof typeof FIELD_DEFS;
@@ -366,8 +485,8 @@ export const DOCUMENT_FIELDS: ReadonlyMap<string, FieldDef> = new Map(
   Object.entries(FIELD_DEFS) as [string, FieldDef][],
 );
 
-/** Prefixes P9 defines (TC, board, exam and seat details): refused until then. */
-export const RESERVED_FIELD_PREFIXES = ['tc.', 'board.', 'exam.', 'seat.'] as const;
+/** Prefixes P9 still defines (admit cards' and marksheets' exam and seat details): refused until then. */
+export const RESERVED_FIELD_PREFIXES = ['exam.', 'seat.'] as const;
 
 /** Whether `key` is a field `kind` may print. */
 export function fieldAllowed(kind: DocumentKind, key: string): boolean {

@@ -11,3 +11,6 @@ export * from './code-text.js';
 export * from './state.js';
 export * from './register-api.js';
 export * from './register-schema.js';
+export * from './tc.js';
+export * from './testimonial.js';
+export * from './leaving-schema.js';
