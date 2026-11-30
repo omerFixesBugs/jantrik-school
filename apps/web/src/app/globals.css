@@ -698,6 +698,9 @@
      with no margin, the header and footer bands at their size (the screen's zoom off), the card's
      body between them over the watermark. A body too long for the space moves the footer to a
      second page rather than being cut. */
+  body:has(.exam-print.print-area) .exam-print.print-area:has(.marksheet-page) {
+    page: doc-a4-p;
+  }
   .exam-print .exam-page.marksheet-page {
     page: doc-a4-p;
     position: relative;
