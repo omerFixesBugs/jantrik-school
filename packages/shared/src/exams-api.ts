@@ -760,6 +760,11 @@ export interface PublishCheck {
     }[];
     /** Students with a part not entered. */
     incompleteStudents: number;
+    /**
+     * Subjects someone sits that have no marks parts yet (full marks 0): set them under the
+     * exam's setup first (422 SUBJECT_WITHOUT_MARKS on publish; review of #66).
+     */
+    subjectsWithoutMarks: { examSubjectId: string; subject: CodedRef }[];
   };
   warnings: {
     /** Enrolments that differ from the roster (sync the roster first if they matter). */

@@ -107,17 +107,14 @@ describe('exams: a subject without marks parts never grades A+', () => {
           .set(bearer(s.tokens.admin))
           .expect(200)
       ).body as MarkSheetView;
-      const r = await http(h)
-        .put('/exams/sheets')
-        .set(bearer(s.tokens.admin))
-        .send({
-          examSubjectId: es.id,
-          sectionId: section1,
-          submissionId: randomUUID(),
-          baseVersion: view.sheet.version,
-          action: 'SUBMIT',
-          entries: [],
-        });
+      const r = await http(h).put('/exams/sheets').set(bearer(s.tokens.admin)).send({
+        examSubjectId: es.id,
+        sectionId: section1,
+        submissionId: randomUUID(),
+        baseVersion: view.sheet.version,
+        action: 'SUBMIT',
+        entries: [],
+      });
       refused.push([r.status, r.body.code]);
     }
     const lockAll = await http(h)

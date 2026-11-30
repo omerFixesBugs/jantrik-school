@@ -114,6 +114,16 @@ export class ExamResultsService {
     }
     const live = await this.computeLive(ctx);
     const check = await this.check(ctx, live);
+    // First: its students are incomplete too, but "set the parts" is what the office must do.
+    const partless = check.blockers.subjectsWithoutMarks;
+    if (partless.length > 0) {
+      throw apiError(
+        422,
+        'SUBJECT_WITHOUT_MARKS',
+        `Set the marks parts of ${partless.map((s) => s.subject.nameEn ?? s.subject.code).join(', ')} first`,
+        { subjects: partless },
+      );
+    }
     if (check.blockers.unlockedSheets.length > 0 || check.blockers.incompleteStudents > 0) {
       throw apiError(409, 'NOT_READY', 'Lock every sheet and complete every student first', {
         blockers: check.blockers,
@@ -889,6 +899,14 @@ export class ExamResultsService {
         }
       }
     }
+    // A subject someone sits but without parts (full marks 0) has nothing to grade (review of #66).
+    const subjectsWithoutMarks = ctx.subjects
+      .filter(
+        (s) =>
+          s.components.length === 0 &&
+          live.outcome.students.some((st) => st.subjects.some((x) => x.examSubjectId === s.id)),
+      )
+      .map((s) => ({ examSubjectId: s.id, subject: s.subject }));
     const drift = await this.exams.rosterDrift(ctx.exam.id, ctx.examClass.classLevelId);
     const pools = new Set(
       ctx.subjects.filter((s) => s.isElective).map((s) => s.studyGroupId ?? '*'),
@@ -902,7 +920,11 @@ export class ExamResultsService {
       publishedVersion: ctx.examClass.publishedVersion,
       publishedAt: ctx.examClass.publishedAt?.toISOString() ?? null,
       stale: await this.isStale(ctx),
-      blockers: { unlockedSheets: unlocked, incompleteStudents: live.outcome.incomplete.length },
+      blockers: {
+        unlockedSheets: unlocked,
+        incompleteStudents: live.outcome.incomplete.length,
+        subjectsWithoutMarks,
+      },
       warnings: { rosterChanges: drift, missingChoices },
       students: live.outcome.students.length,
     };

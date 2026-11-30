@@ -48,6 +48,8 @@
       "invalidMarks": "Some marks are not valid (above the full marks, or more than two decimals).",
       "marksExist": "Marks have been entered for this subject, so its parts and full marks can no longer change.",
       "notReady": "Results can be published once every mark sheet is locked.",
+      "subjectWithoutMarks": "This subject's marks parts are not set yet. Marks can be entered once the office sets them in the exam's setup.",
+      "subjectsWithoutMarks": "These subjects have no marks parts yet: {subjects}. Set their parts in the exam's setup and enter the marks, then publish.",
       "publishChanged": "The results changed in the meantime. Check the latest and publish again.",
       "previewChanged": "The SMS figures changed. Check them again and confirm.",
       "notPublished": "The results are not published yet.",

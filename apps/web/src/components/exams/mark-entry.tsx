@@ -84,9 +84,11 @@ export function MarkEntry({
   const current = part ?? components[0]?.key ?? null;
   const shown = wide ? components : components.filter((c) => c.key === current);
   const editable = !!view && (view.mode === 'TEACHER' || view.mode === 'ADMIN');
+  // No parts set yet: nothing can be entered or submitted (review of #66).
+  const noParts = !!view && components.length === 0;
 
   const entered = useMemo(() => {
-    if (!draft || !view) return 0;
+    if (!draft || !view || view.examSubject.components.length === 0) return 0;
     return draft.roster.filter((st) =>
       view.examSubject.components.every((c) => controller.parsed(st.id, c.key).kind !== 'blank'),
     ).length;
@@ -171,6 +173,12 @@ export function MarkEntry({
           </AlertDescription>
         </Alert>
       )}
+      {noParts && (
+        <Alert data-testid="sheet-no-parts">
+          <TriangleAlertIcon aria-hidden />
+          <AlertDescription>{t('noParts')}</AlertDescription>
+        </Alert>
+      )}
       {view.mode === 'CORRECTION' && (
         <Alert data-testid="sheet-correction-mode">
           <LockIcon aria-hidden />
@@ -210,7 +218,7 @@ export function MarkEntry({
           testId="sheet-parts"
         />
       )}
-      {editable && <p className="text-muted-foreground text-sm">{t('typeHint')}</p>}
+      {editable && !noParts && <p className="text-muted-foreground text-sm">{t('typeHint')}</p>}
 
       <ul
         className="bg-card divide-y overflow-hidden rounded-xl border shadow-xs"
@@ -242,9 +250,12 @@ export function MarkEntry({
                     {t('preview', {
                       total: formatMarks(preview.obtainedH, locale),
                       full: formatCount(preview.fullMarks, locale),
+                      // Incomplete (a subject without parts): never a grade it did not earn.
                       grade:
-                        bandLabel(preview.letter, view.grading?.bands ?? [], locale) ??
-                        (preview.passed ? t('pass') : t('fail')),
+                        preview.status === 'INCOMPLETE'
+                          ? t('previewIncomplete')
+                          : (bandLabel(preview.letter, view.grading?.bands ?? [], locale) ??
+                            (preview.passed ? t('pass') : t('fail'))),
                     })}
                   </span>
                 )}
@@ -354,7 +365,7 @@ export function MarkEntry({
           className="ms-auto min-w-0 flex-[0_1_14rem]"
           // Not disabled while sending: a tap right after typing starts a save (the field's blur)
           // and would be lost; a submit during a save follows it.
-          disabled={!editable || invalid > 0}
+          disabled={!editable || invalid > 0 || noParts}
           onClick={() => setConfirmOpen(true)}
           data-testid="sheet-submit"
         >

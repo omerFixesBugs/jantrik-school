@@ -6,6 +6,7 @@
     "staleHint": "Marks or remarks changed after publishing. Guardians see the changes once you publish again.",
     "unlocked": "{n, plural, one {{count} mark sheet is} other {{count} mark sheets are}} not locked yet:",
     "incomplete": "{count} students have incomplete marks.",
+    "noParts": "These subjects have no marks parts yet, so they cannot be graded. Set their parts in the exam's setup:",
     "rosterWarning": "{count} students do not match the enrolments. Sync the list under Students.",
     "choicesWarning": "{count} students have no elective chosen; no 4th subject counts for them.",
     "publish": "Publish",

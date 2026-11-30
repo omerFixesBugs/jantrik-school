@@ -199,6 +199,13 @@ export class MarkSheetService {
         'The sheet is locked: correct marks with a reason instead',
       );
     }
+    // No parts, nothing to enter: a submit would be empty, and lock and publish would follow it
+    // (review of #66). The office sets the parts first (exam setup).
+    if (ctx.components.length === 0) {
+      throw apiError(422, 'SUBJECT_WITHOUT_MARKS', 'This subject has no marks parts yet', {
+        subjects: [{ examSubjectId: ctx.examSubject.id, subject: ctx.examSubject.subject }],
+      });
+    }
     if (input.baseVersion !== sheet.version) {
       throw apiError(409, 'VERSION_CONFLICT', 'Someone changed this sheet meanwhile', {
         sheet: await this.view(ctx, caller),
