@@ -118,9 +118,12 @@ Run from the repo root (see README.md for first-time setup).
 - `pnpm lint` / `pnpm typecheck` / `pnpm format:check` — must pass before a task is done
 - `pnpm db:generate` — regenerate Prisma client after schema changes
 - `pnpm db:migrate` — `prisma migrate dev` in packages/db
-- `pnpm db:seed` — templates + demo tenants (shapla-school, alo-coaching)
+- `pnpm db:seed` — templates + demo tenants (shapla-school, alo-coaching). Runs `pnpm db:prepare`
+  first (builds `@jantrik/shared`, turbo-cached, and regenerates the Prisma client), so a merge
+  never leaves it on stale builds; `pnpm --filter @jantrik/db db:seed` skips that step
 - `pnpm db:reset` — drop + re-migrate + re-seed the local `jantrik` DB only (refuses production,
-  remote hosts and any other DB name; `--dry-run` to check). Destructive: ask before running it
+  remote hosts and any other DB name; `--dry-run` to check). Runs `pnpm db:prepare` first, like
+  `db:seed`. Destructive: ask before running it
 - Database rules, RLS and the new-table checklist: docs/database.md
 - Auth, request pipeline, Db.tx / afterCommit rules for services: docs/auth.md
 - UI design system (colours, Bangla type scale, density, components): docs/design.md

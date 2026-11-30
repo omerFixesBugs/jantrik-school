@@ -2432,3 +2432,23 @@ zero-width characters, the byte order mark, the Arabic letter mark) and separato
 and English band names refuse the bidi marks, separators and the byte order mark but keep Bangla's
 joiners; merit ties with missing rolls share their place (a bug on main); the new-exam form waits
 for the grading schemes; the DIVISION report card's footer spans its two last columns.
+
+## Seeding after a merge: `pnpm db:prepare` (night run 29 Nov 2026)
+
+Decided alone (night run 29 Nov 2026), for the owner to confirm:
+
+- **The root `db:seed` and `db:reset` rebuild first, not `pnpm install`.** Both run
+  `pnpm db:prepare` (turbo builds `@jantrik/shared`, cached when nothing changed, then
+  `prisma generate`). There is no root `postinstall`: the Docker image runs `pnpm install` with
+  only the package manifests copied, so a build there would fail, and a merge without a reinstall
+  would still leave stale builds. To change: add a `postinstall` and make the Dockerfile install
+  with `--ignore-scripts`.
+- **`pnpm platform:admin` builds the db package first** (it runs `dist/`). Checked that a password
+  piped to `--password-stdin` still reaches the CLI whole. Production is unchanged: it runs
+  `node dist/cli/main.js` in the migrate image. To change: drop the `turbo run build` prefix.
+- **`db:seed` does not apply migrations.** After a merge that adds migrations, `pnpm db:deploy`
+  (or `pnpm db:reset`) is still needed before `pnpm db:seed`. To change: add `pnpm db:deploy` to
+  the root `db:seed`.
+- **The package scripts stay raw** (`pnpm --filter @jantrik/db db:seed`): the e2e setup calls it
+  after `pnpm build`. CI's backup job calls the root `pnpm db:seed`, so it now runs the prepare
+  step too (a few seconds).
