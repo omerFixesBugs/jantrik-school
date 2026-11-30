@@ -1481,6 +1481,8 @@ model AuditLog {
 
   @@index([tenantId, entity, entityId])
   @@index([tenantId, createdAt(sort: Desc)])
+  /// Log retention (X3): an entity's entries past its period, without reading the kept ones.
+  @@index([tenantId, entity, createdAt])
   @@map("audit_logs")
 }
 
