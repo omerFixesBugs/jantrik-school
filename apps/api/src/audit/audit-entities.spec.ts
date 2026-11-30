@@ -52,6 +52,37 @@ describe('every audited entity is classified for retention', () => {
     expect([...new Set(named)].filter((e) => !(e in AUDIT_ENTITIES)).sort()).toEqual([]);
   });
 
+  // Review round 2 of #70 (SF1): an entry the app reads back to decide something must outlive
+  // what it decides. A file that starts reading the audit log fails here until it is listed with
+  // the entities it reads, and each of those must be kept 7 years, not 2.
+  it('every entity the app reads back from the audit log is kept 7 years', () => {
+    const READERS: Record<string, string[]> = {
+      'admission/result-sms.service.ts': ['admission_result_sms_run'],
+      'devices/device-people-roster.ts': ['device_person', 'device_people_batch'],
+      'donations/donations.service.ts': ['donation'],
+      'exams/marks/mark-sheet.service.ts': ['exam_mark_sheet'],
+      'exams/results/result-sms.service.ts': ['exam_result_sms_run'],
+    };
+    // Not readers: the export copies every row, and the retention job only counts them.
+    const NOT_READERS = ['exports/', 'retention/'];
+    const READS =
+      /\.auditLog\.(find\w*|count|aggregate|groupBy)\(|\b(FROM|JOIN)\s+(public\.)?audit_logs\b/;
+    const reading = files
+      .filter(({ file, text }) => READS.test(text) && !NOT_READERS.some((d) => file.startsWith(d)))
+      .map(({ file }) => file)
+      .sort();
+    expect(reading).toEqual(Object.keys(READERS).sort());
+    for (const [file, entities] of Object.entries(READERS)) {
+      const text = files.find((f) => f.file === file)!.text;
+      for (const e of entities) {
+        expect(text, `${file} names ${e}`).toContain(`'${e}'`);
+        expect((AUDIT_ENTITIES as Record<string, string>)[e], `${e} (read by ${file})`).not.toBe(
+          'OTHER',
+        );
+      }
+    }
+  });
+
   it('each direct audit_logs write names a classified entity (satisfies AuditEntity)', () => {
     const direct = files
       .map(({ file, text }) => ({

@@ -272,6 +272,15 @@ describe('admission (staff): cycles and applications', () => {
       ).body as AdmissionApplicationDetail;
       expect(r.status).toBe('SHORTLISTED');
       expect(r.approvable).toBe(true);
+      // A staff decision on the application, kept as long as the results (7 years: a rejection
+      // can free a seat; log retention X3, review round 2 SF2). Its form's entries stay 2 years.
+      const entries = await audits(a.id);
+      expect(entries.map((e) => e.entity)).toEqual(['admission_application', 'admission_decision']);
+      expect(entries.at(-1)).toMatchObject({
+        action: 'UPDATE',
+        oldValues: { status: 'SUBMITTED' },
+        newValues: { status: 'SHORTLISTED' },
+      });
     });
   });
 

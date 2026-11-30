@@ -38,8 +38,12 @@ describe('log retention: the daily job', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  const created = (age: string) =>
-    `((date_trunc('milliseconds', now()) AT TIME ZONE 'UTC') - interval '${age}') AT TIME ZONE 'UTC'`;
+  /** `age` before now() on whichever calendar (UTC, Asia/Dhaka) gives the earlier time (MF1). */
+  const created = (age: string) => {
+    const on = (zone: string) =>
+      `((date_trunc('milliseconds', now()) AT TIME ZONE '${zone}') - interval '${age}') AT TIME ZONE '${zone}'`;
+    return `LEAST(${on('UTC')}, ${on('Asia/Dhaka')})`;
+  };
   const sms = async (tx: TenantTx, tenantId: string, age: string, status: Status = 'SENT') => {
     const id = randomUUID();
     await tx.$executeRawUnsafe(

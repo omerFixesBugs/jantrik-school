@@ -21,12 +21,21 @@ import { appClient, createTenant, ownerClient, randomPhone } from './helpers.js'
 // function run in ONE transaction, so now() is the same for both and each limit is tested to the
 // millisecond (created_at is timestamptz(3): `t` is now() cut to milliseconds, so a row at
 // `t - limit` is exactly at the limit or just past it, and `t - limit + 1 ms` is always inside).
+//
+// Review round 2 (MF1): a period must not end early on the institute's calendar (Asia/Dhaka) nor
+// on UTC's, so `t - limit` is the earlier of the two: the later moment a row's period ends.
 
 type Status = 'QUEUED' | 'SENT' | 'FAILED' | 'CANCELLED' | 'HELD_OVER_LIMIT' | 'EXPIRED';
 
-/** created_at of a row `age` old (an interval, counted on the UTC calendar) plus `plusMs`. */
-const AT = (age: string, plusMs = 0) =>
-  `((date_trunc('milliseconds', now()) AT TIME ZONE 'UTC') - interval '${age}') AT TIME ZONE 'UTC' + interval '${plusMs} milliseconds'`;
+/**
+ * created_at of a row `age` old plus `plusMs`: `age` before now() on whichever calendar (UTC or
+ * Asia/Dhaka) gives the earlier time, so the row's period has ended on both.
+ */
+const AT = (age: string, plusMs = 0) => {
+  const on = (zone: string) =>
+    `((date_trunc('milliseconds', now()) AT TIME ZONE '${zone}') - interval '${age}') AT TIME ZONE '${zone}'`;
+  return `(LEAST(${on('UTC')}, ${on('Asia/Dhaka')}) + interval '${plusMs} milliseconds')`;
+};
 
 describe('log retention (X-J, X-K)', () => {
   let app: PrismaClient;
@@ -198,13 +207,34 @@ describe('log retention (X-J, X-K)', () => {
         // published merit list (MF1) are results.
         const promotion3 = await audit(tx, t.id, 'promotion_run', '3 years');
         const moveUp3 = await audit(tx, t.id, 'admission_merit_move_up', '3 years');
+        // Review round 2: a staff decision on an application (SF2), and who a device still holds
+        // under an ID the app reads back from these entries (SF1).
+        const decision3 = await audit(tx, t.id, 'admission_decision', '3 years');
+        const devicePerson3 = await audit(tx, t.id, 'device_person', '3 years');
+        const deviceBatch3 = await audit(tx, t.id, 'device_people_batch', '3 years');
+        const devicePerson7 = await audit(tx, t.id, 'device_person', '7 years');
         const marksInside = await audit(tx, t.id, 'exam_mark_sheet', '7 years', 1);
         const marks7 = await audit(tx, t.id, 'exam_mark_sheet', '7 years');
         const donation8 = await audit(tx, t.id, 'donation', '8 years');
-        expect(await deleteAudit(tx)).toBe(2);
+        expect(await deleteAudit(tx)).toBe(3);
         expect(
-          (await auditLeft(tx, [fee3, promotion3, moveUp3, marksInside, marks7, donation8])).sort(),
-        ).toEqual([fee3, promotion3, moveUp3, marksInside].sort());
+          (
+            await auditLeft(tx, [
+              fee3,
+              promotion3,
+              moveUp3,
+              decision3,
+              devicePerson3,
+              deviceBatch3,
+              devicePerson7,
+              marksInside,
+              marks7,
+              donation8,
+            ])
+          ).sort(),
+        ).toEqual(
+          [fee3, promotion3, moveUp3, decision3, devicePerson3, deviceBatch3, marksInside].sort(),
+        );
       });
     });
 
@@ -216,6 +246,145 @@ describe('log retention (X-J, X-K)', () => {
         expect(await deleteAudit(tx)).toBe(1);
         expect(await auditLeft(tx, [new3, new7])).toEqual([new3]);
       });
+    });
+  });
+
+  describe('the cut-off: never early on the institute calendar or on UTC (review round 2, MF1)', () => {
+    /** Whether a row made at `made` is past `period` when the run is at `run` (retention_cut). */
+    const CASES = `
+      SELECT label, made <= retention_cut(run, period) AS deleted
+      FROM (VALUES
+        ('SMS row made 1 Mar 2026 01:00 Dhaka: run 29 Mar 2027 01:00 Dhaka',
+         interval '13 months', timestamptz '2026-03-01 01:00+06', timestamptz '2027-03-29 01:00:00.5+06'),
+        ('SMS row made 1 Mar 2026 01:00 Dhaka: run 31 Mar 2027 01:00 Dhaka',
+         interval '13 months', timestamptz '2026-03-01 01:00+06', timestamptz '2027-03-31 01:00:00.5+06'),
+        ('SMS row made 1 Mar 2026 01:00 Dhaka: 1 ms before 1 Apr 2027 01:00 Dhaka',
+         interval '13 months', timestamptz '2026-03-01 01:00+06', timestamptz '2027-04-01 00:59:59.999+06'),
+        ('SMS row made 1 Mar 2026 01:00 Dhaka: run 1 Apr 2027 01:00 Dhaka',
+         interval '13 months', timestamptz '2026-03-01 01:00+06', timestamptz '2027-04-01 01:00+06'),
+        ('audit entry made 1 Mar 2026 00:30 Dhaka: run 29 Feb 2028 01:00 Dhaka',
+         interval '2 years', timestamptz '2026-03-01 00:30+06', timestamptz '2028-02-29 01:00:00.5+06'),
+        ('audit entry made 1 Mar 2026 00:30 Dhaka: run 1 Mar 2028 01:00 Dhaka',
+         interval '2 years', timestamptz '2026-03-01 00:30+06', timestamptz '2028-03-01 01:00:00.5+06'),
+        ('money entry made 1 Mar 2025 00:30 Dhaka: run 29 Feb 2032 01:00 Dhaka',
+         interval '7 years', timestamptz '2025-03-01 00:30+06', timestamptz '2032-02-29 01:00:00.5+06'),
+        ('money entry made 1 Mar 2025 00:30 Dhaka: run 1 Mar 2032 01:00 Dhaka',
+         interval '7 years', timestamptz '2025-03-01 00:30+06', timestamptz '2032-03-01 01:00:00.5+06'),
+        ('SMS row made 30 Jan 2026 20:00 UTC: run 28 Feb 2027 19:00 UTC',
+         interval '13 months', timestamptz '2026-01-30 20:00Z', timestamptz '2027-02-28 19:00Z'),
+        ('SMS row made 30 Jan 2026 20:00 UTC: run 1 Mar 2027 19:00 UTC',
+         interval '13 months', timestamptz '2026-01-30 20:00Z', timestamptz '2027-03-01 19:00Z'),
+        ('SMS text made 1 Mar 2026 01:00 Dhaka: 1 ms before 90 days',
+         interval '90 days', timestamptz '2026-03-01 01:00+06', timestamptz '2026-05-30 00:59:59.999+06'),
+        ('SMS text made 1 Mar 2026 01:00 Dhaka: 90 days',
+         interval '90 days', timestamptz '2026-03-01 01:00+06', timestamptz '2026-05-30 01:00+06')
+      ) AS c(label, period, made, run)`;
+
+    it('the reviewer’s cases: kept until the period ends on both calendars', async () => {
+      const rows = await app.$queryRawUnsafe<{ label: string; deleted: boolean }[]>(CASES);
+      expect(rows.map((r) => [r.label, r.deleted])).toEqual([
+        // Before: deleted 3 days early (UTC: 28 Feb + 13 months is 28 Mar).
+        ['SMS row made 1 Mar 2026 01:00 Dhaka: run 29 Mar 2027 01:00 Dhaka', false],
+        ['SMS row made 1 Mar 2026 01:00 Dhaka: run 31 Mar 2027 01:00 Dhaka', false],
+        ['SMS row made 1 Mar 2026 01:00 Dhaka: 1 ms before 1 Apr 2027 01:00 Dhaka', false],
+        ['SMS row made 1 Mar 2026 01:00 Dhaka: run 1 Apr 2027 01:00 Dhaka', true],
+        // Before: deleted a day early (UTC: 28 Feb 2026 + 2 years is 29 Feb 2028 in Dhaka).
+        ['audit entry made 1 Mar 2026 00:30 Dhaka: run 29 Feb 2028 01:00 Dhaka', false],
+        ['audit entry made 1 Mar 2026 00:30 Dhaka: run 1 Mar 2028 01:00 Dhaka', true],
+        ['money entry made 1 Mar 2025 00:30 Dhaka: run 29 Feb 2032 01:00 Dhaka', false],
+        ['money entry made 1 Mar 2025 00:30 Dhaka: run 1 Mar 2032 01:00 Dhaka', true],
+        // Dhaka's calendar alone would be early here (31 Jan 02:00 Dhaka + 13 months is 28 Feb).
+        ['SMS row made 30 Jan 2026 20:00 UTC: run 28 Feb 2027 19:00 UTC', false],
+        ['SMS row made 30 Jan 2026 20:00 UTC: run 1 Mar 2027 19:00 UTC', true],
+        ['SMS text made 1 Mar 2026 01:00 Dhaka: 1 ms before 90 days', false],
+        ['SMS text made 1 Mar 2026 01:00 Dhaka: 90 days', true],
+      ]);
+    });
+
+    it('over four years of times made: never before the period ends on either calendar, at most 2 days after it in Dhaka', async () => {
+      // A row made every 97 minutes (every time of day, every month end, the leap years 2028
+      // and the 2 and 7 years after) and each period: still kept 1 ms before its period ends on
+      // the calendar where it ends last, and gone 2 days after it ends in Dhaka.
+      const rows = await app.$queryRaw<
+        { period: string; rows: number; early: number; late: number }[]
+      >`
+        SELECT p.period::text AS period, count(*)::int AS rows,
+               count(*) FILTER (WHERE made <= retention_cut(e.last_end - interval '1 millisecond', p.period))::int AS early,
+               count(*) FILTER (WHERE made > retention_cut(e.dhaka_end + interval '2 days', p.period))::int AS late
+        FROM (VALUES (interval '90 days'), (interval '13 months'), (interval '2 years'),
+                     (interval '7 years')) AS p(period)
+        CROSS JOIN generate_series(timestamptz '2025-01-01 00:00Z', timestamptz '2028-12-31 23:00Z',
+                                   interval '97 minutes') AS made
+        CROSS JOIN LATERAL (
+          SELECT ((made AT TIME ZONE 'Asia/Dhaka') + p.period) AT TIME ZONE 'Asia/Dhaka' AS dhaka_end,
+                 GREATEST(((made AT TIME ZONE 'UTC') + p.period) AT TIME ZONE 'UTC',
+                          ((made AT TIME ZONE 'Asia/Dhaka') + p.period) AT TIME ZONE 'Asia/Dhaka') AS last_end
+        ) AS e
+        GROUP BY p.period ORDER BY min(made + p.period)`;
+      expect(rows.map((r) => ({ ...r, rows: r.rows > 20_000 }))).toEqual(
+        ['90 days', '1 year 1 mon', '2 years', '7 years'].map((period) => ({
+          period,
+          rows: true,
+          early: 0,
+          late: 0,
+        })),
+      );
+    });
+
+    it('the three functions and the three restrictive policies take it from retention_cut(now(), …)', async () => {
+      const fns = await owner.$queryRaw<{ fn: string; periods: string[]; zones: number }[]>`
+        SELECT p.proname::text AS fn,
+               ARRAY(SELECT m[1] FROM regexp_matches(
+                 p.prosrc, 'retention_cut\\(now\\(\\), interval ''([^'']+)''\\)', 'g') AS m) AS periods,
+               (SELECT count(*)::int FROM regexp_matches(p.prosrc, 'AT TIME ZONE', 'gi')) AS zones
+        FROM pg_proc p
+        WHERE p.pronamespace = 'public'::regnamespace
+          AND p.proname IN ('retention_sms_redact', 'retention_sms_delete', 'retention_audit_delete')
+        ORDER BY 1`;
+      expect(fns).toEqual([
+        { fn: 'retention_audit_delete', periods: ['7 years', '2 years'], zones: 0 },
+        { fn: 'retention_sms_delete', periods: ['13 months'], zones: 0 },
+        { fn: 'retention_sms_redact', periods: ['90 days'], zones: 0 },
+      ]);
+      const policies = await owner.$queryRaw<{ policy: string; expr: string }[]>`
+        SELECT c.relname || '.' || p.polname AS policy, pg_get_expr(p.polqual, p.polrelid) AS expr
+        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+        WHERE p.polname IN ('retention_redact_only', 'retention_delete_only')
+        ORDER BY 1`;
+      expect(policies.map((p) => p.policy)).toEqual([
+        'audit_logs.retention_delete_only',
+        'sms_logs.retention_delete_only',
+        'sms_logs.retention_redact_only',
+      ]);
+      for (const p of policies) {
+        expect(p.expr, p.policy).toMatch(/created_at <= (public\.)?retention_cut\(now\(\), /);
+        expect(p.expr, p.policy).not.toMatch(/AT TIME ZONE|timezone\(/i);
+      }
+    });
+  });
+
+  it('does nothing for a deleted institute, even signed in its context (review round 2, nit 1)', async () => {
+    const t = await createTenant(app);
+    const ids = await withTenant(app, t.id, async (tx) => ({
+      text: await sms(tx, t.id, 'old text', '100 days'),
+      row: await sms(tx, t.id, 'old row', '14 months'),
+      entry: await audit(tx, t.id, 'student', '3 years'),
+    }));
+    // The purge (X2b) owns a deleted institute's rows.
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenant.update({ where: { id: t.id }, data: { status: 'DELETED' } }),
+    );
+    expect(
+      await withTenant(app, t.id, async (tx) => [
+        await deleteSms(tx),
+        await redact(tx),
+        await deleteAudit(tx),
+      ]),
+    ).toEqual([0, 0, 0]);
+    await withTenant(app, t.id, async (tx) => {
+      expect(await bodies(tx, [ids.text])).toEqual(['Rafi was absent (old text)']);
+      expect(await smsLeft(tx, [ids.row])).toEqual([ids.row]);
+      expect(await auditLeft(tx, [ids.entry])).toEqual([ids.entry]);
     });
   });
 
@@ -530,8 +699,22 @@ describe('log retention (X-J, X-K)', () => {
       const classOf = (e: string) => (AUDIT_ENTITIES as Record<string, string>)[e];
       expect(classOf('admission_merit_move_up')).toBe('MONEY_MARKS');
       expect(classOf('promotion_run')).toBe('MONEY_MARKS');
+      // Review round 2 (SF2): a staff decision on an application (it can free a seat).
+      expect(classOf('admission_decision')).toBe('MONEY_MARKS');
       // An application's own entries (its form: the applicant's personal data) stay 2 years.
       expect(classOf('admission_application')).toBe('OTHER');
+    });
+
+    it('the entries the app reads back are kept 7 years (review round 2, SF1)', async () => {
+      // Who a device still holds under an ID nobody holds is read from these.
+      for (const e of ['device_person', 'device_people_batch']) {
+        expect((AUDIT_ENTITIES as Record<string, string>)[e], e).toBe('READ_BY_APP');
+        expect(AUDIT_TWO_YEAR_ENTITIES, e).not.toContain(e);
+      }
+      const [row] = await app.$queryRaw<{ list: string[] }[]>`
+        SELECT audit_two_year_entities() AS list`;
+      expect(row!.list).not.toContain('device_person');
+      expect(row!.list).not.toContain('device_people_batch');
     });
 
     it('every entity a database function writes to the audit log is classified', async () => {
