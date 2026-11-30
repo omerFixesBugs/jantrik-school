@@ -446,7 +446,8 @@ function admitCard(lang: Lang): DocumentPresetDef {
       text(
         'name',
         [110, 420, 1630, 70],
-        [w.name, f(lang, 'student.name')],
+        // The name in the card's language, else the other one (the old card's fallback).
+        [w.name, 'student.name'],
         t({ weight: 600, size: 115 }),
       ),
       ...pair(

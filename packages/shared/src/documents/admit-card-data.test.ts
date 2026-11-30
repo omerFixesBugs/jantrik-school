@@ -142,6 +142,17 @@ describe('admitCardData', () => {
     expect(fieldText('document.serial', data, 'bn', 'ADMIT_CARD')).toBe('');
   });
 
+  it('student.name: the name in the template’s language, else the other one (as the old card)', () => {
+    expect(fieldText('student.name', data, 'bn', 'ADMIT_CARD')).toBe('আরিফ হোসেন');
+    expect(fieldText('student.name', data, 'en', 'ADMIT_CARD')).toBe('Arif Hossain');
+    const latinOnly = admitCardData(
+      { exam, common },
+      { ...card, student: { ...card.student, nameBn: null } },
+    );
+    expect(fieldText('student.name', latinOnly, 'bn', 'ADMIT_CARD')).toBe('Arif Hossain');
+    expect(fieldText('student.name_bn', latinOnly, 'bn', 'ADMIT_CARD')).toBe('');
+  });
+
   it('a card without a seat prints no seat', () => {
     const unseated = admitCardData({ exam, common }, { ...card, seat: null, routine: [] });
     expect(unseated.seat).toBeNull();

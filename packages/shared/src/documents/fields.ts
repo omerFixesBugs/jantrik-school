@@ -200,6 +200,19 @@ const FIELD_DEFS = {
     format: 'text',
     read: (d) => d.student.nameEn,
   },
+  /**
+   * The name in the template's language, else the other one (sprint 1 P9b): a coaching centre's
+   * students may have only one, and the admit card always showed whichever there was.
+   */
+  'student.name': {
+    group: 'student',
+    kinds: 'all',
+    format: 'text',
+    read: (d, locale) =>
+      locale === 'bn'
+        ? (d.student.nameBn ?? d.student.nameEn)
+        : (d.student.nameEn ?? d.student.nameBn),
+  },
   'student.father_name_bn': {
     group: 'student',
     kinds: 'all',
