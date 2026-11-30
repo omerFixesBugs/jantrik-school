@@ -1,7 +1,7 @@
 import { BullModule, InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Module, type OnModuleInit } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
-import { DROPPED_QUEUES, EXIT_SWEEP_JOB, EXITS_QUEUE } from './exit-queues.js';
+import { EXIT_SWEEP_JOB, EXITS_QUEUE } from './exit-queues.js';
 import { InstituteExitService } from './institute-exit.service.js';
 
 /** The daily sweep: institutes whose exit's access has ended become read-only (docs/exit.md). */
@@ -30,12 +30,12 @@ export class ExitsProcessor extends WorkerHost implements OnModuleInit {
 
 /**
  * An institute's exit (docs/exit.md → The exit lifecycle, Read-only): the move to read-only and
- * its daily sweep. Registers every queue it drops jobs from (BullModule shares them by name).
+ * its daily sweep. The queues it drops jobs from are their own modules' (found by name through
+ * ModuleRef, never registered again here: a second Queue of a name would be another instance,
+ * not the one its module adds to).
  */
 @Module({
-  imports: [
-    BullModule.registerQueue(...[...DROPPED_QUEUES, EXITS_QUEUE].map((name) => ({ name }))),
-  ],
+  imports: [BullModule.registerQueue({ name: EXITS_QUEUE })],
   providers: [InstituteExitService, ExitsProcessor],
   exports: [InstituteExitService],
 })

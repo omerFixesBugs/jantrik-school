@@ -35,4 +35,10 @@ describe('the queues dropped at read-only', () => {
     expect([...new Set(names)].sort()).toEqual([...DROPPED_QUEUES, ...KEPT_QUEUES].sort());
     expect(KEPT_QUEUES).toEqual(['institute-exports', 'institute-exits']);
   });
+
+  it("registers no other module's queue again (a second Queue of a name is another instance)", () => {
+    const text = readFileSync(path.join(SRC, 'exits', 'exits.module.ts'), 'utf8');
+    const registered = [...text.matchAll(/registerQueue\(([^)]*)\)/g)].map((m) => m[1]!.trim());
+    expect(registered).toEqual(['{ name: EXITS_QUEUE }']);
+  });
 });
