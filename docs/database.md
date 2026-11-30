@@ -221,7 +221,9 @@ enter any institute. Those two settings mean nothing now.
     runtime login has TEMP.
   - **Session settings** (`SET` without `LOCAL`): `app.context` (withContext sets its own
     value, transaction-local, for every transaction, an empty one when it has no context, so a
-    stored value is never used), `search_path` (only the owner may create objects in `public`
+    stored value is never used), `default_transaction_isolation` (every transaction states READ
+    COMMITTED itself, MD-31: only later statements outside a transaction follow a stored value;
+    Querying → The isolation level), `search_path` (only the owner may create objects in `public`
     and nobody in `pg_temp`, so nothing can be shadowed), `statement_timeout`, `TimeZone`,
     `client_encoding`, `synchronous_commit`, `work_mem` and the like: later requests on that
     connection may fail, be slow or format dates in another zone. Denial of service and wrong
@@ -1143,7 +1145,8 @@ cancelled_unheld`, so a month a seat's end cancelled is made again when a seat h
 - **Under REPEATABLE READ** (`20261129140500`, round 1): a new seat writes its room's row and a new
   membership its plan's (so a concurrent closing, capacity cut or seat fails with a serialization
   error), and the per-student rules refuse to run below READ COMMITTED's guarantees (SQLSTATE
-  40001 at any other level). The advisory keys name the institute. A meal plan closes only when
+  40001 at any other level). The app's transactions are READ COMMITTED whatever the database's
+  default (MD-31, Querying → The isolation level); these stay as defence in depth. The advisory keys name the institute. A meal plan closes only when
   nobody is on it from today on (`MEAL_PLAN_IN_USE`); an ended row is not ended again on the same
   day (`BOARDING_ALREADY_ENDED`).
 - **The paid-due guard** (same migration): deferred constraint triggers on `boarding_allotments` and
@@ -1188,8 +1191,9 @@ cancelled_unheld`, so a month a seat's end cancelled is made again when a seat h
   and nothing else (policy `platform_fail_stale`: only a row QUEUED for 6 hours or RUNNING for 35
   minutes, only to `FAILED`/`STALE` with `finished_at` now). Audited in both logs. At most three
   tries a day, as for the owner.
-- **One snapshot:** `TxOptions.isolationLevel` lets the export's job read every table in one
-  REPEATABLE READ transaction (read-only, `TenantJobRunner.run(…, { snapshot: true })`).
+- **One snapshot:** `TxOptions.snapshot` lets the export's job read every table in one
+  REPEATABLE READ transaction (read-only, `TenantJobRunner.run(…, { snapshot: true })`), the only
+  transaction of the app that is not READ COMMITTED (Querying → The isolation level, MD-31).
 - Tests: `exit-classification.test.ts`, `exports-rls.test.ts`, the table list in
   `schema-safety.test.ts`.
 
@@ -1241,6 +1245,67 @@ You still pass `tenantId` in `data` when you create rows. RLS rejects the write 
 match the context.
 
 Without either helper, queries run with no tenant and return nothing. That is intended.
+
+### The isolation level: READ COMMITTED, pinned (MD-31)
+
+Several money paths take a lock and then read: a fund's balance after its row lock (donations,
+MD-27), "is this TrxID used" after the TrxID's advisory lock (fees and donations, MD-26, MD26-e),
+a student's seat or meal plan after the room's or plan's row (boarding, MB-24). That is right only
+at READ COMMITTED, where each statement sees what committed before it. At REPEATABLE READ or
+SERIALIZABLE the snapshot is taken at the transaction's first statement, so the read after the
+lock misses what committed during the wait. Postgres' default is READ COMMITTED, but
+`default_transaction_isolation` set on the server, the database, a role or a session would have
+silently changed every transaction. So the level is never left to it
+(`packages/db/src/tenancy/isolation.ts`):
+
+- **Every context transaction states it.** `withContext` (so `withTenant`, `tenantClient`, the
+  request transaction of `TenantContextInterceptor` and `RequestTransaction.run`,
+  `TenantJobRunner`, the public admission, payment-signal and verification routes, and the login
+  steps) and `withPlatformSession` give Prisma `isolationLevel: 'ReadCommitted'`. Prisma's pg
+  adapter sends `BEGIN`, then `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`, before the
+  callback runs, so before the context is signed. Cost: one round trip per transaction.
+- **And reads it back.** The round trip that signs the context (or sets the empty one, or the
+  platform session) also reads `transaction_isolation` and `transaction_read_only`; any other
+  level is refused before `fn` runs, so a Prisma or driver change that stopped sending the level
+  fails closed.
+- **Every bare `$transaction`** of a client `createPrismaClient` makes also states READ COMMITTED
+  (the client's `transactionOptions`): the refresh-token lookup, the SMS rate read, the health
+  check, the platform CLI and the seeds.
+- **Every connection starts at READ COMMITTED:** `createPrismaClient` sends
+  `-c default_transaction_isolation=read\ committed` as the connection's start-up `options` (after
+  the URL's own `options` or `PGOPTIONS`, which it keeps). A start-up option wins over the
+  server's, the database's and the role's setting, so statements outside any transaction run
+  READ COMMITTED too: the device receiver's `ingest_*` calls (which lock a device row and read
+  after it), the logins' lookups, the start-up checks. A connection pooler in front of Postgres
+  would have to pass `options` through (PgBouncer does not by default).
+- **The one exception** is the institute export's snapshot (X1-d, [exit.md](exit.md)):
+  `withContext(…, { snapshot: true })`, used only through the job runner's
+  `TenantJobRunner.run(…, { snapshot: true })`, is REPEATABLE READ and read-only from its first
+  statement (`SET TRANSACTION READ ONLY` before the context is signed), and both are read back. It
+  sees one moment and writes nothing.
+- **Nothing else can be asked for.** `TxOptions` has no `isolationLevel`; `withContext` refuses
+  one (whatever its value), any option but `timeout`, `maxWait` and `snapshot`, and a `snapshot`
+  that is not true or false, with a TypeError before a transaction opens. `withPlatformSession`
+  takes no `snapshot`. A code scan (`read-committed.test.ts`) refuses `isolationLevel`,
+  `SET TRANSACTION ISOLATION LEVEL`, session or database defaults and a hand-written `BEGIN` or
+  `START TRANSACTION` anywhere in `apps/api/src` and `packages/db/src` but `isolation.ts` and
+  `client.ts`. Reading the level (`current_setting('transaction_isolation')`) is fine.
+- **What it does not cover:** a `SET` of the session's default (what an SQL injection could leave
+  on a pooled connection, The request context above) still changes it for later statements outside
+  a transaction on that connection: single statements, and the receiver, whose own pool runs no
+  SQL built from a request (fixed function calls with parameters). Every transaction states its
+  own level, so none of them follows it.
+- **The per-path guards stay, as defence in depth:** fund locks are writes (MD-27), the fees
+  TrxID check refuses any other level (409 `TRANSACTION_ISOLATION`, MD26-e), the boarding seat
+  and membership triggers refuse it (40001, MB-24) and write the room's or plan's row. They now
+  matter only for a transaction opened some other way (a hand-written one, another client, a
+  future caller); their tests open one at REPEATABLE READ directly (`withTenantAt` in
+  `packages/db/test/helpers.ts`), and the TrxID checks are tested inside the export's snapshot.
+- Tests: `read-committed.test.ts` (a login whose stored default is REPEATABLE READ, a session left
+  at REPEATABLE READ or SERIALIZABLE, the snapshot, the refusals, the read-back, the scan),
+  `client-options.test.ts` (the start-up option), the TrxID checks in `donations.e2e-spec.ts` and
+  `fees-donation-trxid.e2e-spec.ts`, the export job's levels in
+  `institute-export-review.e2e-spec.ts`.
 
 ## Other conventions
 

@@ -130,8 +130,10 @@ database also refuses:
   letters (the Hangul fillers, the blank Braille pattern), or nothing but spaces and punctuation.
 
 Every lock that guards a balance is a **write** of the fund's row (a payment out, a transfer, a
-void; the triggers do the same), so a transaction left at REPEATABLE READ or SERIALIZABLE fails to
-serialize (409 `BUSY`) instead of reading an old balance. A donation only takes its fund FOR SHARE
+void; the triggers do the same), so a transaction at REPEATABLE READ or SERIALIZABLE fails to
+serialize (409 `BUSY`) instead of reading an old balance. The API's own transactions are READ
+COMMITTED whatever the database's default (MD-31, [database.md](database.md) → Querying → The
+isolation level); the write stays as defence in depth. A donation only takes its fund FOR SHARE
 (it never lowers a balance).
 
 **NOT VALID CHECKs** (`20261129130400`, `20261129130600`): PostgreSQL checks them on every new or
@@ -175,7 +177,8 @@ them; nothing else writes these tables):
 1. the request id's advisory lock (`donations-req:<tenant>:<id>`), for writes;
 2. for a bKash/Nagad donation, the fees module's per-TrxID advisory lock
    (`fees-trx:<tenant>:<method>:<TrxID>`, through `FeeTrxIds`, which refuses to run outside READ
-   COMMITTED: 409 `TRANSACTION_ISOLATION`; MD-31). The fees module takes the same lock before it
+   COMMITTED: 409 `TRANSACTION_ISOLATION`, defence in depth since the API's transactions are
+   pinned there, MD-31). The fees module takes the same lock before it
    asks `DonationTrxIds` (MD-26). A donation's void takes no TrxID lock: until it commits, a fee
    of that TrxID is refused (the safe side);
 3. the fund rows, in ascending id order: **written** (`updated_at = updated_at`) by a payment out,

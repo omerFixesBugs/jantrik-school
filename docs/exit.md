@@ -49,6 +49,16 @@ access and the permanent delete) and X3 (retention limits for the SMS and audit 
 })`): RLS limits every statement to that institute, each statement also names it
   (`tenant_id = app_current_tenant_id()`), the whole export is one moment's state, and the
   database refuses any write in it. The transaction's limit is 30 minutes (FAILED `TIMEOUT`).
+- **This snapshot is the only transaction of the app that is not READ COMMITTED** (MD-31,
+  [database.md](database.md) → Querying → The isolation level).
+  `withContext(…, { snapshot: true })` makes it REPEATABLE READ and read-only
+  (`SET TRANSACTION READ ONLY` before the context is signed) and reads both back before the job's
+  code runs. No other level can be asked for:
+  `withContext` takes no `isolationLevel`, so the snapshot can be neither writable nor
+  SERIALIZABLE, and every other request and job transaction is READ COMMITTED. The money paths
+  that lock and then read refuse to run in it anyway (the fees TrxID check: 409
+  `TRANSACTION_ISOLATION`; a boarding seat: 40001). The export writes nothing in it; its own lock
+  is taken only in the READ COMMITTED steps around it (the claim, and READY).
 - Tables are read in primary-key order through a cursor, 1 000 rows at a time, and written
   straight into a streamed ZIP (fflate) and on through the encryptor to
   `<EXPORT_DIR>/<institute>/<export>.jxe.part`: never the whole file, nor a whole table, in

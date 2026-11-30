@@ -344,11 +344,19 @@ RolesGuard                @Roles(...)        → current roles from Redis (tenan
 ModuleGuard               @RequireModule(…)  → enabled modules from Redis (tenant:{tid}:modules)
 TenantContextInterceptor  withContext({ tenantId: tid, userId: sub }) around the handler, signed (P1-J8)
                           (RequestTransaction.run; @OwnTransaction routes call it themselves):
+                            - READ COMMITTED, whatever the database's default (MD-31)
                             - re-checks tenant ACTIVE/TRIAL + active membership (immediate suspension)
                             - handler runs inside the transaction (services use Db.tx)
                             - error → rollback;  success → commit → afterCommit callbacks
 ```
 
+- **The transaction is READ COMMITTED** (MD-31, [database.md](database.md) → Querying → The
+  isolation level): stated as its first statement, before the context is signed, and read back
+  in the signing round trip, so a database, role or session default of REPEATABLE READ or
+  SERIALIZABLE never reaches a request. The money paths that lock and then read (fund balances,
+  the TrxID checks, boarding seats) depend on it, and keep their own guards as defence in depth.
+  A service cannot choose another level: `Db.tx` is the request's transaction, and `withContext`
+  takes no `isolationLevel`.
 - **Role and module changes apply on the next request.** Change them through
   `TenantAccessService` (`setMemberRoles`, `setModuleEnabled`), or call
   `invalidateRolesAfterCommit` after writing memberships directly. The 5-minute TTL is only a
@@ -422,8 +430,12 @@ newValues })`**. It uses the request transaction (the audit row commits or rolls
 
 A queue worker has no request. Wrap its work in **`TenantJobRunner.run(tenantId, fn)`**
 (`apps/api/src/tenancy`). It opens one RLS transaction for that tenant (with no user), so `Db.tx`
-and `afterCommit` work exactly as in a request. The tenant id must come from a job we enqueued
-ourselves, never from user input.
+and `afterCommit` work exactly as in a request, READ COMMITTED as a request's (MD-31). The tenant
+id must come from a job we enqueued ourselves, never from user input.
+
+- `{ snapshot: true }` is the one other level: one read-only REPEATABLE READ transaction, for the
+  full export only ([exit.md](exit.md)). Nothing that writes, or locks and then reads, may use it
+  (the database refuses every write in it; the fees TrxID check refuses to run in it).
 
 - Inside a job, `RequestContext.requireTenantId()` returns the job's tenant. Without an actor
   (the nightly fee dues run), `AuditService.record` writes `actor_user_id = NULL`; outside any

@@ -164,9 +164,7 @@ describe('MD-31: READ COMMITTED pinned', () => {
             await withContext(client, { tenantId: s.tenantId, userId: s.userId }, levelOf),
           ).toEqual(READ_COMMITTED);
           expect(await withContext(client, {}, levelOf)).toEqual(READ_COMMITTED);
-          expect(await withPlatformSession(client, PLATFORM_HASH, levelOf)).toEqual(
-            READ_COMMITTED,
-          );
+          expect(await withPlatformSession(client, PLATFORM_HASH, levelOf)).toEqual(READ_COMMITTED);
           expect(await client.$transaction(levelOf)).toEqual(READ_COMMITTED);
           expect(await withTenant(client, s.tenantId, levelOf, { snapshot: true })).toEqual(
             SNAPSHOT,
@@ -363,7 +361,7 @@ describe('MD-31: no other code chooses an isolation level', () => {
       "await prisma.$transaction(fn, { isolationLevel: 'Serializable' });",
       'await tx.$executeRaw`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`;',
       "await c.$executeRawUnsafe('SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL X');",
-      "await tx.$executeRawUnsafe(\"SET default_transaction_isolation = 'serializable'\");",
+      'await tx.$executeRawUnsafe("SET default_transaction_isolation = \'serializable\'");',
       "await tx.$executeRawUnsafe('SET transaction_isolation = 1');",
       "await tx.$queryRaw`SELECT set_config('transaction_isolation', 'serializable', true)`;",
       "await client.query('BEGIN');",

@@ -238,8 +238,10 @@ Nov 2026; [donations.md](donations.md)), with the same 409 `TRX_ID_USED`:
 - **Live:** a voided donation frees its TrxID. The DONATIONS module being off changes nothing: the
   donations, and their money, still exist.
 - **READ COMMITTED only:** the check reads after the lock, so every fees path that takes a TrxID
-  refuses any other isolation level (409 `TRANSACTION_ISOLATION`; MD-27, MD-31). The API's
-  requests and jobs run READ COMMITTED.
+  refuses any other isolation level (409 `TRANSACTION_ISOLATION`; MD-27, MD26-e). The API's
+  requests and jobs run READ COMMITTED, pinned whatever the database's default (MD-31,
+  [database.md](database.md) → Querying → The isolation level), so the refusal is defence in
+  depth; the only other transaction, the export's read-only snapshot, takes no TrxID.
 
 Tests: `apps/api/test/fees-donation-trxid.e2e-spec.ts` (and the gateway's in
 `payments-review.e2e-spec.ts`).
