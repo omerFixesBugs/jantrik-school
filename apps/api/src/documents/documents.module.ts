@@ -12,7 +12,6 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import type { ModuleKey } from '@jantrik/db';
 import {
   createTemplateSchema,
   documentPhotosSchema,
@@ -35,15 +34,18 @@ import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { InstituteProfileModule } from '../institute/institute-profile.module.js';
 import { DocumentDataService } from './document-data.service.js';
+import { documentCodesProvider } from './document-codes.js';
+import { DOCUMENTS_MODULE } from './documents.constants.js';
+import { IdCardIssueService } from './id-card-issue.service.js';
+import { IssuedDocumentsService } from './issued-documents.service.js';
+import { DocumentVerifyController } from './public/verify.controller.js';
+import { DocumentVerifyService } from './public/verify.service.js';
+import { DocumentRegisterController } from './register.controller.js';
 import { IdCardsService } from './id-cards.service.js';
 import { DocumentPhotos } from './photos.js';
 import { TemplatesService } from './templates.service.js';
 
-/**
- * The module every documents route belongs to (S3: documents sit under CORE). Sprint 2's
- * DOCUMENTS key (M0/M-3) is a change here only.
- */
-export const DOCUMENTS_MODULE: ModuleKey = 'CORE';
+export { DOCUMENTS_MODULE } from './documents.constants.js';
 
 class CreateTemplateDto extends zodDto(createTemplateSchema) {}
 class SaveTemplateDto extends zodDto(saveTemplateSchema) {}
@@ -159,11 +161,25 @@ export class DocumentPrintController {
   }
 }
 
-/** Documents: templates, presets, print data (sprint 1 P8). */
+/** Documents: templates, presets, print data (sprint 1 P8); the register and verification (P9a). */
 @Module({
   imports: [InstituteProfileModule],
-  controllers: [DocumentTemplatesController, DocumentPrintController],
-  providers: [TemplatesService, DocumentDataService, IdCardsService, DocumentPhotos],
-  exports: [TemplatesService, DocumentDataService],
+  controllers: [
+    DocumentTemplatesController,
+    DocumentPrintController,
+    DocumentRegisterController,
+    DocumentVerifyController,
+  ],
+  providers: [
+    TemplatesService,
+    DocumentDataService,
+    IdCardsService,
+    DocumentPhotos,
+    documentCodesProvider,
+    IssuedDocumentsService,
+    IdCardIssueService,
+    DocumentVerifyService,
+  ],
+  exports: [TemplatesService, DocumentDataService, IssuedDocumentsService],
 })
 export class DocumentsModule {}

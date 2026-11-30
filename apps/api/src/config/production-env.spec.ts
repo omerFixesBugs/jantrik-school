@@ -28,6 +28,7 @@ const api = {
   OTP_PEPPER: 'w3Zp'.repeat(10),
   PLATFORM_TOTP_KEY: 'e5Rt'.repeat(10),
   PAYMENT_CREDENTIALS_KEY: 'n8Wq'.repeat(10),
+  DOCUMENT_CODE_KEY: 'v4Dk'.repeat(10),
   TURNSTILE_SECRET_KEY: '0x4AAAAAAAexampleRealSecretKeyXYZ',
   WEB_PUBLIC_URL: 'https://app.jantrik.com.bd',
   SMS_PROVIDER: 'none',
@@ -363,6 +364,84 @@ describe('production env: the API and the worker', () => {
     expect(apiError({ ...api, PLATFORM_TOTP_KEY: undefined })).toMatch(/PLATFORM_TOTP_KEY/);
     for (const INGEST_PUBLIC_HOST of [undefined, 'localhost', '0.0.0.0']) {
       expect(apiError({ ...api, INGEST_PUBLIC_HOST })).toMatch(/INGEST_PUBLIC_HOST/);
+    }
+  });
+});
+
+describe('production env: document verification codes (sprint 1 P9a)', () => {
+  it('requires DOCUMENT_CODE_KEY in production: at least 32 characters (P9-S)', () => {
+    expect(apiError({ ...api, DOCUMENT_CODE_KEY: undefined })).toContain(
+      'DOCUMENT_CODE_KEY is required in production',
+    );
+    expect(apiError({ ...api, DOCUMENT_CODE_KEY: 'k'.repeat(31) })).toMatch(
+      /DOCUMENT_CODE_KEY must be at least 32 characters/,
+    );
+    expect(apiError({ ...api, DOCUMENT_CODE_KEY: 'k'.repeat(32) })).toBe('');
+  });
+
+  it('refuses an example key and one equal to another secret', () => {
+    for (const value of [
+      'CHANGE_ME_openssl_rand_base64_48',
+      envFile('deploy/.env.prod.example')['DOCUMENT_CODE_KEY']!,
+    ]) {
+      expect(apiError({ ...api, DOCUMENT_CODE_KEY: value })).toContain(
+        'DOCUMENT_CODE_KEY is an example value',
+      );
+    }
+    for (const other of [
+      'JWT_ACCESS_SECRET',
+      'OTP_PEPPER',
+      'PLATFORM_TOTP_KEY',
+      'PAYMENT_CREDENTIALS_KEY',
+    ] as const) {
+      expect(apiError({ ...api, DOCUMENT_CODE_KEY: api[other] })).toContain(
+        `DOCUMENT_CODE_KEY must differ from ${other}`,
+      );
+    }
+  });
+
+  it('requires WEB_PUBLIC_URL to be an https origin: it is printed on every QR (review of #56, 2)', () => {
+    for (const url of [
+      'http://app.jantrik.com.bd',
+      'http://203.0.113.10:3000',
+      'https://app.jantrik.com.bd/some/path?x=',
+      'https://app.jantrik.com.bd/?x=1',
+      'https://app.jantrik.com.bd/#v',
+      'https://user:pw@app.jantrik.com.bd',
+      'https://localhost:3000',
+      'ftp://app.jantrik.com.bd',
+    ]) {
+      expect(apiError({ ...api, WEB_PUBLIC_URL: url }), url).toMatch(/WEB_PUBLIC_URL/);
+    }
+    expect(apiError({ ...api, WEB_PUBLIC_URL: 'https://app.jantrik.com.bd' })).toBe('');
+    expect(apiError({ ...api, WEB_PUBLIC_URL: 'https://app.jantrik.com.bd/' })).toBe('');
+  });
+
+  it('never gives the key to the device receiver, and the production compose passes it to the API', () => {
+    expect(API_ONLY_SECRETS).toContain('DOCUMENT_CODE_KEY');
+    const compose = readFileSync(
+      path.resolve(import.meta.dirname, '../../../../deploy/docker-compose.prod.yml'),
+      'utf8',
+    );
+    expect(compose).toContain('DOCUMENT_CODE_KEY: ${DOCUMENT_CODE_KEY:?}');
+  });
+
+  it('development and tests need no key; the limits have their defaults', () => {
+    const dev = {
+      DATABASE_URL: 'postgresql://jantrik_app:x@localhost:5432/jantrik',
+      DATABASE_PLATFORM_URL: 'postgresql://jantrik_platform_app:x@localhost:5432/jantrik',
+      DATABASE_LOGIN_URL: 'postgresql://jantrik_login_app:x@localhost:5432/jantrik',
+      DATABASE_INGEST_URL: 'postgresql://jantrik_ingest_app:x@localhost:5432/jantrik',
+      JWT_ACCESS_SECRET: 'x'.repeat(40),
+      OTP_PEPPER: 'y'.repeat(40),
+    };
+    for (const NODE_ENV of ['development', 'test']) {
+      expect(apiError({ ...dev, NODE_ENV })).toBe('');
+      const env = envSchema.parse({ ...dev, NODE_ENV });
+      expect(env.DOCUMENT_CODE_KEY).toBeUndefined();
+      expect(env.DOCUMENT_VERIFY_PER_ADDRESS_PER_MIN).toBe(30);
+      expect(env.DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR).toBe(300);
+      expect(env.DOCUMENT_VERIFY_MISSES_PER_HOUR).toBe(50);
     }
   });
 });

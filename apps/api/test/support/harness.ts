@@ -27,6 +27,7 @@ import {
   EXPIRE_PUNCHES_JOB,
 } from '../../src/devices/devices.constants.js';
 import { DevicesModule } from '../../src/devices/devices.module.js';
+import { DocumentCodes } from '../../src/documents/document-codes.js';
 import { DonationsModule } from '../../src/donations/donations.module.js';
 import { ExamsModule } from '../../src/exams/exams.module.js';
 import { FeesModule } from '../../src/fees/fees.module.js';
@@ -57,7 +58,12 @@ export interface Harness {
  * can reach the real one. Tests may change the object's fields later (app.get(PAYMENTS_CONFIG)).
  */
 export async function createHarness(
-  opts: { clock?: Clock; payments?: Partial<PaymentsConfig> } = {},
+  opts: {
+    clock?: Clock;
+    payments?: Partial<PaymentsConfig>;
+    /** Another DOCUMENT_CODE_KEY (a second instance after the key changed, P9a). */
+    documentCodeKey?: string;
+  } = {},
 ): Promise<Harness> {
   const builder = Test.createTestingModule({
     // AttendanceModule, DevicesModule, FeesModule and ExamsModule again so TestController can
@@ -67,6 +73,11 @@ export async function createHarness(
   });
   // Tests that need to control time pass a FakeClock (test/support/clock.ts).
   if (opts.clock) builder.overrideProvider(Clock).useValue(opts.clock);
+  if (opts.documentCodeKey) {
+    builder
+      .overrideProvider(DocumentCodes)
+      .useValue(new DocumentCodes(opts.documentCodeKey, 'http://localhost:3000'));
+  }
   if (opts.payments) {
     const payments: PaymentsConfig = {
       apiPublicUrl: null,

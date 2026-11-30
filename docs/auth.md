@@ -85,6 +85,7 @@ Wi-Fi). The per-phone and per-account limits are the real protection.
 | Authenticated requests                  | 300 / min **per user**                                                                                                          |
 | Unauthenticated requests                | 600 / min per IP                                                                                                                |
 | Device receiver, per address            | 1200 / min (an IPv6 address counts by its /64)                                                                                  |
+| Document verification, per address      | 30 / min and 300 / hour (IPv6 by /64); 50 not-found answers / hour, then 429 for the rest of that hour (P9a)                    |
 | Device receiver, refused serials        | 30 / 10 min per address, then 429 without a database call                                                                       |
 | Device receiver, one serial number      | 300 / min from each address; 1200 / min from all the addresses it does not trust, together                                      |
 
@@ -494,6 +495,18 @@ credentials service out of `apps/api/src/payments/public/`. The bodies are read 
 own reader (a flat form of at most 16 KB) before the app's parsers, and nothing in them is
 trusted or logged. The payer comes back with a 303 to the web app; the `SameSite=Lax` hint cookie
 travels with that top-level navigation, and the page then refreshes its session as usual.
+
+## The public document verification (no login)
+
+Anyone with a document's QR (or its typed code) checks it at `/v/<code>` (sprint 1 P9a,
+[documents.md](documents.md) → Public verification). `GET /public/verify/:code` is `@Public()`
+and never opens an institute's transaction: one `SECURITY DEFINER` function, `document_verify`
+(owned by the NOLOGIN `jantrik_verify`), finds one register row by the SHA-256 of the code inside a
+transaction with no institute and no person (`withContext({})`). A code-scan test keeps `Db`,
+`TenantJobRunner` and `AuditService` out of `apps/api/src/documents/public/`. The address limits
+come before any database call, a malformed code never reaches the database, malformed and unknown
+codes answer alike, and the answer holds the S32 fields only. The page restores no session (no
+`/auth/refresh`) and fetches from the browser with no credentials.
 
 ## The device receiver (no login)
 

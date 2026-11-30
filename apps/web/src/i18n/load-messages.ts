@@ -28,7 +28,7 @@ const PROMOTION_AREAS = ['wizard'] as const;
 const NOTICE_AREAS = ['board', 'manage', 'broadcasts'] as const;
 
 /** Documents (sprint 1 P8) likewise: messages/documents/<area>.<locale>.json, into `documents`. */
-const DOCUMENT_AREAS = ['common', 'home', 'id-cards', 'print'] as const;
+const DOCUMENT_AREAS = ['common', 'home', 'id-cards', 'print', 'register', 'verify'] as const;
 
 /** The Hifz tracker (madrasa pack 1b) likewise: messages/hifz/<area>.<locale>.json, into `hifz`. */
 const HIFZ_AREAS = ['hifz'] as const;
