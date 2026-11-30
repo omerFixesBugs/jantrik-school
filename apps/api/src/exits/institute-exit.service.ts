@@ -1,4 +1,4 @@
-import { getQueueToken } from '@nestjs/bullmq';
+import { getQueueToken, InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { todayAt, type IsoDate } from '@jantrik/shared';
@@ -11,7 +11,7 @@ import { revokedSessionKey } from '../common/revocation.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
-import { DROPPED_QUEUES, EXITS_OPEN_KEY } from './exit-queues.js';
+import { DROPPED_QUEUES, EXIT_DROP_JOB, EXITS_OPEN_KEY, EXITS_QUEUE } from './exit-queues.js';
 
 /** Where an institute's exit stands for the move to read-only. */
 export type ExitMove = 'ARCHIVED' | 'NOT_DUE' | 'NONE';
@@ -51,6 +51,7 @@ export class InstituteExitService {
     private readonly clock: Clock,
     private readonly moduleRef: ModuleRef,
     @Inject(REDIS) private readonly redis: Redis,
+    @InjectQueue(EXITS_QUEUE) private readonly exitsQueue: Queue,
   ) {}
 
   /** Lists the institute for the daily sweep (before its exit is stored: a lost list is healed
@@ -102,7 +103,9 @@ export class InstituteExitService {
   }
 
   /** The move, if the institute's open exit's access has ended by its own day. Idempotent. */
-  async archiveIfDue(tenantId: string): Promise<ExitMove> {
+  async archiveIfDue(instituteId: string): Promise<ExitMove> {
+    // The canonical (lower-case) id: jobs name their institute so (ParseUUIDPipe takes either).
+    const tenantId = instituteId.toLowerCase();
     const result = await this.jobs.run(tenantId, () => this.moveInTransaction(tenantId), {
       allowClosed: true,
     });
@@ -187,20 +190,31 @@ export class InstituteExitService {
    */
   private async afterMove(tenantId: string, moved: Moved): Promise<void> {
     try {
-      for (const id of moved.revoked) {
-        await this.redis.set(revokedSessionKey(id), '1', 'EX', ACCESS_TOKEN_TTL_SEC);
+      if (moved.revoked.length > 0) {
+        // One round trip for all of them (review round 1, nit 1).
+        const pipeline = this.redis.pipeline();
+        for (const id of moved.revoked) {
+          pipeline.set(revokedSessionKey(id), '1', 'EX', ACCESS_TOKEN_TTL_SEC);
+        }
+        const results = await pipeline.exec();
+        if (results?.some(([error]) => error)) throw new Error('RevocationPipelineFailed');
       }
     } catch (error) {
       this.logger.error(`Exit: revocation list not updated: ${(error as Error).name}`);
     }
-    let dropped = 0;
+    // Dropping reads every waiting job of eleven queues: a job of its own, never in the sign-in
+    // or refresh that made the move (review round 1, nit 1). One per institute while it waits.
     try {
-      dropped = await this.dropQueuedJobs(tenantId);
+      await this.exitsQueue.add(
+        EXIT_DROP_JOB,
+        { tenantId },
+        { jobId: `drop-${tenantId}`, removeOnComplete: true, removeOnFail: true, attempts: 3 },
+      );
     } catch (error) {
       this.logger.error(`Exit: queued jobs not dropped: ${(error as Error).name}`);
     }
     this.logger.log(
-      `Institute ${tenantId} is read-only (exit): ${moved.revoked.length} sessions ended, ${dropped} queued jobs dropped`,
+      `Institute ${tenantId} is read-only (exit): ${moved.revoked.length} sessions ended`,
     );
   }
 

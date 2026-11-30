@@ -382,10 +382,31 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   move the institute's waiting and delayed jobs in those eleven queues (`DROPPED_QUEUES` in
   `apps/api/src/exits/exit-queues.ts`; `exit-queues.spec.ts` fails on a queue in neither list)
   are removed; one a worker already took is refused. Payment steps and broadcasts listed in Redis
-  stay listed: their re-queued jobs are refused, and they resume if the exit is cancelled (the
-  purge removes them, X2b). The export queue is kept: the owners export during read-only. So is
-  the log retention's (`KEPT_QUEUES`): its one daily job names no institute, and the periods run
-  on during the export window.
+  stay listed: their re-queued jobs are refused; if the exit is cancelled, steps listed less than
+  8 days before run again, and an older payment is picked up by the nightly fee run's re-queue
+  (`requeueTenant`) (the purge removes them, X2b). The export queue is kept: the owners export
+  during read-only. So is the log retention's (`KEPT_QUEUES`): its one daily job names no
+  institute, and the periods run on during the export window. The drop is a job of its own on the exits queue (`drop-queued`), never part
+  of the sign-in or refresh that made the move; the revocations go in one Redis round trip.
+- **Invitations:** a read-only or deleted institute's pending invitations cannot be accepted or
+  declined (409 `INSTITUTE_READ_ONLY`; those routes are user-scoped, so `respondToInvitation`
+  checks the institute's status itself) and are not listed, so nobody becomes an owner or staff
+  member after access ended. The other user-scoped routes write only the person's own account or
+  sessions.
+- **Edges, known and accepted:**
+  - A write that passed the check just before the move commits still lands (it was allowed when
+    it started); jobs from then on are refused.
+  - An SMS sent between its job's check and the move ends as `CANCELLED`, its cost not recorded
+    (the move cancels what it finds unsent).
+  - If the sweep is late, a staff member's live access token keeps working until their next
+    refresh (at most 15 minutes), which moves the institute and signs them out.
+  - **Issued documents stop verifying** at read-only: `document_verify` answers only for TRIAL,
+    ACTIVE and SUSPENDED institutes (P9-H, approved), so a TC or certificate of the institute
+    answers "not found" from `access_ends_on`. Not changed here; X2a-s is the owner's choice.
+  - **The platform still writes into a read-only institute, by design:** modules, limits, the
+    owner invitations (sent, re-sent, cancelled) and a requested export are the platform's own
+    actions (each audited), not the institute's. An owner invited then can answer only after the
+    exit is cancelled (above).
 - **Tests:** `packages/db/test/exits.test.ts` (the table, grants, functions, dates, one open exit,
   cancel, CHECKs, the notice), `exits-read-only.test.ts` (the move, sessions, no row deleted, the
   restrictive policies), `apps/api/test/institute-exit.e2e-spec.ts` (X2.1),

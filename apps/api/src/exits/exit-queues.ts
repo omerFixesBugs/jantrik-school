@@ -5,6 +5,8 @@
 /** The exits' own queue: the daily sweep. */
 export const EXITS_QUEUE = 'institute-exits';
 export const EXIT_SWEEP_JOB = 'archive-due';
+/** After a move: the institute's queued jobs dropped, off the request path (`{ tenantId }`). */
+export const EXIT_DROP_JOB = 'drop-queued';
 
 /**
  * Every queue whose jobs act for one institute (`job.data.tenantId`): its waiting and delayed jobs

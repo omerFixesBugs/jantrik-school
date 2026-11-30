@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getQueueToken } from '@nestjs/bullmq';
-import { withTenant } from '@jantrik/db';
+import { findOrCreateUser, withTenant } from '@jantrik/db';
 import {
   addDays,
   type AuthResponse,
@@ -21,7 +21,7 @@ import { PROCESS_PUNCHES_JOB } from '../src/devices/devices.constants.js';
 import { DevicesProcessor } from '../src/devices/devices.processor.js';
 import { ResultSmsProcessor } from '../src/exams/results/result-sms.processor.js';
 import { SEND_RESULT_SMS_JOB } from '../src/exams/results/result-sms.service.js';
-import { EXITS_OPEN_KEY } from '../src/exits/exit-queues.js';
+import { EXITS_OPEN_KEY, EXITS_QUEUE } from '../src/exits/exit-queues.js';
 import { InstituteExitService } from '../src/exits/institute-exit.service.js';
 import { EXPORTS_QUEUE } from '../src/exports/export-files.js';
 import { InstituteExportProcessor } from '../src/exports/institute-export.processor.js';
@@ -40,6 +40,9 @@ import { InstituteClosedError, TenantJobRunner } from '../src/tenancy/tenant-job
 import { FakeClock } from './support/clock.js';
 import {
   addMember,
+  createStudent,
+  randomPhone,
+  waitForOtp,
   bearer,
   createHarness,
   createTenant,
@@ -156,6 +159,29 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
     let accountId: string;
     let before: Record<string, number>;
     let jobs: { sms: Job; fees: Job; exports: Job };
+    /** Pending invitations to the institute, sent before access ended (review round 1, MF1). */
+    let invited: {
+      owner: { userId: string; phone: string };
+      teacher: { userId: string; phone: string };
+    };
+    const invite = (role: 'OWNER' | 'TEACHER') =>
+      withTenant(h.prisma, a.id, async (tx) => {
+        const phone = randomPhone();
+        const userId = await findOrCreateUser(tx, phone, `Invited ${role}`);
+        await tx.membership.create({
+          data: { tenantId: a.id, userId, role, status: 'INVITED', invitedAt: new Date() },
+        });
+        await tx.staffProfile.create({
+          data: { tenantId: a.id, userId, name: `Invited ${role}`, phone },
+        });
+        return { userId, phone };
+      });
+    const membershipStatus = (userId: string) =>
+      withTenant(h.prisma, a.id, async (tx) =>
+        (await tx.membership.findMany({ where: { userId }, select: { status: true } })).map(
+          (m) => m.status,
+        ),
+      );
 
     beforeAll(async () => {
       clock.set('2027-03-01T04:00:00.000Z');
@@ -220,6 +246,7 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
           },
         }),
       );
+      invited = { owner: await invite('OWNER'), teacher: await invite('TEACHER') };
       await recordExit(a, addDays(today(), 1));
       before = await counts(a.id);
     });
@@ -347,8 +374,14 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
 
     it('dropped its queued jobs, but not its export', async () => {
       const queue = (name: string) => h.app.get<Queue>(getQueueToken(name));
-      expect(await queue(SMS_QUEUE).getJob(jobs.sms.id!)).toBeUndefined();
-      expect(await queue(FEES_QUEUE).getJob(jobs.fees.id!)).toBeUndefined();
+      // Dropped by a job of its own after the move (review round 1, nit 1): not in the request.
+      await vi.waitFor(
+        async () => {
+          expect(await queue(SMS_QUEUE).getJob(jobs.sms.id!)).toBeUndefined();
+          expect(await queue(FEES_QUEUE).getJob(jobs.fees.id!)).toBeUndefined();
+        },
+        { timeout: 10_000, interval: 100 },
+      );
       expect(await queue(EXPORTS_QUEUE).getJob(jobs.exports.id!)).toBeDefined();
     });
 
@@ -482,6 +515,104 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
       expect(h.sms.sentTo(a.guardian.phone).filter((m) => m.includes('notice'))).toEqual([]);
     });
 
+    it('refuses answering an invitation once access has ended (MF1): no new owner or staff', async () => {
+      for (const [who, roles] of [
+        [invited.owner, ['OWNER']],
+        [invited.teacher, ['TEACHER']],
+      ] as const) {
+        const login = await otpLogin(h, who.phone);
+        const memberships = (
+          await http(h).get('/auth/memberships').set(bearer(login.accessToken)).expect(200)
+        ).body as { tenant: { id: string }; selectable: boolean; invitation: unknown }[];
+        const here = memberships.find((m) => m.tenant.id === a.id);
+        expect(here?.invitation ?? null).toBeNull();
+        expect(here?.selectable ?? false).toBe(false);
+        const accept = await http(h)
+          .post(`/me/invitations/${a.id}/accept`)
+          .set(bearer(login.accessToken))
+          .send({ roles })
+          .expect(409);
+        expect(accept.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
+        const decline = await http(h)
+          .post(`/me/invitations/${a.id}/decline`)
+          .set(bearer(login.accessToken))
+          .expect(409);
+        expect(decline.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
+        expect(await membershipStatus(who.userId)).toEqual(['INVITED']);
+        await http(h)
+          .post('/auth/switch-tenant')
+          .set(bearer(login.accessToken))
+          .send({ tenantId: a.id })
+          .expect(403);
+      }
+    });
+
+    it('refuses the owner an upload (an @OwnTransaction route), with the read-only code (SF1)', async () => {
+      const student = await createStudent(h, a.id, 'S-EXIT-1');
+      const res = await http(h)
+        .put(`/students/${student.id}/photo`)
+        .set(bearer(a.ownerLogin.access))
+        .attach('file', Buffer.from('not really an image'), {
+          filename: 'p.jpg',
+          contentType: 'image/jpeg',
+        })
+        .expect(403);
+      expect(res.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
+    });
+
+    it('refuses a staff token that missed the revocation list, in the request check (SF1)', async () => {
+      const sid = (
+        JSON.parse(Buffer.from(a.teacherLogin.access.split('.')[1]!, 'base64url').toString()) as {
+          sid: string;
+        }
+      ).sid;
+      await h.redis.del(`revoked:sid:${sid}`);
+      await http(h).get('/me/context').set(bearer(a.teacherLogin.access)).expect(403);
+    });
+
+    it('lets the owner make the export, link it and download it while read-only (SF1)', async () => {
+      const token = a.ownerLogin.access;
+      const list = async () =>
+        (await http(h).get('/institute/exports').set(bearer(token)).expect(200)).body as {
+          exports: { id: string; status: string }[];
+        };
+      const ready = await vi.waitFor(
+        async () => {
+          const found = (await list()).exports.find((e) => e.status === 'READY');
+          if (!found) throw new Error('not ready yet');
+          return found;
+        },
+        { timeout: 25_000, interval: 200 },
+      );
+      const link = (
+        await http(h)
+          .post(`/institute/exports/${ready.id}/link`)
+          .set(bearer(token))
+          .send({ password: PASSWORD })
+          .expect(200)
+      ).body as { path: string };
+      const file = await http(h).get(link.path).buffer(true).expect(200);
+      expect(file.headers['content-disposition']).toMatch(/attachment/);
+    });
+
+    it('lets the owner get a password code and set a password while read-only (SF1)', async () => {
+      const token = a.ownerLogin.access;
+      const before = h.sms.sentTo(a.owner.phone).length;
+      await http(h)
+        .post('/me/password/code')
+        .set('X-Forwarded-For', randomIp())
+        .set(bearer(token))
+        .send({})
+        .expect(202);
+      const code = await waitForOtp(h, a.owner.phone, before);
+      await http(h)
+        .put('/me/password')
+        .set('X-Forwarded-For', randomIp())
+        .set(bearer(token))
+        .send({ code, password: 'Kodom-Phul-Shapla-2027!' })
+        .expect(204);
+    });
+
     it('a cancel returns it to ACTIVE; staff sign in again; devices and gateway stay off', async () => {
       await p()
         .post(`/platform/institutes/${a.id}/exits/cancel`)
@@ -524,6 +655,30 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
     clock.set(new Date(clock.now().getTime() + DAY));
     await refresh(c.teacherLogin.refresh).expect(401);
     expect(await statusOf(c.id)).toBe('ARCHIVED');
+  });
+
+  it('drops queued jobs in a job of its own, for the lower-case id (nits 1, 7)', async () => {
+    clock.set('2027-03-15T04:00:00.000Z');
+    const e = await school();
+    await recordExit(e, addDays(today(), 1));
+    clock.set(new Date(clock.now().getTime() + DAY));
+    const exitsQueue = h.app.get<Queue>(getQueueToken(EXITS_QUEUE));
+    const add = vi.spyOn(exitsQueue, 'add').mockResolvedValue(undefined as unknown as Job);
+    const drop = vi.spyOn(exits, 'dropQueuedJobs');
+    try {
+      // An upper-case id, as ParseUUIDPipe accepts it.
+      expect(await exits.archiveIfDue(e.id.toUpperCase())).toBe('ARCHIVED');
+      expect(add).toHaveBeenCalledWith(
+        'drop-queued',
+        { tenantId: e.id },
+        expect.objectContaining({ jobId: `drop-${e.id}` }),
+      );
+      expect(drop).not.toHaveBeenCalled();
+    } finally {
+      add.mockRestore();
+      drop.mockRestore();
+    }
+    expect(await statusOf(e.id)).toBe('ARCHIVED');
   });
 
   it('the sweep drops a listed member that is not an institute id, without a query', async () => {
