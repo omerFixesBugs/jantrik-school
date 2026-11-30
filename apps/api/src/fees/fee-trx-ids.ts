@@ -29,8 +29,9 @@ export const trxIdUsed = () => apiError(409, 'TRX_ID_USED', 'This TrxID has alre
  * 3), so a fee and a donation of one TrxID never both commit, in either order or at once. The check
  * reads after the lock, so it is right only at READ COMMITTED, where each statement sees what
  * committed before it: at REPEATABLE READ or SERIALIZABLE the snapshot is older than the wait and
- * would miss a row committed meanwhile. `lock` therefore refuses any other isolation level (review
- * round 2 of #54; the API's request transactions are READ COMMITTED; pinning them there is MD-31).
+ * would miss a row committed meanwhile. The API's request and job transactions are pinned to READ
+ * COMMITTED (withContext, MD-31); `lock` still refuses any other isolation level (review round 2
+ * of #54) as defence in depth, e.g. inside the export's read-only REPEATABLE READ snapshot.
  */
 @Injectable()
 export class FeeTrxIds {

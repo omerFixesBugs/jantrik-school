@@ -88,10 +88,49 @@ class GuardedPrismaPg extends PrismaPg {
   }
 }
 
+/**
+ * Every connection's default isolation level (MD-31, tenancy/isolation.ts): READ COMMITTED, sent
+ * in the connection's start-up packet. A start-up option wins over `default_transaction_isolation`
+ * set on the server, the database or the role, so a statement outside any transaction (the device
+ * receiver's ingest_* calls, which lock a device row and read after it; the logins' lookups) runs
+ * READ COMMITTED as well. A later `SET` in the session (what an SQL injection could leave on a
+ * pooled connection) still changes the default for such statements; transactions state their
+ * level themselves (`transactionOptions` below, and withContext). A connection pooler in front of
+ * Postgres must pass `options` through (PgBouncer: not by default).
+ */
+const READ_COMMITTED_AT_CONNECT = String.raw`-c default_transaction_isolation=read\ committed`;
+
+/**
+ * The pool's settings, with READ COMMITTED at connect. node-postgres takes `options` from the URL
+ * over the config's (and the config's over PGOPTIONS), so both are kept, with ours last.
+ */
+function poolConfig(connectionString: string, pool: PoolOptions): pg.PoolConfig {
+  let inUrl: string | null = null;
+  try {
+    inUrl = new URL(connectionString).searchParams.get('options');
+  } catch {
+    // Not a URL (node-postgres also takes a socket path): it carries no options.
+  }
+  if (inUrl !== null) {
+    const url = new URL(connectionString);
+    url.searchParams.set('options', `${inUrl} ${READ_COMMITTED_AT_CONNECT}`);
+    return { connectionString: url.toString(), ...pool };
+  }
+  const env = process.env['PGOPTIONS'];
+  return {
+    connectionString,
+    ...pool,
+    options: env ? `${env} ${READ_COMMITTED_AT_CONNECT}` : READ_COMMITTED_AT_CONNECT,
+  };
+}
+
 /** Create a Prisma client bound to the given Postgres connection string. */
 export function createPrismaClient(connectionString: string, pool: PoolOptions = {}): PrismaClient {
   return new GeneratedPrismaClient({
-    adapter: new GuardedPrismaPg({ connectionString, ...pool }),
+    adapter: new GuardedPrismaPg(poolConfig(connectionString, pool)),
     omit: CLIENT_OMIT,
+    // Every `$transaction` states READ COMMITTED unless it names a level (MD-31): only
+    // withContext's snapshot does (tenancy/isolation.ts; a code scan keeps it so).
+    transactionOptions: { isolationLevel: 'ReadCommitted' },
   });
 }

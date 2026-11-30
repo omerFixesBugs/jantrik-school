@@ -14,7 +14,8 @@ export interface JobRunOptions {
   timeoutMs?: number;
   /**
    * One read-only REPEATABLE READ transaction: every query sees the same moment and nothing can
-   * be written (the full export, docs/exit.md).
+   * be written (the full export, docs/exit.md). The only job (or request) transaction that is not
+   * READ COMMITTED (MD-31): nothing that locks and then reads, or writes, may use it.
    */
   snapshot?: boolean;
 }
@@ -52,8 +53,6 @@ export class TenantJobRunner {
         this.prisma.client,
         { tenantId, userId: opts.actorUserId ?? null },
         async (tx) => {
-          // A snapshot read writes nothing: the database refuses any write in it.
-          if (opts.snapshot) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
           this.context.beginTransaction(tx);
           try {
             const value = await fn();
@@ -67,7 +66,9 @@ export class TenantJobRunner {
         {
           timeout: opts.timeoutMs ?? JOB_TX_TIMEOUT_MS,
           maxWait: 5_000,
-          ...(opts.snapshot ? { isolationLevel: 'RepeatableRead' as const } : {}),
+          // READ COMMITTED, or one read-only REPEATABLE READ snapshot (withContext, MD-31): the
+          // database refuses any write in a snapshot.
+          snapshot: opts.snapshot === true,
         },
       );
       await this.context.runAfterCommit(committed);
