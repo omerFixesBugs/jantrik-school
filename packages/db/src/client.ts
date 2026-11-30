@@ -1,6 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import type * as runtime from '@prisma/client/runtime/client';
 import pg from 'pg';
+import { parse as parseConnectionString } from 'pg-connection-string';
 import { PrismaClient as GeneratedPrismaClient, type Prisma } from './generated/prisma/client.js';
 
 /**
@@ -100,27 +101,34 @@ class GuardedPrismaPg extends PrismaPg {
  */
 const READ_COMMITTED_AT_CONNECT = String.raw`-c default_transaction_isolation=read\ committed`;
 
+/** Ours after the options the connection would have had without us (none: ours alone). */
+const withReadCommitted = (own: string | undefined): string =>
+  own ? `${own} ${READ_COMMITTED_AT_CONNECT}` : READ_COMMITTED_AT_CONNECT;
+
 /**
- * The pool's settings, with READ COMMITTED at connect. node-postgres takes `options` from the URL
- * over the config's (and the config's over PGOPTIONS), so both are kept, with ours last.
+ * The pool's settings, with READ COMMITTED at connect. node-postgres reads `options` from the
+ * connection string over the config's, and the config's over PGOPTIONS (an empty one counts as
+ * none). So a string without an `options` parameter is passed as it is, with ours after PGOPTIONS;
+ * a string with one (empty or not) is parsed here by node-postgres' own parser
+ * (pg-connection-string, the version pg uses) and handed over as the fields it yields, with ours
+ * after its options: a string the WHATWG URL parser refuses but node-postgres reads (an empty
+ * host, the socket in `?host=`) keeps both, and a string node-postgres cannot read throws here
+ * (review round 1 of #67).
  */
 function poolConfig(connectionString: string, pool: PoolOptions): pg.PoolConfig {
-  let inUrl: string | null = null;
-  try {
-    inUrl = new URL(connectionString).searchParams.get('options');
-  } catch {
-    // Not a URL (node-postgres also takes a socket path): it carries no options.
+  if (!/[?&]options(?:[=&#]|$)/.test(connectionString)) {
+    return {
+      connectionString,
+      ...pool,
+      options: withReadCommitted(process.env['PGOPTIONS']),
+    };
   }
-  if (inUrl !== null) {
-    const url = new URL(connectionString);
-    url.searchParams.set('options', `${inUrl} ${READ_COMMITTED_AT_CONNECT}`);
-    return { connectionString: url.toString(), ...pool };
-  }
-  const env = process.env['PGOPTIONS'];
+  const { options, ...fields } = parseConnectionString(connectionString);
+  // node-postgres merges these fields over its config, as it would have merged the string's.
   return {
-    connectionString,
     ...pool,
-    options: env ? `${env} ${READ_COMMITTED_AT_CONNECT}` : READ_COMMITTED_AT_CONNECT,
+    ...(fields as unknown as pg.PoolConfig),
+    options: withReadCommitted(options || process.env['PGOPTIONS']),
   };
 }
 
