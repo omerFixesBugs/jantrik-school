@@ -77,6 +77,8 @@ export const AUDIT_ENTITIES = {
   grading_schemes: 'MONEY_MARKS',
   student_subject_choices: 'MONEY_MARKS',
   subject_components: 'MONEY_MARKS',
+  /** Each student's PROMOTE or REPEAT and the exam it was decided by. */
+  promotion_run: 'MONEY_MARKS',
   // ── Marks and results: the admission test and its merit list ──
   admission_merit_build: 'MONEY_MARKS',
   /** A change to the published merit list: a move up from the waitlist, positions renumbered. */
@@ -122,7 +124,6 @@ export const AUDIT_ENTITIES = {
   membership: 'OTHER',
   notice: 'OTHER',
   onboarding_progress: 'OTHER',
-  promotion_run: 'OTHER',
   section: 'OTHER',
   section_subject_teachers: 'OTHER',
   section_teachers: 'OTHER',

@@ -36,7 +36,7 @@ AS $$
     'device_people_batch', 'device_person', 'device_punch', 'device_source_ip',
     'document_template', 'enrolment', 'exam_candidates', 'exam_rooms', 'holiday',
     'institute_export', 'institute_export_password', 'institute_profile', 'meal_absence',
-    'meal_plan', 'membership', 'notice', 'onboarding_progress', 'promotion_run', 'section',
+    'meal_plan', 'membership', 'notice', 'onboarding_progress', 'section',
     'section_subject_teachers', 'section_teachers', 'shift', 'sms_broadcast', 'sms_logs',
     'staff_attendance_day', 'staff_profile', 'student', 'student_guardian', 'student_import',
     'student_settings', 'study_group', 'subject', 'tenant_exit', 'tenant_labels', 'user_password'
