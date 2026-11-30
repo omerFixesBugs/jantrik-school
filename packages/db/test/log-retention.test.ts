@@ -194,13 +194,17 @@ describe('log retention (X-J, X-K)', () => {
       const t = await createTenant(app);
       await withTenant(app, t.id, async (tx) => {
         const fee3 = await audit(tx, t.id, 'fee_payment', '3 years');
+        // Review round 1: a promotion's PROMOTE/REPEAT decisions (SF1) and a change to a
+        // published merit list (MF1) are results.
+        const promotion3 = await audit(tx, t.id, 'promotion_run', '3 years');
+        const moveUp3 = await audit(tx, t.id, 'admission_merit_move_up', '3 years');
         const marksInside = await audit(tx, t.id, 'exam_mark_sheet', '7 years', 1);
         const marks7 = await audit(tx, t.id, 'exam_mark_sheet', '7 years');
         const donation8 = await audit(tx, t.id, 'donation', '8 years');
         expect(await deleteAudit(tx)).toBe(2);
-        expect((await auditLeft(tx, [fee3, marksInside, marks7, donation8])).sort()).toEqual(
-          [fee3, marksInside].sort(),
-        );
+        expect(
+          (await auditLeft(tx, [fee3, promotion3, moveUp3, marksInside, marks7, donation8])).sort(),
+        ).toEqual([fee3, promotion3, moveUp3, marksInside].sort());
       });
     });
 
@@ -315,6 +319,61 @@ describe('log retention (X-J, X-K)', () => {
       ).toBe(1);
     });
 
+    it('jantrik_app may update exactly the sending columns of sms_logs, and nothing of audit_logs', async () => {
+      const rows = await owner.$queryRaw<{ table: string; column: string }[]>`
+        SELECT table_name::text AS table, column_name::text AS column
+        FROM information_schema.column_privileges
+        WHERE grantee = 'jantrik_app' AND privilege_type = 'UPDATE'
+          AND table_name IN ('sms_logs', 'audit_logs')
+        ORDER BY 1, 2`;
+      expect(rows).toEqual(
+        ['cost_paisa', 'error', 'send_after', 'sent_at', 'status', 'updated_at'].map((column) => ({
+          table: 'sms_logs',
+          column,
+        })),
+      );
+      const [table] = await owner.$queryRaw<{ sms: boolean; audit: boolean }[]>`
+        SELECT has_table_privilege('jantrik_app', 'sms_logs', 'UPDATE') AS sms,
+               has_table_privilege('jantrik_app', 'audit_logs', 'UPDATE') AS audit`;
+      expect(table).toEqual({ sms: false, audit: false });
+    });
+
+    it("jantrik_auth's restrictive policies hold to each limit to the millisecond", async () => {
+      const t = await createTenant(app);
+      const marker = SMS_TEXT_REMOVED.replaceAll("'", "''");
+      // Rows made as the owner, then the same transaction as jantrik_auth: one now() for both.
+      const counts = await withTenant(owner, t.id, async (tx) => {
+        const r = {
+          textInside: await sms(tx, t.id, 'inside', '90 days', 1),
+          textAt: await sms(tx, t.id, 'at', '90 days'),
+          rowInside: await sms(tx, t.id, 'row inside', '13 months', 1),
+          rowAt: await sms(tx, t.id, 'row at', '13 months'),
+          otherInside: await audit(tx, t.id, 'student', '2 years', 1),
+          otherAt: await audit(tx, t.id, 'student', '2 years'),
+          moneyInside: await audit(tx, t.id, 'fee_payment', '7 years', 1),
+          moneyAt: await audit(tx, t.id, 'fee_payment', '7 years'),
+        };
+        await tx.$executeRaw`SET LOCAL ROLE jantrik_auth`;
+        const run = (sql: string) => tx.$executeRawUnsafe(sql);
+        const text = (id: string) =>
+          run(`UPDATE sms_logs SET body = '${marker}' WHERE id = '${id}'`);
+        return {
+          text: [await text(r.textInside), await text(r.textAt)],
+          row: [
+            await run(`DELETE FROM sms_logs WHERE id = '${r.rowInside}'`),
+            await run(`DELETE FROM sms_logs WHERE id = '${r.rowAt}'`),
+          ],
+          audit: [
+            await run(`DELETE FROM audit_logs WHERE id = '${r.otherInside}'`),
+            await run(`DELETE FROM audit_logs WHERE id = '${r.otherAt}'`),
+            await run(`DELETE FROM audit_logs WHERE id = '${r.moneyInside}'`),
+            await run(`DELETE FROM audit_logs WHERE id = '${r.moneyAt}'`),
+          ],
+        };
+      });
+      expect(counts).toEqual({ text: [0, 1], row: [0, 1], audit: [0, 1, 0, 1] });
+    });
+
     it('jantrik_auth may only remove what is past its limit (restrictive policies)', async () => {
       const t = await createTenant(app);
       const ids = await withTenant(app, t.id, async (tx) => ({
@@ -404,7 +463,58 @@ describe('log retention (X-J, X-K)', () => {
       await expect(
         withTenant(app, a.id, (tx) => tx.$queryRaw`SELECT * FROM retention_institutes()`),
       ).rejects.toThrow(/outside any context/);
+      // A person's own context (no institute) is refused too.
+      await expect(
+        withContext(
+          app,
+          { userId: randomUUID() },
+          (tx) => tx.$queryRaw`SELECT * FROM retention_institutes()`,
+        ),
+      ).rejects.toThrow(/outside any context/);
     });
+
+    it('skips deleted institutes (the purge owns them)', async () => {
+      const kept = await createTenant(app, { status: 'ARCHIVED' });
+      const deleted = await createTenant(app);
+      await withTenant(owner, deleted.id, (tx) =>
+        tx.tenant.update({ where: { id: deleted.id }, data: { status: 'DELETED' } }),
+      );
+      const ids = (
+        await withContext(
+          app,
+          {},
+          (tx) =>
+            tx.$queryRaw<
+              { id: string }[]
+            >`SELECT institute_id::text AS id FROM retention_institutes()`,
+        )
+      ).map((r) => r.id);
+      expect(ids).toContain(kept.id);
+      expect(ids).not.toContain(deleted.id);
+    });
+
+    it('accepted (X3-c): a request that clears its own context can list the ids', async () => {
+      // set_config('app.context', '', true) is the empty context, which any SQL in a request may
+      // set; the function then answers. It returns institute ids only (auth_resolve_tenant
+      // already turns any slug into its id), so this is accepted, not closed.
+      const t = await createTenant(app);
+      const ids = await withTenant(app, t.id, async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.context', '', true)`;
+        return tx.$queryRaw<
+          { id: string }[]
+        >`SELECT institute_id::text AS id FROM retention_institutes()`;
+      });
+      expect(ids.map((r) => r.id)).toContain(t.id);
+    });
+  });
+
+  it('a partial index finds the SMS texts not yet removed (the daily redaction and its check)', async () => {
+    const [index] = await owner.$queryRaw<{ def: string }[]>`
+      SELECT pg_get_indexdef(i.indexrelid) AS def
+      FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+      WHERE c.relname = 'sms_logs_text_kept'`;
+    expect(index?.def).toContain('(tenant_id, created_at)');
+    expect(index?.def).toContain(`WHERE (body <> '${SMS_TEXT_REMOVED}'::text)`);
   });
 
   describe('the classification of audit entities', () => {
@@ -414,6 +524,14 @@ describe('log retention (X-J, X-K)', () => {
       expect([...row!.list].sort()).toEqual([...AUDIT_TWO_YEAR_ENTITIES]);
       expect(AUDIT_TWO_YEAR_ENTITIES).toContain('attendance_session');
       expect(AUDIT_TWO_YEAR_ENTITIES).not.toContain('fee_payment');
+    });
+
+    it('a published merit list and a promotion are results (review round 1, MF1 and SF1)', () => {
+      const classOf = (e: string) => (AUDIT_ENTITIES as Record<string, string>)[e];
+      expect(classOf('admission_merit_move_up')).toBe('MONEY_MARKS');
+      expect(classOf('promotion_run')).toBe('MONEY_MARKS');
+      // An application's own entries (its form: the applicant's personal data) stay 2 years.
+      expect(classOf('admission_application')).toBe('OTHER');
     });
 
     it('every entity a database function writes to the audit log is classified', async () => {

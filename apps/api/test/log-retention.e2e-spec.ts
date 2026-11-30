@@ -11,6 +11,7 @@ import {
 import { LogRetentionProcessor } from '../src/retention/log-retention.module.js';
 import { LogRetentionService } from '../src/retention/log-retention.service.js';
 import { createHarness, createTenant, randomPhone, type Harness } from './support/harness.js';
+import { ownerClient } from './support/platform.js';
 
 // Institute exit X3 (docs/exit.md → Retention; X-J, X-K): the daily job visits every institute
 // (retention_institutes, outside any context), and for each, in its own signed transactions of at
@@ -158,10 +159,47 @@ describe('log retention: the daily job', () => {
     expect(batch).toHaveBeenCalledTimes(9);
   });
 
-  it('lists every institute', async () => {
+  it('lists every institute but the deleted ones (the purge owns them, review round 1 nit 8)', async () => {
     const a = await createTenant(h);
     const b = await createTenant(h, { status: 'ARCHIVED' });
-    expect(await retention.institutes()).toEqual(expect.arrayContaining([a.id, b.id]));
+    const gone = await createTenant(h, { status: 'ARCHIVED' });
+    const owner = ownerClient();
+    try {
+      await withTenant(owner, gone.id, (tx) =>
+        tx.tenant.update({ where: { id: gone.id }, data: { status: 'DELETED' } }),
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+    const listed = await retention.institutes();
+    expect(listed).toEqual(expect.arrayContaining([a.id, b.id]));
+    expect(listed).not.toContain(gone.id);
+  });
+
+  it('a row that crossed its limit while the job ran is not an error: the check allows an hour', async () => {
+    const t = await createTenant(h);
+    await withTenant(h.prisma, t.id, async (tx) => {
+      // Just past each limit (as if the step ran a moment before it was due), then 2 hours past.
+      await sms(tx, t.id, '90 days 30 minutes');
+      await sms(tx, t.id, '90 days 2 hours');
+      await sms(tx, t.id, '13 months 30 minutes', 'QUEUED');
+      await sms(tx, t.id, '13 months 2 hours', 'QUEUED');
+      await audit(tx, t.id, 'student', '2 years 30 minutes');
+      await audit(tx, t.id, 'student', '2 years 2 hours');
+      await audit(tx, t.id, 'fee_payment', '7 years 30 minutes');
+      await audit(tx, t.id, 'fee_payment', '7 years 2 hours');
+    });
+    // The steps found nothing due when they ran.
+    vi.spyOn(retention, 'batch').mockResolvedValue(0);
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    expect(await retention.runInstitute(t.id)).toEqual({
+      smsDeleted: 0,
+      textsRemoved: 0,
+      auditDeleted: 0,
+      textsKeptUnsent: 2,
+      // Only those 2 hours past: a text, a row, a two-year entry, a money entry.
+      leftBehind: 4,
+    });
   });
 
   describe('the sweep skips nothing silently', () => {

@@ -249,6 +249,11 @@ describe('schema safety net', () => {
   // And the public document verification (sprint 1 P9a): no context at all; one document by the
   // hash of its unguessable code.
   const isVerify = (fn: string) => fn === 'document_verify';
+  // And the log retention's list of institutes (X3): every institute's id but the deleted ones,
+  // for the daily job, which then signs each one. It refuses a signed context, but a request can
+  // set its own context to the empty one first, so any request could list the ids: accepted, ids
+  // only (X3-c, log-retention.test.ts pins it).
+  const isRetentionList = (fn: string) => fn === 'retention_institutes';
   // admission_submit takes a cycle class id: it is checked against the slug's institute inside
   // (another institute's class is CLOSED, admission-functions.test.ts).
   const ADMISSION_UUID_ARGS = ['admission_submit'];
@@ -288,7 +293,8 @@ describe('schema safety net', () => {
         !isContext(r.fn) &&
         !isAdmission(r.fn) &&
         !isPayments(r.fn) &&
-        !isVerify(r.fn),
+        !isVerify(r.fn) &&
+        !isRetentionList(r.fn),
     );
     expect(scoped.map((r) => r.fn).sort()).toEqual([
       'app_find_or_create_user',
@@ -297,10 +303,8 @@ describe('schema safety net', () => {
       'auth_my_institute_exit',
       'auth_my_password_is_set',
       'auth_my_pending_exits',
-      // Log retention (X3): the context's institute only; retention_institutes refuses any
-      // context (it lists the institutes for the daily job, which then signs each one).
+      // Log retention (X3): the context's institute only.
       'retention_audit_delete',
-      'retention_institutes',
       'retention_sms_delete',
       'retention_sms_redact',
       'search_student_ids',
