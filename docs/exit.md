@@ -114,19 +114,22 @@ from Jantrik are in `data/platform_invoices.csv` and its neighbours.
 Every table of the schema is in exactly one class (`EXIT_TABLES`); the export writes the first
 three:
 
-| Class              | Tables                                                                                                                                                    | Export                                                                            | Delete (X2)                                  |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------- |
-| `INSTITUTE`        | the institute's own data (setup, people, attendance, devices, exams, fees, payments, admission, promotion, notices, documents, files, SMS log, audit log) | yes                                                                               | yes                                          |
-| `WORKING`          | counters, the onboarding row, student imports, the file total, `institute_exports`                                                                        | yes, as context                                                                   | yes                                          |
-| `JANTRIK_ACCOUNTS` | `tenant_subscriptions`, `platform_invoices`, `platform_invoice_lines`, `platform_payments`                                                                | yes (the institute's invoices)                                                    | kept for the legal period (X-H)              |
-| `PERSON`           | `users`, `sessions`, `refresh_tokens` (global; a person may belong to other institutes)                                                                   | no: the institute's view of them is its memberships, staff profiles and guardians | only when nothing links them elsewhere (X-G) |
-| `JANTRIK`          | `tenants` (the row), templates, `platform_*` admin tables, `platform_settings`, `app_context_key`, `_prisma_migrations`                                   | no                                                                                | kept (`tenants` becomes a tombstone)         |
+| Class              | Tables                                                                                                                                                                                                       | Export                                                                            | Delete (X2)                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | -------------------------------------------- |
+| `INSTITUTE`        | the institute's own data (setup, people, attendance, devices, exams, fees, payments, admission, promotion, notices, documents and the issued register, files, Hifz, donations, boarding, SMS log, audit log) | yes                                                                               | yes                                          |
+| `WORKING`          | counters, the onboarding row, student imports, the file total, `institute_exports`                                                                                                                           | yes, as context                                                                   | yes                                          |
+| `JANTRIK_ACCOUNTS` | `tenant_subscriptions`, `platform_invoices`, `platform_invoice_lines`, `platform_payments`                                                                                                                   | yes (the institute's invoices)                                                    | kept for the legal period (X-H)              |
+| `PERSON`           | `users`, `sessions`, `refresh_tokens` (global; a person may belong to other institutes)                                                                                                                      | no: the institute's view of them is its memberships, staff profiles and guardians | only when nothing links them elsewhere (X-G) |
+| `JANTRIK`          | `tenants` (the row), templates, `platform_*` admin tables, `platform_settings`, `app_context_key`, `_prisma_migrations`                                                                                      | no                                                                                | kept (`tenants` becomes a tombstone)         |
 
 **Never exported** (by column): `payment_gateway_accounts.credentials_ciphertext` (the
 SSLCommerz credentials under Jantrik's key), `payment_intents.session_ref` and `checkout_url`
-(the gateway's checkout session), and `stored_files.bytes` / `admission_application_photos.bytes`
-as cells (they are the files under `files/`). Never exported by class: password hashes, sessions
-and refresh tokens (`PERSON`), the platform's secrets and the context key (`JANTRIK`).
+(the gateway's checkout session), `stored_files.bytes` / `admission_application_photos.bytes`
+as cells (they are the files under `files/`), `issued_documents.verify_code_hash` and
+`code_key_fp` (the public QR check's lookup hash and Jantrik's code key fingerprint), and
+`donation_receipt_counters.issued_xact` (an internal transaction id). Never exported by class:
+password hashes, sessions and refresh tokens (`PERSON`), the platform's secrets and the context
+key (`JANTRIK`).
 
 `packages/db/test/exit-classification.test.ts` fails when:
 
@@ -148,6 +151,13 @@ and refresh tokens (`PERSON`), the platform's secrets and the context key (`JANT
 **Adding a table:** put it in `EXIT_TABLES` with its class (and `exclude` / `reviewed` / `file`
 when it has such columns). The export picks it up with no other change; `institute-export.e2e-spec.ts`
 checks every exported table's row count in the ZIP.
+
+**Classified at chain-link time** (night run 29 Nov 2026, when X1 merged the madrasa pack and P9):
+`INSTITUTE`: `hifz_lessons`, `hifz_para_status`, `calendar_settings`, `donation_funds`, `donors`,
+`donations`, `fund_disbursements`, `fund_transfers`, `boarding_rooms`, `boarding_allotments`,
+`meal_plans`, `meal_plan_members`, `meal_absences`, `issued_documents` (without `verify_code_hash`
+and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact`) and
+`document_serial_counters`.
 
 ## Delivery and storage (decision X-E)
 

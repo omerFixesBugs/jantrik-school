@@ -230,6 +230,36 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   },
   document_template_versions: institute,
   document_template_assets: institute,
+  // The register of issued documents (P9a, classified at chain-link time): the institute's record
+  // of what it issued (serials, the snapshot, prints, revocations).
+  issued_documents: {
+    class: 'INSTITUTE',
+    exclude: {
+      verify_code_hash:
+        'the hash the public QR check looks a code up by: Jantrik’s verification lookup, not institute data',
+      code_key_fp: 'the fingerprint of Jantrik’s verification-code key at issue (internal)',
+    },
+  },
+
+  // ── Madrasa pack (1b Hifz, 1c Hijri dates, 2a donations, 2b boarding; classified at chain-link
+  // time) ──
+  // Hifz: the lessons heard and each student's para states, the institute's own records.
+  hifz_lessons: institute,
+  hifz_para_status: institute,
+  // The Hijri date setting, a setting like appearance_settings.
+  calendar_settings: institute,
+  // Donation funds, donors and the money in and out: the institute's own accounts.
+  donation_funds: institute,
+  donors: institute,
+  donations: institute,
+  fund_disbursements: institute,
+  fund_transfers: institute,
+  // Boarding and food: rooms, seats, meal plans, members and absences, the institute's records.
+  boarding_rooms: institute,
+  boarding_allotments: institute,
+  meal_plans: institute,
+  meal_plan_members: institute,
+  meal_absences: institute,
 
   // ── Files (P2) ──
   stored_files: {
@@ -255,6 +285,15 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   student_imports: working,
   stored_file_usage: working,
   institute_exports: working,
+  // The next donation receipt number per fund and year (2a, chain-link time): a counter.
+  donation_receipt_counters: {
+    class: 'WORKING',
+    exclude: {
+      issued_xact: 'the database transaction that last moved the counter (an internal guard, xid8)',
+    },
+  },
+  // The next document serial per kind and year (P9a, chain-link time): a counter.
+  document_serial_counters: working,
 
   // ── Jantrik's accounts of the institute ──
   tenant_subscriptions: accounts,
