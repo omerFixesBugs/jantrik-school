@@ -336,6 +336,43 @@ describe('platform institute functions', () => {
     expect(logs.map((l) => l.action)).toEqual(['INSTITUTE_MODULE_ON', 'INSTITUTE_MODULE_OFF']);
   });
 
+  it('HIFZ (madrasa pack 1b): switched on for an institute made before it, which has no row', async () => {
+    const t = await createTenant(app);
+    // An institute provisioned before HIFZ existed has no HIFZ row (no backfill): remove the row
+    // provisioning now writes, as the owner role in the institute's context.
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'HIFZ' } }),
+    );
+    const setModule = (enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, 'HIFZ', ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    // Off is already the state of a missing row: nothing to do, nothing audited.
+    expect(await setModule(false)).toBe(false);
+    expect(await setModule(true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'HIFZ' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    expect(await setModule(false)).toBe(true);
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(logs.map((l) => [l.action, l.entityId])).toEqual([
+      ['INSTITUTE_MODULE_ON', 'HIFZ'],
+      ['INSTITUTE_MODULE_OFF', 'HIFZ'],
+    ]);
+    // The institute still cannot add or change a module row itself.
+    await expect(
+      withTenant(app, t.id, (tx) =>
+        tx.tenantModule.updateMany({ where: { moduleKey: 'HIFZ' }, data: { enabled: true } }),
+      ),
+    ).rejects.toThrow(DENIED);
+  });
+
   it('limits: set on an institute without a plan, read by the institute', async () => {
     const t = await createTenant(app);
     await asPlatform(
@@ -346,5 +383,62 @@ describe('platform institute functions', () => {
     await expect(
       asPlatform((tx) => tx.$executeRaw`SELECT platform_set_limits(${t.id}::uuid, 0, NULL, NULL)`),
     ).rejects.toThrow(/tenant_subscriptions_student_limit/);
+  });
+
+  it('DONATIONS (madrasa pack 2a): switched on for an institute made before it, which has no row', async () => {
+    const t = await createTenant(app);
+    // An institute provisioned before DONATIONS existed has no DONATIONS row (no backfill): remove
+    // the row provisioning now writes, as the owner role in the institute's context.
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'DONATIONS' } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    expect(await setModule('DONATIONS', false)).toBe(false);
+    expect(await setModule('DONATIONS', true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'DONATIONS' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    expect(await setModule('DONATIONS', false)).toBe(true);
+    // A name the module_key type does not have is refused as a bad module, never a cast error.
+    await expect(setModule('NO_SUCH_MODULE', true)).rejects.toThrow(/PLATFORM_BAD_MODULE/);
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(logs.map((l) => [l.action, l.entityId])).toEqual([
+      ['INSTITUTE_MODULE_ON', 'DONATIONS'],
+      ['INSTITUTE_MODULE_OFF', 'DONATIONS'],
+    ]);
+  });
+
+  it('BOARDING (madrasa pack 2b): switched on for an institute made before it; the last definition lists every module', async () => {
+    const t = await createTenant(app);
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'BOARDING' } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    expect(await setModule('BOARDING', true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'BOARDING' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    // DONATIONS still switches (2a's value), and a name the type lacks is refused as a bad module.
+    expect(await setModule('DONATIONS', true)).toBe(true);
+    await expect(setModule('NO_SUCH_MODULE', true)).rejects.toThrow(/PLATFORM_BAD_MODULE/);
+    // The function's own list names HIFZ (1b), DONATIONS (2a) and BOARDING (2b).
+    const [def] = await owner.$queryRaw<{ src: string }[]>`
+      SELECT prosrc AS src FROM pg_proc WHERE proname = 'platform_set_module'`;
+    expect(def!.src).toContain("'ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING'");
   });
 });

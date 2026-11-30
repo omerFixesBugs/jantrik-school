@@ -27,6 +27,7 @@
     "oneSide": "One side",
     "draftWording": "Draft wording: check it against your institute's own papers before use.",
     "designerSoon": "An editor to move and restyle a design's parts is coming soon.",
-    "previewOf": "Sample of {name}"
+    "previewOf": "Sample of {name}",
+    "register": "Issued documents"
   }
 }

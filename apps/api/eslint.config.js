@@ -10,7 +10,14 @@ export default defineConfig([
     // public signal routes (they open none either, docs/payments.md) may open their own context.
     // See docs/database.md.
     files: ['src/**/*.ts'],
-    ignores: ['src/tenancy/**', 'src/auth/**', 'src/admission/public/**', 'src/payments/public/**'],
+    ignores: [
+      'src/tenancy/**',
+      'src/auth/**',
+      'src/admission/public/**',
+      'src/payments/public/**',
+      // The public document verification (sprint 1 P9a): a transaction with no context only.
+      'src/documents/public/**',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',

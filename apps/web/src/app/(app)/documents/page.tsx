@@ -9,7 +9,14 @@ import {
   type DocumentPresetItem,
   type DocumentTemplateItem,
 } from '@jantrik/shared';
-import { ArchiveIcon, ArchiveRestoreIcon, PlusIcon, PrinterIcon, StarIcon } from 'lucide-react';
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  PlusIcon,
+  PrinterIcon,
+  StarIcon,
+  BookCheckIcon,
+} from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -115,6 +122,14 @@ export default function DocumentsPage() {
               <ButtonLink href="/documents/id-cards" data-testid="documents-print-id-cards">
                 <PrinterIcon aria-hidden />
                 {t('printIdCards')}
+              </ButtonLink>
+              <ButtonLink
+                href="/documents/register"
+                variant="outline"
+                data-testid="documents-register-link"
+              >
+                <BookCheckIcon aria-hidden />
+                {t('register')}
               </ButtonLink>
               <Button
                 variant="outline"

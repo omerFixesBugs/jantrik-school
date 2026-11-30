@@ -34,6 +34,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { SectionCard, SelectField, TextField } from '@/components/form-kit';
+import { StudentDocumentsCard } from '@/components/register/register-kit';
 import { PageGate } from '@/components/page-gate';
 import { StudentAvatar } from '@/components/student-photo';
 import { PhotoDialog } from '@/components/students/photo-dialog';
@@ -455,6 +456,8 @@ function Profile() {
           </dl>
         </SectionCard>
       )}
+
+      {isAdmin && <StudentDocumentsCard studentId={p.id} />}
 
       {dialog === 'edit' && <EditDialog profile={p} onClose={close} />}
       {dialog === 'photo' && <PhotoDialog profile={p} name={name} onClose={close} />}

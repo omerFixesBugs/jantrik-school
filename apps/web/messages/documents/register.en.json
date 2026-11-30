@@ -1,0 +1,81 @@
+{
+  "register": {
+    "title": "Issued documents",
+    "hint": "Every ID card and certificate issued, with its serial number and whether it is still valid.",
+    "back": "Documents",
+    "kindAll": "All documents",
+    "yearAll": "All years",
+    "stateAll": "Any state",
+    "search": "Serial, name or student code",
+    "searchLabel": "Search",
+    "kind": {
+      "ID_CARD": "ID card",
+      "TC": "Transfer certificate",
+      "TESTIMONIAL": "Testimonial",
+      "MARKSHEET": "Marksheet"
+    },
+    "state": {
+      "VALID": "Valid",
+      "REVOKED": "Revoked",
+      "NOT_VALID": "Not valid"
+    },
+    "why": {
+      "LEFT": "the student left",
+      "RETURNED": "the student came back",
+      "DEACTIVATED": "the student was deactivated"
+    },
+    "reason": {
+      "LOST": "Lost",
+      "DAMAGED": "Damaged",
+      "WRONG_DATA": "Wrong information",
+      "REPLACED": "Replaced by a new one",
+      "CANCELLED": "Cancelled",
+      "OTHER": "Other"
+    },
+    "serial": "Serial",
+    "student": "Student",
+    "classAtIssue": "Class when issued",
+    "issuedOn": "Issued on",
+    "issuedBy": "Issued by",
+    "prints": "Prints",
+    "printsCount": "{count} prints",
+    "lastPrinted": "Last printed",
+    "revokedOn": "Revoked on",
+    "revokeReason": "Reason",
+    "revokeNote": "Note",
+    "reissueOf": "Replaces",
+    "reissuedAs": "Replaced by",
+    "empty": "No document matches.",
+    "emptyAll": "No document has been issued yet. Issue ID cards from the ID card page.",
+    "total": "{count} documents",
+    "page": "Page {page} of {pages}",
+    "previous": "Previous",
+    "next": "Next",
+    "printAgain": "Print again",
+    "revoke": "Revoke",
+    "reissue": "Reissue",
+    "revokeTitle": "Revoke {serial}?",
+    "revokeBody": "It stops being valid at once, also on the public verification page. This cannot be undone.",
+    "reissueTitle": "Reissue {serial}?",
+    "reissueBody": "The old one is revoked with this reason and a new one is issued with a new serial and QR code, from the student's current information.",
+    "reasonLabel": "Reason",
+    "noteLabel": "Note (optional)",
+    "confirmRevoke": "Revoke",
+    "confirmReissue": "Reissue",
+    "cancel": "Cancel",
+    "revoked": "{serial} was revoked.",
+    "reissued": "{serial} was issued in its place.",
+    "close": "Close",
+    "openStudent": "Open the student",
+    "studentCard": {
+      "title": "Documents",
+      "empty": "No document issued yet.",
+      "idCards": "ID cards",
+      "all": "All documents",
+      "issueTc": "Issue a transfer certificate",
+      "issueTestimonial": "Issue a testimonial"
+    },
+    "kindLabel": "Document",
+    "stateLabel": "State"
+  }
+}

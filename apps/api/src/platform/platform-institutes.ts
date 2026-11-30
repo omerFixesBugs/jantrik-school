@@ -16,6 +16,7 @@ import {
   INVITATION_DAYS,
   PLATFORM_MODULES,
   platformCreateInstituteSchema,
+  platformExportRequestSchema,
   platformInstituteListQuerySchema,
   platformLimitsSchema,
   platformSetPlanSchema,
@@ -25,6 +26,7 @@ import {
   todayIn,
   type IsoDate,
   type PlatformInstituteDetail,
+  type PlatformInstituteExport,
   type PlatformInstituteListItem,
   type PlatformInstituteOptions,
   type PlatformInstituteOwner,
@@ -38,6 +40,7 @@ import type { z } from 'zod';
 import { PlatformRoute, PlatformTxTimeout } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
+import { InstituteExportService } from '../exports/institute-export.service.js';
 import { InstituteProvisioning } from '../tenancy/institute-provisioning.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 import { PlatformDb, platformDbError } from './platform-db.js';
@@ -49,6 +52,7 @@ class ModuleDto extends zodDto(platformModuleSchema) {}
 class LimitsDto extends zodDto(platformLimitsSchema) {}
 class SetPlanDto extends zodDto(platformSetPlanSchema) {}
 class OwnerDto extends zodDto(platformOwnerSchema) {}
+class ExportRequestDto extends zodDto(platformExportRequestSchema) {}
 
 const INVITE_MS = INVITATION_DAYS * 24 * 3600 * 1000;
 /** Institutes are created in Dhaka time unless the type says otherwise (all do today). */
@@ -91,6 +95,7 @@ export class PlatformInstitutesService {
     private readonly context: RequestContext,
     private readonly provisioning: InstituteProvisioning,
     private readonly access: TenantAccessService,
+    private readonly exports: InstituteExportService,
   ) {}
 
   private get adminId(): string {
@@ -216,6 +221,29 @@ export class PlatformInstitutesService {
       platformDbError,
     );
     return this.detail(id);
+  }
+
+  /**
+   * The full export of an institute, started on its owner's written request (`reason`: the
+   * request's reference; docs/exit.md, decision X-C). The file goes to the owner's settings page
+   * only: the platform never downloads it. Queued after the platform transaction commits.
+   */
+  async requestExport(id: string, reason: string, ip: string): Promise<PlatformInstituteExport[]> {
+    // Before the row is stored, so the daily sweep finds it even if its job is lost.
+    await this.exports.track(id);
+    const [row] = await this.db.tx.$queryRaw<{ id: string }[]>`
+      SELECT platform_request_institute_export(${id}::uuid, ${reason}, ${ip})::text AS id`.catch(
+      platformDbError,
+    );
+    await this.context.afterCommit(() => this.exports.enqueue({ tenantId: id, exportId: row!.id }));
+    return this.listExports(id);
+  }
+
+  /** The institute's last exports: metadata only. */
+  async listExports(id: string): Promise<PlatformInstituteExport[]> {
+    const [row] = await this.db.tx.$queryRaw<{ v: PlatformInstituteExport[] }[]>`
+      SELECT platform_institute_exports(${id}::uuid) AS v`.catch(platformDbError);
+    return row!.v;
   }
 
   async setModule(id: string, module: PlatformModule, enabled: boolean, ip: string) {
@@ -379,6 +407,21 @@ export class PlatformInstitutesController {
   @Get(':id')
   detail(@Param('id', ParseUUIDPipe) id: string): Promise<PlatformInstituteDetail> {
     return this.institutes.detail(id);
+  }
+
+  @Get(':id/exports')
+  exports(@Param('id', ParseUUIDPipe) id: string): Promise<PlatformInstituteExport[]> {
+    return this.institutes.listExports(id);
+  }
+
+  @Post(':id/exports')
+  @HttpCode(202)
+  requestExport(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ExportRequestDto,
+    @Req() req: Request,
+  ): Promise<PlatformInstituteExport[]> {
+    return this.institutes.requestExport(id, dto.reason, ipOf(req));
   }
 
   @Post(':id/suspend')

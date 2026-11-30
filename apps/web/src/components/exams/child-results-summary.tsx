@@ -1,6 +1,12 @@
 'use client';
 
-import { formatCount, formatGpa, formatPercentH, type ChildResultItem } from '@jantrik/shared';
+import {
+  bandLabel,
+  formatCount,
+  formatGpa,
+  formatPercentH,
+  type ChildResultItem,
+} from '@jantrik/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRightIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
@@ -32,14 +38,19 @@ export function useChildResults(childId: string, enabled = true) {
   });
 }
 
-/** "GPA 4.50 (A)" or "78.50%", whichever the exam reports. */
+/** "GPA 4.50 (A)", "Mumtaz (85%)" (a division) or "78.50%", whichever the exam reports. */
 export function useHeadline() {
   const t = useTranslations('exams.guardian');
   const locale = useLocale() as Locale;
   return (r: ChildResultItem) =>
     r.exam.resultMode === 'GPA' && r.gpaH != null
       ? t('gpa', { gpa: formatGpa(r.gpaH, r.gpaDecimals, locale), letter: r.letter ?? '' })
-      : t('percent', { percent: formatPercentH(r.percentH, locale) });
+      : r.exam.resultMode === 'DIVISION' && r.letter
+        ? t('division', {
+            division: bandLabel(r.letter, r.bands ?? [], locale) ?? r.letter,
+            percent: formatPercentH(r.percentH, locale),
+          })
+        : t('percent', { percent: formatPercentH(r.percentH, locale) });
 }
 
 /** The child card's results line: the latest published exam and the way to all results. */

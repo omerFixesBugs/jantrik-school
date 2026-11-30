@@ -37,6 +37,7 @@ the template.
 | `jantrik_ingest_app`   | The device receiver (`DATABASE_INGEST_URL`)                      | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the four `ingest_*` functions (`jantrik_app` has none), and that is all it has: a member of no role, no table, column or sequence grants. Its statements stop after 5 s (`statement_timeout`, decision #79): set on the role and sent by the receiver's pool.                                                                                                                                     |
 | `jantrik_admission`    | Owner of the `admission_*` functions (the public admission form) | Same rules as `jantrik_auth`, with `TO jantrik_admission` policies and column grants on tenants, institute profiles, years, classes, groups and the admission tables only (pinned by `schema-safety.test.ts`). `jantrik_app` may run its three functions but is **not** a member. Sprint 1 P3b.                                                                                                                                                                                    |
 | `jantrik_payments`     | Owner of `payment_signal_record` (the gateway's return and IPN)  | Same rules as `jantrik_auth`, with `TO jantrik_payments` policies and column grants on `tenants (id, slug)`, `payment_intents (tenant_id, id, student_id, tran_id)` (read) and RETURN/IPN rows of `payment_gateway_events` (insert) only, and may run `app_verified_context()` (an INSERT checks the `tenant_isolation` policy too; it answers "no institute") (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P7a2. |
+| `jantrik_verify`       | Owner of `document_verify` (the public document verification)    | Same rules as `jantrik_auth`, with `TO jantrik_verify` SELECT policies and column grants on `issued_documents` (the public columns, the kind, student, hash and revocation time), `tenants (id, name, status)` and `students (tenant_id, id, status, deleted_at)` only, and EXECUTE on `document_validity` (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P9a.                                                      |
 | `jantrik_login_app`    | The password login (`DATABASE_LOGIN_URL`, P1-J)                  | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on `auth_find_user_for_password_login`, the one way to a password hash (`jantrik_app` has none), and on `auth_context_key()` (P1-J8, the request context key, read once at start-up), and that is all it has: a member of no role, no table, column or sequence grants. Used by `AuthService.loginWithPassword` and the key load only (`LoginPrismaService`).                                        |
 
 **Every running service checks its login at start-up** (`readLoginPrivileges` in
@@ -76,6 +77,8 @@ docker compose exec postgres psql -U postgres \
   -c "GRANT jantrik_admission TO jantrik_owner WITH INHERIT FALSE, SET TRUE" \
   -c "CREATE ROLE jantrik_payments NOLOGIN NOSUPERUSER NOBYPASSRLS" \
   -c "GRANT jantrik_payments TO jantrik_owner WITH INHERIT FALSE, SET TRUE" \
+  -c "CREATE ROLE jantrik_verify NOLOGIN NOSUPERUSER NOBYPASSRLS" \
+  -c "GRANT jantrik_verify TO jantrik_owner WITH INHERIT FALSE, SET TRUE" \
   -c "CREATE DATABASE jantrik_e2e OWNER jantrik_owner"
 # A volume that already granted jantrik_app to jantrik_platform_app (early step 8): take it back.
 docker compose exec postgres psql -U postgres -c "REVOKE jantrik_app FROM jantrik_platform_app"
@@ -1433,6 +1436,61 @@ Rules: [exams.md](exams.md). Fourteen tenant tables (forced RLS, composite keys,
   transaction that adds it).
 - Tests: `packages/db/test/exams-*-rls.test.ts`; the table list in `schema-safety.test.ts`.
 
+### Madrasa pack 1a (docs/madrasa.md)
+
+No new table, so no new RLS; three migrations change existing ones (band `202611291000xx`):
+
+- `20261129100000_madrasa_arabic_names`: `name_ar` (nullable) on `class_levels`, `subjects`,
+  `template_class_levels` and `template_subjects`. CHECKs: NULL, or 1–120 characters with an
+  Arabic letter and no C0/C1 controls, DEL or bidi formatting (U+202A–202E, U+2066–2069). Table
+  grants cover the column; `jantrik_admission`'s column grants on `class_levels` do not (the
+  schema-safety snapshot is unchanged).
+- `20261129100100_exam_result_mode_division`: `exam_result_mode` + `DIVISION`, alone.
+- `20261129100200_division_grading`: `name_bn`, `name_en`, `name_ar` (nullable, 1–40 characters,
+  the same character rules; `name_ar` Arabic) on `grade_bands` and `grade_band_templates`;
+  `default_result_mode` (nullable `exam_result_mode`, CHECK GPA or DIVISION) on `grading_schemes`
+  and `grading_scheme_templates`. Existing rows stay NULL; no backfill.
+- `provisionTenant()` copies the new columns. Tests: `packages/db/test/madrasa-qawmi.test.ts` (the
+  QAWMI template, the CHECKs as the app role and the owner), `institute-type-scan.test.ts`.
+
+### Madrasa pack 1b: the Hifz tracker (docs/hifz.md)
+
+Three migrations (band `202611291100xx`):
+
+- `20261129110000_module_key_hifz`: `module_key` + `HIFZ`, alone. No backfill: a missing row is
+  "off", and `platform_set_module` upserts it.
+- `20261129110100_hifz`: `class_levels.tracks_hifz` and `template_class_levels.tracks_hifz`
+  (boolean, default false; the QAWMI template's HIFZ class is true; provisioning copies it; table
+  grants cover the column, `jantrik_admission`'s column grants on `class_levels` do not). Enums
+  `hifz_lesson_kind`, `hifz_quality`, `hifz_para_state` (NOT_STARTED, IN_PROGRESS, MEMORIZED),
+  `hifz_lesson_status`. Two tenant tables, both forced RLS with the wrapped `tenant_isolation`
+  policy, composite `ON UPDATE RESTRICT` keys and indexes leading with `tenant_id`, **no DELETE**:
+  - **`hifz_lessons`:** student, section, `lesson_date`, kind, `para_from`/`page_from`,
+    `para_to`/`page_to`, lines, quality, mistakes, stumbles, note, `completes_para`, `heard_by_id`,
+    `version`, `last_submission_id`, `status` and the void fields. **One ACTIVE lesson per student,
+    day and kind** (partial unique `hifz_lessons_one_active`). Grants SELECT, INSERT and UPDATE of
+    the lesson's fields, version, submission, status and void fields only: its student, section,
+    day and kind never change. CHECKs: paras 1–30, pages 1–30, the span in order (`(para,
+coalesce(page, 0)) <= (para, coalesce(page, 99))`), lines 1–600, counts 0–99, a note of 1–300
+    characters, a sabaq of at most two paras with both pages, `completes_para` only on a sabaq,
+    version ≥ 1, and the void fields set exactly when VOID (a reason of 3–300 characters).
+  - **`hifz_para_status`:** one row per student and para (unique): the shown `state` and
+    `memorized_on` (set exactly when MEMORIZED), `weak` (the hand mark), the state set by hand
+    (`hand_state`, NULL when never; `hand_memorized_on` exactly when it is MEMORIZED), and
+    `completed_by_lesson_id` (the completing sabaq when the shown MEMORIZED comes from the
+    lessons; only on a MEMORIZED row, never beside a hand MEMORIZED), `updated_by_id`. The sabaq's
+    key is `(tenant_id, student_id, completed_by_lesson_id)` against `hifz_lessons (tenant_id,
+student_id, id)`, so a para names only its own student's sabaq. Grants SELECT, INSERT and
+    UPDATE of the state columns only. The API locks lessons `FOR NO KEY UPDATE` (the key check
+    takes `FOR KEY SHARE`).
+- `20261129110200_platform_module_hifz`: `platform_set_module` (CREATE OR REPLACE as
+  `jantrik_platform`, same signature and grants) accepts HIFZ. The billing SQL is unchanged, so
+  HIFZ is never invoiced (MP-14; backlog.md).
+- Tests: `packages/db/test/hifz-rls.test.ts` (two institutes, every grant, no DELETE, the live
+  lesson index, the composite keys, the CHECKs), the table list in `schema-safety.test.ts`, the
+  HIFZ switch on an institute without a row (`platform-institutes.test.ts`) and an invoice without
+  a HIFZ line (`platform-billing.test.ts`).
+
 ### Devices (step 11)
 
 Rules: [devices.md](devices.md). ZKTeco attendance devices. Five tenant tables (forced RLS,
@@ -1857,10 +1915,193 @@ archived_at)`.
   remove one still attached. **Insert-only** (no DELETE: an asset lives as long as its template, so
   every version naming it can be printed). At most 8 per template (the service; the upload route
   is P8b's).
+- **`issued_documents`** (sprint 1 P9a, migration `20261129150000_issued_documents`, enum
+  `document_revoke_reason`): the register ([documents.md](documents.md) → The register). Kind
+  (never `ADMIT_CARD`), the student and the exact template version (composite keys to `students`
+  and `document_template_versions (tenant_id, template_id, version)`), `serial_year` (= the issue
+  date's year) and `serial_no` (UNIQUE per institute, kind and year), `verify_code_hash` (32 bytes,
+  UNIQUE across institutes), `code_key_fp` (8 hex), a marksheet's `exam_id` (composite key; only
+  and always on a marksheet), `data` (the snapshot: an object of at most 128 KB), the public fields
+  (`student_name_bn/en`, at least one, ≤ 200; `class_label_bn/en` ≤ 120), `issued_on`, who issued
+  it, `print_count` (≥ 1) and the last print, the revocation (time and reason together, a note of
+  at most 500 only on a revoked row, who) and `reissue_of_id` (composite self key, UNIQUE, never
+  itself). Partial unique indexes: one live ID card and one live TC per student
+  (`issued_documents_one_live_per_student`), one live marksheet per student and exam. Grants:
+  SELECT, INSERT, and UPDATE of `print_count`, `last_printed_at`, `last_printed_by_id`,
+  `revoked_at`, `revoke_reason`, `revoke_note`, `revoked_by_id`, `updated_at` only; **no DELETE**.
+  The restrictive policy `issued_documents_frozen_when_revoked` (FOR UPDATE USING `revoked_at IS
+NULL` WITH CHECK `true`) lets the revocation be written and nothing after it.
+- **`document_serial_counters`** (P9a): the next serial per institute, kind (never `ADMIT_CARD`)
+  and year (2000–2100), `next_value` ≥ 2; S I and UPDATE of `next_value`, `updated_at`; no DELETE.
+  Reserved by `INSERT … ON CONFLICT DO UPDATE … RETURNING` in the issuing transaction.
+- **Public verification** (P9a, migrations `20261129150100_document_verify_access` and
+  `20261129150200_document_verify_function`): `document_verify(p_code_hash bytea) RETURNS jsonb`,
+  STABLE SECURITY DEFINER, pinned `search_path`, owned by the NOLOGIN `jantrik_verify`, EXECUTE for
+  `jantrik_app` only (not PUBLIC, not the platform, receiver or login logins). NULL unless the
+  input is 32 bytes, a row has that hash and its institute is TRIAL, ACTIVE or SUSPENDED; otherwise
+  exactly `{instituteName, kind, serialYear, serialNo, studentNameBn, studentNameEn, classLabelBn,
+classLabelEn, issuedOn, status}`. The validity rule is `document_validity(kind, revoked, status,
+deactivated)` (IMMUTABLE STRICT, invoker, EXECUTE for `jantrik_verify` only), the same as
+  `documentState` in `@jantrik/shared`. The role is created outside migrations (`01-roles.sh`,
+  `create-roles.sh`, the commands above); the access migration stops with the exact command when
+  it is missing; `CREATE` on `public` is granted only for the hand-over and revoked in the same
+  migration. **What an SQL injection running as `jantrik_app` can do with it:** look a hash up, as
+  the public page does. Tests: `documents-register-rls.test.ts`, `document-verify.test.ts`,
+  `schema-safety.test.ts` (the role's grants, policies and memberships, the function's owner and
+  runners).
 - Policies use the wrapped `(SELECT app_current_tenant_id())`. Isolation, the keys, the CHECKs and
   the grants: `packages/db/test/documents-rls.test.ts`; the presets per type and the seed:
   `document-presets.test.ts`; `schema-safety.test.ts` lists the three tenant tables and the
   presets as global and read-only.
+
+### Hijri dates (madrasa pack 1c, docs/calendar.md)
+
+The Hijri date is computed for display (`packages/shared/src/hijri.ts`); every stored date stays
+Gregorian. One migration, `20261129120000_calendar_settings` (band `202611291200xx`):
+
+- **`institute_types.show_hijri`** (`boolean NOT NULL DEFAULT false`): the type's default, set as
+  data in `templates.ts` (QAWMI true). Global; the app's table-level SELECT covers the column and
+  it cannot write it (`calendar-rls.test.ts`).
+- **`calendar_settings`** (tenant table, at most one row: `UNIQUE (tenant_id)`, plus
+  `UNIQUE (tenant_id, id)`): `show_hijri`, `hijri_adjust_days` (`smallint`, CHECK
+  `calendar_settings_hijri_adjust_days`: −1..1), `updated_by_id` → users (`ON DELETE SET NULL`).
+  - Written on an admin's first save (`PUT /setup/calendar`); no row means "the type's default and
+    no adjustment", so there is no backfill.
+  - Forced RLS, the wrapped `tenant_isolation` policy. Grants: `SELECT, INSERT` and
+    `UPDATE (show_hijri, hijri_adjust_days, updated_by_id, updated_at)`; **no DELETE** (changes
+    are audited as `calendar_settings`).
+  - Tests: `packages/db/test/calendar-rls.test.ts` (two institutes, no context, one row, no DELETE,
+    the column grants, the CHECK, the editor's foreign key, the types' defaults);
+    `schema-safety.test.ts` lists the table.
+
+### Donations (madrasa pack 2a, docs/donations.md)
+
+Rules: [donations.md](donations.md). Module key `DONATIONS` (`20261129130000`, alone);
+`platform_set_module` accepts it (`20261129130200`, which also lists HIFZ and refuses a name the
+`module_key` type lacks). Six tenant tables (`20261129130100_donations`), all with forced RLS, the
+wrapped `tenant_isolation` policy, composite `ON DELETE RESTRICT ON UPDATE RESTRICT` keys and **no
+DELETE grant**:
+
+- **`donation_funds`**: kind (`donation_fund_kind`), names, `receipt_prefix` (unique per tenant,
+  `^[A-Z]{1,4}$`), `restricted`, `is_active`; a partial unique index on the active Bangla name.
+  UPDATE only on the names, `restricted`, `is_active`, `sort_order`. CHECK
+  `donation_funds_restricted_kinds` (zakat and lillah restricted); trigger `donation_funds_guard`
+  (kind, prefix, tenant and creator fixed; `restricted` never true → false, for the owner role too).
+- **`donors`**: name, phone (E.164 CHECK), address, note; UPDATE on those.
+- **`donation_receipt_counters`**: per tenant, fund and year; UPDATE on `next_value` only.
+- **`donations`**, **`fund_disbursements`**, **`fund_transfers`** (`donation_entry_status`
+  ACTIVE/VOID): UPDATE only on the void columns. Unique receipt number per fund and year, unique
+  `client_request_id` per table, a bKash/Nagad TrxID once among live donations (partial unique
+  index, declared as Postgres stores it: `= ANY (ARRAY[...])`). CHECKs: amounts 1–1 000 000 000
+  paisa, the receipt year is the year of `received_on`, the reference by method, one beneficiary
+  at most, two different funds, the void fields set exactly when VOID, no hidden characters in
+  names, purposes, reasons and notes.
+- **Functions** (invoker, pinned `search_path`, no context call): `donation_fund_balance(uuid)`
+  (SQL, STABLE; `jantrik_app` may run it: RLS applies, another institute's fund is 0) and
+  `donation_fund_require_balance(uuid)` (locks the fund's row, raises below zero).
+- **Triggers:** `donation_entries_insert_guard` (rows created live; no transfer out of a restricted
+  fund; a restricted payment out names its beneficiary; the fund's row locked FOR UPDATE),
+  `donation_entries_void_only` (ACTIVE → VOID once, every other column unchanged, compared as
+  jsonb), and the balance triggers (after a payment out, a transfer, the void of a donation or of
+  a transfer: the fund lowered must stay at or above zero).
+- Tests: `packages/db/test/donations-rls.test.ts` (two institutes, grants, every trigger, two
+  concurrent payments out of one fund), `donations-balance-property.test.ts` (the balance property
+  over random operations); `schema-safety.test.ts` lists the six tables.
+
+### Boarding (madrasa pack 2b, docs/boarding.md)
+
+Rules: [boarding.md](boarding.md). Module key `BOARDING` (`20261129140000`, alone);
+`platform_set_module` accepts it (`20261129140300`: the last definition in the chain; 2a's body
+with BOARDING added to the list that names HIFZ and DONATIONS, and the same refusal of a name the
+`module_key` type lacks). Five tenant tables (`20261129140100_boarding`), all with forced RLS, the
+wrapped `tenant_isolation` policy and composite `ON DELETE RESTRICT ON UPDATE RESTRICT` keys:
+
+- **`boarding_rooms`**: name (unique among open rooms, partial index), building, floor, capacity
+  (CHECK 1–100), note, `is_active`. Grants `SELECT, INSERT, UPDATE` (name, building, floor,
+  capacity, note, is_active); no DELETE. Trigger `boarding_rooms_guard`: the institute and creator
+  fixed; capacity never below the peak of seats held from today (the institute's timezone) on;
+  closed only when empty from today on.
+- **`boarding_allotments`**: student, room, `seat_label` (CHECK: an ASCII identifier of 1–10
+  letters, digits or hyphens), `from_date`, `to_date` (CHECK: at least the day before `from_date`,
+  which removes a mistake), the end's reason, who and when (all set exactly when ended). Grants
+  `SELECT, INSERT, UPDATE (to_date, end_reason, ended_by_id, ended_at)`; no DELETE. Triggers:
+  `boarding_allotments_insert_guard` (created open; under the student's advisory lock no
+  overlapping seat of theirs, then under the room's lock the room open, the label free from that
+  day on, and the room's peak below its capacity); `boarding_allotments_end_only` (only the end
+  columns change, compared as jsonb; the end only moves earlier, never reopens; for the owner role
+  too).
+- **`meal_plans`**: names, `meals meal_kind[]` (CHECK 1–5), `is_active`. UPDATE on the names, the
+  meals and `is_active`; no DELETE.
+- **`meal_plan_members`**: student, plan, from, to, the end's fields. As allotments: created open,
+  one membership per student at a time across plans (advisory lock), the end only earlier.
+- **`meal_absences`**: student, day, meal, reason; unique per student, day and meal. `SELECT,
+INSERT, DELETE` (no money effect: a mistaken absence is deleted, MB-10); no UPDATE.
+- **`fee_heads`** (`20261129140200_fee_head_audience`): `audience fee_head_audience NOT NULL DEFAULT
+'ALL'` (no backfill: every existing head is ALL, its dues unchanged) and `meal_plan_id` (composite
+  key to `meal_plans`). CHECKs `fee_heads_audience_monthly` and `fee_heads_audience_meal_plan`
+  (true for every existing row). Its table-level grants are unchanged; trigger
+  `fee_heads_audience_fixed` keeps the audience and the plan as created (MB-12, the owner role too).
+- **`fee_dues.cancelled_unheld`** (`20261129140400`, money review round 1 of #55): set by the boarding
+  module's end only (`cancelUnheldAudienceDues`, CHECK: on a cancelled due only). The one-live-due
+  key `fee_dues_live_period` (student, head, year, period) is a partial unique index `WHERE NOT
+cancelled_unheld`, so a month a seat's end cancelled is made again when a seat holds it; an
+  admin's cancel keeps the period. The column is false for every existing due, so the new index
+  covers exactly the rows the old one did. `jantrik_app` may UPDATE it (with the cancel;
+  `fee_dues_cancel_final` keeps it afterwards). Trigger `fee_dues_unheld_audience` (`20261129140600`,
+  round 2, `BEFORE UPDATE OF cancelled_unheld`, so no other fee write runs it) refuses the flag on
+  a due of an ALL head.
+- **Under REPEATABLE READ** (`20261129140500`, round 1): a new seat writes its room's row and a new
+  membership its plan's (so a concurrent closing, capacity cut or seat fails with a serialization
+  error), and the per-student rules refuse to run below READ COMMITTED's guarantees (SQLSTATE
+  40001 at any other level). The advisory keys name the institute. A meal plan closes only when
+  nobody is on it from today on (`MEAL_PLAN_IN_USE`); an ended row is not ended again on the same
+  day (`BOARDING_ALREADY_ENDED`).
+- **The paid-due guard** (same migration): deferred constraint triggers on `boarding_allotments` and
+  `meal_plan_members` refuse, at commit, an end that leaves an open BOARDERS (MEAL_PLAN, of that
+  plan) due with money paid on it, due after the new end, without a seat (membership) on its due
+  date (since round 1: the audience day, never past the due's month, and under the student's fee
+  lock with the dues locked FOR SHARE). At commit, so a room change (end and next seat in one
+  transaction) passes. They read
+  `fee_dues` and `fee_heads` (invoker, RLS applies); the API's boarding module never writes fee
+  tables (the fees service cancels the unpaid ones first).
+- Tests: `packages/db/test/boarding-rls.test.ts` (two institutes, no DELETE, the column grants,
+  overlap, double booking, capacity also back-dated, two allotments at once into one free seat and
+  for one student in two rooms, the ends, the rooms' guard, meal plans, the audience CHECKs and its
+  trigger, the paid-due guard and a room change over a paid due), `boarding-review.test.ts` (round
+  1: the partial key, the audience day, every trigger under READ COMMITTED and REPEATABLE READ, a
+  payment racing an end, a plan in use, an end made once); `schema-safety.test.ts` lists the
+  five tables; `platform-institutes.test.ts` (BOARDING switched on, the function's list).
+
+### Institute exit X1: the full export (docs/exit.md)
+
+- **Every table is classified** in [`src/exit/tables.ts`](../packages/db/src/exit/tables.ts)
+  (`EXIT_TABLES`: `INSTITUTE`, `WORKING`, `JANTRIK_ACCOUNTS`, `PERSON`, `JANTRIK`), with
+  the columns the export leaves out (`exclude`), the secret-looking ones checked to be the
+  institute's (`reviewed`) and the byte columns written as files (`file`).
+  `test/exit-classification.test.ts` fails on a table that is not classified, a byte column that
+  would reach a CSV and a secret-looking column that is neither excluded nor reviewed.
+- **`institute_exports`** (migration `20261129160000_institute_exports`): a tenant table under
+  forced RLS; `jantrik_app` SELECT, INSERT and UPDATE of the step columns only, no DELETE
+  (history). One in progress per institute and one that did not fail per institute and day
+  (partial unique indexes `institute_exports_one_in_progress`, `institute_exports_one_a_day`).
+  CHECKs: exactly one requester (the owner, or a platform admin with the written request's
+  reference, 3-500 characters), a READY export has its time, expiry, size, SHA-256 and counts, a
+  failure is a code. The invoker trigger `institute_exports_guard` (pinned `search_path`):
+  created QUEUED; QUEUED → RUNNING → READY → EXPIRED, or FAILED; a finished export's facts never
+  change and its downloads only go up, only while READY and only for the signed-in person
+  (`last_downloaded_by_id = app_current_user_id()`); READY → FAILED only as `KEY_ROTATED` or
+  `FILE_LOST`. One READY export per institute (partial unique `institute_exports_one_ready`).
+- **The platform's request** (`platform_request_institute_export(tenant, reason, ip)`, owned by
+  `jantrik_platform`, EXECUTE for `jantrik_platform_app`; `platform_institute_exports(tenant)`
+  lists metadata): `jantrik_platform` may read the metadata columns (never `sha256`) and insert
+  a request that names a platform admin, never an owner's, and may fail a lost export as STALE
+  and nothing else (policy `platform_fail_stale`: only a row QUEUED for 6 hours or RUNNING for 35
+  minutes, only to `FAILED`/`STALE` with `finished_at` now). Audited in both logs. At most three
+  tries a day, as for the owner.
+- **One snapshot:** `TxOptions.isolationLevel` lets the export's job read every table in one
+  REPEATABLE READ transaction (read-only, `TenantJobRunner.run(…, { snapshot: true })`).
+- Tests: `exit-classification.test.ts`, `exports-rls.test.ts`, the table list in
+  `schema-safety.test.ts`.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
@@ -1984,6 +2225,9 @@ Without either helper, queries run with no tenant and return nothing. That is in
 7. **Run `pnpm test`.** `test/schema-safety.test.ts` fails if any table with a `tenant_id` column
    lacks enabled + forced RLS, the `tenant_isolation` policy, `NOT NULL`, or a leading index.
    Add isolation tests for any non-trivial access pattern.
+8. **Classify it for the export and the purge** in `src/exit/tables.ts` (docs/exit.md → The
+   table classification), with any column the export must leave out.
+   `test/exit-classification.test.ts` fails until it is, for global tables too.
 
 A **global** table needs no `tenant_id` and no RLS. It still needs an explicit `GRANT` (usually
 `SELECT` only) and a reason it is not per-tenant.

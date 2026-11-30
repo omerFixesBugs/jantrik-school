@@ -2,9 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import {
+  bandLabel,
   dateToDb,
   resultSmsText,
   smsLength,
+  type ExamResultMode,
+  type GradeBandView,
   type ResultSmsPreview,
   type ResultSmsRun,
   type ResultSmsStatus,
@@ -228,7 +231,7 @@ export class ResultSmsService implements OnModuleInit {
   private async recipients(examClass: {
     id: string;
     publishedVersion: number;
-    exam: { nameBn: string; resultMode: 'GPA' | 'MARKS'; tenant: { name: string } };
+    exam: { nameBn: string; resultMode: ExamResultMode; tenant: { name: string } };
     gradingSnapshot: unknown;
   }): Promise<Recipient[]> {
     const rows = await this.db.tx.examResult.findMany({
@@ -255,9 +258,13 @@ export class ResultSmsService implements OnModuleInit {
         },
       },
     });
-    const decimals =
-      (examClass.gradingSnapshot as { rules?: { gpaDecimals?: number } } | null)?.rules
-        ?.gpaDecimals ?? 2;
+    const snapshot = examClass.gradingSnapshot as {
+      rules?: { gpaDecimals?: number };
+      bands?: GradeBandView[];
+    } | null;
+    const decimals = snapshot?.rules?.gpaDecimals ?? 2;
+    // A division goes out by its Bangla name (মুমতায); a GPA letter as it is.
+    const bands = snapshot?.bands ?? [];
     return rows.map((r) => {
       const st = r.candidate.student;
       const name = st.nameBn ?? st.nameEn ?? '';
@@ -272,7 +279,7 @@ export class ResultSmsService implements OnModuleInit {
           mode: examClass.exam.resultMode,
           gpaH: r.gpaH,
           gpaDecimals: decimals,
-          letter: r.letter,
+          letter: bandLabel(r.letter, bands, 'bn'),
           totalH: r.totalH,
           fullMarks: r.fullMarks,
           percentH: r.percentH,

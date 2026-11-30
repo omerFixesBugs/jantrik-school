@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useLabel } from '@/lib/hooks';
 import { ExamsTabs } from '@/components/exams/kit';
 import {
   GradingTab,
@@ -19,6 +20,7 @@ type Tab = (typeof TABS)[number];
 /** Exams setup (OWNER/ADMIN): subject marks, subject teachers, 4th subjects, rooms, GPA rules. */
 export default function ExamsSetupPage() {
   const t = useTranslations('exams.setup');
+  const label = useLabel();
   const router = useRouter();
   const params = useSearchParams();
   const tab = (TABS.includes(params.get('tab') as Tab) ? params.get('tab') : 'marks') as Tab;
@@ -31,7 +33,10 @@ export default function ExamsSetupPage() {
             label={t('tabsLabel')}
             value={tab}
             onChange={(next) => router.replace(`/exams/setup?tab=${next}`, { scroll: false })}
-            options={TABS.map((k) => ({ value: k, label: t(`tab.${k}`) }))}
+            options={TABS.map((k) => ({
+              value: k,
+              label: t(`tab.${k}`, { subject: label('subject', t('subject')) }),
+            }))}
             testId="exams-setup-tabs"
           />
         </div>
