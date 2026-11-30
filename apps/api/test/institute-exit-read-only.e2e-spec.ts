@@ -21,7 +21,8 @@ import { PROCESS_PUNCHES_JOB } from '../src/devices/devices.constants.js';
 import { DevicesProcessor } from '../src/devices/devices.processor.js';
 import { ResultSmsProcessor } from '../src/exams/results/result-sms.processor.js';
 import { SEND_RESULT_SMS_JOB } from '../src/exams/results/result-sms.service.js';
-import { EXITS_OPEN_KEY, EXITS_QUEUE } from '../src/exits/exit-queues.js';
+import { EXIT_DROP_JOB, EXITS_OPEN_KEY, EXITS_QUEUE } from '../src/exits/exit-queues.js';
+import { ExitsProcessor } from '../src/exits/exits.module.js';
 import { InstituteExitService } from '../src/exits/institute-exit.service.js';
 import { EXPORTS_QUEUE } from '../src/exports/export-files.js';
 import { InstituteExportProcessor } from '../src/exports/institute-export.processor.js';
@@ -158,7 +159,7 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
     let smsLogId: string;
     let accountId: string;
     let before: Record<string, number>;
-    let jobs: { sms: Job; fees: Job; exports: Job };
+    let jobs: { sms: Job; fees: Job; exports: Job; otherSms: Job };
     /** Pending invitations to the institute, sent before access ended (review round 1, MF1). */
     let invited: {
       owner: { userId: string; phone: string };
@@ -202,6 +203,7 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
       );
       smsLogId = sms.id;
       const queue = (name: string) => h.app.get<Queue>(getQueueToken(name));
+      const other = await createTenant(h);
       jobs = {
         sms: await queue(SMS_QUEUE).add(
           'tenant',
@@ -217,6 +219,12 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
           'run',
           { tenantId: a.id, exportId: randomUUID() },
           { delay: 3600_000, jobId: `x2a-export-${a.id}` },
+        ),
+        // Another institute's job, in the first queue the drop reads (review round 2, nit 4).
+        otherSms: await queue(SMS_QUEUE).add(
+          'tenant',
+          { tenantId: other.id, smsLogId: randomUUID() },
+          { delay: 3600_000, jobId: `x2a-other-sms-${other.id}` },
         ),
       };
       // The SSLCommerz account, saved, tested and switched on.
@@ -253,6 +261,7 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
 
     afterAll(async () => {
       await jobs.exports.remove().catch(() => undefined);
+      await jobs.otherSms.remove().catch(() => undefined);
     });
 
     it('does nothing before the day', async () => {
@@ -372,7 +381,7 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
       });
     });
 
-    it('dropped its queued jobs, but not its export', async () => {
+    it('dropped its queued jobs, but not its export nor another institute’s', async () => {
       const queue = (name: string) => h.app.get<Queue>(getQueueToken(name));
       // Dropped by a job of its own after the move (review round 1, nit 1): not in the request.
       await vi.waitFor(
@@ -383,6 +392,8 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
         { timeout: 10_000, interval: 100 },
       );
       expect(await queue(EXPORTS_QUEUE).getJob(jobs.exports.id!)).toBeDefined();
+      // The SMS queue is read first, so its pass is over once the fees job is gone (nit 4).
+      expect(await queue(SMS_QUEUE).getJob(jobs.otherSms.id!)).toBeDefined();
     });
 
     it('runs no job for it: the job runner refuses, and every worker skips it', async () => {
@@ -668,10 +679,14 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
     try {
       // An upper-case id, as ParseUUIDPipe accepts it.
       expect(await exits.archiveIfDue(e.id.toUpperCase())).toBe('ARCHIVED');
+      // Named by this move (when read-only started), so a later move has a job of its own
+      // (review round 2, SF1).
       expect(add).toHaveBeenCalledWith(
         'drop-queued',
-        { tenantId: e.id },
-        expect.objectContaining({ jobId: `drop-${e.id}` }),
+        { tenantId: e.id, archivedAt: expect.any(String) },
+        expect.objectContaining({
+          jobId: expect.stringMatching(new RegExp(`^drop-${e.id}-\\d+$`)),
+        }),
       );
       expect(drop).not.toHaveBeenCalled();
     } finally {
@@ -679,6 +694,120 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
       drop.mockRestore();
     }
     expect(await statusOf(e.id)).toBe('ARCHIVED');
+  });
+
+  it('a drop job held past a cancel drops nothing; a later move has its own (review round 2, SF1)', async () => {
+    clock.set('2027-03-18T04:00:00.000Z');
+    const f = await school();
+    await recordExit(f, addDays(today(), 1));
+    clock.set(new Date(clock.now().getTime() + DAY));
+    const exitsQueue = h.app.get<Queue>(getQueueToken(EXITS_QUEUE));
+    const fees = h.app.get<Queue>(getQueueToken(FEES_QUEUE));
+    const processor = h.app.get(ExitsProcessor);
+    // The drop jobs are held (a busy or stopped worker): recorded here, run by hand below.
+    const add = vi.spyOn(exitsQueue, 'add').mockResolvedValue(undefined as unknown as Job);
+    const drops = () => add.mock.calls.filter(([name]) => name === EXIT_DROP_JOB);
+    const runDrop = (call: Parameters<Queue['add']>) =>
+      processor.process({ name: call[0], data: call[1] } as unknown as Job);
+    const jobId = `x2a-r2-fees-${f.id}`;
+    try {
+      expect(await exits.archiveIfDue(f.id)).toBe('ARCHIVED');
+      const [first] = drops();
+      expect(first).toBeDefined();
+      // Cancelled before its drop ran: the institute is live again, and its work is queued.
+      await p()
+        .post(`/platform/institutes/${f.id}/exits/cancel`)
+        .send({ reason: 'The school stays after all' })
+        .expect(200);
+      expect(await statusOf(f.id)).toBe('ACTIVE');
+      await fees.add(GENERATE_TENANT_JOB, { tenantId: f.id }, { delay: 3600_000, jobId });
+      await runDrop(first!);
+      expect(await fees.getJob(jobId)).toBeDefined();
+
+      // Recorded again, ending today: read-only at once, with a drop job of its own that the
+      // first one (still held) does not stand in for.
+      await recordExit(f, today());
+      expect(await statusOf(f.id)).toBe('ARCHIVED');
+      const second = drops()[1];
+      expect(second?.[2]?.jobId).toBeDefined();
+      expect(second![2]!.jobId).not.toBe(first![2]!.jobId);
+      // The cancelled move's job still drops nothing; this move's drops the institute's job.
+      await runDrop(first!);
+      expect(await fees.getJob(jobId)).toBeDefined();
+      await runDrop(second!);
+      expect(await fees.getJob(jobId)).toBeUndefined();
+    } finally {
+      add.mockRestore();
+      await fees.remove(jobId).catch(() => undefined);
+    }
+  });
+
+  it('a switch into an institute whose access has ended makes it read-only first (review round 2, nit 1)', async () => {
+    clock.set('2027-03-22T04:00:00.000Z');
+    const g = await school();
+    // The teacher works at another institute too, so their sign-in selects neither.
+    const other = await createTenant(h);
+    await addMember(h, other.id, { phone: g.teacher.phone, roles: ['TEACHER'] });
+    const signedIn = await login(g.teacher.phone);
+    expect(signedIn.tenant).toBeUndefined();
+    await recordExit(g, addDays(today(), 1));
+    clock.set(new Date(clock.now().getTime() + DAY));
+    // No sweep and no sign-in since: the switch makes the move, and is refused.
+    await http(h)
+      .post('/auth/switch-tenant')
+      .set(bearer(signedIn.access))
+      .send({ tenantId: g.id })
+      .expect(403);
+    expect(await statusOf(g.id)).toBe('ARCHIVED');
+    // The move is the exit's, not the switching person's: no actor in its audit entry.
+    const moved = await withTenant(h.prisma, g.id, (tx) =>
+      tx.auditLog.findMany({ where: { entity: 'tenant', entityId: g.id } }),
+    );
+    const entry = moved.find((r) => (r.newValues as { exit?: boolean } | null)?.exit === true);
+    expect(entry).toBeDefined();
+    expect(entry!.actorUserId).toBeNull();
+    // Their other institute is untouched.
+    await http(h)
+      .post('/auth/switch-tenant')
+      .set(bearer(signedIn.access))
+      .send({ tenantId: other.id })
+      .expect(200);
+  });
+
+  it('a move that fails closes only its own institute: the person still signs in to the others (review round 2)', async () => {
+    clock.set('2027-03-25T04:00:00.000Z');
+    const k = await school();
+    const other = await createTenant(h);
+    await addMember(h, other.id, { phone: k.teacher.phone, roles: ['TEACHER'] });
+    await recordExit(k, addDays(today(), 1));
+    clock.set(new Date(clock.now().getTime() + DAY));
+    const original = exits.archiveIfDue.bind(exits);
+    const move = vi.spyOn(exits, 'archiveIfDue').mockImplementation(async (id) => {
+      if (id.toLowerCase() === k.id) throw new Error('The database went away');
+      return original(id);
+    });
+    try {
+      // The sign-in answers: the institute whose move failed is left out (its access has ended),
+      // so the other one, the only one left, is selected.
+      const signedIn = await login(k.teacher.phone);
+      expect(signedIn.tenant?.id).toBe(other.id);
+      expect(await statusOf(k.id)).toBe('ACTIVE');
+      // Closed to them while its move fails: a switch tries the move again and is refused.
+      await http(h)
+        .post('/auth/switch-tenant')
+        .set(bearer(signedIn.access))
+        .send({ tenantId: k.id })
+        .expect(403);
+      // A refresh keeps the other institute.
+      const refreshed = (await refresh(signedIn.refresh).expect(200)).body as AuthResponse;
+      expect(refreshed.tenant?.id).toBe(other.id);
+    } finally {
+      move.mockRestore();
+    }
+    // Once the move works, the next sign-in makes it: read-only, and closed to the teacher.
+    const again = await login(k.teacher.phone);
+    expect(again.tenant?.id).toBe(other.id);
+    expect(await statusOf(k.id)).toBe('ARCHIVED');
   });
 
   it('the sweep drops a listed member that is not an institute id, without a query', async () => {
