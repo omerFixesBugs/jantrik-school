@@ -629,6 +629,7 @@
     "title": "প্রতিষ্ঠান সেটআপ",
     "tabClasses": "{classLevel} ও {section}",
     "tabSubjects": "{subject}",
+    "subject": "বিষয়",
     "tabLabels": "নাম ও শব্দ",
     "add": "নতুন যোগ করুন",
     "addNamed": "নতুন {name}",
