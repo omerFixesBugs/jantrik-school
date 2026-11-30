@@ -355,9 +355,11 @@ const CHOOSES = new RegExp(
     String.raw`\btransaction_isolation['"]?\s*(=|\bTO\b)`,
     String.raw`set_config\(\s*'transaction_isolation'`,
     String.raw`START\s+TRANSACTION`,
-    String.raw`['"\x60]\s*BEGIN\b`,
+    String.raw`['"\x60;]\s*BEGIN\b`,
   ].join('|'),
-  'i',
+  // Over the whole file, not line by line (review round 1 of #67, S1): SQL spans lines, and `\s`
+  // spans them too.
+  'gi',
 );
 
 /** Comments blanked out, line numbers kept. */
@@ -367,15 +369,13 @@ function withoutComments(source: string): string {
     .replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
 }
 
-/** The lines (1-based) where `code` chooses a level or opens a transaction by hand. */
+/**
+ * The lines (1-based) where `code` chooses a level or opens a transaction by hand: each match of
+ * the whole comment-stripped source, by the line it starts on.
+ */
 function choicesIn(code: string): number[] {
-  const lines: number[] = [];
-  withoutComments(code)
-    .split('\n')
-    .forEach((line, i) => {
-      if (CHOOSES.test(line)) lines.push(i + 1);
-    });
-  return lines;
+  const source = withoutComments(code);
+  return [...source.matchAll(CHOOSES)].map((m) => source.slice(0, m.index).split('\n').length);
 }
 
 function sourceFiles(dir: string): string[] {
