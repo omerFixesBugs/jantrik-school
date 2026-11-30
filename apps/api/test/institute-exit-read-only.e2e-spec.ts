@@ -21,6 +21,7 @@ import { PROCESS_PUNCHES_JOB } from '../src/devices/devices.constants.js';
 import { DevicesProcessor } from '../src/devices/devices.processor.js';
 import { ResultSmsProcessor } from '../src/exams/results/result-sms.processor.js';
 import { SEND_RESULT_SMS_JOB } from '../src/exams/results/result-sms.service.js';
+import { EXITS_OPEN_KEY } from '../src/exits/exit-queues.js';
 import { InstituteExitService } from '../src/exits/institute-exit.service.js';
 import { EXPORTS_QUEUE } from '../src/exports/export-files.js';
 import { InstituteExportProcessor } from '../src/exports/institute-export.processor.js';
@@ -523,6 +524,12 @@ describe('institute exit: read-only from access_ends_on (X2.2)', () => {
     clock.set(new Date(clock.now().getTime() + DAY));
     await refresh(c.teacherLogin.refresh).expect(401);
     expect(await statusOf(c.id)).toBe('ARCHIVED');
+  });
+
+  it('the sweep drops a listed member that is not an institute id, without a query', async () => {
+    await h.redis.zadd(EXITS_OPEN_KEY, Date.now(), 'not-an-institute');
+    await exits.sweep();
+    expect(await h.redis.zscore(EXITS_OPEN_KEY, 'not-an-institute')).toBeNull();
   });
 
   it('an exit whose access ends today makes the institute read-only at once', async () => {
