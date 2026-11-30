@@ -457,13 +457,15 @@ owner's rule: **nothing is removed before its period ends.**
   meal plan memberships (they make the dues), Jantrik's billing of the institute (invoices, plan,
   modules, status), marks and what turns them into results (mark sheets, remarks, full and pass
   marks, components, grading, the exam itself, optional subjects), publishing results and telling
-  guardians, promotions (each student's PROMOTE or REPEAT and the exam it was decided by), the
-  admission test's scores and merit list and every change to the published list (a move up from
-  the waitlist, positions renumbered: `admission_merit_move_up`), Hifz lessons and paras, and
+  guardians, promotions (each student's PROMOTE or REPEAT and the exam it was decided by), a staff
+  decision on an admission application (its status set by hand, or admitted:
+  `admission_decision`; a rejection can free a seat), the admission test's scores and merit list
+  and every change to the published list (a move up from the waitlist, positions renumbered:
+  `admission_merit_move_up`), Hifz lessons and paras, and
   issued documents (marksheets, transfer certificates). **Read back by the app** (7 years too,
   `READ_BY_APP`): the device ID entries (`device_person`, `device_people_batch`), which say who a
   device still holds under an ID nobody holds (review round 2). Everything else is 2 years, an
-  admission application's own entries included (its form, and an admin's decision on it: X3-o).
+  admission application's own entries included (its form, its photo, an approval's problem: X3-o).
   [`AUDIT_ENTITIES`](../packages/db/src/exit/retention.ts) lists every entity with its class.
 - **A new audited entity must be classified:** `AuditService.record` takes only an `AuditEntity`
   (TypeScript), `audit-entities.spec.ts` checks the direct writes and constants, and

@@ -3799,11 +3799,13 @@ fixing (day run 30 Nov 2026), for the owner to confirm:
   one entry per application. The application's own entries stay `admission_application` (2
   years): its form holds the applicant's personal data, and S30 plans to clear rejected
   applicants after 12 months.
-- **X3-o. An admin's decision on an application stays 2 years** (applications.service: SELECTED,
-  REJECTED, WAITLISTED, WITHDRAWN), also in a cycle without a test, where that decision is the
-  only admission result. It is a decision on an applicant, most of whom never become students; 2
-  years covers a dispute over the admission year; an admitted child's record lives on as a
-  student. **The alternative for the owner:** a separate `admission_decision` entity kept 7 years.
+- **X3-o. An admin's decision on an application is kept 7 years** (**changed in review round 2,
+  SF2**; it was 2 years): its own entity, `admission_decision` (MONEY_MARKS), for a status set by
+  hand (applications.service: SHORTLISTED, SELECTED, REJECTED, WAITLISTED, WITHDRAWN) and for
+  ADMITTED (approval.service). A rejection that freed a seat must stay as long as the move up it
+  caused (`admission_merit_move_up`, X3-n), and in a cycle without a test that decision is the
+  only admission result. The application's own entries (its form and edits, its photo, an
+  approval's problem) stay `admission_application`, 2 years.
 - **X3-p. Promotions are kept 7 years** (SF1): `promotion_run` records each student's PROMOTE or
   REPEAT and the exam it was decided by. Moved to MONEY_MARKS and out of
   `audit_two_year_entities()`. **The migration `20261130220000_log_retention` was edited in place**
@@ -3861,3 +3863,6 @@ confirm**:
   file that reads the audit log with the entities it reads, and fails on a two-year one or on a
   new reader. **Left for later:** keeping the holder in a table of its own rather than in the
   audit log; after 7 years an ID cleared and still on a device is no longer guarded.
+- **SF2 (X3-o changed):** a staff decision on an application is `admission_decision`, kept 7 years;
+  the form's entries stay 2. Decisions audited before this change keep `admission_application`
+  (not relabelled: no institute is live yet, so only development databases hold any).

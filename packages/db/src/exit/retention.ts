@@ -83,7 +83,12 @@ export const AUDIT_ENTITIES = {
   subject_components: 'MONEY_MARKS',
   /** Each student's PROMOTE or REPEAT and the exam it was decided by. */
   promotion_run: 'MONEY_MARKS',
-  // ── Marks and results: the admission test and its merit list ──
+  // ── Marks and results: admission decisions, the admission test and its merit list ──
+  /**
+   * A staff decision on an application (its status set by hand, or ADMITTED): a rejection can
+   * free a seat the waitlist moves up into, so it is kept as long as that move up.
+   */
+  admission_decision: 'MONEY_MARKS',
   admission_merit_build: 'MONEY_MARKS',
   /** A change to the published merit list: a move up from the waitlist, positions renumbered. */
   admission_merit_move_up: 'MONEY_MARKS',
