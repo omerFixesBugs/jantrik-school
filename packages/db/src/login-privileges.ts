@@ -195,3 +195,15 @@ export function loginStartupVerdict(
       }
     : { problems: [...loginPrivilegeProblems(p), ...connection], warnings: advice, connection };
 }
+
+/**
+ * A service's start-up refusal when its connections do not start at READ COMMITTED from the
+ * start-up option (`loginStartupVerdict(…).connection`): a message of its own, naming the setting
+ * (e.g. `DATABASE_URL`), since the login itself may be right (review round 2 of #67).
+ */
+export function connectionRefusal(setting: string, connection: readonly string[]): string {
+  return (
+    `${setting}: the connections do not start at READ COMMITTED: ${connection.join('; ')}. ` +
+    'The login itself may be right; see docs/database.md → Querying → The isolation level.'
+  );
+}
