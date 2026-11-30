@@ -76,6 +76,8 @@
       "issueTestimonial": "Issue a testimonial"
     },
     "kindLabel": "Document",
-    "stateLabel": "State"
+    "stateLabel": "State",
+    "changedSinceIssue": "Results changed since issue",
+    "changedSinceIssueHint": "This class's results were published again (or withdrawn) after the issue. The paper stays valid and prints the marks it was issued with; to give the new marks, issue again from the exam's results."
   }
 }

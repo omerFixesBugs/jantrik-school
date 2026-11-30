@@ -4,6 +4,7 @@
 
 import type { BloodGroup, Gender, Religion } from '../students-values.js';
 import type { IsoDate } from '../dates.js';
+import type { ReportCard, ReportCards } from '../exams-api.js';
 import type { TcDetails } from './tc.js';
 import type { TestimonialDetails } from './testimonial.js';
 
@@ -85,6 +86,44 @@ export interface DocumentFacts {
   duplicateMark: string | null;
 }
 
+/** The exam an admit card or a marksheet is for (sprint 1 P9b). */
+export interface DocumentExam {
+  nameBn: string;
+  nameEn: string;
+  startsOn: IsoDate;
+  endsOn: IsoDate;
+}
+
+/** Where an admit card's student sits (sprint 1 P9b). */
+export interface DocumentSeat {
+  room: string;
+  number: number;
+}
+
+/** One paper of an admit card's routine (the `exam_routine` block). */
+export interface DocumentRoutineRow {
+  subjectBn: string;
+  subjectEn: string;
+  date: IsoDate | null;
+  /** `HH:MM`, the institute's wall clock. */
+  time: string | null;
+}
+
+/**
+ * An issued marksheet's body (sprint 1 P9b, S29): the published report card exactly as it was at
+ * the class's published version, so a reprint shows the issued marks after a republish.
+ */
+export interface MarksheetSnapshot {
+  examClassId: string;
+  publishedVersion: number;
+  /** What every card of the class shares (the exam, the class, the grading, when published). */
+  report: Pick<
+    ReportCards,
+    'institute' | 'exam' | 'classLevel' | 'publishedVersion' | 'publishedAt' | 'grading'
+  >;
+  card: ReportCard;
+}
+
 export interface DocumentData {
   institute: DocumentInstitute;
   labels: Record<DocumentLabelKey, { bn: string; en: string }>;
@@ -103,4 +142,12 @@ export interface DocumentData {
   tc?: TcDetails | null;
   /** A testimonial's board exam details (sprint 1 P9b), in its snapshot only. */
   testimonial?: TestimonialDetails | null;
+  /** The exam of an admit card or a marksheet (sprint 1 P9b). */
+  exam?: DocumentExam | null;
+  /** An admit card's seat; null when the exam has no seat plan for the student. */
+  seat?: DocumentSeat | null;
+  /** An admit card's routine: the student's own papers. */
+  routine?: DocumentRoutineRow[] | null;
+  /** An issued marksheet's body (its snapshot only). */
+  marksheet?: MarksheetSnapshot | null;
 }

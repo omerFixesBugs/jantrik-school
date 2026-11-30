@@ -29,6 +29,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
+import { MarksheetReprint } from '@/components/exams/report-card';
 import { SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -1087,13 +1088,18 @@ export function ReprintPage() {
           title={`${t('reprintTitle')} · ${formatIdentifier(p.serial)}`}
           hint={p.duplicate ? t('duplicate') : undefined}
         >
-          <PaperPrint
-            template={p.template}
-            data={p.data}
-            verifyUrl={p.verifyUrl}
-            unchanged={p.unchanged}
-            serial={p.serial}
-          />
+          {p.kind === 'MARKSHEET' ? (
+            // An issued marksheet is its report card as issued, in its layout's bands (P9b).
+            <MarksheetReprint print={p} />
+          ) : (
+            <PaperPrint
+              template={p.template}
+              data={p.data}
+              verifyUrl={p.verifyUrl}
+              unchanged={p.unchanged}
+              serial={p.serial}
+            />
+          )}
         </SectionCard>
       )}
     </div>

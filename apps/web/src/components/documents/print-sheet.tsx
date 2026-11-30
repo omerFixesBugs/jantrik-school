@@ -5,11 +5,11 @@ import {
   cropMarks,
   defaultSheet,
   documentDataFor,
-  formatCount,
   pageSize,
   printOrder,
   sheetPositions,
   type DocumentCommon,
+  type DocumentData,
   type DocumentPerson,
   type IdCardVersionLayouts,
   type IssuedCardPrint,
@@ -17,7 +17,6 @@ import {
   type Sheet,
   type UiLocale,
 } from '@jantrik/shared';
-import { useTranslations } from 'next-intl';
 import type { CSSProperties } from 'react';
 import { DocumentSide, type SideImages } from './document-side';
 
@@ -47,8 +46,14 @@ export function printSheet(template: PrintTemplate, duplex: Sheet['duplex'] | nu
   return duplex ? { ...base, duplex } : base;
 }
 
-/** A student of the print: the live data, and the live card when one was issued (P9a). */
-export type PrintPerson = DocumentPerson & { card?: IssuedCardPrint | null };
+/**
+ * A student of the print: the live data, and the live card when one was issued (P9a), or the
+ * whole data when the print has more than the person (an admit card's exam, seat and routine).
+ */
+export type PrintPerson = DocumentPerson & {
+  card?: IssuedCardPrint | null;
+  data?: DocumentData;
+};
 
 export interface PrintPagesProps {
   template: PrintTemplate;
@@ -66,6 +71,8 @@ export interface PrintPagesProps {
   onFit: (key: string, overflowing: boolean) => void;
   /** Screen scale (CSS zoom) so a sheet fits a phone; print is always 1. */
   zoom: number;
+  /** Each card's test id (`doc-card`; the admit cards keep their own `admit-card`). */
+  cardTestId?: string;
 }
 
 /** Every page of the print in the order the printer takes them. */
@@ -82,6 +89,7 @@ export function PrintPages({
   fontsReady,
   onFit,
   zoom,
+  cardTestId = 'doc-card',
 }: PrintPagesProps) {
   const sheet = paper === 'sheet' ? printSheet(template, duplex) : null;
   // A one-sided template prints its front only.
@@ -112,7 +120,7 @@ export function PrintPages({
       <div
         key={`${id}:${which}`}
         className="doc-card"
-        data-testid="doc-card"
+        data-testid={cardTestId}
         data-side={which}
         data-student={id}
         data-serial={card?.serial}
@@ -123,7 +131,7 @@ export function PrintPages({
           layout={layout}
           page={template.page}
           orientation={template.orientation}
-          data={card ? card.data : documentDataFor(common, person)}
+          data={card ? card.data : (person.data ?? documentDataFor(common, person))}
           locale={locale}
           images={images}
           qr={card?.verifyUrl ?? null}
@@ -200,67 +208,6 @@ export function PrintPages({
           </section>
         );
       })}
-    </div>
-  );
-}
-
-/**
- * The printer check: a 100 mm ruler and a CR80 outline on one A4 page. Printed at 100 % they
- * measure exactly that; anything else means the print dialog is scaling ("Fit to page").
- */
-export function TestPage({ locale, zoom }: { locale: UiLocale; zoom: number }) {
-  const t = useTranslations('documents.print');
-  const cr80 = pageSize('CR80', 'LANDSCAPE');
-  return (
-    <div className="doc-print print-area flex flex-col items-center" style={{ zoom }}>
-      <section
-        className="doc-page"
-        data-testid="doc-test-page"
-        data-page="doc-a4-p"
-        style={{ width: mm(A4_PAPER.w), height: mm(A4_PAPER.h), position: 'relative' }}
-      >
-        <p style={{ position: 'absolute', left: '20mm', top: '20mm', width: '170mm' }}>
-          {t('testPageText')}
-        </p>
-        <div style={{ position: 'absolute', left: '20mm', top: '50mm', width: '100mm' }}>
-          <div style={{ borderTop: '0.3mm solid #000000', width: '100mm' }} />
-          {Array.from({ length: 11 }, (_, i) => (
-            <div
-              key={i}
-              style={{
-                position: 'absolute',
-                left: `${i * 10}mm`,
-                top: 0,
-                height: i % 5 === 0 ? '5mm' : '3mm',
-                borderLeft: '0.2mm solid #000000',
-              }}
-            >
-              {i % 5 === 0 && (
-                <span
-                  style={{ position: 'absolute', top: '5.5mm', left: '-1.5mm', fontSize: '8pt' }}
-                >
-                  {formatCount(i * 10, locale)}
-                </span>
-              )}
-            </div>
-          ))}
-          <p style={{ position: 'absolute', top: '11mm', fontSize: '9pt' }}>{t('ruler')}</p>
-        </div>
-        <div
-          data-testid="doc-test-cr80"
-          style={{
-            position: 'absolute',
-            left: '20mm',
-            top: '80mm',
-            width: mm(cr80.w),
-            height: mm(cr80.h),
-            border: '0.2mm solid #000000',
-            boxSizing: 'border-box',
-          }}
-        >
-          <p style={{ padding: '3mm', fontSize: '9pt' }}>{t('cr80Outline')}</p>
-        </div>
-      </section>
     </div>
   );
 }

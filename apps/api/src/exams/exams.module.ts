@@ -77,6 +77,7 @@ import {
 } from '@jantrik/shared';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { RequireModule, Roles } from '../common/decorators.js';
+import { DocumentDataModule } from '../documents/document-data.module.js';
 import { StudentsModule } from '../students/students.module.js';
 import { zodDto } from '../common/zod.js';
 import { ExamAccessService } from './exam-access.service.js';
@@ -554,11 +555,14 @@ export class ChildResultsController {
 
 @Module({
   // AttendanceModule: present % for report cards. StudentsModule: StudentAccess (decision #19).
+  // DocumentDataModule: the layouts and profile fields admit cards and report cards print with
+  // (sprint 1 P9b; it imports nothing from exams, so the documents module may import this one).
   imports: [
     BullModule.registerQueue({ name: EXAMS_QUEUE }),
     AttendanceModule,
     StudentsModule,
     SubjectChoicesModule,
+    DocumentDataModule,
   ],
   // Static routes (exams/setup/…, rooms, grading, staff, my-sheets, sheets) are declared before
   // exams/:id so they are never taken for an exam id.

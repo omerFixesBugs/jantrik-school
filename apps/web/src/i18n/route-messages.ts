@@ -118,6 +118,15 @@ export const ROUTE_MESSAGES = {
   examSheet: ['exams.marks', 'exams.sheetAdmin'],
   examRemarks: ['exams.remarks'],
   examPrint: ['exams.print', 'fees.common.period', 'fees.common.status', 'fees.reports'],
+  /** Issuing a class's marksheets (sprint 1 P9b): its words, the print's, the documents' errors. */
+  examMarksheets: [
+    'documents.common.errors',
+    'exams.marksheets',
+    'exams.print',
+    'fees.common.period',
+    'fees.common.status',
+    'fees.reports',
+  ],
 
   children: [
     'exams.common',
@@ -186,7 +195,8 @@ export const ROUTE_MESSAGES = {
   noticesManage: ['notices.manage'],
   broadcasts: ['notices.broadcasts', 'setup'],
   /** Document templates and ID card printing (sprint 1 P8), the register (P9a). */
-  documents: ['documents', 'setup'],
+  /** An issued marksheet printed again is a report card (exams.print). */
+  documents: ['documents', 'exams.print', 'setup'],
   /** The public document verification page (sprint 1 P9a): no login, no app shell. */
   verify: ['documents.verify'],
 } as const satisfies Record<string, readonly string[]>;

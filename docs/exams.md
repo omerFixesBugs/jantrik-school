@@ -181,10 +181,21 @@ SHARE. See `lockForMarks` in
 
 ### Published results for documents (sprint 1 P9b)
 
-`ExamDocumentsReader` (`apps/api/src/exams/exam-documents-reader.ts`, exported by `ExamsModule`):
-`publishedExamsOf(studentId, academicYearId)` lists the exams of a year in which the student has
-a result of a class published now, at that class's current published version, in date order (the
-TC wizard's "last exam"). The documents module reads exams only through it.
+`ExamDocumentsReader` (`apps/api/src/exams/exam-documents-reader.ts`, exported by `ExamsModule`).
+The documents module reads exams only through it:
+
+- `publishedExamsOf(studentId, academicYearId)` lists the exams of a year in which the student has
+  a result of a class published now, at that class's current published version, in date order (the
+  TC wizard's "last exam").
+- `lockPublishedClass(examId, examClassId)` takes the exam FOR SHARE, then the exam class FOR
+  SHARE, to the end of the request's transaction (the lock order below: publish and unpublish wait
+  for an issue of marksheets, and the issue waits for a publish), and refuses a class that is not
+  published (422 `NOT_PUBLISHED`). `publishedCards(examClassId, sectionId?)` then reads the
+  class's (or a section's) report cards at its current published version (sprint 1 P9b, issued
+  marksheets: [documents.md](documents.md) → Marksheets).
+- `publications(examClassIds)` gives each class's `isPublished` and `published_version` now: the
+  register shows an issued marksheet as "changed since issue" when its class was republished or
+  unpublished since (P9-O).
 
 ## Printouts (browser print / Save as PDF)
 
@@ -192,13 +203,19 @@ TC wizard's "last exam"). The documents module reads exams only through it.
   subject's marks and grade, total, %, GPA, place; A4 landscape with the header repeated. CSV with
   a BOM, ASCII digits and formula-safe cells; no phones or parents.
 - **Report cards** (`/exams/[id]/report-cards?section=|student=`): Bangla first, A4 portrait, one per
-  page (the named page `exam-a4` in `globals.css`). Institute, exam, student, ID, class, section,
+  page (the named page `exam-a4` in `globals.css`). With the institute's default MARKSHEET
+  template (sprint 1 P9b, S29) its header, footer and watermark frame the card on an exact A4 page
+  (`doc-a4-p`), for the office, teachers and guardians alike; the head's signature and the seal
+  print only for OWNER/ADMIN (F1). OWNER/ADMIN issue a published class's (or section's)
+  marksheets, with a serial and a QR, from the results tab ([documents.md](documents.md) →
+  Marksheets). Institute, exam, student, ID, class, section,
   roll, group, photo; parents' names only where decision #19 allows (and to the guardian of their
   own child); each subject's parts, total, class highest, letter and point; total, GPA with and
   without the 4th subject, places, attendance, remarks, the grading key and signature lines. On a
   phone the parts go under the subject name.
-- **Admit cards** (`/exams/[id]/admit-cards?section=`): two per A4 sheet with a cut line: student,
-  room and seat, the student's own routine.
+- **Admit cards** (`/exams/[id]/admit-cards?section=`): two per A4 sheet through the institute's
+  ADMIT_CARD template, else the preset that reproduces the old card (sprint 1 P9b): student, room and
+  seat, the student's own routine; never registered ([documents.md](documents.md) → Admit cards).
 - **Seat plan** (`/exams/[id]/seats`): rooms (`exam_rooms`, rows × columns, at most 500 seats) are
   institute-wide; seating alternates classes column by column over the chosen rooms (409
   `CAPACITY_SHORT` with the shortfall); printed per room.
