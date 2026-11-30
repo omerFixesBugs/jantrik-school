@@ -396,7 +396,9 @@ On the devices screen and the owner's and admin's dashboard, for active devices
   command on an active device was an add for someone else, giving it to another person is refused
   (409 on PUT, an error row in the CSV, a conflict in the defaults) until every such device
   confirms removing it. Otherwise the old person's finger would punch as the new holder. Giving
-  the ID back to that same person is fine (no re-enrolment needed).
+  the ID back to that same person is fine (no re-enrolment needed). Clearing an ID sends nothing,
+  so who a device still holds under an ID nobody holds is read from the audit entries
+  (`device_person`, `device_people_batch`), kept 7 years for that ([exit.md](exit.md) → Retention).
 - **Known limit: a device switched off, then on again.** The "still on a device" rule reads
   active devices only. If a device is switched off while an ID it holds is given to someone else
   (the other devices confirm removing it), then switched on again, it still has the old person's
@@ -594,7 +596,8 @@ OWNER/ADMIN, under Attendance → Staff (`/attendance/staff`).
   the device has, and the "still on a device" rule reads it), and so are PENDING and SENT ones.
   An old FAILED add that was the latest is deleted too; the person's sync state then shows "not
   sent".
-- **Never deleted:** registers and their records, staff days, SMS logs and the audit log.
+- **Never deleted by this job:** registers and their records, staff days, SMS logs and the audit
+  log (the SMS and audit logs have periods of their own: [exit.md](exit.md) → Retention).
   Attendance made from deleted punches stays as it was.
 - What each institute lost is logged as counts. One institute failing is logged (error name only)
   and visited again the next night.

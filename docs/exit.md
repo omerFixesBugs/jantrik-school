@@ -460,8 +460,10 @@ owner's rule: **nothing is removed before its period ends.**
   guardians, promotions (each student's PROMOTE or REPEAT and the exam it was decided by), the
   admission test's scores and merit list and every change to the published list (a move up from
   the waitlist, positions renumbered: `admission_merit_move_up`), Hifz lessons and paras, and
-  issued documents (marksheets, transfer certificates). Everything else is 2 years, an admission
-  application's own entries included (its form, and an admin's decision on it: X3-o).
+  issued documents (marksheets, transfer certificates). **Read back by the app** (7 years too,
+  `READ_BY_APP`): the device ID entries (`device_person`, `device_people_batch`), which say who a
+  device still holds under an ID nobody holds (review round 2). Everything else is 2 years, an
+  admission application's own entries included (its form, and an admin's decision on it: X3-o).
   [`AUDIT_ENTITIES`](../packages/db/src/exit/retention.ts) lists every entity with its class.
 - **A new audited entity must be classified:** `AuditService.record` takes only an `AuditEntity`
   (TypeScript), `audit-entities.spec.ts` checks the direct writes and constants, and
@@ -499,9 +501,13 @@ owner's rule: **nothing is removed before its period ends.**
 - **Cost:** each step reads only what it removes: `audit_logs (tenant_id, entity, created_at)` for
   the two-year entities, and the partial index `sms_logs_text_kept` (the texts not yet removed),
   so the removed texts between 90 days and 13 months are not read again every day.
-- **The app reads a few audit entries** (a mark sheet's history, a result SMS run's recipients, a
-  donation's first entry): all of 7-year entities, so after 7 years a mark sheet's history shows
-  only its newer changes.
+- **The app reads a few audit entries back:** a mark sheet's history, a result SMS run's
+  recipients (exams and admission), a donation's first entry, and who a device still holds under
+  an ID nobody holds (`device_person`, `device_people_batch`: clearing an ID sends nothing to the
+  devices, so the `ID_STILL_ON_DEVICE` guard reads them). Each is kept 7 years
+  (`audit-entities.spec.ts` lists every file that reads the audit log and fails on a two-year
+  entity read), so after 7 years a mark sheet's history shows only its newer changes, and an ID
+  cleared over 7 years ago and still on a device is no longer guarded.
 - **What the export shows:** an SMS older than 90 days has the marker as its `body`; rows and
   entries past their period are no longer there.
 - **Tests:** `packages/db/test/log-retention.test.ts` (each limit to the millisecond: SMS text at

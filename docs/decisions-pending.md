@@ -3831,7 +3831,8 @@ fixing (day run 30 Nov 2026), for the owner to confirm:
   reason.
 - **Noted:** the app reads a few audit entries (a mark sheet's history, a result SMS run's
   recipients, a donation's first entry); all are 7-year entities, so after 7 years a mark sheet's
-  history shows only its newer changes.
+  history shows only its newer changes. **Corrected in round 2 (SF1):** not all; the device ID
+  entries were two-year (X3-w).
 
 ### Institute exit X3 after the review (round 2)
 
@@ -3850,3 +3851,13 @@ confirm**:
   it), and reading it would put a `tenants` read into every restrictive policy and make the
   cut-off depend on a row (an unknown zone name would stop every deletion). An institute in
   another zone needs `retention_cut` changed in a migration (X3-h).
+- **X3-w. The device ID entries are kept 7 years, as a class of their own, `READ_BY_APP`** (SF1).
+  Clearing an ID sends nothing to the devices, so who a device still holds under an ID nobody
+  holds is read from the `device_person` and `device_people_batch` entries, and the
+  `ID_STILL_ON_DEVICE` guard relies on it. At 2 years they went, the ID could be given to another
+  person, and the first one's punches would count as theirs (attendance, entry SMS to their
+  guardian). Not `MONEY_MARKS` (they are neither); the database keeps every class but `OTHER` 7
+  years, so only `audit_two_year_entities()` changed. `audit-entities.spec.ts` now lists every
+  file that reads the audit log with the entities it reads, and fails on a two-year one or on a
+  new reader. **Left for later:** keeping the holder in a table of its own rather than in the
+  audit log; after 7 years an ID cleared and still on a device is no longer guarded.

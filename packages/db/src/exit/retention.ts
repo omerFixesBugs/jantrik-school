@@ -15,9 +15,11 @@ export const SMS_TEXT_REMOVED = '[text removed after 90 days]';
 
 /**
  * How long an audit entry is kept, by its entity (X-K): money and marks 7 years, everything else
- * 2 years, counted from the entry's own time.
+ * 2 years, counted from the entry's own time. READ_BY_APP (7 years, review round 2 of #70): an
+ * entry the app reads back to decide something must outlive what it decides (who a device still
+ * holds under an ID nobody holds). The database keeps every class but OTHER for 7 years.
  */
-export const AUDIT_RETENTION_YEARS = { MONEY_MARKS: 7, OTHER: 2 } as const;
+export const AUDIT_RETENTION_YEARS = { MONEY_MARKS: 7, READ_BY_APP: 7, OTHER: 2 } as const;
 export type AuditRetentionClass = keyof typeof AUDIT_RETENTION_YEARS;
 
 /**
@@ -25,7 +27,9 @@ export type AuditRetentionClass = keyof typeof AUDIT_RETENTION_YEARS;
  * typed `AuditEntity`, and the three direct writes) and by the database's own functions (the
  * platform's). MONEY_MARKS: fees, payments, refunds, receipts, donations, boarding and meal
  * charges, Jantrik's billing of the institute, marks and what turns marks into results, results,
- * their publication and the documents that carry them. OTHER: everything else.
+ * their publication and the documents that carry them. READ_BY_APP: entries the app reads back to
+ * decide something (also 7 years; every entity the app reads is in a 7-year class,
+ * `audit-entities.spec.ts`). OTHER: everything else.
  *
  * **A new entity must be added here** (TypeScript refuses an unlisted one in `AuditService`;
  * `audit-entities.spec.ts` and `log-retention.test.ts` check the direct writes and the database
@@ -93,6 +97,15 @@ export const AUDIT_ENTITIES = {
   // ── Documents that carry results or dues (marksheets, transfer certificates, …) ──
   issued_document: 'MONEY_MARKS',
 
+  // ── Read back by the app: 7 years (they decide something) ──
+  /**
+   * Who a device still holds under an ID nobody holds is read from these (device-people-roster's
+   * lastTakenFrom; clearing an ID sends nothing to the devices). At 2 years the ID could go to
+   * someone else, and the first person's punches would count as theirs.
+   */
+  device_people_batch: 'READ_BY_APP',
+  device_person: 'READ_BY_APP',
+
   // ── Everything else: 2 years ──
   academic_year: 'OTHER',
   admission_application: 'OTHER',
@@ -107,8 +120,6 @@ export const AUDIT_ENTITIES = {
   calendar_settings: 'OTHER',
   class_level: 'OTHER',
   device_command: 'OTHER',
-  device_people_batch: 'OTHER',
-  device_person: 'OTHER',
   device_punch: 'OTHER',
   device_source_ip: 'OTHER',
   document_template: 'OTHER',

@@ -31,7 +31,8 @@ CREATE INDEX "sms_logs_text_kept" ON "sms_logs"("tenant_id", "created_at") WHERE
 
 -- ─── 1. The audit entities kept two years (X-K: "everything else") ───
 -- Sorted; must equal AUDIT_TWO_YEAR_ENTITIES (log-retention.test.ts). Replacing the list is a new
--- migration (CREATE OR REPLACE as the owner).
+-- migration (CREATE OR REPLACE as the owner). Not here, so 7 years: money and marks, and what the
+-- app reads back (device_person, device_people_batch: who a device still holds under an ID).
 CREATE FUNCTION audit_two_year_entities() RETURNS text[]
   LANGUAGE sql IMMUTABLE PARALLEL SAFE
 AS $$
@@ -39,8 +40,8 @@ AS $$
     'academic_year', 'admission_application', 'admission_cycle', 'admission_cycle_class',
     'admission_test_rolls', 'appearance_settings', 'attendance_device', 'attendance_session',
     'attendance_settings', 'boarding_room', 'calendar_settings', 'class_level', 'device_command',
-    'device_people_batch', 'device_person', 'device_punch', 'device_source_ip',
-    'document_template', 'enrolment', 'exam_candidates', 'exam_rooms', 'holiday',
+    'device_punch', 'device_source_ip', 'document_template', 'enrolment', 'exam_candidates',
+    'exam_rooms', 'holiday',
     'institute_export', 'institute_export_password', 'institute_profile', 'meal_absence',
     'meal_plan', 'membership', 'notice', 'onboarding_progress', 'section',
     'section_subject_teachers', 'section_teachers', 'shift', 'sms_broadcast', 'sms_logs',
