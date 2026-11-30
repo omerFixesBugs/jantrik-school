@@ -7,9 +7,10 @@
 -- transaction or after it. Nothing is deleted.
 --
 -- jantrik_auth (owner of the auth definer functions, already reading users, memberships, tenants
--- and sessions) gets just what the move needs, each held to it by a RESTRICTIVE policy, so no
--- other policy can widen it: tenants only INTO read-only, sessions only revoked as
--- INSTITUTE_ARCHIVED, and the exit's read-only columns.
+-- and sessions) gets just what the move needs: tenants only INTO read-only and sessions only
+-- revoked as INSTITUTE_ARCHIVED, each held by a RESTRICTIVE policy so no other policy can widen
+-- it; and UPDATE of the exit's read-only columns (tenant_exits has no RLS: only these column
+-- grants, the function's body and the table's CHECK limit what it writes there).
 
 -- ─────────────────────────── Grants and policies ───────────────────────────
 GRANT SELECT (id, previous_status, previous_suspended_from, previous_suspended_at)

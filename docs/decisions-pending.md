@@ -3545,9 +3545,9 @@ owner to confirm**:
   `jantrik_app` in the institute's own signed context), not a new database role (a new NOLOGIN
   owner, like `jantrik_payments`, would need the owner to create it on every database first) and
   not a platform function (only the platform login may run those, and the sweep has no platform
-  session). `jantrik_auth` gained exactly what it needs, each held by a RESTRICTIVE policy: tenants
-  only INTO `ARCHIVED`, sessions only revoked as `INSTITUTE_ARCHIVED`, the exit's read-only
-  columns. "Today" is passed by the API (its clock, so tests use the test clock), as the receiver's
+  session). `jantrik_auth` gained exactly what it needs: tenants only INTO `ARCHIVED` and sessions
+  only revoked as `INSTITUTE_ARCHIVED` (each held by a RESTRICTIVE policy), and the exit's
+  read-only columns (column grants; `tenant_exits` has no RLS). "Today" is passed by the API (its clock, so tests use the test clock), as the receiver's
   `p_now`: an SQL injection inside an institute could at most start its own institute's recorded
   exit early, which a cancel undoes.
 - **X2a-d. Who is signed out:** the sessions that have the institute selected, of everyone but its
@@ -3570,8 +3570,9 @@ owner to confirm**:
   goes through it. At the move, the institute's waiting, delayed and prioritised jobs in the eleven
   queues that act for one institute are removed (the export's queue is kept; a test fails on a new
   queue in neither list); a job a worker already took is refused. Payment steps and broadcasts
-  listed in Redis stay listed: their re-queued jobs are refused, and they resume if the exit is
-  cancelled (the purge removes them). The per-minute device tick skips a closed institute without
+  listed in Redis stay listed: their re-queued jobs are refused; if the exit is cancelled, steps
+  listed less than 8 days before run again, older ones are forgotten and the nightly fee run's
+  re-queue (`requeueTenant`) picks the payment up (the purge removes them). The per-minute device tick skips a closed institute without
   logging; the daily sweeps log one line for it.
 - **X2a-g. SMS not sent yet** (`QUEUED`, `HELD_OVER_LIMIT`) become `CANCELLED` at the move (an
   UPDATE, not a delete), so nothing waits to be sent and the export shows what never went out.
@@ -3584,7 +3585,8 @@ owner to confirm**:
   confirm and reconcile jobs are refused like every other job. A payment a guardian completes at
   SSLCommerz after the move is kept as its stored signal (and exported) but not posted; the money
   is in the institute's own SSLCommerz account, and SSLCommerz's records are the institute's (X-P:
-  outside Jantrik). If the exit is cancelled, the listed steps run again and post it.
+  outside Jantrik). If the exit is cancelled, the payment is posted by its listed steps if they
+  are less than 8 days old, else by the nightly fee run's re-queue (`requeueTenant`).
 - **X2a-j. Cancel** needs a reason (no typed link name: it restores rather than removes). After
   read-only the institute returns to its previous status and a suspension's details; staff sign in
   again.
@@ -3609,3 +3611,31 @@ owner to confirm**:
   change of day on the test clock across two servers); the API tests run the whole flow on the
   test clock. The API tests clear a phone's code cooldown in their Redis between two sign-ins of
   one phone (as `password-set.e2e-spec.ts` does).
+
+### Institute exit X2a after the review (round 1)
+
+Review round 1 of #69: 1 must-fix, 2 should-fix and 7 nits, fixed test-first (the tests for MF1
+and nits 1 and 7 were red; the should-fix claims already held and are now tested). Decided alone
+while fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **X2a-r. A read-only or deleted institute's invitations cannot be answered** (MF1): accept and
+  decline are user-scoped, so the institute check never ran and an invited person could become an
+  owner or staff after access ended. `respondToInvitation` now refuses ARCHIVED and DELETED (409
+  `INSTITUTE_READ_ONLY`) and the invitation stays INVITED; such invitations are not listed. An
+  owner the platform invites during read-only can answer only after a cancel. No other
+  user-scoped route writes into an institute.
+- **X2a-s. For the owner: issued documents stop verifying at read-only** (SF2). `document_verify`
+  answers only for TRIAL, ACTIVE and SUSPENDED institutes (P9-H, approved), so from
+  `access_ends_on` a TC or certificate of the institute answers "not found" at `/v/<code>`. Not
+  changed here. The alternative: keep them verifying through the export window (or until the
+  purge), a change to `document_verify` and its approved rule.
+- **X2a-t. The queued jobs are dropped by a job of their own** (`drop-queued` on the exits queue,
+  one per institute while it waits; nit 1), never in the sign-in or refresh that made the move;
+  the revocation keys go in one Redis round trip. Until that job runs, the job runner refuses the
+  institute's jobs anyway.
+- **X2a-u. Known edges, documented rather than closed** (nits 4-6): a write that passed the check
+  just before the move commits still lands; an SMS sent between its job's check and the move ends
+  `CANCELLED` with no cost recorded; with a late sweep a staff member's live access token works
+  until their next refresh (at most 15 minutes). And platform writes into a read-only institute
+  (modules, limits, owner invitations, a requested export) stay allowed: they are the platform's
+  own, audited actions.
