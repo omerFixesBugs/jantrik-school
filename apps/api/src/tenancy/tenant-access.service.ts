@@ -1,5 +1,12 @@
 import { HttpException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { withContext, withTenant, type ModuleKey, type Role, type TenantTx } from '@jantrik/db';
+import {
+  withContext,
+  withTenant,
+  type AuditEntity,
+  type ModuleKey,
+  type Role,
+  type TenantTx,
+} from '@jantrik/db';
 import { INSTITUTE_READ_ONLY } from '@jantrik/shared';
 import type { Redis } from 'ioredis';
 import { apiError } from '../common/api-error.js';
@@ -176,7 +183,7 @@ export class TenantAccessService {
         data: {
           tenantId,
           actorUserId: userId,
-          entity: 'membership',
+          entity: 'membership' satisfies AuditEntity,
           entityId: userId,
           action: 'UPDATE',
           oldValues: { status: 'INVITED', roles: rows.map((r) => r.role) },

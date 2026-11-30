@@ -621,6 +621,11 @@ passwords and demo data).
   once a day (00:40 Asia/Dhaka) in the worker's log: alert when it is missing for two days or
   reports failures (files left on the export volume), and on `Export … failed: DISK_FULL` or
   `DISK_ERROR` ([exit.md](exit.md) → Monitoring).
+- **The log retention** logs `Log retention: <n> institutes, <n> SMS texts removed, <n> SMS
+deleted, <n> audit entries deleted, <n> failures` once a day (01:00 Asia/Dhaka) in the worker's
+  log: alert when it is missing for two days or reports failures (an institute whose old SMS or
+  audit rows were not removed: the lines before it name the institute), ([exit.md](exit.md) →
+  Retention).
 - **The worker** has no HTTP: watch `deploy/compose.sh logs --tail 100 worker` for errors, and
   queue growth in Redis (`deploy/compose.sh exec redis redis-cli --scan --pattern 'jantrik:*:wait'`
   then `LLEN` of each).

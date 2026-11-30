@@ -3682,3 +3682,202 @@ fixing (day run 30 Nov 2026), for the owner to confirm:
 - **Nit 3 (docs):** `jantrik_auth`'s session policies are described exactly: it may only revoke,
   only as `INSTITUTE_ARCHIVED`, the context institute's selected sessions and, through the
   permissive `session_owner`, the context person's own (the move has no person).
+
+## Institute exit X3 (day run 30 Nov 2026)
+
+X3 of [plans/institute-exit-export-delete.md](plans/institute-exit-export-delete.md)
+([exit.md](exit.md) → Retention of the SMS and audit logs; [database.md](database.md) → Institute
+exit X3): a daily job per institute that replaces old SMS texts and deletes old SMS rows and audit
+entries. The owner's rule: **nothing is removed before its period ends.**
+
+**The owner approved the plan's defaults X-A to X-R on 30 Nov 2026**, so X-J and X-K are built at
+their defaults:
+
+- **X-J:** an SMS's text is replaced by a marker 90 days after it; the row (number, purpose,
+  status, segments, cost, day) is kept 13 months for billing and disputes, then deleted.
+- **X-K:** an audit entry is kept 7 years for money and marks entities (fees, payments, results),
+  2 years for everything else, then deleted. **The lawyer is to confirm these periods** (#30;
+  docs/legal/README.md question 6; the privacy policy and the custody agreement's Annex C say
+  "[to verify with the lawyer]").
+
+Decided alone while building (day run 30 Nov 2026), each the narrower or safer option, **for the
+owner to confirm**:
+
+- **X3-a. Who deletes: `jantrik_auth` definer functions with the limits fixed inside**, not the
+  owner login the plan suggested for the purge. `retention_sms_redact`, `retention_sms_delete` and
+  `retention_audit_delete` work only for the signed institute and only on rows past their period
+  (90 days, 13 months, 7 or 2 years, against the database's `now()`); no caller can pass a period.
+  Restrictive policies hold `jantrik_auth` to the same limits in any function it owns. The owner
+  login would have needed `DATABASE_MIGRATION_URL` in the worker (a deploy change, and a login
+  that can do anything); a new NOLOGIN role would have needed the owner to create it on every
+  database first (as X2a-c). **"Callable only by the worker's login":** the worker and the API
+  share `jantrik_app`, so a request could call them too; with the limits fixed inside, the most an
+  SQL injection could do is run its own institute's retention early, which removes only what is
+  already due.
+- **X3-b. `jantrik_app` may no longer change an SMS's text or times.** Its table-wide UPDATE on
+  `sms_logs` became UPDATE of the sending columns (status, `send_after`, `sent_at`, `cost_paisa`,
+  `error`, `updated_at`), all the API writes. Otherwise a backdated `created_at` would let it have
+  a recent row deleted through the retention, and it could rewrite any text. Still no DELETE on
+  either log, no UPDATE of the audit log. One test that backdated an SMS's day now does it as the
+  schema owner.
+- **X3-c. How the job finds the institutes: `retention_institutes()`** (jantrik_auth, ids only),
+  callable only outside any context. **Corrected after review round 1 (SF2):** that is no barrier
+  against a request, which may set its own context to the empty one first, so an SQL injection in
+  any request could list every institute's id; accepted because it is ids only. Not a Redis list as the other daily sweeps use: Redis is not backed up, and an institute
+  missing from a list would be skipped silently, its data kept past the promised period. The job
+  then signs each institute in turn. This is the one new read across institutes `jantrik_app` gets
+  (ids only; `auth_resolve_tenant` already turns any slug into its id).
+- **X3-d. Which entities count as money and marks (7 years):** derived from every entity name the
+  code and the database functions write, in one constant (`AUDIT_ENTITIES`,
+  `packages/db/src/exit/retention.ts`). Beyond the brief's list, counted as money or marks **on
+  purpose (the longer period when in doubt)**: boarding seats and meal plan memberships (they make
+  the boarding and meal dues; rooms, meal plans and meal absences are 2 years), Jantrik's billing
+  of the institute (`platform_invoice`, `tenant_subscription`, `tenant_module`, and `tenant`, which
+  records suspensions and the billing start), fee reminder runs, the online payment gateway
+  account and reviews, the exam itself, its subjects (full and pass marks), components, grading
+  schemes, remarks and optional subject choices (each changes a result), the admission test's
+  setup, scores and merit list, Hifz lessons and paras (each lesson is heard and graded), and
+  issued documents (marksheets and transfer certificates carry results and dues). Two years:
+  attendance, students, staff, classes, admission applications' own entries (their form), notices,
+  broadcasts, devices, exports, the exit, settings. The owner can trim the 7-year list; every
+  entity is listed with its class. (Since review rounds 1 and 2: promotions, a change to the
+  published merit list and a staff decision on an application are 7 years, X3-n, X3-p, X3-o; so
+  are the device ID entries, X3-w.)
+- **X3-e. A new entity cannot silently get 2 years:** `AuditService.record` takes only a listed
+  entity (TypeScript), a spec checks the direct writes and constants, a database test checks the
+  database functions' own audit writes, and the database keeps any entity it does not list as
+  two-year for 7 years (it lists the 2-year ones, not the 7-year ones).
+- **X3-f. The platform's own logs are left alone** (`platform_audit_logs`, `platform_sms_logs`):
+  Jantrik's records of its admins' actions and of sign-in code SMS (number, status, cost, never the
+  code), not an institute's, and the plan keeps the platform audit log with the tombstone (X-H).
+  **For the owner:** `platform_sms_logs` keeps the phone number of everyone who asked for a sign-in
+  code, with no end date; 13 months like the institutes' SMS rows would be the natural limit (a
+  small follow-up). The privacy policy lists both as "not deleted automatically [to decide]".
+- **X3-g. Tests insert rows already old instead of moving the clock.** The limits are measured
+  from the database's `now()` inside the functions (no clock parameter, so none can be passed), so
+  the API's test clock (`JANTRIK_TEST_TODAY`) does not apply and the faketime database (memory
+  note, test-year PR) is not in CI. A row is inserted with `created_at` set from `now()` and the
+  function run in the same transaction, so `now()` is identical: each limit is tested to the
+  millisecond (day 89, 90 and 91; 13 months and 1 ms less; 2 and 7 years and 1 ms less).
+- **X3-h. Ages from `created_at`, never early on the institute's calendar or on UTC's**
+  (**corrected after review round 2, MF1**; it said "on the UTC calendar"): 90 days are 90 × 24
+  hours; 13 months and the years are calendar months and years; a row goes once
+  `created_at <= retention_cut(now(), period)`, which is `now() - period` on the UTC calendar or
+  on Asia/Dhaka's, whichever is earlier (X3-v). On UTC's alone a row went early on the
+  institute's: an SMS made at 01:00 in Dhaka on 1 March (28 February in UTC) went on 29 March 13
+  months later, 3 days early, and audit entries a day early at a leap year. At a month's end a
+  row can go late, never early: up to a day and 6 hours after its period ends in Dhaka (a row of
+  31 January goes on 1 March 13 months later; PostgreSQL ends its period on 28 February), up to 3
+  days after it ends in UTC (round 1's nit 3 and round 2's nit 3: the two calendars' cut-offs
+  differ by up to 3 days, not "at most a day"). Not `local_date` (the institute's day): the brief
+  asks for the row's own timestamp.
+- **X3-i. An SMS still waiting to be sent keeps its text** (QUEUED, HELD_OVER_LIMIT: the sender
+  would send the marker); the job logs how many, every day, as a warning. Its row goes at 13
+  months like any other (a job for a deleted row sends nothing).
+- **X3-j. Deleting an SMS row also frees its dedupe key:** after 13 months a fee reminder for a due
+  still unpaid, or a result SMS an admin sends again for an exam over a year old, can be sent
+  again. Every key names a day, a due, a payment or an exam, so nothing repeats by itself.
+- **X3-k. The job:** `expire-logs` on its own queue (`log-retention`), daily at 01:00 Asia/Dhaka,
+  5 000 rows per transaction, each institute in its own signed context; read-only institutes too
+  (`allowClosed`: the periods run on during the export window; the queue is kept at read-only).
+  After each institute it counts with the app's own reads what is still past a limit: anything but
+  an unsent SMS's text is an error and a failure in the day's line (deploy.md → Monitoring). A
+  failing institute is logged by id and error name and stops none of the rest.
+- **X3-l. An index for the two-year step,** `audit_logs (tenant_id, entity, created_at)`: without
+  it each daily run would read every money entry between 2 and 7 years old (hundreds of thousands
+  per institute after a few years) to find the few due. One more index entry per audit row.
+- **X3-m. The marker** is `[text removed after 90 days]` (English; the export's CSVs show it, no
+  screen shows an SMS's text); the row's `updated_at` records when.
+
+### Institute exit X3 after the review (round 1)
+
+Review round 1 of #70: 1 must-fix, 2 should-fix and 8 nits, fixed test-first (one commit of tests,
+red for MF1, SF1 and nits 1, 2 and 8; the others pinned what already held). Decided alone while
+fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **X3-n. A change to the published merit list is a result, kept 7 years** (MF1). A move up from
+  the waitlist (WAITLISTED to SELECTED) and the renumbered waitlist positions were audited as
+  `admission_application` (2 years); they are now `admission_merit_move_up` (MONEY_MARKS), still
+  one entry per application. The application's own entries stay `admission_application` (2
+  years): its form holds the applicant's personal data, and S30 plans to clear rejected
+  applicants after 12 months.
+- **X3-o. An admin's decision on an application is kept 7 years** (**changed in review round 2,
+  SF2**; it was 2 years): its own entity, `admission_decision` (MONEY_MARKS), for a status set by
+  hand (applications.service: SHORTLISTED, SELECTED, REJECTED, WAITLISTED, WITHDRAWN) and for
+  ADMITTED (approval.service). A rejection that freed a seat must stay as long as the move up it
+  caused (`admission_merit_move_up`, X3-n), and in a cycle without a test that decision is the
+  only admission result. The application's own entries (its form and edits, its photo, an
+  approval's problem) stay `admission_application`, 2 years.
+- **X3-p. Promotions are kept 7 years** (SF1): `promotion_run` records each student's PROMOTE or
+  REPEAT and the exam it was decided by. Moved to MONEY_MARKS and out of
+  `audit_two_year_entities()`. **The migration `20261130220000_log_retention` was edited in place**
+  for this and for X3-s and X3-t (not merged or deployed anywhere; a database that applied the
+  earlier text is recreated).
+- **X3-q. Any request could list the institute ids, accepted** (SF2, correcting X3-c): SQL in a
+  request may set its own context to the empty one and then call `retention_institutes()`. Ids
+  only, and a slug already resolves to its id; a test pins it.
+- **X3-r. The check after the steps allows an hour** (nit 1): it runs in a later transaction, so it
+  reports only rows more than an hour past a limit; a row that crossed it meanwhile goes the next
+  day.
+- **X3-s. A partial index of the SMS texts not yet removed** (`sms_logs_text_kept`, nit 2), so the
+  daily redaction and the check do not re-read every removed text between 90 days and 13 months
+  (the reviewer measured about 200 ms a call at 1 500 SMS a day, growing with volume).
+- **X3-t. Deleted institutes are skipped** (nit 8): `retention_institutes()` leaves out `DELETED`;
+  the purge (X2b) owns a tombstone's rows, and a retention run in the middle of one would change
+  the counts its certificate records.
+- **X3-u. Month ends** (nit 3): a row goes once `created_at <= now() - period`, so at a month's
+  end up to 3 days after its period (rows of 29 to 31 January go on 1 March 13 months later),
+  never before. Corrected in X3-h and exit.md. (Round 2: that was on the UTC calendar only; on
+  the institute's a row could still go early, X3-v.)
+- **Tests only** (nits 4 to 7): `jantrik_app`'s exact UPDATE columns on `sms_logs`;
+  `jantrik_auth`'s restrictive policies to the millisecond; `retention_institutes()` refused in a
+  person-only context; it has its own entry in `schema-safety.test.ts`'s allowlist with the
+  reason.
+- **Noted:** the app reads a few audit entries (a mark sheet's history, a result SMS run's
+  recipients, a donation's first entry); all are 7-year entities, so after 7 years a mark sheet's
+  history shows only its newer changes. **Corrected in round 2 (SF1):** not all; the device ID
+  entries were two-year (X3-w).
+
+### Institute exit X3 after the review (round 2)
+
+Review round 2 of #70: 1 must-fix, 2 should-fix and nits 1, 2, 3 and 5 (4 and 6 skipped, as
+asked), fixed test-first (one commit of tests, all red, then one fix commit per item). #69's
+round-2 tip is merged in. Decided alone while fixing (day run 30 Nov 2026), **for the owner to
+confirm**:
+
+- **X3-v. The cut-off is the earlier of the UTC and the Asia/Dhaka calendars'** (MF1;
+  `retention_cut(now, period)`, one pure SQL function used by the three functions, the three
+  restrictive policies and the job's check). On the UTC calendar alone a row went up to 3 days
+  before its period ended on the institute's; on Dhaka's alone one could go 2 hours before it
+  ended on UTC's (a row of 30 January 20:00 UTC, 13 months). The earlier cut-off is never early
+  on either, and late by at most a day and 6 hours in Dhaka, 3 days in UTC, at month ends. **Not
+  `tenants.timezone`:** every institute's is Asia/Dhaka (its default; no route or role changes
+  it), and reading it would put a `tenants` read into every restrictive policy and make the
+  cut-off depend on a row (an unknown zone name would stop every deletion). An institute in
+  another zone needs `retention_cut` changed in a migration (X3-h).
+- **X3-w. The device ID entries are kept 7 years, as a class of their own, `READ_BY_APP`** (SF1).
+  Clearing an ID sends nothing to the devices, so who a device still holds under an ID nobody
+  holds is read from the `device_person` and `device_people_batch` entries, and the
+  `ID_STILL_ON_DEVICE` guard relies on it. At 2 years they went, the ID could be given to another
+  person, and the first one's punches would count as theirs (attendance, entry SMS to their
+  guardian). Not `MONEY_MARKS` (they are neither); the database keeps every class but `OTHER` 7
+  years, so only `audit_two_year_entities()` changed. `audit-entities.spec.ts` now lists every
+  file that reads the audit log with the entities it reads, and fails on a two-year one or on a
+  new reader. **Left for later:** keeping the holder in a table of its own rather than in the
+  audit log; after 7 years an ID cleared and still on a device is no longer guarded.
+- **SF2 (X3-o changed):** a staff decision on an application is `admission_decision`, kept 7 years;
+  the form's entries stay 2. Decisions audited before this change keep `admission_application`
+  (not relabelled: no institute is live yet, so only development databases hold any).
+- **Nit 1: a deleted institute is skipped by the functions too,** not only left out of the list:
+  `retention_sms_redact`, `retention_sms_delete` and `retention_audit_delete` return 0 in a
+  `DELETED` institute's context (the job's `allowClosed` skips the runner's check, and an
+  institute could be deleted between the listing and its turn). In that moment the job's check
+  would still count its old rows and log them as left behind: a false alarm, accepted (the purge
+  is not built yet).
+- **Nit 2 (docs):** X3-d no longer lists promotions under two years.
+- **Nit 3:** folded into X3-h (MF1): the two calendars' cut-offs differ by up to 3 days, not "at
+  most a day".
+- **Nit 5 (legal docs):** the SMS log's row in the privacy policy (its 90 days and 13 months) and
+  in the custody agreement's Annex C now carry "[to verify with the lawyer]", as README question 6
+  asks the lawyer about them. Both audit rows also name admission decisions and the device ID
+  changes (SF1, SF2).

@@ -115,6 +115,14 @@ describe('admission (staff): approval', () => {
     // The photo moved: the student has it, the application's copy is gone.
     await api(h, s.tokens.admin).get(`/students/${body.studentId}/photo`).expect(200);
     await api(h, s.tokens.admin).get(`/admission/applications/${a.id}/photo`).expect(404);
+    // The admission is a staff decision, kept 7 years (log retention X3, review round 2 SF2).
+    const admitted = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.auditLog.findMany({
+        where: { entityId: a.id, newValues: { path: ['status'], equals: 'ADMITTED' } },
+        select: { entity: true, action: true },
+      }),
+    );
+    expect(admitted).toEqual([{ entity: 'admission_decision', action: 'UPDATE' }]);
     // Approving again, or editing, is refused.
     expect((await approve(a.id)).body.code).toBe('ALREADY_ADMITTED');
     expect(

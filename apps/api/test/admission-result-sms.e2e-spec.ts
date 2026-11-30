@@ -1,4 +1,4 @@
-import { withTenant } from '@jantrik/db';
+import { AUDIT_ENTITIES, withTenant } from '@jantrik/db';
 import {
   todayIn,
   type AdmissionMeritView,
@@ -245,16 +245,36 @@ describe('admission test (P4): publish, result SMS and the waitlist', () => {
     ]);
     // Nobody has had a result SMS yet: b and c (a withdrew).
     expect((await preview(t.cc)).toSend).toBe(2);
-    // c's renumbered position is audited (review N2).
-    const renumbered = await withTenant(h.prisma, s.tenantId, (tx) =>
-      tx.auditLog.findFirst({
-        where: { entity: 'admission_application', entityId: c, action: 'UPDATE' },
+    // b's move up and c's renumbered position are audited (review N2) as changes to the
+    // published merit list: a result, kept 7 years (log retention X3, review round 1 MF1).
+    const changes = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.auditLog.findMany({
+        where: {
+          entityId: { in: [b, c] },
+          action: 'UPDATE',
+          newValues: { path: ['reason'], equals: 'MOVED_UP' },
+        },
+        // UUIDv7 ids: in the order they were written (one transaction, one created_at).
+        orderBy: { id: 'asc' },
       }),
     );
-    expect(renumbered).toMatchObject({
-      oldValues: { waitlistPosition: 2 },
-      newValues: { waitlistPosition: 1 },
-    });
+    expect(changes).toMatchObject([
+      {
+        entity: 'admission_merit_move_up',
+        entityId: b,
+        oldValues: { status: 'WAITLISTED', waitlistPosition: 1 },
+        newValues: { status: 'SELECTED', reason: 'MOVED_UP' },
+      },
+      {
+        entity: 'admission_merit_move_up',
+        entityId: c,
+        oldValues: { waitlistPosition: 2 },
+        newValues: { waitlistPosition: 1 },
+      },
+    ]);
+    for (const e of changes) {
+      expect((AUDIT_ENTITIES as Record<string, string>)[e.entity]).toBe('MONEY_MARKS');
+    }
     await withdraw(b);
     await moveUp().expect(200);
     await withdraw(c);

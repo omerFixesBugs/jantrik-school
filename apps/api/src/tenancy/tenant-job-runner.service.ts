@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { withContext } from '@jantrik/db';
+import { withContext, type TenantTx } from '@jantrik/db';
 import { UnrecoverableError } from 'bullmq';
 import { ClsService } from 'nestjs-cls';
 import type { JantrikClsStore } from '../common/request-context.js';
@@ -21,8 +21,9 @@ export interface JobRunOptions {
   snapshot?: boolean;
   /**
    * Run even for a closed institute (read-only ARCHIVED, or DELETED): the full export (its job,
-   * download and sweep) and the move to read-only itself. Every other job of a closed institute
-   * is refused (InstituteClosedError): no SMS and no jobs from read-only on (X-N, docs/exit.md).
+   * download and sweep), the move to read-only itself, and log retention (X3: it continues during
+   * the export window; it never visits a DELETED one). Every other job of a closed institute is
+   * refused (InstituteClosedError): no SMS and no jobs from read-only on (X-N, docs/exit.md).
    */
   allowClosed?: boolean;
 }
@@ -105,5 +106,15 @@ export class TenantJobRunner {
       await this.context.runAfterCommit(committed);
       return result;
     });
+  }
+
+  /**
+   * One transaction with no institute and no person (the empty context), for the definer
+   * functions that refuse any context: retention_institutes(), the institutes the daily log
+   * retention visits, each then run in its own signed context (run()). RLS shows no institute's
+   * rows in it.
+   */
+  runWithoutContext<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+    return withContext(this.prisma.client, {}, fn, { timeout: JOB_TX_TIMEOUT_MS, maxWait: 5_000 });
   }
 }

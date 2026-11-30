@@ -4,6 +4,7 @@ import {
   findOrCreateUser,
   provisionTenant,
   withTenant,
+  type AuditEntity,
   type ModuleKey,
   type TenantTx,
 } from '@jantrik/db';
@@ -73,7 +74,7 @@ export class InstituteProvisioning {
             data: {
               tenantId,
               actorUserId: null,
-              entity: 'tenant',
+              entity: 'tenant' satisfies AuditEntity,
               entityId: tenantId,
               action: 'CREATE',
               newValues: {
@@ -263,7 +264,7 @@ export class InstituteProvisioning {
       data: {
         tenantId,
         actorUserId: null,
-        entity: 'membership',
+        entity: 'membership' satisfies AuditEntity,
         entityId: userId,
         action: 'UPDATE',
         oldValues: oldValues ?? undefined,

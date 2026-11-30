@@ -1,11 +1,14 @@
 import { Global, Injectable, InternalServerErrorException, Module } from '@nestjs/common';
-import type { Prisma } from '@jantrik/db';
+import type { AuditEntity, Prisma } from '@jantrik/db';
 import { RequestContext } from '../common/request-context.js';
 import { Db } from '../tenancy/db.service.js';
 
 export interface AuditEntry {
-  /** Table-like name of what changed, e.g. 'attendance_session'. */
-  entity: string;
+  /**
+   * Table-like name of what changed, e.g. 'attendance_session'. Only a classified one
+   * (AUDIT_ENTITIES): it decides how long the entry is kept (7 or 2 years, decision X-K).
+   */
+  entity: AuditEntity;
   entityId: string;
   action: 'CREATE' | 'UPDATE' | 'DELETE';
   oldValues?: Prisma.InputJsonValue;

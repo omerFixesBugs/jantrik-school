@@ -1464,7 +1464,8 @@ model StaffProfile {
 
 // ───────────────────────────── Audit ─────────────────────────────
 
-/// Append-only: the app role may only SELECT and INSERT.
+/// Append-only: the app role may only SELECT and INSERT. Entries past their period (7 years for
+/// money and marks, 2 for the rest) go only through retention_audit_delete (docs/exit.md → Retention).
 model AuditLog {
   id          String      @id @default(uuid(7)) @db.Uuid
   tenantId    String      @map("tenant_id") @db.Uuid
@@ -1481,6 +1482,8 @@ model AuditLog {
 
   @@index([tenantId, entity, entityId])
   @@index([tenantId, createdAt(sort: Desc)])
+  /// Log retention (X3): an entity's entries past its period, without reading the kept ones.
+  @@index([tenantId, entity, createdAt])
   @@map("audit_logs")
 }
 
@@ -2037,6 +2040,8 @@ model AttendanceRecord {
 // ───────────────────────────── SMS logs ─────────────────────────────
 
 /// Every SMS sent for a tenant (we bill from this). Bodies of tenant SMS never contain secrets.
+/// The app updates only the sending columns; the text becomes a marker after 90 days and the row
+/// goes after 13 months, only through the retention functions (docs/exit.md → Retention).
 model SmsLog {
   id                String     @id @default(uuid(7)) @db.Uuid
   tenantId          String     @map("tenant_id") @db.Uuid
@@ -2070,6 +2075,9 @@ model SmsLog {
   @@index([localDate], map: "sms_logs_sent_local_date", where: raw("status = 'SENT'"))
   /// A broadcast's SMS by state (the broadcasts list, sprint 1 P6b).
   @@index([tenantId, relatedId])
+  /// Log retention (X3): the texts not yet removed, so the daily redaction and its check never
+  /// re-read the removed ones (between 90 days and 13 months old).
+  @@index([tenantId, createdAt], map: "sms_logs_text_kept", where: raw("body <> '[text removed after 90 days]'"))
   @@map("sms_logs")
 }
 

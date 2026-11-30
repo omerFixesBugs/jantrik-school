@@ -15,6 +15,7 @@ import {
   type StaleDevicePerson,
 } from '@jantrik/shared';
 import type request from 'supertest';
+import { LogRetentionService } from '../src/retention/log-retention.service.js';
 import { FakeClock } from './support/clock.js';
 import {
   addMember,
@@ -29,6 +30,7 @@ import {
   type Harness,
 } from './support/harness.js';
 import { createIngestHarness, type IngestHarness } from './support/ingest.js';
+import { ownerClient } from './support/platform.js';
 import { school, type School } from './support/school.js';
 
 // People ↔ device IDs (OWNER/ADMIN). Commands are confirmed by a simulated device through the
@@ -1000,6 +1002,39 @@ describe('device people API', () => {
   });
 
   describe('an ID a device still has someone under', () => {
+    it('stays refused after the log retention: a cleared ID is remembered 7 years (log retention X3, review round 2 SF1)', async () => {
+      const f = await fixture();
+      const on = await addDevice(f.admin);
+      await setId(f.admin, { studentId: f.students[0], deviceUserId: '1234' });
+      clock.set(new Date(T0.getTime() + 60_000));
+      await sim(on).poll();
+      // Cleared: nothing is sent, so the device keeps a1's fingerprints under 1234. Only the audit
+      // entry of the clearing says whose they are.
+      await setId(f.admin, { studentId: f.students[0], deviceUserId: null });
+      // Three years on (the entries aged; the device unchanged), the daily retention runs.
+      const owner = ownerClient();
+      try {
+        await withTenant(
+          owner,
+          f.tenantId,
+          (tx) =>
+            tx.$executeRaw`
+            UPDATE audit_logs SET created_at = created_at - interval '3 years'
+            WHERE entity IN ('device_person', 'device_people_batch')`,
+        );
+      } finally {
+        await owner.$disconnect();
+      }
+      await h.app.get(LogRetentionService).runInstitute(f.tenantId);
+      // Given to b1, a1's punches would count as b1's attendance (and SMS b1's guardian).
+      expect(
+        (await put(f.admin, { studentId: f.students[3], deviceUserId: '1234' }).expect(409)).body,
+      ).toMatchObject({
+        code: 'ID_STILL_ON_DEVICE',
+        previous: studentRef(f, 0),
+      });
+    });
+
     it('goes to nobody else until the devices confirm removing it; its own person may have it back', async () => {
       const f = await fixture();
       const on = await addDevice(f.admin);
