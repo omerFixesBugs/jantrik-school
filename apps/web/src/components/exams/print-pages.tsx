@@ -1,32 +1,53 @@
 'use client';
 
 import {
+  A4_PAPER,
+  admitCardData,
   bandLabel,
   formatCount,
-  formatDate,
   formatGpa,
   formatIdentifier,
   formatMarks,
   formatPercentH,
-  formatWallClock,
+  layoutTemplate,
+  pageSize,
   type AdmitCards,
+  type DocumentFont,
+  type IdCardPrintData,
   type SeatPlan,
   type Tabulation,
 } from '@jantrik/shared';
 import { ChevronLeftIcon, DownloadIcon, PrinterIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { PrintPages, printSheet } from '@/components/documents/print-sheet';
 import { downloadFile } from '@/components/fees/reports/kit';
 import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { useFitZoom } from '@/lib/documents/fit-zoom';
+import { ImageCache } from '@/lib/documents/image-cache';
+import { loadFaces } from '@/lib/documents/load-faces';
+import { usedFaces } from '@/lib/documents/print-assets';
+import { usePrintAssets } from '@/lib/documents/use-print-assets';
 import { useLabel } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 
-/** Back to the exam, and Print (the browser's own "Save as PDF" makes the PDF). Never printed. */
-export function PrintToolbar({ examId, children }: { examId: string; children?: ReactNode }) {
+/**
+ * Back to the exam, and Print (the browser's own "Save as PDF" makes the PDF). Never printed. A
+ * print through a template keeps Print off until its faces and images are ready.
+ */
+export function PrintToolbar({
+  examId,
+  children,
+  disabled = false,
+}: {
+  examId: string;
+  children?: ReactNode;
+  disabled?: boolean;
+}) {
   const t = useTranslations('exams.print');
   return (
     <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -39,7 +60,7 @@ export function PrintToolbar({ examId, children }: { examId: string; children?: 
       </Link>
       <span className="flex-1" />
       {children}
-      <Button onClick={() => window.print()} data-testid="print">
+      <Button onClick={() => window.print()} disabled={disabled} data-testid="print">
         <PrinterIcon aria-hidden />
         {t('print')}
       </Button>
@@ -224,100 +245,121 @@ export function TabulationSheet({
   );
 }
 
-/** Admit cards, two to an A4 sheet with a cut line: who, where they sit, their own routine. */
+/** The faces the routine block draws with (the template's own text faces come from its layout). */
+const ROUTINE_FACES: { font: DocumentFont; weight: number }[] = [
+  { font: 'body', weight: 400 },
+  { font: 'body', weight: 600 },
+  { font: 'latin', weight: 400 },
+  { font: 'latin', weight: 600 },
+];
+
+/**
+ * Admit cards (sprint 1 P9b, Task 13; P9-V): through the institute's ADMIT_CARD template, else the
+ * preset that reproduces the old card, two per A4 sheet: who, the class they sit the exam in, where
+ * they sit and their own routine. Printed, never registered (P9-F): no serial, no QR. Print waits
+ * for the faces and the images, as the ID card print does.
+ */
 export function AdmitCardsPrint({ data, examId }: { data: AdmitCards; examId: string }) {
   const t = useTranslations('exams.print');
   const locale = useLocale() as Locale;
-  const label = useLabel();
-  const name = (x: { nameBn: string | null; nameEn: string | null }) =>
-    displayName(x.nameBn, x.nameEn, locale);
-  const pages: AdmitCards['cards'][] = [];
-  for (let i = 0; i < data.cards.length; i += 2) pages.push(data.cards.slice(i, i + 2));
+  const template = useMemo(() => layoutTemplate(data.layout), [data.layout]);
+  const people = useMemo(
+    () =>
+      data.cards.map((c) => {
+        const d = admitCardData(data, c);
+        return {
+          student: d.student,
+          enrolment: d.enrolment,
+          guardian: null,
+          photo: c.photo,
+          card: null,
+          data: d,
+        };
+      }),
+    [data],
+  );
+  const printData = useMemo<IdCardPrintData>(
+    () => ({
+      template,
+      common: data.common,
+      students: people,
+      versions: {},
+      elsewhere: [],
+      total: people.length,
+      part: 1,
+      parts: 1,
+    }),
+    [template, data.common, people],
+  );
+  const [cache] = useState(() => new ImageCache());
+  useEffect(() => () => cache.clear(), [cache]);
+  const assets = usePrintAssets(printData, cache);
+  const [fontsReady, setFontsReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadFaces([...usedFaces([template.front, template.back]), ...ROUTINE_FACES]).then(() => {
+      if (live) setFontsReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [template]);
+  const [overflowing, setOverflowing] = useState<ReadonlySet<string>>(new Set());
+  const onFit = useCallback((key: string, over: boolean) => {
+    setOverflowing((prev) => {
+      if (prev.has(key) === over) return prev;
+      const next = new Set(prev);
+      if (over) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const sheet = printSheet(template, null);
+  const [fitRef, zoom] = useFitZoom(
+    (sheet ? A4_PAPER.w : pageSize(template.page, template.orientation).w) / 10,
+  );
+  const ready = assets.done && fontsReady;
   return (
     <div className="flex flex-col gap-(--section-gap)">
-      <PrintToolbar examId={examId} />
-      <div className="exam-print print-area flex flex-col gap-6" data-testid="admit-cards">
-        {pages.map((pair, i) => (
-          <div key={i} className="exam-page flex flex-col gap-6">
-            {pair.map((c, j) => (
-              <article
-                key={c.candidateId}
-                className={cn(
-                  'bg-card mx-auto flex w-full max-w-[190mm] flex-col gap-3 rounded-xl border p-5 text-sm print:min-h-[128mm] print:rounded-none print:bg-white print:text-black',
-                  j === 0 && pair.length > 1 && 'print:border-b-2 print:border-dashed',
-                )}
-                data-testid="admit-card"
-              >
-                <header className="text-center">
-                  <p className="text-base font-bold">{data.institute.name}</p>
-                  <p className="font-semibold">{name(data.exam)}</p>
-                  <p className="text-muted-foreground print:text-black">{t('admitCard')}</p>
-                </header>
-                <dl className="grid grid-cols-[auto_1fr_auto_1fr] gap-x-4 gap-y-1">
-                  <dt className="text-muted-foreground print:text-black">{t('name')}</dt>
-                  <dd className="col-span-3 font-semibold">{name(c.student)}</dd>
-                  <dt className="text-muted-foreground print:text-black">{t('studentId')}</dt>
-                  <dd className="font-mono">{formatIdentifier(c.student.studentCode)}</dd>
-                  <dt className="text-muted-foreground print:text-black">
-                    {label('roll', t('roll'))}
-                  </dt>
-                  <dd className="font-mono">{c.roll != null ? formatIdentifier(c.roll) : '—'}</dd>
-                  <dt className="text-muted-foreground print:text-black">
-                    {label('class_level', t('class'))}
-                  </dt>
-                  <dd>
-                    {name(c.classLevel)} {c.section.name}
-                    {c.studyGroup && ` · ${name(c.studyGroup)}`}
-                  </dd>
-                  <dt className="text-muted-foreground print:text-black">{t('seat')}</dt>
-                  <dd>
-                    {c.seat
-                      ? t('seatAt', {
-                          room: c.seat.roomName,
-                          seat: formatCount(c.seat.seatNo, locale),
-                        })
-                      : '—'}
-                  </dd>
-                </dl>
-                {c.routine.length > 0 && (
-                  <table className="w-full border-collapse text-xs">
-                    <thead>
-                      <tr className="border-y">
-                        <th scope="col" className="py-1 text-start">
-                          {t('date')}
-                        </th>
-                        <th scope="col" className="py-1 text-start">
-                          {t('time')}
-                        </th>
-                        <th scope="col" className="py-1 text-start">
-                          {label('subject', t('subject'))}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {c.routine.map((r) => (
-                        <tr key={r.subject.id} className="border-b">
-                          <td className="py-0.5">
-                            {r.examDate ? formatDate(r.examDate, locale) : '—'}
-                          </td>
-                          <td className="py-0.5">
-                            {r.startTime ? formatWallClock(r.startTime, locale) : '—'}
-                          </td>
-                          <td className="py-0.5">{name(r.subject)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-                <footer className="mt-auto grid grid-cols-2 gap-6 pt-6 text-center text-xs">
-                  <p className="border-t pt-1">{t('studentSignature')}</p>
-                  <p className="border-t pt-1">{t('headTeacher')}</p>
-                </footer>
-              </article>
-            ))}
-          </div>
-        ))}
+      <PrintToolbar examId={examId} disabled={!ready} />
+      <div className="flex flex-col gap-1 text-sm print:hidden">
+        <p aria-live="polite" data-testid="admit-print-status">
+          {ready
+            ? t('admitReady', { count: formatCount(people.length, locale) })
+            : t('admitPreparing')}
+        </p>
+        <p className="text-muted-foreground" data-testid="admit-design">
+          {data.layout.templateId
+            ? t('admitDesign', { name: data.layout.name })
+            : t('admitPresetDesign')}
+        </p>
+        {overflowing.size > 0 && fontsReady && (
+          <p className="text-destructive">
+            {t('admitOverflow', { count: formatCount(overflowing.size, locale) })}
+          </p>
+        )}
+        {assets.failed && <p className="text-warning">{t('admitImagesFailed')}</p>}
       </div>
+      {people.length === 0 ? (
+        <p className="text-muted-foreground">{t('admitNone')}</p>
+      ) : (
+        <div ref={fitRef} className="w-full min-w-0" data-testid="admit-cards">
+          <PrintPages
+            template={template}
+            common={data.common}
+            people={people}
+            paper="sheet"
+            sides="front"
+            duplex={null}
+            institute={assets.institute}
+            photos={assets.photos}
+            fontsReady={fontsReady}
+            onFit={onFit}
+            zoom={zoom}
+            cardTestId="admit-card"
+          />
+        </div>
+      )}
     </div>
   );
 }

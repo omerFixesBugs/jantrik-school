@@ -87,6 +87,12 @@ export interface IssuedDocumentItem {
   lastPrintedAt: string | null;
   revokedAt: string | null;
   revokeReason: DocumentRevokeReason | null;
+  /**
+   * A marksheet whose class was republished (or unpublished) since its issue (computed, P9-O): its
+   * marks may differ from the results now. It stays valid; a reprint shows the issued marks.
+   * Always false for the other kinds.
+   */
+  changedSinceIssue: boolean;
 }
 
 export interface IssuedDocumentPage {

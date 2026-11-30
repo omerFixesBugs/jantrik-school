@@ -18,11 +18,11 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useEffect, useState } from 'react';
 import {
   PrintPages,
-  TestPage,
   printSheet,
   type PrintPaper,
   type PrintSides,
 } from '@/components/documents/print-sheet';
+import { TestPage } from '@/components/documents/test-page';
 import { PageGate } from '@/components/page-gate';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
