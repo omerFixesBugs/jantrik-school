@@ -1,16 +1,19 @@
 name: CI
 
+# Pull requests and main only: a pushed branch is checked through its PR (the owner, 29 Nov 2026,
+# to keep private CI cheap later; docs/decisions-pending.md #1).
 on:
   push:
-    # feature/**: pushed work branches are checked too (docs/decisions-pending.md #1).
-    branches: [main, 'feature/**']
+    branches: [main]
   pull_request:
     branches: [main]
 
-# A newer push to the same branch/PR cancels the older run.
+# One run per PR: a newer push to a PR's branch cancels its older run. Keyed by the PR number, not
+# the branch name, so another PR (a fork) with the same branch name can't cancel it. Every push to
+# main gets its own group (its commit), so no merge to main is ever cancelled or skipped.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -52,6 +55,35 @@ env:
 # Two jobs in parallel: static checks + unit/API tests, and the Playwright suite (which builds
 # the apps itself; building twice is cheaper than passing artifacts between jobs).
 jobs:
+  # Whether the heavy jobs (Playwright, backup and restore) are needed: not for a PR that changes
+  # only Markdown under docs/ (docs, plans, reports). main is always tested in full.
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      heavy: ${{ steps.diff.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Docs only?
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          heavy=true
+          if [ "$EVENT" = "pull_request" ]; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            echo "$files"
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^docs/.+\.md$'; then
+              heavy=false
+            fi
+          fi
+          echo "heavy=$heavy" | tee -a "$GITHUB_OUTPUT"
+
   checks:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-24.04
@@ -140,6 +172,8 @@ jobs:
 
   e2e:
     name: End-to-end (Playwright)
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     # Normal runs take about 8 minutes (the exams specs about 2.5 of them).
     timeout-minutes: 20
@@ -227,6 +261,8 @@ jobs:
   # database and compared with its source (deploy/backup/restore-check.sh).
   backup-restore:
     name: Production roles, backup and restore
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     # Normally about 3 minutes.
     timeout-minutes: 15
