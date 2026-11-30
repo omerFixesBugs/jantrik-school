@@ -191,6 +191,11 @@ describe('schema safety net', () => {
     // The verified person's institutes with an exit not yet read-only: ids, a date, a zone (X2.2).
     'jantrik_app: auth_my_pending_exits',
     'jantrik_app: auth_resolve_tenant', // the institute of a slug
+    // Log retention (X3): counts of rows removed, and the institutes' ids (outside any context).
+    'jantrik_app: retention_audit_delete',
+    'jantrik_app: retention_institutes',
+    'jantrik_app: retention_sms_delete',
+    'jantrik_app: retention_sms_redact',
     'jantrik_login_app: auth_context_key', // the request context key (P1-J8), not the hash
     'jantrik_login_app: auth_find_user_for_password_login', // the hash: the password login only
   ];
@@ -292,6 +297,12 @@ describe('schema safety net', () => {
       'auth_my_institute_exit',
       'auth_my_password_is_set',
       'auth_my_pending_exits',
+      // Log retention (X3): the context's institute only; retention_institutes refuses any
+      // context (it lists the institutes for the daily job, which then signs each one).
+      'retention_audit_delete',
+      'retention_institutes',
+      'retention_sms_delete',
+      'retention_sms_redact',
       'search_student_ids',
     ]);
     expect(scoped.filter((r) => !r.scoped)).toEqual([]);
