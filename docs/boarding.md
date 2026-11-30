@@ -46,9 +46,10 @@ A hostel superintendent is an ADMIN for now (no own role).
   given by mistake (never held). Before the office confirms, the end screen shows what the end
   would cancel and what blocks it (`GET /boarding/allotments/:id/end-preview?toDate`, changing
   nothing).
-- **Seats and memberships are given under READ COMMITTED only** (the API's level): the
+- **Seats and memberships are given under READ COMMITTED only** (the API's level, pinned whatever
+  the database's default: MD-31, [database.md](database.md) → Querying → The isolation level): the
   one-seat-per-student and one-plan-per-student rules cannot hold under REPEATABLE READ, so a
-  session at another level is refused with SQLSTATE 40001 (retry). A new seat writes its room's
+  transaction at another level is refused with SQLSTATE 40001 (retry), as defence in depth. A new seat writes its room's
   row and a new membership its plan's, so a concurrent closing, capacity cut or seat fails instead
   of passing unseen (money review round 1 of #55).
 - Back-dating is allowed: a seat from an earlier day makes the missing dues on the next ledger

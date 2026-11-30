@@ -122,7 +122,8 @@ export class DonationsService {
    * order, so two writers never wait in a cycle. A write, not only FOR UPDATE: under REPEATABLE
    * READ or SERIALIZABLE a transaction whose snapshot predates another's committed change of the
    * fund then fails to serialize (40001, answered 409 BUSY) instead of reading an old balance
-   * (review round 1 of #54; migration 20261129130300 does the same in the triggers).
+   * (review round 1 of #54; migration 20261129130300 does the same in the triggers). The API's
+   * transactions are pinned to READ COMMITTED since MD-31; the write stays as defence in depth.
    */
   private async lockFunds(ids: string[]): Promise<Map<string, FundRow>> {
     // Lower case, as the rows come back: a route id typed in upper case is found in the map.

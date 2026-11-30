@@ -666,6 +666,15 @@ To use a provider's Postgres 16 instead of the `postgres` service:
 3. Backups: the provider's own (point-in-time recovery) are the main ones. `backup.sh` needs a
    login that bypasses row-level security; managed admins often cannot, so check before relying
    on it.
+4. Connect directly, or through a pooler that passes the start-up `options` through: every
+   connection sends `-c default_transaction_isolation=read\ committed` (MD-31,
+   [database.md](database.md) → Querying → The isolation level). PgBouncer refuses it unless told
+   to ignore it, and `ignore_startup_parameters = options` drops it. The API, the worker and the
+   receiver read the connection's `default_transaction_isolation` and its source at start-up and
+   refuse to start unless it is READ COMMITTED from that option ("DATABASE_URL: the connections do
+   not start at READ COMMITTED"), even when the server's own default is READ COMMITTED:
+   statements outside a transaction, such as the receiver's, run at it, and a later database or
+   role setting would change it unseen.
 
 ## Checklist
 

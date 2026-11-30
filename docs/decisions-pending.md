@@ -2596,7 +2596,7 @@ to confirm):
 - **MD-23 (changed). Statements count a void on the day it is made:** a voided entry stays on its own day and counts there, and its void is a reversal line on the day of the void (as the daily closing), so a day once closed never changes and never shows a fund below zero. The opening balance is everything dated before `from` less the voids made before it. Was: voids not counted at all, which could show an earlier day below zero.
 - **MD-25. Accountants see a donor's name and masked phone only:** no address and no note (a home address, "do not publish my name"); OWNER/ADMIN see them.
 - **MD-26. A bKash/Nagad TrxID the fees module counts refuses the donation:** checked through the fees module's `FeeTrxIds` under its own per-TrxID lock (a live fee payment, or a waiting or verified submission); donation TrxIDs take the fees form (6–20 letters and digits). **The reverse direction is not built:** the fees module does not yet refuse a TrxID a live donation uses (it would change existing fee money code: submissions, verification, recording). For the owner to decide; noted in backlog.md. (Built since, on the owner's decision of 30 Nov 2026: see "MD-26: fees refuse a donation's TrxID (day run 30 Nov 2026)" below.)
-- **MD-27. The fund lock is a write:** every lock of a fund row (service and triggers) updates the row (`updated_at = updated_at`), so a transaction at REPEATABLE READ or SERIALIZABLE fails to serialize (409 `BUSY`, retry) instead of reading an old balance. Transactions are not refused for running at REPEATABLE READ.
+- **MD-27. The fund lock is a write:** every lock of a fund row (service and triggers) updates the row (`updated_at = updated_at`), so a transaction at REPEATABLE READ or SERIALIZABLE fails to serialize (409 `BUSY`, retry) instead of reading an old balance. Transactions are not refused for running at REPEATABLE READ. (Since MD-31 the app's transactions are READ COMMITTED whatever the database's default; the write stays as defence in depth.)
 - **MD-28. Bounded reads:** a statement covers at most 366 days; the day's donations come in pages of at most 100 (50 by default).
 - **MD-29. Idempotency compares everything:** a retry is answered from the saved entry only when every field and the person (collector or recorder) match; a new donor matches only the donor that request created (its audit row records it). Otherwise 422 `IDEMPOTENCY_MISMATCH`.
 - **MD-30. The database also refuses:** an entry into or out of a closed fund, a donation receipt number not just issued by its counter in the same transaction, and a name made only of invisible characters or punctuation (every format character but Bangla's joiners). It does not check "today" (the e2e suite runs on a fixed day only the API knows): docs/donations.md lists the rules only the service keeps.
@@ -2604,7 +2604,7 @@ to confirm):
 **After money review round 2 of #54** (each decided alone, night run 29 Nov 2026, for the owner
 to confirm; MD-31 is a proposal, not done):
 
-- **MD-31. Pin request transactions to READ COMMITTED (not done; for the owner):** pin request transactions to READ COMMITTED in withContext (`prisma.$transaction(fn, { isolationLevel: 'ReadCommitted' })`). This closes the lock-then-read class for fees and donations, but touches the request context, which is Tier C. Not done; owner to decide. Meanwhile the fees TrxID check (`FeeTrxIds`) refuses to run outside READ COMMITTED (409 `TRANSACTION_ISOLATION`), and every fund lock is a write (MD-27).
+- **MD-31. Pin request transactions to READ COMMITTED (done, day run 30 Nov 2026: #67, see "MD-31: READ COMMITTED pinned" at the end):** pin request transactions to READ COMMITTED in withContext (`prisma.$transaction(fn, { isolationLevel: 'ReadCommitted' })`). This closes the lock-then-read class for fees and donations, but touches the request context, which is Tier C. (Was: not done; owner to decide.) The fees TrxID check (`FeeTrxIds`) refuses to run outside READ COMMITTED (409 `TRANSACTION_ISOLATION`), and every fund lock is a write (MD-27), both kept as defence in depth.
 - **MD-30 (changed). What the database refuses, after round 2:** also blank-looking letters (the Hangul fillers U+115F, U+1160, U+3164, U+FFA0 and the blank Braille pattern U+2800) and every format character outside the BMP (tag characters and the others); a counter that does not start at receipt 1 or moves by anything but one; and the receipt check uses the counter's `issued_xact` (the top-level transaction), so a released savepoint is fine. The API now requires a letter or a decimal digit (`\p{L}`, `\p{Nd}`) in a name, as the database refuses a name like "½".
 - **MD-28 (changed). Bounded reads, on screen too:** the statement's date fields never allow more than 366 days or a day after today (`statementBounds`); a refused period is shown under the fields, which stay; the day's donations list says "x–y of N" and pages.
 - **MD-32. Ids in lower case:** the donation request schemas and route ids lower-case UUIDs (as the database returns them), so a retry with upper-case ids is a replay.
@@ -2670,7 +2670,8 @@ to confirm:**
 
 - **MB-24.** **Seats and memberships are given under READ COMMITTED only**: the database refuses
   them at any other isolation level with SQLSTATE 40001 (retry), as 2a's TrxId check; the API always
-  runs READ COMMITTED. A new seat (membership) writes its room's (plan's) row, so a concurrent
+  runs READ COMMITTED (pinned whatever the database's default since MD-31; this stays as defence in
+  depth). A new seat (membership) writes its room's (plan's) row, so a concurrent
   closing, capacity cut or seat fails instead of passing unseen.
 - **MB-25.** **A meal plan closes only when nobody is on it from today on** (409
   `MEAL_PLAN_IN_USE`), as a room.
@@ -3069,6 +3070,8 @@ stay marked "verify against a real Befaq marksheet". With these follow-ups:
 
 - **MD-26 and MD-31:** each its own small Tier C PR; MD-31 (READ COMMITTED pinned in
   `withContext`) with two review rounds. **Both must be merged before any real money flows.**
+  (Both built in the day run of 30 Nov 2026: sections "MD-26: fees refuse a donation's TrxID" and
+  "MD-31: READ COMMITTED pinned" below.)
 - **MB-1:** boarding stays, kept light; CLAUDE.md's hostel line is updated in a small Tier C PR.
 - **`docs/database.md`:** its repeated first part is removed (this PR, Tier A).
 - **#47's re-review nits N1, N2 and N4:** one Tier B PR.
@@ -3311,7 +3314,9 @@ Decided alone (day run 30 Nov 2026), for the owner to confirm:
   `TRANSACTION_ISOLATION`, MD-27 and MD-31), not only the one donations call: the fees side reads
   donations after the lock, and no database rule spans the two modules' tables. The API's requests
   and its jobs (settle included) run READ COMMITTED; the only REPEATABLE READ transaction, the
-  export's snapshot, takes no TrxID. `withContext` is unchanged (MD-31 is its own PR).
+  export's snapshot, takes no TrxID. `withContext` is unchanged (MD-31 is its own PR; built since,
+  stacked on this one: "MD-31: READ COMMITTED pinned" below, which keeps these refusals as defence in
+  depth).
 - **MD26-f. `recordPayment` checks every live bKash/Nagad payment itself**, not only the paths
   before it: a verified transfer is checked twice in one transaction (the lock is taken again, the
   answer cannot change), and settle and apply, which took no TrxID lock before, now take it after
@@ -3334,3 +3339,172 @@ Decided alone (day run 30 Nov 2026), for the owner to confirm:
   live donation and on a waiting submission) blocks the submission's verification until one side
   is voided or rejected (tested); live fee payments stay as they are. No institute has real money
   in the app yet, so no data check is needed before deploying.
+
+## MD-31: READ COMMITTED pinned (day run 30 Nov 2026)
+
+**Decided by the owner on 30 Nov 2026** ("The owner's decisions of 30 Nov 2026", above): MD-31 is
+built as its own Tier C PR (it touches the request context), gets two review rounds, and is merged
+before any real money flows. PR #67, stacked on MD-26's PR (#65).
+
+Built: every transaction the app opens runs READ COMMITTED whatever `default_transaction_isolation`
+the server, the database, a role or the session has, so the lock-then-read money paths (fund
+balances MD-27, the TrxID checks MD-26/MD26-e, boarding seats MB-24) no longer depend on the
+database's default. The one exception is the export's read-only REPEATABLE READ snapshot (X1-d).
+The rule and the tests: [database.md](database.md) → Querying → The isolation level;
+`packages/db/src/tenancy/isolation.ts`; `packages/db/test/read-committed.test.ts`. No migration.
+
+**Every transaction opener, and what it does now:**
+
+- **`withContext`** (and `withTenant`, `tenantClient`): `TenantContextInterceptor` and
+  `RequestTransaction.run` (every request, the upload routes), `TenantJobRunner` (every queue
+  job), `TenantAccessService`, `InstituteProvisioningService`, the login steps (`AuthService`,
+  `login-lookup`, `SessionService`), the public admission, payment-signal and verification routes
+  (`withContext({})`), `provisionTenant`, the demo seed. **Now:** READ COMMITTED stated after
+  `BEGIN` and read back before `fn`; `{ snapshot: true }` only from `TenantJobRunner.run`, for the
+  export.
+- **`withPlatformSession`:** `PlatformContextInterceptor`, `PlatformAuthService.me`. **Now:** READ
+  COMMITTED stated and read back; no snapshot.
+- **A bare `$transaction`:** the refresh-token lookup (`SessionService.findToken`), the SMS rate
+  read, the health check, the platform CLI (four), `seedTemplates`, the platform seed. **Now:**
+  READ COMMITTED stated (the client's `transactionOptions`).
+- **Statements outside a transaction:** the receiver's `ingest_*` calls, the logins' lookups and
+  key loads, the platform's login functions, `platformSmsLog.createMany`, the start-up checks.
+  **Now:** READ COMMITTED as the connection's default (the start-up option).
+- **A hand-written `BEGIN` or `START TRANSACTION`:** none (the `BEGIN` blocks in migrations are
+  function bodies). **Now:** refused by the code scan.
+- **Left as they are:** Prisma migrate's schema engine (migrations as the owner) and `pg_dump`
+  (`deploy/backup`): not our client, not a request or job path, no lock-then-read.
+
+Decided alone (day run 30 Nov 2026), for the owner to confirm:
+
+- **MD31-a. Three layers, not only `withContext`.** (1) `withContext` and `withPlatformSession`
+  give Prisma READ COMMITTED, which its pg adapter sends as
+  `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` right after `BEGIN`, before the context is
+  signed; (2) `createPrismaClient` makes
+  READ COMMITTED every bare `$transaction`'s level (`transactionOptions`); (3) every connection
+  sends `-c default_transaction_isolation=read\ committed` as a start-up option, which wins over
+  the server's, the database's and the role's setting. The third covers the statements no
+  transaction wraps: the device receiver's `ingest_*` functions lock a device row and read after
+  it (its pool comment already relied on READ COMMITTED), and costs nothing per statement.
+- **MD31-b. The level is read back, not assumed:** the round trip that signs the context (or
+  sets the empty one, or the platform session) also reads `transaction_isolation` and
+  `transaction_read_only`; anything else refuses the transaction before `fn` runs. A Prisma or
+  driver change that stopped sending the level would fail closed. No extra round trip.
+- **MD31-c. Only the read-only snapshot may differ.** `TxOptions.isolationLevel` is gone;
+  `{ snapshot: true }` means REPEATABLE READ and READ ONLY (`SET TRANSACTION READ ONLY` now comes
+  before the context is signed; the job runner set it after). `withContext` refuses
+  `isolationLevel` with any value (READ COMMITTED included), any option but `timeout`, `maxWait`
+  and `snapshot`, and a `snapshot` that is not true or false, with a TypeError before a
+  transaction opens. No real caller needs SERIALIZABLE or a writable REPEATABLE READ: the export
+  was the only caller that chose a level.
+- **MD31-d. The platform is pinned the same way** and takes no snapshot (`PlatformTxOptions`).
+- **MD31-e. A code scan** (`read-committed.test.ts`) refuses `isolationLevel`,
+  `SET TRANSACTION ISOLATION LEVEL`, `SET SESSION CHARACTERISTICS`,
+  `default_transaction_isolation`, a `set_config` or `SET` of `transaction_isolation`, and a
+  hand-written `BEGIN` or `START TRANSACTION` in `apps/api/src` and `packages/db/src` outside
+  `isolation.ts` and `client.ts`.
+  Reading the level stays allowed (the fees TrxID guard does).
+- **MD31-f. What it does not cover, accepted:** a `SET` of the session's default (what an SQL
+  injection could leave on a pooled connection) still changes it for later statements outside a
+  transaction on that connection, and for Prisma's own implicit transactions there (a nested write
+  outside `$transaction`, chunked queries: they state no level and follow the connection's
+  default; no app path locks and then reads that way). Those are single statements, and the
+  receiver's pool runs no SQL built from a request (fixed function calls with parameters); every
+  transaction the app opens states its own level. A session `SET` made after start-up is not
+  caught by the start-up check (MD31-k).
+- **MD31-g. Cost:** one more round trip per transaction (`SET TRANSACTION` after `BEGIN`; the
+  adapter sends them separately), two for the export's snapshot (`READ ONLY`). Measured on this
+  PC (Windows, Docker Desktop Postgres 16) in an interleaved A/B with plain `pg` (BEGIN, one
+  SELECT, COMMIT, with and without the SET; 10 rounds of 300 each): 0.63–0.80 ms more per
+  transaction (2.21–2.65 ms without, 2.84–3.38 ms with), which is one round trip on this machine;
+  on a Linux server with Postgres on the same host a round trip is far shorter. No pooler is in
+  the deploy files; a pooler would have to pass the start-up `options` through (deploy.md → A
+  managed Postgres).
+- **MD31-h. The per-path guards stay, as defence in depth,** and the docs say so (fees.md,
+  donations.md, boarding.md, database.md): fund locks are writes (MD-27), the fees TrxID check
+  refuses another level (MD26-e), the seat and membership triggers refuse it (MB-24). Their tests
+  can no longer reach REPEATABLE READ through `withContext`, so they open it directly with a test
+  helper (`withTenantAt`, `packages/db/test/helpers.ts`), and the API's TrxID guard tests run
+  inside the export's snapshot. The tests that set a session default of REPEATABLE READ now show
+  that it no longer reaches the API's transactions.
+- **MD31-i. A changed database default is tested with a role setting, not `ALTER DATABASE`:** a
+  login made for the test file by the superuser (member of `jantrik_app`, `ALTER ROLE … SET
+default_transaction_isolation = 'repeatable read'`, dropped after). The other test files share
+  the database and run at the same time, and a database setting would change their connections
+  too. Both settings rank below a connection's start-up option, so the test covers both.
+- **MD31-j. No database-side default is set** (`ALTER DATABASE … SET default_transaction_isolation`
+  in the migrations or `database-setup.sql`): the client already overrides any default and checks
+  the level; a server setting would be one more place for the value to drift.
+
+### MD-31 after the review (round 1)
+
+Review round 1 of #67: no must-fix, 2 should-fix and 4 nits, all done test-first (the fifth nit,
+a trailing backslash in a URL's own options, is a malformed setting: one line in database.md).
+Decided alone while fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **MD31-k. The connections' default is checked at start-up, in `readLoginPrivileges` /
+  `loginStartupVerdict`** (S2), not only in the receiver's own check: the same query every
+  service already runs reads `default_transaction_isolation`, so the API's four logins (app,
+  platform, password login, receiver) and the worker all fail closed with one change. Refused in
+  **every environment**, not only production (unlike TEMP and stored role settings): the start-up
+  option makes it READ COMMITTED everywhere, so it only trips when the option was lost (a pooler),
+  and then the money paths outside a transaction would be wrong. Checked once, on one connection,
+  at start-up: every connection of a pool gets the same start-up options; a later session `SET`
+  is MD31-f.
+- **MD31-l. `pg-connection-string` (2.14.1, the version `pg` 8.23.1 uses) is a direct dependency
+  of `@jantrik/db`** (N2): a connection string with an `options` parameter (empty or not) is
+  parsed by it and handed to node-postgres as fields, so what node-postgres reads and what we
+  merge cannot differ (an empty host, the socket in `?host=`). A string without one is passed as
+  before. A string with options node-postgres cannot read throws at `createPrismaClient` (it would
+  fail at connect anyway).
+- **MD31-m. An empty `options=` counts as none** (N2): `PGOPTIONS` is kept before ours, as
+  node-postgres itself falls back to it.
+- **MD31-n. The isolation scan reads whole files** (S1): matches over newlines, `BEGIN` after a
+  `;` too, reported by the line a match starts on. To let the start-up check read the default, it
+  now refuses only setting the level or the default (`SET`, `ALTER … SET`, `set_config`, a `-c`
+  option), not every mention of `default_transaction_isolation`; reading with `current_setting`
+  is allowed.
+- **MD31-o. The test file's temporary login expires within the hour** (N4, `VALID UNTIL`), so a
+  crashed run leaves no working login on a shared cluster (the role itself stays until dropped).
+  (Round 2: it no longer GRANTs CONNECT on the database, see MD31-u.)
+
+### MD-31 after the review (round 2)
+
+Review round 2 of #67: no must-fix, 1 should-fix and 5 nits (two more were skipped by the
+coordinator), all done test-first. Decided alone while fixing (day run 30 Nov 2026), for the owner
+to confirm:
+
+- **MD31-p. The start-up check wants the start-up option itself** (should-fix 1):
+  `readLoginPrivileges` also reads `pg_settings.source` of `default_transaction_isolation` in the
+  same query, and `loginStartupVerdict` refuses anything but `read committed` from `client`. So a
+  pooler that drops the option is caught even while the server's own default is READ COMMITTED
+  (a later `ALTER DATABASE` or `ALTER ROLE … SET` would change new connections unseen). Any other
+  source is refused: `default`, `configuration file`, `database`, `user`, `database user`.
+- **MD31-q. Its own message** (nit 4): `loginStartupVerdict` lists the refusal apart
+  (`connection`) and `connectionRefusal(setting, connection)` words it as "<SETTING>: the
+  connections do not start at READ COMMITTED: … The login itself may be right; see
+  docs/database.md → Querying → The isolation level." The four services answer with it first.
+  It also stays in `problems`, so a service that read only those would still fail closed.
+- **MD31-r. Every connection string is parsed by `pg-connection-string`** (nit 3), not tested
+  with a regex: whether it carries options is node-postgres' own answer (an encoded name such as
+  `op%74ions`, `+` for a space). A string it cannot read throws at `createPrismaClient`, for
+  strings without options too; it would fail at the first connection anyway. SSL files named in
+  the string are read once more there.
+- **MD31-s. A string with options stays a string** (nit 2): only its `options` parameters (any
+  spelling of the name) are taken out, by text, and go into the pool's config with READ COMMITTED
+  after them. The stripped string is parsed again and must give no options and every other field
+  exactly as before, else `createPrismaClient` throws. So `?max=50`, `keepAlive` or `binary` in a
+  string stay connection parameters, as without options, and never become pool or client settings.
+- **MD31-t. The scan keeps the snapshot to the export job** (nit 7): `snapshot: true` is refused
+  in `apps/api/src` and `packages/db/src` except `apps/api/src/exports/institute-export.processor.ts`.
+  The job runner forwards a variable (`snapshot: opts.snapshot === true`), which is allowed. The
+  refusal text in `isolation.ts` no longer spells the option. Found while fixing: the scan's
+  case-insensitive `ISOLATION LEVEL` matched the new refusal's pointer to "The isolation level"
+  in the docs. It now matches the SQL forms only: SET TRANSACTION, or BEGIN [WORK | TRANSACTION],
+  then ISOLATION LEVEL.
+- **MD31-u. The test login no longer GRANTs CONNECT on the database:** PUBLIC has it on the test
+  databases, and the GRANT raced the same GRANT in `login-privileges.test.ts`, run at the same time
+  (XX000 "tuple concurrently updated", seen once in this round's red run).
+- **MD31-v. Nit 5:** exit.md now says a boarding seat fails in the snapshot as a write in a
+  read-only transaction (25006) before its READ COMMITTED guard; the fees TrxID check is the one
+  that answers 409 `TRANSACTION_ISOLATION` there.

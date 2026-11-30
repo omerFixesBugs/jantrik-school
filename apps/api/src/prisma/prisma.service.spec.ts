@@ -13,6 +13,8 @@ const SAFE: LoginPrivileges = {
   canBecome: [],
   temp: false,
   roleSettings: [],
+  defaultIsolation: 'read committed',
+  defaultIsolationSource: 'client',
 };
 
 /** The database server not answering, as the driver adapter reports it. */
@@ -44,6 +46,8 @@ function serviceIn(production: boolean, ...answers: (LoginPrivileges | Error)[])
               temp: a.temp,
               role_settings: a.roleSettings,
               can_become: a.canBecome,
+              default_isolation: a.defaultIsolation,
+              default_isolation_source: a.defaultIsolationSource,
             },
           ]),
     );
@@ -86,6 +90,36 @@ describe('PrismaService, TEMP and role settings (P1-J8 review)', () => {
     await expect(s.onModuleInit()).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/ALTER ROLE jantrik_app RESET ALL/));
   });
+
+  // Review rounds 1 and 2 of #67: statements outside a transaction run at the connection's
+  // default; a connection without the start-up option (a pooler dropped it) is refused,
+  // everywhere, also at READ COMMITTED from elsewhere, and in a message of its own (the login
+  // itself is not the problem).
+  it.each([
+    ['repeatable read', 'client'],
+    ['read committed', 'default'],
+  ])(
+    'refuses, in production and elsewhere, connections at %s from "%s" (MD-31)',
+    async (level, source) => {
+      for (const production of [true, false]) {
+        const error = await serviceIn(production, {
+          ...SAFE,
+          defaultIsolation: level,
+          defaultIsolationSource: source,
+        })
+          .s.onModuleInit()
+          .then(
+            () => null,
+            (e: Error) => e,
+          );
+        expect(error?.message).toMatch(
+          `DATABASE_URL: the connections do not start at READ COMMITTED: ` +
+            `default_transaction_isolation is ${level} from "${source}"`,
+        );
+        expect(error?.message).not.toMatch(/must use/);
+      }
+    },
+  );
 
   it('says nothing about TEMP when the login has none', async () => {
     const { s, warn } = serviceIn(true, SAFE);

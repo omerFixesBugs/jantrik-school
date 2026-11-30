@@ -16,7 +16,7 @@ import {
   type Institute,
 } from './boarding-support.js';
 import { APP_URL } from './env.js';
-import { appClient, ownerClient } from './helpers.js';
+import { appClient, ownerClient, withTenantAt, type IsolationLevelName } from './helpers.js';
 
 /** Cancel a due as the boarding module's end does (cancelled_unheld) or as an admin does. */
 async function cancel(tx: TenantTx, s: Institute, dueId: string, unheld: boolean) {
@@ -170,32 +170,28 @@ describe('boarding: money review round 1', () => {
     });
   });
 
+  // The app's transactions are READ COMMITTED since MD-31; these open transactions at the level
+  // given (withTenantAt), so the triggers' own guards stay tested as defence in depth.
   describe('item 3: the seat triggers under REPEATABLE READ', () => {
-    const at = async (level: string) => {
-      const client = createPrismaClient(APP_URL, { max: 1 });
-      await client.$executeRawUnsafe(
-        `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${level}`,
-      );
-      return client;
-    };
+    const at = async () => createPrismaClient(APP_URL, { max: 1 });
     /** `first` holds its transaction open a moment; `second` starts inside it. */
     async function race(
       s: Institute,
-      level: string,
+      level: IsolationLevelName,
       first: (tx: TenantTx) => Promise<unknown>,
       second: (tx: TenantTx) => Promise<unknown>,
     ) {
-      const a = await at(level);
-      const b = await at(level);
+      const a = await at();
+      const b = await at();
       try {
         return await Promise.allSettled([
-          withTenant(a, s.tenantId, async (tx) => {
+          withTenantAt(a, s.tenantId, level, async (tx) => {
             await first(tx);
             await tx.$executeRaw`SELECT pg_sleep(0.5)`;
           }),
           (async () => {
             await new Promise((r) => setTimeout(r, 100));
-            return withTenant(b, s.tenantId, second);
+            return withTenantAt(b, s.tenantId, level, second);
           })(),
         ]);
       } finally {
@@ -220,7 +216,7 @@ describe('boarding: money review round 1', () => {
       else expect(r.filter((x) => x.status === 'fulfilled').length).toBeLessThanOrEqual(1);
     };
 
-    for (const level of ['READ COMMITTED', 'REPEATABLE READ']) {
+    for (const level of ['READ COMMITTED', 'REPEATABLE READ'] as const) {
       it(`${level}: two seats at once into a room with one free seat: one commits`, async () => {
         const s = await institute(app);
         const r = await withTenant(app, s.tenantId, (tx) => room(tx, s, 1));
@@ -423,31 +419,27 @@ describe('boarding: money review round 2', () => {
     await withTenant(app, s.tenantId, (tx) => cancel(tx, s, x.boardingDue, true));
   });
 
+  // `second` is opened at REPEATABLE READ directly (withTenantAt): the app's own transactions are
+  // READ COMMITTED since MD-31, and the row writes stay as defence in depth.
   describe('item 6: mixed isolation levels', () => {
-    const at = async (level: string) => {
-      const client = createPrismaClient(APP_URL, { max: 1 });
-      await client.$executeRawUnsafe(
-        `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${level}`,
-      );
-      return client;
-    };
+    const at = async () => createPrismaClient(APP_URL, { max: 1 });
     /** `first` at READ COMMITTED holds its transaction open; `second` at REPEATABLE READ starts inside it. */
     async function mixed(
       s: Institute,
       first: (tx: TenantTx) => Promise<unknown>,
       second: (tx: TenantTx) => Promise<unknown>,
     ) {
-      const a = await at('READ COMMITTED');
-      const b = await at('REPEATABLE READ');
+      const a = await at();
+      const b = await at();
       try {
         return await Promise.allSettled([
-          withTenant(a, s.tenantId, async (tx) => {
+          withTenantAt(a, s.tenantId, 'READ COMMITTED', async (tx) => {
             await first(tx);
             await tx.$executeRaw`SELECT pg_sleep(0.5)`;
           }),
           (async () => {
             await new Promise((r) => setTimeout(r, 100));
-            return withTenant(b, s.tenantId, async (tx) => {
+            return withTenantAt(b, s.tenantId, 'REPEATABLE READ', async (tx) => {
               // Take the snapshot before the seat commits, as a long REPEATABLE READ session would.
               await tx.$queryRaw`SELECT 1`;
               await second(tx);

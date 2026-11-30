@@ -12,7 +12,7 @@ import {
   type MoneyTable,
 } from './donations-support.js';
 import { APP_URL } from './env.js';
-import { appClient } from './helpers.js';
+import { appClient, withTenantAt, type IsolationLevelName } from './helpers.js';
 
 /** A small seeded PRNG (mulberry32): the same seed replays the same operations. */
 function prng(seed: number) {
@@ -185,10 +185,20 @@ function randomOperation(
   };
 }
 
-/** Run one operation in its own transaction: null if it committed, else the error text. */
-async function attempt(client: PrismaClient, s: DonationsInstitute, op: Operation) {
+/**
+ * Run one operation in its own transaction: null if it committed, else the error text. With a
+ * level, the transaction is opened at it directly (withTenantAt): the app's own are READ COMMITTED
+ * since MD-31, and the funds' guards stay tested at REPEATABLE READ as defence in depth.
+ */
+async function attempt(
+  client: PrismaClient,
+  s: DonationsInstitute,
+  op: Operation,
+  level?: IsolationLevelName,
+) {
   try {
-    await withTenant(client, s.tenantId, op.run);
+    if (level) await withTenantAt(client, s.tenantId, level, op.run);
+    else await withTenant(client, s.tenantId, op.run);
     return null;
   } catch (error) {
     return String(error);
@@ -324,13 +334,7 @@ describe('donations: the fund balance property', () => {
     it(`two connections at once, ${level}: balances match the committed operations, never below zero`, async () => {
       const rnd = prng(level === 'READ COMMITTED' ? 11 : 12);
       const { s, funds, ledger } = await setUp(app);
-      const connection = async () => {
-        const client = createPrismaClient(APP_URL, { max: 1 });
-        await client.$executeRawUnsafe(
-          `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL ${level}`,
-        );
-        return client;
-      };
+      const connection = async () => createPrismaClient(APP_URL, { max: 1 });
       const a = await connection();
       const b = await connection();
       // Some money first, so the pairs below compete for it.
@@ -346,7 +350,10 @@ describe('donations: the fund balance property', () => {
         for (let round = 0; round < 40; round++) {
           const first = randomOperation(rnd, s, funds, ledger);
           const second = randomOperation(rnd, s, funds, ledger);
-          const [x, y] = await Promise.all([attempt(a, s, first), attempt(b, s, second)]);
+          const [x, y] = await Promise.all([
+            attempt(a, s, first, level),
+            attempt(b, s, second, level),
+          ]);
           const context = `${level} round ${round}: ${first.what} → ${x ?? 'ok'} | ${second.what} → ${y ?? 'ok'}`;
           for (const [op, error] of [
             [first, x],
