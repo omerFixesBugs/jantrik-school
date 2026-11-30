@@ -139,4 +139,6 @@ Run from the repo root (see README.md for first-time setup).
 - Exams rules (grading as data, marks entry, publish, report cards, result SMS): docs/exams.md
 - Promotion and the new session (leaving, runs, apply and resume, rolls, the switch check): docs/promotion.md
 - Production (images, compose, DB roles, env checks, backups, upgrades): docs/deploy.md
+- An institute's full data export (who, the job, the format, the table classification every new
+  table needs): docs/exit.md
 - Single package: `pnpm --filter @jantrik/api <script>`

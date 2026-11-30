@@ -29,6 +29,8 @@ const api = {
   PLATFORM_TOTP_KEY: 'e5Rt'.repeat(10),
   PAYMENT_CREDENTIALS_KEY: 'n8Wq'.repeat(10),
   DOCUMENT_CODE_KEY: 'v4Dk'.repeat(10),
+  EXPORT_FILES_KEY: 'u6Yd'.repeat(10),
+  EXPORT_DIR: '/var/lib/jantrik/exports',
   TURNSTILE_SECRET_KEY: '0x4AAAAAAAexampleRealSecretKeyXYZ',
   WEB_PUBLIC_URL: 'https://app.jantrik.com.bd',
   SMS_PROVIDER: 'none',
@@ -443,6 +445,55 @@ describe('production env: document verification codes (sprint 1 P9a)', () => {
       expect(env.DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR).toBe(300);
       expect(env.DOCUMENT_VERIFY_MISSES_PER_HOUR).toBe(50);
     }
+  });
+});
+
+describe('production env: the institute export (institute exit X1)', () => {
+  it('requires EXPORT_FILES_KEY (at least 32 characters) and EXPORT_DIR in production only', () => {
+    expect(apiError({ ...api, EXPORT_FILES_KEY: undefined })).toContain(
+      'EXPORT_FILES_KEY is required in production',
+    );
+    expect(apiError({ ...api, EXPORT_FILES_KEY: 'k'.repeat(31) })).toMatch(
+      /EXPORT_FILES_KEY must be at least 32 characters/,
+    );
+    expect(apiError({ ...api, EXPORT_DIR: undefined })).toContain(
+      'EXPORT_DIR is required in production',
+    );
+    expect(apiError({ ...api, EXPORT_FILES_KEY: 'k'.repeat(32) })).toBe('');
+    const dev = {
+      ...api,
+      NODE_ENV: 'development',
+      EXPORT_FILES_KEY: undefined,
+      EXPORT_DIR: undefined,
+    };
+    expect(apiError(dev)).not.toMatch(/EXPORT_/);
+  });
+
+  it('refuses an example key and one equal to another secret', () => {
+    for (const value of [
+      'CHANGE_ME_openssl_rand_base64_48',
+      envFile('deploy/.env.prod.example')['EXPORT_FILES_KEY']!,
+    ]) {
+      expect(apiError({ ...api, EXPORT_FILES_KEY: value })).toContain(
+        'EXPORT_FILES_KEY is an example value',
+      );
+    }
+    for (const other of [
+      'JWT_ACCESS_SECRET',
+      'OTP_PEPPER',
+      'PLATFORM_TOTP_KEY',
+      'PAYMENT_CREDENTIALS_KEY',
+    ] as const) {
+      expect(apiError({ ...api, EXPORT_FILES_KEY: api[other] })).toContain(
+        `EXPORT_FILES_KEY must differ from ${other}`,
+      );
+    }
+  });
+
+  it('the device receiver must never be given it', () => {
+    expect(receiverError({ ...receiver, EXPORT_FILES_KEY: 'u6Yd'.repeat(10) })).toContain(
+      'EXPORT_FILES_KEY must not be given to the device receiver',
+    );
   });
 });
 

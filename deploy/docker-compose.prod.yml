@@ -44,6 +44,10 @@ x-api-env: &api-env
   # Issued documents (docs/documents.md): derives each document's verification code (the QR).
   DOCUMENT_CODE_KEY: ${DOCUMENT_CODE_KEY:?}
   API_PUBLIC_URL: https://${API_DOMAIN:?}
+  # An institute's full data export (docs/exit.md): the worker writes it to the export volume,
+  # encrypted with this key; the API serves it to the owner from there.
+  EXPORT_FILES_KEY: ${EXPORT_FILES_KEY:?}
+  EXPORT_DIR: /var/lib/jantrik/exports
   # The public admission form (docs/admission.md): Cloudflare Turnstile's secret and the web
   # app's address (the status page link in the "application received" SMS).
   TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:?}
@@ -149,6 +153,10 @@ services:
     image: jantrik-api:${IMAGE_TAG:-local}
     restart: unless-stopped
     environment: *api-env
+    volumes: &exports-volume
+      # The institutes' full exports (docs/exit.md): copies that expire after 7 days, encrypted,
+      # and deliberately not in the backups (the backup service never mounts this volume).
+      - exports:/var/lib/jantrik/exports
     # Caddy reaches it on the internal network; this port is for checks on the server itself.
     ports:
       - '127.0.0.1:${API_HOST_PORT:-4000}:4000'
@@ -170,6 +178,7 @@ services:
     environment:
       <<: *api-env
       QUEUE_WORKERS: 'true'
+    volumes: *exports-volume
     # No HTTP to check; Docker restarts it if it exits. Watch its log (docs/deploy.md).
     healthcheck:
       disable: true
@@ -285,5 +294,7 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  # Not backed up (docs/exit.md → Storage): exports are copies of the database and expire.
+  exports:
   caddy-data:
   caddy-config:

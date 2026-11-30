@@ -30,6 +30,7 @@ import { DevicesModule } from '../../src/devices/devices.module.js';
 import { DocumentCodes } from '../../src/documents/document-codes.js';
 import { DonationsModule } from '../../src/donations/donations.module.js';
 import { ExamsModule } from '../../src/exams/exams.module.js';
+import { EXPORT_SWEEP_JOB, EXPORTS_QUEUE } from '../../src/exports/export-files.js';
 import { FeesModule } from '../../src/fees/fees.module.js';
 import { REDIS } from '../../src/redis/redis.constants.js';
 import { SMS_PROVIDER, type MemorySmsProvider } from '../../src/sms/sms.providers.js';
@@ -102,6 +103,8 @@ export async function createHarness(
   // no sweep runs on its own (tests call ReconcileService.sweep).
   const paymentsQueue = app.get<Queue>(getQueueToken(PAYMENTS_QUEUE));
   await paymentsQueue.removeJobScheduler(PAYMENTS_SWEEP_JOB);
+  // Nor the exports' daily sweep (tests call InstituteExportProcessor.sweep).
+  await app.get<Queue>(getQueueToken(EXPORTS_QUEUE)).removeJobScheduler(EXPORT_SWEEP_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,

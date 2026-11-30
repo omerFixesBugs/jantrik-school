@@ -2892,3 +2892,165 @@ Review round 1 of #57 found no must-fix in the money rules or the lock order. Fi
   revocation note too.
 - **P9b-x25. Printing again counts every visit:** the print page and the ID card print page keep
   nothing once closed (`gcTime: 0`).
+
+## Institute exit X1: the full export (night run 2026-11-29)
+
+X1 of [plans/institute-exit-export-delete.md](plans/institute-exit-export-delete.md)
+([exit.md](exit.md)): the table classification and its test, `institute_exports` and the export
+volume, the job and the encrypted ZIP, Setup → Data export and the download, the platform's
+request on the owner's behalf. X1.5 (the large-institute measurement) is not done: no server on
+this run. X2 (exit lifecycle and purge) and X3 (retention) are not built.
+
+Each X decision **built at the plan's default on the owner's go-ahead (night run 29 Nov 2026),
+for the owner to confirm**:
+
+- **X-A. Where the exit lives:** a platform table `tenant_exits` and a `DELETED` status. X2's;
+  nothing built here.
+- **X-B. Access during the export window:** the OWNER only, read-only, export allowed. X2's; in X1
+  only ACTIVE and TRIAL institutes can sign in, so an owner of a suspended institute cannot
+  download until it is reactivated (or X2's read-only `ARCHIVED` exists).
+- **X-C. Who may export and how often:** built: the OWNER (password re-entered) any time, once a
+  day; a platform admin on the owner's written request.
+- **X-D. Format:** built: one ZIP with a CSV per table (UTF-8 BOM, ids kept), friendly people
+  CSVs, the files, a manifest with hashes and a README in bn and en.
+- **X-E. Delivery and storage:** built: available 7 days, OWNER only, encrypted at rest with
+  `EXPORT_FILES_KEY`, on a volume that is not backed up.
+- **X-F. Who deletes and how:** X2's (a platform admin's command after `delete_after`, the slug
+  typed twice, the owner login with a signed context). Nothing built here; the classification
+  is what the purge will delete by.
+- **X-G. Shared persons:** X2's. The export already treats `users`, `sessions` and
+  `refresh_tokens` as the `PERSON` class.
+- **X-H. What Jantrik keeps:** X2's. The `JANTRIK_ACCOUNTS` class (subscriptions, invoices, their
+  lines, payments) is exported to the institute and marked as kept.
+- **X-I. Backups:** X2's (the restore guard and runbook). The export volume itself is left out of
+  the backups (X-E).
+- **X-J, X-K. SMS and audit log retention:** X3's; nothing built.
+- **X-L. The export window and deletion period:** X2's.
+- **X-M. Cancelling an exit:** X2's.
+- **X-N. Jobs during read-only:** X2's. The export job itself does not check the institute's
+  status (it reads; it sends nothing).
+- **X-O. Device data at exit:** exported like everything else (the device tables are `INSTITUTE`);
+  unlinking devices is X2's.
+- **X-P. Payment gateway accounts:** the account is exported without its credentials (the
+  ciphertext is never exported); switching off and deleting are X2's.
+- **X-Q. The certificate:** X2's.
+- **X-R. One person's erasure:** a later plan; nothing built.
+
+Decided alone while building (night run 29 Nov 2026), each the narrower or safer option, for
+the owner to confirm:
+
+- **X1-a. The platform admin only starts an export; the file goes to the institute's owners.**
+  The plan says delivery is "OWNER only"; the platform module sees the state, size and download
+  count, never the file, a link or its SHA-256 (column grants). **Its limit (review round 1):** a
+  platform admin can invite an owner when none is active (step 8), on a phone they choose; that
+  owner could set a password and download. So the platform module never holds the file, but a
+  platform admin acting as an invited owner could. Every step of that is audited (the invitation
+  in both logs, the password set, the download with its person, shown to the other owners).
+- **X1-b. `users` is not exported as a table.** The plan's "the institute's view of them" is
+  read as the institute's own rows about people (memberships, staff profiles, guardians,
+  students): a person's global row (login name, email, other institutes) stays private
+  (decision #5). The README says so.
+- **X1-c. Besides the plan's list, `payment_intents.session_ref` and `checkout_url` are never
+  exported:** they are the gateway's checkout session (a link that opens the payment page while it
+  is live). The classification test makes every future secret-looking column be decided the same
+  way (excluded, or reviewed with a reason); `credentials_hint` (four characters of the store ID,
+  shown to the owner) and `merit_inputs_hash` (a fingerprint) are reviewed as the institute's.
+- **X1-d. One snapshot.** The whole export is read in one read-only REPEATABLE READ transaction
+  (at most 30 minutes, then FAILED `TIMEOUT`), so a payment and its allocations, or a mark sheet
+  and its marks, are from the same moment; the cost is one worker connection held and vacuum held
+  back for the export's duration (to measure in X1.5).
+- **X1-e. The download link lives 2 minutes and works once;** the export stays downloadable for
+  the plan's 7 days by asking for a new link. The link is a plain browser download (no bearer
+  token), so a large file goes to disk, not into a phone's memory; it is bound to the export and
+  the person, and the person must still be an active OWNER when it is used. A download is audited
+  when the link is used, not when it is made.
+- **X1-f. A wrong re-entered password answers 422 `PASSWORD_WRONG`** (a 401 would sign the person
+  out) and counts against the login's own per-account limit, so it is no second door for guesses.
+- **X1-g. A failed export does not use up the day** (the plan's "once a day" counts the ones that
+  did not fail), with at most three tries a day; an export stuck QUEUED or RUNNING for 6 hours
+  fails as `STALE`. The day is the institute's own date.
+- **X1-h. Formula injection:** in every CSV a text that starts with `=`, `+`, `-`, `@`, a tab or a
+  carriage return gets a leading `'`, except a plain number or phone number (`+8801…`, `-5`), which
+  stays as it is; the README says so. The data stays otherwise exactly as stored.
+- **X1-i. Local times are in the institute's own time zone,** in a `…_local` column (the plan said
+  "an Asia/Dhaka column"; every institute is Asia/Dhaka today, and a later one in another country
+  gets its own).
+- **X1-j. No ZIP64:** an export over 4 GiB − 64 MiB stops with `EXPORT_TOO_LARGE` rather than
+  writing a file no program opens. Images are capped at 1 GB per institute, so a school should be
+  far below; X1.5 measures.
+- **X1-k. `EXPORT_DIR`** is a second setting (set by the compose file, required in production),
+  so a production API never writes exports inside its container; only `EXPORT_FILES_KEY` is a new
+  line in the settings file.
+- **X1-l. A platform request is allowed whatever the institute's status** (the data is there);
+  the owner downloads when they can sign in (X-B above).
+- **X1-m. `institute_exports` is `WORKING`** and is in the export itself (the history of exports,
+  no file paths, no tokens).
+- **X1-n. `people/students.csv` leaves deleted students out;** they are in `data/students.csv`.
+
+### Institute exit X1 after the review (round 1)
+
+Review round 1 of #58: 1 must-fix, 9 should-fix, 10 nits, all fixed test-first
+([exit.md](exit.md)). Decided alone while fixing (night run 29 Nov 2026), for the owner to
+confirm:
+
+- **X1-r1-a. A download needs the password again** (should-fix 6), like the start: a session
+  someone left open cannot take the institute's data, and each wrong try counts against the
+  login's limit and is audited. The other owners are told by the export list ("last downloaded by
+  … at …") and the audit log; no SMS or push is sent (none exists for this yet).
+- **X1-r1-b. A failing disk fails the export, not the worker** (must-fix 1): `DISK_ERROR` for
+  any refusal of the disk, `DISK_FULL` when the volume has less than **1 GiB** free before an
+  export starts (a fixed minimum; X1.5 may change it). Both count as tries:
+  ordinary failures (three a day).
+- **X1-r1-c. Lost exports:** a RUNNING export fails as `STALE` after **35 minutes** (the 30-minute
+  transaction plus 5), a QUEUED one after 6 hours; a QUEUED export with no live job gets its job
+  again after 2 minutes (the owner's page) or at the daily sweep. `STALE`, `KEY_ROTATED` and
+  `FILE_LOST` use no try (for the platform's requests too). The platform's request may now fail
+  a lost export as STALE: `jantrik_platform` gained UPDATE of the state, failure and finish time,
+  limited by a policy to QUEUED or RUNNING rows becoming `FAILED`/`STALE`.
+- **X1-r1-d. One ready export per institute** (should-fix 10): a new one expires the older one
+  at once and its file is deleted. A separate disk or a quota for the export volume is documented
+  (deploy.md → Backups), not set up.
+- **X1-r1-e. A changed `EXPORT_FILES_KEY`** (should-fix 8): a file's header and row carry the
+  key's fingerprint (16 hex characters of a one-way hash of the root); a ready export of another
+  key, a missing file or one whose first chunk does not open fails as `KEY_ROTATED` or
+  `FILE_LOST` (the only READY → FAILED moves the trigger allows) and is never counted; the
+  download answers 410 `EXPORT_UNREADABLE`. The file format gained the fingerprint (header 23
+  bytes); no file of the earlier format exists outside tests.
+- **X1-r1-f. HEAD on a link** looks without spending or counting it (nit 13); the page probes the
+  link with it before opening it (nit 20), and shows a message when it cannot be used.
+- **X1-r1-g. More than 65 535 entries** fail as `EXPORT_TOO_LARGE` (should-fix 2), like the size
+  limit, until a ZIP64 writer is chosen (X1.5).
+- **X1-r1-h. The secret-like pattern** also catches names ending in `key`, `nonce`, `salt`,
+  `sign…`, `hmac`, `mac`, `jwt`, `bearer`, `cookie`, `auth`, `pin` and `access_code`;
+  today's matches are reviewed with their reasons (should-fix 9).
+
+### Institute exit X1 after the review (round 2)
+
+Review round 2 of #58: no must-fix, 3 should-fix, 9 nits, all fixed test-first
+([exit.md](exit.md)). Decided alone while fixing (night run 29 Nov 2026), for the owner to
+confirm:
+
+- **X1-r2-a. One migration.** `20261129160100_institute_exports_review` was folded into
+  `20261129160000_institute_exports` (neither had been deployed), so the CHECK that a ready export
+  has its key's fingerprint needs no backfill. A development database that applied either earlier
+  version is recreated (a fresh database and `pnpm db:deploy`; never `migrate reset` without the
+  owner).
+- **X1-r2-b. The platform's only UPDATE is narrow:** the policy itself holds the stale
+  conditions (QUEUED 6 hours, RUNNING 35 minutes) and allows only `FAILED`/`STALE` with
+  `finished_at` within a minute of now.
+- **X1-r2-c. Only "not there" is final:** ENOENT and ENOTDIR fail a ready export as `FILE_LOST`;
+  any other error opening or reading the file answers 503 `EXPORT_FILE_BUSY`, the link stays
+  unspent, and the owner retries.
+- **X1-r2-d. The free-space floor holds while writing:** checked again about every 64 MiB; under
+  1 GiB the export stops as `DISK_FULL`. No up-front estimate of the export's size (left for X1.5,
+  when sizes are measured).
+- **X1-r2-e. A deploy fails the export being written as STALE** (the worker's shutdown hook), and
+  each claim writes its own part file; a run publishes only while its claim holds, so a slow run
+  another worker took over never replaces a newer file.
+- **X1-r2-f. One ready export per institute is a database rule** (a partial unique index), the
+  older one expiring before the new one becomes READY; a download is recorded only for the
+  signed-in person.
+- **X1-r2-g. The open-exports set is a sorted set of lower-case ids** (`exports:open-institutes`,
+  a new key: the set of round 1 under `exports:open-tenants` held a different type, so an older
+  Redis copy of it is simply ignored), forgotten only if not tracked again meanwhile.
+- **X1-r2-h. At most 65 534 ZIP entries** (65 535 is ZIP64's marker).

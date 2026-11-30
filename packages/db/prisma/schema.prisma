@@ -675,6 +675,9 @@ model User {
   mealPlanMembersEnded      MealPlanMember[]    @relation("MealPlanMemberEndedBy")
   mealAbsencesCreated       MealAbsence[]       @relation("MealAbsenceCreatedBy")
 
+  instituteExportsRequested  InstituteExport[] @relation("InstituteExportRequestedBy")
+  instituteExportsDownloaded InstituteExport[] @relation("InstituteExportDownloadedBy")
+
   @@map("users")
 }
 
@@ -821,6 +824,8 @@ model Tenant {
   mealPlans          MealPlan[]
   mealPlanMembers    MealPlanMember[]
   mealAbsences       MealAbsence[]
+
+  instituteExports InstituteExport[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -2183,11 +2188,12 @@ model PlatformAdmin {
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  backupCodes   PlatformAdminBackupCode[]
-  sessions      PlatformSession[]
-  auditLogs     PlatformAuditLog[]
-  payments      PlatformPayment[]
-  settingsEdits PlatformSettings[]
+  backupCodes      PlatformAdminBackupCode[]
+  sessions         PlatformSession[]
+  auditLogs        PlatformAuditLog[]
+  payments         PlatformPayment[]
+  settingsEdits    PlatformSettings[]
+  exportsRequested InstituteExport[]
 
   @@map("platform_admins")
 }
@@ -5102,4 +5108,68 @@ model DocumentSerialCounter {
   @@unique([tenantId, id])
   @@unique([tenantId, kind, year])
   @@map("document_serial_counters")
+}
+
+// ───────────────────────────── Institute exit (X1) ─────────────────────────────
+
+/// docs/exit.md. QUEUED → RUNNING → READY → EXPIRED, or FAILED.
+enum InstituteExportStatus {
+  QUEUED
+  RUNNING
+  READY
+  FAILED
+  EXPIRED
+
+  @@map("institute_export_status")
+}
+
+/// One full export of an institute (X1, docs/exit.md): who asked and when, and the file on the
+/// export volume (encrypted with EXPORT_FILES_KEY, deleted when it expires). The row stays as
+/// history (no DELETE grant). One in progress per institute, and one that did not fail per
+/// institute and day (partial unique indexes; decision X-C).
+model InstituteExport {
+  id                         String                @id @default(uuid(7)) @db.Uuid
+  tenantId                   String                @map("tenant_id") @db.Uuid
+  status                     InstituteExportStatus @default(QUEUED)
+  /// The institute's own date of the request (its time zone): the once-a-day rule.
+  requestedOn                DateTime              @map("requested_on") @db.Date
+  requestedAt                DateTime              @default(now()) @map("requested_at") @db.Timestamptz(3)
+  /// The owner who asked, or (exactly one of the two, CHECK) the platform admin who asked on the
+  /// owner's written request, with that request's reference.
+  requestedById              String?               @map("requested_by_id") @db.Uuid
+  requestedByPlatformAdminId String?               @map("requested_by_platform_admin_id") @db.Uuid
+  requestReason              String?               @map("request_reason")
+  startedAt                  DateTime?             @map("started_at") @db.Timestamptz(3)
+  finishedAt                 DateTime?             @map("finished_at") @db.Timestamptz(3)
+  /// READY until then (7 days after it finished, decision X-E).
+  expiresAt                  DateTime?             @map("expires_at") @db.Timestamptz(3)
+  /// The ZIP's size and SHA-256 (hex), before encryption: what the owner downloads.
+  sizeBytes                  BigInt?               @map("size_bytes")
+  sha256                     String?               @db.Char(64)
+  fileCount                  Int?                  @map("file_count")
+  rowCount                   BigInt?               @map("row_count")
+  /// A fixed code (^[A-Z_]{1,40}$), never a message (messages can hold row values).
+  failure                    String?
+  /// A fingerprint of the EXPORT_FILES_KEY the file was written with (also in its header): a
+  /// file of another key is never served or counted (KEY_ROTATED).
+  keyId                      String?               @map("key_id") @db.Char(16)
+  downloadCount              Int                   @default(0) @map("download_count")
+  lastDownloadedAt           DateTime?             @map("last_downloaded_at") @db.Timestamptz(3)
+  /// Who downloaded it last (an owner): shown to the other owners.
+  lastDownloadedById         String?               @map("last_downloaded_by_id") @db.Uuid
+  createdAt                  DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                  DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant                   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy              User?          @relation("InstituteExportRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedByPlatformAdmin PlatformAdmin? @relation(fields: [requestedByPlatformAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lastDownloadedBy         User?          @relation("InstituteExportDownloadedBy", fields: [lastDownloadedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId], map: "institute_exports_one_in_progress", where: raw("(status = ANY (ARRAY['QUEUED'::institute_export_status, 'RUNNING'::institute_export_status]))"))
+  @@unique([tenantId, requestedOn], map: "institute_exports_one_a_day", where: raw("(status <> 'FAILED'::institute_export_status)"))
+  /// One ready export per institute (review round 2 of #58): a new one supersedes the older first.
+  @@unique([tenantId], map: "institute_exports_one_ready", where: raw("(status = 'READY'::institute_export_status)"))
+  @@index([tenantId, requestedAt])
+  @@map("institute_exports")
 }

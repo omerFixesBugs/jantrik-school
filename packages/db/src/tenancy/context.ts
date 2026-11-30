@@ -25,6 +25,11 @@ export interface DbContext {
 export interface TxOptions {
   timeout?: number;
   maxWait?: number;
+  /**
+   * One snapshot for the whole transaction (the full export reads every table as of one moment,
+   * docs/exit.md). Default: the database's (READ COMMITTED).
+   */
+  isolationLevel?: 'ReadCommitted' | 'RepeatableRead' | 'Serializable';
 }
 
 // ───────────── The request context key (P1-J8) ─────────────

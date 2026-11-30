@@ -2072,6 +2072,37 @@ cancelled_unheld`, so a month a seat's end cancelled is made again when a seat h
   payment racing an end, a plan in use, an end made once); `schema-safety.test.ts` lists the
   five tables; `platform-institutes.test.ts` (BOARDING switched on, the function's list).
 
+### Institute exit X1: the full export (docs/exit.md)
+
+- **Every table is classified** in [`src/exit/tables.ts`](../packages/db/src/exit/tables.ts)
+  (`EXIT_TABLES`: `INSTITUTE`, `WORKING`, `JANTRIK_ACCOUNTS`, `PERSON`, `JANTRIK`), with
+  the columns the export leaves out (`exclude`), the secret-looking ones checked to be the
+  institute's (`reviewed`) and the byte columns written as files (`file`).
+  `test/exit-classification.test.ts` fails on a table that is not classified, a byte column that
+  would reach a CSV and a secret-looking column that is neither excluded nor reviewed.
+- **`institute_exports`** (migration `20261129160000_institute_exports`): a tenant table under
+  forced RLS; `jantrik_app` SELECT, INSERT and UPDATE of the step columns only, no DELETE
+  (history). One in progress per institute and one that did not fail per institute and day
+  (partial unique indexes `institute_exports_one_in_progress`, `institute_exports_one_a_day`).
+  CHECKs: exactly one requester (the owner, or a platform admin with the written request's
+  reference, 3-500 characters), a READY export has its time, expiry, size, SHA-256 and counts, a
+  failure is a code. The invoker trigger `institute_exports_guard` (pinned `search_path`):
+  created QUEUED; QUEUED → RUNNING → READY → EXPIRED, or FAILED; a finished export's facts never
+  change and its downloads only go up, only while READY and only for the signed-in person
+  (`last_downloaded_by_id = app_current_user_id()`); READY → FAILED only as `KEY_ROTATED` or
+  `FILE_LOST`. One READY export per institute (partial unique `institute_exports_one_ready`).
+- **The platform's request** (`platform_request_institute_export(tenant, reason, ip)`, owned by
+  `jantrik_platform`, EXECUTE for `jantrik_platform_app`; `platform_institute_exports(tenant)`
+  lists metadata): `jantrik_platform` may read the metadata columns (never `sha256`) and insert
+  a request that names a platform admin, never an owner's, and may fail a lost export as STALE
+  and nothing else (policy `platform_fail_stale`: only a row QUEUED for 6 hours or RUNNING for 35
+  minutes, only to `FAILED`/`STALE` with `finished_at` now). Audited in both logs. At most three
+  tries a day, as for the owner.
+- **One snapshot:** `TxOptions.isolationLevel` lets the export's job read every table in one
+  REPEATABLE READ transaction (read-only, `TenantJobRunner.run(…, { snapshot: true })`).
+- Tests: `exit-classification.test.ts`, `exports-rls.test.ts`, the table list in
+  `schema-safety.test.ts`.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
@@ -2194,6 +2225,9 @@ Without either helper, queries run with no tenant and return nothing. That is in
 7. **Run `pnpm test`.** `test/schema-safety.test.ts` fails if any table with a `tenant_id` column
    lacks enabled + forced RLS, the `tenant_isolation` policy, `NOT NULL`, or a leading index.
    Add isolation tests for any non-trivial access pattern.
+8. **Classify it for the export and the purge** in `src/exit/tables.ts` (docs/exit.md → The
+   table classification), with any column the export must leave out.
+   `test/exit-classification.test.ts` fails until it is, for global tables too.
 
 A **global** table needs no `tenant_id` and no RLS. It still needs an explicit `GRANT` (usually
 `SELECT` only) and a reason it is not per-tenant.

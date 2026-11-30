@@ -7,6 +7,18 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 const JOB_TX_TIMEOUT_MS = 15_000;
 
+export interface JobRunOptions {
+  /** See run(). */
+  actorUserId?: string;
+  /** The transaction's time limit (default 15 s). */
+  timeoutMs?: number;
+  /**
+   * One read-only REPEATABLE READ transaction: every query sees the same moment and nothing can
+   * be written (the full export, docs/exit.md).
+   */
+  snapshot?: boolean;
+}
+
 /**
  * Runs background work (queue jobs) for one tenant exactly like a request: inside one RLS
  * transaction for that tenant, with `Db.tx` and `RequestContext.afterCommit` working as usual,
@@ -29,7 +41,7 @@ export class TenantJobRunner {
    * becomes the principal, so audit entries name them; it must come from our own records (the
    * import row), and the caller must check that person still has the right role.
    */
-  run<T>(tenantId: string, fn: () => Promise<T>, opts: { actorUserId?: string } = {}): Promise<T> {
+  run<T>(tenantId: string, fn: () => Promise<T>, opts: JobRunOptions = {}): Promise<T> {
     return this.cls.run(async () => {
       this.cls.set('jobTenantId', tenantId);
       if (opts.actorUserId) {
@@ -40,6 +52,8 @@ export class TenantJobRunner {
         this.prisma.client,
         { tenantId, userId: opts.actorUserId ?? null },
         async (tx) => {
+          // A snapshot read writes nothing: the database refuses any write in it.
+          if (opts.snapshot) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
           this.context.beginTransaction(tx);
           try {
             const value = await fn();
@@ -50,7 +64,11 @@ export class TenantJobRunner {
             throw error;
           }
         },
-        { timeout: JOB_TX_TIMEOUT_MS, maxWait: 5_000 },
+        {
+          timeout: opts.timeoutMs ?? JOB_TX_TIMEOUT_MS,
+          maxWait: 5_000,
+          ...(opts.snapshot ? { isolationLevel: 'RepeatableRead' as const } : {}),
+        },
       );
       await this.context.runAfterCommit(committed);
       return result;

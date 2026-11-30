@@ -202,6 +202,21 @@ export const envSchema = z
     DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR: positiveInt(300),
     /** Not-found answers per address an hour; then 429 for the rest of the hour. */
     DOCUMENT_VERIFY_MISSES_PER_HOUR: positiveInt(50),
+    // An institute's full data export (institute exit X1, docs/exit.md).
+    /**
+     * Encrypts the export files at rest (a key per export, derived from it) and signs the one-time
+     * download links. Required in production; elsewhere one is derived from OTP_PEPPER when unset.
+     * Changing it makes the exports already made unreadable (owners start a new one).
+     */
+    EXPORT_FILES_KEY: z
+      .string()
+      .min(32, 'EXPORT_FILES_KEY must be at least 32 characters')
+      .optional(),
+    /**
+     * The folder of the export files, shared by the API and the worker (production: the export
+     * volume, /var/lib/jantrik/exports). Default: jantrik-exports in the system's temporary folder.
+     */
+    EXPORT_DIR: z.string().trim().min(1).optional(),
     /**
      * The API's public address (scheme, host and port): the base of the return and IPN addresses
      * SSLCommerz is given. Optional; an institute's account cannot be turned on without it.
@@ -307,6 +322,23 @@ export const envSchema = z
         path: ['PAYMENT_CREDENTIALS_KEY'],
         message: 'PAYMENT_CREDENTIALS_KEY is required in production (openssl rand -base64 48)',
       });
+    }
+    if (env.NODE_ENV === 'production') {
+      if (!env.EXPORT_FILES_KEY) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['EXPORT_FILES_KEY'],
+          message: 'EXPORT_FILES_KEY is required in production (openssl rand -base64 48)',
+        });
+      }
+      if (!env.EXPORT_DIR) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['EXPORT_DIR'],
+          message:
+            'EXPORT_DIR is required in production: the export volume shared by the API and the worker (/var/lib/jantrik/exports)',
+        });
+      }
     }
     if (
       env.API_PUBLIC_URL !== undefined &&

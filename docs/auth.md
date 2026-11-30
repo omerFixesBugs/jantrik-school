@@ -447,6 +447,14 @@ the same request transaction:
   `/staff-attendance/…` are OWNER/ADMIN only (teachers, accountants and guardians get 403).
   Teachers see device arrival times only through the take screen and the today report of their
   own sections. Every change there is audited.
+- **The full data export** (institute exit X1, module CORE, [exit.md](exit.md)):
+  `/institute/exports` is OWNER only (ADMIN, teachers, accountants and guardians get 403); a
+  start needs the owner's password again (`AuthService.verifyOwnPassword`: the password login's
+  lookup, the login's per-account limit, 422 `PASSWORD_WRONG`, never 401). The download
+  (`GET /institute-exports/download/:token`, `@Public`) is a one-time link of 2 minutes signed
+  with a key from `EXPORT_FILES_KEY` and bound to the export and the person; when it is used the
+  person must still be an active OWNER of an open institute (checked in the institute's
+  transaction, which the job runner signs for that person), else 404.
 - **Documents** (sprint 1 P8, module CORE, [documents.md](documents.md)): every `/documents/…`
   route is OWNER/ADMIN (decision P8-E; teachers, accountants and guardians get 403). The print
   data and the photo batch hold only the fields the template's kind may show (an ID card never the

@@ -110,6 +110,7 @@ describe('schema safety net', () => {
         'meal_absences',
         'issued_documents',
         'document_serial_counters',
+        'institute_exports',
       ]),
     );
     expect(tables.length).toBeGreaterThanOrEqual(18);

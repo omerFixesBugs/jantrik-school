@@ -11,6 +11,8 @@ How Jantrik stores images (sprint 1 P2, decision S7). The plan with its decision
   `stored_files` and `stored_file_usage`. Everything else uses the `FileStore` interface
   (`file-store.ts`: `lock`, `put`, `get`, `meta`, `metaMany`, `delete`, `usage`).
   `file-store-access.spec.ts` fails the build if other code names those tables.
+- **The full data export** ([exit.md](exit.md)) reads every file of the institute through
+  `FileStore.exportPage` (50 at a time, in id order) and writes it under `files/` in the ZIP.
 - **Moving to a bucket (R2/S3) later** is a new `FileStore` implementation plus a one-off job that
   copies each row's bytes to the bucket. Callers and routes do not change; `stored_files` keeps
   the metadata and loses the bytes.

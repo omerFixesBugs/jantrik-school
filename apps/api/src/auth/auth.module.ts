@@ -31,6 +31,6 @@ import { TokenService } from './token.service.js';
     SessionService,
     TokenService,
   ],
-  exports: [TokenService, SessionService, PasswordService],
+  exports: [TokenService, SessionService, PasswordService, AuthService],
 })
 export class AuthModule {}

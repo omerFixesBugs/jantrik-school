@@ -211,6 +211,7 @@ export interface ApiProductionEnv {
   DOCUMENT_CODE_KEY?: string | undefined;
   /** The web app's address: printed on every issued document's QR (sprint 1 P9a). */
   WEB_PUBLIC_URL?: string | undefined;
+  EXPORT_FILES_KEY?: string | undefined;
   /** Normalised by env.ts (an origin when it is one). */
   API_PUBLIC_URL?: string | undefined;
   DATABASE_URL: string;
@@ -228,6 +229,7 @@ const SECRETS = [
   'PLATFORM_TOTP_KEY',
   'PAYMENT_CREDENTIALS_KEY',
   'DOCUMENT_CODE_KEY',
+  'EXPORT_FILES_KEY',
 ] as const;
 
 /**
@@ -355,6 +357,7 @@ export const API_ONLY_SECRETS = [
   'PLATFORM_TOTP_KEY',
   'PAYMENT_CREDENTIALS_KEY',
   'DOCUMENT_CODE_KEY',
+  'EXPORT_FILES_KEY',
 ] as const;
 
 /**

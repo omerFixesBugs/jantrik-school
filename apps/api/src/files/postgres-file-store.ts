@@ -111,6 +111,23 @@ export class PostgresFileStore implements FileStore {
     return { ...toMeta(meta), bytes: Buffer.from(bytes) };
   }
 
+  async exportPage(
+    after: string | null,
+    limit: number,
+  ): Promise<(StoredFileMeta & { bytes: Buffer })[]> {
+    const rows = await this.db.tx.storedFile.findMany({
+      // RLS limits it to the context's institute; the query names it too (the export's rule).
+      where: {
+        tenantId: this.context.requireTenantId(),
+        ...(after ? { id: { gt: after } } : {}),
+      },
+      orderBy: { id: 'asc' },
+      take: limit,
+      select: { ...META, bytes: true },
+    });
+    return rows.map(({ bytes, ...meta }) => ({ ...toMeta(meta), bytes: Buffer.from(bytes) }));
+  }
+
   async meta(id: string): Promise<StoredFileMeta | null> {
     const row = await this.db.tx.storedFile.findUnique({ where: { id }, select: META });
     return row ? toMeta(row) : null;

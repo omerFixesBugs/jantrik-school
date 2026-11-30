@@ -163,7 +163,7 @@ export const ROUTE_MESSAGES = {
   /** The person's own account (the password page). */
   account: ['account'],
 
-  setup: ['appearance', 'calendarSettings', 'setup'],
+  setup: ['appearance', 'calendarSettings', 'instituteExport', 'setup'],
   /** The new-year wizard and a promotion run (P5). */
   newYear: ['promotion'],
   setupWelcome: ['attendanceSettings', 'dashboard', 'onboarding', 'staff'],

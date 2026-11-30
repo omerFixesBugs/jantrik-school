@@ -19,6 +19,8 @@ const prodRest = {
   WEB_PUBLIC_URL: 'https://app.example.com',
   PAYMENT_CREDENTIALS_KEY: 'p'.repeat(40),
   DOCUMENT_CODE_KEY: 'd'.repeat(40),
+  EXPORT_FILES_KEY: 'e'.repeat(40),
+  EXPORT_DIR: '/var/lib/jantrik/exports',
 };
 
 describe('env: loosened settings never leave development', () => {
