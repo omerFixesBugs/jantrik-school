@@ -45,7 +45,10 @@ export function InstituteExitCard({ d }: { d: PlatformInstituteDetail }) {
   const [dialog, setDialog] = useState<'record' | 'cancel' | null>(null);
   const done = (list: PlatformInstituteExit[], message: string) => {
     queryClient.setQueryData(key, list);
-    // The institute's status may have changed (a cancel after read-only).
+    // Read again: an exit whose access ends today makes the institute read-only after the answer
+    // was built, so the answer still shows it not read-only (review round 2, nit 2).
+    void queryClient.invalidateQueries({ queryKey: key });
+    // The institute's status may have changed (read-only at once, or a cancel after read-only).
     void queryClient.invalidateQueries({ queryKey: ['platform-institute', d.id] });
     toast.success(message);
     setDialog(null);
