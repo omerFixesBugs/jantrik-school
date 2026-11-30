@@ -221,7 +221,9 @@ A manual action after publishing, never automatic.
 - **Over the daily cap a result SMS is skipped, not held** (`overCap: 'SKIP'`): a held message's
   dedupe key could never be sent again. Skipped students can be sent another day.
 - The relevance check cancels a queued SMS if the class was unpublished or republished meanwhile.
-- The text is fixed Bangla (`resultSmsText`): GPA and letter, or marks and %, and the class place.
+- The text is fixed Bangla (`resultSmsText`): GPA and letter, or marks and %, or the division's
+  Bangla name with the marks and % (without the "প্রাপ্ত নম্বর" label, so the longest name,
+  জায়্যিদ জিদ্দান, stays within two SMS parts), and the class place.
 
 ## Tests
 

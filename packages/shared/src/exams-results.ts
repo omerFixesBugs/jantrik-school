@@ -269,7 +269,8 @@ export function computeClassResults(input: ClassResultsInput): ClassResults {
 /**
  * The result SMS to the primary guardian: fixed Bangla, quantities in Bangla digits. GPA mode
  * gives the GPA and letter, MARKS mode the marks and percent, DIVISION mode the division (its
- * Bangla name, from `bandLabel`) with the marks and percent; the class place when ranked.
+ * Bangla name, from `bandLabel`) with the marks and percent but without the marks label, so the
+ * longest name (জায়্যিদ জিদ্দান) stays within two SMS parts; the class place when ranked.
  */
 export function resultSmsText(input: {
   institute: string;
@@ -284,13 +285,13 @@ export function resultSmsText(input: {
   percentH: number;
   classPosition: number | null;
 }): string {
-  const marks = `প্রাপ্ত নম্বর ${formatMarks(input.totalH, 'bn')}/${formatCount(input.fullMarks, 'bn')} (${formatPercentH(input.percentH, 'bn')}%)`;
+  const marks = `${formatMarks(input.totalH, 'bn')}/${formatCount(input.fullMarks, 'bn')} (${formatPercentH(input.percentH, 'bn')}%)`;
   const outcome =
     input.mode === 'GPA'
       ? `জিপিএ ${formatGpa(input.gpaH ?? 0, input.gpaDecimals, 'bn')} (${input.letter ?? 'F'})`
       : input.mode === 'DIVISION'
         ? `ডিভিশন ${input.letter ?? '—'}, ${marks}`
-        : marks;
+        : `প্রাপ্ত নম্বর ${marks}`;
   const place = input.classPosition ? `, মেধাক্রম ${formatCount(input.classPosition, 'bn')}` : '';
   return `${input.institute}: ${input.student}, ${input.exam} ফলাফল — ${outcome}${place}।`;
 }
