@@ -23,6 +23,10 @@
 -- CreateIndex
 CREATE INDEX "audit_logs_tenant_id_entity_created_at_idx" ON "audit_logs"("tenant_id", "entity", "created_at");
 
+-- CreateIndex: the SMS texts not yet removed (the daily redaction and its check read only these,
+-- never the removed ones between 90 days and 13 months old). The marker is the functions'.
+CREATE INDEX "sms_logs_text_kept" ON "sms_logs"("tenant_id", "created_at") WHERE (body <> '[text removed after 90 days]');
+
 -- ─── 1. The audit entities kept two years (X-K: "everything else") ───
 -- Sorted; must equal AUDIT_TWO_YEAR_ENTITIES (log-retention.test.ts). Replacing the list is a new
 -- migration (CREATE OR REPLACE as the owner).

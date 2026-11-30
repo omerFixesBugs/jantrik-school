@@ -11,6 +11,12 @@ import { Db } from '../tenancy/db.service.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { RETENTION_BATCH, type RetentionStep } from './log-retention.constants.js';
 
+/**
+ * The marker as an SQL literal, not a parameter: the partial index sms_logs_text_kept (the texts
+ * not yet removed) then serves the check whatever plan the database caches.
+ */
+const TEXT_REMOVED = Prisma.raw(`'${SMS_TEXT_REMOVED.replaceAll("'", "''")}'`);
+
 /** How far past a limit a row must be for the check after the steps to report it. */
 export const CHECK_MARGIN_HOURS = 1;
 
@@ -170,11 +176,11 @@ export class LogRetentionService {
          WHERE s.tenant_id = c.tenant AND s.created_at <= c.row_cut)::int AS sms_rows,
         (SELECT count(*) FROM public.sms_logs s, c
          WHERE s.tenant_id = c.tenant AND s.created_at <= c.text_cut
-           AND s.body <> ${SMS_TEXT_REMOVED}
+           AND s.body <> ${TEXT_REMOVED}
            AND s.status NOT IN ('QUEUED', 'HELD_OVER_LIMIT'))::int AS texts,
         (SELECT count(*) FROM public.sms_logs s, c
          WHERE s.tenant_id = c.tenant AND s.created_at <= c.text_cut
-           AND s.body <> ${SMS_TEXT_REMOVED}
+           AND s.body <> ${TEXT_REMOVED}
            AND s.status IN ('QUEUED', 'HELD_OVER_LIMIT'))::int AS unsent,
         (SELECT count(*) FROM public.audit_logs a, c
          WHERE a.tenant_id = c.tenant AND a.created_at <= c.long_cut)::int AS audit_long,

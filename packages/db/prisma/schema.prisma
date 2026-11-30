@@ -2075,6 +2075,9 @@ model SmsLog {
   @@index([localDate], map: "sms_logs_sent_local_date", where: raw("status = 'SENT'"))
   /// A broadcast's SMS by state (the broadcasts list, sprint 1 P6b).
   @@index([tenantId, relatedId])
+  /// Log retention (X3): the texts not yet removed, so the daily redaction and its check never
+  /// re-read the removed ones (between 90 days and 13 months old).
+  @@index([tenantId, createdAt], map: "sms_logs_text_kept", where: raw("body <> '[text removed after 90 days]'"))
   @@map("sms_logs")
 }
 
