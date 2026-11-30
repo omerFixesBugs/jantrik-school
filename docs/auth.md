@@ -335,9 +335,12 @@ decision X-B):
   `INSTITUTE_ARCHIVED`, the context institute's selected sessions or, through the permissive
   `session_owner`, the context person's own, and the move has no person), and their ids go
   on the Redis revocation list, so their access tokens stop at once and their refresh tokens fail.
-- **Never late:** a sign-in (code or password) and a refresh of a session with an institute
-  selected first move any of the person's institutes whose day has come (`auth_my_pending_exits`),
-  then answer. So a teacher signing in on that day is refused, and one refreshing is signed out.
+- **Never late:** a sign-in (code or password), a refresh of a session with an institute selected
+  and a switch of institute first move any of the person's institutes whose day has come
+  (`auth_my_pending_exits`), then answer. So a teacher signing in or switching on that day is
+  refused, and one refreshing is signed out. A move that fails closes only its own institute (not
+  selectable in that answer); the person's other institutes answer as usual, and the next sign-in,
+  refresh, switch or sweep tries again.
 
 ### Staff invitations
 

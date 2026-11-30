@@ -342,10 +342,13 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
     institutes listed in the Redis sorted set `exits:open-institutes` (listed when an exit is
     recorded, and again whenever the platform looks at one not read-only yet), one transaction
     each, and forgets those read-only, cancelled or gone;
-  - a sign-in (code or password) or a refresh of a session with an institute selected, by any of
-    its members: `auth_my_pending_exits()` lists the person's institutes with an exit not
-    read-only yet, and those whose day has come move first, before the answer (so a staff member's
-    sign-in on the day is refused, and the move is never later than anyone's next use);
+  - a sign-in (code or password), a refresh of a session with an institute selected, or a switch
+    of institute (`/auth/switch-tenant`), by any of its members: `auth_my_pending_exits()` lists
+    the person's institutes with an exit not read-only yet, and those whose day has come move
+    first, before the answer (so a staff member's sign-in or switch on the day is refused, and the
+    move is never later than anyone's next use). A move that fails there closes only its own
+    institute: it is left out of that answer (not selectable), the person's other institutes
+    answer as usual, and the next sign-in, refresh, switch or sweep tries again;
   - the platform recording an exit whose access ends today (after its commit).
 - **The move** (`InstituteExitService.archiveIfDue`, in the institute's own signed context, one
   transaction; idempotent): `auth_archive_due_exit(today)` sets `ARCHIVED`, keeps the status it
@@ -382,7 +385,11 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   8 days before run again, and an older payment is picked up by the nightly fee run's re-queue
   (`requeueTenant`) (the purge removes them, X2b). The export queue is kept: the owners export
   during read-only. The drop is a job of its own on the exits queue (`drop-queued`), never part
-  of the sign-in or refresh that made the move; the revocations go in one Redis round trip.
+  of the sign-in, refresh or switch that made the move; the revocations go in one Redis round
+  trip. It is one per move (named by when read-only started), and drops nothing unless the move
+  still stands when it runs (the institute `ARCHIVED` from that move, or `DELETED` since): a drop
+  job held past a cancel (a busy or stopped worker) leaves the live institute's jobs alone, and a
+  later move gets a drop job of its own.
 - **Invitations:** a read-only or deleted institute's pending invitations cannot be accepted or
   declined (409 `INSTITUTE_READ_ONLY`; those routes are user-scoped, so `respondToInvitation`
   checks the institute's status itself) and are not listed, so nobody becomes an owner or staff
@@ -395,6 +402,8 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
     (the move cancels what it finds unsent).
   - If the sweep is late, a staff member's live access token keeps working until their next
     refresh (at most 15 minutes), which moves the institute and signs them out.
+  - A cancel during the drop job's own few seconds (after its check): jobs queued for the
+    institute in that moment can still be removed.
   - **Issued documents stop verifying** at read-only: `document_verify` answers only for TRIAL,
     ACTIVE and SUSPENDED institutes (P9-H, approved), so a TC or certificate of the institute
     answers "not found" from `access_ends_on`. Not changed here; X2a-s is the owner's choice.
@@ -405,9 +414,10 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
 - **Tests:** `packages/db/test/exits.test.ts` (the table, grants, functions, dates, one open exit,
   cancel, CHECKs, the notice), `exits-read-only.test.ts` (the move, sessions, no row deleted, the
   restrictive policies), `apps/api/test/institute-exit.e2e-spec.ts` (X2.1),
-  `institute-exit-read-only.e2e-spec.ts` (X2.2, on the test clock: the sweep, sign-in and refresh,
-  the owner's reads and refused writes, the export, devices, gateway, SMS, dropped jobs, every
-  worker, a cancel, no row deleted).
+  `institute-exit-read-only.e2e-spec.ts` (X2.2, on the test clock: the sweep, sign-in, refresh
+  and switch, the owner's reads and refused writes, the export, devices, gateway, SMS, dropped
+  jobs (not another institute's, nor after a cancel), every worker, a cancel, a failing move, no
+  row deleted).
 
 ## Not built here
 

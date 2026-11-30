@@ -3639,3 +3639,46 @@ while fixing (day run 30 Nov 2026), for the owner to confirm:
   until their next refresh (at most 15 minutes). And platform writes into a read-only institute
   (modules, limits, owner invitations, a requested export) stay allowed: they are the platform's
   own, audited actions.
+
+### Institute exit X2a after the review (round 2)
+
+Review round 2 of #69: no must-fix, 1 should-fix and nits 1-4, plus the failing move (asked for,
+though the reviewer was unsure), fixed test-first (the tests for SF1, nit 1 and the failing move
+were red; nit 4's passed, a test gap). Nits 5 and 6 were skipped, as asked. Decided alone while
+fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **X2a-v. The drop job is one per move and drops nothing once its move is cancelled** (SF1;
+  replaces X2a-t's "one per institute"). It is named by when read-only started
+  (`drop-<institute>-<archived_at in ms>`, data `{ tenantId, archivedAt }`) and, before removing
+  anything, reads in the institute's context (`allowClosed`) whether that move stands: the
+  institute `ARCHIVED` with its open exit's `archived_at` the job's, or `DELETED` since. So a drop
+  held past a cancel (a busy or stopped worker) leaves a live institute's jobs alone, and a later
+  move after a cancel is not de-duplicated by the first move's job. Named by the move's time, not
+  the exit's id: `jantrik_app` reads the open exit only through `auth_my_institute_exit()`, which
+  returns no id, and adding one meant changing a definer function in a migration that review
+  databases have already applied. Left open: a cancel during the drop's own few seconds (after its
+  check) can still lose jobs queued in that moment.
+- **X2a-w. A switch of institute settles due exits too** (nit 1): `/auth/switch-tenant` moves the
+  person's institutes whose access has ended before it answers, so a session with none selected
+  cannot switch into one and get a fresh token. The pending list is read in the request's own
+  transaction; the move commits in its own and the membership list after it sees it (READ
+  COMMITTED). The move now runs in a request context of its own (nestjs-cls `override`): inside a
+  person's request it would otherwise inherit their principal, and its audit entries would name
+  them (and the institute they have selected).
+- **X2a-x. A move that fails at a sign-in, refresh or switch closes only its own institute.**
+  `settle` logs it (the error's name only), tries the person's other institutes and returns the
+  failed ones; the answer leaves those out (not selectable: a sign-in selects among the rest, a
+  refresh continues without it, a switch into it is 403), and the next sign-in, refresh, switch or
+  sweep tries again. Before, one failing move failed the whole sign-in or refresh, for every
+  institute of the person. **Left out rather than let in:** the review assumed the request check
+  already refuses an institute that is due but not moved; it does not (`assertTenantAccess` reads
+  only the status, X2a-u), so simply going on would have opened an institute whose access had
+  ended to its staff. An owner of such an institute is left out too, until a move succeeds.
+- **X2a-y. The platform card reads the exits again after recording or cancelling** (nit 2): an
+  exit whose access ends today makes the institute read-only after the platform's answer was built
+  (its list still says not read-only). The API's answer stays as it is (re-reading needs a second
+  platform transaction after the move); the card invalidates its query. No web test (the platform
+  cards have none).
+- **Nit 3 (docs):** `jantrik_auth`'s session policies are described exactly: it may only revoke,
+  only as `INSTITUTE_ARCHIVED`, the context institute's selected sessions and, through the
+  permissive `session_owner`, the context person's own (the move has no person).
