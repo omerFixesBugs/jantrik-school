@@ -65,14 +65,14 @@ test('an Aliya madrasa in bn at 390 px: classes to Alim, a Dakhil GPA report car
   // Roll 1's report card: Arabic with its Arabic name and both papers, the 4th subject, GPA 5.00.
   await page.goto(`/exams/${half.id}/report-cards?section=${sectionId}`);
   const card = page.getByTestId('report-card').filter({ hasText: 'ফাতেমা তুজ জোহরা' });
-  const arabic = card
-    .getByTestId('report-card-subjects')
-    .getByRole('row')
-    .filter({ hasText: 'আরবি' });
+  const row = (subject: string) =>
+    card.getByTestId('report-card-subjects').getByRole('row').filter({ hasText: subject });
+  const arabic = row('আরবি');
   await expect(arabic.getByTestId('arabic-name')).toHaveText('اللغة العربية');
   await expect(arabic).toContainText('১ম পত্র');
   await expect(arabic).toContainText('২য় পত্র');
-  await expect(card).toContainText('৪র্থ বিষয়');
+  // Higher Maths is her 4th subject.
+  await expect(row('উচ্চতর গণিত')).toContainText('৪র্থ বিষয়');
   await expect(card.getByTestId('report-card-summary')).toContainText('৫.০০ (A+)');
   await expectClean(page, 'report card 390');
   await context.close();
