@@ -5,7 +5,10 @@
 /** The exits' own queue: the daily sweep. */
 export const EXITS_QUEUE = 'institute-exits';
 export const EXIT_SWEEP_JOB = 'archive-due';
-/** After a move: the institute's queued jobs dropped, off the request path (`{ tenantId }`). */
+/**
+ * After a move: the institute's queued jobs dropped, off the request path (`{ tenantId,
+ * archivedAt }`, one per move; nothing is dropped once the move is cancelled).
+ */
 export const EXIT_DROP_JOB = 'drop-queued';
 
 /**

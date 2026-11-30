@@ -2,7 +2,7 @@ import { BullModule, InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Module, type OnModuleInit } from '@nestjs/common';
 import type { Job, Queue } from 'bullmq';
 import { EXIT_DROP_JOB, EXIT_SWEEP_JOB, EXITS_QUEUE } from './exit-queues.js';
-import { InstituteExitService } from './institute-exit.service.js';
+import { InstituteExitService, type DropJob } from './institute-exit.service.js';
 
 /** The daily sweep: institutes whose exit's access has ended become read-only (docs/exit.md). */
 @Processor(EXITS_QUEUE)
@@ -25,9 +25,7 @@ export class ExitsProcessor extends WorkerHost implements OnModuleInit {
 
   async process(job: Job): Promise<void> {
     if (job.name === EXIT_SWEEP_JOB) await this.exits.sweep();
-    if (job.name === EXIT_DROP_JOB) {
-      await this.exits.dropQueuedJobs((job.data as { tenantId: string }).tenantId);
-    }
+    if (job.name === EXIT_DROP_JOB) await this.exits.dropAfterMove(job.data as DropJob);
   }
 }
 

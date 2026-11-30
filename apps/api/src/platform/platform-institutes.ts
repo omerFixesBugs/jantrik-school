@@ -288,6 +288,8 @@ export class PlatformInstitutesService {
         ${today}::date, ${input.accessEndsOn}::date, ${input.exportUntil ?? null}::date,
         ${input.deleteAfter ?? null}::date, ${ip})::text AS id`.catch(platformDbError);
     // Access ends today: read-only at once, in the institute's own transaction after this commits.
+    // The list answered is read before that move (archivedAt still null): the platform card reads
+    // it again (review round 2, nit 2).
     if (input.accessEndsOn <= today) {
       await this.context.afterCommit(() => this.exitAccess.archiveIfDue(id));
     }

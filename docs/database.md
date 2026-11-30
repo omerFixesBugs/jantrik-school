@@ -1241,13 +1241,15 @@ Four migrations (band `202611302100xx`):
   `auth_my_pending_exits()` (scoped by the verified person): their institutes with an exit not yet
   read-only, for the sign-in's check. **What jantrik_auth gained:** UPDATE of
   `tenants (status, suspended_from, suspended_at, updated_at)`, only from an open status INTO
-  `ARCHIVED` (`auth_archive_only`), and UPDATE of `sessions (revoked_at, revoke_reason)`, only of
-  the context institute's selected sessions (`auth_archive`) and only to `INSTITUTE_ARCHIVED`
-  (`auth_archive_only`), each held by a RESTRICTIVE policy so no permissive one
-  (`tenant_isolation`, `session_owner`) can widen it; and SELECT and UPDATE of the exit's
+  `ARCHIVED` (`auth_archive_only`), and UPDATE of `sessions (revoked_at, revoke_reason)`, only to
+  revoke a live session as `INSTITUTE_ARCHIVED` (`auth_archive_only`); both RESTRICTIVE, so no
+  permissive policy (`tenant_isolation`, `session_owner`) can widen what may change. Which sessions
+  the permissive policies reach: the context institute's selected ones (`auth_archive`), and,
+  since `session_owner` applies to every role, also the context person's own (the move runs with
+  no person in its context, so in practice only the former). And SELECT and UPDATE of the exit's
   read-only columns, which no policy holds (`tenant_exits` has no RLS: the column grants, the
   function's body and the table's CHECK limit them). It cannot move an institute out of
-  read-only or end a session any other way.
+  read-only, nor end a session except by revoking it as `INSTITUTE_ARCHIVED`.
 - **Nothing is deleted.** The API's part of the move (devices deactivated, gateway accounts off,
   unsent SMS `CANCELLED`) is UPDATEs the app could already make.
 - Tests: `exits.test.ts`, `exits-read-only.test.ts` (the policies as `jantrik_auth`, and the row

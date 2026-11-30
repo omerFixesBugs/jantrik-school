@@ -331,11 +331,16 @@ decision X-B):
   download link, and the person's own password code and set. Anyone else gets 403.
 - **At the move to read-only** the sessions that have it selected of everyone but its active owners
   are revoked (`INSTITUTE_ARCHIVED`, through the definer function `auth_archive_due_exit`, the only
-  way the app can end another person's session; its policies allow nothing else), and their ids go
+  way the app can end another person's session; its owner's policies let it only revoke, only as
+  `INSTITUTE_ARCHIVED`, the context institute's selected sessions or, through the permissive
+  `session_owner`, the context person's own, and the move has no person), and their ids go
   on the Redis revocation list, so their access tokens stop at once and their refresh tokens fail.
-- **Never late:** a sign-in (code or password) and a refresh of a session with an institute
-  selected first move any of the person's institutes whose day has come (`auth_my_pending_exits`),
-  then answer. So a teacher signing in on that day is refused, and one refreshing is signed out.
+- **Never late:** a sign-in (code or password), a refresh of a session with an institute selected
+  and a switch of institute first move any of the person's institutes whose day has come
+  (`auth_my_pending_exits`), then answer. So a teacher signing in or switching on that day is
+  refused, and one refreshing is signed out. A move that fails closes only its own institute (not
+  selectable in that answer); the person's other institutes answer as usual, and the next sign-in,
+  refresh, switch or sweep tries again.
 
 ### Staff invitations
 

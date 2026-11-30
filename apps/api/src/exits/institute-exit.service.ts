@@ -4,6 +4,7 @@ import { ModuleRef } from '@nestjs/core';
 import { todayAt, type IsoDate } from '@jantrik/shared';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
+import { ClsService } from 'nestjs-cls';
 import { AuditService } from '../audit/audit.module.js';
 import { ACCESS_TOKEN_TTL_SEC } from '../auth/token.service.js';
 import { Clock } from '../common/clock.js';
@@ -18,6 +19,14 @@ export type ExitMove = 'ARCHIVED' | 'NOT_DUE' | 'NONE';
 
 interface Moved {
   revoked: string[];
+  /** When read-only started (the exit's archived_at): it names this move's drop job. */
+  archivedAt: Date;
+}
+
+/** The drop job's data: the institute and the move that queued it (its archived_at, ISO). */
+export interface DropJob {
+  tenantId: string;
+  archivedAt: string;
 }
 
 /** Forgets a listed institute only if it was not listed again meanwhile (its score unchanged). */
@@ -52,6 +61,7 @@ export class InstituteExitService {
     private readonly moduleRef: ModuleRef,
     @Inject(REDIS) private readonly redis: Redis,
     @InjectQueue(EXITS_QUEUE) private readonly exitsQueue: Queue,
+    private readonly cls: ClsService,
   ) {}
 
   /** Lists the institute for the daily sweep (before its exit is stored: a lost list is healed
@@ -92,23 +102,40 @@ export class InstituteExitService {
   /**
    * Of a person's institutes with an exit not yet read-only (auth_my_pending_exits, read by the
    * sign-in), those whose access has ended by their own day become read-only now: before the
-   * sign-in or refresh is answered, so the move is never later than anyone's next use.
+   * sign-in, refresh or switch is answered, so the move is never later than anyone's next use.
+   *
+   * One failing stops none of the rest (review round 2): returned (lower-case ids), and the caller
+   * leaves those institutes out of its answer, since their access has ended (the request check
+   * reads only the status, so it would let an unmoved one in). Tried again at the next sign-in,
+   * refresh, switch or sweep.
    */
-  async settle(pending: { tenantId: string; accessEndsOn: IsoDate; timezone: string }[]) {
+  async settle(
+    pending: { tenantId: string; accessEndsOn: IsoDate; timezone: string }[],
+  ): Promise<Set<string>> {
+    const failed = new Set<string>();
     for (const p of pending) {
-      if (p.accessEndsOn <= todayAt(p.timezone, this.clock.now())) {
+      if (p.accessEndsOn > todayAt(p.timezone, this.clock.now())) continue;
+      try {
         await this.archiveIfDue(p.tenantId);
+      } catch (error) {
+        failed.add(p.tenantId.toLowerCase());
+        // Not the message: database errors can contain row values.
+        this.logger.error(`Exit: the move failed for ${p.tenantId}: ${(error as Error).name}`);
       }
     }
+    return failed;
   }
 
   /** The move, if the institute's open exit's access has ended by its own day. Idempotent. */
   async archiveIfDue(instituteId: string): Promise<ExitMove> {
     // The canonical (lower-case) id: jobs name their institute so (ParseUUIDPipe takes either).
     const tenantId = instituteId.toLowerCase();
-    const result = await this.jobs.run(tenantId, () => this.moveInTransaction(tenantId), {
-      allowClosed: true,
-    });
+    // A request context of its own: made inside a person's request (a switch of institute), the
+    // move would otherwise inherit their principal, so its audit entries would name them and the
+    // institute they have selected (review round 2, nit 1). The move has no actor.
+    const result = await this.cls.run({ ifNested: 'override' }, () =>
+      this.jobs.run(tenantId, () => this.moveInTransaction(tenantId), { allowClosed: true }),
+    );
     if (typeof result === 'string') return result;
     await this.afterMove(tenantId, result);
     return 'ARCHIVED';
@@ -128,6 +155,9 @@ export class InstituteExitService {
       SELECT archived, revoked_session_ids::text[] AS revoked
       FROM public.auth_archive_due_exit(${today}::date)`;
     if (!row?.archived) return 'NONE';
+    // This move's time, set just now: the drop job is named by it (review round 2, SF1).
+    const [moved] = await tx.$queryRaw<{ archived_at: Date }[]>`
+      SELECT archived_at FROM public.auth_my_institute_exit()`;
     const exitNote = { exit: true, reason: 'INSTITUTE_ARCHIVED' } as const;
 
     // X-O: devices unlinked, so the receiver refuses their punches (their rows stay).
@@ -180,7 +210,7 @@ export class InstituteExitService {
         smsCancelled: sms.count,
       },
     });
-    return { revoked: row.revoked };
+    return { revoked: row.revoked, archivedAt: moved!.archived_at };
   }
 
   /**
@@ -203,19 +233,51 @@ export class InstituteExitService {
       this.logger.error(`Exit: revocation list not updated: ${(error as Error).name}`);
     }
     // Dropping reads every waiting job of eleven queues: a job of its own, never in the sign-in
-    // or refresh that made the move (review round 1, nit 1). One per institute while it waits.
+    // or refresh that made the move (review round 1, nit 1). One per move: a later move (after a
+    // cancel) is never de-duplicated by an earlier move's job still waiting (review round 2, SF1).
     try {
-      await this.exitsQueue.add(
-        EXIT_DROP_JOB,
-        { tenantId },
-        { jobId: `drop-${tenantId}`, removeOnComplete: true, removeOnFail: true, attempts: 3 },
-      );
+      const data: DropJob = { tenantId, archivedAt: moved.archivedAt.toISOString() };
+      await this.exitsQueue.add(EXIT_DROP_JOB, data, {
+        jobId: `drop-${tenantId}-${moved.archivedAt.getTime()}`,
+        removeOnComplete: true,
+        removeOnFail: true,
+        attempts: 3,
+      });
     } catch (error) {
       this.logger.error(`Exit: queued jobs not dropped: ${(error as Error).name}`);
     }
     this.logger.log(
       `Institute ${tenantId} is read-only (exit): ${moved.revoked.length} sessions ended`,
     );
+  }
+
+  /**
+   * The drop job (`drop-queued`), only while the move that queued it stands: the institute still
+   * read-only from that move (its open exit's archived_at), or deleted since. A job held past a
+   * cancel (a busy or stopped worker) would otherwise remove the jobs of an institute that is live
+   * again (review round 2, SF1); it drops nothing then. Left open: a cancel during the drop's own
+   * few seconds.
+   */
+  async dropAfterMove(job: DropJob): Promise<number> {
+    const tenantId = job.tenantId.toLowerCase();
+    const stands = await this.jobs.run(
+      tenantId,
+      async () => {
+        const tx = this.db.tx;
+        const tenant = await tx.tenant.findFirst({ select: { status: true } });
+        if (tenant?.status === 'DELETED') return true;
+        if (tenant?.status !== 'ARCHIVED') return false;
+        const [exit] = await tx.$queryRaw<{ archived_at: Date | null }[]>`
+          SELECT archived_at FROM public.auth_my_institute_exit()`;
+        return exit?.archived_at?.getTime() === new Date(job.archivedAt).getTime();
+      },
+      { allowClosed: true },
+    );
+    if (!stands) {
+      this.logger.log(`Exit: queued jobs of ${tenantId} kept: the move was cancelled`);
+      return 0;
+    }
+    return this.dropQueuedJobs(tenantId);
   }
 
   /** The institute's waiting and delayed jobs in every queue that acts for one (X-N). */
