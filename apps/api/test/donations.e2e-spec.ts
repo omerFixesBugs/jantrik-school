@@ -8,6 +8,7 @@ import type {
   DonorView,
   FundStatement,
 } from '@jantrik/shared';
+import { DonationTrxIds } from '../src/donations/donation-trx-ids.js';
 import { FeeTrxIds } from '../src/fees/fee-trx-ids.js';
 import type { Db } from '../src/tenancy/db.service.js';
 import { donationsApi, donationsSchool, type DonationsSchool } from './support/donations.js';
@@ -782,7 +783,8 @@ describe('donations', () => {
       );
       try {
         return await withTenant(client, s.tenantId, async (tx) => {
-          const ids = new FeeTrxIds({ tx } as unknown as Db);
+          const db = { tx } as unknown as Db;
+          const ids = new FeeTrxIds(db, new DonationTrxIds(db));
           await ids.lock('BKASH', 'RRCHECK123');
           return ids.inUse('BKASH', 'RRCHECK123');
         });

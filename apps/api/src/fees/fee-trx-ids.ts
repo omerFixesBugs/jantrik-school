@@ -1,26 +1,43 @@
 import { Injectable } from '@nestjs/common';
 import { apiError } from '../common/api-error.js';
+import { DonationTrxIds } from '../donations/donation-trx-ids.js';
 import { Db } from '../tenancy/db.service.js';
 import { lockTrxId } from './fee-locks.js';
 
 export type MobileTrxMethod = 'BKASH' | 'NAGAD';
 
+/** A bKash/Nagad method: the only ones whose TrxIDs donations also use (MD-26). */
+export const isMobileTrxMethod = (method: string): method is MobileTrxMethod =>
+  method === 'BKASH' || method === 'NAGAD';
+
+/** 409: the TrxID is taken (the fees module's one answer, whoever holds it). */
+export const trxIdUsed = () => apiError(409, 'TRX_ID_USED', 'This TrxID has already been used');
+
 /**
- * The fees module's bKash/Nagad transaction IDs, for another module (madrasa pack 2a: donations,
- * review rounds 1 and 2 of #54, MD-26). Modules talk through this service, never each other's
- * tables. With it a donation is refused when the fees module already counts its TrxID; the
- * reverse (fees refusing a TrxID a live donation uses) is not built yet (MD-26, backlog.md), so
- * one transaction is not yet kept out of both modules in every order.
+ * The fees module's bKash/Nagad transaction IDs, both ways (MD-26; madrasa pack 2a, review rounds
+ * 1 and 2 of #54; the reverse built in the day run of 30 Nov 2026). Modules talk through services,
+ * never each other's tables:
  *
- * `lock` is the fees module's own per-TrxID advisory lock (fee-locks.ts, step 3). The check reads
- * after the lock, so it is right only at READ COMMITTED, where each statement sees what committed
- * before it: at REPEATABLE READ or SERIALIZABLE the snapshot is older than the wait and would miss
- * a fee committed meanwhile. `lock` therefore refuses any other isolation level (review round 2;
- * the API's request transactions are READ COMMITTED; pinning them there is MD-31).
+ * - the donations module asks `inUse` (a live fee payment, or a waiting or verified submission)
+ *   before it records a bKash/Nagad donation;
+ * - the fees module asks the donations module's DonationTrxIds (a live donation) through
+ *   `lockAgainstDonations` on every path that takes a TrxID: a submission (guardian or staff),
+ *   verifying one, and every live bKash/Nagad payment `recordPayment` writes (verified,
+ *   gateway posted by settle or applied from review).
+ *
+ * Both sides check under `lock`, the fees module's own per-TrxID advisory lock (fee-locks.ts, step
+ * 3), so a fee and a donation of one TrxID never both commit, in either order or at once. The check
+ * reads after the lock, so it is right only at READ COMMITTED, where each statement sees what
+ * committed before it: at REPEATABLE READ or SERIALIZABLE the snapshot is older than the wait and
+ * would miss a row committed meanwhile. `lock` therefore refuses any other isolation level (review
+ * round 2 of #54; the API's request transactions are READ COMMITTED; pinning them there is MD-31).
  */
 @Injectable()
 export class FeeTrxIds {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly donations: DonationTrxIds,
+  ) {}
 
   /** The TrxID's lock, held until the transaction ends; only at READ COMMITTED. */
   async lock(method: MobileTrxMethod, trxId: string): Promise<void> {
@@ -44,5 +61,15 @@ export class FeeTrxIds {
       tx.feePayment.findFirst({ where: { method, trxId, status: 'ACTIVE' }, select: { id: true } }),
     ]);
     return submission !== null || payment !== null;
+  }
+
+  /**
+   * The fees module's own paths: `lock` (READ COMMITTED only), then 409 TRX_ID_USED when a live
+   * donation uses the TrxID (MD-26). The lock stays held to the end of the transaction, so no
+   * donation of it can be recorded before this fee commits or rolls back.
+   */
+  async lockAgainstDonations(method: MobileTrxMethod, trxId: string): Promise<void> {
+    await this.lock(method, trxId);
+    if (await this.donations.inUse(method, trxId)) throw trxIdUsed();
   }
 }

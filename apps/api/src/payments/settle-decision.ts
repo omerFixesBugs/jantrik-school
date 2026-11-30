@@ -83,7 +83,8 @@ export function mismatchReasons(
  * - `otherIntent`: another intent of this institute has the tran_id the gateway returned (that
  *   money is handled through its own signals); otherwise such money is UNMATCHED.
  * - `duplicate`: a run before this one tried to post and the database refused it as a duplicate
- *   (the bank_tran_id already on a live payment): review instead.
+ *   (the bank_tran_id already on a live payment), or the fees module refused the bank_tran_id
+ *   because a live donation uses it (MD-26): review instead.
  * - `forgeable`: the val_id came only from signals anyone with the tran_id can send (a return, or
  *   an IPN from an address SSLCommerz does not list), not from its listed address or our query.
  * - `refundedAsItem`: this money (its val_id) was already recorded as refunded outside on a money

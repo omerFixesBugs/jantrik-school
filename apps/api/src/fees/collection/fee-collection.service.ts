@@ -31,6 +31,7 @@ import { TenantAccessService } from '../../tenancy/tenant-access.service.js';
 import { FeeDuesService } from '../dues/fee-dues.service.js';
 import { lockStudentFees, lockTenantFees } from '../fee-locks.js';
 import { FeeOnlineHooks } from '../fee-online-hooks.js';
+import { FeeTrxIds, isMobileTrxMethod } from '../fee-trx-ids.js';
 
 type CollectInput = z.output<typeof collectFeeSchema>;
 
@@ -80,9 +81,10 @@ const METHOD_ORDER: FeePaymentMethod[] = [
  * partial payments allowed, a receipt number per tenant and calendar year with no gaps, the
  * receipt SMS after commit, voids (OWNER/ADMIN) and the daily closing per collector.
  *
- * Locks (fee-locks.ts): the tenant's fee lock (shared), then the student's, then the receipt
- * counter row, then the SMS lock. Every writer of a student's dues holds the student's lock, so
- * the dues read here cannot change before this transaction commits.
+ * Locks (fee-locks.ts): the tenant's fee lock (shared), then the student's, then (a bKash/Nagad
+ * payment) the TrxID's, then the receipt counter row, then the SMS lock. Every writer of a
+ * student's dues holds the student's lock, so the dues read here cannot change before this
+ * transaction commits.
  */
 @Injectable()
 export class FeeCollectionService implements OnModuleInit {
@@ -95,6 +97,7 @@ export class FeeCollectionService implements OnModuleInit {
     private readonly smsCap: AttendanceSettingsService,
     private readonly access: TenantAccessService,
     private readonly online: FeeOnlineHooks,
+    private readonly trxIds: FeeTrxIds,
   ) {}
 
   /** A receipt SMS goes out only while its payment is still valid (a void cancels it). */
@@ -226,6 +229,10 @@ export class FeeCollectionService implements OnModuleInit {
    * GATEWAY (online, sprint 1 P7a2): only the payments module's settle calls it, in a job acting
    * as the guardian who paid (the principal: `collected_by_id` and the audit row name them), with
    * the intent it records; the intent becomes PAID with it in the same transaction.
+   *
+   * A bKash/Nagad payment (verified, or from the gateway) is refused with 409 TRX_ID_USED while a
+   * live donation uses its TrxID (MD-26), under the TrxID's lock (READ COMMITTED only). A live fee
+   * payment of it is the unique index's to refuse (`fee_payments_live_trx`).
    */
   async recordPayment(input: {
     studentId: string;
@@ -245,6 +252,9 @@ export class FeeCollectionService implements OnModuleInit {
     const paymentIntentId = input.paymentIntentId ?? null;
     if ((input.channel === 'GATEWAY') !== (paymentIntentId !== null)) {
       throw new Error('A gateway payment, and only one, names its payment intent');
+    }
+    if (input.trxId !== null && isMobileTrxMethod(input.method)) {
+      await this.trxIds.lockAgainstDonations(input.method, input.trxId);
     }
     const owed = input.dues.map((d) => ({
       row: d,
