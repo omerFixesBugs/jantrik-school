@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -29,5 +29,27 @@ describe.each([
     const text = at(read(file.replace('{locale}', locale)), key);
     expect(text).toContain('{subject}');
     expect(text.replaceAll('{subject}', '')).not.toContain(word);
+  });
+});
+
+// Re-review of #47 (N2): the `subject` label is new, so while /me/context loads, and on an
+// institute whose labels predate it, `label('subject', fallback)` shows the fallback. An English
+// literal there put "Subject" / "নতুন Subject" on the Bangla screen; the fallback is a message.
+describe('the subject label falls back to a translated word', () => {
+  it.each([
+    ['bn', 'বিষয়'],
+    ['en', 'Subject'],
+  ])('%s: setup.subject is the plain word', (locale, word) => {
+    expect(at(read(`${locale}.json`), 'setup.subject')).toBe(word);
+  });
+
+  it('no screen passes an English literal as the fallback', () => {
+    const src = path.join(root, 'src');
+    const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) =>
+      /\.tsx?$/.test(f),
+    );
+    const literal = /label\(\s*'subject',\s*['"`]/;
+    const offenders = files.filter((f) => literal.test(readFileSync(path.join(src, f), 'utf8')));
+    expect(offenders).toEqual([]);
   });
 });
