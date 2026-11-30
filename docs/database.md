@@ -1276,8 +1276,9 @@ calendar (`((now() AT TIME ZONE 'UTC') - interval …) AT TIME ZONE 'UTC'`).
   - Each raises 42501 without an institute context and 22023 for a `p_max` outside 1-10 000, and
     names the institute itself (`tenant_id = app_current_tenant_id()`) besides RLS. Oldest first;
     a call is one batch, the API calls again while a call removes a whole batch.
-  - `retention_institutes()`: every institute's id (`jantrik_auth` sees the `tenants` rows,
-    `auth_lookup`), **only outside any context** (42501 inside an institute's or a person's);
+  - `retention_institutes()`: every institute's id but the `DELETED` ones (the purge owns a
+    tombstone's rows; `jantrik_auth` sees the `tenants` rows, `auth_lookup`), **only outside any
+    context** (42501 inside an institute's or a person's);
     the daily job lists them first, then signs each in turn. The one function here not scoped to
     the context's institute. **Not a barrier against a request:** SQL in a request may set its
     own context to the empty one (`set_config('app.context', '', true)`) and then list every
@@ -1300,7 +1301,10 @@ send_after, sent_at, cost_paisa, error, updated_at)`, what the API's sending and
   backdated `created_at` would otherwise have the retention remove a recent row. Still no DELETE
   on either log, no UPDATE of `audit_logs`. A test that needs another column changed does it as
   the owner (`attendance-reports.e2e-spec.ts`).
-- **Index:** `audit_logs (tenant_id, entity, created_at)`.
+- **Indexes:** `audit_logs (tenant_id, entity, created_at)` (the two-year step), and the partial
+  `sms_logs_text_kept` on `(tenant_id, created_at) WHERE body <> '[text removed after 90 days]'`
+  (the texts not yet removed: the redaction and the API's check read only these; the check names
+  the marker as a literal so a cached plan can use it).
 - **Not touched:** `platform_audit_logs`, `platform_sms_logs` (Jantrik's own, decision X3-f).
 - Tests: `log-retention.test.ts` (every limit to the millisecond, inserting rows already old and
   calling the function in the same transaction, so `now()` is the same; other institutes; a second

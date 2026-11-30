@@ -441,8 +441,11 @@ owner's rule: **nothing is removed before its period ends.**
   meal plan memberships (they make the dues), Jantrik's billing of the institute (invoices, plan,
   modules, status), marks and what turns them into results (mark sheets, remarks, full and pass
   marks, components, grading, the exam itself, optional subjects), publishing results and telling
-  guardians, the admission test's scores and merit list, Hifz lessons and paras, and issued
-  documents (marksheets, transfer certificates). Everything else is 2 years.
+  guardians, promotions (each student's PROMOTE or REPEAT and the exam it was decided by), the
+  admission test's scores and merit list and every change to the published list (a move up from
+  the waitlist, positions renumbered: `admission_merit_move_up`), Hifz lessons and paras, and
+  issued documents (marksheets, transfer certificates). Everything else is 2 years, an admission
+  application's own entries included (its form, and an admin's decision on it: X3-o).
   [`AUDIT_ENTITIES`](../packages/db/src/exit/retention.ts) lists every entity with its class.
 - **A new audited entity must be classified:** `AuditService.record` takes only an `AuditEntity`
   (TypeScript), `audit-entities.spec.ts` checks the direct writes and constants, and
@@ -453,12 +456,15 @@ owner's rule: **nothing is removed before its period ends.**
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during
-  the export window). For each, in the institute's own signed context, it calls the database
+  the export window), **never a deleted one** (its tombstone: the purge owns its rows, and a run in
+  the middle of one would change the counts its certificate records). For each, in the institute's own signed context, it calls the database
   functions in this order, each call its own transaction of at most 5 000 rows, again while a call
   removes a whole batch: SMS rows, SMS texts, audit entries. A crash loses nothing: the next run
   takes up where it stopped, and a second run finds nothing to do.
 - **Nothing is skipped silently.** After the steps the job counts, with the app's own reads, what
-  is still past a limit in the institute: unsent SMS texts kept are a warning
+  is still more than an hour past a limit in the institute (the count runs in a later transaction
+  than the steps; a row that crossed its limit in between goes the next day): unsent SMS texts kept
+  are a warning
   (`Log retention for <id>: <n> SMS older than 90 days not sent yet, their text kept`), anything
   else an error (`Log retention for <id> left <n> rows past their limit`). A failing institute is
   logged by its id and the error's name (never the message: it can hold row values) and stops none
@@ -471,15 +477,24 @@ owner's rule: **nothing is removed before its period ends.**
   every function it owns. `jantrik_app` still has no DELETE on either log and no UPDATE of the
   audit log, and may now update only the sending columns of an SMS (status, `send_after`,
   `sent_at`, `cost_paisa`, `error`, `updated_at`): never its text or the time it was made, so no
-  request can backdate a row into an early delete. The worker needs no new login or secret:
+  request can backdate an existing row into an early delete (an INSERT may still give a new row
+  any time: only that row is affected). The worker needs no new login or secret:
   [database.md](database.md) → Institute exit X3.
+- **Cost:** each step reads only what it removes: `audit_logs (tenant_id, entity, created_at)` for
+  the two-year entities, and the partial index `sms_logs_text_kept` (the texts not yet removed),
+  so the removed texts between 90 days and 13 months are not read again every day.
+- **The app reads a few audit entries** (a mark sheet's history, a result SMS run's recipients, a
+  donation's first entry): all of 7-year entities, so after 7 years a mark sheet's history shows
+  only its newer changes.
 - **What the export shows:** an SMS older than 90 days has the marker as its `body`; rows and
   entries past their period are no longer there.
 - **Tests:** `packages/db/test/log-retention.test.ts` (each limit to the millisecond: SMS text at
   89, 90 and 91 days, rows at 13 months, audit entries at 2 and 7 years; another institute's rows
-  untouched; a second run; batches; the privileges of `jantrik_app` and `jantrik_auth`; the
-  classification), `apps/api/test/log-retention.e2e-spec.ts` (the job: every institute, read-only
-  too, batches, the logs, a failing institute, rows left behind),
+  untouched; a second run; batches; the privileges of `jantrik_app` (its update columns exactly)
+  and `jantrik_auth` (the restrictive policies to the millisecond); the listing, deleted
+  institutes left out; the classification), `apps/api/test/log-retention.e2e-spec.ts` (the job:
+  every institute but deleted ones, read-only too, batches, the logs, a failing institute, rows
+  left behind, the check's hour), `admission-result-sms.e2e-spec.ts` (a move up's entries),
   `apps/api/src/audit/audit-entities.spec.ts`. The tests insert rows already old (their
   `created_at` set from the database's `now()`) rather than moving the clock (X3-g).
 

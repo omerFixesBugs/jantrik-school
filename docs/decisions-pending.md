@@ -3739,3 +3739,48 @@ owner to confirm**:
   per institute after a few years) to find the few due. One more index entry per audit row.
 - **X3-m. The marker** is `[text removed after 90 days]` (English; the export's CSVs show it, no
   screen shows an SMS's text); the row's `updated_at` records when.
+
+### Institute exit X3 after the review (round 1)
+
+Review round 1 of #70: 1 must-fix, 2 should-fix and 8 nits, fixed test-first (one commit of tests,
+red for MF1, SF1 and nits 1, 2 and 8; the others pinned what already held). Decided alone while
+fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **X3-n. A change to the published merit list is a result, kept 7 years** (MF1). A move up from
+  the waitlist (WAITLISTED to SELECTED) and the renumbered waitlist positions were audited as
+  `admission_application` (2 years); they are now `admission_merit_move_up` (MONEY_MARKS), still
+  one entry per application. The application's own entries stay `admission_application` (2
+  years): its form holds the applicant's personal data, and S30 plans to clear rejected
+  applicants after 12 months.
+- **X3-o. An admin's decision on an application stays 2 years** (applications.service: SELECTED,
+  REJECTED, WAITLISTED, WITHDRAWN), also in a cycle without a test, where that decision is the
+  only admission result. It is a decision on an applicant, most of whom never become students; 2
+  years covers a dispute over the admission year; an admitted child's record lives on as a
+  student. **The alternative for the owner:** a separate `admission_decision` entity kept 7 years.
+- **X3-p. Promotions are kept 7 years** (SF1): `promotion_run` records each student's PROMOTE or
+  REPEAT and the exam it was decided by. Moved to MONEY_MARKS and out of
+  `audit_two_year_entities()`. **The migration `20261130220000_log_retention` was edited in place**
+  for this and for X3-s and X3-t (not merged or deployed anywhere; a database that applied the
+  earlier text is recreated).
+- **X3-q. Any request could list the institute ids, accepted** (SF2, correcting X3-c): SQL in a
+  request may set its own context to the empty one and then call `retention_institutes()`. Ids
+  only, and a slug already resolves to its id; a test pins it.
+- **X3-r. The check after the steps allows an hour** (nit 1): it runs in a later transaction, so it
+  reports only rows more than an hour past a limit; a row that crossed it meanwhile goes the next
+  day.
+- **X3-s. A partial index of the SMS texts not yet removed** (`sms_logs_text_kept`, nit 2), so the
+  daily redaction and the check do not re-read every removed text between 90 days and 13 months
+  (the reviewer measured about 200 ms a call at 1 500 SMS a day, growing with volume).
+- **X3-t. Deleted institutes are skipped** (nit 8): `retention_institutes()` leaves out `DELETED`;
+  the purge (X2b) owns a tombstone's rows, and a retention run in the middle of one would change
+  the counts its certificate records.
+- **X3-u. Month ends** (nit 3): a row goes once `created_at <= now() - period`, so at a month's
+  end up to 3 days after its period (rows of 29 to 31 January go on 1 March 13 months later),
+  never before. Corrected in X3-h and exit.md.
+- **Tests only** (nits 4 to 7): `jantrik_app`'s exact UPDATE columns on `sms_logs`;
+  `jantrik_auth`'s restrictive policies to the millisecond; `retention_institutes()` refused in a
+  person-only context; it has its own entry in `schema-safety.test.ts`'s allowlist with the
+  reason.
+- **Noted:** the app reads a few audit entries (a mark sheet's history, a result SMS run's
+  recipients, a donation's first entry); all are 7-year entities, so after 7 years a mark sheet's
+  history shows only its newer changes.
