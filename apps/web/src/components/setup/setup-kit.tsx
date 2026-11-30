@@ -71,7 +71,7 @@ export function SetupTabs({ active }: { active: SetupTab }) {
       section: label('section', 'Section', { inText: true }),
     }),
     shifts: label('shift', 'Shift'),
-    subjects: t('tabSubjects'),
+    subjects: t('tabSubjects', { subject: label('subject', 'Subject') }),
     groups: label('study_group', 'Group'),
     labels: t('tabLabels'),
     studentCode: t('tabStudentCode', { student: label('student', 'Student', { inText: true }) }),

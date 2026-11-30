@@ -1433,6 +1433,23 @@ Rules: [exams.md](exams.md). Fourteen tenant tables (forced RLS, composite keys,
   transaction that adds it).
 - Tests: `packages/db/test/exams-*-rls.test.ts`; the table list in `schema-safety.test.ts`.
 
+### Madrasa pack 1a (docs/madrasa.md)
+
+No new table, so no new RLS; three migrations change existing ones (band `202611291000xx`):
+
+- `20261129100000_madrasa_arabic_names`: `name_ar` (nullable) on `class_levels`, `subjects`,
+  `template_class_levels` and `template_subjects`. CHECKs: NULL, or 1–120 characters with an
+  Arabic letter and no C0/C1 controls, DEL or bidi formatting (U+202A–202E, U+2066–2069). Table
+  grants cover the column; `jantrik_admission`'s column grants on `class_levels` do not (the
+  schema-safety snapshot is unchanged).
+- `20261129100100_exam_result_mode_division`: `exam_result_mode` + `DIVISION`, alone.
+- `20261129100200_division_grading`: `name_bn`, `name_en`, `name_ar` (nullable, 1–40 characters,
+  the same character rules; `name_ar` Arabic) on `grade_bands` and `grade_band_templates`;
+  `default_result_mode` (nullable `exam_result_mode`, CHECK GPA or DIVISION) on `grading_schemes`
+  and `grading_scheme_templates`. Existing rows stay NULL; no backfill.
+- `provisionTenant()` copies the new columns. Tests: `packages/db/test/madrasa-qawmi.test.ts` (the
+  QAWMI template, the CHECKs as the app role and the owner), `institute-type-scan.test.ts`.
+
 ### Devices (step 11)
 
 Rules: [devices.md](devices.md). ZKTeco attendance devices. Five tenant tables (forced RLS,

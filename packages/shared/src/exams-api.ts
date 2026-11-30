@@ -140,6 +140,8 @@ export interface NamedRef {
 
 export interface CodedRef extends NamedRef {
   code: string;
+  /** A class or subject's optional Arabic name (madrasa pack 1a), where the view carries it. */
+  nameAr?: string | null;
 }
 
 export interface SubjectMarksView extends CodedRef {
@@ -159,6 +161,10 @@ export interface GradeBandView {
   maxPercent: number;
   letter: string;
   gradePoint: number;
+  /** Display names (a Befaq division: মুমতায, ممتاز); null: the letter is shown (`bandLabel`). */
+  nameBn: string | null;
+  nameEn: string | null;
+  nameAr: string | null;
 }
 
 /** GET /exams/setup/subjects?classLevelId (OWNER/ADMIN). */
@@ -186,6 +192,8 @@ export const gradingRulesSchema = z
     gpaDecimals: z.number().int().min(0).max(2),
     gpaRounding: z.enum(GPA_ROUNDINGS),
     compulsoryFailZero: z.boolean(),
+    /** The mode a new graded exam gets on the form (MP-8); left out: unchanged. */
+    defaultResultMode: z.enum(['GPA', 'DIVISION']).nullable().optional(),
   })
   .refine((r) => r.optionalBonusAbove === null || r.optionalBonusAbove <= r.gpaMax, {
     message: 'The 4th-subject threshold cannot be above the GPA cap',
@@ -204,6 +212,8 @@ export interface GradingSchemeView {
   gpaDecimals: number;
   gpaRounding: GpaRounding;
   compulsoryFailZero: boolean;
+  /** The mode a new graded exam gets on the form; null: GPA. */
+  defaultResultMode: 'GPA' | 'DIVISION' | null;
   bands: GradeBandView[];
   /** Classes that use this scheme instead of the default. */
   classLevels: NamedRef[];
@@ -782,6 +792,8 @@ export interface Tabulation {
   publishedVersion: number;
   stale: boolean;
   gpaDecimals: number;
+  /** The bands the letters come from (their names for DIVISION); empty in MARKS mode. */
+  bands: GradeBandView[];
   subjects: {
     examSubjectId: string;
     subject: CodedRef;
@@ -899,6 +911,8 @@ export interface ChildResultItem {
   gpaH: number | null;
   gpaDecimals: number;
   letter: string | null;
+  /** The published bands (for a division's name); empty when none were kept. */
+  bands: GradeBandView[];
   totalH: number;
   fullMarks: number;
   percentH: number;

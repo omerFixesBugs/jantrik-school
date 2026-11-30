@@ -10,6 +10,7 @@ import {
 import { PlusIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
+import { ArabicName } from '@/components/arabic-name';
 import { InactiveBadge, SectionCard, SelectField } from '@/components/form-kit';
 import { CodeNameDialog } from '@/components/setup/code-name-dialog';
 import {
@@ -138,6 +139,7 @@ export default function ClassesPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                       <span className="font-semibold break-words">{name}</span>
+                      <ArabicName value={c.nameAr} className="ms-0" />
                       <span className="text-muted-foreground font-mono text-xs" dir="ltr">
                         {c.code}
                       </span>
@@ -238,6 +240,7 @@ export default function ClassesPage() {
           }
           codeHint={t('codeHintClass')}
           onClose={() => setDialog(null)}
+          withArabic
         />
       )}
       {dialog?.kind === 'section' && year && (

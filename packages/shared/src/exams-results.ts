@@ -78,8 +78,11 @@ export function meritPositions(
   const compare = (a: MeritRow, b: MeritRow): number => {
     if (a.passed !== b.passed) return a.passed ? -1 : 1;
     for (const key of keys) {
-      const d = keyValue(b, key) - keyValue(a, key);
-      if (d !== 0) return d;
+      const va = keyValue(a, key);
+      const vb = keyValue(b, key);
+      // Equal first: two missing values (-Infinity each) would subtract to NaN.
+      if (va === vb) continue;
+      return vb > va ? 1 : -1;
     }
     return 0;
   };
@@ -158,7 +161,8 @@ export function computeClassResults(input: ClassResultsInput): ClassResults {
     isElective: s.isElective,
   }));
   const bySubjectId = new Map(input.subjects.map((s) => [s.subjectId, s]));
-  const bands = input.mode === 'GPA' ? input.bands : null;
+  // MARKS mode has no letters; GPA and DIVISION grade every subject by the scheme's bands.
+  const bands = input.mode === 'MARKS' ? null : input.bands;
 
   const students: StudentOutcome[] = input.candidates.map((c) => {
     const taken = applicableSubjects(refs, { studyGroupId: c.studyGroupId }, c.choices);
@@ -184,7 +188,14 @@ export function computeClassResults(input: ClassResultsInput): ClassResults {
     const result =
       input.mode === 'GPA'
         ? studentResult({ mode: 'GPA', subjects, bands: input.bands, rules: input.rules })
-        : studentResult({ mode: 'MARKS', subjects });
+        : input.mode === 'DIVISION'
+          ? studentResult({
+              mode: 'DIVISION',
+              subjects,
+              bands: input.bands,
+              roundingMode: input.roundingMode,
+            })
+          : studentResult({ mode: 'MARKS', subjects });
     return {
       studentId: c.studentId,
       sectionId: c.sectionId,
@@ -257,7 +268,8 @@ export function computeClassResults(input: ClassResultsInput): ClassResults {
 
 /**
  * The result SMS to the primary guardian: fixed Bangla, quantities in Bangla digits. GPA mode
- * gives the GPA and letter, MARKS mode the marks and percent; the class place when ranked.
+ * gives the GPA and letter, MARKS mode the marks and percent, DIVISION mode the division (its
+ * Bangla name, from `bandLabel`) with the marks and percent; the class place when ranked.
  */
 export function resultSmsText(input: {
   institute: string;
@@ -272,10 +284,13 @@ export function resultSmsText(input: {
   percentH: number;
   classPosition: number | null;
 }): string {
+  const marks = `প্রাপ্ত নম্বর ${formatMarks(input.totalH, 'bn')}/${formatCount(input.fullMarks, 'bn')} (${formatPercentH(input.percentH, 'bn')}%)`;
   const outcome =
     input.mode === 'GPA'
       ? `জিপিএ ${formatGpa(input.gpaH ?? 0, input.gpaDecimals, 'bn')} (${input.letter ?? 'F'})`
-      : `প্রাপ্ত নম্বর ${formatMarks(input.totalH, 'bn')}/${formatCount(input.fullMarks, 'bn')} (${formatPercentH(input.percentH, 'bn')}%)`;
+      : input.mode === 'DIVISION'
+        ? `ডিভিশন ${input.letter ?? '—'}, ${marks}`
+        : marks;
   const place = input.classPosition ? `, মেধাক্রম ${formatCount(input.classPosition, 'bn')}` : '';
   return `${input.institute}: ${input.student}, ${input.exam} ফলাফল — ${outcome}${place}।`;
 }

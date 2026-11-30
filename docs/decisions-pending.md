@@ -2334,3 +2334,101 @@ Decided by the owner (29 Nov 2026):
   reach ID card print data. **The owner: allowed on ID cards as optional fields; each institute
   chooses.** As built, this already holds: the fields are offered for ID cards and no preset prints
   them, so a card shows them only if the institute puts them on its own template.
+
+## Madrasa pack, phase 1 (night run 2026-11-29)
+
+Plan: [plans/sprint-2-madrasa-phase-1.md](plans/sprint-2-madrasa-phase-1.md), from the owner's brief
+of 29 Nov 2026 (Qawmi classes and Befaq-style results, the Hifz tracker, Hijri dates). The sprint
+plan's M-1 to M-28 stay open; where phase 1 needed an answer it took one of these. **Each is
+decided alone (night run 29 Nov 2026), for the owner to confirm.** Every Befaq or board default
+below is to **verify against a real Befaq marksheet**.
+
+- **MP-1. Only the QAWMI type in phase 1** (M-4 had four). Aliya, Hafizia and Nurani wait; a Qawmi
+  madrasa with a Hifz department turns HIFZ on (1b).
+- **MP-2. No module key in 1a:** Qawmi classes and results sit in CORE and EXAMS; HIFZ comes with
+  1b, where its routes are. No backfill function: `platform_set_module` upserts the row and a
+  missing row means "off" (checked on main).
+- **MP-3. Labels:** `subject` is new (Qawmi কিতাব / Kitab; the other types বিষয় / Subject) and
+  Qawmi's class_level is জামাত / Jamaat. The `teacher` label (Ustad) waits: it would touch staff,
+  attendance and exams screens. The student label stays শিক্ষার্থী (M-6's ছাত্র is male-only, and
+  girls' madrasas exist).
+- **MP-4. No marhala table in phase 1:** jamaats are ordered class levels; docs/madrasa.md lists
+  their marhala (verify against a real Befaq marksheet).
+- **MP-5. DIVISION results** (M-8, M-9): the band of the percentage of the total; each kitab passes
+  on its own pass marks; any failed or absent kitab gives Rasib whatever the average (verify
+  against a real Befaq marksheet).
+- **MP-6. Band names are data** (`name_bn`, `name_en`, `name_ar` on bands); the band's letter is its
+  English name (Mumtaz, Jayyid Jiddan, Jayyid, Maqbul, Rasib) and its key.
+- **MP-7. The fail band stays "the band with grade point 0"** (no `fail_letter` column); division
+  bands carry ordinal points 4 to 0, never shown.
+- **MP-8. `grading_schemes.default_result_mode`** (GPA or DIVISION): the new-exam form gives it to
+  the kinds usually graded; class and model tests stay MARKS; editable per exam.
+- **MP-9. Merit under DIVISION:** passed first, then total marks, then the lower roll.
+- **MP-10. The Qawmi template:** classes 1 to 5, Hifzul Quran, then Mizan, Nahbemir, Hidayatun
+  Nahu, Kafiya, Sharhe Bekaya, Jalalain, Mishkat and Dawrah-e-Hadith with their kitabs; every kitab
+  WRITTEN 100 with pass marks 33 (Quran and Hifz ORAL 100); bands Mumtaz 80–100, Jayyid Jiddan
+  65–79, Jayyid 50–64, Maqbul 33–49, Rasib 0–32. All to verify against a real Befaq marksheet.
+- **MP-11. Arabic names:** optional `name_ar` on classes and subjects, at most 120 characters, at
+  least one Arabic letter, no control or bidi characters; display only, never searched.
+- **MP-12. The demo madrasa `nur-madrasa`** with ATTENDANCE and EXAMS (no fee demo data), on phones
+  of its own (0133…, 0183…).
+- **MP-13. Three PRs in order a, b, c**, each after the previous one's review.
+- **MP-14. HIFZ is free until the S3 billing change:** a module key with the platform switch, but
+  no price column or invoice line in 1b (backlog.md, "Module keys … before the first paid
+  invoice").
+- **MP-15. A halaqa is a section** of a class with the new `tracks_hifz` flag; its teachers are the
+  section's teachers.
+- **MP-16. The owner's terms:** sabaq, sabqi, amukhta; one live lesson per student, day and kind.
+- **MP-17. Positions:** para and page (1–30) on the 15-line mushaf, lines optional (verify with a
+  Hafizia).
+- **MP-18. Quality:** four fixed levels (ভালো, মোটামুটি, দুর্বল, আবার শোনাতে হবে); a scale per
+  institute later.
+- **MP-19. Lessons are voided with a reason** by OWNER/ADMIN, never deleted; a teacher edits within
+  the attendance edit window.
+- **MP-20. Para states** (IN_PROGRESS, MEMORIZED): a sabaq marked "completes the para" sets
+  MEMORIZED in the same transaction; staff may set a state by hand.
+- **MP-21. No Hifz SMS in phase 1**; guardians see the app.
+- **MP-22. Who:** the halaqa's teachers write their halaqa; OWNER/ADMIN any, and void; guardians
+  read their own children (404 otherwise).
+- **MP-23. Hifz assessments and the completion certificate** wait.
+- **MP-24. Hijri conversion:** Umm al-Qura month data kept in `packages/shared` (generated once
+  from ICU and tested against it for every day), never ICU at run time (devices differ, and its
+  Bangla era word is wrong); past the table, no Hijri date is shown.
+- **MP-25. The Bangladesh base** is Umm al-Qura's date of the previous day (Bangladesh usually
+  starts a month a day after Saudi Arabia; verify with the Islamic Foundation's announcements),
+  then the institute's −1, 0 or +1.
+- **MP-26. Where Hijri shows:** the dashboard, the attendance register's day, holidays and the
+  guardian's dashboard; on by default for QAWMI (type data), off for the other types.
+- **MP-27. Not in phase 1:** Hijri holidays, a platform month confirmation, Hijri fees.
+- **MP-28. `calendar_settings`** is a new table (at most one row per institute), defaults in code
+  until an admin saves.
+- **MP-29. e2e safety:** the demo madrasa's people use phones no spec uses; no spec counts
+  institutes or types (checked).
+- **MP-30. Plan and build in one run**, as the owner's brief asks (CLAUDE.md wants approval first):
+  each PR stays a draft for the owner.
+
+### Madrasa pack 1a after the review (round 1)
+
+Review round 1 of #47 found two must-fixes (an English "Subject" for institutes made before the
+subject label key, and the Labels screen's raw `setup.labelKey_subject`), a weak type-key scan and
+five small fixes; all are fixed on the same branch, each test first. Two choices were new, **each
+decided alone (night run 29 Nov 2026), for the owner to confirm**:
+
+- **MP-31. `TYPICAL_EXAMS` stays keyed by type for now.** The stricter institute-type scan (every
+  key as a word in any case, comparisons and string tests on a type, the shared and database
+  packages too) finds the dashboard timeline's usual exam months keyed `NCTB_SCHOOL_BN` /
+  `NCTB_SCHOOL_EN` (`packages/shared/src/dashboard.ts`, on main before this pack). It is allowed by
+  name in the scan, with the theme preset names (in theme code only) and the generic institute-name
+  words of the password rule; moving it into template data is in backlog.md.
+- **MP-32. Percentages are cut to two decimals, not rounded** (every result mode): 399.98 of 500
+  shows 79.99%, never 80% beside a Jayyid Jiddan compared exactly, and no percentage shows more
+  than was earned (as GPA's TRUNCATE, #38). A coaching model test's 66.666…% now shows 66.66
+  instead of 66.67. Snapshots published before keep their stored value.
+
+The rest followed the reviewer's wording: `/me/context` fills missing label keys from the
+institute's type (no backfill for any future key); Arabic names need an Arabic letter (the same
+letter ranges in the API and the database CHECK) and refuse every control, format (bidi marks,
+zero-width characters, the byte order mark, the Arabic letter mark) and separator character; Bangla
+and English band names refuse the bidi marks, separators and the byte order mark but keep Bangla's
+joiners; merit ties with missing rolls share their place (a bug on main); the new-exam form waits
+for the grading schemes; the DIVISION report card's footer spans its two last columns.

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  bandLabel,
   formatCount,
   formatDate,
   formatGpa,
@@ -63,6 +64,10 @@ export function TabulationSheet({
   const name = (x: { nameBn: string | null; nameEn: string | null }) =>
     displayName(x.nameBn, x.nameEn, locale);
   const gpa = data.exam.resultMode === 'GPA';
+  const division = data.exam.resultMode === 'DIVISION';
+  // GPA and DIVISION grade every subject; a division shows its name (মুমতায), a GPA its letter.
+  const graded = gpa || division;
+  const grade = (letter: string | null) => bandLabel(letter, data.bands ?? [], locale);
   const query = new URLSearchParams({
     locale,
     ...(data.section ? { sectionId: data.section.id } : {}),
@@ -139,6 +144,11 @@ export function TabulationSheet({
                     {t('gpa')}
                   </th>
                 )}
+                {division && (
+                  <th scope="col" className="px-2 py-1.5 text-center">
+                    {t('division')}
+                  </th>
+                )}
                 <th scope="col" className="px-2 py-1.5 text-center">
                   {t('result')}
                 </th>
@@ -172,9 +182,9 @@ export function TabulationSheet({
                           : cell.status === 'ABSENT'
                             ? t('absentShort')
                             : formatMarks(cell.obtainedH, locale)}
-                        {cell && gpa && cell.letter && (
+                        {cell && graded && cell.letter && (
                           <span className="text-muted-foreground ms-1 text-xs print:text-black">
-                            {cell.letter}
+                            {grade(cell.letter)}
                           </span>
                         )}
                       </td>
@@ -191,6 +201,14 @@ export function TabulationSheet({
                       {r.gpaH != null
                         ? `${formatGpa(r.gpaH, data.gpaDecimals, locale)} ${r.letter ?? ''}`
                         : '—'}
+                    </td>
+                  )}
+                  {division && (
+                    <td
+                      className="px-2 py-1 text-center font-semibold whitespace-nowrap"
+                      data-testid="tabulation-division"
+                    >
+                      {grade(r.letter) ?? '—'}
                     </td>
                   )}
                   <td className="px-2 py-1 text-center">
@@ -272,7 +290,7 @@ export function AdmitCardsPrint({ data, examId }: { data: AdmitCards; examId: st
                           {t('time')}
                         </th>
                         <th scope="col" className="py-1 text-start">
-                          {t('subject')}
+                          {label('subject', t('subject'))}
                         </th>
                       </tr>
                     </thead>

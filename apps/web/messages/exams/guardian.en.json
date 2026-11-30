@@ -13,6 +13,7 @@
     "position": "Merit {position} of {size}",
     "publishedOn": "Published {date}",
     "notFoundTitle": "Result not found",
-    "notFoundText": "This result is not published, or it is not your child's."
+    "notFoundText": "This result is not published, or it is not your child's.",
+    "division": "{division} ({percent}%)"
   }
 }

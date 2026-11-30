@@ -2,6 +2,7 @@ import {
   Prisma,
   type AttendanceMode,
   type ComponentKind,
+  type ExamResultMode,
   type GpaRounding,
   type Locale,
   type PassRule,
@@ -12,13 +13,16 @@ import type { PrismaClient, TransactionClient } from '../client.js';
 import { DOCUMENT_PRESETS } from './document-presets.js';
 
 // Global reference data: institute types and the templates copied into each new tenant.
-// Adding an institute type (QAWMI, ALIYA, ENGLISH_MEDIUM, TECHNICAL, ...) means adding an entry
-// here (or rows via an admin tool later) — never code branches on the type key.
+// Adding an institute type (ALIYA, ENGLISH_MEDIUM, TECHNICAL, ...) means adding an entry here (or
+// rows via an admin tool later) — never code branches on the type key (a code scan checks it:
+// packages/db/test/institute-type-scan.test.ts).
 
 interface NamePair {
   code: string;
   bn: string;
   en: string;
+  /** Optional Arabic name (a Qawmi jamaat or kitab), display only. */
+  ar?: string;
 }
 
 /** A default exam part, e.g. CQ 70 (pass 23). `pass` is used under PER_COMPONENT only. */
@@ -70,7 +74,16 @@ interface GradingSchemeDef {
   gpaDecimals: number;
   gpaRounding: GpaRounding;
   compulsoryFailZero: boolean;
-  bands: { min: number; max: number; letter: string; point: number }[];
+  /** The mode a new graded exam gets (DIVISION for Befaq-style results); none: GPA. */
+  defaultResultMode?: ExamResultMode;
+  /** `names`: display names [bn, en, ar] (divisions); without them the letter is shown. */
+  bands: {
+    min: number;
+    max: number;
+    letter: string;
+    point: number;
+    names?: [bn: string, en: string, ar: string];
+  }[];
 }
 
 export const GRADING_SCHEMES: GradingSchemeDef[] = [
@@ -95,6 +108,35 @@ export const GRADING_SCHEMES: GradingSchemeDef[] = [
       { min: 40, max: 49, letter: 'C', point: 2 },
       { min: 33, max: 39, letter: 'D', point: 1 },
       { min: 0, max: 32, letter: 'F', point: 0 },
+    ],
+  },
+  {
+    // Befaq-style divisions (madrasa pack 1a, decisions MP-5 to MP-7). The band edges, the names
+    // and the rule that any failed kitab gives Rasib are defaults to VERIFY AGAINST A REAL BEFAQ
+    // MARKSHEET. Results in DIVISION mode never show a GPA: the points are only an order (the
+    // 0-point band is the fail band, as in every scheme).
+    key: 'QAWMI_DIVISION',
+    bn: 'ডিভিশন (কওমি, বেফাক ধাঁচে)',
+    en: 'Division (Qawmi, Befaq style)',
+    roundingMode: 'NONE',
+    gpaMax: 4,
+    optionalBonusAbove: null,
+    gpaDecimals: 2,
+    gpaRounding: 'TRUNCATE',
+    compulsoryFailZero: true,
+    defaultResultMode: 'DIVISION',
+    bands: [
+      { min: 80, max: 100, letter: 'Mumtaz', point: 4, names: ['মুমতায', 'Mumtaz', 'ممتاز'] },
+      {
+        min: 65,
+        max: 79,
+        letter: 'Jayyid Jiddan',
+        point: 3,
+        names: ['জায়্যিদ জিদ্দান', 'Jayyid Jiddan', 'جيد جدا'],
+      },
+      { min: 50, max: 64, letter: 'Jayyid', point: 2, names: ['জায়্যিদ', 'Jayyid', 'جيد'] },
+      { min: 33, max: 49, letter: 'Maqbul', point: 1, names: ['মাকবুল', 'Maqbul', 'مقبول'] },
+      { min: 0, max: 32, letter: 'Rasib', point: 0, names: ['রাসিব', 'Rasib', 'راسب'] },
     ],
   },
 ];
@@ -250,6 +292,7 @@ const NCTB_STUDY_GROUPS: NamePair[] = [
 
 const SCHOOL_LABELS: InstituteTypeDef['labels'] = {
   class_level: ['শ্রেণি', 'Class'],
+  subject: ['বিষয়', 'Subject'],
   section: ['শাখা', 'Section'],
   academic_year: ['শিক্ষাবর্ষ', 'Academic Year'],
   shift: ['শিফট', 'Shift'],
@@ -257,6 +300,191 @@ const SCHOOL_LABELS: InstituteTypeDef['labels'] = {
   student: ['শিক্ষার্থী', 'Student'],
   roll: ['রোল', 'Roll'],
 };
+
+// ───── Qawmi madrasa (madrasa pack 1a, decision MP-10) ─────
+// The jamaats (classes) of the Darse Nizami, each named after its main kitab, with their kitabs
+// (subjects), and the primary classes and the Hifz department before them. Every name, the order,
+// the kitab lists, the full marks (100 a kitab) and the pass marks (33) are defaults to VERIFY
+// AGAINST A REAL BEFAQ MARKSHEET: madrasas differ and syllabuses change, and each institute edits
+// its own copy. The marhala of each jamaat is listed in docs/madrasa.md (no table yet, MP-4).
+const ORAL = (full: number) => part('ORAL', 'ORAL', 'মৌখিক', 'Oral', full);
+/** A kitab: one written paper of 100 marks, pass 33 (verify against a real Befaq marksheet). */
+const kitab = (code: string, bn: string, en: string, ar: string): SubjectDef => ({
+  code,
+  bn,
+  en,
+  ar,
+  components: [WRITTEN(100)],
+});
+/** Heard aloud: one oral part of 100 marks, pass 33 (verify against a real Befaq marksheet). */
+const oral = (code: string, bn: string, en: string, ar: string): SubjectDef => ({
+  code,
+  bn,
+  en,
+  ar,
+  components: [ORAL(100)],
+});
+const QAWMI_GENERAL: SubjectDef[] = [BAN, ENG, MATH].map((sub) => ({
+  ...sub,
+  components: [WRITTEN(100)],
+}));
+const QAWMI_PRIMARY_AR = ['الصف الأول', 'الصف الثاني', 'الصف الثالث', 'الصف الرابع', 'الصف الخامس'];
+
+const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
+  ...QAWMI_PRIMARY_AR.map((ar, i) => ({
+    code: `CLASS_${i + 1}`,
+    bn: `${BN_ORDINALS[i]} শ্রেণি`,
+    en: `Class ${i + 1}`,
+    ar,
+    subjects: [
+      oral('QURAN', 'কুরআন শরীফ', 'Quran Sharif', 'القرآن الكريم'),
+      kitab('DINIYAT', 'দীনিয়াত', 'Diniyat', 'الدينيات'),
+      ...(i >= 2 ? [kitab('URDU', 'উর্দু', 'Urdu', 'اللغة الأردية')] : []),
+      ...QAWMI_GENERAL,
+    ],
+  })),
+  {
+    code: 'HIFZ',
+    bn: 'হিফযুল কুরআন',
+    en: 'Hifzul Quran',
+    ar: 'حفظ القرآن الكريم',
+    subjects: [
+      oral('HIFZ', 'হিফয', 'Hifz', 'الحفظ'),
+      oral('TAJWEED', 'তাজবীদ', 'Tajweed', 'التجويد'),
+    ],
+  },
+  {
+    code: 'MIZAN',
+    bn: 'মীযান',
+    en: 'Mizan',
+    ar: 'الميزان',
+    subjects: [
+      kitab('MIZANUS_SARF', 'মীযানুস সরফ', 'Mizanus Sarf', 'ميزان الصرف'),
+      kitab('MUNSHAIB', 'মুনশাইব', "Munsha'ib", 'منشعب'),
+      kitab('PANJ_GANJ', 'পাঞ্জেগাঞ্জ', 'Panj Ganj', 'پنج گنج'),
+      kitab('URDU', 'উর্দু', 'Urdu', 'اللغة الأردية'),
+      kitab('FARSI', 'ফার্সী', 'Farsi', 'اللغة الفارسية'),
+      ...QAWMI_GENERAL,
+    ],
+  },
+  {
+    code: 'NAHBEMIR',
+    bn: 'নাহবেমীর',
+    en: 'Nahbemir',
+    ar: 'نحو مير',
+    subjects: [
+      kitab('NAHVEMIR', 'নাহবেমীর', 'Nahv-e-Mir', 'نحو مير'),
+      kitab('ILMUS_SIGAH', 'ইলমুস সীগাহ', 'Ilmus Sigah', 'علم الصيغة'),
+      kitab('RAWDATUL_ADAB', 'রওযাতুল আদব', 'Rawdatul Adab', 'روضة الأدب'),
+      kitab('MALA_BUDDA', 'মালাবুদ্দা মিনহু', 'Mala Budda Minhu', 'ما لا بد منه'),
+      ...QAWMI_GENERAL,
+    ],
+  },
+  {
+    code: 'HIDAYATUN_NAHU',
+    bn: 'হেদায়াতুন্নাহু',
+    en: 'Hidayatun Nahu',
+    ar: 'هداية النحو',
+    subjects: [
+      kitab('HIDAYATUN_NAHU', 'হেদায়াতুন্নাহু', 'Hidayatun Nahu', 'هداية النحو'),
+      kitab('QUDURI', 'কুদূরী', 'Al-Quduri', 'مختصر القدوري'),
+      kitab('NURUL_IZAH', 'নূরুল ঈযাহ', 'Nurul Izah', 'نور الإيضاح'),
+      kitab('MIRQAT', 'মিরকাত', 'Mirqat', 'مرقاة'),
+      kitab('NAFHATUL_ARAB', 'নাফহাতুল আরব', 'Nafhatul Arab', 'نفحة العرب'),
+      ...QAWMI_GENERAL.slice(0, 2),
+    ],
+  },
+  {
+    code: 'KAFIYA',
+    bn: 'কাফিয়া',
+    en: 'Kafiya',
+    ar: 'الكافية',
+    subjects: [
+      kitab('KAFIYA', 'কাফিয়া', 'Al-Kafiya', 'الكافية'),
+      kitab('USULUSH_SHASHI', 'উসূলুশ শাশী', 'Usul al-Shashi', 'أصول الشاشي'),
+      kitab('SHARHE_TAHZIB', 'শরহে তাহযীব', 'Sharh al-Tahzib', 'شرح التهذيب'),
+      kitab('KANZUD_DAQAIQ', 'কানযুদ দাকায়েক', 'Kanz al-Daqaiq', 'كنز الدقائق'),
+      kitab('TARJAMATUL_QURAN', 'তরজমাতুল কুরআন', 'Tarjamatul Quran', 'ترجمة القرآن'),
+    ],
+  },
+  {
+    code: 'SHARHE_BEKAYA',
+    bn: 'শরহে বেকায়া',
+    en: 'Sharhe Bekaya',
+    ar: 'شرح الوقاية',
+    subjects: [
+      kitab('SHARHUL_WIQAYA', 'শরহুল বেকায়া', 'Sharh al-Wiqaya', 'شرح الوقاية'),
+      kitab('NURUL_ANWAR', 'নূরুল আনওয়ার', 'Nur al-Anwar', 'نور الأنوار'),
+      kitab('SHARHE_JAMI', 'শরহে জামী', 'Sharh al-Jami', 'شرح الجامي'),
+      kitab('MAQAMAT', 'মাকামাতে হারীরী', 'Maqamat al-Hariri', 'مقامات الحريري'),
+      kitab('QUTBI', 'কুতবী', 'Al-Qutbi', 'القطبي'),
+    ],
+  },
+  {
+    code: 'JALALAIN',
+    bn: 'জালালাইন',
+    en: 'Jalalain',
+    ar: 'الجلالين',
+    subjects: [
+      kitab('TAFSIR_JALALAIN', 'তাফসীরে জালালাইন', 'Tafsir al-Jalalayn', 'تفسير الجلالين'),
+      kitab(
+        'HIDAYA_1',
+        'হেদায়া (১ম ও ২য় খণ্ড)',
+        'Al-Hidaya (vols 1–2)',
+        'الهداية (الأول والثاني)',
+      ),
+      kitab('MUKHTASARUL_MAANI', 'মুখতাসারুল মাআনী', "Mukhtasar al-Ma'ani", 'مختصر المعاني'),
+      kitab('AL_FAWZUL_KABIR', 'আল-ফাওযুল কাবীর', 'Al-Fawz al-Kabir', 'الفوز الكبير'),
+      kitab('AQIDATUT_TAHAWI', 'আকীদাতুত তহাবী', 'Al-Aqida al-Tahawiyya', 'العقيدة الطحاوية'),
+    ],
+  },
+  {
+    code: 'MISHKAT',
+    bn: 'মেশকাত',
+    en: 'Mishkat',
+    ar: 'المشكاة',
+    subjects: [
+      kitab('MISHKAT', 'মিশকাতুল মাসাবীহ', 'Mishkat al-Masabih', 'مشكاة المصابيح'),
+      kitab(
+        'HIDAYA_3',
+        'হেদায়া (৩য় ও ৪র্থ খণ্ড)',
+        'Al-Hidaya (vols 3–4)',
+        'الهداية (الثالث والرابع)',
+      ),
+      kitab('SHARHUL_AQAID', 'শরহুল আকাঈদ', "Sharh al-Aqa'id", 'شرح العقائد النسفية'),
+      kitab('BAYZAWI', 'তাফসীরে বায়যাভী', 'Tafsir al-Baydawi', 'تفسير البيضاوي'),
+      kitab('NUKHBATUL_FIKAR', 'শরহু নুখবাতিল ফিকার', 'Sharh Nukhbat al-Fikar', 'شرح نخبة الفكر'),
+    ],
+  },
+  {
+    code: 'DAWRAH',
+    bn: 'দাওরায়ে হাদীস',
+    en: 'Dawrah-e-Hadith',
+    ar: 'دورة الحديث',
+    subjects: [
+      kitab(
+        'BUKHARI_1',
+        'সহীহ বুখারী (১ম খণ্ড)',
+        'Sahih al-Bukhari (vol 1)',
+        'صحيح البخاري (الجزء الأول)',
+      ),
+      kitab(
+        'BUKHARI_2',
+        'সহীহ বুখারী (২য় খণ্ড)',
+        'Sahih al-Bukhari (vol 2)',
+        'صحيح البخاري (الجزء الثاني)',
+      ),
+      kitab('MUSLIM', 'সহীহ মুসলিম', 'Sahih Muslim', 'صحيح مسلم'),
+      kitab('TIRMIZI', 'জামে তিরমিযী', 'Jami al-Tirmidhi', 'جامع الترمذي'),
+      kitab('ABU_DAWUD', 'সুনানে আবু দাউদ', 'Sunan Abi Dawud', 'سنن أبي داود'),
+      kitab('NASAI', 'সুনানে নাসাঈ', "Sunan al-Nasa'i", 'سنن النسائي'),
+      kitab('IBN_MAJAH', 'সুনানে ইবনে মাজাহ', 'Sunan Ibn Majah', 'سنن ابن ماجه'),
+      kitab('TAHAWI', 'শরহু মাআনিল আসার', "Sharh Ma'ani al-Athar", 'شرح معاني الآثار'),
+      kitab('MUWATTA', 'মুয়াত্তা (মালিক ও মুহাম্মাদ)', 'Al-Muwatta', 'الموطأ'),
+      kitab('SHAMAIL', 'শামায়েলে তিরমিযী', "Al-Shama'il", 'الشمائل المحمدية'),
+    ],
+  },
+];
 
 export const INSTITUTE_TYPES: InstituteTypeDef[] = [
   {
@@ -269,6 +497,7 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     gradingScheme: 'BD_GPA_5',
     labels: {
       class_level: ['কোর্স', 'Course'],
+      subject: ['বিষয়', 'Subject'],
       section: ['ব্যাচ', 'Batch'],
       academic_year: ['সেশন', 'Session'],
       shift: ['শিফট', 'Shift'],
@@ -328,6 +557,31 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     studyGroups: NCTB_STUDY_GROUPS,
     classLevels: NCTB_CLASS_LEVELS,
   },
+  {
+    // Added at the owner's request (night run 29 Nov 2026, madrasa pack phase 1); CLAUDE.md's
+    // launch types are coaching and NCTB school. Everything Qawmi is data above: verify against a
+    // real Befaq marksheet.
+    key: 'QAWMI',
+    bn: 'কওমি মাদ্রাসা',
+    en: 'Qawmi Madrasa',
+    defaultLocale: 'bn',
+    attendanceMode: 'DAILY',
+    defaultTheme: 'MADRASA',
+    gradingScheme: 'QAWMI_DIVISION',
+    labels: {
+      class_level: ['জামাত', 'Jamaat'],
+      subject: ['কিতাব', 'Kitab'],
+      section: ['শাখা', 'Section'],
+      academic_year: ['শিক্ষাবর্ষ', 'Academic Year'],
+      shift: ['শিফট', 'Shift'],
+      study_group: ['বিভাগ', 'Group'],
+      // Not ছাত্র: that is male-only, and girls' madrasas exist (decision MP-3).
+      student: ['শিক্ষার্থী', 'Student'],
+      roll: ['রোল', 'Roll'],
+    },
+    studyGroups: [],
+    classLevels: QAWMI_CLASS_LEVELS,
+  },
 ];
 
 /**
@@ -357,6 +611,7 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
       gpaDecimals: def.gpaDecimals,
       gpaRounding: def.gpaRounding,
       compulsoryFailZero: def.compulsoryFailZero,
+      defaultResultMode: def.defaultResultMode ?? null,
     };
     const scheme = await owner.gradingSchemeTemplate.upsert({
       where: { key: def.key },
@@ -365,7 +620,14 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
     });
     schemeIds.set(def.key, scheme.id);
     for (const b of def.bands) {
-      const data = { minPercent: b.min, maxPercent: b.max, gradePoint: b.point };
+      const data = {
+        minPercent: b.min,
+        maxPercent: b.max,
+        gradePoint: b.point,
+        nameBn: b.names?.[0] ?? null,
+        nameEn: b.names?.[1] ?? null,
+        nameAr: b.names?.[2] ?? null,
+      };
       await owner.gradeBandTemplate.upsert({
         where: {
           gradingSchemeTemplateId_letter: { gradingSchemeTemplateId: scheme.id, letter: b.letter },
@@ -413,7 +675,7 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
     }
 
     for (const [order, c] of def.classLevels.entries()) {
-      const data = { nameBn: c.bn, nameEn: c.en, sortOrder: order };
+      const data = { nameBn: c.bn, nameEn: c.en, nameAr: c.ar ?? null, sortOrder: order };
       const level = await owner.templateClassLevel.upsert({
         where: { instituteTypeId_code: { instituteTypeId, code: c.code } },
         create: { instituteTypeId, code: c.code, ...data },
@@ -423,6 +685,7 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
         const subjectData = {
           nameBn: sub.bn,
           nameEn: sub.en,
+          nameAr: sub.ar ?? null,
           isOptional: sub.optional ?? false,
           passRule: sub.passRule ?? 'PER_COMPONENT',
           sortOrder: subjectOrder,

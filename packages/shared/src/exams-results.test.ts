@@ -34,6 +34,15 @@ const row = (id: string, data: Partial<MeritRow> = {}): MeritRow => ({
 });
 
 describe('meritPositions: tie-breakers, shared places, failed students', () => {
+  it('students without a roll tied on every key share the place (review of #47)', () => {
+    // ROLL as a key gave -Infinity - -Infinity = NaN, which never compared equal.
+    const rows = [row('a'), row('b'), row('c', { totalH: 40_000 })];
+    const p = meritPositions(rows, ['TOTAL_MARKS', 'ROLL'], 'AFTER_PASSED', 'MARKS');
+    expect([p.get('a'), p.get('b'), p.get('c')]).toEqual([1, 1, 3]);
+    const q = meritPositions(rows, ['ROLL'], 'AFTER_PASSED', 'DIVISION');
+    expect([q.get('a'), q.get('b'), q.get('c')]).toEqual([1, 1, 1]);
+  });
+
   it('orders by the keys in turn; full ties share the place (1, 2, 2, 4)', () => {
     const rows = [
       row('a', { gpaH: 500, totalH: 80_000 }),
@@ -266,5 +275,115 @@ describe('resultSmsText: fixed Bangla, two segments at most', () => {
     expect(text).toContain('৭৫.৫/১০০');
     expect(text).toContain('৭৫.৫%');
     expect(text).not.toContain('মেধাক্রম');
+  });
+});
+
+describe('computeClassResults: DIVISION mode (madrasa pack 1a)', () => {
+  // Template defaults, to verify against a real Befaq marksheet.
+  const DIVISIONS: GradeBand[] = [
+    { minPercent: 80, letter: 'Mumtaz', gradePoint: 4 },
+    { minPercent: 65, letter: 'Jayyid Jiddan', gradePoint: 3 },
+    { minPercent: 50, letter: 'Jayyid', gradePoint: 2 },
+    { minPercent: 33, letter: 'Maqbul', gradePoint: 1 },
+    { minPercent: 0, letter: 'Rasib', gradePoint: 0 },
+  ];
+  const kitab = (id: string, elective = false) => ({
+    examSubjectId: `es-${id}`,
+    subjectId: id,
+    studyGroupId: null,
+    isElective: elective,
+    passRule: 'PER_COMPONENT' as const,
+    components: [{ key: 'WRITTEN', kind: 'WRITTEN' as const, fullMarks: 100, passMarks: 33 }],
+    passGroups: [],
+  });
+  const marks = (rows: Record<string, Record<string, number>>) => {
+    const out = new Map<string, Record<string, { scoreH: number; absent: boolean }>>();
+    for (const [student, bySubject] of Object.entries(rows)) {
+      for (const [subject, score] of Object.entries(bySubject)) {
+        out.set(`es-${subject}:${student}`, { WRITTEN: { scoreH: score * 100, absent: false } });
+      }
+    }
+    return out;
+  };
+  const candidate = (id: string, roll: number) => ({
+    studentId: id,
+    sectionId: 'A',
+    roll,
+    studyGroupId: null,
+    choices: [],
+  });
+  const input = (): ClassResultsInput => ({
+    mode: 'DIVISION',
+    bands: DIVISIONS,
+    roundingMode: 'NONE',
+    rules: {
+      gpaMax: 4,
+      optionalBonusAbove: null,
+      gpaDecimals: 2,
+      gpaRounding: 'TRUNCATE',
+      compulsoryFailZero: true,
+    },
+    // GPA keys are ignored outside GPA mode.
+    meritOrder: ['GPA', 'TOTAL_MARKS', 'ROLL'],
+    failedRanking: 'AFTER_PASSED',
+    subjects: [kitab('mizan'), kitab('munshaib'), kitab('urdu')],
+    candidates: [candidate('a', 1), candidate('b', 2), candidate('c', 3), candidate('d', 4)],
+    marks: marks({
+      a: { mizan: 90, munshaib: 85, urdu: 80 }, // 255: Mumtaz
+      b: { mizan: 70, munshaib: 60, urdu: 65 }, // 195: Jayyid Jiddan
+      c: { mizan: 100, munshaib: 100, urdu: 30 }, // 230, a failed kitab: Rasib
+      d: { mizan: 70, munshaib: 60, urdu: 65 }, // 195, tied with b: the lower roll first
+    }),
+  });
+
+  it('gives every student a division, the kitabs their bands, and no GPA', () => {
+    const r = computeClassResults(input());
+    const by = (id: string) => r.students.find((s) => s.studentId === id)!;
+    expect(by('a').result).toMatchObject({ letter: 'Mumtaz', passed: true, gpaH: null });
+    expect(by('b').result).toMatchObject({ letter: 'Jayyid Jiddan', passed: true });
+    expect(by('c').result).toMatchObject({ letter: 'Rasib', passed: false, failedSubjects: 1 });
+    expect(by('a').subjects.map((s) => s.result.letter)).toEqual(['Mumtaz', 'Mumtaz', 'Mumtaz']);
+    expect(by('c').subjects.map((s) => s.result.letter)).toEqual(['Mumtaz', 'Mumtaz', 'Rasib']);
+    expect(by('a').subjects.every((s) => !s.optional)).toBe(true);
+  });
+
+  it('merit: passed first, then total marks, then the lower roll; GPA keys ignored', () => {
+    const r = computeClassResults(input());
+    const place = (id: string) => r.students.find((s) => s.studentId === id)!.classPosition;
+    expect([place('a'), place('b'), place('d'), place('c')]).toEqual([1, 2, 3, 4]);
+  });
+
+  it('an elective subject counts like any other (no 4th subject outside GPA)', () => {
+    const i = input();
+    i.subjects[2] = kitab('urdu', true);
+    i.candidates = i.candidates.map((c) => ({
+      ...c,
+      choices: [{ subjectId: 'urdu', kind: 'OPTIONAL' as const }],
+    }));
+    const r = computeClassResults(i);
+    const c = r.students.find((s) => s.studentId === 'c')!;
+    expect(c.subjects.find((s) => s.subjectId === 'urdu')!.optional).toBe(false);
+    expect(c.result).toMatchObject({ letter: 'Rasib', passed: false });
+  });
+});
+
+describe('resultSmsText: DIVISION mode', () => {
+  it('gives the division name and the marks', () => {
+    const text = resultSmsText({
+      institute: 'নূরুল উলূম',
+      student: 'আব্দুল্লাহ',
+      exam: 'বার্ষিক',
+      mode: 'DIVISION',
+      gpaH: null,
+      gpaDecimals: 2,
+      letter: 'মুমতায',
+      totalH: 25500,
+      fullMarks: 300,
+      percentH: 8500,
+      classPosition: 1,
+    });
+    expect(text).toBe(
+      'নূরুল উলূম: আব্দুল্লাহ, বার্ষিক ফলাফল — ডিভিশন মুমতায, প্রাপ্ত নম্বর ২৫৫/৩০০ (৮৫%), মেধাক্রম ১।',
+    );
   });
 });

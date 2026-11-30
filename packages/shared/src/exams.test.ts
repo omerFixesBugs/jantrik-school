@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   applicableSubjects,
+  bandLabel,
   cutGpa,
+  EXAM_KINDS,
   formatGpa,
   formatMarks,
   gradeForMarks,
+  newExamResultMode,
   parseMarks,
   studentResult,
   subjectResult,
@@ -399,7 +402,7 @@ describe('studentResult: MARKS mode (coaching model tests)', () => {
     }),
   });
 
-  it('total, percent (2 decimals, half up), no GPA or letter', () => {
+  it('total, percent (2 decimals, cut), no GPA or letter', () => {
     expect(studentResult({ mode: 'MARKS', subjects: [subj(45), subj(30)] })).toMatchObject({
       totalH: h(75),
       fullMarks: 100,
@@ -409,7 +412,8 @@ describe('studentResult: MARKS mode (coaching model tests)', () => {
       passed: true,
     });
     expect(studentResult({ mode: 'MARKS', subjects: [subj(50), subj(50), subj(0)] })).toMatchObject(
-      { percentH: 6667, passed: false, failedSubjects: 1 },
+      // 66.666…% shows as 66.66: cut, never rounded up (review of #47).
+      { percentH: 6666, passed: false, failedSubjects: 1 },
     );
   });
 
@@ -458,5 +462,150 @@ describe('applicableSubjects: groups and the elective pool', () => {
     expect(applicableSubjects(subjects, { studyGroupId: null }, [])).toEqual([
       { subjectId: 'BAN', optional: false },
     ]);
+  });
+});
+
+// Befaq-style divisions (madrasa pack 1a, decision MP-5): the band edges are the template's
+// defaults, to verify against a real Befaq marksheet.
+const DIVISIONS: GradeBand[] = [
+  { minPercent: 80, letter: 'Mumtaz', gradePoint: 4 },
+  { minPercent: 65, letter: 'Jayyid Jiddan', gradePoint: 3 },
+  { minPercent: 50, letter: 'Jayyid', gradePoint: 2 },
+  { minPercent: 33, letter: 'Maqbul', gradePoint: 1 },
+  { minPercent: 0, letter: 'Rasib', gradePoint: 0 },
+];
+
+describe('studentResult: DIVISION mode (Befaq-style results)', () => {
+  const kitab = (full: number, pass: number): ComponentSpec => ({
+    key: 'WRITTEN',
+    kind: 'WRITTEN',
+    fullMarks: full,
+    passMarks: pass,
+  });
+  const subj = (marks: number | 'AB' | null, full = 100, pass = 33) => ({
+    optional: false,
+    result: subjectResult({
+      passRule: 'PER_COMPONENT',
+      components: [kitab(full, pass)],
+      passGroups: [],
+      marks: marks === null ? {} : { WRITTEN: marks === 'AB' ? AB : m(marks) },
+      bands: DIVISIONS,
+      roundingMode: 'NONE',
+    }),
+  });
+  const division = (subjects: ReturnType<typeof subj>[], roundingMode: RoundingMode = 'NONE') =>
+    studentResult({ mode: 'DIVISION', subjects, bands: DIVISIONS, roundingMode });
+
+  it('the division is the band of the percentage of the total; no GPA', () => {
+    expect(division([subj(90), subj(85), subj(80)])).toMatchObject({
+      totalH: h(255),
+      fullMarks: 300,
+      percentH: 8500,
+      passed: true,
+      failedSubjects: 0,
+      letter: 'Mumtaz',
+      gpaH: null,
+      gpaWithoutOptionalH: null,
+      complete: true,
+    });
+    expect(division([subj(70), subj(60)])).toMatchObject({ letter: 'Jayyid Jiddan' });
+    expect(division([subj(50), subj(55)])).toMatchObject({ letter: 'Jayyid' });
+    expect(division([subj(33), subj(40)])).toMatchObject({ letter: 'Maqbul', passed: true });
+  });
+
+  it('band edges compare exactly: 79.99 % is Jayyid Jiddan, 80 % Mumtaz', () => {
+    expect(division([subj(79.99)])).toMatchObject({ letter: 'Jayyid Jiddan' });
+    expect(division([subj(80)])).toMatchObject({ letter: 'Mumtaz' });
+    expect(division([subj(64.5), subj(65.5)])).toMatchObject({ letter: 'Jayyid Jiddan' });
+    // The scheme's rounding applies to the overall percentage as to a subject's.
+    expect(division([subj(79.5)], 'ROUND_HALF_UP')).toMatchObject({ letter: 'Mumtaz' });
+  });
+
+  it('a failed kitab gives Rasib whatever the average (MP-5)', () => {
+    expect(division([subj(100), subj(100), subj(100), subj(32)])).toMatchObject({
+      percentH: 8300,
+      passed: false,
+      failedSubjects: 1,
+      letter: 'Rasib',
+    });
+  });
+
+  it('an absent kitab fails; all absent is still Rasib', () => {
+    expect(division([subj(95), subj('AB')])).toMatchObject({
+      passed: false,
+      failedSubjects: 1,
+      letter: 'Rasib',
+    });
+    expect(division([subj('AB'), subj('AB')])).toMatchObject({ letter: 'Rasib', passed: false });
+  });
+
+  it('a kitab over its pass marks but in the fail band still fails (pass marks set low)', () => {
+    expect(division([subj(20, 100, 20), subj(25, 100, 20)])).toMatchObject({
+      passed: false,
+      failedSubjects: 2,
+      letter: 'Rasib',
+    });
+  });
+
+  it('an incomplete student has no division', () => {
+    expect(division([subj(90), subj(null)])).toMatchObject({
+      complete: false,
+      passed: false,
+      letter: null,
+    });
+  });
+
+  it('mixed full marks: the percentage of the total, not the average of percentages', () => {
+    // 45/50 (90 %) and 60/100 (60 %): 105/150 = 70 % (Jayyid Jiddan); the average would be 75 %.
+    expect(division([subj(45, 50, 17), subj(60)])).toMatchObject({
+      percentH: 7000,
+      letter: 'Jayyid Jiddan',
+    });
+  });
+
+  it('each kitab keeps its own band', () => {
+    expect(subj(81).result).toMatchObject({ letter: 'Mumtaz', passed: true });
+    expect(subj(30).result).toMatchObject({ letter: 'Rasib', passed: false });
+  });
+
+  it('the shown percent is cut, not rounded, so it never shows above its band (review of #47)', () => {
+    // 399.98 of 500 is 79.996%: Jayyid Jiddan, shown as 79.99 (rounding would show 80.00).
+    expect(division([subj(399.98, 500, 165)])).toMatchObject({
+      percentH: 7999,
+      letter: 'Jayyid Jiddan',
+    });
+  });
+
+  it('no subjects: no division', () => {
+    expect(division([])).toMatchObject({ passed: false, letter: null });
+  });
+});
+
+describe('bandLabel: a band shows its name in the UI language, else its letter', () => {
+  const named = [
+    { letter: 'Mumtaz', nameBn: 'মুমতায', nameEn: null, nameAr: 'ممتاز' },
+    { letter: 'Rasib', nameBn: 'রাসিব', nameEn: 'Rasib (fail)', nameAr: null },
+  ];
+  it('uses the name of the locale, falling back to the letter', () => {
+    expect(bandLabel('Mumtaz', named, 'bn')).toBe('মুমতায');
+    expect(bandLabel('Mumtaz', named, 'en')).toBe('Mumtaz');
+    expect(bandLabel('Rasib', named, 'en')).toBe('Rasib (fail)');
+  });
+  it('a GPA letter without names, or an unknown letter, shows as it is; null stays null', () => {
+    expect(bandLabel('A+', [{ letter: 'A+' }], 'bn')).toBe('A+');
+    expect(bandLabel('Z', named, 'bn')).toBe('Z');
+    expect(bandLabel(null, named, 'bn')).toBeNull();
+  });
+});
+
+describe("newExamResultMode: the new-exam form's default", () => {
+  it("graded kinds take the scheme's default mode; class and model tests stay MARKS", () => {
+    expect(newExamResultMode('ANNUAL', 'DIVISION')).toBe('DIVISION');
+    expect(newExamResultMode('HALF_YEARLY', null)).toBe('GPA');
+    expect(newExamResultMode('CLASS_TEST', 'DIVISION')).toBe('MARKS');
+    expect(newExamResultMode('MODEL_TEST', 'GPA')).toBe('MARKS');
+    for (const kind of EXAM_KINDS) {
+      expect(['GPA', 'MARKS']).toContain(newExamResultMode(kind, null));
+    }
   });
 });

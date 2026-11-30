@@ -31,6 +31,8 @@ export const DEMO = {
   // her other sessions), and checks the guardian has no password page. Arpita's father.
   aloTeacher: '01511000002',
   arpitaGuardian: '01911000201',
+  // The demo Qawmi madrasa's owner (madrasa pack 1a): only madrasa.spec signs in as them.
+  madrasaOwner: '01331000001',
   // Platform admin (Jantrik staff, /platform): password + authenticator app; enrols on first login.
   platformAdmin: '01700000001',
 };

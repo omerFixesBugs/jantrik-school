@@ -112,6 +112,14 @@ load its own config file, not on any request path. **No pnpm override** (the own
 wait for a Prisma release that moves to `effect` ≥ 3.22.1, check `pnpm audit` on every Prisma
 upgrade, and remove this entry once the advisory is gone.
 
+## Dashboard: the usual exam months as template data (review of #47, 2026-11-29)
+
+`TYPICAL_EXAMS` (`packages/shared/src/dashboard.ts`, the dashboard timeline's usual half-yearly and
+annual months, read by `principal.tsx`) is keyed by `NCTB_SCHOOL_BN` / `NCTB_SCHOOL_EN` in code. It
+is the one place the institute-type scan (`packages/db/test/institute-type-scan.test.ts`) allows a
+type key (decision MP-31). Move it into template data (a column or small table on
+`institute_types`, read per institute) and drop the allowance.
+
 ## Exams: later work (from step 10)
 
 Agreed in the step 10 plan, not built yet. Rules today: [exams.md](exams.md).
