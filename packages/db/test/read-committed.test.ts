@@ -386,7 +386,9 @@ const ALLOWED = new Set(['packages/db/src/tenancy/isolation.ts', 'packages/db/sr
 const CHOOSES = new RegExp(
   [
     String.raw`isolationLevel`,
-    String.raw`ISOLATION\s+LEVEL`,
+    // The SQL forms (SET TRANSACTION, BEGIN [WORK | TRANSACTION] … ISOLATION LEVEL), not the
+    // words in prose (a message pointing at "The isolation level" in the docs).
+    String.raw`\b(TRANSACTION|BEGIN|WORK)\s+ISOLATION\s+LEVEL`,
     String.raw`SESSION\s+CHARACTERISTICS`,
     // Setting the level or the default (SET, ALTER … SET, set_config, a `-c` option); reading
     // either with current_setting is fine (the fees TrxID guard, the start-up check).
@@ -469,6 +471,7 @@ describe('MD-31: no other code chooses an isolation level', () => {
       'await tx.$executeRaw`\n START\n TRANSACTION`;',
       'await tx.$executeRaw`SET TRANSACTION ISOLATION\n LEVEL SERIALIZABLE`;',
       "await tx.$executeRawUnsafe('COMMIT; BEGIN');",
+      'await tx.$executeRaw`begin work isolation level serializable`;',
     ];
     for (const code of caught) expect(choicesIn(code), code).not.toEqual([]);
     const allowed = [
@@ -476,6 +479,7 @@ describe('MD-31: no other code chooses an isolation level', () => {
       "SELECT current_setting('default_transaction_isolation') AS default_isolation",
       '// a comment may say isolationLevel or BEGIN',
       'this.context.beginTransaction(tx);',
+      "'The login itself may be right; see docs/database.md → Querying → The isolation level.'",
       'await tx.$executeRaw`SET TRANSACTION READ ONLY`;',
     ];
     for (const code of allowed) expect(choicesIn(code), code).toEqual([]);
