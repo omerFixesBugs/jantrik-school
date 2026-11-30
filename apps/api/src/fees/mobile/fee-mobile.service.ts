@@ -241,21 +241,8 @@ export class FeeMobileService {
     trxId: string,
     exceptSubmissionId?: string,
   ) {
-    const tx = this.db.tx;
     await this.trxIds.lockAgainstDonations(method, trxId);
-    const [submission, payment] = await Promise.all([
-      tx.feeMobileSubmission.findFirst({
-        where: {
-          method,
-          trxId,
-          status: { in: ['PENDING', 'VERIFIED'] },
-          ...(exceptSubmissionId ? { id: { not: exceptSubmissionId } } : {}),
-        },
-        select: { id: true },
-      }),
-      tx.feePayment.findFirst({ where: { method, trxId, status: 'ACTIVE' }, select: { id: true } }),
-    ]);
-    if (submission || payment) throw trxIdUsed();
+    if (await this.trxIds.inUse(method, trxId, exceptSubmissionId)) throw trxIdUsed();
   }
 
   private async submit(

@@ -50,12 +50,25 @@ export class FeeTrxIds {
     await lockTrxId(tx, method, trxId);
   }
 
-  /** After `lock`: whether a live fee payment, or a waiting or verified submission, uses it. */
-  async inUse(method: MobileTrxMethod, trxId: string): Promise<boolean> {
+  /**
+   * After `lock`: whether a live fee payment, or a waiting or verified submission (other than
+   * `exceptSubmissionId`, the one being verified), uses it. The fees module's own paths and the
+   * donations module ask the same question.
+   */
+  async inUse(
+    method: MobileTrxMethod,
+    trxId: string,
+    exceptSubmissionId?: string,
+  ): Promise<boolean> {
     const tx = this.db.tx;
     const [submission, payment] = await Promise.all([
       tx.feeMobileSubmission.findFirst({
-        where: { method, trxId, status: { in: ['PENDING', 'VERIFIED'] } },
+        where: {
+          method,
+          trxId,
+          status: { in: ['PENDING', 'VERIFIED'] },
+          ...(exceptSubmissionId ? { id: { not: exceptSubmissionId } } : {}),
+        },
         select: { id: true },
       }),
       tx.feePayment.findFirst({ where: { method, trxId, status: 'ACTIVE' }, select: { id: true } }),
