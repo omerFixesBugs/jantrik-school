@@ -3058,3 +3058,47 @@ confirm:
   a new key: the set of round 1 under `exports:open-tenants` held a different type, so an older
   Redis copy of it is simply ignored), forgotten only if not tracked again meanwhile.
 - **X1-r2-h. At most 65 534 ZIP entries** (65 535 is ZIP64's marker).
+
+## Export: wider secret-name check (day run 30 Nov 2026)
+
+The security review of 30 Nov 2026 found no leak in the export but one should-fix:
+`SECRET_LIKE_COLUMN` (`packages/db/src/exit/tables.ts`), the classification test's check for
+columns that must be excluded or reviewed, missed names such as `key_id`, `code_key_fp`,
+`verify_code`, `recovery_code`, `one_time_code`, `fingerprint`, `digest`, `encrypted_payload`,
+`passwd`, `verify_url`, `download_link`, `ticket` and `challenge`. A new column with such a name
+on a classified table would have been exported with CI green ([exit.md](exit.md) → The table
+classification).
+
+**Decided by the owner on 30 Nov 2026:** this fix (widen the pattern, review
+`device_punches.verify_type` and `fee_heads.one_time_from`, check every excluded column against
+the ZIP's CSV headers, say plainly in exit.md that a new column is exported unless its name trips
+the check or it is `bytea`); **`institute_exports.key_id` is excluded** (a fingerprint of `EXPORT_FILES_KEY`,
+harmless, excluded for consistency with `issued_documents.code_key_fp`); **`issued_documents.verify_code_hash`
+stays excluded**.
+
+Decided alone (day run 30 Nov 2026), for the owner to confirm:
+
+- **XS-a. `key_` anywhere at a word start, not only `key_id`:** `(^|_)key_` also catches
+  `key_fp`, `key_material`, `key_data` or `api_key_id`. On today's schema it adds one match the
+  review did not list: `payment_gateway_accounts.key_version`.
+- **XS-b. `payment_gateway_accounts.key_version` is excluded**, not reviewed: it only says which
+  version of Jantrik's key encrypted the credentials, which are themselves excluded, so it means
+  nothing to the institute (harmless; the same reasoning as `key_id`).
+- **XS-c. `verify…` and `verification…` are flagged, `verified…` is not:** `verified_at`,
+  `is_verified` or `verified_by_id` is a state, not a code, and would only add `reviewed` lines.
+  `device_punches.verify_type` is still flagged and reviewed.
+- **XS-d. A few names beyond the review's list:** `passphrase`, QR content (`qr_code`, `qr_url`,
+  `qr_…`), invitation, confirmation, activation and security codes, `onetime` without the
+  underscore, `uri`, and plural `urls`/`links`. On today's schema none of these adds a match.
+- **XS-e. The reasons for today's plain matches** (reviewed, as the approved fix said):
+  `device_punches.verify_type` (the device's code for how the person was identified: finger,
+  card, face) and `fee_heads.one_time_from` (the date from which a one-time fee is charged to new
+  admissions).
+- **XS-f. The e2e checks byte columns too:** besides every `excludedColumns()` column, every
+  `file` byte column (`admission_application_photos.bytes`) must be missing from its table's CSV
+  header, and the security-relevant exclusions are named in the spec so the list cannot shrink
+  unnoticed.
+- **XS-g. No check of a value's content.** The pattern sees names only; JSON and text columns
+  (audit values, `payment_gateway_events.fields`, `device_commands.payload`) are not inspected.
+  Looked at here: the gateway's fields are a whitelist and the device payloads carry names, so
+  nothing secret today. A later look at JSON keys is left open.
