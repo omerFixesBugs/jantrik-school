@@ -22,8 +22,8 @@ export interface JobRunOptions {
   /**
    * Run even for a closed institute (read-only ARCHIVED, or DELETED): the full export (its job,
    * download and sweep), the move to read-only itself, and log retention (X3: it continues during
-   * the export window). Every other job of a closed institute
-   * is refused (InstituteClosedError): no SMS and no jobs from read-only on (X-N, docs/exit.md).
+   * the export window; it never visits a DELETED one). Every other job of a closed institute is
+   * refused (InstituteClosedError): no SMS and no jobs from read-only on (X-N, docs/exit.md).
    */
   allowClosed?: boolean;
 }
