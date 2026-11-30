@@ -24,6 +24,9 @@ database only through `pnpm db:reset`, which drops it first (README → Resettin
 | Teacher (ustad) | `01331000002` | password or OTP | the madrasa, class teacher of মীযান ক and of the Hifz halaqa                      |
 | Accountant      | `01331000003` | password or OTP | the madrasa's donations (receive, print, closing; no voids or payouts)            |
 | Guardian        | `01831000111` | OTP only        | father of Anas (the madrasa's Hifz halaqa, roll 1)                                |
+| Owner           | `01341000001` | password or OTP | দারুল হুদা আলিয়া মাদ্রাসা (Darul Huda Aliya Madrasa, `aliya-madrasa`)            |
+| Teacher         | `01341000002` | password or OTP | the Aliya madrasa, class teacher of দশম শ্রেণি ক                                  |
+| Guardian        | `01841000101` | OTP only        | mother of Fatema (the Aliya madrasa's দশম শ্রেণি ক, roll 1)                       |
 
 **Setting a password (staff only).** Sign in as any staff account above (with the code or the
 demo password), open the user menu → "পাসওয়ার্ড" / "Password", send the code (it is printed in the
@@ -217,6 +220,30 @@ with para 5 weak; guardians `01831000111`–`01831000115`) and 15 working days o
 amukhta heard by the ustad (`01331000002`, password or OTP); today is left to hear. Sign in as the
 ustad and open হিফয; as Anas's father (`01831000111`, OTP) the child's card shows today's sabaq.
 Only `apps/web/e2e/hifz.spec.ts` signs in as these two.
+
+## The Aliya madrasa (Aliya madrasa support, sign in as `01341000001`)
+
+`aliya-madrasa`, দারুল হুদা আলিয়া মাদ্রাসা (a made-up name), comes from the ALIYA template
+([aliya.md](aliya.md)): classes are শ্রেণি from Ibtedayi to Alim with Arabic names, subjects
+বিষয়, NCTB's GPA. ATTENDANCE and EXAMS are on (no fees demo), and the dashboard shows the Hijri
+date (the type's default). Staff: the owner মাওলানা আব্দুল কাদের (`01341000001`) and the teacher
+শফিকুল ইসলাম (`01341000002`, class teacher of দশম শ্রেণি ক). Sections, student codes
+`DHA-2026-0001` to `0011`, each student's guardian on a phone of their own (`01841000101`–
+`01841000111`, OTP only):
+
+- **দশম শ্রেণি ক** (Dakhil, rolls 1–6): Science ফাতেমা তুজ জোহরা (1), মুহাম্মাদ আরিফুল ইসলাম (2),
+  সুমাইয়া বিনতে হাসান (3), তাওহীদুল ইসলাম (6); Humanities আবু সাঈদ (4), খাদিজা আক্তার (5). The
+  Science students' 4th subjects are recorded: Higher Maths for rolls 1, 3 and 6, Biology for roll
+  2 (who takes Higher Maths as compulsory).
+- **ষষ্ঠ শ্রেণি ক** (3 students) and **আলিম ১ম বর্ষ ক** (2: one Science, one Humanities), no exams.
+
+**Half-yearly exam 2026** (June, দশম শ্রেণি, GPA mode): published. Roll 1 GPA 5.00 (A+, capped with
+the 4th subject); roll 2 4.18 (the 4th subject's bonus; 4.00 without it); roll 3 3.40, with Arabic
+passed only on both papers together (25 + 45 of 200: D); roll 4 3.50 (Humanities); roll 5 0.00 (F:
+Hadith CQ 15 of 70); roll 6 4.00, Higher Maths (the 4th subject) failed and changing nothing. The parts,
+pass marks and grade bands are the template's defaults, to verify against a real Dakhil/Alim
+marksheet. Only
+`apps/web/e2e/aliya.spec.ts` signs in as the owner.
 
 ## Donations (madrasa pack 2a, the madrasa's owner `01331000001` and accountant `01331000003`)
 

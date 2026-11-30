@@ -31,7 +31,10 @@ Nothing Bangladesh-specific is an `if` in code. It lives in rows the institute c
   - Under either rule, being absent in any part fails the subject.
 - **Templates:** the NCTB 6–10 template carries default parts, pass rules and combined marks;
   new institutes get them at provisioning, existing ones with **Fill in NCTB defaults** (fills only
-  subjects that have no parts). The defaults table is in decisions-pending #38.
+  subjects that have no parts). The defaults table is in decisions-pending #38. The Aliya
+  template ([aliya.md](aliya.md)) reuses them for Dakhil 6–10 with NCTB's scheme `BD_GPA_5`, its
+  Islamic subjects CQ 70 + MCQ 30, and Arabic 1st and 2nd paper passed together like English (66
+  of 200); Ibtedayi and Alim have no default parts (to verify against a real Dakhil/Alim marksheet).
 
 ## Exams
 
