@@ -3866,3 +3866,9 @@ confirm**:
 - **SF2 (X3-o changed):** a staff decision on an application is `admission_decision`, kept 7 years;
   the form's entries stay 2. Decisions audited before this change keep `admission_application`
   (not relabelled: no institute is live yet, so only development databases hold any).
+- **Nit 1: a deleted institute is skipped by the functions too,** not only left out of the list:
+  `retention_sms_redact`, `retention_sms_delete` and `retention_audit_delete` return 0 in a
+  `DELETED` institute's context (the job's `allowClosed` skips the runner's check, and an
+  institute could be deleted between the listing and its turn). In that moment the job's check
+  would still count its old rows and log them as left behind: a false alarm, accepted (the purge
+  is not built yet).

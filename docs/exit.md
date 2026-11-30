@@ -477,10 +477,12 @@ owner's rule: **nothing is removed before its period ends.**
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during
   the export window), **never a deleted one** (its tombstone: the purge owns its rows, and a run in
-  the middle of one would change the counts its certificate records). For each, in the institute's own signed context, it calls the database
-  functions in this order, each call its own transaction of at most 5 000 rows, again while a call
-  removes a whole batch: SMS rows, SMS texts, audit entries. A crash loses nothing: the next run
-  takes up where it stopped, and a second run finds nothing to do.
+  the middle of one would change the counts its certificate records; the list leaves it out, and
+  the three functions themselves do nothing in a deleted institute's context, whoever calls them).
+  For each, in the institute's own signed context, it calls the database functions in this order,
+  each call its own transaction of at most 5 000 rows, again while a call removes a whole batch:
+  SMS rows, SMS texts, audit entries. A crash loses nothing: the next run takes up where it
+  stopped, and a second run finds nothing to do.
 - **Nothing is skipped silently.** After the steps the job counts, with the app's own reads, what
   is still more than an hour past a limit in the institute (the count runs in a later transaction
   than the steps; a row that crossed its limit in between goes the next day): unsent SMS texts kept

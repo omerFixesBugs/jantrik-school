@@ -1285,8 +1285,10 @@ past its period once `created_at <= retention_cut(now(), period)`.
     `(tenant_id, created_at)` index, and the new `(tenant_id, entity, created_at)` one, never the
     money entries it keeps.
   - Each raises 42501 without an institute context and 22023 for a `p_max` outside 1-10 000, and
-    names the institute itself (`tenant_id = app_current_tenant_id()`) besides RLS. Oldest first;
-    a call is one batch, the API calls again while a call removes a whole batch.
+    names the institute itself (`tenant_id = app_current_tenant_id()`) besides RLS. Each returns 0
+    and removes nothing when that institute is `DELETED` (its tombstone: the purge owns its rows),
+    whoever calls it (review round 2). Oldest first; a call is one batch, the API calls again while
+    a call removes a whole batch.
   - `retention_institutes()`: every institute's id but the `DELETED` ones (the purge owns a
     tombstone's rows; `jantrik_auth` sees the `tenants` rows, `auth_lookup`), **only outside any
     context** (42501 inside an institute's or a person's);

@@ -14,8 +14,9 @@
 -- calendars' (retention_cut), so at a month's end a row can go a day or so late, never early. The
 -- limits are fixed in the functions below and in jantrik_auth's restrictive policies: no caller can
 -- pass a shorter period. Each function works for the signed institute only (RLS, and its own
--- tenant_id condition), at most p_max rows per call; the API's daily job calls it again, each call
--- its own transaction, until a call does less than p_max (resumable, idempotent).
+-- tenant_id condition) and not at all for a deleted one, at most p_max rows per call; the API's
+-- daily job calls it again, each call its own transaction, until a call does less than p_max
+-- (resumable, idempotent).
 --
 -- jantrik_app gains no DELETE on either log, and loses UPDATE of an SMS's text and times (it keeps
 -- UPDATE of the sending columns): a backdated created_at would otherwise let it have a row removed
@@ -111,6 +112,11 @@ BEGIN
   IF p_max IS NULL OR p_max < 1 OR p_max > 10000 THEN
     RAISE EXCEPTION 'retention: p_max must be 1 to 10000' USING ERRCODE = '22023';
   END IF;
+  -- Nothing for a deleted institute (its tombstone), whatever the caller: the purge (X2b) owns
+  -- its rows, and a run in the middle of one would change the counts its certificate records.
+  IF EXISTS (SELECT 1 FROM public.tenants t WHERE t.id = v_tenant AND t.status = 'DELETED') THEN
+    RETURN 0;
+  END IF;
   UPDATE public.sms_logs s
   SET body = '[text removed after 90 days]', updated_at = now()
   WHERE s.tenant_id = v_tenant
@@ -143,6 +149,11 @@ BEGIN
   END IF;
   IF p_max IS NULL OR p_max < 1 OR p_max > 10000 THEN
     RAISE EXCEPTION 'retention: p_max must be 1 to 10000' USING ERRCODE = '22023';
+  END IF;
+  -- Nothing for a deleted institute (its tombstone), whatever the caller: the purge (X2b) owns
+  -- its rows, and a run in the middle of one would change the counts its certificate records.
+  IF EXISTS (SELECT 1 FROM public.tenants t WHERE t.id = v_tenant AND t.status = 'DELETED') THEN
+    RETURN 0;
   END IF;
   DELETE FROM public.sms_logs s
   WHERE s.tenant_id = v_tenant
@@ -178,6 +189,11 @@ BEGIN
   END IF;
   IF p_max IS NULL OR p_max < 1 OR p_max > 10000 THEN
     RAISE EXCEPTION 'retention: p_max must be 1 to 10000' USING ERRCODE = '22023';
+  END IF;
+  -- Nothing for a deleted institute (its tombstone), whatever the caller: the purge (X2b) owns
+  -- its rows, and a run in the middle of one would change the counts its certificate records.
+  IF EXISTS (SELECT 1 FROM public.tenants t WHERE t.id = v_tenant AND t.status = 'DELETED') THEN
+    RETURN 0;
   END IF;
   DELETE FROM public.audit_logs a
   WHERE a.tenant_id = v_tenant
