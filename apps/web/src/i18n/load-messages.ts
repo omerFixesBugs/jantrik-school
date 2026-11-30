@@ -33,6 +33,9 @@ const DOCUMENT_AREAS = ['common', 'home', 'id-cards', 'print'] as const;
 /** The Hifz tracker (madrasa pack 1b) likewise: messages/hifz/<area>.<locale>.json, into `hifz`. */
 const HIFZ_AREAS = ['hifz'] as const;
 
+/** Donations (madrasa pack 2a) likewise: messages/donations/<area>.<locale>.json, into `donations`. */
+const DONATION_AREAS = ['donations'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -87,6 +90,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/hifz/${area}.${locale}.json`)).default,
     ),
   );
+  const donations = await Promise.all(
+    DONATION_AREAS.map(
+      async (area) => (await import(`../../messages/donations/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -99,5 +107,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     notices: Object.assign({}, ...notices),
     documents: Object.assign({}, ...documents),
     hifz: Object.assign({}, ...hifz),
+    donations: Object.assign({}, ...donations),
   };
 }

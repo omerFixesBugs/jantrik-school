@@ -2542,3 +2542,86 @@ Decided alone (night run 29 Nov 2026), for the owner to confirm:
 - **The package scripts stay raw** (`pnpm --filter @jantrik/db db:seed`): the e2e setup calls it
   after `pnpm build`. CI's backup job calls the root `pnpm db:seed`, so it now runs the prepare
   step too (a few seconds).
+
+## Madrasa pack, phase 2: donations and boarding (night run 2026-11-29)
+
+The plan is [plans/sprint-2-madrasa-phase-2.md](plans/sprint-2-madrasa-phase-2.md) (PR 2a builds
+donations; 2b, boarding, follows after the reviews). Money: Tier C, only the owner merges. **Each
+decision below is decided alone (night run 29 Nov 2026), for the owner to confirm.** The plan's
+table gives the reasons.
+
+**Donations (2a):**
+
+- **MD-1.** A module key `DONATIONS`, switched on by the platform (HIFZ's pattern); no backfill.
+- **MD-2.** Free until the S3 billing change (`UNPRICED_MODULES`; no price column, no invoice line).
+- **MD-3.** Fund kinds: ZAKAT, LILLAH, SADAQAH, GENERAL, CONSTRUCTION, HIDES, OTHER.
+- **MD-4.** ZAKAT and LILLAH are always restricted (a CHECK); any other fund may be made
+  restricted; a restriction is never lifted, by anyone (a trigger, also for the owner role).
+- **MD-5.** The usual funds: যাকাত তহবিল (Z), লিল্লাহ তহবিল (L), সাধারণ দান (G), made by one
+  button when missing; other funds (Qurbani hides, construction) are added by the institute.
+- **MD-6.** A receipt prefix per fund (1–4 capital letters), unique per institute, never changed.
+- **MD-7.** Receipt numbers per fund and calendar year (`Z-2026-000012`), gap-free.
+- **MD-8.** Donors stand alone (name, optional phone, address, note), never deleted; anonymous
+  donations have no donor.
+- **MD-9.** Receipts show the donor's name, never the phone; accountants see donor phones masked
+  and search only by a whole number.
+- **MD-10.** No back-dating: entries are dated the day they are recorded.
+- **MD-11.** No donor SMS in 2a.
+- **MD-12.** A restricted fund's disbursement needs a beneficiary (a student or a typed name).
+- **MD-13.** No fund ever goes below zero (disbursements, transfers out, voids of donations and of
+  transfers in); a bounced donation already spent is covered first by a transfer into the fund.
+- **MD-14.** Transfers may be voided; into a restricted fund only while it stays at or above zero.
+- **MD-15.** Roles: OWNER/ADMIN set up, edit donors, void, disburse, transfer; ACCOUNTANT records
+  donations, creates donors, prints, reads reports; TEACHER and GUARDIAN have no route.
+- **MD-16.** The donations closing is its own report; the fees closing is unchanged.
+- **MD-17.** A bKash/Nagad TrxID counts once among live donations; other references may repeat.
+- **MD-18.** Deactivated funds take no new entry; their balance and statement stay visible.
+- **MD-19.** No voucher numbers for disbursements in 2a.
+- **MD-20.** Paying a poor student's fees from a fund stays manual (a concession plus a
+  disbursement); in-kind gifts are recorded when sold.
+- **MD-21.** The demo madrasa gets DONATIONS, an accountant (`01331000003`) and a month of entries.
+- **MD-22.** One balance definition, the SQL function `donation_fund_balance`, for the triggers and
+  every API figure.
+- **MD-23.** Statements by date range; the opening balance is everything live before `from`.
+- **MD-24.** The plan and the build in one run, as the owner's brief asks (CLAUDE.md wants approval
+  first): the PR stays a draft and only the owner merges (Tier C).
+
+**After money review round 1 of #54** (each decided alone, night run 29 Nov 2026, for the owner
+to confirm):
+
+- **MD-23 (changed). Statements count a void on the day it is made:** a voided entry stays on its own day and counts there, and its void is a reversal line on the day of the void (as the daily closing), so a day once closed never changes and never shows a fund below zero. The opening balance is everything dated before `from` less the voids made before it. Was: voids not counted at all, which could show an earlier day below zero.
+- **MD-25. Accountants see a donor's name and masked phone only:** no address and no note (a home address, "do not publish my name"); OWNER/ADMIN see them.
+- **MD-26. A bKash/Nagad TrxID the fees module counts refuses the donation:** checked through the fees module's `FeeTrxIds` under its own per-TrxID lock (a live fee payment, or a waiting or verified submission); donation TrxIDs take the fees form (6–20 letters and digits). **The reverse direction is not built:** the fees module does not yet refuse a TrxID a live donation uses (it would change existing fee money code: submissions, verification, recording). For the owner to decide; noted in backlog.md.
+- **MD-27. The fund lock is a write:** every lock of a fund row (service and triggers) updates the row (`updated_at = updated_at`), so a transaction at REPEATABLE READ or SERIALIZABLE fails to serialize (409 `BUSY`, retry) instead of reading an old balance. Transactions are not refused for running at REPEATABLE READ.
+- **MD-28. Bounded reads:** a statement covers at most 366 days; the day's donations come in pages of at most 100 (50 by default).
+- **MD-29. Idempotency compares everything:** a retry is answered from the saved entry only when every field and the person (collector or recorder) match; a new donor matches only the donor that request created (its audit row records it). Otherwise 422 `IDEMPOTENCY_MISMATCH`.
+- **MD-30. The database also refuses:** an entry into or out of a closed fund, a donation receipt number not just issued by its counter in the same transaction, and a name made only of invisible characters or punctuation (every format character but Bangla's joiners). It does not check "today" (the e2e suite runs on a fixed day only the API knows): docs/donations.md lists the rules only the service keeps.
+
+**After money review round 2 of #54** (each decided alone, night run 29 Nov 2026, for the owner
+to confirm; MD-31 is a proposal, not done):
+
+- **MD-31. Pin request transactions to READ COMMITTED (not done; for the owner):** pin request transactions to READ COMMITTED in withContext (`prisma.$transaction(fn, { isolationLevel: 'ReadCommitted' })`). This closes the lock-then-read class for fees and donations, but touches the request context, which is Tier C. Not done; owner to decide. Meanwhile the fees TrxID check (`FeeTrxIds`) refuses to run outside READ COMMITTED (409 `TRANSACTION_ISOLATION`), and every fund lock is a write (MD-27).
+- **MD-30 (changed). What the database refuses, after round 2:** also blank-looking letters (the Hangul fillers U+115F, U+1160, U+3164, U+FFA0 and the blank Braille pattern U+2800) and every format character outside the BMP (tag characters and the others); a counter that does not start at receipt 1 or moves by anything but one; and the receipt check uses the counter's `issued_xact` (the top-level transaction), so a released savepoint is fine. The API now requires a letter or a decimal digit (`\p{L}`, `\p{Nd}`) in a name, as the database refuses a name like "½".
+- **MD-28 (changed). Bounded reads, on screen too:** the statement's date fields never allow more than 366 days or a day after today (`statementBounds`); a refused period is shown under the fields, which stay; the day's donations list says "x–y of N" and pages.
+- **MD-32. Ids in lower case:** the donation request schemas and route ids lower-case UUIDs (as the database returns them), so a retry with upper-case ids is a replay.
+
+**Boarding (2b, planned, not built yet):**
+
+- **MB-1.** Boarding is built although CLAUDE.md puts hostel outside the MVP, because the owner
+  asked for it; kept light (seats, meal plans, monthly charges, meal absences).
+- **MB-2.** A module key `BOARDING`, free until the S3 billing change.
+- **MB-3.** One live seat per student; a room change ends one allotment and starts the next.
+- **MB-4.** Overlap and capacity by triggers under the room's row lock (no new extension).
+- **MB-5.** Meal plans as data (breakfast, lunch, dinner, sehri, iftar); one live membership.
+- **MB-6.** Rooms: capacity, optional building and floor; no gender column in 2b.
+- **MB-7.** Ending a seat cancels later untouched boarding dues through the fees service; an end
+  over a due with a live payment is refused (409).
+- **MB-8.** No proration: the full month when the seat is held on the due date.
+- **MB-9.** Boarding amounts per class level, as every fee head.
+- **MB-10.** Meal absences are for counts only; a mistaken one may be deleted.
+- **MB-11.** Lillah boarding = a FREE_FULL concession plus a lillah disbursement; nothing automatic.
+- **MB-12.** A fee head's audience never changes once created.
+- **MB-13.** No superintendent role: OWNER/ADMIN manage boarding; ACCOUNTANT reads.
+- **MB-14.** Audiences (BOARDERS, MEAL_PLAN) are MONTHLY heads only.
+- **MB-15.** BOARDING off → no boarding dues are generated; generated ones stay.
+- **MB-16.** The kitchen count = plan members with a seat that day, minus absences.

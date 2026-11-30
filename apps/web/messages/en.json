@@ -108,7 +108,8 @@
     "setup": "Institute setup",
     "staff": "Staff",
     "documents": "Documents",
-    "hifz": "Hifz"
+    "hifz": "Hifz",
+    "donations": "Donations"
   },
   "dashboard": {
     "subtitle": "Today at {institute}, at a glance.",
@@ -1284,7 +1285,8 @@
       "ATTENDANCE": "Attendance",
       "FEES": "Fees",
       "EXAMS": "Exams",
-      "HIFZ": "Hifz"
+      "HIFZ": "Hifz",
+      "DONATIONS": "Donations"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",
@@ -1403,7 +1405,7 @@
     "overdueBadge": "Overdue {amount}",
     "segmentsCost": "{count} segments; sent so far: {cost}",
     "freeForNow": "Free for now: never on an invoice",
-    "unpricedHint": "The Hifz module is free for now: it has no price yet, so it is never on an invoice."
+    "unpricedHint": "Some chosen modules (Hifz, Donations) are free for now: they have no price yet, so they are never on an invoice."
   },
   "platformBilling": {
     "title": "Billing",

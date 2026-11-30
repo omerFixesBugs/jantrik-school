@@ -47,6 +47,7 @@ describe('provisionTenant copies the institute type template', () => {
     expect(modules.map((m) => m.moduleKey).sort()).toEqual([
       'ATTENDANCE',
       'CORE',
+      'DONATIONS',
       'EXAMS',
       'FEES',
       'HIFZ',

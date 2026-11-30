@@ -384,4 +384,36 @@ describe('platform institute functions', () => {
       asPlatform((tx) => tx.$executeRaw`SELECT platform_set_limits(${t.id}::uuid, 0, NULL, NULL)`),
     ).rejects.toThrow(/tenant_subscriptions_student_limit/);
   });
+
+  it('DONATIONS (madrasa pack 2a): switched on for an institute made before it, which has no row', async () => {
+    const t = await createTenant(app);
+    // An institute provisioned before DONATIONS existed has no DONATIONS row (no backfill): remove
+    // the row provisioning now writes, as the owner role in the institute's context.
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'DONATIONS' } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    expect(await setModule('DONATIONS', false)).toBe(false);
+    expect(await setModule('DONATIONS', true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'DONATIONS' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    expect(await setModule('DONATIONS', false)).toBe(true);
+    // A name the module_key type does not have is refused as a bad module, never a cast error.
+    await expect(setModule('NO_SUCH_MODULE', true)).rejects.toThrow(/PLATFORM_BAD_MODULE/);
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(logs.map((l) => [l.action, l.entityId])).toEqual([
+      ['INSTITUTE_MODULE_ON', 'DONATIONS'],
+      ['INSTITUTE_MODULE_OFF', 'DONATIONS'],
+    ]);
+  });
 });

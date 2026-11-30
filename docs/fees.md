@@ -7,6 +7,9 @@ request and response shapes: [`fees-api.ts`](../packages/shared/src/fees-api.ts)
 [`/children/[id]/fees`](<../apps/web/src/app/(app)/children>) for guardians. Tables, RLS and
 grants: [database.md](database.md) → Fees.
 
+Donations (lillah, zakat and other funds) are **not fees**: they come from anyone, not a
+student, and live in their own module and tables ([donations.md](donations.md)).
+
 Money is integer paisa everywhere. Dates are calendar dates in the tenant's timezone; "today"
 always comes from the server. The bKash gateway (tokenized checkout) is not built yet: see
 [backlog.md](backlog.md).

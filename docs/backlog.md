@@ -101,6 +101,24 @@ Adding a key touches:
 - `tenant_modules` rows for existing institutes. A migration cannot backfill them: forced RLS hides
   tenant rows from the owner role, and `provisioning_only` blocks the app. Use a platform function.
 
+**DONATIONS** (madrasa pack 2a, decision MD-2) already has its key and its platform switch, and is
+free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here
+(`UNPRICED_MODULES` in `packages/shared/src/platform.ts` then loses it).
+
+## Fees: refuse a bKash/Nagad TrxID a live donation uses (MD-26, for the owner)
+
+A donation is refused when the fees module already counts its TrxID (madrasa pack 2a, money
+review round 1 of #54). The reverse is not built: a guardian's or staff bKash/Nagad submission,
+its verification and a recorded fee payment do not check donations. The donations module would
+expose a `DonationTrxIds` service (as fees' `FeeTrxIds`), and the fees paths that already take
+`lockTrxId` would ask it under that lock. Touches existing fee money code (submissions,
+verification, recording), so it waits for the owner's decision and its own money review.
+
+When it is allowed, also make the fees module use its own `FeeTrxIds.inUse` in
+`FeeMobileService.assertTrxFree` (the two hold the same "TrxID in use" query today; review round 2
+of #54 asked not to change fee money code yet), and consider pinning request transactions to READ
+COMMITTED (MD-31).
+
 ## Test suite: unique phone numbers for test users (owner's note, 2026-11-15)
 
 The API e2e tests give each new test user `randomPhone()`, a random number out of 10⁸. A full run
