@@ -3875,3 +3875,9 @@ confirm**:
   would still count its old rows and log them as left behind: a false alarm, accepted (the purge
   is not built yet).
 - **Nit 2 (docs):** X3-d no longer lists promotions under two years.
+- **Nit 3:** folded into X3-h (MF1): the two calendars' cut-offs differ by up to 3 days, not "at
+  most a day".
+- **Nit 5 (legal docs):** the SMS log's row in the privacy policy (its 90 days and 13 months) and
+  in the custody agreement's Annex C now carry "[to verify with the lawyer]", as README question 6
+  asks the lawyer about them. Both audit rows also name admission decisions and the device ID
+  changes (SF1, SF2).
