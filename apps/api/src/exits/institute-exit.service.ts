@@ -25,6 +25,7 @@ const FORGET =
   "if redis.call('zscore', KEYS[1], ARGV[1]) == ARGV[2] then return redis.call('zrem', KEYS[1], ARGV[1]) else return 0 end";
 
 const isoDate = (d: Date): IsoDate => d.toISOString().slice(0, 10) as IsoDate;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * The move of an institute to read-only (ARCHIVED) on its exit's access_ends_on (docs/exit.md →
@@ -66,6 +67,11 @@ export class InstituteExitService {
     for (let i = 0; i < listed.length; i += 2) {
       const tenantId = listed[i]!;
       const score = listed[i + 1]!;
+      // Only institute ids are ever listed; anything else is dropped, never queried.
+      if (!UUID.test(tenantId)) {
+        await this.redis.eval(FORGET, 1, EXITS_OPEN_KEY, tenantId, score);
+        continue;
+      }
       try {
         const state = await this.archiveIfDue(tenantId);
         if (state === 'ARCHIVED') moved++;
