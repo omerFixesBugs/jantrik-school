@@ -188,9 +188,9 @@ REVOKE ALL ON FUNCTION retention_audit_delete(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION retention_audit_delete(integer) TO jantrik_app;
 ALTER FUNCTION retention_audit_delete(integer) OWNER TO jantrik_auth;
 
--- The institutes the daily job visits: every institute's id, nothing else (jantrik_auth already
--- sees the tenants rows, auth_lookup). Only outside any context; the job lists them first, then
--- signs each in turn. Not a barrier against a request: SQL in a request may set its own context
+-- The institutes the daily job visits: every institute's id but the deleted ones, nothing else
+-- (jantrik_auth already sees the tenants rows, auth_lookup). Only outside any context; the job
+-- lists them first, then signs each in turn. Not a barrier against a request: SQL in a request may set its own context
 -- to the empty one first, so an SQL injection in any request could list the ids. Accepted: ids
 -- only (auth_resolve_tenant already turns any slug into its id).
 CREATE FUNCTION retention_institutes() RETURNS TABLE (institute_id uuid)
@@ -202,7 +202,9 @@ BEGIN
      OR (SELECT public.app_current_user_id()) IS NOT NULL THEN
     RAISE EXCEPTION 'retention_institutes: runs outside any context' USING ERRCODE = '42501';
   END IF;
-  RETURN QUERY SELECT t.id FROM public.tenants t ORDER BY t.id;
+  -- Not a deleted institute (its tombstone): the purge (X2b) owns its rows, and a retention run
+  -- in the middle of one would change the counts its certificate records.
+  RETURN QUERY SELECT t.id FROM public.tenants t WHERE t.status <> 'DELETED' ORDER BY t.id;
 END
 $$;
 REVOKE ALL ON FUNCTION retention_institutes() FROM PUBLIC;
