@@ -609,3 +609,61 @@ describe("newExamResultMode: the new-exam form's default", () => {
     }
   });
 });
+
+// Review of #66 (day run 30 Nov 2026): a subject whose parts were never set has full marks 0, and
+// "at least min% of 0 marks" held for every band, so it graded A+ (5.0) and passed.
+describe('a subject without marks parts is never graded', () => {
+  const noParts = (bands: GradeBand[] | null, roundingMode: RoundingMode = 'NONE') =>
+    subjectResult({
+      passRule: 'PER_COMPONENT',
+      components: [],
+      passGroups: [],
+      marks: {},
+      bands,
+      roundingMode,
+    });
+
+  it.each<RoundingMode>(['NONE', 'ROUND_HALF_UP', 'CEIL'])(
+    'is incomplete: no letter, no point, not passed (%s)',
+    (mode) => {
+      expect(noParts(GPA5, mode)).toEqual({
+        status: 'INCOMPLETE',
+        obtainedH: 0,
+        fullMarks: 0,
+        passed: false,
+        failedComponents: [],
+        failedKinds: [],
+        letter: null,
+        gradePoint: null,
+      });
+    },
+  );
+
+  it('is not passed in MARKS mode either', () => {
+    expect(noParts(null)).toMatchObject({ status: 'INCOMPLETE', passed: false, letter: null });
+  });
+
+  it('counts like a missing subject: no GPA, no pass, no division for the student', () => {
+    const none = { optional: false, result: noParts(GPA5) };
+    expect(
+      studentResult({ mode: 'GPA', subjects: [graded('A+'), none], bands: GPA5, rules: NCTB }),
+    ).toMatchObject({ complete: false, passed: false, gpaH: null, letter: null });
+    expect(
+      studentResult({ mode: 'MARKS', subjects: [{ optional: false, result: noParts(null) }] }),
+    ).toMatchObject({ complete: false, passed: false });
+    expect(
+      studentResult({
+        mode: 'DIVISION',
+        subjects: [{ optional: false, result: noParts(DIVISIONS) }],
+        bands: DIVISIONS,
+        roundingMode: 'NONE',
+      }),
+    ).toMatchObject({ complete: false, passed: false, letter: null });
+  });
+
+  it('marks out of no full marks are never graded, whatever the rounding', () => {
+    for (const mode of ['NONE', 'ROUND_HALF_UP', 'CEIL'] as const) {
+      expect(() => gradeForMarks(0, 0, GPA5, mode)).toThrow(RangeError);
+    }
+  });
+});
