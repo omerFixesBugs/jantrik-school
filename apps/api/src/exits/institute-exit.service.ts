@@ -4,6 +4,7 @@ import { ModuleRef } from '@nestjs/core';
 import { todayAt, type IsoDate } from '@jantrik/shared';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
+import { ClsService } from 'nestjs-cls';
 import { AuditService } from '../audit/audit.module.js';
 import { ACCESS_TOKEN_TTL_SEC } from '../auth/token.service.js';
 import { Clock } from '../common/clock.js';
@@ -60,6 +61,7 @@ export class InstituteExitService {
     private readonly moduleRef: ModuleRef,
     @Inject(REDIS) private readonly redis: Redis,
     @InjectQueue(EXITS_QUEUE) private readonly exitsQueue: Queue,
+    private readonly cls: ClsService,
   ) {}
 
   /** Lists the institute for the daily sweep (before its exit is stored: a lost list is healed
@@ -114,9 +116,12 @@ export class InstituteExitService {
   async archiveIfDue(instituteId: string): Promise<ExitMove> {
     // The canonical (lower-case) id: jobs name their institute so (ParseUUIDPipe takes either).
     const tenantId = instituteId.toLowerCase();
-    const result = await this.jobs.run(tenantId, () => this.moveInTransaction(tenantId), {
-      allowClosed: true,
-    });
+    // A request context of its own: made inside a person's request (a switch of institute), the
+    // move would otherwise inherit their principal, so its audit entries would name them and the
+    // institute they have selected (review round 2, nit 1). The move has no actor.
+    const result = await this.cls.run({ ifNested: 'override' }, () =>
+      this.jobs.run(tenantId, () => this.moveInTransaction(tenantId), { allowClosed: true }),
+    );
     if (typeof result === 'string') return result;
     await this.afterMove(tenantId, result);
     return 'ARCHIVED';

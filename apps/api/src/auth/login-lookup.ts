@@ -118,18 +118,22 @@ function hadOtherMembership(rows: MembershipRow[], tenantId: string): boolean {
  * The person's institutes with an exit not yet read-only (auth_my_pending_exits): the sign-in and
  * the refresh make those whose access has ended read-only first (InstituteExitService.settle).
  */
-export async function listPendingExits(
+export function listPendingExits(
   prisma: PrismaClient,
   userId: string,
 ): Promise<{ tenantId: string; accessEndsOn: IsoDate; timezone: string }[]> {
-  const rows = await withContext(
-    prisma,
-    { userId },
-    (tx) =>
-      tx.$queryRaw<{ tenant_id: string; access_ends_on: Date; timezone: string }[]>`
-      SELECT tenant_id::text AS tenant_id, access_ends_on, timezone
-      FROM public.auth_my_pending_exits()`,
-  );
+  return withContext(prisma, { userId }, (tx) => pendingExits(tx));
+}
+
+/** `listPendingExits` in the person's signed context already open (a request transaction). */
+export async function pendingExits(
+  query: Pick<PrismaClient, '$queryRaw'>,
+): Promise<{ tenantId: string; accessEndsOn: IsoDate; timezone: string }[]> {
+  const rows = await query.$queryRaw<
+    { tenant_id: string; access_ends_on: Date; timezone: string }[]
+  >`
+    SELECT tenant_id::text AS tenant_id, access_ends_on, timezone
+    FROM public.auth_my_pending_exits()`;
   return rows.map((r) => ({
     tenantId: r.tenant_id,
     accessEndsOn: r.access_ends_on.toISOString().slice(0, 10) as IsoDate,

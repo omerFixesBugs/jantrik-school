@@ -21,6 +21,7 @@ import {
   listMemberships,
   listMembershipsFor,
   listPendingExits,
+  pendingExits,
   type LoginUser,
 } from './login-lookup.js';
 import { LoginPrismaService } from './login-prisma.service.js';
@@ -50,8 +51,9 @@ export class AuthService {
   ) {}
 
   /**
-   * The person's institutes whose exit's access has ended become read-only before a sign-in or a
-   * refresh is answered (docs/exit.md → Read-only): the daily sweep may be late, a sign-in never.
+   * The person's institutes whose exit's access has ended become read-only before a sign-in, a
+   * refresh or a switch of institute is answered (docs/exit.md → Read-only): the daily sweep may
+   * be late, a sign-in never.
    * Staff and guardians of such an institute are then refused; its owners get it read-only.
    */
   private async settleExits(userId: string): Promise<void> {
@@ -288,6 +290,11 @@ export class AuthService {
   }
 
   async switchTenant(principal: Principal, tenantId: string) {
+    // As a sign-in: the person's institutes whose access has ended become read-only first, so a
+    // session with none selected cannot switch into one and get a fresh token (review round 2,
+    // nit 1). Read in this request's transaction; the move commits on its own, then the list
+    // below sees it (READ COMMITTED).
+    await this.exits.settle(await pendingExits(this.db.tx));
     const membership = (await listMemberships(this.db.tx)).find(
       (m) => m.tenant.id === tenantId && m.selectable,
     );
