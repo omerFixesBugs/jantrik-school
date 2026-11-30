@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import type { Env } from '../config/env.js';
+import { ExitsModule } from '../exits/exits.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { LoginPrismaService } from './login-prisma.service.js';
@@ -14,6 +15,7 @@ import { TokenService } from './token.service.js';
 
 @Module({
   imports: [
+    ExitsModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({

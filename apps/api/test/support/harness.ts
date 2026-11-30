@@ -30,6 +30,7 @@ import { DevicesModule } from '../../src/devices/devices.module.js';
 import { DocumentCodes } from '../../src/documents/document-codes.js';
 import { DonationsModule } from '../../src/donations/donations.module.js';
 import { ExamsModule } from '../../src/exams/exams.module.js';
+import { EXIT_SWEEP_JOB, EXITS_QUEUE } from '../../src/exits/exit-queues.js';
 import { EXPORT_SWEEP_JOB, EXPORTS_QUEUE } from '../../src/exports/export-files.js';
 import { FeesModule } from '../../src/fees/fees.module.js';
 import { REDIS } from '../../src/redis/redis.constants.js';
@@ -105,6 +106,8 @@ export async function createHarness(
   await paymentsQueue.removeJobScheduler(PAYMENTS_SWEEP_JOB);
   // Nor the exports' daily sweep (tests call InstituteExportProcessor.sweep).
   await app.get<Queue>(getQueueToken(EXPORTS_QUEUE)).removeJobScheduler(EXPORT_SWEEP_JOB);
+  // Nor the exits' (tests call InstituteExitService.sweep).
+  await app.get<Queue>(getQueueToken(EXITS_QUEUE)).removeJobScheduler(EXIT_SWEEP_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,

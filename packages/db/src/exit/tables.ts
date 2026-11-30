@@ -379,6 +379,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── Jantrik's own ──
   tenants: jantrik,
+  // Institute exit X2a: the exit itself (dates, who, why, the certificate): Jantrik's record, kept
+  // with the tombstone after the purge (docs/exit.md → The exit lifecycle).
+  tenant_exits: jantrik,
   institute_types: jantrik,
   template_labels: jantrik,
   template_class_levels: jantrik,

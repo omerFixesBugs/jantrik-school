@@ -112,12 +112,17 @@ export class InstituteExportProcessor
 
   /** One export, start to finish (also called directly by tests). */
   async run({ tenantId, exportId }: ExportJobData): Promise<void> {
-    const claim = await this.jobs.run(tenantId, () => this.exports.claim(exportId));
+    const claim = await this.jobs.run(tenantId, () => this.exports.claim(exportId), {
+      allowClosed: true,
+    });
     if (!claim) return;
     const opts = claim.requestedById ? { actorUserId: claim.requestedById } : {};
     // Only while this run's claim holds: never another worker's run.
     const fail = (code: string) =>
-      this.jobs.run(tenantId, () => this.exports.fail(exportId, code, claim.startedAt), opts);
+      this.jobs.run(tenantId, () => this.exports.fail(exportId, code, claim.startedAt), {
+        ...opts,
+        allowClosed: true,
+      });
     if (claim.requestedById) {
       const roles = await this.access.getRoles(tenantId, claim.requestedById);
       if (!roles.includes('OWNER')) return void (await fail('ACTOR_NOT_OWNER'));
@@ -169,7 +174,7 @@ export class InstituteExportProcessor
             requestedBy: claim.byPlatform ? 'PLATFORM' : 'OWNER',
           });
         },
-        { snapshot: true, timeoutMs: EXPORT_TX_TIMEOUT_MS },
+        { allowClosed: true, snapshot: true, timeoutMs: EXPORT_TX_TIMEOUT_MS },
       );
       const facts = await zip.finish();
       const superseded = await this.jobs.run(
@@ -187,7 +192,7 @@ export class InstituteExportProcessor
             // Under the export's lock, only while this run's claim holds.
             () => rename(part, this.files.filePath(tenantId, exportId)),
           ),
-        opts,
+        { ...opts, allowClosed: true },
       );
       if (superseded === null) {
         this.logger.warn(`Export ${exportId}: the run lost its claim; its file is not kept`);
@@ -228,7 +233,9 @@ export class InstituteExportProcessor
     for (const tenantId of tenants) {
       try {
         const onDisk = await this.files.exportsOf(tenantId);
-        const plan = await this.jobs.run(tenantId, () => this.exports.sweepPlan(onDisk));
+        const plan = await this.jobs.run(tenantId, () => this.exports.sweepPlan(onDisk), {
+          allowClosed: true,
+        });
         for (const id of plan.due) {
           try {
             await this.files.remove(tenantId, id);
@@ -240,7 +247,7 @@ export class InstituteExportProcessor
             continue;
           }
           deleted++;
-          await this.jobs.run(tenantId, () => this.exports.markExpired(id));
+          await this.jobs.run(tenantId, () => this.exports.markExpired(id), { allowClosed: true });
         }
         for (const id of plan.orphans) {
           await this.files.remove(tenantId, id).then(

@@ -52,6 +52,7 @@ import { OnlinePaymentsController } from './review.controller.js';
 import { ReviewService } from './review.service.js';
 import { SettleService } from './settle.service.js';
 import { SslcommerzProvider } from './sslcommerz/sslcommerz.provider.js';
+import { isInstituteClosed } from '../tenancy/tenant-job-runner.service.js';
 
 class SslcommerzCredentialsDto extends zodDto(sslcommerzCredentialsSchema) {}
 
@@ -140,6 +141,9 @@ export class PaymentsProcessor extends WorkerHost {
           break;
       }
     } catch (error) {
+      // A read-only institute (its exit, docs/exit.md): refused, never retried. Its steps stay
+      // listed (they run again if the exit is cancelled).
+      if (isInstituteClosed(error)) throw error;
       this.logger.error(`Payments job ${job.name} failed: ${(error as Error).name}`);
       if (job.name === CONFIRM_JOB) {
         // Retried with a fixed code only (never the error itself: it could carry an answer).

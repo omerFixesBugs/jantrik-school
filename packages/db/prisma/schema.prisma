@@ -31,7 +31,11 @@ enum TenantStatus {
   TRIAL
   ACTIVE
   SUSPENDED
+  /// Read-only, from an exit's `access_ends_on` (docs/exit.md → The exit lifecycle): only the
+  /// OWNER signs in, to read and export; no jobs run.
   ARCHIVED
+  /// The exit's purge has run: the row is a tombstone (X2b). Nothing sets it yet.
+  DELETED
 
   @@map("tenant_status")
 }
@@ -254,6 +258,9 @@ enum SessionRevokeReason {
   ADMIN
   /// The person set a new password: their other sessions end.
   PASSWORD_CHANGED
+  /// The institute the session was in became read-only (an exit, docs/exit.md): everyone but its
+  /// owners is signed out of it.
+  INSTITUTE_ARCHIVED
 
   @@map("session_revoke_reason")
 }
@@ -826,6 +833,7 @@ model Tenant {
   mealAbsences       MealAbsence[]
 
   instituteExports InstituteExport[]
+  exits            TenantExit[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -2194,8 +2202,55 @@ model PlatformAdmin {
   payments         PlatformPayment[]
   settingsEdits    PlatformSettings[]
   exportsRequested InstituteExport[]
+  exitsRequested   TenantExit[]      @relation("TenantExitRequestedBy")
+  exitsCancelled   TenantExit[]      @relation("TenantExitCancelledBy")
+  exitsDeleted     TenantExit[]      @relation("TenantExitDeletedBy")
 
   @@map("platform_admins")
+}
+
+/// An institute's exit (docs/exit.md → The exit lifecycle; plan: institute-exit-export-delete.md):
+/// one row per exit, recorded by a platform admin with the slug typed and a reason. A platform
+/// table: Jantrik's, not a tenant table (no `tenant_id`, no RLS; grants only), kept with the
+/// tombstone after the purge. At most one exit per institute that is not cancelled.
+model TenantExit {
+  id                    String        @id @default(uuid(7)) @db.Uuid
+  /// The institute leaving (not `tenant_id`: this is not a tenant table, like
+  /// platform_audit_logs.target_tenant_id).
+  instituteId           String        @map("institute_id") @db.Uuid
+  requestedAt           DateTime      @default(now()) @map("requested_at") @db.Timestamptz(3)
+  requestedById         String        @map("requested_by") @db.Uuid
+  reason                String
+  /// From this day the institute is read-only (ARCHIVED): only its owners sign in.
+  accessEndsOn          DateTime      @map("access_ends_on") @db.Date
+  /// The owners may export until this day (at least 30 days after access ends, X-L).
+  exportUntil           DateTime      @map("export_until") @db.Date
+  /// The purge may run only after this day (X2b), never by itself (X-F).
+  deleteAfter           DateTime      @map("delete_after") @db.Date
+  /// When the institute became read-only, and what it was before (restored on cancel).
+  archivedAt            DateTime?     @map("archived_at") @db.Timestamptz(3)
+  previousStatus        TenantStatus? @map("previous_status")
+  previousSuspendedFrom TenantStatus? @map("previous_suspended_from")
+  previousSuspendedAt   DateTime?     @map("previous_suspended_at") @db.Timestamptz(3)
+  cancelledAt           DateTime?     @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById         String?       @map("cancelled_by") @db.Uuid
+  cancelReason          String?       @map("cancel_reason")
+  /// The purge (X2b): when, by whom, and its certificate (counts per table, what remains).
+  deletedAt             DateTime?     @map("deleted_at") @db.Timestamptz(3)
+  deletedById           String?       @map("deleted_by") @db.Uuid
+  certificate           Json?         @db.JsonB
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  institute   Tenant         @relation(fields: [instituteId], references: [id], onDelete: Restrict)
+  requestedBy PlatformAdmin  @relation("TenantExitRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  cancelledBy PlatformAdmin? @relation("TenantExitCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
+  deletedBy   PlatformAdmin? @relation("TenantExitDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+
+  @@unique([instituteId], map: "tenant_exits_one_open", where: raw("cancelled_at IS NULL"))
+  @@index([instituteId, requestedAt(sort: Desc)])
+  @@index([requestedById])
+  @@map("tenant_exits")
 }
 
 /// One-time 2FA backup codes (HMAC hashes, never the codes).

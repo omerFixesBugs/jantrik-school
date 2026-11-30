@@ -40,6 +40,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { Field, SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { InvoiceDialog, InvoiceList } from '@/components/platform/billing-kit';
+import { InstituteExitCard } from '@/components/platform/institute-exit-card';
 import { InstituteExportCard } from '@/components/platform/institute-export-card';
 import {
   InstituteStatusBadge,
@@ -141,6 +142,7 @@ export default function PlatformInstitutePage() {
           <Billing d={d} locale={locale} />
           <Limits d={d} />
           <InstituteExportCard tenantId={d.id} />
+          <InstituteExitCard d={d} />
         </div>
       </div>
     </div>

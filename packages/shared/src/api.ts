@@ -30,6 +30,11 @@ export interface MeContext {
   appearance: Appearance;
   /** The Hijri date: shown or not, and the institute's day (docs/calendar.md). */
   calendar: CalendarSettings;
+  /**
+   * The institute is read-only (ARCHIVED: its exit's access has ended, docs/exit.md): its owners
+   * may read and export, nothing else.
+   */
+  readOnly: boolean;
 }
 
 /** An institute's theme: the preset in force and the owner's accent, if any. */

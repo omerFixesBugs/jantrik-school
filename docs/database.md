@@ -92,8 +92,10 @@ pnpm db:deploy
 
 ## Global tables of the platform
 
-`platform_admins`, `platform_admin_backup_codes`, `platform_sessions` and `platform_audit_logs`
-are global (no `tenant_id`, no RLS) and protected by grants:
+`platform_admins`, `platform_admin_backup_codes`, `platform_sessions`, `platform_audit_logs` and
+`tenant_exits` (an institute's exit, X2a: the institute is `institute_id`, not `tenant_id`, for the
+same reason as `platform_audit_logs.target_tenant_id`) are global (no `tenant_id`, no RLS) and
+protected by grants:
 
 - `jantrik_app` has none;
 - `jantrik_platform` has what its functions need (the audit log is append-only);
@@ -1206,6 +1208,53 @@ cancelled_unheld`, so a month a seat's end cancelled is made again when a seat h
   transaction of the app that is not READ COMMITTED (Querying → The isolation level, MD-31).
 - Tests: `exit-classification.test.ts`, `exports-rls.test.ts`, the table list in
   `schema-safety.test.ts`.
+
+### Institute exit X2a: the exit lifecycle and read-only (docs/exit.md)
+
+Four migrations (band `202611302100xx`):
+
+- `20261130210000_tenant_status_deleted`: `tenant_status` + `DELETED` (the purge's tombstone, X2b;
+  nothing sets it yet), alone.
+- `20261130210100_session_revoke_institute_archived`: `session_revoke_reason` +
+  `INSTITUTE_ARCHIVED`, alone.
+- `20261130210200_tenant_exits`: **`tenant_exits`**, a platform table (global, no RLS; classified
+  `JANTRIK`, kept): `institute_id` → `tenants`, `requested_by` / `cancelled_by` / `deleted_by` →
+  `platform_admins` (all RESTRICT), the reason, `access_ends_on`, `export_until`, `delete_after`,
+  `archived_at` and the status it came from (`previous_status`, `previous_suspended_from`,
+  `previous_suspended_at`), the cancel, and the purge's `deleted_at` and `certificate` (X2b).
+  **One exit per institute that is not cancelled** (partial unique `tenant_exits_one_open`).
+  CHECKs (null-safe): a reason of 3-500; `export_until >= access_ends_on + 30` (X-L);
+  `delete_after >= export_until`; `archived_at` exactly with a previous status of TRIAL, ACTIVE or
+  SUSPENDED (a suspension's details only after SUSPENDED); the cancel's three columns together; the
+  purge only after read-only, never on a cancelled exit, a certificate only with it. Grants:
+  `jantrik_app` none; `jantrik_platform` SELECT, INSERT and UPDATE of the cancel's columns
+  (`platform_record_exit`, `platform_cancel_exit`, `platform_institute_exits`, platform.md);
+  `jantrik_auth` SELECT of the dates and states (never the reason or who). `auth_my_institute_exit()`
+  (jantrik_auth, run by `jantrik_app`, scoped by the context's institute): the open exit's dates, for
+  the owners' notice.
+- `20261130210300_exit_read_only`: the move to read-only. `auth_archive_due_exit(p_today)`
+  (jantrik_auth, run by `jantrik_app`, scoped by the context's institute): when the institute's
+  open exit's access has ended by `p_today` (the API's clock, as the receiver's `p_now`), from
+  TRIAL, ACTIVE or SUSPENDED, once: `ARCHIVED` (no suspension left on the row), the previous status
+  on the exit, and the sessions that have it selected of everyone but its active owners revoked as
+  `INSTITUTE_ARCHIVED`; returns whether it moved and the revoked session ids.
+  `auth_my_pending_exits()` (scoped by the verified person): their institutes with an exit not yet
+  read-only, for the sign-in's check. **What jantrik_auth gained:** UPDATE of
+  `tenants (status, suspended_from, suspended_at, updated_at)`, only from an open status INTO
+  `ARCHIVED` (`auth_archive_only`), and UPDATE of `sessions (revoked_at, revoke_reason)`, only to
+  revoke a live session as `INSTITUTE_ARCHIVED` (`auth_archive_only`); both RESTRICTIVE, so no
+  permissive policy (`tenant_isolation`, `session_owner`) can widen what may change. Which sessions
+  the permissive policies reach: the context institute's selected ones (`auth_archive`), and,
+  since `session_owner` applies to every role, also the context person's own (the move runs with
+  no person in its context, so in practice only the former). And SELECT and UPDATE of the exit's
+  read-only columns, which no policy holds (`tenant_exits` has no RLS: the column grants, the
+  function's body and the table's CHECK limit them). It cannot move an institute out of
+  read-only, nor end a session except by revoking it as `INSTITUTE_ARCHIVED`.
+- **Nothing is deleted.** The API's part of the move (devices deactivated, gateway accounts off,
+  unsent SMS `CANCELLED`) is UPDATEs the app could already make.
+- Tests: `exits.test.ts`, `exits-read-only.test.ts` (the policies as `jantrik_auth`, and the row
+  count of every tenant table before and after the move), `exit-classification.test.ts`,
+  `schema-safety.test.ts` (the pinned definer functions).
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 

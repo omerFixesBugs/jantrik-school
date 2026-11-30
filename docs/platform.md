@@ -121,6 +121,8 @@ API returns nothing about an institute's students, guardians or attendance beyon
       `platform_get_institute(id)`, `platform_register_institute(...)`,
       `platform_set_institute_status(id, action, reason, ip)`, `platform_set_module(...)`,
       `platform_set_limits(...)`
+    - An institute's exit (X2a, [exit.md](exit.md)): `platform_record_exit(...)`,
+      `platform_cancel_exit(id, reason, ip)`, `platform_institute_exits(id)`
 - **What `jantrik_platform` may read** (column grants, so a function body cannot read more):
   - Institute metadata: `tenants`, `institute_types`, `tenant_modules`, `tenant_subscriptions`.
   - Owner names and phones: `staff_profiles (name, name_bn, phone)` and
@@ -135,7 +137,8 @@ API returns nothing about an institute's students, guardians or attendance beyon
   - **Never** a student's or guardian's name, phone or address, an SMS text, import rows or
     attendance records: there is no grant on those columns or tables (`platform-institutes.test.ts`
     checks it).
-- **What it may write:** `tenants (status, suspended_from, suspended_at, updated_at)`,
+- **What it may write:** `tenant_exits` (insert; the cancel's columns),
+  `tenants (status, suspended_from, suspended_at, updated_at)`,
   `tenant_modules`, `tenant_subscriptions`, `platform_settings`, the billing tables (an invoice's
   status, paid amount and void only), and audit entries (`platform_audit_logs`; `audit_logs` without an
   actor).
@@ -174,6 +177,17 @@ API returns nothing about an institute's students, guardians or attendance beyon
 - **Suspend / reactivate** (a reason is required): access ends or returns on the institute's next
   request (the tenant interceptor checks the status on every request). Reactivation returns to the
   status it had (TRIAL or ACTIVE). Data is kept.
+- **An institute leaves** (institute exit X2a, [exit.md](exit.md) → The exit lifecycle): the
+  institute page's "Leaving Jantrik" card records an exit on the owner's written notice or at the
+  contract's end: the institute's link name typed exactly to confirm, a reason, the day access
+  ends (today or later), the last day of the export window (at least 30 days after) and the day
+  after which the data may be deleted (on or after it). One open exit per institute. The card
+  shows the dates and "read-only since …" once access has ended, and cancels the exit (a reason;
+  an institute already read-only returns to its previous status). From `access_ends_on` the
+  institute is `ARCHIVED`: only its owners sign in, to read and export; staff and guardians are
+  signed out; no SMS or jobs; devices unlinked; online payments off ([exit.md](exit.md) →
+  Read-only). Suspend and reactivate do not apply to an `ARCHIVED` institute. Nothing is deleted:
+  the purge is X2b's separate command.
 - **Modules:** ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS and BOARDING on or off (CORE always on).
   HIFZ (the Hifz tracker, madrasa pack 1b, [hifz.md](hifz.md)), DONATIONS (lillah, zakat and
   donation funds, 2a, [donations.md](donations.md)) and BOARDING (boarding and food, 2b,
@@ -305,7 +319,10 @@ API returns nothing about an institute's students, guardians or attendance beyon
 | `ADMIN_CREATE`, `ADMIN_PASSWORD`, `ADMIN_DISABLE`, `ADMIN_ENABLE`, `ADMIN_RESET_2FA`       | the CLI (`actor = CLI`, with the OS user and host) |
 
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
-modules, limits) writes its audit entries, platform and institute side, in the same transaction.
+modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`) writes its audit
+entries, platform and institute side, in the same transaction. The move to read-only at
+`access_ends_on` is no admin's action: it is audited in the institute's log only (no actor, the
+counts and revoked sessions), and the platform page shows when it happened.
 Creating an institute runs in two steps (see "Database"): the institute, its owner invitation and
 its own audit entry (which names the platform admin) commit first; the platform audit entry and
 the plan follow in the platform request's transaction. If that second step fails, the institute

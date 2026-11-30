@@ -37,6 +37,15 @@ export const OWN_TRANSACTION = 'jantrik:ownTransaction';
  */
 export const OwnTransaction = () => SetMetadata(OWN_TRANSACTION, true);
 
+export const ALLOWED_WHEN_READ_ONLY = 'jantrik:allowedWhenReadOnly';
+/**
+ * A write the owners of a read-only (ARCHIVED) institute may still make: starting the full export
+ * and its download link, and setting their own password (the export asks for it). Every other
+ * POST, PUT, PATCH and DELETE of such an institute answers 403 INSTITUTE_READ_ONLY (the request
+ * transaction's check, docs/exit.md → Read-only).
+ */
+export const AllowedWhenReadOnly = () => SetMetadata(ALLOWED_WHEN_READ_ONLY, true);
+
 export const PLATFORM = 'jantrik:platform';
 
 /**

@@ -75,9 +75,9 @@ export interface AuthResponse {
 }
 
 export interface MembershipSummary {
-  tenant: AuthTenant & { status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED' };
+  tenant: AuthTenant & { status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED' | 'DELETED' };
   roles: Role[];
-  /** Membership active and tenant ACTIVE or TRIAL. */
+  /** Membership active and tenant ACTIVE or TRIAL; or ARCHIVED (read-only) for its owners (X-B). */
   selectable: boolean;
   /** A pending (not expired) invitation to staff roles here: accept or decline. */
   invitation: { roles: Role[]; expiresAt: string } | null;

@@ -60,6 +60,7 @@ import { ChildHifzLine } from '@/components/hifz/guardian';
 import { HifzTile } from '@/components/hifz/hifz-tile';
 import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
 import { BillingNoticeBanner } from '@/components/billing-notice';
+import { ExitNoticeBanner } from '@/components/exit-notice';
 import {
   AttendanceTrend,
   TodayAbsentees,
@@ -108,6 +109,7 @@ export default function DashboardPage() {
   return (
     <>
       <InvitationsBanner />
+      {context.roles.includes('OWNER') && <ExitNoticeBanner />}
       {context.roles.includes('OWNER') && <BillingNoticeBanner />}
       {context.modules.includes('CORE') &&
         (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && <BroadcastAlerts />}
