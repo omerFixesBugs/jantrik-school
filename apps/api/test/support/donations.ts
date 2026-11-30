@@ -78,6 +78,82 @@ export async function donationsSchool(
   };
 }
 
+/**
+ * A live donation written straight into the tables, as the API writes it (the fund's counter
+ * issues its receipt number in the same transaction), with no request: for fees tests that need
+ * one whatever the DONATIONS module says, or one the API would refuse today (a TrxID a fee already
+ * uses: data from before fees checked donations, MD-26). Its fund (prefix `TX`) is made once.
+ */
+export async function insertDonation(
+  h: Harness,
+  tenantId: string,
+  opts: {
+    method: 'CASH' | 'BKASH' | 'NAGAD' | 'BANK' | 'OTHER';
+    reference: string | null;
+    collectedById: string;
+    amountPaisa?: number;
+  },
+): Promise<string> {
+  return withTenant(h.prisma, tenantId, async (tx) => {
+    const fund =
+      (await tx.donationFund.findFirst({ where: { receiptPrefix: 'TX' } })) ??
+      (await tx.donationFund.create({
+        data: {
+          tenantId,
+          kind: 'GENERAL',
+          nameBn: 'পরীক্ষার তহবিল',
+          receiptPrefix: 'TX',
+          restricted: false,
+          createdById: opts.collectedById,
+        },
+      }));
+    const today = testToday(h);
+    const year = Number(today.slice(0, 4));
+    const [counter] = await tx.$queryRaw<{ seq: number }[]>`
+      INSERT INTO donation_receipt_counters (id, tenant_id, fund_id, year, next_value, updated_at)
+      VALUES (gen_random_uuid(), app_current_tenant_id(), ${fund.id}::uuid, ${year}, 2, now())
+      ON CONFLICT (tenant_id, fund_id, year)
+        DO UPDATE SET next_value = donation_receipt_counters.next_value + 1, updated_at = now()
+      RETURNING next_value - 1 AS seq`;
+    const row = await tx.donation.create({
+      data: {
+        tenantId,
+        fundId: fund.id,
+        amountPaisa: opts.amountPaisa ?? 1_000,
+        method: opts.method,
+        reference: opts.reference,
+        receivedOn: new Date(`${today}T00:00:00Z`),
+        receiptYear: year,
+        receiptNo: Number(counter!.seq),
+        collectedById: opts.collectedById,
+        clientRequestId: randomUUID(),
+      },
+      select: { id: true },
+    });
+    return row.id;
+  });
+}
+
+/** A donation voided straight in its table (as the API's void writes it): its TrxID is free. */
+export async function voidDonationRow(
+  h: Harness,
+  tenantId: string,
+  donationId: string,
+  voidedById: string,
+): Promise<void> {
+  await withTenant(h.prisma, tenantId, (tx) =>
+    tx.donation.update({
+      where: { id: donationId },
+      data: {
+        status: 'VOID',
+        voidedAt: new Date(),
+        voidedById,
+        voidReason: 'ভুল করে লেখা হয়েছিল',
+      },
+    }),
+  );
+}
+
 /** Requests as one person, and the usual money writes with fresh request ids. */
 export function donationsApi(h: Harness, token: string) {
   const req = {

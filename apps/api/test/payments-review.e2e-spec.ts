@@ -17,6 +17,7 @@ import { CheckoutService } from '../src/payments/checkout.service.js';
 import { PAYMENT_PROVIDER, type PaymentProvider } from '../src/payments/provider.js';
 import { ReconcileService } from '../src/payments/reconcile.service.js';
 import { SettleService, type PaidOutcome } from '../src/payments/settle.service.js';
+import { insertDonation, voidDonationRow } from './support/donations.js';
 import { startFakeSslcommerz, type FakeSslcommerz } from './support/fake-sslcommerz.js';
 import { createHarness, http, randomIp, type Harness } from './support/harness.js';
 import {
@@ -1127,6 +1128,47 @@ describe('online payments: the review queue', () => {
     expect((await apply(unusable.intent.id, body(unusable.due)).expect(422)).body.code).toBe(
       'TRX_ID_UNUSABLE',
     );
+  });
+
+  // MD-26, the reverse direction (day run 30 Nov 2026): the gateway's bank transaction ID shares
+  // the TrxID space of its method (fee_payments_live_trx; donations already refuse one a gateway
+  // payment holds), so a live bKash donation with it keeps the money off the dues: settle sends it
+  // to review as a DUPLICATE, and applying it is refused until the donation is voided. The
+  // institute has no DONATIONS module: the donation is checked all the same.
+  it('a live donation with the bank transaction ID: settle sends it to review, apply is refused until the donation is voided', async () => {
+    const bank = `GW${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+    // A Nagad donation with the same characters is another transaction: no effect on bKash.
+    const other = `GW${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+    await insertDonation(h, s.tenantId, {
+      method: 'NAGAD',
+      reference: other,
+      collectedById: s.userIds.owner,
+    });
+    const posted = await paidOnline({ fields: { bank_tran_id: other } });
+    expect(posted.intent).toMatchObject({ status: 'PAID', method: 'BKASH', bankTranId: other });
+
+    const given = await insertDonation(h, s.tenantId, {
+      method: 'BKASH',
+      reference: bank,
+      collectedById: s.userIds.owner,
+    });
+    const held = await paidOnline({ fields: { bank_tran_id: bank } });
+    expect(held.intent).toMatchObject({
+      status: 'NEEDS_REVIEW',
+      reviewReasons: ['DUPLICATE'],
+      method: 'BKASH',
+      bankTranId: bank,
+      validatedAmountPaisa: 120000,
+      feePaymentId: null,
+    });
+    expect(await paymentsOf(held.intent.id)).toEqual([]);
+    const body = { dueIds: [held.due.id], applyPaisa: 120000, expectedOutstandingPaisa: 120000 };
+    expect((await apply(held.intent.id, body).expect(409)).body.code).toBe('TRX_ID_USED');
+    expect(await paymentsOf(held.intent.id)).toEqual([]);
+
+    await voidDonationRow(h, s.tenantId, given, s.userIds.owner);
+    const receipt = (await apply(held.intent.id, body).expect(201)).body as FeeReceipt;
+    expect(receipt).toMatchObject({ channel: 'GATEWAY', method: 'BKASH', trxId: bank });
   });
 
   it("another child's due: 404, nothing recorded", async () => {
