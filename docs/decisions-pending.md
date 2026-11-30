@@ -2604,7 +2604,7 @@ to confirm):
 **After money review round 2 of #54** (each decided alone, night run 29 Nov 2026, for the owner
 to confirm; MD-31 is a proposal, not done):
 
-- **MD-31. Pin request transactions to READ COMMITTED (done, day run 30 Nov 2026: branch `feature/read-committed-pin`, see "MD-31: READ COMMITTED pinned" at the end):** pin request transactions to READ COMMITTED in withContext (`prisma.$transaction(fn, { isolationLevel: 'ReadCommitted' })`). This closes the lock-then-read class for fees and donations, but touches the request context, which is Tier C. Not done; owner to decide. Meanwhile the fees TrxID check (`FeeTrxIds`) refuses to run outside READ COMMITTED (409 `TRANSACTION_ISOLATION`), and every fund lock is a write (MD-27).
+- **MD-31. Pin request transactions to READ COMMITTED (done, day run 30 Nov 2026: #67, see "MD-31: READ COMMITTED pinned" at the end):** pin request transactions to READ COMMITTED in withContext (`prisma.$transaction(fn, { isolationLevel: 'ReadCommitted' })`). This closes the lock-then-read class for fees and donations, but touches the request context, which is Tier C. (Was: not done; owner to decide.) The fees TrxID check (`FeeTrxIds`) refuses to run outside READ COMMITTED (409 `TRANSACTION_ISOLATION`), and every fund lock is a write (MD-27), both kept as defence in depth.
 - **MD-30 (changed). What the database refuses, after round 2:** also blank-looking letters (the Hangul fillers U+115F, U+1160, U+3164, U+FFA0 and the blank Braille pattern U+2800) and every format character outside the BMP (tag characters and the others); a counter that does not start at receipt 1 or moves by anything but one; and the receipt check uses the counter's `issued_xact` (the top-level transaction), so a released savepoint is fine. The API now requires a letter or a decimal digit (`\p{L}`, `\p{Nd}`) in a name, as the database refuses a name like "½".
 - **MD-28 (changed). Bounded reads, on screen too:** the statement's date fields never allow more than 366 days or a day after today (`statementBounds`); a refused period is shown under the fields, which stay; the day's donations list says "x–y of N" and pages.
 - **MD-32. Ids in lower case:** the donation request schemas and route ids lower-case UUIDs (as the database returns them), so a retry with upper-case ids is a replay.
@@ -3207,7 +3207,7 @@ Decided alone (day run 30 Nov 2026), for the owner to confirm:
 
 **Decided by the owner on 30 Nov 2026** ("The owner's decisions of 30 Nov 2026", above): MD-31 is
 built as its own Tier C PR (it touches the request context), gets two review rounds, and is merged
-before any real money flows. Stacked on MD-26's PR (#65).
+before any real money flows. PR #67, stacked on MD-26's PR (#65).
 
 Built: every transaction the app opens runs READ COMMITTED whatever `default_transaction_isolation`
 the server, the database, a role or the session has, so the lock-then-read money paths (fund
@@ -3274,9 +3274,12 @@ Decided alone (day run 30 Nov 2026), for the owner to confirm:
   level. Not refused at start-up.
 - **MD31-g. Cost:** one more round trip per transaction (`SET TRANSACTION` after `BEGIN`; the
   adapter sends them separately), two for the export's snapshot (`READ ONLY`). Measured on this
-  PC's Docker Postgres in an interleaved A/B (plain `pg`, 10 rounds of 300): see the PR. No
-  pooler is in the deploy files; a pooler would have to pass the start-up `options` through
-  (deploy.md → A managed Postgres).
+  PC (Windows, Docker Desktop Postgres 16) in an interleaved A/B with plain `pg` (BEGIN, one
+  SELECT, COMMIT, with and without the SET; 10 rounds of 300 each): 0.63–0.80 ms more per
+  transaction (2.21–2.65 ms without, 2.84–3.38 ms with), which is one round trip on this machine;
+  on a Linux server with Postgres on the same host a round trip is far shorter. No pooler is in
+  the deploy files; a pooler would have to pass the start-up `options` through (deploy.md → A
+  managed Postgres).
 - **MD31-h. The per-path guards stay, as defence in depth,** and the docs say so (fees.md,
   donations.md, boarding.md, database.md): fund locks are writes (MD-27), the fees TrxID check
   refuses another level (MD26-e), the seat and membership triggers refuse it (MB-24). Their tests
