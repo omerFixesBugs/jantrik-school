@@ -117,19 +117,29 @@ three:
 | Class              | Tables                                                                                                                                                                                                       | Export                                                                            | Delete (X2)                                  |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | -------------------------------------------- |
 | `INSTITUTE`        | the institute's own data (setup, people, attendance, devices, exams, fees, payments, admission, promotion, notices, documents and the issued register, files, Hifz, donations, boarding, SMS log, audit log) | yes                                                                               | yes                                          |
-| `WORKING`          | counters, the onboarding row, student imports, the file total, `institute_exports`                                                                                                                           | yes, as context                                                                   | yes                                          |
+| `WORKING`          | counters, the onboarding row, student imports, the file total, `institute_exports` (without `key_id`)                                                                                                        | yes, as context                                                                   | yes                                          |
 | `JANTRIK_ACCOUNTS` | `tenant_subscriptions`, `platform_invoices`, `platform_invoice_lines`, `platform_payments`                                                                                                                   | yes (the institute's invoices)                                                    | kept for the legal period (X-H)              |
 | `PERSON`           | `users`, `sessions`, `refresh_tokens` (global; a person may belong to other institutes)                                                                                                                      | no: the institute's view of them is its memberships, staff profiles and guardians | only when nothing links them elsewhere (X-G) |
 | `JANTRIK`          | `tenants` (the row), templates, `platform_*` admin tables, `platform_settings`, `app_context_key`, `_prisma_migrations`                                                                                      | no                                                                                | kept (`tenants` becomes a tombstone)         |
 
-**Never exported** (by column): `payment_gateway_accounts.credentials_ciphertext` (the
-SSLCommerz credentials under Jantrik's key), `payment_intents.session_ref` and `checkout_url`
-(the gateway's checkout session), `stored_files.bytes` / `admission_application_photos.bytes`
-as cells (they are the files under `files/`), `issued_documents.verify_code_hash` and
-`code_key_fp` (the public QR check's lookup hash and Jantrik's code key fingerprint), and
-`donation_receipt_counters.issued_xact` (an internal transaction id). Never exported by class:
-password hashes, sessions and refresh tokens (`PERSON`), the platform's secrets and the context
-key (`JANTRIK`).
+**Never exported** (by column): `payment_gateway_accounts.credentials_ciphertext` and
+`key_version` (the SSLCommerz credentials under Jantrik's key, and which version of that key),
+`payment_intents.session_ref` and `checkout_url` (the gateway's checkout session),
+`stored_files.bytes` / `admission_application_photos.bytes` as cells (they are the files under
+`files/`), `issued_documents.verify_code_hash` and `code_key_fp` (the public QR check's lookup
+hash and Jantrik's code key fingerprint), `institute_exports.key_id` (the fingerprint of
+Jantrik's export-file key, `EXPORT_FILES_KEY`), and `donation_receipt_counters.issued_xact` (an
+internal transaction id). Never exported by class: password hashes, sessions and refresh tokens
+(`PERSON`), the platform's secrets and the context key (`JANTRIK`).
+
+**A new column is exported automatically.** The export writes every column of a classified
+table except the excluded ones, so a column added later to an already classified table goes into
+every export with no other change. Only two things stop that: its name trips the secret-name
+check below (then the classification test fails until it is excluded or reviewed), or it is
+`bytea` (then the test fails, and the export itself would fail). Any other column, a secret
+under a plain name included, is exported with CI green. **So check every new column against the
+classification** when you add it: if it is not the institute's own data, add it to the table's
+`exclude` with the reason the README gives.
 
 `packages/db/test/exit-classification.test.ts` fails when:
 
@@ -138,19 +148,27 @@ key (`JANTRIK`).
 - a tenant table is in a global class or the other way round;
 - an excluded or file column does not exist, or has no reason;
 - an exported table has a `bytea` column that is neither a file nor excluded (it would reach a CSV);
-- an exported table has a column whose name looks like a secret (`hash`, `cipher`, `secret`,
-  `token`, `password`, `otp`, `credential`, `session_ref`, a name ending in `key`, `nonce`,
-  `salt`, `sign…`, `hmac`, `mac`, `jwt`, `bearer`, `cookie`, `auth`, `pin`, `access_code`, `passcode`, `pwd`, a name ending in `keys`, a PIN code, `private`,
-  `iv`) that is
-  neither excluded nor listed under `reviewed` with why it is the institute's own data (today:
-  `module_key`, `dedupe_key`, `period_key`, `name_key`, the components' and labels' `key`,
-  `source_preset_key`, the head's signature file, the gateway account's hint, the merit list's
-  fingerprint);
+- an exported table has a column whose name looks like a secret (`SECRET_LIKE_COLUMN` in
+  `tables.ts`: hashes, ciphers and `encrypt…`, digests, secrets, peppers, nonces, salts, IVs,
+  signatures and MACs, `private`; keys, key ids and fingerprints (`…key`, `key_…`, `…_fp`,
+  `fingerprint`); tokens, JWTs, bearers, cookies, `auth`, credentials, session refs, tickets,
+  challenges, `magic`; passwords, `passwd`, passphrases, passcodes, PINs, OTPs, one-time,
+  recovery, reset, login, backup, invitation, confirmation, activation and security codes,
+  `verify…` / `verification…` (not `verified…`, a state), QR content; and names ending in `url`,
+  `uri` or `link`) that is neither excluded nor listed under `reviewed` with why it is the
+  institute's own data (today: `module_key`, `dedupe_key`, `period_key`, `name_key`, the
+  components' and labels' `key`, `source_preset_key`, the head's signature file, the gateway
+  account's hint, the merit list's fingerprint, the device punch's `verify_type`, the fee head's
+  `one_time_from`). The check errs towards flagging: a plain column it catches costs one
+  `reviewed` line;
 - an exported table has no primary key (the export reads in key order).
 
 **Adding a table:** put it in `EXIT_TABLES` with its class (and `exclude` / `reviewed` / `file`
 when it has such columns). The export picks it up with no other change; `institute-export.e2e-spec.ts`
-checks every exported table's row count in the ZIP.
+checks every exported table's row count in the ZIP, and that every excluded column and every
+file's byte column is missing from its table's CSV header. **Adding a column** to a classified
+table: decide it as above, the institute's own data (nothing to add, or a `reviewed` line when
+its name trips the check) or `exclude`.
 
 **Classified at chain-link time** (night run 29 Nov 2026, when X1 merged the madrasa pack and P9):
 `INSTITUTE`: `hifz_lessons`, `hifz_para_status`, `calendar_settings`, `donation_funds`, `donors`,
@@ -224,7 +242,7 @@ and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact
 `institute_exports` (tenant table, forced RLS, `tenant_isolation`): who asked (`requested_by_id`,
 or `requested_by_platform_admin_id` with `request_reason`; exactly one, CHECK), `requested_on`
 (the institute's date), the state and its times, the file's size, SHA-256 and counts, a failure
-code, the key's fingerprint (`key_id`), downloads and who downloaded last. `jantrik_app`:
+code, the key's fingerprint (`key_id`, not exported), downloads and who downloaded last. `jantrik_app`:
 SELECT, INSERT, UPDATE of the step columns only; **no DELETE** (history). A trigger lets the state
 only move forward (QUEUED → RUNNING → READY → EXPIRED, or FAILED; READY → FAILED only as
 `KEY_ROTATED` or `FILE_LOST`; a RUNNING export may be taken again after a crash), keeps a

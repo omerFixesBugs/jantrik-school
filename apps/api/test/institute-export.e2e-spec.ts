@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import {
   EXIT_TABLES,
   createPrismaClient,
+  excludedColumns,
   exportedTables,
   withContext,
   withTenant,
@@ -372,10 +373,32 @@ describe('the institute export', () => {
     expect(everything).not.toContain('$argon2');
     expect(everything).not.toContain(cipherA);
     expect(strFromU8(zip['data/payment_gateway_accounts.csv']!)).toContain('ab12');
+    // Every excluded column (and every byte column written under files/) is missing from its
+    // table's CSV header, which is written even for an empty table.
     const header = (p: string) => strFromU8(zip[p]!).split('\r\n')[0]!.split(',');
-    expect(header('data/payment_gateway_accounts.csv')).not.toContain('credentials_ciphertext');
-    expect(header('data/payment_intents.csv')).not.toContain('session_ref');
-    expect(header('data/payment_intents.csv')).not.toContain('checkout_url');
+    const leftOut = [
+      ...excludedColumns(),
+      ...exportedTables().flatMap((table) => {
+        const bytes = EXIT_TABLES[table]!.file?.bytes;
+        return bytes ? [{ table, column: bytes }] : [];
+      }),
+    ];
+    for (const [table, column] of [
+      ['payment_gateway_accounts', 'credentials_ciphertext'],
+      ['payment_intents', 'session_ref'],
+      ['payment_intents', 'checkout_url'],
+      ['issued_documents', 'verify_code_hash'],
+      ['institute_exports', 'key_id'],
+      ['admission_application_photos', 'bytes'],
+    ]) {
+      expect(leftOut).toContainEqual(expect.objectContaining({ table, column }));
+    }
+    for (const { table, column } of leftOut) {
+      const path = `data/${table}.csv`;
+      expect(zip[path], path).toBeDefined();
+      expect(header(path), path).toContain('tenant_id');
+      expect(header(path), `${table}.${column}`).not.toContain(column);
+    }
     const global = /^data\/(users|sessions|refresh_tokens|platform_admins|app_context_key)\.csv$/;
     expect(Object.keys(zip).filter((p) => global.test(p))).toEqual([]);
     expect(Object.keys(zip)).not.toContain('data/tenants.csv');
