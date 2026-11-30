@@ -86,7 +86,8 @@ export class DocumentDataService {
     });
   }
 
-  private async refs(ids: (string | null | undefined)[]): Promise<Map<string, DocumentImageRef>> {
+  /** Stored images' ids and hashes by file id (a print fetches and caches images by these). */
+  async refs(ids: (string | null | undefined)[]): Promise<Map<string, DocumentImageRef>> {
     const wanted = [...new Set(ids.filter((id): id is string => !!id))];
     const metas = await this.files.metaMany(wanted);
     return new Map(metas.map((m) => [m.id, { fileId: m.id, sha256: m.sha256 }]));
@@ -143,6 +144,19 @@ export class DocumentDataService {
         seal: ref(profile.seal?.id),
       },
     };
+  }
+
+  /**
+   * What an exam paper's header and footer print (sprint 1 P9b: admit cards, report cards and
+   * marksheets): the profile's fields, the labels, today and the images. The head's signature and
+   * the seal only with `withSignatures` (OWNER/ADMIN, decision F1): a teacher's or a guardian's
+   * answer never carries their ids, as their own routes are OWNER/ADMIN only.
+   */
+  async commonFor(withSignatures: boolean): Promise<DocumentCommon> {
+    const common = await this.common();
+    return withSignatures
+      ? common
+      : { ...common, images: { ...common.images, signature: null, seal: null } };
   }
 
   /**

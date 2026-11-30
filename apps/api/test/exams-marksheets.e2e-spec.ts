@@ -34,7 +34,9 @@ import {
 // shows the issued ones as "changed since issue" while a reprint keeps the issued marks.
 
 const png = (r: number) =>
-  sharp({ create: { width: 40, height: 40, channels: 4, background: { r, g: 90, b: 60, alpha: 1 } } })
+  sharp({
+    create: { width: 40, height: 40, channels: 4, background: { r, g: 90, b: 60, alpha: 1 } },
+  })
     .png()
     .toBuffer();
 
@@ -55,6 +57,8 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
   let signatureId: string;
   let sealId: string;
   let logoId: string;
+  /** The live marksheets of section ক (the latest issue). */
+  let first: MarksheetIssueResult;
 
   const as = (token: string) => ({
     get: (path: string) => http(h).get(path).set(bearer(token)),
@@ -172,8 +176,6 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
   });
 
   describe('issuing marksheets', () => {
-    let first: MarksheetIssueResult;
-
     it('an unpublished class: 422 NOT_PUBLISHED, nothing issued', async () => {
       const r = await issue({ templateId: template.id, replace: false }, s.tokens.admin, ec9);
       expect(r.status).toBe(422);
@@ -183,7 +185,11 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
 
     it('a published section: one each, serial and QR, the snapshot the card at its version', async () => {
       const cards = (await reportCards(s.tokens.admin).expect(200)).body as ReportCards;
-      const res = await issue({ sectionId: s.sections.six, templateId: template.id, replace: false });
+      const res = await issue({
+        sectionId: s.sections.six,
+        templateId: template.id,
+        replace: false,
+      });
       expect(res.status).toBe(200);
       first = res.body as MarksheetIssueResult;
       expect(first.issued).toHaveLength(3);
@@ -220,7 +226,11 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
       );
       expect(audits).toHaveLength(3);
       for (const a of audits) {
-        expect(a.newValues).toMatchObject({ kind: 'MARKSHEET', examId: exam.id, publishedVersion: 1 });
+        expect(a.newValues).toMatchObject({
+          kind: 'MARKSHEET',
+          examId: exam.id,
+          publishedVersion: 1,
+        });
       }
     });
 
@@ -236,7 +246,9 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
         first.issued.map((i) => i.serial).sort(),
       );
       const replaced = (
-        await issue({ sectionId: s.sections.six, templateId: template.id, replace: true }).expect(200)
+        await issue({ sectionId: s.sections.six, templateId: template.id, replace: true }).expect(
+          200,
+        )
       ).body as MarksheetIssueResult;
       expect(replaced.replaced.map((r) => r.serial).sort()).toEqual(
         first.issued.map((i) => i.serial).sort(),
@@ -265,7 +277,9 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
 
     it('refuses a template of another kind, a teacher, another institute’s class', async () => {
       const idCard = (
-        await admin().post('/documents/templates', { presetKey: 'id-card-landscape-bn' }).expect(201)
+        await admin()
+          .post('/documents/templates', { presetKey: 'id-card-landscape-bn' })
+          .expect(201)
       ).body as DocumentTemplateDetail;
       const wrong = await issue({ templateId: idCard.id, replace: false });
       expect(wrong.status).toBe(422);
@@ -346,8 +360,9 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
         h.prisma,
         s.tenantId,
         async (tx) => {
-          const [{ xid }] = await tx.$queryRaw<{ xid: string }[]>`
+          const [me] = await tx.$queryRaw<{ xid: string }[]>`
             SELECT (txid_current() % 4294967296)::text AS xid`;
+          const xid = me!.xid;
           // A publish in progress: the class FOR UPDATE, its snapshot rewritten as version 3.
           await tx.$queryRaw`SELECT id FROM public.exam_classes WHERE id = ${ec6}::uuid FOR UPDATE`;
           await tx.$executeRaw`
@@ -412,7 +427,12 @@ describe('marksheets: report cards through the MARKSHEET layout, issued through 
       const current = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
       const classLevel = await tx.classLevel.findFirstOrThrow({ orderBy: { sortOrder: 'asc' } });
       const section = await tx.section.create({
-        data: { tenantId: t.id, academicYearId: current.id, classLevelId: classLevel.id, name: 'A' },
+        data: {
+          tenantId: t.id,
+          academicYearId: current.id,
+          classLevelId: classLevel.id,
+          name: 'A',
+        },
       });
       const e = await tx.exam.create({
         data: {

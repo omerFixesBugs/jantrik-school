@@ -2,6 +2,8 @@
 
 import {
   LAYOUT_LIMITS,
+  ROUTINE_HEADINGS,
+  admitRoutineRows,
   groupVerifyCode,
   pageSize,
   resolveText,
@@ -10,6 +12,7 @@ import {
   type DocumentKind,
   type DocumentOrientation,
   type DocumentPage,
+  type BlockElement,
   type LayoutElement,
   type Layout,
   type TextElement,
@@ -304,11 +307,88 @@ function Element({
         </div>
       );
     case 'block':
-      // The admit card's routine (P9 fills it): an outline on screen, nothing on paper.
+      // The admit card's routine (sprint 1 P9b): the student's own papers when the data has them;
+      // without (the designer's preview of another kind), an outline on screen, nothing on paper.
+      if (e.block === 'exam_routine' && data.routine) {
+        return <RoutineBlock element={e} style={style} data={data} locale={locale} />;
+      }
       return <div data-doc-block={e.block} className="doc-placeholder" style={style} />;
     default:
       return null;
   }
+}
+
+/** Points per millimetre. */
+const PT_PER_MM = 72 / 25.4;
+
+/**
+ * The admit card's routine: date, time and subject of each of the student's papers, in the
+ * template's language, as a table filling the block. The type follows the rows: as large as fits
+ * the box (header and rows at about 1.45 lines each), between 6 and 9 pt; rows past the box are
+ * clipped (marked data-overflow).
+ */
+function RoutineBlock({
+  element: e,
+  style,
+  data,
+  locale,
+}: {
+  element: BlockElement;
+  style: CSSProperties;
+  data: DocumentData;
+  locale: UiLocale;
+}) {
+  const rows = admitRoutineRows(data, locale);
+  const words = ROUTINE_HEADINGS[locale] ?? ROUTINE_HEADINGS.bn;
+  const rowMm = e.h / 10 / (rows.length + 1);
+  const pt = between(Math.floor((rowMm * PT_PER_MM) / 1.45 / 0.5) * 0.5, 6, 9);
+  const cell: CSSProperties = {
+    padding: '0.3mm 1mm',
+    textAlign: 'start',
+    borderBottom: '0.15mm solid #9ca3af',
+    whiteSpace: 'nowrap',
+  };
+  return (
+    <div
+      data-doc-block={e.block}
+      data-overflow={(rows.length + 1) * pt * 1.45 > (e.h / 10) * PT_PER_MM ? '' : undefined}
+      style={{ ...style, overflow: 'hidden' }}
+    >
+      <table
+        style={{
+          width: '100%',
+          borderCollapse: 'collapse',
+          fontFamily: locale === 'bn' ? FONT_STACK.body : FONT_STACK.latin,
+          fontSize: `${pt}pt`,
+          lineHeight: 1.3,
+          color: '#000000',
+        }}
+      >
+        <thead>
+          <tr>
+            {[words.date, words.time, words.subject].map((w) => (
+              <th
+                key={w}
+                scope="col"
+                style={{ ...cell, fontWeight: 600, borderBottom: '0.25mm solid #000000' }}
+              >
+                {w}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} data-doc-routine-row="">
+              <td style={cell}>{r.date}</td>
+              <td style={cell}>{r.time}</td>
+              <td style={{ ...cell, whiteSpace: 'normal', width: '60%' }}>{r.subject}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function TextBox({

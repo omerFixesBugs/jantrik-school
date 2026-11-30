@@ -8,13 +8,32 @@ import {
   formatIdentifier,
   formatMarks,
   formatPercentH,
+  layoutTemplate,
+  marksheetData,
+  pageSize,
+  type DocumentCommon,
+  type DocumentData,
+  type IssuedDocumentPrint,
+  type Layout,
+  type MarksheetPaper,
+  type PrintTemplate,
   type ReportCard,
   type ReportCards,
+  type SnapshotImages,
+  type UiLocale,
 } from '@jantrik/shared';
+import { PrinterIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import { useEffect, useMemo, useState } from 'react';
 import { ArabicName } from '@/components/arabic-name';
+import { DocumentSide, type SideImages } from '@/components/documents/document-side';
 import { StudentPhoto } from '@/components/student-photo';
+import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
+import { useAuthedImage } from '@/lib/authed-image';
+import { useFitZoom } from '@/lib/documents/fit-zoom';
+import { loadFaces } from '@/lib/documents/load-faces';
+import { usedFaces } from '@/lib/documents/print-assets';
 import { useLabel } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
@@ -22,10 +41,58 @@ import { cn } from '@/lib/utils';
 /** Columns a phone has no room for (parts, the class highest); always printed. */
 const WIDE = 'hidden sm:table-cell print:table-cell';
 
+const mm = (tenths: number) => `${tenths / 10}mm`;
+
+/**
+ * The MARKSHEET layout around a card (sprint 1 P9b, S29): its version, the values its header and
+ * footer print, the institute's images as object URLs, the QR of an issued marksheet.
+ */
+interface MarksheetBands {
+  template: PrintTemplate;
+  data: DocumentData;
+  images: SideImages;
+  qr: string | null;
+  fontsReady: boolean;
+}
+
+/**
+ * The institute's logo, signature and seal for the bands, through their own routes (the signature
+ * and seal are OWNER/ADMIN's: the API sends their ids to no one else, F1). An issued marksheet's
+ * image prints only while it is the file it was at issue (P9-J).
+ */
+function useBandImages(images: DocumentCommon['images'], keep: SnapshotImages | null): SideImages {
+  const path = (slot: 'logo' | 'signature' | 'seal') =>
+    images[slot] && (!keep || keep[slot]) ? `/institute/profile/${slot}` : null;
+  const logo = useAuthedImage(path('logo'), images.logo?.fileId ?? null);
+  const signature = useAuthedImage(path('signature'), images.signature?.fileId ?? null);
+  const seal = useAuthedImage(path('seal'), images.seal?.fileId ?? null);
+  return useMemo(
+    () => ({ 'institute.logo': logo, 'institute.signature': signature, 'institute.seal': seal }),
+    [logo, signature, seal],
+  );
+}
+
+/** Whether the faces a layout's text uses have loaded (true at once without a layout). */
+export function useFacesReady(template: PrintTemplate | null): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!template) return;
+    let live = true;
+    void loadFaces(usedFaces([template.front, template.back])).then(() => {
+      if (live) setReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [template]);
+  return !template || ready;
+}
+
 /**
  * Printed report cards (A4 portrait, one per page: the `exam-print` named page in globals.css),
  * Bangla first. What a card may show is decided by the API (parents' names only under decision
- * #19). Black on white in print whatever the theme.
+ * #19). Black on white in print whatever the theme. With the institute's MARKSHEET template
+ * (sprint 1 P9b, S29) its header, footer and watermark frame each card on an exact A4 page.
  */
 export function ReportCardsPrint({
   data,
@@ -35,11 +102,218 @@ export function ReportCardsPrint({
   /** Whose view: a guardian's photos come from their own route (/me/children/:id/photo). */
   as?: 'staff' | 'guardian';
 }) {
+  const template = useMemo(() => (data.layout ? layoutTemplate(data.layout) : null), [data.layout]);
+  const images = useBandImages(data.common.images, null);
+  const fontsReady = useFacesReady(template);
   return (
     <div className="exam-print print-area flex flex-col gap-6" data-testid="report-cards">
       {data.cards.map((card) => (
-        <ReportCardPage key={card.student.id} data={data} card={card} as={as} />
+        <ReportCardPage
+          key={card.student.id}
+          data={data}
+          card={card}
+          as={as}
+          bands={
+            template
+              ? { template, data: marksheetData(data, card), images, qr: null, fontsReady }
+              : null
+          }
+        />
       ))}
+    </div>
+  );
+}
+
+/**
+ * Issued marksheets as printed (sprint 1 P9b, Task 14): each one's snapshot, the card exactly as
+ * it was at its published version, in its template version's bands, with its serial and QR.
+ */
+export function MarksheetPapers({
+  template,
+  papers,
+}: {
+  template: PrintTemplate;
+  papers: MarksheetPaper[];
+}) {
+  const fontsReady = useFacesReady(template);
+  return (
+    <div className="exam-print print-area flex flex-col gap-6" data-testid="marksheets">
+      {papers.map((p) => (
+        <IssuedMarksheet key={p.id} template={template} paper={p} fontsReady={fontsReady} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * An issued marksheet printed again (the register's Print again, P9-J): exactly as issued, its
+ * serial and QR; Print waits for the faces.
+ */
+export function MarksheetReprint({ print }: { print: IssuedDocumentPrint }) {
+  const t = useTranslations('exams.print');
+  const ready = useFacesReady(print.template);
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex justify-end print:hidden">
+        <Button onClick={() => window.print()} disabled={!ready} data-testid="print">
+          <PrinterIcon aria-hidden />
+          {t('print')}
+        </Button>
+      </div>
+      <MarksheetPapers
+        template={print.template}
+        papers={[
+          {
+            id: print.id,
+            studentId: print.data.student.id,
+            serial: print.serial,
+            data: print.data,
+            verifyUrl: print.verifyUrl,
+            unchanged: print.unchanged,
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
+function IssuedMarksheet({
+  template,
+  paper,
+  fontsReady,
+}: {
+  template: PrintTemplate;
+  paper: MarksheetPaper;
+  fontsReady: boolean;
+}) {
+  const images = useBandImages(paper.data.images, paper.unchanged);
+  const snapshot = paper.data.marksheet;
+  if (!snapshot) return null;
+  const report: ReportCards = {
+    ...snapshot.report,
+    layout: null,
+    common: {
+      institute: paper.data.institute,
+      labels: paper.data.labels,
+      document: paper.data.document,
+      images: paper.data.images,
+    },
+    academicYear: paper.data.enrolment?.year ?? '',
+    cards: [snapshot.card],
+  };
+  // The photo prints only while it is the file it was at issue (P9-J).
+  const card: ReportCard = paper.unchanged.photo
+    ? snapshot.card
+    : { ...snapshot.card, student: { ...snapshot.card.student, photoId: null } };
+  return (
+    <ReportCardPage
+      data={report}
+      card={card}
+      as="staff"
+      serial={paper.serial}
+      bands={{ template, data: paper.data, images, qr: paper.verifyUrl, fontsReady }}
+    />
+  );
+}
+
+/** Whether an element lies in the header band (above `header`) or the footer band. */
+function inBand(
+  e: Layout['elements'][number],
+  part: 'header' | 'footer',
+  bands: { header: number; footer: number },
+  pageHeight: number,
+): boolean {
+  const turned = e.rotate === 90 || e.rotate === 270;
+  const half = (turned ? e.w : e.h) / 2;
+  const middle = e.y + e.h / 2;
+  return part === 'header'
+    ? middle + half <= bands.header
+    : middle - half >= pageHeight - bands.footer;
+}
+
+/**
+ * One band of the layout at its exact size: the page clipped to the band, scaled to the card's
+ * width on screen (a phone shows a strip), at 100 % in print.
+ */
+function MarksheetBand({ part, bands: b }: { part: 'header' | 'footer'; bands: MarksheetBands }) {
+  const { template } = b;
+  const size = pageSize(template.page, template.orientation);
+  const front = template.front;
+  const height = part === 'header' ? (front.bands?.header ?? 0) : (front.bands?.footer ?? 0);
+  const [fitRef, zoom] = useFitZoom(size.w / 10);
+  const layout = useMemo<Layout>(
+    () => ({
+      ...front,
+      elements: front.elements.filter(
+        (e) =>
+          e.layer !== 'watermark' &&
+          inBand(e, part, front.bands ?? { header: 0, footer: 0 }, size.h),
+      ),
+    }),
+    [front, part, size.h],
+  );
+  if (height <= 0) return null;
+  return (
+    <div
+      ref={fitRef}
+      className="marksheet-band w-full min-w-0 flex-none"
+      data-testid={`marksheet-${part}`}
+    >
+      <div
+        className="marksheet-band-box"
+        style={{
+          zoom,
+          position: 'relative',
+          overflow: 'hidden',
+          width: mm(size.w),
+          height: mm(height),
+        }}
+      >
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: part === 'header' ? 0 : mm(height - size.h),
+          }}
+        >
+          <DocumentSide
+            kind="MARKSHEET"
+            layout={layout}
+            page={template.page}
+            orientation={template.orientation}
+            data={b.data}
+            locale={template.locale as UiLocale}
+            images={b.images}
+            qr={b.qr}
+            fontsReady={b.fontsReady}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The layout's watermark behind the card's body: on paper only (its place is the A4 page's). */
+function MarksheetWatermark({ bands: b }: { bands: MarksheetBands }) {
+  const { template } = b;
+  const marks = template.front.elements.filter((e) => e.layer === 'watermark');
+  if (marks.length === 0) return null;
+  return (
+    <div
+      aria-hidden
+      className="marksheet-watermark hidden print:block"
+      style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}
+    >
+      <DocumentSide
+        kind="MARKSHEET"
+        layout={{ ...template.front, elements: marks }}
+        page={template.page}
+        orientation={template.orientation}
+        data={b.data}
+        locale={template.locale as UiLocale}
+        images={b.images}
+        fontsReady={b.fontsReady}
+      />
     </div>
   );
 }
@@ -48,10 +322,16 @@ function ReportCardPage({
   data,
   card,
   as,
+  bands = null,
+  serial,
 }: {
   data: ReportCards;
   card: ReportCard;
   as: 'staff' | 'guardian';
+  /** The MARKSHEET layout around the body (S29); null prints today's header. */
+  bands?: MarksheetBands | null;
+  /** An issued marksheet's serial. */
+  serial?: string;
 }) {
   const t = useTranslations('exams.print');
   const locale = useLocale() as Locale;
@@ -72,15 +352,13 @@ function ReportCardPage({
     locale === 'bn'
       ? (card.student.motherNameBn ?? card.student.motherNameEn)
       : (card.student.motherNameEn ?? card.student.motherNameBn);
-  return (
-    <article
-      className="exam-page bg-card mx-auto flex w-full max-w-[210mm] flex-col gap-4 rounded-xl border p-6 text-sm print:max-w-none print:rounded-none print:border-0 print:bg-white print:p-0 print:text-black"
-      data-testid="report-card"
-    >
+  const body = (
+    <>
       <header className="flex flex-col items-center gap-1 border-b pb-3 text-center">
-        <p className="text-lg font-bold">{data.institute.name}</p>
+        {/* With a layout its header names the institute and the paper (S29). */}
+        {!bands && <p className="text-lg font-bold">{data.institute.name}</p>}
         <p className="text-base font-semibold">{name(data.exam)}</p>
-        <p className="text-muted-foreground print:text-black">{t('reportCard')}</p>
+        {!bands && <p className="text-muted-foreground print:text-black">{t('reportCard')}</p>}
       </header>
 
       <section className="grid grid-cols-[1fr_auto] gap-4">
@@ -341,16 +619,40 @@ function ReportCardPage({
         <p className="min-h-10">{card.remarks ?? ''}</p>
       </section>
 
-      <footer className="mt-6 grid grid-cols-3 gap-6 text-center text-xs">
-        {(['classTeacher', 'headTeacher', 'guardian'] as const).map((who) => (
-          <p key={who} className="border-t pt-1">
-            {t(who)}
-          </p>
-        ))}
-      </footer>
+      {/* With a layout the signatures are its footer's (S29). */}
+      {!bands && (
+        <footer className="mt-6 grid grid-cols-3 gap-6 text-center text-xs">
+          {(['classTeacher', 'headTeacher', 'guardian'] as const).map((who) => (
+            <p key={who} className="border-t pt-1">
+              {t(who)}
+            </p>
+          ))}
+        </footer>
+      )}
       <p className="text-muted-foreground text-end text-xs print:text-black">
         {t('publishedOn', { date: formatDate(data.publishedAt, locale) })}
       </p>
+    </>
+  );
+  return (
+    <article
+      className={cn(
+        'exam-page bg-card mx-auto flex w-full max-w-[210mm] flex-col gap-4 rounded-xl border p-6 text-sm print:max-w-none print:rounded-none print:border-0 print:bg-white print:p-0 print:text-black',
+        bands && 'marksheet-page relative',
+      )}
+      data-testid="report-card"
+      data-serial={serial}
+    >
+      {bands ? (
+        <>
+          <MarksheetWatermark bands={bands} />
+          <MarksheetBand part="header" bands={bands} />
+          <div className="marksheet-body flex flex-col gap-4">{body}</div>
+          <MarksheetBand part="footer" bands={bands} />
+        </>
+      ) : (
+        body
+      )}
     </article>
   );
 }

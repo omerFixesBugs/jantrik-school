@@ -14,3 +14,5 @@ export * from './register-schema.js';
 export * from './tc.js';
 export * from './testimonial.js';
 export * from './leaving-schema.js';
+export * from './admit-card-data.js';
+export * from './marksheet.js';

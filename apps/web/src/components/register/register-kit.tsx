@@ -53,6 +53,11 @@ const registerKey = (tenantId: string | undefined) => [...documentKeys.all(tenan
 
 /** Kinds printed again and corrected through their own pages (sprint 1 P9b). */
 const LEAVING_KINDS: ReadonlySet<RegisteredDocumentKind> = new Set(['TC', 'TESTIMONIAL']);
+/**
+ * Kinds printed again on the register's own print page (one A4 paper each). Marksheets (P9b) are
+ * issued anew from the exam's results (with "replace"), not reissued here.
+ */
+const A4_PAPERS: ReadonlySet<RegisteredDocumentKind> = new Set(['TC', 'TESTIMONIAL', 'MARKSHEET']);
 
 export function StateBadge({ state }: { state: DocumentStateValue }) {
   const t = useTranslations('documents.register');
@@ -62,6 +67,16 @@ export function StateBadge({ state }: { state: DocumentStateValue }) {
     <Badge variant={variant} data-testid="register-state" data-state={state.state}>
       {t(`state.${state.state}`)}
       {state.state === 'NOT_VALID' && ` (${t(`why.${state.why}`)})`}
+    </Badge>
+  );
+}
+
+/** A marksheet whose class's results were published again (or withdrawn) since its issue (P9-O). */
+function ChangedBadge() {
+  const t = useTranslations('documents.register');
+  return (
+    <Badge variant="warning" data-testid="register-changed">
+      {t('changedSinceIssue')}
     </Badge>
   );
 }
@@ -208,6 +223,7 @@ export function RegisterPage() {
                       {t('printsCount', { count: formatCount(d.printCount, locale) })}
                     </span>
                     <StateBadge state={d.state} />
+                    {d.changedSinceIssue && <ChangedBadge />}
                   </button>
                 </li>
               ))}
@@ -295,7 +311,15 @@ function DocumentPanel({
             </Alert>
           ) : d ? (
             <>
-              <StateBadge state={d.state} />
+              <div className="flex flex-wrap items-center gap-2">
+                <StateBadge state={d.state} />
+                {d.changedSinceIssue && <ChangedBadge />}
+              </div>
+              {d.changedSinceIssue && (
+                <p className="text-warning text-sm" data-testid="register-changed-hint">
+                  {t('changedSinceIssueHint')}
+                </p>
+              )}
               {notice && (
                 <p role="status" className="text-success text-sm" data-testid="register-notice">
                   {notice}
@@ -333,7 +357,7 @@ function DocumentPanel({
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
-                {(d.kind === 'ID_CARD' || LEAVING_KINDS.has(d.kind)) && (
+                {(d.kind === 'ID_CARD' || A4_PAPERS.has(d.kind)) && (
                   <Button
                     disabled={d.state.state !== 'VALID'}
                     onClick={() =>

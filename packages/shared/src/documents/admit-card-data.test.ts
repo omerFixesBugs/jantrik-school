@@ -166,7 +166,12 @@ describe('the exam and seat fields', () => {
     expect(fieldText('exam.starts_on', data, 'bn', 'ADMIT_CARD')).toMatch(/[০-৯]/);
     // The roll stays ASCII (an identifier).
     expect(
-      resolveText([{ f: 'label.roll' }, { s: ': ' }, { f: 'enrolment.roll' }], data, 'bn', 'ADMIT_CARD'),
+      resolveText(
+        [{ f: 'label.roll' }, { s: ': ' }, { f: 'enrolment.roll' }],
+        data,
+        'bn',
+        'ADMIT_CARD',
+      ),
     ).toBe('রোল: 12');
   });
 

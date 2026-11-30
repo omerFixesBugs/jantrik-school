@@ -129,17 +129,21 @@ describe('admit cards through the document designer', () => {
   });
 
   it('a student’s photo comes as its id and hash', async () => {
-    const bytes = await png();
+    const bytes = await sharp({
+      create: { width: 30, height: 40, channels: 3, background: { r: 9, g: 90, b: 60 } },
+    })
+      .jpeg()
+      .toBuffer();
     await withTenant(h.prisma, s.tenantId, async (tx) => {
       const file = await tx.storedFile.create({
         data: {
           tenantId: s.tenantId,
           kind: 'STUDENT_PHOTO',
-          mime: 'image/png',
+          mime: 'image/jpeg',
           bytes,
           sizeBytes: bytes.length,
           sha256: 'd'.repeat(64),
-          width: 40,
+          width: 30,
           height: 40,
         },
         select: { id: true },
@@ -155,8 +159,9 @@ describe('admit cards through the document designer', () => {
   });
 
   it('the institute’s default ADMIT_CARD template at its current version (a moved logo shows)', async () => {
-    const t = (await api('post', '/documents/templates', { presetKey: 'admit-card-en' }).expect(201))
-      .body as DocumentTemplateDetail;
+    const t = (
+      await api('post', '/documents/templates', { presetKey: 'admit-card-en' }).expect(201)
+    ).body as DocumentTemplateDetail;
     const moved: Layout = {
       ...t.front,
       elements: t.front.elements.map((e) => (e.id === 'logo' ? { ...e, x: e.x + 100 } : e)),

@@ -694,6 +694,35 @@
   .exam-print .exam-page footer p {
     border-color: #999 !important;
   }
+  /* A report card through the institute's MARKSHEET layout (sprint 1 P9b, S29): an exact A4 page
+     with no margin, the header and footer bands at their size (the screen's zoom off), the card's
+     body between them over the watermark. A body too long for the space moves the footer to a
+     second page rather than being cut. */
+  .exam-print .exam-page.marksheet-page {
+    page: doc-a4-p;
+    position: relative;
+    width: 210mm;
+    min-height: 296mm;
+    gap: 0;
+  }
+  .exam-print .marksheet-page .marksheet-band-box {
+    zoom: 1 !important;
+  }
+  .exam-print .marksheet-page .marksheet-band,
+  .exam-print .marksheet-page .marksheet-body {
+    position: relative;
+    z-index: 1;
+  }
+  .exam-print .marksheet-page .marksheet-body {
+    flex: 1 1 auto;
+    padding: 2mm 12mm;
+    gap: 7pt;
+  }
+  /* A report card not issued prints its QR box empty (P8-A): no outline on paper. */
+  .exam-print .doc-placeholder,
+  .exam-print [data-overflow] {
+    outline: none !important;
+  }
   /* The tabulation sheet and seat plan stay on the default landscape page. */
   .tabulation-table {
     width: 100%;

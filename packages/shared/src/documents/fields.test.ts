@@ -162,8 +162,24 @@ describe('document fields', () => {
     expect(fieldsForKind('TC')).not.toContain('document.valid_until');
   });
 
-  it('reserves the P9 prefixes still to come: no exam or seat field exists yet', () => {
-    expect([...DOCUMENT_FIELDS.keys()].filter((k) => /^(exam|seat)\./.test(k))).toEqual([]);
+  it('exam fields on admit cards and marksheets, seat fields on admit cards only (sprint 1 P9b)', () => {
+    const exam = [...DOCUMENT_FIELDS.keys()].filter((k) => k.startsWith('exam.'));
+    const seat = [...DOCUMENT_FIELDS.keys()].filter((k) => k.startsWith('seat.'));
+    expect(exam.sort()).toEqual(['exam.ends_on', 'exam.name_bn', 'exam.name_en', 'exam.starts_on']);
+    expect(seat.sort()).toEqual(['seat.number', 'seat.place', 'seat.room']);
+    for (const k of exam) {
+      expect(fieldAllowed('ADMIT_CARD', k)).toBe(true);
+      expect(fieldAllowed('MARKSHEET', k)).toBe(true);
+      for (const other of ['ID_CARD', 'TC', 'TESTIMONIAL'] as const) {
+        expect(fieldAllowed(other, k)).toBe(false);
+      }
+    }
+    for (const k of seat) {
+      expect(fieldAllowed('ADMIT_CARD', k)).toBe(true);
+      for (const other of ['ID_CARD', 'TC', 'TESTIMONIAL', 'MARKSHEET'] as const) {
+        expect(fieldAllowed(other, k)).toBe(false);
+      }
+    }
   });
 
   it('TC fields only on a TC, board fields only on a testimonial (sprint 1 P9b)', () => {

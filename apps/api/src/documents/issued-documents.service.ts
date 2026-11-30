@@ -28,6 +28,7 @@ import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { RequestContext } from '../common/request-context.js';
+import { ExamDocumentsReader } from '../exams/exam-documents-reader.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
@@ -127,6 +128,7 @@ export class IssuedDocumentsService {
     private readonly codes: DocumentCodes,
     private readonly audit: AuditService,
     @Inject(FILE_STORE) private readonly files: FileStore,
+    private readonly exams: ExamDocumentsReader,
   ) {}
 
   private get tenantId() {
@@ -331,8 +333,11 @@ export class IssuedDocumentsService {
     const names = await staffNames(this.db.tx, [
       ...new Set(rows.flatMap((r) => (r.issuedById ? [r.issuedById] : []))),
     ]);
+    const changed = await this.changedSinceIssue(
+      rows.filter((r) => r.kind === 'MARKSHEET').map((r) => r.id),
+    );
     return {
-      items: rows.map((r) => item(r, names)),
+      items: rows.map((r) => item(r, names, changed)),
       page: query.page,
       pageSize: REGISTER_PAGE_SIZE,
       total,
@@ -358,6 +363,7 @@ export class IssuedDocumentsService {
       this.db.tx,
       [row.issuedById, row.revokedById].filter((x): x is string => !!x),
     );
+    const changed = await this.changedSinceIssue(row.kind === 'MARKSHEET' ? [row.id] : []);
     const link = (l: { id: string; kind: string; serialYear: number; serialNo: number } | null) =>
       l
         ? {
@@ -370,7 +376,7 @@ export class IssuedDocumentsService {
           }
         : null;
     return {
-      ...item(row, names),
+      ...item(row, names, changed),
       templateId: row.templateId,
       templateVersion: row.templateVersion,
       data: row.data as unknown as DocumentData,
@@ -379,6 +385,33 @@ export class IssuedDocumentsService {
       reissueOf: link(row.reissueOf),
       reissuedAs: link(row.reissuedAs),
     };
+  }
+
+  /**
+   * The marksheets (by id) whose class was republished or unpublished since issue (P9-O,
+   * computed): the snapshot's class and published version against the class's now, through the
+   * exams module's reader. Only the two numbers are read out of each snapshot.
+   */
+  private async changedSinceIssue(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const snapshots = await this.db.tx.$queryRaw<
+      { id: string; exam_class_id: string | null; version: number | null }[]
+    >`
+      SELECT id, data->'marksheet'->>'examClassId' AS exam_class_id,
+             (data->'marksheet'->>'publishedVersion')::int AS version
+        FROM public.issued_documents
+       WHERE id = ANY(${ids}::uuid[]) AND kind = 'MARKSHEET'`;
+    const now = await this.exams.publications(
+      snapshots.flatMap((r) => (r.exam_class_id ? [r.exam_class_id] : [])),
+    );
+    return new Set(
+      snapshots
+        .filter((r) => {
+          const p = r.exam_class_id ? now.get(r.exam_class_id) : undefined;
+          return !p || !p.isPublished || r.version === null || p.publishedVersion > r.version;
+        })
+        .map((r) => r.id),
+    );
   }
 
   // ── Print again ──────────────────────────────────────────────────────────────────────────
@@ -575,6 +608,7 @@ function stateWhere(state: 'VALID' | 'REVOKED' | 'NOT_VALID'): Prisma.IssuedDocu
 function item(
   r: ListRow,
   names: Map<string, { name: string; nameBn: string | null }>,
+  changed: ReadonlySet<string>,
 ): IssuedDocumentItem {
   const kind = r.kind as RegisteredDocumentKind;
   return {
@@ -601,6 +635,7 @@ function item(
     lastPrintedAt: r.lastPrintedAt?.toISOString() ?? null,
     revokedAt: r.revokedAt?.toISOString() ?? null,
     revokeReason: (r.revokeReason as DbRevokeReason | null) ?? null,
+    changedSinceIssue: changed.has(r.id),
   };
 }
 
