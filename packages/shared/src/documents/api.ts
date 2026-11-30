@@ -151,6 +151,24 @@ export interface PrintTemplate {
 }
 
 /**
+ * The layout an exam paper prints with (sprint 1 P9b): the institute's default template of the
+ * kind at its current version, or a ready preset (an admit card without a template of its own).
+ */
+export interface DocumentLayout extends Omit<PrintTemplate, 'id' | 'version'> {
+  /** The institute's template; null when the preset prints. */
+  templateId: string | null;
+  version: number | null;
+  /** The preset printed (`admit-card-bn`); null for the institute's own template. */
+  presetKey: string | null;
+}
+
+/** A layout as the renderer takes it (a preset's id is `preset:<key>`, its version 0). */
+export function layoutTemplate(layout: DocumentLayout): PrintTemplate {
+  const { templateId, version, presetKey, ...rest } = layout;
+  return { ...rest, id: templateId ?? `preset:${presetKey ?? ''}`, version: version ?? 0 };
+}
+
+/**
  * POST /documents/id-cards/print-data: up to 100 students in roll order. A student with a live card
  * (P9a) carries it: its snapshot, serial and QR address; it prints with the layout of the version
  * it was issued with (`versions` holds the older ones). Live cards issued with another design are

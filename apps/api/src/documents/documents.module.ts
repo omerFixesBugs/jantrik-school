@@ -36,12 +36,15 @@ import { ExamsModule } from '../exams/exams.module.js';
 import { FeesModule } from '../fees/fees.module.js';
 import { InstituteProfileModule } from '../institute/institute-profile.module.js';
 import { StudentsModule } from '../students/students.module.js';
+import { DocumentDataModule } from './document-data.module.js';
 import { DocumentDataService } from './document-data.service.js';
 import { documentCodesProvider } from './document-codes.js';
 import { DOCUMENTS_MODULE } from './documents.constants.js';
 import { IdCardIssueService } from './id-card-issue.service.js';
 import { IssuedDocumentsService } from './issued-documents.service.js';
 import { LeavingPapersController } from './leaving.controller.js';
+import { MarksheetIssueService } from './marksheet-issue.service.js';
+import { MarksheetsController } from './marksheets.controller.js';
 import { DocumentVerifyController } from './public/verify.controller.js';
 import { DocumentVerifyService } from './public/verify.service.js';
 import { DocumentRegisterController } from './register.controller.js';
@@ -169,21 +172,22 @@ export class DocumentPrintController {
 
 /**
  * Documents: templates, presets, print data (sprint 1 P8); the register and verification (P9a);
- * transfer certificates and testimonials (P9b: leaving through StudentsModule, dues through
- * FeesModule, published exams through ExamsModule, each module's own exported service).
+ * transfer certificates, testimonials and issued marksheets (P9b: leaving through StudentsModule,
+ * dues through FeesModule, published exams and report cards through ExamsModule, each module's own
+ * exported service).
  */
 @Module({
-  imports: [InstituteProfileModule, StudentsModule, FeesModule, ExamsModule],
+  imports: [InstituteProfileModule, DocumentDataModule, StudentsModule, FeesModule, ExamsModule],
   controllers: [
     DocumentTemplatesController,
     DocumentPrintController,
     DocumentRegisterController,
     DocumentVerifyController,
     LeavingPapersController,
+    MarksheetsController,
   ],
   providers: [
     TemplatesService,
-    DocumentDataService,
     IdCardsService,
     DocumentPhotos,
     documentCodesProvider,
@@ -192,7 +196,8 @@ export class DocumentPrintController {
     DocumentVerifyService,
     TcService,
     TestimonialService,
+    MarksheetIssueService,
   ],
-  exports: [TemplatesService, DocumentDataService, IssuedDocumentsService],
+  exports: [TemplatesService, DocumentDataModule, IssuedDocumentsService],
 })
 export class DocumentsModule {}

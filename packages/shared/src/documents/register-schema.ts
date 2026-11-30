@@ -40,6 +40,18 @@ export type RevokeDocumentInput = z.output<typeof revokeDocumentSchema>;
 export const reissueDocumentSchema = revokeDocumentSchema;
 export type ReissueDocumentInput = RevokeDocumentInput;
 
+/**
+ * POST /exams/:id/classes/:examClassId/marksheets (sprint 1 P9b, Task 14): a published class's
+ * marksheets, or one section's (at most 100 students).
+ */
+export const marksheetIssueSchema = z.strictObject({
+  sectionId: z.uuid().optional(),
+  templateId: z.uuid(),
+  /** Also revoke live marksheets of this exam (REPLACED) and issue new ones. */
+  replace: z.boolean().default(false),
+});
+export type MarksheetIssueInput = z.output<typeof marksheetIssueSchema>;
+
 /** POST /documents/id-cards/issue */
 export const idCardIssueSchema = z.strictObject({
   templateId: z.uuid(),

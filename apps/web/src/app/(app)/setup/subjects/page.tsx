@@ -58,7 +58,7 @@ export default function SubjectsPage() {
   const { editing, setEditing, close } = useEditing<SetupSubject>();
   const [deleting, setDeleting] = useState<SetupSubject | null>(null);
   const classLabel = label('class_level', 'Class');
-  const subject = label('subject', 'Subject', { inText: true });
+  const subject = label('subject', t('subject'), { inText: true });
 
   const toggle = useSetupMutation(
     (s: SetupSubject) =>
@@ -78,7 +78,7 @@ export default function SubjectsPage() {
     <SetupPage tab="subjects">
       <SectionCard
         id="setup-subjects"
-        title={t('tabSubjects', { subject: label('subject', 'Subject') })}
+        title={t('tabSubjects', { subject: label('subject', t('subject')) })}
         hint={t('subjectsHint', {
           classLevel: label('class_level', 'Class', { inText: true }),
           subject,
@@ -220,7 +220,7 @@ function SubjectDialog({
       title={
         item
           ? t('editTitle', { name: displayName(item.nameBn, item.nameEn, locale) })
-          : t('addSubject', { subject: label('subject', 'Subject', { inText: true }) })
+          : t('addSubject', { subject: label('subject', t('subject'), { inText: true }) })
       }
       submitLabel={t('save')}
       pending={save.isPending}

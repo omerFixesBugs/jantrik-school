@@ -16,6 +16,7 @@ import { seedMadrasaBoarding } from './demo-boarding.js';
 import { seedDemoDevices } from './demo-devices.js';
 import { seedMadrasaDonations } from './demo-donations.js';
 import {
+  seedAliyaExams,
   seedAloExams,
   seedMadrasaExams,
   seedShaplaExams,
@@ -28,7 +29,8 @@ import { seedDemoOnlinePayments } from './demo-payments.js';
 import { seedAloNextYear } from './demo-promotion.js';
 import { seedPastAttendance } from './past-attendance.js';
 
-// Three demo tenants for local development (the Qawmi madrasa since the madrasa pack, 1a). Created through provisionTenant() as the app role,
+// Four demo tenants for local development (the Qawmi madrasa since the madrasa pack, 1a; the Aliya
+// madrasa since Aliya madrasa support). Created through provisionTenant() as the app role,
 // exactly like a real signup. Idempotent: an existing tenant (same slug) is skipped.
 
 const ALL_MODULES: ModuleKey[] = ['ATTENDANCE', 'FEES', 'EXAMS'];
@@ -222,6 +224,57 @@ const madrasaStudent = (
     },
   ],
 });
+
+/**
+ * The demo Aliya madrasa (Aliya madrasa support, decision AL-15): দশম শ্রেণি ক (rolls 1–6, four
+ * Science and two Humanities students), ষষ্ঠ শ্রেণি ক (3) and আলিম ১ম বর্ষ ক (2). Each student's
+ * guardian has a phone no other demo person or spec uses (018410001xx).
+ */
+const ALIYA_STUDENTS: [
+  bn: string,
+  en: string,
+  gender: 'MALE' | 'FEMALE',
+  classLevel: string,
+  roll: number,
+  group?: string,
+][] = [
+  ['ফাতেমা তুজ জোহরা', 'Fatema Tuz Zohra', 'FEMALE', 'CLASS_10', 1, 'SCIENCE'],
+  ['মুহাম্মাদ আরিফুল ইসলাম', 'Muhammad Ariful Islam', 'MALE', 'CLASS_10', 2, 'SCIENCE'],
+  ['সুমাইয়া বিনতে হাসান', 'Sumaiya Binte Hasan', 'FEMALE', 'CLASS_10', 3, 'SCIENCE'],
+  ['আবু সাঈদ', 'Abu Sayeed', 'MALE', 'CLASS_10', 4, 'HUMANITIES'],
+  ['খাদিজা আক্তার', 'Khadija Akter', 'FEMALE', 'CLASS_10', 5, 'HUMANITIES'],
+  ['তাওহীদুল ইসলাম', 'Tawhidul Islam', 'MALE', 'CLASS_10', 6, 'SCIENCE'],
+  ['রুকাইয়া জান্নাত', 'Rukaiya Jannat', 'FEMALE', 'CLASS_6', 1],
+  ['ইয়াহইয়া হোসাইন', 'Yahya Hossain', 'MALE', 'CLASS_6', 2],
+  ['মারইয়াম সিদ্দিকা', 'Maryam Siddika', 'FEMALE', 'CLASS_6', 3],
+  ['হাবিবুল্লাহ মিসবাহ', 'Habibullah Misbah', 'MALE', 'ALIM_1', 1, 'SCIENCE'],
+  ['নুসাইবা তাসনিম', 'Nusaiba Tasnim', 'FEMALE', 'ALIM_1', 2, 'HUMANITIES'],
+];
+const ALIYA_BIRTH_YEAR: Record<string, number> = { CLASS_6: 2014, CLASS_10: 2010, ALIM_1: 2008 };
+const aliyaStudents = (): DemoStudent[] =>
+  ALIYA_STUDENTS.map(([nameBn, nameEn, gender, classLevel, roll, group], i) => {
+    const n = i + 1;
+    return {
+      code: `DHA-2026-${String(n).padStart(4, '0')}`,
+      nameBn,
+      nameEn,
+      gender,
+      dob: `${ALIYA_BIRTH_YEAR[classLevel] ?? 2010}-${String((n % 12) + 1).padStart(2, '0')}-${String((n % 27) + 1).padStart(2, '0')}`,
+      classLevel,
+      section: 'ক',
+      ...(group ? { group } : {}),
+      roll,
+      religion: 'ISLAM',
+      guardians: [
+        {
+          nameBn: `${nameBn.split(' ').at(-1)} পরিবারের অভিভাবক`,
+          nameEn: `Guardian of ${nameEn}`,
+          phone: `01841${String(100 + n).padStart(6, '0')}`,
+          relation: gender === 'MALE' ? 'FATHER' : 'MOTHER',
+        },
+      ],
+    };
+  });
 
 const DEMO_TENANTS: DemoTenant[] = [
   {
@@ -515,6 +568,34 @@ const DEMO_TENANTS: DemoTenant[] = [
       madrasaStudent(14, ['খালিদ সাইফুল্লাহ', 'Khalid Saifullah'], 'HIFZ', 4),
       madrasaStudent(15, ['সালমান ফারসি', 'Salman Farsi'], 'HIFZ', 5),
     ],
+  },
+  {
+    // Aliya madrasa support (AL-15): an Aliya madrasa from the ALIYA template (Ibtedayi, Dakhil and
+    // Alim classes, the Islamic subjects with Arabic names, NCTB's GPA), with a published
+    // half-yearly in GPA mode for দশম শ্রেণি. A made-up name; no fees demo.
+    slug: 'aliya-madrasa',
+    name: 'দারুল হুদা আলিয়া মাদ্রাসা',
+    instituteTypeKey: 'ALIYA',
+    modules: ['ATTENDANCE', 'EXAMS'],
+    exams: seedAliyaExams,
+    studentCode: { prefix: 'DHA', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
+    shifts: [],
+    sections: [
+      { classLevel: 'CLASS_6', name: 'ক', capacity: 40 },
+      { classLevel: 'CLASS_10', name: 'ক', capacity: 40 },
+      { classLevel: 'ALIM_1', name: 'ক', capacity: 40 },
+    ],
+    staff: [
+      {
+        phone: '01341000001',
+        name: 'Maulana Abdul Kader',
+        nameBn: 'মাওলানা আব্দুল কাদের',
+        role: 'OWNER',
+      },
+      { phone: '01341000002', name: 'Shafiqul Islam', nameBn: 'শফিকুল ইসলাম', role: 'TEACHER' },
+    ],
+    sectionTeachers: [{ phone: '01341000002', section: 'CLASS_10/ক', classTeacher: true }],
+    students: aliyaStudents(),
   },
 ];
 

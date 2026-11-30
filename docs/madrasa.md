@@ -60,7 +60,12 @@ admission form. The web shows it in its own element (`<ArabicName>`: `lang="ar" 
 Naskh Arabic, loaded only when Arabic text appears) beside the Bangla name in setup and on report
 cards.
 
+## Aliya madrasas
+
+The `ALIYA` type (BMEB: Ibtedayi, Dakhil and Alim, GPA results as NCTB, Arabic names on the
+classes and the Islamic subjects) is in [aliya.md](aliya.md) (day run 30 Nov 2026).
+
 ## Not yet (phase 1)
 
-Aliya, Hafizia and Nurani types (MP-1), the `teacher` label (উস্তাদ, MP-3), the marhala table
-(MP-4), board registration, donations and boarding (the sprint plan's M4–M6).
+Hafizia and Nurani types (MP-1; Aliya came later, above), the `teacher` label (উস্তাদ, MP-3), the
+marhala table (MP-4), board registration, donations and boarding (the sprint plan's M4–M6).

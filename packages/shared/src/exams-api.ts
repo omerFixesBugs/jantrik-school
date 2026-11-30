@@ -6,6 +6,8 @@ import { z } from 'zod';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
+import type { DocumentCommon, DocumentLayout } from './documents/api.js';
+import type { DocumentImageRef } from './documents/data.js';
 import {
   COMPONENT_KINDS,
   EXAM_KINDS,
@@ -513,18 +515,36 @@ export interface SeatPlan {
   unseated: number;
 }
 
-/** GET /exams/:id/admit-cards: one card per enrolled candidate (no guardian details). */
+/**
+ * GET /exams/:id/admit-cards: one card per enrolled candidate (no guardian details), printed
+ * through the institute's ADMIT_CARD template (sprint 1 P9b, Task 13). Never registered (P9-F).
+ */
 export interface AdmitCards {
   institute: { name: string };
-  exam: { id: string; nameBn: string; nameEn: string; startsOn: IsoDate; endsOn: IsoDate };
+  exam: {
+    id: string;
+    nameBn: string;
+    nameEn: string;
+    startsOn: IsoDate;
+    endsOn: IsoDate;
+    /** The exam's academic year's name (the cards' `enrolment.year`). */
+    academicYear: string;
+  };
+  /** The default ADMIT_CARD template at its current version, else the preset in its language. */
+  layout: DocumentLayout;
+  /** The profile's fields, the labels, today and the institute's images. */
+  common: DocumentCommon;
   cards: {
     candidateId: string;
     student: {
+      id: string;
       studentCode: string;
       nameBn: string | null;
       nameEn: string | null;
       photoId: string | null;
     };
+    /** The photo's id and hash (the print fetches and caches it by these). */
+    photo: DocumentImageRef | null;
     classLevel: CodedRef;
     section: { id: string; name: string };
     studyGroup: CodedRef | null;
@@ -858,6 +878,18 @@ export interface ReportCard {
 /** GET /exams/:id/report-cards and the guardian's own child's card. */
 export interface ReportCards {
   institute: { name: string };
+  /**
+   * The institute's default MARKSHEET template at its current version (sprint 1 P9b, S29): its
+   * header, footer and watermark around the card; null prints today's header.
+   */
+  layout: DocumentLayout | null;
+  /**
+   * The profile's fields for the header and footer. The head's signature and the seal only for
+   * OWNER/ADMIN (F1): a teacher's or a guardian's answer has them null.
+   */
+  common: DocumentCommon;
+  /** The exam's academic year's name. */
+  academicYear: string;
   exam: {
     id: string;
     nameBn: string;
