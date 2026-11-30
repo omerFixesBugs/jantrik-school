@@ -3738,9 +3738,11 @@ owner to confirm**:
   schemes, remarks and optional subject choices (each changes a result), the admission test's
   setup, scores and merit list, Hifz lessons and paras (each lesson is heard and graded), and
   issued documents (marksheets and transfer certificates carry results and dues). Two years:
-  attendance, students, staff, classes, admission applications, promotions, notices, broadcasts,
-  devices, exports, the exit, settings. The owner can trim the 7-year list; every entity is listed
-  with its class.
+  attendance, students, staff, classes, admission applications' own entries (their form), notices,
+  broadcasts, devices, exports, the exit, settings. The owner can trim the 7-year list; every
+  entity is listed with its class. (Since review rounds 1 and 2: promotions, a change to the
+  published merit list and a staff decision on an application are 7 years, X3-n, X3-p, X3-o; so
+  are the device ID entries, X3-w.)
 - **X3-e. A new entity cannot silently get 2 years:** `AuditService.record` takes only a listed
   entity (TypeScript), a spec checks the direct writes and constants, a database test checks the
   database functions' own audit writes, and the database keeps any entity it does not list as
@@ -3872,3 +3874,4 @@ confirm**:
   institute could be deleted between the listing and its turn). In that moment the job's check
   would still count its old rows and log them as left behind: a false alarm, accepted (the purge
   is not built yet).
+- **Nit 2 (docs):** X3-d no longer lists promotions under two years.
