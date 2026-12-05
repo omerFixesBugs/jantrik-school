@@ -382,6 +382,11 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // Institute exit X2a: the exit itself (dates, who, why, the certificate): Jantrik's record, kept
   // with the tombstone after the purge (docs/exit.md → The exit lifecycle).
   tenant_exits: jantrik,
+  // The verification hashes of a leaving institute's papers (6 Dec 2026): the purge's first step
+  // copies them before it deletes issued_documents, so the public page can say the institute left.
+  // Jantrik's record (the hash and the institute only), kept with the tombstone: never deleted by
+  // the purge, never exported (docs/exit.md → Not built here).
+  exit_document_codes: jantrik,
   institute_types: jantrik,
   template_labels: jantrik,
   template_class_levels: jantrik,

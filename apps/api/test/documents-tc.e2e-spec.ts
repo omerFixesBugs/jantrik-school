@@ -11,6 +11,7 @@ import {
   type IssuedDocumentDetail,
   type IssuedDocumentPage,
   type IssuedDocumentPrint,
+  type PublicDocumentVerification,
   type PublicVerification,
   type TcCheck,
 } from '@jantrik/shared';
@@ -699,7 +700,7 @@ describe('transfer certificates', () => {
       const code = paper.verifyUrl.split('/v/')[1]!;
       const answer = (
         await http(h).get(`/public/verify/${code}`).set('X-Forwarded-For', randomIp()).expect(200)
-      ).body as PublicVerification;
+      ).body as PublicDocumentVerification;
       expect(answer.classAtIssue.bn).toBe('সপ্তম শ্রেণি (খ শাখা)');
     });
 
