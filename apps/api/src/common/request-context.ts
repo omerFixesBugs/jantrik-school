@@ -28,6 +28,18 @@ export interface JantrikClsStore extends ClsStore {
   afterCommit?: (() => unknown | Promise<unknown>)[];
   /** The tenant of a background job (TenantJobRunner), which may run without a person. */
   jobTenantId?: string;
+  /**
+   * What the request does, for a read-only (ARCHIVED) institute: set by TenantContextInterceptor
+   * before the request transaction opens (docs/exit.md → Read-only). Unset counts as a write.
+   */
+  access?: RequestAccess;
+}
+
+/** A request's method class and whether its route may write in a read-only institute. */
+export interface RequestAccess {
+  write: boolean;
+  /** `@AllowedWhenReadOnly()`: the export and the person's own password (docs/exit.md). */
+  allowedWhenReadOnly: boolean;
 }
 
 /**
@@ -54,6 +66,16 @@ export class RequestContext {
 
   setPlatform(platform: PlatformPrincipal): void {
     this.cls.set('platform', platform);
+  }
+
+  /** What the request does (TenantContextInterceptor); unset counts as a write. */
+  get access(): RequestAccess {
+    const access = this.cls.isActive() ? this.cls.get('access') : undefined;
+    return access ?? { write: true, allowedWhenReadOnly: false };
+  }
+
+  setAccess(access: RequestAccess): void {
+    this.cls.set('access', access);
   }
 
   requirePlatform(): PlatformPrincipal {

@@ -1,6 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import type * as runtime from '@prisma/client/runtime/client';
 import pg from 'pg';
+import { parse as parseConnectionString } from 'pg-connection-string';
 import { PrismaClient as GeneratedPrismaClient, type Prisma } from './generated/prisma/client.js';
 
 /**
@@ -88,10 +89,101 @@ class GuardedPrismaPg extends PrismaPg {
   }
 }
 
+/**
+ * Every connection's default isolation level (MD-31, tenancy/isolation.ts): READ COMMITTED, sent
+ * in the connection's start-up packet. A start-up option wins over `default_transaction_isolation`
+ * set on the server, the database or the role, so a statement outside any transaction (the device
+ * receiver's ingest_* calls, which lock a device row and read after it; the logins' lookups) runs
+ * READ COMMITTED as well. A later `SET` in the session (what an SQL injection could leave on a
+ * pooled connection) still changes the default for such statements; transactions state their
+ * level themselves (`transactionOptions` below, and withContext). A connection pooler in front of
+ * Postgres must pass `options` through (PgBouncer: not by default).
+ */
+const READ_COMMITTED_AT_CONNECT = String.raw`-c default_transaction_isolation=read\ committed`;
+
+/** Ours after the options the connection would have had without us (none: ours alone). */
+const withReadCommitted = (own: string | undefined): string =>
+  own ? `${own} ${READ_COMMITTED_AT_CONNECT}` : READ_COMMITTED_AT_CONNECT;
+
+/**
+ * The pool's settings, with READ COMMITTED at connect. node-postgres reads `options` from the
+ * connection string over the config's, and the config's over PGOPTIONS (an empty one counts as
+ * none). Every string is parsed here by node-postgres' own parser (pg-connection-string, the
+ * version pg uses), so we find its options as node-postgres would (an encoded name, a string the
+ * WHATWG URL parser refuses); a string it cannot read throws here. A string without options is
+ * passed as it is, with ours after PGOPTIONS. From a string with options (empty or not), only
+ * those move into the config, with ours after them: the string stays the string, so node-postgres
+ * still reads its other parameters as connection parameters, never as pool or client settings
+ * (review rounds 1 and 2 of #67).
+ */
+function poolConfig(connectionString: string, pool: PoolOptions): pg.PoolConfig {
+  const { options, ...fields } = parseConnectionString(connectionString);
+  if (options === undefined) {
+    return {
+      connectionString,
+      ...pool,
+      options: withReadCommitted(process.env['PGOPTIONS']),
+    };
+  }
+  return {
+    connectionString: withoutOptions(connectionString, fields),
+    ...pool,
+    options: withReadCommitted(options || process.env['PGOPTIONS']),
+  };
+}
+
+/** A query parameter's name, decoded as URLSearchParams decodes it (`+` is a space). */
+function parameterName(pair: string): string {
+  const name = pair.split('=', 1)[0]!.replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+/** Every field the parser gives, in one comparable text. */
+const fieldsText = (fields: object): string =>
+  JSON.stringify(Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+/**
+ * The connection string without its `options` parameters, whatever the spelling of their name.
+ * Checked by parsing it again: no options left, and every other field node-postgres reads exactly
+ * as before; otherwise it throws rather than hand over a string whose options would replace ours.
+ */
+function withoutOptions(connectionString: string, fields: object): string {
+  const hash = connectionString.indexOf('#');
+  const head = hash < 0 ? connectionString : connectionString.slice(0, hash);
+  const fragment = hash < 0 ? '' : connectionString.slice(hash);
+  const query = head.indexOf('?');
+  const kept =
+    query < 0
+      ? []
+      : head
+          .slice(query + 1)
+          .split('&')
+          .filter((pair) => parameterName(pair) !== 'options');
+  const stripped =
+    (query < 0 ? head : head.slice(0, query)) +
+    (kept.length > 0 ? `?${kept.join('&')}` : '') +
+    fragment;
+  const { options, ...again } = parseConnectionString(stripped);
+  if (options !== undefined || fieldsText(again) !== fieldsText(fields)) {
+    throw new Error(
+      'Could not take the options out of a database connection string (MD-31): give them ' +
+        'unencoded as ?options=…, or in PGOPTIONS.',
+    );
+  }
+  return stripped;
+}
+
 /** Create a Prisma client bound to the given Postgres connection string. */
 export function createPrismaClient(connectionString: string, pool: PoolOptions = {}): PrismaClient {
   return new GeneratedPrismaClient({
-    adapter: new GuardedPrismaPg({ connectionString, ...pool }),
+    adapter: new GuardedPrismaPg(poolConfig(connectionString, pool)),
     omit: CLIENT_OMIT,
+    // Every `$transaction` states READ COMMITTED unless it names a level (MD-31): only
+    // withContext's snapshot does (tenancy/isolation.ts; a code scan keeps it so).
+    transactionOptions: { isolationLevel: 'ReadCommitted' },
   });
 }

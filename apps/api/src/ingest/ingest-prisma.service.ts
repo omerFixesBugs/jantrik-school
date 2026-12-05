@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  connectionRefusal,
   createPrismaClient,
   loginStartupVerdict,
   readLoginPrivileges,
@@ -50,6 +51,9 @@ export const INGEST_POOL: PoolOptions = {
  * run the four ingest_* functions and read no table, so a device request can never reach an
  * institute's rows. Each function runs as its own statement in READ COMMITTED (never inside a
  * longer transaction): the per-device row lock relies on every statement taking a new snapshot.
+ * READ COMMITTED is this pool's connection default whatever the database or role says
+ * (createPrismaClient, MD-31), and the start-up check refuses a connection that does not start at
+ * it (loginStartupVerdict: the start-up option lost, e.g. to a pooler).
  * Provided by IngestAppModule only (ingest-isolation.spec.ts checks who imports it).
  */
 @Injectable()
@@ -120,11 +124,13 @@ export class IngestPrismaService implements OnModuleInit, OnModuleDestroy {
           );
         }
         // Its 5 s statement timeout is a role setting on purpose (decision #79).
-        const { problems, warnings } = loginStartupVerdict(privileges, {
+        const { problems, warnings, connection } = loginStartupVerdict(privileges, {
           production: this.production,
           expectedSettings: [`statement_timeout=${STATEMENT_TIMEOUT_SETTING}`],
         });
         for (const w of warnings) this.logger.warn(w);
+        // The connections, not the login (MD-31): a message of its own.
+        if (connection.length > 0) return connectionRefusal('DATABASE_INGEST_URL', connection);
         return problems.length === 0
           ? true
           : `DATABASE_INGEST_URL must use the device receiver login (jantrik_ingest_app): ` +

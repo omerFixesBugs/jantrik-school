@@ -266,7 +266,11 @@ export class DevicePeopleRoster {
     return out;
   }
 
-  /** For IDs nobody holds: the person each was last taken from, by the audit rows. */
+  /**
+   * For IDs nobody holds: the person each was last taken from, by the audit rows. Those entities
+   * are kept 7 years (READ_BY_APP in AUDIT_ENTITIES, log retention X3): at 2 years an ID could go
+   * to someone else while a device still has the first person's fingerprints under it.
+   */
   private async lastTakenFrom(ids: string[]): Promise<Map<string, string>> {
     const rows = await this.db.tx.$queryRaw<
       { device_user_id: string; student_id: string | null; staff_user_id: string | null }[]

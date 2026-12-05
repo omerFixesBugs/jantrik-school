@@ -26,6 +26,7 @@ import { PrismaErrorFilter } from './common/prisma-error.filter.js';
 import { ZodValidationPipe } from './common/zod.js';
 import { validateEnv, type Env } from './config/env.js';
 import { DonationsModule } from './donations/donations.module.js';
+import { ExitsModule } from './exits/exits.module.js';
 import { HealthModule } from './health/health.module.js';
 import { HifzModule } from './hifz/hifz.module.js';
 import { ImportsModule } from './imports/imports.module.js';
@@ -35,6 +36,7 @@ import { NoticesModule } from './notices/notices.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { PromotionModule } from './promotion/promotion.module.js';
+import { LogRetentionModule } from './retention/log-retention.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { SmsModule } from './sms/sms.module.js';
 import { SetupModule } from './setup/setup.module.js';
@@ -96,6 +98,8 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     NoticesModule,
     DocumentsModule,
     ExportsModule,
+    ExitsModule,
+    LogRetentionModule,
     PlatformModule,
   ],
   providers: [

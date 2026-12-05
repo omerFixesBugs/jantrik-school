@@ -621,6 +621,11 @@ passwords and demo data).
   once a day (00:40 Asia/Dhaka) in the worker's log: alert when it is missing for two days or
   reports failures (files left on the export volume), and on `Export … failed: DISK_FULL` or
   `DISK_ERROR` ([exit.md](exit.md) → Monitoring).
+- **The log retention** logs `Log retention: <n> institutes, <n> SMS texts removed, <n> SMS
+deleted, <n> audit entries deleted, <n> failures` once a day (01:00 Asia/Dhaka) in the worker's
+  log: alert when it is missing for two days or reports failures (an institute whose old SMS or
+  audit rows were not removed: the lines before it name the institute), ([exit.md](exit.md) →
+  Retention).
 - **The worker** has no HTTP: watch `deploy/compose.sh logs --tail 100 worker` for errors, and
   queue growth in Redis (`deploy/compose.sh exec redis redis-cli --scan --pattern 'jantrik:*:wait'`
   then `LLEN` of each).
@@ -666,6 +671,15 @@ To use a provider's Postgres 16 instead of the `postgres` service:
 3. Backups: the provider's own (point-in-time recovery) are the main ones. `backup.sh` needs a
    login that bypasses row-level security; managed admins often cannot, so check before relying
    on it.
+4. Connect directly, or through a pooler that passes the start-up `options` through: every
+   connection sends `-c default_transaction_isolation=read\ committed` (MD-31,
+   [database.md](database.md) → Querying → The isolation level). PgBouncer refuses it unless told
+   to ignore it, and `ignore_startup_parameters = options` drops it. The API, the worker and the
+   receiver read the connection's `default_transaction_isolation` and its source at start-up and
+   refuse to start unless it is READ COMMITTED from that option ("DATABASE_URL: the connections do
+   not start at READ COMMITTED"), even when the server's own default is READ COMMITTED:
+   statements outside a transaction, such as the receiver's, run at it, and a later database or
+   role setting would change it unseen.
 
 ## Checklist
 

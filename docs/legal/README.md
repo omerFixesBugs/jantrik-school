@@ -54,9 +54,12 @@ or Nagad numbers; any e-commerce or digital-commerce rules.
    "sensitive" or "restricted", and what follows?
 5. **Breach notification.** Who must notify (institute, Jantrik, both), whom, and how fast? Is
    48 hours from Jantrik to the institute right?
-6. **Retention and erasure.** SMS logs, audit logs, attendance and payments are kept with no end
-   date today. Which need an end date, and which school records must institutes keep by law? Does
-   the right to erasure force a permanent-delete feature before go-live?
+6. **Retention and erasure.** Attendance and payments are kept with no end date today. The SMS log
+   (text 90 days, record 13 months) and the audit log (7 years for money and marks, 2 years for the
+   rest) got end dates on 30 Nov 2026 (decisions X-J, X-K): are those periods right, and are 2
+   years enough for the audit history of everything else? Which other records need an end date,
+   and which school records must institutes keep by law? Does the right to erasure force a
+   permanent-delete feature before go-live?
 7. **Authorities.** Which laws let which authorities demand data from Jantrik directly, and may
    Jantrik tell the institute?
 8. **SMS.** What BTRC rules apply to an institute's SMS to its own guardians (absent alerts,
@@ -81,4 +84,6 @@ or Nagad numbers; any e-commerce or digital-commerce rules.
 5. Export window and deletion period at the end, and building the full-export and deletion tools
    before the first institute leaves.
 6. Breach notice period to institutes (the drafts say 48 hours).
-7. When to add end dates for SMS and audit logs.
+7. ~~When to add end dates for SMS and audit logs.~~ Decided 30 Nov 2026 (X-J, X-K) and built
+   (docs/exit.md → Retention); the lawyer confirms the audit periods (question 6). Open: whether
+   Jantrik's own logs (the platform's audit log, the sign-in code SMS log) get end dates too.

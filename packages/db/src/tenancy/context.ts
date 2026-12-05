@@ -1,5 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import type { PrismaClient, TransactionClient } from '../client.js';
+import { assertPinnedLevel, pinnedTransactionOptions, type ReportedLevel } from './isolation.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -22,14 +23,20 @@ export interface DbContext {
   userId?: string | null;
 }
 
+/**
+ * A context transaction's options. Its isolation level is not one of them (MD-31): it is READ
+ * COMMITTED, stated by the transaction itself, whatever the database's default says
+ * (`isolation.ts`). Any other option is refused (TypeError) before a transaction opens.
+ */
 export interface TxOptions {
   timeout?: number;
   maxWait?: number;
   /**
-   * One snapshot for the whole transaction (the full export reads every table as of one moment,
-   * docs/exit.md). Default: the database's (READ COMMITTED).
+   * The one exception (X1-d): one read-only REPEATABLE READ snapshot, so the full export reads
+   * every table as of one moment and can write nothing (docs/exit.md). Nothing else may use it:
+   * a path that locks and then reads, or writes, needs READ COMMITTED.
    */
-  isolationLevel?: 'ReadCommitted' | 'RepeatableRead' | 'Serializable';
+  snapshot?: boolean;
 }
 
 // ───────────── The request context key (P1-J8) ─────────────
@@ -157,27 +164,32 @@ export function signRequestContext(key: Uint8Array, parts: SignedContextParts): 
 
 /**
  * Sign and set the context for the transaction `tx` runs in. The same round trip reads the
- * database's key fingerprint (when it is not the loaded key's, the key is loaded again once), and
- * whether the transaction is fresh: nothing written yet (no transaction id) and no cursor declared
- * in it. A transaction that is not fresh was left open on the connection by someone else (an SQL
- * injection's `BEGIN; DECLARE … WITH HOLD`; the pool closes such connections, this is the second
- * line): signing it would hand that someone this request's context. Refused, so it rolls back.
+ * database's key fingerprint (when it is not the loaded key's, the key is loaded again once), the
+ * transaction's isolation level (MD-31: refused unless READ COMMITTED, or the read-only snapshot),
+ * and whether the transaction is fresh: nothing written yet (no transaction id) and no cursor
+ * declared in it. A transaction that is not fresh was left open on the connection by someone else
+ * (an SQL injection's `BEGIN; DECLARE … WITH HOLD`; the pool closes such connections, this is the
+ * second line): signing it would hand that someone this request's context. Refused, so it rolls
+ * back.
  */
 async function setSignedContext(
   tx: TenantTx,
   loaded: LoadedKey,
   tenantId: string | null,
   userId: string | null,
+  snapshot: boolean,
 ): Promise<void> {
   const [here] = await tx.$queryRaw<
-    { pid: string; started: string; key_id: string | null; fresh: boolean }[]
+    ({ pid: string; started: string; key_id: string | null; fresh: boolean } & ReportedLevel)[]
   >`
     SELECT pg_catalog.pg_backend_pid()::text AS pid,
            (extract(epoch FROM pg_catalog.now()) * 1000000)::bigint::text AS started,
            public.app_context_key_id() AS key_id,
            pg_catalog.txid_current_if_assigned() IS NULL
              AND NOT EXISTS (SELECT FROM pg_catalog.pg_cursors c
-                             WHERE c.creation_time >= pg_catalog.now()) AS fresh`;
+                             WHERE c.creation_time >= pg_catalog.now()) AS fresh,
+           pg_catalog.current_setting('transaction_isolation') AS level,
+           pg_catalog.current_setting('transaction_read_only') AS read_only`;
   if (!here) throw new Error('Could not read the transaction to sign its context.');
   if (!here.fresh) {
     throw new Error(
@@ -185,6 +197,7 @@ async function setSignedContext(
         'cursor left open on the connection; docs/database.md → The request context).',
     );
   }
+  assertPinnedLevel(here, snapshot);
   let key = loaded;
   if (here.key_id !== key.id) {
     key = await reloadKey(key);
@@ -212,6 +225,10 @@ async function setSignedContext(
  * the transaction ends, so pooled connections never leak a tenant or user to the next request,
  * and no SQL in the transaction can replace it with another person or institute (P1-J8).
  * Use this for any multi-step unit of work and for raw SQL.
+ *
+ * The transaction runs READ COMMITTED, stated before anything else, whatever the database's,
+ * role's or session's default (MD-31), and read back before fn runs; `{ snapshot: true }` (the
+ * export only) makes it one read-only REPEATABLE READ snapshot instead. `isolation.ts` says why.
  */
 export async function withContext<T>(
   prisma: PrismaClient,
@@ -219,18 +236,28 @@ export async function withContext<T>(
   fn: (tx: TenantTx) => Promise<T>,
   options?: TxOptions,
 ): Promise<T> {
+  const { prisma: transactionOptions, snapshot } = pinnedTransactionOptions(options, true);
   const { tenantId, userId } = context;
   if (tenantId) assertUuid('tenant', tenantId);
   if (userId) assertUuid('user', userId);
   // Loaded before the transaction opens, so a first load never holds a connection.
   const key = tenantId || userId ? await loadedKey() : null;
   return prisma.$transaction(async (tx) => {
-    if (key) await setSignedContext(tx, key, tenantId || null, userId || null);
-    // No context: an empty one for this transaction, so a value an injection stored for the
-    // session (SET without LOCAL) is never read here (P1-J8 review round 2).
-    else await tx.$executeRaw`SELECT pg_catalog.set_config('app.context', '', true)`;
+    // Read-only from its first statement: nothing in the snapshot can write (X1-d).
+    if (snapshot) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+    if (key) await setSignedContext(tx, key, tenantId || null, userId || null, snapshot);
+    else {
+      // No context: an empty one for this transaction, so a value an injection stored for the
+      // session (SET without LOCAL) is never read here (P1-J8 review round 2). The same round
+      // trip reads the isolation level back (MD-31).
+      const [here] = await tx.$queryRaw<ReportedLevel[]>`
+        SELECT pg_catalog.set_config('app.context', '', true) AS context,
+               pg_catalog.current_setting('transaction_isolation') AS level,
+               pg_catalog.current_setting('transaction_read_only') AS read_only`;
+      assertPinnedLevel(here, snapshot);
+    }
     return fn(tx);
-  }, options);
+  }, transactionOptions);
 }
 
 /** `withContext` with only a tenant. */

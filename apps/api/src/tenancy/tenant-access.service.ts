@@ -1,6 +1,15 @@
 import { HttpException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { withContext, withTenant, type ModuleKey, type Role, type TenantTx } from '@jantrik/db';
+import {
+  withContext,
+  withTenant,
+  type AuditEntity,
+  type ModuleKey,
+  type Role,
+  type TenantTx,
+} from '@jantrik/db';
+import { INSTITUTE_READ_ONLY } from '@jantrik/shared';
 import type { Redis } from 'ioredis';
+import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { REDIS } from '../redis/redis.constants.js';
@@ -124,6 +133,18 @@ export class TenantAccessService {
     );
     if (!invited?.n) throw new NotFoundException('No invitation');
     await withContext(this.prisma.client, { tenantId, userId }, async (tx) => {
+      // A read-only institute (its exit's access has ended) or a deleted one takes no new member,
+      // owner or staff, and keeps its invitations as they are (review round 1 of #69, MF1). These
+      // routes are user-scoped, so the request check (assertTenantAccess) does not run for them.
+      const [tenant] = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status::text AS status FROM public.tenants`;
+      if (tenant && (tenant.status === 'ARCHIVED' || tenant.status === 'DELETED')) {
+        throw apiError(
+          409,
+          INSTITUTE_READ_ONLY,
+          'The institute is read-only: its invitations can no longer be answered',
+        );
+      }
       await tx.$queryRaw`
         SELECT id FROM public.memberships
         WHERE user_id = ${userId}::uuid AND status = 'INVITED'
@@ -162,7 +183,7 @@ export class TenantAccessService {
         data: {
           tenantId,
           actorUserId: userId,
-          entity: 'membership',
+          entity: 'membership' satisfies AuditEntity,
           entityId: userId,
           action: 'UPDATE',
           oldValues: { status: 'INVITED', roles: rows.map((r) => r.role) },

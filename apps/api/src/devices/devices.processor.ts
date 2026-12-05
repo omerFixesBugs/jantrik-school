@@ -5,7 +5,7 @@ import type { Redis } from 'ioredis';
 import { Clock } from '../common/clock.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
-import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
+import { isInstituteClosed, TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { DeviceRegistersService } from './device-registers.service.js';
 import { DeviceRetentionService } from './device-retention.service.js';
 import {
@@ -102,6 +102,8 @@ export class DevicesProcessor extends WorkerHost implements OnModuleInit {
         if (!(await this.access.getEnabledModules(tenantId)).includes('ATTENDANCE')) continue;
         await this.tick(tenantId);
       } catch (error) {
+        // A read-only institute (its exit) is skipped every minute without a word.
+        if (isInstituteClosed(error)) continue;
         this.logger.error(`Devices tick failed for ${tenantId}: ${(error as Error).name}`);
       }
     }

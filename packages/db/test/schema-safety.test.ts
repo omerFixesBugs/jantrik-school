@@ -181,11 +181,21 @@ describe('schema safety net', () => {
     'jantrik_app: app_context_key_id', // a one-way fingerprint of the context key (P1-J8)
     'jantrik_app: app_find_or_create_user', // the id only
     'jantrik_app: app_verified_context', // the caller's own verified institute and person (P1-J8)
+    // The move to read-only (X2.2): a flag and the revoked sessions' ids.
+    'jantrik_app: auth_archive_due_exit',
     'jantrik_app: auth_find_refresh_token', // the token's session and user ids
     'jantrik_app: auth_find_user_for_login', // id, name, locale
     'jantrik_app: auth_list_my_memberships', // memberships of the verified person
+    'jantrik_app: auth_my_institute_exit', // the context institute's open exit: its dates (X2.1)
     'jantrik_app: auth_my_password_is_set', // a boolean for the verified person (P1-J2)
+    // The verified person's institutes with an exit not yet read-only: ids, a date, a zone (X2.2).
+    'jantrik_app: auth_my_pending_exits',
     'jantrik_app: auth_resolve_tenant', // the institute of a slug
+    // Log retention (X3): counts of rows removed, and the institutes' ids (outside any context).
+    'jantrik_app: retention_audit_delete',
+    'jantrik_app: retention_institutes',
+    'jantrik_app: retention_sms_delete',
+    'jantrik_app: retention_sms_redact',
     'jantrik_login_app: auth_context_key', // the request context key (P1-J8), not the hash
     'jantrik_login_app: auth_find_user_for_password_login', // the hash: the password login only
   ];
@@ -239,6 +249,11 @@ describe('schema safety net', () => {
   // And the public document verification (sprint 1 P9a): no context at all; one document by the
   // hash of its unguessable code.
   const isVerify = (fn: string) => fn === 'document_verify';
+  // And the log retention's list of institutes (X3): every institute's id but the deleted ones,
+  // for the daily job, which then signs each one. It refuses a signed context, but a request can
+  // set its own context to the empty one first, so any request could list the ids: accepted, ids
+  // only (X3-c, log-retention.test.ts pins it).
+  const isRetentionList = (fn: string) => fn === 'retention_institutes';
   // admission_submit takes a cycle class id: it is checked against the slug's institute inside
   // (another institute's class is CLOSED, admission-functions.test.ts).
   const ADMISSION_UUID_ARGS = ['admission_submit'];
@@ -278,12 +293,20 @@ describe('schema safety net', () => {
         !isContext(r.fn) &&
         !isAdmission(r.fn) &&
         !isPayments(r.fn) &&
-        !isVerify(r.fn),
+        !isVerify(r.fn) &&
+        !isRetentionList(r.fn),
     );
     expect(scoped.map((r) => r.fn).sort()).toEqual([
       'app_find_or_create_user',
+      'auth_archive_due_exit',
       'auth_list_my_memberships',
+      'auth_my_institute_exit',
       'auth_my_password_is_set',
+      'auth_my_pending_exits',
+      // Log retention (X3): the context's institute only.
+      'retention_audit_delete',
+      'retention_sms_delete',
+      'retention_sms_redact',
       'search_student_ids',
     ]);
     expect(scoped.filter((r) => !r.scoped)).toEqual([]);

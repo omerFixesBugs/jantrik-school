@@ -281,7 +281,10 @@ recorded today, the intent's id as the request id and the payment's intent; the 
 is the actor (`collected_by_id` and the audit row). Then the intent is `PAID` with its payment, and
 the receipt SMS follows as at the counter (P7a-U). A unique violation (the `bank_tran_id` already
 on a live payment of that method, or a second payment for the intent) rolls everything back, and
-`settle` runs again as a `DUPLICATE` review, the money kept on the intent.
+`settle` runs again as a `DUPLICATE` review, the money kept on the intent. So does the fees
+module's refusal of a bKash or Nagad `bank_tran_id` a live donation of that method uses (409
+`TRX_ID_USED` from `recordPayment`, which takes the TrxID's lock after the intent's row; MD-26,
+[fees.md](fees.md)).
 
 Validated money is posted even if the fee module was switched off, the institute suspended, or the
 guardian unlinked from the child after the checkout (P7a-O, P7a-R); new checkouts need all of them.
@@ -420,7 +423,8 @@ expectedOutstandingPaisa, refundOutside?: { reference }, note, clientRequestId }
   Errors: 409 `ALREADY_RESOLVED`, `DUE_COLLECTED { dueIds }` (a chosen due owes nothing now: the
   counter collected it first; P7b-x41), `DUES_CHANGED { outstandingPaisa }` (what the chosen dues
   owe on the payment day differs from what was shown), `TRX_ID_USED` (that bank transaction is
-  already a live payment), `PAYMENT_VOIDED` (below); 422 `NO_MONEY`, `CURRENCY_NOT_APPLICABLE`
+  already a live payment, or a live bKash/Nagad donation uses it: MD-26), `PAYMENT_VOIDED`
+  (below); 422 `NO_MONEY`, `CURRENCY_NOT_APPLICABLE`
   (P7b-G), `AMOUNT_UNKNOWN`, `TRX_ID_UNUSABLE`, `AMOUNT_EXCEEDS_MONEY`, `AMOUNT_EXCEEDS_DUE`,
   `REMAINDER_NEEDS_REFUND { remainderPaisa }`, `IDEMPOTENCY_MISMATCH`; a retried `clientRequestId`
   → the same receipt while that payment stands (`ACTIVE`, the intent `PAID` with it), else 409

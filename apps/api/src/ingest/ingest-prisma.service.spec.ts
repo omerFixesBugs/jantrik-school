@@ -34,6 +34,8 @@ const SAFE: LoginPrivileges = {
   temp: false,
   roleSettings: ['statement_timeout=5s'],
   canBecome: [],
+  defaultIsolation: 'read committed',
+  defaultIsolationSource: 'client',
 };
 
 /**
@@ -69,6 +71,8 @@ function serviceWith(privileges: LoginPrivileges, ...answers: (Check | Error | t
         temp: privileges.temp,
         role_settings: privileges.roleSettings,
         can_become: privileges.canBecome,
+        default_isolation: privileges.defaultIsolation,
+        default_isolation_source: privileges.defaultIsolationSource,
       },
     ]),
   );
@@ -174,6 +178,29 @@ describe('IngestPrismaService startup check', () => {
   it('refuses a receiver login that can become a superuser role', async () => {
     const { s } = serviceWith({ ...SAFE, canBecome: ['postgres'] }, PASS);
     await expect(s.onModuleInit()).rejects.toThrow(/DATABASE_INGEST_URL.*can become postgres/);
+  });
+
+  // Review rounds 1 and 2 of #67: the receiver's ingest_* calls run outside a transaction, at the
+  // connection's default (they lock a device row and read after it). A connection without the
+  // start-up option (a pooler dropped it) is refused, also at READ COMMITTED from elsewhere, in a
+  // message of its own (the login is fine).
+  it.each([
+    ['repeatable read', 'client'],
+    ['read committed', 'default'],
+  ])('refuses receiver connections at %s from "%s" (MD-31)', async (level, source) => {
+    const { s } = serviceWith(
+      { ...SAFE, defaultIsolation: level, defaultIsolationSource: source },
+      PASS,
+    );
+    const error = await s.onModuleInit().then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(error?.message).toMatch(
+      `DATABASE_INGEST_URL: the connections do not start at READ COMMITTED: ` +
+        `default_transaction_isolation is ${level} from "${source}"`,
+    );
+    expect(error?.message).not.toMatch(/must use/);
   });
 
   it('refuses a superuser receiver login', async () => {

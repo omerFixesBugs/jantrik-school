@@ -29,7 +29,7 @@ the template.
 | `postgres`             | Docker admin only                                                | Superuser. Only the init script uses it.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `jantrik_owner`        | `prisma migrate`, template seed (`DATABASE_MIGRATION_URL`)       | Owns all tables. **Not** a superuser, so `FORCE ROW LEVEL SECURITY` applies to it too. Has `CREATEDB` for Prisma's shadow database.                                                                                                                                                                                                                                                                                                                                                |
 | `jantrik_app`          | API runtime, demo seed (`DATABASE_URL`)                          | `NOSUPERUSER NOBYPASSRLS`, owns nothing. Gets only the grants written in migrations.                                                                                                                                                                                                                                                                                                                                                                                               |
-| `jantrik_auth`         | Owner of the auth `SECURITY DEFINER` functions                   | `NOLOGIN`, **not** BYPASSRLS: sees rows only through explicit `TO jantrik_auth` policies on users, memberships, tenants, sessions, refresh_tokens. `jantrik_owner` may `SET ROLE` to it but does **not inherit** it (otherwise those policies would let the owner see everything).                                                                                                                                                                                                 |
+| `jantrik_auth`         | Owner of the auth `SECURITY DEFINER` functions                   | `NOLOGIN`, **not** BYPASSRLS: sees rows only through explicit `TO jantrik_auth` policies on users, memberships, tenants, sessions, refresh_tokens. In an institute's signed context it also deletes or clears that institute's SMS and audit rows past their retention period, nothing else (restrictive policies, Institute exit X3). `jantrik_owner` may `SET ROLE` to it but does **not inherit** it (otherwise those policies would let the owner see everything).             |
 | `jantrik_search`       | Owner of `search_student_ids()`                                  | Same rules as `jantrik_auth`, with SELECT-only `TO jantrik_search` policies on students, guardians, student_guardians. See "Student search" below.                                                                                                                                                                                                                                                                                                                                 |
 | `jantrik_platform`     | Owner of the `platform_*` functions (Jantrik's own admins)       | Same rules as `jantrik_auth`. Grants on the platform tables and explicit `TO jantrik_platform` policies for institute metadata only, never student/guardian/attendance rows. See [platform.md](platform.md).                                                                                                                                                                                                                                                                       |
 | `jantrik_platform_app` | The API's platform module (`DATABASE_PLATFORM_URL`)              | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the `platform_*` functions (`jantrik_app` has none), and that is all it has: not a member of `jantrik_app`, no table grants, so it never reads an institute's rows.                                                                                                                                                                                                                               |
@@ -92,8 +92,10 @@ pnpm db:deploy
 
 ## Global tables of the platform
 
-`platform_admins`, `platform_admin_backup_codes`, `platform_sessions` and `platform_audit_logs`
-are global (no `tenant_id`, no RLS) and protected by grants:
+`platform_admins`, `platform_admin_backup_codes`, `platform_sessions`, `platform_audit_logs` and
+`tenant_exits` (an institute's exit, X2a: the institute is `institute_id`, not `tenant_id`, for the
+same reason as `platform_audit_logs.target_tenant_id`) are global (no `tenant_id`, no RLS) and
+protected by grants:
 
 - `jantrik_app` has none;
 - `jantrik_platform` has what its functions need (the audit log is append-only);
@@ -221,7 +223,9 @@ enter any institute. Those two settings mean nothing now.
     runtime login has TEMP.
   - **Session settings** (`SET` without `LOCAL`): `app.context` (withContext sets its own
     value, transaction-local, for every transaction, an empty one when it has no context, so a
-    stored value is never used), `search_path` (only the owner may create objects in `public`
+    stored value is never used), `default_transaction_isolation` (every transaction states READ
+    COMMITTED itself, MD-31: only later statements outside a transaction follow a stored value;
+    Querying → The isolation level), `search_path` (only the owner may create objects in `public`
     and nobody in `pg_temp`, so nothing can be shadowed), `statement_timeout`, `TimeZone`,
     `client_encoding`, `synchronous_commit`, `work_mem` and the like: later requests on that
     connection may fail, be slow or format dates in another zone. Denial of service and wrong
@@ -1153,7 +1157,8 @@ cancelled_unheld`, so a month a seat's end cancelled is made again when a seat h
 - **Under REPEATABLE READ** (`20261129140500`, round 1): a new seat writes its room's row and a new
   membership its plan's (so a concurrent closing, capacity cut or seat fails with a serialization
   error), and the per-student rules refuse to run below READ COMMITTED's guarantees (SQLSTATE
-  40001 at any other level). The advisory keys name the institute. A meal plan closes only when
+  40001 at any other level). The app's transactions are READ COMMITTED whatever the database's
+  default (MD-31, Querying → The isolation level); these stay as defence in depth. The advisory keys name the institute. A meal plan closes only when
   nobody is on it from today on (`MEAL_PLAN_IN_USE`); an ended row is not ended again on the same
   day (`BOARDING_ALREADY_ENDED`).
 - **The paid-due guard** (same migration): deferred constraint triggers on `boarding_allotments` and
@@ -1198,10 +1203,128 @@ cancelled_unheld`, so a month a seat's end cancelled is made again when a seat h
   and nothing else (policy `platform_fail_stale`: only a row QUEUED for 6 hours or RUNNING for 35
   minutes, only to `FAILED`/`STALE` with `finished_at` now). Audited in both logs. At most three
   tries a day, as for the owner.
-- **One snapshot:** `TxOptions.isolationLevel` lets the export's job read every table in one
-  REPEATABLE READ transaction (read-only, `TenantJobRunner.run(…, { snapshot: true })`).
+- **One snapshot:** `TxOptions.snapshot` lets the export's job read every table in one
+  REPEATABLE READ transaction (read-only, `TenantJobRunner.run(…, { snapshot: true })`), the only
+  transaction of the app that is not READ COMMITTED (Querying → The isolation level, MD-31).
 - Tests: `exit-classification.test.ts`, `exports-rls.test.ts`, the table list in
   `schema-safety.test.ts`.
+
+### Institute exit X2a: the exit lifecycle and read-only (docs/exit.md)
+
+Four migrations (band `202611302100xx`):
+
+- `20261130210000_tenant_status_deleted`: `tenant_status` + `DELETED` (the purge's tombstone, X2b;
+  nothing sets it yet), alone.
+- `20261130210100_session_revoke_institute_archived`: `session_revoke_reason` +
+  `INSTITUTE_ARCHIVED`, alone.
+- `20261130210200_tenant_exits`: **`tenant_exits`**, a platform table (global, no RLS; classified
+  `JANTRIK`, kept): `institute_id` → `tenants`, `requested_by` / `cancelled_by` / `deleted_by` →
+  `platform_admins` (all RESTRICT), the reason, `access_ends_on`, `export_until`, `delete_after`,
+  `archived_at` and the status it came from (`previous_status`, `previous_suspended_from`,
+  `previous_suspended_at`), the cancel, and the purge's `deleted_at` and `certificate` (X2b).
+  **One exit per institute that is not cancelled** (partial unique `tenant_exits_one_open`).
+  CHECKs (null-safe): a reason of 3-500; `export_until >= access_ends_on + 30` (X-L);
+  `delete_after >= export_until`; `archived_at` exactly with a previous status of TRIAL, ACTIVE or
+  SUSPENDED (a suspension's details only after SUSPENDED); the cancel's three columns together; the
+  purge only after read-only, never on a cancelled exit, a certificate only with it. Grants:
+  `jantrik_app` none; `jantrik_platform` SELECT, INSERT and UPDATE of the cancel's columns
+  (`platform_record_exit`, `platform_cancel_exit`, `platform_institute_exits`, platform.md);
+  `jantrik_auth` SELECT of the dates and states (never the reason or who). `auth_my_institute_exit()`
+  (jantrik_auth, run by `jantrik_app`, scoped by the context's institute): the open exit's dates, for
+  the owners' notice.
+- `20261130210300_exit_read_only`: the move to read-only. `auth_archive_due_exit(p_today)`
+  (jantrik_auth, run by `jantrik_app`, scoped by the context's institute): when the institute's
+  open exit's access has ended by `p_today` (the API's clock, as the receiver's `p_now`), from
+  TRIAL, ACTIVE or SUSPENDED, once: `ARCHIVED` (no suspension left on the row), the previous status
+  on the exit, and the sessions that have it selected of everyone but its active owners revoked as
+  `INSTITUTE_ARCHIVED`; returns whether it moved and the revoked session ids.
+  `auth_my_pending_exits()` (scoped by the verified person): their institutes with an exit not yet
+  read-only, for the sign-in's check. **What jantrik_auth gained:** UPDATE of
+  `tenants (status, suspended_from, suspended_at, updated_at)`, only from an open status INTO
+  `ARCHIVED` (`auth_archive_only`), and UPDATE of `sessions (revoked_at, revoke_reason)`, only to
+  revoke a live session as `INSTITUTE_ARCHIVED` (`auth_archive_only`); both RESTRICTIVE, so no
+  permissive policy (`tenant_isolation`, `session_owner`) can widen what may change. Which sessions
+  the permissive policies reach: the context institute's selected ones (`auth_archive`), and,
+  since `session_owner` applies to every role, also the context person's own (the move runs with
+  no person in its context, so in practice only the former). And SELECT and UPDATE of the exit's
+  read-only columns, which no policy holds (`tenant_exits` has no RLS: the column grants, the
+  function's body and the table's CHECK limit them). It cannot move an institute out of
+  read-only, nor end a session except by revoking it as `INSTITUTE_ARCHIVED`.
+- **Nothing is deleted.** The API's part of the move (devices deactivated, gateway accounts off,
+  unsent SMS `CANCELLED`) is UPDATEs the app could already make.
+- Tests: `exits.test.ts`, `exits-read-only.test.ts` (the policies as `jantrik_auth`, and the row
+  count of every tenant table before and after the move), `exit-classification.test.ts`,
+  `schema-safety.test.ts` (the pinned definer functions).
+
+### Institute exit X3: retention of the SMS and audit logs (docs/exit.md)
+
+One migration, `20261130220000_log_retention` (decisions X-J and X-K; the rules in
+[exit.md](exit.md) → Retention). The limits are fixed in the database, so no caller can pass a
+shorter period: SMS text 90 days, SMS row 13 months, audit entry 7 years (money and marks) or 2
+years (`audit_two_year_entities()`), each from the row's `created_at` against `now()`: a row is
+past its period once `created_at <= retention_cut(now(), period)`.
+
+- **`retention_cut(p_now, p_period)`**: an immutable SQL function (not a definer, no table read)
+  returning `p_now - p_period` on the UTC calendar or on Asia/Dhaka's, whichever is earlier, so a
+  period never ends early on the institute's calendar or on UTC's (review round 2: UTC's alone
+  removed an SMS made at 01:00 in Dhaka on 1 March 3 days early, 13 months later; and audit
+  entries a day early at a leap year). At a month's end a row can go up to a day and 6 hours
+  late in Dhaka, 3 days in UTC. The three functions, the three restrictive policies and the
+  API's check after the run all call it; it is tested with fixed times. Asia/Dhaka is every
+  institute's timezone today; another zone needs this function changed.
+
+- **Four definer functions, owned by `jantrik_auth`, EXECUTE for `jantrik_app` only** (pinned
+  `search_path`; not PUBLIC; the API and the worker share `jantrik_app`, there is no worker-only
+  login):
+  - `retention_sms_redact(p_max)`: at most `p_max` (1-10 000) SMS of the signed institute, 90 days
+    old, not `QUEUED` or `HELD_OVER_LIMIT`, text not yet the marker: `body` becomes
+    `[text removed after 90 days]`, `updated_at` now. Returns how many.
+  - `retention_sms_delete(p_max)`: at most `p_max` SMS rows 13 months old, deleted.
+  - `retention_audit_delete(p_max)`: at most `p_max` audit entries, first those 7 years old (every
+    entity), then the two-year entities' 2 years old. Each step reads only what it deletes: the
+    `(tenant_id, created_at)` index, and the new `(tenant_id, entity, created_at)` one, never the
+    money entries it keeps.
+  - Each raises 42501 without an institute context and 22023 for a `p_max` outside 1-10 000, and
+    names the institute itself (`tenant_id = app_current_tenant_id()`) besides RLS. Each returns 0
+    and removes nothing when that institute is `DELETED` (its tombstone: the purge owns its rows),
+    whoever calls it (review round 2). Oldest first; a call is one batch, the API calls again while
+    a call removes a whole batch.
+  - `retention_institutes()`: every institute's id but the `DELETED` ones (the purge owns a
+    tombstone's rows; `jantrik_auth` sees the `tenants` rows, `auth_lookup`), **only outside any
+    context** (42501 inside an institute's or a person's);
+    the daily job lists them first, then signs each in turn. The one function here not scoped to
+    the context's institute. **Not a barrier against a request:** SQL in a request may set its
+    own context to the empty one (`set_config('app.context', '', true)`) and then list every
+    institute's id, so an SQL injection in any request could. Accepted (X3-c): ids only, and
+    `auth_resolve_tenant` already turns any slug into its id (`log-retention.test.ts` pins it).
+- **What `jantrik_auth` gained, each held by a RESTRICTIVE policy** (so neither these functions
+  nor any other it owns can remove anything early; `tenant_isolation`, which applies to every role,
+  keeps it to the signed institute): `sms_logs` SELECT of `(id, tenant_id, status, body,
+created_at)`, UPDATE of `(body, updated_at)` only on rows 90 days old and not waiting to be sent,
+  and only to the marker (`retention_redact_only`), DELETE only of rows 13 months old
+  (`retention_delete_only`); `audit_logs` SELECT of `(id, tenant_id, entity, created_at)`, DELETE
+  only of entries past their period (`retention_delete_only`).
+- **`audit_two_year_entities()`**: an immutable SQL function (not a definer) returning the sorted
+  list of entities kept 2 years; everything else is kept 7. It must equal `AUDIT_TWO_YEAR_ENTITIES`
+  in [`src/exit/retention.ts`](../packages/db/src/exit/retention.ts) (tested); changing it is a new
+  migration.
+- **`jantrik_app` on `sms_logs`:** the table-wide UPDATE is replaced by UPDATE of `(status,
+send_after, sent_at, cost_paisa, error, updated_at)`, what the API's sending and cancelling
+  write. It can no longer change an SMS's text, number, key, purpose, segments or times: a
+  backdated `created_at` would otherwise have the retention remove a recent row. Still no DELETE
+  on either log, no UPDATE of `audit_logs`. A test that needs another column changed does it as
+  the owner (`attendance-reports.e2e-spec.ts`).
+- **Indexes:** `audit_logs (tenant_id, entity, created_at)` (the two-year step), and the partial
+  `sms_logs_text_kept` on `(tenant_id, created_at) WHERE body <> '[text removed after 90 days]'`
+  (the texts not yet removed: the redaction and the API's check read only these; the check names
+  the marker as a literal so a cached plan can use it).
+- **Not touched:** `platform_audit_logs`, `platform_sms_logs` (Jantrik's own, decision X3-f).
+- Tests: `log-retention.test.ts` (every limit to the millisecond, inserting rows already old and
+  calling the function in the same transaction, so `now()` is the same; `retention_cut` with fixed
+  times, never early on either calendar; other institutes; a second run; batches; the privileges
+  of both roles; the classification against the database's list and
+  the database functions' own audit writes), `schema-safety.test.ts` (the pinned definer
+  functions).
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
@@ -1252,11 +1375,97 @@ match the context.
 
 Without either helper, queries run with no tenant and return nothing. That is intended.
 
+### The isolation level: READ COMMITTED, pinned (MD-31)
+
+Several money paths take a lock and then read: a fund's balance after its row lock (donations,
+MD-27), "is this TrxID used" after the TrxID's advisory lock (fees and donations, MD-26, MD26-e),
+a student's seat or meal plan after the room's or plan's row (boarding, MB-24). That is right only
+at READ COMMITTED, where each statement sees what committed before it. At REPEATABLE READ or
+SERIALIZABLE the snapshot is taken at the transaction's first statement, so the read after the
+lock misses what committed during the wait. Postgres' default is READ COMMITTED, but
+`default_transaction_isolation` set on the server, the database, a role or a session would have
+silently changed every transaction. So the level is never left to it for any transaction the app
+opens (`packages/db/src/tenancy/isolation.ts`):
+
+- **Every context transaction states it.** `withContext` (so `withTenant`, `tenantClient`, the
+  request transaction of `TenantContextInterceptor` and `RequestTransaction.run`,
+  `TenantJobRunner`, the public admission, payment-signal and verification routes, and the login
+  steps) and `withPlatformSession` give Prisma `isolationLevel: 'ReadCommitted'`. Prisma's pg
+  adapter sends `BEGIN`, then `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`, before the
+  callback runs, so before the context is signed. Cost: one round trip per transaction.
+- **And reads it back.** The round trip that signs the context (or sets the empty one, or the
+  platform session) also reads `transaction_isolation` and `transaction_read_only`; any other
+  level is refused before `fn` runs, so a Prisma or driver change that stopped sending the level
+  fails closed.
+- **Every bare `$transaction`** of a client `createPrismaClient` makes also states READ COMMITTED
+  (the client's `transactionOptions`): the refresh-token lookup, the SMS rate read, the health
+  check, the platform CLI and the seeds.
+- **Every connection starts at READ COMMITTED:** `createPrismaClient` sends
+  `-c default_transaction_isolation=read\ committed` as the connection's start-up `options`,
+  after the options the connection would have had: the connection string's own, else `PGOPTIONS`
+  (an empty `options=` counts as none). Every string is parsed by node-postgres' own parser,
+  `pg-connection-string`, so its options are found as node-postgres finds them (an encoded name
+  such as `op%74ions`, a string the WHATWG URL parser refuses such as an empty host with the
+  socket in `?host=`); a string it cannot read throws. Only the options move into the pool's
+  config: the string stays the string without them (checked by parsing it again), so its other
+  parameters stay connection parameters and never become pool or client settings. A
+  start-up option wins over the server's, the database's and the role's setting, so statements
+  outside any transaction run READ COMMITTED too: the device receiver's `ingest_*` calls (which
+  lock a device row and read after it), the logins' lookups, the start-up checks, and the
+  transactions Prisma opens itself (a nested write outside `$transaction`, chunked queries), which
+  state no level and follow the connection's default. No app path locks and then reads that way.
+  A trailing backslash in the string's own options would escape the space before ours: that is a
+  malformed setting, not handled.
+- **And every service checks it at start-up:** `readLoginPrivileges` also reads the connection's
+  `default_transaction_isolation` and where it comes from (`pg_settings.source`), and
+  `loginStartupVerdict` refuses anything but READ COMMITTED from the start-up option itself
+  (source `client`), in every environment. So the API's four logins (app, platform, password
+  login, receiver) and the worker fail closed if the start-up option is lost, e.g. to a connection
+  pooler that drops `options` (PgBouncer refuses them unless told to ignore them, which drops
+  them), also while the server's own default happens to be READ COMMITTED: a later
+  `ALTER DATABASE` or `ALTER ROLE … SET default_transaction_isolation` would otherwise change new
+  connections unseen. The refusal has its own message (`connectionRefusal`: "DATABASE_URL: the
+  connections do not start at READ COMMITTED: …"), since the login itself may be right.
+- **The one exception** is the institute export's snapshot (X1-d, [exit.md](exit.md)):
+  `withContext(…, { snapshot: true })`, used only through the job runner's
+  `TenantJobRunner.run(…, { snapshot: true })`, is REPEATABLE READ and read-only from its first
+  statement (`SET TRANSACTION READ ONLY` before the context is signed), and both are read back. It
+  sees one moment and writes nothing.
+- **Nothing else can be asked for.** `TxOptions` has no `isolationLevel`; `withContext` refuses
+  one (whatever its value), any option but `timeout`, `maxWait` and `snapshot`, and a `snapshot`
+  that is not true or false, with a TypeError before a transaction opens. `withPlatformSession`
+  takes no `snapshot`. A code scan (`read-committed.test.ts`, over each whole file, so SQL over
+  several lines is found) refuses `isolationLevel`, the SQL forms of `… ISOLATION LEVEL`, setting
+  the level or the session's or database's default (`SET`, `ALTER … SET`, `set_config`, a `-c`
+  option) and a hand-written `BEGIN` (also after a `;`) or `START TRANSACTION` anywhere in
+  `apps/api/src` and `packages/db/src` but `isolation.ts` and `client.ts`. Reading either
+  (`current_setting`) is fine. It also refuses `snapshot: true` anywhere but the export job
+  (`apps/api/src/exports/institute-export.processor.ts`).
+- **What it does not cover:** a `SET` of the session's default (what an SQL injection could leave
+  on a pooled connection, The request context above) still changes it for later statements outside
+  a transaction on that connection, and for Prisma's own implicit transactions there: single
+  statements, and the receiver, whose own pool runs no SQL built from a request (fixed function
+  calls with parameters). Every transaction the app opens states its own level, so none of them
+  follows it.
+- **The per-path guards stay, as defence in depth:** fund locks are writes (MD-27), the fees
+  TrxID check refuses any other level (409 `TRANSACTION_ISOLATION`, MD26-e), the boarding seat
+  and membership triggers refuse it (40001, MB-24) and write the room's or plan's row. They now
+  matter only for a transaction opened some other way (a hand-written one, another client, a
+  future caller); their tests open one at REPEATABLE READ directly (`withTenantAt` in
+  `packages/db/test/helpers.ts`), and the TrxID checks are tested inside the export's snapshot.
+- Tests: `read-committed.test.ts` (a login whose stored default is REPEATABLE READ, a session left
+  at REPEATABLE READ or SERIALIZABLE, the snapshot, the refusals, the read-back, the scan),
+  `client-options.test.ts` (the start-up option, what node-postgres reads from a string),
+  `login-privileges.test.ts` and the four services' specs (the start-up check), the TrxID checks
+  in `donations.e2e-spec.ts` and `fees-donation-trxid.e2e-spec.ts`, the export job's levels in
+  `institute-export-review.e2e-spec.ts`.
+
 ## Other conventions
 
 - UUIDv7 primary keys (`@default(uuid(7))`), snake_case names via `@map` / `@@map`, and
   `created_at` / `updated_at` (`timestamptz(3)`) on every table. `audit_logs` is append-only:
-  it has `created_at` only, and the app role has only SELECT and INSERT on it.
+  it has `created_at` only, and the app role has only SELECT and INSERT on it. Entries past their
+  period (7 or 2 years) are deleted only by `retention_audit_delete` (Institute exit X3).
 - Money is integer paisa. Dates are UTC. `date` columns hold calendar dates; shift times are local
   wall-clock times.
 - Phone numbers are E.164 Bangladeshi mobiles (`+8801XXXXXXXXX`), enforced by a CHECK constraint.
@@ -1264,7 +1473,8 @@ Without either helper, queries run with no tenant and return nothing. That is in
 - Students are soft-deleted (`deleted_at`). Queries must filter `deletedAt: null` themselves.
 - **History tables have no DELETE grant:** `attendance_sessions`, `attendance_records`,
   `staff_attendance_days` and `sms_logs` (we bill from it) can be inserted and updated by the app,
-  never deleted.
+  never deleted. `sms_logs`: the app updates only the sending columns, and rows of 13 months (texts
+  of 90 days) go only through the retention functions (Institute exit X3).
 - **Register sources (step 11):** `attendance_sessions.source` and `attendance_records.source`
   (`attendance_source`: `MANUAL` | `DEVICE`, default `MANUAL`). Only a DEVICE register (written by
   the device job at the cutoff) may have no taker: `taken_by_id` and `updated_by_id` are nullable,

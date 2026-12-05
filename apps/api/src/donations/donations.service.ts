@@ -33,6 +33,7 @@ import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { FeeTrxIds, type MobileTrxMethod } from '../fees/fee-trx-ids.js';
+import { DonationTrxIds } from './donation-trx-ids.js';
 import { RequestContext } from '../common/request-context.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
@@ -89,6 +90,7 @@ export class DonationsService {
     private readonly access: TenantAccessService,
     private readonly clock: Clock,
     private readonly feeTrxIds: FeeTrxIds,
+    private readonly trxIds: DonationTrxIds,
   ) {}
 
   /** Today in the institute's timezone (entries are dated the day they are recorded, MD-10). */
@@ -120,7 +122,8 @@ export class DonationsService {
    * order, so two writers never wait in a cycle. A write, not only FOR UPDATE: under REPEATABLE
    * READ or SERIALIZABLE a transaction whose snapshot predates another's committed change of the
    * fund then fails to serialize (40001, answered 409 BUSY) instead of reading an old balance
-   * (review round 1 of #54; migration 20261129130300 does the same in the triggers).
+   * (review round 1 of #54; migration 20261129130300 does the same in the triggers). The API's
+   * transactions are pinned to READ COMMITTED since MD-31; the write stays as defence in depth.
    */
   private async lockFunds(ids: string[]): Promise<Map<string, FundRow>> {
     // Lower case, as the rows come back: a route id typed in upper case is found in the map.
@@ -468,17 +471,16 @@ export class DonationsService {
     }
     const reference = input.reference ?? null;
     if (reference && DONATION_METHODS_WITH_TRX.includes(input.method)) {
-      // A bKash/Nagad TrxID counts once among live donations, and a donation is refused when the
-      // fees module already counts it (MD-26; the reverse, fees refusing a TrxID a donation uses,
-      // is not built yet). Under the fees module's own per-TrxID lock, so this check and a fee
-      // submission of the same TrxID never run at the same time.
+      // A bKash/Nagad TrxID counts once among live donations (MD-17), and a donation is refused
+      // when the fees module already counts it (MD-26; fees refuse one a live donation uses, the
+      // same way). Under the fees module's own per-TrxID lock, so this check and a fee of the same
+      // TrxID never run at the same time: whichever commits first, the other sees it.
       const method = input.method as MobileTrxMethod;
       await this.feeTrxIds.lock(method, reference);
-      const used = await tx.donation.findFirst({
-        where: { method, reference, status: 'ACTIVE' },
-        select: { id: true },
-      });
-      if (used || (await this.feeTrxIds.inUse(method, reference))) {
+      if (
+        (await this.trxIds.inUse(method, reference)) ||
+        (await this.feeTrxIds.inUse(method, reference))
+      ) {
         throw apiError(409, 'TRX_USED', 'This TrxID is already recorded');
       }
     }

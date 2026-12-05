@@ -12,6 +12,8 @@ const SAFE: LoginPrivileges = {
   canBecome: [],
   temp: false,
   roleSettings: [],
+  defaultIsolation: 'read committed',
+  defaultIsolationSource: 'client',
 };
 
 /** The privilege query's row (readLoginPrivileges reads pg_roles). */
@@ -24,6 +26,8 @@ const privilegeRow = (p: LoginPrivileges) => ({
   temp: p.temp,
   role_settings: p.roleSettings,
   can_become: p.canBecome,
+  default_isolation: p.defaultIsolation,
+  default_isolation_source: p.defaultIsolationSource,
 });
 
 /** Where a client is connected: its database, port and server start (one cluster, one start). */
@@ -169,6 +173,25 @@ describe('LoginPrismaService login privileges (fail closed)', () => {
   it('refuses a login with BYPASSRLS', async () => {
     const { s } = service(true, false, [{ ...SAFE, bypassRls: true }]);
     await expect(s.onModuleInit()).rejects.toThrow(/DATABASE_LOGIN_URL.*has BYPASSRLS/);
+  });
+
+  // MD-31, review rounds 1 and 2 of #67: refused in a message of its own (the login is fine).
+  it.each([
+    ['repeatable read', 'client'],
+    ['read committed', 'default'],
+  ])('refuses connections at %s from "%s"', async (level, source) => {
+    const { s } = service(true, false, [
+      { ...SAFE, defaultIsolation: level, defaultIsolationSource: source },
+    ]);
+    const error = await s.onModuleInit().then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(error?.message).toMatch(
+      `DATABASE_LOGIN_URL: the connections do not start at READ COMMITTED: ` +
+        `default_transaction_isolation is ${level} from "${source}"`,
+    );
+    expect(error?.message).not.toMatch(/must use/);
   });
 
   it('refuses a login that can become a superuser role', async () => {

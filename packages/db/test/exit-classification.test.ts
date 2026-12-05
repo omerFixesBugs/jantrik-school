@@ -121,6 +121,11 @@ describe('the exit classification of every table', () => {
     expect(EXIT_TABLES['payment_gateway_accounts']?.exclude).toHaveProperty(
       'credentials_ciphertext',
     );
+    // The owner's decisions of 30 Nov 2026: Jantrik's key fingerprints and the QR lookup hash stay
+    // out, harmless or not.
+    expect(EXIT_TABLES['institute_exports']?.exclude).toHaveProperty('key_id');
+    expect(EXIT_TABLES['issued_documents']?.exclude).toHaveProperty('verify_code_hash');
+    expect(EXIT_TABLES['issued_documents']?.exclude).toHaveProperty('code_key_fp');
     for (const t of ['users', 'sessions', 'refresh_tokens', 'app_context_key']) {
       expect(EXPORTED_CLASSES.has(EXIT_TABLES[t]!.class), t).toBe(false);
     }
@@ -166,6 +171,39 @@ describe('the exit classification of every table', () => {
       'private',
       'iv',
       'aes_iv',
+      // Security review of 30 Nov 2026 (should-fix): key ids and fingerprints, one-time and
+      // verification codes, digests, encrypted data, tickets and links.
+      'code_key_fp',
+      'key_id',
+      'key_fp',
+      'key_material',
+      'verify_code',
+      'verification_code',
+      'verify_url',
+      'recovery_code',
+      'login_code',
+      'backup_code',
+      'one_time_code',
+      'onetime_code',
+      'reset_code',
+      'confirmation_code',
+      'activation_code',
+      'invite_code',
+      'security_code',
+      'qr_code',
+      'qr_url',
+      'fingerprint',
+      'digest',
+      'encrypted_payload',
+      'passwd',
+      'passphrase',
+      'magic_link',
+      'download_link',
+      'checkout_url',
+      'redirect_uri',
+      'webhook_urls',
+      'ticket',
+      'challenge',
     ]) {
       expect(SECRET_LIKE_COLUMN.test(name), name).toBe(true);
     }
@@ -182,6 +220,18 @@ describe('the exit classification of every table', () => {
       'is_active',
       'derivative',
       'monkeys',
+      // Plain columns near the 30 Nov additions: a state is not a code, a preset is not a reset.
+      'verified_at',
+      'is_verified',
+      'verified_by_id',
+      'preset',
+      'website',
+      'code',
+      'student_code',
+      'return_code',
+      'last_failure_code',
+      'checksum',
+      'turnkey_id',
     ]) {
       expect(SECRET_LIKE_COLUMN.test(name), name).toBe(false);
     }

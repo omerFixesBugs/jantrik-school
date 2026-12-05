@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   HouseIcon,
   KeyRoundIcon,
+  LockIcon,
   LogOutIcon,
   MenuIcon,
   MoonIcon,
@@ -365,6 +366,29 @@ function UserMenu({ context }: { context: MeContext }) {
   );
 }
 
+/**
+ * A read-only institute (its exit's access has ended, docs/exit.md): its owners may read and
+ * download the full data export, nothing else. On every page; the dashboard shows the dates.
+ */
+function ReadOnlyStrip() {
+  const t = useTranslations('shell');
+  return (
+    <div
+      className="border-warning/40 bg-warning-soft flex items-start gap-3 rounded-xl border px-4 py-3 text-sm"
+      role="status"
+      data-testid="read-only-strip"
+    >
+      <LockIcon aria-hidden className="text-warning mt-0.5 size-4 shrink-0" />
+      <span>
+        {t('readOnly')}{' '}
+        <Link href="/setup/export" className="text-link underline-offset-4 hover:underline">
+          {t('readOnlyExport')}
+        </Link>
+      </span>
+    </div>
+  );
+}
+
 function readCollapsed(): boolean {
   try {
     return localStorage.getItem(COLLAPSED_KEY) === '1';
@@ -551,6 +575,7 @@ function Shell({ context, children }: { context: MeContext; children: ReactNode 
           tabIndex={-1}
           className="flex w-full max-w-[1760px] flex-1 flex-col gap-(--section-gap) px-4 py-(--section-gap) outline-none sm:px-6"
         >
+          {context.readOnly && <ReadOnlyStrip />}
           {children}
         </main>
       </div>

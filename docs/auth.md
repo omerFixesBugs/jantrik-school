@@ -179,7 +179,9 @@ once get the same pair; the web client still serialises refreshes (Web Locks) to
 so the access token dies immediately rather than after up to 15 minutes.
 
 Revoke reasons (`sessions.revoke_reason`): `LOGOUT`, `REUSE_DETECTED` (refresh token reuse),
-`ADMIN`, and `PASSWORD_CHANGED` (the person set a password: every other session of theirs).
+`ADMIN`, `PASSWORD_CHANGED` (the person set a password: every other session of theirs), and
+`INSTITUTE_ARCHIVED` (the institute the session had selected became read-only at its exit, and
+the person is not one of its owners: [Read-only institutes](#read-only-institutes-an-exit)).
 
 ## Setting a password
 
@@ -307,11 +309,38 @@ The platform admins' login is separate and unchanged ([platform.md](platform.md)
 ## Tenants
 
 - `GET /auth/memberships` lists the user's tenants with their roles. `selectable` means the
-  membership is active and the tenant is ACTIVE or TRIAL.
+  membership is active and the tenant is ACTIVE or TRIAL, or ARCHIVED (read-only) for its owners
+  (next section).
 - `POST /auth/switch-tenant {tenantId}` returns an access token with `tid`. It is allowed only
   for a selectable membership, and it also stores the choice on the session, so refreshes keep it.
 - A user with exactly one selectable tenant is switched into it automatically at login,
   unless they have a pending invitation.
+
+### Read-only institutes (an exit)
+
+An institute whose exit's access has ended is `ARCHIVED` ([exit.md](exit.md) → Read-only;
+decision X-B):
+
+- **Its owners only, to read and export.** It is selectable for an active OWNER; for staff and
+  guardians it is not (switch-tenant 403; a password login that has no other open institute 401,
+  like any login without an active staff membership; a code login signs the person in with no
+  institute).
+- **Every request** with a token for it passes the request transaction's institute check
+  (`assertTenantAccess`, below): an owner's GET/HEAD passes; any other method answers **403
+  `INSTITUTE_READ_ONLY`** unless its route is `@AllowedWhenReadOnly()`: starting the export and its
+  download link, and the person's own password code and set. Anyone else gets 403.
+- **At the move to read-only** the sessions that have it selected of everyone but its active owners
+  are revoked (`INSTITUTE_ARCHIVED`, through the definer function `auth_archive_due_exit`, the only
+  way the app can end another person's session; its owner's policies let it only revoke, only as
+  `INSTITUTE_ARCHIVED`, the context institute's selected sessions or, through the permissive
+  `session_owner`, the context person's own, and the move has no person), and their ids go
+  on the Redis revocation list, so their access tokens stop at once and their refresh tokens fail.
+- **Never late:** a sign-in (code or password), a refresh of a session with an institute selected
+  and a switch of institute first move any of the person's institutes whose day has come
+  (`auth_my_pending_exits`), then answer. So a teacher signing in or switching on that day is
+  refused, and one refreshing is signed out. A move that fails closes only its own institute (not
+  selectable in that answer); the person's other institutes answer as usual, and the next sign-in,
+  refresh, switch or sweep tries again.
 
 ### Staff invitations
 
@@ -344,11 +373,21 @@ RolesGuard                @Roles(...)        → current roles from Redis (tenan
 ModuleGuard               @RequireModule(…)  → enabled modules from Redis (tenant:{tid}:modules)
 TenantContextInterceptor  withContext({ tenantId: tid, userId: sub }) around the handler, signed (P1-J8)
                           (RequestTransaction.run; @OwnTransaction routes call it themselves):
-                            - re-checks tenant ACTIVE/TRIAL + active membership (immediate suspension)
+                            - READ COMMITTED, whatever the database's default (MD-31)
+                            - re-checks tenant ACTIVE/TRIAL + active membership (immediate suspension);
+                              ARCHIVED (an exit): owners only, writes 403 INSTITUTE_READ_ONLY
+                              unless @AllowedWhenReadOnly
                             - handler runs inside the transaction (services use Db.tx)
                             - error → rollback;  success → commit → afterCommit callbacks
 ```
 
+- **The transaction is READ COMMITTED** (MD-31, [database.md](database.md) → Querying → The
+  isolation level): stated as its first statement, before the context is signed, and read back
+  in the signing round trip, so a database, role or session default of REPEATABLE READ or
+  SERIALIZABLE never reaches a request. The money paths that lock and then read (fund balances,
+  the TrxID checks, boarding seats) depend on it, and keep their own guards as defence in depth.
+  A service cannot choose another level: `Db.tx` is the request's transaction, and `withContext`
+  takes no `isolationLevel`.
 - **Role and module changes apply on the next request.** Change them through
   `TenantAccessService` (`setMemberRoles`, `setModuleEnabled`), or call
   `invalidateRolesAfterCommit` after writing memberships directly. The 5-minute TTL is only a
@@ -422,8 +461,17 @@ newValues })`**. It uses the request transaction (the audit row commits or rolls
 
 A queue worker has no request. Wrap its work in **`TenantJobRunner.run(tenantId, fn)`**
 (`apps/api/src/tenancy`). It opens one RLS transaction for that tenant (with no user), so `Db.tx`
-and `afterCommit` work exactly as in a request. The tenant id must come from a job we enqueued
-ourselves, never from user input.
+and `afterCommit` work exactly as in a request, READ COMMITTED as a request's (MD-31). The tenant
+id must come from a job we enqueued ourselves, never from user input.
+
+- `{ snapshot: true }` is the one other level: one read-only REPEATABLE READ transaction, for the
+  full export only ([exit.md](exit.md)). Nothing that writes, or locks and then reads, may use it
+  (the database refuses every write in it; the fees TrxID check refuses to run in it).
+- **No job runs for a closed institute** (read-only `ARCHIVED` at its exit, or `DELETED`): `run`
+  reads the institute's status first and throws `InstituteClosedError` (BullMQ's
+  `UnrecoverableError`: never retried) before `fn`, unless `{ allowClosed: true }` (the export's
+  job, download and sweep, and the move to read-only itself). A sweep that visits institutes one
+  by one catches it per institute (`isInstituteClosed`).
 
 - Inside a job, `RequestContext.requireTenantId()` returns the job's tenant. Without an actor
   (the nightly fee dues run), `AuditService.record` writes `actor_user_id = NULL`; outside any
@@ -453,7 +501,7 @@ the same request transaction:
   lookup, the login's per-account limit, 422 `PASSWORD_WRONG`, never 401). The download
   (`GET /institute-exports/download/:token`, `@Public`) is a one-time link of 2 minutes signed
   with a key from `EXPORT_FILES_KEY` and bound to the export and the person; when it is used the
-  person must still be an active OWNER of an open institute (checked in the institute's
+  person must still be an active OWNER of an open or read-only institute (checked in the institute's
   transaction, which the job runner signs for that person), else 404.
 - **Documents** (sprint 1 P8, module CORE, [documents.md](documents.md)): every `/documents/…`
   route is OWNER/ADMIN (decision P8-E; teachers, accountants and guardians get 403). The print

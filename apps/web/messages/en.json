@@ -26,7 +26,8 @@
     "imageCannotShrink": "This image could not be made small enough. Choose another one.",
     "fileTooLarge": "The file is larger than 5 MB. Choose a smaller one.",
     "storageFull": "The institute's storage for images is full. Remove old images or contact Jantrik.",
-    "imageBusy": "Many images are being prepared right now. Try again in a moment."
+    "imageBusy": "Many images are being prepared right now. Try again in a moment.",
+    "readOnly": "This institute is read-only: only reading and the data export are allowed."
   },
   "login": {
     "title": "Sign in",
@@ -93,7 +94,9 @@
     "schemeSaveFailed": "Your light/dark choice could not be saved. Try again.",
     "schemeToDark": "Switch to dark",
     "password": "Password",
-    "unreadNotices": "{count} unread notices"
+    "unreadNotices": "{count} unread notices",
+    "readOnly": "This institute is read-only: its access with Jantrik has ended. Owners can still read everything and download the full data export.",
+    "readOnlyExport": "Data export"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -270,7 +273,12 @@
     "examsLocked": "{exam}: mark sheets locked",
     "examsWaiting": "{count} submitted, waiting for lock",
     "examsMine": "{count} of yours to finish",
-    "examsStarts": "Starts {date}"
+    "examsStarts": "Starts {date}",
+    "exitNotice": "Jantrik will close this institute’s access on {date}.",
+    "exitNoticeText": "From that day only owners can sign in, to read and download the full data export, until {exportUntil}. After {deleteAfter} all data is deleted permanently.",
+    "exitNoticeReadOnly": "This institute is read-only since {date}.",
+    "exitNoticeReadOnlyText": "Only owners can sign in, to read and download the full data export, until {exportUntil}. After {deleteAfter} all data is deleted permanently.",
+    "exitNoticeLink": "Data export"
   },
   "students": {
     "title": "{student} list",
@@ -1426,7 +1434,43 @@
     "exportStatus_RUNNING": "Being made",
     "exportStatus_READY": "Ready",
     "exportStatus_FAILED": "Failed",
-    "exportStatus_EXPIRED": "Expired"
+    "exportStatus_EXPIRED": "Expired",
+    "status_DELETED": "Deleted",
+    "exitTitle": "Leaving Jantrik",
+    "exitHint": "Record an exit only on the owner’s written notice or at the contract’s end. Nothing is removed: from the day access ends the institute is read-only (only its owners sign in, to read and export); its data is deleted only after the export window, by a separate command.",
+    "exitNone": "No exit recorded.",
+    "exitRecord": "Record an exit",
+    "exitRecordTitle": "Record {name}’s exit",
+    "exitRecordHint": "On the day access ends, staff and guardians are signed out, devices and online payments stop, and no SMS or jobs run. The owners can export for at least 30 days after that.",
+    "exitAccessEndsOn": "Access ends on",
+    "exitAccessEndsOnHint": "From this day the institute is read-only. Today or later.",
+    "exitExportUntil": "Export until",
+    "exitExportUntilHint": "Optional: 30 days after access ends when empty (never less).",
+    "exitDeleteAfter": "Delete after",
+    "exitDeleteAfterHint": "Optional: the export window’s last day when empty. The data is deleted only by a separate command after this day.",
+    "exitReason": "Reason",
+    "exitReasonHint": "The owner’s notice or the contract’s end, with its date; written in both audit logs.",
+    "exitConfirm": "Type the link name to confirm: {slug}",
+    "exitConfirmError": "Type {slug} exactly.",
+    "exitErrorAccess": "Today or later, within a year.",
+    "exitErrorExport": "At least 30 days after access ends, within a year.",
+    "exitErrorDelete": "On or after the export window’s last day, within a year.",
+    "exitRecorded": "The exit is recorded. The owners see the dates on their dashboard.",
+    "exitOpen": "Access ends on {accessEndsOn}; export until {exportUntil}; the data may be deleted after {deleteAfter}.",
+    "exitReadOnly": "Read-only since {date}",
+    "exitNotYet": "Not read-only yet",
+    "exitRecordedBy": "Recorded by {who} on {date}: {reason}",
+    "exitCancel": "Cancel the exit",
+    "exitCancelTitle": "Cancel {name}’s exit?",
+    "exitCancelHint": "The institute returns to its previous status ({status}). Staff sign in again; devices and online payments stay off until the institute switches them on.",
+    "exitCancelHintNotYet": "Access has not ended: the institute keeps working as it is.",
+    "exitCancelled": "The exit is cancelled.",
+    "exitHistory": "Earlier exits",
+    "exitHistoryItem": "Recorded {date}, cancelled {cancelled}: {reason}",
+    "errorSlugMismatch": "The link name typed is not this institute’s.",
+    "errorExitOpen": "This institute already has an exit.",
+    "errorNoOpenExit": "This institute has no exit to cancel.",
+    "errorExitPurged": "This institute’s data was already deleted."
   },
   "platformBilling": {
     "title": "Billing",

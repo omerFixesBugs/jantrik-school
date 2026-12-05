@@ -6,7 +6,8 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { from, lastValueFrom, type Observable } from 'rxjs';
-import { OWN_TRANSACTION, USER_SCOPED } from '../common/decorators.js';
+import type { Request } from 'express';
+import { ALLOWED_WHEN_READ_ONLY, OWN_TRANSACTION, USER_SCOPED } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
 import { RequestTransaction } from './request-transaction.service.js';
 
@@ -31,6 +32,14 @@ export class TenantContextInterceptor implements NestInterceptor {
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (!this.context.principal) return next.handle(); // public route: no request transaction
     const targets = [ctx.getHandler(), ctx.getClass()];
+    // For a read-only (ARCHIVED) institute: reads pass, writes only where the route allows them
+    // (the request transaction checks it, also for @OwnTransaction routes).
+    const method = ctx.switchToHttp().getRequest<Request>().method;
+    this.context.setAccess({
+      write: !['GET', 'HEAD', 'OPTIONS'].includes(method),
+      allowedWhenReadOnly:
+        this.reflector.getAllAndOverride<boolean>(ALLOWED_WHEN_READ_ONLY, targets) === true,
+    });
     if (this.reflector.getAllAndOverride<boolean>(OWN_TRANSACTION, targets)) return next.handle();
     const userScoped = this.reflector.getAllAndOverride<boolean>(USER_SCOPED, targets);
     return from(

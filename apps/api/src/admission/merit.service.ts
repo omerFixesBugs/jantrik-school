@@ -418,8 +418,9 @@ export class AdmissionMeritService {
         },
         select: { id: true },
       });
+      // A change to the published merit list: a result, kept 7 years (log retention X3).
       await this.audit.record({
-        entity: 'admission_application',
+        entity: 'admission_merit_move_up',
         entityId: m.id,
         action: 'UPDATE',
         oldValues: { status: 'WAITLISTED', waitlistPosition: first },
@@ -442,7 +443,7 @@ export class AdmissionMeritService {
         });
         // A published position changes: audited like any published value (review N2).
         await this.audit.record({
-          entity: 'admission_application',
+          entity: 'admission_merit_move_up',
           entityId: w.id,
           action: 'UPDATE',
           oldValues: { waitlistPosition: w.resultWaitlistPosition },

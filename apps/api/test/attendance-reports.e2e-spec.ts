@@ -26,7 +26,7 @@ import {
   otpLogin,
   type Harness,
 } from './support/harness.js';
-import { platform, platformAdminCookie } from './support/platform.js';
+import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
 import { school, type School } from './support/school.js';
 
 const TODAY = () => todayIn('Asia/Dhaka');
@@ -57,6 +57,20 @@ describe('attendance reports', () => {
 
   const smsLogs = (tenantId: string) =>
     withTenant(h.prisma, tenantId, (tx) => tx.smsLog.findMany({ orderBy: { createdAt: 'asc' } }));
+  /**
+   * Pretend the institute's SMS were held yesterday. As the schema owner: the app may update only
+   * an SMS's sending columns (log retention X3), never the day it belongs to.
+   */
+  const heldYesterday = async (tenantId: string) => {
+    const owner = ownerClient();
+    try {
+      await withTenant(owner, tenantId, (tx) =>
+        tx.smsLog.updateMany({ data: { localDate: dateToDb(yesterday()) } }),
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+  };
 
   beforeAll(async () => {
     h = await createHarness();
@@ -503,9 +517,7 @@ describe('attendance reports', () => {
       const redis = h.app.get<Redis>(REDIS);
       expect(await redis.sismember(heldTenantsKey(TODAY()), t.tenantId)).toBe(1);
       // Pretend it was held yesterday (the job runs just after midnight).
-      await withTenant(h.prisma, t.tenantId, (tx) =>
-        tx.smsLog.updateMany({ data: { localDate: dateToDb(yesterday()) } }),
-      );
+      await heldYesterday(t.tenantId);
       await redis.sadd(heldTenantsKey(yesterday()), t.tenantId);
 
       await h.app.get(SmsProcessor).expireHeld();
@@ -522,9 +534,7 @@ describe('attendance reports', () => {
     it('also expired on the next read if the job did not run', async () => {
       const t = await school(h, { settings: { dailySmsCap: 0 } });
       await submit(t.teacher, t.sectionA, t.a, ['ABSENT', 'PRESENT', 'PRESENT']).expect(200);
-      await withTenant(h.prisma, t.tenantId, (tx) =>
-        tx.smsLog.updateMany({ data: { localDate: dateToDb(yesterday()) } }),
-      );
+      await heldYesterday(t.tenantId);
       await http(h).get('/attendance/sms/today').set(bearer(t.admin)).expect(200);
       expect((await smsLogs(t.tenantId))[0]!.status).toBe('EXPIRED');
     });

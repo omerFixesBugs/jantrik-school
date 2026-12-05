@@ -6,8 +6,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { withContext, type Role, type TenantTx } from '@jantrik/db';
+import { INSTITUTE_READ_ONLY } from '@jantrik/shared';
 import type { Redis } from 'ioredis';
-import { RequestContext, type Principal } from '../common/request-context.js';
+import { apiError } from '../common/api-error.js';
+import { RequestContext, type Principal, type RequestAccess } from '../common/request-context.js';
 import { revokedSessionKey } from '../common/revocation.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { REDIS_CALL_TIMEOUT_MS, withRedisDeadline } from '../redis/redis-deadline.js';
@@ -75,7 +77,7 @@ export class RequestTransaction {
       this.prisma.client,
       { tenantId, userId: principal.userId },
       async (tx) => {
-        if (tenantId) await assertTenantAccess(tx);
+        if (tenantId) await assertTenantAccess(tx, this.context.access);
         if (opts.roles) await this.recheckRoles(tx, opts.roles);
         this.context.beginTransaction(tx);
         try {
@@ -119,15 +121,30 @@ export class RequestTransaction {
  * Schema-qualified: it runs first in every request, so no name in it may resolve to a temporary
  * object another request left on this pooled connection (P1-J8 review; the runtime login has no
  * TEMP either).
+ *
+ * A read-only institute (ARCHIVED: its exit's access has ended, docs/exit.md → Read-only) is open
+ * to its owners only, and only to read: a write answers 403 INSTITUTE_READ_ONLY unless its route
+ * is `@AllowedWhenReadOnly()` (the export, the person's own password). This is the one place every
+ * institute request passes, the upload routes included (RequestTransaction.run).
  */
-async function assertTenantAccess(tx: TenantTx): Promise<void> {
-  const [row] = await tx.$queryRaw<{ status: string; member: boolean }[]>`
+async function assertTenantAccess(tx: TenantTx, access: RequestAccess): Promise<void> {
+  const [row] = await tx.$queryRaw<{ status: string; member: boolean; owner: boolean }[]>`
     SELECT t.status::text AS status,
            EXISTS (SELECT 1 FROM public.memberships m
                    WHERE m.user_id = (SELECT public.app_current_user_id())
-                     AND m.status = 'ACTIVE') AS member
+                     AND m.status = 'ACTIVE') AS member,
+           EXISTS (SELECT 1 FROM public.memberships m
+                   WHERE m.user_id = (SELECT public.app_current_user_id())
+                     AND m.status = 'ACTIVE' AND m.role = 'OWNER') AS owner
     FROM public.tenants t`;
-  if (!row || !['ACTIVE', 'TRIAL'].includes(row.status) || !row.member) {
-    throw new ForbiddenException('No access to this tenant');
+  if (row?.member && ['ACTIVE', 'TRIAL'].includes(row.status)) return;
+  if (row?.status === 'ARCHIVED' && row.owner) {
+    if (!access.write || access.allowedWhenReadOnly) return;
+    throw apiError(
+      403,
+      INSTITUTE_READ_ONLY,
+      'The institute is read-only: only reading and the data export are allowed',
+    );
   }
+  throw new ForbiddenException('No access to this tenant');
 }

@@ -1,5 +1,5 @@
 import { withContext, type PrismaClient, type Role } from '@jantrik/db';
-import { INVITATION_DAYS, type MembershipSummary } from '@jantrik/shared';
+import { INVITATION_DAYS, type IsoDate, type MembershipSummary } from '@jantrik/shared';
 
 export interface LoginUser {
   id: string;
@@ -51,6 +51,14 @@ export const inviteExpiry = (invitedAt: Date): Date =>
   new Date(invitedAt.getTime() + INVITATION_DAYS * 24 * 3600 * 1000);
 
 const SELECTABLE_TENANT = new Set(['ACTIVE', 'TRIAL']);
+/**
+ * A read-only institute (ARCHIVED: its exit's access has ended) stays selectable for its owners
+ * only, to read and export (decision X-B, docs/exit.md → Read-only); staff and guardians are
+ * refused.
+ */
+const selectableFor = (status: string, roles: readonly Role[]): boolean =>
+  roles.length > 0 &&
+  (SELECTABLE_TENANT.has(status) || (status === 'ARCHIVED' && roles.includes('OWNER')));
 
 /** Memberships of the current user, grouped per tenant. Run in the person's signed context (withContext({ userId })). */
 export async function listMemberships(
@@ -81,7 +89,7 @@ export async function listMemberships(
     }
     if (row.membership_status === 'ACTIVE') {
       summary.roles.push(row.role);
-      summary.selectable = SELECTABLE_TENANT.has(row.tenant_status);
+      summary.selectable = selectableFor(row.tenant_status, summary.roles);
     } else if (
       row.membership_status === 'INVITED' &&
       row.invited_at &&
@@ -104,6 +112,33 @@ export async function listMemberships(
 /** Disabled memberships keep showing (as "unavailable"), as before invitations existed. */
 function hadOtherMembership(rows: MembershipRow[], tenantId: string): boolean {
   return rows.some((r) => r.tenant_id === tenantId && r.membership_status === 'DISABLED');
+}
+
+/**
+ * The person's institutes with an exit not yet read-only (auth_my_pending_exits): the sign-in and
+ * the refresh make those whose access has ended read-only first (InstituteExitService.settle).
+ */
+export function listPendingExits(
+  prisma: PrismaClient,
+  userId: string,
+): Promise<{ tenantId: string; accessEndsOn: IsoDate; timezone: string }[]> {
+  return withContext(prisma, { userId }, (tx) => pendingExits(tx));
+}
+
+/** `listPendingExits` in the person's signed context already open (a request transaction). */
+export async function pendingExits(
+  query: Pick<PrismaClient, '$queryRaw'>,
+): Promise<{ tenantId: string; accessEndsOn: IsoDate; timezone: string }[]> {
+  const rows = await query.$queryRaw<
+    { tenant_id: string; access_ends_on: Date; timezone: string }[]
+  >`
+    SELECT tenant_id::text AS tenant_id, access_ends_on, timezone
+    FROM public.auth_my_pending_exits()`;
+  return rows.map((r) => ({
+    tenantId: r.tenant_id,
+    accessEndsOn: r.access_ends_on.toISOString().slice(0, 10) as IsoDate,
+    timezone: r.timezone,
+  }));
 }
 
 /** `listMemberships` for a user outside a request transaction (login, refresh). */

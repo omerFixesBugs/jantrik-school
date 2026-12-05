@@ -11,6 +11,7 @@ import {
 } from '@jantrik/shared';
 import type { Request, Response } from 'express';
 import { AuthModule } from '../auth/auth.module.js';
+import { ExitsModule } from '../exits/exits.module.js';
 import { ExportsModule } from '../exports/exports.module.js';
 import { PlatformRoute } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
@@ -106,7 +107,7 @@ export class PlatformController {
 }
 
 @Module({
-  imports: [AuthModule, ExportsModule],
+  imports: [AuthModule, ExportsModule, ExitsModule],
   controllers: [
     PlatformController,
     PlatformInstitutesController,

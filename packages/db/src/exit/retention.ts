@@ -1,0 +1,170 @@
+// Retention limits of the SMS log and the audit log (institute exit X3; decisions X-J and X-K,
+// approved by the owner on 30 Nov 2026, the audit periods still to be confirmed by the lawyer;
+// docs/exit.md → Retention). The limits themselves are fixed inside the database functions
+// (migration 20261130220000_log_retention): no caller can pass a shorter period. This file holds
+// the same numbers for the API's check after each run, and the audit entities' classification.
+
+/** An SMS's text is replaced by SMS_TEXT_REMOVED this many days after the row was made (X-J). */
+export const SMS_TEXT_DAYS = 90;
+
+/** An SMS row is deleted this many months after it was made (billing and disputes, X-J). */
+export const SMS_ROW_MONTHS = 13;
+
+/** What an SMS's text becomes after SMS_TEXT_DAYS (the database writes exactly this). */
+export const SMS_TEXT_REMOVED = '[text removed after 90 days]';
+
+/**
+ * How long an audit entry is kept, by its entity (X-K): money and marks 7 years, everything else
+ * 2 years, counted from the entry's own time. READ_BY_APP (7 years, review round 2 of #70): an
+ * entry the app reads back to decide something must outlive what it decides (who a device still
+ * holds under an ID nobody holds). The database keeps every class but OTHER for 7 years.
+ */
+export const AUDIT_RETENTION_YEARS = { MONEY_MARKS: 7, READ_BY_APP: 7, OTHER: 2 } as const;
+export type AuditRetentionClass = keyof typeof AUDIT_RETENTION_YEARS;
+
+/**
+ * Every entity name written to `audit_logs`, by the API (`AuditService.record`, whose `entity` is
+ * typed `AuditEntity`, and the three direct writes) and by the database's own functions (the
+ * platform's). MONEY_MARKS: fees, payments, refunds, receipts, donations, boarding and meal
+ * charges, Jantrik's billing of the institute, marks and what turns marks into results, results,
+ * their publication and the documents that carry them. READ_BY_APP: entries the app reads back to
+ * decide something (also 7 years; every entity the app reads is in a 7-year class,
+ * `audit-entities.spec.ts`). OTHER: everything else.
+ *
+ * **A new entity must be added here** (TypeScript refuses an unlisted one in `AuditService`;
+ * `audit-entities.spec.ts` and `log-retention.test.ts` check the direct writes and the database
+ * functions). The database keeps an entity it does not list as two-year for 7 years, so a missing
+ * one is kept longer, never shorter; the two-year list in the database must equal OTHER here
+ * (`audit_two_year_entities()`, checked by `log-retention.test.ts`).
+ */
+export const AUDIT_ENTITIES = {
+  // ── Money: fees, payments, receipts, refunds ──
+  fee_amounts: 'MONEY_MARKS',
+  fee_concession: 'MONEY_MARKS',
+  fee_concessions: 'MONEY_MARKS',
+  fee_due: 'MONEY_MARKS',
+  fee_dues_recalculation: 'MONEY_MARKS',
+  fee_dues_run: 'MONEY_MARKS',
+  fee_head: 'MONEY_MARKS',
+  fee_mobile_account: 'MONEY_MARKS',
+  fee_payment: 'MONEY_MARKS',
+  fee_reminder_run: 'MONEY_MARKS',
+  fee_settings: 'MONEY_MARKS',
+  fee_sibling_group: 'MONEY_MARKS',
+  fee_submission: 'MONEY_MARKS',
+  fee_term: 'MONEY_MARKS',
+  fee_terms: 'MONEY_MARKS',
+  payment_gateway_account: 'MONEY_MARKS',
+  payment_intent: 'MONEY_MARKS',
+  payment_signal_review: 'MONEY_MARKS',
+  // ── Money: donations and funds ──
+  donation: 'MONEY_MARKS',
+  donation_fund: 'MONEY_MARKS',
+  donor: 'MONEY_MARKS',
+  fund_disbursement: 'MONEY_MARKS',
+  fund_transfer: 'MONEY_MARKS',
+  // ── Money: boarding and meal charges (a seat or a meal plan's membership makes the dues) ──
+  boarding_allotment: 'MONEY_MARKS',
+  meal_plan_member: 'MONEY_MARKS',
+  // ── Money: Jantrik's billing of the institute (plan, modules, status, invoices) ──
+  platform_invoice: 'MONEY_MARKS',
+  tenant: 'MONEY_MARKS',
+  tenant_module: 'MONEY_MARKS',
+  tenant_subscription: 'MONEY_MARKS',
+  // ── Marks and results: the marks, what turns them into results, publishing them ──
+  exam_classes: 'MONEY_MARKS',
+  exam_mark_sheet: 'MONEY_MARKS',
+  exam_remarks: 'MONEY_MARKS',
+  exam_result_sms_run: 'MONEY_MARKS',
+  exam_subjects: 'MONEY_MARKS',
+  exams: 'MONEY_MARKS',
+  grading_schemes: 'MONEY_MARKS',
+  student_subject_choices: 'MONEY_MARKS',
+  subject_components: 'MONEY_MARKS',
+  /** Each student's PROMOTE or REPEAT and the exam it was decided by. */
+  promotion_run: 'MONEY_MARKS',
+  // ── Marks and results: admission decisions, the admission test and its merit list ──
+  /**
+   * A staff decision on an application (its status set by hand, or ADMITTED): a rejection can
+   * free a seat the waitlist moves up into, so it is kept as long as that move up.
+   */
+  admission_decision: 'MONEY_MARKS',
+  admission_merit_build: 'MONEY_MARKS',
+  /** A change to the published merit list: a move up from the waitlist, positions renumbered. */
+  admission_merit_move_up: 'MONEY_MARKS',
+  admission_merit_publish: 'MONEY_MARKS',
+  admission_result_sms_run: 'MONEY_MARKS',
+  admission_test_score: 'MONEY_MARKS',
+  admission_test_setup: 'MONEY_MARKS',
+  // ── Marks: Hifz lessons (each heard and graded) and paras memorised ──
+  hifz_lesson: 'MONEY_MARKS',
+  hifz_para_status: 'MONEY_MARKS',
+  // ── Documents that carry results or dues (marksheets, transfer certificates, …) ──
+  issued_document: 'MONEY_MARKS',
+
+  // ── Read back by the app: 7 years (they decide something) ──
+  /**
+   * Who a device still holds under an ID nobody holds is read from these (device-people-roster's
+   * lastTakenFrom; clearing an ID sends nothing to the devices). At 2 years the ID could go to
+   * someone else, and the first person's punches would count as theirs.
+   */
+  device_people_batch: 'READ_BY_APP',
+  device_person: 'READ_BY_APP',
+
+  // ── Everything else: 2 years ──
+  academic_year: 'OTHER',
+  admission_application: 'OTHER',
+  admission_cycle: 'OTHER',
+  admission_cycle_class: 'OTHER',
+  admission_test_rolls: 'OTHER',
+  appearance_settings: 'OTHER',
+  attendance_device: 'OTHER',
+  attendance_session: 'OTHER',
+  attendance_settings: 'OTHER',
+  boarding_room: 'OTHER',
+  calendar_settings: 'OTHER',
+  class_level: 'OTHER',
+  device_command: 'OTHER',
+  device_punch: 'OTHER',
+  device_source_ip: 'OTHER',
+  document_template: 'OTHER',
+  enrolment: 'OTHER',
+  exam_candidates: 'OTHER',
+  exam_rooms: 'OTHER',
+  holiday: 'OTHER',
+  institute_export: 'OTHER',
+  institute_export_password: 'OTHER',
+  institute_profile: 'OTHER',
+  meal_absence: 'OTHER',
+  meal_plan: 'OTHER',
+  membership: 'OTHER',
+  notice: 'OTHER',
+  onboarding_progress: 'OTHER',
+  section: 'OTHER',
+  section_subject_teachers: 'OTHER',
+  section_teachers: 'OTHER',
+  shift: 'OTHER',
+  sms_broadcast: 'OTHER',
+  sms_logs: 'OTHER',
+  staff_attendance_day: 'OTHER',
+  staff_profile: 'OTHER',
+  student: 'OTHER',
+  student_guardian: 'OTHER',
+  student_import: 'OTHER',
+  student_settings: 'OTHER',
+  study_group: 'OTHER',
+  subject: 'OTHER',
+  tenant_exit: 'OTHER',
+  tenant_labels: 'OTHER',
+  user_password: 'OTHER',
+} as const satisfies Record<string, AuditRetentionClass>;
+
+/** An entity name the audit log may hold (see AUDIT_ENTITIES). */
+export type AuditEntity = keyof typeof AUDIT_ENTITIES;
+
+/** The entities kept 2 years (OTHER), sorted: the database's `audit_two_year_entities()`. */
+export const AUDIT_TWO_YEAR_ENTITIES: readonly AuditEntity[] = (
+  Object.keys(AUDIT_ENTITIES) as AuditEntity[]
+)
+  .filter((e) => AUDIT_ENTITIES[e] === 'OTHER')
+  .sort();

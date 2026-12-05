@@ -193,7 +193,7 @@ export class InstituteExportService {
             action: 'UPDATE',
             newValues: { result: 'WRONG', step },
           }),
-        { actorUserId: userId },
+        { allowClosed: true, actorUserId: userId },
       );
       throw apiError(422, 'PASSWORD_WRONG', 'The password is not right');
     }
@@ -377,7 +377,10 @@ export class InstituteExportService {
       tx.instituteExport.findUnique({ where: { id: claims.exportId } }),
     ]);
     const now = this.clock.now();
-    if (!tenant || !['ACTIVE', 'TRIAL'].includes(tenant.status) || !owner || !row) return null;
+    // A read-only (ARCHIVED) institute's owners still download (X-B, docs/exit.md).
+    if (!tenant || !['ACTIVE', 'TRIAL', 'ARCHIVED'].includes(tenant.status) || !owner || !row) {
+      return null;
+    }
     if (!isDownloadable(row, now) || row.keyId !== this.files.keys.id) return null;
     if (opts.count) {
       await tx.instituteExport.update({

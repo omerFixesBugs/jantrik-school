@@ -40,6 +40,7 @@ import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { FeesModule } from '../fees/fees.module.js';
 import { DonationReportsService } from './donation-reports.service.js';
+import { DonationTrxIdsModule } from './donation-trx-ids.js';
 import { DonationsService } from './donations.service.js';
 
 class CreateDonationFundDto extends zodDto(createDonationFundSchema) {}
@@ -196,7 +197,9 @@ export class DonationsAdminController {
 
 @Module({
   // FeeTrxIds: whether a bKash/Nagad TrxID is already a fee (MD-26), through the fees module.
-  imports: [FeesModule],
+  // DonationTrxIds: the donations module's own reader of live TrxIDs, which the fees module asks
+  // the reverse (MD-26); a module of its own so the fees module imports it with no cycle.
+  imports: [FeesModule, DonationTrxIdsModule],
   controllers: [DonationsController, DonationsAdminController],
   providers: [DonationsService, DonationReportsService],
   exports: [DonationsService],

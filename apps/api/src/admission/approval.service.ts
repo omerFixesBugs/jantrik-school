@@ -144,8 +144,9 @@ export class AdmissionApprovalService {
       },
       select: { id: true },
     });
+    // A staff decision (kept 7 years, like the merit list's moves up: log retention X3).
     await this.audit.record({
-      entity: 'admission_application',
+      entity: 'admission_decision',
       entityId: id,
       action: 'UPDATE',
       oldValues: { status: app.status, studentId: null },

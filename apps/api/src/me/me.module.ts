@@ -22,6 +22,7 @@ import {
   dateToDb,
   todayIn,
   type BillingNotice,
+  type ExitNotice,
   type GuardianChild,
   type IsoDate,
   type MeContext,
@@ -130,6 +131,27 @@ export class MeService {
       today: todayIn(tenant.timezone),
       appearance: appearanceOf(tenant.instituteType.defaultTheme, appearance),
       calendar: calendarOf(tenant.instituteType.showHijri, calendar),
+      readOnly: tenant.status === 'ARCHIVED',
+    };
+  }
+
+  /**
+   * The institute's open exit, for its owners' notice (docs/exit.md → The exit lifecycle): the
+   * dates only, through the auth function that reads the platform's record for this institute.
+   */
+  async exitNotice(): Promise<ExitNotice> {
+    const [row] = await this.db.tx.$queryRaw<
+      { access_ends_on: Date; export_until: Date; delete_after: Date; archived_at: Date | null }[]
+    >`SELECT access_ends_on, export_until, delete_after, archived_at
+      FROM public.auth_my_institute_exit()`;
+    if (!row) return { exit: null };
+    return {
+      exit: {
+        accessEndsOn: isoDate(row.access_ends_on) as IsoDate,
+        exportUntil: isoDate(row.export_until) as IsoDate,
+        deleteAfter: isoDate(row.delete_after) as IsoDate,
+        readOnly: row.archived_at !== null,
+      },
     };
   }
 
@@ -262,6 +284,14 @@ export class MeController {
   @Roles('OWNER')
   billingNotice(): Promise<BillingNotice> {
     return this.me.billingNotice();
+  }
+
+  /** The institute's exit dates, for its owners (docs/exit.md). */
+  @Get('exit-notice')
+  @RequireModule('CORE')
+  @Roles('OWNER')
+  exitNotice(): Promise<ExitNotice> {
+    return this.me.exitNotice();
   }
 
   @Get('children')

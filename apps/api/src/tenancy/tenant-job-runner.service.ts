@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { withContext } from '@jantrik/db';
+import { withContext, type TenantTx } from '@jantrik/db';
+import { UnrecoverableError } from 'bullmq';
 import { ClsService } from 'nestjs-cls';
 import type { JantrikClsStore } from '../common/request-context.js';
 import { RequestContext } from '../common/request-context.js';
@@ -14,10 +15,36 @@ export interface JobRunOptions {
   timeoutMs?: number;
   /**
    * One read-only REPEATABLE READ transaction: every query sees the same moment and nothing can
-   * be written (the full export, docs/exit.md).
+   * be written (the full export, docs/exit.md). The only job (or request) transaction that is not
+   * READ COMMITTED (MD-31): nothing that locks and then reads, or writes, may use it.
    */
   snapshot?: boolean;
+  /**
+   * Run even for a closed institute (read-only ARCHIVED, or DELETED): the full export (its job,
+   * download and sweep), the move to read-only itself, and log retention (X3: it continues during
+   * the export window; it never visits a DELETED one). Every other job of a closed institute is
+   * refused (InstituteClosedError): no SMS and no jobs from read-only on (X-N, docs/exit.md).
+   */
+  allowClosed?: boolean;
 }
+
+/**
+ * A job for an institute that is read-only (ARCHIVED) or deleted: refused before its work runs.
+ * Unrecoverable, so BullMQ does not try it again; a sweep that visits institutes one by one
+ * catches it per institute (`isInstituteClosed`).
+ */
+export class InstituteClosedError extends UnrecoverableError {
+  constructor(readonly status: string) {
+    super(`The institute is ${status}: no jobs run for it`);
+    this.name = 'InstituteClosedError';
+  }
+}
+
+export const isInstituteClosed = (error: unknown): error is InstituteClosedError =>
+  error instanceof InstituteClosedError;
+
+/** Statuses for which no job runs (unless `allowClosed`). */
+const CLOSED = new Set(['ARCHIVED', 'DELETED']);
 
 /**
  * Runs background work (queue jobs) for one tenant exactly like a request: inside one RLS
@@ -52,8 +79,12 @@ export class TenantJobRunner {
         this.prisma.client,
         { tenantId, userId: opts.actorUserId ?? null },
         async (tx) => {
-          // A snapshot read writes nothing: the database refuses any write in it.
-          if (opts.snapshot) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+          if (!opts.allowClosed) {
+            // The institute's own row (RLS), schema-qualified like the request's check.
+            const [row] = await tx.$queryRaw<{ status: string }[]>`
+              SELECT status::text AS status FROM public.tenants`;
+            if (row && CLOSED.has(row.status)) throw new InstituteClosedError(row.status);
+          }
           this.context.beginTransaction(tx);
           try {
             const value = await fn();
@@ -67,11 +98,23 @@ export class TenantJobRunner {
         {
           timeout: opts.timeoutMs ?? JOB_TX_TIMEOUT_MS,
           maxWait: 5_000,
-          ...(opts.snapshot ? { isolationLevel: 'RepeatableRead' as const } : {}),
+          // READ COMMITTED, or one read-only REPEATABLE READ snapshot (withContext, MD-31): the
+          // database refuses any write in a snapshot.
+          snapshot: opts.snapshot === true,
         },
       );
       await this.context.runAfterCommit(committed);
       return result;
     });
+  }
+
+  /**
+   * One transaction with no institute and no person (the empty context), for the definer
+   * functions that refuse any context: retention_institutes(), the institutes the daily log
+   * retention visits, each then run in its own signed context (run()). RLS shows no institute's
+   * rows in it.
+   */
+  runWithoutContext<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+    return withContext(this.prisma.client, {}, fn, { timeout: JOB_TX_TIMEOUT_MS, maxWait: 5_000 });
   }
 }

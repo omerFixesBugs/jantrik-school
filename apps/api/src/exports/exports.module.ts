@@ -22,7 +22,7 @@ import type { Response } from 'express';
 import { AuthModule } from '../auth/auth.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
-import { Public, RequireModule, Roles } from '../common/decorators.js';
+import { AllowedWhenReadOnly, Public, RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import {
@@ -53,8 +53,10 @@ export class InstituteExportsController {
     return this.exports.list();
   }
 
+  // The export is what a read-only (ARCHIVED) institute's owners are left with (X-B).
   @Post()
   @HttpCode(202)
+  @AllowedWhenReadOnly()
   start(@Body() dto: StartExportDto) {
     return this.exports.start(dto.password);
   }
@@ -62,6 +64,7 @@ export class InstituteExportsController {
   /** A one-time link, after the password again (review round 1 of #58, should-fix 6). */
   @Post(':id/link')
   @HttpCode(200)
+  @AllowedWhenReadOnly()
   link(@Param('id') id: string, @Body() dto: LinkDto): Promise<InstituteExportLink> {
     if (!UUID.test(id)) throw apiError(404, 'NOT_FOUND', 'No such export');
     return this.exports.link(id, dto.password);
@@ -111,7 +114,7 @@ export class InstituteExportDownloadController {
     const file = await this.jobs.run(
       claims.tenantId,
       () => this.exports.claimDownload(claims, { count }),
-      { actorUserId: claims.userId },
+      { allowClosed: true, actorUserId: claims.userId },
     );
     if (!file) throw this.gone();
     return file;
@@ -150,6 +153,7 @@ export class InstituteExportDownloadController {
     const code = state === 'KEY_ROTATED' ? 'KEY_ROTATED' : 'FILE_LOST';
     this.logger.error(`Export file cannot be served: ${code}`);
     await this.jobs.run(claims.tenantId, () => this.exports.failReady(claims.exportId, code), {
+      allowClosed: true,
       actorUserId: claims.userId,
     });
     throw apiError(

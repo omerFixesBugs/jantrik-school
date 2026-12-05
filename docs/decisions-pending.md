@@ -2595,8 +2595,8 @@ to confirm):
 
 - **MD-23 (changed). Statements count a void on the day it is made:** a voided entry stays on its own day and counts there, and its void is a reversal line on the day of the void (as the daily closing), so a day once closed never changes and never shows a fund below zero. The opening balance is everything dated before `from` less the voids made before it. Was: voids not counted at all, which could show an earlier day below zero.
 - **MD-25. Accountants see a donor's name and masked phone only:** no address and no note (a home address, "do not publish my name"); OWNER/ADMIN see them.
-- **MD-26. A bKash/Nagad TrxID the fees module counts refuses the donation:** checked through the fees module's `FeeTrxIds` under its own per-TrxID lock (a live fee payment, or a waiting or verified submission); donation TrxIDs take the fees form (6–20 letters and digits). **The reverse direction is not built:** the fees module does not yet refuse a TrxID a live donation uses (it would change existing fee money code: submissions, verification, recording). For the owner to decide; noted in backlog.md.
-- **MD-27. The fund lock is a write:** every lock of a fund row (service and triggers) updates the row (`updated_at = updated_at`), so a transaction at REPEATABLE READ or SERIALIZABLE fails to serialize (409 `BUSY`, retry) instead of reading an old balance. Transactions are not refused for running at REPEATABLE READ.
+- **MD-26. A bKash/Nagad TrxID the fees module counts refuses the donation:** checked through the fees module's `FeeTrxIds` under its own per-TrxID lock (a live fee payment, or a waiting or verified submission); donation TrxIDs take the fees form (6–20 letters and digits). **The reverse direction is not built:** the fees module does not yet refuse a TrxID a live donation uses (it would change existing fee money code: submissions, verification, recording). For the owner to decide; noted in backlog.md. (Built since, on the owner's decision of 30 Nov 2026: see "MD-26: fees refuse a donation's TrxID (day run 30 Nov 2026)" below.)
+- **MD-27. The fund lock is a write:** every lock of a fund row (service and triggers) updates the row (`updated_at = updated_at`), so a transaction at REPEATABLE READ or SERIALIZABLE fails to serialize (409 `BUSY`, retry) instead of reading an old balance. Transactions are not refused for running at REPEATABLE READ. (Since MD-31 the app's transactions are READ COMMITTED whatever the database's default; the write stays as defence in depth.)
 - **MD-28. Bounded reads:** a statement covers at most 366 days; the day's donations come in pages of at most 100 (50 by default).
 - **MD-29. Idempotency compares everything:** a retry is answered from the saved entry only when every field and the person (collector or recorder) match; a new donor matches only the donor that request created (its audit row records it). Otherwise 422 `IDEMPOTENCY_MISMATCH`.
 - **MD-30. The database also refuses:** an entry into or out of a closed fund, a donation receipt number not just issued by its counter in the same transaction, and a name made only of invisible characters or punctuation (every format character but Bangla's joiners). It does not check "today" (the e2e suite runs on a fixed day only the API knows): docs/donations.md lists the rules only the service keeps.
@@ -2604,7 +2604,7 @@ to confirm):
 **After money review round 2 of #54** (each decided alone, night run 29 Nov 2026, for the owner
 to confirm; MD-31 is a proposal, not done):
 
-- **MD-31. Pin request transactions to READ COMMITTED (not done; for the owner):** pin request transactions to READ COMMITTED in withContext (`prisma.$transaction(fn, { isolationLevel: 'ReadCommitted' })`). This closes the lock-then-read class for fees and donations, but touches the request context, which is Tier C. Not done; owner to decide. Meanwhile the fees TrxID check (`FeeTrxIds`) refuses to run outside READ COMMITTED (409 `TRANSACTION_ISOLATION`), and every fund lock is a write (MD-27).
+- **MD-31. Pin request transactions to READ COMMITTED (done, day run 30 Nov 2026: #67, see "MD-31: READ COMMITTED pinned" at the end):** pin request transactions to READ COMMITTED in withContext (`prisma.$transaction(fn, { isolationLevel: 'ReadCommitted' })`). This closes the lock-then-read class for fees and donations, but touches the request context, which is Tier C. (Was: not done; owner to decide.) The fees TrxID check (`FeeTrxIds`) refuses to run outside READ COMMITTED (409 `TRANSACTION_ISOLATION`), and every fund lock is a write (MD-27), both kept as defence in depth.
 - **MD-30 (changed). What the database refuses, after round 2:** also blank-looking letters (the Hangul fillers U+115F, U+1160, U+3164, U+FFA0 and the blank Braille pattern U+2800) and every format character outside the BMP (tag characters and the others); a counter that does not start at receipt 1 or moves by anything but one; and the receipt check uses the counter's `issued_xact` (the top-level transaction), so a released savepoint is fine. The API now requires a letter or a decimal digit (`\p{L}`, `\p{Nd}`) in a name, as the database refuses a name like "½".
 - **MD-28 (changed). Bounded reads, on screen too:** the statement's date fields never allow more than 366 days or a day after today (`statementBounds`); a refused period is shown under the fields, which stay; the day's donations list says "x–y of N" and pages.
 - **MD-32. Ids in lower case:** the donation request schemas and route ids lower-case UUIDs (as the database returns them), so a retry with upper-case ids is a replay.
@@ -2670,7 +2670,8 @@ to confirm:**
 
 - **MB-24.** **Seats and memberships are given under READ COMMITTED only**: the database refuses
   them at any other isolation level with SQLSTATE 40001 (retry), as 2a's TrxId check; the API always
-  runs READ COMMITTED. A new seat (membership) writes its room's (plan's) row, so a concurrent
+  runs READ COMMITTED (pinned whatever the database's default since MD-31; this stays as defence in
+  depth). A new seat (membership) writes its room's (plan's) row, so a concurrent
   closing, capacity cut or seat fails instead of passing unseen.
 - **MB-25.** **A meal plan closes only when nobody is on it from today on** (409
   `MEAL_PLAN_IN_USE`), as a room.
@@ -3069,6 +3070,8 @@ stay marked "verify against a real Befaq marksheet". With these follow-ups:
 
 - **MD-26 and MD-31:** each its own small Tier C PR; MD-31 (READ COMMITTED pinned in
   `withContext`) with two review rounds. **Both must be merged before any real money flows.**
+  (Both built in the day run of 30 Nov 2026: sections "MD-26: fees refuse a donation's TrxID" and
+  "MD-31: READ COMMITTED pinned" below.)
 - **MB-1:** boarding stays, kept light; CLAUDE.md's hostel line is updated in a small Tier C PR.
 - **`docs/database.md`:** its repeated first part is removed (this PR, Tier A).
 - **#47's re-review nits N1, N2 and N4:** one Tier B PR.
@@ -3219,6 +3222,666 @@ Open for the owner:
 - **Not run locally:** Playwright (`e2e/documents-exams.spec.ts` runs in CI) and its screenshots (bn
   at 1366 and 390 px).
 
+## Export: wider secret-name check (day run 30 Nov 2026)
+
+The security review of 30 Nov 2026 found no leak in the export but one should-fix:
+`SECRET_LIKE_COLUMN` (`packages/db/src/exit/tables.ts`), the classification test's check for
+columns that must be excluded or reviewed, missed names such as `key_id`, `code_key_fp`,
+`verify_code`, `recovery_code`, `one_time_code`, `fingerprint`, `digest`, `encrypted_payload`,
+`passwd`, `verify_url`, `download_link`, `ticket` and `challenge`. A new column with such a name
+on a classified table would have been exported with CI green ([exit.md](exit.md) → The table
+classification).
+
+**Decided by the owner on 30 Nov 2026:** this fix (widen the pattern, review
+`device_punches.verify_type` and `fee_heads.one_time_from`, check every excluded column against
+the ZIP's CSV headers, say plainly in exit.md that a new column is exported unless its name trips
+the check or it is `bytea`); **`institute_exports.key_id` is excluded** (a fingerprint of `EXPORT_FILES_KEY`,
+harmless, excluded for consistency with `issued_documents.code_key_fp`); **`issued_documents.verify_code_hash`
+stays excluded**.
+
+Decided alone (day run 30 Nov 2026), for the owner to confirm:
+
+- **XS-a. `key_` anywhere at a word start, not only `key_id`:** `(^|_)key_` also catches
+  `key_fp`, `key_material`, `key_data` or `api_key_id`. On today's schema it adds one match the
+  review did not list: `payment_gateway_accounts.key_version`.
+- **XS-b. `payment_gateway_accounts.key_version` is excluded**, not reviewed: it only says which
+  version of Jantrik's key encrypted the credentials, which are themselves excluded, so it means
+  nothing to the institute (harmless; the same reasoning as `key_id`).
+- **XS-c. `verify…` and `verification…` are flagged, `verified…` is not:** `verified_at`,
+  `is_verified` or `verified_by_id` is a state, not a code, and would only add `reviewed` lines.
+  `device_punches.verify_type` is still flagged and reviewed.
+- **XS-d. A few names beyond the review's list:** `passphrase`, QR content (`qr_code`, `qr_url`,
+  `qr_…`), invitation, confirmation, activation and security codes, `onetime` without the
+  underscore, `uri`, and plural `urls`/`links`. On today's schema none of these adds a match.
+- **XS-e. The reasons for today's plain matches** (reviewed, as the approved fix said):
+  `device_punches.verify_type` (the device's code for how the person was identified: finger,
+  card, face) and `fee_heads.one_time_from` (the date from which a one-time fee is charged to new
+  admissions).
+- **XS-f. The e2e checks byte columns too:** besides every `excludedColumns()` column, every
+  `file` byte column (`admission_application_photos.bytes`) must be missing from its table's CSV
+  header, and the security-relevant exclusions are named in the spec so the list cannot shrink
+  unnoticed.
+- **XS-g. No check of a value's content.** The pattern sees names only; JSON and text columns
+  (audit values, `payment_gateway_events.fields`, `device_commands.payload`) are not inspected.
+  Looked at here: the gateway's fields are a whitelist and the device payloads carry names, so
+  nothing secret today. A later look at JSON keys is left open.
+
+## MD-26: fees refuse a donation's TrxID (day run 30 Nov 2026)
+
+**Decided by the owner on 30 Nov 2026** ("The owner's decisions of 30 Nov 2026", above): MD-26's
+reverse direction is built, as its own small Tier C PR, and merged (with MD-31's) before any real
+money flows. Until now a donation was refused when the fees module counted its bKash/Nagad TrxID,
+but the fees module never asked about donations, so one transfer could be recorded as a donation
+first and as a fee afterwards.
+
+Built: the donations module offers `DonationTrxIds.inUse` (a live donation of that method with that
+TrxID; `apps/api/src/donations/donation-trx-ids.ts`), and the fees module asks it through
+`FeeTrxIds.lockAgainstDonations` under its own per-TrxID lock, the lock a donation takes before it
+asks `FeeTrxIds.inUse`. So a fee and a donation of one TrxID never both commit, in either order or
+at once (tested in both orders with the lock held by the test). The rule of fees.md, donations.md
+and payments.md; tests in `apps/api/test/fees-donation-trxid.e2e-spec.ts` and
+`payments-review.e2e-spec.ts`. No migration.
+
+Decided alone (day run 30 Nov 2026), for the owner to confirm:
+
+- **MD26-a. Every fees path that takes a TrxID:** a guardian's submission, staff recording one for
+  a student, verifying a submission, and every live bKash/Nagad payment `recordPayment` writes (a
+  verified transfer; the gateway's, posted by settle or applied from review). The counter takes
+  cash only: its payments have no TrxID (the CHECK `fee_payments_channel`), so there is nothing to
+  check there.
+- **MD26-b. The gateway shares the TrxID space, so it is checked too.** A gateway payment's
+  `bank_tran_id` is its TrxID (P7a-I), the fees module's own unique index
+  (`fee_payments_live_trx`) and its submission check already count gateway payments with manual
+  ones, and a donation is already refused when a live bKash/Nagad gateway payment holds its TrxID.
+  Without this side, the other order (donation first, gateway payment after) would let both stand.
+  What happens: settle handles the refusal as it handles a duplicate `bank_tran_id` (the intent
+  goes to review as `DUPLICATE` with the money recorded on it, no payment, no receipt), and
+  applying it from review is 409 `TRX_ID_USED` until the donation is voided; refunded outside
+  works as before. Compared exactly as stored: a `bank_tran_id` may have lower case or dots, a
+  donation's TrxID never does, so only an upper-case one of 6–20 letters and digits can match.
+  Only bKash and Nagad gateway payments are compared (donations have no Rocket or card TrxIDs).
+- **MD26-c. The same answer as fees: 409 `TRX_ID_USED`, "This TrxID has already been used"**, not a
+  new code. It is true whoever holds the TrxID, and it tells a guardian nothing about donations
+  (the guardian's text stays "This TrxID has already been used. Check it against the SMS.").
+  Three staff texts did say where it was held and would have misled once a donation can hold it:
+  the verify dialog ("Money has already been taken with this TrxID"), the online review's
+  `TRX_ID_USED` ("already recorded as a payment") and the `DUPLICATE` review reason ("Money for
+  this payment arrived twice"). They now add "as a fee or as a donation" (bn and en), so the
+  office looks in both places. Donations keep their own `TRX_USED`.
+- **MD26-d. DONATIONS off: still checked.** The reader ignores the module: the donations and their
+  money still exist, and the module may be switched on again.
+- **MD26-e. Every fees TrxID check now refuses to run outside READ COMMITTED** (409
+  `TRANSACTION_ISOLATION`, MD-27 and MD-31), not only the one donations call: the fees side reads
+  donations after the lock, and no database rule spans the two modules' tables. The API's requests
+  and its jobs (settle included) run READ COMMITTED; the only REPEATABLE READ transaction, the
+  export's snapshot, takes no TrxID. `withContext` is unchanged (MD-31 is its own PR; built since,
+  stacked on this one: "MD-31: READ COMMITTED pinned" below, which keeps these refusals as defence in
+  depth).
+- **MD26-f. `recordPayment` checks every live bKash/Nagad payment itself**, not only the paths
+  before it: a verified transfer is checked twice in one transaction (the lock is taken again, the
+  answer cannot change), and settle and apply, which took no TrxID lock before, now take it after
+  the student's lock and the intent's row and before the receipt counter (fee-locks.ts, step 3).
+  Settle takes the money's val_id lock before it; apply's commit-time check
+  (`payment_intents_refunded_item_check`) takes its own val_id lock after it. The two meet only on
+  one intent's own money, and then they already queue on that student's lock first. A donation
+  takes no student, intent, val_id or fee counter lock. So no wait forms a cycle.
+- **MD26-g. One "TrxID in use" query on the fees side:** `FeeMobileService.assertTrxFree` now asks
+  `FeeTrxIds.inUse` (leaving out the submission being verified), the query the donations module
+  asks, as the removed backlog item suggested once fee money code could change.
+- **MD26-h. No database guard.** CLAUDE.md keeps modules to their own tables, and a cross-table
+  trigger would read the other module's table. The services' checks under the shared lock keep
+  the API right in every order; as before for the forward direction, a raw SQL writer as
+  `jantrik_app` could still put one TrxID on a donation and on a fee (donations.md → What only the
+  service checks).
+- **MD26-i. A donation's void takes no TrxID lock.** Until the void commits, a fee of that TrxID
+  is refused (the donation still reads live): the safe side. After it, the TrxID is free.
+- **MD26-j. Nothing already recorded is changed.** A pair recorded before this PR (one TrxID on a
+  live donation and on a waiting submission) blocks the submission's verification until one side
+  is voided or rejected (tested); live fee payments stay as they are. No institute has real money
+  in the app yet, so no data check is needed before deploying.
+
+## MD-31: READ COMMITTED pinned (day run 30 Nov 2026)
+
+**Decided by the owner on 30 Nov 2026** ("The owner's decisions of 30 Nov 2026", above): MD-31 is
+built as its own Tier C PR (it touches the request context), gets two review rounds, and is merged
+before any real money flows. PR #67, stacked on MD-26's PR (#65).
+
+Built: every transaction the app opens runs READ COMMITTED whatever `default_transaction_isolation`
+the server, the database, a role or the session has, so the lock-then-read money paths (fund
+balances MD-27, the TrxID checks MD-26/MD26-e, boarding seats MB-24) no longer depend on the
+database's default. The one exception is the export's read-only REPEATABLE READ snapshot (X1-d).
+The rule and the tests: [database.md](database.md) → Querying → The isolation level;
+`packages/db/src/tenancy/isolation.ts`; `packages/db/test/read-committed.test.ts`. No migration.
+
+**Every transaction opener, and what it does now:**
+
+- **`withContext`** (and `withTenant`, `tenantClient`): `TenantContextInterceptor` and
+  `RequestTransaction.run` (every request, the upload routes), `TenantJobRunner` (every queue
+  job), `TenantAccessService`, `InstituteProvisioningService`, the login steps (`AuthService`,
+  `login-lookup`, `SessionService`), the public admission, payment-signal and verification routes
+  (`withContext({})`), `provisionTenant`, the demo seed. **Now:** READ COMMITTED stated after
+  `BEGIN` and read back before `fn`; `{ snapshot: true }` only from `TenantJobRunner.run`, for the
+  export.
+- **`withPlatformSession`:** `PlatformContextInterceptor`, `PlatformAuthService.me`. **Now:** READ
+  COMMITTED stated and read back; no snapshot.
+- **A bare `$transaction`:** the refresh-token lookup (`SessionService.findToken`), the SMS rate
+  read, the health check, the platform CLI (four), `seedTemplates`, the platform seed. **Now:**
+  READ COMMITTED stated (the client's `transactionOptions`).
+- **Statements outside a transaction:** the receiver's `ingest_*` calls, the logins' lookups and
+  key loads, the platform's login functions, `platformSmsLog.createMany`, the start-up checks.
+  **Now:** READ COMMITTED as the connection's default (the start-up option).
+- **A hand-written `BEGIN` or `START TRANSACTION`:** none (the `BEGIN` blocks in migrations are
+  function bodies). **Now:** refused by the code scan.
+- **Left as they are:** Prisma migrate's schema engine (migrations as the owner) and `pg_dump`
+  (`deploy/backup`): not our client, not a request or job path, no lock-then-read.
+
+Decided alone (day run 30 Nov 2026), for the owner to confirm:
+
+- **MD31-a. Three layers, not only `withContext`.** (1) `withContext` and `withPlatformSession`
+  give Prisma READ COMMITTED, which its pg adapter sends as
+  `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` right after `BEGIN`, before the context is
+  signed; (2) `createPrismaClient` makes
+  READ COMMITTED every bare `$transaction`'s level (`transactionOptions`); (3) every connection
+  sends `-c default_transaction_isolation=read\ committed` as a start-up option, which wins over
+  the server's, the database's and the role's setting. The third covers the statements no
+  transaction wraps: the device receiver's `ingest_*` functions lock a device row and read after
+  it (its pool comment already relied on READ COMMITTED), and costs nothing per statement.
+- **MD31-b. The level is read back, not assumed:** the round trip that signs the context (or
+  sets the empty one, or the platform session) also reads `transaction_isolation` and
+  `transaction_read_only`; anything else refuses the transaction before `fn` runs. A Prisma or
+  driver change that stopped sending the level would fail closed. No extra round trip.
+- **MD31-c. Only the read-only snapshot may differ.** `TxOptions.isolationLevel` is gone;
+  `{ snapshot: true }` means REPEATABLE READ and READ ONLY (`SET TRANSACTION READ ONLY` now comes
+  before the context is signed; the job runner set it after). `withContext` refuses
+  `isolationLevel` with any value (READ COMMITTED included), any option but `timeout`, `maxWait`
+  and `snapshot`, and a `snapshot` that is not true or false, with a TypeError before a
+  transaction opens. No real caller needs SERIALIZABLE or a writable REPEATABLE READ: the export
+  was the only caller that chose a level.
+- **MD31-d. The platform is pinned the same way** and takes no snapshot (`PlatformTxOptions`).
+- **MD31-e. A code scan** (`read-committed.test.ts`) refuses `isolationLevel`,
+  `SET TRANSACTION ISOLATION LEVEL`, `SET SESSION CHARACTERISTICS`,
+  `default_transaction_isolation`, a `set_config` or `SET` of `transaction_isolation`, and a
+  hand-written `BEGIN` or `START TRANSACTION` in `apps/api/src` and `packages/db/src` outside
+  `isolation.ts` and `client.ts`.
+  Reading the level stays allowed (the fees TrxID guard does).
+- **MD31-f. What it does not cover, accepted:** a `SET` of the session's default (what an SQL
+  injection could leave on a pooled connection) still changes it for later statements outside a
+  transaction on that connection, and for Prisma's own implicit transactions there (a nested write
+  outside `$transaction`, chunked queries: they state no level and follow the connection's
+  default; no app path locks and then reads that way). Those are single statements, and the
+  receiver's pool runs no SQL built from a request (fixed function calls with parameters); every
+  transaction the app opens states its own level. A session `SET` made after start-up is not
+  caught by the start-up check (MD31-k).
+- **MD31-g. Cost:** one more round trip per transaction (`SET TRANSACTION` after `BEGIN`; the
+  adapter sends them separately), two for the export's snapshot (`READ ONLY`). Measured on this
+  PC (Windows, Docker Desktop Postgres 16) in an interleaved A/B with plain `pg` (BEGIN, one
+  SELECT, COMMIT, with and without the SET; 10 rounds of 300 each): 0.63–0.80 ms more per
+  transaction (2.21–2.65 ms without, 2.84–3.38 ms with), which is one round trip on this machine;
+  on a Linux server with Postgres on the same host a round trip is far shorter. No pooler is in
+  the deploy files; a pooler would have to pass the start-up `options` through (deploy.md → A
+  managed Postgres).
+- **MD31-h. The per-path guards stay, as defence in depth,** and the docs say so (fees.md,
+  donations.md, boarding.md, database.md): fund locks are writes (MD-27), the fees TrxID check
+  refuses another level (MD26-e), the seat and membership triggers refuse it (MB-24). Their tests
+  can no longer reach REPEATABLE READ through `withContext`, so they open it directly with a test
+  helper (`withTenantAt`, `packages/db/test/helpers.ts`), and the API's TrxID guard tests run
+  inside the export's snapshot. The tests that set a session default of REPEATABLE READ now show
+  that it no longer reaches the API's transactions.
+- **MD31-i. A changed database default is tested with a role setting, not `ALTER DATABASE`:** a
+  login made for the test file by the superuser (member of `jantrik_app`, `ALTER ROLE … SET
+default_transaction_isolation = 'repeatable read'`, dropped after). The other test files share
+  the database and run at the same time, and a database setting would change their connections
+  too. Both settings rank below a connection's start-up option, so the test covers both.
+- **MD31-j. No database-side default is set** (`ALTER DATABASE … SET default_transaction_isolation`
+  in the migrations or `database-setup.sql`): the client already overrides any default and checks
+  the level; a server setting would be one more place for the value to drift.
+
+### MD-31 after the review (round 1)
+
+Review round 1 of #67: no must-fix, 2 should-fix and 4 nits, all done test-first (the fifth nit,
+a trailing backslash in a URL's own options, is a malformed setting: one line in database.md).
+Decided alone while fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **MD31-k. The connections' default is checked at start-up, in `readLoginPrivileges` /
+  `loginStartupVerdict`** (S2), not only in the receiver's own check: the same query every
+  service already runs reads `default_transaction_isolation`, so the API's four logins (app,
+  platform, password login, receiver) and the worker all fail closed with one change. Refused in
+  **every environment**, not only production (unlike TEMP and stored role settings): the start-up
+  option makes it READ COMMITTED everywhere, so it only trips when the option was lost (a pooler),
+  and then the money paths outside a transaction would be wrong. Checked once, on one connection,
+  at start-up: every connection of a pool gets the same start-up options; a later session `SET`
+  is MD31-f.
+- **MD31-l. `pg-connection-string` (2.14.1, the version `pg` 8.23.1 uses) is a direct dependency
+  of `@jantrik/db`** (N2): a connection string with an `options` parameter (empty or not) is
+  parsed by it and handed to node-postgres as fields, so what node-postgres reads and what we
+  merge cannot differ (an empty host, the socket in `?host=`). A string without one is passed as
+  before. A string with options node-postgres cannot read throws at `createPrismaClient` (it would
+  fail at connect anyway).
+- **MD31-m. An empty `options=` counts as none** (N2): `PGOPTIONS` is kept before ours, as
+  node-postgres itself falls back to it.
+- **MD31-n. The isolation scan reads whole files** (S1): matches over newlines, `BEGIN` after a
+  `;` too, reported by the line a match starts on. To let the start-up check read the default, it
+  now refuses only setting the level or the default (`SET`, `ALTER … SET`, `set_config`, a `-c`
+  option), not every mention of `default_transaction_isolation`; reading with `current_setting`
+  is allowed.
+- **MD31-o. The test file's temporary login expires within the hour** (N4, `VALID UNTIL`), so a
+  crashed run leaves no working login on a shared cluster (the role itself stays until dropped).
+  (Round 2: it no longer GRANTs CONNECT on the database, see MD31-u.)
+
+### MD-31 after the review (round 2)
+
+Review round 2 of #67: no must-fix, 1 should-fix and 5 nits (two more were skipped by the
+coordinator), all done test-first. Decided alone while fixing (day run 30 Nov 2026), for the owner
+to confirm:
+
+- **MD31-p. The start-up check wants the start-up option itself** (should-fix 1):
+  `readLoginPrivileges` also reads `pg_settings.source` of `default_transaction_isolation` in the
+  same query, and `loginStartupVerdict` refuses anything but `read committed` from `client`. So a
+  pooler that drops the option is caught even while the server's own default is READ COMMITTED
+  (a later `ALTER DATABASE` or `ALTER ROLE … SET` would change new connections unseen). Any other
+  source is refused: `default`, `configuration file`, `database`, `user`, `database user`.
+- **MD31-q. Its own message** (nit 4): `loginStartupVerdict` lists the refusal apart
+  (`connection`) and `connectionRefusal(setting, connection)` words it as "<SETTING>: the
+  connections do not start at READ COMMITTED: … The login itself may be right; see
+  docs/database.md → Querying → The isolation level." The four services answer with it first.
+  It also stays in `problems`, so a service that read only those would still fail closed.
+- **MD31-r. Every connection string is parsed by `pg-connection-string`** (nit 3), not tested
+  with a regex: whether it carries options is node-postgres' own answer (an encoded name such as
+  `op%74ions`, `+` for a space). A string it cannot read throws at `createPrismaClient`, for
+  strings without options too; it would fail at the first connection anyway. SSL files named in
+  the string are read once more there.
+- **MD31-s. A string with options stays a string** (nit 2): only its `options` parameters (any
+  spelling of the name) are taken out, by text, and go into the pool's config with READ COMMITTED
+  after them. The stripped string is parsed again and must give no options and every other field
+  exactly as before, else `createPrismaClient` throws. So `?max=50`, `keepAlive` or `binary` in a
+  string stay connection parameters, as without options, and never become pool or client settings.
+- **MD31-t. The scan keeps the snapshot to the export job** (nit 7): `snapshot: true` is refused
+  in `apps/api/src` and `packages/db/src` except `apps/api/src/exports/institute-export.processor.ts`.
+  The job runner forwards a variable (`snapshot: opts.snapshot === true`), which is allowed. The
+  refusal text in `isolation.ts` no longer spells the option. Found while fixing: the scan's
+  case-insensitive `ISOLATION LEVEL` matched the new refusal's pointer to "The isolation level"
+  in the docs. It now matches the SQL forms only: SET TRANSACTION, or BEGIN [WORK | TRANSACTION],
+  then ISOLATION LEVEL.
+- **MD31-u. The test login no longer GRANTs CONNECT on the database:** PUBLIC has it on the test
+  databases, and the GRANT raced the same GRANT in `login-privileges.test.ts`, run at the same time
+  (XX000 "tuple concurrently updated", seen once in this round's red run).
+- **MD31-v. Nit 5:** exit.md now says a boarding seat fails in the snapshot as a write in a
+  read-only transaction (25006) before its READ COMMITTED guard; the fees TrxID check is the one
+  that answers 409 `TRANSACTION_ISOLATION` there.
+
+## Institute exit X2a (day run 30 Nov 2026)
+
+X2.1 and X2.2 of [plans/institute-exit-export-delete.md](plans/institute-exit-export-delete.md)
+([exit.md](exit.md) → The exit lifecycle, Read-only): `tenant_exits`, the `DELETED` status,
+recording and cancelling an exit, the owners' notice, and read-only `ARCHIVED` from
+`access_ends_on`. **Nothing here deletes institute data:** the purge (X2.3-X2.7) is X2b, the next
+PR. The owner's rule for all of X2: a platform admin only, typed confirmation, a waiting period,
+nothing removed before it ends.
+
+**The owner approved the plan's defaults X-A to X-R on 30 Nov 2026.** Built here at those defaults:
+X-A (a platform table `tenant_exits` and `DELETED`; `ARCHIVED` is read-only, export only), X-B (the
+owners only, read-only, export allowed; staff and guardians signed out), X-L (export 30 days after
+access ends, deletion only after that), X-M (cancel until the purge), X-N (no SMS, no jobs; queued
+ones dropped at the start of read-only), X-O (devices unlinked at read-only), X-P (the gateway
+switched off at read-only; its credentials go in the purge).
+
+Decided alone while building (day run 30 Nov 2026), each the narrower or safer option, **for the
+owner to confirm**:
+
+- **X2a-a. `tenant_exits` names the institute `institute_id`, not `tenant_id`.** It is a platform
+  table (Jantrik's, not a tenant table), and the schema tests take any table with a `tenant_id`
+  column for a tenant table that needs RLS; `platform_audit_logs.target_tenant_id` is the
+  precedent. Every other column is the plan's (`requested_by`, `deleted_by`, `certificate`, …).
+- **X2a-b. How an institute becomes `ARCHIVED`:** at the first of (1) a daily sweep at 00:05 Dhaka
+  over a Redis list of institutes with an exit not yet read-only (listed when it is recorded and
+  whenever the platform looks at it; no cross-institute query, as the other sweeps), (2) any
+  sign-in (code or password) or refresh of a session with an institute selected, by any of its
+  members, for each of the person's institutes whose day has come, before the answer, and (3) the
+  platform recording an exit whose access ends today. So the move is never later than anyone's
+  next use; an institute nobody uses and the sweep missed waits for the next sweep, its jobs
+  running until then (X2a-f refuses them from the move on). One more small transaction per sign-in
+  and per refresh with an institute selected.
+- **X2a-c. The move is a `jantrik_auth` definer function** (`auth_archive_due_exit`, run by
+  `jantrik_app` in the institute's own signed context), not a new database role (a new NOLOGIN
+  owner, like `jantrik_payments`, would need the owner to create it on every database first) and
+  not a platform function (only the platform login may run those, and the sweep has no platform
+  session). `jantrik_auth` gained exactly what it needs: tenants only INTO `ARCHIVED` and sessions
+  only revoked as `INSTITUTE_ARCHIVED` (each held by a RESTRICTIVE policy), and the exit's
+  read-only columns (column grants; `tenant_exits` has no RLS). "Today" is passed by the API (its clock, so tests use the test clock), as the receiver's
+  `p_now`: an SQL injection inside an institute could at most start its own institute's recorded
+  exit early, which a cancel undoes.
+- **X2a-d. Who is signed out:** the sessions that have the institute selected, of everyone but its
+  active owners (`INSTITUTE_ARCHIVED`); their access tokens stop at once (the revocation list) and
+  their refresh tokens with the session. A person who also belongs to other institutes keeps their
+  other sessions (a session with no institute or another one selected stays; it cannot select this
+  one any more). Refused at sign-in: the institute is not selectable for them.
+- **X2a-e. One read-only check, in the request transaction's institute check**
+  (`assertTenantAccess`), which every institute request passes, the upload routes included: an
+  `ARCHIVED` institute is open to its active owners only; GET, HEAD and OPTIONS pass; any other
+  method is 403 `INSTITUTE_READ_ONLY` unless the route is `@AllowedWhenReadOnly()`: starting the
+  export, its download link, and the person's own password code and set (an owner who signs in
+  with a code needs a password to export). The download link accepts `ARCHIVED`. GETs that tidy up
+  as they read still do (a lost export failed as STALE; an import's expired raw cells cleared, as
+  they would be anyway). Not a read-only database transaction: that would need a new `withContext`
+  option beside MD-31's pinned ones, and would break those GETs.
+- **X2a-f. No jobs:** `TenantJobRunner.run` reads the institute's status first and refuses
+  `ARCHIVED` and `DELETED` (`InstituteClosedError`, BullMQ's unrecoverable error, so never retried)
+  unless `allowClosed` (the export's job, download and sweep, and the move itself): every worker
+  goes through it. At the move, the institute's waiting, delayed and prioritised jobs in the eleven
+  queues that act for one institute are removed (the export's queue is kept; a test fails on a new
+  queue in neither list); a job a worker already took is refused. Payment steps and broadcasts
+  listed in Redis stay listed: their re-queued jobs are refused; if the exit is cancelled, steps
+  listed less than 8 days before run again, older ones are forgotten and the nightly fee run's
+  re-queue (`requeueTenant`) picks the payment up (the purge removes them). The per-minute device tick skips a closed institute without
+  logging; the daily sweeps log one line for it.
+- **X2a-g. SMS not sent yet** (`QUEUED`, `HELD_OVER_LIMIT`) become `CANCELLED` at the move (an
+  UPDATE, not a delete), so nothing waits to be sent and the export shows what never went out.
+- **X2a-h. Devices and the gateway:** every active device is deactivated (`is_active` false: the
+  receiver refuses its punches, its rows stay; already refused as `INSTITUTE_INACTIVE` too) and
+  every switched-on gateway account switched off, each audited. **A cancel switches neither back
+  on:** the institute does, as an ordinary admin action (a device's serial number may have been
+  registered elsewhere meanwhile; a gateway is switched on only after a test).
+- **X2a-i. In-flight online payments at the move (money, for the owner to confirm):** their
+  confirm and reconcile jobs are refused like every other job. A payment a guardian completes at
+  SSLCommerz after the move is kept as its stored signal (and exported) but not posted; the money
+  is in the institute's own SSLCommerz account, and SSLCommerz's records are the institute's (X-P:
+  outside Jantrik). If the exit is cancelled, the payment is posted by its listed steps if they
+  are less than 8 days old, else by the nightly fee run's re-queue (`requeueTenant`).
+- **X2a-j. Cancel** needs a reason (no typed link name: it restores rather than removes). After
+  read-only the institute returns to its previous status and a suspension's details; staff sign in
+  again.
+- **X2a-k. Dates:** each at most a year after the one before (typing mistakes); `access_ends_on`
+  may be today (read-only at once); `delete_after` defaults to the export window's last day.
+- **X2a-l. Which institutes may get an exit:** TRIAL, ACTIVE or SUSPENDED (not one already
+  read-only or deleted). A SUSPENDED one becomes `ARCHIVED` at `access_ends_on`, so its owners can
+  then export (a suspension alone does not allow it, X1).
+- **X2a-m. The typed link name is compared exactly** (spaces trimmed; no lower-casing).
+- **X2a-n. Audit:** recording and cancelling in both logs (`INSTITUTE_EXIT_RECORDED`,
+  `INSTITUTE_EXIT_CANCELLED`, and `tenant_exit` in the institute's, with the reason); the move in
+  the institute's log only (no actor; the institute's entry with the revoked session ids and the
+  counts, one per device and gateway account, each marked `exit: true`), since no admin acted; the
+  platform page shows "read-only since …".
+- **X2a-o. The owners' notice** is on the dashboard (owners, bn and en, before and during
+  read-only, with the three dates and a link to the export), from `GET /me/exit-notice`, which
+  reads only the open exit's dates (`auth_my_institute_exit`), never the reason or the admin; and
+  every page of a read-only institute shows a short read-only strip.
+- **X2a-p. `DELETED`** is in the shared status type, the platform's status filter and badge, with
+  its words in bn and en, though nothing sets it before X2b.
+- **X2a-q. No Playwright spec:** not cheap here (a platform login with an authenticator, then a
+  change of day on the test clock across two servers); the API tests run the whole flow on the
+  test clock. The API tests clear a phone's code cooldown in their Redis between two sign-ins of
+  one phone (as `password-set.e2e-spec.ts` does).
+
+### Institute exit X2a after the review (round 1)
+
+Review round 1 of #69: 1 must-fix, 2 should-fix and 7 nits, fixed test-first (the tests for MF1
+and nits 1 and 7 were red; the should-fix claims already held and are now tested). Decided alone
+while fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **X2a-r. A read-only or deleted institute's invitations cannot be answered** (MF1): accept and
+  decline are user-scoped, so the institute check never ran and an invited person could become an
+  owner or staff after access ended. `respondToInvitation` now refuses ARCHIVED and DELETED (409
+  `INSTITUTE_READ_ONLY`) and the invitation stays INVITED; such invitations are not listed. An
+  owner the platform invites during read-only can answer only after a cancel. No other
+  user-scoped route writes into an institute.
+- **X2a-s. For the owner: issued documents stop verifying at read-only** (SF2). `document_verify`
+  answers only for TRIAL, ACTIVE and SUSPENDED institutes (P9-H, approved), so from
+  `access_ends_on` a TC or certificate of the institute answers "not found" at `/v/<code>`. Not
+  changed here. The alternative: keep them verifying through the export window (or until the
+  purge), a change to `document_verify` and its approved rule.
+- **X2a-t. The queued jobs are dropped by a job of their own** (`drop-queued` on the exits queue,
+  one per institute while it waits; nit 1), never in the sign-in or refresh that made the move;
+  the revocation keys go in one Redis round trip. Until that job runs, the job runner refuses the
+  institute's jobs anyway.
+- **X2a-u. Known edges, documented rather than closed** (nits 4-6): a write that passed the check
+  just before the move commits still lands; an SMS sent between its job's check and the move ends
+  `CANCELLED` with no cost recorded; with a late sweep a staff member's live access token works
+  until their next refresh (at most 15 minutes). And platform writes into a read-only institute
+  (modules, limits, owner invitations, a requested export) stay allowed: they are the platform's
+  own, audited actions.
+
+### Institute exit X2a after the review (round 2)
+
+Review round 2 of #69: no must-fix, 1 should-fix and nits 1-4, plus the failing move (asked for,
+though the reviewer was unsure), fixed test-first (the tests for SF1, nit 1 and the failing move
+were red; nit 4's passed, a test gap). Nits 5 and 6 were skipped, as asked. Decided alone while
+fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **X2a-v. The drop job is one per move and drops nothing once its move is cancelled** (SF1;
+  replaces X2a-t's "one per institute"). It is named by when read-only started
+  (`drop-<institute>-<archived_at in ms>`, data `{ tenantId, archivedAt }`) and, before removing
+  anything, reads in the institute's context (`allowClosed`) whether that move stands: the
+  institute `ARCHIVED` with its open exit's `archived_at` the job's, or `DELETED` since. So a drop
+  held past a cancel (a busy or stopped worker) leaves a live institute's jobs alone, and a later
+  move after a cancel is not de-duplicated by the first move's job. Named by the move's time, not
+  the exit's id: `jantrik_app` reads the open exit only through `auth_my_institute_exit()`, which
+  returns no id, and adding one meant changing a definer function in a migration that review
+  databases have already applied. Left open: a cancel during the drop's own few seconds (after its
+  check) can still lose jobs queued in that moment.
+- **X2a-w. A switch of institute settles due exits too** (nit 1): `/auth/switch-tenant` moves the
+  person's institutes whose access has ended before it answers, so a session with none selected
+  cannot switch into one and get a fresh token. The pending list is read in the request's own
+  transaction; the move commits in its own and the membership list after it sees it (READ
+  COMMITTED). The move now runs in a request context of its own (nestjs-cls `override`): inside a
+  person's request it would otherwise inherit their principal, and its audit entries would name
+  them (and the institute they have selected).
+- **X2a-x. A move that fails at a sign-in, refresh or switch closes only its own institute.**
+  `settle` logs it (the error's name only), tries the person's other institutes and returns the
+  failed ones; the answer leaves those out (not selectable: a sign-in selects among the rest, a
+  refresh continues without it, a switch into it is 403), and the next sign-in, refresh, switch or
+  sweep tries again. Before, one failing move failed the whole sign-in or refresh, for every
+  institute of the person. **Left out rather than let in:** the review assumed the request check
+  already refuses an institute that is due but not moved; it does not (`assertTenantAccess` reads
+  only the status, X2a-u), so simply going on would have opened an institute whose access had
+  ended to its staff. An owner of such an institute is left out too, until a move succeeds.
+- **X2a-y. The platform card reads the exits again after recording or cancelling** (nit 2): an
+  exit whose access ends today makes the institute read-only after the platform's answer was built
+  (its list still says not read-only). The API's answer stays as it is (re-reading needs a second
+  platform transaction after the move); the card invalidates its query. No web test (the platform
+  cards have none).
+- **Nit 3 (docs):** `jantrik_auth`'s session policies are described exactly: it may only revoke,
+  only as `INSTITUTE_ARCHIVED`, the context institute's selected sessions and, through the
+  permissive `session_owner`, the context person's own (the move has no person).
+
+## Institute exit X3 (day run 30 Nov 2026)
+
+X3 of [plans/institute-exit-export-delete.md](plans/institute-exit-export-delete.md)
+([exit.md](exit.md) → Retention of the SMS and audit logs; [database.md](database.md) → Institute
+exit X3): a daily job per institute that replaces old SMS texts and deletes old SMS rows and audit
+entries. The owner's rule: **nothing is removed before its period ends.**
+
+**The owner approved the plan's defaults X-A to X-R on 30 Nov 2026**, so X-J and X-K are built at
+their defaults:
+
+- **X-J:** an SMS's text is replaced by a marker 90 days after it; the row (number, purpose,
+  status, segments, cost, day) is kept 13 months for billing and disputes, then deleted.
+- **X-K:** an audit entry is kept 7 years for money and marks entities (fees, payments, results),
+  2 years for everything else, then deleted. **The lawyer is to confirm these periods** (#30;
+  docs/legal/README.md question 6; the privacy policy and the custody agreement's Annex C say
+  "[to verify with the lawyer]").
+
+Decided alone while building (day run 30 Nov 2026), each the narrower or safer option, **for the
+owner to confirm**:
+
+- **X3-a. Who deletes: `jantrik_auth` definer functions with the limits fixed inside**, not the
+  owner login the plan suggested for the purge. `retention_sms_redact`, `retention_sms_delete` and
+  `retention_audit_delete` work only for the signed institute and only on rows past their period
+  (90 days, 13 months, 7 or 2 years, against the database's `now()`); no caller can pass a period.
+  Restrictive policies hold `jantrik_auth` to the same limits in any function it owns. The owner
+  login would have needed `DATABASE_MIGRATION_URL` in the worker (a deploy change, and a login
+  that can do anything); a new NOLOGIN role would have needed the owner to create it on every
+  database first (as X2a-c). **"Callable only by the worker's login":** the worker and the API
+  share `jantrik_app`, so a request could call them too; with the limits fixed inside, the most an
+  SQL injection could do is run its own institute's retention early, which removes only what is
+  already due.
+- **X3-b. `jantrik_app` may no longer change an SMS's text or times.** Its table-wide UPDATE on
+  `sms_logs` became UPDATE of the sending columns (status, `send_after`, `sent_at`, `cost_paisa`,
+  `error`, `updated_at`), all the API writes. Otherwise a backdated `created_at` would let it have
+  a recent row deleted through the retention, and it could rewrite any text. Still no DELETE on
+  either log, no UPDATE of the audit log. One test that backdated an SMS's day now does it as the
+  schema owner.
+- **X3-c. How the job finds the institutes: `retention_institutes()`** (jantrik_auth, ids only),
+  callable only outside any context. **Corrected after review round 1 (SF2):** that is no barrier
+  against a request, which may set its own context to the empty one first, so an SQL injection in
+  any request could list every institute's id; accepted because it is ids only. Not a Redis list as the other daily sweeps use: Redis is not backed up, and an institute
+  missing from a list would be skipped silently, its data kept past the promised period. The job
+  then signs each institute in turn. This is the one new read across institutes `jantrik_app` gets
+  (ids only; `auth_resolve_tenant` already turns any slug into its id).
+- **X3-d. Which entities count as money and marks (7 years):** derived from every entity name the
+  code and the database functions write, in one constant (`AUDIT_ENTITIES`,
+  `packages/db/src/exit/retention.ts`). Beyond the brief's list, counted as money or marks **on
+  purpose (the longer period when in doubt)**: boarding seats and meal plan memberships (they make
+  the boarding and meal dues; rooms, meal plans and meal absences are 2 years), Jantrik's billing
+  of the institute (`platform_invoice`, `tenant_subscription`, `tenant_module`, and `tenant`, which
+  records suspensions and the billing start), fee reminder runs, the online payment gateway
+  account and reviews, the exam itself, its subjects (full and pass marks), components, grading
+  schemes, remarks and optional subject choices (each changes a result), the admission test's
+  setup, scores and merit list, Hifz lessons and paras (each lesson is heard and graded), and
+  issued documents (marksheets and transfer certificates carry results and dues). Two years:
+  attendance, students, staff, classes, admission applications' own entries (their form), notices,
+  broadcasts, devices, exports, the exit, settings. The owner can trim the 7-year list; every
+  entity is listed with its class. (Since review rounds 1 and 2: promotions, a change to the
+  published merit list and a staff decision on an application are 7 years, X3-n, X3-p, X3-o; so
+  are the device ID entries, X3-w.)
+- **X3-e. A new entity cannot silently get 2 years:** `AuditService.record` takes only a listed
+  entity (TypeScript), a spec checks the direct writes and constants, a database test checks the
+  database functions' own audit writes, and the database keeps any entity it does not list as
+  two-year for 7 years (it lists the 2-year ones, not the 7-year ones).
+- **X3-f. The platform's own logs are left alone** (`platform_audit_logs`, `platform_sms_logs`):
+  Jantrik's records of its admins' actions and of sign-in code SMS (number, status, cost, never the
+  code), not an institute's, and the plan keeps the platform audit log with the tombstone (X-H).
+  **For the owner:** `platform_sms_logs` keeps the phone number of everyone who asked for a sign-in
+  code, with no end date; 13 months like the institutes' SMS rows would be the natural limit (a
+  small follow-up). The privacy policy lists both as "not deleted automatically [to decide]".
+- **X3-g. Tests insert rows already old instead of moving the clock.** The limits are measured
+  from the database's `now()` inside the functions (no clock parameter, so none can be passed), so
+  the API's test clock (`JANTRIK_TEST_TODAY`) does not apply and the faketime database (memory
+  note, test-year PR) is not in CI. A row is inserted with `created_at` set from `now()` and the
+  function run in the same transaction, so `now()` is identical: each limit is tested to the
+  millisecond (day 89, 90 and 91; 13 months and 1 ms less; 2 and 7 years and 1 ms less).
+- **X3-h. Ages from `created_at`, never early on the institute's calendar or on UTC's**
+  (**corrected after review round 2, MF1**; it said "on the UTC calendar"): 90 days are 90 × 24
+  hours; 13 months and the years are calendar months and years; a row goes once
+  `created_at <= retention_cut(now(), period)`, which is `now() - period` on the UTC calendar or
+  on Asia/Dhaka's, whichever is earlier (X3-v). On UTC's alone a row went early on the
+  institute's: an SMS made at 01:00 in Dhaka on 1 March (28 February in UTC) went on 29 March 13
+  months later, 3 days early, and audit entries a day early at a leap year. At a month's end a
+  row can go late, never early: up to a day and 6 hours after its period ends in Dhaka (a row of
+  31 January goes on 1 March 13 months later; PostgreSQL ends its period on 28 February), up to 3
+  days after it ends in UTC (round 1's nit 3 and round 2's nit 3: the two calendars' cut-offs
+  differ by up to 3 days, not "at most a day"). Not `local_date` (the institute's day): the brief
+  asks for the row's own timestamp.
+- **X3-i. An SMS still waiting to be sent keeps its text** (QUEUED, HELD_OVER_LIMIT: the sender
+  would send the marker); the job logs how many, every day, as a warning. Its row goes at 13
+  months like any other (a job for a deleted row sends nothing).
+- **X3-j. Deleting an SMS row also frees its dedupe key:** after 13 months a fee reminder for a due
+  still unpaid, or a result SMS an admin sends again for an exam over a year old, can be sent
+  again. Every key names a day, a due, a payment or an exam, so nothing repeats by itself.
+- **X3-k. The job:** `expire-logs` on its own queue (`log-retention`), daily at 01:00 Asia/Dhaka,
+  5 000 rows per transaction, each institute in its own signed context; read-only institutes too
+  (`allowClosed`: the periods run on during the export window; the queue is kept at read-only).
+  After each institute it counts with the app's own reads what is still past a limit: anything but
+  an unsent SMS's text is an error and a failure in the day's line (deploy.md → Monitoring). A
+  failing institute is logged by id and error name and stops none of the rest.
+- **X3-l. An index for the two-year step,** `audit_logs (tenant_id, entity, created_at)`: without
+  it each daily run would read every money entry between 2 and 7 years old (hundreds of thousands
+  per institute after a few years) to find the few due. One more index entry per audit row.
+- **X3-m. The marker** is `[text removed after 90 days]` (English; the export's CSVs show it, no
+  screen shows an SMS's text); the row's `updated_at` records when.
+
+### Institute exit X3 after the review (round 1)
+
+Review round 1 of #70: 1 must-fix, 2 should-fix and 8 nits, fixed test-first (one commit of tests,
+red for MF1, SF1 and nits 1, 2 and 8; the others pinned what already held). Decided alone while
+fixing (day run 30 Nov 2026), for the owner to confirm:
+
+- **X3-n. A change to the published merit list is a result, kept 7 years** (MF1). A move up from
+  the waitlist (WAITLISTED to SELECTED) and the renumbered waitlist positions were audited as
+  `admission_application` (2 years); they are now `admission_merit_move_up` (MONEY_MARKS), still
+  one entry per application. The application's own entries stay `admission_application` (2
+  years): its form holds the applicant's personal data, and S30 plans to clear rejected
+  applicants after 12 months.
+- **X3-o. An admin's decision on an application is kept 7 years** (**changed in review round 2,
+  SF2**; it was 2 years): its own entity, `admission_decision` (MONEY_MARKS), for a status set by
+  hand (applications.service: SHORTLISTED, SELECTED, REJECTED, WAITLISTED, WITHDRAWN) and for
+  ADMITTED (approval.service). A rejection that freed a seat must stay as long as the move up it
+  caused (`admission_merit_move_up`, X3-n), and in a cycle without a test that decision is the
+  only admission result. The application's own entries (its form and edits, its photo, an
+  approval's problem) stay `admission_application`, 2 years.
+- **X3-p. Promotions are kept 7 years** (SF1): `promotion_run` records each student's PROMOTE or
+  REPEAT and the exam it was decided by. Moved to MONEY_MARKS and out of
+  `audit_two_year_entities()`. **The migration `20261130220000_log_retention` was edited in place**
+  for this and for X3-s and X3-t (not merged or deployed anywhere; a database that applied the
+  earlier text is recreated).
+- **X3-q. Any request could list the institute ids, accepted** (SF2, correcting X3-c): SQL in a
+  request may set its own context to the empty one and then call `retention_institutes()`. Ids
+  only, and a slug already resolves to its id; a test pins it.
+- **X3-r. The check after the steps allows an hour** (nit 1): it runs in a later transaction, so it
+  reports only rows more than an hour past a limit; a row that crossed it meanwhile goes the next
+  day.
+- **X3-s. A partial index of the SMS texts not yet removed** (`sms_logs_text_kept`, nit 2), so the
+  daily redaction and the check do not re-read every removed text between 90 days and 13 months
+  (the reviewer measured about 200 ms a call at 1 500 SMS a day, growing with volume).
+- **X3-t. Deleted institutes are skipped** (nit 8): `retention_institutes()` leaves out `DELETED`;
+  the purge (X2b) owns a tombstone's rows, and a retention run in the middle of one would change
+  the counts its certificate records.
+- **X3-u. Month ends** (nit 3): a row goes once `created_at <= now() - period`, so at a month's
+  end up to 3 days after its period (rows of 29 to 31 January go on 1 March 13 months later),
+  never before. Corrected in X3-h and exit.md. (Round 2: that was on the UTC calendar only; on
+  the institute's a row could still go early, X3-v.)
+- **Tests only** (nits 4 to 7): `jantrik_app`'s exact UPDATE columns on `sms_logs`;
+  `jantrik_auth`'s restrictive policies to the millisecond; `retention_institutes()` refused in a
+  person-only context; it has its own entry in `schema-safety.test.ts`'s allowlist with the
+  reason.
+- **Noted:** the app reads a few audit entries (a mark sheet's history, a result SMS run's
+  recipients, a donation's first entry); all are 7-year entities, so after 7 years a mark sheet's
+  history shows only its newer changes. **Corrected in round 2 (SF1):** not all; the device ID
+  entries were two-year (X3-w).
+
+### Institute exit X3 after the review (round 2)
+
+Review round 2 of #70: 1 must-fix, 2 should-fix and nits 1, 2, 3 and 5 (4 and 6 skipped, as
+asked), fixed test-first (one commit of tests, all red, then one fix commit per item). #69's
+round-2 tip is merged in. Decided alone while fixing (day run 30 Nov 2026), **for the owner to
+confirm**:
+
+- **X3-v. The cut-off is the earlier of the UTC and the Asia/Dhaka calendars'** (MF1;
+  `retention_cut(now, period)`, one pure SQL function used by the three functions, the three
+  restrictive policies and the job's check). On the UTC calendar alone a row went up to 3 days
+  before its period ended on the institute's; on Dhaka's alone one could go 2 hours before it
+  ended on UTC's (a row of 30 January 20:00 UTC, 13 months). The earlier cut-off is never early
+  on either, and late by at most a day and 6 hours in Dhaka, 3 days in UTC, at month ends. **Not
+  `tenants.timezone`:** every institute's is Asia/Dhaka (its default; no route or role changes
+  it), and reading it would put a `tenants` read into every restrictive policy and make the
+  cut-off depend on a row (an unknown zone name would stop every deletion). An institute in
+  another zone needs `retention_cut` changed in a migration (X3-h).
+- **X3-w. The device ID entries are kept 7 years, as a class of their own, `READ_BY_APP`** (SF1).
+  Clearing an ID sends nothing to the devices, so who a device still holds under an ID nobody
+  holds is read from the `device_person` and `device_people_batch` entries, and the
+  `ID_STILL_ON_DEVICE` guard relies on it. At 2 years they went, the ID could be given to another
+  person, and the first one's punches would count as theirs (attendance, entry SMS to their
+  guardian). Not `MONEY_MARKS` (they are neither); the database keeps every class but `OTHER` 7
+  years, so only `audit_two_year_entities()` changed. `audit-entities.spec.ts` now lists every
+  file that reads the audit log with the entities it reads, and fails on a two-year one or on a
+  new reader. **Left for later:** keeping the holder in a table of its own rather than in the
+  audit log; after 7 years an ID cleared and still on a device is no longer guarded.
+- **SF2 (X3-o changed):** a staff decision on an application is `admission_decision`, kept 7 years;
+  the form's entries stay 2. Decisions audited before this change keep `admission_application`
+  (not relabelled: no institute is live yet, so only development databases hold any).
+- **Nit 1: a deleted institute is skipped by the functions too,** not only left out of the list:
+  `retention_sms_redact`, `retention_sms_delete` and `retention_audit_delete` return 0 in a
+  `DELETED` institute's context (the job's `allowClosed` skips the runner's check, and an
+  institute could be deleted between the listing and its turn). In that moment the job's check
+  would still count its old rows and log them as left behind: a false alarm, accepted (the purge
+  is not built yet).
+- **Nit 2 (docs):** X3-d no longer lists promotions under two years.
+- **Nit 3:** folded into X3-h (MF1): the two calendars' cut-offs differ by up to 3 days, not "at
+  most a day".
+- **Nit 5 (legal docs):** the SMS log's row in the privacy policy (its 90 days and 13 months) and
+  in the custody agreement's Annex C now carry "[to verify with the lawyer]", as README question 6
+  asks the lawyer about them. Both audit rows also name admission decisions and the device ID
+  changes (SF1, SF2).
+
 ## Exams: a subject without marks parts (day run 30 Nov 2026)
 
 Found on main by the review of #66 (Aliya). A subject whose parts were never set has full marks 0,
@@ -3230,9 +3893,9 @@ the sheet preview showed "0/0 · A+" for every student and the live tabulation 5
 a part-less sheet with students could not be saved at all (409 `ROSTER_CHANGED`, so the office
 saw "not locked" sheets and no reason); and a part-less sheet submitted while its section was still
 empty could be locked, so after students joined (roster sync) the class **published** A+ and 5.00
-for everyone, to guardians, report cards and the result SMS. **Each item below is decided alone
-(day run 30 Nov 2026), for the owner to confirm.** The PR is Tier B and stays a draft for the
-owner: it changes exam behaviour nobody asked for.
+for everyone, to guardians, report cards and the result SMS. **Each item below was decided alone
+(day run 30 Nov 2026).** The PR is Tier B; it changes exam behaviour nobody asked for, so it
+waited for the owner, who approved the change on 6 Dec 2026.
 
 - **EX-1. A subject with full marks 0 is INCOMPLETE** (`subjectResult`), like one with a blank
   part: no letter, no grade point, not passed. It counts like a missing subject: the student is

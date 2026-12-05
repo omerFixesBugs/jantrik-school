@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
 import {
   dateFromDb,
   methodFromInstrument,
@@ -34,6 +34,16 @@ export function isUniqueViolation(error: unknown): boolean {
     return true;
   }
   return e.cause !== undefined && e.cause !== error && isUniqueViolation(e.cause);
+}
+
+/**
+ * The fees module refused the payment's TrxID (409 TRX_ID_USED from recordPayment): a live
+ * donation uses the bank_tran_id (MD-26). Handled as a unique violation: a DUPLICATE review.
+ */
+export function isTrxIdUsed(error: unknown): boolean {
+  if (!(error instanceof HttpException) || error.getStatus() !== 409) return false;
+  const body = error.getResponse();
+  return typeof body === 'object' && body !== null && 'code' in body && body.code === 'TRX_ID_USED';
 }
 
 /** An identifier as the table takes it: printable ASCII, no spaces, at most `max`. */
@@ -74,7 +84,8 @@ export class SettleService {
 
   /**
    * Settle one validated payment for the intent. A unique violation while posting (the
-   * bank_tran_id already on a live payment, or a second payment for the intent) rolls everything
+   * bank_tran_id already on a live payment, or a second payment for the intent), or the fees
+   * module refusing the bank_tran_id because a live donation uses it (MD-26), rolls everything
    * back; it is then settled again as a DUPLICATE review, the money facts kept. `forgeable`: the
    * val_id came only from signals anyone with the tran_id can send (P7a2-x30).
    */
@@ -89,7 +100,7 @@ export class SettleService {
     try {
       return await this.settleOnce(tenantId, intentId, payerUserId, paid, false, forgeable);
     } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
+      if (!isUniqueViolation(error) && !isTrxIdUsed(error)) throw error;
       return this.settleOnce(tenantId, intentId, payerUserId, paid, true, forgeable);
     }
   }

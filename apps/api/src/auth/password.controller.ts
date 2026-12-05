@@ -6,7 +6,7 @@ import {
   type PasswordStatus,
 } from '@jantrik/shared';
 import type { Request } from 'express';
-import { CurrentUser, RequireModule, Roles } from '../common/decorators.js';
+import { AllowedWhenReadOnly, CurrentUser, RequireModule, Roles } from '../common/decorators.js';
 import type { Principal } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import { PasswordSettingsService } from './password-settings.service.js';
@@ -28,14 +28,17 @@ export class PasswordController {
     return this.settings.status(principal);
   }
 
+  // An owner of a read-only institute who signs in with a code sets a password to export (X-B).
   @Post('code')
   @HttpCode(202)
+  @AllowedWhenReadOnly()
   sendCode(@CurrentUser() principal: Principal, @Req() req: Request): Promise<PasswordCodeSent> {
     return this.settings.sendCode(principal, req.ip ?? 'unknown');
   }
 
   @Put()
   @HttpCode(204)
+  @AllowedWhenReadOnly()
   async set(
     @CurrentUser() principal: Principal,
     @Body() dto: SetPasswordDto,

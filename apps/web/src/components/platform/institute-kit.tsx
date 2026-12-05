@@ -11,6 +11,7 @@ const STATUS_VARIANT = {
   ACTIVE: 'success',
   SUSPENDED: 'destructive',
   ARCHIVED: 'secondary',
+  DELETED: 'outline',
 } as const;
 
 /** An institute's status as a pill with a dot (never colour alone). */
@@ -68,6 +69,13 @@ export function usePlatformError() {
         NOT_INVITED: t('errorNotInvited'),
         BAD_STATUS: t('errorBadStatus'),
         REASON_REQUIRED: t('errorReason'),
+        SLUG_MISMATCH: t('errorSlugMismatch'),
+        EXIT_OPEN: t('errorExitOpen'),
+        EXIT_ACCESS_DATE: t('exitErrorAccess'),
+        EXIT_EXPORT_DATE: t('exitErrorExport'),
+        EXIT_DELETE_DATE: t('exitErrorDelete'),
+        NO_OPEN_EXIT: t('errorNoOpenExit'),
+        EXIT_PURGED: t('errorExitPurged'),
         BAD_AMOUNT: tBilling('errorAmount'),
         BAD_DATE: tBilling('errorDate'),
         INVOICE_CLOSED: tBilling('errorClosed'),

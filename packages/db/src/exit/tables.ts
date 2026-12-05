@@ -58,11 +58,66 @@ const person: ExitTable = { class: 'PERSON' };
 const jantrik: ExitTable = { class: 'JANTRIK' };
 
 /**
- * Names of columns that may hold a credential, a key or a token. Every such column of an
- * exported table must be excluded or reviewed (the classification test).
+ * Names of columns that may hold a credential, a key or its fingerprint, a token, a one-time or
+ * verification code, or a link that opens something. Every such column of an exported table must
+ * be excluded or reviewed (the classification test). It errs towards flagging: a plain column it
+ * catches costs one `reviewed` line, a secret it misses goes out in every export. It sees names
+ * only: any other new column of a classified table is exported as it is (docs/exit.md).
  */
-export const SECRET_LIKE_COLUMN =
-  /(hash|cipher|secret|token|password|pepper|otp|credential|session_ref|session_key|api_key|private_key|(^|_)key$|nonce|salt|(^|_)sign|hmac|(^|_)mac$|jwt|bearer|cookie|auth|(^|_)pin$|access_code|passcode|pwd|(^|_)keys$|pin_?code|private|(^|_)iv$)/i;
+export const SECRET_LIKE_COLUMN = new RegExp(
+  [
+    // Hashes, ciphertexts and what makes or checks them.
+    'hash',
+    'cipher',
+    'encrypt',
+    'digest',
+    'secret',
+    'pepper',
+    'nonce',
+    'salt',
+    '(^|_)iv$',
+    'hmac',
+    '(^|_)mac$',
+    '(^|_)sign',
+    'private',
+    // Keys, their ids and fingerprints (key, api_key, key_id, key_fp, code_key_fp…).
+    'session_key',
+    'api_key',
+    'private_key',
+    '(^|_)key$',
+    '(^|_)keys$',
+    '(^|_)key_',
+    '(^|_)fp(_|$)',
+    'fingerprint',
+    // Tokens, sessions and what signs a person in.
+    'token',
+    'jwt',
+    'bearer',
+    'cookie',
+    'auth',
+    'session_ref',
+    'credential',
+    'ticket',
+    'challenge',
+    'magic',
+    // Passwords, PINs, one-time and verification codes (not verified_at or is_verified: a state).
+    'pass(word|wd|code|phrase)',
+    'pwd',
+    '(^|_)pin$',
+    'pin_?code',
+    'otp',
+    'access_code',
+    '(^|_)one_?time',
+    'recovery',
+    '(^|_)reset',
+    'verif(?!ied)',
+    '(login|backup|confirm(ation)?|activation|invit(e|ation)|security)_?codes?',
+    '(^|_)qr(_|$)',
+    // Addresses, which may carry a signed or live link.
+    '(^|_)(url|uri|link)s?$',
+  ].join('|'),
+  'i',
+);
 
 export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // ── Setup ──
@@ -125,7 +180,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   attendance_devices: institute,
   device_people: institute,
   device_commands: institute,
-  device_punches: institute,
+  device_punches: {
+    class: 'INSTITUTE',
+    reviewed: {
+      verify_type: 'how the device identified the person (finger, card, face: its own code)',
+    },
+  },
   device_source_ips: institute,
 
   // ── Exams and results ──
@@ -147,7 +207,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── Fees ──
   fee_settings: institute,
-  fee_heads: institute,
+  fee_heads: {
+    class: 'INSTITUTE',
+    reviewed: {
+      one_time_from: 'the date from which a one-time fee is charged to new admissions',
+    },
+  },
   fee_terms: institute,
   fee_amounts: institute,
   fee_concessions: institute,
@@ -172,6 +237,7 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     exclude: {
       credentials_ciphertext:
         'the SSLCommerz store ID and password, encrypted with Jantrik’s key; the owner has them from SSLCommerz',
+      key_version: 'which version of Jantrik’s key encrypted those credentials (internal)',
     },
     reviewed: {
       credentials_hint: 'four characters of the store ID, shown to the owner on the setup page',
@@ -284,7 +350,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   onboarding_progress: working,
   student_imports: working,
   stored_file_usage: working,
-  institute_exports: working,
+  institute_exports: {
+    class: 'WORKING',
+    exclude: {
+      key_id: 'the fingerprint of Jantrik’s export-file key the file was written with (internal)',
+    },
+  },
   // The next donation receipt number per fund and year (2a, chain-link time): a counter.
   donation_receipt_counters: {
     class: 'WORKING',
@@ -308,6 +379,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── Jantrik's own ──
   tenants: jantrik,
+  // Institute exit X2a: the exit itself (dates, who, why, the certificate): Jantrik's record, kept
+  // with the tombstone after the purge (docs/exit.md → The exit lifecycle).
+  tenant_exits: jantrik,
   institute_types: jantrik,
   template_labels: jantrik,
   template_class_levels: jantrik,
