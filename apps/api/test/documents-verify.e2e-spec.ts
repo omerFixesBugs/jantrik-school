@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { withTenant } from '@jantrik/db';
+import { withTenant, type TenantTx } from '@jantrik/db';
 import {
   encodeVerifyCode,
   groupVerifyCode,
@@ -10,6 +10,7 @@ import {
 } from '@jantrik/shared';
 import { vi } from 'vitest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { ownerClient } from './support/platform.js';
 import {
   addMember,
   bearer,
@@ -25,7 +26,9 @@ import {
 // Sprint 1 P9a (docs/plans/sprint-1-p9-documents-register.md, Task 6; review focus 1):
 // GET /public/verify/:code answers exactly the S32 fields; malformed and unknown codes answer
 // byte for byte alike; the address limits come before any database call and nothing is shared
-// between addresses; a found document never spends the not-found budget.
+// between addresses; a found document never spends the not-found budget. And since the owner's
+// request of 6 Dec 2026: a read-only institute's papers answer as before; a deleted institute's
+// answer only that it left and its registered name (a found code: no not-found budget spent).
 
 const S32_KEYS = ['classAtIssue', 'institute', 'issuedOn', 'kind', 'serial', 'status', 'student'];
 
@@ -283,6 +286,129 @@ describe('public document verification', () => {
       } finally {
         spy.mockRestore();
       }
+    });
+  });
+
+  describe('an institute that leaves Jantrik (owner, 6 Dec 2026)', () => {
+    /** A live ID card of a new institute's active student, issued and printed by its owner. */
+    async function issuedCard() {
+      const t = await createTenant(h);
+      const ownerToken = (await otpLogin(h, (await addMember(h, t.id, { roles: ['OWNER'] })).phone))
+        .accessToken;
+      const student = await withTenant(h.prisma, t.id, async (tx) => {
+        const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
+        const classLevel = await tx.classLevel.findFirstOrThrow({ orderBy: { sortOrder: 'asc' } });
+        const s = await tx.student.create({
+          data: {
+            tenantId: t.id,
+            studentCode: `S-${randomUUID().slice(0, 8)}`,
+            nameBn: 'রাফি আহমেদ',
+            nameEn: 'Rafi Ahmed',
+          },
+        });
+        await tx.enrolment.create({
+          data: {
+            tenantId: t.id,
+            studentId: s.id,
+            academicYearId: year.id,
+            classLevelId: classLevel.id,
+          },
+        });
+        return s.id;
+      });
+      const template = (
+        await http(h)
+          .post('/documents/templates')
+          .set(bearer(ownerToken))
+          .send({ presetKey: 'id-card-landscape-bn' })
+          .expect(201)
+      ).body as DocumentTemplateDetail;
+      await http(h)
+        .post('/documents/id-cards/issue')
+        .set(bearer(ownerToken))
+        .send({ templateId: template.id, studentIds: [student] })
+        .expect(200);
+      const card = (
+        (await http(h).get('/documents/issued').set(bearer(ownerToken)).expect(200))
+          .body as IssuedDocumentPage
+      ).items[0]!;
+      const print = (
+        await http(h).post(`/documents/issued/${card.id}/print`).set(bearer(ownerToken)).expect(200)
+      ).body as IssuedDocumentPrint;
+      return { tenantId: t.id, serial: card.serial, code: print.verifyUrl.split('/v/')[1]! };
+    }
+
+    /** As the schema owner: the exit and the purge change these, never the API's login. */
+    async function asOwner(tenantId: string, sql: (tx: TenantTx) => Promise<unknown>) {
+      const owner = ownerClient();
+      try {
+        await withTenant(owner, tenantId, sql);
+      } finally {
+        await owner.$disconnect();
+      }
+    }
+    const setStatus = (tenantId: string, status: 'ARCHIVED' | 'DELETED') =>
+      asOwner(tenantId, (tx) => tx.tenant.update({ where: { id: tenantId }, data: { status } }));
+    const misses = async (ip: string) => Number((await h.redis.get(`rl:verify-miss:${ip}`)) ?? 0);
+
+    it('read-only (ARCHIVED): 200 VALID with exactly the S32 fields, as before; no miss counted', async () => {
+      const paper = await issuedCard();
+      const before = (await verify(paper.code, randomIp()).expect(200)).body as PublicVerification;
+      await setStatus(paper.tenantId, 'ARCHIVED');
+      const ip = randomIp();
+      const res = await verify(paper.code, ip).expect(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(Object.keys(res.body as object).sort()).toEqual(S32_KEYS);
+      expect(res.body).toEqual(before);
+      expect(res.body).toMatchObject({
+        institute: { name: 'Test Institute' },
+        kind: 'ID_CARD',
+        serial: paper.serial,
+        status: 'VALID',
+      });
+      expect(await misses(ip)).toBe(0);
+    });
+
+    it('gone (DELETED): 200 with exactly the status and the registered name, no-store, no miss counted, even once the budget is spent', async () => {
+      const paper = await issuedCard();
+      await setStatus(paper.tenantId, 'ARCHIVED');
+      await setStatus(paper.tenantId, 'DELETED');
+      const ip = randomIp();
+      const res = await verify(paper.code, ip).expect(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body).toEqual({ status: 'INSTITUTE_LEFT', institute: { name: 'Test Institute' } });
+      // Nothing of the paper: Jantrik can no longer check it.
+      expect(res.text).not.toMatch(new RegExp(`${paper.serial}|ID_CARD|Rafi|রাফি|VALID|REVOKED`));
+      expect(await misses(ip)).toBe(0);
+      // A found code: answered even when the address has spent its not-found budget.
+      await h.redis.set(`rl:verify-miss:${ip}`, 50, 'EX', 3600);
+      await verify(unknown(), ip).expect(429);
+      await verify(paper.code, ip).expect(200);
+      expect(await misses(ip)).toBe(50);
+    });
+
+    it('after the purge (the hash kept, the register row deleted): the same answer', async () => {
+      const paper = await issuedCard();
+      await setStatus(paper.tenantId, 'ARCHIVED');
+      // The purge's first step and its delete (X2b), as it will run them.
+      await asOwner(paper.tenantId, async (tx) => {
+        await tx.$executeRaw`
+          INSERT INTO exit_document_codes (code_hash, institute_id)
+          SELECT verify_code_hash, tenant_id FROM issued_documents
+          WHERE tenant_id = ${paper.tenantId}::uuid`;
+        await tx.$executeRaw`DELETE FROM issued_documents WHERE tenant_id = ${paper.tenantId}::uuid`;
+      });
+      const ip = randomIp();
+      // Mid-purge, still read-only: the institute is leaving.
+      expect((await verify(paper.code, ip).expect(200)).body).toEqual({
+        status: 'INSTITUTE_LEFT',
+        institute: { name: 'Test Institute' },
+      });
+      await setStatus(paper.tenantId, 'DELETED');
+      const res = await verify(paper.code, ip).expect(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body).toEqual({ status: 'INSTITUTE_LEFT', institute: { name: 'Test Institute' } });
+      expect(await misses(ip)).toBe(0);
     });
   });
 });

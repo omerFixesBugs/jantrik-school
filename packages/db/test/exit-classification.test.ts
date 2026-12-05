@@ -237,6 +237,18 @@ describe('the exit classification of every table', () => {
     }
   });
 
+  it("the code hashes kept after an exit are Jantrik's, kept with the tombstone and never exported (6 Dec 2026)", () => {
+    // The purge (X2b) copies a leaving institute's verification hashes here before it deletes
+    // issued_documents, so the public page can say the institute left (docs/exit.md). They must
+    // survive the purge: kept (JANTRIK, like tenant_exits), not deleted with the institute's rows.
+    expect(EXIT_TABLES['exit_document_codes']?.class).toBe('JANTRIK');
+    expect(exportedTables()).not.toContain('exit_document_codes');
+    expect(tables.find((t) => t.table === 'exit_document_codes')).toEqual({
+      table: 'exit_document_codes',
+      tenant: false,
+    });
+  });
+
   it('every exported table has a primary key, so the export reads it in a fixed order', async () => {
     const rows = await owner.$queryRaw<{ table: string }[]>`
       SELECT c.relname AS table FROM pg_class c
