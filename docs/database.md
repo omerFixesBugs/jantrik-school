@@ -37,7 +37,7 @@ the template.
 | `jantrik_ingest_app`   | The device receiver (`DATABASE_INGEST_URL`)                      | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the four `ingest_*` functions (`jantrik_app` has none), and that is all it has: a member of no role, no table, column or sequence grants. Its statements stop after 5 s (`statement_timeout`, decision #79): set on the role and sent by the receiver's pool.                                                                                                                                     |
 | `jantrik_admission`    | Owner of the `admission_*` functions (the public admission form) | Same rules as `jantrik_auth`, with `TO jantrik_admission` policies and column grants on tenants, institute profiles, years, classes, groups and the admission tables only (pinned by `schema-safety.test.ts`). `jantrik_app` may run its three functions but is **not** a member. Sprint 1 P3b.                                                                                                                                                                                    |
 | `jantrik_payments`     | Owner of `payment_signal_record` (the gateway's return and IPN)  | Same rules as `jantrik_auth`, with `TO jantrik_payments` policies and column grants on `tenants (id, slug)`, `payment_intents (tenant_id, id, student_id, tran_id)` (read) and RETURN/IPN rows of `payment_gateway_events` (insert) only, and may run `app_verified_context()` (an INSERT checks the `tenant_isolation` policy too; it answers "no institute") (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P7a2. |
-| `jantrik_verify`       | Owner of `document_verify` (the public document verification)    | Same rules as `jantrik_auth`, with `TO jantrik_verify` SELECT policies and column grants on `issued_documents` (the public columns, the kind, student, hash and revocation time), `tenants (id, name, status)` and `students (tenant_id, id, status, deleted_at)` only, and EXECUTE on `document_validity` (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P9a.                                                      |
+| `jantrik_verify`       | Owner of `document_verify` (the public document verification)    | Same rules as `jantrik_auth`, with `TO jantrik_verify` SELECT policies and column grants on `issued_documents` (the public columns, the kind, student, hash and revocation time), `tenants (id, name, status)`, `students (tenant_id, id, status, deleted_at)` and `exit_document_codes` only, and EXECUTE on `document_validity` (pinned by `schema-safety.test.ts`). `jantrik_app` may run its one function but is **not** a member. Sprint 1 P9a.                               |
 | `jantrik_login_app`    | The password login (`DATABASE_LOGIN_URL`, P1-J)                  | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on `auth_find_user_for_password_login`, the one way to a password hash (`jantrik_app` has none), and on `auth_context_key()` (P1-J8, the request context key, read once at start-up), and that is all it has: a member of no role, no table, column or sequence grants. Used by `AuthService.loginWithPassword` and the key load only (`LoginPrismaService`).                                        |
 
 **Every running service checks its login at start-up** (`readLoginPrivileges` in
@@ -92,14 +92,17 @@ pnpm db:deploy
 
 ## Global tables of the platform
 
-`platform_admins`, `platform_admin_backup_codes`, `platform_sessions`, `platform_audit_logs` and
+`platform_admins`, `platform_admin_backup_codes`, `platform_sessions`, `platform_audit_logs`,
 `tenant_exits` (an institute's exit, X2a: the institute is `institute_id`, not `tenant_id`, for the
-same reason as `platform_audit_logs.target_tenant_id`) are global (no `tenant_id`, no RLS) and
-protected by grants:
+same reason as `platform_audit_logs.target_tenant_id`) and `exit_document_codes` (a leaving
+institute's verification hashes, kept after the purge; 6 Dec 2026, Documents below) are global (no
+`tenant_id`, no RLS) and protected by grants:
 
 - `jantrik_app` has none;
 - `jantrik_platform` has what its functions need (the audit log is append-only);
-- the owner role (migrations, the `pnpm platform:admin` CLI) owns them.
+- `jantrik_verify` reads `exit_document_codes` (its two columns) for `document_verify`, and nobody
+  else has anything on it;
+- the owner role (migrations, the `pnpm platform:admin` CLI, the purge of X2b) owns them.
 
 The API uses them only through the `platform_*` definer functions. A platform request's
 transaction sets `app.platform_session` (the session token's hash);
@@ -1042,17 +1045,36 @@ NULL` WITH CHECK `true`) lets the revocation be written and nothing after it.
   `20261129150200_document_verify_function`): `document_verify(p_code_hash bytea) RETURNS jsonb`,
   STABLE SECURITY DEFINER, pinned `search_path`, owned by the NOLOGIN `jantrik_verify`, EXECUTE for
   `jantrik_app` only (not PUBLIC, not the platform, receiver or login logins). NULL unless the
-  input is 32 bytes, a row has that hash and its institute is TRIAL, ACTIVE or SUSPENDED; otherwise
-  exactly `{instituteName, kind, serialYear, serialNo, studentNameBn, studentNameEn, classLabelBn,
-classLabelEn, issuedOn, status}`. The validity rule is `document_validity(kind, revoked, status,
-deactivated)` (IMMUTABLE STRICT, invoker, EXECUTE for `jantrik_verify` only), the same as
+  input is 32 bytes. Then (replaced by `20261206100000_verify_during_exit`, the owner's request
+  of 6 Dec 2026): a row with that hash whose institute is TRIAL, ACTIVE, SUSPENDED or ARCHIVED
+  (read-only) answers exactly `{instituteName, kind, serialYear, serialNo, studentNameBn, studentNameEn,
+classLabelBn, classLabelEn, issuedOn, status}`; one whose institute is DELETED answers exactly
+  `{instituteName, status: 'INSTITUTE_LEFT'}`; with no row, a hash kept in `exit_document_codes`
+  whose institute is DELETED or ARCHIVED (a purge under way) answers that too; anything else is
+  NULL. Before, ARCHIVED answered NULL. The validity rule is `document_validity(kind, revoked,
+status, deactivated)` (IMMUTABLE STRICT, invoker, EXECUTE for `jantrik_verify` only), the same as
   `documentState` in `@jantrik/shared`. The role is created outside migrations (`01-roles.sh`,
   `create-roles.sh`, the commands above); the access migration stops with the exact command when
   it is missing; `CREATE` on `public` is granted only for the hand-over and revoked in the same
-  migration. **What an SQL injection running as `jantrik_app` can do with it:** look a hash up, as
-  the public page does. Tests: `documents-register-rls.test.ts`, `document-verify.test.ts`,
-  `schema-safety.test.ts` (the role's grants, policies and memberships, the function's owner and
-  runners).
+  migration (and granted back for the replacement only, then revoked, in
+  `20261206100000_verify_during_exit`, as `admission_lookup`'s in `20261117300200`). **What an SQL
+  injection running as `jantrik_app` can do with it:** look a hash up, as the public page does.
+  Tests: `documents-register-rls.test.ts`, `document-verify.test.ts`, `schema-safety.test.ts` (the
+  role's grants, policies and memberships, the function's owner and runners).
+- **`exit_document_codes`** (`20261206100000_verify_during_exit`, the owner's request of 6 Dec
+  2026): `code_hash` (bytea, the primary key, CHECK 32 bytes) and `institute_id` (FK to `tenants`,
+  RESTRICT; indexed), nothing else: no kind, serial, student or date (so, against the usual
+  convention, no `created_at`). The SHA-256 of each issued paper's code of an institute whose purge
+  has started, copied by its first step (`keepExitDocumentCodes`,
+  [`src/exit/document-codes.ts`](../packages/db/src/exit/document-codes.ts): the owner's login in
+  the institute's signed context, `ON CONFLICT DO NOTHING`, only for an ARCHIVED or DELETED
+  institute) before `issued_documents` is deleted, so `document_verify` can still answer that the
+  institute left. A platform table (Jantrik's record like `tenant_exits`: no `tenant_id`, no RLS);
+  grants: SELECT of its two columns for `jantrik_verify`, nothing for `jantrik_app` or any other
+  role; only the owner writes it. Classified `JANTRIK`: kept with the tombstone, never exported.
+  Tests: `document-verify.test.ts` (the answers, the grants, every other role holds nothing),
+  `exit-document-codes.test.ts` (the copy: only the signed institute, twice, refusals),
+  `exit-classification.test.ts`, `schema-safety.test.ts` (`jantrik_verify`'s snapshot).
 - Policies use the wrapped `(SELECT app_current_tenant_id())`. Isolation, the keys, the CHECKs and
   the grants: `packages/db/test/documents-rls.test.ts`; the presets per type and the seed:
   `document-presets.test.ts`; `schema-safety.test.ts` lists the three tenant tables and the

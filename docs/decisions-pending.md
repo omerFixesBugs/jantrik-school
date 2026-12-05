@@ -3629,6 +3629,11 @@ while fixing (day run 30 Nov 2026), for the owner to confirm:
   `access_ends_on` a TC or certificate of the institute answers "not found" at `/v/<code>`. Not
   changed here. The alternative: keep them verifying through the export window (or until the
   purge), a change to `document_verify` and its approved rule.
+  **Answered by the owner on 6 Dec 2026:** "Issued papers must keep verifying while an institute
+  is read-only (a student's TC must not show as revoked because the school is leaving). After the
+  institute is fully gone, the public page should say neutrally that the institute no longer uses
+  Jantrik and to contact it, never 'revoked'." This changes P9-H; built as described in
+  [Issued papers during and after an exit](#issued-papers-during-and-after-an-exit-6-dec-2026).
 - **X2a-t. The queued jobs are dropped by a job of their own** (`drop-queued` on the exits queue,
   one per institute while it waits; nit 1), never in the sign-in or refresh that made the move;
   the revocation keys go in one Redis round trip. Until that job runs, the job runner refuses the
@@ -3948,3 +3953,84 @@ Open for the owner:
 - **Not run locally:** Playwright and screenshots (no dev servers in the day run). No Playwright
   spec was added: the e2e seed has no exam with a part-less subject, and adding one changes the
   demo data; the API e2e test covers the refusals.
+
+## Issued papers during and after an exit (6 Dec 2026)
+
+The owner's request (6 Dec 2026), answering X2a-s and changing P9-H: "Issued papers must keep
+verifying while an institute is read-only (a student's TC must not show as revoked because the
+school is leaving). After the institute is fully gone, the public page should say neutrally that
+the institute no longer uses Jantrik and to contact it, never 'revoked'." Built in
+`20261206100000_verify_during_exit` ([documents.md](documents.md) → Public verification,
+[exit.md](exit.md) → Read-only and Not built here, [database.md](database.md) → Documents). The
+owner asked only for that behaviour; **every choice below was decided alone (6 Dec 2026), for the
+owner to confirm**, the coordinator's design included:
+
+- **VX-a. Read-only papers answer exactly as before.** `document_verify` treats `ARCHIVED` as
+  TRIAL, ACTIVE and SUSPENDED: the same S32 fields and the same validity rule
+  (`document_validity`), so a TC of a student who left stays VALID, a revoked paper stays REVOKED
+  and a leaver's ID card stays not valid, through the whole export window.
+- **VX-b. A deleted institute's papers answer only that it left and its registered name:**
+  `{status: 'INSTITUTE_LEFT', institute: {name}}` (`tenants.name`, which the tombstone keeps), no
+  kind, serial, student, class or date, since Jantrik can no longer check the paper. HTTP 200 and a
+  found code, so it never spends the address's not-found budget (and is answered once it is spent).
+  This holds from the moment the institute is `DELETED`, whether its register row is still there or
+  only its kept hash.
+- **VX-c. The hashes are kept in a platform table, `exit_document_codes`:** the code's SHA-256 (the
+  primary key, CHECK 32 bytes) and the institute (FK to `tenants`, RESTRICT), nothing else (no
+  kind, serial, student or date; so, against the usual convention, no `created_at`). Jantrik's
+  record like `tenant_exits`: no `tenant_id`, no RLS, grants only. SELECT of the two columns for
+  `jantrik_verify`; nothing for `jantrik_app`, the platform, the receiver, the logins or any other
+  function owner (tested); only the owner login writes it. Classified `JANTRIK`: kept with the
+  tombstone, never exported (the export already leaves `verify_code_hash` out).
+- **VX-d. The lookup order:** a register row by the hash first (its institute TRIAL, ACTIVE,
+  SUSPENDED or ARCHIVED: the normal answer; DELETED: the left answer); only with no row, a kept
+  hash whose institute is DELETED, or ARCHIVED (a purge under way, rows partly deleted): the left
+  answer; a kept hash of an institute in any other status: not found; anything else not found.
+  Still NULL unless exactly 32 bytes.
+- **VX-e. The database answers flat, the API nests.** `document_verify` returns
+  `{instituteName, status: 'INSTITUTE_LEFT'}`, like its flat S32 answer; the API turns it into
+  `{status, institute: {name}}`. `PublicVerification` (`@jantrik/shared`) is now the union of
+  `PublicDocumentVerification` (the unchanged S32 answer, VALID or REVOKED) and
+  `PublicInstituteLeftVerification`; `PublicDocumentStatus` is unchanged.
+- **VX-f. The purge's copy step is built now, called from nowhere:** `keepExitDocumentCodes` in
+  `packages/db/src/exit/document-codes.ts`, idempotent (`ON CONFLICT DO NOTHING`), to run as the
+  purge will (the owner's login in the institute's signed context). **Beyond the
+  design:** it refuses any other context (none, or another institute's) and an institute that is
+  not `ARCHIVED` or `DELETED` (the purge's states, and the re-purge after a restore), so it can
+  never keep a live institute's hashes. X2b must call it first, before `issued_documents` is
+  deleted (exit.md → Not built here). Until X2b exists nothing sets `DELETED`, so only the
+  read-only half is live.
+- **VX-g. The function is replaced in place as its owner:** `CREATE` on `public` granted back to
+  `jantrik_verify` for the replacement only and revoked after it, `SET ROLE jantrik_verify`,
+  `CREATE OR REPLACE` (the owner, `search_path` and EXECUTE for `jantrik_app` only stay), as
+  `admission_lookup` was in `20261117300200`.
+- **VX-h. The page:** a neutral card built like the not-found one (border, a muted
+  `Building2Icon`, heading, note), then the registered name as the found card shows it (label and
+  the name in `<bdi>`); never green or red, never "revoked", "invalid" or "fake". English: "This
+  institute no longer uses Jantrik" / "Jantrik can no longer check this paper. To confirm it,
+  contact the institute directly." Bangla: "এই প্রতিষ্ঠান এখন আর জান্ত্রিক ব্যবহার করে না" /
+  "জান্ত্রিক এই কাগজটি আর যাচাই করতে পারে না। নিশ্চিত হতে সরাসরি প্রতিষ্ঠানে যোগাযোগ করুন।"
+  **Spelling:** the brief suggested "জন্ত্রিক"; the verification page's own messages (its footer)
+  and most institute-facing messages spell it "জান্ত্রিক", so the new keys do too (the app uses
+  both spellings: 15 against 7 in `messages/bn.json`; one spelling everywhere is a small
+  follow-up). Every other state renders as before. **No web unit test:** the web app's Vitest covers
+  plain TypeScript only (no component tests); no Playwright spec either (the e2e seed has no
+  deleted institute); the API e2e and the database tests cover the answers.
+
+**Open for the owner:**
+
+- **Code hashes after deletion are a new item Jantrik keeps with the tombstone.** The privacy
+  policy's and the custody agreement's lists of what stays after an institute is deleted (X-H)
+  do not name them; they need the lawyer's look (`docs/legal` was not edited). A hash names no
+  person; it identifies a paper to whoever holds that paper (or its QR), and the page then shows
+  the institute's registered name.
+- **How long the hashes are kept:** proposed as long as the tombstone (deleted with it at X-H's
+  second purge after the legal period). The alternative: a fixed period of its own (a TC can be
+  checked years after it was issued).
+- **A paper revoked before the institute left answers "the institute left", not "not valid",**
+  once the institute is `DELETED` (the owner's "never 'revoked'"): the page tells the reader to ask
+  the institute. The alternative: leave revoked papers' hashes out of the copy, so they answer "not
+  found" after the purge.
+- **A cancelled exit after a partial purge:** X-M allows a cancel "until the purge". If a purge had
+  started and the exit were cancelled, the papers already deleted would answer "not found" (a kept
+  hash of a live institute counts for nothing). X2b should refuse a cancel once the purge starts.

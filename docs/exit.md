@@ -139,7 +139,7 @@ three:
 | `WORKING`          | counters, the onboarding row, student imports, the file total, `institute_exports` (without `key_id`)                                                                                                        | yes, as context                                                                   | yes                                          |
 | `JANTRIK_ACCOUNTS` | `tenant_subscriptions`, `platform_invoices`, `platform_invoice_lines`, `platform_payments`                                                                                                                   | yes (the institute's invoices)                                                    | kept for the legal period (X-H)              |
 | `PERSON`           | `users`, `sessions`, `refresh_tokens` (global; a person may belong to other institutes)                                                                                                                      | no: the institute's view of them is its memberships, staff profiles and guardians | only when nothing links them elsewhere (X-G) |
-| `JANTRIK`          | `tenants` (the row), templates, `platform_*` admin tables, `platform_settings`, `app_context_key`, `_prisma_migrations`                                                                                      | no                                                                                | kept (`tenants` becomes a tombstone)         |
+| `JANTRIK`          | `tenants` (the row), `exit_document_codes`, templates, `platform_*` admin tables, `platform_settings`, `app_context_key`, `_prisma_migrations`                                                               | no                                                                                | kept (`tenants` becomes a tombstone)         |
 
 **Never exported** (by column): `payment_gateway_accounts.credentials_ciphertext` and
 `key_version` (the SSLCommerz credentials under Jantrik's key, and which version of that key),
@@ -400,6 +400,13 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   checks the institute's status itself) and are not listed, so nobody becomes an owner or staff
   member after access ended. The other user-scoped routes write only the person's own account or
   sessions.
+- **Issued papers keep verifying** (the owner's request of 6 Dec 2026, X2a-s answered, P9-H
+  changed): `/v/<code>` answers a read-only institute's papers exactly as before, with the usual
+  validity rule, so a TC of a student who left stays valid while the school leaves. Once the
+  institute is gone (`DELETED`) it answers only that the institute no longer uses Jantrik, with
+  its registered name, never "revoked"; after the purge from the hashes it keeps
+  (`exit_document_codes`, below and [documents.md](documents.md) → Public verification).
+  Tests: `packages/db/test/document-verify.test.ts`, `apps/api/test/documents-verify.e2e-spec.ts`.
 - **Edges, known and accepted:**
   - A write that passed the check just before the move commits still lands (it was allowed when
     it started); jobs from then on are refused.
@@ -409,9 +416,6 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
     refresh (at most 15 minutes), which moves the institute and signs them out.
   - A cancel during the drop job's own few seconds (after its check): jobs queued for the
     institute in that moment can still be removed.
-  - **Issued documents stop verifying** at read-only: `document_verify` answers only for TRIAL,
-    ACTIVE and SUSPENDED institutes (P9-H, approved), so a TC or certificate of the institute
-    answers "not found" from `access_ends_on`. Not changed here; X2a-s is the owner's choice.
   - **The platform still writes into a read-only institute, by design:** modules, limits, the
     owner invitations (sent, re-sent, cancelled) and a requested export are the platform's own
     actions (each audited), not the institute's. An owner invited then can answer only after the
@@ -532,4 +536,19 @@ owner's rule: **nothing is removed before its period ends.**
 
 - X2b: the purge (`DELETED`, the tombstone), shared persons, Redis keys and export files, the
   certificate, the restore guard. The purge will delete by `EXIT_TABLES` class.
+  - **Its required first step, before `issued_documents` is deleted:** `keepExitDocumentCodes`
+    ([`packages/db/src/exit/document-codes.ts`](../packages/db/src/exit/document-codes.ts), built
+    and tested, called from nowhere yet), run as the purge runs: the owner's login in the
+    institute's signed context. It copies each issued paper's code hash and the institute into
+    `exit_document_codes` (`ON CONFLICT DO NOTHING`, so a resumed purge or the re-purge after a
+    restore runs it again safely) and refuses another context and an institute that is not
+    `ARCHIVED` or `DELETED`. If it is skipped, the public page answers "not found" for every paper
+    of the institute after the purge instead of "this institute no longer uses Jantrik".
+  - **What stays after the purge** (X-H) now also includes those code hashes: `exit_document_codes`
+    is `JANTRIK` (kept with the tombstone, never exported); only the SHA-256 of each code and the
+    institute, no kind, serial, student or date. The restore guard's "a tombstoned institute still
+    has rows" check must not count it (nor `tenants` or `tenant_exits`): it is kept by design. How
+    long the hashes are kept (as long as the tombstone, proposed) and the privacy policy's and
+    custody agreement's lists of what stays are open for the owner and the lawyer
+    (decisions-pending.md → Issued papers during and after an exit).
 - X1.5: the large-institute measurement (above).

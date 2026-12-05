@@ -478,8 +478,10 @@ replace}`, module EXAMS, OWNER/ADMIN, served by the documents module, `Marksheet
 institute's transaction (a code scan keeps `Db`, `TenantJobRunner` and `AuditService` out of the
 folder) and answers exactly the S32 fields:
 `{institute: {name}, kind, serial, student: {nameBn, nameEn}, classAtIssue: {bn, en}, issuedOn,
-status: 'VALID' | 'REVOKED'}`. Never a photo, a date of birth, a phone, the snapshot or why it was
-revoked.
+status: 'VALID' | 'REVOKED'}`, or, for a paper of an institute that has left Jantrik, exactly
+`{status: 'INSTITUTE_LEFT', institute: {name}}` (below). Never a photo, a date of birth, a phone,
+the snapshot or why it was revoked. The shared type `PublicVerification` is the union of the two
+(`PublicDocumentVerification`, `PublicInstituteLeftVerification`), told apart by `status`.
 
 - **In order:** the address's limits (30 a minute and 300 an hour, `rl:verify-min:` and
   `rl:verify-hour:`, counted only when both have room) before any database call; then the
@@ -507,13 +509,30 @@ revoked.
 - **`WEB_PUBLIC_URL` must be an https origin in production** (no path, query, fragment or login,
   not a local host): the API refuses to start otherwise, and `DocumentCodes` checks it again.
 - **The institute shown is Jantrik's registered name** (`tenants.name`, which an institute cannot
-  change, P9-G), so an impostor cannot borrow a famous school's name through its profile. Papers
-  of TRIAL, ACTIVE and SUSPENDED institutes verify; an ARCHIVED institute's answer "not found"
-  (P9-H).
+  change, P9-G), so an impostor cannot borrow a famous school's name through its profile.
+- **Which institutes' papers verify (P9-H, changed by the owner on 6 Dec 2026):** "Issued papers
+  must keep verifying while an institute is read-only (a student's TC must not show as revoked
+  because the school is leaving). After the institute is fully gone, the public page should say
+  neutrally that the institute no longer uses Jantrik and to contact it, never 'revoked'." So:
+  - **TRIAL, ACTIVE, SUSPENDED and read-only (ARCHIVED, an exit's export window):** the S32
+    answer with the usual validity rule (P9-I). A TC of a student who left stays VALID, a revoked
+    paper stays REVOKED, a leaver's ID card is not valid, exactly as before the exit. (Until 6 Dec
+    2026 an ARCHIVED institute's papers answered "not found".)
+  - **DELETED** (the purge's tombstone, X2b, [exit.md](exit.md)): only
+    `{status: 'INSTITUTE_LEFT', institute: {name}}` with the registered name; no kind, serial,
+    student, class or date, since Jantrik can no longer check the paper. A found code: 200, never
+    spends the not-found budget, `Cache-Control: no-store` like every answer.
+  - **After the purge** the register row is gone; the purge's first step keeps each code's hash and
+    the institute in `exit_document_codes` (the hash and the institute only), so the same answer
+    comes from there: for a DELETED institute, and for an ARCHIVED one whose purge is under way
+    (rows partly deleted). A kept hash of an institute in any other status answers "not found"
+    (a cancelled exit). How long the hashes are kept is for the owner (decisions-pending.md →
+    Issued papers during and after an exit).
 - **The function and its role:** `document_verify` is owned by the NOLOGIN `jantrik_verify`,
-  which reads only the register's public columns, the tenant's name and status and the student's
-  status and deactivation ([database.md](database.md) → Documents). An SQL injection running as
-  `jantrik_app` can call it with any hash: it learns no more than the public page.
+  which reads only the register's public columns, the tenant's name and status, the student's
+  status and deactivation, and the kept hashes with their institute (`exit_document_codes`)
+  ([database.md](database.md) → Documents). An SQL injection running as `jantrik_app` can call it
+  with any hash: it learns no more than the public page.
 - **The page** `/v/<code>` (what the QR opens) and `/v` (type the code): `(public)` group, no
   session restored, fetched from the browser with no credentials (P3-U), bn by default with the
   language switch; `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`,
@@ -521,7 +540,11 @@ revoked.
   one card: VALID (success) or not valid (destructive) or "no document has this code", then the
   registered institute as its heading, the kind, the serial, the student, the class at issue and
   the date, and "check that the name and class match the paper in your hand" (the page proves a
-  document exists, not that the paper in hand is unaltered). Size budget: the login page's.
+  document exists, not that the paper in hand is unaltered). An institute that left gets a neutral
+  card built like the not-found one (a muted icon, "This institute no longer uses Jantrik", "Jantrik
+  can no longer check this paper. To confirm it, contact the institute directly.") and the
+  registered name as the found card shows it; never green or red, never "revoked". Size budget:
+  the login page's.
 
 ## Template safety (review focus 1)
 
