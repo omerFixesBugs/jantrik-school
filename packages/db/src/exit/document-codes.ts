@@ -1,8 +1,9 @@
-// Issued papers after an exit (the owner's request of 6 Dec 2026; docs/exit.md → Not built here,
-// X2b): the purge's required first step. Before the purge deletes issued_documents it copies the
-// institute's verification hashes into exit_document_codes (the hash and the institute, nothing
-// else), so the public page /v/<code> can still say that the institute no longer uses Jantrik
-// instead of "not found" (document_verify). Only X2b's purge calls this.
+// Issued papers after an exit (proposed, decisions-pending VX-c and VX-f, for the owner's request
+// of 6 Dec 2026; docs/exit.md → Not built here, X2b): the purge's required first step. Before the
+// purge deletes issued_documents it copies the institute's verification hashes into
+// exit_document_codes (the hash and the institute, nothing else), so the public page /v/<code> can
+// still say that the institute no longer uses Jantrik instead of "not found" (document_verify).
+// Only X2b's purge calls this.
 
 import type { TransactionClient } from '../client.js';
 
@@ -15,20 +16,25 @@ import type { TransactionClient } from '../client.js';
  * inside `withTenant(owner, tenantId, …)`, so RLS keeps every read to that one institute. It
  * refuses any other context (none, or another institute's) and an institute that is not leaving
  * (only read-only `ARCHIVED`, or `DELETED` for the re-purge), so it never keeps a live institute's
- * hashes.
+ * hashes. Until it has run, the database refuses to delete the institute's register rows (trigger
+ * `issued_documents_keep_code_first`), so the purge cannot skip it.
  */
 export async function keepExitDocumentCodes(
   tx: TransactionClient,
   tenantId: string,
 ): Promise<number> {
-  const [row] = await tx.$queryRaw<{ context: string | null; status: string | null }[]>`
-    SELECT (SELECT public.app_current_tenant_id())::text AS context,
-           (SELECT t.status::text FROM public.tenants t
-             WHERE t.id = (SELECT public.app_current_tenant_id())) AS status`;
-  if (!row?.context || row.context.toLowerCase() !== tenantId.toLowerCase()) {
+  const [ctx] = await tx.$queryRaw<{ context: string | null }[]>`
+    SELECT (SELECT public.app_current_tenant_id())::text AS context`;
+  if (!ctx?.context || ctx.context.toLowerCase() !== tenantId.toLowerCase()) {
     throw new Error("keepExitDocumentCodes: run it in the institute's own signed context");
   }
-  if (row.status !== 'ARCHIVED' && row.status !== 'DELETED') {
+  // FOR SHARE until the commit: a cancel (which updates this row) cannot slip between the check
+  // and the copy; it waits (review round 1 of #73).
+  const [institute] = await tx.$queryRaw<{ status: string }[]>`
+    SELECT t.status::text AS status FROM public.tenants t
+     WHERE t.id = (SELECT public.app_current_tenant_id())
+       FOR SHARE`;
+  if (institute?.status !== 'ARCHIVED' && institute?.status !== 'DELETED') {
     throw new Error('keepExitDocumentCodes: the institute is not read-only or deleted');
   }
   return tx.$executeRaw`
