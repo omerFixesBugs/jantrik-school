@@ -204,6 +204,8 @@ export function gradeForMarks(
   bands: readonly GradeBand[],
   roundingMode: RoundingMode,
 ): GradeResult {
+  // Out of nothing nothing is earned: "at least min% of 0" would hold for every band (A+).
+  if (!(fullMarks > 0)) throw new RangeError(`No full marks to grade ${obtainedH / 100} against`);
   // percent = obtainedH / fullMarks (obtainedH is marks × 100).
   let atLeast: (minPercent: number) => boolean;
   let percent: number;
@@ -296,7 +298,8 @@ export interface SubjectResultInput {
  * A subject's result. Absent in any part fails it. Under PER_COMPONENT a part under its own
  * pass mark fails it; under COMBINED the parts of one kind are summed across papers and checked
  * against that kind's combined pass mark (kinds without one are not checked). A passing subject
- * gets the band of its total percentage; a 0-point band is a fail.
+ * gets the band of its total percentage; a 0-point band is a fail. A subject without parts (full
+ * marks 0) is INCOMPLETE like a blank part, never graded or passed (review of #66).
  */
 export function subjectResult(input: SubjectResultInput): SubjectResult {
   const { components, marks } = input;
@@ -304,7 +307,7 @@ export function subjectResult(input: SubjectResultInput): SubjectResult {
   const entries = components.map((c) => ({ c, e: marks[c.key] }));
   const blank = entries.some(({ e }) => !e || (!e.absent && e.scoreH === null));
   const obtainedH = entries.reduce((n, { e }) => n + (e && !e.absent ? (e.scoreH ?? 0) : 0), 0);
-  if (blank) {
+  if (blank || fullMarks === 0) {
     return {
       status: 'INCOMPLETE',
       obtainedH,

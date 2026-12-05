@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -29,10 +29,20 @@ export function useInvalidateExams() {
 /** The exams API's refusals in the institute's words. */
 export function useExamError() {
   const t = useTranslations('exams.common.errors');
+  const locale = useLocale();
   const describe = useErrorMessage();
   return (e: unknown): string => {
     if (e instanceof ApiError) {
+      // A publish refused for part-less subjects names them (review of #66).
+      const partless = (e.body as { subjects?: { subject: Parameters<typeof nameIn>[0] }[] })
+        ?.subjects;
+      if (e.code === 'SUBJECT_WITHOUT_MARKS' && partless?.length) {
+        return t('subjectsWithoutMarks', {
+          subjects: partless.map((s) => nameIn(s.subject, locale)).join(', '),
+        });
+      }
       const known: Record<string, string> = {
+        SUBJECT_WITHOUT_MARKS: t('subjectWithoutMarks'),
         NOT_ASSIGNED: t('notAssigned'),
         SHEET_LOCKED: t('sheetLocked'),
         VERSION_CONFLICT: t('versionConflict'),

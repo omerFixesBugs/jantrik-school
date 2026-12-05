@@ -143,7 +143,11 @@ describe('results: publish, tabulation, report cards, remarks', () => {
       marks(s),
     );
     const c = await check();
-    expect(c.blockers).toEqual({ unlockedSheets: [], incompleteStudents: 0 });
+    expect(c.blockers).toEqual({
+      unlockedSheets: [],
+      incompleteStudents: 0,
+      subjectsWithoutMarks: [],
+    });
     const published = (await publish(0).expect(200)).body as PublishCheck;
     expect(published).toMatchObject({ isPublished: true, publishedVersion: 1, stale: false });
     await publish(0).expect(409);

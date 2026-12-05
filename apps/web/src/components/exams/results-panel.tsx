@@ -69,6 +69,11 @@ function ClassResults({
   const sections = useSections(exam.id, examClass.classLevel.id);
   const c = check.data;
   const code = examClass.classLevel.code;
+  const blocked =
+    !!c &&
+    (c.blockers.unlockedSheets.length > 0 ||
+      c.blockers.incompleteStudents > 0 ||
+      c.blockers.subjectsWithoutMarks.length > 0);
   return (
     <SectionCard
       id={`results-${code}`}
@@ -91,6 +96,19 @@ function ClassResults({
         <LoadError error={check.error} onRetry={() => void check.refetch()} />
       ) : (
         <>
+          {c.blockers.subjectsWithoutMarks.length > 0 && (
+            <Alert variant="destructive" data-testid={`no-parts-${code}`}>
+              <CircleAlertIcon aria-hidden />
+              <AlertDescription>
+                <p>{t('noParts')}</p>
+                <ul className="mt-1 list-disc ps-5 text-sm">
+                  {c.blockers.subjectsWithoutMarks.map((s) => (
+                    <li key={s.examSubjectId}>{name(s.subject)}</li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          )}
           {c.blockers.unlockedSheets.length > 0 && (
             <Alert data-testid={`blockers-${code}`}>
               <CircleAlertIcon aria-hidden />
@@ -140,7 +158,7 @@ function ClassResults({
           )}
           <div className="flex flex-wrap gap-2">
             <Button
-              disabled={c.blockers.unlockedSheets.length > 0 || c.blockers.incompleteStudents > 0}
+              disabled={blocked}
               onClick={() => setDialog('publish')}
               data-testid={`publish-${code}`}
             >

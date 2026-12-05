@@ -236,6 +236,24 @@ describe('computeClassResults: one class from its marks', () => {
     expect(s2.classPosition).toBeNull();
     expect(r.incomplete).toEqual(['s2']);
   });
+
+  it('a subject without marks parts leaves its students incomplete, never A+ (review of #66)', () => {
+    const input = nineInput();
+    input.subjects[0]!.components = [];
+    const r = computeClassResults(input);
+    for (const st of r.students) {
+      expect(st.subjects.find((x) => x.subjectId === 'BAN')!.result).toMatchObject({
+        status: 'INCOMPLETE',
+        passed: false,
+        letter: null,
+        gradePoint: null,
+      });
+      expect(st.result).toMatchObject({ complete: false, passed: false, gpaH: null, letter: null });
+      expect(st.classPosition).toBeNull();
+    }
+    expect(r.incomplete).toEqual(['s1', 's2', 's3']);
+    expect(r.subjectStats['ban']).toEqual({ sat: 0, highestH: 0, averageH: 0 });
+  });
 });
 
 describe('resultSmsText: fixed Bangla, two segments at most', () => {
