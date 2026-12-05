@@ -6,7 +6,7 @@ import {
   normaliseVerifyCode,
   type PublicVerification,
 } from '@jantrik/shared';
-import { CircleCheckIcon, CircleXIcon, SearchXIcon } from 'lucide-react';
+import { Building2Icon, CircleCheckIcon, CircleXIcon, SearchXIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState, type ReactNode } from 'react';
 import { LanguageToggle } from '@/components/language-toggle';
@@ -100,7 +100,32 @@ function Row({ label, value, ascii }: { label: string; value: ReactNode; ascii?:
 const Typed = ({ children }: { children: string | null }) =>
   children ? <bdi data-testid="verify-typed">{children}</bdi> : null;
 
-/** One card: VALID, REVOKED or not found, then the S32 fields only. */
+/**
+ * A paper of an institute that left Jantrik (deleted; the owner's request of 6 Dec 2026): neutral,
+ * built like the not-found card, then the registered name as the found card shows it. Never green
+ * or red and never "revoked": Jantrik can no longer check the paper, only the institute can.
+ */
+function InstituteLeft({ name }: { name: string }) {
+  const t = useTranslations('documents.verify');
+  return (
+    <section
+      className="rounded-card flex flex-col items-start gap-2 border p-5"
+      data-testid="verify-left"
+    >
+      <Building2Icon aria-hidden className="text-muted-foreground size-10" />
+      <h2 className="text-xl font-semibold">{t('left')}</h2>
+      <p className="text-muted-foreground">{t('leftNote')}</p>
+      <div className="mt-2 flex flex-col gap-0.5">
+        <p className="text-muted-foreground text-sm">{t('institute')}</p>
+        <h3 className="text-xl font-semibold" data-testid="verify-institute">
+          <bdi>{name}</bdi>
+        </h3>
+      </div>
+    </section>
+  );
+}
+
+/** One card: VALID, REVOKED, the institute left, or not found, then the S32 fields only. */
 export function VerifyResult({ state, onRetry }: { state: VerifyState; onRetry: () => void }) {
   const t = useTranslations('documents.verify');
   const locale = useLocale() as Locale;
@@ -138,6 +163,7 @@ export function VerifyResult({ state, onRetry }: { state: VerifyState; onRetry: 
     );
   }
   const { doc } = state;
+  if (doc.status === 'INSTITUTE_LEFT') return <InstituteLeft name={doc.institute.name} />;
   const valid = doc.status === 'VALID';
   const name =
     locale === 'en'

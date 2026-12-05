@@ -73,3 +73,73 @@ describe('DocumentVerifyService: lookups at once', () => {
     }
   });
 });
+
+// The owner's request of 6 Dec 2026: a deleted institute's paper answers only that the institute
+// left and its registered name; it is a found code, so it never spends the not-found budget.
+describe('DocumentVerifyService: an institute that left', () => {
+  const make = (row: unknown, spentCount = 0) => {
+    const limiter = {
+      consumeIfAllowed: vi.fn(async () => undefined),
+      peek: vi.fn(async () => ({ count: spentCount, retryAfter: 1 })),
+      hit: vi.fn(async () => ({ allowed: true, retryAfter: 1 })),
+    };
+    const service = new DocumentVerifyService(
+      {} as PrismaService,
+      limiter as unknown as RateLimiter,
+      {
+        get: (k: string) =>
+          ({
+            DOCUMENT_VERIFY_PER_ADDRESS_PER_MIN: 30,
+            DOCUMENT_VERIFY_PER_ADDRESS_PER_HOUR: 300,
+            DOCUMENT_VERIFY_MISSES_PER_HOUR: 50,
+          })[k],
+      } as never,
+    );
+    vi.spyOn(service as unknown as { lookup: () => Promise<unknown> }, 'lookup').mockResolvedValue(
+      row,
+    );
+    return { service, limiter };
+  };
+  const res = () => ({ setHeader: vi.fn() }) as unknown as Response;
+  const code = () => encodeVerifyCode(new Uint8Array(randomBytes(16)));
+
+  it('answers exactly the status and the registered name, and spends no miss (also once spent)', async () => {
+    for (const spent of [0, 50]) {
+      const { service, limiter } = make(
+        { instituteName: 'Shapla High School', status: 'INSTITUTE_LEFT' },
+        spent,
+      );
+      await expect(service.verify(code(), '203.0.113.7', res())).resolves.toStrictEqual({
+        status: 'INSTITUTE_LEFT',
+        institute: { name: 'Shapla High School' },
+      });
+      expect(limiter.hit).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a document answer is unchanged: VALID stays VALID, anything else is REVOKED', async () => {
+    const row = {
+      instituteName: 'Shapla High School',
+      kind: 'TC',
+      serialYear: 2026,
+      serialNo: 12,
+      studentNameBn: 'রাফি',
+      studentNameEn: null,
+      classLabelBn: null,
+      classLabelEn: 'Class Six',
+      issuedOn: '2026-03-15',
+    };
+    const valid = await make({ ...row, status: 'VALID' }).service.verify(code(), null, res());
+    expect(valid).toStrictEqual({
+      institute: { name: 'Shapla High School' },
+      kind: 'TC',
+      serial: expect.stringContaining('2026'),
+      student: { nameBn: 'রাফি', nameEn: null },
+      classAtIssue: { bn: null, en: 'Class Six' },
+      issuedOn: '2026-03-15',
+      status: 'VALID',
+    });
+    const revoked = await make({ ...row, status: 'REVOKED' }).service.verify(code(), null, res());
+    expect(revoked).toMatchObject({ status: 'REVOKED', kind: 'TC' });
+  });
+});
