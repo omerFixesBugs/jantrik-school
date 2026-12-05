@@ -1072,9 +1072,19 @@ status, deactivated)` (IMMUTABLE STRICT, invoker, EXECUTE for `jantrik_verify` o
   institute left. A platform table (Jantrik's record like `tenant_exits`: no `tenant_id`, no RLS);
   grants: SELECT of its two columns for `jantrik_verify`, nothing for `jantrik_app` or any other
   role; only the owner writes it. Classified `JANTRIK`: kept with the tombstone, never exported.
+  `keepExitDocumentCodes` reads the institute's status `FOR SHARE`, so a cancel waits for it.
+- **The copy cannot be skipped** (`20261206100100_issued_documents_keep_code_first`, review round
+  1 of #73): a `BEFORE DELETE` row trigger on `issued_documents`, `issued_documents_keep_code_first`
+  (a plain trigger function: invoker, pinned `search_path`, schema-qualified, EXECUTE revoked from
+  PUBLIC like the others; a trigger fires without it), refuses the delete (`restrict_violation`,
+  `ISSUED_DOCUMENT_CODE_NOT_KEPT`, the message naming `keepExitDocumentCodes` and docs/exit.md)
+  unless the row's hash is in `exit_document_codes` for the row's own institute.
+  Papers are revoked, never deleted, and `jantrik_app` has no DELETE, so only the purge (the owner
+  login) and tests meet it. A `TRUNCATE` skips row triggers (not the purge's way).
   Tests: `document-verify.test.ts` (the answers, the grants, every other role holds nothing),
-  `exit-document-codes.test.ts` (the copy: only the signed institute, twice, refusals),
-  `exit-classification.test.ts`, `schema-safety.test.ts` (`jantrik_verify`'s snapshot).
+  `exit-document-codes.test.ts` (the copy: only the signed institute, twice, refusals, the lock;
+  the delete guard), `exit-classification.test.ts`, `schema-safety.test.ts` (`jantrik_verify`'s
+  snapshot).
 - Policies use the wrapped `(SELECT app_current_tenant_id())`. Isolation, the keys, the CHECKs and
   the grants: `packages/db/test/documents-rls.test.ts`; the presets per type and the seed:
   `document-presets.test.ts`; `schema-safety.test.ts` lists the three tenant tables and the

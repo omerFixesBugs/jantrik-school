@@ -3,10 +3,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keepExitDocumentCodes, withContext, withTenant, type PrismaClient } from '../src/index.js';
 import { appClient, createStudent, createTenant, ownerClient, testYear } from './helpers.js';
 
-// Issued papers after an exit (owner, 6 Dec 2026; docs/exit.md → Not built here, X2b): the purge's
-// first step, before issued_documents is deleted, copies the institute's verification hashes into
-// exit_document_codes, so /v/<code> can still say the institute no longer uses Jantrik instead of
-// "not found". keepExitDocumentCodes runs as the purge will: the schema owner's login in the
+// Issued papers after an exit (6 Dec 2026, proposed: decisions-pending VX-f; docs/exit.md → Not
+// built here, X2b): the purge's first step, before issued_documents is deleted, copies the
+// institute's verification hashes into exit_document_codes, so /v/<code> can still say the
+// institute no longer uses Jantrik instead of "not found". keepExitDocumentCodes runs as the purge will: the schema owner's login in the
 // institute's own signed context (decision X-F). Only that institute's hashes, safe to run twice.
 
 const side = { v: 1, background: null, bands: null, elements: [] };

@@ -56,8 +56,9 @@ const notFound = () => apiError(404, 'DOCUMENT_NOT_FOUND', 'No document has this
  * document_verify (owner jantrik_verify) in a transaction with no institute and no person. A
  * found document never spends the not-found budget and is answered even once it is spent; no
  * budget is shared between addresses (decision P9-Q, changed after the review of #56). The code is never logged; an error logs its hash's first 8 hex characters.
- * A read-only institute's papers answer as any other's; a deleted institute's answer only that it
- * left Jantrik and its registered name (the owner's request of 6 Dec 2026, P9-H changed).
+ * A read-only institute's papers answer as any other's, and a deleted institute's never as
+ * "revoked" (the owner's request of 6 Dec 2026, P9-H changed): only that it left Jantrik and its
+ * registered name (proposed, decisions-pending VX-b).
  * Nothing in this folder imports Db, TenantJobRunner or AuditService (no-tenant-access.spec.ts).
  */
 @Injectable()

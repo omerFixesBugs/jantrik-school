@@ -26,9 +26,10 @@ import {
 // Sprint 1 P9a (docs/plans/sprint-1-p9-documents-register.md, Task 6; review focus 1):
 // GET /public/verify/:code answers exactly the S32 fields; malformed and unknown codes answer
 // byte for byte alike; the address limits come before any database call and nothing is shared
-// between addresses; a found document never spends the not-found budget. And since the owner's
-// request of 6 Dec 2026: a read-only institute's papers answer as before; a deleted institute's
-// answer only that it left and its registered name (a found code: no not-found budget spent).
+// between addresses; a found document never spends the not-found budget. And since 6 Dec 2026: a
+// read-only institute's papers answer as before, and a deleted institute's never "revoked" (the
+// owner's request); they answer only that it left and its registered name, a found code with no
+// not-found budget spent (proposed, decisions-pending VX-b).
 
 const S32_KEYS = ['classAtIssue', 'institute', 'issuedOn', 'kind', 'serial', 'status', 'student'];
 
@@ -289,7 +290,7 @@ describe('public document verification', () => {
     });
   });
 
-  describe('an institute that leaves Jantrik (owner, 6 Dec 2026)', () => {
+  describe('an institute that leaves Jantrik (6 Dec 2026)', () => {
     /** A live ID card of a new institute's active student, issued and printed by its owner. */
     async function issuedCard() {
       const t = await createTenant(h);

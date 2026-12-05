@@ -74,8 +74,9 @@ describe('DocumentVerifyService: lookups at once', () => {
   });
 });
 
-// The owner's request of 6 Dec 2026: a deleted institute's paper answers only that the institute
-// left and its registered name; it is a found code, so it never spends the not-found budget.
+// Once an institute is gone the page says neutrally that it left, never "revoked" (the owner's
+// request of 6 Dec 2026). Proposed, decisions-pending VX-b: the answer holds only that and the
+// registered name, and it is a found code, so it never spends the not-found budget.
 describe('DocumentVerifyService: an institute that left', () => {
   const make = (row: unknown, spentCount = 0) => {
     const limiter = {

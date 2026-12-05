@@ -542,8 +542,12 @@ owner's rule: **nothing is removed before its period ends.**
     institute's signed context. It copies each issued paper's code hash and the institute into
     `exit_document_codes` (`ON CONFLICT DO NOTHING`, so a resumed purge or the re-purge after a
     restore runs it again safely) and refuses another context and an institute that is not
-    `ARCHIVED` or `DELETED`. If it is skipped, the public page answers "not found" for every paper
-    of the institute after the purge instead of "this institute no longer uses Jantrik".
+    `ARCHIVED` or `DELETED`; it reads the institute's status `FOR SHARE`, so a cancel waits for it.
+    **It cannot be skipped silently:** the database refuses to delete a register row whose hash is
+    not kept for its own institute (trigger `issued_documents_keep_code_first`, `BEFORE DELETE`,
+    restrict_violation naming `keepExitDocumentCodes`; papers are revoked, never deleted, and
+    `jantrik_app` has no DELETE, so only the purge meets it). Without the step the public page
+    would answer "not found" for every paper of the institute after the purge.
   - **What stays after the purge** (X-H) now also includes those code hashes: `exit_document_codes`
     is `JANTRIK` (kept with the tombstone, never exported); only the SHA-256 of each code and the
     institute, no kind, serial, student or date. The restore guard's "a tombstoned institute still

@@ -128,13 +128,14 @@ pattern). The purge never runs on a timer by itself (X-F).
 - **What stays (X-H):** the tombstone `tenants` row, `tenant_exits`, Jantrik's invoices and
   payments for the institute (legal period, then a second purge), `platform_audit_logs`
   (Jantrik's actions, institute named, no student data). Counts kept for Jantrik's statistics are
-  totals only (already the rule, custody agreement 4.4). **Added 6 Dec 2026** (the owner's request
-  on issued papers, decisions-pending.md → Issued papers during and after an exit):
-  `exit_document_codes`, the SHA-256 of each issued paper's verification code and the institute
+  totals only (already the rule, custody agreement 4.4). **Proposed 6 Dec 2026, for the owner to
+  confirm** (decisions-pending.md → Issued papers during and after an exit, VX-c and VX-f, made for
+  the owner's request on issued papers): `exit_document_codes`, the SHA-256 of each issued paper's verification code and the institute
   (no kind, serial, student or date), so the public page can say the institute no longer uses
   Jantrik. The purge's **first step, before `issued_documents` is deleted**, copies them
-  (`keepExitDocumentCodes` in packages/db, idempotent); for the owner and the lawyer: how long
-  they stay (as long as the tombstone, proposed).
+  (`keepExitDocumentCodes` in packages/db, idempotent; the database refuses to delete a register
+  row whose hash is not kept); for the owner and the lawyer: how long they stay (as long as the
+  tombstone, proposed).
 - **Outside the database:** the job deletes the institute's Redis keys (by prefix and the known
   sets; a list kept in code with a test that every Redis key pattern is covered), the export
   files, and refuses to finish while any job for that institute is still queued.
@@ -148,7 +149,8 @@ pattern). The purge never runs on a timer by itself (X-F).
   to start while a tombstoned institute still has rows (a start-up check, as for TEMP in P1-J8).
   The re-purge runs the first step again too (it copies any code hashes the restored rows have
   that the table lacks); the check counts only the classes the purge deletes, never what is kept
-  with the tombstone (`tenants`, `tenant_exits`, `exit_document_codes`; added 6 Dec 2026).
+  with the tombstone (`tenants`, `tenant_exits`, `exit_document_codes`; proposed 6 Dec 2026,
+  decisions-pending VX-c).
 
 ## Retention limits for the SMS and audit logs (X-J, X-K)
 

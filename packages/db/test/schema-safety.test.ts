@@ -1111,7 +1111,8 @@ describe('schema safety net', () => {
       ),
       'tenants:SELECT': cols('id', 'name', 'status'),
       'students:SELECT': cols('deleted_at', 'id', 'status', 'tenant_id'),
-      // The hashes the purge keeps of a deleted institute's papers (owner, 6 Dec 2026).
+      // The hashes the purge keeps of a deleted institute's papers (proposed, decisions-pending
+      // VX-c).
       'exit_document_codes:SELECT': cols('code_hash', 'institute_id'),
       // The validity rule, and its own function (an owner's entry in its ACL).
       'function:EXECUTE': ['document_validity', 'document_verify'],

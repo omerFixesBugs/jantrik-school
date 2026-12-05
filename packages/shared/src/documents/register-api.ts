@@ -193,9 +193,10 @@ export interface PublicDocumentVerification {
 }
 
 /**
- * GET /public/verify/:code for a paper of an institute that has left Jantrik (deleted; the owner's
- * request of 6 Dec 2026): only that, and its registered name. Jantrik can no longer check the paper,
- * so nothing of it is answered, and it is never "revoked".
+ * GET /public/verify/:code for a paper of an institute that has left Jantrik (deleted): never
+ * "revoked" (the owner's request of 6 Dec 2026); only that it left and its registered name
+ * (proposed, decisions-pending VX-b). Jantrik can no longer check the paper, so nothing of it is
+ * answered.
  */
 export interface PublicInstituteLeftVerification {
   status: 'INSTITUTE_LEFT';

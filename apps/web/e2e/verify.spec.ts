@@ -119,9 +119,10 @@ test('anyone checks a document by its QR code, and sees only what proves it', as
   }
 });
 
-// The owner's request of 6 Dec 2026 (decisions-pending.md → Issued papers during and after an
-// exit; review round 1 of #73, SF1): a paper of an institute that has left Jantrik gets a neutral
-// card, never "not valid" and never green or red, with the registered name. The e2e seed has no
+// After an institute is gone the page says neutrally that it left, never "revoked" (the owner's
+// request of 6 Dec 2026). Proposed (decisions-pending.md → Issued papers during and after an exit,
+// VX-b and VX-h; review round 1 of #73, SF1): a card built like the not-found one, never "not
+// valid" and never green or red, with the registered name. The e2e seed has no
 // deleted institute, so the API's answer is mocked; the page is public (no sign-in).
 test('a paper of an institute that left Jantrik: a neutral card with its registered name', async ({
   browser,

@@ -23,8 +23,9 @@ import {
 // by the NOLOGIN jantrik_verify and run by jantrik_app with no context. It answers exactly the S32
 // fields, VALID or REVOKED by the validity rule (P9-I), the institute's registered name (P9-G),
 // for TRIAL, ACTIVE, SUSPENDED and read-only (ARCHIVED) institutes (P9-H as changed by the owner on
-// 6 Dec 2026); for a DELETED institute only that it left and its registered name (also from the
-// hashes the purge keeps in exit_document_codes); NULL for anything else.
+// 6 Dec 2026); for a DELETED institute never "revoked" (the owner's), only that it left and its
+// registered name, also from the hashes the purge keeps in exit_document_codes (proposed,
+// decisions-pending VX-b, VX-c); NULL for anything else.
 
 /** The answer for an institute that is gone: the status and the registered name, nothing else. */
 const LEFT_KEYS = ['instituteName', 'status'];
@@ -247,7 +248,7 @@ describe('document_verify (P9a)', () => {
     }
   });
 
-  describe('during and after an exit (owner, 6 Dec 2026)', () => {
+  describe('during and after an exit (6 Dec 2026)', () => {
     it('read-only (ARCHIVED): the same S32 answer and the same validity rule', async () => {
       const s = await school({ name: 'Leaving High School' });
       const card = await issue(s, 'ID_CARD');

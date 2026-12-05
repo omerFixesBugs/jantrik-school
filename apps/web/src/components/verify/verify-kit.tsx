@@ -101,9 +101,10 @@ const Typed = ({ children }: { children: string | null }) =>
   children ? <bdi data-testid="verify-typed">{children}</bdi> : null;
 
 /**
- * A paper of an institute that left Jantrik (deleted; the owner's request of 6 Dec 2026): neutral,
- * built like the not-found card, then the registered name as the found card shows it. Never green
- * or red and never "revoked": Jantrik can no longer check the paper, only the institute can.
+ * A paper of an institute that left Jantrik (deleted): neutral and never "revoked" (the owner's
+ * request of 6 Dec 2026). Proposed (decisions-pending VX-b, VX-h): built like the not-found card,
+ * never green or red, then the registered name as the found card shows it. Jantrik can no longer
+ * check the paper, only the institute can.
  */
 function InstituteLeft({ name }: { name: string }) {
   const t = useTranslations('documents.verify');

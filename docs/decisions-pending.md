@@ -4034,3 +4034,44 @@ owner to confirm**, the coordinator's design included:
 - **A cancelled exit after a partial purge:** X-M allows a cancel "until the purge". If a purge had
   started and the exit were cancelled, the papers already deleted would answer "not found" (a kept
   hash of a live institute counts for nothing). X2b should refuse a cancel once the purge starts.
+- **Read-only papers answer "valid" with no end** (review round 1 of #73, SF3). During read-only
+  nothing can be revoked and no student can be marked as left (every write is refused), and
+  read-only lasts until the purge, which is never automatic (X-F; X2b is not built). So an ID card
+  of a student expelled after the exit, or a paper issued by mistake, keeps answering "valid" for
+  as long as the institute stays read-only. The owner's words ("keep verifying") are followed as
+  the default. The alternative: the neutral answer (or a dated note, "the institute became
+  read-only on …") for ID cards of a read-only institute, which only prove current enrolment.
+- **The page footer under the left card** (SF3): "Verified by Jantrik School. The institute's name
+  is the one registered with Jantrik." stays under every card, so under "Jantrik can no longer
+  check this paper" it reads oddly. Not changed; for the owner to decide (e.g. no footer on the
+  left card, or a footer of its own).
+
+### Issued papers during and after an exit after the review (round 1)
+
+Review round 1 of #73: no must-fix; SF1 to SF3 and the nits applied, tests first where it is code
+(the delete guard's and the lock's tests were red). Decided alone while fixing (6 Dec 2026), for
+the owner to confirm:
+
+- **VX-i. The purge cannot skip the copy** (SF2). A `BEFORE DELETE` row trigger on
+  `issued_documents` (`issued_documents_keep_code_first`, migration
+  `20261206100100_issued_documents_keep_code_first`, a second migration in the band since the
+  first was already pushed) refuses to delete a register row unless its hash is kept in
+  `exit_document_codes` for the row's own institute (`restrict_violation`, the message naming
+  `keepExitDocumentCodes` and docs/exit.md). Papers are revoked, never deleted, and `jantrik_app`
+  has no DELETE, so only the purge (the owner login) and tests meet it; every fixture that deletes
+  register rows keeps the hashes first. A plain invoker trigger function with a pinned
+  `search_path`, EXECUTE revoked from PUBLIC like the repo's others. A `TRUNCATE` skips row
+  triggers; the purge deletes per institute, so it is not guarded.
+- **VX-j. The copy holds the institute's row** (nit): `keepExitDocumentCodes` reads the status
+  `FOR SHARE`, so a cancel (which updates the `tenants` row) waits for the copy's commit instead of
+  slipping between the check and the insert. **A cancelled exit may still leave kept hashes for a
+  live institute** (a cancel after the copy committed): harmless, since `document_verify` answers
+  from the register row first and ignores a kept hash of a TRIAL, ACTIVE or SUSPENDED institute.
+  The cancel does not remove them (`platform_cancel_exit` unchanged); X2b may tidy them.
+- **SF1. Playwright** (`apps/web/e2e/verify.spec.ts`): the left card in bn and en with the API's
+  answer mocked (the e2e seed has no deleted institute; the mock allows the web app's origin as
+  the API does): the heading and the registered name, no status or result card, no "not valid" or
+  revoked wording, nothing green or red. Run by CI only.
+- **Wording:** code comments, test names and the exit plan no longer credit the owner with what
+  was decided alone; the owner decided only the behaviour in the quoted request. The P9 plan notes
+  that P9-H was changed on 6 Dec 2026.
