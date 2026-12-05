@@ -172,4 +172,165 @@ describe('keepExitDocumentCodes (the purge step, X2b)', () => {
     );
     expect(await kept(a.id)).toEqual([]);
   });
+
+  // Review round 1 of #73 (nit): the institute's status is read FOR SHARE, so a cancel (which
+  // updates the tenants row) cannot slip between the check and the copy; it waits for the commit.
+  it("holds the institute's row until it commits: a concurrent status change waits", async () => {
+    const a = await institute(1);
+    await setStatus(a.id, 'ARCHIVED');
+    let locked: () => void = () => undefined;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    const copy = withTenant(owner, a.id, async (tx) => {
+      await keepExitDocumentCodes(tx, a.id);
+      locked();
+      await held;
+    });
+    try {
+      await isLocked;
+      await expect(
+        withTenant(owner, a.id, async (tx) => {
+          await tx.$executeRaw`SET LOCAL lock_timeout = '300ms'`;
+          await tx.$executeRaw`UPDATE tenants SET status = 'ACTIVE' WHERE id = ${a.id}::uuid`;
+        }),
+      ).rejects.toThrow(/lock timeout/);
+    } finally {
+      release();
+      await copy;
+    }
+  });
+});
+
+// Review round 1 of #73 (SF2): the purge's first step cannot be skipped silently. A register row
+// is deleted only once its hash is kept for its own institute (trigger
+// issued_documents_keep_code_first); papers are revoked, never deleted, and jantrik_app has no
+// DELETE, so only the purge (the owner's login) and tests ever delete one.
+describe('issued_documents: a row is deleted only after its hash is kept', () => {
+  let app: PrismaClient;
+  let owner: PrismaClient;
+
+  const issuedIn = async (tenantId: string) => {
+    const [row] = await withTenant(
+      owner,
+      tenantId,
+      (tx) => tx.$queryRaw<{ id: string; hash: Buffer }[]>`
+        SELECT id::text AS id, verify_code_hash AS hash FROM issued_documents
+        WHERE tenant_id = ${tenantId}::uuid`,
+    );
+    return row!;
+  };
+  const drop = (tenantId: string) =>
+    withTenant(
+      owner,
+      tenantId,
+      (tx) => tx.$executeRaw`DELETE FROM issued_documents WHERE tenant_id = ${tenantId}::uuid`,
+    );
+
+  beforeAll(() => {
+    app = appClient();
+    owner = ownerClient();
+  });
+
+  afterAll(async () => {
+    await Promise.all([app.$disconnect(), owner.$disconnect()]);
+  });
+
+  /** One institute with one issued testimonial, read-only. */
+  async function leaving() {
+    const t = await createTenant(app);
+    const { student } = await createStudent(app, t.id, `S-${randomUUID().slice(0, 6)}`);
+    await withTenant(app, t.id, async (tx) => {
+      const tpl = await tx.documentTemplate.create({
+        data: {
+          tenantId: t.id,
+          kind: 'TESTIMONIAL',
+          name: 'Testimonial',
+          locale: 'bn',
+          page: 'A4',
+          orientation: 'PORTRAIT',
+          front: side,
+          schemaVersion: 1,
+        },
+        select: { id: true },
+      });
+      await tx.documentTemplateVersion.create({
+        data: {
+          tenantId: t.id,
+          templateId: tpl.id,
+          version: 1,
+          locale: 'bn',
+          page: 'A4',
+          orientation: 'PORTRAIT',
+          front: side,
+          schemaVersion: 1,
+        },
+      });
+      await tx.issuedDocument.create({
+        data: {
+          id: randomUUID(),
+          tenantId: t.id,
+          kind: 'TESTIMONIAL',
+          studentId: student.id,
+          templateId: tpl.id,
+          templateVersion: 1,
+          serialYear: testYear(),
+          serialNo: 1,
+          verifyCodeHash: sha(randomBytes(16)),
+          codeKeyFp: '0a1b2c3d',
+          data: {},
+          studentNameBn: 'রাফি',
+          issuedOn: new Date(`${testYear()}-03-15`),
+        },
+      });
+    });
+    await withTenant(
+      owner,
+      t.id,
+      (tx) => tx.$executeRaw`UPDATE tenants SET status = 'ARCHIVED' WHERE id = ${t.id}::uuid`,
+    );
+    return t.id;
+  }
+
+  it('refuses, as the owner, to delete a row whose hash is not kept, naming the step', async () => {
+    const a = await leaving();
+    await expect(drop(a)).rejects.toThrow(/keepExitDocumentCodes/);
+    expect((await issuedIn(a)).id).toBeTruthy();
+  });
+
+  it('refuses a hash kept for another institute', async () => {
+    const a = await leaving();
+    const b = await leaving();
+    const { hash } = await issuedIn(a);
+    await owner.$executeRaw`
+      INSERT INTO exit_document_codes (code_hash, institute_id) VALUES (${hash}, ${b}::uuid)`;
+    await expect(drop(a)).rejects.toThrow(/keepExitDocumentCodes/);
+  });
+
+  it('deletes once keepExitDocumentCodes kept the hash', async () => {
+    const a = await leaving();
+    expect(await withTenant(owner, a, (tx) => keepExitDocumentCodes(tx, a))).toBe(1);
+    expect(await drop(a)).toBe(1);
+  });
+
+  it('the guard is a plain trigger function: invoker rights, a pinned search_path, PUBLIC cannot run it', async () => {
+    const [fn] = await owner.$queryRaw<
+      { definer: boolean; config: string[] | null; public_exec: boolean; trigger: string }[]
+    >`
+      SELECT p.prosecdef AS definer, p.proconfig AS config,
+             has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
+             (SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t
+               WHERE t.tgfoid = p.oid AND NOT t.tgisinternal) AS trigger
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace
+        AND p.proname = 'issued_documents_keep_code_first'`;
+    expect(fn).toEqual({
+      definer: false,
+      config: ['search_path=pg_catalog, public, pg_temp'],
+      public_exec: false,
+      trigger: expect.stringMatching(
+        /BEFORE DELETE ON public\.issued_documents FOR EACH ROW EXECUTE FUNCTION issued_documents_keep_code_first\(\)/,
+      ),
+    });
+  });
 });
