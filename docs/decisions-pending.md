@@ -89,6 +89,9 @@ How the "Deployment requirements (step 11)" below are now covered:
   `platform.<domain>` and redirects them away from `app.<domain>`; the platform cookie keeps its
   flags. The `Origin` allowlist in `PlatformAuthGuard` is **not** built (an auth change for the
   owner); meanwhile Caddy refuses `/platform/*` API calls from any other browser origin (D9).
+  _Later:_ built in sprint 1's P0, then reworked by plan C (7 Dec 2026): the guard accepts only
+  the platform's own host with its own `Origin` or `Sec-Fetch-Site: same-origin`, and Caddy
+  serves the platform's API on `platform.` only (D9).
 - **2. Redis:** the production compose runs `--appendonly yes --appendfsync everysec
 --maxmemory-policy noeviction` with a `--maxmemory` (D10), so noeviction applies, plus a password.
 - **3. Roles and deploy order:** `deploy/postgres/create-roles.sh` creates every role before the
@@ -176,6 +179,9 @@ the platform's: a stopgap for the `PlatformAuthGuard` `Origin` check (owner).
 
 - To change: drop the `@platformFromElsewhere` rule once the guard checks the origin; another
   proxy needs the same routing (deploy.md → HTTPS).
+- _Replaced by plan C (7 Dec 2026):_ there is no `api.` site any more. The app's site answers 404
+  for `/api/platform*`, and the platform's site passes only `/api/platform/*` to the API
+  (docs/plans/plan-c-same-origin.md → C8; deploy.md § 10).
 
 D10. **Redis has a password** (`REDIS_PASSWORD`), though only the compose network reaches it,
 and a memory ceiling, `REDIS_MAXMEMORY` (default `512mb`): without one `noeviction` never applies
@@ -479,6 +485,9 @@ Recorded during step 8; to be done when the production setup is built.
      but it could still use it from the victim's browser. A separate origin, plus an `Origin`
      allowlist check in `PlatformAuthGuard`, removes that path.
    - Also: the platform cookie keeps `Path=/platform`, `SameSite=Strict`, `Secure`.
+   - _Done, then plan C (7 Dec 2026):_ the platform's API is on its own origin
+     (`https://platform.<domain>/api`); its cookie is host-only there with `Path=/api/platform`,
+     `SameSite=Strict`, `Secure`; the guard accepts only that host and origin.
 2. **Redis: `maxmemory-policy noeviction` and persistence (AOF, `appendfsync everysec` or
    stricter).**
    - Why: Redis holds state that must not silently disappear. The roles-cache versions (an evicted
@@ -4266,3 +4275,77 @@ to confirm**; the owner decided only what the quoted request says.
   `book_id` for the "no book (earlier)" probe (0.7 ms for 60 section-subject pairs, 111 ms
   without); no `(tenant_id, subject_id)` index, since the subject's key check on deleting an unused
   subject reads the section index's tenant prefix (~25 ms for that year).
+
+## Plan C build (7 Dec 2026)
+
+The owner approved [plan-c-same-origin.md](plans/plan-c-same-origin.md) on 7 Dec 2026 (every
+decision PC-1 to PC-8 at its recommended answer; platform admins use current browsers; no
+embedded admission form). Where the code forced a choice the plan does not make, the build took
+the safest one. Each is **decided alone (7 Dec 2026), for the owner to confirm**:
+
+- **PCB-1. An `Origin` must be the listed origin of the request's own host.** With two
+  `PLATFORM_ORIGINS` entries, a request to one host carrying the other's `Origin` is refused
+  (`platform-origin.ts`). The plan says "its `Origin` is in `PLATFORM_ORIGINS`".
+- **PCB-2. The Fetch Metadata rule is an Express middleware** on `/auth` and `/platform`, mounted in
+  `configureApp` before every guard, so a refused request costs no rate-limit count, no session
+  lookup and no database call. Its answer: 403 `CROSS_SITE_REFUSED` (JSON).
+- **PCB-3. `API_PUBLIC_URL` must end in exactly `/api`**, in every environment: an origin alone
+  (`http://localhost:4000`, today's development value) is refused as "another path", and so is
+  `/API`. A developer's `.env` with the old value stops the API with a message naming the new
+  form (`http://localhost:3000/api`).
+- **PCB-4. `TRUST_PROXY`'s default stays `false`** in the code; development sets `loopback` in
+  `.env` (`.env.example`, Playwright). Without it the API does not trust the rewrite's
+  `X-Forwarded-Host`, and the platform in development is refused (fail closed), not opened.
+- **PCB-5. The rewrite is a `beforeFiles` rewrite**, checked before the app's own pages, as Caddy
+  sends every `/api` path to the API. `JANTRIK_API_UPSTREAM` must be an http(s) origin (a blank
+  value counts as unset); the production image refuses it.
+- **PCB-6. The Caddyfile uses `handle /api/* { uri strip_prefix /api … }`** instead of the
+  sketch's `handle_path /api/*`: the same behaviour, but all of the app site's blocks are then one
+  `handle` group sorted by path (checked with `caddy adapt`), so the catch-all block can never
+  take `/api` first.
+- **PCB-7. The specs' own calls go through `/api` too** (`e2e/helpers.ts` → `API_URL`, the web's
+  origin plus `/api`), not to port 4000: the same address the pages use, so `page.route`
+  patterns and direct calls agree, and the proxy run's direct calls cross Caddy.
+- **PCB-8. The proxy run is a second, fresh `pnpm e2e`** (`E2E_PROXY=1`): the seed again and an
+  empty Redis, then `auth`, `session`, `boot-refresh`, `platform`, `verify`, `institute-export`,
+  `same-origin` (added: the no-other-origin check behind Caddy too) and `proxy-probes`. Reusing the
+  main run's database would have run into its one-time codes and enrolled authenticators.
+- **PCB-9. `same-origin.spec.ts` and `proxy-probes.spec.ts` make their own platform admins** with
+  `pnpm platform:admin`'s CLI on the e2e database: the seeded admin is enrolled by
+  `platform.spec.ts` with a key only that spec knows.
+- **PCB-10. The probe of `platform.`'s `/api/platform/auth/me` sends the platform's headers**
+  (`Sec-Fetch-Site: same-origin`, `X-Jantrik-Client: platform`) to get the plan's 401; a bare
+  request gets the API's own 403 `PLATFORM_ORIGIN_REFUSED`, which the probe also checks.
+- **PCB-11. nosniff and attachments, as tests:** an e2e of the answers (`content-safety`) and a
+  code scan (`file-answers.spec.ts`): every non-JSON type set in the code comes with
+  `Content-Disposition: attachment`, except a named list (stored images and the applicant's photo,
+  behind a token; the photo batch's multipart for `fetch`; the gateway's plain-text `OK`; the device
+  receiver), and a route that answers a string or bytes itself must set a type (Express would
+  send a bare string as HTML).
+- **PCB-12. The export link refuses anything that is not a path of the API** (`apiAddress`: an
+  absolute address or `//host` throws), so it can never leave the origin.
+- **PCB-13. In production, `API_PUBLIC_URL` must be `WEB_PUBLIC_URL`'s origin plus `/api`**: Caddy
+  serves the API on no other host, so a different origin would put SSLCommerz's return and IPN
+  addresses where nothing answers.
+- **PCB-14. A `CORS_ORIGINS` left in an `.env` is ignored, not refused**: it no longer does
+  anything, and refusing it would stop a server over a harmless leftover line. The production
+  compose file no longer sets it; `.env.example` no longer has it.
+- **PCB-15. Staging's gate has four exceptions**: the health check and SSLCommerz's calls as
+  before, plus the verification page's and the admission form's calls, which fetch with
+  `credentials: 'omit'` and so leave out the gate's password (the plan's "Missed" item 10;
+  staging-deploy.md Step 7).
+- **PCB-16. The proxy probes accept 403 or 404 for odd spellings of `/api/platform` on `app.`**
+  (`/api/PLATFORM`, `/api//platform`, `%70latform` and so on): Caddy's matcher may let one through
+  to the API, whose host rule then answers 403. Either way the platform never answers there; the
+  probe fails on any other status.
+
+**Login CSRF on today's code (step 1 of the build, reported 7 Dec 2026):** confirmed. A form
+posted from another site (`application/x-www-form-urlencoded`) to `/auth/login` or
+`/auth/otp/verify` with valid credentials gets 200 and a `jantrik_rt` cookie: browsers store a
+`SameSite=Strict` cookie set by a top-level navigation (RFC 6265bis § 5.7; Chromium's source), so
+the victim's browser is then signed in as the attacker. A form to `/auth/otp/request` sends an SMS.
+Multipart and `text/plain` bodies get 400; the platform's login is refused (its `Origin` rule).
+Plan C's Fetch Metadata rule closes it for every browser that sends `Sec-Fetch-Site` (all current
+ones). **Open for the owner:** a browser without Fetch Metadata still could; accepting only JSON
+bodies on `/auth/*` (or requiring `X-Jantrik-Client: web` for a cookie answer) would close it for
+every browser. Not built here: it changes today's auth beyond the approved plan.

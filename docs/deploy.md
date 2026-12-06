@@ -10,17 +10,17 @@ readiness". Things only the owner can do are listed at the end.
 Everything is in [`deploy/docker-compose.prod.yml`](../deploy/docker-compose.prod.yml), built from
 the repo's [`Dockerfile`](../Dockerfile):
 
-| Service    | What it is                                                                | Reached from                            |
-| ---------- | ------------------------------------------------------------------------- | --------------------------------------- |
-| `postgres` | PostgreSQL 16. On its first start it creates the roles and the database   | the other services only                 |
-| `redis`    | Redis with persistence (AOF), no eviction, and the receiver's own user    | the other services only                 |
-| `migrate`  | One shot: the migrations, then the institute types and templates          | runs and exits before the apps start    |
-| `api`      | The API (`node dist/main.js`)                                             | Caddy; `127.0.0.1:4000` on the server   |
-| `worker`   | The queue jobs (SMS, imports, fees, exams, devices): the API without HTTP | nothing (no port)                       |
-| `receiver` | The ZKTeco device receiver (`node dist/ingest-main.js`), its own login    | the internet, port **4080**, plain HTTP |
-| `web`      | The Next.js app                                                           | Caddy; `127.0.0.1:3000` on the server   |
-| `caddy`    | HTTPS for the web app, the platform area and the API (Let's Encrypt)      | the internet, ports **80** and **443**  |
-| `backup`   | `pg_dump` to a folder on the server; only when you run it (cron)          | nothing                                 |
+| Service    | What it is                                                                                  | Reached from                            |
+| ---------- | ------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `postgres` | PostgreSQL 16. On its first start it creates the roles and the database                     | the other services only                 |
+| `redis`    | Redis with persistence (AOF), no eviction, and the receiver's own user                      | the other services only                 |
+| `migrate`  | One shot: the migrations, then the institute types and templates                            | runs and exits before the apps start    |
+| `api`      | The API (`node dist/main.js`)                                                               | Caddy; `127.0.0.1:4000` on the server   |
+| `worker`   | The queue jobs (SMS, imports, fees, exams, devices): the API without HTTP                   | nothing (no port)                       |
+| `receiver` | The ZKTeco device receiver (`node dist/ingest-main.js`), its own login                      | the internet, port **4080**, plain HTTP |
+| `web`      | The Next.js app                                                                             | Caddy; `127.0.0.1:3000` on the server   |
+| `caddy`    | HTTPS for the web app and the platform area, each with the API under `/api` (Let's Encrypt) | the internet, ports **80** and **443**  |
+| `backup`   | `pg_dump` to a folder on the server; only when you run it (cron)                            | nothing                                 |
 
 Start order (Docker enforces it): `postgres` and `redis` healthy → `migrate` finished without an
 error → `api`, `worker`, `receiver`. Only `migrate` gets the owner role's password; the API and
@@ -50,8 +50,11 @@ would all share one per-address rate limit. The device port is published on IPv4
 | ------------------------ | ---------------------------------------------------------- |
 | `app.<your-domain>`      | the institute app (staff, guardians)                       |
 | `platform.<your-domain>` | Jantrik's own admins (`/platform`), on their own subdomain |
-| `api.<your-domain>`      | the API                                                    |
 | `device.<your-domain>`   | what attendance devices dial (port 4080). Or use the IP    |
+
+No `api.` record: the API has no host of its own. Each web app reaches it on its own origin,
+under `/api` (`https://app.<your-domain>/api`, `https://platform.<your-domain>/api/platform/...`),
+and Caddy sends it on (§ 10).
 
 ## 3. Firewall
 
@@ -68,8 +71,8 @@ sudo ufw enable
 ```
 
 Online payments (SSLCommerz, [payments.md](payments.md)) need nothing more: SSLCommerz posts its
-payment notifications (IPN) to `https://<API_DOMAIN>/public/payments/sslcommerz/<slug>/ipn` and
-sends the payer's browser back to `https://<API_DOMAIN>/public/payments/sslcommerz/<slug>/return/...`,
+payment notifications (IPN) to `https://<APP_DOMAIN>/api/public/payments/sslcommerz/<slug>/ipn` and
+sends the payer's browser back to `https://<APP_DOMAIN>/api/public/payments/sslcommerz/<slug>/return/...`,
 both on 443. Each institute's owner pastes its IPN address (shown on Setup → Online payments) into
 the store's SSLCommerz panel as well. If a firewall in front of the server limits 443 by address,
 allow SSLCommerz's documented addresses (sandbox `103.26.139.87`; live `103.26.139.81` and
@@ -110,8 +113,8 @@ chmod 600 deploy/.env.prod
 
 Fill in every value of `deploy/.env.prod` (git-ignored, never commit it):
 
-- **Domains:** `APP_DOMAIN`, `API_DOMAIN`, `PLATFORM_DOMAIN`, `DEVICE_HOST` (a domain or the
-  server's fixed IP), `ACME_EMAIL` (Let's Encrypt's expiry warnings).
+- **Domains:** `APP_DOMAIN`, `PLATFORM_DOMAIN`, `DEVICE_HOST` (a domain or the server's fixed
+  IP), `ACME_EMAIL` (Let's Encrypt's expiry warnings). No domain for the API (§ 2).
 - **Passwords** (Postgres superuser, the five roles, Redis's two users: `REDIS_PASSWORD` for the
   API and the worker, `REDIS_INGEST_PASSWORD` for the device receiver's own user):
   `openssl rand -hex 24` each, all different. Letters and digits only, because they go into
@@ -135,7 +138,9 @@ Fill in every value of `deploy/.env.prod` (git-ignored, never commit it):
   owner enters their SSLCommerz store ID and password again ([payments.md](payments.md)); losing
   the role passwords means resetting them as the superuser (First start below).
 - **The API's public address** needs no line: the compose file sets `API_PUBLIC_URL` to
-  `https://<API_DOMAIN>`, the base of the return and IPN addresses SSLCommerz is given.
+  `https://<APP_DOMAIN>/api`, the base of the return and IPN addresses SSLCommerz is given. The
+  API checks it is `WEB_PUBLIC_URL`'s origin followed by `/api`, so `WEB_PUBLIC_URL` must be
+  `https://<APP_DOMAIN>`.
 
 Nothing starts with the example values:
 
@@ -164,13 +169,12 @@ The API and the worker refuse:
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SMS_PROVIDER` `console`, `memory`, `outbox`                                                                                                                                                                 | they print or keep every code, OTPs included. Use `none` until a real gateway is built                                                                                                                   |
 | `COOKIE_SECURE` not `true`                                                                                                                                                                                   | the refresh cookie would travel over plain HTTP                                                                                                                                                          |
-| `DEV_LAN=true`                                                                                                                                                                                               | development only (LAN CORS, cookie without Secure)                                                                                                                                                       |
+| `DEV_LAN=true`                                                                                                                                                                                               | development only (a phone on the LAN: cookie without Secure, the platform on a LAN host)                                                                                                                 |
 | `JANTRIK_TEST_TODAY` set                                                                                                                                                                                     | tests only (a fixed "today")                                                                                                                                                                             |
 | `TRUST_PROXY` (or `INGEST_TRUST_PROXY`) `true` or a `/0` range                                                                                                                                               | Express would believe any client's `X-Forwarded-For`: anyone could pose as any address, or a new one per request past every per-address limit. Use a hop count (`1` behind Caddy) or the proxy's address |
 | `TRUST_PROXY`, `REDIS_URL` or `PLATFORM_ORIGINS` not set                                                                                                                                                     | their defaults (no proxy; Redis on localhost; the platform on `http://localhost:3000`) suit a laptop. Behind Caddy, `TRUST_PROXY=false` would rate-limit everyone as one address                         |
-| `PLATFORM_ORIGINS` empty, with an origin that is not https or is local, or with one missing from `CORS_ORIGINS`                                                                                              | `/platform/*` answers only the platform's own web origin (`PlatformAuthGuard`, deployment requirement 1); the browser's preflight needs it in `CORS_ORIGINS` too                                         |
+| `PLATFORM_ORIGINS` empty, or with an origin that is not https or is local                                                                                                                                    | `/platform/*` answers only the platform's own host and web origin (`PlatformAuthGuard`, deployment requirement 1)                                                                                        |
 | `INGEST_IN_PROCESS=true`                                                                                                                                                                                     | the receiver is its own process, without the API's logins (deployment requirement 4)                                                                                                                     |
-| `CORS_ORIGINS` with `http://`, localhost, `127.0.0.1`, `[::1]`, `0.0.0.0`, `*.localhost` or `*`; or empty                                                                                                    | the API answers browsers with credentials only from the real https origins                                                                                                                               |
 | a secret under 32 characters                                                                                                                                                                                 | too short to resist guessing                                                                                                                                                                             |
 | a secret with an example marker (`change-me`, `CHANGE_ME`, `dev-only`, `test-only`, `ci-only`, `dev_password`, `ci_password`, `placeholder`, `example`; the same list as `compose.sh` and `create-roles.sh`) | copied from `.env.example`, `deploy/.env.prod.example`, CI or a test config, not generated                                                                                                               |
 | two of `JWT_ACCESS_SECRET`, `OTP_PEPPER`, `PLATFORM_TOTP_KEY`, `PAYMENT_CREDENTIALS_KEY`, `EXPORT_FILES_KEY` equal                                                                                           | one leak would open two doors                                                                                                                                                                            |
@@ -180,7 +184,7 @@ The API and the worker refuse:
 | `PLATFORM_TOTP_KEY` missing                                                                                                                                                                                  | the platform admins' 2FA secrets need their own key                                                                                                                                                      |
 | `PAYMENT_CREDENTIALS_KEY` missing                                                                                                                                                                            | the institutes' SSLCommerz credentials are encrypted with their own key ([payments.md](payments.md))                                                                                                     |
 | `EXPORT_FILES_KEY` or `EXPORT_DIR` missing                                                                                                                                                                   | the institutes' full exports are encrypted with their own key and kept on the export volume ([exit.md](exit.md))                                                                                         |
-| `API_PUBLIC_URL` that is not https, is local, or is more than scheme, host and port                                                                                                                          | SSLCommerz sends the payer's browser and its notifications there                                                                                                                                         |
+| `API_PUBLIC_URL` that is not https, is local, is not an origin followed by `/api`, or is not `WEB_PUBLIC_URL`'s origin followed by `/api`                                                                    | SSLCommerz sends the payer's browser and its notifications there, and Caddy serves the API on the app's host only                                                                                        |
 | `SSLCOMMERZ_SANDBOX_STORE_ID` or `SSLCOMMERZ_SANDBOX_STORE_PASSWORD` set                                                                                                                                     | the owner's own sandbox store is for the two development commands only                                                                                                                                   |
 | `SSLCOMMERZ_BASE_URL` set                                                                                                                                                                                    | a fake SSLCommerz for development and tests; production always calls SSLCommerz itself                                                                                                                   |
 | `INGEST_PUBLIC_HOST` missing, localhost or `0.0.0.0`                                                                                                                                                         | the device setup guide would show an address no device can dial                                                                                                                                          |
@@ -278,7 +282,7 @@ deploy/compose.sh exec -u postgres postgres psql
 **Check it:**
 
 ```bash
-curl https://api.<your-domain>/health      # {"status":"ok","db":"up",...}
+curl https://app.<your-domain>/api/health  # {"status":"ok","db":"up",...}
 ```
 
 Open `https://app.<your-domain>` (the login page) and `https://platform.<your-domain>` (the
@@ -321,19 +325,30 @@ same way.
 [`deploy/Caddyfile`](../deploy/Caddyfile):
 
 - **Certificates** from Let's Encrypt, renewed by Caddy; HSTS on every site.
-- **`app.`** serves the web app; any `/platform` path there is redirected to `platform.`.
-- **`platform.`** serves only the web app's `/platform` pages and its assets (`/_next/*`); `/`
-  goes to `/platform`, everything else is 404 (deployment requirement 1).
-- **`api.`** serves the API. A browser request to `/platform/*` whose `Origin` is not
-  `https://platform.<your-domain>` gets 403 from Caddy. The API refuses it too
-  (`PlatformAuthGuard`, `PLATFORM_ORIGINS`): Caddy's rule is the second layer (decision S27),
-  keep it if you replace Caddy with another proxy.
-- Caddy replaces any `X-Forwarded-For` a client sends with the address it sees, so
-  `TRUST_PROXY=1` gives the API each visitor's real address.
+  The API has no site of its own (plan C): each web app reaches it on its own origin, under `/api`,
+  and Caddy strips `/api`, so the API sees the same paths as before.
 
-**Another proxy (nginx, a provider's load balancer):** route the three names the same way, add the
-`Origin` rule, overwrite `X-Forwarded-For` (nginx: `proxy_set_header X-Forwarded-For
-$remote_addr;`), set `TRUST_PROXY` to the number of proxies, and leave port 4080 out of it.
+- **Certificates** from Let's Encrypt, renewed by Caddy; HSTS on every site, `/api` answers
+  included.
+- **`app.`** serves the web app, and the API under `/api` (`/api/health`, `/api/auth/...`,
+  `/api/public/...`). `/api/platform*` is 404 there: the platform's API never answers on the
+  app's host (the API refuses it too: `PlatformAuthGuard` accepts only the platform's host). Any
+  `/platform` page there is redirected to `platform.`.
+- **`platform.`** serves only the web app's `/platform` pages and its assets (`/_next/*`), and the
+  platform's API (`/api/platform/*`; only `/api` is removed, the API sees `/platform/...`). `/`
+  goes to `/platform`; everything else is 404, the rest of the API included (deployment
+  requirement 1).
+- Caddy replaces any `X-Forwarded-For` a client sends with the address it sees, so
+  `TRUST_PROXY=1` gives the API each visitor's real address, and sets `X-Forwarded-Host` to the
+  host the browser asked for: the platform's rule reads it.
+- No access log: verification codes and export tokens are in paths. Keep it that way.
+- **The web app never has a page under `/api`**: Caddy sends that path to the API.
+
+**Another proxy (nginx, a provider's load balancer):** the same two sites; send `/api/*` to the
+API with `/api` removed (on `platform.` only `/api/platform/*`), answer 404 for `/api/platform*`
+on `app.`; overwrite `X-Forwarded-For` (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`)
+and `X-Forwarded-Host` (`proxy_set_header X-Forwarded-Host $host;`), set `TRUST_PROXY` to the
+number of proxies, and leave port 4080 out of it.
 
 ## 10a. Redis users
 
@@ -354,6 +369,21 @@ one of the user's own keys (gone after 5 s) and asks Redis's ACL (`ACL DRYRUN`) 
 it never runs a destructive command. CI runs the same check on the production compose file.
 
 ## 11. Upgrades
+
+**Upgrading to the API on the web's own origin (plan C) needs no new line**, and one less:
+
+1. Remove `API_DOMAIN` from the settings file (the compose file no longer reads it) and make sure
+   `WEB_PUBLIC_URL` is `https://<APP_DOMAIN>`: the API now checks that `API_PUBLIC_URL`
+   (`https://<APP_DOMAIN>/api`) is on that origin.
+2. Rebuild every image (`deploy/compose.sh build`): the web image no longer has an API address
+   built in, and the Caddyfile changed (`deploy/compose.sh up -d` restarts Caddy with it).
+3. Everyone signs in once more: the session cookies moved to `/api/auth` and `/api/platform`.
+4. SSLCommerz's addresses moved to `https://<APP_DOMAIN>/api/public/payments/sslcommerz/...`: each
+   institute's owner pastes the new IPN address (Setup → Online payments) into the store's panel.
+   Payments started before the upgrade keep their old return address; the reconciliation still
+   settles them.
+5. The `api.` DNS record and its certificate are no longer used; remove the record once the new
+   version runs.
 
 **Upgrading to the institutes' full data export (institute exit X1) needs one new line** in the
 settings file: `EXPORT_FILES_KEY` (`openssl rand -base64 48 | tr -d '\n'`, different from the
@@ -390,7 +420,7 @@ jantrik_owner WITH INHERIT FALSE, SET TRUE;`. No new line in the settings file: 
 **Upgrading to online payments (sprint 1 P7a1) needs one new line** in the settings file:
 `PAYMENT_CREDENTIALS_KEY` (`openssl rand -base64 48 | tr -d '\n'`, different from the other
 secrets). The compose file refuses to start without it, and `API_PUBLIC_URL` comes from
-`API_DOMAIN`. No new role, nothing to run by hand.
+`APP_DOMAIN` (`https://<APP_DOMAIN>/api`). No new role, nothing to run by hand.
 
 **Upgrading to the public admission form (sprint 1 P3b) needs a new role first:** run
 `deploy/postgres/create-roles.sh` again after the checkout and before `migrate` (it creates
@@ -420,7 +450,7 @@ deploy/compose.sh ps
   the upgrade, `up -d` pulls the new tag and restarts Redis on the same volume (AOF: no data is
   lost; queued jobs wait a few seconds). Between releases, a patched rebuild of the same tag is
   taken with `deploy/compose.sh pull redis && deploy/compose.sh up -d redis`.
-- `NEXT_PUBLIC_API_URL` is baked into the web image: changing `API_DOMAIN` needs a rebuild.
+- No API address is baked into the web image: it calls `/api` on its own origin.
 - `JANTRIK_BOOT_REFRESH=off` in the settings file switches the boot refresh off (docs/auth.md →
   Web client) without a rebuild: `deploy/compose.sh up -d web`.
 - **A server set up before sprint 1's P0** (the platform origin, the receiver's Redis user and
@@ -613,7 +643,7 @@ passwords and demo data).
 
 ## 15. Monitoring
 
-- **Health:** `https://api.<your-domain>/health` (200 with `"db":"up"`, 503 when the database is
+- **Health:** `https://app.<your-domain>/api/health` (200 with `"db":"up"`, 503 when the database is
   down) and `https://app.<your-domain>/login` (200). Point an external uptime checker at both,
   and a TCP check at `device.<your-domain>:4080`. `deploy/compose.sh ps` shows Docker's own health
   checks; Docker restarts a service that exits.
@@ -683,11 +713,11 @@ To use a provider's Postgres 16 instead of the `postgres` service:
 
 ## Checklist
 
-- [ ] DNS for `app.`, `platform.`, `api.`, `device.` points at the server (A records only).
+- [ ] DNS for `app.`, `platform.`, `device.` points at the server (A records only; no `api.`).
 - [ ] Firewall: only 22, 80, 443 (TCP and UDP) and 4080 open; Postgres and Redis not published.
 - [ ] `deploy/.env.prod` filled with generated values, `chmod 600`, a copy in the password manager.
 - [ ] `deploy/compose.sh ps`: everything healthy; `migrate` exited 0.
-- [ ] `https://api.<domain>/health` is ok; the app and the platform log-in pages load over HTTPS.
+- [ ] `https://app.<domain>/api/health` is ok, `https://app.<domain>/api/platform/auth/me` is 404; the app and the platform log-in pages load over HTTPS.
 - [ ] `https://app.<domain>/platform` redirects to `platform.`.
 - [ ] The receiver's Redis user passes its check (§ 10a).
 - [ ] The first platform admin enrolled their authenticator and stored the backup codes.
@@ -714,6 +744,6 @@ To use a provider's Postgres 16 instead of the `postgres` service:
 - **Recorded, not built** (decisions-pending.md → Deployment readiness):
   - CI does not cover the compose Postgres's first start (initdb), the non-superuser branch of
     `create-roles.sh` or the image builds (all checked by hand for this release);
-  - IPv6 end to end (an IPv6 compose network, then AAAA records for `app.`, `platform.`, `api.`).
+  - IPv6 end to end (an IPv6 compose network, then AAAA records for `app.` and `platform.`).
 - **Later:** images built by CI and pushed to a registry (instead of building on the server), and
   a smaller `migrate` image (the Prisma CLI is a devDependency, so it carries the dev tools).

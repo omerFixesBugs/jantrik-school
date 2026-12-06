@@ -45,42 +45,13 @@ numbers: a later decision.
 
 ## Step 0. Plan C in the code (a Tier C PR, before the server)
 
-Today the web app calls the API on another origin (`api.<domain>`), so every call needs CORS and a
-preflight ([step-12-auth.md](step-12-auth.md) → C). Under plan C, Caddy serves the API at `/api/*`
-on the app's own origin and on the platform's, so there is no CORS and no preflight. With Caddy's
-`handle_path`, the API itself sees the same paths as today.
-
-This is auth and deploy work (Tier C): it needs the owner's approval of its plan before it is
-built. What it must change, as found in the code on 6 Dec 2026:
-
-- **The web app's API address** becomes the relative `/api` (`NEXT_PUBLIC_API_URL`, baked into
-  the image). One build then serves both origins: the institute app calls `app.…/api`, the
-  platform calls `platform.…/api`. Check every place that needs an absolute URL. That includes
-  `resolveApiUrl` in `apps/web/src/lib/auth/auth-client.ts` (it parses the URL in development) and
-  any server-side fetch.
-- **The cookie paths.** The browser compares a cookie's `Path` with the address it requested
-  (`/api/auth/...`), not with the path the API sees after Caddy strips the prefix. So the refresh
-  cookie's `Path=/auth` (`auth.controller.ts`) becomes `/api/auth`, and the platform session
-  cookie's `/platform` (`platform.module.ts`) becomes `/api/platform`. That is probably a new
-  setting (a new `.env` line, Tier C), so development and CI keep working without a proxy.
-- **The platform's origin check.** `PlatformAuthGuard` refuses a `/platform/*` request without an
-  allowed `Origin` header. Browsers send no `Origin` on a same-origin GET, so every platform page
-  would get 403. The rule needs a same-origin form, for example `Sec-Fetch-Site: same-origin` on
-  the platform's own host, designed and reviewed as auth work. Caddy's second layer moves with it:
-  the app's site answers 404 for `/api/platform/*`, and only the platform's site passes them.
-- **`API_PUBLIC_URL`** (SSLCommerz's return and IPN base) is refused today when it has a path
-  (`production-env.ts`). With SG-3, allow `https://<app>/api`. Otherwise keep an `api.` host for
-  it.
-- **The Caddyfile**: `handle_path /api/*` → `api:4000` on both sites, the `/platform` rule above,
-  and no `api.` site (or a reduced one, with SG-3's alternative). `X-Forwarded-For` handling stays
-  as it is (`TRUST_PROXY=1`).
-- **CORS** is no longer used by browsers. `CORS_ORIGINS` stays set, because the production checks
-  require it.
-- **Tests and docs**: cookie path and guard tests, `cors.e2e-spec.ts`, Playwright against a
-  same-origin setup (CI runs the web app and the API on two ports today), and updates to auth.md
-  (CORS and CSRF), deploy.md (DNS, Caddy) and step-12-auth.md.
-- **Production later:** changing the cookie path signs everyone out once. That does not matter
-  before launch.
+Plan C puts the API on the web app's own origin, under `/api`, on `app.` and on `platform.`: no
+`api.` host, no CORS, no preflight. The approved plan is
+[plan-c-same-origin.md](plan-c-same-origin.md) (owner, 7 Dec 2026), built in one Tier C PR: the
+web calls `/api`, the cookies are on `/api/auth` and `/api/platform`, the platform's rule checks
+its own host, `API_PUBLIC_URL` is `https://<app>/api`, CORS is gone, and the Caddyfile has two
+sites. What changes on a server: [deploy.md](../deploy.md) § 2, § 5, § 10 and § 11 (the upgrade
+note). No new `.env` line; `API_DOMAIN` goes.
 
 Steps 1–8 below do not depend on this PR, so the server can be prepared while it is reviewed.
 
@@ -213,7 +184,6 @@ server. Never reuse one between staging and production, in either direction.**
 | Line(s)                                                                                                                        | Staging value                                                                                                       |
 | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
 | `APP_DOMAIN`, `PLATFORM_DOMAIN`                                                                                                | `app.staging.<domain>`, `platform.staging.<domain>`                                                                 |
-| `API_DOMAIN`                                                                                                                   | with plan C: whatever the Step 0 PR does with it (it may go away); without it, `api.staging.<domain>`               |
 | `DEVICE_HOST`                                                                                                                  | `device.staging.<domain>`, or the static IP                                                                         |
 | `ACME_EMAIL`                                                                                                                   | a mailbox the CTO reads (Let's Encrypt's warnings)                                                                  |
 | `POSTGRES_PASSWORD`, `DB_OWNER_PASSWORD`, `DB_APP_PASSWORD`, `DB_PLATFORM_PASSWORD`, `DB_INGEST_PASSWORD`, `DB_LOGIN_PASSWORD` | `openssl rand -hex 24` each, all different                                                                          |
@@ -229,7 +199,6 @@ server. Never reuse one between staging and production, in either direction.**
 | `JANTRIK_BOOT_REFRESH`                                                                                                         | `on`                                                                                                                |
 | `IMAGE_TAG`                                                                                                                    | the commit's short hash (`git rev-parse --short HEAD`), so the previous images stay for a rollback                  |
 | `BACKUP_HOST_DIR`, `BACKUP_UID`, `BACKUP_GID`, `BACKUP_KEEP_DAYS`                                                              | `/srv/jantrik-backups`, `1000`, `1000`, `14`                                                                        |
-| Plan C's new line(s)                                                                                                           | as the Step 0 PR documents them (the cookie path prefix, probably `/api`)                                           |
 
 Keep a copy of the filled file in the password manager, in an entry of its own marked
 **staging**.
@@ -263,15 +232,18 @@ Production never has it.
 
    ```caddy
    header X-Robots-Tag "noindex, nofollow"
-   @gated not path /api/health /api/public/payments/*
+   @gated not path /api/health /api/public/payments/* /api/public/verify/* /api/public/admission/*
    basic_auth @gated {
        tester <the hash from step 1>
    }
    ```
 
-   The exceptions: the health check (Step 14's uptime monitor) and SSLCommerz's sandbox
-   notifications and returns (its servers cannot type a password). Everything else, the
-   verification page `/v/*` included, asks for the password once per browser.
+   The exceptions: the health check (Step 14's uptime monitor), SSLCommerz's sandbox
+   notifications and returns (its servers cannot type a password), and the API of the public
+   verification and the public admission form, which call with no credentials
+   (`credentials: 'omit'`, so the browser does not send the gate's password with them). Both are
+   public by design, with limits of their own; their pages (`/v/*`, `/apply/*`) still ask for the
+   password once per browser, as everything else does.
 
 3. Mount it in place of the real one with `deploy/docker-compose.override.yml` (git-ignored;
    `compose.sh` adds it when it exists). `!override` replaces caddy's whole volume list, so the
