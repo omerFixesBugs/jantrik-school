@@ -59,3 +59,32 @@ One entry per item, added when the item is done.
   ([decisions-pending.md](../decisions-pending.md)), above all the demo book titles (DL-11) and the
   edit window (DL-5). A local reseed is needed to see it in the demo madrasa. Not done: daily SMS or
   WhatsApp results, off days on the grid, past years' sheets.
+
+## Item 3: accounts (done, draft PRs #78 and #80)
+
+- **Done (3a, the books):** the module ACCOUNTS (unpriced) and its platform switch
+  (`platform_set_module` redefined after #77 with ACCOUNTS added); the default chart (11 groups,
+  23 accounts) and the General fund for every institute; funds, restricted ones included, with
+  transfers and no fund below zero; receipt, payment, contra and journal vouchers with gap-free
+  numbers per type and year, balanced in each fund, void only, never on or before the owner's lock
+  date; the opening balances; the cash and bank books, ledger, day book, trial balance, income and
+  expense for the committee (a column per fund, signature lines) and the fund statement, each on
+  screen, A4 and CSV; demo books in `nur-madrasa`.
+- **Done (3b, posting):** fee payments, donations, payments from donation funds and transfers
+  between them (and their voids, as reversals dated the void's day) post into the books by
+  themselves, once each by a source key, without a change to the fees or donations write paths:
+  after their commit (the queue), before every report, on demand and nightly; held events (lock
+  date, a fund's money, a map) wait with their reason and the reports say so; where the money goes
+  is mapped in setup with defaults. Docs: [accounts.md](../accounts.md),
+  [database.md](../database.md) → The books, [exit.md](../exit.md),
+  [demo-accounts.md](../demo-accounts.md); plan [plans/accounts.md](../plans/accounts.md).
+- **PRs:** [#78](https://github.com/omerFixesBugs/jantrik-school/pull/78) (3a, Tier C, draft) and
+  [#80](https://github.com/omerFixesBugs/jantrik-school/pull/80) (3b, Tier C, draft, stacked on
+  #78: merge #78 first). Any other open PR that redefines `platform_set_module` must be stacked on
+  #78.
+- **Waits for the owner:** decisions AC-1 to AC-26 ([decisions-pending.md](../decisions-pending.md)),
+  above all the default chart's names (AC-1), the owner-only lock date (AC-7), the reversal dated
+  the void's day (AC-18), the audit-observer hook that queues the posting (AC-19) and the cash
+  posting of donation payouts (AC-24). A local reseed is needed to see the books in the demo
+  madrasa. Not done: balance sheet, fiscal year, bank reconciliation, budget, payroll's posting
+  (item 4).
