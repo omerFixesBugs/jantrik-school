@@ -1,7 +1,7 @@
 import { connection } from 'next/server';
 import type { ReactNode } from 'react';
 import { RouteMessages } from '@/i18n/route-messages-provider';
-import { CONFIGURED_API_URL } from '@/lib/api/api-url';
+import { API_URL } from '@/lib/api/api-url';
 import { bootRefreshFor } from '@/lib/auth/boot-refresh';
 import { AppFrame } from './app-frame';
 import { BootRefreshScript } from './boot-refresh-script';
@@ -13,11 +13,7 @@ import { BootRefreshScript } from './boot-refresh-script';
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
   await connection(); // read the switch per request, not at build time
-  const boot = bootRefreshFor(
-    process.env['JANTRIK_BOOT_REFRESH'],
-    CONFIGURED_API_URL,
-    process.env.NODE_ENV === 'development',
-  );
+  const boot = bootRefreshFor(process.env['JANTRIK_BOOT_REFRESH'], API_URL);
   return (
     <>
       {boot && <BootRefreshScript script={boot} />}
