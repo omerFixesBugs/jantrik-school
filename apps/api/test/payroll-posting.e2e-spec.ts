@@ -16,11 +16,15 @@ import {
   type TrialBalanceReport,
 } from '@jantrik/shared';
 import type { Queue } from 'bullmq';
-import { ACCOUNTS_POSTING_QUEUE } from '../src/accounts/accounts-posting.processor.js';
+import {
+  ACCOUNTS_POSTING_QUEUE,
+  AccountsPostingProcessor,
+} from '../src/accounts/accounts-posting.processor.js';
 import { AccountsPostingService } from '../src/accounts/accounts-posting.service.js';
 import { accountsApi, chartIds, cr, dr } from './support/accounts.js';
 import { createHarness, type Harness } from './support/harness.js';
 import { payrollApi, payrollSchool, type PayrollSchool } from './support/payroll.js';
+import { platform, platformAdminCookie } from './support/platform.js';
 
 /**
  * Payroll 4c (build program item 4, docs/accounts.md → Posting): payroll's money in the books
@@ -514,5 +518,68 @@ describe('payroll posting into the books', () => {
       ['SALARY', GENERAL, 'DEBIT', 700_000],
       ['PAYABLES', GENERAL, 'CREDIT', 700_000],
     ]);
+  });
+
+  it('ACCOUNTS off: payroll works and nothing posts; switched on, the books catch up; a payroll write never fails for posting', async () => {
+    const { s, owner, accountant, component, add } = await school();
+    await add(s.userIds.teacher, 'T-001', { payoutMethod: 'CASH' }, [
+      { componentId: component('BASIC'), amountPaisa: 900_000 },
+    ]);
+    const processor = h.app.get(AccountsPostingProcessor);
+    const cookie = await platformAdminCookie(h);
+    const accounts = (enabled: boolean) =>
+      platform(h, cookie)
+        .put(`/platform/institutes/${s.tenantId}/modules/ACCOUNTS`)
+        .send({ enabled })
+        .expect(200);
+    const queued = vi.spyOn(processor, 'enqueue');
+    let slip: string;
+    let paid: PayrollPayoutView;
+    await accounts(false);
+    try {
+      let run = (
+        await accountant.post('/payroll/runs', { kind: 'MONTHLY', month: s.month }).expect(201)
+      ).body as PayrollRunView;
+      run = await owner.approve(run.id);
+      slip = slipOf(run, 'T-001').id;
+      paid = await payout(s, slip, { amountPaisa: 400_000 });
+      // After the commits' callbacks: nothing queued for an institute without ACCOUNTS.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(queued).not.toHaveBeenCalledWith(s.tenantId);
+      await accountant.post('/accounts/postings/sync').expect(403);
+    } finally {
+      queued.mockRestore();
+      await accounts(true);
+    }
+    expect(
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.accountsPosting.count({ where: { sourceKey: { startsWith: 'payroll-' } } }),
+      ),
+    ).toBe(0);
+
+    // The books "down": the queueing throws; the payroll write still succeeds.
+    const broken = vi.spyOn(processor, 'enqueue').mockImplementation(() => {
+      throw new Error('redis is down');
+    });
+    let rest: PayrollPayoutView;
+    try {
+      rest = await payout(s, slip, { amountPaisa: 500_000 });
+      expect(rest.amountPaisa).toBe(500_000);
+    } finally {
+      broken.mockRestore();
+    }
+
+    // Switched on again: the next run posts everything from the books' start.
+    expect(await sync(s)).toMatchObject({ posted: 3, heldCount: 0 });
+    expect((await posted(s, `payroll-payslip:${slip}`))[0]!.lines).toEqual([
+      ['SALARY', GENERAL, 'DEBIT', 900_000],
+      ['SALARIES_PAYABLE', GENERAL, 'CREDIT', 900_000],
+    ]);
+    expect((await posted(s, `payroll-payout:${paid.id}`))[0]!.lines).toEqual([
+      ['SALARIES_PAYABLE', GENERAL, 'DEBIT', 400_000],
+      ['CASH', GENERAL, 'CREDIT', 400_000],
+    ]);
+    expect((await posted(s, `payroll-payout:${rest.id}`))[0]!.type).toBe('PAYMENT');
+    expect(await sync(s)).toMatchObject({ posted: 0 });
   });
 });
