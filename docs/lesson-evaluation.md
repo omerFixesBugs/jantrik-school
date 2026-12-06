@@ -145,7 +145,8 @@ teacher; today is left to mark. See [demo-accounts.md](demo-accounts.md).
 
 ## Not in this item
 
-The platform's module switch (Tier C, DL-1: until it is added the module is on only where an
-institute is provisioned with it, as the demo); daily SMS or WhatsApp results; off days on the
+The platform's module switch is its own Tier C PR stacked on this one (DL-1: until it is merged
+the module is on only where an institute is provisioned with it, as the demo); daily SMS or
+WhatsApp results; off days on the
 grid; past years' sheets (the data stays, and is exported); a teacher-set edit window; a staff
 dashboard tile.

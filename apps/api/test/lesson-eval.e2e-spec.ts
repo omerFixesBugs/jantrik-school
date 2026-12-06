@@ -10,9 +10,11 @@ import {
   type LessonEvalEntryResponse,
   type LessonEvalSectionsResponse,
   type LessonEvalSheet,
+  type PlatformInstituteDetail,
 } from '@jantrik/shared';
 import { bearer, createHarness, http, testToday, type Harness } from './support/harness.js';
 import { lessonEvalSchool, type LessonEvalSchool } from './support/lesson-eval.js';
+import { platform, platformAdminCookie } from './support/platform.js';
 
 // Daily lesson evaluation (build program item 2, docs/lesson-evaluation.md): who may mark (the
 // section's teachers, the subject's teachers of that section, OWNER/ADMIN), never a future date,
@@ -708,6 +710,28 @@ describe('lesson evaluation', () => {
         .get(`/me/children/${off.a[0]}/lesson-eval`)
         .set(bearer(off.guardian))
         .expect(403);
+    });
+
+    it('the platform switches it on and off (DL-1)', async () => {
+      const off = await lessonEvalSchool(h, { modules: [] });
+      const p = platform(h, await platformAdminCookie(h));
+      const on = (
+        await p
+          .put(`/platform/institutes/${off.tenantId}/modules/LESSON_EVAL`)
+          .send({ enabled: true })
+          .expect(200)
+      ).body as PlatformInstituteDetail;
+      expect(on.modules.find((m) => m.key === 'LESSON_EVAL')).toMatchObject({ enabled: true });
+      await http(h).get('/lesson-eval/sections').set(bearer(off.admin)).expect(200);
+      await http(h)
+        .get(`/me/children/${off.a[0]}/lesson-eval`)
+        .set(bearer(off.guardian))
+        .expect(200);
+      await p
+        .put(`/platform/institutes/${off.tenantId}/modules/LESSON_EVAL`)
+        .send({ enabled: false })
+        .expect(200);
+      await http(h).get('/lesson-eval/sections').set(bearer(off.admin)).expect(403);
     });
   });
 });

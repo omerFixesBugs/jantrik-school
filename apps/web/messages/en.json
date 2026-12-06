@@ -1321,7 +1321,8 @@
       "EXAMS": "Exams",
       "HIFZ": "Hifz",
       "DONATIONS": "Donations",
-      "BOARDING": "Boarding and food"
+      "BOARDING": "Boarding and food",
+      "LESSON_EVAL": "Lesson evaluation"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",

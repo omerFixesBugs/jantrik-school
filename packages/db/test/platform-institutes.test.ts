@@ -441,4 +441,42 @@ describe('platform institute functions', () => {
       SELECT prosrc AS src FROM pg_proc WHERE proname = 'platform_set_module'`;
     expect(def!.src).toContain("'ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING'");
   });
+
+  it('LESSON_EVAL (build program item 2, DL-1): switched on for an institute made before it; the last definition lists every module', async () => {
+    const t = await createTenant(app);
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'LESSON_EVAL' } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    expect(await setModule('LESSON_EVAL', false)).toBe(false);
+    expect(await setModule('LESSON_EVAL', true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'LESSON_EVAL' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    expect(await setModule('LESSON_EVAL', false)).toBe(true);
+    // BOARDING still switches (2b's value), and a name the type lacks is refused as a bad module.
+    expect(await setModule('BOARDING', true)).toBe(true);
+    await expect(setModule('NO_SUCH_MODULE', true)).rejects.toThrow(/PLATFORM_BAD_MODULE/);
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(logs.map((l) => [l.action, l.entityId])).toEqual([
+      ['INSTITUTE_MODULE_ON', 'LESSON_EVAL'],
+      ['INSTITUTE_MODULE_OFF', 'LESSON_EVAL'],
+      ['INSTITUTE_MODULE_ON', 'BOARDING'],
+    ]);
+    // The function's own list names every switchable module, LESSON_EVAL last.
+    const [def] = await owner.$queryRaw<{ src: string }[]>`
+      SELECT prosrc AS src FROM pg_proc WHERE proname = 'platform_set_module'`;
+    expect(def!.src.replace(/\s+/g, ' ')).toContain(
+      "('ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING', 'LESSON_EVAL')",
+    );
+  });
 });
