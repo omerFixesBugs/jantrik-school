@@ -1607,7 +1607,7 @@ an earlier version must be recreated.
 
 ### Payroll (build program item 4a, docs/payroll.md)
 
-Three migrations (band `20261207100000`–`…109999`), stacked on #80 (3b). Nine new tenant
+Four migrations (band `20261207100000`–`…109999`), stacked on #80 (3b). Nine new tenant
 tables; no policy or grant on an existing table changes.
 
 - `20261207100000_module_key_payroll`: `module_key` + `PAYROLL`, alone. No backfill; never
@@ -1652,7 +1652,8 @@ tables; no policy or grant on an existing table changes.
     and `wanted_paisa` (before the net-at-zero cut), basis points, `reason` (only and always on
     MANUAL, with its author), `arrears_period` (only on ARREARS, an earning); an
     ADVANCE_RECOVERY line is a deduction (4b adds its advance).
-    Frozen with the payslip; own pay checked on a MANUAL insert and delete.
+    Frozen with the payslip; own pay checked on a MANUAL insert and delete; from
+    `20261207100250` only `amount_paisa` moves, in place, on a draft (the net-at-zero cut).
   - **`payroll_number_counters`** (series PAYSLIP, 4b's ADVANCE; a year): `next_value` (step
     trigger: starts at 2, +1, stamps `issued_xact`); deferred `payroll_number_counters_used`: the
     PAYSLIP numbers of the year are exactly 1 … next − 1, none skipped.
@@ -1663,10 +1664,26 @@ FROM PUBLIC`.
   `jantrik_platform`) with PAYROLL added to the list (ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS,
   BOARDING, LESSON_EVAL, ACCOUNTS, PAYROLL). Any other open branch that redefines it must be
   stacked on this one.
+- `20261207100250_payroll_review` (review round 1 of #81; no table, column or backfill):
+  `payroll_settings_guard` (only an ACTIVE OWNER changes `admins_approve`, `PAYROLL_OWNER_ONLY`);
+  `payroll_runs_guard` again (the approver named is the person approving, an ACTIVE OWNER or,
+  with the setting, an ACTIVE ADMIN: `PAYROLL_APPROVER`); `payroll_runs_approved_check` again (a
+  CANCELLED run holds no ISSUED or VOID payslip, `PAYROLL_PAYSLIP_UNAPPROVED`); deferred
+  `payroll_payslips_issued_check` (an ISSUED payslip's run is APPROVED; the employee row locked
+  `FOR NO KEY UPDATE`, then one ISSUED payslip with a structure a person and month,
+  `PAYROLL_PAID_TWICE`, and one ARREARS line on an ISSUED payslip a person and arrears month,
+  `PAYROLL_ARREARS_TWICE`); `payroll_payslips_own_pay` (leaving out or putting back for a
+  person's reason); `GRANT UPDATE (amount_paisa, updated_at)` on lines with
+  `payroll_payslip_lines_amount` (nothing else moves, `PAYROLL_LINE_FIXED`; a draft only) and the
+  deferred `payroll_payslip_lines_cut` (below what was wanted only at net 0, `PAYROLL_LINE_CUT`);
+  `payroll_payslip_lines_guard` again (a draft payslip of a person not employed in its month goes
+  with its manual lines, whoever computes). 4a's `payroll_number_counters_used` knows PAYSLIP
+  numbers only (4b's `20261207100300` redefines it for ADVANCE).
 - Exit: all nine INSTITUTE but the counter (WORKING); audit entities `payroll_settings`,
   `payroll_component`, `payroll_employee`, `payroll_structure`, `payroll_run`,
   `payroll_payslip`, `payroll_payslip_line`: `MONEY_MARKS`.
-- Tests: `packages/db/test/payroll-rls.test.ts` (as `jantrik_app`); `schema-safety.test.ts`,
+- Tests: `packages/db/test/payroll-rls.test.ts` and `payroll-guards-rls.test.ts` (as
+  `jantrik_app`); `schema-safety.test.ts`,
   `provision.test.ts`, `platform-billing.test.ts` and `platform-institutes.test.ts` know PAYROLL.
 - `20261207100300_payroll_payouts` (4b): enums `payroll_advance_kind` (ADVANCE, LOAN),
   `payroll_advance_status` (ACTIVE, SETTLED, VOID), `payroll_record_status` (ACTIVE, VOID).
@@ -1697,6 +1714,10 @@ FROM PUBLIC`.
     `payroll_number_counters_used` (counts ADVANCE numbers too).
   - Exit: the three tables INSTITUTE; audit entities `payroll_payout`, `payroll_advance`,
     `payroll_advance_repayment`: `MONEY_MARKS`. Tests: `packages/db/test/payroll-payouts-rls.test.ts`.
+- `20261207100310_payroll_review_lines` (4b after review round 1 of #81): the lines guard once
+  more, with both 4b's recovery rule and 4a's review exemption (a draft payslip of a person not
+  employed in its month goes with its manual lines, whoever computes), since 4b's `100300`,
+  applied after `100250`, had left the exemption out. No table, column or backfill.
 - `20261207100400_posting_map_kind_payroll` (4c): `posting_map_kind` + `PAYROLL_COMPONENT`,
   `PAYROLL_PAYABLE`, `PAYROLL_ADVANCES`, `PAYROLL_DEDUCTIONS`, alone (a new enum value cannot be
   used in the transaction that adds it).

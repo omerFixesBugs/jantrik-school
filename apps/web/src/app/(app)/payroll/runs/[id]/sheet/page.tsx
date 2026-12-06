@@ -144,7 +144,9 @@ function Sheet() {
                 <td className="px-2 py-1.5 font-mono whitespace-nowrap">{r.employeeCode}</td>
                 <td className="px-2 py-1.5">
                   {person(r)}
-                  <span className="text-muted-foreground block text-xs">{r.designationBn}</span>
+                  <span className="text-muted-foreground block text-xs">
+                    {label(r.designationBn, r.designationEn)}
+                  </span>
                 </td>
                 {s.columns.map((c) => (
                   <td key={c.key} className="px-2 py-1.5 text-end whitespace-nowrap tabular-nums">

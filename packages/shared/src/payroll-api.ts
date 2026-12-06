@@ -369,6 +369,8 @@ export interface PayrollSetupView {
    * "pays salaries" on); empty while the books are not set up (everything is the General fund's).
    */
   funds: PayrollFundOption[];
+  /** May let admins approve, or stop them (the OWNER, PB-38). */
+  canSetApprovers: boolean;
 }
 
 /** A fund in the books that may pay salaries (4c). */
@@ -554,6 +556,7 @@ export interface PayrollSheetView {
     name: string;
     nameBn: string | null;
     designationBn: string;
+    designationEn: string | null;
     payoutMethod: PayrollPayoutMethod;
     amounts: Record<string, number>;
     grossPaisa: number;

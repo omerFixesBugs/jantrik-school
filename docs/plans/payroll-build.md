@@ -55,8 +55,9 @@ stored only (optional, ASCII) because PY0 lists it.
   response or in a log.
 - Code scans (`apps/api/src/payroll/payroll-scan.spec.ts`): the payroll tables (Prisma delegates
   `payroll*` and SQL `payroll_`) appear only under `apps/api/src/payroll` (and the posting reader
-  in 4c, which is payroll's own file); nothing in `apps/api/src/payroll` imports an HTTP client
-  (`axios`, `node-fetch`, `undici`, `fetch(`, `http`/`https`), the payments module or gateway code.
+  in 4c, which is payroll's own file), by name or in brackets (`tx['payrollRun']`); nothing in
+  `apps/api/src/payroll` imports an HTTP client (`axios`, `node-fetch`, `undici`, `fetch(`,
+  `http`/`https`; statically, by `require` or by `import()`), the payments module or gateway code.
 - Digits: Bangla digits for amounts, months, dates and counts in the bn UI; ASCII always for
   payslip and advance numbers, employee codes, account, routing and wallet numbers, TrxIDs and
   cheque numbers (`formatIdentifier`). `toAsciiDigits` on every typed number.
@@ -264,8 +265,12 @@ a payslip, from 4b also an advance: `PAYROLL_COUNTER_GAP`). Grants `SELECT, INSE
 - `arrearsFor(...)`: for an approved month, what the structure now in force would have paid
   (earnings less structure deductions, same days) less what was paid (live payslips' STRUCTURE
   and ARREARS lines for that month); only a positive difference is proposed (PB-4).
-- `previewString(payslips)`: the canonical text of every payslip, line and total the approver
-  sees; the API hashes it (SHA-256, `createHash`) into the preview token (PB-7).
+- `previewString(payslips, flags)`: the canonical text of every payslip, line and total the
+  approver sees, where each person's pay goes (method, masked account), each arrears line's month
+  and the flags (sorted); the API hashes it (SHA-256, `createHash`) into the preview token (PB-7,
+  PB-39).
+- `payslipTooLarge(p)`: a gross above ৳2 crore or a line above ৳1 crore (422
+  `AMOUNT_TOO_LARGE`, PB-42).
 - Zod schemas and view types in `packages/shared/src/payroll-api.ts`.
 
 ### API (`apps/api/src/payroll`, module PAYROLL, `Cache-Control: no-store` on every route)
@@ -283,22 +288,28 @@ a payslip, from 4b also an advance: `PAYROLL_COUNTER_GAP`). Grants `SELECT, INSE
 | `GET payroll/payslips/:id`, `GET payroll/runs/:id/sheet`, `GET payroll/runs/:id/sheet/csv`                                                                                                                    | OWNER, ADMIN, ACCOUNTANT                                                                                     |
 | `GET me/payslips`, `GET me/payslips/:id`                                                                                                                                                                      | any staff role with an employee record: own ISSUED and VOID only; another's id → 404; GUARDIAN/STUDENT → 403 |
 
-- **Recompute** keeps the payslip rows (one per employee employed in the month), their MANUAL lines,
-  their accepted arrears months and their exclusions, and replaces every computed line; people no
-  longer employed that month lose their draft payslip (manual lines with it; audited).
-- **Approve**: in one transaction: the run's row `FOR UPDATE`, DRAFT checked, the preview token
-  compared (409 `RUN_CHANGED`), each non-excluded payslip with a gross above 0 numbered from the
-  counter in employee-code order (gap-free), ISSUED; a payslip with gross 0 is EXCLUDED
-  (`NO_STRUCTURE`); the run APPROVED. A run with nothing to issue → 422 `RUN_EMPTY`.
+- **Recompute** keeps the payslip rows (one per employee employed in the month), their MANUAL lines
+  (a capped deduction's amount moves in place, PB-41), their accepted arrears months and their
+  exclusions for a person's reason, and replaces every computed line; people no longer employed
+  that month lose their draft payslip (manual lines with it; audited); someone whose month another
+  run issued is left out (`PAID_ALREADY`, PB-36).
+- **Approve**: in one transaction: the institute's approval lock (an advisory lock: one approval
+  at a time, PB-35), the run's row `FOR UPDATE`, DRAFT checked, the approver allowed, the draft
+  computed again, the preview token compared (409 `RUN_CHANGED`, nothing kept; the screen
+  computes the run again), no own payslip (unless the OWNER), each non-excluded payslip with a
+  gross above 0 numbered from the counter in employee-code order (gap-free), ISSUED; a payslip
+  with gross 0 is EXCLUDED (`NOTHING_TO_PAY`); the run APPROVED. A run with nothing to issue →
+  422 `RUN_EMPTY`.
 - **The approval flags** (`GET payroll/runs/:id`): payout account changed since the last approved
-  run, new on payroll, net moved more than 20 % from the last issued MONTHLY payslip, a structure
-  version starting this month, manual lines, left out, pending arrears proposals, an OWNER's own
-  payslip (PY-5).
+  monthly run (before the first one: since the employee was added, PB-43), new on payroll, net moved more than 20 % from the last issued MONTHLY payslip, a structure
+  version starting this month (the payslip's own structure, PB-43), manual lines, left out,
+  pending arrears proposals, an OWNER's own payslip (PY-5).
 - **Void** (OWNER, reason): an ISSUED payslip; the number stays used and prints VOID; from 4b only
   with no live payout (409 `PAYSLIP_PAID`).
-- **SUPPLEMENTARY**: a run for a month and chosen employees; it computes the structure only for an
-  employee with no live ISSUED payslip that month (a corrected payslip after a void), otherwise it
-  starts empty for manual lines (PB-5).
+- **SUPPLEMENTARY**: a run for a month and chosen employees (never the preparer, unless the
+  OWNER: 403 `OWN_PAY`); it computes the structure only for an employee whose structure pay for
+  that month no other run issued (a corrected payslip after a void), otherwise it starts empty for
+  manual lines (PB-5, PB-36).
 - Lock order (`payroll-locks.ts`): the request's advisory lock, the run row, the payslip rows by
   id, the employee rows by id, the counter.
 - Audit entities: `payroll_settings`, `payroll_component`, `payroll_employee` (account numbers
@@ -345,11 +356,41 @@ ACCOUNTANT; "আমার বেতন স্লিপ" for a staff person when 
    (PAYROLL switches for an institute made before it, LESSON_EVAL and ACCOUNTS still do),
    `provision.test.ts`, `schema-safety.test.ts` (the eight tables), `exit-classification.test.ts`.
 
+### Review round 1 of #81 (7 Dec 2026, PB-35 to PB-45)
+
+- Migration `20261207100250_payroll_review` (no table or column): `payroll_settings_guard` (only
+  an ACTIVE OWNER changes `admins_approve`); `payroll_runs_guard` again with who approves (the
+  person named: an ACTIVE OWNER, or an ACTIVE ADMIN with `admins_approve`);
+  `payroll_runs_approved_check` again (a CANCELLED run holds no ISSUED or VOID payslip); the
+  deferred `payroll_payslips_issued_check` (an issued payslip's run is APPROVED; the employee row
+  locked `FOR NO KEY UPDATE`; one ISSUED payslip with a structure per person and month,
+  `PAYROLL_PAID_TWICE`; one ARREARS line on an ISSUED payslip per person and arrears month,
+  `PAYROLL_ARREARS_TWICE`); `payroll_payslips_own_pay` (leaving out or putting back for a
+  person's reason); `UPDATE (amount_paisa, updated_at)` on lines with `payroll_payslip_lines_amount`
+  (nothing else moves; a draft only) and the deferred `payroll_payslip_lines_cut` (cut below what
+  was wanted only at net 0); `payroll_payslip_lines_guard` again (a draft payslip of a person not
+  employed in its month goes with its manual lines, whoever computes). 4a's counter check knows
+  PAYSLIP numbers only; 4b's `20261207100300` redefines it for ADVANCE numbers.
+- API: the approval lock and recompute; `PAID_ALREADY` for every run kind; arrears of a month
+  issued once (PB-37); owner-only `adminsApprove` (403 `OWNER_ONLY`; `canSetApprovers` in the
+  setup); a supplementary run never names the preparer; `AMOUNT_TOO_LARGE`; the sheet's
+  `designationEn`.
+- Web: on `RUN_CHANGED` the run screen computes the run again and says so; the payslip shows
+  what a cut deduction wanted and the month's shortfall (PB-45); the admins-approve switch is the
+  owner's.
+- Tests: `packages/db/test/payroll-guards-rls.test.ts`, `apps/api/test/payroll-review.e2e-spec.ts`,
+  `packages/shared/src/payroll.test.ts` (the preview string's new parts, too large, February and a
+  31-day month by hand), the e2e proration in literal numbers, the scans' new samples, Playwright
+  (a payslip with a shortfall on paper).
+
 ---
 
 ## 4b: payouts, advances and loans (PY2 + PY3's second half)
 
 ### Migration `20261207100300_payroll_payouts`
+
+(After review round 1 of #81, `20261207100310_payroll_review_lines` redefines the lines guard with
+this migration's recovery rule and 4a's review exemption for a leaver's draft payslip.)
 
 **`payroll_advances`**: `employee_id`; `kind` (`payroll_advance_kind`: ADVANCE, LOAN);
 `year`, `number` (`ADV-2026-0001`, the ADVANCE counter, `UNIQUE (tenant_id, year, number)`);

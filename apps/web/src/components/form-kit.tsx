@@ -225,12 +225,14 @@ export function ToggleField({
   onChange,
   label,
   hint,
+  disabled,
 }: {
   id: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
   hint?: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-start gap-3">
@@ -239,8 +241,9 @@ export function ToggleField({
         type="checkbox"
         role="switch"
         checked={checked}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
-        className="accent-primary mt-0.5 size-5 shrink-0"
+        className="accent-primary mt-0.5 size-5 shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
       />
       <div className="flex min-w-0 flex-col gap-1">
         <label

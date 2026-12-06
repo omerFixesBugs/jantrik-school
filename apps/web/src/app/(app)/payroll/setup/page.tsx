@@ -67,14 +67,27 @@ function Setup() {
   }
   return (
     <div className="flex max-w-3xl flex-col gap-(--section-gap)">
-      <SettingsForm key={JSON.stringify(setup.data.settings)} settings={setup.data.settings} />
+      <SettingsForm
+        key={JSON.stringify(setup.data.settings)}
+        settings={setup.data.settings}
+        canSetApprovers={setup.data.canSetApprovers}
+      />
       <Components setup={setup.data} />
     </div>
   );
 }
 
-/** Who approves and how amounts round (PY-4, PY-10); the note printed on payslips. */
-function SettingsForm({ settings }: { settings: PayrollSettingsView }) {
+/**
+ * Who approves and how amounts round (PY-4, PY-10); the note printed on payslips. Only the owner
+ * lets admins approve (PB-38): an admin sees the switch, not to change.
+ */
+function SettingsForm({
+  settings,
+  canSetApprovers,
+}: {
+  settings: PayrollSettingsView;
+  canSetApprovers: boolean;
+}) {
   const t = useTranslations('payroll.setup');
   const tCommon = useTranslations('payroll.common');
   const { client } = useAuth();
@@ -112,7 +125,8 @@ function SettingsForm({ settings }: { settings: PayrollSettingsView }) {
           checked={adminsApprove}
           onChange={setAdminsApprove}
           label={t('adminsApprove')}
-          hint={t('adminsApproveHint')}
+          hint={canSetApprovers ? t('adminsApproveHint') : t('adminsApproveOwnerOnly')}
+          disabled={!canSetApprovers}
         />
         <SelectField
           id="payroll-rounding"

@@ -15,6 +15,7 @@
     "days": "{paid} of {total} days",
     "noStructure": "No salary structure for this month",
     "nothingToPay": "Nothing to pay",
+    "paidAlready": "This month was paid in another run",
     "kind": {
       "MONTHLY": "Monthly",
       "SUPPLEMENTARY": "Supplementary",
@@ -61,11 +62,11 @@
   "errors": {
     "OWN_PAY": "Nobody changes or approves their own pay. Ask the owner.",
     "APPROVER_ONLY": "Only the owner approves a pay run.",
-    "RUN_CHANGED": "The run changed since you looked. Check it again, then approve.",
+    "RUN_CHANGED": "The run, or what it is computed from, changed since you looked. Compute it again, check it, then approve.",
     "RUN_EXISTS": "This month already has a monthly run.",
     "RUN_EMPTY": "Nothing to approve in this run.",
     "RUN_NOT_DRAFT": "This run is not a draft any more.",
-    "OWNER_ONLY": "Only the owner voids a payslip.",
+    "OWNER_ONLY": "Only the owner can do this.",
     "ALREADY_VOID": "This is void already.",
     "NOT_ISSUED": "Only an issued payslip is paid or voided.",
     "CODE_TAKEN": "Another employee has this code.",
@@ -98,7 +99,8 @@
     "RANGE": "Choose at most a year, the start on or before the end.",
     "FUND_UNKNOWN": "That fund is not in the books.",
     "FUND_CLOSED": "That fund is closed.",
-    "FUND_RESTRICTED": "A restricted fund (zakat, lillah) pays salaries only when accounts setup says it does."
+    "FUND_RESTRICTED": "A restricted fund (zakat, lillah) pays salaries only when accounts setup says it does.",
+    "AMOUNT_TOO_LARGE": "Too large for one payslip: a gross above ৳2 crore or a line above ৳1 crore. Check the structure and the lines."
   },
   "runs": {
     "title": "Pay runs",
@@ -123,6 +125,7 @@
     "settingsHint": "Who approves, and how amounts are rounded.",
     "adminsApprove": "Admins may approve runs too",
     "adminsApproveHint": "An admin never approves a run that holds their own payslip.",
+    "adminsApproveOwnerOnly": "Only the owner turns this on or off. An admin never approves a run that holds their own payslip.",
     "rounding": "Rounding",
     "roundingTAKA": "To the taka (half up)",
     "roundingPAISA": "To the paisa",
@@ -199,6 +202,7 @@
     "back": "All runs",
     "recompute": "Compute again",
     "recomputed": "Computed again.",
+    "changedRecomputed": "Something changed since you looked, so the run is computed again. Check it, then approve.",
     "cancelRun": "Cancel the run",
     "cancelTitle": "Cancel this run?",
     "cancelText": "A cancelled run is kept with the reason; nothing in it is paid.",
@@ -290,7 +294,9 @@
     "draft": "DRAFT: not issued",
     "sign": "Authorised signature",
     "received": "Received by",
-    "issued": "Issued on"
+    "issued": "Issued on",
+    "lineCut": "Due {wanted}; {cut} not deducted",
+    "shortfall": "Not deducted this month (the pay did not cover it)"
   },
   "my": {
     "title": "My payslips",

@@ -144,12 +144,17 @@ export class PayrollService {
       canApprove: await this.access.mayApprove(settings),
       canVoid: await this.access.isOwner(),
       funds: await this.funds.salaryFunds(),
+      canSetApprovers: await this.access.isOwner(),
     };
   }
 
   async saveSettings(input: z.output<typeof payrollSettingsSchema>): Promise<PayrollSettingsView> {
     const tenantId = (await this.db.tx.tenant.findFirstOrThrow({ select: { id: true } })).id;
     const old = await this.access.settings();
+    // Only the owner lets admins approve (or stops them); the database checks it too.
+    if (input.adminsApprove !== old.adminsApprove && !(await this.access.isOwner())) {
+      throw apiError(403, 'OWNER_ONLY', 'Only the owner lets admins approve pay runs');
+    }
     const data = {
       adminsApprove: input.adminsApprove,
       rounding: input.rounding,

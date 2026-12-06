@@ -111,7 +111,10 @@ One entry per item, added when the item is done.
   reason, people left out with a reason, the approval screen's flags, approval by the owner with
   the preview token, gap-free payslip numbers, payslips frozen in the database, voids by the owner,
   the salary sheet on A4 and CSV, payslips on A4, and each person's own payslips; nobody changes
-  their own pay (the API and a trigger). Docs: [payroll.md](../payroll.md),
+  their own pay (the API and a trigger). Review round 1 of #81: approval computes the draft again
+  and refuses a stale one; a month's pay and a month's arrears are paid once whatever the run
+  (the API and the database); only the owner lets admins approve; the payslip shows the
+  shortfall. Docs: [payroll.md](../payroll.md),
   [database.md](../database.md) → Payroll, [exit.md](../exit.md),
   [demo-accounts.md](../demo-accounts.md); plans [plans/payroll.md](../plans/payroll.md) and
   [plans/payroll-build.md](../plans/payroll-build.md).
@@ -139,7 +142,7 @@ One entry per item, added when the item is done.
   stacked on #80); [#82](https://github.com/omerFixesBugs/jantrik-school/pull/82) (4b, Tier C,
   draft, stacked on #81); [#84](https://github.com/omerFixesBugs/jantrik-school/pull/84) (4c, Tier
   C, draft, stacked on #82).
-- **Waits for the owner:** decisions PB-1 to PB-34 ([decisions-pending.md](../decisions-pending.md)),
+- **Waits for the owner:** decisions PB-1 to PB-45 ([decisions-pending.md](../decisions-pending.md)),
   above all the usual components' amounts (PB-2), the institute's name as the payslip header
   (PB-6), the numbers' year (PB-8), who voids payouts (PB-17) and a bank's own advice format
   (PY-19, PB-18), "pays salaries" for restricted funds (PB-27) and where deductions go (PB-31).
