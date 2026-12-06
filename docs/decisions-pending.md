@@ -4014,8 +4014,9 @@ owner to confirm**, the coordinator's design included:
   and most institute-facing messages spell it "জান্ত্রিক", so the new keys do too (the app uses
   both spellings: 15 against 7 in `messages/bn.json`; one spelling everywhere is a small
   follow-up). Every other state renders as before. **No web unit test:** the web app's Vitest covers
-  plain TypeScript only (no component tests); no Playwright spec either (the e2e seed has no
-  deleted institute); the API e2e and the database tests cover the answers.
+  plain TypeScript only (no component tests); the API e2e and the database tests cover the
+  answers, and a Playwright spec with the API's answer mocked covers the card (added in review
+  round 1, SF1 below; the e2e seed has no deleted institute).
 
 **Open for the owner:**
 
