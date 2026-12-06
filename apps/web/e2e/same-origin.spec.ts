@@ -5,10 +5,10 @@ import { APP_URL, FAKE_SSLCOMMERZ_URL, PLATFORM_URL } from '../playwright.config
 import { API_URL, DEMO, api, apiLogin, apiUploadPhoto, passwordLogin, totpNow } from './helpers';
 
 // Plan C (docs/plans/plan-c-same-origin.md → Tests): the browser reaches the API on the page's
-// own origin, under /api. While an owner signs in and opens the dashboard, the students list with
-// photos and the export page, and a platform admin opens the platform, every request the browser
-// makes stays on that origin: no OPTIONS (no preflight), and no other origin except Cloudflare's
-// Turnstile and the fake SSLCommerz (neither is on these pages; they may be).
+// own origin, under /api. While an owner signs in and opens the dashboard, the students list, a
+// profile with its photo and the export page, and a platform admin opens the platform, every
+// request the browser makes stays on that origin: no OPTIONS (no preflight), and no other origin
+// except Cloudflare's Turnstile and the fake SSLCommerz (neither is on these pages; they may be).
 
 /** Other origins a page of ours may load: Turnstile (the admission form), the fake gateway. */
 const ELSEWHERE = ['https://challenges.cloudflare.com', FAKE_SSLCOMMERZ_URL];
@@ -36,10 +36,10 @@ function record(context: BrowserContext, origin: string) {
 test.describe('the browser stays on its own origin (plan C)', () => {
   test.describe.configure({ timeout: 120_000 });
 
-  test('an owner: sign-in, the dashboard, the students list with photos, the export page', async ({
+  test('an owner: sign-in, the dashboard, the students list, a profile with its photo, the export page', async ({
     browser,
   }) => {
-    // A photo for a student the list will show, so it loads one through /api.
+    // A photo for a student, so the profile loads one through /api.
     const token = await apiLogin(DEMO.shaplaOwner);
     const first = (await api<{ items: { id: string }[] }>(token, '/students?q=Tasnim')).items[0]!;
     await apiUploadPhoto(token, first.id);
@@ -51,10 +51,18 @@ test.describe('the browser stays on its own origin (plan C)', () => {
     await expect(page.getByTestId('institute-name')).toHaveText(DEMO.shaplaName);
     await page.waitForLoadState('networkidle');
 
+    const list = page.waitForResponse(
+      (r) => r.url().startsWith(`${API_URL}/students?`) && r.status() === 200,
+    );
+    await page.goto('/students?q=Tasnim');
+    await list;
+    await page.waitForLoadState('networkidle');
+
+    // The list rows carry no photo (the side peek and the profile do): the profile loads it.
     const photo = page.waitForResponse(
       (r) => r.url() === `${API_URL}/students/${first.id}/photo` && r.status() === 200,
     );
-    await page.goto('/students?q=Tasnim');
+    await page.goto(`/students/${first.id}`);
     await photo;
     await page.waitForLoadState('networkidle');
 
