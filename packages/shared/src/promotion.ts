@@ -156,20 +156,50 @@ export function assignRolls(
   return out;
 }
 
+interface Ordered {
+  id: string;
+  sortOrder: number;
+  isActive: boolean;
+  /** The class's department (build program item 1); absent or null: none. */
+  departmentId?: string | null;
+}
+
+/** The active classes above `classLevelId`, nearest first (none for an unknown class). */
+function above<T extends Ordered>(classLevels: readonly T[], classLevelId: string): T[] {
+  const current = classLevels.find((c) => c.id === classLevelId);
+  if (!current) return [];
+  return classLevels
+    .filter((c) => c.isActive && c.id !== current.id && c.sortOrder > current.sortOrder)
+    .sort((a, b) => a.sortOrder - b.sortOrder || byCode(a.id, b.id));
+}
+
 /**
- * The next class after `classLevelId`: the active class level with the next higher sort order
- * (data, not institute type). Null for the top class (or when none is higher).
+ * The next class after `classLevelId` (data, not institute type): the active class level with the
+ * next higher sort order; for a class in a department, the next one **in that department** (build
+ * program item 1, QS-17: a Hifz jamaat's students are not moved on to class 1, nor a Nazera
+ * jamaat's into Hifz). Null at the top class, and at a department's last class, where the office
+ * picks where each student goes. A class without a department is as before.
  */
-export function nextClassLevel<T extends { id: string; sortOrder: number; isActive: boolean }>(
+export function nextClassLevel<T extends Ordered>(
   classLevels: readonly T[],
   classLevelId: string,
 ): T | null {
-  const current = classLevels.find((c) => c.id === classLevelId);
-  if (!current) return null;
-  const higher = classLevels
-    .filter((c) => c.isActive && c.id !== current.id && c.sortOrder > current.sortOrder)
-    .sort((a, b) => a.sortOrder - b.sortOrder || byCode(a.id, b.id));
-  return higher[0] ?? null;
+  const department = classLevels.find((c) => c.id === classLevelId)?.departmentId ?? null;
+  const higher = above(classLevels, classLevelId);
+  return (department ? higher.find((c) => c.departmentId === department) : higher[0]) ?? null;
+}
+
+/**
+ * The top class: no active class level is above it, so its students graduate by default. A
+ * department's last class below other classes is not one (QS-17).
+ */
+export function isTopClassLevel<T extends Ordered>(
+  classLevels: readonly T[],
+  classLevelId: string,
+): boolean {
+  return (
+    classLevels.some((c) => c.id === classLevelId) && above(classLevels, classLevelId).length === 0
+  );
 }
 
 // ─────────────────────────── Responses ───────────────────────────

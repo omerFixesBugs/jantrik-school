@@ -42,7 +42,7 @@
   "entry": {
     "pickTitle": "Which halaqa are you hearing?",
     "noHalaqas": "You have no halaqa.",
-    "noHalaqasHint": "It shows here once the owner marks a class as a Hifz class in setup and gives you one of its sections.",
+    "noHalaqasHint": "It shows here once the owner makes a {classLevel}'s {section}s Hifz halaqas in setup and gives you one of them.",
     "students": "{count} students",
     "heardToday": "Sabaq today {heard}/{total}",
     "openReport": "Progress",

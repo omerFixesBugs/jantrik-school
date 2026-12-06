@@ -7,6 +7,7 @@ import {
   type LabelKey,
   type SetupAcademicYear,
   type SetupClassLevel,
+  type SetupDepartment,
   type SetupLabel,
   type SetupSection,
   type SetupShift,
@@ -32,8 +33,17 @@ interface CodeNameInput {
   sortOrder?: number;
   isActive?: boolean;
 }
-/** Class levels also take an optional Arabic name (madrasa pack 1a) and the Hifz flag (1b). */
-type ClassLevelInput = CodeNameInput & { nameAr?: string | null; tracksHifz?: boolean };
+/**
+ * Class levels also take an optional Arabic name (madrasa pack 1a), the Hifz flag (1b) and their
+ * department (build program item 1; null: none).
+ */
+type ClassLevelInput = CodeNameInput & {
+  nameAr?: string | null;
+  tracksHifz?: boolean;
+  departmentId?: string | null;
+};
+/** Departments take an optional Arabic name too. */
+type DepartmentInput = CodeNameInput & { nameAr?: string | null };
 interface ShiftInput {
   nameBn?: string;
   nameEn?: string;
@@ -380,11 +390,13 @@ export class SetupService {
     input: Required<Omit<CodeNameInput, 'isActive'>> & {
       nameAr?: string | null;
       tracksHifz?: boolean;
+      departmentId?: string | null;
     },
   ): Promise<SetupClassLevel> {
     const tx = this.db.tx;
     if (await tx.classLevel.findFirst({ where: { code: input.code }, select: { id: true } }))
       throw duplicate('code');
+    await this.assertDepartment(input.departmentId ?? null);
     const row = await tx.classLevel.create({ data: { tenantId: this.tenantId, ...input } });
     await this.audit.record({
       entity: 'class_level',
@@ -406,6 +418,9 @@ export class SetupService {
       }))
     )
       throw duplicate('code');
+    // A department it is already in may be kept even when deactivated since.
+    if (input.departmentId !== undefined && input.departmentId !== before.departmentId)
+      await this.assertDepartment(input.departmentId);
     await tx.classLevel.update({ where: { id }, data: input });
     const after = await this.classLevel(id);
     await this.audit.record({
@@ -437,6 +452,89 @@ export class SetupService {
     });
     if (!row) throw new NotFoundException('Class level not found');
     return toClassLevel(row);
+  }
+
+  // ─────────────────────────── Departments (build program item 1) ───────────────────────────
+
+  /** Every staff member reads them (the controller's roles); OWNER/ADMIN change them. */
+  async listDepartments(): Promise<SetupDepartment[]> {
+    const rows = await this.db.tx.department.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { nameEn: 'asc' }],
+      include: { _count: { select: { classLevels: true } } },
+    });
+    return rows.map(toDepartment);
+  }
+
+  async createDepartment(
+    input: Required<Omit<CodeNameInput, 'isActive'>> & { nameAr?: string | null },
+  ): Promise<SetupDepartment> {
+    const tx = this.db.tx;
+    if (await tx.department.findFirst({ where: { code: input.code }, select: { id: true } }))
+      throw duplicate('code');
+    const row = await tx.department.create({ data: { tenantId: this.tenantId, ...input } });
+    await this.audit.record({
+      entity: 'department',
+      entityId: row.id,
+      action: 'CREATE',
+      newValues: input,
+    });
+    return this.department(row.id);
+  }
+
+  async updateDepartment(id: string, input: DepartmentInput): Promise<SetupDepartment> {
+    const tx = this.db.tx;
+    const before = await this.department(id);
+    if (
+      input.code &&
+      (await tx.department.findFirst({
+        where: { code: input.code, id: { not: id } },
+        select: { id: true },
+      }))
+    )
+      throw duplicate('code');
+    await tx.department.update({ where: { id }, data: input });
+    const after = await this.department(id);
+    await this.audit.record({
+      entity: 'department',
+      entityId: id,
+      action: 'UPDATE',
+      oldValues: pickDepartment(before),
+      newValues: pickDepartment(after),
+    });
+    return after;
+  }
+
+  /** Only while no class is in it (409 IN_USE): otherwise it is deactivated. */
+  async deleteDepartment(id: string): Promise<void> {
+    const before = await this.department(id);
+    if (used(before.usage)) throw inUse(before.usage);
+    await this.db.tx.department.delete({ where: { id } });
+    await this.audit.record({
+      entity: 'department',
+      entityId: id,
+      action: 'DELETE',
+      oldValues: pickDepartment(before),
+    });
+  }
+
+  private async department(id: string): Promise<SetupDepartment> {
+    const row = await this.db.tx.department.findUnique({
+      where: { id },
+      include: { _count: { select: { classLevels: true } } },
+    });
+    if (!row) throw new NotFoundException('Department not found');
+    return toDepartment(row);
+  }
+
+  /** A class is put only in an active department of this institute (RLS: others are not found). */
+  private async assertDepartment(id: string | null): Promise<void> {
+    if (!id) return;
+    const department = await this.db.tx.department.findUnique({
+      where: { id },
+      select: { isActive: true },
+    });
+    if (!department) throw new NotFoundException('Department not found');
+    if (!department.isActive) throw apiError(422, 'INACTIVE', 'This department is deactivated');
   }
 
   // ─────────────────────────── Study groups ───────────────────────────
@@ -912,6 +1010,7 @@ function toClassLevel(
       sortOrder: number;
       isActive: boolean;
       tracksHifz: boolean;
+      departmentId: string | null;
     },
     { sections: number; subjects: number; enrolments: number }
   >,
@@ -926,7 +1025,34 @@ function toClassLevel(
     sortOrder: rest.sortOrder,
     isActive: rest.isActive,
     tracksHifz: rest.tracksHifz,
+    departmentId: rest.departmentId,
     usage: { ..._count },
+  };
+}
+
+function toDepartment(
+  d: Counted<
+    {
+      id: string;
+      code: string;
+      nameBn: string;
+      nameEn: string;
+      nameAr: string | null;
+      sortOrder: number;
+      isActive: boolean;
+    },
+    { classLevels: number }
+  >,
+): SetupDepartment {
+  return {
+    id: d.id,
+    code: d.code,
+    nameBn: d.nameBn,
+    nameEn: d.nameEn,
+    nameAr: d.nameAr,
+    sortOrder: d.sortOrder,
+    isActive: d.isActive,
+    usage: { ...d._count },
   };
 }
 
@@ -1072,7 +1198,9 @@ const pickClassLevel = (x: SetupClassLevel) => ({
   ...pickCodeName(x),
   nameAr: x.nameAr,
   tracksHifz: x.tracksHifz,
+  departmentId: x.departmentId,
 });
+const pickDepartment = (x: SetupDepartment) => ({ ...pickCodeName(x), nameAr: x.nameAr });
 const pickShift = ({ usage: _usage, id: _id, ...rest }: SetupShift) => rest;
 const pickSection = ({ usage: _usage, id: _id, ...rest }: SetupSection) => rest;
 const pickSubject = ({ usage: _usage, id: _id, ...rest }: SetupSubject) => rest;

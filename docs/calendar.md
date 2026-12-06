@@ -1,4 +1,4 @@
-# Calendars: the Hijri date (madrasa pack 1c)
+# Calendars: the Hijri date (madrasa pack 1c) and the Hijri academic year
 
 The owner's line (29 Nov 2026): "Hijri dates (display alongside Bangla/English dates; adjustable by
 a day per institute, since local moon-sighting differs)." Plan:
@@ -54,11 +54,14 @@ block in `hijri.ts`, run `pnpm --filter @jantrik/shared test`.
   (no backfill, as `appearance_settings`). Database details: [database.md](database.md) → Hijri
   dates.
 - **API** (module CORE, OWNER and ADMIN): `GET /setup/calendar`, `PUT /setup/calendar` with
-  `{ showHijri, hijriAdjustDays }` (400 for anything but −1, 0, 1). A save that changes something is
-  audited (`audit_logs.entity = 'calendar_settings'`, old and new values, the editor); an unchanged
-  save writes nothing.
-- **Everyone reads it** in `GET /me/context` → `calendar: { showHijri, hijriAdjustDays }`, guardians
-  too, so every screen formats alike.
+  `{ showHijri, hijriAdjustDays, academicYearCalendar? }` (400 for anything but −1, 0, 1, or a
+  calendar other than GREGORIAN and HIJRI). A save that changes something is audited
+  (`audit_logs.entity = 'calendar_settings'` for the date, `'academic_year_settings'` for the year
+  calendar: old and new values, the editor); an unchanged save writes nothing. Leaving
+  `academicYearCalendar` out leaves it as it is.
+- **Everyone reads it** in `GET /me/context` →
+  `calendar: { showHijri, hijriAdjustDays, academicYearCalendar }`, guardians too, so every screen
+  formats alike.
 
 ## Where it shows (MP-26)
 
@@ -77,15 +80,74 @@ moves at once.
 Not in phase 1 (MP-27): Hijri holidays, a platform month confirmation, Hijri fees, Hijri dates on
 printed documents and SMS.
 
+## The Hijri academic year (build program item 1)
+
+The owner (6 Dec 2026): "Hijri academic year (Shawwal to Shaban) as an option." Plan:
+[plans/qawmi-structure.md](plans/qawmi-structure.md); decisions QS-5 to QS-10 and QS-14 in
+[decisions-pending.md](decisions-pending.md).
+
+- **The setting**: `academic_year_calendar`, GREGORIAN or HIJRI. The type's default is template
+  data (`institute_types.academic_year_calendar`: QAWMI HIJRI, the others GREGORIAN); an institute's
+  own choice is a row in `academic_year_settings` (tenant, at most one row, written on the first
+  change, no backfill). Not a column of `calendar_settings`: that table's UPDATE is granted column
+  by column, and a new column would need a grant change on an existing table (QS-5). Database
+  details: [database.md](database.md) → Departments and the year calendar. Set on
+  `/setup/calendar` ("শিক্ষাবর্ষ কোন বর্ষপঞ্জিতে": ইংরেজি | হিজরি), with the year "next year" would
+  propose (after the current year; with none, the year in progress).
+- **The year** (`packages/shared/src/hijri-year.ts`, pure): year H runs from **1 Shawwal H to the
+  last day of Shaban H+1** (29 or 30 Shaban, as the month has), Ramadan being the holiday between
+  two years, by the Bangladesh day and the institute's −1/0/+1 (`hijriAcademicYear`, built on
+  `gregorianOfHijri`, the inverse of `hijriDate`). Year 1447: 21 March 2026 to 8 February 2027 with
+  no adjustment (Shaban 1448 has 30 days in the table). Outside the table (H before 1440 or from
+  1480), nothing.
+- **What is proposed**: wherever the app proposes a new year (the year dialog in setup, the
+  new-year wizard, the welcome wizard), a HIJRI institute gets that year (`proposeHijriYear`):
+  after a year, the Hijri year whose 1 Shawwal is nearest the day after it ends (so an end moved a
+  few days for the moon still gives the next year, and a January–December year is followed by the
+  Hijri year starting nearest its end); with no year before it, the year in progress (in Ramadan
+  the coming one). Adding a year when years exist follows the latest one, so the year already there
+  is not proposed again. Named as every year's name is stored, in ASCII digits, with the era word
+  in the institute's own language (`hijriAcademicYearName`, QS-7): "1447–1448 হিজরি" (a Bangla
+  institute; a Bangla screen shows "১৪৪৭–১৪৪৮ হিজরি") or "1447–1448 AH". **Only a proposal**: both dates and the name stay editable, and the
+  dialog says to change them when the moon is sighted on another day. Outside the table the
+  Gregorian proposal (or nothing) is used.
+- **Every stored date stays Gregorian**: an academic year is still `start_date`/`end_date`.
+
+**Limits of a year that starts mid-month** (checked; none breaks, the fees module is unchanged):
+
+- **Monthly dues stay by Gregorian month** (`feePeriods`): a Hijri year from 21 March 2026 to
+  8 February 2027 has the periods March 2026 to February 2027, the first and the last a part of a
+  month but charged as a whole one, as any year that starts mid-month already was. Hijri-month
+  fees are later (Tier C).
+- **Copying fee terms to the next year** adds one Gregorian year to their dates (`addYears`):
+  after a Hijri year (354 or 355 days) the copies land about 11 days late against the new year;
+  terms that fall outside it are counted in the copy's answer, and the office moves them.
+- **Promotion** compares the years' start dates only, and the switch to the new year (the switch
+  check) uses no dates: both work with a Hijri year (an API test creates one and runs the switch
+  check on it).
+- **The first year of a new institute** is made by the platform's new-institute form (January to
+  December unless the operator types another); a Hijri institute adds its Hijri year in setup,
+  where the proposal applies. The platform code is unchanged.
+- The demo madrasa's year stays January–December 2026 (the seed's); its next year is proposed as
+  ১৪৪৮–১৪৪৯ হিজরি.
+
 ## Demo and tests
 
 - The demo madrasas (`nur-madrasa`, a QAWMI institute, and `aliya-madrasa`, an ALIYA one) show the
   Hijri date from their type's default; the seed writes no calendar row.
 - `packages/shared/src/hijri.test.ts`: every day against ICU, the edges, the Bangladesh days, the
   adjustment across month and year ends, the formats, the request schema.
+- `packages/shared/src/hijri-year.test.ts`: `gregorianOfHijri` against ICU, the Hijri year for
+  every year of the table and every adjustment (both ends, 29 and 30 Shaban, the edges), the
+  proposals, the names, the fee periods of a Hijri year.
 - `packages/db/test/calendar-rls.test.ts`: isolation between institutes, one row each, no DELETE,
   column grants, the CHECK, the types' defaults.
 - `apps/api/test/calendar.e2e-spec.ts`: the defaults per type, the save and its audit, roles, bad
   values, `/me/context` for every member.
 - `apps/web/e2e/hijri.spec.ts`: the madrasa owner moves the day and the dashboard follows (bn at
   390 px, en at 1366 px); an NCTB school shows none.
+- The year calendar: `packages/db/test/departments-rls.test.ts` (`academic_year_settings`:
+  isolation, one row, no DELETE, column grants, the types' defaults),
+  `apps/api/test/departments.e2e-spec.ts` (the defaults, the save and its audit, roles, a proposed
+  Hijri year created and the switch check run on it), `apps/web/e2e/departments.spec.ts` (the
+  madrasa's next year proposed in the dialog).

@@ -133,12 +133,17 @@ export interface GuardianChild {
   enrolment: StudentListItem['enrolment'];
 }
 
-/** GET /students/filters — class levels with their sections in the current academic year. */
+/**
+ * GET /students/filters — class levels with their sections in the current academic year, and the
+ * departments grouping them (build program item 1; empty when the institute has none).
+ */
 export interface StudentFilters {
   classLevels: {
     id: string;
     nameBn: string;
     nameEn: string;
+    departmentId: string | null;
     sections: { id: string; name: string }[];
   }[];
+  departments: { id: string; nameBn: string; nameEn: string }[];
 }

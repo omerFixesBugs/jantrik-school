@@ -105,6 +105,15 @@ Adding a key touches:
 free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here
 (`UNPRICED_MODULES` in `packages/shared/src/platform.ts` then loses it).
 
+## Audit retention: list the setup entities of build program item 1 as two-year (QS-12, 6 Dec 2026)
+
+`department` and `academic_year_settings` audit entries are kept 7 years (`NOT_YET_LISTED` in
+`packages/db/src/exit/retention.ts`), the database's rule for an entity
+`audit_two_year_entities()` does not list; other setup entries are kept 2 years. Listing them is a
+migration of that definer function (Tier C, the owner's): add both names, move them to `OTHER` in
+`AUDIT_ENTITIES`, and `log-retention.test.ts` compares the two. Until then they are only kept
+longer, never shorter (docs/exit.md → Retention).
+
 ## Test suite: unique phone numbers for test users (owner's note, 2026-11-15)
 
 The API e2e tests give each new test user `randomPhone()`, a random number out of 10⁸. A full run

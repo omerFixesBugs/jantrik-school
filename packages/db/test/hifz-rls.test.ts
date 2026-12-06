@@ -22,7 +22,7 @@ describe('Hifz RLS', () => {
   let a: Halaqa;
   let b: Halaqa;
 
-  /** A Qawmi madrasa (its Hifzul Quran class tracks Hifz) with a halaqa, a student and an ustad. */
+  /** A Qawmi madrasa (its Hifz jamaat tracks Hifz) with a halaqa, a student and an ustad. */
   const madrasa = async (): Promise<Halaqa> => {
     const t = await createTenant(app, { instituteTypeKey: 'QAWMI', modules: ['HIFZ'] });
     return withTenant(app, t.id, async (tx) => {
@@ -86,7 +86,7 @@ describe('Hifz RLS', () => {
     await app.$disconnect();
   });
 
-  it('the Qawmi Hifzul Quran class tracks Hifz; other classes and types do not', async () => {
+  it('the Qawmi Hifz jamaat tracks Hifz; other classes and types do not', async () => {
     const classes = await withTenant(app, a.tenantId, (tx) =>
       tx.classLevel.findMany({ select: { code: true, tracksHifz: true } }),
     );

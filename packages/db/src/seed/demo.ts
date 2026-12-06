@@ -517,7 +517,9 @@ const DEMO_TENANTS: DemoTenant[] = [
   },
   {
     // Madrasa pack 1a (MP-12): a Qawmi madrasa from the QAWMI template (jamaats, kitabs, the
-    // division scheme), with a published annual in DIVISION mode. No fees demo.
+    // division scheme), with a published annual in DIVISION mode. No fees demo. Since build
+    // program item 1 the template gives it four departments (Nurani/Maktab, Nazera, Hifz, Kitab),
+    // each with its jamaats; the codes below are unchanged, so its data is the same.
     slug: 'nur-madrasa',
     name: 'নূরুল উলূম কওমি মাদ্রাসা',
     instituteTypeKey: 'QAWMI',
@@ -534,7 +536,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     sections: [
       { classLevel: 'MIZAN', name: 'ক', capacity: 40 },
       { classLevel: 'HIDAYATUN_NAHU', name: 'ক', capacity: 40 },
-      // The Hifz department's halaqa (the Hifz tracker, 1b, uses it).
+      // The Hifz jamaat's halaqa, in the Hifz department (the Hifz tracker, 1b, uses it).
       { classLevel: 'HIFZ', name: 'ক', capacity: 25 },
     ],
     staff: [

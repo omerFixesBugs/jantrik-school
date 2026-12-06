@@ -15,6 +15,7 @@
  */
 import { addDays, isIsoDate, type IsoDate } from './dates.js';
 import { formatCount, formatYear, type UiLocale } from './format.js';
+import type { AcademicYearCalendar } from './hijri-year.js';
 
 /** A Hijri date; `month` is 1 (Muharram) … 12 (Zilhaj). */
 export interface HijriDate {
@@ -36,6 +37,11 @@ export interface CalendarSettings {
   showHijri: boolean;
   /** The institute's moon-sighting adjustment, in days. */
   hijriAdjustDays: HijriAdjustDays;
+  /**
+   * How new academic years are proposed (build program item 1): Gregorian, or 1 Shawwal to the
+   * last day of Shaban (hijri-year.ts). Until an admin saves: the institute type's default.
+   */
+  academicYearCalendar: AcademicYearCalendar;
 }
 
 /** Bangladesh shows Umm al-Qura's date of the previous day (MP-25; verify). */
@@ -137,6 +143,27 @@ export function hijriDate(date: IsoDate, adjustDays: number): HijriDate | null {
 }
 
 /**
+ * The Gregorian calendar date on which a Hijri date falls in Bangladesh, with the institute's
+ * adjustment (−1, 0 or +1; anything else throws): the inverse of `hijriDate`. Null for a day the
+ * month does not have (Umm al-Qura's month lengths) or a month outside the table.
+ */
+export function gregorianOfHijri(h: HijriDate, adjustDays: number): IsoDate | null {
+  if (!(HIJRI_ADJUST_DAYS as readonly number[]).includes(adjustDays)) {
+    throw new RangeError(`The Hijri adjustment is -1, 0 or 1 day, not ${adjustDays}`);
+  }
+  if (![h.day, h.month, h.year].every(Number.isInteger) || h.month < 1 || h.month > 12) {
+    return null;
+  }
+  const index = (h.year - FIRST_YEAR) * 12 + (h.month - 1);
+  if (index < 0 || index >= MONTH_STARTS.length - 1) return null;
+  const length = MONTH_STARTS[index + 1]! - MONTH_STARTS[index]!;
+  if (h.day < 1 || h.day > length) return null;
+  // hijriDate(d) is Umm al-Qura's date of d + base + adjustment, so d is that day moved back.
+  const ummAlQura = addDays(HIJRI_EPOCH, MONTH_STARTS[index]! + h.day - 1);
+  return addDays(ummAlQura, -(BANGLADESH_HIJRI_OFFSET + adjustDays));
+}
+
+/**
  * Month names as Bangladesh writes them (the Islamic Foundation's spelling in bn, the
  * newspapers' in en); `ar` for the Arabic UI that comes later.
  */
@@ -185,7 +212,9 @@ export const HIJRI_MONTHS = {
   ],
 } as const;
 
-const ERA = { bn: 'হিজরি', en: 'AH' } as const;
+/** The era after a Hijri year: "১৪৪৮ হিজরি", "1448 AH". */
+export const HIJRI_ERA = { bn: 'হিজরি', en: 'AH' } as const;
+const ERA = HIJRI_ERA;
 
 /**
  * "১৮ জমাদিউস সানি ১৪৪৮ হিজরি" / "18 Jamadius Sani 1448 AH" (Bangla digits in bn, as every

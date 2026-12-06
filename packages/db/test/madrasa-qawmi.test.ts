@@ -77,13 +77,18 @@ describe('madrasa pack 1a: the QAWMI template, Arabic names and division grading
       const codes = (await db.classLevel.findMany({ orderBy: { sortOrder: 'asc' } })).map(
         (c) => c.code,
       );
+      // The departments' jamaats in order (build program item 1): Nurani/Maktab, Nazera, Hifz, Kitab.
       expect(codes).toEqual([
+        'NURANI_SHISHU',
+        'NURANI_1',
+        'NURANI_2',
+        'NAZERA',
+        'HIFZ',
         'CLASS_1',
         'CLASS_2',
         'CLASS_3',
         'CLASS_4',
         'CLASS_5',
-        'HIFZ',
         'MIZAN',
         'NAHBEMIR',
         'HIDAYATUN_NAHU',
@@ -93,7 +98,7 @@ describe('madrasa pack 1a: the QAWMI template, Arabic names and division grading
         'MISHKAT',
         'DAWRAH',
       ]);
-      // The Hifz class is heard aloud.
+      // The Hifz jamaat's Hifz is heard aloud.
       const hifz = await db.subject.findFirstOrThrow({
         where: { code: 'HIFZ', classLevel: { code: 'HIFZ' } },
         include: { components: true },

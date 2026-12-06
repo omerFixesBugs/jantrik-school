@@ -13,10 +13,12 @@ phone, guardian view)."
 
 - **Sabaq** (সবক): the new lesson heard today. **Sabqi** (সবকি): the recent lessons, usually the
   current para so far. **Amukhta** (আমুখতা): older memorised paras (elsewhere "manzil") (MP-16).
-- **A halaqa is a section** of a class whose `tracks_hifz` is true (MP-15). The QAWMI template's
-  হিফযুল কুরআন class sets it; any institute can set it on any class in setup (the class dialog
-  shows the switch while HIFZ is on), so a school with a Hifz wing works the same. No
-  institute-type check anywhere. Its teachers are the section's teachers (`section_teachers`).
+- **A halaqa is a section** of a class whose `tracks_hifz` is true (MP-15). In the QAWMI template it
+  is the Hifz department's jamaat, হিফয জামাত (build program item 1, [madrasa.md](madrasa.md) →
+  Departments: the department, হিফযুল কুরআন, is never shown in the class's place). Any institute can
+  set it on any class in setup (the class dialog shows the switch while HIFZ is on), so a school
+  with a Hifz wing works the same. No institute-type check anywhere. Its teachers are the section's
+  teachers (`section_teachers`).
 - **One live lesson per student, day and kind** (a partial unique index on ACTIVE lessons).
 - **Positions** (MP-17): para (juz) 1–30 and page 1–30 on the 15-line mushaf (about 20 pages a
   para; **verify with a Hafizia**). A missing page is the start of the para (from) or its end (to),
@@ -134,7 +136,8 @@ no price column, never on an invoice, and the platform screen says so.
 
 ## Demo data
 
-The demo madrasa (`nur-madrasa`) runs HIFZ: its halaqa হিফযুল কুরআন ক has five students (rolls
-1–5; guardians `01831000111`–`01831000115`) with para states set by hand (one at 12 paras, one at
-29, one with a weak para) and 15 working days of sabaq, sabqi and amukhta heard by its ustad
-(`01331000002`), deterministic; today is left to hear. Playwright: `apps/web/e2e/hifz.spec.ts`.
+The demo madrasa (`nur-madrasa`) runs HIFZ: its halaqa হিফয জামাত ক (in the Hifz department) has
+five students (rolls 1–5; guardians `01831000111`–`01831000115`) with para states set by hand (one
+at 12 paras, one at 29, one with a weak para) and 15 working days of sabaq, sabqi and amukhta heard
+by its ustad (`01331000002`), deterministic; today is left to hear. Playwright:
+`apps/web/e2e/hifz.spec.ts`.

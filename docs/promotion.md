@@ -47,6 +47,7 @@ snapshot (from-section, from-roll, the merit exam's `passed` and class position)
 | ------------------------------------------------------ | ------------------------------------------------- |
 | top class (no active class with a higher `sort_order`) | LEAVE as GRADUATED on the from-year's last day    |
 | top class, failed in the merit exam                    | REPEAT (safer than graduating them)               |
+| a department's last class, below other classes         | REPEAT: they stay until the office picks (QS-17)  |
 | failed in the merit exam                               | REPEAT into the same class                        |
 | passed, or no result (absent, no exam)                 | PROMOTE into the next class (flagged "no result") |
 
@@ -61,6 +62,14 @@ snapshot (from-section, from-roll, the merit exam's `passed` and class position)
 - **Study group** (P5-I): kept while the group is active.
 - **"Next class"** is data: the active class level with the next higher `sort_order`. A coaching
   centre whose batches do not progress sets rows to REPEAT or LEAVE.
+- **Departments** (build program item 1, QS-17, [madrasa.md](madrasa.md) → Departments): for a
+  class in a department, the next class is the next active one **in the same department** by
+  `sort_order` (`nextClassLevel`), so a Qawmi madrasa's Hifz jamaat is not moved on to class 1 nor
+  its Nazera jamaat into Hifz. At a department's last class there is no next class: its rows
+  default to REPEAT (they stay in it), the run shows why, and the office sets PROMOTE and picks the
+  class for those moving on (a promoted row without a class asks for one). The last class of all
+  keeps the top-class rule (`isTopClassLevel`: they graduate). A class without a department is as
+  before.
 
 **Editing** (`PUT /promotions/:id/rows`, ≤ 500 rows): PROMOTE goes to another active class, REPEAT
 stays in the run's class, a section must be an active one of the to-year and the target class, a

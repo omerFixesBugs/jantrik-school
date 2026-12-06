@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assignRolls,
+  isTopClassLevel,
   nextClassLevel,
   type RollCandidate,
   type RollGroup,
@@ -177,6 +178,49 @@ describe('nextClassLevel', () => {
     expect(nextClassLevel(classes, 'c8')?.id).toBe('c10');
     expect(nextClassLevel(classes, 'c10')).toBeNull();
     expect(nextClassLevel(classes, 'missing')).toBeNull();
+    expect(isTopClassLevel(classes, 'c10')).toBe(true);
+    expect(isTopClassLevel(classes, 'c8')).toBe(false);
+  });
+
+  // Build program item 1: the QAWMI template's order, Nurani, Nazera, Hifz, then Kitab. By sort
+  // order alone the Hifz jamaat would go on to class 1 and the Nazera jamaat into Hifz.
+  const madrasa = [
+    { id: 'nurani-1', sortOrder: 1, isActive: true, departmentId: 'NURANI' },
+    { id: 'nurani-2', sortOrder: 2, isActive: true, departmentId: 'NURANI' },
+    { id: 'nazera', sortOrder: 3, isActive: true, departmentId: 'NAZERA' },
+    { id: 'hifz', sortOrder: 4, isActive: true, departmentId: 'HIFZ' },
+    { id: 'class-1', sortOrder: 5, isActive: true, departmentId: 'KITAB' },
+    { id: 'class-2', sortOrder: 6, isActive: false, departmentId: 'KITAB' },
+    { id: 'mizan', sortOrder: 7, isActive: true, departmentId: 'KITAB' },
+    { id: 'extra', sortOrder: 8, isActive: true, departmentId: null },
+    { id: 'dawrah', sortOrder: 9, isActive: true, departmentId: 'KITAB' },
+  ];
+
+  it('in a department: the next active class of the same department', () => {
+    expect(nextClassLevel(madrasa, 'nurani-1')?.id).toBe('nurani-2');
+    expect(nextClassLevel(madrasa, 'class-1')?.id).toBe('mizan');
+    // A class without a department in between is not in the department.
+    expect(nextClassLevel(madrasa, 'mizan')?.id).toBe('dawrah');
+  });
+
+  it("at a department's last class: none (the office picks), and it is not the top class", () => {
+    for (const id of ['nurani-2', 'nazera', 'hifz']) {
+      expect(nextClassLevel(madrasa, id), id).toBeNull();
+      expect(isTopClassLevel(madrasa, id), id).toBe(false);
+    }
+    // The last class overall keeps today's rule: none, and it is the top class (they graduate).
+    expect(nextClassLevel(madrasa, 'dawrah')).toBeNull();
+    expect(isTopClassLevel(madrasa, 'dawrah')).toBe(true);
+  });
+
+  it('without a department: as before, the next active class of all', () => {
+    expect(nextClassLevel(madrasa, 'extra')?.id).toBe('dawrah');
+    const mixed = [
+      { id: 'a', sortOrder: 1, isActive: true, departmentId: null },
+      { id: 'b', sortOrder: 2, isActive: true, departmentId: 'D' },
+    ];
+    expect(nextClassLevel(mixed, 'a')?.id).toBe('b');
+    expect(isTopClassLevel(mixed, 'a')).toBe(false);
   });
 });
 

@@ -15,6 +15,7 @@ import {
 import {
   createAcademicYearSchema,
   createClassLevelSchema,
+  createDepartmentSchema,
   createSectionSchema,
   createShiftSchema,
   createStudyGroupSchema,
@@ -23,6 +24,7 @@ import {
   subjectsQuerySchema,
   updateAcademicYearSchema,
   updateClassLevelSchema,
+  updateDepartmentSchema,
   updateLabelsSchema,
   updateSectionSchema,
   updateShiftSchema,
@@ -30,6 +32,7 @@ import {
   updateSubjectSchema,
   type SetupAcademicYear,
   type SetupClassLevel,
+  type SetupDepartment,
   type SetupLabel,
   type SetupSection,
   type SetupShift,
@@ -48,6 +51,8 @@ class CreateAcademicYearDto extends zodDto(createAcademicYearSchema) {}
 class UpdateAcademicYearDto extends zodDto(updateAcademicYearSchema) {}
 class CreateClassLevelDto extends zodDto(createClassLevelSchema) {}
 class UpdateClassLevelDto extends zodDto(updateClassLevelSchema) {}
+class CreateDepartmentDto extends zodDto(createDepartmentSchema) {}
+class UpdateDepartmentDto extends zodDto(updateDepartmentSchema) {}
 class CreateStudyGroupDto extends zodDto(createStudyGroupSchema) {}
 class UpdateStudyGroupDto extends zodDto(updateStudyGroupSchema) {}
 class CreateShiftDto extends zodDto(createShiftSchema) {}
@@ -125,6 +130,29 @@ export class SetupController {
   @HttpCode(204)
   async deleteClassLevel(@Id() id: string): Promise<void> {
     await this.setup.deleteClassLevel(id);
+  }
+
+  // Departments (build program item 1): every staff member reads them, OWNER/ADMIN change them.
+  @Get('departments')
+  @Roles('OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT', 'STAFF')
+  departments(): Promise<SetupDepartment[]> {
+    return this.setup.listDepartments();
+  }
+
+  @Post('departments')
+  createDepartment(@Body() dto: CreateDepartmentDto): Promise<SetupDepartment> {
+    return this.setup.createDepartment(dto);
+  }
+
+  @Patch('departments/:id')
+  updateDepartment(@Id() id: string, @Body() dto: UpdateDepartmentDto): Promise<SetupDepartment> {
+    return this.setup.updateDepartment(id, dto);
+  }
+
+  @Delete('departments/:id')
+  @HttpCode(204)
+  async deleteDepartment(@Id() id: string): Promise<void> {
+    await this.setup.deleteDepartment(id);
   }
 
   // Study groups

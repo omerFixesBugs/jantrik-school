@@ -23,7 +23,7 @@ export interface HifzSchool {
   otherTeacher: string;
   /** The guardian of A's first student. */
   guardian: string;
-  /** The Hifzul Quran class's two halaqas (sections), and a Mizan section (no Hifz). */
+  /** The Hifz jamaat's two halaqas (sections), and a Mizan section (no Hifz). */
   halaqaA: string;
   halaqaB: string;
   mizan: string;

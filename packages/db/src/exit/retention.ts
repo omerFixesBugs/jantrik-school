@@ -19,7 +19,17 @@ export const SMS_TEXT_REMOVED = '[text removed after 90 days]';
  * entry the app reads back to decide something must outlive what it decides (who a device still
  * holds under an ID nobody holds). The database keeps every class but OTHER for 7 years.
  */
-export const AUDIT_RETENTION_YEARS = { MONEY_MARKS: 7, READ_BY_APP: 7, OTHER: 2 } as const;
+export const AUDIT_RETENTION_YEARS = {
+  MONEY_MARKS: 7,
+  READ_BY_APP: 7,
+  OTHER: 2,
+  /**
+   * New entities not yet on the database's two-year list (`audit_two_year_entities()`): the
+   * database keeps an unlisted entity 7 years, longer, never shorter. Moving one to OTHER is a
+   * migration of that list, left to the owner (build program item 1, QS-12).
+   */
+  NOT_YET_LISTED: 7,
+} as const;
 export type AuditRetentionClass = keyof typeof AUDIT_RETENTION_YEARS;
 
 /**
@@ -101,6 +111,11 @@ export const AUDIT_ENTITIES = {
   hifz_para_status: 'MONEY_MARKS',
   // ── Documents that carry results or dues (marksheets, transfer certificates, …) ──
   issued_document: 'MONEY_MARKS',
+
+  // ── Not yet on the database's two-year list: 7 years until it lists them (QS-12) ──
+  // Build program item 1: the departments, and how new academic years are proposed.
+  academic_year_settings: 'NOT_YET_LISTED',
+  department: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

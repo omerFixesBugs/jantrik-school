@@ -70,7 +70,7 @@ import { useHiddenColumns, useSavedViews, useUrlParams } from '@/lib/view-state'
 
 const ALL = 'all';
 /** The URL keys a saved view is made of (paging is not part of a view). */
-const VIEW_KEYS = ['q', 'class', 'section', 'status', 'sort', 'dir'] as const;
+const VIEW_KEYS = ['q', 'dept', 'class', 'section', 'status', 'sort', 'dir'] as const;
 /** The office's order: class, section, roll (docs/design.md → Principles 6). */
 const DEFAULT_SORT: StudentSort = 'class';
 
@@ -113,13 +113,15 @@ function Students() {
   // ── The view, from the URL (Back returns to it; a link shares it).
   const { params, set, replace } = useUrlParams();
   const q = params.get('q') ?? '';
+  // The department (build program item 1) narrows the classes offered and the list.
+  const departmentId = params.get('dept');
   const classLevelId = params.get('class');
   const sectionId = classLevelId ? params.get('section') : null;
   const status = oneOf(STUDENT_STATUSES, params.get('status'));
   const sort = oneOf(STUDENT_SORTS, params.get('sort')) ?? DEFAULT_SORT;
   const dir = params.get('dir') === 'desc' ? 'desc' : 'asc';
   const page = Math.min(10_000, Math.max(1, Math.floor(Number(params.get('page'))) || 1));
-  const filtered = Boolean(q || classLevelId || status);
+  const filtered = Boolean(q || departmentId || classLevelId || status);
 
   const [peekId, setPeekId] = useState<string | null>(null);
   /** A new view (filters, sort or page): the student in the peek may not be on it. */
@@ -195,6 +197,7 @@ function Students() {
     pageSize: String(STUDENTS_PAGE_SIZE),
   });
   if (q) apiQuery.set('q', q);
+  if (departmentId) apiQuery.set('departmentId', departmentId);
   if (classLevelId) apiQuery.set('classLevelId', classLevelId);
   if (sectionId) apiQuery.set('sectionId', sectionId);
   if (status) apiQuery.set('status', status);
@@ -220,14 +223,27 @@ function Students() {
       label: t('allClassLevels', { classLevel: label('class_level', 'Class', { inText: true }) }),
     },
     // With how many active students each has (owners and admins), so a filter says what it finds.
-    ...(filters.data?.classLevels.map((c) => {
-      const name = displayName(c.nameBn, c.nameEn, locale);
-      const count = perClass.get(c.id);
-      return {
-        value: c.id,
-        label: count === undefined ? name : `${name} (${formatCount(count, locale)})`,
-      };
-    }) ?? []),
+    ...(filters.data?.classLevels
+      .filter((c) => !departmentId || c.departmentId === departmentId)
+      .map((c) => {
+        const name = displayName(c.nameBn, c.nameEn, locale);
+        const count = perClass.get(c.id);
+        return {
+          value: c.id,
+          label: count === undefined ? name : `${name} (${formatCount(count, locale)})`,
+        };
+      }) ?? []),
+  ];
+  // Shown only when the institute has departments.
+  const departments = filters.data?.departments ?? [];
+  const departmentItems = [
+    {
+      value: ALL,
+      label: t('allDepartments', {
+        department: label('department', 'Department', { inText: true }),
+      }),
+    },
+    ...departments.map((d) => ({ value: d.id, label: displayName(d.nameBn, d.nameEn, locale) })),
   ];
   const sectionItems = [
     {
@@ -409,6 +425,40 @@ function Students() {
           />
         </div>
         <div className="grid grid-cols-2 gap-2 md:flex">
+          {departments.length > 0 && (
+            <Select
+              items={departmentItems}
+              value={departmentId ?? ALL}
+              onValueChange={(v) =>
+                change({
+                  dept: v && v !== ALL ? v : null,
+                  // A class of another department would find no one.
+                  ...(v &&
+                  v !== ALL &&
+                  classLevelId &&
+                  filters.data?.classLevels.find((c) => c.id === classLevelId)?.departmentId !== v
+                    ? { class: null, section: null }
+                    : {}),
+                  page: null,
+                })
+              }
+            >
+              <SelectTrigger
+                className="col-span-2 w-full rounded-full md:w-48"
+                aria-label={label('department', 'Department')}
+                data-testid="department-filter"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {departmentItems.map((i) => (
+                  <SelectItem key={i.value} value={i.value}>
+                    {i.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Select
             items={classItems}
             value={classLevelId ?? ALL}

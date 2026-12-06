@@ -132,6 +132,7 @@ export default function AcademicYearsPage() {
         <YearDialog
           key={editing === 'new' ? 'new' : editing.id}
           year={editing === 'new' ? null : editing}
+          latest={latest}
           onClose={close}
         />
       )}

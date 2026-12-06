@@ -95,6 +95,9 @@ describe('schema safety net', () => {
         'hifz_para_status',
         // Madrasa pack 1c (docs/calendar.md).
         'calendar_settings',
+        // Build program item 1 (docs/plans/qawmi-structure.md).
+        'departments',
+        'academic_year_settings',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

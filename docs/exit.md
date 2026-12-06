@@ -196,6 +196,10 @@ its name trips the check) or `exclude`.
 and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact`) and
 `document_serial_counters`.
 
+**Classified with build program item 1** (6 Dec 2026, departments and the year calendar):
+`INSTITUTE`: `departments` and `academic_year_settings`; `JANTRIK`: `template_departments`
+(template data). `class_levels.department_id` is the institute's own data (nothing to add).
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -477,6 +481,10 @@ owner's rule: **nothing is removed before its period ends.**
   does not list as two-year for 7 years, so a missing one is kept longer, never shorter. Changing
   the two-year list is a migration (`audit_two_year_entities()`), compared with the constant by
   `log-retention.test.ts`.
+- **Not yet listed** (`NOT_YET_LISTED`, 7 years): an entity added without that migration, which
+  the database keeps 7 years like any entity it does not list. Build program item 1 added two:
+  `department` and `academic_year_settings` (setup, so 2 years once listed). Adding them to the
+  two-year list is a change to the database function, left to the owner (QS-12).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

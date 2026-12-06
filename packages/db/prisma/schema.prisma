@@ -155,6 +155,15 @@ enum ExamResultMode {
   @@map("exam_result_mode")
 }
 
+/// How an institute's new academic years are proposed (build program item 1, docs/calendar.md):
+/// GREGORIAN, or HIJRI (1 Shawwal to the last day of Shaban). Every stored date stays Gregorian.
+enum AcademicYearCalendar {
+  GREGORIAN
+  HIJRI
+
+  @@map("academic_year_calendar")
+}
+
 /// SETUP: only admins see it. OPEN: marks are entered. ARCHIVED: read-only.
 enum ExamStatus {
   SETUP
@@ -373,26 +382,29 @@ enum PlatformSmsStatus {
 
 /// Kind of institute chosen at signup. `key` is data (not an enum) so new types are just rows.
 model InstituteType {
-  id                             String         @id @default(uuid(7)) @db.Uuid
-  key                            String         @unique
-  nameBn                         String         @map("name_bn")
-  nameEn                         String         @map("name_en")
-  defaultLocale                  Locale         @default(bn) @map("default_locale")
+  id                             String               @id @default(uuid(7)) @db.Uuid
+  key                            String               @unique
+  nameBn                         String               @map("name_bn")
+  nameEn                         String               @map("name_en")
+  defaultLocale                  Locale               @default(bn) @map("default_locale")
   /// Copied into attendance_settings.mode when a tenant is provisioned.
-  attendanceMode                 AttendanceMode @default(DAILY) @map("attendance_mode")
+  attendanceMode                 AttendanceMode       @default(DAILY) @map("attendance_mode")
   /// The theme an institute of this type gets until its owner picks another.
-  defaultTheme                   ThemePreset    @default(SCHOOL) @map("default_theme")
+  defaultTheme                   ThemePreset          @default(SCHOOL) @map("default_theme")
   /// Shows the Hijri date until an admin chooses (calendar_settings; madrasa pack 1c).
-  showHijri                      Boolean        @default(false) @map("show_hijri")
-  isActive                       Boolean        @default(true) @map("is_active")
-  sortOrder                      Int            @default(0) @map("sort_order")
-  defaultGradingSchemeTemplateId String?        @map("default_grading_scheme_template_id") @db.Uuid
-  createdAt                      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  showHijri                      Boolean              @default(false) @map("show_hijri")
+  /// How new academic years are proposed until an admin chooses (academic_year_settings; item 1).
+  academicYearCalendar           AcademicYearCalendar @default(GREGORIAN) @map("academic_year_calendar")
+  isActive                       Boolean              @default(true) @map("is_active")
+  sortOrder                      Int                  @default(0) @map("sort_order")
+  defaultGradingSchemeTemplateId String?              @map("default_grading_scheme_template_id") @db.Uuid
+  createdAt                      DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                      DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   defaultGradingSchemeTemplate GradingSchemeTemplate?   @relation(fields: [defaultGradingSchemeTemplateId], references: [id], onDelete: SetNull)
   classLevels                  TemplateClassLevel[]
   studyGroups                  TemplateStudyGroup[]
+  departments                  TemplateDepartment[]
   labels                       TemplateLabel[]
   tenants                      Tenant[]
   documentPresets              DocumentTemplatePreset[]
@@ -449,25 +461,52 @@ model GradeBandTemplate {
 }
 
 model TemplateClassLevel {
+  id                   String   @id @default(uuid(7)) @db.Uuid
+  instituteTypeId      String   @map("institute_type_id") @db.Uuid
+  code                 String
+  nameBn               String   @map("name_bn")
+  nameEn               String   @map("name_en")
+  /// Optional Arabic name (a Qawmi jamaat: الميزان); display only.
+  nameAr               String?  @map("name_ar")
+  sortOrder            Int      @default(0) @map("sort_order")
+  /// Its sections are Hifz halaqas (madrasa pack 1b): copied to class_levels.tracks_hifz.
+  tracksHifz           Boolean  @default(false) @map("tracks_hifz")
+  /// Its department (build program item 1): one of its own type's (the composite key).
+  templateDepartmentId String?  @map("template_department_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  instituteType      InstituteType       @relation(fields: [instituteTypeId], references: [id], onDelete: Cascade)
+  templateDepartment TemplateDepartment? @relation(fields: [instituteTypeId, templateDepartmentId], references: [instituteTypeId, id], onDelete: NoAction, onUpdate: NoAction)
+  subjects           TemplateSubject[]
+  copies             ClassLevel[]
+
+  @@unique([instituteTypeId, code])
+  @@index([instituteTypeId, templateDepartmentId])
+  @@map("template_class_levels")
+}
+
+/// A department of a type's template (build program item 1): a Qawmi madrasa's Nurani/Maktab,
+/// Nazera, Hifz and Kitab. Copied into departments when an institute is provisioned.
+model TemplateDepartment {
   id              String   @id @default(uuid(7)) @db.Uuid
   instituteTypeId String   @map("institute_type_id") @db.Uuid
   code            String
   nameBn          String   @map("name_bn")
   nameEn          String   @map("name_en")
-  /// Optional Arabic name (a Qawmi jamaat: الميزان); display only.
+  /// Optional Arabic name; display only.
   nameAr          String?  @map("name_ar")
   sortOrder       Int      @default(0) @map("sort_order")
-  /// Its sections are Hifz halaqas (madrasa pack 1b): copied to class_levels.tracks_hifz.
-  tracksHifz      Boolean  @default(false) @map("tracks_hifz")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  instituteType InstituteType     @relation(fields: [instituteTypeId], references: [id], onDelete: Cascade)
-  subjects      TemplateSubject[]
-  copies        ClassLevel[]
+  instituteType InstituteType        @relation(fields: [instituteTypeId], references: [id], onDelete: Cascade)
+  classLevels   TemplateClassLevel[]
+  copies        Department[]
 
+  @@unique([instituteTypeId, id])
   @@unique([instituteTypeId, code])
-  @@map("template_class_levels")
+  @@map("template_departments")
 }
 
 /// e.g. Science / Business Studies / Humanities for NCTB classes 9–10.
@@ -657,11 +696,13 @@ model User {
   issuedDocumentsPrinted   IssuedDocument[]          @relation("IssuedDocumentPrintedBy")
   issuedDocumentsRevoked   IssuedDocument[]          @relation("IssuedDocumentRevokedBy")
 
-  hifzLessonsHeard        HifzLesson[]       @relation("HifzLessonHeardBy")
-  hifzLessonsVoided       HifzLesson[]       @relation("HifzLessonVoidedBy")
-  hifzParasUpdated        HifzParaStatus[]   @relation("HifzParaUpdatedBy")
+  hifzLessonsHeard            HifzLesson[]           @relation("HifzLessonHeardBy")
+  hifzLessonsVoided           HifzLesson[]           @relation("HifzLessonVoidedBy")
+  hifzParasUpdated            HifzParaStatus[]       @relation("HifzParaUpdatedBy")
   // Madrasa pack 1c (docs/calendar.md).
-  calendarSettingsUpdated CalendarSettings[] @relation("CalendarSettingsUpdatedBy")
+  calendarSettingsUpdated     CalendarSettings[]     @relation("CalendarSettingsUpdatedBy")
+  // Build program item 1 (docs/calendar.md).
+  academicYearSettingsUpdated AcademicYearSettings[] @relation("AcademicYearSettingsUpdatedBy")
 
   // Madrasa pack 2a (docs/donations.md).
   donationFundsCreated      DonationFund[]     @relation("DonationFundCreatedBy")
@@ -715,6 +756,7 @@ model Tenant {
   gradeBands       GradeBand[]
   classLevels      ClassLevel[]
   studyGroups      StudyGroup[]
+  departments      Department[]
   subjects         Subject[]
   sections         Section[]
   memberships      Membership[]
@@ -812,10 +854,12 @@ model Tenant {
   issuedDocuments          IssuedDocument[]
   documentSerialCounters   DocumentSerialCounter[]
 
-  hifzLessons      HifzLesson[]
-  hifzParaStates   HifzParaStatus[]
+  hifzLessons          HifzLesson[]
+  hifzParaStates       HifzParaStatus[]
   // Madrasa pack 1c (docs/calendar.md).
-  calendarSettings CalendarSettings?
+  calendarSettings     CalendarSettings?
+  // Build program item 1 (docs/calendar.md).
+  academicYearSettings AcademicYearSettings?
 
   // Madrasa pack 2a (docs/donations.md).
   donationFunds           DonationFund[]
@@ -1017,11 +1061,14 @@ model ClassLevel {
   isActive         Boolean  @default(true) @map("is_active")
   /// Its sections are Hifz halaqas (madrasa pack 1b, MP-15): any institute, any class.
   tracksHifz       Boolean  @default(false) @map("tracks_hifz")
+  /// Its department (বিভাগ, build program item 1), if any.
+  departmentId     String?  @map("department_id") @db.Uuid
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   gradingScheme    GradingScheme?       @relation(fields: [tenantId, gradingSchemeId], references: [tenantId, id], onDelete: Restrict)
+  department       Department?          @relation(fields: [tenantId, departmentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   sourceTemplate   TemplateClassLevel?  @relation(fields: [sourceTemplateId], references: [id], onDelete: SetNull)
   subjects         Subject[]
   sections         Section[]
@@ -1037,7 +1084,35 @@ model ClassLevel {
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
+  @@index([tenantId, departmentId])
   @@map("class_levels")
+}
+
+/// A department (বিভাগ, build program item 1): groups class levels, e.g. a Qawmi madrasa's
+/// Nurani/Maktab, Nazera, Hifz and Kitab. Any institute type may use it. Deleted only while no
+/// class is in it; otherwise deactivated.
+model Department {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  code             String
+  nameBn           String   @map("name_bn")
+  nameEn           String   @map("name_en")
+  /// Optional Arabic name; display only, never searched.
+  nameAr           String?  @map("name_ar")
+  sortOrder        Int      @default(0) @map("sort_order")
+  sourceTemplateId String?  @map("source_template_id") @db.Uuid
+  /// Deactivated instead of deleted once in use; hidden from pickers for new records.
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant         Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceTemplate TemplateDepartment? @relation(fields: [sourceTemplateId], references: [id], onDelete: SetNull)
+  classLevels    ClassLevel[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("departments")
 }
 
 model StudyGroup {
@@ -2211,9 +2286,9 @@ model PlatformAdmin {
   payments         PlatformPayment[]
   settingsEdits    PlatformSettings[]
   exportsRequested InstituteExport[]
-  exitsRequested   TenantExit[]      @relation("TenantExitRequestedBy")
-  exitsCancelled   TenantExit[]      @relation("TenantExitCancelledBy")
-  exitsDeleted     TenantExit[]      @relation("TenantExitDeletedBy")
+  exitsRequested   TenantExit[]              @relation("TenantExitRequestedBy")
+  exitsCancelled   TenantExit[]              @relation("TenantExitCancelledBy")
+  exitsDeleted     TenantExit[]              @relation("TenantExitDeletedBy")
 
   @@map("platform_admins")
 }
@@ -4712,6 +4787,25 @@ model CalendarSettings {
 
   @@unique([tenantId, id])
   @@map("calendar_settings")
+}
+
+/// How new academic years are proposed (build program item 1): at most one row, written on an
+/// admin's first save (PUT /setup/calendar). Until then: institute_types.academic_year_calendar
+/// (defaults in code, no backfill). Its own table, not a calendar_settings column: that table's
+/// app UPDATE grant is per column.
+model AcademicYearSettings {
+  id          String               @id @default(uuid(7)) @db.Uuid
+  tenantId    String               @unique @map("tenant_id") @db.Uuid
+  calendar    AcademicYearCalendar
+  updatedById String?              @map("updated_by_id") @db.Uuid
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("AcademicYearSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("academic_year_settings")
 }
 
 // ───────────────────────── Donations (madrasa pack 2a, docs/donations.md) ─────────────────────────

@@ -36,6 +36,7 @@ import { cn } from '@/lib/utils';
 export type SetupTab =
   | 'years'
   | 'classes'
+  | 'departments'
   | 'shifts'
   | 'subjects'
   | 'groups'
@@ -49,6 +50,8 @@ export type SetupTab =
 const TABS: { key: SetupTab; href: string }[] = [
   { key: 'years', href: '/setup' },
   { key: 'classes', href: '/setup/classes' },
+  // Build program item 1: the departments grouping the classes (বিভাগ in a Qawmi madrasa).
+  { key: 'departments', href: '/setup/departments' },
   { key: 'shifts', href: '/setup/shifts' },
   { key: 'subjects', href: '/setup/subjects' },
   { key: 'groups', href: '/setup/groups' },
@@ -79,6 +82,7 @@ export function SetupTabs({ active }: { active: SetupTab }) {
       classLevel: label('class_level', 'Class'),
       section: label('section', 'Section', { inText: true }),
     }),
+    departments: label('department', 'Department'),
     shifts: label('shift', 'Shift'),
     subjects: t('tabSubjects', { subject: label('subject', t('subject')) }),
     groups: label('study_group', 'Group'),
