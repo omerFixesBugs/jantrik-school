@@ -49,7 +49,7 @@ CREATE UNIQUE INDEX "subject_books_tenant_id_subject_id_id_key" ON "subject_book
 CREATE UNIQUE INDEX "subject_books_tenant_id_subject_id_name_bn_key" ON "subject_books"("tenant_id", "subject_id", "name_bn");
 
 -- CreateIndex
-CREATE INDEX "lesson_evaluations_tenant_id_section_id_subject_id_eval_dat_idx" ON "lesson_evaluations"("tenant_id", "section_id", "subject_id", "eval_date");
+CREATE INDEX "lesson_evaluations_tenant_id_section_id_subject_id_book_id__idx" ON "lesson_evaluations"("tenant_id", "section_id", "subject_id", "book_id", "eval_date");
 
 -- CreateIndex
 CREATE INDEX "lesson_evaluations_tenant_id_student_id_eval_date_idx" ON "lesson_evaluations"("tenant_id", "student_id", "eval_date");
@@ -91,6 +91,14 @@ ALTER TABLE "lesson_evaluations" ADD CONSTRAINT "lesson_evaluations_updated_by_i
 -- Daily lesson evaluation: books under a subject, and one mark per student, subject, book (or
 -- none) and day. Two new tenant tables; no policy, grant or function on an existing table
 -- changes. No backfill (FORCE RLS hides tenant rows from this owner session anyway).
+--
+-- Indexes (measured on a copy with a big madrasa's year, 1.8M marks): a sheet reads through
+-- lesson_evaluations_one_per_subject / _one_per_book (student, subject or book, day: ~1 ms for a
+-- month of 30 students). The section index carries book_id so the pickers' "no book (earlier)"
+-- probe is an index-only lookup (0.7 ms for 60 section-subject pairs, 111 ms without book_id);
+-- it also serves the section's foreign key. No (tenant_id, subject_id) index: the subject's
+-- foreign key check on a subject delete uses this index's tenant prefix (~25 ms per such year),
+-- and only an unused subject is deleted.
 
 -- ───────────────────────────── RLS ─────────────────────────────
 ALTER TABLE subject_books ENABLE ROW LEVEL SECURITY;

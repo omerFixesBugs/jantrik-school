@@ -5431,7 +5431,7 @@ model LessonEvaluation {
   @@unique([tenantId, id])
   @@unique([tenantId, studentId, subjectId, evalDate], map: "lesson_evaluations_one_per_subject", where: raw("book_id IS NULL"))
   @@unique([tenantId, studentId, bookId, evalDate], map: "lesson_evaluations_one_per_book", where: raw("book_id IS NOT NULL"))
-  @@index([tenantId, sectionId, subjectId, evalDate])
+  @@index([tenantId, sectionId, subjectId, bookId, evalDate])
   @@index([tenantId, studentId, evalDate])
   @@map("lesson_evaluations")
 }

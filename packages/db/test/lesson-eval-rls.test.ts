@@ -129,20 +129,21 @@ describe('lesson evaluation RLS', () => {
     // Rows for institute A written while in B: refused by the policy.
     await expect(
       withTenant(app, b.tenantId, (tx) => tx.lessonEvaluation.create({ data: markData(a) })),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/row-level security/i);
     await expect(
       withTenant(app, b.tenantId, (tx) =>
         tx.subjectBook.create({
           data: { tenantId: a.tenantId, subjectId: a.subjectId, nameBn: 'x' },
         }),
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/row-level security/i);
     // B's own rows naming A's student, section, subject or book: the composite keys find nothing.
-    await expect(addMark(b, { studentId: a.studentId })).rejects.toThrow();
-    await expect(addMark(b, { sectionId: a.sectionId })).rejects.toThrow();
-    await expect(addMark(b, { subjectId: a.subjectId })).rejects.toThrow();
-    await expect(addMark(b, { bookId: book.id })).rejects.toThrow();
-    await expect(addBook(b, 'y', a.subjectId)).rejects.toThrow();
+    const FK = /Foreign key constraint/i;
+    await expect(addMark(b, { studentId: a.studentId })).rejects.toThrow(FK);
+    await expect(addMark(b, { sectionId: a.sectionId })).rejects.toThrow(FK);
+    await expect(addMark(b, { subjectId: a.subjectId })).rejects.toThrow(FK);
+    await expect(addMark(b, { bookId: book.id })).rejects.toThrow(FK);
+    await expect(addBook(b, 'y', a.subjectId)).rejects.toThrow(FK);
   });
 
   it("a subject of the section's class only; a book of that subject only", async () => {
