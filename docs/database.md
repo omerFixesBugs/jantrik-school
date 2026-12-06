@@ -1456,6 +1456,64 @@ updated_at)`: its student, section, subject, book and day never change; **no DEL
   DELETE, one live row per key with and without a book, the composite keys across institutes and
   across subjects and classes, the CHECKs); `schema-safety.test.ts` lists both tables.
 
+### The books (build program item 3a, docs/accounts.md)
+
+Three migrations (band `20261206220000`–`…229999`), stacked on #77 (its
+`20261206210200_platform_module_lesson_eval` runs first). Seven new tenant tables; no policy or
+grant on an existing table changes.
+
+- `20261206220000_module_key_accounts`: `module_key` + `ACCOUNTS`, alone. No backfill (a missing
+  `tenant_modules` row is "off"); never invoiced (AC-2).
+- `20261206220100_accounts`: enums `account_kind` (ASSET, LIABILITY, EQUITY, INCOME, EXPENSE),
+  `account_book` (CASH, BANK), `voucher_type` (RECEIPT, PAYMENT, CONTRA, JOURNAL),
+  `voucher_purpose` (ORDINARY, OPENING, FUND_TRANSFER), `voucher_side`, `voucher_status` and:
+  - **`accounts_settings`** (one per institute): `books_start_date`, `lock_date` (NULL or from the
+    start), `updated_by_id`. Grants `SELECT, INSERT`, `UPDATE (books_start_date, lock_date,
+updated_by_id, updated_at)`. The start moves only while no voucher is live
+    (`ACCOUNTS_START_FIXED`).
+  - **`account_groups`**: names, kind, order, `system_key` (the default chart's). `UNIQUE
+(tenant_id, id, kind)` for the accounts' key. DELETE granted (an unused one).
+  - **`accounts`**: `code` (`^[0-9A-Z][0-9A-Z.-]{0,11}$`, unique), names, `kind`, `group_id` →
+    `account_groups (tenant_id, group_id, kind)` (a group of its own kind), `book` (only for an
+    ASSET), `system_key` (unique), `is_active`. DELETE granted, refused by `accounts_guard` for a
+    system account (`ACCOUNT_SYSTEM`) and by the lines' key for a used one; kind, book and system
+    key never change (`ACCOUNT_FIXED`).
+  - **`account_funds`**: names, `is_general` (one per institute, never closed or restricted),
+    `restricted` (never lifted: `ACCOUNT_FUND_RESTRICTION_PERMANENT`), `is_active`, order. Partial
+    uniques: one General fund, one open fund per Bangla name. No DELETE.
+  - **`voucher_counters`**: `(tenant_id, type, year)`, `next_value`, `issued_xact xid8`
+    (donations' pattern: `voucher_counters_step` lets it only start at 2 and go up by 1, and
+    stamps the transaction).
+  - **`vouchers`**: `type`, `purpose`, `year` (= the date's year), `number`, `voucher_date`,
+    `narration` (`donation_name_ok`, 500), `client_request_id` (unique), `created_by_id`,
+    `created_xact xid8`, `source_key` (3b's postings, `^[a-z][a-z-]{1,39}:<uuid>$`, unique),
+    `reverses_id` (self, composite; only with a source key), `status`, `voided_*`. Unique `(tenant_id,
+type, year, number)`; partial unique: one live opening journal. Grants `SELECT, INSERT`,
+    `UPDATE (status, voided_at, voided_by_id, void_reason, updated_at)`; no DELETE.
+  - **`voucher_lines`**: `voucher_id`, `line_no` (1–200), `account_id`, `fund_id`, `side`,
+    `amount_paisa` (1 to ৳1 crore), `note`. Composite keys to vouchers, accounts and funds, all
+    RESTRICT. Grants `SELECT, INSERT` only.
+  - All seven forced RLS with the wrapped `tenant_isolation` policy.
+  - **Triggers** (invoker, `search_path` pinned): `vouchers_insert_guard` (created live; the books
+    started, `VOUCHER_BEFORE_START`, `VOUCHER_LOCKED`; the number is the counter's, written in the
+    same transaction, `VOUCHER_NUMBER_NOT_FROM_COUNTER`); `voucher_lines_insert_guard` (lines only
+    in the voucher's own transaction; an open account and fund); `vouchers_void_only` (only a void,
+    once, never of a posted voucher, never on a locked day); the constraint triggers
+    `vouchers_check` (AFTER INSERT, deferred to commit) and `vouchers_check_void` (AFTER UPDATE OF
+    status): at least two lines, **balanced in each fund**, the type's rule, the system accounts
+    only in their own vouchers, nothing out of a restricted fund, then **no fund below zero** for
+    each fund the write lowers (its row written in id order first, so concurrent writers queue;
+    `ACCOUNT_FUND_BALANCE_LOW` names the fund and its money).
+  - `account_fund_money(uuid)`: a fund's money (cash and bank lines of live vouchers), the one
+    definition the API and the trigger share.
+- `20261206220200_platform_module_accounts`: `platform_set_module` lists ACCOUNTS after #77's
+  list (LESSON_EVAL included), `CREATE OR REPLACE` as `jantrik_platform`.
+- Provisioning copies the default chart and the General fund (`copyDefaultChart`); starting the
+  books copies them for an institute made earlier.
+- Exit: all seven INSTITUTE but `voucher_counters` (WORKING). Audit entities `voucher`, `account`,
+  `account_group`, `account_fund`, `accounts_settings`: `MONEY_MARKS` (7 years).
+- Tests: `packages/db/test/accounts-rls.test.ts`; `schema-safety.test.ts` lists the seven tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

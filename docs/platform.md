@@ -188,18 +188,20 @@ API returns nothing about an institute's students, guardians or attendance beyon
   signed out; no SMS or jobs; devices unlinked; online payments off ([exit.md](exit.md) →
   Read-only). Suspend and reactivate do not apply to an `ARCHIVED` institute. Nothing is deleted:
   the purge is X2b's separate command.
-- **Modules:** ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS, BOARDING and LESSON_EVAL on or off (CORE
+- **Modules:** ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS, BOARDING, LESSON_EVAL and ACCOUNTS on or off (CORE
   always on). HIFZ (the Hifz tracker, madrasa pack 1b, [hifz.md](hifz.md)), DONATIONS (lillah,
   zakat and donation funds, 2a, [donations.md](donations.md)), BOARDING (boarding and food, 2b,
-  [boarding.md](boarding.md)) and LESSON_EVAL (daily lesson evaluation, build program item 2,
-  [lesson-evaluation.md](lesson-evaluation.md)) have no price yet: they are never on an invoice and
+  [boarding.md](boarding.md)), LESSON_EVAL (daily lesson evaluation, build program item 2,
+  [lesson-evaluation.md](lesson-evaluation.md)) and ACCOUNTS (the books, item 3,
+  [accounts.md](accounts.md)) have no price yet: they are never on an invoice and
   the institute's module list says "free for now" (`UNPRICED_MODULES`, decisions MP-14, MD-2,
-  MB-2, DL-1) until the S3
+  MB-2, DL-1, AC-2) until the S3
   billing change in [backlog.md](backlog.md). An institute made before them has no row for them;
   switching one on creates it (`platform_set_module` upserts). The modules cache is
   versioned like the roles cache and bumped after commit, so a request that raced the change
   cannot cache the old modules again. LESSON_EVAL became switchable in the Tier C follow-up to
-  item 2 (`20261206210200_platform_module_lesson_eval`, DL-1). An institute cannot change its own
+  item 2 (`20261206210200_platform_module_lesson_eval`, DL-1); ACCOUNTS with item 3
+  (`20261206220200_platform_module_accounts`, stacked on it, AC-2). An institute cannot change its own
   status or modules,
   even through a bug: `jantrik_app` has no UPDATE or DELETE on `tenants` and `tenant_modules`,
   provisioning writes a row for every module (off unless chosen), and a restrictive policy lets

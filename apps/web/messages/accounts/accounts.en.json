@@ -16,7 +16,7 @@
       "save": "Save",
       "cancel": "Cancel",
       "void": "Void",
-      "badPeriod": "At most 365 days, never after today.",
+      "badPeriod": "At most 366 days, never after today.",
       "previous": "Previous page",
       "next": "Next page",
       "print": "Print",

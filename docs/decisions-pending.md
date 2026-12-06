@@ -4266,3 +4266,80 @@ to confirm**; the owner decided only what the quoted request says.
   `book_id` for the "no book (earlier)" probe (0.7 ms for 60 section-subject pairs, 111 ms
   without); no `(tenant_id, subject_id)` index, since the subject's key check on deleting an unused
   subject reads the section index's tenant prefix (~25 ms for that year).
+
+## Build program item 3: accounts (6 Dec 2026)
+
+The owner's request (build program item 3): "Accounts (Tier C, money): chart of accounts,
+receipt/payment/journal/contra vouchers, cash book, day book, ledger, trial balance,
+income-expense statement for the committee, funds with transfers; fees and donations post into
+it." The coordinator's brief gave the defaults (chart with codes and kinds, funds with a General
+fund, the four voucher types with balanced lines, gap-free numbers, void never delete, a lock
+date, opening balances, the reports, the roles, posting from fees and donations without touching
+their write paths). Plan: [plans/accounts.md](plans/accounts.md); built in
+`20261206220000_module_key_accounts`, `20261206220100_accounts` and
+`20261206220200_platform_module_accounts` ([accounts.md](accounts.md), [database.md](database.md)
+→ The books, [exit.md](exit.md)). Two stacked draft Tier C PRs: 3a (the books) and 3b (posting).
+**Every choice below was decided alone (6 Dec 2026), for the owner to confirm**; the owner decided
+only what the quoted request says.
+
+### decided alone (6 Dec 2026), for the owner to confirm
+
+- **AC-1. The default chart is code data,** the same for every institute type: 11 groups and 23
+  accounts (cash 1001, bank 1101, mobile money 1201, staff advances 1301, payables 2001, opening
+  balance 3001, fund transfers 3101, fee income 4001, late fines 4002, general donations 4101,
+  zakat 4102, lillah 4103, event income 4201, other income 4301, salaries 5001, food 5101,
+  utilities 5201, rent 5202, repairs 5203, stationery 5204, event expense 5301, help paid out
+  5401, other expenses 5901) and the General fund, copied into the institute's own tables when it
+  is provisioned, and for an institute made earlier when its books are started. The names are
+  defaults to verify with a madrasa accountant.
+- **AC-2. ACCOUNTS is a module, unpriced for now** (never on an invoice, "free for now", like
+  HIFZ, DONATIONS, BOARDING and LESSON_EVAL), and **the platform's switch is built in 3a**
+  (`platform_set_module` redefined with ACCOUNTS added to #77's list): a definer-function change,
+  Tier C. The branch is stacked on #77, so its migration runs after #77's; **#77 must merge
+  first**.
+- **AC-3. Self-balancing funds.** Every voucher balances in each fund on its own (not only in
+  total), so each fund's books stand alone. A fund's money is its cash and bank lines of live
+  vouchers. **No fund goes below zero**, enforced by the database at commit for each fund a write
+  lowers (the fund rows locked in id order, so concurrent writers queue); the API says which fund
+  and how much it holds.
+- **AC-4. Fund transfers and restrictions.** A transfer is a four-line journal through the fund
+  transfers account (cash or bank of one fund to cash or bank of another). Nothing is transferred
+  out of a restricted fund; a restriction is never lifted; the General fund is never restricted
+  or closed; a fund closes only when its money is 0.
+- **AC-5. Numbers per type and calendar year:** `RV`, `PV`, `CV`, `JV` + year + six digits
+  (`RV-2026-000012`), gap-free through a counter row written in the voucher's transaction. A
+  fiscal year (July–June) is later work.
+- **AC-6. Limits:** ৳1 crore a line (as a fee payment or a donation); 50 lines by hand, 200 for
+  the opening journal and postings; a report period at most 366 days.
+- **AC-7. The lock date is the owner's alone** (the brief allowed OWNER/ADMIN; narrowed as the
+  safer choice): from the books' start to yesterday, removable by the owner. On or before it
+  nothing is entered or voided and the opening balances do not change.
+- **AC-8. Voids:** OWNER and ADMIN, once, with a reason; a void voucher stays listed (marked) and
+  counts in no total. A void that would take a fund below zero is refused. A voucher posted from
+  fees or donations is never voided in the books (its source's void posts the reversal, 3b).
+- **AC-9. Roles:** OWNER, ADMIN and ACCOUNTANT read everything and enter vouchers and fund
+  transfers; OWNER and ADMIN start the books, keep the chart and funds, set the opening balances
+  and void; TEACHER, STAFF and GUARDIAN have no route.
+- **AC-10. The opening balances** are one live opening journal dated the books' start, typed as
+  asset, liability or equity lines (never income, expense or the books' own accounts), each fund
+  balanced by the API against the opening balance account. Setting them again voids the live one
+  and writes the new one in one transaction (the funds' money checked on the result). Reports
+  fold it into the opening balance.
+- **AC-11. The books' start** is any day up to today and moves only while no voucher is live.
+- **AC-12. The chart's rules:** an unused account or group is deleted; a used account is
+  deactivated, never deleted; a default account is never deleted; the opening balance and fund
+  transfers accounts are never deactivated; an account's kind and book never change; codes are
+  ASCII (Bangla digits typed are converted).
+- **AC-13. Cash and bank books:** an asset account may be a CASH or BANK book account; mobile
+  money (bKash, Nagad) is a bank-book account. Receipts, payments and contras are defined by them.
+- **AC-14. Audit retention:** `voucher`, `account`, `account_group`, `account_fund` and
+  `accounts_settings` are `MONEY_MARKS` (7 years: books of account).
+- **AC-15. Report choices:** live vouchers only; the income and expense statement leaves the
+  opening journal out; the fund statement counts each voucher's net movement in a fund (in when
+  above zero, out when below; a contra inside one fund shows nothing); balances show Dr/Cr, never
+  a bare minus; signature lines (accountant, head/muhtamim, for the committee) on the trial
+  balance, income and expense and fund statement papers.
+- **AC-16. Texts:** a narration follows the donations' visible-name rule (1–500), a line's note the
+  free-text rule (1–200), through the same database functions.
+- **AC-17. The demo:** the madrasa's books start on the year's first day with opening balances and
+  six vouchers (none a fee or a donation), [demo-accounts.md](demo-accounts.md) → Accounts.
