@@ -2,6 +2,11 @@
 -- posted into the books. Two tenant tables (what became of each money event; where the money
 -- goes) and the posting's cursor on accounts_settings. The reversal rule (a source's void posts the
 -- exact mirror of its live posted voucher, once) is 3a's (vouchers_check, AC-31).
+--
+-- Edited in place before merge (review round 2 of #80): the held reasons CASH_LOW → BOOK_LOW
+-- (every cash or bank account, 3a's AC-27) and RESTRICTED added. A database that applied an
+-- earlier version of this migration must be recreated (never applied outside a branch's
+-- scratch databases).
 
 -- CreateEnum
 CREATE TYPE "posting_status" AS ENUM ('POSTED', 'SKIPPED', 'HELD');
@@ -115,7 +120,7 @@ ALTER TABLE accounts_postings
     (status = 'POSTED' AND reason IS NULL)
     OR (status = 'SKIPPED' AND reason IS NOT NULL AND reason IN ('VOIDED', 'BEFORE_START'))
     OR (status = 'HELD' AND reason IS NOT NULL
-        AND reason IN ('LOCKED', 'FUND_BALANCE_LOW', 'CASH_LOW', 'MAPPING', 'ERROR')));
+        AND reason IN ('LOCKED', 'FUND_BALANCE_LOW', 'BOOK_LOW', 'RESTRICTED', 'MAPPING', 'ERROR')));
 
 ALTER TABLE accounts_posting_maps
   ADD CONSTRAINT accounts_posting_maps_method_name CHECK (

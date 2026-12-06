@@ -46,12 +46,21 @@ export const POSTING_STATUSES = ['POSTED', 'SKIPPED', 'HELD'] as const;
 export type PostingStatus = (typeof POSTING_STATUSES)[number];
 
 /**
- * Why an event waits (HELD, tried again by later runs): its day is on or before the lock date; a
- * fund's money would go below zero; cash in hand would go below zero (3a's AC-27); a mapped
- * account or fund is closed or of the wrong kind; anything else (logged). A void of an event not
- * yet posted skips both (SKIPPED, VOIDED).
+ * Why an event waits (HELD, tried again nightly, on "Post now" and after a hand-made change to the
+ * books): its day is on or before the lock date; a fund's money would go below zero; a cash or
+ * bank account would go below zero on some day (3a's AC-27; a bank account may be allowed an
+ * overdraft); money would leave a restricted fund (a void after the books' start of a transfer
+ * into one from before it); a mapped account or fund is closed or of the wrong kind; anything
+ * else (logged). A void of an event not yet posted skips both (SKIPPED, VOIDED).
  */
-export const HELD_REASONS = ['LOCKED', 'FUND_BALANCE_LOW', 'CASH_LOW', 'MAPPING', 'ERROR'] as const;
+export const HELD_REASONS = [
+  'LOCKED',
+  'FUND_BALANCE_LOW',
+  'BOOK_LOW',
+  'RESTRICTED',
+  'MAPPING',
+  'ERROR',
+] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
 /** Why an event is not in the books (SKIPPED, final): voided before it was posted; before the start. */
@@ -204,9 +213,11 @@ export interface PreStartVoidView {
 export interface PostingStatusView {
   /**
    * Money events seen in the sources and not yet tried: since the posting's cursor, and any of the
-   * week before it that has no posting yet (a late commit; the nightly run posts it).
+   * week before it that has no posting yet (a late commit; the nightly run posts it). Counted up
+   * to a bound (1 000): `waitingMore` says more wait than that.
    */
   waiting: number;
+  waitingMore: boolean;
   /** Events tried and held, newest first (at most 50; `heldCount` is all of them). */
   held: HeldPostingView[];
   heldCount: number;
