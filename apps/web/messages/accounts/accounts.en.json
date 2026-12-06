@@ -65,7 +65,9 @@
       "FUND_RESTRICTION": "A restricted donation fund's money stays in a restricted fund.",
       "CASH_BELOW_ZERO": "“{account}” holds {balance} in cash on {date}; cash in hand never goes below zero.",
       "VOID_CLOSED": "This voucher uses a closed fund or account; open it first, then void.",
-      "ACCOUNT_NOT_EMPTY": "The account holds {balance}; a cash or bank account closes only at zero."
+      "ACCOUNT_NOT_EMPTY": "The account holds {balance}; a cash or bank account closes only at zero.",
+      "MAP_GENERAL": "A donation fund has a fund of its own in the books, never the General fund.",
+      "FUND_MIXED": "A fund in the books holds either a donation fund's money or fees, never both."
     },
     "tabs": {
       "label": "Accounts sections",
@@ -360,13 +362,16 @@
         "donation-disbursement": "Payment from a donation fund",
         "donation-disbursement-void": "Fund payment voided",
         "donation-transfer": "Transfer between donation funds",
-        "donation-transfer-void": "Transfer voided"
+        "donation-transfer-void": "Transfer voided",
+        "fee-payment-charge": "Online payment's gateway charge",
+        "fee-payment-charge-void": "Gateway charge undone"
       },
       "reasons": {
         "LOCKED": "its day is on or before the lock date (the owner can move the lock back)",
         "FUND_BALANCE_LOW": "the fund's money in the books would go below zero",
         "MAPPING": "the account or fund it goes to is closed or does not fit",
-        "ERROR": "could not be posted; it is tried again"
+        "ERROR": "could not be posted; it is tried again",
+        "CASH_LOW": "cash in hand would go below zero on some day"
       },
       "mapsTitle": "Posting from fees and donations",
       "mapsHint": "Where the fees' and the donations' money goes in the books. A change applies to money posted from then on; a posted voucher never changes.",
@@ -379,7 +384,8 @@
         "CARD": "Card",
         "OTHER_ONLINE": "Other online",
         "BANK": "Bank",
-        "OTHER": "Other"
+        "OTHER": "Other",
+        "GATEWAY": "Paid online (gateway)"
       },
       "fines": "Late fines",
       "feeHeads": "Fee heads",
@@ -391,7 +397,9 @@
       "notLinked": "Not linked yet: at its first posting it gets a fund of its own name, or choose one now (a restricted fund for a restricted one).",
       "chooseFund": "Choose a fund",
       "link": "Link",
-      "saved": "Saved"
+      "saved": "Saved",
+      "preStartVoids": "Voids of money from before the books' start, posted from today's maps:",
+      "preStartVoid": "{source} of {original} · voided {day} · {amount}"
     }
   }
 }

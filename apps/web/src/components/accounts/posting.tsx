@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   POSTING_METHODS,
   formatDate,
+  originalSource as originalSourceOf,
   formatTaka,
   type AccountView,
   type AccountsSetup,
@@ -23,17 +24,19 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useAccountLabel, useAccountsError, useAccountsRoles, useName } from './kit';
+import { accountKeys, useAccountLabel, useAccountsError, useAccountsRoles, useName } from './kit';
 
-const statusKey = (tenant: string | undefined) => ['accounts', 'postings', tenant] as const;
 const mapsKey = (tenant: string | undefined) => ['accounts', 'posting-maps', tenant] as const;
 
 /**
  * What of the fees' and the donations' money is not in the books yet (build program item 3b):
  * events waiting for a run, and held ones with the reason; "Post now" runs it. Shown above the
- * overview and every report, and on paper as a note (the report says when money waits).
+ * overview and every report, and on paper as a note (the report says when money waits). On the
+ * overview and a report (`fromReport`) it shows the status that came with the page's own answer
+ * (posted first), never a read of its own that could be older; then a note of the last 30 days'
+ * voids of money from before the books' start (posted from today's maps; on screen only).
  */
-export function PostingBanner() {
+export function PostingBanner({ fromReport = false }: { fromReport?: boolean }) {
   const t = useTranslations('accounts.posting');
   const locale = useLocale() as Locale;
   const { client, session } = useAuth();
@@ -41,8 +44,9 @@ export function PostingBanner() {
   const describe = useAccountsError();
   const queryClient = useQueryClient();
   const status = useQuery({
-    queryKey: statusKey(session?.tenant?.id),
+    queryKey: accountKeys.postings(session?.tenant?.id),
     queryFn: () => client.api<PostingStatusView>('/accounts/postings'),
+    enabled: !fromReport,
   });
   const sync = useMutation({
     mutationFn: () => client.api<PostingRunView>('/accounts/postings/sync', { method: 'POST' }),
@@ -53,42 +57,68 @@ export function PostingBanner() {
     onError: (error) => toast.error(describe(error)),
   });
   const s = status.data;
-  if (!s || (s.waiting === 0 && s.heldCount === 0)) return null;
-  return (
-    <div
-      role="status"
-      className="border-warning/40 bg-warning-soft rounded-card flex flex-col gap-2 border px-4 py-3 text-sm print:border-0 print:bg-transparent print:px-0"
-      data-testid="posting-banner"
-    >
-      {s.waiting > 0 && <p className="font-medium">{t('waiting', { count: s.waiting })}</p>}
-      {s.heldCount > 0 && <p className="font-medium">{t('held', { count: s.heldCount })}</p>}
-      {s.held.length > 0 && (
-        <ul className="flex flex-col gap-1" data-testid="posting-held">
-          {s.held.map((h) => (
-            <li key={h.sourceKey}>
-              {t(`sources.${h.source}`)} · {formatDate(h.eventDay, locale)} ·{' '}
-              {formatTaka(h.amountPaisa, locale)} — {t(`reasons.${h.reason}`)}
+  if (!s) return null;
+  const preStart = s.preStartVoids ?? [];
+  const note =
+    preStart.length > 0 ? (
+      <div
+        className="text-muted-foreground flex flex-col gap-1 text-sm print:hidden"
+        data-testid="posting-pre-start"
+      >
+        <p>{t('preStartVoids')}</p>
+        <ul className="flex flex-col gap-0.5">
+          {preStart.map((v) => (
+            <li key={v.sourceKey}>
+              {t('preStartVoid', {
+                source: t(`sources.${originalSourceOf(v.source)}`),
+                original: formatDate(v.originalDay, locale),
+                day: formatDate(v.eventDay, locale),
+                amount: formatTaka(v.amountPaisa, locale),
+              })}
             </li>
           ))}
         </ul>
-      )}
-      <div className="flex flex-wrap items-center gap-3 print:hidden">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={sync.isPending}
-          onClick={() => sync.mutate()}
-          data-testid="posting-sync"
-        >
-          {sync.isPending ? t('posting') : t('postNow')}
-        </Button>
-        {manages && s.held.some((h) => h.reason === 'MAPPING') && (
-          <Link href="/accounts/setup#accounts-posting" className="underline">
-            {t('toMaps')}
-          </Link>
-        )}
       </div>
-    </div>
+    ) : null;
+  if (s.waiting === 0 && s.heldCount === 0) return note;
+  return (
+    <>
+      <div
+        role="status"
+        className="border-warning/40 bg-warning-soft rounded-card flex flex-col gap-2 border px-4 py-3 text-sm print:border-0 print:bg-transparent print:px-0"
+        data-testid="posting-banner"
+      >
+        {s.waiting > 0 && <p className="font-medium">{t('waiting', { count: s.waiting })}</p>}
+        {s.heldCount > 0 && <p className="font-medium">{t('held', { count: s.heldCount })}</p>}
+        {s.held.length > 0 && (
+          <ul className="flex flex-col gap-1" data-testid="posting-held">
+            {s.held.map((h) => (
+              <li key={h.sourceKey}>
+                {t(`sources.${h.source}`)} · {formatDate(h.eventDay, locale)} ·{' '}
+                {formatTaka(h.amountPaisa, locale)} — {t(`reasons.${h.reason}`)}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-center gap-3 print:hidden">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={sync.isPending}
+            onClick={() => sync.mutate()}
+            data-testid="posting-sync"
+          >
+            {sync.isPending ? t('posting') : t('postNow')}
+          </Button>
+          {manages && s.held.some((h) => h.reason === 'MAPPING') && (
+            <Link href="/accounts/setup#accounts-posting" className="underline">
+              {t('toMaps')}
+            </Link>
+          )}
+        </div>
+      </div>
+      {note}
+    </>
   );
 }
 

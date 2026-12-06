@@ -1,6 +1,7 @@
 'use client';
 
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { PostingStatusView } from '@jantrik/shared';
 import { formatTaka } from '@jantrik/shared';
 import { DownloadIcon, PrinterIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
@@ -11,15 +12,21 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { accountKeys, downloadCsv, useAccountsError } from './kit';
+import { accountKeys, downloadCsv, keepPostingStatus, useAccountsError } from './kit';
 import { PostingBanner } from './posting';
 
-/** A report from the API, kept on screen while the next period loads. */
-export function useReport<T>(name: string, path: string, enabled: boolean) {
+/** A report from the API, kept on screen while the next period loads (its posting status kept). */
+export function useReport<T extends { posting?: PostingStatusView }>(
+  name: string,
+  path: string,
+  enabled: boolean,
+) {
   const { client, session } = useAuth();
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: accountKeys.report(session?.tenant?.id, name, path),
-    queryFn: () => client.api<T>(path),
+    queryFn: async () =>
+      keepPostingStatus(queryClient, session?.tenant?.id, await client.api<T>(path)),
     enabled,
     placeholderData: keepPreviousData,
   });
@@ -94,7 +101,7 @@ export function ReportHeader({
         {children}
       </div>
       {/* 3b: the fees' and donations' money not in the books yet (on paper too). */}
-      <PostingBanner />
+      <PostingBanner fromReport />
     </>
   );
 }
