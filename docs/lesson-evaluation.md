@@ -6,7 +6,7 @@ API: [`apps/api/src/lesson-eval`](../apps/api/src/lesson-eval). Web:
 [`apps/web/src/components/lesson-eval`](../apps/web/src/components/lesson-eval) and
 [`apps/web/src/lib/lesson-eval`](../apps/web/src/lib/lesson-eval). Rules:
 [`packages/shared/src/lesson-eval.ts`](../packages/shared/src/lesson-eval.ts). Tables and RLS:
-[database.md](database.md) → "Daily lesson evaluation". Decisions DL-1 to DL-15 in
+[database.md](database.md) → "Daily lesson evaluation". Decisions DL-1 to DL-18 in
 [decisions-pending.md](decisions-pending.md), decided alone (6 Dec 2026), for the owner to confirm.
 
 The owner's words: "Daily lesson evaluation: month grid per class/subject/book,
@@ -21,7 +21,9 @@ guardian view."
 - **The words are the institute's** (DL-3): label keys `lesson_mark_good`, `…_average`, `…_weak`,
   `…_absent` (ভালো, মোটামুটি, দুর্বল, অনুপস্থিত; Good, Average, Weak, Absent), their short forms
   `…_short` for the grid and the print (ভা, মো, দু, অ; G, Av, W, Ab; at most 4 letters), and `book`
-  (বই / Book). Renamed on setup → labels, which lists them only while the module is on. The words
+  (বই / Book). Renamed on setup → labels, which lists them only while the module is on. **Each mark
+  keeps a word and a short form of its own** (compared with the words in force, spaces, case and
+  Unicode form ignored; 422 `LABELS_NOT_DISTINCT` from the API, the screen says it first). The words
   carry into the sheet, the print and the guardian's pages. Fallbacks: the institute's own row, the
   type's template label (every type has them, upserted on deploy), the code's default in shared
   (`LESSON_MARK_LABELS`), the screen's word. **Never colour alone:** a cell shows the short form,
@@ -29,10 +31,12 @@ guardian view."
 - **Books** (`subject_books`, DL-2): a subject's books, managed on setup → books (OWNER/ADMIN,
   while the module is on): a Bangla name (1–80, unique within the subject), optional English and
   Arabic names (the Arabic-name rule of the classes), an order, active or not. **Never deleted**,
-  deactivated. **A subject with active books is marked per book** (the sheet asks for one,
-  422 `BOOK_REQUIRED` without); otherwise the whole subject is marked (no book). Marks given before
-  a subject had books stay under "no book"; the pickers offer active books only, and a deactivated
-  book's or subject's sheet opens read only (by its link).
+  deactivated. **A subject with active books is marked per book** (a save without one: 422
+  `BOOK_REQUIRED`); otherwise the whole subject is marked (no book). **Marks given before a subject
+  had books** stay under "no book": that sheet still opens and prints, read only (`readOnly:
+'BOOK_REQUIRED'`), and the pickers offer it as "বই ছাড়া (আগের)" while the section has such marks
+  (`unbookedMarks`). The pickers offer active subjects and books; a link to a deactivated one opens
+  its sheet read only (named "(বন্ধ)" in the picker), never another book.
 - **One live row per student, subject, book-or-none and day** (two partial unique indexes). A clear
   keeps the row with no mark, so its version goes on and a stale phone still meets a conflict.
   Every save records who (`updated_by_id`) and when, and is audited (`lesson_evaluation`: CREATE,
@@ -52,8 +56,10 @@ guardian view."
 - **Whom:** the section's students on its register in the month, by roll; a study group's subject
   only that group's students, an optional subject only those who chose it (DL-7). A student not in
   the section that day: 422 `NOT_IN_SECTION`.
-- **Inactive:** a deactivated subject or book is read only (422 `SUBJECT_INACTIVE` /
-  `BOOK_INACTIVE` on a save; the sheet's `writable` is null).
+- **Read only** (the sheet's `readOnly` says why, its `writable` is null; a save gets 422 with the
+  same code): a deactivated section (`SECTION_INACTIVE`; the pickers list active sections only),
+  subject (`SUBJECT_INACTIVE`) or book (`BOOK_INACTIVE`), and the "no book" sheet of a subject
+  with active books (`BOOK_REQUIRED`).
 
 ## Saving: idempotent, with conflicts (as Hifz)
 
@@ -64,7 +70,9 @@ submissionId, baseVersion }`:
 - A stale `baseVersion`, or a first save meeting a row saved meanwhile, gets 409
   `VERSION_CONFLICT` with the current entry; a `baseVersion` for a day with no row gets it with
   `entry: null`. The insert is `ON CONFLICT DO NOTHING` and the row is locked `FOR NO KEY UPDATE`
-  before a change, so two saves never make a 500.
+  before a change, so two saves never make a 500. A first save meeting another transaction's
+  insert of the same day waits for it, then answers from that row (409, or `replayed` when it was a
+  copy of this very request); the e2e tests hold such an insert open to prove it.
 - The same mark again changes only the submission id (no version, no audit).
 - Clearing a day never marked saves nothing and answers `entry: null` (DL-6).
 
@@ -75,9 +83,13 @@ ids, dates and marks only, removed after 7 days) and sent at once, one request p
 409 `BUSY` keeps it and sends it again every 15 s and when the phone is back online; a sheet opened
 with marks kept from before sends them. A conflict with the same mark settles silently, as does
 one that is this phone's own earlier save whose answer was lost; another asks **keep mine** (sent
-again from their version) or **keep theirs**. A refused change shows its reason until dropped.
-The sheet screen links any other sheet with marks waiting, the page warns before closing with
-unsent marks, and the "can't reach the server" screen counts them.
+again from their version) or **keep theirs**. A refused change shows its reason until dropped, and
+so does a mark kept for a student or day no longer on the sheet (moved or left: never sent). A
+confirmed answer removes from the phone only the very change it confirmed, and a sheet the screen
+has left changes nothing more (an answer arriving later never writes its older mark over a newer
+one, from this sheet opened again or another tab, and never sends again). The sheet screen links
+any other sheet with marks waiting, the page warns before closing with unsent marks, and the
+"can't reach the server" screen counts them.
 
 ## Routes (module LESSON_EVAL on every one)
 
@@ -91,7 +103,7 @@ unsent marks, and the "can't reach the server" screen counts them.
 | `GET /me/children/:id/lesson-eval?month=`                 | GUARDIAN of that child (404 otherwise) |
 
 The sheet carries the month's dates, today, the year, the days this person may mark (`writable`),
-the students, the month's rows (cleared ones too), each student's year totals for that subject or
+why it is read only (`readOnly`), the students (rolls shown as ASCII digits, as everywhere), the month's rows (cleared ones too), each student's year totals for that subject or
 book, the class teacher's name and the institute's names and head title (for the print). The
 guardian's report covers the current year (DL-15): the month's marks per subject and book with any
 mark this year, their month and year totals, and the totals over every subject.

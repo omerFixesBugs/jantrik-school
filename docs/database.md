@@ -1430,8 +1430,13 @@ book_id)` → `subject_books (tenant_id, subject_id, id)`, so a book is of that 
     checked when NULL). **One row per key:** partial unique `lesson_evaluations_one_per_subject`
     `(tenant_id, student_id, subject_id, eval_date) WHERE book_id IS NULL` and
     `lesson_evaluations_one_per_book` `(tenant_id, student_id, book_id, eval_date) WHERE book_id IS
-NOT NULL`. Indexes `(tenant_id, section_id, subject_id, eval_date)` (the sheet) and
-    `(tenant_id, student_id, eval_date)` (the guardian). CHECK `lesson_evaluations_version`
+NOT NULL`; a sheet (its students, the subject or book, the month) reads through them.
+    Indexes `(tenant_id, section_id, subject_id, book_id, eval_date)` (the pickers' "no book
+    (earlier)" probe, an index-only lookup; the section's key) and `(tenant_id, student_id,
+eval_date)` (the guardian). No `(tenant_id, subject_id)` index: the subject's key check on a
+    subject delete (only an unused one is deleted) reads the section index's tenant prefix,
+    ~25 ms for a big madrasa's year of 1.8M marks (measured on a copy, as the migration notes).
+    CHECK `lesson_evaluations_version`
     (≥ 1). Grants `SELECT, INSERT` and `UPDATE (mark, version, last_submission_id, updated_by_id,
 updated_at)`: its student, section, subject, book and day never change; **no DELETE** (a clear
     keeps the row with `mark` NULL). The API locks a row `FOR NO KEY UPDATE` before a change.

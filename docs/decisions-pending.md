@@ -4203,14 +4203,18 @@ to confirm**; the owner decided only what the quoted request says.
 - **DL-2. Books are a tenant table, `subject_books`,** under a subject: a Bangla name (1–80, unique
   within the subject), optional English and Arabic names (the classes' Arabic-name rule), an order,
   active or not; never deleted (no DELETE grant), deactivated. A subject with active books is
-  marked per book (`BOOK_REQUIRED` without one); without, the whole subject is. Marks given before a
-  subject had books stay under "no book" and are not moved. The pickers offer active books only;
-  an inactive book's or subject's sheet opens read only by its link.
+  marked per book (a save without one: `BOOK_REQUIRED`); without, the whole subject is. Marks given
+  before a subject had books stay under "no book" and are not moved: that sheet opens and prints
+  read only, offered in the pickers as "no book (earlier)" while the section has such marks
+  (review round 1). The pickers offer active subjects and books; a link to an inactive one opens
+  its sheet read only (review round 1: it no longer falls back to another book).
 - **DL-3. The words are label keys:** `lesson_mark_good`, `…_average`, `…_weak`, `…_absent` (ভালো,
   মোটামুটি, দুর্বল, অনুপস্থিত; Good, Average, Weak, Absent), short forms `…_short` (ভা, মো, দু, অ;
   G, Av, W, Ab) of **at most 4 letters** (the grid's cells and the print), and `book` (বই / Book),
   the same for every institute type (a madrasa may rename বই to কিতাব). The labels screen lists them
-  only while the module is on and refuses a longer short form; the API refuses it too.
+  only while the module is on and refuses a longer short form; the API refuses it too. Review
+  round 1: each mark keeps a word and a short form of its own (two marks with one word: 422
+  `LABELS_NOT_DISTINCT`), so colour is never the only difference.
 - **DL-4. Who marks:** the section's teachers (`section_teachers`, every subject of the section,
   as attendance) and the subject's teachers of that section (`section_subject_teachers`, their
   subject only); OWNER and ADMIN every section. ACCOUNTANT and STAFF do not.
@@ -4248,3 +4252,14 @@ to confirm**; the owner decided only what the quoted request says.
   per subject and book with any mark this year, each marked day, the month's and the year's totals,
   and the totals over every subject; the child's card shows this month's totals. A child with no
   section this year and no marks gets no line.
+- **DL-16. A deactivated section is read only** (review round 1): the pickers list active sections
+  only; a link opens its sheet read only and a save gets 422 `SECTION_INACTIVE`. Its marks stay
+  (and the guardian's view and the export keep them).
+- **DL-17. Marks kept on a phone for a student or day no longer on the sheet** (moved to another
+  section or left before the month) are never sent and are listed with the sheet's problems until
+  dropped (review round 1); the "can't reach the server" count includes them.
+- **DL-18. Indexes, measured** (review round 1, on a copy with 1.8M marks: a big madrasa's year):
+  the sheet reads through the two one-per-key indexes (~1 ms a month); the section index carries
+  `book_id` for the "no book (earlier)" probe (0.7 ms for 60 section-subject pairs, 111 ms
+  without); no `(tenant_id, subject_id)` index, since the subject's key check on deleting an unused
+  subject reads the section index's tenant prefix (~25 ms for that year).
