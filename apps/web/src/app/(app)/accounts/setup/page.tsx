@@ -405,11 +405,26 @@ function Chart({ setup }: { setup: AccountsSetup }) {
         <span className={a.isActive ? '' : 'text-muted-foreground line-through'}>
           <span className="font-mono text-sm">{a.code}</span> · {name(a)}
           {a.book ? ` · ${t(`book.${a.book}`)}` : ''}
+          {a.allowOverdraft ? ` · ${t('overdraft')}` : ''}
         </span>
         <span className="flex flex-wrap gap-1">
           <Button size="sm" variant="ghost" onClick={() => setEditing(a.id)}>
             {t('rename')}
           </Button>
+          {a.book === 'BANK' && a.isActive && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="account-overdraft"
+              onClick={() =>
+                void write(`/accounts/chart/${a.id}`, 'PATCH', {
+                  allowOverdraft: !a.allowOverdraft,
+                })
+              }
+            >
+              {a.allowOverdraft ? t('stopOverdraft') : t('allowOverdraft')}
+            </Button>
+          )}
           {a.systemKey !== 'OPENING_BALANCE' && a.systemKey !== 'FUND_TRANSFERS' && (
             <Button
               size="sm"

@@ -4315,8 +4315,8 @@ only what the quoted request says.
   safer choice): from the books' start to yesterday, removable by the owner. On or before it
   nothing is entered or voided and the opening balances do not change.
 - **AC-8. Voids:** OWNER and ADMIN, once, with a reason; a void voucher stays listed (marked) and
-  counts in no total. A void that would take a fund or cash in hand below zero on any day is
-  refused, and so is a void of a voucher with a line on a closed fund or account (AC-28, AC-29).
+  counts in no total. A void that would take a fund, or a cash or bank account (AC-27), below
+  zero on any day is refused, and so is a void of a voucher with a line on a closed fund or account (AC-28, AC-29).
   A voucher posted from fees or donations is never voided in the books (its source's
   void posts the reversal, 3b).
 - **AC-9. Roles:** OWNER, ADMIN and ACCOUNTANT read everything and enter vouchers and fund
@@ -4412,18 +4412,27 @@ only what the quoted request says.
 
 The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
 
-- **AC-27. Cash in hand is never below zero; a bank account may be overdrawn.** Each cash account
-  (book `CASH`) is checked on every day from a write's date on, whatever the funds (409
-  `CASH_BELOW_ZERO`, naming the account): a cashbox cannot hold less than nothing. A bank or
-  mobile money account is not checked on its own (an overdraft facility exists; the fund's money
-  still may not go below zero). The safer choice for money in a drawer, the looser one for a bank,
-  which says no itself.
-- **AC-28. Every day, not only today.** No fund and no cash account is below zero at the end of any
-  day from the write's date on: a back-dated payment and the void of an older receipt are checked
-  against the days between (409 with the lowest money and its day). The same functions
-  (`account_fund_low`, `account_cash_low`) in the database's commit check and in the API.
-- **AC-29. Closing and voiding:** a fund closes only when its money is 0 and a cash or bank account
-  only when its balance is 0 (both in the database); a voucher with a line on a closed fund or
+- **AC-27. No cash or bank account below zero, unless a bank account is allowed an overdraft**
+  (rewritten in review round 2 of #78; decided alone (6 Dec 2026), for the owner to confirm).
+  Every account with a book (cash, bank, mobile money) is checked on every day from a write's
+  date on, whatever the funds (409 `BOOK_BELOW_ZERO`, naming the account; the database's
+  `ACCOUNT_BOOK_BELOW_ZERO`): a cashbox cannot hold less than nothing, and a bKash number at 0
+  cannot pay 2 000. A per-account flag `allow_overdraft` (default off for every account, the bank
+  included) lets a bank account go below zero: only on a bank book (`accounts_overdraft_bank`;
+  cash in hand never), set only by the owner or an admin in setup (audited), and taken back only
+  while the account is at zero or more on every day (409 `ACCOUNT_OVERDRAWN`). The safe default:
+  an entry error shows up instead of a negative book; an institute with a real overdraft turns it
+  on for that account. The fund's money never goes below zero either way.
+- **AC-28. Every day, not only today.** No fund and no cash or bank account (AC-27) is below zero
+  at the end of any day from the write's date on: a back-dated payment and the void of an older
+  receipt are checked against the days between (409 with the lowest money and its day). The same
+  functions (`account_fund_low`, `account_book_low`) in the database's commit check and in the
+  API. The commit check runs them once per voucher (a void's check and its last line's), not once
+  per line: each reads a fund's or an account's whole history (review round 2 of #78).
+- **AC-29. Closing and voiding:** a fund closes only when its money is 0, and an asset, liability or
+  equity account only when its balance is 0 (both in the database; review round 2: a payable
+  holding 5 000 was closable, and its vouchers then could not be voided); income and expense
+  accounts close with a balance (their vouchers wait for a reopen to be voided); a voucher with a line on a closed fund or
   account is not voided (409 `VOID_CLOSED`: open it first), so a void never brings money back
   into a closed fund; the line and void checks read the fund and account `FOR SHARE`, so a close
   and a line wait for each other. The opening journal is dated the books' start (the database).
@@ -4438,9 +4447,12 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   most (a unique key). Only such a reversal may move money out of a restricted fund (the mirror of
   a transfer into it). Moved into 3a from 3b's migration (#80's round 1).
 - **AC-32. One lock order:** the request's advisory lock, the funds the write touches (id order),
-  the accounts (id order), then the voucher counter; a row the write lowers is written, the others
-  read `FOR SHARE`. The API takes these before the counter, the database's commit check the same,
-  so a void, an opening replaced and a voucher never wait on each other in a circle.
+  the accounts (id order), the voucher counter, the voucher's row (inserted, or updated by a
+  void), then the settings row `FOR SHARE` (the insert and void guards read the start and the lock
+  date); a fund or account the write lowers is written, the others read `FOR SHARE`. The API
+  takes the fund and account locks before the counter, the database's commit check the same, so
+  a void, an opening replaced and a voucher never wait on each other in a circle. A second click
+  on void waits at those locks for the first and is then told `ALREADY_VOID` (review round 2).
 
 #### 3b review round 1 (#80)
 

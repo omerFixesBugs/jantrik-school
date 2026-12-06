@@ -102,13 +102,13 @@ export function heldReason(error: unknown): HeldReason {
     const code = (error.getResponse() as { code?: string }).code;
     if (code === 'LOCKED') return 'LOCKED';
     if (code === 'FUND_BALANCE_LOW') return 'FUND_BALANCE_LOW';
-    if (code === 'CASH_BELOW_ZERO') return 'CASH_LOW';
+    if (code === 'BOOK_BELOW_ZERO') return 'CASH_LOW';
     if (code && MAPPING_CODES.has(code)) return 'MAPPING';
     return 'ERROR';
   }
   const message = error instanceof Error ? error.message : '';
   if (message.includes('ACCOUNT_FUND_BALANCE_LOW')) return 'FUND_BALANCE_LOW';
-  if (message.includes('ACCOUNT_CASH_BELOW_ZERO')) return 'CASH_LOW';
+  if (message.includes('ACCOUNT_BOOK_BELOW_ZERO')) return 'CASH_LOW';
   if (message.includes('VOUCHER_LOCKED')) return 'LOCKED';
   return 'ERROR';
 }
