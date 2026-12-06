@@ -7,11 +7,10 @@ import {
   type MeContext,
   type SetupAcademicYear,
 } from '@jantrik/shared';
-import { useLocale, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { TextField, ToggleField, useFieldErrors } from '@/components/form-kit';
 import { FormDialog, useSetupMutation } from '@/components/setup/setup-kit';
-import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useLabel, useMeContext } from '@/lib/hooks';
 
@@ -21,24 +20,27 @@ type Proposal = { name: string; startDate: string; endDate: string; hijri: boole
 
 /**
  * What a new year starts with. An institute whose years follow the Hijri calendar (setup →
- * calendar, build program item 1) gets 1 Shawwal to the last day of Shaban by its own day: after
- * `from` the next such year, else the one in progress (in Ramadan the coming one). Otherwise, or
- * outside the Hijri table, the next year by the Gregorian calendar, or nothing.
+ * calendar, build program item 1) gets 1 Shawwal to the last day of Shaban by its own day: the
+ * next such year after `from` (or, adding a year, after the latest one, so the year already there
+ * is not proposed again), else the one in progress (in Ramadan the coming one). Named in ASCII
+ * digits and the institute's era word, as stored (QS-7). Otherwise, or outside the Hijri table,
+ * the next year by the Gregorian calendar after `from`, or nothing.
  */
 function proposeYear(
   from: SetupAcademicYear | undefined,
+  latest: SetupAcademicYear | undefined,
   context: MeContext | undefined,
-  locale: Locale,
 ): Proposal {
   const calendar = context?.calendar;
-  if (calendar?.academicYearCalendar === 'HIJRI') {
+  if (context && calendar?.academicYearCalendar === 'HIJRI') {
+    const after = from ?? latest;
     const hijri = proposeHijriYear(
-      from ? { after: from } : { today: context!.today },
+      after ? { after } : { today: context.today },
       calendar.hijriAdjustDays,
     );
     if (hijri) {
       return {
-        name: hijriAcademicYearName(hijri.hijriYear, locale),
+        name: hijriAcademicYearName(hijri.hijriYear, context.tenant.defaultLocale),
         startDate: hijri.startDate,
         endDate: hijri.endDate,
         hijri: true,
@@ -52,24 +54,26 @@ function proposeYear(
 
 /**
  * Add or edit an academic year; with `from`, the next year after it (its sections can be copied).
+ * `latest` (adding a year): the institute's latest year, which a Hijri proposal follows.
  * Used by the setup page and the setup wizard.
  */
 export function YearDialog({
   year,
   from,
+  latest,
   onClose,
 }: {
   year: SetupAcademicYear | null;
   from?: SetupAcademicYear;
+  latest?: SetupAcademicYear;
   onClose: () => void;
 }) {
   const t = useTranslations('setup');
-  const locale = useLocale() as Locale;
   const label = useLabel();
   const fieldErrors = useFieldErrors();
   const { client } = useAuth();
   const { data: context } = useMeContext();
-  const proposal = proposeYear(from, context, locale);
+  const proposal = proposeYear(from, latest, context);
   const initial = year ?? proposal;
   const hijriProposal = !year && proposal.hijri;
   const [name, setName] = useState(initial.name);

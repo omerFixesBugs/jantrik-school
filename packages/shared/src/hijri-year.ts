@@ -7,7 +7,7 @@
  * otherwise, and every stored date stays Gregorian.
  */
 import { addDays, type IsoDate } from './dates.js';
-import { formatYear, type UiLocale } from './format.js';
+import type { UiLocale } from './format.js';
 import { HIJRI_ERA, gregorianOfHijri, hijriDate } from './hijri.js';
 
 /** How an institute's new academic years are proposed (setup → calendar). */
@@ -81,7 +81,11 @@ export function proposeHijriYear(
   return best ? hijriAcademicYear(best.year, adjustDays) : null;
 }
 
-/** The proposed name: "১৪৪৭–১৪৪৮ হিজরি" / "1447–1448 AH" (Bangla digits in bn, as every year). */
-export function hijriAcademicYearName(hijriYear: number, locale: UiLocale): string {
-  return `${formatYear(hijriYear, locale)}–${formatYear(hijriYear + 1, locale)} ${HIJRI_ERA[locale]}`;
+/**
+ * The proposed name, stored as every year's name is: ASCII digits whatever the screen (a screen in
+ * Bangla shows them in Bangla digits), and the era in the institute's own language, so a year has
+ * one name: "1447–1448 হিজরি" (bn) / "1447–1448 AH" (en) (QS-7).
+ */
+export function hijriAcademicYearName(hijriYear: number, instituteLocale: UiLocale): string {
+  return `${hijriYear}–${hijriYear + 1} ${HIJRI_ERA[instituteLocale]}`;
 }

@@ -72,7 +72,7 @@ each new madrasa like any other type.
 Build program item 1 (the owner: "Hifz, Nazera, Nurani/Maktab and Kitab as departments/jamats
 (real classes), the Hifz tracker attached to the Hifz jamat"; a Qawmi teacher had said that
 "Hifz" shown in place of the class was wrong). Plan:
-[plans/qawmi-structure.md](plans/qawmi-structure.md); decisions QS-1 to QS-16 in
+[plans/qawmi-structure.md](plans/qawmi-structure.md); decisions QS-1 to QS-17 in
 [decisions-pending.md](decisions-pending.md).
 
 - **Generic:** `departments` is a tenant table any institute can use (a school may group its
@@ -86,6 +86,10 @@ Build program item 1 (the owner: "Hifz, Nazera, Nurani/Maktab and Kitab as depar
   was deactivated since); the class list is grouped under the departments, in their order, once a
   class has one, with the classes without one last. OWNER and ADMIN write; the staff roles read
   (`GET /setup/departments`), guardians and students do not.
+- **Promotion** (QS-17, [promotion.md](promotion.md) → Departments): the new-year wizard's default
+  next class stays within the class's department (class 5 → Mizan); at a department's last class
+  (Nurani 2nd, the Nazera and Hifz jamaats) the students stay until the office picks where each
+  goes; Dawrah, the last class of all, graduates as before.
 - **Students:** the list takes a department filter (`?dept=`, the API's `departmentId`), shown
   when the institute has departments; it narrows the classes offered.
 - **Hifz:** the Hifz tracker follows `tracks_hifz` on a class level, as before

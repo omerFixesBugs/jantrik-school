@@ -175,6 +175,10 @@ function Run() {
   const activeClasses = (classes.data ?? [])
     .filter((c) => c.isActive)
     .sort((a, b) => a.sortOrder - b.sortOrder);
+  // No next class, yet classes above it: the last class of its department (QS-17). Its students
+  // stay in it by default; the office picks where those moving on go.
+  const departmentEnd =
+    !data.nextClassLevel && activeClasses.some((c) => c.sortOrder > data.classLevel.sortOrder);
   const sectionsOf = (classLevelId: string | null) =>
     (sections.data ?? []).filter((s) => s.isActive && s.classLevelId === classLevelId);
   const change = (r: PromotionRowView, patch: Partial<Edit>) =>
@@ -194,8 +198,12 @@ function Run() {
         // The old year's last day unless a date was already chosen (review NIT 2).
         leftOn: current(r).leftOn ?? data.fromYear.endDate,
       });
+    // Promoted with no next class: the class already picked for the row, else none to pick.
+    const picked = current(r).targetClassLevelId;
     const target =
-      decision === 'REPEAT' ? data.classLevel.id : (data.nextClassLevel?.id ?? data.classLevel.id);
+      decision === 'REPEAT'
+        ? data.classLevel.id
+        : (data.nextClassLevel?.id ?? (picked !== data.classLevel.id ? picked : null));
     const sameName = sectionsOf(target).find((s) => s.name === r.fromSection?.name);
     change(r, {
       decision,
@@ -285,6 +293,15 @@ function Run() {
           )
         }
       >
+        {editable && departmentEnd && (
+          <p className="text-muted-foreground text-sm" data-testid="run-department-end">
+            {t('departmentEnd', {
+              classLevel: label('class_level', 'Class', { inText: true }),
+              department: label('department', 'Department', { inText: true }),
+              promote: t('decisions.PROMOTE'),
+            })}
+          </p>
+        )}
         <div className="flex flex-wrap items-end gap-3">
           <SelectField
             id="run-filter"
@@ -448,7 +465,14 @@ function Run() {
                           label={t('targetClass')}
                           value={e.targetClassLevelId ?? ''}
                           onChange={(v) =>
-                            change(r, { targetClassLevelId: v, targetSectionId: null })
+                            change(r, { targetClassLevelId: v || null, targetSectionId: null })
+                          }
+                          placeholder={
+                            e.targetClassLevelId
+                              ? undefined
+                              : t('pickClass', {
+                                  classLevel: label('class_level', 'Class', { inText: true }),
+                                })
                           }
                           options={activeClasses.map((c) => ({
                             value: c.id,

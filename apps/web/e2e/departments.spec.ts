@@ -1,4 +1,5 @@
 import {
+  formatDateInput,
   hijriAcademicYearName,
   proposeHijriYear,
   type CalendarSettings,
@@ -115,12 +116,14 @@ test('a department, a jamaat placed in it, and the next year by the Hijri calend
   await page.goto('/setup');
   await page.getByTestId('next-year').click();
   const year = page.getByTestId('year-dialog');
+  // Stored as every year's name: ASCII digits, the institute's era word (QS-7).
   await expect(year.locator('#year-name')).toHaveValue(
     hijriAcademicYearName(expected.hijriYear, 'bn'),
   );
-  await expect(year.locator('#year-name')).toHaveValue(/^[০-৯]{4}–[০-৯]{4} হিজরি$/);
-  await expect(year.locator('#year-start')).toHaveValue(expected.startDate);
-  await expect(year.locator('#year-end')).toHaveValue(expected.endDate);
+  await expect(year.locator('#year-name')).toHaveValue(/^\d{4}–\d{4} হিজরি$/);
+  // The date fields show the day as typed in Bangla (dd/mm/yyyy).
+  await expect(year.locator('#year-start')).toHaveValue(formatDateInput(expected.startDate, 'bn'));
+  await expect(year.locator('#year-end')).toHaveValue(formatDateInput(expected.endDate, 'bn'));
   await expect(year).toContainText('১ শাওয়াল থেকে শাবানের শেষ দিন');
   await expectClean(page, 'next Hijri year 390');
   await year.getByRole('button', { name: 'বাতিল', exact: true }).click();

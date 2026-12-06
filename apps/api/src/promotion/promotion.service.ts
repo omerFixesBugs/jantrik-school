@@ -5,6 +5,7 @@ import type { Queue } from 'bullmq';
 import {
   dateFromDb,
   dateToDb,
+  isTopClassLevel,
   nextClassLevel,
   type CreatePromotionRunInput,
   type LeaveStatus,
@@ -199,7 +200,14 @@ export class PromotionService {
     });
     const counts = await this.counts([id]);
     const classes = await tx.classLevel.findMany({
-      select: { id: true, nameBn: true, nameEn: true, sortOrder: true, isActive: true },
+      select: {
+        id: true,
+        nameBn: true,
+        nameEn: true,
+        sortOrder: true,
+        isActive: true,
+        departmentId: true,
+      },
     });
     const next = nextClassLevel(classes, run.classLevelId);
     return {
@@ -423,9 +431,13 @@ export class PromotionService {
       ).map((r) => r.studentId),
     );
     const classes = await tx.classLevel.findMany({
-      select: { id: true, sortOrder: true, isActive: true },
+      select: { id: true, sortOrder: true, isActive: true, departmentId: true },
     });
+    // Within the class's department, if it has one (QS-17). With no next class: the top class
+    // graduates; a department's last class (a Hifz jamaat, the end of Nurani) stays where it is
+    // until the office picks where each student goes.
     const next = nextClassLevel(classes, opts.classLevelId);
+    const top = isTopClassLevel(classes, opts.classLevelId);
     const targets = [opts.classLevelId, ...(next ? [next.id] : [])];
     const toSections = await tx.section.findMany({
       where: { academicYearId: opts.toYearId, isActive: true, classLevelId: { in: targets } },
@@ -448,7 +460,7 @@ export class PromotionService {
           meritPosition: result?.classPosition ?? null,
         };
         const failed = result !== null && !result.passed;
-        if (!next && !failed) {
+        if (!next && !failed && top) {
           return {
             ...base,
             decision: 'LEAVE',
@@ -459,13 +471,13 @@ export class PromotionService {
             leftOn: opts.fromYear.endDate,
           };
         }
-        const target = failed ? opts.classLevelId : next!.id;
+        const target = failed || !next ? opts.classLevelId : next.id;
         const section = toSections.find(
           (s) => s.classLevelId === target && e.section !== null && s.name === e.section.name,
         );
         return {
           ...base,
-          decision: failed ? 'REPEAT' : 'PROMOTE',
+          decision: failed || !next ? 'REPEAT' : 'PROMOTE',
           targetClassLevelId: target,
           targetSectionId: section?.id ?? null,
           targetStudyGroupId: e.studyGroupId && e.studyGroup?.isActive ? e.studyGroupId : null,

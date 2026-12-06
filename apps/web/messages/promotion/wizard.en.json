@@ -103,6 +103,8 @@
       "LEAVE": "Leaves"
     },
     "targetClass": "To",
+    "pickClass": "Choose a {classLevel}",
+    "departmentEnd": "No {classLevel} follows this one in its {department}, so everyone stays in it for now. For those moving to another {department}, choose “{promote}” and pick their next {classLevel}.",
     "targetSection": "{section}",
     "noSection": "None yet",
     "leaveStatus": "Why",

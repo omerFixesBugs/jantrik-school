@@ -103,6 +103,8 @@
       "LEAVE": "চলে যাবে"
     },
     "targetClass": "যাবে",
+    "pickClass": "{classLevel} বেছে নিন",
+    "departmentEnd": "এই {department}-এ এর পরে কোনো {classLevel} নেই, তাই সবাই আপাতত এই {classLevel}-এই থাকছে। যারা অন্য {department}-এ যাবে, তাদের সিদ্ধান্ত \"{promote}\" করে পরের {classLevel} বেছে দিন।",
     "targetSection": "{section}",
     "noSection": "এখনো নেই",
     "leaveStatus": "কারণ",

@@ -4088,7 +4088,7 @@ the fees module untouched, existing institutes not migrated. Plan:
 [plans/qawmi-structure.md](plans/qawmi-structure.md); built in
 `20261206200000_departments_and_year_calendar` ([madrasa.md](madrasa.md) → Departments,
 [calendar.md](calendar.md) → The Hijri academic year, [database.md](database.md) → Departments and
-the year calendar). **Every choice below was decided alone (6 Dec 2026), for the owner to
+the year calendar, [promotion.md](promotion.md) → Departments). **Every choice below was decided alone (6 Dec 2026), for the owner to
 confirm**; the owner decided only what the quoted request says.
 
 - **QS-1. Departments are generic and optional.** A tenant table `departments` (code, Bangla,
@@ -4122,8 +4122,12 @@ confirm**; the owner decided only what the quoted request says.
   no year before it (setup's "add", the welcome wizard), the year in progress, in Ramadan the
   coming one. Outside the table (before 1440 or from 1480) the Gregorian proposal, or nothing.
   Only a proposal: the dialog says to change the dates when the moon is sighted otherwise.
-- **QS-7. The proposed name** is "১৪৪৭–১৪৪৮ হিজরি" in Bangla and "1447–1448 AH" in English, in the
-  language of the screen it is proposed on, and stored as typed (as every year's name is).
+- **QS-7. The proposed name** is stored like every year's name, in ASCII digits whatever the
+  screen's language, with the era word in the institute's own language (its default locale):
+  "1447–1448 হিজরি" for a Bangla institute (a Bangla screen shows "১৪৪৭–১৪৪৮ হিজরি", as the app
+  shell converts year names), "1447–1448 AH" for an English one. One stored form per institute, so
+  the unique name check catches the same year proposed twice. (Changed in review round 1: the
+  first version used the screen's digits and language.)
 - **QS-8. Who reads departments:** `GET /setup/departments` for OWNER, ADMIN, TEACHER, ACCOUNTANT
   and STAFF ("others read" in the brief, taken as the staff roles); guardians and students get 403.
   Writing is OWNER and ADMIN, as the classes. The students filter reads them from
@@ -4160,3 +4164,15 @@ confirm**; the owner decided only what the quoted request says.
   fixed শ্রেণি or শাখা (the Hifz page's no-halaqa hint, which also said "Hifz class", and the class
   dialog's Hifz switch); both now take the institute's words. The nav's "হিফয" names the module
   and stays.
+- **QS-17. Promotion stays within a department** (review round 1 of #75): for a class in a
+  department, the new-year wizard's default next class is the next active class of the same
+  department by sort order (`nextClassLevel`), so the Hifz jamaat's students are not moved on to
+  class 1 nor the Nazera jamaat's into Hifz. At a department's last class (not the last of all)
+  there is no next class: the rows default to REPEAT, staying in the class (a row needs a
+  decision, and staying moves no one by mistake; Hifz students usually stay several years), the
+  run page says why, and the office sets PROMOTE and picks each mover's class (a promoted row with
+  no next class asks for one instead of pointing at its own class). The last class of all keeps
+  today's rule (graduate). A class without a department behaves as before.
+- **Also changed in review round 1:** the calendar page previews the year "next year" would
+  propose (after the current year), and "add a year" follows the latest existing year, so the
+  year in progress is not proposed again when it exists.

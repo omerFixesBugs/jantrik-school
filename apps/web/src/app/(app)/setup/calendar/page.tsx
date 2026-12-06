@@ -8,6 +8,7 @@ import {
   formatHijriDate,
   hijriAcademicYearName,
   proposeHijriYear,
+  toBanglaDigits,
   type AcademicYearCalendar,
   type CalendarSettings,
   type HijriAdjustDays,
@@ -95,9 +96,19 @@ function CalendarForm({ initial }: { initial: CalendarSettings }) {
   // Today is the server's (phones often have the wrong date).
   const today = context?.today ?? null;
   const preview = today ? formatHijriDate(today, ADJUST[adjust], locale) : null;
-  // The year the year dialog would propose today (no year before it): the one in progress.
+  // What "next year" would propose: the Hijri year after the current one, or with no current
+  // year the one in progress (as the year dialog).
+  const currentYear = context?.academicYear ?? null;
   const hijriYear =
-    today && yearCalendar === 'HIJRI' ? proposeHijriYear({ today }, ADJUST[adjust]) : null;
+    today && yearCalendar === 'HIJRI'
+      ? proposeHijriYear(currentYear ? { after: currentYear } : { today }, ADJUST[adjust])
+      : null;
+  // Stored as the dialog proposes it (ASCII digits, the institute's era word), shown in this
+  // screen's digits.
+  const hijriName = (h: number) => {
+    const name = hijriAcademicYearName(h, context?.tenant.defaultLocale ?? locale);
+    return locale === 'bn' ? toBanglaDigits(name) : name;
+  };
   return (
     <form
       onSubmit={(e) => {
@@ -179,7 +190,8 @@ function CalendarForm({ initial }: { initial: CalendarSettings }) {
               aria-live="polite"
             >
               {t('yearPreview', {
-                name: hijriAcademicYearName(hijriYear.hijriYear, locale),
+                year,
+                name: hijriName(hijriYear.hijriYear),
                 start: formatDate(dateToDb(hijriYear.startDate), locale),
                 end: formatDate(dateToDb(hijriYear.endDate), locale),
               })}

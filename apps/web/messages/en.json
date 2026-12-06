@@ -1759,7 +1759,7 @@
     "yearGregorian": "Gregorian",
     "yearHijri": "Hijri",
     "yearCalendarHint": "With Hijri, a new {year} is proposed from 1 Shawwal to the last day of Shaban, by the day above; both dates can still be changed. Monthly fees stay by Gregorian month.",
-    "yearPreview": "Proposed now: {name}, {start} to {end}",
+    "yearPreview": "A new {year} is proposed as {name}, {start} to {end}",
     "preview": "Today",
     "outside": "We have no Hijri reckoning for this date.",
     "save": "Save",

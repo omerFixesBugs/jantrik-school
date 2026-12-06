@@ -92,8 +92,8 @@ The owner (6 Dec 2026): "Hijri academic year (Shawwal to Shaban) as an option." 
   change, no backfill). Not a column of `calendar_settings`: that table's UPDATE is granted column
   by column, and a new column would need a grant change on an existing table (QS-5). Database
   details: [database.md](database.md) → Departments and the year calendar. Set on
-  `/setup/calendar` ("শিক্ষাবর্ষ কোন বর্ষপঞ্জিতে": ইংরেজি | হিজরি), with the year it would propose
-  today.
+  `/setup/calendar` ("শিক্ষাবর্ষ কোন বর্ষপঞ্জিতে": ইংরেজি | হিজরি), with the year "next year" would
+  propose (after the current year; with none, the year in progress).
 - **The year** (`packages/shared/src/hijri-year.ts`, pure): year H runs from **1 Shawwal H to the
   last day of Shaban H+1** (29 or 30 Shaban, as the month has), Ramadan being the holiday between
   two years, by the Bangladesh day and the institute's −1/0/+1 (`hijriAcademicYear`, built on
@@ -105,8 +105,10 @@ The owner (6 Dec 2026): "Hijri academic year (Shawwal to Shaban) as an option." 
   after a year, the Hijri year whose 1 Shawwal is nearest the day after it ends (so an end moved a
   few days for the moon still gives the next year, and a January–December year is followed by the
   Hijri year starting nearest its end); with no year before it, the year in progress (in Ramadan
-  the coming one). Named "১৪৪৭–১৪৪৮ হিজরি" / "1447–1448 AH" in the screen's language
-  (`hijriAcademicYearName`). **Only a proposal**: both dates and the name stay editable, and the
+  the coming one). Adding a year when years exist follows the latest one, so the year already there
+  is not proposed again. Named as every year's name is stored, in ASCII digits, with the era word
+  in the institute's own language (`hijriAcademicYearName`, QS-7): "1447–1448 হিজরি" (a Bangla
+  institute; a Bangla screen shows "১৪৪৭–১৪৪৮ হিজরি") or "1447–1448 AH". **Only a proposal**: both dates and the name stay editable, and the
   dialog says to change them when the moon is sighted on another day. Outside the table the
   Gregorian proposal (or nothing) is used.
 - **Every stored date stays Gregorian**: an academic year is still `start_date`/`end_date`.

@@ -184,8 +184,10 @@ describe('what the year dialog proposes (proposeHijriYear)', () => {
 });
 
 describe('the proposed name (hijriAcademicYearName)', () => {
-  it('reads as the years and the era, with Bangla digits in bn', () => {
-    expect(hijriAcademicYearName(1447, 'bn')).toBe('১৪৪৭–১৪৪৮ হিজরি');
+  // Stored as every year's name: ASCII digits whatever the screen (screens show Bangla digits in
+  // bn), and the era in the institute's own language, so one year has one name (QS-7).
+  it('reads as the years and the era of the institute’s language, in ASCII digits', () => {
+    expect(hijriAcademicYearName(1447, 'bn')).toBe('1447–1448 হিজরি');
     expect(hijriAcademicYearName(1447, 'en')).toBe('1447–1448 AH');
   });
 });

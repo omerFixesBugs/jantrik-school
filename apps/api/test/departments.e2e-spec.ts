@@ -3,6 +3,7 @@ import {
   hijriAcademicYearName,
   proposeHijriYear,
   type MeContext,
+  type PromotionRunDetail,
   type SetupAcademicYear,
   type SetupClassLevel,
   type SetupDepartment,
@@ -404,5 +405,85 @@ describe('the Hijri academic year (build program item 1)', () => {
     expect(check).toMatchObject({ toYear: { id: next.id }, fromYear: { id: current!.id } });
     // And one with none before it: the year in progress (or, in Ramadan, the coming one).
     expect(proposeHijriYear({ today: testToday(h) }, hijriAdjustDays)).not.toBeNull();
+  });
+
+  it('promotion stays within a department: the Hifz jamaat is not moved on to class 1 (QS-17)', async () => {
+    const t = await createTenant(h, { instituteTypeKey: 'QAWMI' });
+    const owner = await login(t.id, 'OWNER');
+    const api = (token: string) => ({
+      get: (path: string) => http(h).get(path).set(bearer(token)),
+      post: (path: string, body: object) => http(h).post(path).set(bearer(token)).send(body),
+    });
+    const [current] = (await api(owner).get('/setup/academic-years').expect(200))
+      .body as SetupAcademicYear[];
+    const classes = (await api(owner).get('/setup/class-levels').expect(200))
+      .body as SetupClassLevel[];
+    const idOf = (code: string) => classes.find((c) => c.code === code)!.id;
+    const studentIn = async (code: string, classCode: string) => {
+      const studentId = (await createStudent(h, t.id, code)).id;
+      await withTenant(h.prisma, t.id, async (tx) => {
+        const section = await tx.section.create({
+          data: {
+            tenantId: t.id,
+            academicYearId: current!.id,
+            classLevelId: idOf(classCode),
+            name: 'ক',
+          },
+        });
+        await tx.enrolment.create({
+          data: {
+            tenantId: t.id,
+            studentId,
+            academicYearId: current!.id,
+            classLevelId: idOf(classCode),
+            sectionId: section.id,
+          },
+        });
+      });
+    };
+    for (const code of ['HIFZ', 'NAZERA', 'CLASS_5', 'DAWRAH']) await studentIn(`S-${code}`, code);
+    const proposal = proposeHijriYear({ after: current! }, 0)!;
+    const next = (
+      await api(owner)
+        .post('/setup/academic-years', {
+          name: hijriAcademicYearName(proposal.hijriYear, 'bn'),
+          startDate: proposal.startDate,
+          endDate: proposal.endDate,
+        })
+        .expect(201)
+    ).body as SetupAcademicYear;
+    const run = async (code: string) =>
+      (
+        await api(owner)
+          .post('/promotions', {
+            fromYearId: current!.id,
+            toYearId: next.id,
+            classLevelId: idOf(code),
+          })
+          .expect(201)
+      ).body as PromotionRunDetail;
+
+    // A department's last class: no next class; its students stay until the office picks.
+    for (const code of ['HIFZ', 'NAZERA']) {
+      const r = await run(code);
+      expect(r.nextClassLevel, code).toBeNull();
+      expect(r.rows, code).toHaveLength(1);
+      expect(r.rows[0], code).toMatchObject({
+        decision: 'REPEAT',
+        targetClassLevel: { id: idOf(code) },
+        leaveStatus: null,
+      });
+    }
+    // Within a department: the next class of that department (class 5 → Mizan, by sort order).
+    const five = await run('CLASS_5');
+    expect(five.nextClassLevel).toMatchObject({ id: idOf('MIZAN') });
+    expect(five.rows[0]).toMatchObject({
+      decision: 'PROMOTE',
+      targetClassLevel: { id: idOf('MIZAN') },
+    });
+    // The last class of all keeps today's rule: its students graduate.
+    const dawrah = await run('DAWRAH');
+    expect(dawrah.nextClassLevel).toBeNull();
+    expect(dawrah.rows[0]).toMatchObject({ decision: 'LEAVE', leaveStatus: 'GRADUATED' });
   });
 });
