@@ -1,7 +1,10 @@
 # Plan C: the API on the app's own origin (a plan for the owner's approval)
 
-**Status: plan only (6 Dec 2026), for the owner's approval, no code.** The owner asked for it
-("write docs/plans/plan-c-same-origin.md and stop for my approval of that plan"). It changes auth
+**Status: approved by the owner on 7 Dec 2026, with the recommended answer to each of PC-1 to
+PC-8 (see "Decisions for the owner") and the open questions answered (see "Open questions").
+Built as one Tier C draft PR, two review rounds, CI green including the proxy run.** Written 6 Dec
+2026 at the owner's request ("write docs/plans/plan-c-same-origin.md and stop for my approval of
+that plan"). It changes auth
 (the cookie paths, CORS, the platform's origin rule), sessions (everyone signs in once), the deploy
 files and CI, so it is **Tier C**: only the owner merges the build PR, after the CTO review.
 Background: [step-12-auth.md](step-12-auth.md) → C, and [staging-deploy.md](staging-deploy.md) →
@@ -520,6 +523,12 @@ The owner or the CTO: the staging checklist above, about an hour.
 
 ## Decisions for the owner
 
+**Owner's answers (7 Dec 2026): the recommended option for every row.** One shape everywhere
+(PC-1); strip `/api` in Caddy (PC-2); CORS off (PC-3); refuse platform requests with neither
+`Origin` nor `Sec-Fetch-Site` (PC-4); Fetch Metadata on `/auth/*` and `/platform/*` (PC-5); remove
+`api.` at once, everyone signs in again (PC-6); the Caddy proxy run in CI (PC-7); the same cookie
+names with `Path=/api/auth` and `/api/platform`, host-only (PC-8).
+
 | #    | Decision                                                     | Recommended                                                                                                                                                                                                                        | Alternative                                                                                                                                                                                      |
 | ---- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | PC-1 | One shape or two                                             | **One shape everywhere:** the browser always reaches the API at its own origin's `/api` (Caddy on servers, Next's rewrite in development and Playwright). Constant cookie paths, no `NEXT_PUBLIC_API_URL`, no setting to get wrong | A setting (`API_BASE_PATH`; empty = two origins as today). Keeps SG-2's alternative and a configuration-only rollback, but two modes to test forever and one more line production must get right |
@@ -534,9 +543,11 @@ The owner or the CTO: the staging checklist above, about an hour.
 ## Open questions
 
 - Does any platform admin use a browser older than the ones in PC-4 (for example an old iPhone
-  stuck on iOS 15)?
+  stuck on iOS 15)? **Owner (7 Dec 2026): no; the platform admins all use current browsers.**
 - Is an admission form embedded on another site (a school's own website) planned? It would need a
-  narrow CORS for `/api/public/admission/*` (C4).
+  narrow CORS for `/api/public/admission/*` (C4). **Owner (7 Dec 2026): not for now; schools link
+  to the hosted form. If it is ever needed, it gets its own plan.**
 - Login CSRF (C6): the build checks whether a cross-site form's answer can set the refresh cookie
-  today. If it can, that is a finding about today's code too, reported on its own.
+  today. If it can, that is a finding about today's code too, reported on its own. **Owner (7 Dec
+  2026): report any problem found to the owner separately and at once.**
 - The production domain itself is not chosen yet; nothing here depends on it.
