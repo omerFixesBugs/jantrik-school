@@ -28,7 +28,7 @@ export interface ProvisionTenantInput {
 
 /**
  * Create a tenant and COPY its institute type's template into it: labels, default grading
- * scheme + bands, study groups, class levels and subjects, plus attendance settings with the
+ * scheme + bands, study groups, departments, class levels and subjects, plus attendance settings with the
  * type's default mode (absent SMS starts off: it costs the institute money). The copies are ordinary tenant rows
  * (with `source_template_id` for traceability), so each institute can customise them freely.
  *
@@ -46,6 +46,7 @@ export async function provisionTenant(
     include: {
       labels: true,
       studyGroups: true,
+      departments: true,
       classLevels: { include: { subjects: { include: { components: true, passGroups: true } } } },
       defaultGradingSchemeTemplate: { include: { bands: true } },
     },
@@ -145,6 +146,21 @@ export async function provisionTenant(
         })),
       });
 
+      // Departments (build program item 1): a Qawmi madrasa's Nurani, Nazera, Hifz and Kitab.
+      const departmentIds = new Map(type.departments.map((d) => [d.id, uuidv7()]));
+      await tx.department.createMany({
+        data: type.departments.map((d) => ({
+          id: departmentIds.get(d.id)!,
+          tenantId,
+          code: d.code,
+          nameBn: d.nameBn,
+          nameEn: d.nameEn,
+          nameAr: d.nameAr,
+          sortOrder: d.sortOrder,
+          sourceTemplateId: d.id,
+        })),
+      });
+
       const classLevelIds = new Map(type.classLevels.map((c) => [c.id, uuidv7()]));
       await tx.classLevel.createMany({
         data: type.classLevels.map((c) => ({
@@ -156,6 +172,9 @@ export async function provisionTenant(
           nameAr: c.nameAr,
           sortOrder: c.sortOrder,
           tracksHifz: c.tracksHifz,
+          departmentId: c.templateDepartmentId
+            ? (departmentIds.get(c.templateDepartmentId) ?? null)
+            : null,
           sourceTemplateId: c.id,
         })),
       });

@@ -314,6 +314,11 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   hifz_para_status: institute,
   // The Hijri date setting, a setting like appearance_settings.
   calendar_settings: institute,
+  // ── Build program item 1 (the Qawmi structure, docs/madrasa.md) ──
+  // The departments grouping the classes, and how new academic years are proposed: the
+  // institute's own setup and setting.
+  departments: institute,
+  academic_year_settings: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,
@@ -391,6 +396,7 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   template_labels: jantrik,
   template_class_levels: jantrik,
   template_study_groups: jantrik,
+  template_departments: jantrik,
   template_subjects: jantrik,
   template_subject_components: jantrik,
   template_subject_pass_groups: jantrik,

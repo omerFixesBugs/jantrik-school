@@ -1,5 +1,6 @@
 import {
   Prisma,
+  type AcademicYearCalendar,
   type AttendanceMode,
   type ComponentKind,
   type ExamResultMode,
@@ -49,6 +50,8 @@ interface ClassLevelDef extends NamePair {
   subjects: SubjectDef[];
   /** Its sections are Hifz halaqas (madrasa pack 1b, MP-15). */
   tracksHifz?: boolean;
+  /** The code of its department (build program item 1), one of its type's `departments`. */
+  department?: string;
 }
 
 interface InstituteTypeDef {
@@ -62,9 +65,13 @@ interface InstituteTypeDef {
   defaultTheme: ThemePreset;
   /** Shows the Hijri date until an admin chooses (calendar_settings, madrasa pack 1c). */
   showHijri?: boolean;
+  /** How new academic years are proposed until an admin chooses (item 1); none: GREGORIAN. */
+  academicYearCalendar?: AcademicYearCalendar;
   gradingScheme: string;
   labels: Record<string, [bn: string, en: string]>;
   studyGroups: NamePair[];
+  /** Departments grouping the class levels (build program item 1), in order. */
+  departments?: NamePair[];
   classLevels: ClassLevelDef[];
 }
 
@@ -303,14 +310,18 @@ const SCHOOL_LABELS: InstituteTypeDef['labels'] = {
   study_group: ['বিভাগ', 'Group'],
   student: ['শিক্ষার্থী', 'Student'],
   roll: ['রোল', 'Roll'],
+  // Build program item 1 (QS-2): not বিভাগ, which already names the study group here.
+  department: ['স্তর', 'Level'],
 };
 
-// ───── Qawmi madrasa (madrasa pack 1a, decision MP-10) ─────
-// The jamaats (classes) of the Darse Nizami, each named after its main kitab, with their kitabs
-// (subjects), and the primary classes and the Hifz department before them. Every name, the order,
-// the kitab lists, the full marks (100 a kitab) and the pass marks (33) are defaults to VERIFY
-// AGAINST A REAL BEFAQ MARKSHEET: madrasas differ and syllabuses change, and each institute edits
-// its own copy. The marhala of each jamaat is listed in docs/madrasa.md (no table yet, MP-4).
+// ───── Qawmi madrasa (madrasa pack 1a, decision MP-10; departments: build program item 1) ─────
+// Four departments (বিভাগ), each with its jamaats (classes): Nurani/Maktab, Nazera, Hifz (its
+// jamaat's sections are the Hifz halaqas) and Kitab (the primary classes, then the Darse Nizami,
+// each jamaat named after its main kitab), with their kitabs (subjects). Every name, the order,
+// the departments, the kitab lists, the full marks (100 a kitab) and the pass marks (33) are
+// defaults to VERIFY AGAINST A REAL BEFAQ MARKSHEET and with a real Qawmi madrasa: madrasas differ
+// and syllabuses change, and each institute edits its own copy. The marhala of each jamaat is
+// listed in docs/madrasa.md (no table yet, MP-4).
 const ORAL = (full: number) => part('ORAL', 'ORAL', 'মৌখিক', 'Oral', full);
 /** A kitab: one written paper of 100 marks, pass 33 (verify against a real Befaq marksheet). */
 const kitab = (code: string, bn: string, en: string, ar: string): SubjectDef => ({
@@ -334,12 +345,82 @@ const QAWMI_GENERAL: SubjectDef[] = [BAN, ENG, MATH].map((sub) => ({
 }));
 const QAWMI_PRIMARY_AR = ['الصف الأول', 'الصف الثاني', 'الصف الثالث', 'الصف الرابع', 'الصف الخامس'];
 
+/** The departments of a Qawmi madrasa, in order (build program item 1; verify, QS-3). */
+const QAWMI_DEPARTMENTS: NamePair[] = [
+  { code: 'NURANI', bn: 'নূরানী / মক্তব', en: 'Nurani / Maktab', ar: 'القسم النوراني' },
+  { code: 'NAZERA', bn: 'নাযেরা', en: 'Nazera', ar: 'قسم الناظرة' },
+  { code: 'HIFZ', bn: 'হিফযুল কুরআন', en: 'Hifzul Quran', ar: 'قسم تحفيظ القرآن الكريم' },
+  { code: 'KITAB', bn: 'কিতাব', en: 'Kitab', ar: 'قسم الكتب' },
+];
+/** The Nurani/Maktab primer and the duas and masail learnt beside it (verify, QS-3). */
+const QAIDA = oral('QAIDA', 'নূরানী কায়দা', 'Nurani Qaida', 'القاعدة النورانية');
+const DUA_MASAIL = oral('DUA_MASAIL', 'দোয়া ও মাসআলা', 'Duas and Masail', 'الأدعية والمسائل');
+
 const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
+  // Nurani / Maktab: the Quran's letters and reading, before the Kitab classes.
+  {
+    code: 'NURANI_SHISHU',
+    bn: 'নূরানী শিশু',
+    en: 'Nurani Shishu',
+    ar: 'النوراني - الروضة',
+    department: 'NURANI',
+    subjects: [QAIDA, DUA_MASAIL, ...QAWMI_GENERAL],
+  },
+  {
+    code: 'NURANI_1',
+    bn: 'নূরানী ১ম',
+    en: 'Nurani 1st',
+    ar: 'النوراني - السنة الأولى',
+    department: 'NURANI',
+    subjects: [oral('AMPARA', 'আমপারা', 'Ampara', 'جزء عم'), DUA_MASAIL, ...QAWMI_GENERAL],
+  },
+  {
+    code: 'NURANI_2',
+    bn: 'নূরানী ২য়',
+    en: 'Nurani 2nd',
+    ar: 'النوراني - السنة الثانية',
+    department: 'NURANI',
+    subjects: [
+      oral('QURAN', 'কুরআন শরীফ', 'Quran Sharif', 'القرآن الكريم'),
+      kitab('DINIYAT', 'দীনিয়াত', 'Diniyat', 'الدينيات'),
+      ...QAWMI_GENERAL,
+    ],
+  },
+  // Nazera: reading the whole Quran by sight, with tajweed.
+  {
+    code: 'NAZERA',
+    bn: 'নাযেরা জামাত',
+    en: 'Nazera Jamaat',
+    ar: 'جماعة الناظرة',
+    department: 'NAZERA',
+    subjects: [
+      oral('NAZERA', 'নাযেরা', 'Nazera', 'تلاوة القرآن الكريم نظرا'),
+      oral('TAJWEED', 'তাজবীদ', 'Tajweed', 'التجويد'),
+      kitab('DINIYAT', 'দীনিয়াত', 'Diniyat', 'الدينيات'),
+    ],
+  },
+  // Hifz: the department is "Hifzul Quran"; the class is a jamaat of its own (a Qawmi teacher:
+  // "Hifz" shown in place of the class was wrong).
+  {
+    code: 'HIFZ',
+    bn: 'হিফয জামাত',
+    en: 'Hifz Jamaat',
+    ar: 'جماعة التحفيظ',
+    department: 'HIFZ',
+    // Its sections are the Hifz halaqas (the Hifz tracker, madrasa pack 1b).
+    tracksHifz: true,
+    subjects: [
+      oral('HIFZ', 'হিফয', 'Hifz', 'الحفظ'),
+      oral('TAJWEED', 'তাজবীদ', 'Tajweed', 'التجويد'),
+    ],
+  },
+  // Kitab: the primary classes, then the Darse Nizami.
   ...QAWMI_PRIMARY_AR.map((ar, i) => ({
     code: `CLASS_${i + 1}`,
     bn: `${BN_ORDINALS[i]} শ্রেণি`,
     en: `Class ${i + 1}`,
     ar,
+    department: 'KITAB',
     subjects: [
       oral('QURAN', 'কুরআন শরীফ', 'Quran Sharif', 'القرآن الكريم'),
       kitab('DINIYAT', 'দীনিয়াত', 'Diniyat', 'الدينيات'),
@@ -348,19 +429,8 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
     ],
   })),
   {
-    code: 'HIFZ',
-    bn: 'হিফযুল কুরআন',
-    en: 'Hifzul Quran',
-    ar: 'حفظ القرآن الكريم',
-    // Its sections are the Hifz halaqas (the Hifz tracker, madrasa pack 1b).
-    tracksHifz: true,
-    subjects: [
-      oral('HIFZ', 'হিফয', 'Hifz', 'الحفظ'),
-      oral('TAJWEED', 'তাজবীদ', 'Tajweed', 'التجويد'),
-    ],
-  },
-  {
     code: 'MIZAN',
+    department: 'KITAB',
     bn: 'মীযান',
     en: 'Mizan',
     ar: 'الميزان',
@@ -375,6 +445,7 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
   },
   {
     code: 'NAHBEMIR',
+    department: 'KITAB',
     bn: 'নাহবেমীর',
     en: 'Nahbemir',
     ar: 'نحو مير',
@@ -388,6 +459,7 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
   },
   {
     code: 'HIDAYATUN_NAHU',
+    department: 'KITAB',
     bn: 'হেদায়াতুন্নাহু',
     en: 'Hidayatun Nahu',
     ar: 'هداية النحو',
@@ -402,6 +474,7 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
   },
   {
     code: 'KAFIYA',
+    department: 'KITAB',
     bn: 'কাফিয়া',
     en: 'Kafiya',
     ar: 'الكافية',
@@ -415,6 +488,7 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
   },
   {
     code: 'SHARHE_BEKAYA',
+    department: 'KITAB',
     bn: 'শরহে বেকায়া',
     en: 'Sharhe Bekaya',
     ar: 'شرح الوقاية',
@@ -428,6 +502,7 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
   },
   {
     code: 'JALALAIN',
+    department: 'KITAB',
     bn: 'জালালাইন',
     en: 'Jalalain',
     ar: 'الجلالين',
@@ -446,6 +521,7 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
   },
   {
     code: 'MISHKAT',
+    department: 'KITAB',
     bn: 'মেশকাত',
     en: 'Mishkat',
     ar: 'المشكاة',
@@ -464,6 +540,7 @@ const QAWMI_CLASS_LEVELS: ClassLevelDef[] = [
   },
   {
     code: 'DAWRAH',
+    department: 'KITAB',
     bn: 'দাওরায়ে হাদীস',
     en: 'Dawrah-e-Hadith',
     ar: 'دورة الحديث',
@@ -639,6 +716,7 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
       study_group: ['বিভাগ', 'Group'],
       student: ['শিক্ষার্থী', 'Student'],
       roll: ['আইডি', 'ID'],
+      department: ['স্তর', 'Level'],
     },
     studyGroups: [],
     classLevels: [
@@ -704,6 +782,8 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
     defaultTheme: 'MADRASA',
     // Madrasa pack 1c (MP-26): a madrasa sees the Hijri date beside the others from the start.
     showHijri: true,
+    // Build program item 1 (QS-6): new years proposed from 1 Shawwal to the end of Shaban.
+    academicYearCalendar: 'HIJRI',
     gradingScheme: 'QAWMI_DIVISION',
     labels: {
       class_level: ['জামাত', 'Jamaat'],
@@ -715,8 +795,11 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
       // Not ছাত্র: that is male-only, and girls' madrasas exist (decision MP-3).
       student: ['শিক্ষার্থী', 'Student'],
       roll: ['রোল', 'Roll'],
+      // Build program item 1: Nurani, Nazera, Hifz and Kitab are departments (বিভাগ).
+      department: ['বিভাগ', 'Department'],
     },
     studyGroups: [],
+    departments: QAWMI_DEPARTMENTS,
     classLevels: QAWMI_CLASS_LEVELS,
   },
   {
@@ -799,6 +882,7 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
       attendanceMode: def.attendanceMode,
       defaultTheme: def.defaultTheme,
       showHijri: def.showHijri ?? false,
+      academicYearCalendar: def.academicYearCalendar ?? 'GREGORIAN',
       sortOrder: i,
       defaultGradingSchemeTemplateId: schemeIds.get(def.gradingScheme) ?? null,
     };
@@ -828,13 +912,29 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
       groupIds.set(g.code, group.id);
     }
 
+    const departmentIds = new Map<string, string>();
+    for (const [order, d] of (def.departments ?? []).entries()) {
+      const data = { nameBn: d.bn, nameEn: d.en, nameAr: d.ar ?? null, sortOrder: order };
+      const department = await owner.templateDepartment.upsert({
+        where: { instituteTypeId_code: { instituteTypeId, code: d.code } },
+        create: { instituteTypeId, code: d.code, ...data },
+        update: data,
+      });
+      departmentIds.set(d.code, department.id);
+    }
+
     for (const [order, c] of def.classLevels.entries()) {
+      const templateDepartmentId = c.department ? departmentIds.get(c.department) : null;
+      if (templateDepartmentId === undefined) {
+        throw new Error(`${def.key}/${c.code}: unknown department ${c.department}`);
+      }
       const data = {
         nameBn: c.bn,
         nameEn: c.en,
         nameAr: c.ar ?? null,
         sortOrder: order,
         tracksHifz: c.tracksHifz ?? false,
+        templateDepartmentId,
       };
       const level = await owner.templateClassLevel.upsert({
         where: { instituteTypeId_code: { instituteTypeId, code: c.code } },
