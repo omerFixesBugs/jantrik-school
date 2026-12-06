@@ -13,8 +13,9 @@
 
 (common) {
 	encode zstd gzip
-	# Deferred (>): set as the answer leaves, replacing the API's own (helmet's) instead of adding
-	# a second header.
+	# HSTS on every answer: at once, so Caddy's own errors carry it too, and deferred (>), set again
+	# as the answer leaves, so it replaces the API's own (helmet's) instead of adding a second.
+	header Strict-Transport-Security "max-age=31536000"
 	header >Strict-Transport-Security "max-age=31536000"
 }
 
