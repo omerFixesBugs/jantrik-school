@@ -3,7 +3,9 @@
  * preview and the tests compute a payslip with the same code. Money is integer paisa; percentages
  * are basis points (1 % = 100); no float ever touches an amount (PY-10).
  */
-import type { IsoDate } from './dates.js';
+import { toCsv } from './csv.js';
+import { addDays, type IsoDate } from './dates.js';
+import { toAsciiDigits } from './digits.js';
 
 export const PAYROLL_COMPONENT_KINDS = ['EARNING', 'DEDUCTION', 'EMPLOYER'] as const;
 export type PayrollComponentKind = (typeof PAYROLL_COMPONENT_KINDS)[number];
@@ -106,6 +108,16 @@ export const DEFAULT_PAYROLL_COMPONENTS: readonly {
     defaultBasisPoints: null,
     systemKey: 'ARREARS',
     sortOrder: 900,
+  },
+  {
+    nameBn: 'অগ্রিম কর্তন',
+    nameEn: 'Advance recovery',
+    kind: 'DEDUCTION',
+    calc: 'FIXED',
+    defaultAmountPaisa: null,
+    defaultBasisPoints: null,
+    systemKey: 'ADVANCE_RECOVERY',
+    sortOrder: 910,
   },
 ];
 
@@ -438,4 +450,117 @@ export function previewString(payslips: PreviewPayslip[]): string {
 export function netMoved(previousPaisa: number, nowPaisa: number): boolean {
   if (previousPaisa === 0) return nowPaisa !== 0;
   return Math.abs(nowPaisa - previousPaisa) * 10_000 > previousPaisa * NET_MOVE_FLAG_BASIS_POINTS;
+}
+
+// ─────────────────────────── 4b: payouts, advances and loans ───────────────────────────
+
+export type PayrollAdvanceKind = 'ADVANCE' | 'LOAN';
+export type PayrollAdvanceStatus = 'ACTIVE' | 'SETTLED' | 'VOID';
+export type PayrollRecordStatus = 'ACTIVE' | 'VOID';
+/** Pay many at once: one cash, bank or cheque payment a person (wallets go one by one). */
+export const PAYROLL_PAY_MANY_METHODS = ['CASH', 'BANK', 'CHEQUE'] as const;
+/** A repayment of an advance: cash, a bank deposit or a wallet transfer (never a cheque). */
+export const PAYROLL_REPAYMENT_METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD'] as const;
+/** A payout is dated at most this many days back (PY-18), never after today. */
+export const PAYOUT_DAYS_BACK = 31;
+/** The label of a recovery line when the institute has no ADVANCE_RECOVERY component. */
+export const RECOVERY_LABEL = { labelBn: 'অগ্রিম কর্তন', labelEn: 'Advance recovery' } as const;
+
+const WALLET_TRX_ID = /^[A-Z0-9]{8,20}$/;
+const REFERENCE = /^[A-Z0-9][A-Z0-9/-]{3,39}$/;
+
+/**
+ * A payout's or repayment's reference as typed (spaces, lower case, Bangla digits) → as stored
+ * (upper case ASCII), or null when it is not one. A bKash or Nagad TrxID is 8–20 letters and
+ * digits (hyphens and spaces dropped); a bank reference or a cheque number 4–40 letters, digits,
+ * `/` or `-`. Cash has none.
+ */
+export function normalizePayoutReference(
+  method: PayrollPayoutMethod,
+  input: string | null | undefined,
+): string | null {
+  if (method === 'CASH' || input == null) return null;
+  const typed = toAsciiDigits(input).trim().toUpperCase();
+  if (method === 'BKASH' || method === 'NAGAD') {
+    const id = typed.replace(/[\s-]/g, '');
+    return WALLET_TRX_ID.test(id) ? id : null;
+  }
+  const ref = typed.replace(/\s+/g, '');
+  return REFERENCE.test(ref) ? ref : null;
+}
+
+/** Why a payout's day is refused (PY-18), or null: never after today, at most 31 days back. */
+export function paidOnProblem(today: IsoDate, paidOn: IsoDate): 'FUTURE' | 'TOO_OLD' | null {
+  if (paidOn > today) return 'FUTURE';
+  if (paidOn < addDays(today, -PAYOUT_DAYS_BACK)) return 'TOO_OLD';
+  return null;
+}
+
+/** A payslip's state from its net and its live payouts. */
+export function payState(netPaisa: number, paidPaisa: number): 'UNPAID' | 'PART' | 'PAID' {
+  if (paidPaisa <= 0) return 'UNPAID';
+  return paidPaisa >= netPaisa ? 'PAID' : 'PART';
+}
+
+/**
+ * This month's recovery of an advance or loan (PY-20): nothing before its first month; then its
+ * instalment, never more than what is left (amount less what was recovered: opening, issued
+ * payslips' recovery lines, live repayments). The engine then caps it by what fits in the net.
+ */
+export function recoveryDue(
+  a: { amountPaisa: number; instalmentPaisa: number; firstMonth: string; recoveredPaisa: number },
+  month: string,
+): number {
+  if (month < a.firstMonth) return 0;
+  return Math.max(0, Math.min(a.instalmentPaisa, a.amountPaisa - a.recoveredPaisa));
+}
+
+const takaCell = (paisa: number) => (paisa / 100).toFixed(2);
+
+/**
+ * The bank advice as a generic CSV (PY-19, **verify a bank's format**): one row a person, ASCII
+ * digits, taka with two decimals, UTF-8 with a BOM, formula-safe.
+ */
+export function bankAdviceCsv(
+  rows: {
+    employeeCode: string;
+    name: string;
+    bankName: string | null;
+    bankBranch: string | null;
+    accountNo: string | null;
+    routingNo: string | null;
+    amountPaisa: number;
+  }[],
+): string {
+  return toCsv([
+    ['employee_code', 'name', 'bank', 'branch', 'account_no', 'routing_no', 'amount'],
+    ...rows.map((r) => [
+      r.employeeCode,
+      r.name,
+      r.bankName ?? '',
+      r.bankBranch ?? '',
+      r.accountNo ?? '',
+      r.routingNo ?? '',
+      takaCell(r.amountPaisa),
+    ]),
+  ]);
+}
+
+/** A wallet number as the bKash and Nagad apps take it: `+8801712345678` → `01712345678`. */
+export const localWallet = (walletNo: string | null): string | null =>
+  walletNo?.startsWith('+88') ? walletNo.slice(3) : walletNo;
+
+/** The bKash or Nagad list (sent from the institute's own app or portal, never from Jantrik). */
+export function walletListCsv(
+  rows: { employeeCode: string; name: string; walletNo: string | null; amountPaisa: number }[],
+): string {
+  return toCsv([
+    ['employee_code', 'name', 'wallet_no', 'amount'],
+    ...rows.map((r) => [
+      r.employeeCode,
+      r.name,
+      localWallet(r.walletNo) ?? '',
+      takaCell(r.amountPaisa),
+    ]),
+  ]);
 }

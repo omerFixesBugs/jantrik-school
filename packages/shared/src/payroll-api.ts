@@ -10,15 +10,21 @@ import { hasLetterOrDigit, hasUnsafeText } from './donations.js';
 import { bdPhoneSchema } from './phone-schema.js';
 import {
   MAX_PAYROLL_LINE_PAISA,
+  normalizePayoutReference,
+  PAYROLL_PAY_MANY_METHODS,
+  PAYROLL_REPAYMENT_METHODS,
   PAYROLL_CALCS,
   PAYROLL_COMPONENT_KINDS,
   PAYROLL_PAYOUT_METHODS,
   PAYROLL_ROUNDINGS,
+  type PayrollAdvanceKind,
+  type PayrollAdvanceStatus,
   type PayrollCalc,
   type PayrollComponentKind,
   type PayrollLineSource,
   type PayrollPayoutMethod,
   type PayrollPayslipStatus,
+  type PayrollRecordStatus,
   type PayrollRounding,
   type PayrollRunKind,
   type PayrollRunStatus,
@@ -197,6 +203,132 @@ export const manualLineSchema = z.object({
 export const reasonSchema = z.object({ reason: text(3, 300) });
 export const acceptArrearsSchema = z.object({ month: monthSchema });
 export const approveRunSchema = z.object({ previewToken: z.string().regex(/^[0-9a-f]{64}$/) });
+
+// ─────────────────────────── 4b: payouts, advances and loans ───────────────────────────
+
+const moneySchema = z.number().int().min(1).max(MAX_PAYROLL_LINE_PAISA);
+/** A reference checked and stored as `normalizePayoutReference` says for the method. */
+const withReference = <
+  T extends { method: PayrollPayoutMethod | null; reference?: string | null | undefined },
+>(
+  v: T,
+  ctx: z.RefinementCtx,
+): Omit<T, 'reference'> & { reference: string | null } => {
+  const typed = v.reference?.trim() ? v.reference : null;
+  if (v.method === null || v.method === 'CASH') return { ...v, reference: null };
+  const reference = normalizePayoutReference(v.method, typed);
+  if (reference === null) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['reference'],
+      message:
+        v.method === 'BKASH' || v.method === 'NAGAD'
+          ? 'A wallet payment needs its TrxID (8–20 letters and digits)'
+          : 'A bank or cheque payment needs its reference (4–40 letters, digits, / or -)',
+    });
+    return { ...v, reference: null };
+  }
+  return { ...v, reference };
+};
+const referenceField = z.string().max(80).nullable().optional();
+
+/** One payout to an issued payslip (PY2): recorded after the money moved outside Jantrik. */
+export const payoutSchema = z
+  .object({
+    clientRequestId: uuidSchema,
+    amountPaisa: moneySchema,
+    method: z.enum(PAYROLL_PAYOUT_METHODS),
+    reference: referenceField,
+    paidOn: isoDateSchema,
+  })
+  .transform(withReference);
+
+/** Pay many at once: each chosen payslip its whole remaining net, all or nothing (`batchId`). */
+export const payManySchema = z
+  .object({
+    batchId: uuidSchema,
+    payslipIds: z.array(uuidSchema).min(1).max(1_000),
+    method: z.enum(PAYROLL_PAY_MANY_METHODS),
+    reference: referenceField,
+    paidOn: isoDateSchema,
+  })
+  .transform(withReference);
+
+/**
+ * An advance or a loan (PY-20), interest-free. An ADVANCE is recovered at once (its instalment is
+ * its amount); a LOAN names its instalment. Given out by a payout recorded with it (method, day);
+ * an opening balance (from before Jantrik) has none and states what was recovered already.
+ */
+export const advanceSchema = z
+  .object({
+    clientRequestId: uuidSchema,
+    employeeId: uuidSchema,
+    kind: z.enum(['ADVANCE', 'LOAN']),
+    amountPaisa: moneySchema,
+    instalmentPaisa: moneySchema.nullable().optional(),
+    firstMonth: monthSchema,
+    givenOn: isoDateSchema,
+    reason: text(1, 300),
+    opening: z.boolean().default(false),
+    openingRecoveredPaisa: z.number().int().min(0).max(MAX_PAYROLL_LINE_PAISA).default(0),
+    method: z.enum(PAYROLL_PAYOUT_METHODS).nullable().optional(),
+    reference: referenceField,
+  })
+  .superRefine((a, ctx) => {
+    if (a.kind === 'ADVANCE' && a.instalmentPaisa != null && a.instalmentPaisa !== a.amountPaisa)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['instalmentPaisa'],
+        message: 'An advance is recovered at once',
+      });
+    if (a.kind === 'LOAN' && (a.instalmentPaisa == null || a.instalmentPaisa > a.amountPaisa))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['instalmentPaisa'],
+        message: 'A loan names its instalment, at most its amount',
+      });
+    if (!a.opening && a.openingRecoveredPaisa !== 0)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['openingRecoveredPaisa'],
+        message: 'Only an opening balance was recovered before',
+      });
+    if (a.opening && a.openingRecoveredPaisa >= a.amountPaisa)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['openingRecoveredPaisa'],
+        message: 'An opening balance still has something to recover',
+      });
+    if (!a.opening && a.method == null)
+      ctx.addIssue({ code: 'custom', path: ['method'], message: 'How was it given out?' });
+  })
+  .transform((a, ctx) =>
+    withReference(
+      {
+        ...a,
+        instalmentPaisa: a.kind === 'ADVANCE' ? a.amountPaisa : (a.instalmentPaisa ?? 0),
+        method: a.opening ? null : (a.method ?? null),
+      },
+      ctx,
+    ),
+  );
+
+/** A repayment of an advance in cash, by bank or a wallet (with its TrxID). */
+export const repaymentSchema = z
+  .object({
+    clientRequestId: uuidSchema,
+    amountPaisa: moneySchema,
+    method: z.enum(PAYROLL_REPAYMENT_METHODS),
+    reference: referenceField,
+    paidOn: isoDateSchema,
+  })
+  .transform(withReference);
+
+export const payoutListQuerySchema = z.object({
+  from: isoDateSchema.optional(),
+  to: isoDateSchema.optional(),
+});
+export const walletQuerySchema = z.object({ method: z.enum(['BKASH', 'NAGAD']) });
 
 // ─────────────────────────── Views ───────────────────────────
 
@@ -417,4 +549,193 @@ export interface MyPayslipSummary {
   status: PayrollPayslipStatus;
   netPaisa: number;
   runKind: PayrollRunKind;
+}
+
+// ─────────────────────────── 4b views ───────────────────────────
+
+export interface PayrollPayoutView {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  name: string;
+  nameBn: string | null;
+  payslipId: string | null;
+  /** `PS-2026-000123` of the payslip it pays. */
+  payslipNumber: string | null;
+  month: string | null;
+  advanceId: string | null;
+  /** `ADV-2026-0001` of the advance it gives out. */
+  advanceNumber: string | null;
+  amountPaisa: number;
+  method: PayrollPayoutMethod;
+  reference: string | null;
+  paidOn: IsoDate;
+  accountMasked: string | null;
+  batchId: string | null;
+  recordedById: string;
+  recordedBy: string | null;
+  status: PayrollRecordStatus;
+  voidedAt: string | null;
+  voidReason: string | null;
+  createdAt: string;
+  /** The answer to a retried request (the same `clientRequestId`). */
+  replayed?: boolean;
+}
+
+export type PayrollPayState = 'UNPAID' | 'PART' | 'PAID';
+
+export interface PayrollRunPaymentRow {
+  payslipId: string;
+  employeeId: string;
+  employeeCode: string;
+  name: string;
+  nameBn: string | null;
+  number: string | null;
+  status: PayrollPayslipStatus;
+  netPaisa: number;
+  paidPaisa: number;
+  leftPaisa: number;
+  state: PayrollPayState;
+  payoutMethod: PayrollPayoutMethod;
+  payoutMasked: string | null;
+  /** The caller's own payslip: they record no payout to it (PY-5; an OWNER may). */
+  own: boolean;
+}
+
+export interface PayrollRunPaymentsView {
+  runId: string;
+  rows: PayrollRunPaymentRow[];
+  payouts: PayrollPayoutView[];
+  totals: {
+    netPaisa: number;
+    paidPaisa: number;
+    leftPaisa: number;
+    paid: number;
+    payslips: number;
+  };
+  /** May void payouts (OWNER, ADMIN). */
+  canVoid: boolean;
+}
+
+export interface PayrollPayManyResult {
+  batchId: string;
+  payouts: PayrollPayoutView[];
+  replayed: boolean;
+}
+
+export interface PayrollBankAdviceRow {
+  payslipId: string;
+  employeeCode: string;
+  name: string;
+  nameBn: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  accountNo: string | null;
+  routingNo: string | null;
+  amountPaisa: number;
+}
+
+export interface PayrollBankAdviceView {
+  run: PayrollRunSummary;
+  rows: PayrollBankAdviceRow[];
+  totalPaisa: number;
+  /** BANK payees whose account number is missing: fix the employee record first. */
+  missing: { employeeCode: string; name: string }[];
+}
+
+export interface PayrollWalletListView {
+  run: PayrollRunSummary;
+  method: 'BKASH' | 'NAGAD';
+  rows: {
+    payslipId: string;
+    employeeCode: string;
+    name: string;
+    nameBn: string | null;
+    walletNo: string | null;
+    amountPaisa: number;
+  }[];
+  totalPaisa: number;
+}
+
+export interface PayrollPayoutListView {
+  from: IsoDate;
+  to: IsoDate;
+  payouts: PayrollPayoutView[];
+  /** Live payouts only. */
+  byMethod: { method: PayrollPayoutMethod; amountPaisa: number; count: number }[];
+  byRecorder: {
+    recordedById: string;
+    recordedBy: string | null;
+    amountPaisa: number;
+    count: number;
+  }[];
+  totalPaisa: number;
+}
+
+export interface PayrollRepaymentView {
+  id: string;
+  amountPaisa: number;
+  method: PayrollPayoutMethod;
+  reference: string | null;
+  paidOn: IsoDate;
+  status: PayrollRecordStatus;
+  recordedBy: string | null;
+  voidedAt: string | null;
+  voidReason: string | null;
+  createdAt: string;
+  replayed?: boolean;
+}
+
+export interface PayrollAdvanceView {
+  id: string;
+  /** `ADV-2026-0001`. */
+  number: string;
+  employeeId: string;
+  employeeCode: string;
+  name: string;
+  nameBn: string | null;
+  kind: PayrollAdvanceKind;
+  amountPaisa: number;
+  instalmentPaisa: number;
+  firstMonth: string;
+  givenOn: IsoDate;
+  opening: boolean;
+  openingRecoveredPaisa: number;
+  /** Opening + recovery lines of issued payslips + live repayments. */
+  recoveredPaisa: number;
+  leftPaisa: number;
+  paidOutPaisa: number;
+  reason: string;
+  status: PayrollAdvanceStatus;
+  settledAt: string | null;
+  voidedAt: string | null;
+  voidReason: string | null;
+  createdAt: string;
+  replayed?: boolean;
+}
+
+export interface PayrollAdvanceDetail extends PayrollAdvanceView {
+  recoveries: {
+    payslipId: string;
+    number: string | null;
+    month: string;
+    amountPaisa: number;
+    status: PayrollPayslipStatus;
+  }[];
+  repayments: PayrollRepaymentView[];
+  payouts: PayrollPayoutView[];
+  /** May give, void and void repayments (OWNER, ADMIN). */
+  canManage: boolean;
+}
+
+/** A person's own advances and loans on "my payslips" (PY-20): the balance only. */
+export interface MyAdvanceSummary {
+  id: string;
+  number: string;
+  kind: PayrollAdvanceKind;
+  amountPaisa: number;
+  instalmentPaisa: number;
+  recoveredPaisa: number;
+  leftPaisa: number;
+  status: PayrollAdvanceStatus;
 }
