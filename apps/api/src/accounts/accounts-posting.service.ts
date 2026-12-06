@@ -642,9 +642,7 @@ export class AccountsPostingService {
    * gateway charge, the charge: a payment from the gateway's money account to gateway charges, in
    * the fund that got most of the money. With the books funds to restrict that the maps found.
    */
-  private async vouchersFor(
-    e: MoneyEvent,
-  ): Promise<{
+  private async vouchersFor(e: MoneyEvent): Promise<{
     main: VoucherToWrite;
     charge: VoucherToWrite | null;
     restrict: ReadonlySet<string>;
