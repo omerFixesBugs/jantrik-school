@@ -71,9 +71,10 @@ export function totpNow(secret: string, offset = 0): string {
 
 /**
  * The API as the browser reaches it: the web's own origin, under /api (plan C, C1). The specs'
- * own calls (setup, checks) take the same way, through Next's rewrite or Caddy.
+ * own calls (setup, checks) take the same way, through Next's rewrite or Caddy. No override: any
+ * other address would miss the routes the pages call (page.route patterns, the proxy run).
  */
-export const API_URL = process.env['E2E_API_URL'] ?? `${APP_URL}/api`;
+export const API_URL = `${APP_URL}/api`;
 
 /** Latest OTP the API "sent" to a phone (SMS_PROVIDER=outbox → Redis list). */
 export async function readOtp(phone: string, previous?: string): Promise<string> {
