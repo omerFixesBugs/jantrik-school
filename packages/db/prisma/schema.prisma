@@ -61,6 +61,8 @@ enum ModuleKey {
   BOARDING
   /// Daily lesson evaluation (build program item 2): free; the platform's switch waits (DL-1).
   LESSON_EVAL
+  /// The books: chart of accounts, vouchers, funds, reports (build program item 3): free (AC-2).
+  ACCOUNTS
 
   @@map("module_key")
 }
@@ -707,6 +709,10 @@ model User {
   calendarSettingsUpdated     CalendarSettings[]     @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
   academicYearSettingsUpdated AcademicYearSettings[] @relation("AcademicYearSettingsUpdatedBy")
+  // Build program item 3 (docs/accounts.md).
+  accountsSettingsUpdated     AccountsSettings[]     @relation("AccountsSettingsUpdatedBy")
+  vouchersCreated             Voucher[]              @relation("VoucherCreatedBy")
+  vouchersVoided              Voucher[]              @relation("VoucherVoidedBy")
 
   // Madrasa pack 2a (docs/donations.md).
   donationFundsCreated      DonationFund[]     @relation("DonationFundCreatedBy")
@@ -867,6 +873,14 @@ model Tenant {
   calendarSettings     CalendarSettings?
   // Build program item 1 (docs/calendar.md).
   academicYearSettings AcademicYearSettings?
+  // Build program item 3 (docs/accounts.md).
+  accountsSettings     AccountsSettings?
+  accountGroups        AccountGroup[]
+  accounts             Account[]
+  accountFunds         AccountFund[]
+  voucherCounters      VoucherCounter[]
+  vouchers             Voucher[]
+  voucherLines         VoucherLine[]
 
   // Madrasa pack 2a (docs/donations.md).
   donationFunds           DonationFund[]
@@ -5434,4 +5448,254 @@ model LessonEvaluation {
   @@index([tenantId, sectionId, subjectId, bookId, evalDate])
   @@index([tenantId, studentId, evalDate])
   @@map("lesson_evaluations")
+}
+
+// ─────────────────────────── Accounts (build program item 3, docs/accounts.md) ───────────────────────────
+
+/// What an account is: the five kinds of double entry. EQUITY holds the funds' opening balances
+/// and the transfers between funds.
+enum AccountKind {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+
+  @@map("account_kind")
+}
+
+/// A cash or bank (and mobile money) account: its lines make the cash book or the bank book.
+enum AccountBook {
+  CASH
+  BANK
+
+  @@map("account_book")
+}
+
+enum VoucherType {
+  /// Money in: debits cash or bank accounts only.
+  RECEIPT
+  /// Money out: credits cash or bank accounts only.
+  PAYMENT
+  /// Between cash and bank accounts only.
+  CONTRA
+  /// Everything else; also the opening balances and the transfers between funds.
+  JOURNAL
+
+  @@map("voucher_type")
+}
+
+enum VoucherPurpose {
+  ORDINARY
+  /// The opening journal at the books' start (one live per institute).
+  OPENING
+  /// A transfer between funds (a JOURNAL through the FUND_TRANSFERS account).
+  FUND_TRANSFER
+
+  @@map("voucher_purpose")
+}
+
+enum VoucherSide {
+  DEBIT
+  CREDIT
+
+  @@map("voucher_side")
+}
+
+enum VoucherStatus {
+  ACTIVE
+  VOID
+
+  @@map("voucher_status")
+}
+
+/// The institute's books: when they start and the lock date (one row, written when the books are
+/// started).
+model AccountsSettings {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  /// The opening day: the opening journal's date; no voucher before it.
+  booksStartDate DateTime  @map("books_start_date") @db.Date
+  /// On or before this day nothing is entered or voided (set by the OWNER).
+  lockDate       DateTime? @map("lock_date") @db.Date
+  updatedById    String?   @map("updated_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("AccountsSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId])
+  @@unique([tenantId, id])
+  @@map("accounts_settings")
+}
+
+/// A group of accounts for the reports (e.g. "Student fees", "Running costs"), of one kind.
+model AccountGroup {
+  id        String      @id @default(uuid(7)) @db.Uuid
+  tenantId  String      @map("tenant_id") @db.Uuid
+  nameBn    String      @map("name_bn")
+  nameEn    String?     @map("name_en")
+  kind      AccountKind
+  sortOrder Int         @default(0) @map("sort_order")
+  /// Set on the default chart's groups (data, AC-1); NULL for an institute's own.
+  systemKey String?     @map("system_key")
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  accounts Account[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, id, kind])
+  @@unique([tenantId, systemKey])
+  @@index([tenantId, sortOrder])
+  @@map("account_groups")
+}
+
+/// One account of the chart (a ledger head). Deactivated once used, deleted only while unused.
+model Account {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  tenantId  String       @map("tenant_id") @db.Uuid
+  /// ASCII code, unique in the institute (e.g. 1001); the chart is listed by code.
+  code      String
+  nameBn    String       @map("name_bn")
+  nameEn    String?      @map("name_en")
+  kind      AccountKind
+  groupId   String?      @map("group_id") @db.Uuid
+  /// CASH or BANK: an ASSET whose lines make the cash or the bank book. Never changes.
+  book      AccountBook?
+  /// The accounts the code needs (CASH, OPENING_BALANCE, FUND_TRANSFERS, FEE_INCOME, …). Never changes.
+  systemKey String?      @map("system_key")
+  isActive  Boolean      @default(true) @map("is_active")
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Composite with the kind: an account's group is of its own kind.
+  group  AccountGroup? @relation(fields: [tenantId, groupId, kind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  lines  VoucherLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@unique([tenantId, systemKey])
+  @@index([tenantId, groupId])
+  @@map("accounts")
+}
+
+/// A fund (General, Lillah boarding, Zakat, …): every voucher line names one; each fund's books
+/// balance on their own and its money never goes below zero (AC-3).
+model AccountFund {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  nameBn     String   @map("name_bn")
+  nameEn     String?  @map("name_en")
+  /// The General fund: exactly one per institute, made with the chart.
+  isGeneral  Boolean  @default(false) @map("is_general")
+  /// Nothing is transferred out of a restricted fund; a restriction is never lifted.
+  restricted Boolean  @default(false)
+  isActive   Boolean  @default(true) @map("is_active")
+  sortOrder  Int      @default(0) @map("sort_order")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines  VoucherLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId], map: "account_funds_one_general", where: raw("is_general"))
+  @@unique([tenantId, nameBn], map: "account_funds_active_name", where: raw("is_active"))
+  @@map("account_funds")
+}
+
+/// The next voucher number per institute, type and calendar year (gap-free: moved in the
+/// voucher's own transaction, one step at a time).
+model VoucherCounter {
+  id         String      @id @default(uuid(7)) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  type       VoucherType
+  year       Int
+  nextValue  Int         @map("next_value")
+  /// The top-level transaction that last moved it (set by its trigger).
+  issuedXact Unsupported("xid8")? @map("issued_xact")
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, type, year])
+  @@map("voucher_counters")
+}
+
+/// A voucher: lines whose debits equal their credits in every fund. Never edited or deleted:
+/// voided once, with a reason (a posted one only reversed by its source, 3b).
+model Voucher {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  tenantId        String         @map("tenant_id") @db.Uuid
+  type            VoucherType
+  purpose         VoucherPurpose @default(ORDINARY)
+  /// Calendar year of the voucher's date; numbers restart every year, per type.
+  year            Int
+  number          Int
+  voucherDate     DateTime       @map("voucher_date") @db.Date
+  narration       String
+  /// The client's id for this attempt: a retried request returns the same voucher.
+  clientRequestId String         @map("client_request_id") @db.Uuid
+  /// NULL only for a voucher posted from fees or donations (3b).
+  createdById     String?        @map("created_by_id") @db.Uuid
+  /// The transaction that created it (set by its trigger): lines only join it there.
+  createdXact     Unsupported("xid8")? @map("created_xact")
+  /// 3b: the source event it posts (e.g. fee-payment:<id>); NULL for a voucher entered by hand.
+  sourceKey       String?        @map("source_key")
+  /// 3b: the posted voucher a source void reverses.
+  reversesId      String?        @map("reverses_id") @db.Uuid
+  status          VoucherStatus  @default(ACTIVE)
+  voidedAt        DateTime?      @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?        @map("voided_by_id") @db.Uuid
+  voidReason      String?        @map("void_reason")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy  User?         @relation("VoucherCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy   User?         @relation("VoucherVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reverses   Voucher?      @relation("VoucherReverses", fields: [tenantId, reversesId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  reversedBy Voucher[]     @relation("VoucherReverses")
+  lines      VoucherLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, type, year, number])
+  @@unique([tenantId, clientRequestId])
+  @@unique([tenantId, sourceKey])
+  /// One live opening journal per institute (a new one replaces it by a void).
+  @@unique([tenantId], map: "vouchers_one_live_opening", where: raw("purpose = 'OPENING'::voucher_purpose AND status = 'ACTIVE'::voucher_status"))
+  @@index([tenantId, voucherDate])
+  @@map("vouchers")
+}
+
+/// One line of a voucher: an account, a fund, a side and an amount. Append-only.
+model VoucherLine {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  tenantId    String      @map("tenant_id") @db.Uuid
+  voucherId   String      @map("voucher_id") @db.Uuid
+  lineNo      Int         @map("line_no")
+  accountId   String      @map("account_id") @db.Uuid
+  fundId      String      @map("fund_id") @db.Uuid
+  side        VoucherSide
+  amountPaisa Int         @map("amount_paisa")
+  note        String?
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voucher Voucher     @relation(fields: [tenantId, voucherId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  account Account     @relation(fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  fund    AccountFund @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, voucherId, lineNo])
+  @@index([tenantId, accountId])
+  @@index([tenantId, fundId])
+  @@map("voucher_lines")
 }

@@ -73,6 +73,12 @@ export const AUDIT_ENTITIES = {
   donor: 'MONEY_MARKS',
   fund_disbursement: 'MONEY_MARKS',
   fund_transfer: 'MONEY_MARKS',
+  // ── Money: the books (build program item 3): settings, chart, funds, vouchers ──
+  account: 'MONEY_MARKS',
+  account_fund: 'MONEY_MARKS',
+  account_group: 'MONEY_MARKS',
+  accounts_settings: 'MONEY_MARKS',
+  voucher: 'MONEY_MARKS',
   // ── Money: boarding and meal charges (a seat or a meal plan's membership makes the dues) ──
   boarding_allotment: 'MONEY_MARKS',
   meal_plan_member: 'MONEY_MARKS',

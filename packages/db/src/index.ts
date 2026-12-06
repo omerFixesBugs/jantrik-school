@@ -22,3 +22,4 @@ export * from './tenancy/provision.js';
 export * from './tenancy/search.js';
 export * from './tenancy/users.js';
 export { seedTemplates } from './reference-data/templates.js';
+export * from './reference-data/accounts-chart.js';

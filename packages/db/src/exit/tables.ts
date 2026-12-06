@@ -323,6 +323,33 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // A subject's books and the lesson marks given: the institute's own setup and records.
   subject_books: institute,
   lesson_evaluations: institute,
+  // ── Build program item 3 (accounts, docs/accounts.md) ──
+  // The books: settings, the chart, funds, vouchers and their lines: the institute's own accounts.
+  accounts_settings: institute,
+  account_groups: {
+    class: 'INSTITUTE',
+    reviewed: {
+      system_key: "which default group it is (e.g. FEES): the chart's own name, no secret",
+    },
+  },
+  accounts: {
+    class: 'INSTITUTE',
+    reviewed: {
+      system_key: "which default account it is (e.g. CASH): the chart's own name, no secret",
+    },
+  },
+  account_funds: institute,
+  vouchers: {
+    class: 'INSTITUTE',
+    exclude: {
+      created_xact: 'the database transaction that created the voucher (an internal guard, xid8)',
+    },
+    reviewed: {
+      source_key:
+        'the fee payment or donation a posted voucher records (fee-payment:<id>), no secret',
+    },
+  },
+  voucher_lines: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,
@@ -374,6 +401,13 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   },
   // The next document serial per kind and year (P9a, chain-link time): a counter.
   document_serial_counters: working,
+  // The next voucher number per type and year (build program item 3): a counter.
+  voucher_counters: {
+    class: 'WORKING',
+    exclude: {
+      issued_xact: 'the database transaction that last moved the counter (an internal guard, xid8)',
+    },
+  },
 
   // ── Jantrik's accounts of the institute ──
   tenant_subscriptions: accounts,

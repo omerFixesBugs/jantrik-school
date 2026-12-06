@@ -476,7 +476,38 @@ describe('platform institute functions', () => {
     const [def] = await owner.$queryRaw<{ src: string }[]>`
       SELECT prosrc AS src FROM pg_proc WHERE proname = 'platform_set_module'`;
     expect(def!.src.replace(/\s+/g, ' ')).toContain(
-      "('ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING', 'LESSON_EVAL')",
+      "('ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING', 'LESSON_EVAL', 'ACCOUNTS')",
     );
+  });
+
+  it('ACCOUNTS (build program item 3, AC-2): switched on for an institute made before it, and off again', async () => {
+    const t = await createTenant(app);
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'ACCOUNTS' } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    expect(await setModule('ACCOUNTS', false)).toBe(false);
+    expect(await setModule('ACCOUNTS', true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'ACCOUNTS' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    expect(await setModule('ACCOUNTS', false)).toBe(true);
+    // LESSON_EVAL (#77) still switches: this definition kept it.
+    expect(await setModule('LESSON_EVAL', true)).toBe(true);
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(logs.map((l) => [l.action, l.entityId])).toEqual([
+      ['INSTITUTE_MODULE_ON', 'ACCOUNTS'],
+      ['INSTITUTE_MODULE_OFF', 'ACCOUNTS'],
+      ['INSTITUTE_MODULE_ON', 'LESSON_EVAL'],
+    ]);
   });
 });
