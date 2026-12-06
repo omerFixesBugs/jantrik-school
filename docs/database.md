@@ -1462,7 +1462,7 @@ updated_at)`: its student, section, subject, book and day never change; **no DEL
 
 ### The books (build program item 3a, docs/accounts.md)
 
-Three migrations (band `20261206220000`–`…229999`), stacked on #77 (its
+Three migrations (band `20261206220000`–`…229999`), after #77 (merged; its
 `20261206210200_platform_module_lesson_eval` runs first). Seven new tenant tables; no policy or
 grant on an existing table changes.
 

@@ -4295,8 +4295,8 @@ only what the quoted request says.
 - **AC-2. ACCOUNTS is a module, unpriced for now** (never on an invoice, "free for now", like
   HIFZ, DONATIONS, BOARDING and LESSON_EVAL), and **the platform's switch is built in 3a**
   (`platform_set_module` redefined with ACCOUNTS added to #77's list): a definer-function change,
-  Tier C. The branch is stacked on #77, so its migration runs after #77's; **#77 must merge
-  first**.
+  Tier C. It redefines the function after #77 (merged); any other open branch that redefines it
+  must be stacked on this one.
 - **AC-3. Self-balancing funds.** Every voucher balances in each fund on its own (not only in
   total), so each fund's books stand alone. A fund's money is its cash and bank lines of live
   vouchers. **No fund goes below zero**, enforced by the database at commit for each fund a write

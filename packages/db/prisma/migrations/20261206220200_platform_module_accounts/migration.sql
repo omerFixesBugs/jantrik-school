@@ -1,15 +1,15 @@
 -- Build program item 3 (docs/accounts.md, Tier C): the platform may switch ACCOUNTS (the books)
--- on or off. The same function as in 20261206210200_platform_module_lesson_eval (#77, which this
--- branch stacks on) with ACCOUNTS added to its list; nothing else in its body changes. CREATE OR
+-- on or off. The same function as in 20261206210200_platform_module_lesson_eval (#77, merged)
+-- with ACCOUNTS added to its list; nothing else in its body changes. CREATE OR
 -- REPLACE as the owner (jantrik_platform) keeps its grants (EXECUTE for jantrik_platform_app only).
 -- An institute made before item 3 has no ACCOUNTS row: the upsert creates it (no backfill).
 -- ACCOUNTS itself is added to module_key by 20261206220000_module_key_accounts, applied first.
 --
 -- This is the last definition of platform_set_module in the chain, so its list names every
 -- switchable module: ATTENDANCE, FEES, EXAMS, HIFZ (1b), DONATIONS (2a), BOARDING (2b),
--- LESSON_EVAL (item 2) and ACCOUNTS (item 3). Merge order: #77 first (its migration sorts before
--- this one; deployed after it, it would drop ACCOUNTS from the list). A later migration that
--- redefines this function must keep every name.
+-- LESSON_EVAL (item 2) and ACCOUNTS (item 3). #77 is merged and its migration sorts before this
+-- one. A later migration that redefines this function must keep every name, and an open branch
+-- that redefines it must be stacked on this one.
 --
 -- Billing is unchanged: platform_generate_invoices prices only CORE, ATTENDANCE, FEES and EXAMS,
 -- so ACCOUNTS is free (UNPRICED_MODULES, AC-2) until the S3 billing change gives it a price.

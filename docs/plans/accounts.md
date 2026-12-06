@@ -2,7 +2,7 @@
 
 Two stacked PRs, both **Tier C** (money, a definer function, the platform's switch), both drafts;
 only the owner merges. Branches `feature/accounts` (3a) and `feature/accounts-posting` (3b, on 3a).
-Both stack on #77 (the platform switch for LESSON_EVAL): merge #77 first. Decisions AC-1 to AC-n in
+#77 (the platform switch for LESSON_EVAL) is merged; 3a redefines `platform_set_module` after it. Decisions AC-1 to AC-n in
 [decisions-pending.md](../decisions-pending.md), decided alone (6 Dec 2026), for the owner to
 confirm. Migrations in the band `20261206220000`–`20261206229999`.
 
