@@ -1481,35 +1481,60 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     `account_groups (tenant_id, group_id, kind)` (a group of its own kind), `book` (only for an
     ASSET), `system_key` (unique), `is_active`. DELETE granted, refused by `accounts_guard` for a
     system account (`ACCOUNT_SYSTEM`) and by the lines' key for a used one; kind, book and system
-    key never change (`ACCOUNT_FIXED`).
+    key never change (`ACCOUNT_FIXED`); a cash or bank account closes only at a balance of 0
+    (`ACCOUNT_NOT_EMPTY`).
   - **`account_funds`**: names, `is_general` (one per institute, never closed or restricted),
-    `restricted` (never lifted: `ACCOUNT_FUND_RESTRICTION_PERMANENT`), `is_active`, order. Partial
-    uniques: one General fund, one open fund per Bangla name. No DELETE.
+    `restricted` (never lifted: `ACCOUNT_FUND_RESTRICTION_PERMANENT`), `is_active` (closes only
+    when its money is 0: `ACCOUNT_FUND_NOT_EMPTY`), order. Partial uniques: one General fund, one
+    open fund per Bangla name. No DELETE.
   - **`voucher_counters`**: `(tenant_id, type, year)`, `next_value`, `issued_xact xid8`
     (donations' pattern: `voucher_counters_step` lets it only start at 2 and go up by 1, and
-    stamps the transaction).
+    stamps the transaction; the deferred constraint trigger `voucher_counters_used` raises
+    `VOUCHER_COUNTER_GAP` at commit unless a voucher holds the counter's last number).
   - **`vouchers`**: `type`, `purpose`, `year` (= the date's year), `number`, `voucher_date`,
     `narration` (`donation_name_ok`, 500), `client_request_id` (unique), `created_by_id`,
     `created_xact xid8`, `source_key` (3b's postings, `^[a-z][a-z-]{1,39}:<uuid>$`, unique),
-    `reverses_id` (self, composite; only with a source key), `status`, `voided_*`. Unique `(tenant_id,
-type, year, number)`; partial unique: one live opening journal. Grants `SELECT, INSERT`,
+    `reverses_id` (self, composite; only with a source key; unique per institute: a posted voucher
+    is reversed once at most), `status`, `voided_*`. Unique `(tenant_id, type, year, number)`;
+    partial unique: one live opening journal. Grants `SELECT, INSERT`,
     `UPDATE (status, voided_at, voided_by_id, void_reason, updated_at)`; no DELETE.
   - **`voucher_lines`**: `voucher_id`, `line_no` (1–200), `account_id`, `fund_id`, `side`,
     `amount_paisa` (1 to ৳1 crore), `note`. Composite keys to vouchers, accounts and funds, all
     RESTRICT. Grants `SELECT, INSERT` only.
   - All seven forced RLS with the wrapped `tenant_isolation` policy.
   - **Triggers** (invoker, `search_path` pinned): `vouchers_insert_guard` (created live; the books
-    started, `VOUCHER_BEFORE_START`, `VOUCHER_LOCKED`; the number is the counter's, written in the
-    same transaction, `VOUCHER_NUMBER_NOT_FROM_COUNTER`); `voucher_lines_insert_guard` (lines only
-    in the voucher's own transaction; an open account and fund); `vouchers_void_only` (only a void,
-    once, never of a posted voucher, never on a locked day); the constraint triggers
-    `vouchers_check` (AFTER INSERT, deferred to commit) and `vouchers_check_void` (AFTER UPDATE OF
-    status): at least two lines, **balanced in each fund**, the type's rule, the system accounts
-    only in their own vouchers, nothing out of a restricted fund, then **no fund below zero** for
-    each fund the write lowers (its row written in id order first, so concurrent writers queue;
-    `ACCOUNT_FUND_BALANCE_LOW` names the fund and its money).
+    started, `VOUCHER_BEFORE_START`, `VOUCHER_LOCKED`; the opening journal dated the start,
+    `VOUCHER_OPENING_DATE`; the number is the counter's, written in the same transaction,
+    `VOUCHER_NUMBER_NOT_FROM_COUNTER`); `voucher_lines_insert_guard` (lines only in the voucher's
+    own transaction; an open fund, then an open account, each read `FOR SHARE` so a close waits for
+    the line's commit); `vouchers_void_only` (only a void, once, never of a posted voucher, never on
+    a locked day, never with a line on a closed fund or account, `VOUCHER_VOID_CLOSED`, the funds
+    and accounts read `FOR SHARE`); one function `vouchers_check()` behind three constraint
+    triggers deferred to commit: `vouchers_check` (AFTER INSERT on vouchers),
+    `vouchers_check_void` (AFTER UPDATE OF status) and `voucher_lines_check` (AFTER INSERT on
+    voucher_lines, review round 1: a line added after `SET CONSTRAINTS ALL IMMEDIATE` ran the
+    voucher's check is checked again). For a new voucher or line, the shape: at least two lines,
+    **balanced in each fund**, the type's rule, the system accounts only in their own vouchers,
+    the opening journal of assets, liabilities and equity only (`VOUCHER_OPENING_LINES`), a fund
+    transfer of cash, bank and the fund transfers account only, in two funds or more, the money
+    in total unchanged (`VOUCHER_TRANSFER_LINES`), a reversal the exact mirror of a live posted
+    voucher that is no reversal itself (the same purpose, the type turned round, every
+    account-and-fund sum of the two zero: `VOUCHER_REVERSAL`), nothing out of a restricted fund
+    but by such a reversal. Then for every write, **no fund below zero on any day** from the
+    voucher's date for each fund the write lowers (`ACCOUNT_FUND_BALANCE_LOW` names the fund, the
+    lowest money and the day), and **no cash account below zero on any day** for each `CASH`
+    account it lowers (`ACCOUNT_CASH_BELOW_ZERO`); a bank account may be overdrawn (AC-27).
+  - **One lock order** (AC-32): the request's advisory lock, the funds the write touches by id,
+    then the accounts by id, then the counter. A row the write lowers is written
+    (`updated_at = updated_at`, so a REPEATABLE READ writer fails to serialize instead of reading
+    an old balance); the others are read `FOR SHARE`. The API takes the same locks before the
+    counter, so the trigger's locks are already held.
   - `account_fund_money(uuid)`: a fund's money (cash and bank lines of live vouchers), the one
-    definition the API and the trigger share.
+    definition the API and the trigger share; `account_fund_low(uuid, date)` and
+    `account_cash_low(uuid, date)`: the lowest running balance (and its day) of a fund's money or a
+    cash account from a date on, days before the date folded into it; `account_balance(uuid)`: an
+    account's balance (debits less credits of live vouchers). All `SECURITY INVOKER`, granted to
+    `jantrik_app` only.
 - `20261206220200_platform_module_accounts`: `platform_set_module` lists ACCOUNTS after #77's
   list (LESSON_EVAL included), `CREATE OR REPLACE` as `jantrik_platform`.
 - Provisioning copies the default chart and the General fund (`copyDefaultChart`); starting the

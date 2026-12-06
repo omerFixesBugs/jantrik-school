@@ -38,7 +38,8 @@ the institute's own rows: renamed, extended, deactivated. Two accounts belong to
 themselves and are used only by their own vouchers: **3001 opening balance** (the opening
 journal) and **3101 fund transfers** (transfers between funds). A used account is deactivated,
 never deleted; an unused one of the institute's own is deleted; a default account (one with a
-system key) is never deleted, and the two above are never deactivated.
+system key) is never deleted, and the two above are never deactivated. A cash or bank account
+closes only when its balance is 0 (422 `ACCOUNT_NOT_EMPTY`, with the balance).
 
 ## Funds
 
@@ -48,11 +49,22 @@ to another fund; a restriction is never lifted. A fund closes only when its mone
 
 Each fund balances on its own (debits = credits per fund in every voucher), so each fund's
 statement stands alone. A fund's **money** is its cash and bank lines (debits less credits) of
-live vouchers; **no fund ever goes below zero** — the database checks it at commit for every fund
-a voucher lowers, and the API answers 409 `FUND_BALANCE_LOW` naming the fund and its money.
+live vouchers; **no fund is ever below zero on any day** — not only today: a payment dated last
+week, or the void of last week's receipt, must leave the fund at zero or more on every day from
+its date on (AC-28). The database checks it at commit for every fund a write lowers, and the API
+answers 409 `FUND_BALANCE_LOW` naming the fund, its lowest money and the day.
+
+**Cash in hand** never goes below zero on any day either, whatever the funds: each cash account
+(the book `CASH`) is checked the same way (409 `CASH_BELOW_ZERO`, naming the account). A bank or
+mobile money account may be overdrawn (AC-27): the fund still may not be.
+
+A **closed** fund or account takes no new line, and a voucher on one is not voided (409
+`VOID_CLOSED`: open it first, so a void never brings money back into a closed fund).
 
 A **fund transfer** is a journal through the fund transfers account: the money leaves one fund's
-cash or bank account and arrives in another fund's (four lines, two per fund).
+cash or bank account and arrives in another fund's (four lines, two per fund). The database holds
+it to that shape: only cash, bank and the fund transfers account, at least two funds, the money in
+total unchanged (AC-30).
 
 ## Vouchers
 
@@ -66,13 +78,16 @@ cash or bank account and arrives in another fund's (four lines, two per fund).
 - At least 2 lines (50 by hand, 200 for the opening journal); each one debit or credit of 1 paisa
   to ৳1 crore; debits = credits in each fund (a deferred constraint trigger at commit).
 - **Numbers** are gap-free per type and calendar year (a counter row in the same transaction; a
-  rolled-back voucher gives its number back). Numbers are ASCII identifiers in both languages.
+  rolled-back voucher gives its number back; at commit the counter's last number must belong to a
+  voucher, AC-29). Numbers are ASCII identifiers in both languages.
 - **Dates:** never after today (the institute's timezone), never before the books' start, never on
   or before the **lock date** (the owner's; at most yesterday, at least the start).
 - **Never edited, never deleted.** A mistake is voided (OWNER/ADMIN, once, with a reason): the
   voucher stays in the list and the day book, marked, and counts in no total. A void that would
-  take a fund below zero is refused. A voucher posted from fees or donations (3b) is never voided
-  here: its source's void posts the reversal.
+  take a fund or a cash account below zero on any day from the voucher's date is refused, and so is
+  a void of a voucher with a line on a closed fund or account. A voucher posted from fees or
+  donations (3b) is never voided here: its source's void posts the reversal, which the database
+  holds to be the exact mirror of a live posted voucher, once (AC-31).
 - Idempotent per `clientRequestId`: a retry gets the same voucher (`replayed: true`); the same id
   with another body (or another person) is 422 `IDEMPOTENCY_MISMATCH`.
 - Every write is audited (`voucher`, `account`, `account_group`, `account_fund`,
@@ -80,9 +95,9 @@ cash or bank account and arrives in another fund's (four lines, two per fund).
 
 ## The opening balances
 
-One opening journal, dated the books' start: the balances typed (assets as debits, liabilities as
-credits, in their funds) and, in each fund, one line on the opening balance account that balances
-that fund. Setting them again replaces the live journal (its void and the new one, in one
+One opening journal, dated the books' start (the database refuses another date): the balances
+typed (assets as debits, liabilities as credits, in their funds; only asset, liability and equity
+accounts) and, in each fund, one line on the opening balance account that balances that fund. Setting them again replaces the live journal (its void and the new one, in one
 transaction, the funds' money checked on the result) while the start is not locked. The reports
 fold the opening journal into the opening balance.
 
@@ -133,7 +148,13 @@ each line), `/accounts/vouchers/:id` (print with signature lines, void), `/accou
   grants (no UPDATE or DELETE of money), balance per fund, type rules, system accounts, no fund
   below zero (also two payments at once), gap-free numbers under concurrency with rollbacks, the
   start and the lock date, void rules, the opening journal.
+- `packages/db/test/accounts-rules.test.ts` (review round 1): a line added after `SET CONSTRAINTS
+ALL IMMEDIATE`, every day's money (a back-dated payment, the void of an older receipt), cash in
+  hand and a bank overdraft, closing funds and accounts (also against a void in flight), the
+  opening journal's date, the counter's last number, the transfer and opening shapes, a reversal's
+  mirror (once).
 - `apps/api/test/accounts.e2e-spec.ts`: roles, every voucher type, fund transfers, dates, the
-  lock date, voids, idempotency, every report's numbers on one known data set, CSV.
+  lock date, voids, idempotency, every report's numbers on one known data set, CSV; every day's
+  money, cash in hand, closed funds and accounts.
 - `apps/web/e2e/accounts.spec.ts` (CI): a receipt and a payment at 390 px in Bangla, the cash
   book and a balanced trial balance.
