@@ -28,6 +28,15 @@ test.describe.serial('accounts: vouchers, the cash book and the trial balance', 
       timezoneId: 'Asia/Dhaka',
     });
     page = await context.newPage();
+    // A step that cannot finish says where it stopped (an own context has no action timeout), and
+    // the browser's errors and refused requests are in the job's log even if it is cut short.
+    page.setDefaultTimeout(20_000);
+    page.setDefaultNavigationTimeout(30_000);
+    page.on('pageerror', (e) => console.log(`[accounts.spec] page error: ${e.message}`));
+    page.on('response', (r) => {
+      if (r.status() >= 400)
+        console.log(`[accounts.spec] ${r.status()} ${r.request().method()} ${r.url()}`);
+    });
     await passwordLogin(page, DEMO.madrasaOwner);
     await expect(page).toHaveURL(/\/dashboard$/);
   });

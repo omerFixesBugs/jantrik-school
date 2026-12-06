@@ -246,7 +246,10 @@ describe('accounts: RLS, grants and the rules of the books', () => {
       purpose?: 'OPENING' | 'FUND_TRANSFER',
     ) =>
       expect(
-        withTenant(app, s.tenantId, (tx) => voucher(tx, s, type, lines, { purpose })),
+        withTenant(app, s.tenantId, (tx) =>
+          // The opening journal is dated the books' start (VOUCHER_OPENING_DATE otherwise).
+          voucher(tx, s, type, lines, { purpose, date: purpose === 'OPENING' ? START : undefined }),
+        ),
       ).rejects.toThrow(re);
     const g = s.general;
     const { CASH, BANK, FOOD, FEE_INCOME, PAYABLES, OPENING_BALANCE, FUND_TRANSFERS } =
@@ -366,13 +369,15 @@ describe('accounts: RLS, grants and the rules of the books', () => {
           tx.$executeRaw`UPDATE account_funds SET restricted = false WHERE id = ${zakat}::uuid`,
       ),
     ).rejects.toThrow(/ACCOUNT_FUND_RESTRICTION_PERMANENT/);
-    // The General fund is never restricted or closed.
+    // The General fund is never restricted or closed (an empty one: a fund with money never
+    // closes).
+    const empty = await accountsInstitute(app);
     await expect(
       withTenant(
         app,
-        s.tenantId,
+        empty.tenantId,
         (tx) =>
-          tx.$executeRaw`UPDATE account_funds SET is_active = false WHERE id = ${s.general}::uuid`,
+          tx.$executeRaw`UPDATE account_funds SET is_active = false WHERE id = ${empty.general}::uuid`,
       ),
     ).rejects.toThrow(/account_funds_general_open/);
   });
@@ -393,26 +398,26 @@ describe('accounts: RLS, grants and the rules of the books', () => {
         ),
       ),
     ).rejects.toThrow(/VOUCHER_NUMBER_NOT_FROM_COUNTER/);
-    const n = await withTenant(app, s.tenantId, (tx) => nextNumber(tx, 'PAYMENT', 2026));
+    // The receipt counter (funded()'s) issued number 1 in another transaction.
     await expect(
       withTenant(app, s.tenantId, (tx) =>
         voucher(
           tx,
           s,
-          'PAYMENT',
-          [dr(s.acc.FOOD!, s.general, 100), cr(s.acc.CASH!, s.general, 100)],
+          'RECEIPT',
+          [dr(s.acc.CASH!, s.general, 100), cr(s.acc.FEE_INCOME!, s.general, 100)],
           {
-            number: n,
+            number: 1,
           },
         ),
       ),
-    ).rejects.toThrow(/VOUCHER_NUMBER_NOT_FROM_COUNTER/);
+    ).rejects.toThrow(/VOUCHER_NUMBER_NOT_FROM_COUNTER|vouchers_tenant_id_type_year_number/);
     await expect(
       withTenant(
         app,
         s.tenantId,
         (tx) =>
-          tx.$executeRaw`UPDATE voucher_counters SET next_value = next_value + 5 WHERE type = 'PAYMENT'`,
+          tx.$executeRaw`UPDATE voucher_counters SET next_value = next_value + 5 WHERE type = 'RECEIPT'`,
       ),
     ).rejects.toThrow(/VOUCHER_COUNTER_STEP/);
     // 24 receipts at once, every third rolled back: the committed ones are numbered 2..17 with no

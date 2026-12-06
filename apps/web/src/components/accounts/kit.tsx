@@ -83,14 +83,17 @@ export function useAccountsError() {
           | {
               balancePaisa?: number;
               fund?: { nameBn: string; nameEn: string | null };
+              account?: { nameBn: string; nameEn: string | null };
               lockDate?: string;
               booksStartDate?: string;
+              onDate?: string;
             }
           | undefined;
         return t(error.code, {
           balance: formatTaka(body?.balancePaisa ?? 0, locale),
           fund: body?.fund ? name(body.fund) : '',
-          date: formatDate(body?.lockDate ?? body?.booksStartDate ?? '', locale),
+          account: body?.account ? name(body.account) : '',
+          date: formatDate(body?.onDate ?? body?.lockDate ?? body?.booksStartDate ?? '', locale),
         });
       }
       return describe(error);

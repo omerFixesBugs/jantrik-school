@@ -4299,9 +4299,9 @@ only what the quoted request says.
   must be stacked on this one.
 - **AC-3. Self-balancing funds.** Every voucher balances in each fund on its own (not only in
   total), so each fund's books stand alone. A fund's money is its cash and bank lines of live
-  vouchers. **No fund goes below zero**, enforced by the database at commit for each fund a write
-  lowers (the fund rows locked in id order, so concurrent writers queue); the API says which fund
-  and how much it holds.
+  vouchers. **No fund goes below zero on any day** (AC-28), enforced by the database at commit for
+  each fund a write lowers (the fund rows locked in id order, so concurrent writers queue); the API
+  says which fund, its lowest money and the day.
 - **AC-4. Fund transfers and restrictions.** A transfer is a four-line journal through the fund
   transfers account (cash or bank of one fund to cash or bank of another). Nothing is transferred
   out of a restricted fund; a restriction is never lifted; the General fund is never restricted
@@ -4315,8 +4315,10 @@ only what the quoted request says.
   safer choice): from the books' start to yesterday, removable by the owner. On or before it
   nothing is entered or voided and the opening balances do not change.
 - **AC-8. Voids:** OWNER and ADMIN, once, with a reason; a void voucher stays listed (marked) and
-  counts in no total. A void that would take a fund below zero is refused. A voucher posted from
-  fees or donations is never voided in the books (its source's void posts the reversal, 3b).
+  counts in no total. A void that would take a fund or cash in hand below zero on any day is
+  refused, and so is a void of a voucher with a line on a closed fund or account (AC-28, AC-29).
+  A voucher posted from fees or donations is never voided in the books (its source's
+  void posts the reversal, 3b).
 - **AC-9. Roles:** OWNER, ADMIN and ACCOUNTANT read everything and enter vouchers and fund
   transfers; OWNER and ADMIN start the books, keep the chart and funds, set the opening balances
   and void; TEACHER, STAFF and GUARDIAN have no route.
@@ -4395,3 +4397,37 @@ only what the quoted request says.
 - **AC-26. Who:** OWNER, ADMIN and ACCOUNTANT see the banner and may post now; OWNER and ADMIN
   change the maps (`accounts_posting_map` audited, `MONEY_MARKS`). The posting queue is dropped
   at an institute's exit like the other per-institute queues.
+
+#### 3a review round 1 (#78)
+
+The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
+
+- **AC-27. Cash in hand is never below zero; a bank account may be overdrawn.** Each cash account
+  (book `CASH`) is checked on every day from a write's date on, whatever the funds (409
+  `CASH_BELOW_ZERO`, naming the account): a cashbox cannot hold less than nothing. A bank or
+  mobile money account is not checked on its own (an overdraft facility exists; the fund's money
+  still may not go below zero). The safer choice for money in a drawer, the looser one for a bank,
+  which says no itself.
+- **AC-28. Every day, not only today.** No fund and no cash account is below zero at the end of any
+  day from the write's date on: a back-dated payment and the void of an older receipt are checked
+  against the days between (409 with the lowest money and its day). The same functions
+  (`account_fund_low`, `account_cash_low`) in the database's commit check and in the API.
+- **AC-29. Closing and voiding:** a fund closes only when its money is 0 and a cash or bank account
+  only when its balance is 0 (both in the database); a voucher with a line on a closed fund or
+  account is not voided (409 `VOID_CLOSED`: open it first), so a void never brings money back
+  into a closed fund; the line and void checks read the fund and account `FOR SHARE`, so a close
+  and a line wait for each other. The opening journal is dated the books' start (the database).
+  A voucher counter's last number must belong to a voucher at commit (`VOUCHER_COUNTER_GAP`).
+- **AC-30. The database holds the shapes:** the opening journal only of asset, liability and equity
+  accounts; a fund transfer only of cash, bank and the fund transfers account, in two funds or
+  more, the money in total unchanged. A line added after `SET CONSTRAINTS ALL IMMEDIATE` is
+  checked again at commit (a constraint trigger on the lines).
+- **AC-31. A reversal (3b) is an exact mirror, once:** a voucher with `reverses_id` must reverse a
+  live posted voucher that is not a reversal itself, of the same purpose, the type turned round
+  (receipt and payment), every account-and-fund sum of the two zero; a voucher is reversed once at
+  most (a unique key). Only such a reversal may move money out of a restricted fund (the mirror of
+  a transfer into it). Moved into 3a from 3b's migration (#80's round 1).
+- **AC-32. One lock order:** the request's advisory lock, the funds the write touches (id order),
+  the accounts (id order), then the voucher counter; a row the write lowers is written, the others
+  read `FOR SHARE`. The API takes these before the counter, the database's commit check the same,
+  so a void, an opening replaced and a voucher never wait on each other in a circle.

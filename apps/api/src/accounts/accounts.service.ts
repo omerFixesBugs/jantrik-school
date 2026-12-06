@@ -6,7 +6,6 @@ import {
   dateFromDb,
   dateToDb,
   fundTransferLines,
-  moneyChanges,
   openingLines,
   todayAt,
   voucherNumber,
@@ -87,6 +86,47 @@ export const accountRef = (a: AccountRow | AccountRef): AccountRef => ({
 
 const fundRef = (f: FundRow) => ({ id: f.id, nameBn: f.nameBn, nameEn: f.nameEn });
 
+/**
+ * What a write does to the money: each fund it touches → the change of its money (cash and bank
+ * lines), each account it touches → the change of its balance if it is a cash account (0
+ * otherwise). `sign` −1 for a void (it takes back what the voucher did).
+ */
+interface Effects {
+  funds: Map<string, number>;
+  accounts: Map<string, number>;
+}
+
+function effectsOf(
+  lines: readonly {
+    accountId: string;
+    fundId: string;
+    side: 'DEBIT' | 'CREDIT';
+    amountPaisa: number;
+  }[],
+  books: ReadonlyMap<string, { book: AccountRow['book'] }>,
+  sign: 1 | -1,
+): Effects {
+  const funds = new Map<string, number>();
+  const accounts = new Map<string, number>();
+  for (const l of lines) {
+    const signed = sign * (l.side === 'DEBIT' ? l.amountPaisa : -l.amountPaisa);
+    const book = books.get(l.accountId)?.book ?? null;
+    funds.set(l.fundId, (funds.get(l.fundId) ?? 0) + (book ? signed : 0));
+    accounts.set(l.accountId, (accounts.get(l.accountId) ?? 0) + (book === 'CASH' ? signed : 0));
+  }
+  return { funds, accounts };
+}
+
+/** Two writes in one transaction (the opening journal's replacement): their changes added. */
+function combined(a: Effects, b: Effects): Effects {
+  const add = (x: Map<string, number>, y: Map<string, number>) => {
+    const out = new Map(x);
+    for (const [id, change] of y) out.set(id, (out.get(id) ?? 0) + change);
+    return out;
+  };
+  return { funds: add(a.funds, b.funds), accounts: add(a.accounts, b.accounts) };
+}
+
 const mismatch = () =>
   apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another voucher');
 
@@ -100,9 +140,12 @@ const mismatch = () =>
  * the counter, void once); this service checks the same first, under the same locks, so a person
  * gets a clear code instead of the triggers' 500.
  *
- * Locks, always in this order: the request id's advisory lock; the rows of the funds whose money
- * the write lowers, written (`updated_at = updated_at`) in ascending id order; the voucher counter
- * row (the upsert). The commit-time check takes the same fund locks again (already held).
+ * Locks, always in this order (review round 1: one order everywhere, so no deadlock): the request
+ * id's advisory lock; every fund the write touches in ascending id order, then every account it
+ * touches in ascending id order, written (`updated_at = updated_at`) where the write lowers the
+ * fund's money or a cash account's balance and FOR SHARE otherwise (the line and void guards take
+ * the same share locks, the commit-time check the same write locks: already held); then the
+ * voucher counter row (the upsert).
  */
 @Injectable()
 export class AccountsService {
@@ -350,6 +393,21 @@ export class AccountsService {
     ) {
       throw apiError(422, 'SYSTEM_ACCOUNT', 'The books need this account');
     }
+    if (input.isActive === false && account.isActive && account.book) {
+      // Locked (a voucher writing into it holds it FOR SHARE until its commit), then its balance.
+      await tx.$executeRaw`UPDATE public.accounts SET updated_at = updated_at WHERE id = ${id}::uuid`;
+      const [row] = await tx.$queryRaw<{ balance: bigint }[]>`
+        SELECT public.account_balance(${id}::uuid) AS balance`;
+      const balance = Number(row!.balance);
+      if (balance !== 0) {
+        throw apiError(
+          422,
+          'ACCOUNT_NOT_EMPTY',
+          'A cash or bank account closes only at a balance of 0',
+          { balancePaisa: balance },
+        );
+      }
+    }
     const data = {
       code: input.code ?? account.code,
       nameBn: input.nameBn ?? account.nameBn,
@@ -549,24 +607,75 @@ export class AccountsService {
   }
 
   /**
-   * The funds a write lowers (`changes` below zero), locked in ascending id order (written, as
-   * the commit-time check does), then each one's money after the change must be at least zero:
-   * 409 FUND_BALANCE_LOW names the fund and its money now.
+   * The row locks of one or more writes (see the class comment): every fund touched in ascending
+   * id order, then every account touched in ascending id order; written where any of the writes
+   * lowers it, FOR SHARE otherwise.
    */
-  private async requireMoney(changes: Map<string, number>, funds: Map<string, FundRow>) {
-    const lowered = [...changes.entries()]
-      .filter(([, change]) => change < 0)
-      .map(([id]) => id)
-      .sort();
-    for (const id of lowered) await this.lockFund(id);
-    for (const id of lowered) {
-      const money = await this.money(id);
-      if (money + changes.get(id)! < 0) {
-        const fund =
-          funds.get(id) ?? (await this.db.tx.accountFund.findUniqueOrThrow({ where: { id } }));
+  private async lockRows(...writes: Effects[]): Promise<void> {
+    const tx = this.db.tx;
+    const lowered = (pick: (e: Effects) => Map<string, number>) => {
+      const out = new Map<string, boolean>();
+      for (const e of writes) {
+        for (const [id, change] of pick(e)) out.set(id, (out.get(id) ?? false) || change < 0);
+      }
+      return [...out.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    };
+    for (const [id, write] of lowered((e) => e.funds)) {
+      if (write) {
+        await tx.$executeRaw`UPDATE public.account_funds SET updated_at = updated_at WHERE id = ${id}::uuid`;
+      } else {
+        await tx.$queryRaw`SELECT 1 AS one FROM public.account_funds WHERE id = ${id}::uuid FOR SHARE`;
+      }
+    }
+    for (const [id, write] of lowered((e) => e.accounts)) {
+      if (write) {
+        await tx.$executeRaw`UPDATE public.accounts SET updated_at = updated_at WHERE id = ${id}::uuid`;
+      } else {
+        await tx.$queryRaw`SELECT 1 AS one FROM public.accounts WHERE id = ${id}::uuid FOR SHARE`;
+      }
+    }
+  }
+
+  /**
+   * No fund and no cash account below zero on any day from `date` on (the database's
+   * account_fund_low / account_cash_low, under the locks): every day from the voucher's date moves
+   * by the write's change. 409 FUND_BALANCE_LOW names the fund, CASH_BELOW_ZERO the cash account,
+   * with the lowest balance from that date on (`balancePaisa`) and its day (`onDate`).
+   */
+  private async requireLow(e: Effects, date: IsoDate): Promise<void> {
+    const tx = this.db.tx;
+    const low = async (fn: 'fund' | 'cash', id: string) => {
+      const [row] =
+        fn === 'fund'
+          ? await tx.$queryRaw<{ day: string; money: bigint }[]>`
+              SELECT low_day::text AS day, low_money AS money
+              FROM public.account_fund_low(${id}::uuid, ${date}::date)`
+          : await tx.$queryRaw<{ day: string; money: bigint }[]>`
+              SELECT low_day::text AS day, low_money AS money
+              FROM public.account_cash_low(${id}::uuid, ${date}::date)`;
+      return { day: row!.day, money: Number(row!.money) };
+    };
+    const lowered = (m: Map<string, number>) =>
+      [...m.entries()].filter(([, change]) => change < 0).sort(([a], [b]) => (a < b ? -1 : 1));
+    for (const [id, change] of lowered(e.funds)) {
+      const l = await low('fund', id);
+      if (l.money + change < 0) {
+        const fund = await tx.accountFund.findUniqueOrThrow({ where: { id } });
         throw apiError(409, 'FUND_BALANCE_LOW', 'This would take the fund below zero', {
           fund: fundRef(fund),
-          balancePaisa: money,
+          balancePaisa: l.money,
+          onDate: l.day,
+        });
+      }
+    }
+    for (const [id, change] of lowered(e.accounts)) {
+      const l = await low('cash', id);
+      if (l.money + change < 0) {
+        const account = await tx.account.findUniqueOrThrow({ where: { id } });
+        throw apiError(409, 'CASH_BELOW_ZERO', 'This would take cash in hand below zero', {
+          account: accountRef(account),
+          balancePaisa: l.money,
+          onDate: l.day,
         });
       }
     }
@@ -636,7 +745,11 @@ export class AccountsService {
     opts: { moneyChecked?: boolean } = {},
   ): Promise<{ id: string; number: string }> {
     const tx = this.db.tx;
-    const accounts = await this.accountRules(v.lines.map((l) => l.accountId));
+    // The locks first (an account's book never changes), then what the commit will see.
+    const ids = v.lines.map((l) => l.accountId);
+    const effects = effectsOf(v.lines, await this.accountRules(ids), 1);
+    await this.lockRows(effects);
+    const accounts = await this.accountRules(ids);
     const check = checkVoucher({
       type: v.type,
       purpose: v.purpose,
@@ -658,16 +771,14 @@ export class AccountsService {
       if (!fund) throw apiError(422, 'FUND_UNKNOWN', 'Fund not found');
       if (!fund.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
     }
-    const changes = moneyChanges(v.lines, accounts);
-    // A posted transfer's reversal (3b) takes back only what the transfer brought in.
     if (v.purpose === 'FUND_TRANSFER' && !v.reversesId) {
-      for (const [id, change] of changes) {
+      for (const [id, change] of effects.funds) {
         if (change < 0 && funds.get(id)!.restricted) {
           throw apiError(409, 'FUND_RESTRICTED', 'Nothing is transferred out of a restricted fund');
         }
       }
     }
-    if (!opts.moneyChecked) await this.requireMoney(changes, funds);
+    if (!opts.moneyChecked) await this.requireLow(effects, v.date);
     const year = Number(v.date.slice(0, 4));
     const number = await this.nextNumber(v.type, year);
     const row = await tx.voucher.create({
@@ -847,16 +958,16 @@ export class AccountsService {
       where: { purpose: 'OPENING', status: 'ACTIVE' },
       include: { lines: true },
     });
-    // The void and the new journal together: only what the two lower in the end counts.
-    const accounts = await this.accountRules([
+    // The void and the new journal together: every row either lowers is locked first (one order,
+    // before the counter); only what the two lower in the end counts, on the start and after.
+    const books = await this.accountRules([
       ...v.lines.map((l) => l.accountId),
       ...(live?.lines ?? []).map((l) => l.accountId),
     ]);
-    const changes = moneyChanges(v.lines, accounts);
-    for (const [fund, change] of moneyChanges(live?.lines ?? [], accounts)) {
-      changes.set(fund, (changes.get(fund) ?? 0) - change);
-    }
-    await this.requireMoney(changes, new Map());
+    const added = effectsOf(v.lines, books, 1);
+    const removed = effectsOf(live?.lines ?? [], books, -1);
+    await this.lockRows(added, removed);
+    await this.requireLow(combined(added, removed), settings.booksStartDate);
     if (live) {
       await this.voidRow(live.id, 'নতুন প্রারম্ভিক স্থিতি (replaced by new opening balances)', {
         moneyChecked: true,
@@ -891,13 +1002,28 @@ export class AccountsService {
         lockDate: settings.lockDate,
       });
     }
-    // The void takes back what the voucher did: the funds it brought money into are lowered.
-    if (!opts.moneyChecked) {
-      const accounts = await this.accountRules(v.lines.map((l) => l.accountId));
-      const changes = moneyChanges(v.lines, accounts);
-      for (const [fund, change] of changes) changes.set(fund, -change);
-      await this.requireMoney(changes, new Map());
+    // The void takes back what the voucher did: the funds and cash accounts it brought money
+    // into are lowered, on its date and after. Locked first; a closed fund or account is never
+    // touched (it holds nothing).
+    const effects = effectsOf(
+      v.lines,
+      await this.accountRules(v.lines.map((l) => l.accountId)),
+      -1,
+    );
+    await this.lockRows(effects);
+    const closedFund = await tx.accountFund.findFirst({
+      where: { id: { in: [...effects.funds.keys()] }, isActive: false },
+    });
+    const closedAccount = await tx.account.findFirst({
+      where: { id: { in: [...effects.accounts.keys()] }, isActive: false },
+    });
+    if (closedFund || closedAccount) {
+      throw apiError(409, 'VOID_CLOSED', 'A voucher on a closed fund or account is not voided', {
+        ...(closedFund ? { fund: fundRef(closedFund) } : {}),
+        ...(closedAccount ? { account: accountRef(closedAccount) } : {}),
+      });
     }
+    if (!opts.moneyChecked) await this.requireLow(effects, date);
     // Read again under the locks: a concurrent void of the same voucher waits, then sees it.
     const fresh = await tx.voucher.findUniqueOrThrow({ where: { id }, select: { status: true } });
     if (fresh.status === 'VOID')

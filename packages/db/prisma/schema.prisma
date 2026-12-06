@@ -5671,7 +5671,7 @@ model Voucher {
   createdBy  User?            @relation("VoucherCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   voidedBy   User?            @relation("VoucherVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   reverses   Voucher?         @relation("VoucherReverses", fields: [tenantId, reversesId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  reversedBy Voucher[]        @relation("VoucherReverses")
+  reversedBy Voucher?         @relation("VoucherReverses")
   lines      VoucherLine[]
   posting    AccountsPosting?
 
@@ -5679,6 +5679,8 @@ model Voucher {
   @@unique([tenantId, type, year, number])
   @@unique([tenantId, clientRequestId])
   @@unique([tenantId, sourceKey])
+  /// A posted voucher is reversed once at most.
+  @@unique([tenantId, reversesId])
   /// One live opening journal per institute (a new one replaces it by a void).
   @@unique([tenantId], map: "vouchers_one_live_opening", where: raw("purpose = 'OPENING'::voucher_purpose AND status = 'ACTIVE'::voucher_status"))
   @@index([tenantId, voucherDate])

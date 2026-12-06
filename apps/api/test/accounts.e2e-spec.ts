@@ -745,4 +745,91 @@ describe('accounts', () => {
       expect(r.code).toBe('ACCOUNT_UNKNOWN');
     });
   });
+
+  /**
+   * Review round 1: the money rules hold on every day from a voucher's date, cash in hand never
+   * goes below zero, a closed fund or account holds nothing, and the API says so before the
+   * database does (its own institute, so the known data set above stays as it is).
+   */
+  describe('every day, cash in hand, closed funds and accounts', () => {
+    let o: ReturnType<typeof accountsApi>;
+    let a: Record<string, string>;
+    let g: string;
+    let d: (n: number) => string;
+
+    beforeAll(async () => {
+      const t = await accountsSchool(h);
+      o = accountsApi(h, t.tokens.owner);
+      const begin = addDays(t.today, -30);
+      d = (n: number) => addDays(begin, n);
+      await o.post('/accounts/setup/start', { booksStartDate: begin }).expect(201);
+      const ids = chartIds(await o.setup());
+      a = ids.acc;
+      g = ids.fund['সাধারণ তহবিল']!;
+    });
+
+    it('a back-dated payment, and the void of an older receipt, are refused (409 FUND_BALANCE_LOW)', async () => {
+      // 10 000 arrives on day 5 (in the bank); a payment on day 2 would leave days 2–4 at −10 000.
+      await o.voucher('RECEIPT', d(5), [dr(a.BANK!, g, 10_000), cr(a.FEE_INCOME!, g, 10_000)]);
+      const early = await o.voucher(
+        'PAYMENT',
+        d(2),
+        [dr(a.FOOD!, g, 10_000), cr(a.BANK!, g, 10_000)],
+        { status: 409 },
+      );
+      expect(early).toMatchObject({ code: 'FUND_BALANCE_LOW', balancePaisa: 0, onDate: d(2) });
+      // A receipt on day 1, a payment on day 2: the day-1 receipt's void would leave day 2 short.
+      const first = await o.voucher('RECEIPT', d(1), [
+        dr(a.BANK!, g, 4_000),
+        cr(a.FEE_INCOME!, g, 4_000),
+      ]);
+      await o.voucher('PAYMENT', d(2), [dr(a.FOOD!, g, 4_000), cr(a.BANK!, g, 4_000)]);
+      const voided = await o
+        .post(`/accounts/vouchers/${first.id}/void`, { reason: 'ভুল এন্ট্রি' })
+        .expect(409);
+      // Day 2 is where it would be short: 0 there, −4 000 after the void.
+      expect(voided.body).toMatchObject({
+        code: 'FUND_BALANCE_LOW',
+        balancePaisa: 0,
+        onDate: d(2),
+      });
+    });
+
+    it('cash in hand never goes below zero on any day (409 CASH_BELOW_ZERO); the bank may', async () => {
+      // The fund holds 10 000 in the bank and nothing in cash.
+      const cash = await o.voucher('PAYMENT', d(6), [dr(a.FOOD!, g, 500), cr(a.CASH!, g, 500)], {
+        status: 409,
+      });
+      expect(cash).toMatchObject({ code: 'CASH_BELOW_ZERO', balancePaisa: 0, onDate: d(6) });
+      expect(cash).toHaveProperty('account.nameBn');
+      // 300 cash comes on day 8: a payment of 300 on day 7 is refused, on day 8 it is fine.
+      await o.voucher('RECEIPT', d(8), [dr(a.CASH!, g, 300), cr(a.FEE_INCOME!, g, 300)]);
+      const before = await o.voucher('PAYMENT', d(7), [dr(a.FOOD!, g, 300), cr(a.CASH!, g, 300)], {
+        status: 409,
+      });
+      expect(before).toMatchObject({ code: 'CASH_BELOW_ZERO', onDate: d(7) });
+      await o.voucher('PAYMENT', d(8), [dr(a.FOOD!, g, 300), cr(a.CASH!, g, 300)]);
+    });
+
+    it('a closed fund or account holds nothing (VOID_CLOSED, ACCOUNT_NOT_EMPTY)', async () => {
+      const funds = (
+        await o.post('/accounts/funds', { nameBn: 'মেরামত', restricted: false }).expect(201)
+      ).body as AccountFundView[];
+      const f = funds.find((x) => x.nameBn === 'মেরামত')!.id;
+      await o.voucher('RECEIPT', d(9), [dr(a.BANK!, f, 1_000), cr(a.FEE_INCOME!, f, 1_000)]);
+      const spent = await o.voucher('PAYMENT', d(9), [
+        dr(a.FOOD!, f, 1_000),
+        cr(a.BANK!, f, 1_000),
+      ]);
+      await o.patch(`/accounts/funds/${f}`, { isActive: false }).expect(200);
+      const voided = await o
+        .post(`/accounts/vouchers/${spent.id}/void`, { reason: 'ভুল এন্ট্রি' })
+        .expect(409);
+      expect(voided.body.code).toBe('VOID_CLOSED');
+      // A cash or bank account closes only at a balance of 0.
+      await o.voucher('RECEIPT', d(9), [dr(a.MOBILE!, g, 700), cr(a.FEE_INCOME!, g, 700)]);
+      const closing = await o.patch(`/accounts/chart/${a.MOBILE}`, { isActive: false }).expect(422);
+      expect(closing.body).toMatchObject({ code: 'ACCOUNT_NOT_EMPTY', balancePaisa: 700 });
+    });
+  });
 });

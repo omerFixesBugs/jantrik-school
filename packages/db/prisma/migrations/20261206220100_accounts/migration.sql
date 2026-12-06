@@ -195,6 +195,9 @@ CREATE UNIQUE INDEX "vouchers_tenant_id_client_request_id_key" ON "vouchers"("te
 CREATE UNIQUE INDEX "vouchers_tenant_id_source_key_key" ON "vouchers"("tenant_id", "source_key");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "vouchers_tenant_id_reverses_id_key" ON "vouchers"("tenant_id", "reverses_id");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "vouchers_one_live_opening" ON "vouchers"("tenant_id") WHERE (purpose = 'OPENING'::voucher_purpose AND status = 'ACTIVE'::voucher_status);
 
 -- CreateIndex
@@ -397,6 +400,84 @@ $$;
 REVOKE ALL ON FUNCTION account_fund_money(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION account_fund_money(uuid) TO jantrik_app;
 
+-- A fund's lowest money at the end of any day from p_from on, and the first day it is that low
+-- (review round 1: no fund below zero on ANY day, not only today, as donations MD-23). Days
+-- before p_from fold into p_from, which always counts, so the result is never empty. The API's
+-- check before a write adds the write's change to it (every day from the voucher's date moves by
+-- the same amount).
+CREATE FUNCTION account_fund_low(p_fund uuid, p_from date)
+  RETURNS TABLE (low_day date, low_money bigint)
+  LANGUAGE sql STABLE
+  SET search_path = pg_catalog, public, pg_temp
+AS $$
+  SELECT d.day, d.money
+  FROM (
+    SELECT m.day, (sum(m.net) OVER (ORDER BY m.day))::bigint AS money
+    FROM (
+      SELECT x.day, sum(x.amount) AS net
+      FROM (
+        SELECT greatest(v.voucher_date, p_from) AS day,
+               CASE l.side WHEN 'DEBIT' THEN l.amount_paisa::bigint ELSE -l.amount_paisa::bigint END AS amount
+        FROM public.voucher_lines l
+        JOIN public.vouchers v ON v.tenant_id = l.tenant_id AND v.id = l.voucher_id
+        JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+        WHERE l.fund_id = p_fund AND v.status = 'ACTIVE' AND a.book IS NOT NULL
+        UNION ALL
+        SELECT p_from, 0::bigint
+      ) x
+      GROUP BY x.day
+    ) m
+  ) d
+  ORDER BY d.money, d.day
+  LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION account_fund_low(uuid, date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION account_fund_low(uuid, date) TO jantrik_app;
+
+-- An account's balance (all funds, live vouchers, debits less credits): a cash or bank account
+-- closes only at 0.
+CREATE FUNCTION account_balance(p_account uuid) RETURNS bigint
+  LANGUAGE sql STABLE
+  SET search_path = pg_catalog, public, pg_temp
+AS $$
+  SELECT coalesce(sum(CASE l.side WHEN 'DEBIT' THEN l.amount_paisa ELSE -l.amount_paisa END), 0)::bigint
+  FROM public.voucher_lines l
+  JOIN public.vouchers v ON v.tenant_id = l.tenant_id AND v.id = l.voucher_id
+  WHERE l.account_id = p_account AND v.status = 'ACTIVE'
+$$;
+REVOKE ALL ON FUNCTION account_balance(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION account_balance(uuid) TO jantrik_app;
+
+-- A cash account's lowest balance (all funds) at the end of any day from p_from on: cash in hand
+-- is never below zero (review round 1). A bank account may be overdrawn (AC-27).
+CREATE FUNCTION account_cash_low(p_account uuid, p_from date)
+  RETURNS TABLE (low_day date, low_money bigint)
+  LANGUAGE sql STABLE
+  SET search_path = pg_catalog, public, pg_temp
+AS $$
+  SELECT d.day, d.money
+  FROM (
+    SELECT m.day, (sum(m.net) OVER (ORDER BY m.day))::bigint AS money
+    FROM (
+      SELECT x.day, sum(x.amount) AS net
+      FROM (
+        SELECT greatest(v.voucher_date, p_from) AS day,
+               CASE l.side WHEN 'DEBIT' THEN l.amount_paisa::bigint ELSE -l.amount_paisa::bigint END AS amount
+        FROM public.voucher_lines l
+        JOIN public.vouchers v ON v.tenant_id = l.tenant_id AND v.id = l.voucher_id
+        WHERE l.account_id = p_account AND v.status = 'ACTIVE'
+        UNION ALL
+        SELECT p_from, 0::bigint
+      ) x
+      GROUP BY x.day
+    ) m
+  ) d
+  ORDER BY d.money, d.day
+  LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION account_cash_low(uuid, date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION account_cash_low(uuid, date) TO jantrik_app;
+
 -- ───────────────────────────── Triggers ─────────────────────────────
 -- Plain (invoker) plpgsql with a pinned search_path: RLS applies inside them. No context call, so
 -- no per-row signature check.
@@ -429,6 +510,28 @@ CREATE TRIGGER voucher_counters_step
   BEFORE INSERT OR UPDATE ON voucher_counters
   FOR EACH ROW EXECUTE FUNCTION voucher_counters_step();
 
+-- At commit, every number the counter issued (one per move) belongs to a voucher: a move without
+-- its voucher (twice, or alone) would leave a gap (review round 1). The row as each move left it.
+CREATE FUNCTION voucher_counters_used() RETURNS trigger
+  LANGUAGE plpgsql
+  SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.vouchers v
+                 WHERE v.tenant_id = NEW.tenant_id AND v.type = NEW.type AND v.year = NEW.year
+                   AND v.number = NEW.next_value - 1) THEN
+    RAISE EXCEPTION 'VOUCHER_COUNTER_GAP: number % of the % counter (%) belongs to no voucher', NEW.next_value - 1, NEW.type, NEW.year
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION voucher_counters_used() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER voucher_counters_used
+  AFTER INSERT OR UPDATE ON voucher_counters
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION voucher_counters_used();
+
 -- A voucher is created live, with the number its counter issued in this same transaction, dated
 -- on or after the books' start and after the lock date. The settings row is read FOR SHARE, so a
 -- lock date being moved waits for this voucher, or this voucher sees the new date.
@@ -459,6 +562,11 @@ BEGIN
   END IF;
   IF v_lock IS NOT NULL AND NEW.voucher_date <= v_lock THEN
     RAISE EXCEPTION 'VOUCHER_LOCKED: nothing is entered on or before the lock date (%)', v_lock
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- The opening journal is dated the start (read under the same lock as the start's move).
+  IF NEW.purpose = 'OPENING' AND NEW.voucher_date <> v_start THEN
+    RAISE EXCEPTION 'VOUCHER_OPENING_DATE: the opening journal is dated the books'' start (%)', v_start
       USING ERRCODE = 'check_violation';
   END IF;
   SELECT c.next_value, c.issued_xact = pg_catalog.pg_current_xact_id() INTO v_next, v_written
@@ -502,6 +610,27 @@ BEGIN
     RAISE EXCEPTION 'VOUCHER_LOCKED: nothing is voided on or before the lock date (%)', v_lock
       USING ERRCODE = 'check_violation';
   END IF;
+  -- A void moves money in or out of each of its funds and accounts: none of them may be closed
+  -- (a closed fund or account holds nothing new). Read FOR SHARE, funds then accounts in id
+  -- order, so a close waits for this void, or this void sees it closed.
+  PERFORM 1 FROM public.account_funds f
+  WHERE f.tenant_id = OLD.tenant_id
+    AND f.id IN (SELECT l.fund_id FROM public.voucher_lines l
+                 WHERE l.tenant_id = OLD.tenant_id AND l.voucher_id = OLD.id)
+  ORDER BY f.id FOR SHARE;
+  PERFORM 1 FROM public.accounts a
+  WHERE a.tenant_id = OLD.tenant_id
+    AND a.id IN (SELECT l.account_id FROM public.voucher_lines l
+                 WHERE l.tenant_id = OLD.tenant_id AND l.voucher_id = OLD.id)
+  ORDER BY a.id FOR SHARE;
+  IF EXISTS (SELECT 1 FROM public.voucher_lines l
+             JOIN public.account_funds f ON f.tenant_id = l.tenant_id AND f.id = l.fund_id
+             JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+             WHERE l.tenant_id = OLD.tenant_id AND l.voucher_id = OLD.id
+               AND (NOT f.is_active OR NOT a.is_active)) THEN
+    RAISE EXCEPTION 'VOUCHER_VOID_CLOSED: a voucher on a closed fund or account is not voided (open it first)'
+      USING ERRCODE = 'check_violation';
+  END IF;
   RETURN NEW;
 END
 $$;
@@ -511,7 +640,8 @@ CREATE TRIGGER vouchers_void_only
   FOR EACH ROW EXECUTE FUNCTION vouchers_void_only();
 
 -- Lines are written only with their voucher: in the transaction that created it, while it is
--- live, on an active account and fund.
+-- live, on an open fund and account. Both are read FOR SHARE (the fund first, as the API's
+-- locks): closing one waits for this voucher's commit and then sees its money (review round 1).
 CREATE FUNCTION voucher_lines_insert_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
@@ -519,6 +649,7 @@ AS $$
 DECLARE
   v_live boolean;
   v_same boolean;
+  v_open boolean;
 BEGIN
   SELECT v.status = 'ACTIVE', v.created_xact = pg_catalog.pg_current_xact_id() INTO v_live, v_same
   FROM public.vouchers v WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.voucher_id;
@@ -526,14 +657,16 @@ BEGIN
     RAISE EXCEPTION 'VOUCHER_LINES_WITH_VOUCHER: lines are written only with their voucher'
       USING ERRCODE = 'check_violation';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.accounts a
-                 WHERE a.tenant_id = NEW.tenant_id AND a.id = NEW.account_id AND a.is_active) THEN
-    RAISE EXCEPTION 'ACCOUNT_INACTIVE: a closed account takes no new line'
+  SELECT f.is_active INTO v_open FROM public.account_funds f
+  WHERE f.tenant_id = NEW.tenant_id AND f.id = NEW.fund_id FOR SHARE;
+  IF v_open IS NOT TRUE THEN
+    RAISE EXCEPTION 'ACCOUNT_FUND_INACTIVE: a closed fund takes no new line'
       USING ERRCODE = 'check_violation';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.account_funds f
-                 WHERE f.tenant_id = NEW.tenant_id AND f.id = NEW.fund_id AND f.is_active) THEN
-    RAISE EXCEPTION 'ACCOUNT_FUND_INACTIVE: a closed fund takes no new line'
+  SELECT a.is_active INTO v_open FROM public.accounts a
+  WHERE a.tenant_id = NEW.tenant_id AND a.id = NEW.account_id FOR SHARE;
+  IF v_open IS NOT TRUE THEN
+    RAISE EXCEPTION 'ACCOUNT_INACTIVE: a closed account takes no new line'
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -544,30 +677,48 @@ CREATE TRIGGER voucher_lines_insert_guard
   BEFORE INSERT ON voucher_lines
   FOR EACH ROW EXECUTE FUNCTION voucher_lines_insert_guard();
 
--- At commit, once per voucher written (a new one, or a void): the voucher's shape, then no fund
--- below zero. Deferred, so every line of the voucher is in. A fund's money is checked where this
--- voucher lowers it (a new voucher that takes money out, a void of one that brought money in),
--- after its row is written (`updated_at = updated_at`, in id order: the API takes the same locks
--- first, so two vouchers of one fund queue here and the second reads the first's lines; a write,
--- so REPEATABLE READ fails to serialize instead of reading an old balance, as donations).
+-- At commit, for each voucher written (a new voucher, each of its lines, or a void): the voucher's
+-- shape, then no fund and no cash account below zero on any day. Deferred, so every line is in;
+-- it also fires for every line (review round 1: a line added after `SET CONSTRAINTS ALL
+-- IMMEDIATE` ran the check is checked again; lines are never updated or deleted). The shape is
+-- checked for a new voucher or line, not for a void. Money is checked where this write lowers it
+-- (a new voucher that takes money out, a void of one that brought money in): the fund rows, then
+-- the cash accounts' rows, written in id order (`updated_at = updated_at`: the API takes the same
+-- locks first, so two vouchers of one fund queue here and the second reads the first's lines; a
+-- write, so REPEATABLE READ fails to serialize instead of reading an old balance, as donations),
+-- then the lowest balance on any day from the voucher's date on must be zero or more.
 CREATE FUNCTION vouchers_check() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v public.vouchers%ROWTYPE;
+  r public.vouchers%ROWTYPE;
+  v_id uuid;
+  v_shape boolean;
   v_lines integer;
   v_book_debit boolean;
   v_book_credit boolean;
   v_other_debit boolean;
   v_other_credit boolean;
   v_bad_fund uuid;
-  v_fund record;
-  v_money bigint;
+  v_row record;
+  v_low record;
 BEGIN
-  SELECT * INTO v FROM public.vouchers WHERE tenant_id = NEW.tenant_id AND id = NEW.id;
+  IF TG_TABLE_NAME = 'voucher_lines' THEN
+    v_id := NEW.voucher_id;
+    v_shape := true;
+  ELSE
+    v_id := NEW.id;
+    v_shape := TG_OP = 'INSERT';
+  END IF;
+  SELECT * INTO v FROM public.vouchers WHERE tenant_id = NEW.tenant_id AND id = v_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'VOUCHER_MISSING: voucher % is not readable here', v_id
+      USING ERRCODE = 'check_violation';
+  END IF;
 
-  IF TG_OP = 'INSERT' THEN
+  IF v_shape THEN
     SELECT count(*),
            coalesce(bool_or(a.book IS NOT NULL AND l.side = 'DEBIT'), false),
            coalesce(bool_or(a.book IS NOT NULL AND l.side = 'CREDIT'), false),
@@ -610,8 +761,56 @@ BEGIN
       RAISE EXCEPTION 'VOUCHER_SYSTEM_ACCOUNT: the opening balance and fund transfer accounts are used only by their own vouchers'
         USING ERRCODE = 'check_violation';
     END IF;
-    -- Nothing is transferred out of a restricted fund.
-    IF v.purpose = 'FUND_TRANSFER' AND EXISTS (
+    -- The opening journal holds balances only: assets, liabilities and equity.
+    IF v.purpose = 'OPENING' AND EXISTS (
+         SELECT 1 FROM public.voucher_lines l
+         JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+         WHERE l.tenant_id = v.tenant_id AND l.voucher_id = v.id
+           AND a.kind NOT IN ('ASSET', 'LIABILITY', 'EQUITY')) THEN
+      RAISE EXCEPTION 'VOUCHER_OPENING_LINES: opening balances are of assets, liabilities and equity'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    -- A fund transfer only moves money between funds: cash and bank lines and the fund transfers
+    -- account, in two funds at least, and the money in total stays the same.
+    IF v.purpose = 'FUND_TRANSFER' AND (
+         EXISTS (SELECT 1 FROM public.voucher_lines l
+                 JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                 WHERE l.tenant_id = v.tenant_id AND l.voucher_id = v.id
+                   AND a.book IS NULL AND a.system_key IS DISTINCT FROM 'FUND_TRANSFERS')
+         OR (SELECT count(DISTINCT l.fund_id) FROM public.voucher_lines l
+             WHERE l.tenant_id = v.tenant_id AND l.voucher_id = v.id) < 2
+         OR (SELECT coalesce(sum(CASE WHEN a.book IS NULL THEN 0
+                                      WHEN l.side = 'DEBIT' THEN l.amount_paisa::bigint
+                                      ELSE -l.amount_paisa::bigint END), 0)
+             FROM public.voucher_lines l
+             JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+             WHERE l.tenant_id = v.tenant_id AND l.voucher_id = v.id) <> 0) THEN
+      RAISE EXCEPTION 'VOUCHER_TRANSFER_LINES: a fund transfer moves money between funds through the fund transfers account'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    -- A reversal (posted from a source's void, 3b) mirrors a live posted voucher that is not a
+    -- reversal itself: the same purpose, the type turned round (a receipt's is a payment and back),
+    -- and for every account and fund this voucher's lines and the reversed one's add up to zero.
+    -- Once per voucher (a unique key).
+    IF v.reverses_id IS NOT NULL THEN
+      SELECT * INTO r FROM public.vouchers WHERE tenant_id = v.tenant_id AND id = v.reverses_id;
+      IF NOT FOUND OR r.status <> 'ACTIVE' OR r.source_key IS NULL OR r.reverses_id IS NOT NULL
+         OR r.purpose <> v.purpose
+         OR v.type <> (CASE r.type WHEN 'RECEIPT' THEN 'PAYMENT'
+                                   WHEN 'PAYMENT' THEN 'RECEIPT'
+                                   ELSE r.type END)
+         OR EXISTS (SELECT 1 FROM public.voucher_lines l
+                    WHERE l.tenant_id = v.tenant_id AND l.voucher_id IN (v.id, r.id)
+                    GROUP BY l.account_id, l.fund_id
+                    HAVING sum(CASE l.side WHEN 'DEBIT' THEN l.amount_paisa::bigint
+                                           ELSE -l.amount_paisa::bigint END) <> 0) THEN
+        RAISE EXCEPTION 'VOUCHER_REVERSAL: a reversal mirrors a live posted voucher exactly'
+          USING ERRCODE = 'check_violation';
+      END IF;
+    END IF;
+    -- Nothing is transferred out of a restricted fund, except by the reversal of a transfer into
+    -- it (checked above to be its exact mirror).
+    IF v.purpose = 'FUND_TRANSFER' AND v.reverses_id IS NULL AND EXISTS (
          SELECT 1 FROM public.voucher_lines l
          JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
          JOIN public.account_funds f ON f.tenant_id = l.tenant_id AND f.id = l.fund_id
@@ -625,9 +824,9 @@ BEGIN
     END IF;
   END IF;
 
-  -- No fund below zero: the funds whose money this write lowers (a live voucher's net cash and
-  -- bank movement below zero; a void's above zero), in id order.
-  FOR v_fund IN
+  -- No fund below zero on any day from the voucher's date: the funds whose money this write
+  -- lowers (a live voucher's net cash and bank movement below zero; a void's above zero).
+  FOR v_row IN
     SELECT l.fund_id, f.name_bn
     FROM public.voucher_lines l
     JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
@@ -639,10 +838,31 @@ BEGIN
     ORDER BY l.fund_id
   LOOP
     UPDATE public.account_funds SET updated_at = updated_at
-    WHERE tenant_id = v.tenant_id AND id = v_fund.fund_id;
-    v_money := public.account_fund_money(v_fund.fund_id);
-    IF v_money < 0 THEN
-      RAISE EXCEPTION 'ACCOUNT_FUND_BALANCE_LOW: fund "%" (%) would be at % paisa', v_fund.name_bn, v_fund.fund_id, v_money
+    WHERE tenant_id = v.tenant_id AND id = v_row.fund_id;
+    SELECT * INTO v_low FROM public.account_fund_low(v_row.fund_id, v.voucher_date);
+    IF v_low.low_money < 0 THEN
+      RAISE EXCEPTION 'ACCOUNT_FUND_BALANCE_LOW: fund "%" (%) would be at % paisa on %', v_row.name_bn, v_row.fund_id, v_low.low_money, v_low.low_day
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END LOOP;
+
+  -- No cash in hand below zero on any day from the voucher's date (all funds): the cash accounts
+  -- this write lowers, after the funds. A bank account may be overdrawn (AC-27).
+  FOR v_row IN
+    SELECT l.account_id, a.name_bn
+    FROM public.voucher_lines l
+    JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+    WHERE l.tenant_id = v.tenant_id AND l.voucher_id = v.id AND a.book = 'CASH'
+    GROUP BY l.account_id, a.name_bn
+    HAVING (CASE WHEN v.status = 'ACTIVE' THEN 1 ELSE -1 END)
+           * sum(CASE l.side WHEN 'DEBIT' THEN l.amount_paisa::bigint ELSE -l.amount_paisa::bigint END) < 0
+    ORDER BY l.account_id
+  LOOP
+    UPDATE public.accounts SET updated_at = updated_at
+    WHERE tenant_id = v.tenant_id AND id = v_row.account_id;
+    SELECT * INTO v_low FROM public.account_cash_low(v_row.account_id, v.voucher_date);
+    IF v_low.low_money < 0 THEN
+      RAISE EXCEPTION 'ACCOUNT_CASH_BELOW_ZERO: cash account "%" (%) would be at % paisa on %', v_row.name_bn, v_row.account_id, v_low.low_money, v_low.low_day
         USING ERRCODE = 'check_violation';
     END IF;
   END LOOP;
@@ -659,9 +879,14 @@ CREATE CONSTRAINT TRIGGER vouchers_check_void
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status)
   EXECUTE FUNCTION vouchers_check();
+CREATE CONSTRAINT TRIGGER voucher_lines_check
+  AFTER INSERT ON voucher_lines
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION vouchers_check();
 
--- A fund's restriction is never lifted (as donation funds); its "general" never changes, for
--- every role.
+-- A fund's restriction is never lifted (as donation funds); its "general" never changes; it closes
+-- only when its money is 0 (review round 1: a closed fund holds nothing; a voucher writing into it
+-- holds its row FOR SHARE, so the close waits and then sees that voucher's money); for every role.
 CREATE FUNCTION account_funds_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
@@ -676,6 +901,10 @@ BEGIN
     RAISE EXCEPTION 'ACCOUNT_FUND_RESTRICTION_PERMANENT: a restricted fund stays restricted'
       USING ERRCODE = 'check_violation';
   END IF;
+  IF OLD.is_active AND NOT NEW.is_active AND public.account_fund_money(OLD.id) <> 0 THEN
+    RAISE EXCEPTION 'ACCOUNT_FUND_NOT_EMPTY: a fund closes only when its money is 0'
+      USING ERRCODE = 'check_violation';
+  END IF;
   RETURN NEW;
 END
 $$;
@@ -685,7 +914,8 @@ CREATE TRIGGER account_funds_guard
   FOR EACH ROW EXECUTE FUNCTION account_funds_guard();
 
 -- An account's kind, book and system key never change; a system account (the code needs it) is
--- never deleted; for every role.
+-- never deleted; a cash or bank account closes only at a balance of 0 (review round 1: the overview
+-- lists open accounts only, so a closed one with money would strand it); for every role.
 CREATE FUNCTION accounts_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
@@ -702,6 +932,11 @@ BEGIN
      OR NEW.kind IS DISTINCT FROM OLD.kind OR NEW.book IS DISTINCT FROM OLD.book
      OR NEW.system_key IS DISTINCT FROM OLD.system_key THEN
     RAISE EXCEPTION 'ACCOUNT_FIXED: an account''s kind, book and system key never change'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF OLD.is_active AND NOT NEW.is_active AND OLD.book IS NOT NULL
+     AND public.account_balance(OLD.id) <> 0 THEN
+    RAISE EXCEPTION 'ACCOUNT_NOT_EMPTY: a cash or bank account closes only when its balance is 0'
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;

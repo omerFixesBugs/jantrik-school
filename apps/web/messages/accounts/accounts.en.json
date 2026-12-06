@@ -46,7 +46,7 @@
       "FUND_UNKNOWN": "Fund not found.",
       "FUND_INACTIVE": "This fund is closed.",
       "FUND_RESTRICTED": "Nothing is transferred out of a restricted fund.",
-      "FUND_BALANCE_LOW": "The fund “{fund}” holds {balance}; this would take it below zero.",
+      "FUND_BALANCE_LOW": "The fund “{fund}” holds {balance} on {date}; this would take it below zero.",
       "NOT_A_BOOK_ACCOUNT": "A transfer moves money between cash or bank accounts.",
       "OPENING_KIND": "Opening balances are of assets, liabilities and funds only.",
       "IDEMPOTENCY_MISMATCH": "This request was sent before with other details; reload the page and try again.",
@@ -62,7 +62,10 @@
       "MAP_FUND": "Choose an open fund.",
       "LINK_FIXED": "A donation fund's fund in the books never changes.",
       "FUND_LINKED": "Another donation fund already uses this fund.",
-      "FUND_RESTRICTION": "A restricted donation fund's money stays in a restricted fund."
+      "FUND_RESTRICTION": "A restricted donation fund's money stays in a restricted fund.",
+      "CASH_BELOW_ZERO": "“{account}” holds {balance} in cash on {date}; cash in hand never goes below zero.",
+      "VOID_CLOSED": "This voucher uses a closed fund or account; open it first, then void.",
+      "ACCOUNT_NOT_EMPTY": "The account holds {balance}; a cash or bank account closes only at zero."
     },
     "tabs": {
       "label": "Accounts sections",
