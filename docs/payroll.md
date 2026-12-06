@@ -50,7 +50,10 @@ and how the salary is paid: cash, bank (bank, branch, account and routing number
 (the wallet number) or cheque (PY-6). Numbers are typed as people have them (Bangla digits too);
 they are kept in ASCII. A change of payout account is OWNER or ADMIN only, stamped
 (`account_changed_at`), audited with the numbers **masked to their last 4 digits** (old and new),
-and flagged on the next run's approval screen.
+and flagged on the next run's approval screen. **The fund that pays the person** (4c): the
+General fund unless another is chosen (shown when the books have an open fund other than General
+that may pay salaries; a restricted fund such as zakat only when accounts setup says it pays
+salaries).
 
 ## Salary structures and increments (PY-8, PB-3)
 
@@ -181,6 +184,31 @@ or a gateway, and nothing is sent by SMS.
   is voided. **Void** an advance (OWNER or ADMIN, a reason) only when nothing was recovered or
   repaid (`ADVANCE_RECOVERED`); its payout is voided with it.
 - **The person** sees their own advances and loans and what is left on My payslips.
+
+## Which fund pays it: payroll in the books (4c; PY-26 and PY-27 superseded)
+
+With ACCOUNTS on and the books started, payroll's money posts into the books by itself, through
+the books' own posting ([accounts.md](accounts.md) → Posting from payroll): each issued payslip
+is a journal on its approval day (each earning to its expense account; the net owed to salaries
+payable, the advance recoveries to staff advances, every other deduction to salary deductions),
+each payout a payment and each repayment a receipt on its paid day, each void its reversal on the
+void's day. Nothing changes in payroll's own screens or writes: a payroll write never waits for or
+fails because of the books, and with ACCOUNTS off nothing posts (switched on, the books catch up).
+
+- **The fund:** a person's paying fund (General by default, on the employee); a draft payslip may
+  be paid from another fund for that month only (the run screen, audited, flagged "paid from a
+  fund chosen for this month" for the approver); an issued payslip shows the fund it was paid
+  from. An advance stays in the fund of the person on the day it was given.
+- **A restricted fund** (zakat, lillah) pays salaries only when the owner or an admin turns on
+  "pays salaries" for it in accounts setup; otherwise it is refused (`FUND_RESTRICTED`) and not
+  offered. Turned off later, what is still to post from that fund waits (RESTRICTED) in the
+  books' banner.
+- **A fund short of money** in the books: the payout waits (FUND_BALANCE_LOW) until money is
+  moved in; the payout itself is recorded as usual (Jantrik never sends money).
+- This supersedes PY-26's "a combined cash book belongs to a later accounts module" (the books'
+  cash book now has payroll's money; the payout list stays apart from the fee closing) and PY-27's
+  "no automatic link" (a madrasa's salaries from a donation fund are posted from that fund in the
+  books when it pays salaries).
 
 ## Privacy
 

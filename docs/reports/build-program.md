@@ -124,11 +124,24 @@ One entry per item, added when the item is done.
   from monthly pay by instalments capped by the net, repaid in cash, opening balances, settled by
   themselves, voided only while nothing is recovered; each person's own advances on My payslips.
   Docs as 4a, plus decisions PB-15 to PB-25.
+- **Done (4c, which fund pays it):** payroll posts into the books through 3b's posting
+  (read-only `PayrollMoneyEvents`; per payslip a journal on its approval day, each payout a payment,
+  each repayment a receipt, each void its reversal on the void's day); a person's paying fund and
+  a draft payslip's fund for one month (flagged); a restricted fund pays salaries only with "pays
+  salaries" on (accounts setup; the API and the database refuse otherwise); held FUND_BALANCE_LOW,
+  RESTRICTED or MAPPING until fixed; the default chart gains 2002 salaries payable and 4302 salary
+  deductions (books started before get "create" in the maps screen); payroll's maps in setup.
+  Tested on known numbers with the trial balance typed in the test. Docs:
+  [accounts.md](../accounts.md) → Posting from payroll, [payroll.md](../payroll.md),
+  [database.md](../database.md), [exit.md](../exit.md); decisions PB-9 and PB-26 to PB-34; PY-26
+  and PY-27 superseded.
 - **PRs:** [#81](https://github.com/omerFixesBugs/jantrik-school/pull/81) (4a, Tier C, draft,
-  stacked on #80); 4b (Tier C, draft, stacked on #81).
-- **Waits for the owner:** decisions PB-1 to PB-25 ([decisions-pending.md](../decisions-pending.md)),
+  stacked on #80); [#82](https://github.com/omerFixesBugs/jantrik-school/pull/82) (4b, Tier C,
+  draft, stacked on #81); 4c (Tier C, draft, stacked on #82).
+- **Waits for the owner:** decisions PB-1 to PB-34 ([decisions-pending.md](../decisions-pending.md)),
   above all the usual components' amounts (PB-2), the institute's name as the payslip header
   (PB-6), the numbers' year (PB-8), who voids payouts (PB-17) and a bank's own advice format
-  (PY-19, PB-18). A local reseed is needed to switch PAYROLL on in the demo
+  (PY-19, PB-18), "pays salaries" for restricted funds (PB-27) and where deductions go (PB-31).
+  A local reseed is needed to switch PAYROLL on in the demo
   madrasa. Not in item 4: deductions from attendance (PY-22) and PY4 (provident fund, tax
   certificates, bonus runs).

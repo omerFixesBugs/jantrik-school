@@ -4562,7 +4562,9 @@ fund pays it; payouts recorded only." The sprint-level plan [plans/payroll.md](p
 plan is [plans/payroll-build.md](plans/payroll-build.md). Built in three stacked draft Tier C PRs:
 4a (`20261207100000_module_key_payroll`, `20261207100100_payroll`,
 `20261207100200_platform_module_payroll`: setup, employees, structures, runs, payslips, the sheet,
-my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund pays it). Docs:
+my payslips), 4b (`20261207100300_payroll_payouts`: payouts recorded only, advances and loans)
+and 4c (`20261207100400_posting_map_kind_payroll`, `20261207100500_payroll_posting`: which fund
+pays it, payroll posted into the books). Docs:
 [payroll.md](payroll.md), [database.md](database.md) → Payroll, [exit.md](exit.md).
 **Every choice below was decided alone (7 Dec 2026), for the owner to confirm.**
 
@@ -4654,3 +4656,39 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
 - **PB-24. The payout list** shows at most a year at once (422 `RANGE`), today by default.
 - **PB-25. Staff see their own advances and loans** on My payslips (amount, instalment, recovered,
   left, status), not the payouts' references or accounts.
+
+### 4c: decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-9. Posting per payslip, not per run** (the build plan's choice, built): each issued payslip
+  is one journal on its approval day, so a payslip's void is the exact mirror of one posted
+  voucher (3b's database rule). Employer lines are not posted (PY4).
+- **PY-26 and PY-27 superseded by 4c** (the plan's own note): payroll's money is in the books'
+  cash book; a restricted fund (a donation fund's books fund) pays salaries when it says so.
+- **PB-26. Two migrations, not one:** the four `posting_map_kind` values go in
+  `20261207100400_posting_map_kind_payroll` alone (a new enum value cannot be used in the
+  transaction that adds it), the rest in `20261207100500_payroll_posting` (the plan named one,
+  `20261207100400_payroll_posting`).
+- **PB-27. "Pays salaries" is off by default** for every restricted fund and set by the OWNER or an
+  ADMIN in accounts setup (audited); an unrestricted open fund always may pay. The service and a
+  database trigger refuse a restricted fund without it, a closed fund and another institute's
+  fund, for a person's fund and for a payslip's chosen fund.
+- **PB-28. A payslip's fund:** the person's fund when computed; a fund chosen on the draft is kept
+  when the draft is computed again (`fund_chosen`), "the person's own" sets it back; flagged
+  `FUND_CHOSEN` for the approver; frozen once issued. Its payouts are in the payslip's fund.
+- **PB-29. An advance keeps its fund** (`payroll_advances.fund_id`, the person's fund on the day it
+  was given): its payout and repayments are in that fund even if the person's fund changes later
+  (the plan said "the employee's paying fund"; kept on the advance so a later change does not move
+  money between funds by itself).
+- **PB-30. A fund that stops paying salaries later:** a payslip, salary payout or advance payout
+  in it not yet posted waits (RESTRICTED); a repayment (money coming into the fund) is never held
+  for it.
+- **PB-31. The deductions account** may be an income account (4302 by default: fines and
+  deductions the institute keeps) or a liability (deductions owed to someone else); the payable a
+  liability; staff advances an asset without a book; each earning an expense account. An earning
+  without its own map goes to salaries 5001.
+- **PB-32. Books started before 4c** get no backfill of 2002 or 4302: the maps screen offers to
+  create each (through the chart's own add, with the default's code, names and group) or a pick;
+  a payslip waits (MAPPING) until then.
+- **PB-33. The database checks the fund too** (`payroll_fund_check`, triggers on the employee and a
+  chosen payslip fund), beyond the plan's API check, as every other money rule here.
+- **PB-34. The posting banner and the maps' title** now say "fees, donations and payroll".
