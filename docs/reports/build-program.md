@@ -30,7 +30,7 @@ One entry per item, added when the item is done.
   Departments, [calendar.md](../calendar.md) → The Hijri academic year,
   [database.md](../database.md), [exit.md](../exit.md), [hifz.md](../hifz.md); plan
   [plans/qawmi-structure.md](../plans/qawmi-structure.md).
-- **PR:** PR_PLACEHOLDER (Tier B, draft).
+- **PR:** [#75](https://github.com/omerFixesBugs/jantrik-school/pull/75) (Tier B, draft).
 - **Waits for the owner:** decisions QS-1 to QS-16 ([decisions-pending.md](../decisions-pending.md)),
   above all the template names and subjects to verify with a Qawmi madrasa (QS-3, QS-4), the
   7-year audit retention of the two new entities until the database lists them (QS-12) and the
