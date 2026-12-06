@@ -66,7 +66,7 @@
     "VOID_CLOSED": "This voucher uses a closed fund or account; open it first, then void.",
     "ACCOUNT_NOT_EMPTY": "The account holds {balance}; an asset, liability or equity account closes only at zero.",
     "ACCOUNT_OVERDRAWN": "The account is at {balance} on {date}, below zero; the overdraft is turned off only once it is at zero or more on every day.",
-    "OVERDRAFT_BANK_ONLY": "Only a bank account may have an overdraft; cash in hand never goes below zero.",
+    "OVERDRAFT_BANK_ONLY": "Only a bank account may have an overdraft; cash in hand and mobile money never go below zero.",
     "MAP_GENERAL": "A donation fund has a fund of its own in the books, never the General fund.",
     "FUND_MIXED": "A fund in the books holds either a donation fund's money or fees, never both."
   },
@@ -375,7 +375,7 @@
       "LOCKED": "its day is on or before the lock date (the owner can move the lock back)",
       "FUND_BALANCE_LOW": "the fund's money in the books would go below zero",
       "BOOK_LOW": "a cash or bank account would go below zero on some day",
-      "RESTRICTED": "it would take money out of a restricted fund, which the books never do (a transfer into it from before the books' start, voided since); check that fund's opening balance",
+      "RESTRICTED": "it would take money out of a restricted fund, which the books never do by themselves (a transfer into it from before the books' start, voided since, or a transfer out of a fund restricted after it was made). It stays listed; for the books to show it, enter the amount by hand as the committee decides",
       "MAPPING": "the account or fund it goes to is closed or does not fit",
       "ERROR": "could not be posted; it is tried again"
     },

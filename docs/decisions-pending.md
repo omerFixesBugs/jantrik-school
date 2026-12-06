@@ -4426,11 +4426,15 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   date on, whatever the funds (409 `BOOK_BELOW_ZERO`, naming the account; the database's
   `ACCOUNT_BOOK_BELOW_ZERO`): a cashbox cannot hold less than nothing, and a bKash number at 0
   cannot pay 2 000. A per-account flag `allow_overdraft` (default off for every account, the bank
-  included) lets a bank account go below zero: only on a bank book (`accounts_overdraft_bank`;
-  cash in hand never), set only by the owner or an admin in setup (audited), and taken back only
+  included) lets a bank account go below zero: only on a bank account (`accounts_overdraft_bank`:
+  never cash in hand, the mobile money account or an account with no book; the verification of
+  round 2 found the check let a NULL book through, so an income or payable account could get the
+  flag and keep it), set only by the owner or an admin in setup (audited), and taken back only
   while the account is at zero or more on every day (409 `ACCOUNT_OVERDRAWN`). The safe default:
   an entry error shows up instead of a negative book; an institute with a real overdraft turns it
-  on for that account. The fund's money never goes below zero either way.
+  on for that account. The fund's money never goes below zero either way. (Mobile money is a bank
+  book; only the chart's own mobile money account is told apart, by its system key: one the
+  institute adds itself with a bank book counts as a bank account.)
 - **AC-28. Every day, not only today.** No fund and no cash or bank account (AC-27) is below zero
   at the end of any day from the write's date on: a back-dated payment and the void of an older
   receipt are checked against the days between (409 with the lowest money and its day). The same
@@ -4456,13 +4460,15 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   a transfer into it). Moved into 3a from 3b's migration (#80's round 1).
 - **AC-32. One lock order:** the request's advisory lock, the funds the write touches (id order),
   the accounts (id order), the voucher counter, the voucher's row (inserted, or updated by a
-  void), then the settings row `FOR SHARE` (the insert and void guards read the start and the lock
-  date); a fund or account the write lowers is written, the others read `FOR SHARE`. The API
-  takes the fund and account locks before the counter, the database's commit check the same, so
-  a void, an opening replaced and a voucher never wait on each other in a circle. A second click
-  on void waits at those locks for the first and is then told `ALREADY_VOID` (review round 2).
-  3b writes two vouchers in one transaction (a payment and its gateway charge): every lock of both
-  before the first counter, the counters in type order (AC-40).
+  void); a fund or account the write lowers is written, the others read `FOR SHARE`. The settings
+  row is read `FOR SHARE` wherever a guard reads it (the insert and void guards read the start and
+  the lock date; replacing the opening journal takes it at the void, before the counter): only
+  share locks are taken on it, so its place in the order does not matter. The API takes the fund
+  and account locks before the counter, the database's commit check the same, so a void, an
+  opening replaced and a voucher never wait on each other in a circle. A second click on void
+  waits at those locks for the first and is then told `ALREADY_VOID` (review round 2). 3b writes
+  two vouchers in one transaction (a payment and its gateway charge): every lock of both before
+  the first counter, then each one's counter and row in type order (AC-40).
 
 #### 3b review round 1 (#80)
 
@@ -4473,8 +4479,15 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   from before the books' start"). The original stays out of the books (the opening balances hold
   it). One case is held instead (RESTRICTED, a reason of its own since review round 2; MAPPING
   before): a transfer into a restricted fund from before the start, voided after it, would take
-  money out of a restricted fund, which only the mirror of a posted transfer may (AC-31); the owner
-  decides it (the banner says why, with no link to the maps).
+  money out of a restricted fund, which only the mirror of a posted transfer may (AC-31). So would
+  a transfer out of a donation fund that was restricted after the transfer was made (its books
+  fund is restricted at the next posting, AC-23, before the transfer is posted). Neither ever
+  posts, and nothing in the setup clears it (verification of round 2: the earlier banner text
+  sent the owner to the fund's opening balance, which changes nothing): the event stays listed
+  with its reason, and for the books to show it the amount is entered by hand as the committee
+  decides (a hand-made transfer out of a restricted fund is refused too, so as a payment from it
+  and a receipt into the other fund). **Open for the owner:** a way for the owner to dismiss a
+  permanently held event, with a reason, audited (not built now: the reviewer's decision).
 - **AC-34. Online (gateway) fee payments:** mapped by their channel (`GATEWAY`, bank 1101 by
   default), not by the instrument SSLCommerz reports (a bKash payment through the gateway is
   settled to the bank, not paid to the institute's bKash number). The gateway's charge (validated
@@ -4486,10 +4499,11 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   reversals) are written together (AC-40); the validated and store amounts come from the payments
   module (`FeeOnlineHooks.chargesOf`, AC-19).
 - **AC-35. New events first; held ones apart:** each run posts the events not tried yet, then, if
-  it is one that retries them (AC-39), tries held ones again (oldest day first; 200 on "Post now"
-  and after a hand-made change, 1 000 nightly; none after a fee payment or a donation nor before a
-  report, review round 2), which never count toward a run's completeness. So held events never starve new ones,
-  and a job never queues itself again because some are still held. A held event dated before a
+  it is one that retries them (AC-39), tries held ones again (least recently tried first, AC-39;
+  200 on "Post now" and after a hand-made change, 1 000 nightly; none after a fee payment or a
+  donation nor before a report, review round 2), which never count toward a run's completeness.
+  So held events never starve new ones, and a job never queues itself again because some are
+  still held. A held event dated before a
   start moved later is skipped (BEFORE_START).
 - **AC-36. Late commits:** the nightly run and "Post now" read a week behind the cursor (the source
   keys make it cheap); the status counts such an event as waiting until then (read a page at a
@@ -4517,13 +4531,21 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   entries name no one, so a posting never queues one). An event held for an unknown failure
   (ERROR) is logged once, when it comes to be held, not at every try. Why: a held event waits for
   a person's change; trying it at every payment cost a run's time and filled the log, and trying
-  it after the changes that can release it posts it as soon as it can be.
+  it after the changes that can release it posts it as soon as it can be. Verification of round
+  2 (the reviewer's finding and fix): held ones were tried oldest day first, and a try failing for
+  the same reason changed nothing, so 200 old events held for good (the owner locked their month)
+  took every turn and a payout released today by an overdraft waited for the nightly run, or
+  forever past 1 000. Now every failed try stamps the row (`updated_at`) and the held ones are
+  tried least recently tried first, so each gets its turn.
 - **AC-40. An event's vouchers are written together, under one lock order** (the reviewer's
   finding: an online payment's receipt took its counter, then its charge's fund lock, while a
   hand-made receipt in the same fund held that fund and wanted the counter: a deadlock).
   `AccountsService.writeVouchers` takes every fund and account lock of all the vouchers (AC-32's
-  order) before the first counter, then the counters in type order (CONTRA, JOURNAL, PAYMENT,
-  RECEIPT), and checks their money together (one day). A books fund restricted because its
+  order) before the first counter, then in type order (CONTRA, JOURNAL, PAYMENT, RECEIPT) each
+  one's counter and at once its row (the database takes a number only from its counter's last
+  step, so two of one type are each numbered in turn; verification of round 2: no caller writes
+  two of one type today, and taking both counters first refused the first insert), and checks
+  their money together (one day). A books fund restricted because its
   donation fund was restricted later (AC-23) is restricted under those locks too, not before them.
 - **AC-41. A long wait is read a page at a time:** each source is read by (time, stream, row id),
   500 rows a query; a run takes the oldest events up to its limit (2 000 a job, 500 on "Post now",
