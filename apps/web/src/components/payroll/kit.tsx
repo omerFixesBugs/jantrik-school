@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import {
   formatMonth,
   formatTaka,
+  type PayrollAdvanceStatus,
+  type PayrollPayState,
   type PayrollPayslipView,
   type PayrollSetupView,
 } from '@jantrik/shared';
@@ -34,6 +36,18 @@ export const payrollKeys = {
   mine: (tenant: string | undefined) => ['payroll', 'mine', tenant] as const,
   myPayslip: (tenant: string | undefined, id: string) =>
     ['payroll', 'my-payslip', tenant, id] as const,
+  // 4b
+  payments: (tenant: string | undefined, runId: string) =>
+    ['payroll', 'payments', tenant, runId] as const,
+  advice: (tenant: string | undefined, runId: string) =>
+    ['payroll', 'advice', tenant, runId] as const,
+  wallet: (tenant: string | undefined, runId: string, method: string) =>
+    ['payroll', 'wallet', tenant, runId, method] as const,
+  advances: (tenant: string | undefined) => ['payroll', 'advances', tenant] as const,
+  advance: (tenant: string | undefined, id: string) => ['payroll', 'advance', tenant, id] as const,
+  payouts: (tenant: string | undefined, from: string, to: string) =>
+    ['payroll', 'payouts', tenant, from, to] as const,
+  myAdvances: (tenant: string | undefined) => ['payroll', 'my-advances', tenant] as const,
 };
 
 /** Settings, components and what the person may do (every payroll screen needs some of it). */
@@ -160,10 +174,49 @@ export async function downloadCsv(client: AuthClient, path: string, filename: st
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
-type Tab = 'runs' | 'employees' | 'setup';
+const PAY_TONE: Record<PayrollPayState, { tone: PillTone; icon: typeof CircleCheckIcon }> = {
+  UNPAID: { tone: 'warning', icon: CircleDashedIcon },
+  PART: { tone: 'info', icon: CircleMinusIcon },
+  PAID: { tone: 'success', icon: CircleCheckIcon },
+};
+
+/** 4b: a payslip unpaid, part paid or paid: icon and word. */
+export function PayStatePill({ state }: { state: PayrollPayState }) {
+  const t = useTranslations('payroll.payments.state');
+  const { tone, icon: Icon } = PAY_TONE[state];
+  return (
+    <Pill tone={tone}>
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      {t(state)}
+    </Pill>
+  );
+}
+
+const ADVANCE_TONE: Record<PayrollAdvanceStatus, { tone: PillTone; icon: typeof CircleCheckIcon }> =
+  {
+    ACTIVE: { tone: 'info', icon: CircleDashedIcon },
+    SETTLED: { tone: 'success', icon: CircleCheckIcon },
+    VOID: { tone: 'destructive', icon: CircleXIcon },
+  };
+
+/** 4b: an advance or loan active, settled or void. */
+export function AdvanceStatusPill({ status }: { status: PayrollAdvanceStatus }) {
+  const t = useTranslations('payroll.advances.status');
+  const { tone, icon: Icon } = ADVANCE_TONE[status];
+  return (
+    <Pill tone={tone}>
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      {t(status)}
+    </Pill>
+  );
+}
+
+type Tab = 'runs' | 'employees' | 'advances' | 'payouts' | 'setup';
 const TABS: { key: Tab; href: string; managersOnly?: boolean }[] = [
   { key: 'runs', href: '/payroll' },
   { key: 'employees', href: '/payroll/employees' },
+  { key: 'advances', href: '/payroll/advances' },
+  { key: 'payouts', href: '/payroll/payouts' },
   { key: 'setup', href: '/payroll/setup', managersOnly: true },
 ];
 

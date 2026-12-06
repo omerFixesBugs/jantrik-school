@@ -32,6 +32,7 @@ import {
   usePayrollRoles,
   usePersonName,
 } from '@/components/payroll/kit';
+import { RunPayments } from '@/components/payroll/payouts';
 import { Button, ButtonLink } from '@/components/ui/button';
 import {
   Dialog,
@@ -223,6 +224,8 @@ function Run() {
           </Button>
         </div>
       )}
+
+      {r.status === 'APPROVED' && <RunPayments runId={r.id} />}
 
       {draft && r.flags.length > 0 && <Flags run={r} />}
       {draft && r.proposals.length > 0 && <Proposals run={r} act={act} />}

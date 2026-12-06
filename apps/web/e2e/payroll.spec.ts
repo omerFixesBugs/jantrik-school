@@ -7,7 +7,7 @@ import { findLayoutProblems } from './layout-check';
 // ustad and the kitab teacher on payroll with structures from two months back, last month's run.
 // Then the owner, at 390 px in Bangla: checks the run, adds a line by hand with a reason,
 // approves it with the token the screen showed, and sees numbered payslips, the salary sheet and
-// a printable payslip.
+// a printable payslip; from 4b records a payout (recorded only) and sees it paid.
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -168,5 +168,27 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
     await expect(page.getByTestId('payslip-number')).toHaveText(/^PS-\d{4}-\d{6}$/);
     await expect(page.getByTestId('payslip')).toContainText('••••5678');
     await expectClean(page, 'payslip 390');
+  });
+
+  // 4b: a payout recorded after the money was paid (Jantrik sends nothing anywhere).
+  test('a payout recorded: the payslip is paid; the advances and payouts pages', async () => {
+    await page.goto(`/payroll/runs/${runId}`);
+    const row = page.getByTestId('payroll-pay-row-E2E-2');
+    await expect(row).toBeVisible();
+    if ((await row.getAttribute('data-state')) !== 'PAID') {
+      await page.getByTestId('payroll-pay-E2E-2').click();
+      await expect(page.getByTestId('payroll-payout-dialog')).toBeVisible();
+      await expectClean(page, 'payout dialog 390');
+      await page.getByTestId('payroll-payout-confirm').click();
+      await expect(row).toHaveAttribute('data-state', 'PAID');
+    }
+    await expect(page.getByTestId('payroll-payout-list')).toContainText('E2E-2');
+    await expectClean(page, 'payments 390');
+    await page.goto('/payroll/payouts');
+    await expect(page.getByTestId('payroll-payouts')).toBeVisible();
+    await expectClean(page, 'payouts 390');
+    await page.goto('/payroll/advances');
+    await expect(page.getByTestId('payroll-advances')).toBeVisible();
+    await expectClean(page, 'advances 390');
   });
 });

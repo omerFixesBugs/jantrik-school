@@ -1,10 +1,10 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import type { MyPayslipSummary } from '@jantrik/shared';
+import { formatTaka, type MyAdvanceSummary, type MyPayslipSummary } from '@jantrik/shared';
 import { ChevronRightIcon, ReceiptTextIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { EmptyState, LoadError } from '@/components/fees/counter/kit';
 import { PageGate } from '@/components/page-gate';
 import {
@@ -15,12 +15,16 @@ import {
   usePayrollError,
 } from '@/components/payroll/kit';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 
 export default function MyPayslipsPage() {
   return (
     <PageGate page="myPayslips">
-      <MyPayslips />
+      <div className="flex max-w-xl flex-col gap-(--section-gap)">
+        <MyPayslips />
+        <MyAdvances />
+      </div>
     </PageGate>
   );
 }
@@ -81,5 +85,41 @@ function MyPayslips() {
       </ul>
       <p className="text-muted-foreground text-xs">{tCommon('noStore')}</p>
     </div>
+  );
+}
+
+/** 4b: the person's own advances and loans, the balance only (PY-20). */
+function MyAdvances() {
+  const t = useTranslations('payroll.my');
+  const tAdvances = useTranslations('payroll.advances');
+  const locale = useLocale() as Locale;
+  const { client, session } = useAuth();
+  const mine = useQuery({
+    queryKey: payrollKeys.myAdvances(session?.tenant?.id),
+    queryFn: () => client.api<MyAdvanceSummary[]>('/me/payslips/advances'),
+  });
+  if (!mine.data || mine.data.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-2" data-testid="my-advances">
+      <h2 className="text-lg font-semibold">{t('advances')}</h2>
+      <ul className="bg-card rounded-card divide-y border">
+        {mine.data.map((a) => (
+          <li key={a.id} className="flex min-h-14 items-center justify-between gap-3 px-3 py-2">
+            <span className="flex min-w-0 flex-col">
+              <span className="font-medium">{tAdvances(`kinds.${a.kind}`)}</span>
+              <span className="text-muted-foreground font-mono text-xs">{a.number}</span>
+            </span>
+            <span className="text-end text-sm">
+              {a.status === 'SETTLED'
+                ? tAdvances('status.SETTLED')
+                : t('advanceLeft', {
+                    left: formatTaka(a.leftPaisa, locale),
+                    amount: formatTaka(a.amountPaisa, locale),
+                  })}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
