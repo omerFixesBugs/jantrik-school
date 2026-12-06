@@ -125,6 +125,9 @@ describe('payroll: review round 1', () => {
     it('only the owner lets admins approve: an admin turning it on or off is 403 and nothing changes', async () => {
       const settings = async () =>
         ((await x.owner.get('/payroll/setup').expect(200)).body as PayrollSetupView).settings;
+      const canSet = async (api: Api) =>
+        ((await api.get('/payroll/setup').expect(200)).body as PayrollSetupView).canSetApprovers;
+      expect([await canSet(x.owner), await canSet(x.admin)]).toEqual([true, false]);
       const on = await x.admin
         .put('/payroll/settings', { adminsApprove: true, rounding: 'TAKA' })
         .expect(403);

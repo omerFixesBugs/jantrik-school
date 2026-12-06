@@ -230,6 +230,8 @@ export interface PayrollSetupView {
   canApprove: boolean;
   /** May void payslips (the OWNER). */
   canVoid: boolean;
+  /** May let admins approve, or stop them (the OWNER, PB-38). */
+  canSetApprovers: boolean;
 }
 
 export interface PayrollStructureView {

@@ -141,6 +141,7 @@ export class PayrollService {
       canManage: await this.access.manages(),
       canApprove: await this.access.mayApprove(settings),
       canVoid: await this.access.isOwner(),
+      canSetApprovers: await this.access.isOwner(),
     };
   }
 

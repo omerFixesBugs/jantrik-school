@@ -2,6 +2,8 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  NO_STRUCTURE,
+  PAID_ALREADY,
   formatCount,
   formatDate,
   formatTaka,
@@ -43,6 +45,7 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 
 export default function PayrollRunPage() {
@@ -260,9 +263,19 @@ function Run() {
           netPaisa={toIssue.reduce((s, p) => s + p.netPaisa, 0)}
           onClose={() => setApproving(false)}
           onConfirm={async () => {
-            await act(`/payroll/runs/${r.id}/approve`, {
-              json: { previewToken: r.previewToken },
-            });
+            try {
+              await act(`/payroll/runs/${r.id}/approve`, {
+                json: { previewToken: r.previewToken },
+              });
+            } catch (err) {
+              if (!(err instanceof ApiError && err.code === 'RUN_CHANGED')) throw err;
+              // PB-35: the run, or what it is computed from, moved since it was shown. It is
+              // computed again here and shown; the approver checks it and approves again.
+              await act(`/payroll/runs/${r.id}/recompute`);
+              setApproving(false);
+              toast.warning(t('changedRecomputed'));
+              return;
+            }
             toast.success(t('approved'));
             setApproving(false);
           }}
@@ -476,11 +489,13 @@ function PayslipRow({
               })}
               {p.excludeReason &&
                 ` · ${
-                  p.excludeReason === 'NO_STRUCTURE'
+                  p.excludeReason === NO_STRUCTURE
                     ? tCommon('noStructure')
-                    : p.excludeReason === 'NOTHING_TO_PAY'
-                      ? tCommon('nothingToPay')
-                      : p.excludeReason
+                    : p.excludeReason === PAID_ALREADY
+                      ? tCommon('paidAlready')
+                      : p.excludeReason === 'NOTHING_TO_PAY'
+                        ? tCommon('nothingToPay')
+                        : p.excludeReason
                 }`}
             </span>
           </span>
@@ -577,17 +592,20 @@ function PayslipRow({
                 </Button>
               </>
             )}
-            {draft && p.status === 'EXCLUDED' && p.excludeReason !== 'NO_STRUCTURE' && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void attempt(() => act(`/payroll/payslips/${p.id}/include`))}
-                data-testid={`payroll-include-${p.employeeCode}`}
-              >
-                {t('include')}
-              </Button>
-            )}
+            {draft &&
+              p.status === 'EXCLUDED' &&
+              p.excludeReason !== NO_STRUCTURE &&
+              p.excludeReason !== PAID_ALREADY && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void attempt(() => act(`/payroll/payslips/${p.id}/include`))}
+                  data-testid={`payroll-include-${p.employeeCode}`}
+                >
+                  {t('include')}
+                </Button>
+              )}
             {(p.status === 'ISSUED' || p.status === 'VOID') && (
               <ButtonLink
                 size="sm"
