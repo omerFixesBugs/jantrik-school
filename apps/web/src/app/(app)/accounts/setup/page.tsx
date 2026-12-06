@@ -409,7 +409,7 @@ function Chart({ setup }: { setup: AccountsSetup }) {
           <Button size="sm" variant="ghost" onClick={() => setEditing(a.id)}>
             {t('rename')}
           </Button>
-          {a.book === 'BANK' && a.isActive && (
+          {a.book === 'BANK' && a.systemKey !== 'MOBILE' && a.isActive && (
             <Button
               size="sm"
               variant="ghost"

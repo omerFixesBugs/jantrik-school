@@ -400,7 +400,11 @@ export class AccountsService {
     const closing = input.isActive === false && account.isActive;
     const balanceSheet = account.kind !== 'INCOME' && account.kind !== 'EXPENSE';
     const overdraftOff = input.allowOverdraft === false && account.allowOverdraft;
-    if (input.allowOverdraft === true && account.book !== 'BANK') {
+    // Only a bank account: never cash in hand, mobile money or an account with no book (AC-27).
+    if (
+      input.allowOverdraft === true &&
+      (account.book !== 'BANK' || account.systemKey === 'MOBILE')
+    ) {
       throw apiError(422, 'OVERDRAFT_BANK_ONLY', 'Only a bank account may be allowed an overdraft');
     }
     if ((closing && balanceSheet) || overdraftOff) {
