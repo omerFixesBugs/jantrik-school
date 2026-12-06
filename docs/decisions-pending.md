@@ -4561,7 +4561,7 @@ fund pays it; payouts recorded only." The sprint-level plan [plans/payroll.md](p
 (PY-1 to PY-30) was approved with its recommended defaults and is not re-decided here; the build
 plan is [plans/payroll-build.md](plans/payroll-build.md). Built in three stacked draft Tier C PRs:
 4a (`20261207100000_module_key_payroll`, `20261207100100_payroll`,
-`20261207100200_platform_module_payroll`: setup, employees, structures, runs, payslips, the sheet,
+`20261207100200_platform_module_payroll`, `20261207100250_payroll_review`: setup, employees, structures, runs, payslips, the sheet,
 my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund pays it). Docs:
 [payroll.md](payroll.md), [database.md](database.md) → Payroll, [exit.md](exit.md).
 **Every choice below was decided alone (7 Dec 2026), for the owner to confirm.**
@@ -4583,10 +4583,11 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
   person was paid, what the structure now in force would have paid (earnings less structure
   deductions, the same days) less what was paid for it (its structure lines and arrears already
   paid); only a positive difference, only on a MONTHLY draft, added by the preparer with a tap,
-  and worked out again whenever the draft is computed again.
-- **PB-5. A supplementary run** pays the structure only to someone with no live payslip for that
-  month (after a void); for anyone else it starts empty, for lines by hand. Any number of
-  supplementary runs; one live MONTHLY run a month.
+  and worked out again whenever the draft is computed again. A month's arrears are paid once
+  (PB-37).
+- **PB-5. A supplementary run** pays the structure only to someone whose structure pay for that
+  month no other run issued (never, or voided: PB-36); for anyone else it starts empty, for lines
+  by hand. Any number of supplementary runs; one live MONTHLY run a month.
 - **PB-6. The payslip's header is the institute's name, as the fee receipt prints it**, not a
   PAYSLIP document template (the template system's work would not be cheap): A4 portrait, one a
   page, black on white, the account masked to its last 4, signature lines; printed with the report
@@ -4602,10 +4603,12 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
   writes by the request's signed user, unless the user is an ACTIVE OWNER (their changes to their
   own pay flagged `OWN_PAYSLIP`). Admins approving is off by default; an admin never approves a run
   holding their own payslip. A payout account change is flagged when it is newer than the last
-  approved monthly run.
+  approved monthly run (before the first one, since the person was put on payroll: PB-43). Only
+  the owner lets admins approve (PB-38).
 - **PB-11. A draft is computed again whole** (every computed line rewritten); lines by hand,
   accepted arrears months and exclusions stay; a line by hand whose amount no longer fits under the
-  net-at-zero rule is written again at what fits (the amount wanted kept). A run is for this month,
+  net-at-zero rule keeps its row and its amount moves to what fits (the amount wanted kept,
+  PB-41). A run is for this month,
   next month or an earlier month. A cancelled run is kept with its reason.
 - **PB-12. My payslips** for any staff role while PAYROLL is on: only the person's own ISSUED and
   VOID payslips; another's or a draft is 404 (never 403). In the sidebar's overview group. The
@@ -4614,11 +4617,54 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
   (they prepare the bank advice in 4b); masked to the last 4 on payslips, in payslip snapshots and
   in audit rows; exported in full at exit (the institute's own records).
 - **PB-14. Departures from the build plan:** no "copy another employee's structure" (the new
-  structure form starts from the person's latest version); no separate advisory lock (the run's
-  row `FOR UPDATE` first in every write to a run or its payslips, the payslip triggers read it
-  `FOR SHARE`, the counter last); a gross-0 payslip at approval is `NOTHING_TO_PAY`, not
+  structure form starts from the person's latest version); no separate advisory lock for a
+  draft's writes (the run's row `FOR UPDATE` first in every write to a run or its payslips, the
+  payslip triggers read it `FOR SHARE`, the counter last; approval takes one, PB-35); a gross-0 payslip at approval is `NOTHING_TO_PAY`, not
   `NO_STRUCTURE` (PB-8).
 
+### 4a review round 1 (#81): decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-35. Approval computes the draft again and refuses a stale one.** Approvals in an institute
+  go one at a time (an advisory lock); each computes the draft from today's inputs and approves
+  only if it is still what the approver saw (the preview token), else 409 `RUN_CHANGED` with
+  nothing kept. The run screen then computes the run again itself and says so; the approver checks
+  it and approves again. (Chosen over approving whatever the draft computes to: the approver
+  always approves exactly what was on the screen.)
+- **PB-36. A month's structure pay is paid once a person, whatever the run.** A draft (MONTHLY or
+  SUPPLEMENTARY) gives no structure pay to someone whose month another run issued with a
+  structure; a MONTHLY payslip with nothing else on it is left out as `PAID_ALREADY` (an engine
+  reason, lifted when the other payslip is voided). Only a payslip with a structure counts: a
+  supplementary payslip of lines by hand alone does not stop the month's pay. The database
+  refuses a second issued one at commit (`PAYROLL_PAID_TWICE`).
+- **PB-37. A month's arrears are paid once.** Once an arrears line for a month is issued to a
+  person, that month is never proposed again, and a draft holding it drops it when computed again;
+  a later correction of that month (a second back-dated increment) is a line by hand with its
+  reason, or a void and a new run. The database refuses a second at commit
+  (`PAYROLL_ARREARS_TWICE`).
+- **PB-38. Only the owner lets admins approve** (or stops them): the API (403 `OWNER_ONLY`; an
+  admin may still save the rounding and the note) and a trigger. The database also checks who
+  approves: the person named, an active owner or, with the setting, an active admin.
+- **PB-39. The preview token covers where the pay goes**: each payslip's payout method and masked
+  account, each arrears line's month and the flags (sorted), with every payslip, line and total.
+- **PB-40. Own pay in the database, exactly:** the trigger now also covers leaving oneself out or
+  putting oneself back for a person's reason, and a leaver's draft payslip goes with its lines
+  whoever computes the draft. Accepting one's own arrears and a supplementary run naming oneself
+  are refused by the API only (403 `OWN_PAY`): the engine writes arrears lines and payslips itself
+  each time anyone computes a draft, so a trigger cannot tell them apart.
+- **PB-41. A capped line by hand moves in place:** the database grants an UPDATE of a line's
+  amount alone, on a draft, cut below what was wanted only when nothing is left to pay (net 0).
+  So a preparer computing a draft that holds the owner's deduction on their own payslip never
+  fails.
+- **PB-42. Too large is 422 `AMOUNT_TOO_LARGE`**: a payslip above ৳2 crore gross or a line above
+  ৳1 crore (arrears included) is refused with the person's id, before the database's CHECK.
+- **PB-43. Flags:** a payout account changed is flagged when newer than the last approved
+  monthly run or, before the first one, than the person's record; "new structure" and the
+  owner's own structure follow the structure the payslip was computed from.
+- **PB-44. Issued only in an approved run:** the database refuses an issued payslip in a run left
+  as a draft or cancelled.
+- **PB-45. The payslip shows the shortfall:** a deduction the pay did not cover shows what was
+  due and what was not deducted, and the payslip the month's total not deducted, on paper and in
+  "my payslips".
 ### 4b: decided alone (7 Dec 2026), for the owner to confirm
 
 - **PB-15. References.** A bKash or Nagad TrxID is 8 to 20 letters and digits (typed with spaces

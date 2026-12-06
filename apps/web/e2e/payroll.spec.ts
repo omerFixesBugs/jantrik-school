@@ -7,7 +7,8 @@ import { findLayoutProblems } from './layout-check';
 // ustad and the kitab teacher on payroll with structures from two months back, last month's run.
 // Then the owner, at 390 px in Bangla: checks the run, adds a line by hand with a reason,
 // approves it with the token the screen showed, and sees numbered payslips, the salary sheet and
-// a printable payslip; from 4b records a payout (recorded only) and sees it paid.
+// a printable payslip (one with a deduction the pay did not cover); from 4b records a payout
+// (recorded only) and sees it paid.
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -95,6 +96,24 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
           json: { kind: 'MONTHLY', month: prev },
         })
       ).id;
+    // E2E-1 owes more than a month's pay: the deduction is cut to what there is (and moves in
+    // place when a line is added below), and the payslip says what was not deducted (PB-45).
+    const draft = await api<{
+      status: string;
+      payslipList: { id: string; employeeCode: string; lines: { source: string }[] }[];
+    }>(token, `/payroll/runs/${runId}`);
+    const first = draft.payslipList.find((p) => p.employeeCode === 'E2E-1');
+    if (draft.status === 'DRAFT' && first && !first.lines.some((l) => l.source === 'MANUAL')) {
+      await api(token, `/payroll/payslips/${first.id}/lines`, {
+        method: 'POST',
+        json: {
+          kind: 'DEDUCTION',
+          labelBn: 'অগ্রিম সমন্বয়',
+          amountPaisa: 3_000_000,
+          reason: 'আগের মাসের অগ্রিম',
+        },
+      });
+    }
 
     const context = await browser.newContext({
       ...PHONE,
@@ -167,6 +186,10 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
     await page.getByTestId('payroll-print-E2E-1').click();
     await expect(page.getByTestId('payslip-number')).toHaveText(/^PS-\d{4}-\d{6}$/);
     await expect(page.getByTestId('payslip')).toContainText('••••5678');
+    // A deduction the pay did not cover: what was due, and what was not deducted.
+    await expect(page.getByTestId('payslip-net')).toHaveText(/০/);
+    await expect(page.getByTestId('payslip-line-cut')).toContainText('কাটা যায়নি');
+    await expect(page.getByTestId('payslip-shortfall')).toBeVisible();
     await expectClean(page, 'payslip 390');
   });
 

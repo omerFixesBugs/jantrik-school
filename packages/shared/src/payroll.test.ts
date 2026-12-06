@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PAYROLL_COMPONENTS,
+  MAX_PAYROLL_GROSS_PAISA,
+  MAX_PAYROLL_LINE_PAISA,
   advanceNumber,
   arrearsDue,
   computePayslip,
@@ -8,10 +10,12 @@ import {
   daysPaid,
   maskAccount,
   payslipNumber,
+  payslipTooLarge,
   previewString,
   roundShare,
   type ComputedPayslip,
   type PayslipInput,
+  type PreviewPayslip,
   type StructureLineInput,
 } from './payroll.js';
 import {
@@ -116,6 +120,65 @@ describe('computePayslip', () => {
       daysPaid: 30,
       daysInMonth: 30,
     });
+  });
+
+  it('February (28 days), worked by hand: a joiner on the 11th is paid 18 days', () => {
+    const p = computePayslip(input({ month: '2027-02', joinedOn: '2027-02-11' }));
+    // 10 000 × 18/28 = 6 428.57 → 6 429; 5 000 × 18/28 = 3 214.29 → 3 214; 500 × 18/28 = 321.43 → 321.
+    expect(p.lines.map((l) => l.amountPaisa)).toEqual([642_900, 321_400, 32_100]);
+    expect(p).toMatchObject({
+      grossPaisa: 996_400,
+      netPaisa: 996_400,
+      daysPaid: 18,
+      daysInMonth: 28,
+    });
+    // A full February pays the full month, as any other.
+    expect(computePayslip(input({ month: '2027-02' })).grossPaisa).toBe(1_550_000);
+  });
+
+  it('a 31-day month, worked by hand: a leaver on the 20th is paid 20 days, a 10 % deduction too', () => {
+    const p = computePayslip(
+      input({
+        month: '2026-12',
+        leftOn: '2026-12-20',
+        structure: [
+          basic(1_000_000),
+          pct('house', 5000),
+          fixed('medical', 50_000),
+          pct('pf', 1000, 'DEDUCTION'),
+        ],
+      }),
+    );
+    // 10 000 × 20/31 = 6 451.61 → 6 452; 5 000 × 20/31 = 3 225.81 → 3 226; 500 × 20/31 = 322.58 → 323;
+    // the deduction 1 000 × 20/31 = 645.16 → 645.
+    expect(p.lines.map((l) => l.amountPaisa)).toEqual([645_200, 322_600, 32_300, 64_500]);
+    expect(p).toMatchObject({
+      grossPaisa: 1_000_100,
+      deductionsPaisa: 64_500,
+      netPaisa: 935_600,
+      daysPaid: 20,
+      daysInMonth: 31,
+    });
+  });
+
+  it('too large to store: a gross above ৳2 crore or a line above ৳1 crore', () => {
+    expect(payslipTooLarge(computePayslip(input()))).toBe(false);
+    const big = (n: number) => fixed(`b${n}`, MAX_PAYROLL_LINE_PAISA);
+    expect(payslipTooLarge(computePayslip(input({ structure: [big(1), big(2)] })))).toBe(false);
+    expect(
+      payslipTooLarge(computePayslip(input({ structure: [big(1), big(2), fixed('x', 100)] }))),
+    ).toBe(true);
+    const arrears = (amountPaisa: number) =>
+      computePayslip(
+        input({
+          arrears: [
+            { month: '2026-10', componentId: null, labelBn: 'বকেয়া', labelEn: null, amountPaisa },
+          ],
+        }),
+      );
+    expect(payslipTooLarge(arrears(MAX_PAYROLL_LINE_PAISA))).toBe(false);
+    expect(payslipTooLarge(arrears(MAX_PAYROLL_LINE_PAISA + 1))).toBe(true);
+    expect(MAX_PAYROLL_GROSS_PAISA).toBe(2_000_000_000);
   });
 
   it('a joiner on the 16th is paid 15 of 30 days, each line rounded once to the taka', () => {
@@ -375,6 +438,48 @@ describe('numbers, masks and the preview string', () => {
     const a = previewString([slip('1', 100), slip('2', 200)]);
     expect(previewString([slip('2', 200), slip('1', 100)])).toBe(a);
     expect(previewString([slip('1', 100), slip('2', 201)])).not.toBe(a);
+  });
+
+  it('the preview string changes with where the pay goes, an arrears month and the flags (in any order)', () => {
+    const slip = (over: Partial<PreviewPayslip> = {}, arrearsMonth: string | null = null) => ({
+      id: '1',
+      employeeId: 'e-1',
+      status: 'DRAFT',
+      grossPaisa: 100,
+      deductionsPaisa: 0,
+      employerPaisa: 0,
+      netPaisa: 100,
+      shortfallPaisa: 0,
+      excludeReason: null,
+      fundId: null,
+      payoutMethod: 'BKASH',
+      payoutMasked: '5678',
+      lines: [
+        {
+          lineNo: 1,
+          kind: 'EARNING',
+          source: 'ARREARS',
+          labelBn: 'বকেয়া',
+          amountPaisa: 100,
+          wantedPaisa: 100,
+          reason: null,
+          arrearsMonth,
+        },
+      ],
+      ...over,
+    });
+    const a = previewString([slip({}, '2026-10')]);
+    expect(previewString([slip({ payoutMasked: '9999' }, '2026-10')])).not.toBe(a);
+    expect(previewString([slip({ payoutMethod: 'NAGAD' }, '2026-10')])).not.toBe(a);
+    expect(previewString([slip({}, '2026-09')])).not.toBe(a);
+    const moved = { payslipId: '1', kind: 'NET_MOVED', previousNetPaisa: 50 };
+    const own = { payslipId: '1', kind: 'OWN_PAYSLIP' };
+    const flagged = previewString([slip({}, '2026-10')], [moved, own]);
+    expect(flagged).not.toBe(a);
+    expect(previewString([slip({}, '2026-10')], [own, moved])).toBe(flagged);
+    expect(
+      previewString([slip({}, '2026-10')], [{ ...moved, previousNetPaisa: 51 }, own]),
+    ).not.toBe(flagged);
   });
 
   it('the usual components (PY-7): basic, house rent, medical, conveyance, arrears; from 4b the advance recovery', () => {

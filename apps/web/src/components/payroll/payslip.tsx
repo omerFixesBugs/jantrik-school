@@ -1,6 +1,6 @@
 'use client';
 
-import { formatCount, formatDate, type PayrollPayslipView } from '@jantrik/shared';
+import { formatCount, formatDate, formatTaka, type PayrollPayslipView } from '@jantrik/shared';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Locale } from '@/i18n/config';
 import { useMeContext } from '@/lib/hooks';
@@ -10,7 +10,9 @@ import { Money, useLabel, useMonth, usePersonName } from './kit';
 /**
  * One payslip (docs/payroll.md → Payslips), the same on a phone and on paper: the institute's
  * name as the fee receipt prints it (PB-6), the person, the month, earnings and deductions line
- * by line, gross, deductions and net; the employer's share apart (never in the net). Black on
+ * by line, gross, deductions and net; a deduction the pay did not cover shows what was due and
+ * what was not deducted, and the payslip the total not deducted (PB-45); the employer's share
+ * apart (never in the net). Black on
  * white; a void one says VOID in words, with the reason; a draft says so. The payslip number,
  * the employee code and the masked account are identifiers (ASCII digits); amounts and dates
  * follow the language.
@@ -128,7 +130,18 @@ export function PayslipDocument({
         />
         <LineTable
           title={t('deductions')}
-          lines={deductions.map((l) => ({ id: l.id, label: lineLabel(l), paisa: l.amountPaisa }))}
+          lines={deductions.map((l) => ({
+            id: l.id,
+            label: lineLabel(l),
+            paisa: l.amountPaisa,
+            note:
+              l.wantedPaisa > l.amountPaisa
+                ? t('lineCut', {
+                    wanted: formatTaka(l.wantedPaisa, locale),
+                    cut: formatTaka(l.wantedPaisa - l.amountPaisa, locale),
+                  })
+                : undefined,
+          }))}
           totalLabel={tCommon('deductions')}
           totalPaisa={p.deductionsPaisa}
           testId="payslip-deductions"
@@ -139,6 +152,15 @@ export function PayslipDocument({
         <span>{t('net')}</span>
         <Money paisa={p.netPaisa} testId="payslip-net" />
       </p>
+      {p.shortfallPaisa > 0 && (
+        <p
+          className="flex items-baseline justify-between gap-3 font-semibold"
+          data-testid="payslip-shortfall"
+        >
+          <span>{t('shortfall')}</span>
+          <Money paisa={p.shortfallPaisa} />
+        </p>
+      )}
       {employer.length > 0 && (
         <p className="text-xs">
           {t('employer')}:{' '}
@@ -172,7 +194,7 @@ function LineTable({
   testId,
 }: {
   title: string;
-  lines: { id: string; label: string; paisa: number }[];
+  lines: { id: string; label: string; paisa: number; note?: string }[];
   totalLabel: string;
   totalPaisa: number;
   testId: string;
@@ -183,7 +205,14 @@ function LineTable({
       <tbody>
         {lines.map((l) => (
           <tr key={l.id} className="border-b border-dotted border-black/40">
-            <td className="py-1 pe-2 break-words">{l.label}</td>
+            <td className="py-1 pe-2 break-words">
+              {l.label}
+              {l.note && (
+                <span className="block text-xs" data-testid="payslip-line-cut">
+                  {l.note}
+                </span>
+              )}
+            </td>
             <td className="py-1 text-end whitespace-nowrap">
               <Money paisa={l.paisa} />
             </td>

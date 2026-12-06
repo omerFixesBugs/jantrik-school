@@ -115,7 +115,8 @@ describe('payroll: RLS, grants and the rules of pay', () => {
       ['DELETE FROM payroll_number_counters', 'counters'],
       ["UPDATE payroll_structures SET note = 'x'", 'structure update'],
       ['UPDATE payroll_structure_lines SET amount_paisa = 1', 'structure line update'],
-      ['UPDATE payroll_payslip_lines SET amount_paisa = 1', 'payslip line update'],
+      // A line's amount moves in place on a draft (review round 1); nothing else of a line.
+      ["UPDATE payroll_payslip_lines SET label_bn = 'x'", 'payslip line update'],
       [`UPDATE payroll_employees SET user_id = '${s.admin}'`, 'employee user'],
       ["UPDATE payroll_components SET kind = 'DEDUCTION'", 'component kind'],
       ["UPDATE payroll_components SET system_key = 'TDS'", 'component system key'],
