@@ -47,5 +47,8 @@ export const LABEL_KEYS = [
   // Madrasa pack 1a: "Kitab" in a Qawmi madrasa (a new key: institutes without a row fall back to
   // their type's template label, then to the screen's own word, so there is no backfill).
   'subject',
+  // Build program item 1: the department grouping class levels (বিভাগ in a Qawmi madrasa; স্তর
+  // where study_group is already বিভাগ). The same fallback, no backfill.
+  'department',
 ] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];

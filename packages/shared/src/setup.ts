@@ -90,16 +90,30 @@ export const updateStudyGroupSchema = z
   .extend({ isActive: z.boolean().optional() });
 
 /**
- * Class levels also take an optional Arabic name (a Qawmi jamaat) and whether their sections are
- * Hifz halaqas (madrasa pack 1b: any institute, any class).
+ * Departments (বিভাগ, build program item 1): a grouping of class levels any institute may use (a
+ * Qawmi madrasa's Nurani, Nazera, Hifz and Kitab). Code, names, an optional Arabic name, order.
+ */
+export const createDepartmentSchema = createStudyGroupSchema.extend({
+  nameAr: nameArSchema.optional(),
+});
+export const updateDepartmentSchema = updateStudyGroupSchema.extend({
+  nameAr: nameArSchema.optional(),
+});
+
+/**
+ * Class levels also take an optional Arabic name (a Qawmi jamaat), whether their sections are
+ * Hifz halaqas (madrasa pack 1b: any institute, any class) and their department (item 1; null:
+ * none).
  */
 export const createClassLevelSchema = createStudyGroupSchema.extend({
   nameAr: nameArSchema.optional(),
   tracksHifz: z.boolean().optional(),
+  departmentId: z.uuid().nullable().optional(),
 });
 export const updateClassLevelSchema = updateStudyGroupSchema.extend({
   nameAr: nameArSchema.optional(),
   tracksHifz: z.boolean().optional(),
+  departmentId: z.uuid().nullable().optional(),
 });
 
 const shiftFields = z.object({
@@ -226,8 +240,24 @@ export interface SetupClassLevel {
   isActive: boolean;
   /** Its sections are Hifz halaqas (the Hifz tracker, module HIFZ). */
   tracksHifz: boolean;
+  /** Its department (বিভাগ), if any. */
+  departmentId: string | null;
   /** Anything > 0 means it cannot be deleted, only deactivated. */
   usage: { sections: number; subjects: number; enrolments: number };
+}
+
+/** GET /setup/departments: every staff member reads them; OWNER/ADMIN change them. */
+export interface SetupDepartment {
+  id: string;
+  code: string;
+  nameBn: string;
+  nameEn: string;
+  /** Optional Arabic name (display only). */
+  nameAr: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  /** Class levels in it: anything > 0 means it cannot be deleted, only deactivated. */
+  usage: { classLevels: number };
 }
 
 export interface SetupStudyGroup {
