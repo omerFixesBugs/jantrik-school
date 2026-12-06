@@ -1,0 +1,441 @@
+/**
+ * Payroll's pay engine and rules (build program item 4, docs/payroll.md). Pure: the API, the web
+ * preview and the tests compute a payslip with the same code. Money is integer paisa; percentages
+ * are basis points (1 % = 100); no float ever touches an amount (PY-10).
+ */
+import type { IsoDate } from './dates.js';
+
+export const PAYROLL_COMPONENT_KINDS = ['EARNING', 'DEDUCTION', 'EMPLOYER'] as const;
+export type PayrollComponentKind = (typeof PAYROLL_COMPONENT_KINDS)[number];
+export const PAYROLL_CALCS = ['FIXED', 'PERCENT_OF_BASIC'] as const;
+export type PayrollCalc = (typeof PAYROLL_CALCS)[number];
+export const PAYROLL_PAYOUT_METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD', 'CHEQUE'] as const;
+export type PayrollPayoutMethod = (typeof PAYROLL_PAYOUT_METHODS)[number];
+export const PAYROLL_RUN_KINDS = ['MONTHLY', 'BONUS', 'SUPPLEMENTARY'] as const;
+export type PayrollRunKind = (typeof PAYROLL_RUN_KINDS)[number];
+export type PayrollRunStatus = 'DRAFT' | 'APPROVED' | 'CANCELLED';
+export type PayrollPayslipStatus = 'DRAFT' | 'EXCLUDED' | 'ISSUED' | 'VOID';
+export type PayrollLineSource = 'STRUCTURE' | 'MANUAL' | 'ARREARS' | 'ADVANCE_RECOVERY';
+export type PayrollRounding = 'TAKA' | 'PAISA';
+export const PAYROLL_ROUNDINGS = ['TAKA', 'PAISA'] as const;
+
+/** The components the engine knows by key (data with a key, never a branch on a name). */
+export const PAYROLL_SYSTEM_KEYS = [
+  'BASIC',
+  'ABSENCE',
+  'LATE',
+  'ADVANCE_RECOVERY',
+  'ARREARS',
+  'PF_EMPLOYEE',
+  'PF_EMPLOYER',
+  'TDS',
+  'FESTIVAL_BONUS',
+] as const;
+export type PayrollSystemKey = (typeof PAYROLL_SYSTEM_KEYS)[number];
+
+/** ৳1 crore, the largest amount on one line. */
+export const MAX_PAYROLL_LINE_PAISA = 1_000_000_000;
+/** A payslip whose net moved more than this share from the person's last one is flagged. */
+export const NET_MOVE_FLAG_BASIS_POINTS = 2_000;
+/** How far back a draft looks for arrears (months already approved). */
+export const ARREARS_LOOKBACK_MONTHS = 12;
+/** The reason recorded on a payslip left out because the person has no structure that month. */
+export const NO_STRUCTURE = 'NO_STRUCTURE';
+
+/**
+ * The usual components (PY-7, **verify the names and amounts** with two institutes' salary
+ * sheets): basic, house rent (50 % of basic), medical (৳500), conveyance (৳300) and the arrears
+ * line the engine uses; from 4b the advance recovery. Created on request, editable.
+ */
+export const DEFAULT_PAYROLL_COMPONENTS: readonly {
+  nameBn: string;
+  nameEn: string;
+  kind: PayrollComponentKind;
+  calc: PayrollCalc;
+  defaultAmountPaisa: number | null;
+  defaultBasisPoints: number | null;
+  systemKey: PayrollSystemKey | null;
+  sortOrder: number;
+}[] = [
+  {
+    nameBn: 'মূল বেতন',
+    nameEn: 'Basic',
+    kind: 'EARNING',
+    calc: 'FIXED',
+    defaultAmountPaisa: null,
+    defaultBasisPoints: null,
+    systemKey: 'BASIC',
+    sortOrder: 10,
+  },
+  {
+    nameBn: 'বাড়ি ভাড়া',
+    nameEn: 'House rent',
+    kind: 'EARNING',
+    calc: 'PERCENT_OF_BASIC',
+    defaultAmountPaisa: null,
+    defaultBasisPoints: 5_000,
+    systemKey: null,
+    sortOrder: 20,
+  },
+  {
+    nameBn: 'চিকিৎসা ভাতা',
+    nameEn: 'Medical allowance',
+    kind: 'EARNING',
+    calc: 'FIXED',
+    defaultAmountPaisa: 50_000,
+    defaultBasisPoints: null,
+    systemKey: null,
+    sortOrder: 30,
+  },
+  {
+    nameBn: 'যাতায়াত ভাতা',
+    nameEn: 'Conveyance',
+    kind: 'EARNING',
+    calc: 'FIXED',
+    defaultAmountPaisa: 30_000,
+    defaultBasisPoints: null,
+    systemKey: null,
+    sortOrder: 40,
+  },
+  {
+    nameBn: 'বকেয়া',
+    nameEn: 'Arrears',
+    kind: 'EARNING',
+    calc: 'FIXED',
+    defaultAmountPaisa: null,
+    defaultBasisPoints: null,
+    systemKey: 'ARREARS',
+    sortOrder: 900,
+  },
+];
+
+// ─────────────────────────── Months and days ───────────────────────────
+
+/** `YYYY-MM` → its first day. */
+export const monthStart = (month: string): IsoDate => `${month}-01`;
+/** A date's month, `YYYY-MM`. */
+export const monthOf = (date: IsoDate): string => date.slice(0, 7);
+
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+const dayNumber = (date: IsoDate): number => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
+
+/** Calendar days employed in the month (PY-11): the overlap of the month and joining … leaving. */
+export function daysPaid(month: string, joinedOn: IsoDate, leftOn: IsoDate | null): number {
+  const first = dayNumber(monthStart(month));
+  const last = first + daysInMonth(month) - 1;
+  const from = Math.max(first, dayNumber(joinedOn));
+  const to = Math.min(last, leftOn ? dayNumber(leftOn) : last);
+  return Math.max(0, to - from + 1);
+}
+
+/** Whether a person is employed on any day of the month. */
+export const employedIn = (month: string, joinedOn: IsoDate, leftOn: IsoDate | null): boolean =>
+  daysPaid(month, joinedOn, leftOn) > 0;
+
+// ─────────────────────────── Rounding (PY-10) ───────────────────────────
+
+/**
+ * `numerator / denominator` paisa, rounded half up to a whole taka (`TAKA`) or a paisa
+ * (`PAISA`). Integers only; non-negative inputs (amounts are never negative here).
+ */
+export function roundShare(
+  numerator: number,
+  denominator: number,
+  rounding: PayrollRounding,
+): number {
+  const unit = rounding === 'TAKA' ? 100 : 1;
+  const den = denominator * unit;
+  return Math.floor((2 * numerator + den) / (2 * den)) * unit;
+}
+
+// ─────────────────────────── The payslip ───────────────────────────
+
+export interface StructureLineInput {
+  componentId: string;
+  kind: PayrollComponentKind;
+  systemKey: string | null;
+  labelBn: string;
+  labelEn: string | null;
+  amountPaisa: number | null;
+  basisPoints: number | null;
+}
+
+export interface ManualLineInput {
+  kind: 'EARNING' | 'DEDUCTION';
+  labelBn: string;
+  labelEn: string | null;
+  amountPaisa: number;
+  reason: string;
+  /** Carried through to the computed line (the API's row id and author). */
+  id?: string;
+  createdById?: string;
+}
+
+export interface ArrearsInput {
+  /** The approved month it pays, `YYYY-MM`. */
+  month: string;
+  componentId: string | null;
+  labelBn: string;
+  labelEn: string | null;
+  amountPaisa: number;
+}
+
+export interface RecoveryInput {
+  advanceId: string;
+  componentId: string | null;
+  labelBn: string;
+  labelEn: string | null;
+  wantedPaisa: number;
+}
+
+export interface PayslipInput {
+  month: string;
+  joinedOn: IsoDate;
+  leftOn: IsoDate | null;
+  rounding: PayrollRounding;
+  structure: StructureLineInput[];
+  manual?: ManualLineInput[];
+  arrears?: ArrearsInput[];
+  recoveries?: RecoveryInput[];
+}
+
+export interface ComputedLine {
+  kind: PayrollComponentKind;
+  source: PayrollLineSource;
+  componentId: string | null;
+  labelBn: string;
+  labelEn: string | null;
+  amountPaisa: number;
+  /** What the line asked before the net-at-zero cap. */
+  wantedPaisa: number;
+  basisPoints: number | null;
+  reason: string | null;
+  arrearsMonth: string | null;
+  advanceId: string | null;
+  manualId: string | null;
+  createdById: string | null;
+}
+
+export interface ComputedPayslip {
+  lines: ComputedLine[];
+  grossPaisa: number;
+  deductionsPaisa: number;
+  employerPaisa: number;
+  netPaisa: number;
+  /** Deductions that did not fit (PY-21): listed, never silently dropped. */
+  shortfallPaisa: number;
+  daysInMonth: number;
+  daysPaid: number;
+}
+
+const blank = {
+  basisPoints: null,
+  reason: null,
+  arrearsMonth: null,
+  advanceId: null,
+  manualId: null,
+  createdById: null,
+} as const;
+
+/**
+ * One person's payslip for a month (PY1). Structure lines: a percent of basic on the month's
+ * full basic; every structure line prorated by the days paid and rounded once. Manual lines as
+ * typed; arrears as given (computed with `arrearsDue`). Deductions in order (the structure's,
+ * the manual ones, the recoveries), each reduced to what still fits so net is never below zero;
+ * the rest is the shortfall. Employer lines are printed and never in net.
+ */
+export function computePayslip(input: PayslipInput): ComputedPayslip {
+  const dim = daysInMonth(input.month);
+  const paid = daysPaid(input.month, input.joinedOn, input.leftOn);
+  const basicLine = input.structure.find((l) => l.systemKey === 'BASIC');
+  const monthlyBasic = basicLine?.amountPaisa ?? 0;
+  const structure: ComputedLine[] = input.structure.map((l) => {
+    const amount =
+      l.basisPoints !== null
+        ? roundShare(monthlyBasic * l.basisPoints * paid, 10_000 * dim, input.rounding)
+        : roundShare((l.amountPaisa ?? 0) * paid, dim, input.rounding);
+    return {
+      ...blank,
+      kind: l.kind,
+      source: 'STRUCTURE',
+      componentId: l.componentId,
+      labelBn: l.labelBn,
+      labelEn: l.labelEn,
+      amountPaisa: amount,
+      wantedPaisa: amount,
+      basisPoints: l.basisPoints,
+    };
+  });
+  const manual: ComputedLine[] = (input.manual ?? []).map((m) => ({
+    ...blank,
+    kind: m.kind,
+    source: 'MANUAL',
+    componentId: null,
+    labelBn: m.labelBn,
+    labelEn: m.labelEn,
+    amountPaisa: m.amountPaisa,
+    wantedPaisa: m.amountPaisa,
+    reason: m.reason,
+    manualId: m.id ?? null,
+    createdById: m.createdById ?? null,
+  }));
+  const arrears: ComputedLine[] = (input.arrears ?? []).map((a) => ({
+    ...blank,
+    kind: 'EARNING',
+    source: 'ARREARS',
+    componentId: a.componentId,
+    labelBn: a.labelBn,
+    labelEn: a.labelEn,
+    amountPaisa: a.amountPaisa,
+    wantedPaisa: a.amountPaisa,
+    arrearsMonth: a.month,
+  }));
+  const recoveries: ComputedLine[] = (input.recoveries ?? []).map((r) => ({
+    ...blank,
+    kind: 'DEDUCTION',
+    source: 'ADVANCE_RECOVERY',
+    componentId: r.componentId,
+    labelBn: r.labelBn,
+    labelEn: r.labelEn,
+    amountPaisa: r.wantedPaisa,
+    wantedPaisa: r.wantedPaisa,
+    advanceId: r.advanceId,
+  }));
+  const lines = [...structure, ...manual, ...arrears, ...recoveries];
+  const gross = lines.filter((l) => l.kind === 'EARNING').reduce((s, l) => s + l.amountPaisa, 0);
+  const employer = lines
+    .filter((l) => l.kind === 'EMPLOYER')
+    .reduce((s, l) => s + l.amountPaisa, 0);
+  let left = gross;
+  let shortfall = 0;
+  for (const l of lines) {
+    if (l.kind !== 'DEDUCTION') continue;
+    l.amountPaisa = Math.min(l.wantedPaisa, left);
+    left -= l.amountPaisa;
+    shortfall += l.wantedPaisa - l.amountPaisa;
+  }
+  return {
+    lines,
+    grossPaisa: gross,
+    deductionsPaisa: gross - left,
+    employerPaisa: employer,
+    netPaisa: left,
+    shortfallPaisa: shortfall,
+    daysInMonth: dim,
+    daysPaid: paid,
+  };
+}
+
+/**
+ * What a structure pays in a month before manual lines and the cap: its earnings less its
+ * deductions (as wanted). The arrears compare two of these.
+ */
+export function structureNet(
+  input: Omit<PayslipInput, 'manual' | 'arrears' | 'recoveries'>,
+): number {
+  const p = computePayslip({ ...input, manual: [], arrears: [], recoveries: [] });
+  return p.lines.reduce(
+    (s, l) =>
+      l.kind === 'EARNING' ? s + l.amountPaisa : l.kind === 'DEDUCTION' ? s - l.wantedPaisa : s,
+    0,
+  );
+}
+
+/**
+ * Arrears for an approved month (PB-4): what the structure in force now would pay for that month
+ * (the same days) less what was paid for it (`paidPaisa`: the structure lines of its live
+ * payslips, earnings less deductions, plus arrears already paid for it). Only a positive
+ * difference is proposed; a lower structure never claws money back by itself.
+ */
+export function arrearsDue(
+  input: Omit<PayslipInput, 'manual' | 'arrears' | 'recoveries'> & { paidPaisa: number },
+): number {
+  return Math.max(0, structureNet(input) - input.paidPaisa);
+}
+
+// ─────────────────────────── Numbers, masks, the preview ───────────────────────────
+
+/** `PS-2026-000123` (PY-17): ASCII in every language. */
+export const payslipNumber = (year: number, n: number): string =>
+  `PS-${year}-${String(n).padStart(6, '0')}`;
+/** `ADV-2026-0001` (PY-17). */
+export const advanceNumber = (year: number, n: number): string =>
+  `ADV-${year}-${String(n).padStart(4, '0')}`;
+
+/** An account or wallet number as printed and audited: its last 4 characters only. */
+export function maskAccount(value: string | null | undefined): string | null {
+  if (!value) return null;
+  return value.slice(-4);
+}
+
+export interface PreviewPayslip {
+  id: string;
+  employeeId: string;
+  status: string;
+  grossPaisa: number;
+  deductionsPaisa: number;
+  employerPaisa: number;
+  netPaisa: number;
+  shortfallPaisa: number;
+  excludeReason: string | null;
+  fundId?: string | null;
+  lines: {
+    lineNo: number;
+    kind: string;
+    source: string;
+    labelBn: string;
+    amountPaisa: number;
+    wantedPaisa: number;
+    reason: string | null;
+  }[];
+}
+
+/**
+ * The canonical text of everything an approver sees (every payslip, line and total), in a fixed
+ * order. The API hashes it into the preview token: a run changed since the approver looked is
+ * refused (409 RUN_CHANGED, as broadcasts' S18).
+ */
+export function previewString(payslips: PreviewPayslip[]): string {
+  return [...payslips]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((p) =>
+      [
+        [
+          p.id,
+          p.employeeId,
+          p.status,
+          p.grossPaisa,
+          p.deductionsPaisa,
+          p.employerPaisa,
+          p.netPaisa,
+          p.shortfallPaisa,
+          p.excludeReason ?? '',
+          p.fundId ?? '',
+        ].join('|'),
+        ...[...p.lines]
+          .sort((a, b) => a.lineNo - b.lineNo)
+          .map((l) =>
+            [
+              l.lineNo,
+              l.kind,
+              l.source,
+              l.amountPaisa,
+              l.wantedPaisa,
+              l.labelBn,
+              l.reason ?? '',
+            ].join(':'),
+          ),
+      ].join('\n'),
+    )
+    .join('\n\n');
+}
+
+/** Whether a net moved more than the flag's share from the last one (both in paisa). */
+export function netMoved(previousPaisa: number, nowPaisa: number): boolean {
+  if (previousPaisa === 0) return nowPaisa !== 0;
+  return Math.abs(nowPaisa - previousPaisa) * 10_000 > previousPaisa * NET_MOVE_FLAG_BASIS_POINTS;
+}
