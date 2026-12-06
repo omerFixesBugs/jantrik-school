@@ -336,8 +336,8 @@ and Caddy strips `/api`, so the API sees the same paths as before.
   `/platform` page there is redirected to `platform.`.
 - **`platform.`** serves only the web app's `/platform` pages and its assets (`/_next/*`), and the
   platform's API (`/api/platform/*`; only `/api` is removed, the API sees `/platform/...`). `/`
-  goes to `/platform`; everything else is 404, the rest of the API included (deployment
-  requirement 1).
+  goes to `/platform`; everything else is Caddy's own 404, every other `/api` path included
+  (never passed to the web app; deployment requirement 1).
 - Caddy replaces any `X-Forwarded-For` a client sends with the address it sees, so
   `TRUST_PROXY=1` gives the API each visitor's real address, and sets `X-Forwarded-Host` to the
   host the browser asked for: the platform's rule reads it.

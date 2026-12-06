@@ -50,6 +50,11 @@
 		uri strip_prefix /api
 		reverse_proxy api:4000
 	}
+	# No other API path on this host: Caddy's own 404, never the web app (in development, Next's
+	# rewrite would forward it to the API).
+	handle /api/* {
+		respond 404
+	}
 	@platform path /platform /platform/* /_next/* /favicon.ico
 	handle @platform {
 		reverse_proxy web:3000
