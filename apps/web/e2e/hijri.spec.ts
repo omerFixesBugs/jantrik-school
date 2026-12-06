@@ -122,7 +122,12 @@ test.describe.serial('Hijri dates', () => {
   test('an NCTB school shows no Hijri date by default', async ({ browser, baseURL }) => {
     const token = await apiLogin(DEMO.shaplaOwner);
     const me = await api<MeContext>(token, '/me/context');
-    expect(me.calendar).toEqual({ showHijri: false, hijriAdjustDays: 0 });
+    // New years by the Gregorian calendar, as every type but QAWMI (build program item 1).
+    expect(me.calendar).toEqual({
+      showHijri: false,
+      hijriAdjustDays: 0,
+      academicYearCalendar: 'GREGORIAN',
+    });
 
     const context = await browser.newContext({
       ...PHONE,

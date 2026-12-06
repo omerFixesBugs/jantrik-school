@@ -4076,3 +4076,87 @@ the owner to confirm:
 - **Wording:** code comments, test names and the exit plan no longer credit the owner with what
   was decided alone; the owner decided only the behaviour in the quoted request. The P9 plan notes
   that P9-H was changed on 6 Dec 2026.
+
+## Build program item 1: the Qawmi structure (6 Dec 2026)
+
+The owner's request (build program item 1): "Qawmi structure: Hifz, Nazera, Nurani/Maktab and
+Kitab as departments/jamats (real classes), the Hifz tracker attached to the Hifz jamat; Hijri
+academic year (Shawwal to Shaban) as an option. A Qawmi teacher said "Hifz" shown in place of
+"class" was wrong." The coordinator's brief added the shape: a generic department table, the
+QAWMI template as four departments, the year calendar as GREGORIAN or HIJRI with QAWMI on HIJRI,
+the fees module untouched, existing institutes not migrated. Plan:
+[plans/qawmi-structure.md](plans/qawmi-structure.md); built in
+`20261206200000_departments_and_year_calendar` ([madrasa.md](madrasa.md) → Departments,
+[calendar.md](calendar.md) → The Hijri academic year, [database.md](database.md) → Departments and
+the year calendar). **Every choice below was decided alone (6 Dec 2026), for the owner to
+confirm**; the owner decided only what the quoted request says.
+
+- **QS-1. Departments are generic and optional.** A tenant table `departments` (code, Bangla,
+  English and Arabic names, order, active) and an optional `class_levels.department_id`: a class is
+  in at most one department. Any institute may use them (no institute-type check). A department is
+  deleted only while no class is in it (409 `IN_USE`; deactivate instead); a class may stay in a
+  department deactivated since, and the class dialog offers only active ones besides its own.
+- **QS-2. The word:** a new label key `department`. QAWMI বিভাগ / Department; the other types
+  স্তর / Level, because their `study_group` label is already বিভাগ. Renameable on the labels
+  screen like the others; no backfill (the screen's word is the last fallback).
+- **QS-3. The template's departments and jamaats are defaults to verify** with a Qawmi madrasa
+  (docs/madrasa.md says so): নূরানী / মক্তব (NURANI), নাযেরা (NAZERA), হিফযুল কুরআন (HIFZ), কিতাব
+  (KITAB), with Arabic names; Nurani's jamaats নূরানী শিশু, নূরানী ১ম, নূরানী ২য় (Nurani Qaida,
+  Ampara, Quran Sharif, Duas and Masail ORAL 100; Diniyat, Bangla, English, Maths WRITTEN 100);
+  one Nazera jamaat (Nazera, Tajweed ORAL; Diniyat WRITTEN); classes 1–5 then Mizan to Dawrah in
+  Kitab, as the brief listed.
+- **QS-4. The Hifz jamaat is হিফয জামাত / Hifz Jamaat / جماعة التحفيظ** (the department keeps
+  হিফযুল কুরআন), code HIFZ kept, so the demo's halaqa, its students and history, the tests and the
+  Hifz tracker's `tracks_hifz` stay as they were. One jamaat each for Nazera and Hifz; an institute
+  adds more (several Hifz jamaats, each with halaqas, work the same).
+- **QS-5. The year calendar is its own table, `academic_year_settings`,** not a column of
+  `calendar_settings`: that table's UPDATE is granted by column, and a new column there would need
+  a grant change on an existing table (Tier C under the brief's rule). The type's default is
+  `institute_types.academic_year_calendar`; the institute's row is written on its first change.
+  Set on setup → calendar beside the Hijri date settings, and audited as `academic_year_settings`.
+- **QS-6. The Hijri year and what is proposed:** year H runs from 1 Shawwal H to the last day of
+  Shaban H+1 (Ramadan is the break), by the Bangladesh day and the institute's −1/0/+1. After a
+  year, the proposal is the Hijri year whose 1 Shawwal is nearest the day after it ends (an end
+  moved a few days for the moon still gives the next year; after a January–December year, the
+  Hijri year starting nearest its end, so the demo madrasa's 2026 is followed by 1448–1449). With
+  no year before it (setup's "add", the welcome wizard), the year in progress, in Ramadan the
+  coming one. Outside the table (before 1440 or from 1480) the Gregorian proposal, or nothing.
+  Only a proposal: the dialog says to change the dates when the moon is sighted otherwise.
+- **QS-7. The proposed name** is "১৪৪৭–১৪৪৮ হিজরি" in Bangla and "1447–1448 AH" in English, in the
+  language of the screen it is proposed on, and stored as typed (as every year's name is).
+- **QS-8. Who reads departments:** `GET /setup/departments` for OWNER, ADMIN, TEACHER, ACCOUNTANT
+  and STAFF ("others read" in the brief, taken as the staff roles); guardians and students get 403.
+  Writing is OWNER and ADMIN, as the classes. The students filter reads them from
+  `/students/filters`.
+- **QS-9. Fees are untouched** (the brief): monthly dues stay by Gregorian month, so a Hijri year
+  from 21 March 2026 to 8 February 2027 bills March to February, the first and last month a part
+  but charged whole (as any year starting mid-month already was); copying fee terms to the next
+  year adds a Gregorian year, so after a Hijri year they land about 11 days late and the copy
+  counts those outside the year. Hijri-month fees are later (Tier C). Documented in calendar.md.
+- **QS-10. No migration of existing institutes** (the brief: no production institutes yet). Only
+  institutes provisioned after this get departments; the owner's local database needs a reseed to
+  show them in the demo madrasa (the PR says so). The demo madrasa's year stays January–December
+  2026, the seed's: converting it would move every seeded fee, boarding and Hifz date.
+- **QS-11. The students list's department filter** (`?dept=`, the brief's "if cheap"): shown only
+  when the institute has departments, first in the row; it narrows the classes offered, and
+  choosing a department clears a class of another one.
+- **QS-12. The two new audit entities (`department`, `academic_year_settings`) are kept 7 years,**
+  a new class `NOT_YET_LISTED` in `AUDIT_ENTITIES`: the database already keeps an entity it does
+  not list for 7 years, and adding them to the two-year list means changing the definer function
+  `audit_two_year_entities()` (Tier C under the brief's rule). To confirm, or to list them as
+  two-year in a later migration.
+- **QS-13. The QAWMI template's `study_group` word becomes গ্রুপ / Group** (was বিভাগ / Group):
+  with বিভাগ now naming the departments, two setup tabs would have read "বিভাগ". QAWMI has no study
+  groups. Not asked for.
+- **QS-14. The platform's first year stays January–December** (the new-institute form, platform
+  code, unchanged): a Hijri institute adds its Hijri year in setup, where the proposal applies.
+- **QS-15. Setup:** the departments tab is shown to every institute, after the classes tab, under
+  the institute's word (স্তর at a school), in the existing setup tabs' style (the setup area is not
+  yet redone with the v3 kit, design backlog 4b). The class list gets department headings only
+  once a class has a department; a department with no class gets no heading; classes without one
+  come last, under "বিভাগ ছাড়া" (the institute's word).
+- **QS-16. The Hifz audit:** every screen showing a halaqa shows the class's own name, so the
+  complaint came from the template naming the class হিফযুল কুরআন (fixed by QS-4). Two texts used a
+  fixed শ্রেণি or শাখা (the Hifz page's no-halaqa hint, which also said "Hifz class", and the class
+  dialog's Hifz switch); both now take the institute's words. The nav's "হিফয" names the module
+  and stays.

@@ -1359,6 +1359,48 @@ send_after, sent_at, cost_paisa, error, updated_at)`, what the API's sending and
   the database functions' own audit writes), `schema-safety.test.ts` (the pinned definer
   functions).
 
+### Departments and the year calendar (build program item 1, docs/madrasa.md, docs/calendar.md)
+
+One migration, `20261206200000_departments_and_year_calendar` (band `20261206200000`–`…299999`).
+Two new tenant tables and one new global one; no policy, grant or function on an existing table
+changes.
+
+- **`departments`** (tenant): `code` (`UNIQUE (tenant_id, code)`), `name_bn`, `name_en`,
+  `name_ar` (CHECK `departments_name_ar`: the rule of `class_levels.name_ar`, an Arabic letter and
+  no Cc, Cf, Zl or Zp), `sort_order`, `source_template_id` → `template_departments`
+  (`ON DELETE SET NULL`), `is_active`; `UNIQUE (tenant_id, id)`.
+  - Forced RLS, the wrapped `tenant_isolation` policy; `SELECT, INSERT, UPDATE, DELETE` for the
+    app (a department is deleted only while no class is in it: the API answers 409 `IN_USE` and
+    the key below refuses it).
+- **`class_levels.department_id`** (nullable): the composite key `(tenant_id, department_id)` →
+  `departments (tenant_id, id)`, `ON DELETE RESTRICT`, so a class can never point at another
+  institute's department; index `(tenant_id, department_id)`. The table's grants cover the column;
+  `jantrik_admission`'s column grants on `class_levels` do not include it (unchanged).
+- **`template_departments`** (global, per institute type; `GRANT SELECT` only, CHECK
+  `template_departments_name_ar`): `UNIQUE (institute_type_id, code)` and
+  `(institute_type_id, id)`. `template_class_levels.template_department_id` → it by the composite
+  `(institute_type_id, template_department_id)` (`NO ACTION`, so a template class only names a
+  department of its own type). Seeded by `templates.ts`; `provisionTenant()` copies the
+  departments with new ids and sets each class's `department_id`.
+- **`institute_types.academic_year_calendar`** (enum `academic_year_calendar`: GREGORIAN, HIJRI;
+  `NOT NULL DEFAULT 'GREGORIAN'`): the type's default, as data (QAWMI HIJRI). The app's
+  table-level SELECT covers it; it cannot write it.
+- **`academic_year_settings`** (tenant, at most one row: `UNIQUE (tenant_id)`, plus
+  `UNIQUE (tenant_id, id)`): `calendar`, `updated_by_id` → users (`ON DELETE SET NULL`). Written
+  on an admin's first change of the year calendar; no row means the type's default (no backfill).
+  Forced RLS, the wrapped policy; `SELECT, INSERT` and `UPDATE (calendar, updated_by_id,
+updated_at)`; **no DELETE** (changes are audited as `academic_year_settings`). A table of its own
+  rather than a column of `calendar_settings`, whose UPDATE is granted by column: a new column
+  there would need a grant change on an existing table (decision QS-5).
+- Exit: `departments` and `academic_year_settings` are INSTITUTE, `template_departments` JANTRIK
+  (`src/exit/tables.ts`). Their audit entities (`department`, `academic_year_settings`) are kept
+  7 years, the database's rule for an entity it does not list (QS-12, docs/exit.md).
+- Tests: `packages/db/test/departments-rls.test.ts` (two institutes, no context, the cross-tenant
+  key as the app, delete refused while in use, the code's uniqueness, the CHECKs, the templates
+  read-only, QAWMI and school provisioning, `academic_year_settings`: one row, no DELETE, the
+  column grants, the types' defaults); `schema-safety.test.ts` lists both tables;
+  `madrasa-qawmi.test.ts` (the QAWMI classes in order).
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

@@ -206,15 +206,18 @@ hold money, so none can be dismissed). "Check with SSLCommerz" needs the store s
 
 ## The Qawmi madrasa (madrasa pack 1a, sign in as `01331000001`)
 
-`nur-madrasa` comes from the QAWMI template (docs/madrasa.md): classes are জামাত and subjects
-কিতাব, with Arabic names; ATTENDANCE, EXAMS and (since 1b) HIFZ are on (no fees demo). Sections: মীযান ক (8
-students, rolls 1–8), হেদায়াতুন্নাহু ক (2) and the Hifz halaqa হিফযুল কুরআন ক (5, since 1b); each student's
-guardian has a phone of their own (`01831000101`–`01831000115`). The annual exam (3–8 October) is
-published for মীযান in DIVISION mode with five kitabs: rolls 1–2 Mumtaz, 3–4 Jayyid Jiddan, 5
-Jayyid, 6 and 8 Maqbul, and roll 7 (নাজমুল হুদা) Rasib by one failed kitab (25 in Farsi, 90 in the
-rest). Only `apps/web/e2e/madrasa.spec.ts` signs in as the owner.
+`nur-madrasa` comes from the QAWMI template (docs/madrasa.md): classes are জামাত and subjects কিতাব,
+with Arabic names, grouped into four বিভাগ (নূরানী / মক্তব, নাযেরা, হিফযুল কুরআন, কিতাব; since build
+program item 1, after a reseed), and new years are proposed by the Hijri calendar; ATTENDANCE, EXAMS
+and (since 1b) HIFZ are on (no fees demo). Sections: মীযান ক (8 students, rolls 1–8),
+হেদায়াতুন্নাহু ক (2) and the Hifz halaqa হিফয জামাত ক (5, since 1b); each student's guardian has a
+phone of their own (`01831000101`–`01831000115`). The annual exam (3–8 October) is published for
+মীযান in DIVISION mode with five kitabs: rolls 1–2 Mumtaz, 3–4 Jayyid Jiddan, 5 Jayyid, 6 and 8
+Maqbul, and roll 7 (নাজমুল হুদা) Rasib by one failed kitab (25 in Farsi, 90 in the rest).
+`apps/web/e2e/madrasa.spec.ts` and `departments.spec.ts` (which adds a department and a jamaat and
+removes them again) sign in as the owner.
 
-**Hifz (madrasa pack 1b, [hifz.md](hifz.md)):** HIFZ is on. The halaqa হিফযুল কুরআন ক has five
+**Hifz (madrasa pack 1b, [hifz.md](hifz.md)):** HIFZ is on. The halaqa হিফয জামাত ক has five
 students (rolls 1–5: আনাস বিন মালেক at 12 paras, যুবায়ের হাসান at 29, then 3, 0 and 7 paras
 with para 5 weak; guardians `01831000111`–`01831000115`) and 15 working days of sabaq, sabqi and
 amukhta heard by the ustad (`01331000002`, password or OTP); today is left to hear. Sign in as the
