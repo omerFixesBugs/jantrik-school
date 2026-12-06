@@ -4355,7 +4355,8 @@ only what the quoted request says.
   true for its period, and the books show both the money and its undoing, as an accountant would
   write it. The alternative (voiding the posted voucher) would change past days and could not
   work across the lock date. A posted voucher is never voided in the books (409 `POSTED`); a
-  fund transfer's reversal may move money out of a restricted fund (it undoes a transfer into it).
+  fund transfer's reversal may move money out of a restricted fund (it undoes a transfer into it):
+  the database holds a reversal to the exact mirror of a live posted voucher, once (AC-31).
 - **AC-19. No fees or donations write path changed.** The books read the money events through
   two read-only classes (`FeeMoneyEvents`, `DonationMoneyEvents`: rows written or voided since a
   cursor, in the books' transaction) and post them in transactions of their own. The after-commit
@@ -4367,8 +4368,9 @@ only what the quoted request says.
   `donation-void:<id>`, …) gets one `accounts_postings` row: POSTED (with its voucher), SKIPPED
   or HELD. An event voided before it was posted never enters the books (both SKIPPED, VOIDED);
   one before the books' start is SKIPPED (BEFORE_START). A held event (LOCKED, FUND_BALANCE_LOW,
-  MAPPING, ERROR) is tried again at every run and never stops the others; POSTED and SKIPPED rows
-  never change (a database trigger). The owner may move the lock date back to let a LOCKED one in.
+  CASH_LOW, MAPPING, ERROR) is tried again by later runs (after the new events, AC-35) and never
+  stops the others; POSTED and SKIPPED rows never change (a database trigger). The owner may move
+  the lock date back to let a LOCKED one in.
 - **AC-21. Event days:** a fee payment posts on its recorded day (`recordedOn`, the day the money
   came, as the fees' reports count it), a donation on its received day, a disbursement on its
   paid day, a transfer on its day, a void on the day it was voided (the institute's timezone).
@@ -4376,24 +4378,32 @@ only what the quoted request says.
   cash 1001; bKash, Nagad and Rocket → mobile money 1201; card, other online and bank → bank 1101;
   every fee head → fee income 4001 and late fines → 4002, both in the General fund; a donation
   fund's income by its kind (zakat 4102, lillah 4103, others 4101) and its payments → help paid
-  out 5401. A change applies from then on; a posted voucher never changes.
+  out 5401; a fee paid online through the gateway → bank 1101 (the `GATEWAY` map, AC-34). A change
+  applies from then on; a posted voucher never changes.
 - **AC-23. Each donation fund has its own books fund, linked once.** At its first posting it links
   to an open books fund with the same name and restriction that no other donation fund uses (never
   the General fund), otherwise a new books fund of its name is made (audited). A restricted
   donation fund's money only goes to a restricted books fund; a books fund serves one donation
   fund; the link never changes (a database trigger). The owner or an admin may link one before
   its first posting. A name clash with a fund of another restriction holds the event (MAPPING).
+  Review round 1: checked at every posting, not only the first: a donation fund restricted later
+  restricts its books fund (a restriction only tightens; audited), and a link to the General fund
+  holds the event (MAPPING); a map onto the General fund is refused; a books fund holds fees or a
+  donation fund's money, never both.
 - **AC-24. Payments from donation funds and transfers between them are cash** (the donations
   module records no method for them): they post through the cash method's account, so the cash
   book shows them. A madrasa that pays from the bank re-maps the cash method or enters a contra.
-- **AC-25. When it runs:** after the commit (the queue `accounts-posting`, a 2-second delay, one
-  waiting run per institute), before every report and the overview (a short run of at most 100
-  events or 3 seconds, so a report never waits long; the rest is counted in the banner), on demand
-  ("Post now") and nightly at 02:30 Asia/Dhaka for every live institute. The cursor stays 5
-  minutes behind the database's clock (longer than any 15-second transaction), so an event that
-  committed late is still read; the unique source key makes the overlap harmless. The banner
+- **AC-25. When it runs:** after the commit (the queue `accounts-posting`, a 2-second delay, runs
+  queued within 2 seconds of each other are one; only for an institute with ACCOUNTS on), before
+  every report and the overview (a short run of at most 100 new events and 3 seconds, before the
+  report's transaction, AC-37; the rest is counted in the banner), on demand ("Post now") and
+  nightly at 02:30 Asia/Dhaka for every live institute. One posting at a time per institute (an
+  advisory lock per posting transaction; runs may overlap, the source key makes that harmless).
+  The cursor stays 5 minutes behind the database's clock (longer than any 15-second
+  transaction); the nightly run and "Post now" also read a week behind it (AC-36). The banner
   above the overview and every report (and on paper) says how many events wait and which are
-  held, and why.
+  held, and why; each report's answer carries it (so the print matches the report). The books'
+  start freezes once the first posting exists (a posted voucher is live).
 - **AC-26. Who:** OWNER, ADMIN and ACCOUNTANT see the banner and may post now; OWNER and ADMIN
   change the maps (`accounts_posting_map` audited, `MONEY_MARKS`). The posting queue is dropped
   at an institute's exit like the other per-institute queues.
@@ -4431,3 +4441,34 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   the accounts (id order), then the voucher counter; a row the write lowers is written, the others
   read `FOR SHARE`. The API takes these before the counter, the database's commit check the same,
   so a void, an opening replaced and a voucher never wait on each other in a circle.
+
+#### 3b review round 1 (#80)
+
+- **AC-33. A void after the books' start of money from before it is posted** (the reviewer's
+  decision, recorded): the money really left after the start, so the void is posted on its own day
+  as the reversal of the voucher today's maps would give the original (there is no posted voucher
+  to mirror, so it names none), and for 30 days a note under the banner lists it ("voids of money
+  from before the books' start"). The original stays out of the books (the opening balances hold
+  it). One case is held instead (MAPPING): a transfer into a restricted fund from before the start,
+  voided after it, would take money out of a restricted fund, which only the mirror of a posted
+  transfer may (AC-31); the owner decides it.
+- **AC-34. Online (gateway) fee payments:** mapped by their channel (`GATEWAY`, bank 1101 by
+  default), not by the instrument SSLCommerz reports (a bKash payment through the gateway is
+  settled to the bank, not paid to the institute's bKash number). The gateway's charge (validated
+  amount less store amount, as the online payments report counts it), when known, is a payment of
+  its own on the same day: gateway charges 5205 (a new default account; other expenses 5901 for
+  books started before 3b) against the gateway's money account, in the fund that got most of the
+  money. So the bank shows what really arrives. A void reverses the charge too (a voided online
+  payment may be applied again, which posts it again).
+- **AC-35. New events first; held ones apart:** each run posts the events not tried yet, then tries
+  some held ones again (oldest day first; 100 a run, 200 after a commit, 1 000 nightly, 20 before
+  a report), which never count toward a run's completeness. So held events never starve new ones,
+  and a job never queues itself again because some are still held. A held event dated before a
+  start moved later is skipped (BEFORE_START).
+- **AC-36. Late commits:** the nightly run and "Post now" read a week behind the cursor (the source
+  keys make it cheap); the status counts such an event as waiting until then.
+- **AC-37. The run before a report** happens before the report's transaction (a guard), as no one
+  (its audit entries name no person, as a queued run's), and the report goes on after at most
+  5 seconds whatever the posting does; a read-only institute posts nothing and logs nothing.
+- **AC-38. Cash in hand below zero holds a posting** (CASH_LOW), as a fund's money does (3a's
+  AC-27).

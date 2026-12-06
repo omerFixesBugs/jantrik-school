@@ -31,7 +31,7 @@ opening balances" — income, expense), an optional group of the same kind, and 
 optional book (`CASH` or `BANK`): the cash and bank accounts are the "money" of the books.
 Mobile money (bKash, Nagad) is a bank-book account.
 
-Every institute gets the default chart (11 groups, 23 accounts, the General fund) when it is
+Every institute gets the default chart (11 groups, 24 accounts with 3b's gateway charges 5205, the General fund) when it is
 provisioned, and an institute made before item 3 when its books are started
 (`copyDefaultChart`, `packages/db/src/reference-data/accounts-chart.ts`, AC-1). The copies are
 the institute's own rows: renamed, extended, deactivated. Two accounts belong to the books
@@ -132,46 +132,74 @@ donation: it runs after their commit, in other transactions.
 
 **Events** (each with a source key, `fee-payment:<id>`, `donation-void:<id>`, …):
 
-| Event                        | Voucher, dated                         | Lines                                                                                               |
-| ---------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Fee payment                  | receipt, its recorded day              | Dr the method's money account; Cr each fee head's income (principal) and late fines, in their funds |
-| Donation                     | receipt, its received day              | Dr the method's money account, Cr the fund's income account, in the fund's books fund               |
-| Payment from a donation fund | payment, its paid day                  | Dr the fund's payout account, Cr cash, in the fund's books fund                                     |
-| Transfer between funds       | fund-transfer journal, its day         | cash of one books fund to cash of the other, through the fund transfers account                     |
-| A void of any of them        | the reversal, dated **the void's day** | the posted voucher's lines with every side swapped; a receipt turns payment and back                |
+| Event                                 | Voucher, dated                         | Lines                                                                                               |
+| ------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Fee payment                           | receipt, its recorded day              | Dr the method's money account; Cr each fee head's income (principal) and late fines, in their funds |
+| Its gateway charge (online)           | payment, the same day                  | Dr gateway charges 5205, Cr the gateway's money account, in the fund that got most of the money     |
+| Donation                              | receipt, its received day              | Dr the method's money account, Cr the fund's income account, in the fund's books fund               |
+| Payment from a donation fund          | payment, its paid day                  | Dr the fund's payout account, Cr cash, in the fund's books fund                                     |
+| Transfer between funds                | fund-transfer journal, its day         | cash of one books fund to cash of the other, through the fund transfers account                     |
+| A void of any of them                 | the reversal, dated **the void's day** | the posted voucher's lines with every side swapped; a receipt turns payment and back                |
+| A void of money from before the start | a reversal, dated the void's day       | the voucher the original would get from today's maps, every side swapped (AC-33)                    |
 
 - **Once, by the source key.** `accounts_postings` has one row per event (unique per institute):
   POSTED with its voucher (the voucher carries the same `source_key`), SKIPPED (VOIDED: voided
   before it was posted, so neither it nor its void enters the books; BEFORE_START: its day is
-  before the books' start), or HELD with a reason. POSTED and SKIPPED never change; a HELD one is
-  tried again at every run. One run at a time per institute (an advisory lock).
+  before the books' start, also a held one after the start moved past it), or HELD with a reason.
+  POSTED and SKIPPED never change. One posting at a time per institute (an advisory lock in each
+  posting's transaction); two runs may overlap, and the source key makes that harmless.
 - **Held, never lost:** LOCKED (its day is on or before the lock date; the owner can move the lock
-  back), FUND_BALANCE_LOW (the books fund would go below zero, e.g. a payment from a donation fund
-  whose money in the books is lower), MAPPING (the account or fund is closed or does not fit),
-  ERROR (anything else; logged). A held event never stops the others.
+  back), FUND_BALANCE_LOW (the books fund would go below zero on some day, e.g. a payment from a
+  donation fund whose money in the books is lower), CASH_LOW (cash in hand would go below zero on
+  some day), MAPPING (the account or fund is closed or does not fit), ERROR (anything else;
+  logged). A held event never stops the others: each run posts the new events first, then tries
+  some held ones again apart (oldest day first, a cap of their own); held ones never make a run
+  "incomplete", so a job never queues itself again for them (AC-35).
 - **When:** after a fee payment's or a donation's commit (the audit record's observer queues a
-  run, `accounts-posting`, a few seconds later, one per institute at a time); before every report
-  and the overview (a short run: at most 100 events or 3 s, the rest waits); on demand ("Post
+  run, `accounts-posting`, a few seconds later; only for an institute with ACCOUNTS on; a failure
+  there is logged and never reaches the payment); before every report and the overview (a short
+  run of at most 100 new events and 3 s, in a guard before the report's own transaction, as no
+  one: the report then never waits more than 5 s and never fails for it, AC-37); on demand ("Post
   now", `POST /accounts/postings/sync`); nightly at 02:30 Asia/Dhaka for every institute with
-  ACCOUNTS on and its books started. Events before the books' start are ignored; nothing posts
-  before the books are started.
+  ACCOUNTS on and its books started. The nightly run and "Post now" also read a week behind the
+  cursor: an event whose transaction committed after a run had passed its time is still posted,
+  and the status counts it as waiting meanwhile (AC-36). Nothing posts before the books are
+  started.
+- **Before the books' start:** money from before it is in the opening balances, never posted
+  again. Its void after the start takes the money out after it: posted on the void's day as the
+  reversal of the voucher today's maps would give the original (no voucher to point at), and
+  listed for 30 days under the banner ("voids of money from before the books' start"). A transfer
+  into a restricted fund from before the start, voided after it, is held (MAPPING): nothing leaves
+  a restricted fund except the mirror of a posted transfer (AC-33).
+- **The books' start freezes once the first posting exists** (a posted voucher is live, and the
+  start moves only while nothing is live). Moving it before that clears the posting's cursor.
 - **The report says when money waits:** the banner above the overview and every report (and on
   paper) counts the events not in the books yet and lists the held ones with the reason; OWNER and
-  ADMIN get a link to the maps when one is held for its mapping.
+  ADMIN get a link to the maps when one is held for its mapping. Each report's answer carries that
+  status as of the report (`posting`), so the banner and its print match the report.
 - **A posted voucher is never voided in the books** (409 `POSTED`): the source's void posts
-  the reversal. A closed (locked) day never changes: the reversal is dated the void's day.
+  the reversal, which the database holds to be the exact mirror of the posted voucher, once
+  (AC-31). A closed (locked) day never changes: the reversal is dated the void's day.
 
 **Where the money goes** (`accounts_posting_maps`, OWNER/ADMIN in setup; defaults until set):
 
 - Each payment method's money account: cash (and "other") → cash 1001; bKash, Nagad, Rocket →
-  mobile money 1201; card, other online, bank → bank 1101.
+  mobile money 1201; card, other online, bank → bank 1101. A fee paid **online through the
+  gateway** (SSLCommerz) follows the `GATEWAY` map whatever its instrument (bank 1101 by default:
+  the gateway settles to the bank, not to the institute's bKash number); its gateway charge
+  (validated amount less store amount, as the online payments report counts it) is a payment of
+  its own to gateway charges 5205 (other expenses 5901 for books started before 3b), so the bank
+  is not overstated; a void reverses both (AC-34).
 - Each fee head: fee income 4001 in the General fund; late fines: 4002 in the General fund.
 - Each donation fund: an income account by its kind (zakat 4102, lillah 4103, others 4101), a
   payout account (help paid out 5401) and **its own books fund**, linked once and never changed.
   At its first posting it links to an open books fund of the same name and restriction that no
-  other donation fund uses (never the General fund), or a new books fund of its name is made. A
-  restricted donation fund's money stays in a restricted books fund. The owner can link one before
-  its first posting.
+  other map uses (never the General fund), or a new books fund of its name is made. A
+  restricted donation fund's money stays in a restricted books fund: at every posting, a donation
+  fund restricted later restricts its books fund too, and a link to the General fund holds the
+  event (MAPPING). The owner can link one before its first posting, never to the General fund
+  (422 `MAP_GENERAL`). A books fund holds a donation fund's money or fees, never both (409
+  `FUND_MIXED` for a fee head or fines map onto a linked fund, and back).
 - Payments from donation funds and transfers between them use the cash method's account (the
   donations module records no method for them).
 - A change applies to money posted from then on; a posted voucher never changes.

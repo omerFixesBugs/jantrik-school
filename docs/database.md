@@ -1546,21 +1546,23 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
 ### Posting from fees and donations (build program item 3b, docs/accounts.md → Posting)
 
 One migration, `20261206220300_accounts_posting`. Two new tenant tables; the books' own
-`accounts_settings_guard` and `vouchers_check` are replaced (`CREATE OR REPLACE`); no fees or
-donations table, policy or grant changes.
+`accounts_settings_guard` is replaced (`CREATE OR REPLACE`); no fees or donations table, policy or
+grant changes. (Before review round 1 it also replaced `vouchers_check`; the reversal rule is 3a's
+now, AC-31.)
 
 - Enums `posting_status` (POSTED, SKIPPED, HELD) and `posting_map_kind` (FEE_HEAD, FEE_FINES,
   METHOD, DONATION_FUND).
 - **`accounts_postings`**: one row per money event, `source_key` unique per institute (CHECK
   `<source>:<uuid>`, e.g. `fee-payment:…`, `donation-transfer-void:…`), `event_day`,
   `amount_paisa` (> 0), `status`, `voucher_id` (unique; set exactly when POSTED), `reason` (NULL
-  when POSTED; VOIDED or BEFORE_START when SKIPPED; LOCKED, FUND_BALANCE_LOW, MAPPING or ERROR when
-  HELD). Grants `SELECT, INSERT`, `UPDATE (status, voucher_id, reason, updated_at)`. Trigger
+  when POSTED; VOIDED or BEFORE_START when SKIPPED; LOCKED, FUND_BALANCE_LOW, CASH_LOW, MAPPING or
+  ERROR when HELD). Grants `SELECT, INSERT`, `UPDATE (status, voucher_id, reason, updated_at)`. Trigger
   `accounts_postings_guard`: a POSTED or SKIPPED row never changes (`POSTING_FINAL`); the source,
   day and amount never change (`POSTING_FIXED`); the voucher carries the row's own `source_key`
   (`POSTING_VOUCHER`).
 - **`accounts_posting_maps`**: `kind`, `fee_head_id` / `donation_fund_id` / `method` (by kind;
-  CHECK `accounts_posting_maps_shape`, the method one of the eight payment methods), `account_id`,
+  CHECK `accounts_posting_maps_shape`, the method one of the eight payment methods or `GATEWAY`, an
+  online fee payment's), `account_id`,
   `fund_id`, `payout_account_id` (DONATION_FUND only). Partial unique indexes: one map per fee
   head, method and donation fund, one fines map, and a books fund linked to at most one donation
   fund. Grants `SELECT, INSERT`, `UPDATE (account_id, fund_id, payout_account_id, updated_at)`.
@@ -1569,8 +1571,11 @@ donations table, policy or grant changes.
 - `accounts_settings.posting_cursor` (`timestamptz`, NULL until the first run; `UPDATE
 (posting_cursor)` granted): events written before it, less a 5-minute margin, have their rows.
   `accounts_settings_guard` clears it when the books' start moves.
-- `vouchers_check`: a fund transfer's **reversal** (`reverses_id` set) may move money out of a
-  restricted fund (it undoes a posted transfer into it); everything else is as in 3a.
+- The default chart (`accounts-chart.ts`, code data) gains 5205 payment gateway charges (an
+  expense; 24 accounts). Books started before have none: the charge goes to other expenses.
+- Vouchers keyed `fee-payment-charge:<payment id>` (an online payment's gateway charge) and
+  `fee-payment-charge-void:<payment id>` have no posting row of their own: they are written and
+  reversed in their payment's posting transaction.
 - RLS forced on both (`tenant_isolation`); exit: both INSTITUTE (`source_key` a reviewed
   identifier); audit entity `accounts_posting_map`: `MONEY_MARKS`.
 - Tests: `packages/db/test/accounts-posting-rls.test.ts`; `schema-safety.test.ts` lists both.
