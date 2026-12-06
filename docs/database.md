@@ -1668,6 +1668,35 @@ FROM PUBLIC`.
   `payroll_payslip`, `payroll_payslip_line`: `MONEY_MARKS`.
 - Tests: `packages/db/test/payroll-rls.test.ts` (as `jantrik_app`); `schema-safety.test.ts`,
   `provision.test.ts`, `platform-billing.test.ts` and `platform-institutes.test.ts` know PAYROLL.
+- `20261207100300_payroll_payouts` (4b): enums `payroll_advance_kind` (ADVANCE, LOAN),
+  `payroll_advance_status` (ACTIVE, SETTLED, VOID), `payroll_record_status` (ACTIVE, VOID).
+  - **`payroll_advances`**: employee, kind, `amount_paisa`, `instalment_paisa` (an ADVANCE's is its
+    amount), `first_period` (the 1st of the first month recovered), `given_on`, reason, `opening`
+    and `opening_recovered_paisa` (below the amount), `year` + `number` (`ADV-YYYY-NNNN`, unique),
+    status, `settled_at`, void fields. `payroll_advances_guard`: own pay; the number from the
+    ADVANCE counter in the same transaction; only ACTIVE ↔ SETTLED and ACTIVE → VOID.
+  - **`payroll_payouts`**: a payslip **or** an advance (exactly one), the employee, amount, method,
+    `reference` (upper case; required unless CASH), `account_masked`, `paid_on`, who recorded it,
+    `client_request_id` (unique) and `batch_id`, status and void fields. Unique
+    `payroll_payouts_trxid` on (tenant, method, reference) for live BKASH and NAGAD payouts.
+    `payroll_payouts_guard`: void only, once; the payslip ISSUED and the same person's; the advance
+    ACTIVE and not an opening balance; own pay. Deferred `payroll_payouts_checked`: the payslip
+    (`FOR NO KEY UPDATE`) is ISSUED and its live payouts are at most its net.
+  - **`payroll_advance_repayments`**: advance, amount, method (CASH, BANK, BKASH, NAGAD; a reference
+    for the wallets), `paid_on`, who, `client_request_id`, status and void fields; the same guard
+    shape.
+  - `payroll_payslip_lines.advance_id`: set exactly on ADVANCE_RECOVERY lines.
+  - Deferred `payroll_advance_check(tenant, advance)` (from the advance, repayment and payout
+    triggers, and on a payslip's status change): with the advance `FOR NO KEY UPDATE`, recovered =
+    opening part + recovery lines on ISSUED payslips + live repayments; never above the amount
+    (`PAYROLL_ADVANCE_OVER`), payouts never above it and none on an opening balance
+    (`PAYROLL_OVERPAID`), SETTLED exactly when all is recovered (`PAYROLL_ADVANCE_STATUS`), VOID
+    only with nothing recovered or paid (`PAYROLL_ADVANCE_RECOVERED`).
+  - Redefined: `payroll_payslips_guard` (a payslip with a live payout is not voided:
+    `PAYROLL_PAYSLIP_PAID`), `payroll_payslip_lines_guard` (`PAYROLL_RECOVERY_ADVANCE`),
+    `payroll_number_counters_used` (counts ADVANCE numbers too).
+  - Exit: the three tables INSTITUTE; audit entities `payroll_payout`, `payroll_advance`,
+    `payroll_advance_repayment`: `MONEY_MARKS`. Tests: `packages/db/test/payroll-payouts-rls.test.ts`.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 

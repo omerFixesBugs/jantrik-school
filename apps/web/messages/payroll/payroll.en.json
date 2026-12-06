@@ -345,7 +345,8 @@
     "empty": "Nothing is left to pay by bank in this run.",
     "sign": "Authorised signature",
     "sign2": "Second signature",
-    "verify": "A generic format: check it with your bank before sending."
+    "verify": "A generic format: check it with your bank before sending.",
+    "changed": "Changed after the run was approved: check it before sending money."
   },
   "wallet": {
     "title": "{method} list · {month}",

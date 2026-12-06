@@ -8,20 +8,20 @@ approved) and [plans/payroll-build.md](plans/payroll-build.md) (the build plan);
 while building are **PB-1…** in [decisions-pending.md](decisions-pending.md) → "Build program item
 4: payroll". Tables: [database.md](database.md) → Payroll.
 
-Item 4 is three stacked draft PRs (all Tier C, money): **4a** (this part: setup, employees,
-structures, runs, payslips, the sheet, my payslips), **4b** (payouts recorded only, advances and
-loans) and **4c** (which fund pays it: payroll posts into the books). Not in item 4: deductions
+Item 4 is three stacked draft PRs (all Tier C, money): **4a** (setup, employees, structures,
+runs, payslips, the sheet, my payslips), **4b** (payouts recorded only, advances and loans, the
+bank advice and the bKash/Nagad lists) and **4c** (which fund pays it: payroll posts into the books). Not in item 4: deductions
 from attendance (PY-22, later) and PY4 (provident fund, tax certificates, bonus runs).
 
 ## Who does what (PY-3, PY-4, PY-5, PY-29)
 
-| Who               | May                                                                                                                                                                                           |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OWNER             | everything: setup, employees and their payout accounts, structures, runs, **approval**, **voids**                                                                                             |
-| ADMIN             | setup, employees and payout accounts, structures, runs; approval only when the setting allows it (off by default), and never for a run that holds their own payslip; no voids                 |
-| ACCOUNTANT        | read everything; prepare runs (create, compute again, lines by hand with a reason, leave a person out, accept arrears, cancel a draft); the sheet and its CSV; no setup, no approval, no void |
-| TEACHER, STAFF    | their own issued and void payslips only (`/me/payslips`)                                                                                                                                      |
-| GUARDIAN, STUDENT | nothing (403)                                                                                                                                                                                 |
+| Who               | May                                                                                                                                                                                                                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OWNER             | everything: setup, employees and their payout accounts, structures, runs, **approval**, **payslip voids**; payouts and their voids, advances and loans and their voids                                                                                                                                            |
+| ADMIN             | setup, employees and payout accounts, structures, runs; approval only when the setting allows it (off by default), and never for a run that holds their own payslip; no payslip voids; payouts and their voids, advances and loans and their voids (never their own)                                              |
+| ACCOUNTANT        | read everything; prepare runs (create, compute again, lines by hand with a reason, leave a person out, accept arrears, cancel a draft); the sheet and its CSV; record payouts (one or many), the bank advice and the bKash/Nagad lists, cash repayments of an advance; no setup, no approval, no void, no advance |
+| TEACHER, STAFF    | their own issued and void payslips and their own advances and loans only (`/me/payslips`)                                                                                                                                                                                                                         |
+| GUARDIAN, STUDENT | nothing (403)                                                                                                                                                                                                                                                                                                     |
 
 **Nobody changes their own pay** (PY-5): nobody puts themselves on payroll, changes their own
 record or payout account, writes their own structure, adds or removes a line on their own payslip,
@@ -117,6 +117,71 @@ back-dated increment: the next monthly run proposes the arrears (below).
   void payslips, newest first, phone first, each printable. Another person's payslip, or a draft,
   is "not found" (404, never 403). No salary is ever sent by SMS (PY-25).
 
+## Payouts, recorded only (4b: PY-18, PY-19, PY-26)
+
+**Jantrik never sends money.** The institute pays as it always has (cash, its bank, its own bKash
+or Nagad app, a cheque) and records here what it paid. Nothing in payroll calls a bank, a wallet
+or a gateway, and nothing is sent by SMS.
+
+- **The payments panel** on an approved run (`/payroll/runs/[id]`, OWNER, ADMIN and ACCOUNTANT):
+  every issued payslip with its net, what is paid and what is left (unpaid, part paid, paid), the
+  run's totals and the payouts recorded, newest first.
+- **A payout** (one payslip): the amount (by default what is left; **partial payouts** allowed,
+  never more than what is left: 422 `OVERPAID`), the method (the person's own by default: cash,
+  bank, bKash, Nagad, cheque), the reference and the day paid (today or up to 31 days back:
+  `PAID_ON_FUTURE`, `PAID_ON_TOO_OLD`). The reference is required for everything but cash: a
+  bKash or Nagad **TrxID** (8 to 20 letters and digits, typed with spaces or hyphens and kept
+  without them, upper case; one TrxID is never on two live payouts: 409 `TRXID_USED`), a bank
+  transfer's or a cheque's reference (4 to 40 letters, digits, `/` and `-`). The account paid to is
+  kept on the payout, masked to its last 4. A repeated request (the same request id) gives back the
+  first payout; the same id with something else is 422 `IDEMPOTENCY_MISMATCH`.
+- **Pay many at once** (cash, bank or cheque; never a wallet, whose TrxIDs differ person by
+  person): the payslips chosen, each paid what is left on it, in one go with one reference and one
+  day. Any payslip not issued or with nothing left refuses the whole batch (`NOT_ISSUED`,
+  `NOTHING_LEFT`, with the payslip). A repeated batch id gives back the first batch.
+- **Void a payout** (OWNER or ADMIN, with a reason): it stays listed, struck through, and stops
+  counting; its TrxID may then be used again. An advance's payout is voided only with the advance
+  (`ADVANCE_PAYOUT`). **A payslip with a live payout cannot be voided** (`PAYSLIP_PAID`): void the
+  payouts first.
+- **The bank advice** (`/payroll/runs/[id]/bank-advice`, PY-19, **verify a bank's format**): a
+  letter to the institute's bank, A4 portrait, listing everyone paid by bank on the run with their
+  bank, branch, account and routing numbers (in full: the institute's own letter) and what is left
+  to pay; the people paid by bank with no account number are listed apart. The same as a generic
+  CSV (`bank-advice-YYYY-MM.csv`: `employee_code,name,bank,branch,account_no,routing_no,amount`;
+  UTF-8 with BOM, ASCII digits, taka with two decimals, formula-safe). Nothing is sent to the bank.
+- **The bKash and Nagad lists** (`/payroll/runs/[id]/wallet-list?method=BKASH|NAGAD`): who is paid
+  by the wallet, the wallet number and what is left, to send from the institute's own app or
+  portal; the TrxIDs are then recorded one by one. CSV `bkash-list-YYYY-MM.csv`
+  (`employee_code,name,wallet_no,amount`, the wallet number as `01…`).
+- **The payout list** (`/payroll/payouts`, PY-26: apart from the fee closing): salary and advance
+  payouts between two days (at most a year), with totals by method and by who recorded them; void
+  ones struck through and out of the totals.
+
+## Advances and loans (4b: PY-20)
+
+- **Given** by the OWNER or an ADMIN (never to themselves: `OWN_PAY`) at `/payroll/advances`: an
+  **advance** (recovered whole from the next pay: the instalment is the amount) or a **loan**
+  (interest-free, a fixed monthly instalment), the first month recovered
+  (never before the month it is given: `FIRST_MONTH_EARLY`), the day given and a reason. Numbered
+  `ADV-YYYY-NNNN` (gap-free, the year of the day it is recorded). The money given is recorded as
+  its payout (the method, reference and day as for a salary payout).
+- **An opening balance** (PY-20, at go-live): an advance or loan given before Jantrik, with what
+  was already recovered; no payout is recorded for it.
+- **Recovery from pay:** a monthly draft run puts an **advance recovery** line (অগ্রিম কর্তন) on
+  the person's payslip for each live advance from its first month, oldest first: the instalment,
+  never more than what is left, and like every deduction cut to what fits under the net (PY-21:
+  what does not fit is the shortfall, listed and flagged, and is recovered later). The line counts
+  once the payslip is issued; a voided payslip gives its recovery back. If an advance changed
+  between computing and approving (repaid, voided), approval is refused (409 `RECOVERY_CHANGED`):
+  compute the draft again.
+- **Repaid in cash** (OWNER, ADMIN or ACCOUNTANT; cash, bank, bKash or Nagad, the same reference
+  and day rules), never more than what is left (`REPAYMENT_TOO_MUCH`). A repayment is voided by the
+  OWNER or an ADMIN with a reason.
+- **SETTLED** by itself when everything is recovered, and back to ACTIVE if a recovery or repayment
+  is voided. **Void** an advance (OWNER or ADMIN, a reason) only when nothing was recovered or
+  repaid (`ADVANCE_RECOVERED`); its payout is voided with it.
+- **The person** sees their own advances and loans and what is left on My payslips.
+
 ## Privacy
 
 - Every payroll response is `Cache-Control: no-store`; the screens keep nothing on the device.
@@ -138,3 +203,22 @@ payslips inserted or deleted only in a draft run, and numbers taken from the cou
 transaction; deferred checks that an approved run has every payslip numbered and that the counter
 moved exactly as many numbers as it handed out. Tested as `jantrik_app` in
 `packages/db/test/payroll-rls.test.ts` (concurrency and rollbacks included).
+
+## The database's rules for payouts and advances (`20261207100300_payroll_payouts`)
+
+Forced RLS on `payroll_payouts`, `payroll_advances` and `payroll_advance_repayments`; grants of
+SELECT and INSERT, and UPDATE only on the status and void columns (no DELETE). CHECKs: a payout is
+for exactly one payslip or one advance; amounts above zero; a reference on everything but cash
+(`^[A-Z0-9][A-Z0-9/-]{3,39}$`); a void has its time, who and a reason; an advance's instalment is
+its amount; an opening balance's recovered part is below the amount; a recovery line has its
+advance and only a recovery line has one. A unique index: one live bKash or Nagad TrxID an
+institute. Triggers: own pay on every insert; a payout only on an ISSUED payslip of the same
+person or an ACTIVE advance that is not an opening balance; payouts, advances and repayments change
+only by a void (an advance also between ACTIVE and SETTLED); advance numbers from the counter in
+the same transaction; a paid payslip is never voided (`PAYROLL_PAYSLIP_PAID`). Deferred checks, at
+commit, with the payslip or advance row locked `FOR NO KEY UPDATE` (so two payouts at once queue
+rather than both fitting): the live payouts on a payslip never exceed its net; an advance's
+recoveries, repayments and opening part never exceed the amount, SETTLED exactly when all of it is
+recovered, a void only with nothing recovered; the counter moved exactly as many advance numbers as
+it handed out. Tested as `jantrik_app` in `packages/db/test/payroll-payouts-rls.test.ts`
+(concurrent payouts included).

@@ -447,8 +447,17 @@ export class PayrollPayoutsService {
     });
     const paid = await this.paidBy(payslips.map((p) => p.id));
     const net = payslips.reduce((s, p) => s + p.netPaisa, 0);
+    // An account changed after the owner approved the run was never on the approval screen's
+    // flags: the advice and the lists mark it, to be checked before any money is sent.
+    const approvedAt = run.approvedAt;
     const rows = payslips
-      .map((p) => ({ p, left: p.netPaisa - (paid.get(p.id) ?? 0) }))
+      .map((p) => ({
+        p,
+        left: p.netPaisa - (paid.get(p.id) ?? 0),
+        accountChanged: Boolean(
+          approvedAt && p.employee.accountChangedAt && p.employee.accountChangedAt > approvedAt,
+        ),
+      }))
       .filter((x) => x.left > 0);
     const summary: PayrollRunSummary = {
       id: run.id,
@@ -472,11 +481,12 @@ export class PayrollPayoutsService {
    */
   async bankAdvice(runId: string): Promise<PayrollBankAdviceView> {
     const { summary, rows } = await this.leftOf(runId, 'BANK');
-    const out = rows.map(({ p, left }) => ({
+    const out = rows.map(({ p, left, accountChanged }) => ({
       payslipId: p.id,
       employeeCode: p.employeeCode,
       name: p.name,
       nameBn: p.nameBn,
+      accountChanged,
       bankName: p.employee.bankName,
       bankBranch: p.employee.bankBranch,
       accountNo: p.employee.bankAccountNo,
@@ -501,11 +511,12 @@ export class PayrollPayoutsService {
   /** The bKash or Nagad list: sent from the institute's own app or portal, never from Jantrik. */
   async walletList(runId: string, method: 'BKASH' | 'NAGAD'): Promise<PayrollWalletListView> {
     const { summary, rows } = await this.leftOf(runId, method);
-    const out = rows.map(({ p, left }) => ({
+    const out = rows.map(({ p, left, accountChanged }) => ({
       payslipId: p.id,
       employeeCode: p.employeeCode,
       name: p.name,
       nameBn: p.nameBn,
+      accountChanged,
       walletNo: localWallet(p.employee.walletNo),
       amountPaisa: left,
     }));

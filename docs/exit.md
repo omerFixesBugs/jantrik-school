@@ -216,7 +216,8 @@ money goes).
 numbers are the institute's own records: exported in full, as the staff profiles' phones),
 `payroll_structures` (without `created_xact`), `payroll_structure_lines`, `payroll_runs`,
 `payroll_payslips` and `payroll_payslip_lines`; `WORKING`: `payroll_number_counters` (without
-`issued_xact`).
+`issued_xact`). **With 4b** (payouts and advances): `INSTITUTE`: `payroll_payouts` (the account
+paid to is kept masked to its last 4), `payroll_advances` and `payroll_advance_repayments`.
 
 ## Delivery and storage (decision X-E)
 
@@ -512,7 +513,8 @@ owner's rule: **nothing is removed before its period ends.**
   Build program item 4a (payroll) added `payroll_settings`, `payroll_component`,
   `payroll_employee` (account numbers masked to their last 4 in the rows), `payroll_structure`,
   `payroll_run`, `payroll_payslip` and `payroll_payslip_line`, all `MONEY_MARKS` (7 years: pay
-  records).
+  records), and in 4b `payroll_payout`, `payroll_advance` and `payroll_advance_repayment`,
+  `MONEY_MARKS` too.
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

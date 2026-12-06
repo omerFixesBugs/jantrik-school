@@ -121,6 +121,9 @@ function WalletList() {
                 <span className="text-muted-foreground text-xs">
                   {t('wallet')} <span className="font-mono">{r.walletNo}</span>
                 </span>
+                {r.accountChanged && (
+                  <span className="text-warning text-xs">{tAdvice('changed')}</span>
+                )}
               </span>
               <Money paisa={r.amountPaisa} className="font-semibold" />
             </li>

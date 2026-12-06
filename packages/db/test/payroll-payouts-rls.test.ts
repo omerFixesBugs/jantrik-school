@@ -53,8 +53,10 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
     });
   }
 
-  const as = (s: PayrollInstitute) => (fn: (tx: TenantTx) => Promise<unknown>) =>
-    withTenant(app, s.tenantId, fn);
+  const as =
+    (s: PayrollInstitute) =>
+    <T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> =>
+      withTenant(app, s.tenantId, fn);
 
   it('forced RLS on the three tables; another institute sees nothing and points at nothing', async () => {
     const { s, emp, slip } = await issued();

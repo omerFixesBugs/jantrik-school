@@ -628,6 +628,8 @@ export interface PayrollBankAdviceRow {
   employeeCode: string;
   name: string;
   nameBn: string | null;
+  /** The account was changed after the run was approved: check it before sending money. */
+  accountChanged: boolean;
   bankName: string | null;
   bankBranch: string | null;
   accountNo: string | null;
@@ -651,6 +653,8 @@ export interface PayrollWalletListView {
     employeeCode: string;
     name: string;
     nameBn: string | null;
+    /** The wallet was changed after the run was approved: check it before sending money. */
+    accountChanged: boolean;
     walletNo: string | null;
     amountPaisa: number;
   }[];

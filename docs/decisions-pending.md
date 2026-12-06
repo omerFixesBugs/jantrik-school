@@ -4618,3 +4618,39 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
   row `FOR UPDATE` first in every write to a run or its payslips, the payslip triggers read it
   `FOR SHARE`, the counter last); a gross-0 payslip at approval is `NOTHING_TO_PAY`, not
   `NO_STRUCTURE` (PB-8).
+
+### 4b: decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-15. References.** A bKash or Nagad TrxID is 8 to 20 letters and digits (typed with spaces
+  or hyphens, kept without them, upper case); a bank transfer's or a cheque's reference is 4 to 40
+  letters, digits, `/` and `-`; cash has none. One TrxID is on one live payout of its method in an
+  institute (a unique index, plus a check first for a clear 409 `TRXID_USED`; no advisory lock: two
+  at once meet the index). A voided payout's TrxID may be used again.
+- **PB-16. Pay many at once** is cash, bank or cheque only (a wallet's TrxID differs person by
+  person); all or nothing; each payslip is paid what is left on it, with one reference and one day.
+- **PB-17. Who voids:** the OWNER or an ADMIN voids a payout, a repayment or an advance, with a
+  reason; the ACCOUNTANT records but does not void (as PY-29: the people who give advances undo
+  them); an admin never voids their own (`OWN_PAY`). An advance's payout is voided only with the
+  advance (`ADVANCE_PAYOUT`), so an advance is never left given with nothing paid out.
+- **PB-18. The bank advice and the wallet lists** take the payslips whose method at approval was
+  BANK (or BKASH, NAGAD), what is left to pay on each, and **the employee's current account
+  numbers** in full; an account changed after the run was approved is marked "check before sending
+  money" (it was never on the approval screen's flags); a bank payee with no account number is
+  listed apart, out of the letter and its total.
+- **PB-19. An ADVANCE is recovered whole** (its instalment is its amount) from its first month; a
+  LOAN by a fixed instalment. Either is cut to what fits under the net like every deduction; the
+  rest is recovered in later months.
+- **PB-20. Advance numbers** `ADV-YYYY-NNNN` (PY-17), one series a year for the institute, the year
+  of the day the advance is recorded (not the day given); opening balances are numbered too.
+- **PB-21. An opening balance** (PY-20) records no payout and is the only write here with no
+  request id (it is typed once at go-live; a duplicate is voided while nothing has been
+  recovered). Its day given may be any past day; a new advance's is today or up to 31 days back.
+- **PB-22. Repayments** are cash, bank, bKash or Nagad (no cheque: a cheque is recorded as BANK
+  when it clears), never more than what is left.
+- **PB-23. Recoveries** go on MONTHLY drafts only (a supplementary run pays what was missed, without
+  recovering); oldest advance first; approval is refused (409 `RECOVERY_CHANGED`) when an advance
+  changed since the draft was computed (repaid, voided, recovered on another payslip): the
+  preparer computes again.
+- **PB-24. The payout list** shows at most a year at once (422 `RANGE`), today by default.
+- **PB-25. Staff see their own advances and loans** on My payslips (amount, instalment, recovered,
+  left, status), not the payouts' references or accounts.

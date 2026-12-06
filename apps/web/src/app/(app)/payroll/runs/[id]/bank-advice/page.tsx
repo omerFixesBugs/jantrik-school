@@ -147,7 +147,17 @@ function Advice() {
                   {a.rows.map((r) => (
                     <tr key={r.payslipId} className="border-b border-black/30">
                       <td className="px-1 py-1 font-mono">{r.employeeCode}</td>
-                      <td className="px-1 py-1">{person(r)}</td>
+                      <td className="px-1 py-1">
+                        {person(r)}
+                        {r.accountChanged && (
+                          <span
+                            className="text-warning block text-xs print:hidden"
+                            data-testid={`payroll-advice-changed-${r.employeeCode}`}
+                          >
+                            {t('changed')}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-1 py-1">
                         {r.bankName}
                         {r.bankBranch && <span className="block">{r.bankBranch}</span>}

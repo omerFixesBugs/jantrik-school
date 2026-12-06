@@ -303,9 +303,31 @@ describe('payroll payouts, advances and loans', () => {
         accountNo: '0012345678',
         routingNo: '200270522',
         amountPaisa: 600_000,
+        accountChanged: false,
       }),
     ]);
     expect(advice.totalPaisa).toBe(600_000);
+    // An account changed after the approval was never on the approval screen: the advice marks it.
+    const t = (await owner.get(`/payroll/employees/${emp.teacher}`).expect(200))
+      .body as PayrollEmployeeView;
+    const account = (bankAccountNo: string) =>
+      owner
+        .patch(`/payroll/employees/${emp.teacher}`, {
+          employeeCode: t.employeeCode,
+          designationBn: t.designationBn,
+          joinedOn: t.joinedOn,
+          payoutMethod: 'BANK',
+          bankName: t.bankName,
+          bankBranch: t.bankBranch,
+          bankAccountNo,
+          bankRoutingNo: t.bankRoutingNo,
+        })
+        .expect(200);
+    await account('0099887766');
+    const changed = (await accountant.get(`/payroll/runs/${run1.id}/bank-advice`).expect(200))
+      .body as PayrollBankAdviceView;
+    expect(changed.rows[0]).toMatchObject({ accountNo: '0099887766', accountChanged: true });
+    await account('0012345678');
     const csv = await accountant.get(`/payroll/runs/${run1.id}/bank-advice/csv`).expect(200);
     expect(csv.headers['content-type']).toMatch(/text\/csv/);
     expect(csv.headers['cache-control']).toBe('no-store');
@@ -316,9 +338,9 @@ describe('payroll payouts, advances and loans', () => {
     const bkash = (
       await accountant.get(`/payroll/runs/${run1.id}/wallet-list?method=BKASH`).expect(200)
     ).body as PayrollWalletListView;
-    expect(bkash.rows.map((r) => [r.employeeCode, r.walletNo, r.amountPaisa])).toEqual([
-      ['G-001', '01712345678', 600_000],
-    ]);
+    expect(
+      bkash.rows.map((r) => [r.employeeCode, r.walletNo, r.amountPaisa, r.accountChanged]),
+    ).toEqual([['G-001', '01712345678', 600_000, false]]);
     const nagad = await accountant
       .get(`/payroll/runs/${run1.id}/wallet-list/csv?method=NAGAD`)
       .expect(200);
