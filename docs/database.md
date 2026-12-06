@@ -1403,19 +1403,23 @@ updated_at)`; **no DELETE** (changes are audited as `academic_year_settings`). A
 
 ### Daily lesson evaluation (build program item 2, docs/lesson-evaluation.md)
 
-Two migrations (band `20261206210000`–`…219999`), and a third in the stacked Tier C PR (the
-platform's switch). Two new tenant tables; no policy or grant on an existing table changes.
+Two migrations (band `20261206210000`–`…219999`, #76), and a third for the platform's switch
+(#77, Tier C). Two new tenant tables; no policy or grant on an existing table changes.
 
 - `20261206210000_module_key_lesson_eval`: `module_key` + `LESSON_EVAL`, alone (a new enum value
   cannot be used in the transaction that adds it). No backfill: a missing `tenant_modules` row is
   "off". `platform_set_module` is not changed here (Tier C, DL-1). Never invoiced (the billing SQL
   prices only CORE, ATTENDANCE, FEES and EXAMS).
-- `20261206210200_platform_module_lesson_eval` (the Tier C follow-up, its own PR stacked on #76):
-  `platform_set_module`, the last definition in the chain, lists LESSON_EVAL after 2b's
-  ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS and BOARDING (2b's body otherwise; CREATE OR REPLACE as
-  `jantrik_platform` keeps its grants). An institute made before item 2 has no LESSON_EVAL row: the
-  upsert creates it. Until it is merged the module is on only where an institute is provisioned
-  with it (the demo seed).
+- `20261206210200_platform_module_lesson_eval` (#77, Tier C, DL-1): `platform_set_module`, the
+  last definition in the chain, lists LESSON_EVAL after 2b's ATTENDANCE, FEES, EXAMS, HIFZ,
+  DONATIONS and BOARDING (2b's body otherwise; CREATE OR REPLACE as `jantrik_platform` keeps its
+  grants). An institute made before item 2 has no LESSON_EVAL row: the upsert creates it. Without
+  this migration the module is on only where an institute is provisioned with it (the demo seed).
+  **The rule for every later change:** a migration that redefines `platform_set_module` must carry
+  every module of the latest definition (CREATE OR REPLACE replaces the whole list), and a PR that
+  redefines it must be stacked on any open PR that also does, so the definitions apply in the order
+  they were written and none drops another's module. `platform-institutes.test.ts` checks the
+  function's list against `PLATFORM_MODULES`.
 - `20261206210100_lesson_evaluation`: enum `lesson_mark` (GOOD, AVERAGE, WEAK, ABSENT) and:
   - **`subject_books`**: a subject's books. `subject_id` → `subjects (tenant_id, id)` (composite,
     `ON DELETE RESTRICT ON UPDATE RESTRICT`), `name_bn`, `name_en`, `name_ar`, `sort_order`,

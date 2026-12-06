@@ -1443,7 +1443,7 @@
     "overdueBadge": "Overdue {amount}",
     "segmentsCost": "{count} segments; sent so far: {cost}",
     "freeForNow": "Free for now: never on an invoice",
-    "unpricedHint": "Some chosen modules (Hifz, Donations, Boarding and food) are free for now: they have no price yet, so they are never on an invoice.",
+    "unpricedHint": "Free for now, with no price yet, so never on an invoice: {modules}.",
     "exportTitle": "Data export",
     "exportHint": "Only on the owner’s written request. The file goes to the owner’s setup page; Jantrik never sees it.",
     "exportRequest": "Start an export",

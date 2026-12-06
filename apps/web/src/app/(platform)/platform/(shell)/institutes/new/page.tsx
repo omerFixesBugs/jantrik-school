@@ -245,7 +245,13 @@ export default function NewInstitutePage() {
             <p className="text-muted-foreground text-sm">{t('modulesHint')}</p>
             {form.modules.some((m) => UNPRICED_MODULES.includes(m)) && (
               <p className="text-muted-foreground text-sm" data-testid="unpriced-hint">
-                {t('unpricedHint')}
+                {t('unpricedHint', {
+                  modules: PLATFORM_MODULES.filter(
+                    (m) => UNPRICED_MODULES.includes(m) && form.modules.includes(m),
+                  )
+                    .map((m) => tModules(m))
+                    .join(', '),
+                })}
               </p>
             )}
           </fieldset>

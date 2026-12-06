@@ -712,9 +712,18 @@ describe('lesson evaluation', () => {
         .expect(403);
     });
 
-    it('the platform switches it on and off (DL-1)', async () => {
+    it('the platform switches it on and off (DL-1), past the modules cache', async () => {
       const off = await lessonEvalSchool(h, { modules: [] });
       const p = platform(h, await platformAdminCookie(h));
+      // Staff and a guardian both answered "off" first, so the institute's modules are cached.
+      const expectBoth = async (status: number) => {
+        await http(h).get('/lesson-eval/sections').set(bearer(off.admin)).expect(status);
+        await http(h)
+          .get(`/me/children/${off.a[0]}/lesson-eval`)
+          .set(bearer(off.guardian))
+          .expect(status);
+      };
+      await expectBoth(403);
       const on = (
         await p
           .put(`/platform/institutes/${off.tenantId}/modules/LESSON_EVAL`)
@@ -722,16 +731,12 @@ describe('lesson evaluation', () => {
           .expect(200)
       ).body as PlatformInstituteDetail;
       expect(on.modules.find((m) => m.key === 'LESSON_EVAL')).toMatchObject({ enabled: true });
-      await http(h).get('/lesson-eval/sections').set(bearer(off.admin)).expect(200);
-      await http(h)
-        .get(`/me/children/${off.a[0]}/lesson-eval`)
-        .set(bearer(off.guardian))
-        .expect(200);
+      await expectBoth(200);
       await p
         .put(`/platform/institutes/${off.tenantId}/modules/LESSON_EVAL`)
         .send({ enabled: false })
         .expect(200);
-      await http(h).get('/lesson-eval/sections').set(bearer(off.admin)).expect(403);
+      await expectBoth(403);
     });
   });
 });

@@ -1,5 +1,5 @@
--- Build program item 2, decision DL-1 (Tier C, stacked on #76): the platform may switch
--- LESSON_EVAL (daily lesson evaluation, docs/lesson-evaluation.md) on or off. The same function
+-- Build program item 2, decision DL-1 (Tier C, PR #77; item 2 itself is #76): the platform may
+-- switch LESSON_EVAL (daily lesson evaluation, docs/lesson-evaluation.md) on or off. Same function
 -- as in 20261129140300_platform_module_boarding (2b) with LESSON_EVAL added to its list; nothing
 -- else in its body changes. CREATE OR REPLACE as the owner (jantrik_platform) keeps its grants
 -- (EXECUTE for jantrik_platform_app only). An institute made before item 2 has no LESSON_EVAL
@@ -9,9 +9,11 @@
 --
 -- This is the last definition of platform_set_module in the chain, so its list names every
 -- switchable module: ATTENDANCE, FEES, EXAMS, HIFZ (1b), DONATIONS (2a), BOARDING (2b) and
--- LESSON_EVAL (item 2). Merge order: a later migration that redefines this function must keep
--- LESSON_EVAL in its list; one that sorts before this but is deployed after it would leave its
--- own shorter list, so apply this function again then.
+-- LESSON_EVAL (item 2). The rule for every later change: a migration that redefines this
+-- function must carry every module of the latest definition (CREATE OR REPLACE replaces the whole
+-- list), and a PR that redefines it must be stacked on any open PR that also does, so the
+-- definitions apply in the order they were written and none drops another's module.
+-- platform-institutes.test.ts checks the list against PLATFORM_MODULES.
 --
 -- Billing is unchanged: platform_generate_invoices prices only CORE, ATTENDANCE, FEES and EXAMS,
 -- so LESSON_EVAL is free (UNPRICED_MODULES) until the S3 billing change gives it a price.
