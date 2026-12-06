@@ -87,6 +87,10 @@ export const AUDIT_ENTITIES = {
   payroll_run: 'MONEY_MARKS',
   payroll_settings: 'MONEY_MARKS',
   payroll_structure: 'MONEY_MARKS',
+  // 4b: payouts, advances and loans, repayments
+  payroll_advance: 'MONEY_MARKS',
+  payroll_advance_repayment: 'MONEY_MARKS',
+  payroll_payout: 'MONEY_MARKS',
   accounts_posting_map: 'MONEY_MARKS',
   // ── Money: boarding and meal charges (a seat or a meal plan's membership makes the dues) ──
   boarding_allotment: 'MONEY_MARKS',

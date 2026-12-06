@@ -371,6 +371,10 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   payroll_runs: institute,
   payroll_payslips: institute,
   payroll_payslip_lines: institute,
+  // 4b: payouts recorded (nothing is sent anywhere), advances and loans, their cash repayments.
+  payroll_payouts: institute,
+  payroll_advances: institute,
+  payroll_advance_repayments: institute,
   // 3b: what became of each fees or donations money event in the books, and where the money goes.
   accounts_postings: {
     class: 'INSTITUTE',
