@@ -104,10 +104,7 @@ describe('file answers on the app origin (plan C, threat 6)', () => {
   });
 
   it('serves stored images only as JPEG, PNG or WebP (never SVG or HTML)', () => {
-    const shared = readFileSync(
-      path.resolve(SRC, '../../../packages/shared/src/files.ts'),
-      'utf8',
-    );
+    const shared = readFileSync(path.resolve(SRC, '../../../packages/shared/src/files.ts'), 'utf8');
     expect(shared).toMatch(
       /export type StoredMime = 'image\/jpeg' \| 'image\/png' \| 'image\/webp';/,
     );

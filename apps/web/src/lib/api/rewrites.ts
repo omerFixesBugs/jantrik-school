@@ -34,9 +34,7 @@ export function apiRewrites(env: {
     return [];
   }
   return {
-    beforeFiles: [
-      { source: '/api/:path*', destination: `${upstreamOrigin(upstream)}/:path*` },
-    ],
+    beforeFiles: [{ source: '/api/:path*', destination: `${upstreamOrigin(upstream)}/:path*` }],
   };
 }
 

@@ -76,9 +76,9 @@ describe('isPlatformRequest', () => {
       ...env,
       PLATFORM_ORIGINS: [PLATFORM, 'https://admin.jantrik.com.bd'],
     };
-    expect(isPlatformRequest(req('admin.jantrik.com.bd', 'https://admin.jantrik.com.bd'), two)).toBe(
-      true,
-    );
+    expect(
+      isPlatformRequest(req('admin.jantrik.com.bd', 'https://admin.jantrik.com.bd'), two),
+    ).toBe(true);
     expect(isPlatformRequest(req('admin.jantrik.com.bd', PLATFORM), two)).toBe(false);
   });
 

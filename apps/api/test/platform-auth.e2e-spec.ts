@@ -258,9 +258,7 @@ describe('platform auth', () => {
         'PLATFORM_ORIGIN_REFUSED',
       );
       // Without Fetch Metadata (an old browser): refused, fail closed (PC-4).
-      expect((await get(TEST_PLATFORM_HOST).expect(403)).body.code).toBe(
-        'PLATFORM_ORIGIN_REFUSED',
-      );
+      expect((await get(TEST_PLATFORM_HOST).expect(403)).body.code).toBe('PLATFORM_ORIGIN_REFUSED');
       // From a sibling host (same-site): refused before the platform's own checks (C6).
       expect((await get(TEST_PLATFORM_HOST, 'same-site').expect(403)).body.code).toBe(
         'CROSS_SITE_REFUSED',

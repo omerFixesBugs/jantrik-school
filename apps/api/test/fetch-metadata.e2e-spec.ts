@@ -86,9 +86,10 @@ describe('Fetch Metadata on /auth and /platform (plan C, C6)', () => {
         return (site ? req.set('Sec-Fetch-Site', site) : req).send(body);
       };
       await send('/auth/refresh', {}).expect(401);
-      await send('/auth/login', { identifier: '01700000000', password: 'whatever-password' }).expect(
-        401,
-      );
+      await send('/auth/login', {
+        identifier: '01700000000',
+        password: 'whatever-password',
+      }).expect(401);
       // A phone of its own each time: one code a minute per phone.
       await send('/auth/otp/request', { phone: randomPhone() }).expect(202);
     }

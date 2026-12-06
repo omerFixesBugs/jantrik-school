@@ -61,19 +61,16 @@ describe('answers on the app origin: nosniff, attachments, images with a token (
           .type('form')
           .send({ tran_id: 'x' }),
       ],
-      [
-        'a CSV',
-        await raw(http(h).get('/student-imports/template.csv').set(admin)).expect(200),
-      ],
-      [
-        'an XLSX',
-        await raw(http(h).get('/student-imports/template.xlsx').set(admin)).expect(200),
-      ],
+      ['a CSV', await raw(http(h).get('/student-imports/template.csv').set(admin)).expect(200)],
+      ['an XLSX', await raw(http(h).get('/student-imports/template.xlsx').set(admin)).expect(200)],
       ['an image', await raw(http(h).get('/institute/profile/logo').set(admin)).expect(200)],
       [
         'the photo batch',
         await raw(
-          http(h).post('/documents/photos').set(admin).send({ studentIds: [randomUUID()] }),
+          http(h)
+            .post('/documents/photos')
+            .set(admin)
+            .send({ studentIds: [randomUUID()] }),
         ).expect(200),
       ],
     ];
@@ -94,9 +91,9 @@ describe('answers on the app origin: nosniff, attachments, images with a token (
 
   it('serves images inline only with a token, and only as images', async () => {
     await http(h).get('/institute/profile/logo').expect(401);
-    const res = await raw(http(h).get('/institute/profile/logo').set(bearer(s.tokens.admin))).expect(
-      200,
-    );
+    const res = await raw(
+      http(h).get('/institute/profile/logo').set(bearer(s.tokens.admin)),
+    ).expect(200);
     expect(res.headers['content-type']).toMatch(/^image\/(jpeg|png|webp)$/);
     expect(res.headers['cache-control']).toBe('private, no-cache');
   });
