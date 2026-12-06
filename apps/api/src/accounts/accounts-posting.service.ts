@@ -139,7 +139,7 @@ interface Plan {
    * last page read); null when every event since the plan's start was read.
    */
   resume: Date | null;
-  /** Keys of the held ones to try again, oldest day first (`heldMax` at most). */
+  /** Keys of the held ones to try again, least recently tried first (`heldMax` at most). */
   held: string[];
 }
 
@@ -333,7 +333,8 @@ export class AccountsPostingService {
    * tried yet, oldest first (read a page at a time, `maxEvents` at most), each in its own
    * transaction; the cursor moves to just before the run's moment once every event read has its
    * row (`complete`), or else up to the first event left (review round 2 of #80); then, apart, up
-   * to `heldMax` held ones again (oldest day first; none unless given), which never decide
+   * to `heldMax` held ones again (least recently tried first, so events held for good never starve
+   * the others; none unless given), which never decide
    * `complete`, so held events never starve new ones nor keep a job queueing itself.
    * `budgetMs` stops a short run early (the rest waits for the next). Never throws for one event;
    * throws only when the database cannot be reached or the institute is closed.
@@ -441,7 +442,8 @@ export class AccountsPostingService {
       heldMax > 0
         ? await this.db.tx.accountsPosting.findMany({
             where: { status: 'HELD' },
-            orderBy: [{ eventDay: 'asc' }, { sourceKey: 'asc' }],
+            // Least recently tried first: every failed try stamps `updated_at` (hold()).
+            orderBy: [{ updatedAt: 'asc' }, { eventDay: 'asc' }, { sourceKey: 'asc' }],
             select: { sourceKey: true },
             take: heldMax,
           })
@@ -495,7 +497,10 @@ export class AccountsPostingService {
 
   /**
    * Write (or move) the event's row to HELD, unless it became final meanwhile; whether its state
-   * changed (a new row or another reason).
+   * changed (a new row or another reason). A held row tried again and failing for the same reason
+   * is stamped (`updated_at`), so it goes to the back of the held ones tried again: one held for
+   * good (a locked day) never takes the turn of one that can post now (verification of round 2
+   * of #80).
    */
   private async hold(e: MoneyEvent, reason: HeldReason): Promise<boolean> {
     const tx = this.db.tx;
@@ -503,7 +508,11 @@ export class AccountsPostingService {
     const row = await tx.accountsPosting.findFirst({ where: { sourceKey: e.key } });
     if (row && row.status !== 'HELD') return false;
     if (row) {
-      if (row.reason === reason) return false;
+      if (row.reason === reason) {
+        await tx.$executeRaw`
+          UPDATE public.accounts_postings SET updated_at = now() WHERE id = ${row.id}::uuid`;
+        return false;
+      }
       await tx.accountsPosting.update({ where: { id: row.id }, data: { reason } });
       return true;
     }

@@ -163,9 +163,9 @@ after their commit, in other transactions.
   POSTED and SKIPPED never change. One posting at a time per institute (an advisory lock in each
   posting's transaction); two runs may overlap, and the source key makes that harmless. An
   event's two vouchers (an online payment and its charge, or their reversals) are written
-  together: every fund and account lock of both is taken before either's counter, the counters in
-  type order (`AccountsService.writeVouchers`, AC-40), so a hand-made voucher never deadlocks
-  with a posting.
+  together: every fund and account lock of both is taken before either's counter, then each one's
+  counter and row in type order (`AccountsService.writeVouchers`, AC-40), so a hand-made voucher
+  never deadlocks with a posting.
 - **Held, never lost:** LOCKED (its day is on or before the lock date; the owner can move the lock
   back), FUND_BALANCE_LOW (the books fund would go below zero on some day, e.g. a payment from a
   donation fund whose money in the books is lower), BOOK_LOW (a cash or bank account would go
@@ -176,8 +176,9 @@ after their commit, in other transactions.
   and by the run queued after a person's hand-made change to the books (a voucher or its void,
   the opening, a fund transfer, a map, the settings such as the lock date, an account or a fund),
   never after an ordinary fee payment or donation nor before a report (AC-39); they are tried
-  after the new events, oldest day first, and never make a run "incomplete", so a job never
-  queues itself again for them (AC-35).
+  after the new events, least recently tried first (a failed try puts an event at the back, so one
+  held for good never takes the turn of one that can post now), and never make a run "incomplete",
+  so a job never queues itself again for them (AC-35).
 - **When:** after a fee payment's or a donation's commit (the audit record's observer queues a
   run, `accounts-posting`, a few seconds later; only for an institute with ACCOUNTS on; the
   after-commit callback starts the queueing and returns at once, so the payment's answer never
@@ -200,8 +201,11 @@ after their commit, in other transactions.
   reversal of the voucher today's maps would give the original (no voucher to point at), and
   listed for 30 days under the banner ("voids of money from before the books' start"). A transfer
   into a restricted fund from before the start, voided after it, is held (RESTRICTED, a reason of
-  its own since review round 2): nothing leaves a restricted fund except the mirror of a posted
-  transfer (AC-33); the banner says so, with no link to the maps.
+  its own since review round 2), as is a transfer out of a donation fund restricted after the
+  transfer was made: neither ever posts, and the event stays listed; for the books to show it, the
+  amount is entered by hand as the committee decides (a way for the owner to dismiss such an event
+  is open, AC-33). Nothing leaves a restricted fund except the mirror of a posted transfer
+  (AC-33); the banner says so, with no link to the maps.
 - **The books' start freezes once the first posting exists** (a posted voucher is live, and the
   start moves only while nothing is live). Moving it before that clears the posting's cursor.
 - **The report says when money waits:** the banner above the overview and every report (and on
@@ -287,7 +291,9 @@ CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of
   the after-commit queue; review round 2: a BOOK_LOW payout in a report's banner left alone by an
   ordinary job and tried after a hand-made voucher, "Post now" as no one, RESTRICTED, paging and
   the bounded waiting count, a books fund restricted under the ordered locks against a hand-made
-  write, an answer never waiting for the queue); `apps/api/test/accounts-posting-online.e2e-spec.ts`
+  write, an answer never waiting for the queue; its verification: held ones tried least recently
+  tried first, a transfer out of a fund restricted after it held as RESTRICTED, two vouchers of one
+  type written together); `apps/api/test/accounts-posting-online.e2e-spec.ts`
   (an online payment and its charge, settled or applied from review, voided; round 2: the two
   vouchers written together against a hand-made write, the charge read through the payments
   module's hook).

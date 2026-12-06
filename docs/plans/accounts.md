@@ -212,8 +212,10 @@ timezone, after, limit })` (by time, stream and row id) and `list({ ids, timezon
 charge comes through `FeeOnlineHooks.chargesOf`; an event's two vouchers are written together
 (`writeVouchers`); held events are tried again only nightly, on "Post now" (a guard before its
 transaction, as no one) and after a hand-made change; CASH_LOW became BOOK_LOW and RESTRICTED was
-added; the waiting count stops at 1 000. Docs: [accounts.md](../accounts.md) → Posting,
-AC-18…AC-26, AC-33…AC-41.
+added; the waiting count stops at 1 000. Its verification: held ones are tried least recently
+tried first (a failed try stamps the row), two vouchers of one type written together are each
+numbered in turn, and the RESTRICTED text no longer promises a fix (a way for the owner to dismiss
+such an event is open). Docs: [accounts.md](../accounts.md) → Posting, AC-18…AC-26, AC-33…AC-41.
 
 ## Not in this item
 

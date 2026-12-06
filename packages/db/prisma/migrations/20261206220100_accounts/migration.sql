@@ -265,7 +265,7 @@ ALTER TABLE "voucher_lines" ADD CONSTRAINT "voucher_lines_tenant_id_fund_id_fkey
 -- (review focus): a voucher's debits equal its credits in every fund, the type's rule, no fund
 -- and no cash or bank account below zero on any day (also by a void; a bank account may be allowed
 -- an overdraft), the lock date and the books' start, lines only with their voucher, a void once and
--- never of a posted voucher. Edited in place in review rounds 1 and 2 of #78 (not on main yet): a
+-- never of a posted voucher. Edited in place in review rounds 1 and 2 of #78 and its verification (not on main yet): a
 -- database that applied an earlier version is made again. Every CHECK tests nullable columns with IS [NOT] NULL
 -- first (a NULL CHECK passes). Names and texts use the donations' text rules (donation_name_ok,
 -- donation_text_ok: nothing hidden, something visible), which jantrik_app may already run.
@@ -350,8 +350,12 @@ ALTER TABLE accounts
     donation_name_ok(name_bn, 80) AND (name_en IS NULL OR donation_name_ok(name_en, 80))),
   -- Only an asset is a cash or bank account (its lines make the cash or the bank book).
   ADD CONSTRAINT accounts_book_asset CHECK (book IS NULL OR kind = 'ASSET'),
-  -- Only a bank account may be allowed below zero (an overdraft): cash in hand never is (AC-27).
-  ADD CONSTRAINT accounts_overdraft_bank CHECK (NOT allow_overdraft OR book = 'BANK'),
+  -- Only a bank account may be allowed below zero (an overdraft): never cash in hand, the mobile
+  -- money account (a bank book, but a bKash number at 0 cannot pay) or an account with no book
+  -- (AC-27). The NULLs tested first: `book = 'BANK'` alone is NULL, which passes, for no book.
+  ADD CONSTRAINT accounts_overdraft_bank CHECK (
+    NOT allow_overdraft
+    OR (book IS NOT NULL AND book = 'BANK' AND (system_key IS NULL OR system_key <> 'MOBILE'))),
   ADD CONSTRAINT accounts_system_key CHECK (system_key IS NULL OR system_key ~ '^[A-Z][A-Z_]{1,39}$');
 
 ALTER TABLE account_funds

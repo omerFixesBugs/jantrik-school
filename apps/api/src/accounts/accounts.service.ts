@@ -162,11 +162,12 @@ const mismatch = () =>
  * account it touches in ascending id order, written (`updated_at = updated_at`) where the write
  * lowers the fund's money or a cash or bank account's balance and FOR SHARE otherwise (the line
  * and void guards take the same share locks, the commit-time check the same write locks: already
- * held); then the voucher counter rows (the upsert; more than one only for a posting's two
- * vouchers, in type order: CONTRA, JOURNAL, PAYMENT, RECEIPT); then the vouchers' rows (inserted,
- * or updated by a void); last the settings row FOR SHARE (the voucher's insert and void guards:
- * the lock date and the start). Vouchers written together (`writeVouchers`, a posting's payment
- * and its charge, review round 2 of #80) take every row lock of all of them before any counter.
+ * held); then the voucher counter row (the upsert) and the voucher's row (inserted, or updated
+ * by a void); vouchers written together (`writeVouchers`, a posting's payment and its charge,
+ * review round 2 of #80) take every row lock of all of them before any counter, then each one's
+ * counter and row in type order (CONTRA, JOURNAL, PAYMENT, RECEIPT). The settings row is read
+ * FOR SHARE wherever a guard reads it (the insert and void guards: the lock date and the start):
+ * only share locks, so its place does not matter.
  */
 @Injectable()
 export class AccountsService {
@@ -418,7 +419,11 @@ export class AccountsService {
     const closing = input.isActive === false && account.isActive;
     const balanceSheet = account.kind !== 'INCOME' && account.kind !== 'EXPENSE';
     const overdraftOff = input.allowOverdraft === false && account.allowOverdraft;
-    if (input.allowOverdraft === true && account.book !== 'BANK') {
+    // Only a bank account: never cash in hand, mobile money or an account with no book (AC-27).
+    if (
+      input.allowOverdraft === true &&
+      (account.book !== 'BANK' || account.systemKey === 'MOBILE')
+    ) {
       throw apiError(422, 'OVERDRAFT_BANK_ONLY', 'Only a bank account may be allowed an overdraft');
     }
     if ((closing && balanceSheet) || overdraftOff) {
@@ -805,9 +810,10 @@ export class AccountsService {
    * Check and write vouchers of one day together (3b: an online payment and its gateway charge,
    * or their reversals; review round 2 of #80): every row any of them touches is locked first, in
    * the one order (so no voucher's row locks come after another's counter), then each one's shape
-   * and funds, the money of all of them together, the counters in type order, and the vouchers
-   * in the order given. `lockFunds`: funds the caller changes under these locks (written, in the
-   * same order); `underLocks` changes them once every lock is held, before the checks.
+   * and funds, the money of all of them together, then in type order each one's counter and at
+   * once its row (two of one type each numbered in turn). `lockFunds`: funds the caller changes
+   * under these locks (written, in the same order); `underLocks` changes them once every lock is
+   * held, before the checks.
    */
   async writeVouchers(
     vs: readonly VoucherToWrite[],
@@ -866,14 +872,18 @@ export class AccountsService {
       }
     });
     if (!opts.moneyChecked) await this.requireLow(combined(...effects), date);
+    // In type order, each voucher's number and at once its row: the database takes a number only
+    // from its counter's last step, so two of one type each go in before the next step
+    // (verification of round 2 of #80). The answer keeps the order given.
     const year = Number(date.slice(0, 4));
-    const numbers: number[] = [];
+    const written: { id: string; number: string }[] = [];
     const inOrder = vs
       .map((_, i) => i)
       .sort((a, b) => COUNTER_ORDER[vs[a]!.type] - COUNTER_ORDER[vs[b]!.type]);
-    for (const i of inOrder) numbers[i] = await this.nextNumber(vs[i]!.type, year);
-    const written: { id: string; number: string }[] = [];
-    for (const [i, v] of vs.entries()) written.push(await this.insertVoucher(v, year, numbers[i]!));
+    for (const i of inOrder) {
+      const v = vs[i]!;
+      written[i] = await this.insertVoucher(v, year, await this.nextNumber(v.type, year));
+    }
     return written;
   }
 

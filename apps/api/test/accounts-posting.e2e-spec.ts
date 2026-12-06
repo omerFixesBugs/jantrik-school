@@ -12,6 +12,7 @@ import {
   type PostingRunView,
   type PostingStatusView,
   type VoucherView,
+  voucherNumber,
 } from '@jantrik/shared';
 import type { Job, Queue } from 'bullmq';
 import {
@@ -22,6 +23,7 @@ import {
   POSTING_SYNC_JOB,
 } from '../src/accounts/accounts-posting.processor.js';
 import { AccountsPostingService } from '../src/accounts/accounts-posting.service.js';
+import { AccountsService, type VoucherToWrite } from '../src/accounts/accounts.service.js';
 import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { accountsApi, chartIds, cr, dr } from './support/accounts.js';
 import { donationsApi, donationsSchool, type DonationsSchool } from './support/donations.js';
@@ -1044,6 +1046,105 @@ describe('accounts: posting from fees and donations', () => {
     expect(await posted(o.tenantId, `donation-transfer:${moved.id}`)).toHaveLength(1);
     const after = (await accountsApi(h, o.tokens.accountant).setup()).funds;
     expect(after.find((f) => f.id === to)).toMatchObject({ restricted: true, moneyPaisa: 3_000 });
+  });
+
+  it('held events are tried again least recently tried first: events stuck on the lock date never starve a later one that can post', async () => {
+    const o = await ownBooks();
+    const d = donationsApi(h, o.tokens.accountant);
+    const general = await d.fund('G');
+    const yesterday = addDays(o.today, -1);
+    // Three donations of yesterday, not posted yet; the owner then locks yesterday: held for good.
+    const stuck: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      stuck.push(await donationOn(o.tenantId, 'G', yesterday, 1_000, o.userIds.accountant));
+    }
+    await api(o.tokens.owner).patch('/accounts/setup', { lockDate: yesterday }).expect(200);
+    // Today's payout comes later and waits for cash (the fund's money came by bank).
+    await d.donate(general.id, 10_000, { method: 'BANK' });
+    const payout = await donationsApi(h, o.tokens.admin).disburse(general.id, 4_000);
+    const posting = h.app.get(AccountsPostingService);
+    expect(await posting.run(o.tenantId)).toMatchObject({ posted: 1, held: 4 });
+    const payoutKey = `donation-disbursement:${payout.id}`;
+    expect(await postingRow(o.tenantId, payoutKey)).toMatchObject({ reason: 'BOOK_LOW' });
+
+    // Cash comes by hand: the payout can post now, and the stuck ones still cannot.
+    const own = chartIds(await accountsApi(h, o.tokens.admin).setup());
+    await accountsApi(h, o.tokens.accountant).voucher('RECEIPT', o.today, [
+      dr(own.acc.CASH!, own.fund['সাধারণ দান']!, 4_000),
+      cr(own.acc.OTHER_INCOME!, own.fund['সাধারণ দান']!, 4_000),
+    ]);
+    // Two held ones a run: a failed try moves an event to the back, so the payout's turn comes.
+    for (let run = 0; run < 2; run += 1) await posting.run(o.tenantId, { heldMax: 2 });
+    expect(await posted(o.tenantId, payoutKey)).toHaveLength(1);
+    for (const id of stuck) {
+      expect(await postingRow(o.tenantId, `donation:${id}`)).toMatchObject({
+        status: 'HELD',
+        reason: 'LOCKED',
+      });
+    }
+  });
+
+  it('a transfer out of a donation fund restricted after it was made is held as RESTRICTED, and stays held', async () => {
+    const o = await ownBooks();
+    const admin = api(o.tokens.admin);
+    const d = donationsApi(h, o.tokens.accountant);
+    const general = await d.fund('G');
+    const mosque = (
+      await admin
+        .post('/donations/funds', {
+          kind: 'CONSTRUCTION',
+          nameBn: 'মসজিদ নির্মাণ',
+          receiptPrefix: 'MN',
+          restricted: false,
+        })
+        .expect(201)
+    ).body as DonationFundView;
+    await d.donate(mosque.id, 3_000);
+    await admin.post('/accounts/postings/sync').expect(200);
+    // Moved out while the fund was free; restricted before the move is posted.
+    const moved = await donationsApi(h, o.tokens.admin).transfer(mosque.id, general.id, 1_000);
+    await admin.patch(`/donations/funds/${mosque.id}`, { restricted: true }).expect(200);
+    for (let run = 0; run < 2; run += 1) {
+      const view = (await admin.post('/accounts/postings/sync').expect(200)).body as PostingRunView;
+      expect(view.held).toEqual([
+        expect.objectContaining({
+          source: 'donation-transfer',
+          sourceId: moved.id,
+          reason: 'RESTRICTED',
+        }),
+      ]);
+    }
+    expect(await posted(o.tenantId, `donation-transfer:${moved.id}`)).toEqual([]);
+  });
+
+  it('vouchers of one type written together each take their number, in turn', async () => {
+    const o = await ownBooks();
+    const own = chartIds(await accountsApi(h, o.tokens.admin).setup());
+    const general = own.fund['সাধারণ তহবিল']!;
+    const receipt = (amountPaisa: number): VoucherToWrite => ({
+      type: 'RECEIPT',
+      purpose: 'ORDINARY',
+      date: o.today,
+      narration: 'একসাথে লেখা রসিদ',
+      lines: [
+        { accountId: own.acc.CASH!, fundId: general, side: 'DEBIT', amountPaisa },
+        { accountId: own.acc.OTHER_INCOME!, fundId: general, side: 'CREDIT', amountPaisa },
+      ],
+      clientRequestId: randomUUID(),
+      createdById: o.userIds.accountant,
+    });
+    const accounts = h.app.get(AccountsService);
+    const written = await h.app
+      .get(TenantJobRunner)
+      .run(o.tenantId, () => accounts.writeVouchers([receipt(1_000), receipt(2_000)]));
+    const rows = await withTenant(h.prisma, o.tenantId, (tx) =>
+      tx.voucher.findMany({ where: { type: 'RECEIPT' }, orderBy: { number: 'asc' } }),
+    );
+    // The institute's first receipts: numbers 1 and 2, in the order given.
+    expect(rows.map((r) => r.number)).toEqual([1, 2]);
+    expect(written).toEqual(
+      rows.map((r) => ({ id: r.id, number: voucherNumber('RECEIPT', r.year, r.number) })),
+    );
   });
 
   describe('held events, the start and late commits (an institute of its own)', () => {
