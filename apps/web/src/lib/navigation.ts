@@ -3,6 +3,7 @@ import {
   BedDoubleIcon,
   BookMarkedIcon,
   BookOpenCheckIcon,
+  CalculatorIcon,
   ClipboardCheckIcon,
   ClipboardPenLineIcon,
   CalendarCheckIcon,
@@ -27,6 +28,7 @@ export type NavKey =
   | 'attendance'
   | 'fees'
   | 'donations'
+  | 'accounts'
   | 'boarding'
   | 'exams'
   | 'hifz'
@@ -134,6 +136,17 @@ export const NAV_ITEMS: NavItem[] = [
     icon: HandHeartIcon,
     group: 'accounts',
     module: 'DONATIONS',
+    roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
+  },
+  {
+    // The books (build program item 3, docs/accounts.md): module ACCOUNTS; OWNER/ADMIN/ACCOUNTANT
+    // (AC-9; the pages narrow setup, the opening balances and voids to OWNER/ADMIN, the lock date
+    // to the OWNER).
+    key: 'accounts',
+    href: '/accounts',
+    icon: CalculatorIcon,
+    group: 'accounts',
+    module: 'ACCOUNTS',
     roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
   },
   {

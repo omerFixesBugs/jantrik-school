@@ -14,6 +14,7 @@ import { seedAloAdmission } from './demo-admission.js';
 import type { DemoContext } from './demo-common.js';
 import { seedMadrasaBoarding } from './demo-boarding.js';
 import { seedDemoDevices } from './demo-devices.js';
+import { seedMadrasaAccounts } from './demo-accounts.js';
 import { seedMadrasaDonations } from './demo-donations.js';
 import {
   seedAliyaExams,
@@ -121,6 +122,8 @@ interface DemoTenant {
   ) => Promise<{ rooms: number; boarders: number; dues: number }>;
   /** Books and four weeks of lesson marks (build program item 2): docs/lesson-evaluation.md. */
   lessonEval?: (tx: TenantTx, ctx: DemoContext) => Promise<{ books: number; marks: number }>;
+  /** The books: started, opening balances and a few vouchers (build program item 3). */
+  accounts?: (tx: TenantTx, ctx: DemoContext) => Promise<{ vouchers: number }>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -530,12 +533,23 @@ const DEMO_TENANTS: DemoTenant[] = [
     // DONATIONS since the madrasa pack's 2a (lillah, zakat and donation funds; free for now);
     // FEES and BOARDING since 2b (seats, meal plans and their monthly dues; boarding free for now).
     // LESSON_EVAL since build program item 2 (daily lesson evaluation; free).
-    modules: ['ATTENDANCE', 'EXAMS', 'HIFZ', 'DONATIONS', 'FEES', 'BOARDING', 'LESSON_EVAL'],
+    // ACCOUNTS since build program item 3 (the books; free for now, AC-2).
+    modules: [
+      'ATTENDANCE',
+      'EXAMS',
+      'HIFZ',
+      'DONATIONS',
+      'FEES',
+      'BOARDING',
+      'LESSON_EVAL',
+      'ACCOUNTS',
+    ],
     exams: seedMadrasaExams,
     hifz: seedMadrasaHifz,
     donations: seedMadrasaDonations,
     boarding: seedMadrasaBoarding,
     lessonEval: seedMadrasaLessonEval,
+    accounts: seedMadrasaAccounts,
     studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -824,6 +838,10 @@ async function seedTenantData(
   if (def.lessonEval) {
     const l = await def.lessonEval(tx, ctx);
     notes.push(`${l.books} books and ${l.marks} lesson marks`);
+  }
+  if (def.accounts) {
+    const a = await def.accounts(tx, ctx);
+    notes.push(`the books started with ${a.vouchers} vouchers`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {

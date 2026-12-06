@@ -53,6 +53,9 @@ const BOARDING_AREAS = ['boarding'] as const;
  */
 const LESSON_EVAL_AREAS = ['lesson-eval'] as const;
 
+/** The books (build program item 3) likewise: messages/accounts/<area>.<locale>.json, into `accounts`. */
+const ACCOUNTS_AREAS = ['accounts'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -122,6 +125,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/lesson-eval/${area}.${locale}.json`)).default,
     ),
   );
+  const accounts = await Promise.all(
+    ACCOUNTS_AREAS.map(
+      async (area) => (await import(`../../messages/accounts/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -137,5 +145,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     donations: Object.assign({}, ...donations),
     boarding: Object.assign({}, ...boarding),
     lessonEval: Object.assign({}, ...lessonEval),
+    accounts: Object.assign({}, ...accounts),
   };
 }
