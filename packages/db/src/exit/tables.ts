@@ -350,6 +350,14 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     },
   },
   voucher_lines: institute,
+  // 3b: what became of each fees or donations money event in the books, and where the money goes.
+  accounts_postings: {
+    class: 'INSTITUTE',
+    reviewed: {
+      source_key: 'the fee payment or donation the posting records (fee-payment:<id>), no secret',
+    },
+  },
+  accounts_posting_maps: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,

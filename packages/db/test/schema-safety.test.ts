@@ -109,6 +109,8 @@ describe('schema safety net', () => {
         'voucher_counters',
         'vouchers',
         'voucher_lines',
+        'accounts_postings',
+        'accounts_posting_maps',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

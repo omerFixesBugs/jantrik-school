@@ -881,6 +881,8 @@ model Tenant {
   voucherCounters      VoucherCounter[]
   vouchers             Voucher[]
   voucherLines         VoucherLine[]
+  accountsPostings     AccountsPosting[]
+  accountsPostingMaps  AccountsPostingMap[]
 
   // Madrasa pack 2a (docs/donations.md).
   donationFunds           DonationFund[]
@@ -2725,11 +2727,12 @@ model FeeHead {
   createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  mealPlan    MealPlan?       @relation(fields: [tenantId, mealPlanId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  mealPlan    MealPlan?            @relation(fields: [tenantId, mealPlanId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   amounts     FeeAmount[]
   concessions FeeConcession[]
   dues        FeeDue[]
+  postingMaps AccountsPostingMap[]
 
   @@unique([tenantId, id])
   // Unique among active heads only: a deactivated head frees its name.
@@ -4888,6 +4891,7 @@ model DonationFund {
   createdBy     User                     @relation("DonationFundCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   counters      DonationReceiptCounter[]
   donations     Donation[]
+  postingMaps   AccountsPostingMap[]
   disbursements FundDisbursement[]
   transfersOut  FundTransfer[]           @relation("FundTransferFrom")
   transfersIn   FundTransfer[]           @relation("FundTransferTo")
@@ -5518,6 +5522,9 @@ model AccountsSettings {
   booksStartDate DateTime  @map("books_start_date") @db.Date
   /// On or before this day nothing is entered or voided (set by the OWNER).
   lockDate       DateTime? @map("lock_date") @db.Date
+  /// 3b: every fees and donations money event before this moment has its posting row (the
+  /// posting's own cursor; cleared when the books' start moves).
+  postingCursor  DateTime? @map("posting_cursor") @db.Timestamptz(3)
   updatedById    String?   @map("updated_by_id") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -5571,10 +5578,12 @@ model Account {
   createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant            Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// Composite with the kind: an account's group is of its own kind.
-  group  AccountGroup? @relation(fields: [tenantId, groupId, kind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
-  lines  VoucherLine[]
+  group             AccountGroup?        @relation(fields: [tenantId, groupId, kind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  lines             VoucherLine[]
+  postingMaps       AccountsPostingMap[] @relation("PostingMapAccount")
+  postingPayoutMaps AccountsPostingMap[] @relation("PostingMapPayout")
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -5599,8 +5608,9 @@ model AccountFund {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  lines  VoucherLine[]
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines       VoucherLine[]
+  postingMaps AccountsPostingMap[]
 
   @@unique([tenantId, id])
   @@unique([tenantId], map: "account_funds_one_general", where: raw("is_general"))
@@ -5657,12 +5667,13 @@ model Voucher {
   createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  createdBy  User?         @relation("VoucherCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  voidedBy   User?         @relation("VoucherVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  reverses   Voucher?      @relation("VoucherReverses", fields: [tenantId, reversesId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  reversedBy Voucher[]     @relation("VoucherReverses")
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy  User?            @relation("VoucherCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy   User?            @relation("VoucherVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reverses   Voucher?         @relation("VoucherReverses", fields: [tenantId, reversesId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  reversedBy Voucher[]        @relation("VoucherReverses")
   lines      VoucherLine[]
+  posting    AccountsPosting?
 
   @@unique([tenantId, id])
   @@unique([tenantId, type, year, number])
@@ -5698,4 +5709,86 @@ model VoucherLine {
   @@index([tenantId, accountId])
   @@index([tenantId, fundId])
   @@map("voucher_lines")
+}
+
+/// Build program item 3b (docs/accounts.md → Posting): what became of each fees or donations money
+/// event in the books. One row per source key (`fee-payment:<id>`, `donation-void:<id>`, …):
+/// POSTED with its voucher, SKIPPED (voided before it was posted, or before the books' start),
+/// or HELD with the reason (tried again at every run). Only a HELD row changes (trigger).
+enum PostingStatus {
+  POSTED
+  SKIPPED
+  HELD
+
+  @@map("posting_status")
+}
+
+model AccountsPosting {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
+  sourceKey   String        @map("source_key")
+  /// The day the event belongs to (the voucher's date).
+  eventDay    DateTime      @map("event_day") @db.Date
+  amountPaisa Int           @map("amount_paisa")
+  status      PostingStatus
+  voucherId   String?       @map("voucher_id") @db.Uuid
+  /// Why it is HELD or SKIPPED (null when POSTED).
+  reason      String?
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voucher Voucher? @relation(fields: [tenantId, voucherId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sourceKey])
+  @@unique([tenantId, voucherId])
+  @@index([tenantId, status])
+  @@map("accounts_postings")
+}
+
+/// Where the fees' and donations' money goes in the books (3b). Without a row the default
+/// applies; a donation fund's row is made at its first posting (its own fund in the books, never
+/// changed after).
+enum PostingMapKind {
+  FEE_HEAD
+  FEE_FINES
+  METHOD
+  DONATION_FUND
+
+  @@map("posting_map_kind")
+}
+
+model AccountsPostingMap {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  tenantId        String         @map("tenant_id") @db.Uuid
+  kind            PostingMapKind
+  feeHeadId       String?        @map("fee_head_id") @db.Uuid
+  donationFundId  String?        @map("donation_fund_id") @db.Uuid
+  /// A payment method (fees' and donations' together), METHOD only.
+  method          String?
+  /// The income account (FEE_HEAD, FEE_FINES, DONATION_FUND) or the cash/bank account (METHOD).
+  accountId       String         @map("account_id") @db.Uuid
+  fundId          String?        @map("fund_id") @db.Uuid
+  /// DONATION_FUND: the expense account its disbursements go to.
+  payoutAccountId String?        @map("payout_account_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  feeHead      FeeHead?      @relation(fields: [tenantId, feeHeadId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  donationFund DonationFund? @relation(fields: [tenantId, donationFundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  account      Account       @relation("PostingMapAccount", fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  fund         AccountFund?  @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  payout       Account?      @relation("PostingMapPayout", fields: [tenantId, payoutAccountId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, feeHeadId], map: "accounts_posting_maps_fee_head", where: raw("kind = 'FEE_HEAD'::posting_map_kind"))
+  @@unique([tenantId], map: "accounts_posting_maps_fines", where: raw("kind = 'FEE_FINES'::posting_map_kind"))
+  @@unique([tenantId, method], map: "accounts_posting_maps_method", where: raw("kind = 'METHOD'::posting_map_kind"))
+  @@unique([tenantId, donationFundId], map: "accounts_posting_maps_donation_fund", where: raw("kind = 'DONATION_FUND'::posting_map_kind"))
+  @@unique([tenantId, fundId], map: "accounts_posting_maps_fund_link", where: raw("kind = 'DONATION_FUND'::posting_map_kind"))
+  @@index([tenantId, accountId])
+  @@index([tenantId, payoutAccountId])
+  @@map("accounts_posting_maps")
 }

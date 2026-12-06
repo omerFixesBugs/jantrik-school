@@ -97,6 +97,8 @@ export async function voucher(
     purpose?: 'ORDINARY' | 'OPENING' | 'FUND_TRANSFER';
     number?: number;
     sourceKey?: string;
+    /** 3b: the posted voucher this one reverses. */
+    reversesId?: string;
   } = {},
 ): Promise<string> {
   const date = opts.date ?? '2026-03-01';
@@ -105,11 +107,11 @@ export async function voucher(
   const posted = opts.sourceKey !== undefined;
   const [row] = await tx.$queryRaw<{ id: string }[]>`
     INSERT INTO vouchers (id, tenant_id, type, purpose, year, number, voucher_date, narration,
-                          client_request_id, created_by_id, source_key, updated_at)
+                          client_request_id, created_by_id, source_key, reverses_id, updated_at)
     VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${type}::voucher_type,
             ${opts.purpose ?? 'ORDINARY'}::voucher_purpose, ${year}, ${no}, ${date}::date,
             'পরীক্ষার ভাউচার', gen_random_uuid(), ${posted ? null : s.userId}::uuid,
-            ${opts.sourceKey ?? null}, now())
+            ${opts.sourceKey ?? null}, ${opts.reversesId ?? null}::uuid, now())
     RETURNING id::text`;
   let n = 0;
   for (const l of lines) {
