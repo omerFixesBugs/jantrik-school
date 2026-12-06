@@ -6,6 +6,7 @@ import {
   emptyLessonTotals,
   lessonEvalDateAccess,
   lessonEvalWritableRange,
+  lessonMarkLabelClashes,
   lessonMarkLabelKey,
   lessonMarkTotals,
 } from './lesson-eval.js';
@@ -150,5 +151,43 @@ describe('the Hijri months of a month', () => {
     expect(formatHijriMonthSpan('2026-06', 0, 'bn')).toBe('জিলহজ ১৪৪৭ – মুহাররম ১৪৪৮ হিজরি');
     expect(formatHijriMonthSpan('2030-01', 0, 'en')).toMatch(/AH$/);
     expect(formatHijriMonthSpan('2000-01', 0, 'en')).toBeNull();
+  });
+});
+
+describe('the mark words stay apart', () => {
+  const defaults = Object.fromEntries(
+    Object.entries(LESSON_MARK_LABELS).map(([k, [bn, en]]) => [k, { bn, en }]),
+  );
+
+  it('the default words and short forms are all different', () => {
+    expect(lessonMarkLabelClashes(defaults)).toEqual([]);
+  });
+
+  it('two marks with one word or one short form (spaces, case, Unicode form ignored) clash', () => {
+    expect(
+      lessonMarkLabelClashes({
+        ...defaults,
+        lesson_mark_weak_short: { bn: ' ভা ', en: 'W' },
+      }).sort(),
+    ).toEqual(['lesson_mark_good_short', 'lesson_mark_weak_short']);
+    expect(
+      lessonMarkLabelClashes({
+        ...defaults,
+        lesson_mark_average: { bn: 'মোটামুটি', en: 'good' },
+      }).sort(),
+    ).toEqual(['lesson_mark_average', 'lesson_mark_good']);
+    // মো typed as its two parts (ে + া) is the same short form as মো.
+    expect(
+      lessonMarkLabelClashes({
+        ...defaults,
+        lesson_mark_weak_short: { bn: 'মো', en: 'W' },
+      }).sort(),
+    ).toEqual(['lesson_mark_average_short', 'lesson_mark_weak_short']);
+    // A word may equal another mark's short form: the grid shows short forms only.
+    expect(
+      lessonMarkLabelClashes({ ...defaults, lesson_mark_absent: { bn: 'ভা', en: 'Ab' } }),
+    ).toEqual([]);
+    // Keys not given are not compared.
+    expect(lessonMarkLabelClashes({ lesson_mark_good: { bn: 'ক', en: 'k' } })).toEqual([]);
   });
 });

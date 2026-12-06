@@ -16,6 +16,7 @@ export interface LessonEvalSchool {
   yearStart: string;
   /** Tokens. */
   admin: string;
+  adminUserId: string;
   /** A section teacher (the class teacher) of Mizan A. */
   classTeacher: string;
   /** Mizan A's Urdu teacher only (section_subject_teachers), no section of their own. */
@@ -29,6 +30,7 @@ export interface LessonEvalSchool {
   sectionB: string;
   class1: string;
   mizanClassId: string;
+  yearId: string;
   /** Mizan's kitabs (Sarf has no books; Urdu has two), and a kitab of Class 1. */
   sarf: string;
   urdu: string;
@@ -109,6 +111,7 @@ export async function lessonEvalSchool(
     };
     return {
       mizanClassId: mizan.id,
+      yearId: year.id,
       sectionA: sectionA.id,
       sectionB: sectionB.id,
       class1: class1A.id,
@@ -168,6 +171,7 @@ export async function lessonEvalSchool(
     tenantId,
     yearStart,
     admin: admin.token,
+    adminUserId: admin.userId,
     classTeacher: classTeacher.token,
     urduTeacher: urduTeacher.token,
     otherTeacher: otherTeacher.token,

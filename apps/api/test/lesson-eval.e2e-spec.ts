@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { withTenant } from '@jantrik/db';
+import { withTenant, type TenantTx } from '@jantrik/db';
 import {
   addDays,
+  addMonths,
+  dateToDb,
   type ChildLessonEval,
   type LessonEvalBooksResponse,
   type LessonEvalEntryInput,
@@ -59,6 +61,24 @@ describe('lesson evaluation', () => {
     withTenant(h.prisma, s.tenantId, (tx) =>
       tx.auditLog.findMany({ where: { entityId }, orderBy: { createdAt: 'asc' } }),
     );
+  const sections = async (token: string) =>
+    (await http(h).get('/lesson-eval/sections').set(bearer(token)).expect(200))
+      .body as LessonEvalSectionsResponse;
+  /** The transaction's id as pg_locks shows it (32 bits). */
+  const xidOf = async (tx: TenantTx) =>
+    (await tx.$queryRaw<{ xid: string }[]>`SELECT (txid_current() % 4294967296)::text AS xid`)[0]!
+      .xid;
+  /** Waits until another transaction waits for this one (its insert of the same day). */
+  const waitedOn = (tx: TenantTx, xid: string) =>
+    vi.waitFor(
+      async () => {
+        const [w] = await tx.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_locks
+           WHERE NOT granted AND locktype = 'transactionid' AND transactionid::text = ${xid}`;
+        if (w!.n < 1) throw new Error('nobody waits yet');
+      },
+      { timeout: 15_000, interval: 25 },
+    );
 
   describe('sections and sheets', () => {
     it('a section teacher gets every subject; a subject teacher theirs; an admin all', async () => {
@@ -104,10 +124,11 @@ describe('lesson evaluation', () => {
       expect(admin.writable).toEqual({ from: s.yearStart, to: today });
     });
 
-    it('a subject with books is marked per book; one without books takes none', async () => {
-      const noBook = await sheet(s.classTeacher, { sectionId: s.sectionA, subjectId: s.urdu });
-      expect(noBook.status).toBe(422);
-      expect(noBook.body.code).toBe('BOOK_REQUIRED');
+    it('a subject with books is marked per book: its no-book sheet is read only', async () => {
+      const noBook = (
+        await sheet(s.classTeacher, { sectionId: s.sectionA, subjectId: s.urdu }).expect(200)
+      ).body as LessonEvalSheet;
+      expect(noBook).toMatchObject({ book: null, readOnly: 'BOOK_REQUIRED', writable: null });
       const extra = await sheet(s.classTeacher, {
         sectionId: s.sectionA,
         subjectId: s.sarf,
@@ -122,6 +143,7 @@ describe('lesson evaluation', () => {
         }).expect(200)
       ).body as LessonEvalSheet;
       expect(book.book?.id).toBe(s.urduBooks[1]);
+      expect(book.readOnly).toBeNull();
     });
 
     it("another section's teacher and another subject's teacher get 403", async () => {
@@ -201,7 +223,8 @@ describe('lesson evaluation', () => {
       expect(await rows(s.a[2]!)).toHaveLength(before);
     });
 
-    it('two first saves at once: one is saved, the other is a conflict (never a 500)', async () => {
+    it('two first saves sent together: one row, the other answered 409 (never a 500)', async () => {
+      // Whichever path the second takes (the row lock, or the insert): the outcome only.
       const date = addDays(today, -4);
       const results = await Promise.all([
         put(s.classTeacher, entry({ date, studentId: s.a[2]! })),
@@ -210,6 +233,66 @@ describe('lesson evaluation', () => {
       expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
       const live = (await rows(s.a[2]!)).filter((r) => r.evalDate.toISOString().startsWith(date));
       expect(live).toHaveLength(1);
+    });
+
+    // A first save whose day another transaction is inserting (not committed, so the row lock
+    // finds nothing): its insert waits for that transaction, then ON CONFLICT DO NOTHING keeps
+    // the request's transaction usable and it answers from the row the other one saved.
+    const insertMeanwhile = async (
+      date: string,
+      lastSubmissionId: string,
+      body: LessonEvalEntryInput,
+    ) => {
+      let answer: Promise<{ status: number; body: Record<string, unknown> }> | undefined;
+      await withTenant(
+        h.prisma,
+        s.tenantId,
+        async (tx) => {
+          const xid = await xidOf(tx);
+          await tx.lessonEvaluation.create({
+            data: {
+              tenantId: s.tenantId,
+              studentId: s.a[1]!,
+              sectionId: s.sectionA,
+              classLevelId: s.mizanClassId,
+              subjectId: s.sarf,
+              evalDate: dateToDb(date),
+              mark: 'WEAK',
+              lastSubmissionId,
+              updatedById: s.adminUserId,
+            },
+          });
+          answer = put(s.classTeacher, body).then((r) => r);
+          await waitedOn(tx, xid);
+        },
+        { timeout: 30_000 },
+      );
+      return answer!;
+    };
+
+    it('a first save meeting an insert of the same day waits for it, then answers 409 with it', async () => {
+      const date = addDays(today, -5);
+      const res = await insertMeanwhile(
+        date,
+        randomUUID(),
+        entry({ date, studentId: s.a[1]!, mark: 'GOOD' }),
+      );
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ code: 'VERSION_CONFLICT', entry: { mark: 'WEAK' } });
+      const live = (await rows(s.a[1]!)).filter((r) => r.evalDate.toISOString().startsWith(date));
+      expect(live.map((r) => r.mark)).toEqual(['WEAK']);
+    });
+
+    it('a retry meeting its own first copy being inserted is answered from that row', async () => {
+      const date = addDays(today, -6);
+      const submissionId = randomUUID();
+      const res = await insertMeanwhile(
+        date,
+        submissionId,
+        entry({ date, studentId: s.a[1]!, mark: 'WEAK', submissionId }),
+      );
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ replayed: true, entry: { mark: 'WEAK', submissionId } });
     });
   });
 
@@ -264,12 +347,13 @@ describe('lesson evaluation', () => {
           bookId: s.urduBooks[1]!,
         }).expect(200)
       ).body as LessonEvalSheet;
-      expect(view.writable).toBeNull();
-      // The pickers offer active books only.
-      const sections = (
-        await http(h).get('/lesson-eval/sections').set(bearer(s.urduTeacher)).expect(200)
-      ).body as LessonEvalSectionsResponse;
-      expect(sections.sections[0]!.subjects[0]!.books.map((b) => b.id)).toEqual([s.urduBooks[0]]);
+      expect(view).toMatchObject({ writable: null, readOnly: 'BOOK_INACTIVE' });
+      // The pickers get every book with its state (they offer the active ones).
+      const mine = await sections(s.urduTeacher);
+      expect(mine.sections[0]!.subjects[0]!.books.map((b) => [b.id, b.isActive])).toEqual([
+        [s.urduBooks[0], true],
+        [s.urduBooks[1], false],
+      ]);
     });
 
     it('OWNER/ADMIN add and edit books (unique per subject, audited); teachers may not', async () => {
@@ -351,6 +435,263 @@ describe('lesson evaluation', () => {
         .get(`/me/children/${s.a[0]}/lesson-eval`)
         .set(bearer(s.classTeacher))
         .expect(403);
+    });
+  });
+
+  describe('the roster and the sections', () => {
+    let groupSubject: string;
+    let optional: string;
+    let leaver: string;
+    const lastMonth = () => addMonths(month, -1);
+
+    beforeAll(async () => {
+      await withTenant(h.prisma, s.tenantId, async (tx) => {
+        const group = await tx.studyGroup.create({
+          data: { tenantId: s.tenantId, code: 'LE_GROUP', nameBn: 'বিভাগ', nameEn: 'Group' },
+        });
+        const subject = (code: string, extra: { studyGroupId?: string; isOptional?: boolean }) =>
+          tx.subject.create({
+            data: {
+              tenantId: s.tenantId,
+              classLevelId: s.mizanClassId,
+              code,
+              nameBn: code,
+              nameEn: code,
+              ...extra,
+            },
+          });
+        groupSubject = (await subject('LE_GROUP_KITAB', { studyGroupId: group.id })).id;
+        optional = (await subject('LE_OPTIONAL', { isOptional: true })).id;
+        // A's roll 2 is in the group; roll 3 chose the optional subject.
+        await tx.enrolment.updateMany({
+          where: { studentId: s.a[1]!, academicYearId: s.yearId },
+          data: { studyGroupId: group.id },
+        });
+        await tx.studentSubjectChoice.create({
+          data: {
+            tenantId: s.tenantId,
+            academicYearId: s.yearId,
+            studentId: s.a[2]!,
+            subjectId: optional,
+            kind: 'OPTIONAL',
+          },
+        });
+        // Roll 4 left A on the 15th of last month.
+        const st = await tx.student.create({
+          data: {
+            tenantId: s.tenantId,
+            studentCode: `L-${randomUUID().slice(0, 8)}`,
+            nameEn: 'Leaver',
+            status: 'TRANSFERRED',
+            leftOn: dateToDb(`${lastMonth()}-15`),
+          },
+        });
+        await tx.enrolment.create({
+          data: {
+            tenantId: s.tenantId,
+            studentId: st.id,
+            academicYearId: s.yearId,
+            classLevelId: s.mizanClassId,
+            sectionId: s.sectionA,
+            roll: 4,
+          },
+        });
+        leaver = st.id;
+      });
+    });
+
+    const roster = async (q: Record<string, string>) =>
+      (
+        (await sheet(s.admin, { sectionId: s.sectionA, ...q }).expect(200)).body as LessonEvalSheet
+      ).students.map((x) => x.id);
+
+    it("a study group's subject has its group's students; an optional one those who chose it", async () => {
+      expect(await roster({ subjectId: groupSubject })).toEqual([s.a[1]]);
+      expect(await roster({ subjectId: optional })).toEqual([s.a[2]]);
+      const into = (subjectId: string, studentId: string) =>
+        put(s.admin, entry({ subjectId, studentId }));
+      expect((await into(groupSubject, s.a[0]!)).body.code).toBe('NOT_IN_SECTION');
+      expect((await into(groupSubject, s.a[1]!)).status).toBe(200);
+      expect((await into(optional, s.a[1]!)).body.code).toBe('NOT_IN_SECTION');
+      expect((await into(optional, s.a[2]!)).status).toBe(200);
+    });
+
+    it('a student who left is on the months they were on the register, marked until they left', async () => {
+      expect(await roster({ subjectId: s.sarf })).not.toContain(leaver);
+      expect(await roster({ subjectId: s.sarf, month: lastMonth() })).toEqual([
+        s.a[0],
+        s.a[1],
+        s.a[2],
+        leaver,
+      ]);
+      const mark = (date: string) => put(s.admin, entry({ studentId: leaver, date }));
+      expect((await mark(today)).body.code).toBe('NOT_IN_SECTION');
+      expect((await mark(`${lastMonth()}-16`)).body.code).toBe('NOT_IN_SECTION');
+      // The day they left is their last day on the register.
+      expect((await mark(`${lastMonth()}-15`)).status).toBe(200);
+    });
+
+    it("another year's section is refused (422); a deactivated one is read only", async () => {
+      const ids = await withTenant(h.prisma, s.tenantId, async (tx) => {
+        const old = await tx.academicYear.create({
+          data: {
+            tenantId: s.tenantId,
+            name: 'Last year',
+            startDate: dateToDb(`${addMonths(s.yearStart.slice(0, 7), -12)}-01`),
+            endDate: dateToDb(addDays(s.yearStart, -1)),
+            isCurrent: false,
+          },
+        });
+        const section = (academicYearId: string, name: string, isActive = true) =>
+          tx.section.create({
+            data: {
+              tenantId: s.tenantId,
+              academicYearId,
+              classLevelId: s.mizanClassId,
+              name,
+              isActive,
+            },
+          });
+        const oldSection = await section(old.id, 'ক');
+        const closed = await section(s.yearId, 'গ', false);
+        const st = await tx.student.create({
+          data: {
+            tenantId: s.tenantId,
+            studentCode: `L-${randomUUID().slice(0, 8)}`,
+            nameEn: 'Closed',
+          },
+        });
+        await tx.enrolment.create({
+          data: {
+            tenantId: s.tenantId,
+            studentId: st.id,
+            academicYearId: s.yearId,
+            classLevelId: s.mizanClassId,
+            sectionId: closed.id,
+            roll: 1,
+          },
+        });
+        return { oldSection: oldSection.id, closed: closed.id, student: st.id };
+      });
+      const old = await sheet(s.admin, { sectionId: ids.oldSection, subjectId: s.sarf });
+      expect([old.status, old.body.code]).toEqual([422, 'SECTION_NOT_CURRENT']);
+      const oldPut = await put(s.admin, entry({ sectionId: ids.oldSection }));
+      expect([oldPut.status, oldPut.body.code]).toEqual([422, 'SECTION_NOT_CURRENT']);
+
+      const closed = (
+        await sheet(s.admin, { sectionId: ids.closed, subjectId: s.sarf }).expect(200)
+      ).body as LessonEvalSheet;
+      expect(closed).toMatchObject({ readOnly: 'SECTION_INACTIVE', writable: null });
+      expect(closed.students.map((x) => x.id)).toEqual([ids.student]);
+      const closedPut = await put(
+        s.admin,
+        entry({ sectionId: ids.closed, studentId: ids.student }),
+      );
+      expect([closedPut.status, closedPut.body.code]).toEqual([422, 'SECTION_INACTIVE']);
+      const listed = (await sections(s.admin)).sections.map((x) => x.section.id);
+      expect(listed).not.toContain(ids.closed);
+      expect(listed).not.toContain(ids.oldSection);
+    });
+  });
+
+  describe('marks given before a subject had books; another institute', () => {
+    let t: LessonEvalSchool;
+    beforeAll(async () => {
+      t = await lessonEvalSchool(h);
+    });
+    const tEntry = (over: Partial<LessonEvalEntryInput> = {}) =>
+      entry({ sectionId: t.sectionA, subjectId: t.sarf, studentId: t.a[0]!, ...over });
+    const picked = async (token: string, sectionId: string, subjectId: string) =>
+      (await sections(token)).sections
+        .find((x) => x.section.id === sectionId)!
+        .subjects.find((x) => x.id === subjectId)!;
+
+    it('stay readable and printable (read only), offered as "no book (earlier)"', async () => {
+      await put(t.classTeacher, tEntry()).expect(200);
+      expect((await picked(t.admin, t.sectionA, t.sarf)).unbookedMarks).toBe(false);
+      const book = (
+        await http(h)
+          .post('/lesson-eval/books')
+          .set(bearer(t.admin))
+          .send({ subjectId: t.sarf, nameBn: 'মীযানুস সরফ' })
+          .expect(201)
+      ).body as { id: string };
+
+      const earlier = (
+        await sheet(t.classTeacher, { sectionId: t.sectionA, subjectId: t.sarf }).expect(200)
+      ).body as LessonEvalSheet;
+      expect(earlier).toMatchObject({ book: null, readOnly: 'BOOK_REQUIRED', writable: null });
+      expect(earlier.entries.map((e) => [e.studentId, e.mark])).toEqual([[t.a[0], 'GOOD']]);
+      expect(earlier.yearTotals[t.a[0]!]).toMatchObject({ GOOD: 1, marked: 1 });
+      // Saving without a book is refused now (only saving).
+      const again = await put(t.classTeacher, tEntry({ mark: 'WEAK', baseVersion: 1 }));
+      expect([again.status, again.body.code]).toEqual([422, 'BOOK_REQUIRED']);
+
+      expect((await picked(t.classTeacher, t.sectionA, t.sarf)).unbookedMarks).toBe(true);
+      expect((await picked(t.admin, t.sectionB, t.sarf)).unbookedMarks).toBe(false);
+      expect((await picked(t.admin, t.sectionA, t.urdu)).unbookedMarks).toBe(false);
+      const own = (
+        await sheet(t.classTeacher, {
+          sectionId: t.sectionA,
+          subjectId: t.sarf,
+          bookId: book.id,
+        }).expect(200)
+      ).body as LessonEvalSheet;
+      expect(own).toMatchObject({ readOnly: null, entries: [] });
+
+      // Its only book deactivated, the subject is marked as a whole again.
+      await http(h)
+        .patch(`/lesson-eval/books/${book.id}`)
+        .set(bearer(t.admin))
+        .send({ isActive: false })
+        .expect(200);
+      const whole = (
+        await sheet(t.classTeacher, { sectionId: t.sectionA, subjectId: t.sarf }).expect(200)
+      ).body as LessonEvalSheet;
+      expect(whole.readOnly).toBeNull();
+      expect(whole.writable).not.toBeNull();
+      expect((await picked(t.classTeacher, t.sectionA, t.sarf)).unbookedMarks).toBe(false);
+    });
+
+    it("another institute's section, subject and book are 404; its student is not in the section", async () => {
+      const before = (await rows(s.a[0]!)).length;
+      expect((await sheet(t.admin, { sectionId: s.sectionA, subjectId: s.sarf })).status).toBe(404);
+      expect((await put(t.admin, entry({ sectionId: s.sectionA }))).status).toBe(404);
+      const student = await put(t.admin, tEntry({ studentId: s.a[0]! }));
+      expect([student.status, student.body.code]).toEqual([422, 'NOT_IN_SECTION']);
+      expect((await put(t.admin, tEntry({ subjectId: s.sarf }))).status).toBe(404);
+      const book = await put(t.admin, tEntry({ subjectId: t.urdu, bookId: s.urduBooks[0]! }));
+      expect(book.status).toBe(404);
+      await http(h)
+        .patch(`/lesson-eval/books/${s.urduBooks[0]}`)
+        .set(bearer(t.admin))
+        .send({ isActive: false })
+        .expect(404);
+      await http(h).get(`/me/children/${s.a[0]}/lesson-eval`).set(bearer(t.guardian)).expect(404);
+      expect(await rows(s.a[0]!)).toHaveLength(before);
+    });
+  });
+
+  describe('the mark words', () => {
+    const labels = (body: { key: string; bn: string; en: string }[]) =>
+      http(h).put('/setup/labels').set(bearer(s.admin)).send({ labels: body });
+
+    it('each mark keeps its own word and short form (422); a short form has at most 4 letters', async () => {
+      const same = await labels([{ key: 'lesson_mark_weak_short', bn: 'ভা', en: 'W' }]);
+      expect(same.status).toBe(422);
+      expect(same.body.code).toBe('LABELS_NOT_DISTINCT');
+      expect([...same.body.keys].sort()).toEqual([
+        'lesson_mark_good_short',
+        'lesson_mark_weak_short',
+      ]);
+      const word = await labels([{ key: 'lesson_mark_absent', bn: 'অনুপস্থিত', en: 'weak' }]);
+      expect(word.body.code).toBe('LABELS_NOT_DISTINCT');
+      await labels([{ key: 'lesson_mark_good_short', bn: 'ভালো১', en: 'G' }]).expect(400);
+      // Changed together, the words in force stay apart: saved.
+      await labels([
+        { key: 'lesson_mark_good_short', bn: 'ভ', en: 'G' },
+        { key: 'lesson_mark_weak_short', bn: 'ভা', en: 'W' },
+      ]).expect(200);
     });
   });
 

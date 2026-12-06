@@ -38,6 +38,36 @@ export const LESSON_MARK_LABELS = {
   lesson_mark_absent_short: ['অ', 'Ab'],
 } as const satisfies Partial<Record<LabelKey, readonly [bn: string, en: string]>>;
 
+/** A word as two marks would be told apart by it: Unicode form, spaces and case ignored. */
+const sameWord = (s: string) => s.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
+
+/**
+ * The mark words, and the short forms, that equal another mark's in the same language: each mark
+ * keeps a word of its own, so colour is never the only difference (DL-3). `values` holds the
+ * words in force (the saved ones with the changes over them); a key it lacks is not compared.
+ */
+export function lessonMarkLabelClashes(
+  values: Partial<Record<LabelKey, { bn: string; en: string }>>,
+): LabelKey[] {
+  const out = new Set<LabelKey>();
+  for (const short of [false, true]) {
+    for (const lang of ['bn', 'en'] as const) {
+      const seen = new Map<string, LabelKey>();
+      for (const mark of LESSON_MARKS) {
+        const key = lessonMarkLabelKey(mark, short);
+        const word = values[key]?.[lang];
+        if (word === undefined || sameWord(word) === '') continue;
+        const other = seen.get(sameWord(word));
+        if (other) {
+          out.add(other);
+          out.add(key);
+        } else seen.set(sameWord(word), key);
+      }
+    }
+  }
+  return [...out];
+}
+
 export interface LessonMarkTotals {
   GOOD: number;
   AVERAGE: number;
@@ -119,15 +149,36 @@ export interface LessonEvalSubject {
   nameEn: string;
   nameAr: string | null;
   isActive: boolean;
-  /** Active books only in the pickers; every book on the setup screen. */
+  /** Every book, inactive ones too: the pickers offer the active ones (an inactive one by link). */
   books: LessonEvalBook[];
 }
 
-/** GET /lesson-eval/sections: the current year's sections the caller marks, with their subjects. */
+/** A subject in the sheet's pickers. */
+export interface LessonEvalPickerSubject extends LessonEvalSubject {
+  /**
+   * The section has marks of this subject given before it had books ("no book"): while it has
+   * active books they are read only, and the pickers offer them as "no book (earlier)".
+   */
+  unbookedMarks: boolean;
+}
+
+/**
+ * GET /lesson-eval/sections: the current year's active sections the caller marks, with their
+ * subjects (inactive ones too: the pickers offer the active ones, an inactive one by link).
+ */
 export interface LessonEvalSectionsResponse {
   today: IsoDate;
-  sections: { section: SectionRef; subjects: LessonEvalSubject[] }[];
+  sections: { section: SectionRef; subjects: LessonEvalPickerSubject[] }[];
 }
+
+/** Why a sheet is read only (null: it is not; `writable` still holds the days one may mark). */
+export type LessonEvalReadOnly =
+  /** The section is deactivated. */
+  | 'SECTION_INACTIVE'
+  | 'SUBJECT_INACTIVE'
+  | 'BOOK_INACTIVE'
+  /** Marks given before the subject had books: it is marked per book now. */
+  | 'BOOK_REQUIRED';
 
 export interface LessonEvalStudent {
   id: string;
@@ -158,8 +209,9 @@ export interface LessonEvalSheet {
   subject: Omit<LessonEvalSubject, 'books'>;
   book: LessonEvalBook | null;
   year: { start: IsoDate; end: IsoDate };
-  /** The days this person may mark (null: none); also false when the subject or book is inactive. */
+  /** The days this person may mark (null: none, always so when the sheet is read only). */
   writable: { from: IsoDate; to: IsoDate } | null;
+  readOnly: LessonEvalReadOnly | null;
   students: LessonEvalStudent[];
   /** The month's rows, cleared ones included (their version matters). */
   entries: LessonEvalEntryView[];

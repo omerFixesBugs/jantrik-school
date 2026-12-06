@@ -4,6 +4,7 @@ import {
   LESSON_MARK_LABELS,
   dateFromDb,
   dateToDb,
+  lessonMarkLabelClashes,
   type IsoDate,
   type LabelKey,
   type SetupAcademicYear,
@@ -953,6 +954,18 @@ export class SetupService {
   async updateLabels(labels: { key: LabelKey; bn: string; en: string }[]): Promise<SetupLabel[]> {
     const tx = this.db.tx;
     const before = await this.listLabels();
+    // Each lesson mark keeps a word and a short form of its own, compared with the words in
+    // force (build program item 2, DL-3): colour is never the only difference.
+    if (labels.some((l) => l.key.startsWith('lesson_mark_'))) {
+      const words = Object.fromEntries(before.map((b) => [b.key, { bn: b.bn, en: b.en }]));
+      for (const l of labels) words[l.key] = { bn: l.bn, en: l.en };
+      const clashes = lessonMarkLabelClashes(words);
+      if (clashes.length > 0) {
+        throw apiError(422, 'LABELS_NOT_DISTINCT', 'Each lesson mark needs its own word', {
+          keys: clashes,
+        });
+      }
+    }
     for (const l of labels) {
       await tx.tenantLabel.upsert({
         where: { tenantId_key: { tenantId: this.tenantId, key: l.key } },

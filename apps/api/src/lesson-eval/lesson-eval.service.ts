@@ -15,10 +15,11 @@ import {
   type LessonEvalBook,
   type LessonEvalEntryResponse,
   type LessonEvalEntryView,
+  type LessonEvalPickerSubject,
+  type LessonEvalReadOnly,
   type LessonEvalSectionsResponse,
   type LessonEvalSheet,
   type LessonEvalStudent,
-  type LessonEvalSubject,
   type LessonMark,
   type LessonMarkTotals,
   type SectionRef,
@@ -57,7 +58,7 @@ interface Caller {
 
 /** A section, subject and book checked for one person: what a sheet and a save work on. */
 interface Sheet {
-  section: SectionRef & { academicYearId: string; classLevelId: string };
+  section: SectionRef & { academicYearId: string; classLevelId: string; isActive: boolean };
   year: { start: IsoDate; end: IsoDate };
   subject: {
     id: string;
@@ -69,11 +70,18 @@ interface Sheet {
     isOptional: boolean;
   };
   book: SubjectBook | null;
+  /**
+   * Why nothing may be saved on it (null: it is open): the section, subject or book is
+   * deactivated, or no book was named while the subject has active books (BOOK_REQUIRED: the
+   * marks given before it had books stay readable).
+   */
+  readOnly: LessonEvalReadOnly | null;
 }
 
 const sectionSelect = {
   id: true,
   name: true,
+  isActive: true,
   academicYearId: true,
   classLevelId: true,
   classLevel: { select: { id: true, nameBn: true, nameEn: true } },
@@ -137,29 +145,53 @@ export class LessonEvalService {
         nameEn: true,
         nameAr: true,
         isActive: true,
-        books: { where: { isActive: true }, orderBy: [...bookOrder] },
+        books: { orderBy: [...bookOrder] },
       },
     });
+    const visible = sections.map((x) => {
+      const all = caller.isAdmin || x.teachers.length > 0;
+      const assigned = new Set(x.subjectTeachers.map((t) => t.subjectId));
+      return {
+        section: x,
+        subjects: subjects.filter(
+          (sub) => sub.classLevelId === x.classLevelId && (all || assigned.has(sub.id)),
+        ),
+      };
+    });
+    // Marks given before a subject had books, per section (only subjects with active books ask).
+    const pairs = visible.flatMap((v) =>
+      v.subjects
+        .filter((sub) => sub.books.some((b) => b.isActive))
+        .map((sub) => [v.section.id, sub.id] as const),
+    );
+    const unbooked = new Set(
+      pairs.length === 0
+        ? []
+        : (
+            await tx.$queryRaw<{ sectionId: string; subjectId: string }[]>`
+              SELECT p.section_id::text AS "sectionId", p.subject_id::text AS "subjectId"
+                FROM unnest(${pairs.map((p) => p[0])}::uuid[], ${pairs.map((p) => p[1])}::uuid[])
+                     AS p(section_id, subject_id)
+               WHERE EXISTS (
+                 SELECT 1 FROM lesson_evaluations e
+                  WHERE e.section_id = p.section_id AND e.subject_id = p.subject_id
+                    AND e.book_id IS NULL)`
+          ).map((r) => `${r.sectionId}:${r.subjectId}`),
+    );
     return {
       today,
-      sections: sections.map((x) => {
-        const all = caller.isAdmin || x.teachers.length > 0;
-        const assigned = new Set(x.subjectTeachers.map((t) => t.subjectId));
-        return {
-          section: refOf(x),
-          subjects: subjects
-            .filter((sub) => sub.classLevelId === x.classLevelId && sub.isActive)
-            .filter((sub) => all || assigned.has(sub.id))
-            .map((sub): LessonEvalSubject => ({
-              id: sub.id,
-              nameBn: sub.nameBn,
-              nameEn: sub.nameEn,
-              nameAr: sub.nameAr,
-              isActive: sub.isActive,
-              books: sub.books.map(bookView),
-            })),
-        };
-      }),
+      sections: visible.map((v) => ({
+        section: refOf(v.section),
+        subjects: v.subjects.map((sub): LessonEvalPickerSubject => ({
+          id: sub.id,
+          nameBn: sub.nameBn,
+          nameEn: sub.nameEn,
+          nameAr: sub.nameAr,
+          isActive: sub.isActive,
+          books: sub.books.map(bookView),
+          unbookedMarks: unbooked.has(`${v.section.id}:${sub.id}`),
+        })),
+      })),
     };
   }
 
@@ -206,7 +238,6 @@ export class LessonEvalService {
     const profile = await tx.instituteProfile.findFirst({
       select: { nameBn: true, nameEn: true, headTitleBn: true, headTitleEn: true },
     });
-    const open = sheet.subject.isActive && (sheet.book?.isActive ?? true);
     return {
       today,
       month: q.month,
@@ -221,9 +252,10 @@ export class LessonEvalService {
       },
       book: sheet.book ? bookView(sheet.book) : null,
       year: sheet.year,
-      writable: open
-        ? lessonEvalWritableRange({ today, year: sheet.year, isAdmin: caller.isAdmin })
-        : null,
+      writable: sheet.readOnly
+        ? null
+        : lessonEvalWritableRange({ today, year: sheet.year, isAdmin: caller.isAdmin }),
+      readOnly: sheet.readOnly,
       students,
       entries: await this.views(entries),
       yearTotals: Object.fromEntries(
@@ -254,12 +286,7 @@ export class LessonEvalService {
     const today = await this.today();
     const caller = await this.caller();
     const sheet = await this.load(input.sectionId, input.subjectId, input.bookId, caller);
-    if (!sheet.subject.isActive) {
-      throw apiError(422, 'SUBJECT_INACTIVE', 'This subject is deactivated');
-    }
-    if (sheet.book && !sheet.book.isActive) {
-      throw apiError(422, 'BOOK_INACTIVE', 'This book is deactivated');
-    }
+    if (sheet.readOnly) throw apiError(422, sheet.readOnly, READ_ONLY_MESSAGES[sheet.readOnly]);
     const access = lessonEvalDateAccess(input.date, {
       today,
       year: sheet.year,
@@ -501,8 +528,10 @@ export class LessonEvalService {
   }
 
   /**
-   * A current-year section, a subject of its class, the book rule (a book exactly when the
-   * subject has active books; a book of that subject), and the person's assignment.
+   * A current-year section, a subject of its class, a book of that subject (or none), and the
+   * person's assignment; whether it is open for saving (`readOnly`): a deactivated section,
+   * subject or book is not, nor "no book" while the subject has active books (BOOK_REQUIRED, on
+   * saves only: the marks given before it had books are still read and printed).
    */
   private async load(
     sectionId: string,
@@ -534,17 +563,31 @@ export class LessonEvalService {
     if (!subject) throw new NotFoundException('Subject not found');
     await this.assertAssigned(section.id, subject.id, caller);
     let book: SubjectBook | null = null;
+    let bookRequired = false;
     if (bookId) {
       book = await tx.subjectBook.findFirst({ where: { id: bookId, subjectId: subject.id } });
       if (!book) throw new NotFoundException('Book not found');
-    } else if (await tx.subjectBook.findFirst({ where: { subjectId, isActive: true } })) {
-      throw apiError(422, 'BOOK_REQUIRED', 'This subject is marked per book');
+    } else {
+      bookRequired = !!(await tx.subjectBook.findFirst({
+        where: { subjectId: subject.id, isActive: true },
+        select: { id: true },
+      }));
     }
+    const readOnly: LessonEvalReadOnly | null = !section.isActive
+      ? 'SECTION_INACTIVE'
+      : !subject.isActive
+        ? 'SUBJECT_INACTIVE'
+        : book && !book.isActive
+          ? 'BOOK_INACTIVE'
+          : bookRequired
+            ? 'BOOK_REQUIRED'
+            : null;
     return {
       section: {
         ...refOf(section),
         academicYearId: section.academicYearId,
         classLevelId: section.classLevelId,
+        isActive: section.isActive,
       },
       year: {
         start: dateFromDb(section.academicYear.startDate),
@@ -552,6 +595,7 @@ export class LessonEvalService {
       },
       subject,
       book,
+      readOnly,
     };
   }
 
@@ -614,6 +658,13 @@ export class LessonEvalService {
     }));
   }
 }
+
+const READ_ONLY_MESSAGES: Record<LessonEvalReadOnly, string> = {
+  SECTION_INACTIVE: 'This section is deactivated',
+  SUBJECT_INACTIVE: 'This subject is deactivated',
+  BOOK_INACTIVE: 'This book is deactivated',
+  BOOK_REQUIRED: 'This subject is marked per book',
+};
 
 const sumTotals = (all: LessonMarkTotals[]): LessonMarkTotals => {
   const t = emptyLessonTotals();
