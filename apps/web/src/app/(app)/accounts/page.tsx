@@ -143,7 +143,7 @@ function Overview() {
         <h3 id="accounts-month" className="font-semibold">
           {t('month')}
         </h3>
-        <dl className="grid grid-cols-3 gap-(--gap)">
+        <dl className="grid gap-(--gap) sm:grid-cols-3">
           {(
             [
               ['income', o.month.incomePaisa],
@@ -151,7 +151,7 @@ function Overview() {
               ['surplus', o.month.incomePaisa - o.month.expensePaisa],
             ] as const
           ).map(([key, value]) => (
-            <div key={key} className="bg-card rounded-card border p-3">
+            <div key={key} className="bg-card rounded-card min-w-0 border p-3">
               <dt className="text-muted-foreground text-sm">{t(key)}</dt>
               <dd className="text-lg font-semibold">
                 <Money paisa={value} />
