@@ -163,9 +163,11 @@ test.describe('Caddy in front (the proxy run)', () => {
     const platformPage = await probe(APP, 'GET', '/platform/login');
     expect(platformPage.status).toBe(302);
     expect(platformPage.headers['location']).toBe(`https://${PLATFORM}/platform/login`);
+    expect(platformPage.headers['strict-transport-security']).toBe('max-age=31536000');
     const loginPage = await probe(APP, 'GET', '/login');
     expect(loginPage.status).toBe(200);
     expect(loginPage.headers['content-type']).toMatch(/^text\/html/);
+    expect(loginPage.headers['strict-transport-security']).toBe('max-age=31536000');
   });
 
   test('platform.: its pages and its API, nothing else', async () => {
@@ -205,6 +207,7 @@ test.describe('Caddy in front (the proxy run)', () => {
     const root = await probe(PLATFORM, 'GET', '/');
     expect(root.status).toBe(302);
     expect(root.headers['location']).toBe('/platform');
+    expect(root.headers['strict-transport-security']).toBe('max-age=31536000');
   });
 
   test('the web server has no /api: only Caddy sends it to the API', async () => {
