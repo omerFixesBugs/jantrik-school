@@ -37,6 +37,10 @@ export const DEMO = {
   // 1, OTP only), madrasa pack 1b: only hifz.spec signs in as them.
   madrasaUstad: '01331000002',
   anasGuardian: '01831000111',
+  // The madrasa's Urdu kitab teacher of মীযান ক (a subject teacher) and the guardian of Abdullah
+  // (মীযান ক, roll 1, OTP only), build program item 2: only lesson-eval.spec signs in as them.
+  lessonEvalTeacher: '01331000004',
+  lessonEvalGuardian: '01831000101',
   // The demo Aliya madrasa's owner (Aliya madrasa support): only aliya.spec signs in as them.
   aliyaOwner: '01341000001',
   // Platform admin (Jantrik staff, /platform): password + authenticator app; enrols on first login.

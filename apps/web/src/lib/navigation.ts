@@ -3,6 +3,7 @@ import {
   BedDoubleIcon,
   BookMarkedIcon,
   BookOpenCheckIcon,
+  ClipboardCheckIcon,
   ClipboardPenLineIcon,
   CalendarCheckIcon,
   HandHeartIcon,
@@ -29,6 +30,7 @@ export type NavKey =
   | 'boarding'
   | 'exams'
   | 'hifz'
+  | 'lessonEval'
   | 'documents'
   | 'setup'
   | 'staff';
@@ -159,6 +161,16 @@ export const NAV_ITEMS: NavItem[] = [
     icon: BookMarkedIcon,
     group: 'academic',
     module: 'HIFZ',
+    roles: STAFF,
+  },
+  {
+    // Daily lesson evaluation (build program item 2): a section's and its subjects' teachers,
+    // OWNER/ADMIN; module LESSON_EVAL.
+    key: 'lessonEval',
+    href: '/lesson-eval',
+    icon: ClipboardCheckIcon,
+    group: 'academic',
+    module: 'LESSON_EVAL',
     roles: STAFF,
   },
   {

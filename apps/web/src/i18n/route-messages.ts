@@ -61,6 +61,8 @@ export const ROUTE_MESSAGES = {
     'hifz.common',
     'hifz.dashboard',
     'hifz.guardian',
+    'lessonEval.common',
+    'lessonEval.guardian',
     'notices.board',
     'notices.broadcasts.dashboard',
     'reports',
@@ -137,11 +139,16 @@ export const ROUTE_MESSAGES = {
     'hifz.common',
     'hifz.guardian',
     'hifz.report',
+    'lessonEval.common',
+    'lessonEval.guardian',
     'setup',
   ],
 
   /** The Hifz tracker (madrasa pack 1b): the ustad's day, a student's paras, the overview. */
   hifz: ['hifz', 'setup'],
+
+  /** Daily lesson evaluation (build program item 2): the sheet and its print. */
+  lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],
 
   /**
    * Donations (madrasa pack 2a): funds, receipts, statements, the closing; the fee screens' money
@@ -173,6 +180,8 @@ export const ROUTE_MESSAGES = {
   account: ['account'],
 
   setup: ['appearance', 'calendarSettings', 'instituteExport', 'setup'],
+  /** A subject's books for lesson evaluation (build program item 2). */
+  setupBooks: ['lessonEval.books', 'lessonEval.common'],
   /** The new-year wizard and a promotion run (P5). */
   newYear: ['promotion'],
   setupWelcome: ['attendanceSettings', 'dashboard', 'onboarding', 'staff'],

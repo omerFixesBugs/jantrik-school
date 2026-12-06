@@ -1,7 +1,14 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { LABEL_KEYS, type LabelKey, type SetupLabel } from '@jantrik/shared';
+import {
+  LABEL_KEYS,
+  LABEL_KEY_MODULES,
+  LABEL_SHORT_MAX,
+  labelKeyProblem,
+  type LabelKey,
+  type SetupLabel,
+} from '@jantrik/shared';
 import { RotateCcwIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -12,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { labelInText, useErrorMessage } from '@/lib/hooks';
+import { labelInText, useErrorMessage, useMeContext } from '@/lib/hooks';
 
 type Values = Record<LabelKey, { bn: string; en: string }>;
 
@@ -39,6 +46,12 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
   const t = useTranslations('setup');
   const { client } = useAuth();
   const queryClient = useQueryClient();
+  const { data: context } = useMeContext();
+  // A module's words (lesson evaluation's marks and book) only while the institute runs it.
+  const shown = initial.filter((l) => {
+    const onlyWith = LABEL_KEY_MODULES[l.key];
+    return !onlyWith || (context?.modules.includes(onlyWith) ?? false);
+  });
   const [values, setValues] = useState<Values>(
     () => Object.fromEntries(initial.map((l) => [l.key, { bn: l.bn, en: l.en }])) as Values,
   );
@@ -47,7 +60,11 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
   const changed = initial.filter(
     (l) => values[l.key].bn.trim() !== l.bn || values[l.key].en.trim() !== l.en,
   );
-  const invalid = LABEL_KEYS.some((k) => !values[k].bn.trim() || !values[k].en.trim());
+  const missing = LABEL_KEYS.some((k) => !values[k].bn.trim() || !values[k].en.trim());
+  const tooLong = LABEL_KEYS.some(
+    (k) => labelKeyProblem(k, values[k].bn) !== null || labelKeyProblem(k, values[k].en) !== null,
+  );
+  const invalid = missing || tooLong;
   const save = useSetupMutation(
     () =>
       client.api('/setup/labels', {
@@ -80,7 +97,9 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
     >
       <SectionCard id="setup-labels" title={t('tabLabels')} hint={t('labelsHint')}>
         <ul className="flex flex-col divide-y rounded-lg border">
-          {initial.map((l) => {
+          {shown.map((l) => {
+            const short = l.key.endsWith('_short');
+            const maxLength = short ? LABEL_SHORT_MAX : 40;
             const isDefault = values[l.key].bn === l.defaultBn && values[l.key].en === l.defaultEn;
             return (
               <li
@@ -111,7 +130,7 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
                   <Input
                     aria-label={`${t(`labelKey_${l.key}`)} (${t('bangla')})`}
                     lang="bn"
-                    maxLength={40}
+                    maxLength={maxLength}
                     required
                     value={values[l.key].bn}
                     onChange={(e) => set(l.key, 'bn', e.target.value)}
@@ -119,12 +138,13 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
                   <Input
                     aria-label={`${t(`labelKey_${l.key}`)} (${t('english')})`}
                     lang="en"
-                    maxLength={40}
+                    maxLength={maxLength}
                     required
                     value={values[l.key].en}
                     onChange={(e) => set(l.key, 'en', e.target.value)}
                   />
                 </div>
+                {short && <p className="text-muted-foreground text-xs">{t('labelShortHint')}</p>}
               </li>
             );
           })}
@@ -158,7 +178,7 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
         </Button>
         {invalid && (
           <span className="text-destructive text-sm" role="alert">
-            {t('labelsRequired')}
+            {missing ? t('labelsRequired') : t('labelsShortTooLong')}
           </span>
         )}
       </div>

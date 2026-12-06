@@ -584,6 +584,54 @@
     padding: 0 1pt;
     font-size: 6.5pt;
   }
+  /* The lesson evaluation month (components/lesson-eval/print-view.tsx), on the default A4
+     landscape page: 31 days and the month's and the year's totals share the page's width, as
+     the staff month. Fixed columns in percent, smaller type, the marks' short forms without
+     their screen size; names wrap. The signature lines stay with the last rows. */
+  .lesson-print-table {
+    table-layout: fixed;
+    width: 100% !important;
+    min-width: 0 !important;
+    font-size: 7pt;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .lesson-print-table th,
+  .lesson-print-table td {
+    border-color: #999 !important;
+    padding: 1pt !important;
+  }
+  .lesson-print-table thead {
+    display: table-header-group;
+  }
+  .lesson-print-table tr {
+    break-inside: avoid;
+  }
+  .lesson-print-table .lp-roll {
+    width: 3%;
+  }
+  .lesson-print-table .lp-name {
+    width: auto;
+    overflow-wrap: anywhere;
+  }
+  .lesson-print-table .lp-day {
+    width: 2.1%;
+  }
+  .lesson-print-table .lp-total {
+    width: 2.4%;
+  }
+  .lesson-print-table .lp-weekday {
+    font-size: 5pt;
+  }
+  .lesson-eval-print .lesson-code {
+    height: auto;
+    min-width: 0;
+    padding: 0 1pt;
+    font-size: 6.5pt;
+  }
+  .lesson-print-signatures {
+    break-inside: avoid;
+  }
   /* Fee receipts (components/fees/receipt.tsx) print on their own page size: named pages leave
      the A4 landscape register above as it is. Thermal printers may ignore the height; the
      receipt fits 80 mm by width alone. */
