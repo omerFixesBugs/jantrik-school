@@ -46,7 +46,7 @@
       "FUND_UNKNOWN": "Fund not found.",
       "FUND_INACTIVE": "This fund is closed.",
       "FUND_RESTRICTED": "Nothing is transferred out of a restricted fund.",
-      "FUND_BALANCE_LOW": "The fund “{fund}” holds {balance}; this would take it below zero.",
+      "FUND_BALANCE_LOW": "The fund “{fund}” holds {balance} on {date}; this would take it below zero.",
       "NOT_A_BOOK_ACCOUNT": "A transfer moves money between cash or bank accounts.",
       "OPENING_KIND": "Opening balances are of assets, liabilities and funds only.",
       "IDEMPOTENCY_MISMATCH": "This request was sent before with other details; reload the page and try again.",
@@ -57,7 +57,10 @@
       "ACCOUNT_UNKNOWN": "Account not found.",
       "ACCOUNT_INACTIVE": "This account is closed.",
       "UNBALANCED": "Debits and credits must be equal in each fund.",
-      "TYPE_RULE": "This does not fit the voucher type: a receipt brings money into cash or bank, a payment takes it out, a contra moves it between them, a journal does not touch them."
+      "TYPE_RULE": "This does not fit the voucher type: a receipt brings money into cash or bank, a payment takes it out, a contra moves it between them, a journal does not touch them.",
+      "CASH_BELOW_ZERO": "“{account}” holds {balance} in cash on {date}; cash in hand never goes below zero.",
+      "VOID_CLOSED": "This voucher uses a closed fund or account; open it first, then void.",
+      "ACCOUNT_NOT_EMPTY": "The account holds {balance}; a cash or bank account closes only at zero."
     },
     "tabs": {
       "label": "Accounts sections",
@@ -182,12 +185,18 @@
         "title": "Cash book",
         "hint": "Every movement of cash in hand, each day's closing balance."
       },
-      "bankBook": { "title": "Bank book", "hint": "Every movement of the bank account." },
+      "bankBook": {
+        "title": "Bank book",
+        "hint": "Every movement of the bank account."
+      },
       "ledger": {
         "title": "Ledger",
         "hint": "Any account's opening balance, entries and closing balance."
       },
-      "dayBook": { "title": "Day book", "hint": "Every voucher of a day." },
+      "dayBook": {
+        "title": "Day book",
+        "hint": "Every voucher of a day."
+      },
       "trialBalance": {
         "title": "Trial balance",
         "hint": "Each account's balance; debits equal credits."
@@ -247,7 +256,10 @@
       "income": "Income",
       "expense": "Expense",
       "noGroup": "No group",
-      "total": { "income": "Total income", "expense": "Total expense" },
+      "total": {
+        "income": "Total income",
+        "expense": "Total expense"
+      },
       "account": "Account",
       "surplus": "Surplus",
       "deficit": "Deficit (negative)",
@@ -301,7 +313,10 @@
       "restricted": "Restricted fund",
       "restrictedHint": "Like zakat or lillah: nothing is transferred to another fund. Once set, never lifted.",
       "addFund": "Add a fund",
-      "book": { "CASH": "Cash book", "BANK": "Bank book" },
+      "book": {
+        "CASH": "Cash book",
+        "BANK": "Bank book"
+      },
       "deactivate": "Close",
       "activate": "Reopen",
       "delete": "Delete",
