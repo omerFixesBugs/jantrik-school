@@ -126,7 +126,12 @@ describe('computePayslip', () => {
     const p = computePayslip(input({ month: '2027-02', joinedOn: '2027-02-11' }));
     // 10 000 × 18/28 = 6 428.57 → 6 429; 5 000 × 18/28 = 3 214.29 → 3 214; 500 × 18/28 = 321.43 → 321.
     expect(p.lines.map((l) => l.amountPaisa)).toEqual([642_900, 321_400, 32_100]);
-    expect(p).toMatchObject({ grossPaisa: 996_400, netPaisa: 996_400, daysPaid: 18, daysInMonth: 28 });
+    expect(p).toMatchObject({
+      grossPaisa: 996_400,
+      netPaisa: 996_400,
+      daysPaid: 18,
+      daysInMonth: 28,
+    });
     // A full February pays the full month, as any other.
     expect(computePayslip(input({ month: '2027-02' })).grossPaisa).toBe(1_550_000);
   });

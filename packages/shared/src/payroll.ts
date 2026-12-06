@@ -35,12 +35,19 @@ export type PayrollSystemKey = (typeof PAYROLL_SYSTEM_KEYS)[number];
 
 /** ৳1 crore, the largest amount on one line. */
 export const MAX_PAYROLL_LINE_PAISA = 1_000_000_000;
+/** ৳2 crore, the largest gross on one payslip. */
+export const MAX_PAYROLL_GROSS_PAISA = 2_000_000_000;
 /** A payslip whose net moved more than this share from the person's last one is flagged. */
 export const NET_MOVE_FLAG_BASIS_POINTS = 2_000;
 /** How far back a draft looks for arrears (months already approved). */
 export const ARREARS_LOOKBACK_MONTHS = 12;
 /** The reason recorded on a payslip left out because the person has no structure that month. */
 export const NO_STRUCTURE = 'NO_STRUCTURE';
+/**
+ * The reason recorded on a payslip left out because the month's structure pay was already issued
+ * to the person in another run (a month is paid once, whatever the run's kind).
+ */
+export const PAID_ALREADY = 'PAID_ALREADY';
 
 /**
  * The usual components (PY-7, **verify the names and amounts** with two institutes' salary
@@ -383,6 +390,8 @@ export interface PreviewPayslip {
   shortfallPaisa: number;
   excludeReason: string | null;
   fundId?: string | null;
+  payoutMethod?: string | null;
+  payoutMasked?: string | null;
   lines: {
     lineNo: number;
     kind: string;
@@ -391,17 +400,30 @@ export interface PreviewPayslip {
     amountPaisa: number;
     wantedPaisa: number;
     reason: string | null;
+    arrearsMonth?: string | null;
   }[];
 }
 
+/** A flag the approver sees on a payslip. */
+export interface PreviewFlag {
+  payslipId: string;
+  kind: string;
+  previousNetPaisa?: number;
+}
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
- * The canonical text of everything an approver sees (every payslip, line and total), in a fixed
- * order. The API hashes it into the preview token: a run changed since the approver looked is
- * refused (409 RUN_CHANGED, as broadcasts' S18).
+ * The canonical text of everything an approver sees (every payslip, line and total, where each
+ * person's pay goes, and the flags), in a fixed order. The API hashes it into the preview token:
+ * a run changed since the approver looked is refused (409 RUN_CHANGED, as broadcasts' S18).
  */
-export function previewString(payslips: PreviewPayslip[]): string {
-  return [...payslips]
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+export function previewString(payslips: PreviewPayslip[], flags: PreviewFlag[] = []): string {
+  const flagText = flags
+    .map((f) => [f.payslipId, f.kind, f.previousNetPaisa ?? ''].join(':'))
+    .sort(byText);
+  const slips = [...payslips]
+    .sort((a, b) => byText(a.id, b.id))
     .map((p) =>
       [
         [
@@ -415,6 +437,8 @@ export function previewString(payslips: PreviewPayslip[]): string {
           p.shortfallPaisa,
           p.excludeReason ?? '',
           p.fundId ?? '',
+          p.payoutMethod ?? '',
+          p.payoutMasked ?? '',
         ].join('|'),
         ...[...p.lines]
           .sort((a, b) => a.lineNo - b.lineNo)
@@ -427,11 +451,23 @@ export function previewString(payslips: PreviewPayslip[]): string {
               l.wantedPaisa,
               l.labelBn,
               l.reason ?? '',
+              l.arrearsMonth ?? '',
             ].join(':'),
           ),
       ].join('\n'),
     )
     .join('\n\n');
+  return flagText.length === 0 ? slips : `${slips}\n\nflags\n${flagText.join('\n')}`;
+}
+
+/** Whether a computed payslip is too large to store: a gross above ৳2 crore, a line above ৳1 crore. */
+export function payslipTooLarge(p: Pick<ComputedPayslip, 'grossPaisa' | 'lines'>): boolean {
+  return (
+    p.grossPaisa > MAX_PAYROLL_GROSS_PAISA ||
+    p.lines.some(
+      (l) => l.amountPaisa > MAX_PAYROLL_LINE_PAISA || l.wantedPaisa > MAX_PAYROLL_LINE_PAISA,
+    )
+  );
 }
 
 /** Whether a net moved more than the flag's share from the last one (both in paisa). */
