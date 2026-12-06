@@ -756,9 +756,10 @@ describe('accounts', () => {
     let a: Record<string, string>;
     let g: string;
     let d: (n: number) => string;
+    let t: AccountsSchool;
 
     beforeAll(async () => {
-      const t = await accountsSchool(h);
+      t = await accountsSchool(h);
       o = accountsApi(h, t.tokens.owner);
       const begin = addDays(t.today, -30);
       d = (n: number) => addDays(begin, n);
@@ -795,20 +796,91 @@ describe('accounts', () => {
       });
     });
 
-    it('cash in hand never goes below zero on any day (409 CASH_BELOW_ZERO); the bank may', async () => {
+    it('cash in hand never goes below zero on any day (409 BOOK_BELOW_ZERO)', async () => {
       // The fund holds 10 000 in the bank and nothing in cash.
       const cash = await o.voucher('PAYMENT', d(6), [dr(a.FOOD!, g, 500), cr(a.CASH!, g, 500)], {
         status: 409,
       });
-      expect(cash).toMatchObject({ code: 'CASH_BELOW_ZERO', balancePaisa: 0, onDate: d(6) });
+      expect(cash).toMatchObject({ code: 'BOOK_BELOW_ZERO', balancePaisa: 0, onDate: d(6) });
       expect(cash).toHaveProperty('account.nameBn');
       // 300 cash comes on day 8: a payment of 300 on day 7 is refused, on day 8 it is fine.
       await o.voucher('RECEIPT', d(8), [dr(a.CASH!, g, 300), cr(a.FEE_INCOME!, g, 300)]);
       const before = await o.voucher('PAYMENT', d(7), [dr(a.FOOD!, g, 300), cr(a.CASH!, g, 300)], {
         status: 409,
       });
-      expect(before).toMatchObject({ code: 'CASH_BELOW_ZERO', onDate: d(7) });
+      expect(before).toMatchObject({ code: 'BOOK_BELOW_ZERO', onDate: d(7) });
       await o.voucher('PAYMENT', d(8), [dr(a.FOOD!, g, 300), cr(a.CASH!, g, 300)]);
+    });
+
+    it('a bank or mobile money account neither, unless the owner or an admin allows it an overdraft (audited)', async () => {
+      // Review round 2 of #78. 5 000 cash comes in: the fund holds 15 000, the bank 10 000.
+      await o.voucher('RECEIPT', d(10), [dr(a.CASH!, g, 5_000), cr(a.FEE_INCOME!, g, 5_000)]);
+      const big = [dr(a.FOOD!, g, 12_000), cr(a.BANK!, g, 12_000)];
+      const refused = await o.voucher('PAYMENT', d(10), big, { status: 409 });
+      expect(refused).toMatchObject({ code: 'BOOK_BELOW_ZERO', balancePaisa: 10_000 });
+      expect(refused).toHaveProperty('account.code', '1101');
+      const mobile = await o.voucher(
+        'PAYMENT',
+        d(10),
+        [dr(a.FOOD!, g, 2_000), cr(a.MOBILE!, g, 2_000)],
+        { status: 409 },
+      );
+      expect(mobile).toMatchObject({ code: 'BOOK_BELOW_ZERO', balancePaisa: 0 });
+      // An accountant may not allow it; a cash account never has one.
+      await accountsApi(h, t.tokens.accountant)
+        .patch(`/accounts/chart/${a.BANK}`, { allowOverdraft: true })
+        .expect(403);
+      const onCash = await o
+        .patch(`/accounts/chart/${a.CASH}`, { allowOverdraft: true })
+        .expect(422);
+      expect(onCash.body.code).toBe('OVERDRAFT_BANK_ONLY');
+      // The owner allows the bank one: the payment goes through, the bank at −2 000.
+      const setup = (
+        await o.patch(`/accounts/chart/${a.BANK}`, { allowOverdraft: true }).expect(200)
+      ).body as AccountsSetup;
+      expect(setup.accounts.find((x) => x.id === a.BANK)).toMatchObject({ allowOverdraft: true });
+      expect(setup.accounts.find((x) => x.id === a.CASH)).toMatchObject({ allowOverdraft: false });
+      await o.voucher('PAYMENT', d(10), big);
+      const audited = await withTenant(h.prisma, t.tenantId, (tx) =>
+        tx.auditLog.findMany({ where: { entity: 'account', entityId: a.BANK! } }),
+      );
+      expect(audited).toContainEqual(
+        expect.objectContaining({
+          action: 'UPDATE',
+          oldValues: expect.objectContaining({ allowOverdraft: false }),
+          newValues: expect.objectContaining({ allowOverdraft: true }),
+        }),
+      );
+      // Not taken back while the bank is below zero.
+      const off = await o.patch(`/accounts/chart/${a.BANK}`, { allowOverdraft: false }).expect(409);
+      expect(off.body).toMatchObject({
+        code: 'ACCOUNT_OVERDRAWN',
+        balancePaisa: -2_000,
+        onDate: d(10),
+      });
+    });
+
+    it('a second click on void is told the voucher is already void', async () => {
+      const funds = (
+        await o.post('/accounts/funds', { nameBn: 'দুই ক্লিক', restricted: false }).expect(201)
+      ).body as AccountFundView[];
+      const f = funds.find((x) => x.nameBn === 'দুই ক্লিক')!.id;
+      const income = await o.voucher('RECEIPT', d(11), [
+        dr(a.CASH!, f, 1_000),
+        cr(a.FEE_INCOME!, f, 1_000),
+      ]);
+      // Both requests wait at the fund's lock (held here a moment), then run one after the other.
+      const holder = withTenant(h.prisma, t.tenantId, async (tx) => {
+        await tx.$queryRaw`SELECT 1 AS one FROM public.account_funds WHERE id = ${f}::uuid FOR UPDATE`;
+        await tx.$queryRaw`SELECT 1 AS one FROM pg_sleep(0.6)`;
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const voidIt = () =>
+        o.post(`/accounts/vouchers/${income.id}/void`, { reason: 'দুবার চাপা হয়েছে' });
+      const [one, two] = await Promise.all([voidIt(), voidIt(), holder]);
+      const statuses = [one!.status, two!.status].sort();
+      expect(statuses).toEqual([200, 409]);
+      expect([one!, two!].find((r) => r.status === 409)!.body.code).toBe('ALREADY_VOID');
     });
 
     it('a closed fund or account holds nothing (VOID_CLOSED, ACCOUNT_NOT_EMPTY)', async () => {
@@ -830,6 +902,16 @@ describe('accounts', () => {
       await o.voucher('RECEIPT', d(9), [dr(a.MOBILE!, g, 700), cr(a.FEE_INCOME!, g, 700)]);
       const closing = await o.patch(`/accounts/chart/${a.MOBILE}`, { isActive: false }).expect(422);
       expect(closing.body).toMatchObject({ code: 'ACCOUNT_NOT_EMPTY', balancePaisa: 700 });
+      // Review round 2 of #78: any balance-sheet account (a payable holding 5 000); an income
+      // account closes with a balance.
+      await o.voucher('RECEIPT', d(12), [dr(a.CASH!, g, 5_000), cr(a.PAYABLES!, g, 5_000)]);
+      const payable = await o
+        .patch(`/accounts/chart/${a.PAYABLES}`, { isActive: false })
+        .expect(422);
+      expect(payable.body).toMatchObject({ code: 'ACCOUNT_NOT_EMPTY', balancePaisa: 5_000 });
+      await o.voucher('RECEIPT', d(12), [dr(a.CASH!, g, 800), cr(a.EVENT_INCOME!, g, 800)]);
+      await o.patch(`/accounts/chart/${a.EVENT_INCOME}`, { isActive: false }).expect(200);
+      await o.patch(`/accounts/chart/${a.EVENT_INCOME}`, { isActive: true }).expect(200);
     });
   });
 });

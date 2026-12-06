@@ -411,7 +411,7 @@ describe('accounts: RLS, grants and the rules of the books', () => {
           },
         ),
       ),
-    ).rejects.toThrow(/VOUCHER_NUMBER_NOT_FROM_COUNTER|vouchers_tenant_id_type_year_number/);
+    ).rejects.toThrow(/VOUCHER_NUMBER_NOT_FROM_COUNTER/);
     await expect(
       withTenant(
         app,
