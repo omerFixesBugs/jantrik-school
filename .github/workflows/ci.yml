@@ -249,10 +249,20 @@ jobs:
       - name: End-to-end tests
         run: pnpm e2e
 
-      # The proxy run (plan C, PC-7): the real deploy/Caddyfile in front of the same build, as
-      # https://app.localhost and https://platform.localhost, with certificates from Caddy's own
-      # local CA (so the cookies are Secure as in production). Caddy on the host network, its
-      # upstreams `api` and `web` pointed at this machine.
+      # The proxy run (plan C, PC-7): the real deploy/Caddyfile in front of the API and the web
+      # app as the production image builds it, as https://app.localhost and
+      # https://platform.localhost, with certificates from Caddy's own local CA (so the cookies are
+      # Secure as in production). The web app first: the standalone server, which has no /api
+      # rewrite, so a Caddyfile that lost its /api route fails instead of Next forwarding /api
+      # itself (the Dockerfile's build-web and web stages, by hand).
+      - name: Build the web app as the production image does (standalone)
+        run: |
+          pnpm --filter @jantrik/web run build
+          cp -r apps/web/.next/static apps/web/.next/standalone/apps/web/.next/static
+        env:
+          NEXT_OUTPUT: standalone
+
+      # Caddy on the host network, its upstreams `api` and `web` pointed at this machine.
       - name: Start Caddy with the production Caddyfile
         run: |
           echo '127.0.0.1 app.localhost platform.localhost' | sudo tee -a /etc/hosts

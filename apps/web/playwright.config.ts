@@ -16,7 +16,8 @@ const required = (name: string): string => {
 export const E2E_REDIS_URL = process.env['REDIS_URL_E2E'] ?? 'redis://localhost:6379/2';
 
 /**
- * The proxy run (plan C, PC-7; CI only, after the main run): the same servers behind the real
+ * The proxy run (plan C, PC-7; CI only, after the main run): the API and the web app's
+ * standalone server (as in the production image, no /api rewrite) behind the real
  * deploy/Caddyfile, with Caddy serving https://app.localhost and https://platform.localhost from
  * its own local CA, so the cookies are Secure as in production. A few specs and the probes
  * (proxy-probes.spec.ts) run against it. Never run locally.
@@ -161,12 +162,25 @@ export default defineConfig({
       timeout: 60_000,
       env: { ...(process.env as Record<string, string>), FAKE_SSLCOMMERZ_PORT: '4090' },
     },
-    {
-      command: 'pnpm start',
-      cwd: import.meta.dirname,
-      url: 'http://localhost:3000/login',
-      reuseExistingServer: false,
-      timeout: 60_000,
-    },
+    PROXY_RUN
+      ? {
+          // As in the production image: the standalone server (CI builds it with
+          // NEXT_OUTPUT=standalone first), which has no /api rewrite, so only Caddy can send /api
+          // to the API (proxy-probes.spec.ts checks the web server answers 404 there).
+          command: 'node .next/standalone/apps/web/server.js',
+          cwd: import.meta.dirname,
+          url: 'http://127.0.0.1:3000/login',
+          reuseExistingServer: false,
+          timeout: 60_000,
+          // HOSTNAME is the machine's name on CI runners: the server would listen there instead.
+          env: { ...(process.env as Record<string, string>), PORT: '3000', HOSTNAME: '127.0.0.1' },
+        }
+      : {
+          command: 'pnpm start',
+          cwd: import.meta.dirname,
+          url: 'http://localhost:3000/login',
+          reuseExistingServer: false,
+          timeout: 60_000,
+        },
   ],
 });
