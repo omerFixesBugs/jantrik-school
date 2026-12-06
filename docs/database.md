@@ -1543,7 +1543,7 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     reading an old balance); the others are read `FOR SHARE`. The API takes
     the fund and account locks before the counter, so the trigger's locks are already held; two
     vouchers written together (3b's posting: a payment and its gateway charge) take every lock of
-    both before the first counter, the counters in type order (AC-40).
+    both before the first counter, then each one's counter and row in type order (AC-40).
   - `account_fund_money(uuid)`: a fund's money (cash and bank lines of live vouchers), the one
     definition the API and the trigger share; `account_fund_low(uuid, date)` and
     `account_book_low(uuid, date)`: the lowest running balance (and its day) of a fund's money or a
@@ -1574,7 +1574,9 @@ an earlier version must be recreated.
   `amount_paisa` (> 0), `status`, `voucher_id` (unique; set exactly when POSTED), `reason` (NULL
   when POSTED; VOIDED or BEFORE_START when SKIPPED; LOCKED, FUND_BALANCE_LOW, BOOK_LOW (a cash or
   bank account below zero, 3a's AC-27), RESTRICTED (money out of a restricted fund), MAPPING or
-  ERROR when HELD). Grants `SELECT, INSERT`, `UPDATE (status, voucher_id, reason, updated_at)`. Trigger
+  ERROR when HELD; a held row's `updated_at` is stamped at every failed try, and held ones are
+  tried again least recently tried first, AC-39). Grants `SELECT, INSERT`,
+  `UPDATE (status, voucher_id, reason, updated_at)`. Trigger
   `accounts_postings_guard`: a POSTED or SKIPPED row never changes (`POSTING_FINAL`); the source,
   day and amount never change (`POSTING_FIXED`); the voucher carries the row's own `source_key`
   (`POSTING_VOUCHER`).
@@ -1596,8 +1598,8 @@ an earlier version must be recreated.
 - Vouchers keyed `fee-payment-charge:<payment id>` (an online payment's gateway charge) and
   `fee-payment-charge-void:<payment id>` have no posting row of their own: they are written and
   reversed in their payment's posting transaction, together with it (every fund and account lock
-  of both before either's counter, the counters in type order: the lock order of 3a's AC-32, as
-  AC-40 extends it). The gateway's amounts are read through the payments module
+  of both before either's counter, then each one's counter and row in type order: the lock order
+  of 3a's AC-32, as AC-40 extends it). The gateway's amounts are read through the payments module
   (`FeeOnlineHooks.chargesOf`), not from `payment_intents` by the fees reader.
 - RLS forced on both (`tenant_isolation`); exit: both INSTITUTE (`source_key` a reviewed
   identifier); audit entity `accounts_posting_map`: `MONEY_MARKS`.
