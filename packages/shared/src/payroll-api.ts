@@ -396,6 +396,7 @@ export interface PayrollSheetView {
     name: string;
     nameBn: string | null;
     designationBn: string;
+    designationEn: string | null;
     payoutMethod: PayrollPayoutMethod;
     amounts: Record<string, number>;
     grossPaisa: number;

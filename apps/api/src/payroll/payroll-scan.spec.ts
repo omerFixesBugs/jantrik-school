@@ -3,21 +3,28 @@ import path from 'node:path';
 
 // Payroll (build program item 4, docs/payroll.md → Privacy and "No live payment calls"):
 // - salaries are read only by the payroll services: no other file of the API names a payroll
-//   table, through a Prisma delegate (`tx.payrollRun`), a relation (`include: { payrollEmployee:
-//   true }`) or raw SQL (`payroll_runs`);
-// - nothing under apps/api/src/payroll can send money: no HTTP client, no payments module, no
-//   gateway code. A payout is typed after the money moved outside (4b).
+//   table, through a Prisma delegate (`tx.payrollRun`, `tx['payrollRun']`), a relation
+//   (`include: { payrollEmployee: true }`) or raw SQL (`payroll_runs`);
+// - nothing under apps/api/src/payroll can send money: no HTTP client (imported, required or
+//   loaded with `import()`), no payments module, no gateway code. A payout is typed after the
+//   money moved outside (4b).
 const SRC = path.resolve(import.meta.dirname, '..');
 const PAYROLL = 'payroll/';
 
 export function touchesPayrollTables(code: string): boolean {
-  return /\.payroll[A-Z]\w*\b|\bpayroll_[a-z]\w*\b|\bpayroll[A-Z]\w*\s*:/.test(code);
+  return (
+    /\.payroll[A-Z]\w*\b|\bpayroll_[a-z]\w*\b|\bpayroll[A-Z]\w*\s*:/.test(code) ||
+    // A delegate named in brackets: tx['payrollRun'].
+    /\[\s*['"`]payroll[A-Z_]\w*['"`]\s*\]/.test(code)
+  );
 }
 
 export function sendsAnything(code: string): boolean {
   return (
     /from\s+['"](axios|node-fetch|undici|got|node:https?|https?)['"]/.test(code) ||
-    /require\(\s*['"](axios|node-fetch|undici|got|node:https?|https?)['"]\s*\)/.test(code) ||
+    /\b(require|import)\(\s*['"](axios|node-fetch|undici|got|node:https?|https?)['"]\s*\)/.test(
+      code,
+    ) ||
     /\bfetch\s*\(/.test(code) ||
     /from\s+['"][^'"]*\/(payments|gateways?|sms)\/[^'"]*['"]/.test(code) ||
     /\b(HttpService|\w*(Sms|Payment|Gateway)\w*(Service|Processor))\b/.test(code)

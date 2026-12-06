@@ -3,7 +3,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
   ARREARS_LOOKBACK_MONTHS,
+  MAX_PAYROLL_LINE_PAISA,
   NO_STRUCTURE,
+  PAID_ALREADY,
   addMonths,
   arrearsDue,
   computePayslip,
@@ -15,6 +17,7 @@ import {
   monthStart,
   netMoved,
   payslipNumber,
+  payslipTooLarge,
   previewString,
   toCsv,
   type ArrearsInput,
@@ -54,7 +57,17 @@ export const NOTHING_TO_PAY = 'NOTHING_TO_PAY';
 /** The label of an arrears line when the institute has no ARREARS component. */
 const ARREARS_LABEL = { labelBn: 'বকেয়া', labelEn: 'Arrears' };
 
+/** The exclusion reasons the engine sets and lifts as it computes (never a person's choice). */
+const ENGINE_REASONS: readonly (string | null)[] = [NO_STRUCTURE, PAID_ALREADY];
+
 const notDraft = () => apiError(409, 'RUN_NOT_DRAFT', 'This run is not a draft');
+const tooLarge = (employeeId: string) =>
+  apiError(
+    422,
+    'AMOUNT_TOO_LARGE',
+    'Too large for one payslip: a gross above ৳2 crore or a line above ৳1 crore',
+    { employeeId },
+  );
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const monthOfDb = (d: Date) => monthOf(dateFromDb(d));
 const SOURCE_ORDER = { STRUCTURE: 0, ARREARS: 1, MANUAL: 2, ADVANCE_RECOVERY: 3 } as const;
@@ -119,6 +132,8 @@ interface Ctx {
   structures: Map<string, StructureRow[]>;
   /** Live (ISSUED) payslips of the people, other runs, the lookback window up to the month. */
   issued: PayslipRow[];
+  /** `employeeId|YYYY-MM`: months whose arrears were issued to the person (any run, any month). */
+  arrearsIssued: Set<string>;
   arrearsComponent: { id: string; nameBn: string; nameEn: string | null } | null;
 }
 
@@ -249,6 +264,13 @@ export class PayrollRunsService {
       },
       include: { lines: true },
     });
+    const arrearsLines = await this.db.tx.payrollPayslipLine.findMany({
+      where: {
+        source: 'ARREARS',
+        payslip: { employeeId: { in: employeeIds }, status: 'ISSUED', runId: { not: run.id } },
+      },
+      select: { arrearsPeriod: true, payslip: { select: { employeeId: true } } },
+    });
     const arrears = await this.db.tx.payrollComponent.findFirst({
       where: { systemKey: 'ARREARS' },
     });
@@ -263,6 +285,11 @@ export class PayrollRunsService {
       ),
       structures: byEmployee,
       issued,
+      arrearsIssued: new Set(
+        arrearsLines
+          .filter((l) => l.arrearsPeriod)
+          .map((l) => `${l.payslip.employeeId}|${monthOfDb(l.arrearsPeriod!)}`),
+      ),
       arrearsComponent: arrears,
     };
   }
@@ -291,7 +318,13 @@ export class PayrollRunsService {
     return paid;
   }
 
+  /**
+   * Arrears due for a month: none once a month's arrears were issued to the person (they are
+   * paid once, PB-37: a later correction of that month is a line by hand), else what the
+   * structure in force pays less what was paid.
+   */
   private arrearsFor(ctx: Ctx, e: EmployeeRow, month: string): number {
+    if (ctx.arrearsIssued.has(`${e.id}|${month}`)) return 0;
     const paid = this.paidFor(ctx, e.id, month);
     if (paid === null) return 0;
     const st = structureInForce(ctx.structures.get(e.id) ?? [], month);
@@ -326,15 +359,26 @@ export class PayrollRunsService {
     return out;
   }
 
-  private token(payslips: PayslipRow[]): string {
-    return sha256(previewString(payslips));
+  /** What the approver sees, hashed (PB-39): payslips, lines, where the pay goes, the flags. */
+  private token(payslips: PayslipRow[], flags: PayrollRunFlag[]): string {
+    return sha256(
+      previewString(
+        payslips.map((p) => ({
+          ...p,
+          lines: p.lines.map((l) => ({
+            ...l,
+            arrearsMonth: l.arrearsPeriod ? monthOfDb(l.arrearsPeriod) : null,
+          })),
+        })),
+        flags,
+      ),
+    );
   }
 
-  async run(id: string): Promise<PayrollRunView> {
-    const run = await this.db.tx.payrollRun.findFirst({ where: { id } });
-    if (!run) throw new NotFoundException('Run not found');
+  /** A run's payslips as stored, with (a draft's) arrears proposals, flags and token. */
+  private async preview(run: RunRow) {
     const payslips = await this.db.tx.payrollPayslip.findMany({
-      where: { runId: id },
+      where: { runId: run.id },
       include: { lines: true },
       orderBy: { employeeCode: 'asc' },
     });
@@ -342,6 +386,16 @@ export class PayrollRunsService {
       run,
       payslips.map((p) => p.employeeId),
     );
+    const draft = run.status === 'DRAFT';
+    const proposals = draft ? payslips.flatMap((p) => this.proposalsFor(ctx, p)) : [];
+    const flags = draft ? await this.flags(ctx, payslips, proposals) : [];
+    return { payslips, ctx, proposals, flags, token: draft ? this.token(payslips, flags) : null };
+  }
+
+  async run(id: string): Promise<PayrollRunView> {
+    const run = await this.db.tx.payrollRun.findFirst({ where: { id } });
+    if (!run) throw new NotFoundException('Run not found');
+    const { payslips, ctx, proposals, flags, token } = await this.preview(run);
     const settings = await this.access.settings();
     const me = this.access.me();
     const isOwner = await this.access.isOwner();
@@ -354,14 +408,12 @@ export class PayrollRunsService {
     else if (holdsMine && !isOwner) approveBlocked = 'OWN_PAYSLIP';
     else if (!payslips.some((p) => p.status === 'DRAFT' && p.grossPaisa > 0))
       approveBlocked = 'EMPTY';
-    const proposals =
-      run.status === 'DRAFT' ? payslips.flatMap((p) => this.proposalsFor(ctx, p)) : [];
     return {
       ...this.summary(run, payslips),
       payslipList: payslips.map((p) => payslipView(p, run.kind)),
-      flags: run.status === 'DRAFT' ? await this.flags(ctx, payslips, proposals) : [],
+      flags,
       proposals,
-      previewToken: run.status === 'DRAFT' ? this.token(payslips) : null,
+      previewToken: token,
       approveBlocked,
     };
   }
@@ -397,20 +449,20 @@ export class PayrollRunsService {
         add('LEFT_OUT');
         continue;
       }
-      if (
-        lastApproved?.approvedAt &&
-        e.accountChangedAt &&
-        e.accountChangedAt > lastApproved.approvedAt
-      ) {
-        add('ACCOUNT_CHANGED');
-      }
+      // PB-43: changed since the last approved monthly run, or (none yet) since the person was
+      // put on payroll.
+      const since = lastApproved?.approvedAt ?? e.createdAt;
+      if (e.accountChangedAt && e.accountChangedAt > since) add('ACCOUNT_CHANGED');
       if (!everIssued.has(e.id)) add('NEW_ON_PAYROLL');
       const last = ctx.issued
         .filter((x) => x.employeeId === e.id && x.period < ctx.run.period)
         .sort((a, b) => b.period.getTime() - a.period.getTime())[0];
       if (last && netMoved(last.netPaisa, p.netPaisa))
         add('NET_MOVED', { previousNetPaisa: last.netPaisa });
-      const st = structureInForce(ctx.structures.get(e.id) ?? [], ctx.month);
+      // The structure this payslip was computed from (PB-43), not the one in force now.
+      const st = p.structureId
+        ? (ctx.structures.get(e.id) ?? []).find((x) => x.id === p.structureId)
+        : undefined;
       if (st && monthOfDb(st.effectiveFrom) === ctx.month) add('NEW_STRUCTURE');
       const manual = p.lines.filter((l) => l.source === 'MANUAL');
       if (manual.length > 0) add('MANUAL_LINES');
@@ -451,6 +503,8 @@ export class PayrollRunsService {
       });
       if (chosen.length !== new Set(input.employeeIds).size)
         throw new NotFoundException('Employee not found');
+      // PY-5: a supplementary run never names the person preparing it (an OWNER may).
+      for (const e of chosen) await this.access.refuseOwn(e.userId);
       for (const e of chosen) {
         if (
           !employedIn(input.month, dateFromDb(e.joinedOn), e.leftOn ? dateFromDb(e.leftOn) : null)
@@ -570,10 +624,11 @@ export class PayrollRunsService {
   private async writePayslip(ctx: Ctx, e: EmployeeRow, existing: PayslipRow | null): Promise<void> {
     const joinedOn: IsoDate = dateFromDb(e.joinedOn);
     const leftOn: IsoDate | null = e.leftOn ? dateFromDb(e.leftOn) : null;
-    // A supplementary run pays the structure only to someone with no live payslip that month (PB-5).
-    const paidAlready =
-      ctx.run.kind === 'SUPPLEMENTARY' &&
-      ctx.issued.some((p) => p.employeeId === e.id && monthOfDb(p.period) === ctx.month);
+    // A month's structure pay is paid once a person, whatever the run (PB-5, PB-36): none here
+    // when another run issued it (the database checks it at approval).
+    const paidAlready = ctx.issued.some(
+      (p) => p.employeeId === e.id && monthOfDb(p.period) === ctx.month && p.structureId !== null,
+    );
     const st = paidAlready ? null : structureInForce(ctx.structures.get(e.id) ?? [], ctx.month);
     const manualRows = (existing?.lines ?? [])
       .filter((l) => l.source === 'MANUAL')
@@ -611,15 +666,16 @@ export class PayrollRunsService {
       })),
       arrears,
     });
+    if (payslipTooLarge(computed)) throw tooLarge(e.id);
     const nothing = !st && manualRows.length === 0 && arrears.length === 0;
     let status: 'DRAFT' | 'EXCLUDED' = 'DRAFT';
     let excludeReason: string | null = null;
-    if (existing?.status === 'EXCLUDED' && existing.excludeReason !== NO_STRUCTURE) {
+    if (existing?.status === 'EXCLUDED' && !ENGINE_REASONS.includes(existing.excludeReason)) {
       status = 'EXCLUDED';
       excludeReason = existing.excludeReason;
     } else if (nothing && ctx.run.kind === 'MONTHLY') {
       status = 'EXCLUDED';
-      excludeReason = NO_STRUCTURE;
+      excludeReason = paidAlready ? PAID_ALREADY : NO_STRUCTURE;
     }
     const names = ctx.names.get(e.userId);
     const account = e.payoutMethod === 'BANK' ? e.bankAccountNo : e.walletNo;
@@ -665,26 +721,15 @@ export class PayrollRunsService {
         })
       ).id;
     }
-    // Manual lines stay; one whose capped amount moved is written again (same number, author).
+    // Manual lines stay; one whose capped amount moved keeps its row and only its amount moves
+    // (PB-41: the database lets nothing else of a line change, and a cut only to net 0).
     const used = new Set(manualRows.map((l) => l.lineNo));
     for (const c of computed.lines.filter((l) => l.source === 'MANUAL')) {
       const row = manualRows.find((l) => l.id === c.manualId);
       if (!row || row.amountPaisa === c.amountPaisa) continue;
-      await this.db.tx.payrollPayslipLine.delete({ where: { id: row.id } });
-      await this.db.tx.payrollPayslipLine.create({
-        data: {
-          tenantId: e.tenantId,
-          payslipId,
-          lineNo: row.lineNo,
-          kind: row.kind,
-          source: 'MANUAL',
-          labelBn: row.labelBn,
-          labelEn: row.labelEn,
-          amountPaisa: c.amountPaisa,
-          wantedPaisa: row.wantedPaisa,
-          reason: row.reason,
-          createdById: row.createdById,
-        },
+      await this.db.tx.payrollPayslipLine.update({
+        where: { id: row.id },
+        data: { amountPaisa: c.amountPaisa },
       });
     }
     let next = 1;
@@ -775,6 +820,7 @@ export class PayrollRunsService {
     const ctx = await this.context(run, [employee.id]);
     const proposal = this.proposalsFor(ctx, payslip).find((p) => p.month === month);
     if (!proposal) throw apiError(409, 'NO_ARREARS', 'Nothing is due for that month');
+    if (proposal.amountPaisa > MAX_PAYROLL_LINE_PAISA) throw tooLarge(employee.id);
     const lineNo = Math.max(0, ...payslip.lines.map((l) => l.lineNo)) + 1;
     const line = await this.db.tx.payrollPayslipLine.create({
       data: {
@@ -829,22 +875,25 @@ export class PayrollRunsService {
   // ─────────────────────────── Approval and voids ───────────────────────────
 
   /**
-   * Approve (PY-4, PY-16, PY-17): the run locked, still a draft, the approver allowed and holding
-   * no payslip of their own (an OWNER may), the token the approver saw still current; every draft
-   * payslip with pay numbered from the counter in employee-code order and issued; one with nothing
-   * to pay left out; the run approved. The database checks the numbers and the run at commit.
+   * Approve (PY-4, PY-16, PY-17, PB-35): one approval at a time in the institute; the run locked,
+   * still a draft, the approver allowed; the draft computed again from today's inputs (a month or
+   * its arrears issued by another run meanwhile, a structure, a person, a leaving day, a payout
+   * account) and refused (409 RUN_CHANGED) unless it is still what the approver saw; the approver
+   * holding no payslip of their own (an OWNER may); every draft payslip with pay numbered from
+   * the counter in employee-code order and issued; one with nothing to pay left out; the run
+   * approved. The database checks the numbers, the approver and each month paid once at commit.
    */
   async approve(id: string, previewToken: string): Promise<PayrollRunView> {
+    // A second approval waits here, then computes its draft from the first one's payslips.
+    await this.db.tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended('payroll-approve:' || app_current_tenant_id()::text, 0))`;
     const run = await this.draftRun(id);
     const settings = await this.access.settings();
     if (!(await this.access.mayApprove(settings))) {
       throw apiError(403, 'APPROVER_ONLY', 'Only the owner approves pay runs');
     }
-    const payslips = await this.db.tx.payrollPayslip.findMany({
-      where: { runId: id },
-      include: { lines: true },
-      orderBy: { employeeCode: 'asc' },
-    });
+    await this.compute(run);
+    const { payslips, token } = await this.preview(run);
     const me = this.access.me();
     const mine = await this.db.tx.payrollEmployee.findFirst({ where: { userId: me } });
     if (
@@ -854,8 +903,13 @@ export class PayrollRunsService {
     ) {
       throw ownPay();
     }
-    if (this.token(payslips) !== previewToken) {
-      throw apiError(409, 'RUN_CHANGED', 'The run changed since you looked; check it again');
+    if (token !== previewToken) {
+      // Nothing is kept (the request rolls back): the screen computes the draft again and shows it.
+      throw apiError(
+        409,
+        'RUN_CHANGED',
+        'The run or what it is computed from changed since you looked; compute it again and check it',
+      );
     }
     const toIssue = payslips.filter((p) => p.status === 'DRAFT' && p.grossPaisa > 0);
     if (toIssue.length === 0) throw apiError(422, 'RUN_EMPTY', 'Nothing to approve in this run');
@@ -999,6 +1053,7 @@ export class PayrollRunsService {
         name: p.name,
         nameBn: p.nameBn,
         designationBn: p.designationBn,
+        designationEn: p.designationEn,
         payoutMethod: p.payoutMethod,
         amounts,
         grossPaisa: p.grossPaisa,
@@ -1051,7 +1106,7 @@ export class PayrollRunsService {
         ...s.rows.map((r) => [
           r.employeeCode,
           bn ? (r.nameBn ?? r.name) : r.name,
-          r.designationBn,
+          bn ? r.designationBn : (r.designationEn ?? r.designationBn),
           r.number ?? '',
           ...s.columns.map((c) => taka(r.amounts[c.key] ?? 0)),
           taka(r.grossPaisa),
