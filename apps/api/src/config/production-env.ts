@@ -200,7 +200,6 @@ export interface ApiProductionEnv {
   TRUST_PROXY: string;
   INGEST_TRUST_PROXY: string;
   INGEST_IN_PROCESS?: boolean | undefined;
-  CORS_ORIGINS: string[];
   /** Normalised by env.ts. */
   PLATFORM_ORIGINS: string[];
   REDIS_URL: string;
@@ -260,31 +259,18 @@ export function apiProductionProblems(env: ApiProductionEnv): EnvProblem[] {
       'INGEST_IN_PROCESS must not be true in production: the device receiver runs as its own process (ingest-main.js) without the API logins and secrets',
     );
   }
-  if (env.CORS_ORIGINS.length === 0) add('CORS_ORIGINS', 'CORS_ORIGINS must list the web origins');
-  for (const origin of env.CORS_ORIGINS) {
-    const why = unsafeOrigin(origin);
-    if (why) {
-      add('CORS_ORIGINS', `CORS_ORIGINS must hold https origins only; "${origin}" is ${why}`);
-    }
-  }
   if (env.PLATFORM_ORIGINS.length === 0) {
     add(
       'PLATFORM_ORIGINS',
       "PLATFORM_ORIGINS must list the platform's web origin (https://platform.<domain>)",
     );
   }
-  const cors = new Set(env.CORS_ORIGINS); // normalised by env.ts, as PLATFORM_ORIGINS
   for (const origin of env.PLATFORM_ORIGINS) {
     const why = unsafeOrigin(origin);
     if (why) {
       add(
         'PLATFORM_ORIGINS',
         `PLATFORM_ORIGINS must hold https origins only; "${origin}" is ${why}`,
-      );
-    } else if (!cors.has(origin)) {
-      add(
-        'PLATFORM_ORIGINS',
-        `PLATFORM_ORIGINS must also be in CORS_ORIGINS (the browser's preflight needs it): ${origin}`,
       );
     }
   }

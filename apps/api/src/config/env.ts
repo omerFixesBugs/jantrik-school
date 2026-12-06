@@ -53,25 +53,8 @@ export const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     API_PORT: z.coerce.number().int().positive().default(4000),
     /**
-     * Comma-separated allowlist of browser origins (credentials are allowed). Normalised as
-     * browsers send `Origin` (lower-case host, no trailing slash, no default port), so the CORS
-     * check (an exact match) allows what the production check passed. An entry that is not exactly
-     * an origin (not a URL, or with a login, a path, a query or a fragment) stays as written: it
-     * matches no browser's Origin, and production refuses it.
-     */
-    CORS_ORIGINS: z
-      .string()
-      .default('http://localhost:3000')
-      .transform((v) =>
-        v
-          .split(',')
-          .map((o) => o.trim())
-          .filter(Boolean)
-          .map((o) => normaliseOrigin(o) ?? o),
-      ),
-    /**
-     * The platform web app's origins (comma-separated): the only browser origins /platform/*
-     * answers (PlatformAuthGuard). Each must also be in CORS_ORIGINS. Normalised (lower-case
+     * The platform web app's origins (comma-separated): /platform/* answers only requests to
+     * one of these hosts from that origin (PlatformAuthGuard, plan C, C5). Normalised (lower-case
      * host, no trailing slash). Required in production (https://platform.<domain>).
      */
     PLATFORM_ORIGINS: z
@@ -133,9 +116,9 @@ export const envSchema = z
     /** Set the refresh cookie's Secure flag. Browsers accept Secure cookies on http://localhost. */
     COOKIE_SECURE: z.stringbool().default(true),
     /**
-     * Development only: allow the web app on a private LAN address (a phone on the same Wi-Fi):
-     * CORS for http://<private IP>:3000 and the refresh cookie without Secure (plain http).
-     * Refused in any other NODE_ENV. See src/config/dev-lan.ts.
+     * Development only: allow the web app on a private LAN address (a phone on the same Wi-Fi,
+     * http://<private IP>:3000): the refresh cookie without Secure (plain http) and the platform's
+     * LAN rule (platform-origin.ts). Refused in any other NODE_ENV. See src/config/dev-lan.ts.
      */
     DEV_LAN: z.stringbool().default(false),
     /**
