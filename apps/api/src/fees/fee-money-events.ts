@@ -1,10 +1,13 @@
 import { Injectable, Module } from '@nestjs/common';
 import {
+  addDays,
   dateFromDb,
   dateToDb,
+  gatewayChargePaisa,
   postingKey,
   receiptNumber,
   todayAt,
+  type FeePaymentChannel,
   type FeePaymentMethod,
   type IsoDate,
 } from '@jantrik/shared';
@@ -33,7 +36,10 @@ export interface FeeMoneyEvent {
   voidNow: boolean;
   receiptNumber: string;
   method: FeePaymentMethod;
+  channel: FeePaymentChannel;
   amountPaisa: number;
+  /** An online payment's gateway charge (validated less store amount), 0 when none is known. */
+  chargePaisa: number;
   paidOn: IsoDate;
   parts: FeeMoneyPart[];
 }
@@ -43,6 +49,7 @@ const select = {
   receiptYear: true,
   receiptNo: true,
   method: true,
+  channel: true,
   amountPaisa: true,
   paidOn: true,
   recordedOn: true,
@@ -53,6 +60,7 @@ const select = {
     select: { principalPaisa: true, finePaisa: true, due: { select: { feeHeadId: true } } },
     orderBy: { id: 'asc' },
   },
+  paymentIntent: { select: { validatedAmountPaisa: true, storeAmountPaisa: true } },
 } as const;
 
 /**
@@ -66,8 +74,9 @@ export class FeeMoneyEvents {
 
   /**
    * Payments recorded on or after `fromDay` whose row was written at or after `since`, and voids
-   * at or after `since` of payments recorded on or after `fromDay` (all of them when `since` is
-   * null); or, with `ids`, every event of those payments. Oldest first; a payment before its void.
+   * made on or after `fromDay` (the institute's day) and at or after `since`, also of payments
+   * recorded before it (all of them when `since` is null); or, with `ids`, every event of those
+   * payments, whatever their day. Oldest first; a payment before its void.
    */
   async list(q: {
     since: Date | null;
@@ -76,14 +85,17 @@ export class FeeMoneyEvents {
     ids?: string[];
   }): Promise<FeeMoneyEvent[]> {
     const from = dateToDb(q.fromDay);
+    // A void's day is in the institute's timezone: a day early is early enough for any of them.
+    const dayBefore = dateToDb(addDays(q.fromDay, -1));
+    const voidSince = q.since && q.since > dayBefore ? q.since : dayBefore;
     const where = q.ids
-      ? { id: { in: q.ids }, recordedOn: { gte: from } }
-      : q.since
-        ? {
-            recordedOn: { gte: from },
-            OR: [{ createdAt: { gte: q.since } }, { voidedAt: { gte: q.since } }],
-          }
-        : { recordedOn: { gte: from } };
+      ? { id: { in: q.ids } }
+      : {
+          OR: [
+            { recordedOn: { gte: from }, ...(q.since ? { createdAt: { gte: q.since } } : {}) },
+            { voidedAt: { gte: voidSince } },
+          ],
+        };
     const rows = await this.db.tx.feePayment.findMany({ where, select });
     const events: FeeMoneyEvent[] = [];
     for (const p of rows) {
@@ -104,11 +116,21 @@ export class FeeMoneyEvents {
         voidNow: p.status === 'VOID',
         receiptNumber: receiptNumber(p.receiptYear, p.receiptNo),
         method: p.method,
+        channel: p.channel,
         amountPaisa: p.amountPaisa,
+        chargePaisa:
+          p.channel === 'GATEWAY' && p.paymentIntent
+            ? gatewayChargePaisa({
+                amountPaisa: p.amountPaisa,
+                validatedPaisa: p.paymentIntent.validatedAmountPaisa,
+                storePaisa: p.paymentIntent.storeAmountPaisa,
+              })
+            : 0,
         paidOn: dateFromDb(p.paidOn),
         parts: [...parts.values()],
       };
-      if (q.ids || !q.since || p.createdAt >= q.since) {
+      const listed = q.ids !== undefined;
+      if (listed || (base.originalDay >= q.fromDay && (!q.since || p.createdAt >= q.since))) {
         events.push({
           ...base,
           key: postingKey('fee-payment', p.id),
@@ -117,19 +139,30 @@ export class FeeMoneyEvents {
           day: base.originalDay,
         });
       }
-      if (p.voidedAt && (q.ids || !q.since || p.voidedAt >= q.since)) {
-        events.push({
-          ...base,
-          key: postingKey('fee-payment-void', p.id),
-          isVoid: true,
-          at: p.voidedAt,
-          day: todayAt(q.timezone, p.voidedAt),
-        });
+      if (p.voidedAt) {
+        const day = todayAt(q.timezone, p.voidedAt);
+        if (listed || (day >= q.fromDay && (!q.since || p.voidedAt >= q.since))) {
+          events.push({
+            ...base,
+            key: postingKey('fee-payment-void', p.id),
+            isVoid: true,
+            at: p.voidedAt,
+            day,
+          });
+        }
       }
     }
     return events.sort(
       (a, b) => a.at.getTime() - b.at.getTime() || Number(a.isVoid) - Number(b.isVoid),
     );
+  }
+
+  /** One fee head, if it is the institute's (a map names it). */
+  head(id: string): Promise<{ id: string; nameBn: string; isActive: boolean } | null> {
+    return this.db.tx.feeHead.findUnique({
+      where: { id },
+      select: { id: true, nameBn: true, isActive: true },
+    });
   }
 
   /** The fee heads (for the books' map of where each head's money goes). */

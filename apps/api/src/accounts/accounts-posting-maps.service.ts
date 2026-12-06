@@ -57,6 +57,8 @@ export interface PostingTargets {
   fines(): { accountId: string; fundId: string };
   /** A donation fund's income, payout and fund (linked at its first posting). */
   donationFund(id: string): Promise<{ accountId: string; fundId: string; payoutAccountId: string }>;
+  /** The expense account of an online payment's gateway charge. */
+  gatewayCharges(): string;
   account(key: string): string;
   /** The General fund. */
   general: string;
@@ -93,7 +95,11 @@ export class AccountsPostingMaps {
       return id;
     };
     if (!general) throw new PostingHeld('MAPPING', 'The books have no General fund');
-    return { account, general: general.id };
+    // Books started before 3b have no gateway charges account: other expenses take the charge.
+    const gatewayCharges = () =>
+      byKey.get(DEFAULT_POSTING_ACCOUNTS.gatewayCharges) ??
+      account(DEFAULT_POSTING_ACCOUNTS.gatewayChargesFallback);
+    return { account, gatewayCharges, general: general.id };
   }
 
   async targets(): Promise<PostingTargets> {
@@ -120,6 +126,7 @@ export class AccountsPostingMaps {
         const r = await this.ensureLink(id, d.account);
         return { accountId: r.accountId, fundId: r.fundId!, payoutAccountId: r.payoutAccountId! };
       },
+      gatewayCharges: d.gatewayCharges,
       account: d.account,
       general: d.general,
     };
@@ -127,28 +134,34 @@ export class AccountsPostingMaps {
 
   /**
    * A donation fund's map, made at its first posting: an open fund in the books of the same name
-   * and restriction that no other donation fund uses, or a new one; its income account by its
-   * kind, its payouts to help paid. A clash (that name taken otherwise) waits for the admin's map.
+   * and restriction that no other map uses, or a new one; its income account by its kind, its
+   * payouts to help paid. A clash (that name taken otherwise) waits for the admin's map. At every
+   * posting after, a restricted donation fund's money stays restricted (review round 1 of #80): a
+   * donation fund restricted later restricts its books fund too (a restriction only tightens),
+   * and a link to the General fund (never made here or by a map) holds the event.
    */
   private async ensureLink(
     donationFundId: string,
     account: (key: string) => string,
   ): Promise<MapRow> {
     const tx = this.db.tx;
+    const [fund] = await this.donations.funds([donationFundId]);
+    if (!fund) throw new PostingHeld('MAPPING', 'Donation fund not found');
     const existing = await tx.accountsPostingMap.findFirst({
       where: { kind: 'DONATION_FUND', donationFundId },
     });
-    if (existing) return existing;
-    const [fund] = await this.donations.funds([donationFundId]);
-    if (!fund) throw new PostingHeld('MAPPING', 'Donation fund not found');
+    if (existing) {
+      await this.keepRestricted(fund, existing.fundId!);
+      return existing;
+    }
     const same = await tx.accountFund.findFirst({ where: { nameBn: fund.nameBn, isActive: true } });
     let fundId: string;
     if (same) {
-      const taken = await tx.accountsPostingMap.findFirst({
-        where: { kind: 'DONATION_FUND', fundId: same.id },
-        select: { id: true },
-      });
-      if (taken || same.isGeneral || same.restricted !== fund.restricted) {
+      if (
+        same.isGeneral ||
+        same.restricted !== fund.restricted ||
+        (await this.fundUsed(same.id, ['DONATION_FUND', 'FEE_HEAD', 'FEE_FINES']))
+      ) {
         throw new PostingHeld('MAPPING', 'A fund of this name is in the books already');
       }
       fundId = same.id;
@@ -177,6 +190,34 @@ export class AccountsPostingMaps {
       payoutAccountId: account(DEFAULT_POSTING_ACCOUNTS.payout),
       fundId,
     });
+  }
+
+  /** A restricted donation fund's books fund: restricted too (made so now), never General. */
+  private async keepRestricted(fund: { restricted: boolean }, fundId: string): Promise<void> {
+    if (!fund.restricted) return;
+    const tx = this.db.tx;
+    const books = await tx.accountFund.findUnique({ where: { id: fundId } });
+    if (!books || books.isGeneral) {
+      throw new PostingHeld('MAPPING', 'A restricted donation fund’s money never goes to General');
+    }
+    if (books.restricted) return;
+    await tx.accountFund.update({ where: { id: fundId }, data: { restricted: true } });
+    await this.audit.record({
+      entity: 'account_fund',
+      entityId: fundId,
+      action: 'UPDATE',
+      oldValues: { restricted: false },
+      newValues: { restricted: true, because: 'DONATION_FUND_RESTRICTED' },
+    });
+  }
+
+  /** Whether a map of these kinds sends money into this books fund. */
+  private async fundUsed(fundId: string, kinds: MapRow['kind'][]): Promise<boolean> {
+    const row = await this.db.tx.accountsPostingMap.findFirst({
+      where: { fundId, kind: { in: kinds } },
+      select: { id: true },
+    });
+    return row !== null;
   }
 
   private async create(data: Omit<Prisma.AccountsPostingMapUncheckedCreateInput, 'tenantId'>) {
@@ -300,11 +341,14 @@ export class AccountsPostingMaps {
       case 'FEE_FINES':
       case 'FEE_HEAD': {
         if (input.kind === 'FEE_HEAD') {
-          const head = await tx.feeHead.findUnique({ where: { id: input.feeHeadId } });
+          const head = await this.fees.head(input.feeHeadId);
           if (!head) throw new NotFoundException('Fee head not found');
         }
         await this.activeAccount(input.accountId, income, 'income');
         await this.activeFund(input.fundId);
+        if (await this.fundUsed(input.fundId, ['DONATION_FUND'])) {
+          throw apiError(409, 'FUND_MIXED', 'This fund holds a donation fund’s money');
+        }
         data = { accountId: input.accountId, fundId: input.fundId };
         where =
           input.kind === 'FEE_HEAD'
@@ -335,6 +379,13 @@ export class AccountsPostingMaps {
           throw apiError(422, 'MAP_FUND', 'Choose the donation fund’s fund in the books');
         }
         const target = await this.activeFund(input.fundId);
+        if (target.isGeneral) {
+          throw apiError(
+            422,
+            'MAP_GENERAL',
+            'A donation fund has a fund of its own, never General',
+          );
+        }
         if (fund.restricted && !target.restricted) {
           throw apiError(
             422,
@@ -347,6 +398,9 @@ export class AccountsPostingMaps {
           select: { id: true },
         });
         if (taken) throw apiError(409, 'FUND_LINKED', 'Another donation fund uses this fund');
+        if (await this.fundUsed(target.id, ['FEE_HEAD', 'FEE_FINES'])) {
+          throw apiError(409, 'FUND_MIXED', 'Fees go into this fund');
+        }
         create = {
           kind: 'DONATION_FUND',
           donationFundId: input.donationFundId,

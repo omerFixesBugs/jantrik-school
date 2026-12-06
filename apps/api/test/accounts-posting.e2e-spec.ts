@@ -640,9 +640,10 @@ describe('accounts: posting from fees and donations', () => {
     expect(v).toMatchObject({ type: 'PAYMENT', reversesId: null, status: 'ACTIVE' });
     expect(v!.voucherDate.toISOString().slice(0, 10)).toBe(s.today);
     expect(v!.narration).toContain('খাতা শুরুর আগের');
+    // The donation's lines as they would be posted today, every side swapped.
     expect(linesOf(v!)).toEqual([
-      ['DONATION_GENERAL', 'সাধারণ দান', 'DEBIT', 3_000],
       ['CASH', 'সাধারণ দান', 'CREDIT', 3_000],
+      ['DONATION_GENERAL', 'সাধারণ দান', 'DEBIT', 3_000],
     ]);
     const after = await status();
     expect(after).toMatchObject({ waiting: 0 });

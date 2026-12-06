@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
+  addDays,
   dateFromDb,
   dateToDb,
   fundTransferLines,
   parsePostingKey,
   originalSource,
   postingKey,
+  postingMethodOf,
   receiptLines,
   reversedLines,
   type HeldPostingView,
@@ -15,13 +17,18 @@ import {
   type IsoDate,
   type PostingRunView,
   type PostingStatusView,
+  type PreStartVoidView,
   type ReceiptPart,
   type SkippedReason,
   type VoucherType,
 } from '@jantrik/shared';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
-import { InstituteClosedError, TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
+import {
+  InstituteClosedError,
+  TenantJobRunner,
+  isInstituteClosed,
+} from '../tenancy/tenant-job-runner.service.js';
 import {
   DonationMoneyEvents,
   type DonationMoneyEvent,
@@ -40,8 +47,31 @@ type Outcome = 'POSTED' | 'SKIPPED' | 'HELD' | 'DONE';
  * event written before the cursor has committed by the time a run reads past it.
  */
 export const POSTING_CURSOR_MARGIN_MS = 5 * 60_000;
+/**
+ * How far behind the cursor a sweep reads (the nightly run, "Post now" and the status): an event
+ * whose transaction committed after a run had moved the cursor past its time (a clock or a long
+ * transaction) is still found; the source keys make the overlap cheap (review round 1 of #80).
+ */
+export const POSTING_SWEEP_MS = 7 * 24 * 60 * 60_000;
 const HELD_LIST = 50;
+/** Held events tried again per run unless the caller says otherwise. */
+const HELD_PER_RUN = 100;
+/** How long a void of money from before the start shows as a note. */
+const PRE_START_NOTE_DAYS = 30;
+const PRE_START_LIST = 20;
 const KEYS_PER_QUERY = 1_000;
+
+/** What a run may do. */
+export interface PostingRunOptions {
+  /** New events at most (the rest waits for the next run: the run is not `complete`). */
+  maxEvents?: number;
+  /** Time at most, checked between events (new and held alike). */
+  budgetMs?: number;
+  /** Held events tried again after the new ones (default 100); never counted for `complete`. */
+  heldMax?: number;
+  /** Read a week behind the cursor too (a late commit): the nightly run and "Post now". */
+  sweep?: boolean;
+}
 
 const isFee = (e: MoneyEvent): e is FeeMoneyEvent => !('kind' in e);
 
@@ -72,11 +102,13 @@ export function heldReason(error: unknown): HeldReason {
     const code = (error.getResponse() as { code?: string }).code;
     if (code === 'LOCKED') return 'LOCKED';
     if (code === 'FUND_BALANCE_LOW') return 'FUND_BALANCE_LOW';
+    if (code === 'CASH_BELOW_ZERO') return 'CASH_LOW';
     if (code && MAPPING_CODES.has(code)) return 'MAPPING';
     return 'ERROR';
   }
   const message = error instanceof Error ? error.message : '';
   if (message.includes('ACCOUNT_FUND_BALANCE_LOW')) return 'FUND_BALANCE_LOW';
+  if (message.includes('ACCOUNT_CASH_BELOW_ZERO')) return 'CASH_LOW';
   if (message.includes('VOUCHER_LOCKED')) return 'LOCKED';
   return 'ERROR';
 }
@@ -88,17 +120,19 @@ interface Plan {
   now: Date;
   /** Events not tried yet, oldest first. */
   fresh: MoneyEvent[];
-  /** Keys of the held ones (tried again). */
+  /** Keys of the held ones, oldest day first (tried again after the new ones). */
   held: string[];
 }
 
 /**
  * Posting the fees' and the donations' money into the books (build program item 3b,
  * docs/accounts.md → Posting). Each money event is posted once, by its source key, in its own
- * transaction (one at a time per institute); a failure holds that event (HELD, with the reason,
- * tried again at every run) and never stops the others, and nothing here ever touches a fee
- * payment or a donation. Runs after a payment's or a donation's commit (the queue), before a
- * report (a short run), on demand and nightly.
+ * transaction, one posting at a time per institute (an advisory lock in each posting's
+ * transaction; two runs may overlap, and the source key makes that harmless). A failure holds that
+ * event (HELD, with the reason, tried again by later runs after the new events) and never stops
+ * the others, and nothing here ever touches a fee payment or a donation. Runs after a payment's or
+ * a donation's commit (the queue), before a report (a short run, as no one, before the report's
+ * transaction), on demand and nightly.
  */
 @Injectable()
 export class AccountsPostingService {
@@ -123,12 +157,12 @@ export class AccountsPostingService {
     return { start: dateFromDb(s.booksStartDate), cursor: s.postingCursor, timezone };
   }
 
-  /** Events since the cursor (or, with ids, those sources' events), oldest first. */
+  /** Events since `since` (or, with ids, those sources' events), oldest first. */
   private async events(
-    st: { start: IsoDate; cursor: Date | null; timezone: string },
+    st: { start: IsoDate; since: Date | null; timezone: string },
     ids?: { fee: string[]; donation: string[] },
   ): Promise<MoneyEvent[]> {
-    const q = { since: st.cursor, fromDay: st.start, timezone: st.timezone };
+    const q = { since: st.since, fromDay: st.start, timezone: st.timezone };
     const [fee, donation] = await Promise.all([
       !ids || ids.fee.length ? this.fees.list({ ...q, ids: ids?.fee }) : [],
       !ids || ids.donation.length ? this.donations.list({ ...q, ids: ids?.donation }) : [],
@@ -150,60 +184,101 @@ export class AccountsPostingService {
     return out;
   }
 
-  /** `GET /accounts/postings`: events not tried yet, and the held ones (request transaction). */
+  /**
+   * `GET /accounts/postings` and every report's answer: events not tried yet (since a week before
+   * the cursor, so a late commit shows), the held ones, and the recent voids of money from before
+   * the books' start (request transaction).
+   */
   async status(): Promise<PostingStatusView> {
     const st = await this.state();
-    if (!st) return { waiting: 0, held: [], heldCount: 0 };
-    const events = await this.events(st);
+    if (!st) return { waiting: 0, held: [], heldCount: 0, preStartVoids: [] };
+    const events = await this.events({ ...st, since: swept(st.cursor) });
     const known = await this.rows(events.map((e) => e.key));
     const tx = this.db.tx;
-    const [held, heldCount] = await Promise.all([
+    const [held, heldCount, preStartVoids] = await Promise.all([
       tx.accountsPosting.findMany({
         where: { status: 'HELD' },
         orderBy: [{ eventDay: 'desc' }, { sourceKey: 'asc' }],
         take: HELD_LIST,
       }),
       tx.accountsPosting.count({ where: { status: 'HELD' } }),
+      this.preStartVoids(st),
     ]);
     return {
       waiting: events.filter((e) => !known.has(e.key)).length,
       held: held.map(heldView).filter((h): h is HeldPostingView => h !== null),
       heldCount,
+      preStartVoids,
     };
+  }
+
+  /** The last 30 days' reversals posted for voids of money from before the books' start. */
+  private async preStartVoids(st: {
+    start: IsoDate;
+    timezone: string;
+  }): Promise<PreStartVoidView[]> {
+    const { today } = await this.accounts.today();
+    const rows = await this.db.tx.voucher.findMany({
+      where: {
+        reversesId: null,
+        sourceKey: { contains: '-void:' },
+        NOT: { sourceKey: { startsWith: 'fee-payment-charge' } },
+        voucherDate: { gte: dateToDb(addDays(today, -PRE_START_NOTE_DAYS)) },
+      },
+      orderBy: [{ voucherDate: 'desc' }, { createdAt: 'desc' }],
+      take: PRE_START_LIST,
+      select: {
+        id: true,
+        sourceKey: true,
+        voucherDate: true,
+        lines: { where: { side: 'DEBIT' }, select: { amountPaisa: true } },
+      },
+    });
+    const keyed = rows
+      .map((r) => ({ r, k: parsePostingKey(r.sourceKey!) }))
+      .filter((x): x is { r: (typeof rows)[number]; k: NonNullable<typeof x.k> } => x.k !== null);
+    if (!keyed.length) return [];
+    // The originals' own days, read from their sources.
+    const fee = keyed.filter((x) => x.k.source.startsWith('fee-')).map((x) => x.k.id);
+    const donation = keyed.filter((x) => !x.k.source.startsWith('fee-')).map((x) => x.k.id);
+    const events = await this.events({ ...st, since: null }, { fee, donation });
+    const days = new Map(events.map((e) => [e.key, e.originalDay]));
+    return keyed.map(({ r, k }) => ({
+      sourceKey: r.sourceKey!,
+      source: k.source,
+      sourceId: k.id,
+      eventDay: dateFromDb(r.voucherDate),
+      originalDay: days.get(r.sourceKey!) ?? dateFromDb(r.voucherDate),
+      amountPaisa: r.lines.reduce((t, l) => t + l.amountPaisa, 0),
+      voucherId: r.id,
+    }));
   }
 
   // ─────────────────────────── Running ───────────────────────────
 
   /**
-   * Post what waits for one institute (its books started, ACCOUNTS on): events not tried yet and
-   * the held ones, oldest first, each in its own transaction; then the cursor moves, if every
-   * event read got its row. `maxEvents` / `budgetMs` stop a short run early (the rest waits for
-   * the next). Never throws for one event; throws only when the database cannot be reached.
+   * Post what waits for one institute (its books started, ACCOUNTS on): first the events not
+   * tried yet, oldest first, each in its own transaction, and the cursor moves once every one read
+   * has its row (`complete`); then, apart, the held ones again (oldest day first, `heldMax` at
+   * most), which never decide `complete`, so held events never starve new ones nor keep a job
+   * queueing itself (review round 1 of #80). `maxEvents` / `budgetMs` stop a short run early (the
+   * rest waits for the next). Never throws for one event; throws only when the database cannot be
+   * reached or the institute is closed.
    */
   async run(
     tenantId: string,
-    opts: { maxEvents?: number; budgetMs?: number } = {},
+    opts: PostingRunOptions = {},
   ): Promise<{ posted: number; skipped: number; held: number; complete: boolean }> {
     const result = { posted: 0, skipped: 0, held: 0, complete: true };
     const modules = await this.access.getEnabledModules(tenantId);
     if (!modules.includes('ACCOUNTS')) return result;
     const began = Date.now();
-    const plan = await this.jobs.run(tenantId, () => this.plan());
+    const outOfTime = () => opts.budgetMs !== undefined && Date.now() - began > opts.budgetMs;
+    const plan = await this.jobs.run(tenantId, () => this.plan(opts.sweep === true));
     if (!plan) return result;
-    let todo = plan.fresh;
-    if (plan.held.length) {
-      const again = await this.jobs.run(tenantId, () => this.heldEvents(plan));
-      const fresh = new Set(plan.fresh.map((e) => e.key));
-      todo = [...again.filter((e) => !fresh.has(e.key)), ...plan.fresh].sort(
-        (a, b) => a.at.getTime() - b.at.getTime() || Number(a.isVoid) - Number(b.isVoid),
-      );
-    }
     let done = 0;
-    for (const e of todo) {
-      if (
-        (opts.maxEvents !== undefined && done >= opts.maxEvents) ||
-        (opts.budgetMs !== undefined && Date.now() - began > opts.budgetMs)
-      ) {
+    for (const e of plan.fresh) {
+      if ((opts.maxEvents !== undefined && done >= opts.maxEvents) || outOfTime()) {
         result.complete = false;
         break;
       }
@@ -226,6 +301,16 @@ export class AccountsPostingService {
           WHERE books_start_date = ${dateToDb(plan.start)}`,
       );
     }
+    const heldMax = Math.min(opts.heldMax ?? HELD_PER_RUN, plan.held.length);
+    if (heldMax > 0 && !outOfTime()) {
+      const again = await this.jobs.run(tenantId, () => this.heldEvents(plan, heldMax));
+      for (const e of again) {
+        if (outOfTime()) break;
+        const outcome = await this.postOne(tenantId, e);
+        if (outcome === 'POSTED') result.posted += 1;
+        else if (outcome === 'SKIPPED') result.skipped += 1;
+      }
+    }
     return result;
   }
 
@@ -235,34 +320,35 @@ export class AccountsPostingService {
    */
   async catchUp(
     tenantId: string,
-    opts: { maxEvents: number; budgetMs: number },
+    opts: PostingRunOptions,
   ): Promise<{ posted: number; skipped: number; held: number; complete: boolean }> {
     try {
       return await this.run(tenantId, opts);
     } catch (error) {
-      this.logger.error(`Posting for ${tenantId} failed: ${(error as Error).message}`);
+      // A read-only (archived) institute posts nothing, quietly: its reports are still read.
+      if (!isInstituteClosed(error)) {
+        this.logger.error(`Posting for ${tenantId} failed: ${(error as Error).message}`);
+      }
       return { posted: 0, skipped: 0, held: 0, complete: false };
     }
   }
 
-  async runView(
-    tenantId: string,
-    opts: { maxEvents: number; budgetMs: number },
-  ): Promise<PostingRunView> {
+  async runView(tenantId: string, opts: PostingRunOptions): Promise<PostingRunView> {
     const r = await this.catchUp(tenantId, opts);
     return { ...(await this.status()), posted: r.posted, skipped: r.skipped, newlyHeld: r.held };
   }
 
-  private async plan(): Promise<Plan | null> {
+  private async plan(sweep: boolean): Promise<Plan | null> {
     const st = await this.state();
     if (!st) return null;
     const [{ now }] = (await this.db.tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`) as [
       { now: Date },
     ];
-    const events = await this.events(st);
+    const events = await this.events({ ...st, since: sweep ? swept(st.cursor) : st.cursor });
     const known = await this.rows(events.map((e) => e.key));
     const held = await this.db.tx.accountsPosting.findMany({
       where: { status: 'HELD' },
+      orderBy: [{ eventDay: 'asc' }, { sourceKey: 'asc' }],
       select: { sourceKey: true },
     });
     return {
@@ -274,18 +360,22 @@ export class AccountsPostingService {
     };
   }
 
-  /** The held keys' events, read again from their sources. */
-  private async heldEvents(plan: Plan): Promise<MoneyEvent[]> {
+  /**
+   * The first `max` held keys' events, read again from their sources whatever their day (one
+   * dated before a later start is then skipped, BEFORE_START).
+   */
+  private async heldEvents(plan: Plan, max: number): Promise<MoneyEvent[]> {
+    const keys = plan.held.slice(0, max);
     const fee: string[] = [];
     const donation: string[] = [];
-    for (const key of plan.held) {
+    for (const key of keys) {
       const k = parsePostingKey(key);
       if (!k) continue;
       (k.source.startsWith('fee-') ? fee : donation).push(k.id);
     }
-    const wanted = new Set(plan.held);
+    const wanted = new Set(keys);
     const events = await this.events(
-      { start: plan.start, cursor: null, timezone: plan.timezone },
+      { start: plan.start, since: null, timezone: plan.timezone },
       { fee: [...new Set(fee)], donation: [...new Set(donation)] },
     );
     return events.filter((e) => wanted.has(e.key));
@@ -364,9 +454,11 @@ export class AccountsPostingService {
 
   /**
    * Post one event (the institute's posting lock held): a payment, a donation, a disbursement
-   * or a transfer as a voucher of its day; a void as the reversal of the posted voucher, dated
-   * the void's day (a closed day never changes). An event voided before it was posted never
-   * enters the books (both SKIPPED, VOIDED).
+   * or a transfer as a voucher of its day (an online payment's gateway charge as a payment of its
+   * own); a void as the reversal of the posted voucher(s), dated the void's day (a closed day never
+   * changes). An event voided before it was posted never enters the books (both SKIPPED, VOIDED).
+   * Money from before the books' start is theirs (the opening balances), but its void after the
+   * start takes the money out after it: a reversal built from the maps of the void's day.
    */
   private async post(e: MoneyEvent): Promise<Outcome> {
     const tx = this.db.tx;
@@ -376,13 +468,26 @@ export class AccountsPostingService {
     const settings = await this.accounts.settings();
     if (!settings) return 'DONE';
     if (e.originalDay < settings.booksStartDate) {
-      return this.finish(e, row, { skipped: 'BEFORE_START' });
+      if (!e.isVoid || e.day < settings.booksStartDate) {
+        return this.finish(e, row, { skipped: 'BEFORE_START' });
+      }
+      await this.accounts.checkDate(e.day, settings);
+      const [main, charge] = await this.vouchersFor(e);
+      const note = `বাতিল (খাতা শুরুর আগের লেনদেন, ${e.originalDay})`;
+      if (charge) {
+        await this.accounts.writeVoucher(
+          reversed(charge, e, chargeKey(e, 'fee-payment-charge-void'), null, note),
+        );
+      }
+      const written = await this.accounts.writeVoucher(reversed(main, e, e.key, null, note));
+      return this.finish(e, row, { voucherId: written.id });
     }
     if (!e.isVoid) {
       if (e.voidNow) return this.finish(e, row, { skipped: 'VOIDED' });
       await this.accounts.checkDate(e.day, settings);
-      const voucher = await this.voucherFor(e);
-      const written = await this.accounts.writeVoucher(voucher);
+      const [main, charge] = await this.vouchersFor(e);
+      const written = await this.accounts.writeVoucher(main);
+      if (charge) await this.accounts.writeVoucher(charge);
       return this.finish(e, row, { voucherId: written.id });
     }
     // A void: the original's row decides.
@@ -396,13 +501,67 @@ export class AccountsPostingService {
     }
     if (original.status === 'SKIPPED') return this.finish(e, row, { skipped: 'VOIDED' });
     await this.accounts.checkDate(e.day, settings);
-    const reversal = await this.reversalOf(original.voucherId!, e);
+    // The charge's reversal first (it gives money back to the fund), then the payment's.
+    const chargeOf = isFee(e)
+      ? await tx.voucher.findFirst({
+          where: { sourceKey: chargeKey(e, 'fee-payment-charge') },
+          select: { id: true },
+        })
+      : null;
+    if (chargeOf) {
+      await this.accounts.writeVoucher(
+        await this.reversalOf(chargeOf.id, e, chargeKey(e, 'fee-payment-charge-void')),
+      );
+    }
+    const reversal = await this.reversalOf(original.voucherId!, e, e.key);
     const written = await this.accounts.writeVoucher(reversal);
     return this.finish(e, row, { voucherId: written.id });
   }
 
-  private async voucherFor(e: MoneyEvent): Promise<VoucherToWrite> {
+  /**
+   * The event's voucher as posted from today's maps, and for an online fee payment with a known
+   * gateway charge, the charge: a payment from the gateway's money account to gateway charges, in
+   * the fund that got most of the money.
+   */
+  private async vouchersFor(e: MoneyEvent): Promise<[VoucherToWrite, VoucherToWrite | null]> {
     const t = await this.maps.targets();
+    const main = await this.voucherFor(e, t);
+    if (!isFee(e) || e.chargePaisa <= 0) return [main, null];
+    const money = main.lines
+      .filter((l) => l.side === 'DEBIT')
+      .reduce((a, b) => (b.amountPaisa > a.amountPaisa ? b : a));
+    return [
+      main,
+      {
+        type: 'PAYMENT',
+        purpose: 'ORDINARY',
+        date: e.day,
+        narration: clip(`পেমেন্ট গেটওয়ে চার্জ — রসিদ ${e.receiptNumber}`),
+        lines: [
+          {
+            accountId: t.gatewayCharges(),
+            fundId: money.fundId,
+            side: 'DEBIT',
+            amountPaisa: e.chargePaisa,
+          },
+          {
+            accountId: money.accountId,
+            fundId: money.fundId,
+            side: 'CREDIT',
+            amountPaisa: e.chargePaisa,
+          },
+        ],
+        clientRequestId: randomUUID(),
+        createdById: null,
+        sourceKey: chargeKey(e, 'fee-payment-charge'),
+      },
+    ];
+  }
+
+  private async voucherFor(
+    e: MoneyEvent,
+    t: Awaited<ReturnType<AccountsPostingMaps['targets']>>,
+  ): Promise<VoucherToWrite> {
     const base = {
       purpose: 'ORDINARY' as const,
       date: e.day,
@@ -427,7 +586,7 @@ export class AccountsPostingService {
         ...base,
         type: 'RECEIPT',
         narration: clip(`ফি আদায় — রসিদ ${e.receiptNumber}`),
-        lines: receiptLines(t.method(e.method), parts),
+        lines: receiptLines(t.method(postingMethodOf(e.method, e.channel)), parts),
       };
     }
     switch (e.kind) {
@@ -437,7 +596,7 @@ export class AccountsPostingService {
           ...base,
           type: 'RECEIPT',
           narration: clip(`দান — রসিদ ${e.receiptNumber}`),
-          lines: receiptLines(t.method(e.method), [
+          lines: receiptLines(t.method(postingMethodOf(e.method)), [
             { accountId: f.accountId, fundId: f.fundId, amountPaisa: e.amountPaisa },
           ]),
         };
@@ -482,38 +641,76 @@ export class AccountsPostingService {
     }
   }
 
-  /** The posted voucher's reversal: every line's side swapped, the type turned round. */
-  private async reversalOf(voucherId: string, e: MoneyEvent): Promise<VoucherToWrite> {
-    const tx = this.db.tx;
-    const original = await tx.voucher.findUniqueOrThrow({
+  /** The posted voucher's reversal (its exact mirror, AC-31), keyed `sourceKey`. */
+  private async reversalOf(
+    voucherId: string,
+    e: MoneyEvent,
+    sourceKey: string,
+  ): Promise<VoucherToWrite> {
+    const original = await this.db.tx.voucher.findUniqueOrThrow({
       where: { id: voucherId },
       include: { lines: { orderBy: { lineNo: 'asc' } } },
     });
-    const turned: Record<VoucherType, VoucherType> = {
-      RECEIPT: 'PAYMENT',
-      PAYMENT: 'RECEIPT',
-      CONTRA: 'CONTRA',
-      JOURNAL: 'JOURNAL',
-    };
-    return {
-      type: turned[original.type],
-      purpose: original.purpose,
-      date: e.day,
-      narration: clip(`বাতিল — ${original.narration}`),
-      lines: reversedLines(
-        original.lines.map((l) => ({
+    return reversed(
+      {
+        type: original.type,
+        purpose: original.purpose,
+        date: e.day,
+        narration: original.narration,
+        lines: original.lines.map((l) => ({
           accountId: l.accountId,
           fundId: l.fundId,
           side: l.side,
           amountPaisa: l.amountPaisa,
         })),
-      ),
-      clientRequestId: randomUUID(),
-      createdById: null,
-      sourceKey: e.key,
-      reversesId: original.id,
-    };
+        clientRequestId: randomUUID(),
+        createdById: null,
+        sourceKey,
+      },
+      e,
+      sourceKey,
+      original.id,
+      'বাতিল',
+    );
   }
+}
+
+const TURNED: Record<VoucherType, VoucherType> = {
+  RECEIPT: 'PAYMENT',
+  PAYMENT: 'RECEIPT',
+  CONTRA: 'CONTRA',
+  JOURNAL: 'JOURNAL',
+};
+
+/** A voucher undone on the event's day: every side swapped, the type turned round. */
+function reversed(
+  v: VoucherToWrite,
+  e: MoneyEvent,
+  sourceKey: string,
+  reversesId: string | null,
+  note: string,
+): VoucherToWrite {
+  return {
+    type: TURNED[v.type],
+    purpose: v.purpose,
+    date: e.day,
+    narration: clip(`${note} — ${v.narration}`),
+    lines: reversedLines(v.lines),
+    clientRequestId: randomUUID(),
+    createdById: null,
+    sourceKey,
+    ...(reversesId ? { reversesId } : {}),
+  };
+}
+
+/** The key of an online fee payment's gateway charge voucher, or of its reversal. */
+function chargeKey(e: MoneyEvent, source: 'fee-payment-charge' | 'fee-payment-charge-void') {
+  return postingKey(source, isFee(e) ? e.paymentId : (e as DonationMoneyEvent).sourceId);
+}
+
+/** A week behind the cursor (null stays null: everything). */
+function swept(cursor: Date | null): Date | null {
+  return cursor ? new Date(cursor.getTime() - POSTING_SWEEP_MS) : null;
 }
 
 function heldView(r: PostingRow): HeldPostingView | null {

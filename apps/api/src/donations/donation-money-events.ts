@@ -1,5 +1,6 @@
 import { Injectable, Module } from '@nestjs/common';
 import {
+  addDays,
   dateFromDb,
   dateToDb,
   donationReceiptNumber,
@@ -79,9 +80,10 @@ export class DonationMoneyEvents {
   constructor(private readonly db: Db) {}
 
   /**
-   * Entries on or after `fromDay` written at or after `since`, and voids at or after `since` of
-   * entries on or after `fromDay` (all of them when `since` is null); or, with `ids`, every event
-   * of those entries. Oldest first; an entry before its void.
+   * Entries on or after `fromDay` written at or after `since`, and voids made on or after
+   * `fromDay` (the institute's day) and at or after `since`, also of entries from before it (all
+   * of them when `since` is null); or, with `ids`, every event of those entries, whatever their
+   * day. Oldest first; an entry before its void.
    */
   async list(q: {
     since: Date | null;
@@ -90,20 +92,26 @@ export class DonationMoneyEvents {
     ids?: string[];
   }): Promise<DonationMoneyEvent[]> {
     const from = dateToDb(q.fromDay);
-    const window = q.ids
-      ? { id: { in: q.ids } }
-      : q.since
-        ? { OR: [{ createdAt: { gte: q.since } }, { voidedAt: { gte: q.since } }] }
-        : {};
+    // A void's day is in the institute's timezone: a day early is early enough for any of them.
+    const dayBefore = dateToDb(addDays(q.fromDay, -1));
+    const voidSince = q.since && q.since > dayBefore ? q.since : dayBefore;
+    const created = q.since ? { createdAt: { gte: q.since } } : {};
+    const voided = { voidedAt: { gte: voidSince } };
+    const byId = q.ids ? { id: { in: q.ids } } : null;
     const tx = this.db.tx;
     const [donations, disbursements, transfers] = await Promise.all([
       tx.donation.findMany({
-        where: { ...window, receivedOn: { gte: from } },
+        where: byId ?? { OR: [{ receivedOn: { gte: from }, ...created }, voided] },
         include: { fund: { select: { receiptPrefix: true } } },
       }),
-      tx.fundDisbursement.findMany({ where: { ...window, paidOn: { gte: from } } }),
-      tx.fundTransfer.findMany({ where: { ...window, transferredOn: { gte: from } } }),
+      tx.fundDisbursement.findMany({
+        where: byId ?? { OR: [{ paidOn: { gte: from }, ...created }, voided] },
+      }),
+      tx.fundTransfer.findMany({
+        where: byId ?? { OR: [{ transferredOn: { gte: from }, ...created }, voided] },
+      }),
     ]);
+    const listed = q.ids !== undefined;
     const events: DonationMoneyEvent[] = [];
     const push = <T extends DonationMoneyEvent['kind']>(
       source: PostingSource,
@@ -119,7 +127,7 @@ export class DonationMoneyEvents {
         amountPaisa: row.amountPaisa,
         ...rest,
       };
-      if (q.ids || !q.since || row.createdAt >= q.since) {
+      if (listed || (originalDay >= q.fromDay && (!q.since || row.createdAt >= q.since))) {
         events.push({
           ...base,
           key: postingKey(source, row.id),
@@ -128,14 +136,17 @@ export class DonationMoneyEvents {
           day: originalDay,
         } as unknown as DonationMoneyEvent);
       }
-      if (row.voidedAt && (q.ids || !q.since || row.voidedAt >= q.since)) {
-        events.push({
-          ...base,
-          key: postingKey(voidSource, row.id),
-          isVoid: true,
-          at: row.voidedAt,
-          day: todayAt(q.timezone, row.voidedAt),
-        } as unknown as DonationMoneyEvent);
+      if (row.voidedAt) {
+        const day = todayAt(q.timezone, row.voidedAt);
+        if (listed || (day >= q.fromDay && (!q.since || row.voidedAt >= q.since))) {
+          events.push({
+            ...base,
+            key: postingKey(voidSource, row.id),
+            isVoid: true,
+            at: row.voidedAt,
+            day,
+          } as unknown as DonationMoneyEvent);
+        }
       }
     };
     for (const d of donations) {

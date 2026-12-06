@@ -15,6 +15,7 @@ import {
   Put,
   Query,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import type { z } from 'zod';
@@ -57,6 +58,7 @@ import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import { DonationMoneyEventsModule } from '../donations/donation-money-events.js';
 import { FeeMoneyEventsModule } from '../fees/fee-money-events.js';
+import { PostFirstGuard } from './accounts-posting-first.guard.js';
 import { AccountsPostingMaps } from './accounts-posting-maps.service.js';
 import { ACCOUNTS_POSTING_QUEUE, AccountsPostingProcessor } from './accounts-posting.processor.js';
 import { AccountsPostingService } from './accounts-posting.service.js';
@@ -98,10 +100,8 @@ const postingMapBody: PipeTransform<unknown, PostingMapBody> = {
   },
 };
 
-/** A report first posts what waits (a short run: the request's transaction lasts 15 s). */
-const BEFORE_REPORT = { maxEvents: 100, budgetMs: 3_000 };
-/** "Post now". */
-const ON_DEMAND = { maxEvents: 500, budgetMs: 8_000 };
+/** "Post now": also a week behind the cursor (a late commit). */
+const ON_DEMAND = { maxEvents: 500, budgetMs: 8_000, heldMax: 200, sweep: true };
 
 /** A route id, checked and in lower case as the database returns it (donations' pattern). */
 const lowerCase: PipeTransform<string, string> = {
@@ -134,15 +134,20 @@ export class AccountsController {
     private readonly context: RequestContext,
   ) {}
 
-  /** Post the fees' and donations' money that waits, briefly; never fails the report (3b). */
-  private async posted(): Promise<void> {
-    await this.posting.catchUp(this.context.requireTenantId(), BEFORE_REPORT);
+  /** A report's answer with what still waits to be posted, as of it (3b: the banner on paper). */
+  private async withStatus<T extends object>(
+    report: Promise<T>,
+  ): Promise<T & { posting: PostingStatusView }> {
+    const value = await report;
+    return { ...value, posting: await this.posting.status() };
   }
 
+  // The overview and every report first post what waits (PostFirstGuard, before the transaction).
+
   @Get('overview')
-  async overview(): Promise<AccountsOverview> {
-    await this.posted();
-    return this.reports.overview();
+  @UseGuards(PostFirstGuard)
+  overview(): Promise<AccountsOverview> {
+    return this.withStatus(this.reports.overview());
   }
 
   @Get('postings')
@@ -192,77 +197,77 @@ export class AccountsController {
   }
 
   @Get('reports/ledger')
-  async ledger(@Query() q: LedgerQueryDto): Promise<LedgerReport> {
-    await this.posted();
-    return this.reports.ledger(q);
+  @UseGuards(PostFirstGuard)
+  ledger(@Query() q: LedgerQueryDto): Promise<LedgerReport> {
+    return this.withStatus(this.reports.ledger(q));
   }
 
   @Get('reports/ledger/csv')
+  @UseGuards(PostFirstGuard)
   async ledgerCsv(
     @Query() q: LedgerQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
-    await this.posted();
     return sendCsv(res, await this.reports.ledgerCsv(q, q.locale));
   }
 
   @Get('reports/day-book')
-  async dayBook(@Query() q: DayBookQueryDto): Promise<DayBook> {
-    await this.posted();
-    return this.reports.dayBook(q.date);
+  @UseGuards(PostFirstGuard)
+  dayBook(@Query() q: DayBookQueryDto): Promise<DayBook> {
+    return this.withStatus(this.reports.dayBook(q.date));
   }
 
   @Get('reports/day-book/csv')
+  @UseGuards(PostFirstGuard)
   async dayBookCsv(
     @Query() q: DayBookQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
-    await this.posted();
     return sendCsv(res, await this.reports.dayBookCsv(q.date, q.locale));
   }
 
   @Get('reports/trial-balance')
-  async trialBalance(@Query() q: TrialBalanceQueryDto): Promise<TrialBalanceReport> {
-    await this.posted();
-    return this.reports.trialBalance(q);
+  @UseGuards(PostFirstGuard)
+  trialBalance(@Query() q: TrialBalanceQueryDto): Promise<TrialBalanceReport> {
+    return this.withStatus(this.reports.trialBalance(q));
   }
 
   @Get('reports/trial-balance/csv')
+  @UseGuards(PostFirstGuard)
   async trialBalanceCsv(
     @Query() q: TrialBalanceQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
-    await this.posted();
     return sendCsv(res, await this.reports.trialBalanceCsv(q, q.locale));
   }
 
   @Get('reports/income-expense')
-  async incomeExpense(@Query() q: IncomeExpenseQueryDto): Promise<IncomeExpenseReport> {
-    await this.posted();
-    return this.reports.incomeExpense(q);
+  @UseGuards(PostFirstGuard)
+  incomeExpense(@Query() q: IncomeExpenseQueryDto): Promise<IncomeExpenseReport> {
+    return this.withStatus(this.reports.incomeExpense(q));
   }
 
   @Get('reports/income-expense/csv')
+  @UseGuards(PostFirstGuard)
   async incomeExpenseCsv(
     @Query() q: IncomeExpenseQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
-    await this.posted();
     return sendCsv(res, await this.reports.incomeExpenseCsv(q, q.locale));
   }
 
   @Get('reports/funds')
-  async fundsReport(@Query() q: FundsReportQueryDto): Promise<FundsReport> {
-    await this.posted();
-    return this.reports.fundsReport(q);
+  @UseGuards(PostFirstGuard)
+  fundsReport(@Query() q: FundsReportQueryDto): Promise<FundsReport> {
+    return this.withStatus(this.reports.fundsReport(q));
   }
 
   @Get('reports/funds/csv')
+  @UseGuards(PostFirstGuard)
   async fundsReportCsv(
     @Query() q: FundsReportQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
-    await this.posted();
     return sendCsv(res, await this.reports.fundsReportCsv(q, q.locale));
   }
 }
@@ -362,6 +367,7 @@ export class AccountsAdminController {
     AccountsPostingMaps,
     AccountsPostingService,
     AccountsPostingProcessor,
+    PostFirstGuard,
   ],
   exports: [AccountsService],
 })
