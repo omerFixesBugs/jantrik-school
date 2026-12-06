@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   LABEL_KEYS,
+  LESSON_MARK_LABELS,
   dateFromDb,
   dateToDb,
   type IsoDate,
@@ -932,8 +933,13 @@ export class SetupService {
     return LABEL_KEYS.map((key) => {
       const d = defaults.find((x) => x.key === key);
       const o = own.find((x) => x.key === key);
-      const defaultBn = d?.valueBn ?? key;
-      const defaultEn = d?.valueEn ?? key;
+      // A key the type's template does not have yet (before the deploy's template seed): the
+      // code's default word when there is one (the lesson marks), else the key.
+      const code = (LESSON_MARK_LABELS as Partial<Record<LabelKey, readonly [string, string]>>)[
+        key
+      ];
+      const defaultBn = d?.valueBn ?? code?.[0] ?? key;
+      const defaultEn = d?.valueEn ?? code?.[1] ?? key;
       return {
         key,
         bn: o?.valueBn ?? defaultBn,

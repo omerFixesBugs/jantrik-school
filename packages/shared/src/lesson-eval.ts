@@ -179,7 +179,8 @@ export interface LessonEvalSheet {
 /** PUT /lesson-eval/entries. */
 export interface LessonEvalEntryResponse {
   today: IsoDate;
-  entry: LessonEvalEntryView;
+  /** Null only for a clear of a day never marked: nothing was saved. */
+  entry: LessonEvalEntryView | null;
   /** A retry answered from the row: nothing changed. */
   replayed: boolean;
 }
