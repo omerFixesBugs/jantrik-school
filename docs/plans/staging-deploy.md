@@ -23,8 +23,8 @@ ways only:
 2. **Nothing real leaves it.** No SMS gateway (`SMS_PROVIDER=none`). Online payments use the
    SSLCommerz sandbox only (live mode does not exist yet: payments.md).
 3. **It sits behind a gate.** The demo staff password is public (it is in the repository), so
-   anyone could sign in as a demo owner. A password prompt in Caddy covers the whole site, apart
-   from the paths outside services must reach (Step 7).
+   anyone could sign in as a demo owner. A shared password in Caddy, typed once per browser (then
+   a cookie), covers the whole site, apart from the paths outside services must reach (Step 7).
 
 ## Decisions to make before starting
 
@@ -33,7 +33,7 @@ ways only:
 | SG-1 | Region                                       | **Singapore** (`ap-southeast-1`): same price as Mumbai, twice the data transfer, and Bangladesh's international links mostly go through Singapore | Mumbai (`ap-south-1`) if the latency test in Step 2 shows it clearly faster         |
 | SG-2 | Plan C (the API under `app.<domain>/api`)    | **Build it first** in a Tier C PR (Step 0), then deploy staging from it. Staging is where plan C gets proven                                      | Start staging on today's `api.` host, and switch later (a second DNS and env round) |
 | SG-3 | SSLCommerz's return and notification address | **Under the app's origin** (`https://app.<domain>/api`). One origin, no `api.` host at all                                                        | Keep an `api.` host only for SSLCommerz and the health check                        |
-| SG-4 | The gate                                     | **Caddy basic auth** (one shared user name and password for testers)                                                                              | An address allow-list in the Lightsail firewall (breaks on mobile data)             |
+| SG-4 | The gate                                     | **Caddy basic auth** (one shared user name and password for testers), typed once per browser at `/__gate`, then a gate cookie (Step 7; PCB-19)    | An address allow-list in the Lightsail firewall (breaks on mobile data)             |
 | SG-5 | Off-site backups                             | **An S3 bucket in the other region, with a key that can only add files**, encrypted with `age` before upload                                      | A Lightsail bucket ($1 a month; its key can also delete)                            |
 | SG-6 | Names                                        | `app.staging.<domain>`, `platform.staging.<domain>`, `device.staging.<domain>`                                                                    | A separate domain for staging                                                       |
 
@@ -223,27 +223,67 @@ superuser or a login that bypasses RLS (deploy.md § 6).
 The gate lives only on the staging server, in two files that are not in the repository.
 Production never has it.
 
+**How it works.** A tester opens `/__gate` once per browser and host (any other page sends them
+there), types the shared user name and password, and gets a cookie, `jantrik_gate`, for 30 days.
+Without that cookie every request goes to `/__gate`, except the paths outside services must reach.
+
+**Why a cookie, not a password prompt on every request** (decided alone in the plan C build, 7 Dec
+2026, for the owner to confirm: decisions-pending.md → PCB-19). The app's own API calls carry
+`Authorization: Bearer …`, and a browser never adds its saved Basic credentials to a request that
+already has an `Authorization` header: behind a Basic-auth gate every signed-in call would get
+Caddy's 401, and the app would sign the user out. A cookie rides on every same-origin request,
+whatever its `Authorization` header. Letting any `Bearer` through instead would be no gate at all:
+anyone could reach `/api/auth/login` with the public demo password by sending a made-up token.
+
+**The cookie:** a random value only Caddy knows; `HttpOnly` and `Secure`; host-only (no
+`Domain`), so `app.staging.` and `platform.staging.` each have their own and a tester passes the
+gate once on each; `SameSite=Lax`, not `Strict`. A link to staging opened from a chat or an email,
+and SSLCommerz sending the payer back, are navigations from another site, which carry no `Strict`
+cookie: the gate would send the tester to `/__gate`, which sets the cookie and sends them back,
+again without it, round and round. A `Lax` cookie rides on such top-level navigations and on
+nothing else from other sites. The gate keeps strangers out; it is not a CSRF defence, and the
+app's own session cookies stay `Strict`.
+
 1. Make the password's hash. Caddy asks for the password at a prompt, so it never lands in the
-   shell history:
-   `docker run --rm -it caddy:2-alpine caddy hash-password`.
+   shell history: `docker run --rm -it caddy:2-alpine caddy hash-password`. Make the cookie's
+   value: `openssl rand -hex 32` (hex: it goes into a pattern below).
 2. Put a **staging copy of the Caddyfile** outside the checkout, so `git` never sees it and a
-   `git clean` never deletes it: `/srv/jantrik-staging/Caddyfile`. It is the plan C Caddyfile
-   (`deploy/Caddyfile`) plus, inside both sites:
+   `git clean` never deletes it: `/srv/jantrik-staging/Caddyfile`, `chmod 600`. It is
+   `deploy/Caddyfile` plus this snippet before `(common)`, and `import gate` after
+   `import common` in both sites:
 
    ```caddy
-   header X-Robots-Tag "noindex, nofollow"
-   @gated not path /api/health /api/public/payments/* /api/public/verify/* /api/public/admission/*
-   basic_auth @gated {
-       tester <the hash from step 1>
+   (gate) {
+   	header X-Robots-Tag "noindex, nofollow"
+   	# The gate's own address: the testers' password, then the gate's cookie for 30 days.
+   	# `route` keeps this order (in a plain `handle`, Caddy would run `redir` first).
+   	handle /__gate {
+   		route {
+   			basic_auth {
+   				tester <the hash from step 1>
+   			}
+   			header Set-Cookie "jantrik_gate=<the cookie value>; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax"
+   			redir * / 302
+   		}
+   	}
+   	# Without the cookie, everything but the exceptions goes to the gate.
+   	@shut {
+   		not path /__gate /api/health /api/public/payments/* /api/public/verify/* /api/public/admission/*
+   		not header_regexp Cookie `(^|;\s*)jantrik_gate=<the cookie value>(;|$)`
+   	}
+   	redir @shut /__gate 302
    }
    ```
 
    The exceptions: the health check (Step 14's uptime monitor), SSLCommerz's sandbox
-   notifications and returns (its servers cannot type a password), and the API of the public
+   notifications and returns (its servers have no cookie), and the API of the public
    verification and the public admission form, which call with no credentials
-   (`credentials: 'omit'`, so the browser does not send the gate's password with them). Both are
-   public by design, with limits of their own; their pages (`/v/*`, `/apply/*`) still ask for the
-   password once per browser, as everything else does.
+   (`credentials: 'omit'` leaves out every cookie, the gate's too). Both are public by design,
+   with limits of their own; their pages (`/v/*`, `/apply/*`) still need the gate's cookie, as
+   everything else does.
+
+   Check the file before using it:
+   `docker run --rm -v /srv/jantrik-staging/Caddyfile:/etc/caddy/Caddyfile:ro -e APP_DOMAIN=app.staging.<domain> -e PLATFORM_DOMAIN=platform.staging.<domain> -e ACME_EMAIL=<email> caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile`.
 
 3. Mount it in place of the real one with `deploy/docker-compose.override.yml` (git-ignored;
    `compose.sh` adds it when it exists). `!override` replaces caddy's whole volume list, so the
@@ -261,11 +301,34 @@ Production never has it.
 
    After a change to the staging Caddyfile: `deploy/compose.sh up -d --force-recreate caddy`.
 
-4. Give testers the user name and password through the password manager, not by chat.
+4. Give testers the user name and password through the password manager, not by chat. To shut
+   everyone out again (a tester leaves): a new cookie value in the staging Caddyfile (both places),
+   and a new password.
 
-With plan C, the gate and the app share one origin, so the browser sends the gate's password
-with every API call too. Across two origins this works badly. That is one more reason to do
-Step 0 first.
+5. **Check it** (each line says what it must show):
+
+   ```bash
+   S=https://app.staging.<domain>
+   curl -sI $S/dashboard | grep -iE '^(HTTP|location)'       # 302, location: /__gate
+   curl -sI -H 'Authorization: Bearer x' $S/api/me/context | grep -iE '^(HTTP|location)'
+                                                             # 302 to /__gate: a made-up token does not pass
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer x' \
+     -H 'Content-Type: application/json' -d '{}' $S/api/auth/login   # 302: no way to the login
+   curl -s $S/api/health                                     # {"status":"ok",...}: an exception
+   curl -sI $S/__gate | head -1                              # 401
+   curl -sI -u tester $S/__gate | grep -iE '^(HTTP|location|set-cookie)'
+                                                             # 302 to /, and Set-Cookie: jantrik_gate=...;
+                                                             # Path=/; Max-Age=2592000; Secure; HttpOnly;
+                                                             # SameSite=Lax (no Domain)
+   curl -sI -b 'jantrik_gate=<the cookie value>' $S/dashboard | head -1    # 200
+   curl -s -b 'jantrik_gate=<the cookie value>' -H 'Authorization: Bearer x' $S/api/me/context
+                                                             # the API's own 401 (JSON): past the gate
+   ```
+
+   Then in a browser: pass the gate, sign in as a demo owner, reload (still signed in), open a
+   student; then `https://platform.staging.<domain>`: the gate once more, then the platform's
+   sign-in. The same gate was run on a local Caddy in front of a stand-in upstream before it was
+   written here (plan C build, 7 Dec 2026).
 
 ## Step 8. First start, HTTPS and the first platform admin
 
@@ -442,7 +505,7 @@ All of this is free at staging's size.
 
 - **Uptime:** an external monitor (for example UptimeRobot's or Better Stack's free plan) every
   5 minutes on `https://app.staging.<domain>/api/health`, expecting 200 and the text `"db":"up"`.
-  This is the one page the gate lets through. Its alerts go to the CTO's email.
+  The gate lets it through (Step 7). Its alerts go to the CTO's email.
 - **Missed jobs (a "dead man's switch"):** a free healthchecks.io account with three checks. It
   emails when a ping does not come:
   - the nightly backup. Add `&& curl -fsS -m 10 https://hc-ping.com/<backup-uuid>` to its cron
@@ -491,8 +554,8 @@ Prices on AWS's pages on 6 Dec 2026, before tax:
       AAAA.
 - [ ] `deploy/.env.prod` filled with newly generated values and a separate Turnstile widget;
       `chmod 600`; a copy in the password manager, marked staging.
-- [ ] The gate (Step 7) in place; `/api/health` answers without the password, and everything else
-      asks for it.
+- [ ] The gate (Step 7) in place, and its checks (Step 7, 5.) pass: `/api/health` answers
+      without the cookie, everything else goes to `/__gate`, a made-up token does not pass.
 - [ ] `compose.sh ps` healthy; HTTPS on both names; `/platform` redirects; the Redis ACL check
       passes.
 - [ ] The first platform admin enrolled; demo data seeded; a demo owner signs in with the demo

@@ -108,7 +108,8 @@ Run a command in a single package with a filter, e.g. `pnpm --filter @jantrik/ap
 
 4. On the phone, open `http://<that IP>:3000`. The web app calls the API on its own address
    (`/api`, which the web forwards to port 4000), so nothing else is needed; `localhost` keeps
-   working on the PC.
+   working on the PC. The API sees the phone as 127.0.0.1, like the PC's browser, so both share
+   the login and code limits ([auth.md](docs/auth.md) → Web client).
 
 Staff log in with the demo passwords; a guardian's OTP code appears in the `pnpm dev` terminal.
 

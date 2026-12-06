@@ -627,6 +627,18 @@ Code: [`apps/web/src/lib/auth/auth-client.ts`](../apps/web/src/lib/auth/auth-cli
   request after 30 s, and answers 500 while the API is still starting (a 5xx is "unreachable",
   never a sign-out). **The web app never has a page or route handler under `/api`**: Caddy sends
   that path to the API, so it could never be reached (`rewrites.test.ts` checks).
+  - **Client addresses through the rewrite are not real (development only).** Next 16's rewrite
+    adds no `X-Forwarded-For` (its proxy runs without `xfwd`), so every request through it
+    (development, Playwright, a phone on the LAN with `DEV_LAN`) reaches the API from 127.0.0.1:
+    one rate-limit bucket for all of them, and a LAN phone shares the PC's login and code limits.
+    And the rewrite passes on an `X-Forwarded-For` the client sent itself, which
+    `TRUST_PROXY=loopback` then believes. `loopback` is there for the page's host
+    (`X-Forwarded-Host`), not for addresses. Production is not affected: Caddy replaces
+    `X-Forwarded-For` with the address it sees, and `TRUST_PROXY=1` trusts that one hop. No cheap,
+    safe fix in Next: the rewrite has no option to add the header, and its proxy (`proxy.ts`) no
+    longer sees the client's address (`request.ip` went in Next 15). If development ever needs
+    per-client limits, a local Caddy in front, sending `/api` to the API itself (as in CI's proxy
+    run), gives the API real addresses.
 - **Access token in memory only.** Never in localStorage, sessionStorage or a readable cookie. A
   reload restores the session through the refresh cookie (`POST /auth/refresh` with
   `X-Jantrik-Client: web`).
@@ -690,17 +702,17 @@ Code: [`apps/web/src/lib/auth/auth-client.ts`](../apps/web/src/lib/auth/auth-cli
 
 ## Configuration
 
-| Variable               | Purpose                                                                                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `JWT_ACCESS_SECRET`    | at least 32 characters                                                                                                                                              |
-| `OTP_PEPPER`           | at least 32 characters                                                                                                                                              |
-| `PLATFORM_ORIGINS`     | the platform web app's origins: `/platform/*` answers only requests to one of these hosts from that origin; default `http://localhost:3000`, required in production |
-| `COOKIE_SECURE`        | Secure flag on the refresh cookie                                                                                                                                   |
-| `TRUST_PROXY`          | Express `trust proxy`: `1` behind Caddy (production), `loopback` in development (Next's rewrite), so client IPs and the page's host are right                       |
-| `JANTRIK_API_UPSTREAM` | the web's: where Next's `/api` rewrite sends (development, Playwright, perf builds); default `http://localhost:4000`; refused in the production image               |
-| `INGEST_*`             | the device receiver: port, public host and port for the setup guide, `INGEST_TRUST_PROXY`, limits ([devices.md](devices.md))                                        |
-| `SMS_PROVIDER`         | `console` in development, `memory` in API tests, `outbox` (Redis list `sms:outbox:<phone>`) for Playwright; all refused in production                               |
-| rate-limit variables   | see `.env.example`                                                                                                                                                  |
+| Variable               | Purpose                                                                                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_ACCESS_SECRET`    | at least 32 characters                                                                                                                                                                                          |
+| `OTP_PEPPER`           | at least 32 characters                                                                                                                                                                                          |
+| `PLATFORM_ORIGINS`     | the platform web app's origins: `/platform/*` answers only requests to one of these hosts from that origin; default `http://localhost:3000`, required in production                                             |
+| `COOKIE_SECURE`        | Secure flag on the refresh cookie                                                                                                                                                                               |
+| `TRUST_PROXY`          | Express `trust proxy`: `1` behind Caddy (production: client addresses and the page's host are right); `loopback` in development (Next's rewrite: the page's host only; addresses are 127.0.0.1, see Web client) |
+| `JANTRIK_API_UPSTREAM` | the web's: where Next's `/api` rewrite sends (development, Playwright, perf builds); default `http://localhost:4000`; refused in the production image                                                           |
+| `INGEST_*`             | the device receiver: port, public host and port for the setup guide, `INGEST_TRUST_PROXY`, limits ([devices.md](devices.md))                                                                                    |
+| `SMS_PROVIDER`         | `console` in development, `memory` in API tests, `outbox` (Redis list `sms:outbox:<phone>`) for Playwright; all refused in production                                                                           |
+| rate-limit variables   | see `.env.example`                                                                                                                                                                                              |
 
 `PLATFORM_ORIGINS` is normalised as browsers send `Origin` (lower-case host, no trailing slash or
 default port), so an entry written `https://Platform.example.com/` still matches. An entry with a

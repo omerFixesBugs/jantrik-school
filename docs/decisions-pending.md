@@ -4309,7 +4309,8 @@ the safest one. Each is **decided alone (7 Dec 2026), for the owner to confirm**
 - **PCB-8. The proxy run is a second, fresh `pnpm e2e`** (`E2E_PROXY=1`): the seed again and an
   empty Redis, then `auth`, `session`, `boot-refresh`, `platform`, `verify`, `institute-export`,
   `same-origin` (added: the no-other-origin check behind Caddy too) and `proxy-probes`. Reusing the
-  main run's database would have run into its one-time codes and enrolled authenticators.
+  main run's database would have run into its one-time codes and enrolled authenticators. Its web
+  app is the standalone build, as in the image (PCB-18).
 - **PCB-9. `same-origin.spec.ts` and `proxy-probes.spec.ts` make their own platform admins** with
   `pnpm platform:admin`'s CLI on the e2e database: the seeded admin is enrolled by
   `platform.spec.ts` with a key only that spec knows.
@@ -4332,12 +4333,57 @@ the safest one. Each is **decided alone (7 Dec 2026), for the owner to confirm**
   compose file no longer sets it; `.env.example` no longer has it.
 - **PCB-15. Staging's gate has four exceptions**: the health check and SSLCommerz's calls as
   before, plus the verification page's and the admission form's calls, which fetch with
-  `credentials: 'omit'` and so leave out the gate's password (the plan's "Missed" item 10;
+  `credentials: 'omit'` and so leave out the gate's cookie (the plan's "Missed" item 10;
   staging-deploy.md Step 7).
-- **PCB-16. The proxy probes accept 403 or 404 for odd spellings of `/api/platform` on `app.`**
-  (`/api/PLATFORM`, `/api//platform`, `%70latform` and so on): Caddy's matcher may let one through
-  to the API, whose host rule then answers 403. Either way the platform never answers there; the
-  probe fails on any other status.
+- **PCB-16. Odd spellings of `/api/platform` on `app.` must get Caddy's own 404** (an empty body):
+  `/api/PLATFORM`, `/API/platform`, `/api//platform`, `/api/./platform`, `%70latform`,
+  `/api/%2Fplatform`, `/api/x/../platform`, `platform%2F…`. Caddy's path matcher lower-cases,
+  decodes and cleans the path first (checked on a local Caddy). _Changed in review round 1:_ the
+  probe first accepted 403 too, which would have let the API's backstop hide a Caddy regression.
+
+Review round 1 (at 2f448f14), also **decided alone (7 Dec 2026), for the owner to confirm**:
+
+- **PCB-17. HSTS is set twice in the Caddyfile's `(common)`: at once and deferred**
+  (`header >Strict-Transport-Security`). The deferred one replaces the API's own (helmet's), so an
+  API answer carries one header, not two (the review's must-fix 2; the proxy run showed
+  `max-age=31536000, max-age=31536000; includeSubDomains`). The immediate one stays because a
+  deferred header is not applied to answers Caddy writes from an error (a 502 with the API down,
+  basic auth's 401). One value, Caddy's (`max-age=31536000`, no `includeSubDomains`), as before.
+- **PCB-18. The proxy run serves the web app's standalone build** (`NEXT_OUTPUT=standalone`, as
+  the Dockerfile builds it, static files copied, on 127.0.0.1:3000), not `next start` from the
+  normal build: the standalone build has no `/api` rewrite, so a Caddyfile that lost its `/api`
+  route cannot pass through Next forwarding `/api` itself. A probe checks the web server answers
+  404 to `/api/health` while Caddy's `/api/health` is the API's. Chosen over rebuilding with a
+  dead `JANTRIK_API_UPSTREAM`: the same cost (one web build, under a minute), and it is what
+  production runs.
+- **PCB-19. Staging's gate is a cookie gate** (staging-deploy.md Step 7, rewritten; SG-4 keeps
+  Caddy and one shared password). Basic auth on every request breaks the signed-in app: its calls
+  carry `Authorization: Bearer`, so the browser adds no saved Basic credentials and Caddy would
+  answer 401. Instead the password is asked once at `/__gate`, which sets `jantrik_gate` (a random
+  hex value only Caddy knows; `HttpOnly`, `Secure`, host-only, 30 days); without it every request
+  goes to `/__gate`, the four exceptions apart. `SameSite=Lax`, not `Strict` as the review
+  suggested: links opened from a chat or an email, and SSLCommerz sending the payer back, are
+  navigations from another site, which carry no `Strict` cookie, so the gate would bounce them
+  between `/__gate` and the page; it keeps strangers out and is no CSRF defence (the app's own
+  cookies stay `Strict`). The value is written into the staging Caddyfile (root-only, outside the
+  checkout) rather than passed in `.env.prod`, which avoids compose's `$` handling of the
+  password hash. Run on a local Caddy before it was written down: no cookie → `/__gate`; a
+  made-up `Bearer` → `/__gate`; the password → the cookie; the cookie → through; a wrong value
+  or a longer name → `/__gate`.
+- **PCB-20. Client addresses through Next's rewrite are documented, not fixed** (auth.md → Web
+  client, README): the rewrite adds no `X-Forwarded-For`, so in development, Playwright and on a
+  LAN phone every request comes from 127.0.0.1 (one rate-limit bucket), and a client-sent
+  `X-Forwarded-For` is believed under `TRUST_PROXY=loopback`. Development only; no cheap, safe fix
+  in Next (no option on the rewrite; `request.ip` is gone from its proxy). A local Caddy in front
+  sending `/api` to the API itself would fix it if ever needed.
+- **PCB-21. The build's cache key holds `JANTRIK_API_UPSTREAM` and `NEXT_OUTPUT`** (`turbo.json`),
+  the second beyond the review's ask: a standalone build must not replay a normal `.next` either.
+- **PCB-22. `platform.` answers every other `/api` path with an explicit `handle /api/*`
+  404** after the platform's own. The proxy run's `GET /api/students → 400` that prompted it was
+  the probe's own GET body (Node sends it without a length; Caddy read the rest as a second
+  request on the kept-alive connection; reproduced locally), and the catch-all already answered
+  404, but the block keeps any `/api` path off the web app even if the page list grows. The
+  probes now require Caddy's own 404 (an empty body) for those paths.
 
 **Login CSRF on today's code (step 1 of the build, reported 7 Dec 2026):** confirmed. A form
 posted from another site (`application/x-www-form-urlencoded`) to `/auth/login` or
