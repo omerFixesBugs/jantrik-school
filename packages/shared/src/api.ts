@@ -18,7 +18,9 @@ export type ModuleKey =
   /** Daily lesson evaluation (build program item 2): free; not yet on the platform's switches. */
   | 'LESSON_EVAL'
   /** The books (build program item 3): chart of accounts, vouchers, funds, reports; free. */
-  | 'ACCOUNTS';
+  | 'ACCOUNTS'
+  /** Staff salaries (build program item 4): structures, runs, payslips; free (PY-1). */
+  | 'PAYROLL';
 
 /** GET /me/context — everything the web shell needs after login or switch. */
 export interface MeContext {

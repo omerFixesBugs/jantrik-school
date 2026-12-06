@@ -63,6 +63,8 @@ enum ModuleKey {
   LESSON_EVAL
   /// The books: chart of accounts, vouchers, funds, reports (build program item 3): free (AC-2).
   ACCOUNTS
+  /// Staff salaries (build program item 4, docs/payroll.md): free until the S3 billing change (PY-1).
+  PAYROLL
 
   @@map("module_key")
 }
@@ -864,25 +866,35 @@ model Tenant {
   issuedDocuments          IssuedDocument[]
   documentSerialCounters   DocumentSerialCounter[]
 
-  hifzLessons          HifzLesson[]
-  hifzParaStates       HifzParaStatus[]
+  hifzLessons           HifzLesson[]
+  hifzParaStates        HifzParaStatus[]
   // Build program item 2 (docs/lesson-evaluation.md).
-  subjectBooks         SubjectBook[]
-  lessonEvaluations    LessonEvaluation[]
+  subjectBooks          SubjectBook[]
+  lessonEvaluations     LessonEvaluation[]
   // Madrasa pack 1c (docs/calendar.md).
-  calendarSettings     CalendarSettings?
+  calendarSettings      CalendarSettings?
   // Build program item 1 (docs/calendar.md).
-  academicYearSettings AcademicYearSettings?
+  academicYearSettings  AcademicYearSettings?
   // Build program item 3 (docs/accounts.md).
-  accountsSettings     AccountsSettings?
-  accountGroups        AccountGroup[]
-  accounts             Account[]
-  accountFunds         AccountFund[]
-  voucherCounters      VoucherCounter[]
-  vouchers             Voucher[]
-  voucherLines         VoucherLine[]
-  accountsPostings     AccountsPosting[]
-  accountsPostingMaps  AccountsPostingMap[]
+  accountsSettings      AccountsSettings?
+  accountGroups         AccountGroup[]
+  accounts              Account[]
+  accountFunds          AccountFund[]
+  voucherCounters       VoucherCounter[]
+  vouchers              Voucher[]
+  voucherLines          VoucherLine[]
+  accountsPostings      AccountsPosting[]
+  accountsPostingMaps   AccountsPostingMap[]
+  // Build program item 4 (docs/payroll.md).
+  payrollSettings       PayrollSettings?
+  payrollComponents     PayrollComponent[]
+  payrollEmployees      PayrollEmployee[]
+  payrollStructures     PayrollStructure[]
+  payrollStructureLines PayrollStructureLine[]
+  payrollRuns           PayrollRun[]
+  payrollPayslips       PayrollPayslip[]
+  payrollPayslipLines   PayrollPayslipLine[]
+  payrollNumberCounters PayrollNumberCounter[]
 
   // Madrasa pack 2a (docs/donations.md).
   donationFunds           DonationFund[]
@@ -1557,8 +1569,9 @@ model StaffProfile {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-  devicePeople   DevicePerson[]
-  attendanceDays StaffAttendanceDay[]
+  devicePeople    DevicePerson[]
+  attendanceDays  StaffAttendanceDay[]
+  payrollEmployee PayrollEmployee?
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -5796,4 +5809,332 @@ model AccountsPostingMap {
   @@index([tenantId, accountId])
   @@index([tenantId, payoutAccountId])
   @@map("accounts_posting_maps")
+}
+
+// ───────────────────────────── Payroll (build program item 4, docs/payroll.md) ─────────────────────────────
+
+enum PayrollComponentKind {
+  EARNING
+  DEDUCTION
+  /// An employer's contribution: printed, never in net pay.
+  EMPLOYER
+
+  @@map("payroll_component_kind")
+}
+
+enum PayrollCalc {
+  FIXED
+  PERCENT_OF_BASIC
+
+  @@map("payroll_calc")
+}
+
+enum PayrollPayoutMethod {
+  CASH
+  BANK
+  BKASH
+  NAGAD
+  CHEQUE
+
+  @@map("payroll_payout_method")
+}
+
+enum PayrollEmployeeStatus {
+  ACTIVE
+  LEFT
+
+  @@map("payroll_employee_status")
+}
+
+enum PayrollRunKind {
+  MONTHLY
+  BONUS
+  SUPPLEMENTARY
+
+  @@map("payroll_run_kind")
+}
+
+enum PayrollRunStatus {
+  DRAFT
+  APPROVED
+  CANCELLED
+
+  @@map("payroll_run_status")
+}
+
+enum PayrollPayslipStatus {
+  DRAFT
+  /// Left out of the run, with a reason (never numbered).
+  EXCLUDED
+  ISSUED
+  VOID
+
+  @@map("payroll_payslip_status")
+}
+
+enum PayrollLineSource {
+  STRUCTURE
+  MANUAL
+  ARREARS
+  ADVANCE_RECOVERY
+
+  @@map("payroll_line_source")
+}
+
+/// Payroll's settings, at most one per institute (none: the defaults in code).
+model PayrollSettings {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  /// PY-4: ADMINs approve runs too (never one that holds their own payslip).
+  adminsApprove Boolean  @default(false) @map("admins_approve")
+  /// PY-10: TAKA (half up to a whole taka) or PAISA.
+  rounding      String   @default("TAKA")
+  payslipNote   String?  @map("payslip_note")
+  updatedById   String?  @map("updated_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId])
+  @@map("payroll_settings")
+}
+
+/// A pay component (basic, house rent, a fine…). Deactivated, never deleted; kind and system key fixed.
+model PayrollComponent {
+  id                 String               @id @default(uuid(7)) @db.Uuid
+  tenantId           String               @map("tenant_id") @db.Uuid
+  nameBn             String               @map("name_bn")
+  nameEn             String?              @map("name_en")
+  kind               PayrollComponentKind
+  calc               PayrollCalc
+  defaultAmountPaisa Int?                 @map("default_amount_paisa")
+  defaultBasisPoints Int?                 @map("default_basis_points")
+  /// BASIC, ARREARS, ADVANCE_RECOVERY, … : the components the engine knows (data with a key).
+  systemKey          String?              @map("system_key")
+  taxable            Boolean              @default(false)
+  sortOrder          Int                  @default(0) @map("sort_order")
+  isActive           Boolean              @default(true) @map("is_active")
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant         Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  structureLines PayrollStructureLine[]
+  payslipLines   PayrollPayslipLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nameBn])
+  @@unique([tenantId, systemKey], map: "payroll_components_system_key", where: raw("system_key IS NOT NULL"))
+  @@map("payroll_components")
+}
+
+/// A staff profile on payroll (PY-2): code, designation, dates and where the salary goes.
+model PayrollEmployee {
+  id                 String                @id @default(uuid(7)) @db.Uuid
+  tenantId           String                @map("tenant_id") @db.Uuid
+  /// The person: composite key to their staff profile (never changes).
+  userId             String                @map("user_id") @db.Uuid
+  employeeCode       String                @map("employee_code")
+  designationBn      String                @map("designation_bn")
+  designationEn      String?               @map("designation_en")
+  joinedOn           DateTime              @map("joined_on") @db.Date
+  leftOn             DateTime?             @map("left_on") @db.Date
+  status             PayrollEmployeeStatus @default(ACTIVE)
+  payoutMethod       PayrollPayoutMethod   @default(CASH) @map("payout_method")
+  bankName           String?               @map("bank_name")
+  bankBranch         String?               @map("bank_branch")
+  bankAccountNo      String?               @map("bank_account_no")
+  bankRoutingNo      String?               @map("bank_routing_no")
+  walletNo           String?               @map("wallet_no")
+  tin                String?
+  /// PY-6: the last change of the payout account (flagged on the next approval screen).
+  accountChangedAt   DateTime?             @map("account_changed_at") @db.Timestamptz(3)
+  accountChangedById String?               @map("account_changed_by_id") @db.Uuid
+  createdById        String                @map("created_by_id") @db.Uuid
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  profile    StaffProfile       @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  structures PayrollStructure[]
+  payslips   PayrollPayslip[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId])
+  @@unique([tenantId, employeeCode])
+  @@map("payroll_employees")
+}
+
+/// A salary structure version from a month (immutable; an increment is a new version).
+model PayrollStructure {
+  id            String               @id @default(uuid(7)) @db.Uuid
+  tenantId      String               @map("tenant_id") @db.Uuid
+  employeeId    String               @map("employee_id") @db.Uuid
+  /// The 1st of the month it applies from.
+  effectiveFrom DateTime             @map("effective_from") @db.Date
+  note          String?
+  createdById   String               @map("created_by_id") @db.Uuid
+  /// The transaction that wrote it (set by its trigger): lines only in the same one.
+  createdXact   Unsupported("xid8")? @map("created_xact")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  employee PayrollEmployee        @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  lines    PayrollStructureLine[]
+  payslips PayrollPayslip[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, employeeId, effectiveFrom])
+  @@map("payroll_structures")
+}
+
+/// A component of a structure version: an amount or a percent of basic (exactly one).
+model PayrollStructureLine {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  structureId String   @map("structure_id") @db.Uuid
+  componentId String   @map("component_id") @db.Uuid
+  amountPaisa Int?     @map("amount_paisa")
+  basisPoints Int?     @map("basis_points")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  structure PayrollStructure @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  component PayrollComponent @relation(fields: [tenantId, componentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, structureId, componentId])
+  @@index([tenantId, componentId])
+  @@map("payroll_structure_lines")
+}
+
+/// A pay run for a month: DRAFT (recomputed freely) → APPROVED (numbered, frozen) or CANCELLED.
+model PayrollRun {
+  id            String           @id @default(uuid(7)) @db.Uuid
+  tenantId      String           @map("tenant_id") @db.Uuid
+  kind          PayrollRunKind
+  /// The 1st of the month paid.
+  period        DateTime         @db.Date
+  title         String?
+  status        PayrollRunStatus @default(DRAFT)
+  createdById   String           @map("created_by_id") @db.Uuid
+  computedAt    DateTime?        @map("computed_at") @db.Timestamptz(3)
+  approvedById  String?          @map("approved_by_id") @db.Uuid
+  approvedAt    DateTime?        @map("approved_at") @db.Timestamptz(3)
+  cancelledById String?          @map("cancelled_by_id") @db.Uuid
+  cancelledAt   DateTime?        @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason  String?          @map("cancel_reason")
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payslips PayrollPayslip[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, period], map: "payroll_runs_one_monthly", where: raw("(kind = 'MONTHLY'::payroll_run_kind) AND (status = ANY (ARRAY['DRAFT'::payroll_run_status, 'APPROVED'::payroll_run_status]))"))
+  @@index([tenantId, period])
+  @@map("payroll_runs")
+}
+
+/// One person's pay in a run: computed in the draft, numbered and frozen at approval, void only.
+model PayrollPayslip {
+  id              String               @id @default(uuid(7)) @db.Uuid
+  tenantId        String               @map("tenant_id") @db.Uuid
+  runId           String               @map("run_id") @db.Uuid
+  employeeId      String               @map("employee_id") @db.Uuid
+  period          DateTime             @db.Date
+  status          PayrollPayslipStatus @default(DRAFT)
+  year            Int?
+  number          Int?
+  grossPaisa      Int                  @default(0) @map("gross_paisa")
+  deductionsPaisa Int                  @default(0) @map("deductions_paisa")
+  employerPaisa   Int                  @default(0) @map("employer_paisa")
+  netPaisa        Int                  @default(0) @map("net_paisa")
+  shortfallPaisa  Int                  @default(0) @map("shortfall_paisa")
+  daysInMonth     Int                  @map("days_in_month")
+  daysPaid        Int                  @map("days_paid")
+  structureId     String?              @map("structure_id") @db.Uuid
+  employeeCode    String               @map("employee_code")
+  name            String
+  nameBn          String?              @map("name_bn")
+  designationBn   String               @map("designation_bn")
+  designationEn   String?              @map("designation_en")
+  payoutMethod    PayrollPayoutMethod  @map("payout_method")
+  /// The payout account's last 4 characters, as printed.
+  payoutMasked    String?              @map("payout_masked")
+  excludeReason   String?              @map("exclude_reason")
+  issuedAt        DateTime?            @map("issued_at") @db.Timestamptz(3)
+  voidedAt        DateTime?            @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?              @map("voided_by_id") @db.Uuid
+  voidReason      String?              @map("void_reason")
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  run       PayrollRun           @relation(fields: [tenantId, runId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  employee  PayrollEmployee      @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  structure PayrollStructure?    @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  lines     PayrollPayslipLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, runId, employeeId])
+  @@unique([tenantId, year, number])
+  @@index([tenantId, employeeId, period])
+  @@index([tenantId, structureId])
+  @@map("payroll_payslips")
+}
+
+/// A payslip's line: a snapshot of its label and amount, with where it came from.
+model PayrollPayslipLine {
+  id            String               @id @default(uuid(7)) @db.Uuid
+  tenantId      String               @map("tenant_id") @db.Uuid
+  payslipId     String               @map("payslip_id") @db.Uuid
+  lineNo        Int                  @map("line_no")
+  kind          PayrollComponentKind
+  source        PayrollLineSource
+  componentId   String?              @map("component_id") @db.Uuid
+  labelBn       String               @map("label_bn")
+  labelEn       String?              @map("label_en")
+  amountPaisa   Int                  @map("amount_paisa")
+  /// What the line asked before the net-at-zero cap (a deduction that did not fit is listed).
+  wantedPaisa   Int                  @map("wanted_paisa")
+  basisPoints   Int?                 @map("basis_points")
+  /// MANUAL: why (the owner's "deductions with reasons").
+  reason        String?
+  /// ARREARS: the month it pays.
+  arrearsPeriod DateTime?            @map("arrears_period") @db.Date
+  createdById   String?              @map("created_by_id") @db.Uuid
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payslip   PayrollPayslip    @relation(fields: [tenantId, payslipId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  component PayrollComponent? @relation(fields: [tenantId, componentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, payslipId, lineNo])
+  @@index([tenantId, componentId])
+  @@map("payroll_payslip_lines")
+}
+
+/// Gap-free numbers per institute, series (PAYSLIP, ADVANCE) and calendar year (moved in the
+/// numbered row's own transaction, one step at a time).
+model PayrollNumberCounter {
+  id         String               @id @default(uuid(7)) @db.Uuid
+  tenantId   String               @map("tenant_id") @db.Uuid
+  series     String
+  year       Int
+  nextValue  Int                  @map("next_value")
+  issuedXact Unsupported("xid8")? @map("issued_xact")
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, series, year])
+  @@map("payroll_number_counters")
 }

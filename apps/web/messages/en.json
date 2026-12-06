@@ -1324,7 +1324,8 @@
       "DONATIONS": "Donations",
       "BOARDING": "Boarding and food",
       "LESSON_EVAL": "Lesson evaluation",
-      "ACCOUNTS": "Accounts"
+      "ACCOUNTS": "Accounts",
+      "PAYROLL": "Payroll"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",

@@ -79,6 +79,14 @@ export const AUDIT_ENTITIES = {
   account_group: 'MONEY_MARKS',
   accounts_settings: 'MONEY_MARKS',
   voucher: 'MONEY_MARKS',
+  // ── Money: payroll (build program item 4): setup, employees, structures, runs, payslips ──
+  payroll_component: 'MONEY_MARKS',
+  payroll_employee: 'MONEY_MARKS',
+  payroll_payslip: 'MONEY_MARKS',
+  payroll_payslip_line: 'MONEY_MARKS',
+  payroll_run: 'MONEY_MARKS',
+  payroll_settings: 'MONEY_MARKS',
+  payroll_structure: 'MONEY_MARKS',
   accounts_posting_map: 'MONEY_MARKS',
   // ── Money: boarding and meal charges (a seat or a meal plan's membership makes the dues) ──
   boarding_allotment: 'MONEY_MARKS',

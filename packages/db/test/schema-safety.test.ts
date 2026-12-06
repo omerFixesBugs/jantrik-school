@@ -109,6 +109,16 @@ describe('schema safety net', () => {
         'voucher_counters',
         'vouchers',
         'voucher_lines',
+        // Build program item 4 (docs/payroll.md).
+        'payroll_settings',
+        'payroll_components',
+        'payroll_employees',
+        'payroll_structures',
+        'payroll_structure_lines',
+        'payroll_runs',
+        'payroll_payslips',
+        'payroll_payslip_lines',
+        'payroll_number_counters',
         'accounts_postings',
         'accounts_posting_maps',
         // Madrasa pack 2a (docs/donations.md).
