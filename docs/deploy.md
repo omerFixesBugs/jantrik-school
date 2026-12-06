@@ -324,12 +324,12 @@ same way.
 
 [`deploy/Caddyfile`](../deploy/Caddyfile):
 
-- **Certificates** from Let's Encrypt, renewed by Caddy; HSTS on every site.
-  The API has no site of its own (plan C): each web app reaches it on its own origin, under `/api`,
-  and Caddy strips `/api`, so the API sees the same paths as before.
+The API has no site of its own (plan C): each web app reaches it on its own origin, under `/api`,
+and Caddy strips `/api`, so the API sees the same paths as before.
 
 - **Certificates** from Let's Encrypt, renewed by Caddy; HSTS on every site, `/api` answers
-  included.
+  included: one `Strict-Transport-Security` header, Caddy's (`max-age=31536000`), which replaces
+  the API's own as the answer leaves (`header >…`), so a browser never sees two.
 - **`app.`** serves the web app, and the API under `/api` (`/api/health`, `/api/auth/...`,
   `/api/public/...`). `/api/platform*` is 404 there: the platform's API never answers on the
   app's host (the API refuses it too: `PlatformAuthGuard` accepts only the platform's host). Any
