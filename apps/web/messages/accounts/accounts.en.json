@@ -353,6 +353,7 @@
   },
   "posting": {
     "waiting": "{count, plural, one {# money event} other {# money events}} from fees and donations not in the books yet.",
+    "waitingMore": "More than {count, number} money events from fees and donations are not in the books yet.",
     "held": "{count, plural, one {# event is} other {# events are}} held:",
     "postNow": "Post now",
     "posting": "Posting…",
@@ -373,9 +374,10 @@
     "reasons": {
       "LOCKED": "its day is on or before the lock date (the owner can move the lock back)",
       "FUND_BALANCE_LOW": "the fund's money in the books would go below zero",
+      "BOOK_LOW": "a cash or bank account would go below zero on some day",
+      "RESTRICTED": "it would take money out of a restricted fund, which the books never do (a transfer into it from before the books' start, voided since); check that fund's opening balance",
       "MAPPING": "the account or fund it goes to is closed or does not fit",
-      "ERROR": "could not be posted; it is tried again",
-      "CASH_LOW": "cash in hand would go below zero on some day"
+      "ERROR": "could not be posted; it is tried again"
     },
     "mapsTitle": "Posting from fees and donations",
     "mapsHint": "Where the fees' and the donations' money goes in the books. A change applies to money posted from then on; a posted voucher never changes.",

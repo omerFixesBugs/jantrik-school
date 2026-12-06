@@ -30,8 +30,9 @@ const mapsKey = (tenant: string | undefined) => ['accounts', 'posting-maps', ten
 
 /**
  * What of the fees' and the donations' money is not in the books yet (build program item 3b):
- * events waiting for a run, and held ones with the reason; "Post now" runs it. Shown above the
- * overview and every report, and on paper as a note (the report says when money waits). On the
+ * events waiting for a run (counted up to 1 000: "more than 1 000"), and held ones with the
+ * reason; "Post now" runs it (and tries the held ones again). Shown above the overview and every
+ * report, and on paper as a note (the report says when money waits). On the
  * overview and a report (`fromReport`) it shows the status that came with the page's own answer
  * (posted first), never a read of its own that could be older; then a note of the last 30 days'
  * voids of money from before the books' start (posted from today's maps; on screen only).
@@ -88,7 +89,13 @@ export function PostingBanner({ fromReport = false }: { fromReport?: boolean }) 
         className="border-warning/40 bg-warning-soft rounded-card flex flex-col gap-2 border px-4 py-3 text-sm print:border-0 print:bg-transparent print:px-0"
         data-testid="posting-banner"
       >
-        {s.waiting > 0 && <p className="font-medium">{t('waiting', { count: s.waiting })}</p>}
+        {s.waiting > 0 && (
+          <p className="font-medium">
+            {s.waitingMore
+              ? t('waitingMore', { count: s.waiting })
+              : t('waiting', { count: s.waiting })}
+          </p>
+        )}
         {s.heldCount > 0 && <p className="font-medium">{t('held', { count: s.heldCount })}</p>}
         {s.held.length > 0 && (
           <ul className="flex flex-col gap-1" data-testid="posting-held">
