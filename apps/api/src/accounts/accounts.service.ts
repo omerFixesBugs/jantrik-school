@@ -229,6 +229,7 @@ export class AccountsService {
       restricted: f.restricted,
       isActive: f.isActive,
       sortOrder: f.sortOrder,
+      paysSalaries: f.paysSalaries,
       moneyPaisa: byId.get(f.id) ?? 0,
     }));
   }
@@ -614,6 +615,8 @@ export class AccountsService {
       restricted: fund.restricted || input.restricted === true,
       isActive,
       sortOrder: input.sortOrder ?? fund.sortOrder,
+      // Payroll 4c: whether a restricted fund pays salaries (an unrestricted one always may).
+      paysSalaries: input.paysSalaries ?? fund.paysSalaries,
     };
     await tx.accountFund.update({ where: { id }, data });
     await this.audit.record({
@@ -626,6 +629,7 @@ export class AccountsService {
         restricted: fund.restricted,
         isActive: fund.isActive,
         sortOrder: fund.sortOrder,
+        paysSalaries: fund.paysSalaries,
       },
       newValues: data,
     });

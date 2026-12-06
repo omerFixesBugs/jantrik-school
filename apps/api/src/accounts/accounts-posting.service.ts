@@ -8,6 +8,8 @@ import {
   fundTransferLines,
   parsePostingKey,
   originalSource,
+  payrollPostingMethod,
+  payslipJournalLines,
   postingKey,
   postingMethodOf,
   receiptLines,
@@ -34,6 +36,7 @@ import {
   type DonationMoneyEvent,
 } from '../donations/donation-money-events.js';
 import { FeeMoneyEvents, type FeeMoneyEvent } from '../fees/fee-money-events.js';
+import { PayrollMoneyEvents, type PayrollMoneyEvent } from '../payroll/payroll-money-events.js';
 import {
   firstRows,
   type MoneyEventPosition,
@@ -42,8 +45,12 @@ import {
 import { AccountsPostingMaps, PostingHeld, lockPosting } from './accounts-posting-maps.service.js';
 import { AccountsService, type VoucherToWrite } from './accounts.service.js';
 
-/** A fees or donations money event. */
-type MoneyEvent = FeeMoneyEvent | DonationMoneyEvent;
+/** A fees, donations or payroll (4c) money event. */
+type MoneyEvent = FeeMoneyEvent | DonationMoneyEvent | PayrollMoneyEvent;
+
+/** Which source's reader an event key belongs to. */
+const readerOf = (source: string): 'fee' | 'donation' | 'payroll' =>
+  source.startsWith('fee-') ? 'fee' : source.startsWith('payroll-') ? 'payroll' : 'donation';
 type PostingRow = Prisma.AccountsPostingGetPayload<object>;
 type Outcome = 'POSTED' | 'SKIPPED' | 'HELD' | 'DONE';
 
@@ -167,6 +174,7 @@ export class AccountsPostingService {
     private readonly maps: AccountsPostingMaps,
     private readonly fees: FeeMoneyEvents,
     private readonly donations: DonationMoneyEvents,
+    private readonly payroll: PayrollMoneyEvents,
   ) {}
 
   // ─────────────────────────── Reading ───────────────────────────
@@ -181,11 +189,12 @@ export class AccountsPostingService {
   /** Every event of these sources, whatever their day; oldest first. */
   private async events(
     timezone: string,
-    ids: { fee: string[]; donation: string[] },
+    ids: { fee: string[]; donation: string[]; payroll: string[] },
   ): Promise<MoneyEvent[]> {
     const fee = await this.fees.list({ ids: ids.fee, timezone });
     const donation = await this.donations.list({ ids: ids.donation, timezone });
-    return [...fee, ...donation].sort(
+    const payroll = await this.payroll.list({ ids: ids.payroll, timezone });
+    return [...fee, ...donation, ...payroll].sort(
       (a, b) => a.at.getTime() - b.at.getTime() || Number(a.isVoid) - Number(b.isVoid),
     );
   }
@@ -203,9 +212,10 @@ export class AccountsPostingService {
     const q = { since, fromDay: st.start, timezone: st.timezone, after, limit };
     const fee = await this.fees.page(q);
     const donation = await this.donations.page(q);
+    const payroll = await this.payroll.page(q);
     return {
-      rows: firstRows<MoneyEvent>(limit, fee, donation),
-      more: fee.length + donation.length >= limit,
+      rows: firstRows<MoneyEvent>(limit, fee, donation, payroll),
+      more: fee.length + donation.length + payroll.length >= limit,
     };
   }
 
@@ -311,9 +321,13 @@ export class AccountsPostingService {
       .filter((x): x is { r: (typeof rows)[number]; k: NonNullable<typeof x.k> } => x.k !== null);
     if (!keyed.length) return [];
     // The originals' own days, read from their sources.
-    const fee = keyed.filter((x) => x.k.source.startsWith('fee-')).map((x) => x.k.id);
-    const donation = keyed.filter((x) => !x.k.source.startsWith('fee-')).map((x) => x.k.id);
-    const events = await this.events(st.timezone, { fee, donation });
+    const of = (r: 'fee' | 'donation' | 'payroll') =>
+      keyed.filter((x) => readerOf(x.k.source) === r).map((x) => x.k.id);
+    const events = await this.events(st.timezone, {
+      fee: of('fee'),
+      donation: of('donation'),
+      payroll: of('payroll'),
+    });
     const days = new Map(events.map((e) => [e.key, e.originalDay]));
     return keyed.map(({ r, k }) => ({
       sourceKey: r.sourceKey!,
@@ -464,17 +478,17 @@ export class AccountsPostingService {
    * later start is then skipped, BEFORE_START).
    */
   private async heldEvents(plan: Plan): Promise<MoneyEvent[]> {
-    const fee: string[] = [];
-    const donation: string[] = [];
+    const ids = { fee: new Set<string>(), donation: new Set<string>(), payroll: new Set<string>() };
     for (const key of plan.held) {
       const k = parsePostingKey(key);
       if (!k) continue;
-      (k.source.startsWith('fee-') ? fee : donation).push(k.id);
+      ids[readerOf(k.source)].add(k.id);
     }
     const wanted = new Set(plan.held);
     const events = await this.events(plan.timezone, {
-      fee: [...new Set(fee)],
-      donation: [...new Set(donation)],
+      fee: [...ids.fee],
+      donation: [...ids.donation],
+      payroll: [...ids.payroll],
     });
     return events.filter((e) => wanted.has(e.key));
   }
@@ -749,6 +763,76 @@ export class AccountsPostingService {
               amountPaisa: e.amountPaisa,
             },
             { accountId: cash, fundId: f.fundId, side: 'CREDIT', amountPaisa: e.amountPaisa },
+          ],
+        };
+      }
+      // Payroll (4c): a payslip's accrual journal (PB-9), a payout, a repayment.
+      case 'PAYSLIP': {
+        const fundId = await t.salaryFund(e.fundId, true);
+        // An account is needed only for a part that is there (books started before 4c may lack
+        // 4302 and post every payslip without other deductions).
+        const lines = payslipJournalLines({
+          fundId,
+          earnings: e.earnings.map((l) => ({
+            accountId: t.salaryExpense(l.componentId),
+            amountPaisa: l.amountPaisa,
+          })),
+          payableAccountId: e.netPaisa > 0 ? t.salaryAccount('PAYROLL_PAYABLE') : '',
+          netPaisa: e.netPaisa,
+          advancesAccountId: e.recoveredPaisa > 0 ? t.salaryAccount('PAYROLL_ADVANCES') : '',
+          recoveredPaisa: e.recoveredPaisa,
+          deductionsAccountId:
+            e.otherDeductionsPaisa > 0 ? t.salaryAccount('PAYROLL_DEDUCTIONS') : '',
+          otherDeductionsPaisa: e.otherDeductionsPaisa,
+        });
+        if (!lines) throw new PostingHeld('ERROR', `Payslip ${e.number} does not balance`);
+        return {
+          ...base,
+          type: 'JOURNAL',
+          narration: clip(`বেতন — ${e.number} (${e.employeeCode}, ${e.month})`),
+          lines,
+        };
+      }
+      case 'PAYOUT': {
+        const fundId = await t.salaryFund(e.fundId, true);
+        const owed = t.salaryAccount(
+          e.target === 'PAYSLIP' ? 'PAYROLL_PAYABLE' : 'PAYROLL_ADVANCES',
+        );
+        const money = t.method(payrollPostingMethod(e.method));
+        return {
+          ...base,
+          type: 'PAYMENT',
+          narration: clip(
+            e.target === 'PAYSLIP'
+              ? `বেতন পরিশোধ — ${e.number} (${e.employeeCode})`
+              : `অগ্রিম প্রদান — ${e.number} (${e.employeeCode})`,
+          ),
+          lines: [
+            { accountId: owed, fundId, side: 'DEBIT', amountPaisa: e.amountPaisa },
+            { accountId: money, fundId, side: 'CREDIT', amountPaisa: e.amountPaisa },
+          ],
+        };
+      }
+      case 'REPAYMENT': {
+        // Money coming back: no fund's restriction stops it.
+        const fundId = await t.salaryFund(e.fundId, false);
+        return {
+          ...base,
+          type: 'RECEIPT',
+          narration: clip(`অগ্রিম ফেরত — ${e.number} (${e.employeeCode})`),
+          lines: [
+            {
+              accountId: t.method(payrollPostingMethod(e.method)),
+              fundId,
+              side: 'DEBIT',
+              amountPaisa: e.amountPaisa,
+            },
+            {
+              accountId: t.salaryAccount('PAYROLL_ADVANCES'),
+              fundId,
+              side: 'CREDIT',
+              amountPaisa: e.amountPaisa,
+            },
           ],
         };
       }

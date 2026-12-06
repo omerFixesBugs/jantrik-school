@@ -35,6 +35,7 @@ import {
   type StructureLineInput,
 } from '@jantrik/shared';
 import type { z } from 'zod';
+import { AccountsFundsReader } from '../accounts/accounts-funds-reader.js';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { staffNames } from '../staff/staff.module.js';
@@ -105,6 +106,8 @@ export function payslipView(p: PayslipRow, runKind: RunRow['kind']): PayrollPays
     issuedAt: p.issuedAt?.toISOString() ?? null,
     voidedAt: p.voidedAt?.toISOString() ?? null,
     voidReason: p.voidReason,
+    fundId: p.fundId,
+    fundChosen: p.fundChosen,
     lines: [...p.lines]
       .sort((a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source] || a.lineNo - b.lineNo)
       .map(lineView),
@@ -154,6 +157,7 @@ export class PayrollRunsService {
     private readonly audit: AuditService,
     private readonly access: PayrollAccess,
     private readonly advances: PayrollAdvancesService,
+    private readonly funds: AccountsFundsReader,
   ) {}
 
   private async lockRun(id: string): Promise<RunRow> {
@@ -425,6 +429,8 @@ export class PayrollRunsService {
       if (manual.length > 0) add('MANUAL_LINES');
       if (proposals.some((x) => x.payslipId === p.id)) add('ARREARS_PENDING');
       if (p.shortfallPaisa > 0) add('SHORTFALL');
+      // 4c: a fund chosen on this payslip rather than the person's own.
+      if (p.fundChosen) add('FUND_CHOSEN');
       // PY-5: an OWNER's own changes to their own pay.
       if (st?.createdById === e.userId || manual.some((l) => l.createdById === e.userId)) {
         add('OWN_PAYSLIP');
@@ -655,6 +661,9 @@ export class PayrollRunsService {
         e.payoutMethod === 'BANK' || e.payoutMethod === 'BKASH' || e.payoutMethod === 'NAGAD'
           ? maskAccount(account)
           : null,
+      // 4c: a fund chosen on the draft stays; otherwise the person's own (null: General).
+      fundId: existing?.fundChosen ? existing.fundId : e.payingFundId,
+      fundChosen: existing?.fundChosen ?? false,
     };
     let payslipId: string;
     if (existing) {
@@ -815,6 +824,29 @@ export class PayrollRunsService {
       },
     });
     await this.compute(run, [], employee.id);
+    return this.run(run.id);
+  }
+
+  /**
+   * 4c: the fund in the books that pays a draft payslip: one that may pay salaries (open;
+   * unrestricted, or restricted with "pays salaries" on), or null for the person's own. Audited;
+   * flagged on the approval screen (FUND_CHOSEN); frozen once issued (the database).
+   */
+  async setFund(payslipId: string, fundId: string | null): Promise<PayrollRunView> {
+    const { run, payslip, employee } = await this.draftPayslip(payslipId);
+    await this.access.refuseOwn(employee.userId);
+    if (fundId) await this.funds.requireSalaryFund(fundId);
+    const data = fundId
+      ? { fundId, fundChosen: true }
+      : { fundId: employee.payingFundId, fundChosen: false };
+    await this.db.tx.payrollPayslip.update({ where: { id: payslipId }, data });
+    await this.audit.record({
+      entity: 'payroll_payslip',
+      entityId: payslipId,
+      action: 'UPDATE',
+      oldValues: { fundId: payslip.fundId, fundChosen: payslip.fundChosen },
+      newValues: data,
+    });
     return this.run(run.id);
   }
 

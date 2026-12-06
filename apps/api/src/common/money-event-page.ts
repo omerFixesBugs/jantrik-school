@@ -1,7 +1,7 @@
 import type { IsoDate } from '@jantrik/shared';
 
 /**
- * Reading the fees' and the donations' money events a page at a time, for the books (build
+ * Reading the fees', the donations' and payroll's money events a page at a time, for the books (build
  * program item 3b, review round 2 of #80: a long wait is never read whole). Each source table
  * gives one stream per kind of event (written, voided), read by its time column and row id; the
  * streams of both modules merge in one order by (time, rank, id), the rank fixed per stream, so
@@ -40,6 +40,13 @@ export const MONEY_EVENT_RANK = {
   'donation-disbursement-void': 5,
   'donation-transfer': 6,
   'donation-transfer-void': 7,
+  // Payroll (4c).
+  'payroll-payslip': 8,
+  'payroll-payslip-void': 9,
+  'payroll-payout': 10,
+  'payroll-payout-void': 11,
+  'payroll-repayment': 12,
+  'payroll-repayment-void': 13,
 } as const;
 
 export function comparePositions(a: MoneyEventPosition, b: MoneyEventPosition): number {
@@ -53,7 +60,7 @@ export function comparePositions(a: MoneyEventPosition, b: MoneyEventPosition): 
  * the same time and a later stream; or the same time and stream and a later id. Spread into the
  * stream's `where` (the id compares as the database orders uuids: as their lower-case text).
  */
-export function afterPosition<C extends 'createdAt' | 'voidedAt'>(
+export function afterPosition<C extends 'createdAt' | 'voidedAt' | 'issuedAt'>(
   column: C,
   rank: number,
   after: MoneyEventPosition | null,

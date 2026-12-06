@@ -3,9 +3,12 @@ import type { Prisma, TenantTx } from '@jantrik/db';
 import {
   DEFAULT_METHOD_ACCOUNT,
   DEFAULT_POSTING_ACCOUNTS,
+  PAYROLL_MAP_KINDS,
+  PAYROLL_POSTING_ACCOUNTS,
   POSTING_METHODS,
   defaultDonationIncome,
   type HeldReason,
+  type PayrollMapKind,
   type PostingMapsView,
   type PostingMethod,
   type postingMapSchema,
@@ -16,6 +19,7 @@ import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import { DonationMoneyEvents } from '../donations/donation-money-events.js';
 import { FeeMoneyEvents } from '../fees/fee-money-events.js';
+import { PayrollMoneyEvents } from '../payroll/payroll-money-events.js';
 import { Db } from '../tenancy/db.service.js';
 
 type MapInput = z.output<typeof postingMapSchema>;
@@ -47,8 +51,17 @@ const DEFAULT_KEYS = [
     'DONATION_ZAKAT',
     'DONATION_LILLAH',
     'FUND_TRANSFERS',
+    // Payroll (4c); 2002 and 4302 are missing from books started before 4c (create or pick).
+    ...Object.values(PAYROLL_POSTING_ACCOUNTS),
   ]),
 ];
+
+/** Payroll's account maps and their default accounts (4c). */
+const PAYROLL_DEFAULT: Record<PayrollMapKind, string> = {
+  PAYROLL_PAYABLE: PAYROLL_POSTING_ACCOUNTS.payable,
+  PAYROLL_ADVANCES: PAYROLL_POSTING_ACCOUNTS.advances,
+  PAYROLL_DEDUCTIONS: PAYROLL_POSTING_ACCOUNTS.deductions,
+};
 
 /** Where an event's money goes, as posting reads it (one read per event's transaction). */
 export interface PostingTargets {
@@ -62,6 +75,15 @@ export interface PostingTargets {
   account(key: string): string;
   /** The General fund. */
   general: string;
+  /** Payroll (4c): an earning component's expense account (salaries by default; null: by hand). */
+  salaryExpense(componentId: string | null): string;
+  /** Payroll (4c): the payable, staff advances or deductions account. */
+  salaryAccount(kind: PayrollMapKind): string;
+  /**
+   * Payroll (4c): the fund in the books a payroll event is in (null: General). Money paid out of a
+   * restricted fund waits (RESTRICTED) unless the fund says it pays salaries.
+   */
+  salaryFund(fundId: string | null, paying: boolean): Promise<string>;
   /**
    * Books funds to restrict (their donation fund was restricted later), found while the event's
    * vouchers were made and restricted only under their row locks (`restrictFunds`, review round 2
@@ -83,6 +105,7 @@ export class AccountsPostingMaps {
     private readonly audit: AuditService,
     private readonly fees: FeeMoneyEvents,
     private readonly donations: DonationMoneyEvents,
+    private readonly payroll: PayrollMoneyEvents,
   ) {}
 
   private async defaults() {
@@ -105,7 +128,7 @@ export class AccountsPostingMaps {
     const gatewayCharges = () =>
       byKey.get(DEFAULT_POSTING_ACCOUNTS.gatewayCharges) ??
       account(DEFAULT_POSTING_ACCOUNTS.gatewayChargesFallback);
-    return { account, gatewayCharges, general: general.id };
+    return { account, find: (key: string) => byKey.get(key), gatewayCharges, general: general.id };
   }
 
   async targets(): Promise<PostingTargets> {
@@ -117,6 +140,10 @@ export class AccountsPostingMaps {
     const heads = new Map(rows.filter((r) => r.kind === 'FEE_HEAD').map((r) => [r.feeHeadId, r]));
     const fines = rows.find((r) => r.kind === 'FEE_FINES');
     const restrict = new Set<string>();
+    const components = new Map(
+      rows.filter((r) => r.kind === 'PAYROLL_COMPONENT').map((r) => [r.componentId, r]),
+    );
+    const payrollRows = new Map(rows.map((r) => [r.kind, r]));
     return {
       method: (m) => methods.get(m)?.accountId ?? d.account(DEFAULT_METHOD_ACCOUNT[m]),
       feeHead: (id) => {
@@ -137,6 +164,31 @@ export class AccountsPostingMaps {
       account: d.account,
       general: d.general,
       restrict,
+      salaryExpense: (id) =>
+        (id ? components.get(id)?.accountId : undefined) ??
+        d.account(PAYROLL_POSTING_ACCOUNTS.salary),
+      salaryAccount: (kind) => {
+        const id = payrollRows.get(kind)?.accountId ?? d.find(PAYROLL_DEFAULT[kind]);
+        if (!id) {
+          throw new PostingHeld(
+            'MAPPING',
+            `Payroll needs its ${kind} account (accounts setup → posting maps: create or pick)`,
+          );
+        }
+        return id;
+      },
+      salaryFund: async (fundId, paying) => {
+        if (!fundId) return d.general;
+        const f = await this.db.tx.accountFund.findUnique({ where: { id: fundId } });
+        if (!f) throw new PostingHeld('MAPPING', 'Fund not found');
+        if (paying && f.restricted && !f.paysSalaries) {
+          throw new PostingHeld(
+            'RESTRICTED',
+            'A restricted fund pays salaries only when it says so (accounts setup)',
+          );
+        }
+        return f.id;
+      },
     };
   }
 
@@ -267,10 +319,11 @@ export class AccountsPostingMaps {
   /** `GET /accounts/postings/maps`. */
   async view(): Promise<PostingMapsView> {
     const tx = this.db.tx;
-    const [rows, heads, funds] = await Promise.all([
+    const [rows, heads, funds, components] = await Promise.all([
       tx.accountsPostingMap.findMany(),
       this.fees.heads(),
       this.donations.funds(),
+      this.payroll.components(),
     ]);
     let d: Awaited<ReturnType<AccountsPostingMaps['defaults']>>;
     try {
@@ -332,6 +385,27 @@ export class AccountsPostingMaps {
           isDefault: !r,
         };
       }),
+      payroll: {
+        accounts: PAYROLL_MAP_KINDS.map((kind) => {
+          const r = rows.find((x) => x.kind === kind);
+          return {
+            kind,
+            accountId: r?.accountId ?? d.find(PAYROLL_DEFAULT[kind]) ?? null,
+            isDefault: !r,
+          };
+        }),
+        components: components.map((c) => {
+          const r = rows.find((x) => x.kind === 'PAYROLL_COMPONENT' && x.componentId === c.id);
+          return {
+            componentId: c.id,
+            nameBn: c.nameBn,
+            nameEn: c.nameEn,
+            isActive: c.isActive,
+            accountId: r?.accountId ?? d.find(PAYROLL_POSTING_ACCOUNTS.salary) ?? null,
+            isDefault: !r,
+          };
+        }),
+      },
     };
   }
 
@@ -362,6 +436,36 @@ export class AccountsPostingMaps {
     let data: { accountId: string; fundId?: string; payoutAccountId?: string };
     let create: Omit<Prisma.AccountsPostingMapUncheckedCreateInput, 'tenantId'>;
     switch (input.kind) {
+      case 'PAYROLL_COMPONENT': {
+        const [component] = await this.payroll.components([input.componentId]);
+        if (!component) throw new NotFoundException('Earning component not found');
+        await this.activeAccount(input.accountId, (a) => a.kind === 'EXPENSE', 'expense');
+        where = { kind: 'PAYROLL_COMPONENT', componentId: input.componentId };
+        data = { accountId: input.accountId };
+        create = { kind: 'PAYROLL_COMPONENT', componentId: input.componentId, ...data };
+        break;
+      }
+      case 'PAYROLL_PAYABLE':
+      case 'PAYROLL_ADVANCES':
+      case 'PAYROLL_DEDUCTIONS': {
+        const fits: Record<PayrollMapKind, [(a: AccountRow) => boolean, string]> = {
+          PAYROLL_PAYABLE: [(a) => a.kind === 'LIABILITY', 'liability'],
+          PAYROLL_ADVANCES: [
+            (a) => a.kind === 'ASSET' && a.book === null,
+            'asset (not cash or bank)',
+          ],
+          PAYROLL_DEDUCTIONS: [
+            (a) => a.kind === 'INCOME' || a.kind === 'LIABILITY',
+            'income or liability',
+          ],
+        };
+        const [ok, what] = fits[input.kind];
+        await this.activeAccount(input.accountId, ok, what);
+        where = { kind: input.kind };
+        data = { accountId: input.accountId };
+        create = { kind: input.kind, ...data };
+        break;
+      }
       case 'METHOD': {
         await this.activeAccount(input.accountId, (a) => a.book !== null, 'cash or bank');
         where = { kind: 'METHOD', method: input.method };
@@ -464,6 +568,7 @@ function mapValues(r: MapRow): Prisma.InputJsonValue {
     ...(r.feeHeadId ? { feeHeadId: r.feeHeadId } : {}),
     ...(r.donationFundId ? { donationFundId: r.donationFundId } : {}),
     ...(r.method ? { method: r.method } : {}),
+    ...(r.componentId ? { componentId: r.componentId } : {}),
     accountId: r.accountId,
     ...(r.fundId ? { fundId: r.fundId } : {}),
     ...(r.payoutAccountId ? { payoutAccountId: r.payoutAccountId } : {}),

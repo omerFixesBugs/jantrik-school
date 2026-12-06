@@ -269,6 +269,8 @@ export class PayrollAdvancesService {
         opening: input.opening,
         openingRecoveredPaisa: input.openingRecoveredPaisa,
         reason: input.reason,
+        // 4c: given from the person's paying fund (its payout and repayments post there).
+        fundId: employee.payingFundId,
         createdById: this.access.me(),
       },
     });

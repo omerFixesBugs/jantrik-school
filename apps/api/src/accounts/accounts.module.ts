@@ -57,6 +57,7 @@ import {
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { DonationMoneyEventsModule } from '../donations/donation-money-events.js';
+import { PayrollMoneyEventsModule } from '../payroll/payroll-money-events.js';
 import { FeeMoneyEventsModule } from '../fees/fee-money-events.js';
 import { PostFirstGuard, PostNowGuard, type WithPostNow } from './accounts-posting-first.guard.js';
 import { AccountsPostingMaps } from './accounts-posting-maps.service.js';
@@ -352,11 +353,13 @@ export class AccountsAdminController {
 }
 
 @Module({
-  // 3b: the fees' and the donations' money events (their own read-only modules) and posting's queue.
+  // 3b: the fees' and the donations' money events (their own read-only modules) and posting's
+  // queue; 4c: payroll's money events.
   imports: [
     BullModule.registerQueue({ name: ACCOUNTS_POSTING_QUEUE }),
     FeeMoneyEventsModule,
     DonationMoneyEventsModule,
+    PayrollMoneyEventsModule,
   ],
   controllers: [AccountsController, AccountsAdminController],
   providers: [
