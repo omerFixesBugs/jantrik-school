@@ -4191,18 +4191,18 @@ demo and stopping at anything Tier C. Plan:
 evaluation, [exit.md](exit.md)). **Every choice below was decided alone (6 Dec 2026), for the owner
 to confirm**; the owner decided only what the quoted request says.
 
-- **DL-1. The platform's switch for LESSON_EVAL is not built (Tier C).** `platform_set_module` is a
-  SECURITY DEFINER function listing the switchable modules; adding LESSON_EVAL to it, to
+- **DL-1. The platform's switch for LESSON_EVAL is its own PR (#77, Tier C).** `platform_set_module`
+  is a SECURITY DEFINER function listing the switchable modules; adding LESSON_EVAL to it, to
   `PLATFORM_MODULES` / `UNPRICED_MODULES` and to the platform's module words is a change to a
-  definer function and to the platform panel, so this PR stops before it. Until then the module is
-  on only where an institute is provisioned with it (the demo seed, the tests); the platform
-  screens never show a switch the database would refuse. The follow-up is one migration like
-  `20261129140300_platform_module_boarding` with `'LESSON_EVAL'` added, the two shared lists, the
-  word, and the platform tests. Unpriced: the billing SQL is unchanged (it prices CORE,
-  ATTENDANCE, FEES and EXAMS only). **The follow-up is built** as its own Tier C PR (#77), stacked on
-  #76: `20261206210200_platform_module_lesson_eval` (the last definition of `platform_set_module`,
-  2b's body with LESSON_EVAL added), LESSON_EVAL in `PLATFORM_MODULES` and `UNPRICED_MODULES`, the
+  definer function and to the platform panel, so item 2 (#76) stopped before it. Without #77 the
+  module is on only where an institute is provisioned with it (the demo seed, the tests), and the
+  platform screens never show a switch the database would refuse. #77 is
+  `20261206210200_platform_module_lesson_eval` (the last definition of `platform_set_module`, 2b's
+  body with LESSON_EVAL added), LESSON_EVAL in `PLATFORM_MODULES` and `UNPRICED_MODULES`, the
   platform's word (পাঠ মূল্যায়ন / Lesson evaluation) and tests; merging it is the owner's call.
+  Unpriced: the billing SQL is unchanged (it prices CORE, ATTENDANCE, FEES and EXAMS only). A later
+  PR that redefines `platform_set_module` carries every module of the latest definition and is
+  stacked on any open PR that also redefines it ([database.md](database.md)).
 - **DL-2. Books are a tenant table, `subject_books`,** under a subject: a Bangla name (1–80, unique
   within the subject), optional English and Arabic names (the classes' Arabic-name rule), an order,
   active or not; never deleted (no DELETE grant), deactivated. A subject with active books is
