@@ -363,7 +363,7 @@ export function VoucherForm({
               </li>
             ))}
           </ol>
-          <dl className="grid grid-cols-3 gap-2 text-sm" data-testid="voucher-totals">
+          <dl className="grid gap-2 text-sm sm:grid-cols-3" data-testid="voucher-totals">
             <div>
               <dt className="text-muted-foreground">{t('debits')}</dt>
               <dd className="font-semibold tabular-nums">

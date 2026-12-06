@@ -257,7 +257,7 @@ export function PeriodFields({
 }) {
   const t = useTranslations('accounts.common');
   return (
-    <div className="grid max-w-md grid-cols-2 gap-(--gap) print:hidden">
+    <div className="grid max-w-md gap-(--gap) sm:grid-cols-2 print:hidden">
       <TextField
         id={`${idPrefix}-from`}
         type="date"
