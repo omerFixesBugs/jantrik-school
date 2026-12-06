@@ -285,6 +285,13 @@ The donation fund যাকাত তহবিল links to the books' যাক�
 other donation funds get books funds of their own names. Only `apps/web/e2e/accounts.spec.ts`
 enters vouchers by hand (a receipt and a payment) and posts a donation.
 
+## Payroll (build program item 4, the madrasa's owner `01331000001`)
+
+`nur-madrasa` has PAYROLL on ([payroll.md](payroll.md)) with no payroll data: setup starts empty
+("create the usual components"). Only `apps/web/e2e/payroll.spec.ts` makes payroll data there
+(the usual components, two employees `E2E-1` and `E2E-2` with structures from two months back,
+last month's run approved).
+
 ## Boarding (madrasa pack 2b, the madrasa's owner `01331000001`)
 
 `nur-madrasa` has FEES and BOARDING on ([boarding.md](boarding.md)). Dues start on the 1st of the

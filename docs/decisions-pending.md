@@ -4530,3 +4530,69 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   100 before a report) and moves the cursor up to the first event it left (never closer than
   5 minutes to now, never back), so the next run starts there; the status counts the waiting
   events up to 1 000 and then says more wait (`waitingMore`; the banner: "more than 1 000").
+
+## Build program item 4: payroll (7 Dec 2026)
+
+The owner's request (build program item 4): "Staff and teacher salary (Tier C, money), from the
+approved payroll plan: monthly pay, advances, deductions with reasons, increments, loans, which
+fund pays it; payouts recorded only." The sprint-level plan [plans/payroll.md](plans/payroll.md)
+(PY-1 to PY-30) was approved with its recommended defaults and is not re-decided here; the build
+plan is [plans/payroll-build.md](plans/payroll-build.md). Built in three stacked draft Tier C PRs:
+4a (`20261207100000_module_key_payroll`, `20261207100100_payroll`,
+`20261207100200_platform_module_payroll`: setup, employees, structures, runs, payslips, the sheet,
+my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund pays it). Docs:
+[payroll.md](payroll.md), [database.md](database.md) → Payroll, [exit.md](exit.md).
+**Every choice below was decided alone (7 Dec 2026), for the owner to confirm.**
+
+### 4a: decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-1. PAYROLL is a module, unpriced for now** (never on an invoice, "free for now", like
+  ACCOUNTS), and **the platform's switch is built in 4a**: `platform_set_module` redefined (as
+  `jantrik_platform`) with PAYROLL added after 3b's list. A definer-function change (Tier C); any
+  other open branch that redefines it must be stacked on this one.
+- **PB-2. The usual components** ("create the usual components", safe to repeat): মূল বেতন / Basic
+  (the system basic, always a fixed earning), বাড়ি ভাড়া / House rent 50 % of basic, চিকিৎসা ভাতা /
+  Medical ৳500, যাতায়াত ভাতা / Conveyance ৳300, বকেয়া / Arrears (the run's, never in a structure);
+  4b adds অগ্রিম কর্তন / Advance recovery. The amounts are placeholders: **verify** with a madrasa.
+- **PB-3. A structure is never edited.** A version runs from the 1st of a month; a correction of a
+  month is a newer version of the same month (the latest written wins for that month), so what a
+  past payslip was computed from stays readable.
+- **PB-4. Arrears are proposed, never added by themselves:** for each of the last 12 months a
+  person was paid, what the structure now in force would have paid (earnings less structure
+  deductions, the same days) less what was paid for it (its structure lines and arrears already
+  paid); only a positive difference, only on a MONTHLY draft, added by the preparer with a tap,
+  and worked out again whenever the draft is computed again.
+- **PB-5. A supplementary run** pays the structure only to someone with no live payslip for that
+  month (after a void); for anyone else it starts empty, for lines by hand. Any number of
+  supplementary runs; one live MONTHLY run a month.
+- **PB-6. The payslip's header is the institute's name, as the fee receipt prints it**, not a
+  PAYSLIP document template (the template system's work would not be cheap): A4 portrait, one a
+  page, black on white, the account masked to its last 4, signature lines; printed with the report
+  cards' print rules.
+- **PB-7. The preview token** is the SHA-256 of the canonical text of every payslip, line and total
+  of the run as the approver saw it (`previewString`); approval with another token is refused (409
+  `RUN_CHANGED`).
+- **PB-8. Numbers at approval:** `PS-YYYY-NNNNNN`, the year of the approval day (not the pay
+  month's: a December run approved in January is numbered in January's year), one series a year
+  for the institute, in employee-code order; a payslip with nothing to pay (gross 0) is left out
+  at approval (`NOTHING_TO_PAY`) and takes no number.
+- **PB-10. Own pay** (PY-5): the service refuses (403 `OWN_PAY`) and a trigger refuses the same
+  writes by the request's signed user, unless the user is an ACTIVE OWNER (their changes to their
+  own pay flagged `OWN_PAYSLIP`). Admins approving is off by default; an admin never approves a run
+  holding their own payslip. A payout account change is flagged when it is newer than the last
+  approved monthly run.
+- **PB-11. A draft is computed again whole** (every computed line rewritten); lines by hand,
+  accepted arrears months and exclusions stay; a line by hand whose amount no longer fits under the
+  net-at-zero rule is written again at what fits (the amount wanted kept). A run is for this month,
+  next month or an earlier month. A cancelled run is kept with its reason.
+- **PB-12. My payslips** for any staff role while PAYROLL is on: only the person's own ISSUED and
+  VOID payslips; another's or a draft is 404 (never 403). In the sidebar's overview group. The
+  demo madrasa has PAYROLL on with no payroll data (the Playwright spec makes its own).
+- **PB-13. Account numbers in full on the employee screens** for OWNER, ADMIN and ACCOUNTANT
+  (they prepare the bank advice in 4b); masked to the last 4 on payslips, in payslip snapshots and
+  in audit rows; exported in full at exit (the institute's own records).
+- **PB-14. Departures from the build plan:** no "copy another employee's structure" (the new
+  structure form starts from the person's latest version); no separate advisory lock (the run's
+  row `FOR UPDATE` first in every write to a run or its payslips, the payslip triggers read it
+  `FOR SHARE`, the counter last); a gross-0 payslip at approval is `NOTHING_TO_PAY`, not
+  `NO_STRUCTURE` (PB-8).

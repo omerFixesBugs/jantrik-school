@@ -92,3 +92,27 @@ One entry per item, added when the item is done.
   below zero (AC-27) and the posting of a void of money from before the books' start (AC-33). A local reseed is needed to see the books in the demo
   madrasa. Not done: balance sheet, fiscal year, bank reconciliation, budget, payroll's posting
   (item 4).
+
+## Item 4: payroll (in progress, draft PRs)
+
+- **Done (4a):** the module PAYROLL (unpriced) and its platform switch (`platform_set_module`
+  redefined after 3b with PAYROLL added); settings (admins approve or not, rounding), components
+  with "create the usual components"; employees from staff profiles with codes and payout
+  accounts (cash, bank, bKash, Nagad, cheque; changes flagged and audited masked); salary
+  structures as versions by month (increments; back-dated ones propose arrears); monthly and
+  supplementary runs computed by a pure engine (calendar-day proration, rounding half up to the
+  taka, percent of basic, net never below zero with the shortfall listed), lines by hand with a
+  reason, people left out with a reason, the approval screen's flags, approval by the owner with
+  the preview token, gap-free payslip numbers, payslips frozen in the database, voids by the owner,
+  the salary sheet on A4 and CSV, payslips on A4, and each person's own payslips; nobody changes
+  their own pay (the API and a trigger). Docs: [payroll.md](../payroll.md),
+  [database.md](../database.md) → Payroll, [exit.md](../exit.md),
+  [demo-accounts.md](../demo-accounts.md); plans [plans/payroll.md](../plans/payroll.md) and
+  [plans/payroll-build.md](../plans/payroll-build.md).
+- **PRs:** [#81](https://github.com/omerFixesBugs/jantrik-school/pull/81) (4a, Tier C, draft,
+  stacked on #80).
+- **Waits for the owner:** decisions PB-1 to PB-14 ([decisions-pending.md](../decisions-pending.md)),
+  above all the usual components' amounts (PB-2), the institute's name as the payslip header
+  (PB-6) and the numbers' year (PB-8). A local reseed is needed to switch PAYROLL on in the demo
+  madrasa. Not in item 4: deductions from attendance (PY-22) and PY4 (provident fund, tax
+  certificates, bonus runs).
