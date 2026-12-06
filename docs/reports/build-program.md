@@ -49,7 +49,7 @@ One entry per item, added when the item is done.
   [lesson-evaluation.md](../lesson-evaluation.md), [database.md](../database.md),
   [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md); plan
   [plans/daily-lesson-evaluation.md](../plans/daily-lesson-evaluation.md).
-- **PR:** (Tier B, draft).
+- **PR:** [#76](https://github.com/omerFixesBugs/jantrik-school/pull/76) (Tier B, draft).
 - **Waits for the owner:** the platform's switch for the module (DL-1, Tier C: until then only a
   reseeded demo or a newly provisioned institute has it), decisions DL-1 to DL-15
   ([decisions-pending.md](../decisions-pending.md)), above all the demo book titles (DL-11) and the
