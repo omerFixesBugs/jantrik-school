@@ -5614,22 +5614,27 @@ model Account {
 /// A fund (General, Lillah boarding, Zakat, …): every voucher line names one; each fund's books
 /// balance on their own and its money never goes below zero (AC-3).
 model AccountFund {
-  id         String   @id @default(uuid(7)) @db.Uuid
-  tenantId   String   @map("tenant_id") @db.Uuid
-  nameBn     String   @map("name_bn")
-  nameEn     String?  @map("name_en")
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  nameBn       String   @map("name_bn")
+  nameEn       String?  @map("name_en")
   /// The General fund: exactly one per institute, made with the chart.
-  isGeneral  Boolean  @default(false) @map("is_general")
+  isGeneral    Boolean  @default(false) @map("is_general")
   /// Nothing is transferred out of a restricted fund; a restriction is never lifted.
-  restricted Boolean  @default(false)
-  isActive   Boolean  @default(true) @map("is_active")
-  sortOrder  Int      @default(0) @map("sort_order")
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  restricted   Boolean  @default(false)
+  isActive     Boolean  @default(true) @map("is_active")
+  sortOrder    Int      @default(0) @map("sort_order")
+  /// Payroll 4c: a restricted fund pays salaries only when this is on (off by default).
+  paysSalaries Boolean  @default(false) @map("pays_salaries")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  lines       VoucherLine[]
-  postingMaps AccountsPostingMap[]
+  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines         VoucherLine[]
+  postingMaps   AccountsPostingMap[]
+  paidEmployees PayrollEmployee[]
+  paidPayslips  PayrollPayslip[]
+  paidAdvances  PayrollAdvance[]
 
   @@unique([tenantId, id])
   @@unique([tenantId], map: "account_funds_one_general", where: raw("is_general"))
@@ -5776,6 +5781,10 @@ enum PostingMapKind {
   FEE_FINES
   METHOD
   DONATION_FUND
+  PAYROLL_COMPONENT
+  PAYROLL_PAYABLE
+  PAYROLL_ADVANCES
+  PAYROLL_DEDUCTIONS
 
   @@map("posting_map_kind")
 }
@@ -5793,15 +5802,18 @@ model AccountsPostingMap {
   fundId          String?        @map("fund_id") @db.Uuid
   /// DONATION_FUND: the expense account its disbursements go to.
   payoutAccountId String?        @map("payout_account_id") @db.Uuid
+  /// PAYROLL_COMPONENT (4c): the earning component whose expense account this is.
+  componentId     String?        @map("payroll_component_id") @db.Uuid
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  feeHead      FeeHead?      @relation(fields: [tenantId, feeHeadId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  donationFund DonationFund? @relation(fields: [tenantId, donationFundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  account      Account       @relation("PostingMapAccount", fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  fund         AccountFund?  @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  payout       Account?      @relation("PostingMapPayout", fields: [tenantId, payoutAccountId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  feeHead      FeeHead?          @relation(fields: [tenantId, feeHeadId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  donationFund DonationFund?     @relation(fields: [tenantId, donationFundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  account      Account           @relation("PostingMapAccount", fields: [tenantId, accountId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  fund         AccountFund?      @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  payout       Account?          @relation("PostingMapPayout", fields: [tenantId, payoutAccountId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  component    PayrollComponent? @relation(fields: [tenantId, componentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, feeHeadId], map: "accounts_posting_maps_fee_head", where: raw("kind = 'FEE_HEAD'::posting_map_kind"))
@@ -5809,6 +5821,8 @@ model AccountsPostingMap {
   @@unique([tenantId, method], map: "accounts_posting_maps_method", where: raw("kind = 'METHOD'::posting_map_kind"))
   @@unique([tenantId, donationFundId], map: "accounts_posting_maps_donation_fund", where: raw("kind = 'DONATION_FUND'::posting_map_kind"))
   @@unique([tenantId, fundId], map: "accounts_posting_maps_fund_link", where: raw("kind = 'DONATION_FUND'::posting_map_kind"))
+  @@unique([tenantId, componentId], map: "accounts_posting_maps_payroll_component", where: raw("kind = 'PAYROLL_COMPONENT'::posting_map_kind"))
+  @@unique([tenantId, kind], map: "accounts_posting_maps_payroll_account", where: raw("kind = ANY (ARRAY['PAYROLL_PAYABLE'::posting_map_kind, 'PAYROLL_ADVANCES'::posting_map_kind, 'PAYROLL_DEDUCTIONS'::posting_map_kind])"))
   @@index([tenantId, accountId])
   @@index([tenantId, payoutAccountId])
   @@map("accounts_posting_maps")
@@ -5925,6 +5939,7 @@ model PayrollComponent {
   tenant         Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   structureLines PayrollStructureLine[]
   payslipLines   PayrollPayslipLine[]
+  postingMaps    AccountsPostingMap[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, nameBn])
@@ -5954,21 +5969,25 @@ model PayrollEmployee {
   /// PY-6: the last change of the payout account (flagged on the next approval screen).
   accountChangedAt   DateTime?             @map("account_changed_at") @db.Timestamptz(3)
   accountChangedById String?               @map("account_changed_by_id") @db.Uuid
+  /// 4c: the fund in the books that pays this person (null: the General fund).
+  payingFundId       String?               @map("paying_fund_id") @db.Uuid
   createdById        String                @map("created_by_id") @db.Uuid
   createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  profile    StaffProfile       @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  tenant     Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  profile    StaffProfile              @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
   structures PayrollStructure[]
   payslips   PayrollPayslip[]
   advances   PayrollAdvance[]
   payouts    PayrollPayout[]
   repayments PayrollAdvanceRepayment[]
+  payingFund AccountFund?              @relation(fields: [tenantId, payingFundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
   @@unique([tenantId, employeeCode])
+  @@index([tenantId, payingFundId])
   @@map("payroll_employees")
 }
 
@@ -6076,10 +6095,15 @@ model PayrollPayslip {
   voidedAt        DateTime?            @map("voided_at") @db.Timestamptz(3)
   voidedById      String?              @map("voided_by_id") @db.Uuid
   voidReason      String?              @map("void_reason")
+  /// 4c: the fund in the books that pays it (null: the General fund); frozen once issued.
+  fundId          String?              @map("fund_id") @db.Uuid
+  /// 4c: chosen on this payslip rather than the person's own (audited, flagged).
+  fundChosen      Boolean              @default(false) @map("fund_chosen")
   createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fund      AccountFund?         @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   run       PayrollRun           @relation(fields: [tenantId, runId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   employee  PayrollEmployee      @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   structure PayrollStructure?    @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
@@ -6091,6 +6115,7 @@ model PayrollPayslip {
   @@unique([tenantId, year, number])
   @@index([tenantId, employeeId, period])
   @@index([tenantId, structureId])
+  @@index([tenantId, fundId])
   @@map("payroll_payslips")
 }
 
@@ -6197,12 +6222,15 @@ model PayrollAdvance {
   voidedAt              DateTime?            @map("voided_at") @db.Timestamptz(3)
   voidedById            String?              @map("voided_by_id") @db.Uuid
   voidReason            String?              @map("void_reason")
+  /// 4c: the fund in the books it was given from (the person's paying fund then; null: General).
+  fundId                String?              @map("fund_id") @db.Uuid
   createdById           String               @map("created_by_id") @db.Uuid
   createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant     Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   employee   PayrollEmployee           @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  fund       AccountFund?              @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   lines      PayrollPayslipLine[]
   payouts    PayrollPayout[]
   repayments PayrollAdvanceRepayment[]
@@ -6210,6 +6238,7 @@ model PayrollAdvance {
   @@unique([tenantId, id])
   @@unique([tenantId, year, number])
   @@index([tenantId, employeeId])
+  @@index([tenantId, fundId])
   @@map("payroll_advances")
 }
 
