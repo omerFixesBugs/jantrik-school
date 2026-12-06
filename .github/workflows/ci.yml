@@ -174,8 +174,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
-    # Normal runs take about 8 minutes (the exams specs about 2.5 of them), and the proxy run
-    # about 3 more.
+    # Measured on 72f33b31: the main run about 11 minutes (10m43s), then the proxy run about 1m40s
+    # with its standalone build; the whole job about 14 minutes.
     timeout-minutes: 30
 
     services:
