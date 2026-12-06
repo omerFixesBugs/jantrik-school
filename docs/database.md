@@ -1464,7 +1464,9 @@ updated_at)`: its student, section, subject, book and day never change; **no DEL
 
 Three migrations (band `20261206220000`–`…229999`), after #77 (merged; its
 `20261206210200_platform_module_lesson_eval` runs first). Seven new tenant tables; no policy or
-grant on an existing table changes.
+grant on an existing table changes. `20261206220100_accounts` was edited in place in review
+rounds 1 and 2 of #78 (not on main yet): a database that applied an earlier version is made again
+(a fresh database and `migrate deploy`), never patched.
 
 - `20261206220000_module_key_accounts`: `module_key` + `ACCOUNTS`, alone. No backfill (a missing
   `tenant_modules` row is "off"); never invoiced (AC-2).
@@ -1479,10 +1481,13 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
 (tenant_id, id, kind)` for the accounts' key. DELETE granted (an unused one).
   - **`accounts`**: `code` (`^[0-9A-Z][0-9A-Z.-]{0,11}$`, unique), names, `kind`, `group_id` →
     `account_groups (tenant_id, group_id, kind)` (a group of its own kind), `book` (only for an
-    ASSET), `system_key` (unique), `is_active`. DELETE granted, refused by `accounts_guard` for a
+    ASSET), `system_key` (unique), `is_active`, `allow_overdraft` (default false; only on a BANK
+    book, `accounts_overdraft_bank`; AC-27). DELETE granted, refused by `accounts_guard` for a
     system account (`ACCOUNT_SYSTEM`) and by the lines' key for a used one; kind, book and system
-    key never change (`ACCOUNT_FIXED`); a cash or bank account closes only at a balance of 0
-    (`ACCOUNT_NOT_EMPTY`).
+    key never change (`ACCOUNT_FIXED`); an asset, liability or equity account closes only at a
+    balance of 0 (`ACCOUNT_NOT_EMPTY`; review round 2); an overdraft is taken back only while the
+    account is at zero or more on every day (`ACCOUNT_OVERDRAWN`). `UPDATE` granted on `code`,
+    the names, `group_id`, `is_active`, `allow_overdraft` and `updated_at`.
   - **`account_funds`**: names, `is_general` (one per institute, never closed or restricted),
     `restricted` (never lifted: `ACCOUNT_FUND_RESTRICTION_PERMANENT`), `is_active` (closes only
     when its money is 0: `ACCOUNT_FUND_NOT_EMPTY`), order. Partial uniques: one General fund, one
@@ -1514,25 +1519,30 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     `vouchers_check_void` (AFTER UPDATE OF status) and `voucher_lines_check` (AFTER INSERT on
     voucher_lines, review round 1: a line added after `SET CONSTRAINTS ALL IMMEDIATE` ran the
     voucher's check is checked again). For a new voucher or line, the shape: at least two lines,
-    **balanced in each fund**, the type's rule, the system accounts only in their own vouchers,
+    numbered 1, 2, … without a gap (`VOUCHER_LINE_NUMBERS`; review round 2), **balanced in each
+    fund**, the type's rule, the system accounts only in their own vouchers,
     the opening journal of assets, liabilities and equity only (`VOUCHER_OPENING_LINES`), a fund
     transfer of cash, bank and the fund transfers account only, in two funds or more, the money
     in total unchanged (`VOUCHER_TRANSFER_LINES`), a reversal the exact mirror of a live posted
     voucher that is no reversal itself (the same purpose, the type turned round, every
     account-and-fund sum of the two zero: `VOUCHER_REVERSAL`), nothing out of a restricted fund
-    but by such a reversal. Then for every write, **no fund below zero on any day** from the
-    voucher's date for each fund the write lowers (`ACCOUNT_FUND_BALANCE_LOW` names the fund, the
-    lowest money and the day), and **no cash account below zero on any day** for each `CASH`
-    account it lowers (`ACCOUNT_CASH_BELOW_ZERO`); a bank account may be overdrawn (AC-27).
+    but by such a reversal. Then, from a void's check and from the check of the voucher's last
+    line only (review round 2: each reads a whole history, so once per voucher; the last line's
+    check runs when every line is in, and a line added later is the last again), **no fund below
+    zero on any day** from the voucher's date for each fund the write lowers
+    (`ACCOUNT_FUND_BALANCE_LOW` names the fund, the lowest money and the day), and **no cash or
+    bank account below zero on any day** for each one it lowers that is not allowed an overdraft
+    (`ACCOUNT_BOOK_BELOW_ZERO`; AC-27).
   - **One lock order** (AC-32): the request's advisory lock, the funds the write touches by id,
-    then the accounts by id, then the counter. A row the write lowers is written
-    (`updated_at = updated_at`, so a REPEATABLE READ writer fails to serialize instead of reading
-    an old balance); the others are read `FOR SHARE`. The API takes the same locks before the
-    counter, so the trigger's locks are already held.
+    then the accounts by id, then the counter, then the voucher's row (inserted, or updated by a
+    void), then the settings row `FOR SHARE` (the insert and void guards). A fund or account the
+    write lowers is written (`updated_at = updated_at`, so a REPEATABLE READ writer fails to
+    serialize instead of reading an old balance); the others are read `FOR SHARE`. The API takes
+    the fund and account locks before the counter, so the trigger's locks are already held.
   - `account_fund_money(uuid)`: a fund's money (cash and bank lines of live vouchers), the one
     definition the API and the trigger share; `account_fund_low(uuid, date)` and
-    `account_cash_low(uuid, date)`: the lowest running balance (and its day) of a fund's money or a
-    cash account from a date on, days before the date folded into it; `account_balance(uuid)`: an
+    `account_book_low(uuid, date)`: the lowest running balance (and its day) of a fund's money or a
+    cash or bank account from a date on, days before the date folded into it; `account_balance(uuid)`: an
     account's balance (debits less credits of live vouchers). All `SECURITY INVOKER`, granted to
     `jantrik_app` only.
 - `20261206220200_platform_module_accounts`: `platform_set_module` lists ACCOUNTS after #77's
@@ -1541,7 +1551,8 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
   books copies them for an institute made earlier.
 - Exit: all seven INSTITUTE but `voucher_counters` (WORKING). Audit entities `voucher`, `account`,
   `account_group`, `account_fund`, `accounts_settings`: `MONEY_MARKS` (7 years).
-- Tests: `packages/db/test/accounts-rls.test.ts`; `schema-safety.test.ts` lists the seven tables.
+- Tests: `packages/db/test/accounts-rls.test.ts`, `accounts-rules.test.ts`; `schema-safety.test.ts`
+  lists the seven tables.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 

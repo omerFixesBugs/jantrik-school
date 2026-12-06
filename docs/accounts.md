@@ -38,8 +38,10 @@ the institute's own rows: renamed, extended, deactivated. Two accounts belong to
 themselves and are used only by their own vouchers: **3001 opening balance** (the opening
 journal) and **3101 fund transfers** (transfers between funds). A used account is deactivated,
 never deleted; an unused one of the institute's own is deleted; a default account (one with a
-system key) is never deleted, and the two above are never deactivated. A cash or bank account
-closes only when its balance is 0 (422 `ACCOUNT_NOT_EMPTY`, with the balance).
+system key) is never deleted, and the two above are never deactivated. An asset, liability or
+equity account (cash, bank, advances, payables, …) closes only when its balance is 0 (422
+`ACCOUNT_NOT_EMPTY`, with the balance; the database too); an income or expense account closes with
+its balance (AC-29).
 
 ## Funds
 
@@ -54,9 +56,18 @@ week, or the void of last week's receipt, must leave the fund at zero or more on
 its date on (AC-28). The database checks it at commit for every fund a write lowers, and the API
 answers 409 `FUND_BALANCE_LOW` naming the fund, its lowest money and the day.
 
-**Cash in hand** never goes below zero on any day either, whatever the funds: each cash account
-(the book `CASH`) is checked the same way (409 `CASH_BELOW_ZERO`, naming the account). A bank or
-mobile money account may be overdrawn (AC-27): the fund still may not be.
+**No cash or bank account** goes below zero on any day either, whatever the funds: each account
+with a book (cash, bank, mobile money) is checked the same way (409 `BOOK_BELOW_ZERO`, naming the
+account). A bank account may be **allowed an overdraft** in setup (the owner or an admin, audited;
+off by default for every account): then it may go below zero, though the fund still may not; it
+is taken back only while the account is at zero or more on every day (409 `ACCOUNT_OVERDRAWN`).
+Cash in hand never has one (AC-27).
+
+The database checks the money once per voucher at commit (a void's check, and the check of the
+voucher's last line, after every line is in; the lines are numbered 1, 2, … without a gap, so a
+line added later is the last again and checked again): each check reads the fund's or the
+account's whole history, so a 50-line payment costs one check per fund and account it lowers,
+not one per line (review round 2 of #78).
 
 A **closed** fund or account takes no new line, and a voucher on one is not voided (409
 `VOID_CLOSED`: open it first, so a void never brings money back into a closed fund).
@@ -84,7 +95,8 @@ total unchanged (AC-30).
   or before the **lock date** (the owner's; at most yesterday, at least the start).
 - **Never edited, never deleted.** A mistake is voided (OWNER/ADMIN, once, with a reason): the
   voucher stays in the list and the day book, marked, and counts in no total. A void that would
-  take a fund or a cash account below zero on any day from the voucher's date is refused, and so is
+  take a fund or a cash or bank account below zero on any day from the voucher's date is refused
+  (a second click on void is told `ALREADY_VOID`), and so is
   a void of a voucher with a line on a closed fund or account. A voucher posted from fees or
   donations (3b) is never voided here: its source's void posts the reversal, which the database
   holds to be the exact mirror of a live posted voucher, once (AC-31).
@@ -148,13 +160,16 @@ each line), `/accounts/vouchers/:id` (print with signature lines, void), `/accou
   grants (no UPDATE or DELETE of money), balance per fund, type rules, system accounts, no fund
   below zero (also two payments at once), gap-free numbers under concurrency with rollbacks, the
   start and the lock date, void rules, the opening journal.
-- `packages/db/test/accounts-rules.test.ts` (review round 1): a line added after `SET CONSTRAINTS
-ALL IMMEDIATE`, every day's money (a back-dated payment, the void of an older receipt), cash in
-  hand and a bank overdraft, closing funds and accounts (also against a void in flight), the
-  opening journal's date, the counter's last number, the transfer and opening shapes, a reversal's
-  mirror (once).
+- `packages/db/test/accounts-rules.test.ts` (review rounds 1 and 2): a line added after `SET
+CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of an older
+  receipt), every book (cash, bank, mobile money) and a bank account's overdraft, closing funds
+  and accounts (a balance-sheet account at 0; a close against a voucher in flight, and a close and
+  a void in flight, each way), line numbers without a gap, a 50-line voucher, later lines and voids
+  still checked, the opening journal's date, the counter's last number, the transfer and opening
+  shapes, a reversal's mirror (once).
 - `apps/api/test/accounts.e2e-spec.ts`: roles, every voucher type, fund transfers, dates, the
   lock date, voids, idempotency, every report's numbers on one known data set, CSV; every day's
-  money, cash in hand, closed funds and accounts.
+  money, every book and the overdraft (roles, audit), closed funds and accounts, a second click on
+  void.
 - `apps/web/e2e/accounts.spec.ts` (CI): a receipt and a payment at 390 px in Bangla, the cash
   book and a balanced trial balance.
