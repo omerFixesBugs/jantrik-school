@@ -18,6 +18,7 @@ import {
   type VoucherStatus,
   type VoucherType,
 } from './accounts.js';
+import type { PostingStatusView } from './accounts-posting.js';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
@@ -370,6 +371,8 @@ export interface LedgerRow {
 }
 
 export interface LedgerReport {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
   account: AccountRef;
   fund: Pick<AccountFundRef, 'id' | 'nameBn' | 'nameEn'> | null;
   from: IsoDate;
@@ -388,6 +391,8 @@ export interface LedgerReport {
 export const dayBookQuerySchema = z.object({ date: isoDateSchema, locale: localeSchema });
 
 export interface DayBook {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
   date: IsoDate;
   vouchers: VoucherView[];
   /** Live vouchers only. */
@@ -403,6 +408,8 @@ export const trialBalanceQuerySchema = z.object({
 });
 
 export interface TrialBalanceReport {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
   asOf: IsoDate;
   fund: Pick<AccountFundRef, 'id' | 'nameBn' | 'nameEn'> | null;
   rows: { account: AccountRef; debitPaisa: number; creditPaisa: number }[];
@@ -421,6 +428,8 @@ export interface IncomeExpenseGroup {
 }
 
 export interface IncomeExpenseReport {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
   from: IsoDate;
   to: IsoDate;
   /** The funds with any income or expense in the period, in order. */
@@ -446,6 +455,8 @@ export interface FundsReportRow {
 }
 
 export interface FundsReport {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
   from: IsoDate;
   to: IsoDate;
   rows: FundsReportRow[];
@@ -454,6 +465,8 @@ export interface FundsReport {
 
 /** GET /accounts/overview: the books at a glance. */
 export interface AccountsOverview {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
   today: IsoDate;
   settings: AccountsSettingsView | null;
   funds: AccountFundView[];

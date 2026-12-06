@@ -114,11 +114,13 @@ ALTER TABLE accounts_postings
   ADD CONSTRAINT accounts_postings_reason CHECK (
     (status = 'POSTED' AND reason IS NULL)
     OR (status = 'SKIPPED' AND reason IS NOT NULL AND reason IN ('VOIDED', 'BEFORE_START'))
-    OR (status = 'HELD' AND reason IS NOT NULL AND reason IN ('LOCKED', 'FUND_BALANCE_LOW', 'MAPPING', 'ERROR')));
+    OR (status = 'HELD' AND reason IS NOT NULL
+        AND reason IN ('LOCKED', 'FUND_BALANCE_LOW', 'CASH_LOW', 'MAPPING', 'ERROR')));
 
 ALTER TABLE accounts_posting_maps
   ADD CONSTRAINT accounts_posting_maps_method_name CHECK (
-    method IS NULL OR method IN ('CASH', 'BKASH', 'NAGAD', 'ROCKET', 'CARD', 'OTHER_ONLINE', 'BANK', 'OTHER')),
+    method IS NULL
+    OR method IN ('CASH', 'BKASH', 'NAGAD', 'ROCKET', 'CARD', 'OTHER_ONLINE', 'BANK', 'OTHER', 'GATEWAY')),
   ADD CONSTRAINT accounts_posting_maps_shape CHECK (
     (kind = 'FEE_HEAD' AND fee_head_id IS NOT NULL AND donation_fund_id IS NULL AND method IS NULL
        AND fund_id IS NOT NULL AND payout_account_id IS NULL)

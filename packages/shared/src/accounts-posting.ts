@@ -1,5 +1,6 @@
 import type { LineDraft } from './accounts.js';
 import type { IsoDate } from './dates.js';
+import type { FeePaymentChannel, FeePaymentMethod } from './fees.js';
 
 /**
  * Posting the fees' and the donations' money into the books (build program item 3b,
@@ -7,10 +8,16 @@ import type { IsoDate } from './dates.js';
  * posted once (the key is unique on the voucher and on its posting row).
  */
 
-/** The money events, by source. A void's key names the original's id. */
+/**
+ * The money events, by source. A void's key names the original's id. An online fee payment's
+ * gateway charge is a voucher of its own (`fee-payment-charge:<payment id>`), written and
+ * reversed with its payment's (it has no posting row of its own).
+ */
 export const POSTING_SOURCES = [
   'fee-payment',
   'fee-payment-void',
+  'fee-payment-charge',
+  'fee-payment-charge-void',
   'donation',
   'donation-void',
   'donation-disbursement',
@@ -39,18 +46,23 @@ export const POSTING_STATUSES = ['POSTED', 'SKIPPED', 'HELD'] as const;
 export type PostingStatus = (typeof POSTING_STATUSES)[number];
 
 /**
- * Why an event waits (HELD, tried again at every run): its day is on or before the lock date; a
- * fund's money would go below zero; a mapped account or fund is closed or of the wrong kind;
- * anything else (logged). A void of an event not yet posted skips both (SKIPPED, VOIDED).
+ * Why an event waits (HELD, tried again by later runs): its day is on or before the lock date; a
+ * fund's money would go below zero; cash in hand would go below zero (3a's AC-27); a mapped
+ * account or fund is closed or of the wrong kind; anything else (logged). A void of an event not
+ * yet posted skips both (SKIPPED, VOIDED).
  */
-export const HELD_REASONS = ['LOCKED', 'FUND_BALANCE_LOW', 'MAPPING', 'ERROR'] as const;
+export const HELD_REASONS = ['LOCKED', 'FUND_BALANCE_LOW', 'CASH_LOW', 'MAPPING', 'ERROR'] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
 /** Why an event is not in the books (SKIPPED, final): voided before it was posted; before the start. */
 export const SKIPPED_REASONS = ['VOIDED', 'BEFORE_START'] as const;
 export type SkippedReason = (typeof SKIPPED_REASONS)[number];
 
-/** The payment methods of fees and donations together. */
+/**
+ * The payment methods of fees and donations together, and `GATEWAY`: every fee payment made
+ * online through the institute's gateway (SSLCommerz), whatever its instrument (a bKash payment
+ * through the gateway reaches the gateway's settlement, not the institute's bKash number).
+ */
 export const POSTING_METHODS = [
   'CASH',
   'BKASH',
@@ -60,6 +72,7 @@ export const POSTING_METHODS = [
   'OTHER_ONLINE',
   'BANK',
   'OTHER',
+  'GATEWAY',
 ] as const;
 export type PostingMethod = (typeof POSTING_METHODS)[number];
 
@@ -73,7 +86,31 @@ export const DEFAULT_METHOD_ACCOUNT: Record<PostingMethod, 'CASH' | 'BANK' | 'MO
   CARD: 'BANK',
   OTHER_ONLINE: 'BANK',
   BANK: 'BANK',
+  GATEWAY: 'BANK',
 };
+
+/** The map a payment's money follows: its channel's for an online payment, its method's otherwise. */
+export function postingMethodOf(
+  method: FeePaymentMethod | 'BANK' | 'OTHER',
+  channel?: FeePaymentChannel,
+): PostingMethod {
+  return channel === 'GATEWAY' ? 'GATEWAY' : method;
+}
+
+/**
+ * The gateway's charge on an online payment: the validated amount less the store amount (what
+ * SSLCommerz pays out; the online payments report's "charges"), when both are known, the store
+ * amount is not above the validated one, and the charge is less than the payment; 0 otherwise.
+ */
+export function gatewayChargePaisa(p: {
+  amountPaisa: number;
+  validatedPaisa: number | null;
+  storePaisa: number | null;
+}): number {
+  if (p.validatedPaisa === null || p.storePaisa === null) return 0;
+  const charge = p.validatedPaisa - p.storePaisa;
+  return charge > 0 && charge < p.amountPaisa ? charge : 0;
+}
 
 /** The default income account of a donation fund, by its kind. */
 export function defaultDonationIncome(
@@ -84,11 +121,17 @@ export function defaultDonationIncome(
   return 'DONATION_GENERAL';
 }
 
-/** The other defaults: fee heads, fines and a donation fund's disbursements. */
+/**
+ * The other defaults: fee heads, fines, a donation fund's disbursements and the gateway's charge
+ * (other expenses where the institute's chart has no gateway charges account: its books were
+ * started before 3b).
+ */
 export const DEFAULT_POSTING_ACCOUNTS = {
   feeHead: 'FEE_INCOME',
   fines: 'FINE_INCOME',
   payout: 'HELP_PAID',
+  gatewayCharges: 'GATEWAY_CHARGES',
+  gatewayChargesFallback: 'OTHER_EXPENSE',
 } as const;
 
 /** One part of a receipt: an income account in a fund. */
@@ -141,13 +184,34 @@ export interface HeldPostingView {
   reason: HeldReason;
 }
 
-/** `GET /accounts/postings`: what is not in the books yet. */
+/**
+ * A void, after the books' start, of money from before it (the original was never in the books):
+ * posted as a reversal built from the maps of the void's day (review round 1 of #80).
+ */
+export interface PreStartVoidView {
+  sourceKey: string;
+  source: PostingSource;
+  sourceId: string;
+  /** The void's day (the voucher's). */
+  eventDay: IsoDate;
+  /** The original's own day, before the books' start. */
+  originalDay: IsoDate;
+  amountPaisa: number;
+  voucherId: string;
+}
+
+/** `GET /accounts/postings` (and with every report and the overview): what is not in the books yet. */
 export interface PostingStatusView {
-  /** Money events seen in the sources and not yet tried. */
+  /**
+   * Money events seen in the sources and not yet tried: since the posting's cursor, and any of the
+   * week before it that has no posting yet (a late commit; the nightly run posts it).
+   */
   waiting: number;
   /** Events tried and held, newest first (at most 50; `heldCount` is all of them). */
   held: HeldPostingView[];
   heldCount: number;
+  /** The last 30 days' voids of money from before the books' start (posted, shown as a note). */
+  preStartVoids: PreStartVoidView[];
 }
 
 /** `POST /accounts/postings/sync`: one run's result, then the status after it. */
