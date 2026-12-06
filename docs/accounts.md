@@ -139,8 +139,10 @@ taka with two decimals, formula-safe). Live vouchers only. At most 366 days a pe
 The fees' and the donations' money enters the books by itself. Their write paths are unchanged:
 the books read their money events (`FeeMoneyEvents`, `apps/api/src/fees/fee-money-events.ts`;
 `DonationMoneyEvents`, `apps/api/src/donations/donation-money-events.ts`, read only, in the
-books' transaction) and write vouchers of their own. A posting never blocks a fee payment or a
-donation: it runs after their commit, in other transactions.
+books' transaction, a page at a time) and write vouchers of their own. An online payment's
+gateway amounts come from the payments module (`FeeOnlineHooks.chargesOf`, read only): the fees
+module reads none of its tables. A posting never blocks a fee payment or a donation: it runs
+after their commit, in other transactions.
 
 **Events** (each with a source key, `fee-payment:<id>`, `donation-void:<id>`, …):
 
@@ -159,30 +161,47 @@ donation: it runs after their commit, in other transactions.
   before it was posted, so neither it nor its void enters the books; BEFORE_START: its day is
   before the books' start, also a held one after the start moved past it), or HELD with a reason.
   POSTED and SKIPPED never change. One posting at a time per institute (an advisory lock in each
-  posting's transaction); two runs may overlap, and the source key makes that harmless.
+  posting's transaction); two runs may overlap, and the source key makes that harmless. An
+  event's two vouchers (an online payment and its charge, or their reversals) are written
+  together: every fund and account lock of both is taken before either's counter, the counters in
+  type order (`AccountsService.writeVouchers`, AC-40), so a hand-made voucher never deadlocks
+  with a posting.
 - **Held, never lost:** LOCKED (its day is on or before the lock date; the owner can move the lock
   back), FUND_BALANCE_LOW (the books fund would go below zero on some day, e.g. a payment from a
-  donation fund whose money in the books is lower), CASH_LOW (cash in hand would go below zero on
-  some day), MAPPING (the account or fund is closed or does not fit), ERROR (anything else;
-  logged). A held event never stops the others: each run posts the new events first, then tries
-  some held ones again apart (oldest day first, a cap of their own); held ones never make a run
-  "incomplete", so a job never queues itself again for them (AC-35).
+  donation fund whose money in the books is lower), BOOK_LOW (a cash or bank account would go
+  below zero on some day, unless a bank account is allowed an overdraft, 3a's AC-27),
+  RESTRICTED (money would leave a restricted fund, below), MAPPING (the account or fund is closed
+  or does not fit), ERROR (anything else; logged once each time it comes to be held). A held event
+  never stops the others. Held events are tried again **only** by the nightly run, by "Post now"
+  and by the run queued after a person's hand-made change to the books (a voucher or its void,
+  the opening, a fund transfer, a map, the settings such as the lock date, an account or a fund),
+  never after an ordinary fee payment or donation nor before a report (AC-39); they are tried
+  after the new events, oldest day first, and never make a run "incomplete", so a job never
+  queues itself again for them (AC-35).
 - **When:** after a fee payment's or a donation's commit (the audit record's observer queues a
-  run, `accounts-posting`, a few seconds later; only for an institute with ACCOUNTS on; a failure
-  there is logged and never reaches the payment); before every report and the overview (a short
-  run of at most 100 new events and 3 s, in a guard before the report's own transaction, as no
-  one: the report then never waits more than 5 s and never fails for it, AC-37); on demand ("Post
-  now", `POST /accounts/postings/sync`); nightly at 02:30 Asia/Dhaka for every institute with
-  ACCOUNTS on and its books started. The nightly run and "Post now" also read a week behind the
-  cursor: an event whose transaction committed after a run had passed its time is still posted,
-  and the status counts it as waiting meanwhile (AC-36). Nothing posts before the books are
-  started.
+  run, `accounts-posting`, a few seconds later; only for an institute with ACCOUNTS on; the
+  after-commit callback starts the queueing and returns at once, so the payment's answer never
+  waits for it, and a failure there is logged and never reaches the payment); after a person's
+  hand-made change to the books (a run that also tries the held ones, AC-39); before every report
+  and the overview (a short run of at most 100 new events and 3 s, in a guard before the report's
+  own transaction, as no one: the report then never waits more than 5 s and never fails for it,
+  AC-37); on demand ("Post now", `POST /accounts/postings/sync`: the run in a guard before the
+  request's transaction, as no one, then the status in it); nightly at 02:30 Asia/Dhaka for every
+  institute with ACCOUNTS on and its books started. The nightly run and "Post now" also read a
+  week behind the cursor: an event whose transaction committed after a run had passed its time is
+  still posted, and the status counts it as waiting meanwhile (AC-36). Nothing posts before the
+  books are started.
+- **A page at a time:** each source is read by (time, stream, row id), 500 rows a query, so a long
+  wait is never read whole; a run takes the oldest events up to its limit and moves the cursor up
+  to the first event it left (never past 5 minutes before now); the status counts the waiting
+  events up to 1 000 (the banner then says "more than 1 000", AC-41).
 - **Before the books' start:** money from before it is in the opening balances, never posted
   again. Its void after the start takes the money out after it: posted on the void's day as the
   reversal of the voucher today's maps would give the original (no voucher to point at), and
   listed for 30 days under the banner ("voids of money from before the books' start"). A transfer
-  into a restricted fund from before the start, voided after it, is held (MAPPING): nothing leaves
-  a restricted fund except the mirror of a posted transfer (AC-33).
+  into a restricted fund from before the start, voided after it, is held (RESTRICTED, a reason of
+  its own since review round 2): nothing leaves a restricted fund except the mirror of a posted
+  transfer (AC-33); the banner says so, with no link to the maps.
 - **The books' start freezes once the first posting exists** (a posted voucher is live, and the
   start moves only while nothing is live). Moving it before that clears the posting's cursor.
 - **The report says when money waits:** the banner above the overview and every report (and on
@@ -208,8 +227,8 @@ donation: it runs after their commit, in other transactions.
   At its first posting it links to an open books fund of the same name and restriction that no
   other map uses (never the General fund), or a new books fund of its name is made. A
   restricted donation fund's money stays in a restricted books fund: at every posting, a donation
-  fund restricted later restricts its books fund too, and a link to the General fund holds the
-  event (MAPPING). The owner can link one before its first posting, never to the General fund
+  fund restricted later restricts its books fund too (under the posting's ordered row locks,
+  AC-40), and a link to the General fund holds the event (MAPPING). The owner can link one before its first posting, never to the General fund
   (422 `MAP_GENERAL`). A books fund holds a donation fund's money or fees, never both (409
   `FUND_MIXED` for a fee head or fines map onto a linked fund, and back).
 - Payments from donation funds and transfers between them use the cash method's account (the
@@ -265,4 +284,10 @@ CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of
   fund, the cursor cleared when the start moves); `apps/api/test/accounts-posting.e2e-spec.ts`
   (posted once by head and fine, voids reversed or skipped, maps and roles, donations' link,
   payout and transfers, held FUND_BALANCE_LOW and LOCKED then released, a report posts first,
-  the after-commit queue).
+  the after-commit queue; review round 2: a BOOK_LOW payout in a report's banner left alone by an
+  ordinary job and tried after a hand-made voucher, "Post now" as no one, RESTRICTED, paging and
+  the bounded waiting count, a books fund restricted under the ordered locks against a hand-made
+  write, an answer never waiting for the queue); `apps/api/test/accounts-posting-online.e2e-spec.ts`
+  (an online payment and its charge, settled or applied from review, voided; round 2: the two
+  vouchers written together against a hand-made write, the charge read through the payments
+  module's hook).

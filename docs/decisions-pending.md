@@ -4363,13 +4363,18 @@ only what the quoted request says.
   trigger is an observer on the audit service: every fee payment, donation, disbursement and
   transfer write (and their voids) is already audited, so an observer on those entities queues a
   posting run after the commit without a line in the fees or donations services. The observer
-  only queues (fire and forget); a failure there is logged and never reaches the payment.
+  only queues, fire and forget: its after-commit callback starts the queueing and returns at once
+  (review round 2: it had returned the queueing's promise, which the request waited for), so the
+  payment's answer never waits for the module check or Redis; a failure there is logged and never
+  reaches the payment. An online payment's gateway amounts come from the payments module
+  (`FeeOnlineHooks.chargesOf`, read only; review round 2): the fees reader reads no payments
+  table (rule 4).
 - **AC-20. Once, by the source key; held, never lost.** Each money event (`fee-payment:<id>`,
   `donation-void:<id>`, …) gets one `accounts_postings` row: POSTED (with its voucher), SKIPPED
   or HELD. An event voided before it was posted never enters the books (both SKIPPED, VOIDED);
   one before the books' start is SKIPPED (BEFORE_START). A held event (LOCKED, FUND_BALANCE_LOW,
-  CASH_LOW, MAPPING, ERROR) is tried again by later runs (after the new events, AC-35) and never
-  stops the others; POSTED and SKIPPED rows never change (a database trigger). The owner may move
+  BOOK_LOW, RESTRICTED, MAPPING, ERROR) is tried again nightly, on "Post now" and after a
+  hand-made change to the books (AC-39; after the new events, AC-35) and never stops the others; POSTED and SKIPPED rows never change (a database trigger). The owner may move
   the lock date back to let a LOCKED one in.
 - **AC-21. Event days:** a fee payment posts on its recorded day (`recordedOn`, the day the money
   came, as the fees' reports count it), a donation on its received day, a disbursement on its
@@ -4394,13 +4399,16 @@ only what the quoted request says.
   module records no method for them): they post through the cash method's account, so the cash
   book shows them. A madrasa that pays from the bank re-maps the cash method or enters a contra.
 - **AC-25. When it runs:** after the commit (the queue `accounts-posting`, a 2-second delay, runs
-  queued within 2 seconds of each other are one; only for an institute with ACCOUNTS on), before
+  queued within 2 seconds of each other are one; only for an institute with ACCOUNTS on), after a
+  person's hand-made change to the books (a run that also tries the held ones, AC-39), before
   every report and the overview (a short run of at most 100 new events and 3 seconds, before the
-  report's transaction, AC-37; the rest is counted in the banner), on demand ("Post now") and
-  nightly at 02:30 Asia/Dhaka for every live institute. One posting at a time per institute (an
+  report's transaction, AC-37; the rest is counted in the banner), on demand ("Post now", also
+  before its request's transaction, AC-37) and nightly at 02:30 Asia/Dhaka for every live
+  institute. One posting at a time per institute (an
   advisory lock per posting transaction; runs may overlap, the source key makes that harmless).
   The cursor stays 5 minutes behind the database's clock (longer than any 15-second
-  transaction); the nightly run and "Post now" also read a week behind it (AC-36). The banner
+  transaction), and a run that stops early moves it up to the first event it left (AC-41); the
+  nightly run and "Post now" also read a week behind it (AC-36). The banner
   above the overview and every report (and on paper) says how many events wait and which are
   held, and why; each report's answer carries it (so the print matches the report). The books'
   start freezes once the first posting exists (a posted voucher is live).
@@ -4453,6 +4461,8 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   takes the fund and account locks before the counter, the database's commit check the same, so
   a void, an opening replaced and a voucher never wait on each other in a circle. A second click
   on void waits at those locks for the first and is then told `ALREADY_VOID` (review round 2).
+  3b writes two vouchers in one transaction (a payment and its gateway charge): every lock of both
+  before the first counter, the counters in type order (AC-40).
 
 #### 3b review round 1 (#80)
 
@@ -4461,9 +4471,10 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   as the reversal of the voucher today's maps would give the original (there is no posted voucher
   to mirror, so it names none), and for 30 days a note under the banner lists it ("voids of money
   from before the books' start"). The original stays out of the books (the opening balances hold
-  it). One case is held instead (MAPPING): a transfer into a restricted fund from before the start,
-  voided after it, would take money out of a restricted fund, which only the mirror of a posted
-  transfer may (AC-31); the owner decides it.
+  it). One case is held instead (RESTRICTED, a reason of its own since review round 2; MAPPING
+  before): a transfer into a restricted fund from before the start, voided after it, would take
+  money out of a restricted fund, which only the mirror of a posted transfer may (AC-31); the owner
+  decides it (the banner says why, with no link to the maps).
 - **AC-34. Online (gateway) fee payments:** mapped by their channel (`GATEWAY`, bank 1101 by
   default), not by the instrument SSLCommerz reports (a bKash payment through the gateway is
   settled to the bank, not paid to the institute's bKash number). The gateway's charge (validated
@@ -4471,16 +4482,51 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   its own on the same day: gateway charges 5205 (a new default account; other expenses 5901 for
   books started before 3b) against the gateway's money account, in the fund that got most of the
   money. So the bank shows what really arrives. A void reverses the charge too (a voided online
-  payment may be applied again, which posts it again).
-- **AC-35. New events first; held ones apart:** each run posts the events not tried yet, then tries
-  some held ones again (oldest day first; 100 a run, 200 after a commit, 1 000 nightly, 20 before
-  a report), which never count toward a run's completeness. So held events never starve new ones,
+  payment may be applied again, which posts it again). The payment and its charge (or their
+  reversals) are written together (AC-40); the validated and store amounts come from the payments
+  module (`FeeOnlineHooks.chargesOf`, AC-19).
+- **AC-35. New events first; held ones apart:** each run posts the events not tried yet, then, if
+  it is one that retries them (AC-39), tries held ones again (oldest day first; 200 on "Post now"
+  and after a hand-made change, 1 000 nightly; none after a fee payment or a donation nor before a
+  report, review round 2), which never count toward a run's completeness. So held events never starve new ones,
   and a job never queues itself again because some are still held. A held event dated before a
   start moved later is skipped (BEFORE_START).
 - **AC-36. Late commits:** the nightly run and "Post now" read a week behind the cursor (the source
-  keys make it cheap); the status counts such an event as waiting until then.
+  keys make it cheap); the status counts such an event as waiting until then (read a page at a
+  time, AC-41).
 - **AC-37. The run before a report** happens before the report's transaction (a guard), as no one
   (its audit entries name no person, as a queued run's), and the report goes on after at most
   5 seconds whatever the posting does; a read-only institute posts nothing and logs nothing.
-- **AC-38. Cash in hand below zero holds a posting** (CASH_LOW), as a fund's money does (3a's
-  AC-27).
+  Review round 2: "Post now" likewise (`PostNowGuard`: the whole run before the request's
+  transaction, as no one, so it never counts as a hand-made change; the status then read in it).
+- **AC-38. A cash or bank account below zero holds a posting** (BOOK_LOW, renamed from CASH_LOW in
+  review round 2), as a fund's money does: every cash, bank and mobile money account, unless a bank
+  account is allowed an overdraft (3a's AC-27).
+
+#### 3b review round 2 (#80)
+
+- **AC-39. Held events are tried again only nightly, on "Post now" and after a hand-made change to
+  the books** (decided alone (6 Dec 2026), for the owner to confirm). Before, every queued run
+  after a fee payment or a donation and every report tried up to 200 (or 20) held ones again: an
+  event held for good (a closed mapped account, an ERROR) was retried, and an ERROR logged, at
+  every payment of the day. Now a run after an ordinary payment's commit and the run before a
+  report post the new events only; held ones are tried by the nightly run (1 000), by "Post now"
+  (200) and by a run queued after a person's change to the books that may release them (200): a
+  voucher or its void (the opening and fund transfers too), the settings (the lock date), a map,
+  an account (an overdraft allowed) or a fund, its audit entry naming a person (a posting's own
+  entries name no one, so a posting never queues one). An event held for an unknown failure
+  (ERROR) is logged once, when it comes to be held, not at every try. Why: a held event waits for
+  a person's change; trying it at every payment cost a run's time and filled the log, and trying
+  it after the changes that can release it posts it as soon as it can be.
+- **AC-40. An event's vouchers are written together, under one lock order** (the reviewer's
+  finding: an online payment's receipt took its counter, then its charge's fund lock, while a
+  hand-made receipt in the same fund held that fund and wanted the counter: a deadlock).
+  `AccountsService.writeVouchers` takes every fund and account lock of all the vouchers (AC-32's
+  order) before the first counter, then the counters in type order (CONTRA, JOURNAL, PAYMENT,
+  RECEIPT), and checks their money together (one day). A books fund restricted because its
+  donation fund was restricted later (AC-23) is restricted under those locks too, not before them.
+- **AC-41. A long wait is read a page at a time:** each source is read by (time, stream, row id),
+  500 rows a query; a run takes the oldest events up to its limit (2 000 a job, 500 on "Post now",
+  100 before a report) and moves the cursor up to the first event it left (never closer than
+  5 minutes to now, never back), so the next run starts there; the status counts the waiting
+  events up to 1 000 and then says more wait (`waitingMore`; the banner: "more than 1 000").
