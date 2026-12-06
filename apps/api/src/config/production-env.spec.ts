@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { envSchema, validateEnv } from './env.js';
-import { isAllowedOrigin } from './dev-lan.js';
 import { validateIngestEnv } from './ingest-env.js';
 import {
   API_ONLY_SECRETS,
@@ -22,7 +21,6 @@ const api = {
   DATABASE_LOGIN_URL: 'postgresql://jantrik_login_app:pw@db:5432/jantrik',
   REDIS_URL: `redis://:${'f3'.repeat(24)}@redis:6379`,
   TRUST_PROXY: '1',
-  CORS_ORIGINS: 'https://app.jantrik.com.bd,https://platform.jantrik.com.bd',
   PLATFORM_ORIGINS: 'https://platform.jantrik.com.bd',
   JWT_ACCESS_SECRET: 'q7Hk'.repeat(10),
   OTP_PEPPER: 'w3Zp'.repeat(10),
@@ -121,9 +119,9 @@ describe('production env: the API and the worker', () => {
     expect(apiError({ ...api, INGEST_IN_PROCESS: 'false' })).toBe('');
   });
 
-  it('allows https origins only, never local ones or a wildcard', () => {
+  it('allows https platform origins only, never local ones or a wildcard', () => {
     for (const origin of [
-      'http://app.jantrik.com.bd',
+      'http://platform.jantrik.com.bd',
       'http://localhost:3000',
       'https://localhost:3000',
       'https://127.0.0.1',
@@ -131,19 +129,26 @@ describe('production env: the API and the worker', () => {
       'https://0.0.0.0',
       'https://web.localhost',
       '*',
-      'app.jantrik.com.bd',
+      'platform.jantrik.com.bd',
     ]) {
-      expect(apiError({ ...api, CORS_ORIGINS: `https://app.jantrik.com.bd,${origin}` })).toMatch(
-        /CORS_ORIGINS must hold https origins only/,
-      );
+      expect(
+        apiError({ ...api, PLATFORM_ORIGINS: `https://platform.jantrik.com.bd,${origin}` }),
+        origin,
+      ).toMatch(/PLATFORM_ORIGINS(: ".*" is not an origin| must hold https origins only)/);
     }
-    // The default (http://localhost:3000) too, and an empty list.
-    expect(apiError({ ...api, CORS_ORIGINS: undefined })).toMatch(/CORS_ORIGINS/);
-    expect(apiError({ ...api, CORS_ORIGINS: ' , ' })).toMatch(/CORS_ORIGINS must list/);
-    expect(unsafeOrigin('https://app.jantrik.com.bd')).toBeNull();
+    expect(unsafeOrigin('https://platform.jantrik.com.bd')).toBeNull();
   });
 
-  it('requires PLATFORM_ORIGINS in production: https, not local, and also in CORS_ORIGINS', () => {
+  it('has no CORS any more (plan C, C4): a CORS_ORIGINS left in an .env is ignored', () => {
+    // Production starts without it, and with any value of it, the default included.
+    expect(apiError(api)).toBe('');
+    for (const value of ['*', 'http://localhost:3000', ' , ', 'https://evil.example']) {
+      expect(apiError({ ...api, CORS_ORIGINS: value }), value).toBe('');
+      expect(envSchema.parse({ ...api, CORS_ORIGINS: value })).not.toHaveProperty('CORS_ORIGINS');
+    }
+  });
+
+  it('requires PLATFORM_ORIGINS in production: https and not local', () => {
     expect(apiError(api)).toBe('');
     expect(apiError({ ...api, PLATFORM_ORIGINS: undefined })).toMatch(
       /PLATFORM_ORIGINS must be set in production/,
@@ -155,9 +160,8 @@ describe('production env: the API and the worker', () => {
     expect(apiError({ ...api, PLATFORM_ORIGINS: 'https://localhost:3000' })).toMatch(
       /a local address/,
     );
-    expect(apiError({ ...api, PLATFORM_ORIGINS: 'https://admin.jantrik.com.bd' })).toMatch(
-      /PLATFORM_ORIGINS must also be in CORS_ORIGINS.*https:\/\/admin\.jantrik\.com\.bd/,
-    );
+    // No CORS list to repeat it in any more (plan C, C4).
+    expect(apiError({ ...api, PLATFORM_ORIGINS: 'https://admin.jantrik.com.bd' })).toBe('');
     expect(apiError({ ...api, PLATFORM_ORIGINS: 'not a url' })).toMatch(/PLATFORM_ORIGINS/);
   });
 
@@ -175,7 +179,7 @@ describe('production env: the API and the worker', () => {
       envSchema.parse({ ...dev, PLATFORM_ORIGINS: 'HTTPS://Platform.Jantrik.com.bd/' })
         .PLATFORM_ORIGINS,
     ).toEqual(['https://platform.jantrik.com.bd']);
-    // A production list in another case or with a slash still matches its CORS entry.
+    // A production list in another case or with a slash still starts.
     expect(apiError({ ...api, PLATFORM_ORIGINS: 'https://PLATFORM.jantrik.com.bd/' })).toBe('');
   });
 
@@ -218,56 +222,13 @@ describe('production env: the API and the worker', () => {
       'https://app.jantrik.com.bd/#top',
     ]) {
       expect(normaliseOrigin(entry), entry).toBeNull();
-      // Production refuses it in either list.
-      expect(
-        apiError({ ...api, CORS_ORIGINS: `${entry},https://platform.jantrik.com.bd` }),
-      ).toMatch(/CORS_ORIGINS must hold https origins only; ".*" is not an origin/);
+      // Refused as a platform origin, in production and in development alike.
       expect(apiError({ ...api, PLATFORM_ORIGINS: entry })).toMatch(
         /PLATFORM_ORIGINS: ".*" is not an origin/,
       );
-      // Development keeps a CORS entry as written: it matches no browser's Origin.
-      const parsed = envSchema.parse({ ...dev, CORS_ORIGINS: entry });
-      expect(parsed.CORS_ORIGINS).toEqual([entry]);
-      expect(isAllowedOrigin('https://evil.example', parsed)).toBe(false);
-      expect(isAllowedOrigin('https://app.jantrik.com.bd', parsed)).toBe(false);
+      expect(envSchema.safeParse({ ...dev, PLATFORM_ORIGINS: entry }).success).toBe(false);
     }
     expect(normaliseOrigin('HTTPS://App.Jantrik.com.bd:443/')).toBe('https://app.jantrik.com.bd');
-  });
-
-  it('normalises CORS_ORIGINS too, so the CORS middleware allows what the start-up check passed', () => {
-    const dev = {
-      DATABASE_URL: 'postgresql://jantrik_app:x@localhost:5432/jantrik',
-      DATABASE_PLATFORM_URL: 'postgresql://jantrik_platform_app:x@localhost:5432/jantrik',
-      // Required once PR #16 (P1-J) is merged; ignored by the schema before that.
-      DATABASE_LOGIN_URL: 'postgresql://jantrik_login_app:x@localhost:5432/jantrik',
-      DATABASE_INGEST_URL: 'postgresql://jantrik_ingest_app:x@localhost:5432/jantrik',
-      JWT_ACCESS_SECRET: 'x'.repeat(40),
-      OTP_PEPPER: 'y'.repeat(40),
-    };
-    const parsed = envSchema.parse({
-      ...dev,
-      CORS_ORIGINS:
-        'HTTPS://App.Jantrik.com.bd/ , http://localhost:3000/,https://a.example.com:443',
-    });
-    expect(parsed.CORS_ORIGINS).toEqual([
-      'https://app.jantrik.com.bd',
-      'http://localhost:3000',
-      'https://a.example.com',
-    ]);
-    // The browser sends the normalised form; the middleware's check is an exact match.
-    expect(isAllowedOrigin('https://app.jantrik.com.bd', parsed)).toBe(true);
-    // An entry that is not an origin stays as written (production refuses it, see above).
-    expect(envSchema.parse({ ...dev, CORS_ORIGINS: '*,app.jantrik.com.bd' }).CORS_ORIGINS).toEqual([
-      '*',
-      'app.jantrik.com.bd',
-    ]);
-    // Production: an upper-case, slash-ended entry passes the check and is allowed by the middleware.
-    const prod = {
-      ...api,
-      CORS_ORIGINS: 'https://APP.jantrik.com.bd/,https://platform.jantrik.com.bd',
-    };
-    expect(apiError(prod)).toBe('');
-    expect(envSchema.parse(prod).CORS_ORIGINS).toContain('https://app.jantrik.com.bd');
   });
 
   it('refuses secrets shorter than 32 characters', () => {
@@ -675,7 +636,6 @@ describe('production env: development and tests are not affected', () => {
       REDIS_URL: 'redis://localhost:6379/2',
       SMS_PROVIDER: 'outbox',
       JANTRIK_TEST_TODAY: '2026-10-21',
-      CORS_ORIGINS: 'http://localhost:3000',
       JWT_ACCESS_SECRET: 'ci-only-access-secret-0123456789abcdefghijkl',
       OTP_PEPPER: 'ci-only-otp-pepper-0123456789abcdefghijklmno',
       // The fake SSLCommerz and the API's own address (online payments).
@@ -695,7 +655,7 @@ describe('production env: development and tests are not affected', () => {
       DATABASE_INGEST_URL: 'postgresql://jantrik_ingest_app:i@localhost:5432/jantrik',
       ...Object.fromEntries(
         Object.entries(envFile('.env.example')).filter(([k]) =>
-          ['JWT_ACCESS_SECRET', 'OTP_PEPPER', 'CORS_ORIGINS', 'SMS_PROVIDER'].includes(k),
+          ['JWT_ACCESS_SECRET', 'OTP_PEPPER', 'SMS_PROVIDER'].includes(k),
         ),
       ),
     };
