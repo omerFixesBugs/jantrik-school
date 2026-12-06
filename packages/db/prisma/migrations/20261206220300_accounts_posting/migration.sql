@@ -114,7 +114,7 @@ ALTER TABLE accounts_postings
   ADD CONSTRAINT accounts_postings_reason CHECK (
     (status = 'POSTED' AND reason IS NULL)
     OR (status = 'SKIPPED' AND reason IS NOT NULL AND reason IN ('VOIDED', 'BEFORE_START'))
-    OR (status = 'HELD' AND reason IS NOT NULL AND reason IN ('LOCKED', 'FUND_BALANCE_LOW', 'MAPPING', 'ORIGINAL_HELD', 'ERROR')));
+    OR (status = 'HELD' AND reason IS NOT NULL AND reason IN ('LOCKED', 'FUND_BALANCE_LOW', 'MAPPING', 'ERROR')));
 
 ALTER TABLE accounts_posting_maps
   ADD CONSTRAINT accounts_posting_maps_method_name CHECK (
