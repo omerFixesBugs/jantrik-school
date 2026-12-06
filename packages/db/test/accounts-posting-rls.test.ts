@@ -207,6 +207,8 @@ describe('accounts posting: RLS, grants and rules', () => {
       { key: `fee-payment:${uuid()}`, status: 'HELD' as const, reason: 'VOIDED' },
       { key: `fee-payment:${uuid()}`, status: 'SKIPPED' as const, reason: 'LOCKED' },
       { key: `fee-payment:${uuid()}`, status: 'HELD' as const, reason: 'SOMETHING' },
+      // Renamed in review round 2 of #80 (every cash or bank book, not cash only).
+      { key: `fee-payment:${uuid()}`, status: 'HELD' as const, reason: 'CASH_LOW' },
     ];
     for (const p of bad) {
       await expect(
@@ -221,8 +223,14 @@ describe('accounts posting: RLS, grants and rules', () => {
         status: 'HELD',
         reason: 'FUND_BALANCE_LOW',
       });
-      // Review round 1 of #80: cash in hand would go below zero (3a's AC-27).
-      await posting(tx, a, { key: `fee-payment:${uuid()}`, status: 'HELD', reason: 'CASH_LOW' });
+      // Review rounds 1 and 2 of #80: a cash or bank account would go below zero (3a's AC-27);
+      // money would leave a restricted fund (a void of a transfer from before the books' start).
+      await posting(tx, a, { key: `fee-payment:${uuid()}`, status: 'HELD', reason: 'BOOK_LOW' });
+      await posting(tx, a, {
+        key: `donation-transfer-void:${uuid()}`,
+        status: 'HELD',
+        reason: 'RESTRICTED',
+      });
       // An online (gateway) payment's money has a map of its own (review round 1 of #80).
       await map(tx, a, { kind: 'METHOD', method: 'GATEWAY', accountId: a.acc.BANK! });
     });

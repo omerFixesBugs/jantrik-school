@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { withTenant } from '@jantrik/db';
 import { addDays, type FeeReceipt, type PostingRunView } from '@jantrik/shared';
+import { FeeOnlineHooks } from '../src/fees/fee-online-hooks.js';
 import { ReconcileService } from '../src/payments/reconcile.service.js';
 import { startFakeSslcommerz, type FakeSslcommerz } from './support/fake-sslcommerz.js';
 import { createHarness, type Harness } from './support/harness.js';
@@ -143,5 +144,53 @@ describe('accounts: online payments posted into the books', () => {
       ['GATEWAY_CHARGES', 'CREDIT', 3000],
       ['BANK', 'DEBIT', 3000],
     ]);
+  });
+
+  it('one event’s two vouchers are locked together before either is written: a hand-made write holding the fund, then the receipt counter, never deadlocks with them (review round 2 of #80)', async () => {
+    const hooks = h.app.get(FeeOnlineHooks);
+    // The books read the gateway's charge through the payments module's hook (rule 4).
+    const charges = vi.spyOn(hooks, 'chargesOf');
+    const { intent } = await paidOnline({ store_amount: '1176.00' });
+    const general = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.accountFund.findFirstOrThrow({ where: { isGeneral: true } }),
+    );
+    const year = Number(s.today.slice(0, 4));
+    // As a hand-made receipt in the same fund does: the fund (FOR SHARE), then the counter.
+    const handMade = () =>
+      withTenant(h.prisma, s.tenantId, async (tx) => {
+        await tx.$queryRaw`SELECT 1 AS one FROM public.account_funds WHERE id = ${general.id}::uuid FOR SHARE`;
+        await tx.$queryRaw`SELECT 1 AS one FROM pg_sleep(1.2)`;
+        await tx.$executeRaw`
+          INSERT INTO public.voucher_counters (id, tenant_id, type, year, next_value, updated_at)
+          VALUES (gen_random_uuid(), app_current_tenant_id(), 'RECEIPT'::voucher_type, ${year}, 2, now())
+          ON CONFLICT (tenant_id, type, year)
+            DO UPDATE SET next_value = voucher_counters.next_value + 1, updated_at = now()`;
+        throw new Error('HAND_DONE');
+      });
+    const alongside = async () => {
+      const hand = handMade();
+      await new Promise((r) => setTimeout(r, 200));
+      const [handDone, run] = await Promise.allSettled([hand, sync()]);
+      expect(handDone).toMatchObject({
+        status: 'rejected',
+        reason: expect.objectContaining({ message: 'HAND_DONE' }),
+      });
+      expect(run.status).toBe('fulfilled');
+    };
+    try {
+      await alongside();
+      expect(charges).toHaveBeenCalledWith([intent.id]);
+    } finally {
+      charges.mockRestore();
+    }
+    const paymentId = intent.feePaymentId!;
+    expect(await posted(`fee-payment:${paymentId}`)).toHaveLength(1);
+    expect(await posted(`fee-payment-charge:${paymentId}`)).toHaveLength(1);
+
+    // Its void: the charge's reversal and the payment's, locked together too.
+    await as('admin').post(`/fees/payments/${paymentId}/void`, { reason: 'wrong due' }).expect(200);
+    await alongside();
+    expect(await posted(`fee-payment-void:${paymentId}`)).toHaveLength(1);
+    expect(await posted(`fee-payment-charge-void:${paymentId}`)).toHaveLength(1);
   });
 });

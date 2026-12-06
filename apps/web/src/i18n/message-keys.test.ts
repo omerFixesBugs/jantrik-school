@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { HELD_REASONS, SKIPPED_REASONS } from '@jantrik/shared';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadMessages } from './load-messages';
 
@@ -72,5 +73,19 @@ describe('every literal message key the screens use is a text', () => {
       expect(typeof at(messages[locale]!, 'accounts.tabs.label'), locale).toBe('string');
       expect(at(messages[locale]!, 'accounts.accounts'), locale).toBeUndefined();
     }
+  });
+
+  it('the posting banner names every held reason, and a waiting count past its bound (review round 2 of #80)', () => {
+    for (const locale of ['bn', 'en']) {
+      for (const reason of HELD_REASONS) {
+        const text = at(messages[locale]!, `accounts.posting.reasons.${reason}`);
+        expect(typeof text, `${locale}: ${reason}`).toBe('string');
+      }
+      expect(typeof at(messages[locale]!, 'accounts.posting.waitingMore'), locale).toBe('string');
+    }
+    expect(HELD_REASONS).toContain('BOOK_LOW');
+    expect(HELD_REASONS).toContain('RESTRICTED');
+    expect(HELD_REASONS).not.toContain('CASH_LOW');
+    expect(SKIPPED_REASONS).toEqual(['VOIDED', 'BEFORE_START']);
   });
 });
