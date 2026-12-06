@@ -88,8 +88,9 @@ const fundRef = (f: FundRow) => ({ id: f.id, nameBn: f.nameBn, nameEn: f.nameEn 
 
 /**
  * What a write does to the money: each fund it touches → the change of its money (cash and bank
- * lines), each account it touches → the change of its balance if it is a cash account (0
- * otherwise). `sign` −1 for a void (it takes back what the voucher did).
+ * lines), each account it touches → the change of its balance if it is a cash or bank account (0
+ * otherwise; whether it may go below zero is read under the locks). `sign` −1 for a void (it
+ * takes back what the voucher did).
  */
 interface Effects {
   funds: Map<string, number>;
@@ -112,7 +113,7 @@ function effectsOf(
     const signed = sign * (l.side === 'DEBIT' ? l.amountPaisa : -l.amountPaisa);
     const book = books.get(l.accountId)?.book ?? null;
     funds.set(l.fundId, (funds.get(l.fundId) ?? 0) + (book ? signed : 0));
-    accounts.set(l.accountId, (accounts.get(l.accountId) ?? 0) + (book === 'CASH' ? signed : 0));
+    accounts.set(l.accountId, (accounts.get(l.accountId) ?? 0) + (book ? signed : 0));
   }
   return { funds, accounts };
 }
@@ -140,12 +141,14 @@ const mismatch = () =>
  * the counter, void once); this service checks the same first, under the same locks, so a person
  * gets a clear code instead of the triggers' 500.
  *
- * Locks, always in this order (review round 1: one order everywhere, so no deadlock): the request
- * id's advisory lock; every fund the write touches in ascending id order, then every account it
- * touches in ascending id order, written (`updated_at = updated_at`) where the write lowers the
- * fund's money or a cash account's balance and FOR SHARE otherwise (the line and void guards take
- * the same share locks, the commit-time check the same write locks: already held); then the
- * voucher counter row (the upsert).
+ * Locks, always in this order (review rounds 1 and 2: one order everywhere, so no deadlock): the
+ * request id's advisory lock; every fund the write touches in ascending id order, then every
+ * account it touches in ascending id order, written (`updated_at = updated_at`) where the write
+ * lowers the fund's money or a cash or bank account's balance and FOR SHARE otherwise (the line
+ * and void guards take the same share locks, the commit-time check the same write locks: already
+ * held); then the voucher counter row (the upsert); then the voucher's row (inserted, or updated
+ * by a void); last the settings row FOR SHARE (the voucher's insert and void guards: the lock
+ * date and the start).
  */
 @Injectable()
 export class AccountsService {
@@ -248,6 +251,7 @@ export class AccountsService {
         groupId: a.groupId,
         systemKey: a.systemKey,
         isActive: a.isActive,
+        allowOverdraft: a.allowOverdraft,
         used: usedIds.has(a.id),
       })),
       funds,
@@ -393,9 +397,19 @@ export class AccountsService {
     ) {
       throw apiError(422, 'SYSTEM_ACCOUNT', 'The books need this account');
     }
-    if (input.isActive === false && account.isActive && account.book) {
-      // Locked (a voucher writing into it holds it FOR SHARE until its commit), then its balance.
+    const closing = input.isActive === false && account.isActive;
+    const balanceSheet = account.kind !== 'INCOME' && account.kind !== 'EXPENSE';
+    const overdraftOff = input.allowOverdraft === false && account.allowOverdraft;
+    if (input.allowOverdraft === true && account.book !== 'BANK') {
+      throw apiError(422, 'OVERDRAFT_BANK_ONLY', 'Only a bank account may be allowed an overdraft');
+    }
+    if ((closing && balanceSheet) || overdraftOff) {
+      // Locked (a voucher writing into it holds it FOR SHARE until its commit), then its money.
       await tx.$executeRaw`UPDATE public.accounts SET updated_at = updated_at WHERE id = ${id}::uuid`;
+    }
+    if (closing && balanceSheet) {
+      // An asset, liability or equity account closes only at 0 (review round 2: a closed one's
+      // vouchers are not voided, so its balance would be stranded); income and expense close.
       const [row] = await tx.$queryRaw<{ balance: bigint }[]>`
         SELECT public.account_balance(${id}::uuid) AS balance`;
       const balance = Number(row!.balance);
@@ -403,9 +417,21 @@ export class AccountsService {
         throw apiError(
           422,
           'ACCOUNT_NOT_EMPTY',
-          'A cash or bank account closes only at a balance of 0',
-          { balancePaisa: balance },
+          'An asset, liability or equity account closes only at a balance of 0',
+          { balancePaisa: Math.abs(balance), side: balance > 0 ? 'DEBIT' : 'CREDIT' },
         );
+      }
+    }
+    if (overdraftOff) {
+      // Taken back only while the account is at zero or more on every day.
+      const [low] = await tx.$queryRaw<{ day: string; money: bigint }[]>`
+        SELECT low_day::text AS day, low_money AS money
+        FROM public.account_book_low(${id}::uuid, '-infinity'::date)`;
+      if (Number(low!.money) < 0) {
+        throw apiError(409, 'ACCOUNT_OVERDRAWN', 'The account is below zero on a day', {
+          balancePaisa: Number(low!.money),
+          onDate: low!.day,
+        });
       }
     }
     const data = {
@@ -414,6 +440,7 @@ export class AccountsService {
       nameEn: input.nameEn === undefined ? account.nameEn : input.nameEn,
       groupId,
       isActive: input.isActive ?? account.isActive,
+      allowOverdraft: input.allowOverdraft ?? account.allowOverdraft,
     };
     await tx.account.update({ where: { id }, data });
     await this.audit.record({
@@ -426,6 +453,7 @@ export class AccountsService {
         nameEn: account.nameEn,
         groupId: account.groupId,
         isActive: account.isActive,
+        allowOverdraft: account.allowOverdraft,
       },
       newValues: data,
     });
@@ -637,14 +665,15 @@ export class AccountsService {
   }
 
   /**
-   * No fund and no cash account below zero on any day from `date` on (the database's
-   * account_fund_low / account_cash_low, under the locks): every day from the voucher's date moves
-   * by the write's change. 409 FUND_BALANCE_LOW names the fund, CASH_BELOW_ZERO the cash account,
-   * with the lowest balance from that date on (`balancePaisa`) and its day (`onDate`).
+   * No fund and no cash or bank account below zero on any day from `date` on (the database's
+   * account_fund_low / account_book_low, under the locks), except a bank account allowed an
+   * overdraft (AC-27, read under the locks): every day from the voucher's date moves by the
+   * write's change. 409 FUND_BALANCE_LOW names the fund, BOOK_BELOW_ZERO the account, with the
+   * lowest balance from that date on (`balancePaisa`) and its day (`onDate`).
    */
   private async requireLow(e: Effects, date: IsoDate): Promise<void> {
     const tx = this.db.tx;
-    const low = async (fn: 'fund' | 'cash', id: string) => {
+    const low = async (fn: 'fund' | 'book', id: string) => {
       const [row] =
         fn === 'fund'
           ? await tx.$queryRaw<{ day: string; money: bigint }[]>`
@@ -652,7 +681,7 @@ export class AccountsService {
               FROM public.account_fund_low(${id}::uuid, ${date}::date)`
           : await tx.$queryRaw<{ day: string; money: bigint }[]>`
               SELECT low_day::text AS day, low_money AS money
-              FROM public.account_cash_low(${id}::uuid, ${date}::date)`;
+              FROM public.account_book_low(${id}::uuid, ${date}::date)`;
       return { day: row!.day, money: Number(row!.money) };
     };
     const lowered = (m: Map<string, number>) =>
@@ -669,14 +698,20 @@ export class AccountsService {
       }
     }
     for (const [id, change] of lowered(e.accounts)) {
-      const l = await low('cash', id);
+      const account = await tx.account.findUniqueOrThrow({ where: { id } });
+      if (account.allowOverdraft) continue;
+      const l = await low('book', id);
       if (l.money + change < 0) {
-        const account = await tx.account.findUniqueOrThrow({ where: { id } });
-        throw apiError(409, 'CASH_BELOW_ZERO', 'This would take cash in hand below zero', {
-          account: accountRef(account),
-          balancePaisa: l.money,
-          onDate: l.day,
-        });
+        throw apiError(
+          409,
+          'BOOK_BELOW_ZERO',
+          'This would take a cash or bank account below zero',
+          {
+            account: accountRef(account),
+            balancePaisa: l.money,
+            onDate: l.day,
+          },
+        );
       }
     }
   }
@@ -1002,15 +1037,19 @@ export class AccountsService {
         lockDate: settings.lockDate,
       });
     }
-    // The void takes back what the voucher did: the funds and cash accounts it brought money
-    // into are lowered, on its date and after. Locked first; a closed fund or account is never
-    // touched (it holds nothing).
+    // The void takes back what the voucher did: the funds and cash and bank accounts it brought
+    // money into are lowered, on its date and after. Locked first; a closed fund or account is
+    // never touched (it holds nothing).
     const effects = effectsOf(
       v.lines,
       await this.accountRules(v.lines.map((l) => l.accountId)),
       -1,
     );
     await this.lockRows(effects);
+    // Read again under the locks: a second click waits at them for the first void, then is told
+    // so (review round 2), before the money it would take is checked.
+    const now = await tx.voucher.findUniqueOrThrow({ where: { id }, select: { status: true } });
+    if (now.status === 'VOID') throw apiError(409, 'ALREADY_VOID', 'This voucher is already void');
     const closedFund = await tx.accountFund.findFirst({
       where: { id: { in: [...effects.funds.keys()] }, isActive: false },
     });
@@ -1024,10 +1063,7 @@ export class AccountsService {
       });
     }
     if (!opts.moneyChecked) await this.requireLow(effects, date);
-    // Read again under the locks: a concurrent void of the same voucher waits, then sees it.
-    const fresh = await tx.voucher.findUniqueOrThrow({ where: { id }, select: { status: true } });
-    if (fresh.status === 'VOID')
-      throw apiError(409, 'ALREADY_VOID', 'This voucher is already void');
+    // A void that lowers nothing takes share locks only: two of them meet at the row's update.
     const updated = await tx.voucher.updateMany({
       where: { id, status: 'ACTIVE' },
       data: {
