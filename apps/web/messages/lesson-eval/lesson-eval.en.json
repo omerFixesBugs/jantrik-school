@@ -15,7 +15,10 @@
     "emptyCell": "Empty cell: not marked",
     "unavailable": "Lesson evaluation is not turned on for this institute.",
     "totalsLine": "{mark} {count}",
-    "subject": "Subject"
+    "subject": "Subject",
+    "noBook": "Without a {book}",
+    "noBookEarlier": "Without a {book} (earlier)",
+    "inactive": "turned off"
   },
   "sheet": {
     "pickTitle": "Which {section}, which {subject}?",
@@ -35,7 +38,12 @@
     "futureDay": "A day still to come cannot be marked.",
     "closedDay": "This day can no longer be changed: teachers mark and change today and the {days} days before.",
     "outsideYear": "The day is outside the current academic year.",
-    "readOnly": "This {subject} or {book} is turned off: its marks can only be read.",
+    "readOnlyBecause": {
+      "SECTION_INACTIVE": "This {section} is turned off: its marks can only be read.",
+      "SUBJECT_INACTIVE": "This {subject} is turned off: its marks can only be read.",
+      "BOOK_INACTIVE": "This {book} is turned off: its marks can only be read.",
+      "BOOK_REQUIRED": "These marks were given before any {book} was added to this {subject}. It is marked per {book} now: these can be read and printed, not changed."
+    },
     "noStudents": "No {student} here.",
     "colName": "Name",
     "cellLabel": "{name}, {date}: {mark}",
@@ -48,13 +56,16 @@
       "sending": "Sending",
       "retrying": "Not sent, will try again",
       "conflict": "Changed by someone else",
-      "error": "Not saved"
+      "error": "Not saved",
+      "gone": "No longer on this sheet"
     },
     "problemsTitle": "Needs a look",
     "conflictBody": "{name}, {date}: you gave “{mine}”, meanwhile {who} gave “{theirs}”.",
     "keepMine": "Keep mine",
     "keepTheirs": "Keep theirs",
     "errorBody": "{name}, {date}: {reason}",
+    "goneBody": "{name}, {date}: kept on this phone, but no longer on this sheet (moved or left), so it cannot be saved here.",
+    "goneStudent": "A {student} no longer listed",
     "discard": "Discard",
     "errors": {
       "FUTURE_DATE": "A day still to come cannot be marked.",
@@ -64,6 +75,8 @@
       "NOT_IN_SECTION": "This student was not here that day.",
       "SUBJECT_INACTIVE": "This is turned off.",
       "BOOK_INACTIVE": "This book is turned off.",
+      "SECTION_INACTIVE": "This section is turned off.",
+      "BOOK_REQUIRED": "This is marked per book now.",
       "other": "Could not save."
     },
     "print": "Print",

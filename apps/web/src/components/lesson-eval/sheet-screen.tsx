@@ -37,7 +37,13 @@ import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 import { DayView } from './day-view';
 import { MonthGrid } from './month-grid';
-import { sheetQuery, useLessonSections, useLessonSheet, type SheetParams } from './queries';
+import {
+  NO_BOOK,
+  sheetQuery,
+  useLessonSections,
+  useLessonSheet,
+  type SheetParams,
+} from './queries';
 import { ProblemsList, UnsentBanner } from './sheet-kit';
 import { LessonLoadError, MarkLegend, subjectBookName, useBookWord, useSubjectWord } from './text';
 
@@ -97,6 +103,7 @@ function PickSelect({
  */
 export function LessonEvalScreen() {
   const t = useTranslations('lessonEval.sheet');
+  const tCommon = useTranslations('lessonEval.common');
   const locale = useLocale() as Locale;
   const label = useLabel();
   const subjectWord = useSubjectWord();
@@ -147,16 +154,49 @@ export function LessonEvalScreen() {
   const sectionId =
     params.get('section') ?? (data.sections.length === 1 ? data.sections[0]!.section.id : '');
   const entry = data.sections.find((x) => x.section.id === sectionId);
-  const subjects = entry?.subjects ?? [];
+  // The pickers offer active subjects and books; a link opens an inactive one (read only).
+  const allSubjects = entry?.subjects ?? [];
+  const subjects = allSubjects.filter((x) => x.isActive);
   const subjectId = params.get('subject') ?? (subjects.length === 1 ? subjects[0]!.id : '');
-  const subject = subjects.find((x) => x.id === subjectId);
-  const books = subject?.books ?? [];
+  const subject = allSubjects.find((x) => x.id === subjectId);
+  const allBooks = subject?.books ?? [];
+  const books = allBooks.filter((b) => b.isActive);
   const bookParam = params.get('book');
-  // A subject with books is marked per book; null: the subject has none.
-  const bookId =
-    books.length === 0
-      ? null
-      : (books.find((b) => b.id === bookParam)?.id ?? (books.length === 1 ? books[0]!.id : ''));
+  const linked = allBooks.find((b) => b.id === bookParam);
+  // The book the link names; else "no book" when it says so; else a subject with active books
+  // is marked per book (its only one taken by itself), one without them as a whole (null).
+  const bookId: string | null =
+    linked?.id ??
+    (bookParam === NO_BOOK || books.length === 0 ? null : books.length === 1 ? books[0]!.id : '');
+  const off = (name: string) => `${name} (${tCommon('inactive')})`;
+  const subjectOptions = allSubjects
+    .filter((x) => x.isActive || x.id === subject?.id)
+    .map((x) => {
+      const name = displayName(x.nameBn, x.nameEn, locale);
+      return { value: x.id, label: x.isActive ? name : off(name) };
+    });
+  const bookOptions = [
+    ...allBooks
+      .filter((b) => b.isActive || b.id === linked?.id)
+      .map((b) => {
+        const name = displayName(b.nameBn, b.nameEn, locale);
+        return { value: b.id, label: b.isActive ? name : off(name) };
+      }),
+    // Marks given before the subject had books, or the subject as a whole when its books are
+    // all off (reached here only by an inactive book's link).
+    ...(books.length > 0
+      ? subject?.unbookedMarks || (bookId === null && bookParam === NO_BOOK)
+        ? [
+            {
+              value: NO_BOOK,
+              label: tCommon('noBookEarlier', { book: bookWord({ inText: true }) }),
+            },
+          ]
+        : []
+      : linked
+        ? [{ value: NO_BOOK, label: tCommon('noBook', { book: bookWord({ inText: true }) }) }]
+        : []),
+  ];
   const rawMonth = params.get('month');
   const month = rawMonth && MONTH_RE.test(rawMonth) && rawMonth <= thisMonth ? rawMonth : thisMonth;
   const rawDate = params.get('date');
@@ -193,23 +233,17 @@ export function LessonEvalScreen() {
             value={subject ? subjectId : ''}
             onChange={(v) => set({ subject: v, book: null })}
             placeholder={subject ? undefined : '—'}
-            options={subjects.map((x) => ({
-              value: x.id,
-              label: displayName(x.nameBn, x.nameEn, locale),
-            }))}
+            options={subjectOptions}
           />
         )}
-        {subject && books.length > 0 && (
+        {subject && (books.length > 0 || linked) && (
           <PickSelect
             id="lesson-book"
             label={bookWord()}
-            value={bookId ?? ''}
+            value={bookId === null ? NO_BOOK : bookId}
             onChange={(v) => set({ book: v })}
-            placeholder={bookId ? undefined : '—'}
-            options={books.map((b) => ({
-              value: b.id,
-              label: displayName(b.nameBn, b.nameEn, locale),
-            }))}
+            placeholder={bookId === '' ? '—' : undefined}
+            options={bookOptions}
           />
         )}
       </div>
@@ -288,7 +322,7 @@ function OtherDrafts({
         const href = `/lesson-eval?${new URLSearchParams({
           section: d.sectionId,
           subject: d.subjectId,
-          ...(d.bookId ? { book: d.bookId } : {}),
+          book: d.bookId ?? NO_BOOK,
           month: d.month,
         })}`;
         return (
@@ -378,6 +412,8 @@ function Sheet({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="lesson-sheet-title" className="text-lg font-semibold">
           {subjectBookName(sheet.subject, sheet.book, locale)}
+          {sheet.readOnly === 'BOOK_REQUIRED' &&
+            ` · ${tCommon('noBookEarlier', { book: bookWord({ inText: true }) })}`}
           <span className="text-muted-foreground font-normal">
             {' '}
             · {sectionText(sheet.section, locale)}
@@ -431,9 +467,14 @@ function Sheet({
           </ButtonLink>
         </div>
       </div>
-      {sheet.writable === null && (
-        <p className="bg-muted rounded-xl px-4 py-3 text-sm" role="status">
-          {t('readOnly', {
+      {sheet.readOnly && (
+        <p
+          className="bg-muted rounded-xl px-4 py-3 text-sm"
+          role="status"
+          data-testid="lesson-read-only"
+        >
+          {t(`readOnlyBecause.${sheet.readOnly}`, {
+            section: label('section', 'Section', { inText: true }),
             subject: subjectWord({ inText: true }),
             book: bookWord({ inText: true }),
           })}

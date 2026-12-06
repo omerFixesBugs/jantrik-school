@@ -10,6 +10,12 @@ import type {
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useMeContext } from '@/lib/hooks';
 
+/**
+ * The screen's `book` value for "no book": the subject's sheet without a book (for a subject
+ * with active books, the marks given before it had them, read only).
+ */
+export const NO_BOOK = 'none';
+
 export interface SheetParams {
   sectionId: string;
   subjectId: string;

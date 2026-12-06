@@ -6,6 +6,7 @@ import {
   LABEL_KEY_MODULES,
   LABEL_SHORT_MAX,
   labelKeyProblem,
+  lessonMarkLabelClashes,
   type LabelKey,
   type SetupLabel,
 } from '@jantrik/shared';
@@ -64,7 +65,9 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
   const tooLong = LABEL_KEYS.some(
     (k) => labelKeyProblem(k, values[k].bn) !== null || labelKeyProblem(k, values[k].en) !== null,
   );
-  const invalid = missing || tooLong;
+  // Each lesson mark keeps its own word and short form: colour is never the only difference.
+  const clashes = lessonMarkLabelClashes(values);
+  const invalid = missing || tooLong || clashes.length > 0;
   const save = useSetupMutation(
     () =>
       client.api('/setup/labels', {
@@ -145,6 +148,9 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
                   />
                 </div>
                 {short && <p className="text-muted-foreground text-xs">{t('labelShortHint')}</p>}
+                {clashes.includes(l.key) && (
+                  <p className="text-destructive text-xs">{t('labelsMarksClash')}</p>
+                )}
               </li>
             );
           })}
@@ -178,7 +184,11 @@ function LabelsForm({ initial }: { initial: SetupLabel[] }) {
         </Button>
         {invalid && (
           <span className="text-destructive text-sm" role="alert">
-            {missing ? t('labelsRequired') : t('labelsShortTooLong')}
+            {missing
+              ? t('labelsRequired')
+              : tooLong
+                ? t('labelsShortTooLong')
+                : t('labelsMarksClash')}
           </span>
         )}
       </div>

@@ -3,6 +3,7 @@
 import {
   LESSON_MARKS,
   formatCount,
+  formatIdentifier,
   formatDate,
   isoWeekday,
   type IsoDate,
@@ -33,6 +34,8 @@ export const CELL_STATUS_STYLE: Record<CellState['status']['kind'], string> = {
   retrying: 'ring-2 ring-warning ring-offset-1 ring-offset-card',
   conflict: 'ring-2 ring-destructive ring-offset-1 ring-offset-card',
   error: 'ring-2 ring-destructive ring-offset-1 ring-offset-card',
+  // Never on the grid (not on this sheet): the problems list shows it.
+  gone: '',
 };
 
 /**
@@ -124,7 +127,7 @@ export function MonthGrid({ controller }: { controller: LessonSheetController })
                   >
                     <span className="flex items-baseline gap-2">
                       <span className="text-muted-foreground font-numeric w-6 shrink-0 text-right text-xs">
-                        {s.roll !== null ? f(s.roll) : ''}
+                        {s.roll !== null ? formatIdentifier(s.roll) : ''}
                       </span>
                       <span className="line-clamp-2 min-w-0 leading-snug break-words">{name}</span>
                     </span>

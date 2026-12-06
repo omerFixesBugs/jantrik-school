@@ -3,8 +3,8 @@
 import {
   LESSON_MARKS,
   addDays,
-  formatCount,
   formatDate,
+  formatIdentifier,
   type IsoDate,
   type LessonMark,
 } from '@jantrik/shared';
@@ -97,7 +97,7 @@ export function DayView({
               <div className="flex items-baseline gap-2">
                 {s.roll !== null && (
                   <span className="text-muted-foreground font-numeric text-sm">
-                    {formatCount(s.roll, locale)}
+                    {formatIdentifier(s.roll)}
                   </span>
                 )}
                 <span className="min-w-0 flex-1 font-medium break-words">{name}</span>

@@ -3,6 +3,7 @@
 import {
   LESSON_MARKS,
   formatCount,
+  formatIdentifier,
   formatDate,
   formatHijriMonthSpan,
   formatMonth,
@@ -22,7 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
-import { useLessonSheet, type SheetParams } from './queries';
+import { NO_BOOK, useLessonSheet, type SheetParams } from './queries';
 import { studentName } from './sheet-kit';
 import {
   LessonLoadError,
@@ -94,7 +95,7 @@ function PrintSheet({ sheet, p }: { sheet: LessonEvalSheet; p: SheetParams }) {
   const back = `/lesson-eval?${new URLSearchParams({
     section: p.sectionId,
     subject: p.subjectId,
-    ...(p.bookId ? { book: p.bookId } : {}),
+    book: p.bookId ?? NO_BOOK,
     month: p.month,
     view: 'month',
   })}`;
@@ -117,7 +118,14 @@ function PrintSheet({ sheet, p }: { sheet: LessonEvalSheet; p: SheetParams }) {
             ar: sheet.book.nameAr,
           },
         ]
-      : []),
+      : sheet.readOnly === 'BOOK_REQUIRED'
+        ? [
+            {
+              term: bookWord(),
+              value: tCommon('noBookEarlier', { book: bookWord({ inText: true }) }),
+            },
+          ]
+        : []),
   ];
 
   return (
@@ -210,7 +218,7 @@ function PrintSheet({ sheet, p }: { sheet: LessonEvalSheet; p: SheetParams }) {
                 return (
                   <tr key={s.id} data-testid="lesson-print-row">
                     <td className="lp-roll font-numeric border px-1 text-center">
-                      {s.roll !== null ? f(s.roll) : ''}
+                      {s.roll !== null ? formatIdentifier(s.roll) : ''}
                     </td>
                     <td className="lp-name border px-2 py-0.5">{studentName(s, locale)}</td>
                     {sheet.dates.map((d) => {

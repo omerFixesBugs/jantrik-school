@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import type { LessonSheetController } from '@/lib/lesson-eval/sheet-controller';
+import { useLabel } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
 import { useMarkWords } from './text';
 
@@ -55,26 +56,25 @@ const KNOWN_ERRORS = [
   'EDIT_WINDOW_CLOSED',
   'NOT_ASSIGNED',
   'NOT_IN_SECTION',
+  'SECTION_INACTIVE',
   'SUBJECT_INACTIVE',
   'BOOK_INACTIVE',
+  'BOOK_REQUIRED',
 ] as const;
 
 /**
- * Days someone else changed meanwhile (keep mine or keep theirs) and changes the server refused
- * (shown with the reason, kept on the phone until dropped). Nothing is lost silently.
+ * Days someone else changed meanwhile (keep mine or keep theirs), changes the server refused
+ * (shown with the reason), and marks kept for a student or day no longer on the sheet: each kept
+ * on the phone until dropped. Nothing is lost silently.
  */
 export function ProblemsList({ controller }: { controller: LessonSheetController }) {
   const t = useTranslations('lessonEval.sheet');
   const tCommon = useTranslations('lessonEval.common');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const { word } = useMarkWords();
   const sheet = controller.sheet;
-  const items: { studentId: string; date: IsoDate }[] = [];
-  for (const s of sheet.students)
-    for (const d of sheet.dates) {
-      const kind = controller.cell(s.id, d).status.kind;
-      if (kind === 'conflict' || kind === 'error') items.push({ studentId: s.id, date: d });
-    }
+  const items = controller.problems();
   if (items.length === 0) return null;
   const markText = (m: Parameters<typeof word>[0] | null) => (m ? word(m) : tCommon('notMarked'));
   return (
@@ -90,11 +90,15 @@ export function ProblemsList({ controller }: { controller: LessonSheetController
       <ul className="flex flex-col divide-y">
         {items.map(({ studentId, date }) => {
           const c = controller.cell(studentId, date);
-          const student = sheet.students.find((x) => x.id === studentId)!;
-          const name = studentName(student, locale);
+          const student = sheet.students.find((x) => x.id === studentId);
+          const name = student
+            ? studentName(student, locale)
+            : t('goneStudent', { student: label('student', 'Student', { inText: true }) });
           const day = formatDate(date, locale);
           let body: string;
-          if (c.status.kind === 'conflict') {
+          if (c.status.kind === 'gone') {
+            body = t('goneBody', { name, date: day });
+          } else if (c.status.kind === 'conflict') {
             body = t('conflictBody', {
               name,
               date: day,

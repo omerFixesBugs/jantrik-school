@@ -4,9 +4,9 @@ import type {
   LessonEvalEntryView,
   LessonEvalSheet,
 } from '@jantrik/shared';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ApiError, NetworkError } from '@/lib/api/errors';
-import { countAllLessonEvalDrafts, readLessonEvalDraft } from './drafts';
+import { countAllLessonEvalDrafts, readLessonEvalDraft, writeLessonEvalEntry } from './drafts';
 import { LessonSheetController } from './sheet-controller';
 
 // The phone's storage and page events, as the controller uses them (no browser here).
@@ -52,6 +52,7 @@ const sheet = (entries: LessonEvalEntryView[] = []): LessonEvalSheet => ({
   book: null,
   year: { start: '2026-01-01', end: '2026-12-31' },
   writable: { from: '2026-11-07', to: TODAY },
+  readOnly: null,
   students: [
     { id: 'a', roll: 1, studentCode: 'A', nameBn: null, nameEn: 'A' },
     { id: 'b', roll: 2, studentCode: 'B', nameBn: null, nameEn: 'B' },
@@ -226,5 +227,116 @@ describe('the lesson sheet', () => {
     expect(c.yearTotals('a')).toMatchObject({ GOOD: 9, ABSENT: 1, marked: 10 });
     await flush();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ mark: null, baseVersion: 1 }));
+  });
+
+  it("a 409 with this phone's own earlier save, its answer lost, goes on from it silently", async () => {
+    const send: Mock<(i: LessonEvalEntryInput) => Promise<LessonEvalEntryResponse>> = vi
+      .fn<(i: LessonEvalEntryInput) => Promise<LessonEvalEntryResponse>>()
+      // GOOD is saved, but its answer never comes.
+      .mockRejectedValueOnce(new NetworkError())
+      // WEAK, sent as a first save, meets that row.
+      .mockImplementationOnce((): Promise<LessonEvalEntryResponse> => {
+        const first: LessonEvalEntryInput = send.mock.calls[0]![0];
+        return Promise.reject(
+          new ApiError(409, 'VERSION_CONFLICT', 'x', undefined, { entry: view(first) }),
+        );
+      })
+      .mockImplementation((i) => ok(i, 2));
+    const c = make(sheet(), send);
+    c.set('a', TODAY, 'GOOD');
+    await flush();
+    expect(c.cell('a', TODAY).unanswered).toEqual([send.mock.calls[0]![0].submissionId]);
+    c.set('a', TODAY, 'WEAK');
+    await flush();
+    await flush();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls[1]![0]).toMatchObject({ mark: 'WEAK', baseVersion: null });
+    expect(send.mock.calls[2]![0]).toMatchObject({ mark: 'WEAK', baseVersion: 1 });
+    expect(c.cell('a', TODAY)).toMatchObject({ mark: 'WEAK', baseVersion: 2, unanswered: [] });
+    expect(c.cell('a', TODAY).status.kind).toBe('idle');
+    expect(c.problems()).toEqual([]);
+    expect(readLessonEvalDraft(key)).toBeNull();
+    c.destroy();
+  });
+
+  it('an answer arriving after the sheet was left never overwrites a newer mark, nor sends again', async () => {
+    vi.useFakeTimers();
+    try {
+      let fail: (e: unknown) => void = () => {};
+      const first = vi.fn(
+        () =>
+          new Promise<LessonEvalEntryResponse>((_, reject) => {
+            fail = reject;
+          }),
+      );
+      const left = make(sheet(), first);
+      left.set('a', TODAY, 'GOOD');
+      // Slow 4G: another book opened mid-request, then this sheet again, and WEAK chosen.
+      left.destroy();
+      const back = make(sheet(), () => new Promise<LessonEvalEntryResponse>(() => {}));
+      await vi.advanceTimersByTimeAsync(0);
+      back.set('a', TODAY, 'WEAK');
+      const weak = back.cell('a', TODAY).submissionId;
+      fail(new NetworkError());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readLessonEvalDraft(key)?.entries[`a:${TODAY}`]).toMatchObject({
+        mark: 'WEAK',
+        submissionId: weak,
+      });
+      expect(first).toHaveBeenCalledTimes(1);
+      await left.retryAll();
+      expect(first).toHaveBeenCalledTimes(1);
+      back.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a confirmed save removes only the mark it confirmed (a newer one from another tab stays)', async () => {
+    let answer: () => void = () => {};
+    const send = vi.fn(
+      (i: LessonEvalEntryInput) =>
+        new Promise<LessonEvalEntryResponse>((resolve) => {
+          answer = () => void ok(i).then(resolve);
+        }),
+    );
+    const c = make(sheet(), send);
+    c.set('a', TODAY, 'GOOD');
+    // Another tab of this sheet keeps a newer change meanwhile.
+    writeLessonEvalEntry(key, 'a', TODAY, {
+      mark: 'WEAK',
+      baseVersion: null,
+      submissionId: 'other-tab',
+      state: 'draft',
+    });
+    answer();
+    await flush();
+    expect(c.cell('a', TODAY)).toMatchObject({ mark: 'GOOD', baseVersion: 1 });
+    expect(readLessonEvalDraft(key)?.entries[`a:${TODAY}`]).toMatchObject({
+      mark: 'WEAK',
+      submissionId: 'other-tab',
+    });
+  });
+
+  it('a mark kept for a student no longer on the sheet is listed, never sent, and can be dropped', async () => {
+    writeLessonEvalEntry(key, 'moved', TODAY, {
+      mark: 'GOOD',
+      baseVersion: null,
+      submissionId: 'kept',
+      state: 'pending',
+    });
+    const send = vi.fn(ok);
+    const c = make(sheet(), send);
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(c.problems()).toEqual([
+      expect.objectContaining({ studentId: 'moved', date: TODAY, cell: expect.anything() }),
+    ]);
+    expect(c.problems()[0]!.cell.status.kind).toBe('gone');
+    expect(c.unsentCount()).toBe(1);
+    c.keepTheirs('moved', TODAY);
+    expect(c.problems()).toEqual([]);
+    expect(c.unsentCount()).toBe(0);
+    expect(readLessonEvalDraft(key)).toBeNull();
   });
 });

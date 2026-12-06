@@ -31,7 +31,12 @@ export type CellStatus =
   /** Someone else saved this day since: keep mine or keep theirs. */
   | { kind: 'conflict'; theirs: LessonEvalEntryView | null }
   /** Refused (e.g. the edit window closed): shown, kept on the phone until settled. */
-  | { kind: 'error'; error: unknown };
+  | { kind: 'error'; error: unknown }
+  /**
+   * Kept on the phone for a student or day no longer on this sheet (they moved or left): never
+   * sent (it could not be saved here), shown with the problems until dropped.
+   */
+  | { kind: 'gone' };
 
 export interface CellState {
   /** The mark shown: the phone's when it has one, else the saved one. */
@@ -47,7 +52,8 @@ export interface CellState {
 
 const UNANSWERED_KEPT = 5;
 const RETRY_MS = 15_000;
-const UNSENT: CellStatus['kind'][] = ['draft', 'sending', 'retrying', 'error', 'conflict'];
+const UNSENT: CellStatus['kind'][] = ['draft', 'sending', 'retrying', 'error', 'conflict', 'gone'];
+const PROBLEMS: CellStatus['kind'][] = ['conflict', 'error', 'gone'];
 
 /**
  * The sheet's rules (the screens only render this state): one cell per student and day, sent at
@@ -59,6 +65,12 @@ export class LessonSheetController {
   private readonly inFlight = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private ready = false;
+  /**
+   * Set when the screen leaves this sheet. An answer arriving later still removes the very mark it
+   * confirmed from the phone, but changes nothing else: it never writes its older mark over a
+   * newer one kept since (by this sheet opened again, or another tab), and never sends again.
+   */
+  private destroyed = false;
   private readonly onOnline = () => void this.retryAll();
   /** The month's saved marks when loaded: the year totals are adjusted by the change since. */
   private readonly loadedMonth: Map<string, LessonMark[]>;
@@ -75,6 +87,8 @@ export class LessonSheetController {
     },
   ) {
     const draft = readLessonEvalDraft(this.key);
+    const onSheet = new Set(sheet.students.map((s) => s.id));
+    const days = new Set<string>(sheet.dates);
     for (const e of sheet.entries) {
       this.cells.set(cellKey(e.studentId, e.date), {
         mark: e.mark,
@@ -96,18 +110,19 @@ export class LessonSheetController {
       const saved = this.cells.get(key)?.saved ?? null;
       // A kept mark the server already holds as it is needs no send.
       if (saved && saved.mark === kept.mark && saved.version === kept.baseVersion) {
-        removeLessonEvalEntry(this.key, studentId, date);
+        removeLessonEvalEntry(this.key, studentId, date, kept.submissionId);
         continue;
       }
+      const gone = !onSheet.has(studentId) || !days.has(date);
       this.cells.set(key, {
         mark: kept.mark,
         saved,
         baseVersion: kept.baseVersion,
         submissionId: kept.submissionId,
-        status: { kind: 'draft' },
+        status: gone ? { kind: 'gone' } : { kind: 'draft' },
         unanswered: kept.sent ?? [],
       });
-      this.pendingOnOpen.push([studentId, date]);
+      if (!gone) this.pendingOnOpen.push([studentId, date]);
     }
     this.ready = true;
   }
@@ -124,6 +139,7 @@ export class LessonSheetController {
   }
 
   destroy(): void {
+    this.destroyed = true;
     if (this.timer) clearTimeout(this.timer);
     if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline);
   }
@@ -159,6 +175,7 @@ export class LessonSheetController {
   }
 
   private put(studentId: string, date: IsoDate, next: Partial<CellState>): void {
+    if (this.destroyed) return;
     const key = cellKey(studentId, date);
     this.cells.set(key, { ...this.cell(studentId, date), ...next });
     if (this.ready) this.opts.onChange();
@@ -169,6 +186,23 @@ export class LessonSheetController {
     let n = 0;
     for (const c of this.cells.values()) if (UNSENT.includes(c.status.kind)) n += 1;
     return n;
+  }
+
+  /**
+   * Days someone else changed meanwhile, changes the server refused, and marks kept for a student
+   * or day no longer on the sheet: every one listed (by date, then student), so nothing waits
+   * unseen.
+   */
+  problems(): { studentId: string; date: IsoDate; cell: CellState }[] {
+    const roll = new Map(this.sheet.students.map((s, i) => [s.id, i]));
+    const at = (id: string) => roll.get(id) ?? roll.size;
+    return [...this.cells]
+      .filter(([, c]) => PROBLEMS.includes(c.status.kind))
+      .map(([key, cell]) => {
+        const [studentId, date] = key.split(':') as [string, IsoDate];
+        return { studentId, date, cell };
+      })
+      .sort((a, b) => a.date.localeCompare(b.date) || at(a.studentId) - at(b.studentId));
   }
 
   /** The student's month as shown (unsent marks included). */
@@ -214,6 +248,7 @@ export class LessonSheetController {
     c: Pick<CellState, 'mark' | 'baseVersion' | 'submissionId' | 'unanswered'>,
     state: 'draft' | 'pending',
   ): void {
+    if (this.destroyed) return;
     writeLessonEvalEntry(this.key, studentId, date, {
       mark: c.mark,
       baseVersion: c.baseVersion,
@@ -223,9 +258,17 @@ export class LessonSheetController {
     });
   }
 
-  /** As the server holds it: nothing left on the phone. */
-  private settle(studentId: string, date: IsoDate, entry: LessonEvalEntryView | null): void {
-    removeLessonEvalEntry(this.key, studentId, date);
+  /**
+   * As the server holds it: the phone's mark `submissionId` is removed (only if the phone still
+   * keeps that very one: a newer change kept since stays).
+   */
+  private settle(
+    studentId: string,
+    date: IsoDate,
+    entry: LessonEvalEntryView | null,
+    submissionId: string,
+  ): void {
+    removeLessonEvalEntry(this.key, studentId, date, submissionId);
     this.put(studentId, date, {
       mark: entry?.mark ?? null,
       saved: entry,
@@ -237,6 +280,7 @@ export class LessonSheetController {
   }
 
   private async send(studentId: string, date: IsoDate): Promise<void> {
+    if (this.destroyed) return;
     const key = cellKey(studentId, date);
     // One request per cell at a time: a change made meanwhile is sent after the answer.
     if (this.inFlight.has(key)) return;
@@ -267,7 +311,7 @@ export class LessonSheetController {
         baseVersion: c.baseVersion,
       });
       const now = this.cell(studentId, date);
-      if (now.submissionId === sent) return this.settle(studentId, date, res.entry);
+      if (now.submissionId === sent) return this.settle(studentId, date, res.entry, sent);
       // Changed again while it was on its way: the newer change goes on from this version.
       const rebased = {
         ...now,
@@ -283,7 +327,9 @@ export class LessonSheetController {
         const theirs =
           (error.body as { entry?: LessonEvalEntryView | null } | undefined)?.entry ?? null;
         // Someone saved the same mark (or cleared a day this phone clears too): settled.
-        if ((theirs?.mark ?? null) === now.mark) return this.settle(studentId, date, theirs);
+        if ((theirs?.mark ?? null) === now.mark) {
+          return this.settle(studentId, date, theirs, now.submissionId);
+        }
         if (theirs && now.unanswered.includes(theirs.submissionId)) {
           // This phone's own earlier save whose answer was lost: go on from it, silently.
           const rebased = { ...now, saved: theirs, baseVersion: theirs.version, unanswered: [] };
@@ -333,12 +379,19 @@ export class LessonSheetController {
   /** Keep theirs (or drop a refused change): the phone's change is dropped. */
   keepTheirs(studentId: string, date: IsoDate): void {
     const c = this.cell(studentId, date);
-    if (c.status.kind === 'conflict') return this.settle(studentId, date, c.status.theirs);
-    if (c.status.kind === 'error') this.settle(studentId, date, c.saved);
+    if (c.status.kind === 'conflict') {
+      return this.settle(studentId, date, c.status.theirs, c.submissionId);
+    }
+    if (c.status.kind === 'error') this.settle(studentId, date, c.saved, c.submissionId);
+    if (c.status.kind === 'gone') {
+      removeLessonEvalEntry(this.key, studentId, date, c.submissionId);
+      this.cells.delete(cellKey(studentId, date));
+      this.opts.onChange();
+    }
   }
 
   private scheduleRetry(): void {
-    if (this.timer) return;
+    if (this.timer || this.destroyed) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.retryAll();
@@ -346,6 +399,7 @@ export class LessonSheetController {
   }
 
   async retryAll(): Promise<void> {
+    if (this.destroyed) return;
     for (const [key, c] of [...this.cells]) {
       if (c.status.kind !== 'retrying') continue;
       const [studentId, date] = key.split(':') as [string, IsoDate];
