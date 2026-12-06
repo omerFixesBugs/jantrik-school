@@ -5,6 +5,7 @@ import {
   apiEnvironmentProblems,
   apiProductionProblems,
   formatProblems,
+  normaliseApiPublicUrl,
   normaliseOrigin,
 } from './production-env.js';
 
@@ -201,17 +202,19 @@ export const envSchema = z
      */
     EXPORT_DIR: z.string().trim().min(1).optional(),
     /**
-     * The API's public address (scheme, host and port): the base of the return and IPN addresses
-     * SSLCommerz is given. Optional; an institute's account cannot be turned on without it.
-     * Normalised like an origin (lower-case host, no trailing slash); production refuses http and
-     * local hosts (production-env.ts).
+     * The API's public address: the web app's origin followed by /api (plan C, C7), e.g.
+     * https://app.<domain>/api; the base of the return and IPN addresses SSLCommerz is given.
+     * Optional; an institute's account cannot be turned on without it. Normalised (lower-case
+     * host, no default port, no trailing slash); any other path, a query or a fragment is refused
+     * everywhere; production also refuses http, local hosts and any origin but WEB_PUBLIC_URL's
+     * (production-env.ts).
      */
     API_PUBLIC_URL: z
       .string()
       .trim()
       .min(1)
       .optional()
-      .transform((v) => (v === undefined ? undefined : (normaliseOrigin(v) ?? v))),
+      .transform((v) => (v === undefined ? undefined : (normaliseApiPublicUrl(v) ?? v))),
     /**
      * Development and tests only: a fake SSLCommerz on this machine (apps/api/test/support/
      * fake-sslcommerz.ts). Production refuses it and always calls SSLCommerz's sandbox.
@@ -326,14 +329,14 @@ export const envSchema = z
     if (
       env.API_PUBLIC_URL !== undefined &&
       env.NODE_ENV !== 'production' &&
-      normaliseOrigin(env.API_PUBLIC_URL) === null
+      normaliseApiPublicUrl(env.API_PUBLIC_URL) === null
     ) {
       // Production explains what is wrong with it (production-env.ts).
       ctx.addIssue({
         code: 'custom',
         path: ['API_PUBLIC_URL'],
         message:
-          'API_PUBLIC_URL must be an address with scheme, host and port only (e.g. http://localhost:4000)',
+          "API_PUBLIC_URL must be an origin followed by /api (e.g. http://localhost:3000/api): the web app's address, then /api only, with no query or fragment",
       });
     }
     if (env.SSLCOMMERZ_BASE_URL !== undefined) {
