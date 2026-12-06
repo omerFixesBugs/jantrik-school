@@ -513,7 +513,9 @@ the snapshot or why it was revoked. The shared type `PublicVerification` is the 
 - **Which institutes' papers verify (P9-H, changed by the owner on 6 Dec 2026):** "Issued papers
   must keep verifying while an institute is read-only (a student's TC must not show as revoked
   because the school is leaving). After the institute is fully gone, the public page should say
-  neutrally that the institute no longer uses Jantrik and to contact it, never 'revoked'." So:
+  neutrally that the institute no longer uses Jantrik and to contact it, never 'revoked'." The
+  first bullet follows from those words; the DELETED answer's shape and the kept hashes are
+  proposed, decided alone for the owner to confirm (decisions-pending.md → VX-b, VX-c, VX-d):
   - **TRIAL, ACTIVE, SUSPENDED and read-only (ARCHIVED, an exit's export window):** the S32
     answer with the usual validity rule (P9-I). A TC of a student who left stays VALID, a revoked
     paper stays REVOKED, a leaver's ID card is not valid, exactly as before the exit. (Until 6 Dec

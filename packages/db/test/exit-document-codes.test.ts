@@ -164,11 +164,14 @@ describe('keepExitDocumentCodes (the purge step, X2b)', () => {
     }
   });
 
-  it('the API login cannot run it: no privilege on the table', async () => {
+  // It stops at the FOR SHARE lock on the institute (that needs UPDATE on tenants, which the API
+  // login lacks), before exit_document_codes; no role but jantrik_verify has any right on that
+  // table either (document-verify.test.ts).
+  it('the API login cannot run it: it cannot lock the institute row', async () => {
     const a = await institute(1);
     await setStatus(a.id, 'ARCHIVED');
     await expect(withTenant(app, a.id, (tx) => keepExitDocumentCodes(tx, a.id))).rejects.toThrow(
-      /permission denied/,
+      /permission denied for table tenants/,
     );
     expect(await kept(a.id)).toEqual([]);
   });

@@ -1045,8 +1045,9 @@ NULL` WITH CHECK `true`) lets the revocation be written and nothing after it.
   `20261129150200_document_verify_function`): `document_verify(p_code_hash bytea) RETURNS jsonb`,
   STABLE SECURITY DEFINER, pinned `search_path`, owned by the NOLOGIN `jantrik_verify`, EXECUTE for
   `jantrik_app` only (not PUBLIC, not the platform, receiver or login logins). NULL unless the
-  input is 32 bytes. Then (replaced by `20261206100000_verify_during_exit`, the owner's request
-  of 6 Dec 2026): a row with that hash whose institute is TRIAL, ACTIVE, SUSPENDED or ARCHIVED
+  input is 32 bytes. Then (replaced by `20261206100000_verify_during_exit`, made for the owner's
+  request of 6 Dec 2026; the answer's shape and the lookup are proposed, decisions-pending VX-b
+  and VX-d): a row with that hash whose institute is TRIAL, ACTIVE, SUSPENDED or ARCHIVED
   (read-only) answers exactly `{instituteName, kind, serialYear, serialNo, studentNameBn, studentNameEn,
 classLabelBn, classLabelEn, issuedOn, status}`; one whose institute is DELETED answers exactly
   `{instituteName, status: 'INSTITUTE_LEFT'}`; with no row, a hash kept in `exit_document_codes`
@@ -1061,8 +1062,8 @@ status, deactivated)` (IMMUTABLE STRICT, invoker, EXECUTE for `jantrik_verify` o
   injection running as `jantrik_app` can do with it:** look a hash up, as the public page does.
   Tests: `documents-register-rls.test.ts`, `document-verify.test.ts`, `schema-safety.test.ts` (the
   role's grants, policies and memberships, the function's owner and runners).
-- **`exit_document_codes`** (`20261206100000_verify_during_exit`, the owner's request of 6 Dec
-  2026): `code_hash` (bytea, the primary key, CHECK 32 bytes) and `institute_id` (FK to `tenants`,
+- **`exit_document_codes`** (`20261206100000_verify_during_exit`, made for the owner's request of
+  6 Dec 2026; the table is proposed, decisions-pending VX-c): `code_hash` (bytea, the primary key, CHECK 32 bytes) and `institute_id` (FK to `tenants`,
   RESTRICT; indexed), nothing else: no kind, serial, student or date (so, against the usual
   convention, no `created_at`). The SHA-256 of each issued paper's code of an institute whose purge
   has started, copied by its first step (`keepExitDocumentCodes`,
