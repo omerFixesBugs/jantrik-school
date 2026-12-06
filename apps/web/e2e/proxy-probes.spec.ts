@@ -26,7 +26,10 @@ interface Answer {
 
 /**
  * One request exactly as written: Node's own https client, so a path keeps its `//`, `/./` and
- * escapes (a URL object would clean them up). To Caddy on this machine, with the host's name.
+ * escapes (a URL object would clean them up). To Caddy on this machine, with the host's name, on
+ * a connection of its own (no keep-alive pool), with a Content-Length for a body: Node sends a
+ * GET's body with neither that nor chunking, and the server then reads the leftover bytes as the
+ * next request on a reused connection (a 400 that the next probe received).
  */
 function probe(
   host: string,
@@ -43,7 +46,12 @@ function probe(
         servername: host,
         method,
         path: rawPath,
-        headers: { host, ...headers },
+        agent: false,
+        headers: {
+          host,
+          ...(body === undefined ? {} : { 'Content-Length': String(Buffer.byteLength(body)) }),
+          ...headers,
+        },
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -170,6 +178,7 @@ test.describe('Caddy in front (the proxy run)', () => {
     expect(bare.status).toBe(403);
     expect(JSON.parse(bare.body)).toMatchObject({ code: 'PLATFORM_ORIGIN_REFUSED' });
 
+    // Everything else is Caddy's own 404 (an empty body): never the web app's page, never the API.
     for (const [method, rawPath] of [
       ['POST', '/api/auth/refresh'],
       ['POST', '/api/auth/login'],
@@ -180,14 +189,17 @@ test.describe('Caddy in front (the proxy run)', () => {
       ['GET', '/login'],
       ['GET', '/dashboard'],
     ] as const) {
-      const res = await probe(
-        PLATFORM,
-        method,
-        rawPath,
-        { ...JSON_BODY, 'X-Jantrik-Client': 'web' },
-        '{}',
-      );
-      expect(res.status, `${method} ${rawPath}`).toBe(404);
+      const res =
+        method === 'POST'
+          ? await probe(
+              PLATFORM,
+              method,
+              rawPath,
+              { ...JSON_BODY, 'X-Jantrik-Client': 'web' },
+              '{}',
+            )
+          : await probe(PLATFORM, method, rawPath, { 'X-Jantrik-Client': 'web' });
+      expect(`${res.status} ${res.body.slice(0, 120)}`, `${method} ${rawPath}`).toBe('404 ');
       expect(res.headers['set-cookie'], `${method} ${rawPath}`).toBeUndefined();
     }
     const root = await probe(PLATFORM, 'GET', '/');
