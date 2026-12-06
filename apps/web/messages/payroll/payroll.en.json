@@ -95,7 +95,10 @@
     "REPAYMENT_TOO_MUCH": "More than is left on this advance.",
     "RECOVERY_CHANGED": "An advance changed since this run was computed. Compute again, then approve.",
     "FIRST_MONTH_EARLY": "Recovery starts in the month it was given or later.",
-    "RANGE": "Choose at most a year, the start on or before the end."
+    "RANGE": "Choose at most a year, the start on or before the end.",
+    "FUND_UNKNOWN": "That fund is not in the books.",
+    "FUND_CLOSED": "That fund is closed.",
+    "FUND_RESTRICTED": "A restricted fund (zakat, lillah) pays salaries only when accounts setup says it does."
   },
   "runs": {
     "title": "Pay runs",
@@ -165,7 +168,11 @@
     "left": "Left",
     "added": "Added to payroll.",
     "open": "Open",
-    "nobodyLeft": "Every staff member is on payroll."
+    "nobodyLeft": "Every staff member is on payroll.",
+    "payingFund": "Salary paid from fund",
+    "payingFundHint": "Usually the General fund. A restricted fund appears only if accounts setup says it pays salaries.",
+    "generalFund": "General fund",
+    "restrictedFund": "restricted"
   },
   "employee": {
     "details": "Details",
@@ -216,7 +223,8 @@
       "LEFT_OUT": "Left out of this run",
       "ARREARS_PENDING": "Arrears due, not added",
       "SHORTFALL": "Deductions did not fit in the pay",
-      "OWN_PAYSLIP": "The owner changed their own pay"
+      "OWN_PAYSLIP": "The owner changed their own pay",
+      "FUND_CHOSEN": "Paid from a fund chosen for this month"
     },
     "proposals": "Arrears due",
     "proposal": "{name}: {amount} for {month}",
@@ -244,7 +252,14 @@
     "sheet": "Salary sheet",
     "approvedBy": "Approved {date}",
     "manual": "By hand",
-    "arrears": "Arrears for {month}"
+    "arrears": "Arrears for {month}",
+    "fund": "Paid from fund",
+    "fundOwn": "Their own fund ({fund})",
+    "fundOwnPlain": "Their own fund",
+    "fundOwnHint": "Choose another fund for this month only.",
+    "fundChosenHint": "Chosen for this month; the approver sees it.",
+    "fundPaidFrom": "Paid from: {fund}",
+    "fundGeneral": "General fund"
   },
   "sheet": {
     "title": "Salary sheet",

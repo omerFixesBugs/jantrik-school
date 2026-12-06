@@ -341,7 +341,10 @@
     "addGroup": "Add a group",
     "overdraft": "Overdraft allowed",
     "allowOverdraft": "Allow an overdraft",
-    "stopOverdraft": "Stop the overdraft"
+    "stopOverdraft": "Stop the overdraft",
+    "paysSalaries": "pays salaries",
+    "paySalaries": "Let it pay salaries",
+    "stopSalaries": "Stop paying salaries"
   },
   "opening": {
     "title": "Opening balances, {date}",
@@ -352,8 +355,8 @@
     "submit": "Save the opening balances"
   },
   "posting": {
-    "waiting": "{count, plural, one {# money event} other {# money events}} from fees and donations not in the books yet.",
-    "waitingMore": "More than {count, number} money events from fees and donations are not in the books yet.",
+    "waiting": "{count, plural, one {# money event} other {# money events}} from fees, donations and payroll not in the books yet.",
+    "waitingMore": "More than {count, number} money events from fees, donations and payroll are not in the books yet.",
     "held": "{count, plural, one {# event is} other {# events are}} held:",
     "postNow": "Post now",
     "posting": "Posting…",
@@ -369,18 +372,24 @@
       "donation-transfer": "Transfer between donation funds",
       "donation-transfer-void": "Transfer voided",
       "fee-payment-charge": "Online payment's gateway charge",
-      "fee-payment-charge-void": "Gateway charge undone"
+      "fee-payment-charge-void": "Gateway charge undone",
+      "payroll-payslip": "Payslip",
+      "payroll-payslip-void": "Payslip voided",
+      "payroll-payout": "Salary or advance payout",
+      "payroll-payout-void": "Payout voided",
+      "payroll-repayment": "Advance repaid",
+      "payroll-repayment-void": "Repayment voided"
     },
     "reasons": {
       "LOCKED": "its day is on or before the lock date (the owner can move the lock back)",
       "FUND_BALANCE_LOW": "the fund's money in the books would go below zero",
       "BOOK_LOW": "a cash or bank account would go below zero on some day",
-      "RESTRICTED": "it would take money out of a restricted fund, which the books never do by themselves (a transfer into it from before the books' start, voided since, or a transfer out of a fund restricted after it was made). It stays listed; for the books to show it, enter the amount by hand as the committee decides",
+      "RESTRICTED": "it would take money out of a restricted fund, which the books never do by themselves (a transfer into it from before the books' start, voided since, or a transfer out of a fund restricted after it was made). It stays listed; for the books to show it, enter the amount by hand as the committee decides. A salary from a restricted fund waits until the fund says it pays salaries (accounts setup → funds)",
       "MAPPING": "the account or fund it goes to is closed or does not fit",
       "ERROR": "could not be posted; it is tried again"
     },
-    "mapsTitle": "Posting from fees and donations",
-    "mapsHint": "Where the fees' and the donations' money goes in the books. A change applies to money posted from then on; a posted voucher never changes.",
+    "mapsTitle": "Posting from fees, donations and payroll",
+    "mapsHint": "Where the fees', the donations' and payroll's money goes in the books. A change applies to money posted from then on; a posted voucher never changes.",
     "methods": "The cash or bank account of each way of paying",
     "methodNames": {
       "CASH": "Cash",
@@ -405,6 +414,16 @@
     "link": "Link",
     "saved": "Saved",
     "preStartVoids": "Voids of money from before the books' start, posted from today's maps:",
-    "preStartVoid": "{source} of {original} · voided {day} · {amount}"
+    "preStartVoid": "{source} of {original} · voided {day} · {amount}",
+    "payroll": "Payroll",
+    "payrollHint": "Where salaries go in the books: each payslip is owed (payable) until paid; advances are the staff's debt; other deductions are the institute's. Each earning's expense account.",
+    "payrollKinds": {
+      "PAYROLL_PAYABLE": "Salaries payable",
+      "PAYROLL_ADVANCES": "Staff advances",
+      "PAYROLL_DEDUCTIONS": "Salary deductions"
+    },
+    "payrollComponents": "Each earning's expense account",
+    "chooseAccount": "Choose an account",
+    "createAccount": "Create {code} {name}"
   }
 }

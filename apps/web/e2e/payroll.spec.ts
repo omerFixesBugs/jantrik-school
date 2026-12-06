@@ -7,7 +7,8 @@ import { findLayoutProblems } from './layout-check';
 // ustad and the kitab teacher on payroll with structures from two months back, last month's run.
 // Then the owner, at 390 px in Bangla: checks the run, adds a line by hand with a reason,
 // approves it with the token the screen showed, and sees numbered payslips, the salary sheet and
-// a printable payslip; from 4b records a payout (recorded only) and sees it paid.
+// a printable payslip; from 4b records a payout (recorded only) and sees it paid; from 4c sees
+// payroll's accounts in the books' posting maps.
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -190,5 +191,14 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
     await page.goto('/payroll/advances');
     await expect(page.getByTestId('payroll-advances')).toBeVisible();
     await expectClean(page, 'advances 390');
+  });
+
+  // 4c: payroll posts into the books; its accounts are in the books' posting maps.
+  test('the books: payroll’s accounts and each earning’s expense in the posting maps', async () => {
+    await page.goto('/accounts/setup');
+    const payroll = page.getByTestId('posting-payroll');
+    await expect(payroll).toBeVisible();
+    await expect(page.locator('#posting-PAYROLL_PAYABLE')).toBeVisible();
+    await expectClean(page, 'payroll maps 390');
   });
 });

@@ -30,6 +30,7 @@ import {
   useMonth,
   usePayrollError,
   usePayrollRoles,
+  usePayrollSetup,
   usePersonName,
 } from '@/components/payroll/kit';
 import { RunPayments } from '@/components/payroll/payouts';
@@ -559,6 +560,7 @@ function PayslipRow({
             </p>
           )}
           {p.voidReason && <p className="text-sm">{p.voidReason}</p>}
+          <PayslipFund run={run} payslip={p} act={act} />
           <div className="flex flex-wrap gap-2">
             {draft && p.status === 'DRAFT' && (
               <>
@@ -665,6 +667,63 @@ function PayslipRow({
         />
       )}
     </li>
+  );
+}
+
+/**
+ * Which fund pays a payslip (4c, docs/accounts.md → Posting): the person's own fund unless one is
+ * chosen here on the draft (flagged for the approver); once issued, the fund it was paid from.
+ * Shown only when the books have a fund other than General that may pay salaries.
+ */
+function PayslipFund({
+  run,
+  payslip: p,
+  act,
+}: {
+  run: PayrollRunView;
+  payslip: PayrollPayslipView;
+  act: Act;
+}) {
+  const t = useTranslations('payroll.run');
+  const describe = usePayrollError();
+  const label = useLabel();
+  const setup = usePayrollSetup();
+  const [busy, setBusy] = useState(false);
+  const all = setup.data?.funds ?? [];
+  const funds = all.filter((f) => !f.isGeneral);
+  if (funds.length === 0) return null;
+  const name = (id: string | null) => {
+    const f = id ? all.find((x) => x.id === id) : all.find((x) => x.isGeneral);
+    return f ? label(f.nameBn, f.nameEn) : t('fundGeneral');
+  };
+  if (run.status !== 'DRAFT' || p.status !== 'DRAFT') {
+    if (p.status !== 'ISSUED' && p.status !== 'VOID') return null;
+    return (
+      <p className="text-muted-foreground text-sm" data-testid={`payroll-fund-${p.employeeCode}`}>
+        {t('fundPaidFrom', { fund: name(p.fundId) })}
+      </p>
+    );
+  }
+  return (
+    <SelectField
+      id={`payroll-fund-${p.id}`}
+      label={t('fund')}
+      hint={p.fundChosen ? t('fundChosenHint') : t('fundOwnHint')}
+      value={p.fundChosen ? (p.fundId ?? '') : ''}
+      disabled={busy}
+      placeholder={p.fundChosen ? t('fundOwnPlain') : t('fundOwn', { fund: name(p.fundId) })}
+      options={funds.map((f) => ({ value: f.id, label: label(f.nameBn, f.nameEn) }))}
+      className="max-w-sm"
+      onChange={(v) => {
+        setBusy(true);
+        act(`/payroll/payslips/${p.id}/fund`, {
+          method: 'PUT',
+          json: { fundId: v === '' ? null : v },
+        })
+          .catch((err: unknown) => toast.error(describe(err)))
+          .finally(() => setBusy(false));
+      }}
+    />
   );
 }
 
