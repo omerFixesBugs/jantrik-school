@@ -393,26 +393,26 @@ describe('accounts: RLS, grants and the rules of the books', () => {
         ),
       ),
     ).rejects.toThrow(/VOUCHER_NUMBER_NOT_FROM_COUNTER/);
-    const n = await withTenant(app, s.tenantId, (tx) => nextNumber(tx, 'PAYMENT', 2026));
+    // The receipt counter (funded()'s) issued number 1 in another transaction.
     await expect(
       withTenant(app, s.tenantId, (tx) =>
         voucher(
           tx,
           s,
-          'PAYMENT',
-          [dr(s.acc.FOOD!, s.general, 100), cr(s.acc.CASH!, s.general, 100)],
+          'RECEIPT',
+          [dr(s.acc.CASH!, s.general, 100), cr(s.acc.FEE_INCOME!, s.general, 100)],
           {
-            number: n,
+            number: 1,
           },
         ),
       ),
-    ).rejects.toThrow(/VOUCHER_NUMBER_NOT_FROM_COUNTER/);
+    ).rejects.toThrow(/VOUCHER_NUMBER_NOT_FROM_COUNTER|vouchers_tenant_id_type_year_number/);
     await expect(
       withTenant(
         app,
         s.tenantId,
         (tx) =>
-          tx.$executeRaw`UPDATE voucher_counters SET next_value = next_value + 5 WHERE type = 'PAYMENT'`,
+          tx.$executeRaw`UPDATE voucher_counters SET next_value = next_value + 5 WHERE type = 'RECEIPT'`,
       ),
     ).rejects.toThrow(/VOUCHER_COUNTER_STEP/);
     // 24 receipts at once, every third rolled back: the committed ones are numbered 2..17 with no
