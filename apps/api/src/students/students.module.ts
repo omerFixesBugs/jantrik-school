@@ -117,7 +117,7 @@ export class StudentsService {
       select: { id: true },
     });
     const yearId = year?.id ?? NIL_UUID;
-    const filtersByEnrolment = Boolean(query.classLevelId || query.sectionId);
+    const filtersByEnrolment = Boolean(query.classLevelId || query.sectionId || query.departmentId);
     const empty = { items: [], page: query.page, pageSize: query.pageSize, total: 0 };
     if (filtersByEnrolment && !year) return empty;
 
@@ -141,6 +141,7 @@ export class StudentsService {
                 academicYearId: year.id,
                 ...(query.classLevelId ? { classLevelId: query.classLevelId } : {}),
                 ...(query.sectionId ? { sectionId: query.sectionId } : {}),
+                ...(query.departmentId ? { classLevel: { departmentId: query.departmentId } } : {}),
               },
             },
           }
@@ -331,6 +332,7 @@ export class StudentsService {
         id: true,
         nameBn: true,
         nameEn: true,
+        departmentId: true,
         sections: {
           where: { academicYearId: year?.id ?? NIL_UUID },
           orderBy: { sortOrder: 'asc' },
@@ -338,7 +340,12 @@ export class StudentsService {
         },
       },
     });
-    return { classLevels };
+    // Build program item 1: the departments, for a filter that narrows the classes.
+    const departments = await tx.department.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { nameEn: 'asc' }],
+      select: { id: true, nameBn: true, nameEn: true },
+    });
+    return { classLevels, departments };
   }
 }
 

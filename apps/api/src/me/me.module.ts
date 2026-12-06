@@ -86,15 +86,17 @@ export class MeService {
       });
 
     const tx = this.db.tx;
-    const [tenant, own, year, modules, roles, appearance, calendar] = await Promise.all([
-      tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, include: { instituteType: true } }),
-      tx.tenantLabel.findMany(),
-      tx.academicYear.findFirst({ where: { isCurrent: true } }),
-      this.access.getEnabledModules(tenantId),
-      this.access.getRoles(tenantId, principal.userId),
-      tx.appearanceSettings.findFirst({ select: { preset: true, accent: true } }),
-      tx.calendarSettings.findFirst({ select: { showHijri: true, hijriAdjustDays: true } }),
-    ]);
+    const [tenant, own, year, modules, roles, appearance, calendar, yearCalendar] =
+      await Promise.all([
+        tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, include: { instituteType: true } }),
+        tx.tenantLabel.findMany(),
+        tx.academicYear.findFirst({ where: { isCurrent: true } }),
+        this.access.getEnabledModules(tenantId),
+        this.access.getRoles(tenantId, principal.userId),
+        tx.appearanceSettings.findFirst({ select: { preset: true, accent: true } }),
+        tx.calendarSettings.findFirst({ select: { showHijri: true, hijriAdjustDays: true } }),
+        tx.academicYearSettings.findFirst({ select: { calendar: true } }),
+      ]);
 
     // The institute's own words over its type's template words: a key added after the institute
     // was made (no row of its own yet) still gets its type's word, as GET /setup/labels does.
@@ -130,7 +132,7 @@ export class MeService {
         : null,
       today: todayIn(tenant.timezone),
       appearance: appearanceOf(tenant.instituteType.defaultTheme, appearance),
-      calendar: calendarOf(tenant.instituteType.showHijri, calendar),
+      calendar: calendarOf(tenant.instituteType, calendar, yearCalendar),
       readOnly: tenant.status === 'ARCHIVED',
     };
   }
