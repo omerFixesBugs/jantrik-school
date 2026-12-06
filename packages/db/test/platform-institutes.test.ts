@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { dateToDb, todayIn } from '@jantrik/shared';
+import { PLATFORM_MODULES, dateToDb, todayIn } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withPlatformSession, withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import {
@@ -65,6 +65,14 @@ describe('platform institute functions', () => {
       >`SELECT * FROM platform_list_institutes(${filters.search ?? null}, ${filters.type ?? null},
           ${filters.status ?? null}, NULL, ${filters.trialEnded ?? null}::boolean, NULL, 0, 100)`,
     );
+  /** The modules platform_set_module switches: the names in its `p_module NOT IN (...)` list. */
+  const setModuleAllowList = async () => {
+    const [def] = await owner.$queryRaw<{ src: string }[]>`
+      SELECT prosrc AS src FROM pg_proc WHERE proname = 'platform_set_module'`;
+    const inList = /p_module NOT IN \(([^)]*)\)/.exec(def!.src);
+    expect(inList, 'platform_set_module has no p_module NOT IN (...) list').not.toBeNull();
+    return [...inList![1]!.matchAll(/'([A-Z_]+)'/g)].map((m) => m[1]!);
+  };
 
   beforeAll(async () => {
     app = appClient();
@@ -437,8 +445,47 @@ describe('platform institute functions', () => {
     expect(await setModule('DONATIONS', true)).toBe(true);
     await expect(setModule('NO_SUCH_MODULE', true)).rejects.toThrow(/PLATFORM_BAD_MODULE/);
     // The function's own list names HIFZ (1b), DONATIONS (2a) and BOARDING (2b).
-    const [def] = await owner.$queryRaw<{ src: string }[]>`
-      SELECT prosrc AS src FROM pg_proc WHERE proname = 'platform_set_module'`;
-    expect(def!.src).toContain("'ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING'");
+    expect(await setModuleAllowList()).toEqual(
+      expect.arrayContaining(['ATTENDANCE', 'FEES', 'EXAMS', 'HIFZ', 'DONATIONS', 'BOARDING']),
+    );
+  });
+
+  it('LESSON_EVAL (build program item 2, DL-1): switched on for an institute made before it', async () => {
+    const t = await createTenant(app);
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'LESSON_EVAL' } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    expect(await setModule('LESSON_EVAL', false)).toBe(false);
+    expect(await setModule('LESSON_EVAL', true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'LESSON_EVAL' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    expect(await setModule('LESSON_EVAL', false)).toBe(true);
+    // BOARDING still switches (2b's value), and a name the type lacks is refused as a bad module.
+    expect(await setModule('BOARDING', true)).toBe(true);
+    await expect(setModule('NO_SUCH_MODULE', true)).rejects.toThrow(/PLATFORM_BAD_MODULE/);
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(logs.map((l) => [l.action, l.entityId])).toEqual([
+      ['INSTITUTE_MODULE_ON', 'LESSON_EVAL'],
+      ['INSTITUTE_MODULE_OFF', 'LESSON_EVAL'],
+      ['INSTITUTE_MODULE_ON', 'BOARDING'],
+    ]);
+  });
+
+  it("platform_set_module's list is exactly PLATFORM_MODULES (CORE is refused on its own)", async () => {
+    // A later module only adds itself to PLATFORM_MODULES and to the function's list; a definition
+    // that drops another's module (docs/database.md, the platform_set_module rule) fails here.
+    expect((await setModuleAllowList()).sort()).toEqual([...PLATFORM_MODULES].sort());
+    expect(PLATFORM_MODULES).not.toContain('CORE');
   });
 });
