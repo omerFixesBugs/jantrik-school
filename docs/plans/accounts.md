@@ -203,8 +203,11 @@ for the held ones) instead of `count` / `list` / `get`; the void keys are `<sour
 neither it nor its void enters the books; a transfer inside one books fund cannot happen, the
 link being one to one); HELD adds ERROR; "waiting" is the events since the cursor without a row,
 the held ones counted apart; a donation fund links at its first posting to an open books fund of
-the same name and restriction (or a new one). Docs: [accounts.md](../accounts.md) → Posting,
-AC-18…AC-26.
+the same name and restriction (or a new one). Review round 1 (AC-33…AC-38): voids of money from
+before the start are listed by their own day and posted; held ones are tried apart after the new
+ones; the nightly run sweeps a week behind the cursor; the run before a report is a guard before
+its transaction; online payments map by channel with the gateway's charge as an expense; HELD
+adds CASH_LOW. Docs: [accounts.md](../accounts.md) → Posting, AC-18…AC-26, AC-33…AC-38.
 
 ## Not in this item
 
