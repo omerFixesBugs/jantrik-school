@@ -66,7 +66,7 @@ describe('accounts: RLS, grants and the rules of the books', () => {
       funds: await tx.accountFund.findMany(),
     }));
     expect(counts.groups).toBe(11);
-    expect(counts.accounts).toBe(24);
+    expect(counts.accounts).toBe(26);
     expect(counts.books).toBe(3);
     expect(counts.funds).toEqual([
       expect.objectContaining({ isGeneral: true, nameBn: 'সাধারণ তহবিল' }),
