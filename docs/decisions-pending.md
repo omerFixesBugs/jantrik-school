@@ -4426,11 +4426,15 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   date on, whatever the funds (409 `BOOK_BELOW_ZERO`, naming the account; the database's
   `ACCOUNT_BOOK_BELOW_ZERO`): a cashbox cannot hold less than nothing, and a bKash number at 0
   cannot pay 2 000. A per-account flag `allow_overdraft` (default off for every account, the bank
-  included) lets a bank account go below zero: only on a bank book (`accounts_overdraft_bank`;
-  cash in hand never), set only by the owner or an admin in setup (audited), and taken back only
+  included) lets a bank account go below zero: only on a bank account (`accounts_overdraft_bank`:
+  never cash in hand, the mobile money account or an account with no book; the verification of
+  round 2 found the check let a NULL book through, so an income or payable account could get the
+  flag and keep it), set only by the owner or an admin in setup (audited), and taken back only
   while the account is at zero or more on every day (409 `ACCOUNT_OVERDRAWN`). The safe default:
   an entry error shows up instead of a negative book; an institute with a real overdraft turns it
-  on for that account. The fund's money never goes below zero either way.
+  on for that account. The fund's money never goes below zero either way. (Mobile money is a bank
+  book; only the chart's own mobile money account is told apart, by its system key: one the
+  institute adds itself with a bank book counts as a bank account.)
 - **AC-28. Every day, not only today.** No fund and no cash or bank account (AC-27) is below zero
   at the end of any day from the write's date on: a back-dated payment and the void of an older
   receipt are checked against the days between (409 with the lowest money and its day). The same
@@ -4456,8 +4460,10 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   a transfer into it). Moved into 3a from 3b's migration (#80's round 1).
 - **AC-32. One lock order:** the request's advisory lock, the funds the write touches (id order),
   the accounts (id order), the voucher counter, the voucher's row (inserted, or updated by a
-  void), then the settings row `FOR SHARE` (the insert and void guards read the start and the lock
-  date); a fund or account the write lowers is written, the others read `FOR SHARE`. The API
+  void); a fund or account the write lowers is written, the others read `FOR SHARE`. The settings
+  row is read `FOR SHARE` wherever a guard reads it (the insert and void guards read the start and
+  the lock date; replacing the opening journal takes it at the void, before the counter): only
+  share locks are taken on it, so its place in the order does not matter. The API
   takes the fund and account locks before the counter, the database's commit check the same, so
   a void, an opening replaced and a voucher never wait on each other in a circle. A second click
   on void waits at those locks for the first and is then told `ALREADY_VOID` (review round 2).

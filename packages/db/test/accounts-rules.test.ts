@@ -178,11 +178,15 @@ describe('accounts: the rules on every day and every write', () => {
     await tFlag(t.acc.BANK!, true);
     await fromBank();
     expect(await run(t, (tx) => moneyOf(tx, t.general))).toBe(50_000);
-    // Not turned off while it is below zero; a cash account never allows one.
+    // Not turned off while it is below zero; only a bank account allows one: never cash in hand
+    // nor the mobile money account (a bKash number at 0 cannot pay), and never an account with no
+    // book (review of round 2: the check let a NULL book through, and the flag then stuck on a
+    // credit-balance account).
     await expect(tFlag(t.acc.BANK!, false)).rejects.toThrow(/ACCOUNT_OVERDRAWN/);
-    await expect(flag(CASH!, true)).rejects.toThrow(/accounts_overdraft_bank/);
-    await expect(flag(MOBILE!, true)).resolves.toBe(1);
-    await flag(MOBILE!, false);
+    for (const account of [CASH!, MOBILE!, FEE_INCOME!, s.acc.PAYABLES!]) {
+      await expect(flag(account, true), account).rejects.toThrow(/accounts_overdraft_bank/);
+    }
+    await expect(tFlag(t.acc.STAFF_ADVANCES!, true)).rejects.toThrow(/accounts_overdraft_bank/);
   });
 
   it('a closed fund or account holds nothing: closing needs 0, a void that touches one is refused', async () => {

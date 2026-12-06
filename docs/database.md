@@ -1482,7 +1482,8 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
   - **`accounts`**: `code` (`^[0-9A-Z][0-9A-Z.-]{0,11}$`, unique), names, `kind`, `group_id` →
     `account_groups (tenant_id, group_id, kind)` (a group of its own kind), `book` (only for an
     ASSET), `system_key` (unique), `is_active`, `allow_overdraft` (default false; only on a BANK
-    book, `accounts_overdraft_bank`; AC-27). DELETE granted, refused by `accounts_guard` for a
+    book other than the chart's mobile money account, never on an account with no book:
+    `accounts_overdraft_bank`, its NULLs tested first; AC-27). DELETE granted, refused by `accounts_guard` for a
     system account (`ACCOUNT_SYSTEM`) and by the lines' key for a used one; kind, book and system
     key never change (`ACCOUNT_FIXED`); an asset, liability or equity account closes only at a
     balance of 0 (`ACCOUNT_NOT_EMPTY`; review round 2); an overdraft is taken back only while the
@@ -1535,9 +1536,11 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     (`ACCOUNT_BOOK_BELOW_ZERO`; AC-27).
   - **One lock order** (AC-32): the request's advisory lock, the funds the write touches by id,
     then the accounts by id, then the counter, then the voucher's row (inserted, or updated by a
-    void), then the settings row `FOR SHARE` (the insert and void guards). A fund or account the
-    write lowers is written (`updated_at = updated_at`, so a REPEATABLE READ writer fails to
-    serialize instead of reading an old balance); the others are read `FOR SHARE`. The API takes
+    void). The settings row is read `FOR SHARE` wherever a guard reads it (the insert and void
+    guards; an opening journal replaced takes it at the void, before the counter): only share
+    locks are taken on it, so its place does not matter. A fund or account the write lowers is
+    written (`updated_at = updated_at`, so a REPEATABLE READ writer fails to serialize instead of
+    reading an old balance); the others are read `FOR SHARE`. The API takes
     the fund and account locks before the counter, so the trigger's locks are already held; two
     vouchers written together (3b's posting: a payment and its gateway charge) take every lock of
     both before the first counter, the counters in type order (AC-40).
