@@ -59,6 +59,8 @@ enum ModuleKey {
   DONATIONS
   /// Boarding and food (madrasa pack 2b): free until the S3 billing change (MB-2).
   BOARDING
+  /// Daily lesson evaluation (build program item 2): free; the platform's switch waits (DL-1).
+  LESSON_EVAL
 
   @@map("module_key")
 }
@@ -699,6 +701,8 @@ model User {
   hifzLessonsHeard            HifzLesson[]           @relation("HifzLessonHeardBy")
   hifzLessonsVoided           HifzLesson[]           @relation("HifzLessonVoidedBy")
   hifzParasUpdated            HifzParaStatus[]       @relation("HifzParaUpdatedBy")
+  // Build program item 2 (docs/lesson-evaluation.md).
+  lessonEvaluationsUpdated    LessonEvaluation[]     @relation("LessonEvaluationUpdatedBy")
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated     CalendarSettings[]     @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
@@ -856,6 +860,9 @@ model Tenant {
 
   hifzLessons          HifzLesson[]
   hifzParaStates       HifzParaStatus[]
+  // Build program item 2 (docs/lesson-evaluation.md).
+  subjectBooks         SubjectBook[]
+  lessonEvaluations    LessonEvaluation[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings     CalendarSettings?
   // Build program item 1 (docs/calendar.md).
@@ -1176,6 +1183,8 @@ model Subject {
   subjectTeachers    SectionSubjectTeacher[]
   choices            StudentSubjectChoice[]
   examSubjects       ExamSubject[]
+  books              SubjectBook[]
+  lessonEvaluations  LessonEvaluation[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a section's class.
@@ -1219,6 +1228,7 @@ model Section {
   promotionRowsFrom    PromotionRunStudent[] @relation("PromotionRowFromSection")
   promotionRowsTargets PromotionRunStudent[] @relation("PromotionRowTargetSection")
   hifzLessons          HifzLesson[]
+  lessonEvaluations    LessonEvaluation[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -1313,6 +1323,7 @@ model Student {
   promotionRows           PromotionRunStudent[]
   hifzLessons             HifzLesson[]
   hifzParaStates          HifzParaStatus[]
+  lessonEvaluations       LessonEvaluation[]
   /// Madrasa pack 2a: disbursements a student received (zakat, lillah).
   fundDisbursements       FundDisbursement[]
   /// Madrasa pack 2b: seats, meal plans and meal absences.
@@ -5347,4 +5358,80 @@ model InstituteExport {
   @@unique([tenantId], map: "institute_exports_one_ready", where: raw("(status = 'READY'::institute_export_status)"))
   @@index([tenantId, requestedAt])
   @@map("institute_exports")
+}
+
+// ───────────────────── Daily lesson evaluation (build program item 2) ─────────────────────
+
+/// A lesson mark (docs/lesson-evaluation.md). The words are the institute's labels.
+enum LessonMark {
+  GOOD
+  AVERAGE
+  WEAK
+  ABSENT
+
+  @@map("lesson_mark")
+}
+
+/// A book under a subject (a kitab's books). A subject with active books is marked per book.
+/// Deactivated, never deleted (no DELETE grant).
+model SubjectBook {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  subjectId String   @map("subject_id") @db.Uuid
+  nameBn    String   @map("name_bn")
+  nameEn    String?  @map("name_en")
+  /// Optional Arabic name (the Arabic-name CHECK of departments); display only.
+  nameAr    String?  @map("name_ar")
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  subject     Subject            @relation(fields: [tenantId, subjectId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  evaluations LessonEvaluation[]
+
+  @@unique([tenantId, id])
+  /// So an evaluation names only a book of its own subject.
+  @@unique([tenantId, subjectId, id])
+  @@unique([tenantId, subjectId, nameBn])
+  @@map("subject_books")
+}
+
+/// One student's lesson mark for a subject (and book, when the subject has books) on a day, in
+/// the section they were in. A clear keeps the row with mark NULL, so its version goes on.
+model LessonEvaluation {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  tenantId         String      @map("tenant_id") @db.Uuid
+  studentId        String      @map("student_id") @db.Uuid
+  sectionId        String      @map("section_id") @db.Uuid
+  /// The section's and the subject's class: the keys below make them the same.
+  classLevelId     String      @map("class_level_id") @db.Uuid
+  subjectId        String      @map("subject_id") @db.Uuid
+  bookId           String?     @map("book_id") @db.Uuid
+  evalDate         DateTime    @map("eval_date") @db.Date
+  /// NULL: cleared.
+  mark             LessonMark?
+  /// Optimistic concurrency: a write names the version it was based on.
+  version          Int         @default(1)
+  /// The client's id for the last accepted write, so a retried request is answered, not re-applied.
+  lastSubmissionId String      @map("last_submission_id") @db.Uuid
+  /// Who saved it last (global users: the service checks the membership).
+  updatedById      String      @map("updated_by_id") @db.Uuid
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student   Student      @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  section   Section      @relation(fields: [tenantId, sectionId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  subject   Subject      @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  book      SubjectBook? @relation(fields: [tenantId, subjectId, bookId], references: [tenantId, subjectId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User         @relation("LessonEvaluationUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, studentId, subjectId, evalDate], map: "lesson_evaluations_one_per_subject", where: raw("book_id IS NULL"))
+  @@unique([tenantId, studentId, bookId, evalDate], map: "lesson_evaluations_one_per_book", where: raw("book_id IS NOT NULL"))
+  @@index([tenantId, sectionId, subjectId, evalDate])
+  @@index([tenantId, studentId, evalDate])
+  @@map("lesson_evaluations")
 }

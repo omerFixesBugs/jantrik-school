@@ -1,3 +1,4 @@
+import { LESSON_MARK_LABELS } from '@jantrik/shared';
 import {
   Prisma,
   type AcademicYearCalendar,
@@ -894,7 +895,12 @@ async function upsertTemplates(owner: TransactionClient): Promise<void> {
     });
     const instituteTypeId = type.id;
 
-    for (const [key, [valueBn, valueEn]] of Object.entries(def.labels)) {
+    // The lesson evaluation words (build program item 2) are the same default for every type;
+    // a type's own label of the same key would win.
+    for (const [key, [valueBn, valueEn]] of Object.entries({
+      ...LESSON_MARK_LABELS,
+      ...def.labels,
+    })) {
       await owner.templateLabel.upsert({
         where: { instituteTypeId_key: { instituteTypeId, key } },
         create: { instituteTypeId, key, valueBn, valueEn },

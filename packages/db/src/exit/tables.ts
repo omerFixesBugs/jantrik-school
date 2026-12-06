@@ -319,6 +319,10 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // institute's own setup and setting.
   departments: institute,
   academic_year_settings: institute,
+  // ── Build program item 2 (daily lesson evaluation, docs/lesson-evaluation.md) ──
+  // A subject's books and the lesson marks given: the institute's own setup and records.
+  subject_books: institute,
+  lesson_evaluations: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,
