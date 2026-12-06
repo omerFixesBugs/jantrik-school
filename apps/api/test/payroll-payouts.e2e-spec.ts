@@ -472,7 +472,8 @@ describe('payroll payouts, advances and loans', () => {
     );
     expect(rec(emp.accountant!).map((l) => l.amountPaisa)).toEqual([250_000]);
     expect(rec(emp.admin!)).toEqual([]);
-    // A cash repayment meanwhile: the draft's recovery no longer fits; approval asks for a new look.
+    // A cash repayment meanwhile: the draft's recovery no longer fits. Approval computes the draft
+    // again (PB-35), finds the recovery moved and asks for a new look.
     const repay = (
       await accountant
         .post(`/payroll/advances/${adv.loan}/repayments`, {
@@ -485,7 +486,7 @@ describe('payroll payouts, advances and loans', () => {
     ).body as { id: string };
     adv.repayment = repay.id;
     expect((await owner.approve(runNow.id, 409)) as unknown as { code: string }).toMatchObject({
-      code: 'RECOVERY_CHANGED',
+      code: 'RUN_CHANGED',
     });
     runNow = (await accountant.post(`/payroll/runs/${runNow.id}/recompute`).expect(200)).body;
     expect(rec(emp.teacher!).map((l) => l.amountPaisa)).toEqual([500_000]);

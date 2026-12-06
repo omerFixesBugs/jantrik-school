@@ -4665,6 +4665,7 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
 - **PB-45. The payslip shows the shortfall:** a deduction the pay did not cover shows what was
   due and what was not deducted, and the payslip the month's total not deducted, on paper and in
   "my payslips".
+
 ### 4b: decided alone (7 Dec 2026), for the owner to confirm
 
 - **PB-15. References.** A bKash or Nagad TrxID is 8 to 20 letters and digits (typed with spaces
@@ -4694,9 +4695,10 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
 - **PB-22. Repayments** are cash, bank, bKash or Nagad (no cheque: a cheque is recorded as BANK
   when it clears), never more than what is left.
 - **PB-23. Recoveries** go on MONTHLY drafts only (a supplementary run pays what was missed, without
-  recovering); oldest advance first; approval is refused (409 `RECOVERY_CHANGED`) when an advance
-  changed since the draft was computed (repaid, voided, recovered on another payslip): the
-  preparer computes again.
+  recovering); oldest advance first; approval is refused when an advance changed since the draft
+  was computed (repaid, voided, recovered on another payslip): from review round 1 of #81 approval
+  computes the draft again and answers 409 `RUN_CHANGED` (PB-35), the check that each recovery
+  still fits its advance (409 `RECOVERY_CHANGED`) staying as a last guard.
 - **PB-24. The payout list** shows at most a year at once (422 `RANGE`), today by default.
 - **PB-25. Staff see their own advances and loans** on My payslips (amount, instalment, recovered,
   left, status), not the payouts' references or accounts.

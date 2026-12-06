@@ -1714,6 +1714,10 @@ FROM PUBLIC`.
     `payroll_number_counters_used` (counts ADVANCE numbers too).
   - Exit: the three tables INSTITUTE; audit entities `payroll_payout`, `payroll_advance`,
     `payroll_advance_repayment`: `MONEY_MARKS`. Tests: `packages/db/test/payroll-payouts-rls.test.ts`.
+- `20261207100310_payroll_review_lines` (4b after review round 1 of #81): the lines guard once
+  more, with both 4b's recovery rule and 4a's review exemption (a draft payslip of a person not
+  employed in its month goes with its manual lines, whoever computes), since 4b's `100300`,
+  applied after `100250`, had left the exemption out. No table, column or backfill.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 

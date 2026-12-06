@@ -18,7 +18,7 @@ from attendance (PY-22, later) and PY4 (provident fund, tax certificates, bonus 
 | Who               | May                                                                                                                                                                                                                                                                                                               |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OWNER             | everything: setup, employees and their payout accounts, structures, runs, **approval**, **payslip voids**; payouts and their voids, advances and loans and their voids                                                                                                                                            |
-| ADMIN             | setup, employees and payout accounts, structures, runs; approval only when the owner allows it (off by default; only the owner turns it on or off), never for a run holding their own payslip; no payslip voids; payouts and their voids, advances and loans and their voids (never their own)                                              |
+| ADMIN             | setup, employees and payout accounts, structures, runs; approval only when the owner allows it (off by default; only the owner turns it on or off), never for a run holding their own payslip; no payslip voids; payouts and their voids, advances and loans and their voids (never their own)                    |
 | ACCOUNTANT        | read everything; prepare runs (create, compute again, lines by hand with a reason, leave a person out, accept arrears, cancel a draft); the sheet and its CSV; record payouts (one or many), the bank advice and the bKash/Nagad lists, cash repayments of an advance; no setup, no approval, no void, no advance |
 | TEACHER, STAFF    | their own issued and void payslips and their own advances and loans only (`/me/payslips`)                                                                                                                                                                                                                         |
 | GUARDIAN, STUDENT | nothing (403)                                                                                                                                                                                                                                                                                                     |
@@ -201,8 +201,9 @@ or a gateway, and nothing is sent by SMS.
   never more than what is left, and like every deduction cut to what fits under the net (PY-21:
   what does not fit is the shortfall, listed and flagged, and is recovered later). The line counts
   once the payslip is issued; a voided payslip gives its recovery back. If an advance changed
-  between computing and approving (repaid, voided), approval is refused (409 `RECOVERY_CHANGED`):
-  compute the draft again.
+  between computing and approving (repaid, voided), approval, which computes the draft again, is
+  refused (409 `RUN_CHANGED`, PB-35) and the screen shows the draft computed again; each recovery
+  is still checked against its advance just before issuing (409 `RECOVERY_CHANGED`).
 - **Repaid in cash** (OWNER, ADMIN or ACCOUNTANT; cash, bank, bKash or Nagad, the same reference
   and day rules), never more than what is left (`REPAYMENT_TOO_MUCH`). A repayment is voided by the
   OWNER or an ADMIN with a reason.

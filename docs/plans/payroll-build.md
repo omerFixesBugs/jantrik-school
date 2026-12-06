@@ -389,6 +389,9 @@ ACCOUNTANT; "আমার বেতন স্লিপ" for a staff person when 
 
 ### Migration `20261207100300_payroll_payouts`
 
+(After review round 1 of #81, `20261207100310_payroll_review_lines` redefines the lines guard with
+this migration's recovery rule and 4a's review exemption for a leaver's draft payslip.)
+
 **`payroll_advances`**: `employee_id`; `kind` (`payroll_advance_kind`: ADVANCE, LOAN);
 `year`, `number` (`ADV-2026-0001`, the ADVANCE counter, `UNIQUE (tenant_id, year, number)`);
 `amount_paisa` (1 to ৳1 crore); `instalment_paisa` (1 to amount; an ADVANCE's instalment is its
