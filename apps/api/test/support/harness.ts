@@ -18,6 +18,10 @@ import { hash } from '@node-rs/argon2';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import request from 'supertest';
+import {
+  ACCOUNTS_POSTING_QUEUE,
+  POSTING_NIGHTLY_JOB,
+} from '../../src/accounts/accounts-posting.processor.js';
 import { AppModule } from '../../src/app.module.js';
 import { AttendanceModule } from '../../src/attendance/attendance.module.js';
 import { configureApp } from '../../src/app.setup.js';
@@ -111,6 +115,9 @@ export async function createHarness(
   await app.get<Queue>(getQueueToken(EXITS_QUEUE)).removeJobScheduler(EXIT_SWEEP_JOB);
   // Nor the log retention (tests call LogRetentionService.sweep).
   await app.get<Queue>(getQueueToken(RETENTION_QUEUE)).removeJobScheduler(RETENTION_JOB);
+  await app
+    .get<Queue>(getQueueToken(ACCOUNTS_POSTING_QUEUE))
+    .removeJobScheduler(POSTING_NIGHTLY_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,

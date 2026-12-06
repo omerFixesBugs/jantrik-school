@@ -37,7 +37,9 @@ export interface FeesSchool {
 /** An NCTB school with the FEES module, staff of every role and two guardians who log in. */
 export async function feesSchool(
   h: Harness,
-  opts: { modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'BOARDING' | 'DONATIONS')[] } = {},
+  opts: {
+    modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'BOARDING' | 'DONATIONS' | 'ACCOUNTS')[];
+  } = {},
 ): Promise<FeesSchool> {
   const tenantId = (await createTenant(h, { modules: opts.modules ?? ['FEES', 'ATTENDANCE'] })).id;
   const sharedPhone = randomPhone();

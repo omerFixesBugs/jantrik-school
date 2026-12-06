@@ -316,6 +316,9 @@ export interface VoucherView {
   createdAt: string;
   /** Posted from its source (3b): only the source reverses it. */
   posted: boolean;
+  /** 3b: the money event it posts (`fee-payment:<id>`, …), and the voucher it reverses. */
+  sourceKey: string | null;
+  reversesId: string | null;
   institute: { name: string };
   /** A retry of a request that already succeeded. */
   replayed?: boolean;

@@ -41,14 +41,13 @@ export type PostingStatus = (typeof POSTING_STATUSES)[number];
 
 /**
  * Why an event waits (HELD, tried again at every run): its day is on or before the lock date; a
- * fund's money would go below zero; a mapped account or fund is closed or of the wrong kind; its
- * original is held (a void waits for it); anything else.
+ * fund's money would go below zero; a mapped account or fund is closed or of the wrong kind;
+ * anything else (logged). A void of an event not yet posted skips both (SKIPPED, VOIDED).
  */
 export const HELD_REASONS = [
   'LOCKED',
   'FUND_BALANCE_LOW',
   'MAPPING',
-  'ORIGINAL_HELD',
   'ERROR',
 ] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];

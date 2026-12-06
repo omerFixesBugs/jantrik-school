@@ -1,4 +1,6 @@
+import { BullModule } from '@nestjs/bullmq';
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -15,6 +17,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import type { z } from 'zod';
 import {
   createAccountFundSchema,
   createAccountGroupSchema,
@@ -26,6 +29,7 @@ import {
   incomeExpenseQuerySchema,
   ledgerQuerySchema,
   openingBalancesSchema,
+  postingMapSchema,
   startBooksSchema,
   trialBalanceQuerySchema,
   updateAccountFundSchema,
@@ -41,12 +45,21 @@ import {
   type FundsReport,
   type IncomeExpenseReport,
   type LedgerReport,
+  type PostingMapsView,
+  type PostingRunView,
+  type PostingStatusView,
   type TrialBalanceReport,
   type VoucherView,
   type VouchersPage,
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
+import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
+import { DonationMoneyEventsModule } from '../donations/donation-money-events.js';
+import { FeeMoneyEventsModule } from '../fees/fee-money-events.js';
+import { AccountsPostingMaps } from './accounts-posting-maps.service.js';
+import { ACCOUNTS_POSTING_QUEUE, AccountsPostingProcessor } from './accounts-posting.processor.js';
+import { AccountsPostingService } from './accounts-posting.service.js';
 import { AccountsReportsService } from './accounts-reports.service.js';
 import { AccountsService } from './accounts.service.js';
 
@@ -68,6 +81,27 @@ class DayBookQueryDto extends zodDto(dayBookQuerySchema) {}
 class TrialBalanceQueryDto extends zodDto(trialBalanceQuerySchema) {}
 class IncomeExpenseQueryDto extends zodDto(incomeExpenseQuerySchema) {}
 class FundsReportQueryDto extends zodDto(fundsReportQuerySchema) {}
+type PostingMapBody = z.output<typeof postingMapSchema>;
+
+/** A posting map's body: a union by kind, so a pipe of its own (zodDto takes an object schema). */
+const postingMapBody: PipeTransform<unknown, PostingMapBody> = {
+  transform(value: unknown) {
+    const result = postingMapSchema.safeParse(value ?? {});
+    if (!result.success) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Validation failed',
+        errors: result.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+    return result.data;
+  },
+};
+
+/** A report first posts what waits (a short run: the request's transaction lasts 15 s). */
+const BEFORE_REPORT = { maxEvents: 100, budgetMs: 3_000 };
+/** "Post now". */
+const ON_DEMAND = { maxEvents: 500, budgetMs: 8_000 };
 
 /** A route id, checked and in lower case as the database returns it (donations' pattern). */
 const lowerCase: PipeTransform<string, string> = {
@@ -95,11 +129,36 @@ export class AccountsController {
   constructor(
     private readonly books: AccountsService,
     private readonly reports: AccountsReportsService,
+    private readonly posting: AccountsPostingService,
+    private readonly maps: AccountsPostingMaps,
+    private readonly context: RequestContext,
   ) {}
 
+  /** Post the fees' and donations' money that waits, briefly; never fails the report (3b). */
+  private async posted(): Promise<void> {
+    await this.posting.catchUp(this.context.requireTenantId(), BEFORE_REPORT);
+  }
+
   @Get('overview')
-  overview(): Promise<AccountsOverview> {
+  async overview(): Promise<AccountsOverview> {
+    await this.posted();
     return this.reports.overview();
+  }
+
+  @Get('postings')
+  postings(): Promise<PostingStatusView> {
+    return this.posting.status();
+  }
+
+  @Post('postings/sync')
+  @HttpCode(200)
+  sync(): Promise<PostingRunView> {
+    return this.posting.runView(this.context.requireTenantId(), ON_DEMAND);
+  }
+
+  @Get('postings/maps')
+  postingMaps(): Promise<PostingMapsView> {
+    return this.maps.view();
   }
 
   @Get('setup')
@@ -133,7 +192,8 @@ export class AccountsController {
   }
 
   @Get('reports/ledger')
-  ledger(@Query() q: LedgerQueryDto): Promise<LedgerReport> {
+  async ledger(@Query() q: LedgerQueryDto): Promise<LedgerReport> {
+    await this.posted();
     return this.reports.ledger(q);
   }
 
@@ -142,11 +202,13 @@ export class AccountsController {
     @Query() q: LedgerQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
+    await this.posted();
     return sendCsv(res, await this.reports.ledgerCsv(q, q.locale));
   }
 
   @Get('reports/day-book')
-  dayBook(@Query() q: DayBookQueryDto): Promise<DayBook> {
+  async dayBook(@Query() q: DayBookQueryDto): Promise<DayBook> {
+    await this.posted();
     return this.reports.dayBook(q.date);
   }
 
@@ -155,11 +217,13 @@ export class AccountsController {
     @Query() q: DayBookQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
+    await this.posted();
     return sendCsv(res, await this.reports.dayBookCsv(q.date, q.locale));
   }
 
   @Get('reports/trial-balance')
-  trialBalance(@Query() q: TrialBalanceQueryDto): Promise<TrialBalanceReport> {
+  async trialBalance(@Query() q: TrialBalanceQueryDto): Promise<TrialBalanceReport> {
+    await this.posted();
     return this.reports.trialBalance(q);
   }
 
@@ -168,11 +232,13 @@ export class AccountsController {
     @Query() q: TrialBalanceQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
+    await this.posted();
     return sendCsv(res, await this.reports.trialBalanceCsv(q, q.locale));
   }
 
   @Get('reports/income-expense')
-  incomeExpense(@Query() q: IncomeExpenseQueryDto): Promise<IncomeExpenseReport> {
+  async incomeExpense(@Query() q: IncomeExpenseQueryDto): Promise<IncomeExpenseReport> {
+    await this.posted();
     return this.reports.incomeExpense(q);
   }
 
@@ -181,11 +247,13 @@ export class AccountsController {
     @Query() q: IncomeExpenseQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
+    await this.posted();
     return sendCsv(res, await this.reports.incomeExpenseCsv(q, q.locale));
   }
 
   @Get('reports/funds')
-  fundsReport(@Query() q: FundsReportQueryDto): Promise<FundsReport> {
+  async fundsReport(@Query() q: FundsReportQueryDto): Promise<FundsReport> {
+    await this.posted();
     return this.reports.fundsReport(q);
   }
 
@@ -194,6 +262,7 @@ export class AccountsController {
     @Query() q: FundsReportQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
+    await this.posted();
     return sendCsv(res, await this.reports.fundsReportCsv(q, q.locale));
   }
 }
@@ -207,7 +276,10 @@ export class AccountsController {
 @RequireModule('ACCOUNTS')
 @Roles('OWNER', 'ADMIN')
 export class AccountsAdminController {
-  constructor(private readonly books: AccountsService) {}
+  constructor(
+    private readonly books: AccountsService,
+    private readonly maps: AccountsPostingMaps,
+  ) {}
 
   @Post('setup/start')
   start(@Body() dto: StartBooksDto): Promise<AccountsSetup> {
@@ -259,6 +331,11 @@ export class AccountsAdminController {
     return this.books.updateFund(id, dto);
   }
 
+  @Put('postings/maps')
+  putPostingMap(@Body(postingMapBody) dto: PostingMapBody): Promise<PostingMapsView> {
+    return this.maps.put(dto);
+  }
+
   @Put('opening')
   setOpening(@Body() dto: OpeningDto): Promise<VoucherView> {
     return this.books.setOpening(dto);
@@ -272,8 +349,20 @@ export class AccountsAdminController {
 }
 
 @Module({
+  // 3b: the fees' and the donations' money events (their own read-only modules) and posting's queue.
+  imports: [
+    BullModule.registerQueue({ name: ACCOUNTS_POSTING_QUEUE }),
+    FeeMoneyEventsModule,
+    DonationMoneyEventsModule,
+  ],
   controllers: [AccountsController, AccountsAdminController],
-  providers: [AccountsService, AccountsReportsService],
+  providers: [
+    AccountsService,
+    AccountsReportsService,
+    AccountsPostingMaps,
+    AccountsPostingService,
+    AccountsPostingProcessor,
+  ],
   exports: [AccountsService],
 })
 export class AccountsModule {}

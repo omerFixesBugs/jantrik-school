@@ -598,7 +598,7 @@ export class AccountsService {
   }
 
   /** The date rules: not after today, not before the books' start, after the lock date. */
-  private async checkDate(date: IsoDate, settings: AccountsSettingsView): Promise<void> {
+  async checkDate(date: IsoDate, settings: AccountsSettingsView): Promise<void> {
     const { today } = await this.today();
     if (date > today) throw apiError(422, 'FUTURE_DATE', 'A voucher is never dated after today');
     if (date < settings.booksStartDate) {
@@ -659,7 +659,8 @@ export class AccountsService {
       if (!fund.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
     }
     const changes = moneyChanges(v.lines, accounts);
-    if (v.purpose === 'FUND_TRANSFER') {
+    // A posted transfer's reversal (3b) takes back only what the transfer brought in.
+    if (v.purpose === 'FUND_TRANSFER' && !v.reversesId) {
       for (const [id, change] of changes) {
         if (change < 0 && funds.get(id)!.restricted) {
           throw apiError(409, 'FUND_RESTRICTED', 'Nothing is transferred out of a restricted fund');
@@ -976,6 +977,8 @@ export class AccountsService {
       createdBy: v.createdById ? staffRef(names, v.createdById) : null,
       createdAt: v.createdAt.toISOString(),
       posted: v.sourceKey !== null,
+      sourceKey: v.sourceKey,
+      reversesId: v.reversesId,
       institute: { name: tenant.name },
     }));
   }
