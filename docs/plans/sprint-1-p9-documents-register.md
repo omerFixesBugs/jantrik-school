@@ -300,6 +300,9 @@ FROM PUBLIC`, `GRANT EXECUTE … TO jantrik_app` (the ownership hand-over as P3b
   then `REVOKE CREATE`):
   - NULL unless `octet_length(p_code_hash) = 32`, a row has that hash, and its institute's status
     is `TRIAL`, `ACTIVE` or `SUSPENDED` (decision P9-H);
+    **P9-H was changed by the owner on 6 Dec 2026:** read-only (`ARCHIVED`) institutes' papers
+    verify too, and a deleted institute's never answer "revoked" (decisions-pending.md → Issued
+    papers during and after an exit; docs/documents.md → Public verification);
   - otherwise `{instituteName, kind, serialYear, serialNo, studentNameBn, studentNameEn,
 classLabelBn, classLabelEn, issuedOn, status}` and nothing else, `status` = `VALID` or
     `REVOKED` by the rule in "Which kinds are registered".
@@ -843,3 +846,8 @@ unless you change it.
 | P9-T | Creating `jantrik_verify` on existing installs | As P3-P: one documented command per existing Postgres; the migration refuses with a clear message until then                                                                                                                                           | —                                                                                         |
 | P9-U | The public page's language and indexing        | bn by default with an en switch; `noindex` and `no-referrer`; no session, no app shell                                                                                                                                                                 | Follow the browser's language                                                             |
 | P9-V | Today's admit card component                   | Replaced by the template renderer once the preset reproduces it (the e2e assertions kept)                                                                                                                                                              | Keep both, the template optional                                                          |
+
+**P9-H was changed by the owner on 6 Dec 2026** ("Issued papers must keep verifying while an
+institute is read-only … After the institute is fully gone, the public page should say neutrally
+that the institute no longer uses Jantrik and to contact it, never 'revoked'."): ARCHIVED no longer
+answers "not found". As built: decisions-pending.md → Issued papers during and after an exit.

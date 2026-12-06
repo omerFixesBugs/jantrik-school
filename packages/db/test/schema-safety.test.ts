@@ -1111,6 +1111,9 @@ describe('schema safety net', () => {
       ),
       'tenants:SELECT': cols('id', 'name', 'status'),
       'students:SELECT': cols('deleted_at', 'id', 'status', 'tenant_id'),
+      // The hashes the purge keeps of a deleted institute's papers (proposed, decisions-pending
+      // VX-c).
+      'exit_document_codes:SELECT': cols('code_hash', 'institute_id'),
       // The validity rule, and its own function (an owner's entry in its ACL).
       'function:EXECUTE': ['document_validity', 'document_verify'],
     });
@@ -1129,7 +1132,7 @@ describe('schema safety net', () => {
   // Review of #56, 6: the snapshot above pins direct grants only. What the role can actually do,
   // through PUBLIC or any role it is a member of, is swept here as for jantrik_login_app: a member
   // of no role, owns no relation (only its function), writes nothing, reads only those columns of
-  // those three tables, and runs no function but its own and the validity rule (those PUBLIC may
+  // those four tables, and runs no function but its own and the validity rule (those PUBLIC may
   // run aside).
   it("jantrik_verify is a member of no role and its effective privileges are only the plan's", async () => {
     const [role] = await app.$queryRaw<{ roles: string[]; owned: bigint; functions: bigint }[]>`
@@ -1173,6 +1176,7 @@ describe('schema safety net', () => {
           'tenant_id',
           'verify_code_hash',
         ].map((c) => `issued_documents.${c}`),
+        ...['code_hash', 'institute_id'].map((c) => `exit_document_codes.${c}`),
         ...['deleted_at', 'id', 'status', 'tenant_id'].map((c) => `students.${c}`),
         ...['id', 'name', 'status'].map((c) => `tenants.${c}`),
       ].sort(),

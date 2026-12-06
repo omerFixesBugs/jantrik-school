@@ -178,8 +178,11 @@ export interface IdCardElsewhere {
 /** The images a snapshot names, for the unchanged check. */
 export type SnapshotImageRefs = Record<keyof SnapshotImages, DocumentImageRef | null>;
 
-/** GET /public/verify/:code (S32): exactly these fields, nothing else. */
-export interface PublicVerification {
+/**
+ * GET /public/verify/:code for a paper of an institute that uses Jantrik, read-only ones included
+ * (S32): exactly these fields, nothing else.
+ */
+export interface PublicDocumentVerification {
   institute: { name: string };
   kind: RegisteredDocumentKind;
   serial: string;
@@ -188,3 +191,17 @@ export interface PublicVerification {
   issuedOn: IsoDate;
   status: PublicDocumentStatus;
 }
+
+/**
+ * GET /public/verify/:code for a paper of an institute that has left Jantrik (deleted): never
+ * "revoked" (the owner's request of 6 Dec 2026); only that it left and its registered name
+ * (proposed, decisions-pending VX-b). Jantrik can no longer check the paper, so nothing of it is
+ * answered.
+ */
+export interface PublicInstituteLeftVerification {
+  status: 'INSTITUTE_LEFT';
+  institute: { name: string };
+}
+
+/** GET /public/verify/:code (200): a paper's answer, or that its institute left (by `status`). */
+export type PublicVerification = PublicDocumentVerification | PublicInstituteLeftVerification;

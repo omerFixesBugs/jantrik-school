@@ -17,8 +17,8 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { RateLimiter } from '../../redis/rate-limiter.service.js';
 import { DocumentCodes } from '../document-codes.js';
 
-/** What document_verify answers (the S32 fields, the serial in parts). */
-interface VerifyRow {
+/** What document_verify answers for a paper (the S32 fields, the serial in parts). */
+interface DocumentRow {
   instituteName: string;
   kind: RegisteredDocumentKind;
   serialYear: number;
@@ -30,6 +30,14 @@ interface VerifyRow {
   issuedOn: IsoDate;
   status: PublicDocumentStatus;
 }
+
+/** What it answers for a paper of a deleted institute (6 Dec 2026): that it left, and its name. */
+interface InstituteLeftRow {
+  instituteName: string;
+  status: 'INSTITUTE_LEFT';
+}
+
+type VerifyRow = DocumentRow | InstituteLeftRow;
 
 /**
  * Lookups at once in one API process (review of #56, 9): each holds a transaction on the API's
@@ -48,6 +56,9 @@ const notFound = () => apiError(404, 'DOCUMENT_NOT_FOUND', 'No document has this
  * document_verify (owner jantrik_verify) in a transaction with no institute and no person. A
  * found document never spends the not-found budget and is answered even once it is spent; no
  * budget is shared between addresses (decision P9-Q, changed after the review of #56). The code is never logged; an error logs its hash's first 8 hex characters.
+ * A read-only institute's papers answer as any other's, and a deleted institute's never as
+ * "revoked" (the owner's request of 6 Dec 2026, P9-H changed): only that it left Jantrik and its
+ * registered name (proposed, decisions-pending VX-b).
  * Nothing in this folder imports Db, TenantJobRunner or AuditService (no-tenant-access.spec.ts).
  */
 @Injectable()
@@ -108,6 +119,11 @@ export class DocumentVerifyService {
       this.lookups--;
     }
     if (row === null) return miss();
+    // An institute that left Jantrik (deleted): only that and its registered name, never a
+    // paper's fields or "revoked". A found code, so the not-found budget is not spent.
+    if (row.status === 'INSTITUTE_LEFT') {
+      return { status: 'INSTITUTE_LEFT', institute: { name: row.instituteName } };
+    }
     return {
       institute: { name: row.instituteName },
       kind: row.kind,

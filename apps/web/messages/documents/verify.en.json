@@ -13,6 +13,8 @@
     "revokedNote": "This document was cancelled or is no longer valid. Ask the institute.",
     "notFound": "No document has this code",
     "notFoundNote": "Check the code, or ask the institute that issued the paper.",
+    "left": "This institute no longer uses Jantrik",
+    "leftNote": "Jantrik can no longer check this paper. To confirm it, contact the institute directly.",
     "limited": "Too many checks from this connection. Try again later.",
     "network": "Could not reach the server. Check the connection and try again.",
     "retry": "Try again",
