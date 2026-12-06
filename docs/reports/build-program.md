@@ -137,7 +137,8 @@ One entry per item, added when the item is done.
   and PY-27 superseded.
 - **PRs:** [#81](https://github.com/omerFixesBugs/jantrik-school/pull/81) (4a, Tier C, draft,
   stacked on #80); [#82](https://github.com/omerFixesBugs/jantrik-school/pull/82) (4b, Tier C,
-  draft, stacked on #81); 4c (Tier C, draft, stacked on #82).
+  draft, stacked on #81); [#84](https://github.com/omerFixesBugs/jantrik-school/pull/84) (4c, Tier
+  C, draft, stacked on #82).
 - **Waits for the owner:** decisions PB-1 to PB-34 ([decisions-pending.md](../decisions-pending.md)),
   above all the usual components' amounts (PB-2), the institute's name as the payslip header
   (PB-6), the numbers' year (PB-8), who voids payouts (PB-17) and a bank's own advice format
