@@ -5611,15 +5611,15 @@ model AccountFund {
 /// The next voucher number per institute, type and calendar year (gap-free: moved in the
 /// voucher's own transaction, one step at a time).
 model VoucherCounter {
-  id         String      @id @default(uuid(7)) @db.Uuid
-  tenantId   String      @map("tenant_id") @db.Uuid
+  id         String               @id @default(uuid(7)) @db.Uuid
+  tenantId   String               @map("tenant_id") @db.Uuid
   type       VoucherType
   year       Int
-  nextValue  Int         @map("next_value")
+  nextValue  Int                  @map("next_value")
   /// The top-level transaction that last moved it (set by its trigger).
   issuedXact Unsupported("xid8")? @map("issued_xact")
-  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
@@ -5631,31 +5631,31 @@ model VoucherCounter {
 /// A voucher: lines whose debits equal their credits in every fund. Never edited or deleted:
 /// voided once, with a reason (a posted one only reversed by its source, 3b).
 model Voucher {
-  id              String         @id @default(uuid(7)) @db.Uuid
-  tenantId        String         @map("tenant_id") @db.Uuid
+  id              String               @id @default(uuid(7)) @db.Uuid
+  tenantId        String               @map("tenant_id") @db.Uuid
   type            VoucherType
-  purpose         VoucherPurpose @default(ORDINARY)
+  purpose         VoucherPurpose       @default(ORDINARY)
   /// Calendar year of the voucher's date; numbers restart every year, per type.
   year            Int
   number          Int
-  voucherDate     DateTime       @map("voucher_date") @db.Date
+  voucherDate     DateTime             @map("voucher_date") @db.Date
   narration       String
   /// The client's id for this attempt: a retried request returns the same voucher.
-  clientRequestId String         @map("client_request_id") @db.Uuid
+  clientRequestId String               @map("client_request_id") @db.Uuid
   /// NULL only for a voucher posted from fees or donations (3b).
-  createdById     String?        @map("created_by_id") @db.Uuid
+  createdById     String?              @map("created_by_id") @db.Uuid
   /// The transaction that created it (set by its trigger): lines only join it there.
   createdXact     Unsupported("xid8")? @map("created_xact")
   /// 3b: the source event it posts (e.g. fee-payment:<id>); NULL for a voucher entered by hand.
-  sourceKey       String?        @map("source_key")
+  sourceKey       String?              @map("source_key")
   /// 3b: the posted voucher a source void reverses.
-  reversesId      String?        @map("reverses_id") @db.Uuid
-  status          VoucherStatus  @default(ACTIVE)
-  voidedAt        DateTime?      @map("voided_at") @db.Timestamptz(3)
-  voidedById      String?        @map("voided_by_id") @db.Uuid
-  voidReason      String?        @map("void_reason")
-  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  reversesId      String?              @map("reverses_id") @db.Uuid
+  status          VoucherStatus        @default(ACTIVE)
+  voidedAt        DateTime?            @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?              @map("voided_by_id") @db.Uuid
+  voidReason      String?              @map("void_reason")
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   createdBy  User?         @relation("VoucherCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
