@@ -5555,21 +5555,24 @@ model AccountGroup {
 
 /// One account of the chart (a ledger head). Deactivated once used, deleted only while unused.
 model Account {
-  id        String       @id @default(uuid(7)) @db.Uuid
-  tenantId  String       @map("tenant_id") @db.Uuid
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @map("tenant_id") @db.Uuid
   /// ASCII code, unique in the institute (e.g. 1001); the chart is listed by code.
-  code      String
-  nameBn    String       @map("name_bn")
-  nameEn    String?      @map("name_en")
-  kind      AccountKind
-  groupId   String?      @map("group_id") @db.Uuid
+  code           String
+  nameBn         String       @map("name_bn")
+  nameEn         String?      @map("name_en")
+  kind           AccountKind
+  groupId        String?      @map("group_id") @db.Uuid
   /// CASH or BANK: an ASSET whose lines make the cash or the bank book. Never changes.
-  book      AccountBook?
+  book           AccountBook?
   /// The accounts the code needs (CASH, OPENING_BALANCE, FUND_TRANSFERS, FEE_INCOME, …). Never changes.
-  systemKey String?      @map("system_key")
-  isActive  Boolean      @default(true) @map("is_active")
-  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  systemKey      String?      @map("system_key")
+  isActive       Boolean      @default(true) @map("is_active")
+  /// A BANK account allowed below zero (an overdraft; the owner or an admin, audited). Every other
+  /// cash or bank account is never below zero on any day (AC-27).
+  allowOverdraft Boolean      @default(false) @map("allow_overdraft")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// Composite with the kind: an account's group is of its own kind.

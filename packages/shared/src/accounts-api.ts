@@ -101,6 +101,11 @@ export interface AccountView extends AccountRef {
   groupId: string | null;
   systemKey: string | null;
   isActive: boolean;
+  /**
+   * A bank account allowed below zero (an overdraft). Every other cash or bank account is never
+   * below zero on any day (AC-27).
+   */
+  allowOverdraft: boolean;
   /** Whether a voucher line uses it (then it is deactivated, never deleted). */
   used: boolean;
 }
@@ -182,13 +187,17 @@ export const createAccountSchema = z
   });
 export type CreateAccountInput = z.input<typeof createAccountSchema>;
 
-/** PATCH /accounts/chart/:id: the kind, the book and a system key never change. */
+/**
+ * PATCH /accounts/chart/:id: the kind, the book and a system key never change. `allowOverdraft`
+ * only on a bank account (AC-27).
+ */
 export const updateAccountSchema = z.object({
   code: accountCodeSchema.optional(),
   nameBn: name(80).optional(),
   nameEn: optionalName(80),
   groupId: uuidSchema.nullable().optional(),
   isActive: z.boolean().optional(),
+  allowOverdraft: z.boolean().optional(),
 });
 
 export const createAccountFundSchema = z.object({

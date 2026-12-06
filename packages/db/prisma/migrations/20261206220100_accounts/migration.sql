@@ -56,6 +56,7 @@ CREATE TABLE "accounts" (
     "book" "account_book",
     "system_key" TEXT,
     "is_active" BOOLEAN NOT NULL DEFAULT true,
+    "allow_overdraft" BOOLEAN NOT NULL DEFAULT false,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -262,8 +263,10 @@ ALTER TABLE "voucher_lines" ADD CONSTRAINT "voucher_lines_tenant_id_fund_id_fkey
 -- Money rules as fees and donations: integer paisa, gap-free numbers from a counter in the same
 -- transaction, void instead of edit or delete, audit (the API). What the database enforces itself
 -- (review focus): a voucher's debits equal its credits in every fund, the type's rule, no fund
--- below zero (also by a void), the lock date and the books' start, lines only with their voucher,
--- a void once and never of a posted voucher. Every CHECK tests nullable columns with IS [NOT] NULL
+-- and no cash or bank account below zero on any day (also by a void; a bank account may be allowed
+-- an overdraft), the lock date and the books' start, lines only with their voucher, a void once and
+-- never of a posted voucher. Edited in place in review rounds 1 and 2 of #78 (not on main yet): a
+-- database that applied an earlier version is made again. Every CHECK tests nullable columns with IS [NOT] NULL
 -- first (a NULL CHECK passes). Names and texts use the donations' text rules (donation_name_ok,
 -- donation_text_ok: nothing hidden, something visible), which jantrik_app may already run.
 
@@ -314,13 +317,14 @@ CREATE POLICY tenant_isolation ON voucher_lines
 -- Settings, funds, counters and money: no DELETE (history; a counter would reuse numbers). An
 -- unused group or account may be deleted (the keys refuse a used one; a system account never:
 -- trigger). An account's kind, book and system key, a group's kind and a fund's "general" never
--- change (no grant). Vouchers change only by a void; lines are append-only.
+-- change (no grant). Vouchers change only by a void; lines are append-only. Whether a bank account
+-- may be overdrawn is the owner's or an admin's (the API; audited).
 GRANT SELECT, INSERT ON accounts_settings TO jantrik_app;
 GRANT UPDATE (books_start_date, lock_date, updated_by_id, updated_at) ON accounts_settings TO jantrik_app;
 GRANT SELECT, INSERT, DELETE ON account_groups TO jantrik_app;
 GRANT UPDATE (name_bn, name_en, sort_order, updated_at) ON account_groups TO jantrik_app;
 GRANT SELECT, INSERT, DELETE ON accounts TO jantrik_app;
-GRANT UPDATE (code, name_bn, name_en, group_id, is_active, updated_at) ON accounts TO jantrik_app;
+GRANT UPDATE (code, name_bn, name_en, group_id, is_active, allow_overdraft, updated_at) ON accounts TO jantrik_app;
 GRANT SELECT, INSERT ON account_funds TO jantrik_app;
 GRANT UPDATE (name_bn, name_en, restricted, is_active, sort_order, updated_at) ON account_funds TO jantrik_app;
 GRANT SELECT, INSERT ON voucher_counters TO jantrik_app;
@@ -346,6 +350,8 @@ ALTER TABLE accounts
     donation_name_ok(name_bn, 80) AND (name_en IS NULL OR donation_name_ok(name_en, 80))),
   -- Only an asset is a cash or bank account (its lines make the cash or the bank book).
   ADD CONSTRAINT accounts_book_asset CHECK (book IS NULL OR kind = 'ASSET'),
+  -- Only a bank account may be allowed below zero (an overdraft): cash in hand never is (AC-27).
+  ADD CONSTRAINT accounts_overdraft_bank CHECK (NOT allow_overdraft OR book = 'BANK'),
   ADD CONSTRAINT accounts_system_key CHECK (system_key IS NULL OR system_key ~ '^[A-Z][A-Z_]{1,39}$');
 
 ALTER TABLE account_funds
@@ -434,8 +440,8 @@ $$;
 REVOKE ALL ON FUNCTION account_fund_low(uuid, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION account_fund_low(uuid, date) TO jantrik_app;
 
--- An account's balance (all funds, live vouchers, debits less credits): a cash or bank account
--- closes only at 0.
+-- An account's balance (all funds, live vouchers, debits less credits): an asset, liability or
+-- equity account closes only at 0.
 CREATE FUNCTION account_balance(p_account uuid) RETURNS bigint
   LANGUAGE sql STABLE
   SET search_path = pg_catalog, public, pg_temp
@@ -448,9 +454,10 @@ $$;
 REVOKE ALL ON FUNCTION account_balance(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION account_balance(uuid) TO jantrik_app;
 
--- A cash account's lowest balance (all funds) at the end of any day from p_from on: cash in hand
--- is never below zero (review round 1). A bank account may be overdrawn (AC-27).
-CREATE FUNCTION account_cash_low(p_account uuid, p_from date)
+-- A cash or bank account's lowest balance (all funds) at the end of any day from p_from on: no book
+-- is below zero on any day (review rounds 1 and 2), unless it is a bank account allowed an
+-- overdraft (AC-27).
+CREATE FUNCTION account_book_low(p_account uuid, p_from date)
   RETURNS TABLE (low_day date, low_money bigint)
   LANGUAGE sql STABLE
   SET search_path = pg_catalog, public, pg_temp
@@ -475,8 +482,8 @@ AS $$
   ORDER BY d.money, d.day
   LIMIT 1
 $$;
-REVOKE ALL ON FUNCTION account_cash_low(uuid, date) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION account_cash_low(uuid, date) TO jantrik_app;
+REVOKE ALL ON FUNCTION account_book_low(uuid, date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION account_book_low(uuid, date) TO jantrik_app;
 
 -- ───────────────────────────── Triggers ─────────────────────────────
 -- Plain (invoker) plpgsql with a pinned search_path: RLS applies inside them. No context call, so
@@ -678,15 +685,22 @@ CREATE TRIGGER voucher_lines_insert_guard
   FOR EACH ROW EXECUTE FUNCTION voucher_lines_insert_guard();
 
 -- At commit, for each voucher written (a new voucher, each of its lines, or a void): the voucher's
--- shape, then no fund and no cash account below zero on any day. Deferred, so every line is in;
--- it also fires for every line (review round 1: a line added after `SET CONSTRAINTS ALL
--- IMMEDIATE` ran the check is checked again; lines are never updated or deleted). The shape is
--- checked for a new voucher or line, not for a void. Money is checked where this write lowers it
--- (a new voucher that takes money out, a void of one that brought money in): the fund rows, then
--- the cash accounts' rows, written in id order (`updated_at = updated_at`: the API takes the same
--- locks first, so two vouchers of one fund queue here and the second reads the first's lines; a
--- write, so REPEATABLE READ fails to serialize instead of reading an old balance, as donations),
--- then the lowest balance on any day from the voucher's date on must be zero or more.
+-- shape, then no fund and no cash or bank account below zero on any day. Deferred, so every line
+-- is in; it also fires for every line (review round 1: a line added after `SET CONSTRAINTS ALL
+-- IMMEDIATE` ran the check is checked again; lines are never updated or deleted).
+-- The shape is checked for a new voucher and each line, not for a void; it includes lines numbered
+-- 1, 2, … without a gap (line_no is unique per voucher and at least 1, so max = count means exactly
+-- that), so a line added later is always the voucher's last.
+-- The money (review round 2: each check reads a fund's or an account's whole history, so once per
+-- voucher, not once per line) is checked by a void's fire and by the fire of the voucher's last
+-- line, which runs after every line is in (a later line is the last again, and its own fire
+-- checks again). Where this write lowers it (a new voucher that takes money out, a void of one
+-- that brought money in): the fund rows, then the rows of the cash and bank accounts not allowed
+-- an overdraft, written in id order (`updated_at = updated_at`: the API takes the same locks first,
+-- so two vouchers of one fund queue here and the second reads the first's lines; a write, so
+-- REPEATABLE READ fails to serialize instead of reading an old balance, as donations), then the
+-- lowest balance on any day from the voucher's date on must be zero or more. An account's
+-- overdraft flag cannot change meanwhile: its lines' guard and the void's hold its row FOR SHARE.
 CREATE FUNCTION vouchers_check() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
@@ -696,7 +710,9 @@ DECLARE
   r public.vouchers%ROWTYPE;
   v_id uuid;
   v_shape boolean;
+  v_money boolean;
   v_lines integer;
+  v_last integer;
   v_book_debit boolean;
   v_book_credit boolean;
   v_other_debit boolean;
@@ -708,9 +724,11 @@ BEGIN
   IF TG_TABLE_NAME = 'voucher_lines' THEN
     v_id := NEW.voucher_id;
     v_shape := true;
+    v_money := NULL; -- the last line's fire only (below)
   ELSE
     v_id := NEW.id;
     v_shape := TG_OP = 'INSERT';
+    v_money := TG_OP = 'UPDATE'; -- a void; a new voucher's money waits for its last line's fire
   END IF;
   SELECT * INTO v FROM public.vouchers WHERE tenant_id = NEW.tenant_id AND id = v_id;
   IF NOT FOUND THEN
@@ -719,18 +737,25 @@ BEGIN
   END IF;
 
   IF v_shape THEN
-    SELECT count(*),
+    SELECT count(*), max(l.line_no),
            coalesce(bool_or(a.book IS NOT NULL AND l.side = 'DEBIT'), false),
            coalesce(bool_or(a.book IS NOT NULL AND l.side = 'CREDIT'), false),
            coalesce(bool_or(a.book IS NULL AND l.side = 'DEBIT'), false),
            coalesce(bool_or(a.book IS NULL AND l.side = 'CREDIT'), false)
-      INTO v_lines, v_book_debit, v_book_credit, v_other_debit, v_other_credit
+      INTO v_lines, v_last, v_book_debit, v_book_credit, v_other_debit, v_other_credit
     FROM public.voucher_lines l
     JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
     WHERE l.tenant_id = v.tenant_id AND l.voucher_id = v.id;
     IF v_lines < 2 THEN
       RAISE EXCEPTION 'VOUCHER_LINES: a voucher has at least two lines'
         USING ERRCODE = 'check_violation';
+    END IF;
+    IF v_last <> v_lines THEN
+      RAISE EXCEPTION 'VOUCHER_LINE_NUMBERS: a voucher''s lines are numbered 1, 2, … without a gap'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    IF v_money IS NULL THEN
+      v_money := NEW.line_no = v_last;
     END IF;
     -- Every fund balances on its own (so the voucher does in total).
     SELECT l.fund_id INTO v_bad_fund
@@ -824,6 +849,10 @@ BEGIN
     END IF;
   END IF;
 
+  IF NOT v_money THEN
+    RETURN NULL;
+  END IF;
+
   -- No fund below zero on any day from the voucher's date: the funds whose money this write
   -- lowers (a live voucher's net cash and bank movement below zero; a void's above zero).
   FOR v_row IN
@@ -846,13 +875,14 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- No cash in hand below zero on any day from the voucher's date (all funds): the cash accounts
-  -- this write lowers, after the funds. A bank account may be overdrawn (AC-27).
+  -- No cash or bank account below zero on any day from the voucher's date (all funds): the ones
+  -- this write lowers, after the funds, except a bank account allowed an overdraft (AC-27).
   FOR v_row IN
     SELECT l.account_id, a.name_bn
     FROM public.voucher_lines l
     JOIN public.accounts a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
-    WHERE l.tenant_id = v.tenant_id AND l.voucher_id = v.id AND a.book = 'CASH'
+    WHERE l.tenant_id = v.tenant_id AND l.voucher_id = v.id
+      AND a.book IS NOT NULL AND NOT a.allow_overdraft
     GROUP BY l.account_id, a.name_bn
     HAVING (CASE WHEN v.status = 'ACTIVE' THEN 1 ELSE -1 END)
            * sum(CASE l.side WHEN 'DEBIT' THEN l.amount_paisa::bigint ELSE -l.amount_paisa::bigint END) < 0
@@ -860,9 +890,9 @@ BEGIN
   LOOP
     UPDATE public.accounts SET updated_at = updated_at
     WHERE tenant_id = v.tenant_id AND id = v_row.account_id;
-    SELECT * INTO v_low FROM public.account_cash_low(v_row.account_id, v.voucher_date);
+    SELECT * INTO v_low FROM public.account_book_low(v_row.account_id, v.voucher_date);
     IF v_low.low_money < 0 THEN
-      RAISE EXCEPTION 'ACCOUNT_CASH_BELOW_ZERO: cash account "%" (%) would be at % paisa on %', v_row.name_bn, v_row.account_id, v_low.low_money, v_low.low_day
+      RAISE EXCEPTION 'ACCOUNT_BOOK_BELOW_ZERO: account "%" (%) would be at % paisa on %', v_row.name_bn, v_row.account_id, v_low.low_money, v_low.low_day
         USING ERRCODE = 'check_violation';
     END IF;
   END LOOP;
@@ -914,8 +944,11 @@ CREATE TRIGGER account_funds_guard
   FOR EACH ROW EXECUTE FUNCTION account_funds_guard();
 
 -- An account's kind, book and system key never change; a system account (the code needs it) is
--- never deleted; a cash or bank account closes only at a balance of 0 (review round 1: the overview
--- lists open accounts only, so a closed one with money would strand it); for every role.
+-- never deleted; an asset, liability or equity account closes only at a balance of 0 (review
+-- rounds 1 and 2: a closed account's vouchers are not voided and the overview lists open accounts
+-- only, so a closed one with a balance would strand it; income and expense close with theirs);
+-- an overdraft is taken back only while the account is at zero or more on every day; for every
+-- role.
 CREATE FUNCTION accounts_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
@@ -934,9 +967,14 @@ BEGIN
     RAISE EXCEPTION 'ACCOUNT_FIXED: an account''s kind, book and system key never change'
       USING ERRCODE = 'check_violation';
   END IF;
-  IF OLD.is_active AND NOT NEW.is_active AND OLD.book IS NOT NULL
+  IF OLD.is_active AND NOT NEW.is_active AND OLD.kind IN ('ASSET', 'LIABILITY', 'EQUITY')
      AND public.account_balance(OLD.id) <> 0 THEN
-    RAISE EXCEPTION 'ACCOUNT_NOT_EMPTY: a cash or bank account closes only when its balance is 0'
+    RAISE EXCEPTION 'ACCOUNT_NOT_EMPTY: an asset, liability or equity account closes only when its balance is 0'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF OLD.allow_overdraft AND NOT NEW.allow_overdraft
+     AND (SELECT b.low_money FROM public.account_book_low(OLD.id, '-infinity'::date) b) < 0 THEN
+    RAISE EXCEPTION 'ACCOUNT_OVERDRAWN: the overdraft is taken back only while the account is at zero or more on every day'
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;

@@ -303,6 +303,14 @@ describe('accounts: the rules on every day and every write', () => {
     const s = await accountsInstitute(app);
     const { CASH, FEE_INCOME, FOOD } = s.acc as Record<string, string>;
     // Review round 2 of #78: the money is checked once per voucher, by its last line's check.
+    // Two balanced lines in one statement (the constraints are immediate after SET CONSTRAINTS).
+    const pair = (tx: TenantTx, id: string, no: number, amount: number) => tx.$executeRaw`
+      INSERT INTO voucher_lines (id, tenant_id, voucher_id, line_no, account_id, fund_id, side,
+                                 amount_paisa, updated_at)
+      VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${id}::uuid, ${no}, ${FOOD}::uuid,
+              ${s.general}::uuid, 'DEBIT', ${amount}, now()),
+             (gen_random_uuid(), ${s.tenantId}::uuid, ${id}::uuid, ${no + 1}, ${CASH}::uuid,
+              ${s.general}::uuid, 'CREDIT', ${amount}, now())`;
     await run(s, (tx) => receipt(tx, s, s.general, 4_900));
     const many = (each: number) => [
       ...Array.from({ length: 49 }, () => dr(FOOD!, s.general, each)),
@@ -333,8 +341,7 @@ describe('accounts: the rules on every day and every write', () => {
           cr(CASH!, s.general, 100),
         ]);
         await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
-        await line(tx, s, id, 3, FOOD!, s.general, 'DEBIT', 5_000);
-        await line(tx, s, id, 4, CASH!, s.general, 'CREDIT', 5_000);
+        await pair(tx, id, 3, 5_000);
       }),
     ).rejects.toThrow(/ACCOUNT_FUND_BALANCE_LOW/);
     // …and numbered after the others.
@@ -345,8 +352,7 @@ describe('accounts: the rules on every day and every write', () => {
           cr(CASH!, s.general, 100),
         ]);
         await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
-        await line(tx, s, id, 7, FOOD!, s.general, 'DEBIT', 50);
-        await line(tx, s, id, 8, CASH!, s.general, 'CREDIT', 50);
+        await pair(tx, id, 7, 50);
       }),
     ).rejects.toThrow(/VOUCHER_LINE_NUMBERS/);
     // A void is still checked: the receipt's void would take the fund below zero after a payment.
