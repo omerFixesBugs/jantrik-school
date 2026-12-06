@@ -33,7 +33,7 @@ ways only:
 | SG-1 | Region                                       | **Singapore** (`ap-southeast-1`): same price as Mumbai, twice the data transfer, and Bangladesh's international links mostly go through Singapore | Mumbai (`ap-south-1`) if the latency test in Step 2 shows it clearly faster         |
 | SG-2 | Plan C (the API under `app.<domain>/api`)    | **Build it first** in a Tier C PR (Step 0), then deploy staging from it. Staging is where plan C gets proven                                      | Start staging on today's `api.` host, and switch later (a second DNS and env round) |
 | SG-3 | SSLCommerz's return and notification address | **Under the app's origin** (`https://app.<domain>/api`). One origin, no `api.` host at all                                                        | Keep an `api.` host only for SSLCommerz and the health check                        |
-| SG-4 | The gate                                     | **Caddy basic auth** (one shared user name and password for testers), typed once per browser at `/__gate`, then a gate cookie (Step 7; PCB-19)    | An address allow-list in the Lightsail firewall (breaks on mobile data)             |
+| SG-4 | The gate                                     | **Caddy basic auth** (one shared user name and password for testers), typed once per browser at `/__gate/`, then a gate cookie (Step 7; PCB-19)   | An address allow-list in the Lightsail firewall (breaks on mobile data)             |
 | SG-5 | Off-site backups                             | **An S3 bucket in the other region, with a key that can only add files**, encrypted with `age` before upload                                      | A Lightsail bucket ($1 a month; its key can also delete)                            |
 | SG-6 | Names                                        | `app.staging.<domain>`, `platform.staging.<domain>`, `device.staging.<domain>`                                                                    | A separate domain for staging                                                       |
 
@@ -220,12 +220,14 @@ superuser or a login that bypasses RLS (deploy.md § 6).
 
 ## Step 7. The gate (SG-4)
 
-The gate lives only on the staging server, in two files that are not in the repository.
+The gate lives only on the staging server, in three files that are not in the repository: the
+gate itself, the staging Caddyfile built from `deploy/Caddyfile`, and a compose override.
 Production never has it.
 
-**How it works.** A tester opens `/__gate` once per browser and host (any other page sends them
+**How it works.** A tester opens `/__gate/` once per browser and host (any other page sends them
 there), types the shared user name and password, and gets a cookie, `jantrik_gate`, for 30 days.
-Without that cookie every request goes to `/__gate`, except the paths outside services must reach.
+Without that cookie every request goes to `/__gate/`, except the paths outside services must
+reach.
 
 **Why a cookie, not a password prompt on every request** (decided alone in the plan C build, 7 Dec
 2026, for the owner to confirm: decisions-pending.md → PCB-19). The app's own API calls carry
@@ -239,39 +241,50 @@ anyone could reach `/api/auth/login` with the public demo password by sending a 
 `Domain`), so `app.staging.` and `platform.staging.` each have their own and a tester passes the
 gate once on each; `SameSite=Lax`, not `Strict`. A link to staging opened from a chat or an email,
 and SSLCommerz sending the payer back, are navigations from another site, which carry no `Strict`
-cookie: the gate would send the tester to `/__gate`, which sets the cookie and sends them back,
+cookie: the gate would send the tester to `/__gate/`, which sets the cookie and sends them back,
 again without it, round and round. A `Lax` cookie rides on such top-level navigations and on
 nothing else from other sites. The gate keeps strangers out; it is not a CSRF defence, and the
 app's own session cookies stay `Strict`.
 
-1. Make the password's hash. Caddy asks for the password at a prompt, so it never lands in the
-   shell history: `docker run --rm -it caddy:2-alpine caddy hash-password`. Make the cookie's
-   value: `openssl rand -hex 32` (hex: it goes into a pattern below).
-2. Put a **staging copy of the Caddyfile** outside the checkout, so `git` never sees it and a
-   `git clean` never deletes it: `/srv/jantrik-staging/Caddyfile`, `chmod 600`. It is
-   `deploy/Caddyfile` plus this snippet before `(common)`, and `import gate` after
-   `import common` in both sites:
+1. **The password, its hash and the cookie's value.** The password: `openssl rand -base64 18`
+   (24 random characters), straight into the password manager, never a word or a phrase: nothing
+   limits guesses at `/__gate/` (Caddy's basic auth has no rate limit; each guess costs one
+   bcrypt check). Its hash: `docker run --rm -it caddy:2-alpine caddy hash-password` (it asks for
+   the password at a prompt, so it never lands in the shell history). The cookie's value:
+   `openssl rand -hex 32` (hex: it goes into a pattern below).
+2. **The gate's file**, root's only, outside the checkout (so `git` never sees it and a
+   `git clean` never deletes it):
+
+   ```bash
+   sudo install -d -o root -g root -m 700 /srv/jantrik-staging
+   sudo install -o root -g root -m 600 /dev/null /srv/jantrik-staging/gate.caddy
+   sudo install -o root -g root -m 600 /dev/null /srv/jantrik-staging/Caddyfile
+   sudoedit /srv/jantrik-staging/gate.caddy    # this snippet, with the hash and the cookie's value
+   ```
 
    ```caddy
+   # The staging gate (docs/plans/staging-deploy.md, Step 7), imported by the staging Caddyfile.
+   # Never in production.
    (gate) {
    	header X-Robots-Tag "noindex, nofollow"
-   	# The gate's own address: the testers' password, then the gate's cookie for 30 days.
+   	# The gate's own folder: the testers' password, then the gate's cookie for 30 days. A folder of
+   	# its own, so a browser sends the saved password only there, never with the app's requests.
    	# `route` keeps this order (in a plain `handle`, Caddy would run `redir` first).
-   	handle /__gate {
+   	handle /__gate/* {
    		route {
    			basic_auth {
-   				tester <the hash from step 1>
+   				tester <the hash>
    			}
-   			header Set-Cookie "jantrik_gate=<the cookie value>; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax"
+   			header Set-Cookie "jantrik_gate=<the cookie's value>; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax"
    			redir * / 302
    		}
    	}
    	# Without the cookie, everything but the exceptions goes to the gate.
    	@shut {
-   		not path /__gate /api/health /api/public/payments/* /api/public/verify/* /api/public/admission/*
-   		not header_regexp Cookie `(^|;\s*)jantrik_gate=<the cookie value>(;|$)`
+   		not path /__gate/* /api/health /api/public/payments/* /api/public/verify/* /api/public/admission/*
+   		not header_regexp Cookie `(^|;\s*)jantrik_gate=<the cookie's value>(;|$)`
    	}
-   	redir @shut /__gate 302
+   	redir @shut /__gate/ 302
    }
    ```
 
@@ -280,55 +293,82 @@ app's own session cookies stay `Strict`.
    verification and the public admission form, which call with no credentials
    (`credentials: 'omit'` leaves out every cookie, the gate's too). Both are public by design,
    with limits of their own; their pages (`/v/*`, `/apply/*`) still need the gate's cookie, as
-   everything else does.
+   everything else does. The gate lives in a folder, `/__gate/`, because a browser keeps the
+   password it was asked for and sends it again with every later request under the same folder:
+   under `/`, that would be every request of the app's that has no `Authorization` of its own.
 
-   Check the file before using it:
-   `docker run --rm -v /srv/jantrik-staging/Caddyfile:/etc/caddy/Caddyfile:ro -e APP_DOMAIN=app.staging.<domain> -e PLATFORM_DOMAIN=platform.staging.<domain> -e ACME_EMAIL=<email> caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile`.
+3. **The staging Caddyfile is built from `deploy/Caddyfile`, never edited by hand**: the same
+   file, plus `import /etc/caddy/gate.caddy` before `(common)` and `import gate` after each
+   site's `import common`. So it can never fall behind production's routing, as long as it is
+   built again after every change (Step 11). Paste the function into the shell, then build and
+   check:
 
-3. Mount it in place of the real one with `deploy/docker-compose.override.yml` (git-ignored;
-   `compose.sh` adds it when it exists). `!override` replaces caddy's whole volume list, so the
-   other two lines are repeated from `docker-compose.prod.yml` (check them again after an
-   upgrade):
+   ```bash
+   cd /srv/jantrik
+   staging_caddyfile() {
+     sed -e '/^(common) {$/i import /etc/caddy/gate.caddy' \
+         -e 's/^\timport common$/&\n\timport gate/' deploy/Caddyfile
+   }
+   staging_caddyfile | sudo tee /srv/jantrik-staging/Caddyfile >/dev/null
+   sudo grep -cx '[[:space:]]*import gate' /srv/jantrik-staging/Caddyfile   # 2: one per site
+   docker run --rm \
+     -v /srv/jantrik-staging/Caddyfile:/etc/caddy/Caddyfile:ro \
+     -v /srv/jantrik-staging/gate.caddy:/etc/caddy/gate.caddy:ro \
+     -e APP_DOMAIN=app.staging.<domain> -e PLATFORM_DOMAIN=platform.staging.<domain> \
+     -e ACME_EMAIL=<email> caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+   ```
+
+   If the count is not 2, `deploy/Caddyfile` changed shape (a renamed `(common)`): fix the
+   function, not the output.
+
+4. **Mount both files** in place of the real Caddyfile with `deploy/docker-compose.override.yml`
+   (git-ignored; `compose.sh` adds it when it exists). `!override` replaces caddy's whole volume
+   list, so the other two lines are repeated from `docker-compose.prod.yml` (check them again
+   after an upgrade):
 
    ```yaml
    services:
      caddy:
        volumes: !override
          - /srv/jantrik-staging/Caddyfile:/etc/caddy/Caddyfile:ro
+         - /srv/jantrik-staging/gate.caddy:/etc/caddy/gate.caddy:ro
          - caddy-data:/data
          - caddy-config:/config
    ```
 
-   After a change to the staging Caddyfile: `deploy/compose.sh up -d --force-recreate caddy`.
+   After a change to either file: `deploy/compose.sh up -d --force-recreate caddy`.
 
-4. Give testers the user name and password through the password manager, not by chat. To shut
-   everyone out again (a tester leaves): a new cookie value in the staging Caddyfile (both places),
-   and a new password.
+5. Give testers the user name and password through the password manager, not by chat. To shut
+   everyone out again (a tester leaves): a new cookie value in `gate.caddy` (both places) and a
+   new password.
 
-5. **Check it** (each line says what it must show):
+6. **Check it** (each line says what it must show):
 
    ```bash
    S=https://app.staging.<domain>
-   curl -sI $S/dashboard | grep -iE '^(HTTP|location)'       # 302, location: /__gate
+   curl -sI $S/dashboard | grep -iE '^(HTTP|location)'       # 302, location: /__gate/
    curl -sI -H 'Authorization: Bearer x' $S/api/me/context | grep -iE '^(HTTP|location)'
-                                                             # 302 to /__gate: a made-up token does not pass
+                                                             # 302 to /__gate/: a made-up token does not pass
    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer x' \
      -H 'Content-Type: application/json' -d '{}' $S/api/auth/login   # 302: no way to the login
    curl -s $S/api/health                                     # {"status":"ok",...}: an exception
-   curl -sI $S/__gate | head -1                              # 401
-   curl -sI -u tester $S/__gate | grep -iE '^(HTTP|location|set-cookie)'
+   curl -sI $S/__gate/ | head -1                             # 401
+   curl -sI -u tester $S/__gate/ | grep -iE '^(HTTP|location|set-cookie)'
                                                              # 302 to /, and Set-Cookie: jantrik_gate=...;
                                                              # Path=/; Max-Age=2592000; Secure; HttpOnly;
                                                              # SameSite=Lax (no Domain)
-   curl -sI -b 'jantrik_gate=<the cookie value>' $S/dashboard | head -1    # 200
-   curl -s -b 'jantrik_gate=<the cookie value>' -H 'Authorization: Bearer x' $S/api/me/context
+   curl -sI -b "jantrik_gate=<the cookie's value>" $S/dashboard | head -1   # 200
+   curl -s -b "jantrik_gate=<the cookie's value>" -H 'Authorization: Bearer x' $S/api/me/context
                                                              # the API's own 401 (JSON): past the gate
+   staging_caddyfile | sudo diff - /srv/jantrik-staging/Caddyfile && echo in step
+                                                             # in step: the same routing as production
    ```
 
    Then in a browser: pass the gate, sign in as a demo owner, reload (still signed in), open a
    student; then `https://platform.staging.<domain>`: the gate once more, then the platform's
-   sign-in. The same gate was run on a local Caddy in front of a stand-in upstream before it was
-   written here (plan C build, 7 Dec 2026).
+   sign-in. A browser that refuses cookies for staging goes round between `/__gate/` and `/`:
+   allow them. The same gate, built the same way, was run on a local Caddy in front of a
+   stand-in upstream before it was written here (plan C build, 7 Dec 2026).
 
 ## Step 8. First start, HTTPS and the first platform admin
 
@@ -398,6 +438,18 @@ shred -u /tmp/seed.env
 As deploy.md § 11: a backup first, then checkout, build (with the new `IMAGE_TAG`), `migrate`,
 `up -d`. Follow any special upgrade notes there (a new role or a new line). Staging gets every
 release before production: that is how the upgrade notes get rehearsed.
+
+**Then the gate's Caddyfile**, after every checkout: if `deploy/Caddyfile` changed, the staging
+copy is out of step and staging would run the old routing. With `staging_caddyfile` from Step 7,
+3.:
+
+```bash
+cd /srv/jantrik
+staging_caddyfile | sudo diff - /srv/jantrik-staging/Caddyfile && echo in step
+```
+
+If it shows a difference: build it again, count and validate it (Step 7, 3.), then
+`deploy/compose.sh up -d --force-recreate caddy`, and run Step 7's checks (6.).
 
 ## Step 12. Off-site backups (SG-5)
 
@@ -554,8 +606,9 @@ Prices on AWS's pages on 6 Dec 2026, before tax:
       AAAA.
 - [ ] `deploy/.env.prod` filled with newly generated values and a separate Turnstile widget;
       `chmod 600`; a copy in the password manager, marked staging.
-- [ ] The gate (Step 7) in place, and its checks (Step 7, 5.) pass: `/api/health` answers
-      without the cookie, everything else goes to `/__gate`, a made-up token does not pass.
+- [ ] The gate (Step 7) in place, and its checks (Step 7, 6.) pass: `/api/health` answers
+      without the cookie, everything else goes to `/__gate/`, a made-up token does not pass, and
+      the staging Caddyfile is in step with `deploy/Caddyfile` (the `diff`).
 - [ ] `compose.sh ps` healthy; HTTPS on both names; `/platform` redirects; the Redis ACL check
       passes.
 - [ ] The first platform admin enrolled; demo data seeded; a demo owner signs in with the demo

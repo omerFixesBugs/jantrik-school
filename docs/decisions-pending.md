@@ -4359,17 +4359,17 @@ Review round 1 (at 2f448f14), also **decided alone (7 Dec 2026), for the owner t
 - **PCB-19. Staging's gate is a cookie gate** (staging-deploy.md Step 7, rewritten; SG-4 keeps
   Caddy and one shared password). Basic auth on every request breaks the signed-in app: its calls
   carry `Authorization: Bearer`, so the browser adds no saved Basic credentials and Caddy would
-  answer 401. Instead the password is asked once at `/__gate`, which sets `jantrik_gate` (a random
-  hex value only Caddy knows; `HttpOnly`, `Secure`, host-only, 30 days); without it every request
-  goes to `/__gate`, the four exceptions apart. `SameSite=Lax`, not `Strict` as the review
+  answer 401. Instead the password is asked once at `/__gate/`, which sets `jantrik_gate` (a
+  random hex value only Caddy knows; `HttpOnly`, `Secure`, host-only, 30 days); without it every
+  request goes to `/__gate/`, the four exceptions apart. `SameSite=Lax`, not `Strict` as the review
   suggested: links opened from a chat or an email, and SSLCommerz sending the payer back, are
   navigations from another site, which carry no `Strict` cookie, so the gate would bounce them
-  between `/__gate` and the page; it keeps strangers out and is no CSRF defence (the app's own
-  cookies stay `Strict`). The value is written into the staging Caddyfile (root-only, outside the
-  checkout) rather than passed in `.env.prod`, which avoids compose's `$` handling of the
-  password hash. Run on a local Caddy before it was written down: no cookie → `/__gate`; a
-  made-up `Bearer` → `/__gate`; the password → the cookie; the cookie → through; a wrong value
-  or a longer name → `/__gate`.
+  between `/__gate/` and the page; it keeps strangers out and is no CSRF defence (the app's own
+  cookies stay `Strict`). The value is written into the gate's file (`root:root`, mode 600,
+  outside the checkout: made with `sudo install`) rather than passed in `.env.prod`, which avoids
+  compose's `$` handling of the password hash. Run on a local Caddy before it was written down:
+  no cookie → `/__gate/`; a made-up `Bearer` → `/__gate/`; the password → the cookie; the cookie
+  → through; a wrong value or a longer name → `/__gate/`.
 - **PCB-20. Client addresses through Next's rewrite are documented, not fixed** (auth.md → Web
   client, README): the rewrite adds no `X-Forwarded-For`, so in development, Playwright and on a
   LAN phone every request comes from 127.0.0.1 (one rate-limit bucket), and a client-sent
@@ -4384,6 +4384,26 @@ Review round 1 (at 2f448f14), also **decided alone (7 Dec 2026), for the owner t
   request on the kept-alive connection; reproduced locally), and the catch-all already answered
   404, but the block keeps any `/api` path off the web app even if the page list grows. The
   probes now require Caddy's own 404 (an empty body) for those paths.
+
+Review round 2 (at 72f33b31), also **decided alone (7 Dec 2026), for the owner to confirm**:
+
+- **PCB-23. The staging Caddyfile is built from `deploy/Caddyfile`, never edited by hand**
+  (staging-deploy.md Step 7, 3.; the review's should-fix): the gate is a snippet in a file of its
+  own (`/srv/jantrik-staging/gate.caddy`), and a documented `sed` adds
+  `import /etc/caddy/gate.caddy` before `(common)` and `import gate` after each site's
+  `import common`; both files are mounted. Step 11 checks after every checkout
+  (`staging_caddyfile | sudo diff - /srv/jantrik-staging/Caddyfile`) and rebuilds on a
+  difference; a count of the `import gate` lines catches a `deploy/Caddyfile` whose shape
+  changed. No hook in the production Caddyfile, and no script in the repository. Run as written
+  (the doc's own text, extracted) on a local Caddy.
+- **PCB-24. The gate is a folder, `/__gate/`** (`handle /__gate/*`), not `/__gate`: a browser
+  sends a saved Basic password again with later requests under the same folder, so under `/` it
+  would ride on every request of the app's without an `Authorization` of its own. `/__gate`
+  without the slash goes to `/__gate/` like any other gated path. The redirects still end: the
+  password's answer sets the cookie and sends the tester to `/`, which the cookie passes.
+- **PCB-25. The testers' password is 24 random characters** (`openssl rand -base64 18`), because
+  nothing limits guesses at `/__gate/` (Caddy's basic auth has no rate limit; each guess costs
+  one bcrypt check).
 
 **Login CSRF on today's code (step 1 of the build, reported 7 Dec 2026):** confirmed. A form
 posted from another site (`application/x-www-form-urlencoded`) to `/auth/login` or
