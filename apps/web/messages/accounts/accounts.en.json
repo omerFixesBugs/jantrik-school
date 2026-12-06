@@ -57,7 +57,12 @@
       "ACCOUNT_UNKNOWN": "Account not found.",
       "ACCOUNT_INACTIVE": "This account is closed.",
       "UNBALANCED": "Debits and credits must be equal in each fund.",
-      "TYPE_RULE": "This does not fit the voucher type: a receipt brings money into cash or bank, a payment takes it out, a contra moves it between them, a journal does not touch them."
+      "TYPE_RULE": "This does not fit the voucher type: a receipt brings money into cash or bank, a payment takes it out, a contra moves it between them, a journal does not touch them.",
+      "MAP_ACCOUNT": "Choose an open account of the right kind.",
+      "MAP_FUND": "Choose an open fund.",
+      "LINK_FIXED": "A donation fund's fund in the books never changes.",
+      "FUND_LINKED": "Another donation fund already uses this fund.",
+      "FUND_RESTRICTION": "A restricted donation fund's money stays in a restricted fund."
     },
     "tabs": {
       "label": "Accounts sections",
@@ -182,12 +187,18 @@
         "title": "Cash book",
         "hint": "Every movement of cash in hand, each day's closing balance."
       },
-      "bankBook": { "title": "Bank book", "hint": "Every movement of the bank account." },
+      "bankBook": {
+        "title": "Bank book",
+        "hint": "Every movement of the bank account."
+      },
       "ledger": {
         "title": "Ledger",
         "hint": "Any account's opening balance, entries and closing balance."
       },
-      "dayBook": { "title": "Day book", "hint": "Every voucher of a day." },
+      "dayBook": {
+        "title": "Day book",
+        "hint": "Every voucher of a day."
+      },
       "trialBalance": {
         "title": "Trial balance",
         "hint": "Each account's balance; debits equal credits."
@@ -247,7 +258,10 @@
       "income": "Income",
       "expense": "Expense",
       "noGroup": "No group",
-      "total": { "income": "Total income", "expense": "Total expense" },
+      "total": {
+        "income": "Total income",
+        "expense": "Total expense"
+      },
       "account": "Account",
       "surplus": "Surplus",
       "deficit": "Deficit (negative)",
@@ -301,7 +315,10 @@
       "restricted": "Restricted fund",
       "restrictedHint": "Like zakat or lillah: nothing is transferred to another fund. Once set, never lifted.",
       "addFund": "Add a fund",
-      "book": { "CASH": "Cash book", "BANK": "Bank book" },
+      "book": {
+        "CASH": "Cash book",
+        "BANK": "Bank book"
+      },
       "deactivate": "Close",
       "activate": "Reopen",
       "delete": "Delete",
@@ -324,6 +341,54 @@
       "saved": "Opening balances saved",
       "replace": "Save new opening balances (the old ones are voided)",
       "submit": "Save the opening balances"
+    },
+    "posting": {
+      "waiting": "{count, plural, one {# money event} other {# money events}} from fees and donations not in the books yet.",
+      "held": "{count, plural, one {# event is} other {# events are}} held:",
+      "postNow": "Post now",
+      "posting": "Posting…",
+      "ran": "Posted: {posted}. Held: {held}.",
+      "toMaps": "Check where the money goes",
+      "sources": {
+        "fee-payment": "Fee payment",
+        "fee-payment-void": "Fee payment voided",
+        "donation": "Donation",
+        "donation-void": "Donation voided",
+        "donation-disbursement": "Payment from a donation fund",
+        "donation-disbursement-void": "Fund payment voided",
+        "donation-transfer": "Transfer between donation funds",
+        "donation-transfer-void": "Transfer voided"
+      },
+      "reasons": {
+        "LOCKED": "its day is on or before the lock date (the owner can move the lock back)",
+        "FUND_BALANCE_LOW": "the fund's money in the books would go below zero",
+        "MAPPING": "the account or fund it goes to is closed or does not fit",
+        "ERROR": "could not be posted; it is tried again"
+      },
+      "mapsTitle": "Posting from fees and donations",
+      "mapsHint": "Where the fees' and the donations' money goes in the books. A change applies to money posted from then on; a posted voucher never changes.",
+      "methods": "The cash or bank account of each way of paying",
+      "methodNames": {
+        "CASH": "Cash",
+        "BKASH": "bKash",
+        "NAGAD": "Nagad",
+        "ROCKET": "Rocket",
+        "CARD": "Card",
+        "OTHER_ONLINE": "Other online",
+        "BANK": "Bank",
+        "OTHER": "Other"
+      },
+      "fines": "Late fines",
+      "feeHeads": "Fee heads",
+      "donationFunds": "Donation funds",
+      "incomeAccount": "Income account",
+      "fund": "Fund",
+      "payoutAccount": "Account for its payments",
+      "linked": "Its fund in the books: {fund} (never changes).",
+      "notLinked": "Not linked yet: at its first posting it gets a fund of its own name, or choose one now (a restricted fund for a restricted one).",
+      "chooseFund": "Choose a fund",
+      "link": "Link",
+      "saved": "Saved"
     }
   }
 }

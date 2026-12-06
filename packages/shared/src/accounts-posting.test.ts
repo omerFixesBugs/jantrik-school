@@ -9,10 +9,10 @@ import {
   originalSource,
   parsePostingKey,
   postingKey,
-  postingMapSchema,
   receiptLines,
   reversedLines,
 } from './accounts-posting.js';
+import { postingMapSchema } from './accounts-posting-schema.js';
 
 const ID = '0193a3a0-0000-7000-8000-000000000001';
 

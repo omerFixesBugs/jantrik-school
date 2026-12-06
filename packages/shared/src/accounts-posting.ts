@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type { LineDraft } from './accounts.js';
 import type { IsoDate } from './dates.js';
 
@@ -44,12 +43,7 @@ export type PostingStatus = (typeof POSTING_STATUSES)[number];
  * fund's money would go below zero; a mapped account or fund is closed or of the wrong kind;
  * anything else (logged). A void of an event not yet posted skips both (SKIPPED, VOIDED).
  */
-export const HELD_REASONS = [
-  'LOCKED',
-  'FUND_BALANCE_LOW',
-  'MAPPING',
-  'ERROR',
-] as const;
+export const HELD_REASONS = ['LOCKED', 'FUND_BALANCE_LOW', 'MAPPING', 'ERROR'] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
 /** Why an event is not in the books (SKIPPED, final): voided before it was posted; before the start. */
@@ -200,26 +194,3 @@ export interface PostingMapsView {
   feeHeads: FeeHeadMapView[];
   donationFunds: DonationFundMapView[];
 }
-
-const id = z.uuid().transform((v) => v.toLowerCase());
-
-/** `PUT /accounts/postings/maps` (OWNER/ADMIN): one map; it applies to events posted from then on. */
-export const postingMapSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('FEE_HEAD'),
-    feeHeadId: id,
-    accountId: id,
-    fundId: id,
-  }),
-  z.object({ kind: z.literal('FEE_FINES'), accountId: id, fundId: id }),
-  z.object({ kind: z.literal('METHOD'), method: z.enum(POSTING_METHODS), accountId: id }),
-  z.object({
-    kind: z.literal('DONATION_FUND'),
-    donationFundId: id,
-    accountId: id,
-    payoutAccountId: id,
-    /** Only before the link exists (it never changes after). */
-    fundId: id.optional(),
-  }),
-]);
-export type PostingMapInput = z.input<typeof postingMapSchema>;

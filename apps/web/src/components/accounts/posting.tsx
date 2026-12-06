@@ -1,0 +1,329 @@
+'use client';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  POSTING_METHODS,
+  formatDate,
+  formatTaka,
+  type AccountView,
+  type AccountsSetup,
+  type DonationFundMapView,
+  type FeeHeadMapView,
+  type PostingMapInput,
+  type PostingMapsView,
+  type PostingRunView,
+  type PostingStatusView,
+} from '@jantrik/shared';
+import Link from 'next/link';
+import { useLocale, useTranslations } from 'next-intl';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { SectionCard, SelectField } from '@/components/form-kit';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import type { Locale } from '@/i18n/config';
+import { useAuth } from '@/lib/auth/auth-provider';
+import { useAccountLabel, useAccountsError, useAccountsRoles, useName } from './kit';
+
+const statusKey = (tenant: string | undefined) => ['accounts', 'postings', tenant] as const;
+const mapsKey = (tenant: string | undefined) => ['accounts', 'posting-maps', tenant] as const;
+
+/**
+ * What of the fees' and the donations' money is not in the books yet (build program item 3b):
+ * events waiting for a run, and held ones with the reason; "Post now" runs it. Shown above the
+ * overview and every report, and on paper as a note (the report says when money waits).
+ */
+export function PostingBanner() {
+  const t = useTranslations('accounts.posting');
+  const locale = useLocale() as Locale;
+  const { client, session } = useAuth();
+  const { manages } = useAccountsRoles();
+  const describe = useAccountsError();
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: statusKey(session?.tenant?.id),
+    queryFn: () => client.api<PostingStatusView>('/accounts/postings'),
+  });
+  const sync = useMutation({
+    mutationFn: () => client.api<PostingRunView>('/accounts/postings/sync', { method: 'POST' }),
+    onSuccess: async (run) => {
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success(t('ran', { posted: run.posted, held: run.heldCount }));
+    },
+    onError: (error) => toast.error(describe(error)),
+  });
+  const s = status.data;
+  if (!s || (s.waiting === 0 && s.heldCount === 0)) return null;
+  return (
+    <div
+      role="status"
+      className="border-warning/40 bg-warning-soft rounded-card flex flex-col gap-2 border px-4 py-3 text-sm print:border-0 print:bg-transparent print:px-0"
+      data-testid="posting-banner"
+    >
+      {s.waiting > 0 && <p className="font-medium">{t('waiting', { count: s.waiting })}</p>}
+      {s.heldCount > 0 && <p className="font-medium">{t('held', { count: s.heldCount })}</p>}
+      {s.held.length > 0 && (
+        <ul className="flex flex-col gap-1" data-testid="posting-held">
+          {s.held.map((h) => (
+            <li key={h.sourceKey}>
+              {t(`sources.${h.source}`)} · {formatDate(h.eventDay, locale)} ·{' '}
+              {formatTaka(h.amountPaisa, locale)} — {t(`reasons.${h.reason}`)}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-3 print:hidden">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={sync.isPending}
+          onClick={() => sync.mutate()}
+          data-testid="posting-sync"
+        >
+          {sync.isPending ? t('posting') : t('postNow')}
+        </Button>
+        {manages && s.held.some((h) => h.reason === 'MAPPING') && (
+          <Link href="/accounts/setup#accounts-posting" className="underline">
+            {t('toMaps')}
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Setup (OWNER/ADMIN): where each method's, fee head's and donation fund's money goes. */
+export function PostingMaps({ setup }: { setup: AccountsSetup }) {
+  const t = useTranslations('accounts.posting');
+  const { client, session } = useAuth();
+  const describe = useAccountsError();
+  const queryClient = useQueryClient();
+  const name = useName();
+  const label = useAccountLabel();
+  const maps = useQuery({
+    queryKey: mapsKey(session?.tenant?.id),
+    queryFn: () => client.api<PostingMapsView>('/accounts/postings/maps'),
+  });
+  const [saving, setSaving] = useState<string | null>(null);
+  const save = async (key: string, json: PostingMapInput) => {
+    setSaving(key);
+    try {
+      await client.api('/accounts/postings/maps', { method: 'PUT', json });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success(t('saved'));
+    } catch (error) {
+      toast.error(describe(error));
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const open = (pred: (a: AccountView) => boolean) =>
+    setup.accounts
+      .filter((a) => a.isActive && pred(a))
+      .map((a) => ({ value: a.id, label: label(a) }));
+  const books = open((a) => a.book !== null);
+  const income = open((a) => a.kind === 'INCOME');
+  const expense = open((a) => a.kind === 'EXPENSE');
+  const funds = setup.funds.filter((f) => f.isActive).map((f) => ({ value: f.id, label: name(f) }));
+
+  return (
+    <SectionCard id="accounts-posting" title={t('mapsTitle')} hint={t('mapsHint')}>
+      {maps.isPending && <Skeleton className="h-40 w-full" aria-busy="true" />}
+      {maps.isError && <p className="text-destructive text-sm">{describe(maps.error)}</p>}
+      {maps.data && (
+        <div className="flex flex-col gap-6" data-testid="posting-maps">
+          <div className="flex flex-col gap-3">
+            <h4 className="font-medium">{t('methods')}</h4>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {POSTING_METHODS.map((method) => {
+                const m = maps.data.methods.find((x) => x.method === method)!;
+                return (
+                  <SelectField
+                    key={method}
+                    id={`posting-method-${method}`}
+                    label={t(`methodNames.${method}`)}
+                    value={m.accountId}
+                    disabled={saving !== null}
+                    options={books}
+                    onChange={(accountId) =>
+                      void save(`method-${method}`, { kind: 'METHOD', method, accountId })
+                    }
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <IncomeRow
+            id="posting-fines"
+            title={t('fines')}
+            accountId={maps.data.fines.accountId}
+            fundId={maps.data.fines.fundId}
+            income={income}
+            funds={funds}
+            disabled={saving !== null}
+            onSave={(accountId, fundId) => save('fines', { kind: 'FEE_FINES', accountId, fundId })}
+          />
+
+          {maps.data.feeHeads.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <h4 className="font-medium">{t('feeHeads')}</h4>
+              {maps.data.feeHeads.map((h: FeeHeadMapView) => (
+                <IncomeRow
+                  key={h.feeHeadId}
+                  id={`posting-head-${h.feeHeadId}`}
+                  title={name(h)}
+                  accountId={h.accountId}
+                  fundId={h.fundId}
+                  income={income}
+                  funds={funds}
+                  disabled={saving !== null}
+                  onSave={(accountId, fundId) =>
+                    save(h.feeHeadId, {
+                      kind: 'FEE_HEAD',
+                      feeHeadId: h.feeHeadId,
+                      accountId,
+                      fundId,
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
+
+          {maps.data.donationFunds.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <h4 className="font-medium">{t('donationFunds')}</h4>
+              {maps.data.donationFunds.map((f) => (
+                <DonationRow
+                  key={f.donationFundId}
+                  map={f}
+                  income={income}
+                  expense={expense}
+                  funds={setup.funds
+                    .filter((x) => x.isActive && (!f.restricted || x.restricted))
+                    .map((x) => ({ value: x.id, label: name(x) }))}
+                  fundName={(id) => {
+                    const x = setup.funds.find((y) => y.id === id);
+                    return x ? name(x) : '';
+                  }}
+                  disabled={saving !== null}
+                  onSave={(json) => save(f.donationFundId, json)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+type Options = { value: string; label: string }[];
+
+function IncomeRow(props: {
+  id: string;
+  title: string;
+  accountId: string;
+  fundId: string;
+  income: Options;
+  funds: Options;
+  disabled: boolean;
+  onSave: (accountId: string, fundId: string) => Promise<void>;
+}) {
+  const t = useTranslations('accounts.posting');
+  return (
+    <fieldset className="grid gap-3 sm:grid-cols-2" data-testid={props.id}>
+      <legend className="mb-1 text-sm font-medium">{props.title}</legend>
+      <SelectField
+        id={`${props.id}-account`}
+        label={t('incomeAccount')}
+        value={props.accountId}
+        disabled={props.disabled}
+        options={props.income}
+        onChange={(v) => void props.onSave(v, props.fundId)}
+      />
+      <SelectField
+        id={`${props.id}-fund`}
+        label={t('fund')}
+        value={props.fundId}
+        disabled={props.disabled}
+        options={props.funds}
+        onChange={(v) => void props.onSave(props.accountId, v)}
+      />
+    </fieldset>
+  );
+}
+
+function DonationRow(props: {
+  map: DonationFundMapView;
+  income: Options;
+  expense: Options;
+  funds: Options;
+  fundName: (id: string) => string;
+  disabled: boolean;
+  onSave: (json: PostingMapInput) => Promise<void>;
+}) {
+  const t = useTranslations('accounts.posting');
+  const name = useName();
+  const f = props.map;
+  const id = `posting-fund-${f.donationFundId}`;
+  const [fundId, setFundId] = useState('');
+  const save = (next: { accountId?: string; payoutAccountId?: string; fundId?: string }) =>
+    props.onSave({
+      kind: 'DONATION_FUND',
+      donationFundId: f.donationFundId,
+      accountId: next.accountId ?? f.accountId,
+      payoutAccountId: next.payoutAccountId ?? f.payoutAccountId,
+      ...(f.fundId ? {} : next.fundId ? { fundId: next.fundId } : {}),
+    });
+  return (
+    <fieldset className="grid gap-3 sm:grid-cols-2" data-testid={id}>
+      <legend className="mb-1 text-sm font-medium">{name(f)}</legend>
+      <SelectField
+        id={`${id}-account`}
+        label={t('incomeAccount')}
+        value={f.accountId}
+        disabled={props.disabled || !f.fundId}
+        options={props.income}
+        onChange={(v) => void save({ accountId: v })}
+      />
+      <SelectField
+        id={`${id}-payout`}
+        label={t('payoutAccount')}
+        value={f.payoutAccountId}
+        disabled={props.disabled || !f.fundId}
+        options={props.expense}
+        onChange={(v) => void save({ payoutAccountId: v })}
+      />
+      {f.fundId ? (
+        <p className="text-muted-foreground text-sm sm:col-span-2">
+          {t('linked', { fund: props.fundName(f.fundId) })}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2 sm:col-span-2">
+          <p className="text-muted-foreground text-sm">{t('notLinked')}</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <SelectField
+              id={`${id}-fund`}
+              label={t('fund')}
+              value={fundId}
+              placeholder={t('chooseFund')}
+              disabled={props.disabled}
+              options={props.funds}
+              onChange={setFundId}
+            />
+            <Button
+              size="sm"
+              disabled={props.disabled || !fundId}
+              onClick={() => void save({ fundId })}
+            >
+              {t('link')}
+            </Button>
+          </div>
+        </div>
+      )}
+    </fieldset>
+  );
+}

@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { DEMO, passwordLogin } from './helpers';
+import { DEMO, api, apiLogin, passwordLogin } from './helpers';
 import { findLayoutProblems } from './layout-check';
 
 // Build program item 3a: the demo madrasa's books (nur-madrasa, docs/demo-accounts.md → Accounts):
@@ -91,5 +92,35 @@ test.describe.serial('accounts: vouchers, the cash book and the trial balance', 
     expect(cells[1]!.trim()).toBe(cells[2]!.trim());
     await expect(page.getByTestId('trial-balance-table')).toContainText('3001 · প্রারম্ভিক স্থিতি');
     await expectClean(page, 'trial balance 390');
+  });
+
+  // Build program item 3b: a donation (made through the API, a password sign-in: no OTP) is in
+  // the day book once posted; the setup shows where the fees' and donations' money goes.
+  test('a donation posts into the day book; the posting maps in setup', async () => {
+    const token = await apiLogin(DEMO.madrasaOwner);
+    const { funds } = await api<{
+      funds: { id: string; receiptPrefix: string; restricted: boolean; isActive: boolean }[];
+    }>(token, '/donations/funds');
+    const fund = funds.find((f) => f.isActive && !f.restricted)!;
+    const receipt = await api<{ receiptNumber: string }>(token, '/donations/receipts', {
+      method: 'POST',
+      json: { fundId: fund.id, amountPaisa: 12_300, method: 'CASH', clientRequestId: randomUUID() },
+    });
+    // Everything the demo's fees and donations left waiting, then this one ("post now").
+    for (let i = 0; i < 30; i += 1) {
+      const run = await api<{ waiting: number }>(token, '/accounts/postings/sync', {
+        method: 'POST',
+      });
+      if (run.waiting === 0) break;
+    }
+    await page.goto('/accounts/reports/day-book');
+    await expect(page.getByTestId('day-book-table')).toContainText(receipt.receiptNumber);
+    await expectClean(page, 'day book 390');
+
+    await page.goto('/accounts/setup');
+    const maps = page.getByTestId('posting-maps');
+    await expect(maps).toBeVisible();
+    await expect(maps).toContainText('বিকাশ');
+    await expectClean(page, 'setup 390');
   });
 });

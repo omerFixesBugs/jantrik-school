@@ -21,6 +21,7 @@ import {
   useAccountsError,
   useName,
 } from '@/components/accounts/kit';
+import { PostingBanner } from '@/components/accounts/posting';
 import { LoadError } from '@/components/fees/counter/kit';
 import { PageGate } from '@/components/page-gate';
 import { ButtonLink } from '@/components/ui/button';
@@ -82,6 +83,7 @@ function Overview() {
         </p>
         <LockNote settings={o.settings} />
       </div>
+      <PostingBanner />
 
       <div className="flex flex-wrap gap-2">
         {actions.map((a) => (
