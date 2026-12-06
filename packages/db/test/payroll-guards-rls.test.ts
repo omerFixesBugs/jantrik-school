@@ -37,8 +37,10 @@ describe('payroll: pay once, who approves, and the guards of review round 1', ()
     await app.$disconnect();
   });
 
-  const as = (s: PayrollInstitute) => <T>(fn: (tx: TenantTx) => Promise<T>) =>
-    withTenant(app, s.tenantId, fn);
+  const as =
+    (s: PayrollInstitute) =>
+    <T>(fn: (tx: TenantTx) => Promise<T>) =>
+      withTenant(app, s.tenantId, fn);
 
   /** A draft payslip paid from a structure version (its `structure_id`). */
   async function structurePayslip(
@@ -218,9 +220,9 @@ describe('payroll: pay once, who approves, and the guards of review round 1', ()
     await expect(
       asUser(app, s.tenantId, s.accountant, (tx) => approve(tx, run, s.accountant)),
     ).rejects.toThrow(APPROVER);
-    await expect(asUser(app, s.tenantId, s.admin, (tx) => approve(tx, run, s.admin))).rejects.toThrow(
-      APPROVER,
-    );
+    await expect(
+      asUser(app, s.tenantId, s.admin, (tx) => approve(tx, run, s.admin)),
+    ).rejects.toThrow(APPROVER);
     // Without a person (a job), the approver named must still be one who may.
     await expect(as(s)((tx) => approve(tx, run, s.admin))).rejects.toThrow(APPROVER);
     await asUser(app, s.tenantId, s.owner, (tx) =>
@@ -329,7 +331,10 @@ describe('payroll: pay once, who approves, and the guards of review round 1', ()
       asUser(app, s.tenantId, s.accountant, fn);
     // Nothing but the amount.
     await expect(
-      asAcc((tx) => tx.$executeRaw`UPDATE payroll_payslip_lines SET label_bn = 'x' WHERE id = ${line}::uuid`),
+      asAcc(
+        (tx) =>
+          tx.$executeRaw`UPDATE payroll_payslip_lines SET label_bn = 'x' WHERE id = ${line}::uuid`,
+      ),
     ).rejects.toThrow(DENIED);
     // Cut below what was wanted while the payslip still pays something: refused at commit.
     await expect(
