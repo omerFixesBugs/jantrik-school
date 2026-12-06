@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { addDays, addMonths, todayIn, toBanglaDigits } from '@jantrik/shared';
+import { PLATFORM_URL } from '../playwright.config';
 import { DEMO, otpLoginWithBanglaDigits, totpNow } from './helpers';
 import { findLayoutProblems } from './layout-check';
 
@@ -23,6 +24,8 @@ test.describe.serial('platform sign-in', () => {
   /** The new owner's signed-in browser state, for the rest of the setup wizard (part 5). */
   let ownerState: Awaited<ReturnType<BrowserContext['storageState']>> | undefined;
 
+  // The platform's pages on its own origin (platform.localhost in the proxy run, plan C), the
+  // institute app's on the app's.
   const contextOptions = (baseURL: string | undefined) => ({
     baseURL,
     locale: 'bn-BD',
@@ -31,10 +34,9 @@ test.describe.serial('platform sign-in', () => {
 
   test('first sign-in at 360 px (Bangla): password, QR enrolment, backup codes, overview', async ({
     browser,
-    baseURL,
   }) => {
     const context = await browser.newContext({
-      ...contextOptions(baseURL),
+      ...contextOptions(PLATFORM_URL),
       viewport: { width: 360, height: 780 },
       isMobile: true,
       hasTouch: true,
@@ -102,10 +104,10 @@ test.describe.serial('platform sign-in', () => {
     baseURL,
   }) => {
     const context = await browser.newContext({
-      ...contextOptions(baseURL),
+      ...contextOptions(PLATFORM_URL),
       viewport: { width: 1440, height: 900 },
     });
-    await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: baseURL! }]);
+    await context.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: PLATFORM_URL }]);
     const page = await context.newPage();
     await page.goto('/platform/login');
     await page.getByLabel('Mobile number or email').fill(DEMO.platformAdmin);
@@ -269,7 +271,7 @@ test.describe.serial('platform sign-in', () => {
 
     // The billing page at 360 px in Bangla (same admin session).
     await page.setViewportSize({ width: 360, height: 780 });
-    await context.addCookies([{ name: 'NEXT_LOCALE', value: 'bn', url: baseURL! }]);
+    await context.addCookies([{ name: 'NEXT_LOCALE', value: 'bn', url: PLATFORM_URL }]);
     await page.goto('/platform/billing');
     await expect(page.getByTestId('invoice-cards')).toContainText(NEW_INSTITUTE);
     await expectClean(page, 'billing 360 bn');

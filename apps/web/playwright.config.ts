@@ -3,7 +3,8 @@ import nextEnv from '@next/env';
 import { defineConfig, devices } from '@playwright/test';
 
 // End-to-end: the built API and web app against the seeded jantrik_e2e database.
-// Build first (`pnpm build`); stop any dev servers on ports 3000/4000.
+// Build first (`pnpm build`); stop any dev servers on ports 3000/4000. The browser reaches the API
+// on the web's own origin, under /api, through Next's rewrite (plan C, C2).
 nextEnv.loadEnvConfig(path.resolve(import.meta.dirname, '../..'));
 
 const required = (name: string): string => {
@@ -13,6 +14,30 @@ const required = (name: string): string => {
 };
 
 export const E2E_REDIS_URL = process.env['REDIS_URL_E2E'] ?? 'redis://localhost:6379/2';
+
+/**
+ * The proxy run (plan C, PC-7; CI only, after the main run): the same servers behind the real
+ * deploy/Caddyfile, with Caddy serving https://app.localhost and https://platform.localhost from
+ * its own local CA, so the cookies are Secure as in production. A few specs and the probes
+ * (proxy-probes.spec.ts) run against it. Never run locally.
+ */
+export const PROXY_RUN = process.env['E2E_PROXY'] === '1';
+/** The institute app's origin; the API is at `${APP_URL}/api`. */
+export const APP_URL = PROXY_RUN ? 'https://app.localhost' : 'http://localhost:3000';
+/** The platform's origin: its own host behind Caddy, the app's origin otherwise (as in development). */
+export const PLATFORM_URL = PROXY_RUN ? 'https://platform.localhost' : APP_URL;
+
+/** The specs the proxy run repeats behind Caddy, and its probes (which only it runs). */
+const PROXY_SPECS = [
+  'auth',
+  'session',
+  'boot-refresh',
+  'platform',
+  'verify',
+  'institute-export',
+  'same-origin',
+  'proxy-probes',
+].map((name) => `**/${name}.spec.ts`);
 
 /** The fake SSLCommerz the API talks to in the suite (never SSLCommerz itself). */
 export const FAKE_SSLCOMMERZ_URL = 'http://127.0.0.1:4090';
@@ -58,6 +83,7 @@ const ingestUrl = (): string => {
 
 export default defineConfig({
   testDir: './e2e',
+  ...(PROXY_RUN ? { testMatch: PROXY_SPECS } : { testIgnore: ['**/proxy-probes.spec.ts'] }),
   globalSetup: './e2e/global-setup.ts',
   // Tests share seeded demo users; run them one at a time.
   workers: 1,
@@ -68,7 +94,9 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: APP_URL,
+    // Caddy's local CA (the proxy run): the browser is not told to trust it.
+    ...(PROXY_RUN ? { ignoreHTTPSErrors: true } : {}),
     locale: 'bn-BD',
     timezoneId: 'Asia/Dhaka',
     // Count-ups and draw-ins land on their final state at once (docs/design.md → Motion).
@@ -109,13 +137,18 @@ export default defineConfig({
         // limits (auth.spec tests them) stay as they are.
         RATE_LIMIT_USER_PER_MIN: '3000',
         RATE_LIMIT_IP_PER_MIN: '6000',
-        CORS_ORIGINS: 'http://localhost:3000',
+        // The browser's calls come through a proxy on this machine: Next's rewrite, and Caddy in
+        // the proxy run (plan C, C2). Their X-Forwarded-Host is the page's host.
+        TRUST_PROXY: 'loopback',
+        // The platform's own origin (the app's in the main run, as in development).
+        PLATFORM_ORIGINS: PLATFORM_URL,
         // Online payments (docs/payments.md): the fake SSLCommerz below, never SSLCommerz itself,
-        // and a public address so an institute can turn online payments on.
+        // and a public address so an institute can turn online payments on: the web's origin,
+        // under /api (plan C, C7).
         SSLCOMMERZ_BASE_URL: FAKE_SSLCOMMERZ_URL,
-        API_PUBLIC_URL: 'http://localhost:4000',
+        API_PUBLIC_URL: `${APP_URL}/api`,
         // Where the payer's browser comes back to from the gateway (P7a2).
-        WEB_PUBLIC_URL: 'http://localhost:3000',
+        WEB_PUBLIC_URL: APP_URL,
       },
     },
     {

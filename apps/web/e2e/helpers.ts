@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { normalizeBdPhone, toAsciiDigits, toBanglaDigits } from '@jantrik/shared';
 import { Redis } from 'ioredis';
-import { E2E_REDIS_URL } from '../playwright.config';
+import { APP_URL, E2E_REDIS_URL } from '../playwright.config';
 
 /** Seeded demo users (packages/db/src/seed/demo.ts). */
 export const DEMO = {
@@ -69,7 +69,11 @@ export function totpNow(secret: string, offset = 0): string {
   return String(n % 1_000_000).padStart(6, '0');
 }
 
-export const API_URL = process.env['E2E_API_URL'] ?? 'http://localhost:4000';
+/**
+ * The API as the browser reaches it: the web's own origin, under /api (plan C, C1). The specs'
+ * own calls (setup, checks) take the same way, through Next's rewrite or Caddy.
+ */
+export const API_URL = process.env['E2E_API_URL'] ?? `${APP_URL}/api`;
 
 /** Latest OTP the API "sent" to a phone (SMS_PROVIDER=outbox → Redis list). */
 export async function readOtp(phone: string, previous?: string): Promise<string> {
