@@ -71,7 +71,10 @@ describe('platform auth', () => {
     )!;
     expect(raw).toMatch(/HttpOnly/i);
     expect(raw).toMatch(/SameSite=Strict/i);
-    expect(raw).toMatch(/Path=\/platform/);
+    // Under /api on the platform's own origin (plan C, C3), and host-only: never sent to the
+    // institute app's host, nor to the platform's pages.
+    expect(raw).toMatch(/; Path=\/api\/platform(;|$)/);
+    expect(raw).not.toMatch(/Domain=/i);
     expect(raw).toMatch(/Secure/i);
     const me = (await platform(h, cookieFrom(raw)).get('/platform/auth/me').expect(200))
       .body as PlatformAdminInfo;
@@ -310,7 +313,11 @@ describe('platform auth', () => {
     const hours = (Date.parse(me.sessionExpiresAt!) - Date.now()) / 3_600_000;
     expect(hours).toBeGreaterThan(7.9);
     expect(hours).toBeLessThanOrEqual(8);
-    await platform(h, out.cookie).post('/platform/auth/logout').expect(204);
+    const loggedOut = await platform(h, out.cookie).post('/platform/auth/logout').expect(204);
+    // Cleared on its own path (plan C, C3).
+    expect(String(loggedOut.headers['set-cookie'])).toMatch(
+      /^jantrik_ps=;.*Path=\/api\/platform(;|$)/,
+    );
     await platform(h, out.cookie).get('/platform/auth/me').expect(401);
 
     const off = await signedIn();
