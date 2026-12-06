@@ -10,6 +10,7 @@
     },
     "build": {
       "dependsOn": ["^build", "db:generate"],
+      "env": ["JANTRIK_API_UPSTREAM", "NEXT_OUTPUT"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "dev": {
