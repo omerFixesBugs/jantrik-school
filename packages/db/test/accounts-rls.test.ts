@@ -246,7 +246,10 @@ describe('accounts: RLS, grants and the rules of the books', () => {
       purpose?: 'OPENING' | 'FUND_TRANSFER',
     ) =>
       expect(
-        withTenant(app, s.tenantId, (tx) => voucher(tx, s, type, lines, { purpose })),
+        withTenant(app, s.tenantId, (tx) =>
+          // The opening journal is dated the books' start (VOUCHER_OPENING_DATE otherwise).
+          voucher(tx, s, type, lines, { purpose, date: purpose === 'OPENING' ? START : undefined }),
+        ),
       ).rejects.toThrow(re);
     const g = s.general;
     const { CASH, BANK, FOOD, FEE_INCOME, PAYABLES, OPENING_BALANCE, FUND_TRANSFERS } =
@@ -366,13 +369,15 @@ describe('accounts: RLS, grants and the rules of the books', () => {
           tx.$executeRaw`UPDATE account_funds SET restricted = false WHERE id = ${zakat}::uuid`,
       ),
     ).rejects.toThrow(/ACCOUNT_FUND_RESTRICTION_PERMANENT/);
-    // The General fund is never restricted or closed.
+    // The General fund is never restricted or closed (an empty one: a fund with money never
+    // closes).
+    const empty = await accountsInstitute(app);
     await expect(
       withTenant(
         app,
-        s.tenantId,
+        empty.tenantId,
         (tx) =>
-          tx.$executeRaw`UPDATE account_funds SET is_active = false WHERE id = ${s.general}::uuid`,
+          tx.$executeRaw`UPDATE account_funds SET is_active = false WHERE id = ${empty.general}::uuid`,
       ),
     ).rejects.toThrow(/account_funds_general_open/);
   });

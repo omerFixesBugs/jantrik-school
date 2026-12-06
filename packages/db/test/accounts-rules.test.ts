@@ -70,7 +70,7 @@ describe('accounts: the rules on every day and every write', () => {
         await line(tx, s, id, 3, CASH!, s.general, 'CREDIT', 1_000_000_000);
       }),
     ).rejects.toThrow(/VOUCHER_UNBALANCED/);
-    // Two balanced lines that break the receipt's rule, after the check.
+    // Two balanced lines that break the receipt's rule, after the check (one statement).
     await expect(
       run(s, async (tx) => {
         const id = await voucher(tx, s, 'RECEIPT', [
@@ -78,8 +78,13 @@ describe('accounts: the rules on every day and every write', () => {
           cr(FEE_INCOME!, s.general, 100),
         ]);
         await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
-        await line(tx, s, id, 3, FOOD!, s.general, 'DEBIT', 50);
-        await line(tx, s, id, 4, CASH!, s.general, 'CREDIT', 50);
+        await tx.$executeRaw`
+          INSERT INTO voucher_lines (id, tenant_id, voucher_id, line_no, account_id, fund_id, side,
+                                     amount_paisa, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${id}::uuid, 3, ${FOOD}::uuid,
+                  ${s.general}::uuid, 'DEBIT', 50, now()),
+                 (gen_random_uuid(), ${s.tenantId}::uuid, ${id}::uuid, 4, ${CASH}::uuid,
+                  ${s.general}::uuid, 'CREDIT', 50, now())`;
       }),
     ).rejects.toThrow(/VOUCHER_TYPE_RULE/);
     expect(await run(s, (tx) => tx.voucher.count())).toBe(0);
