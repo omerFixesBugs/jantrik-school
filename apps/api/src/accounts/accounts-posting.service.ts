@@ -34,6 +34,11 @@ import {
   type DonationMoneyEvent,
 } from '../donations/donation-money-events.js';
 import { FeeMoneyEvents, type FeeMoneyEvent } from '../fees/fee-money-events.js';
+import {
+  firstRows,
+  type MoneyEventPosition,
+  type MoneyEventRow,
+} from '../common/money-event-page.js';
 import { AccountsPostingMaps, PostingHeld, lockPosting } from './accounts-posting-maps.service.js';
 import { AccountsService, type VoucherToWrite } from './accounts.service.js';
 
@@ -54,8 +59,10 @@ export const POSTING_CURSOR_MARGIN_MS = 5 * 60_000;
  */
 export const POSTING_SWEEP_MS = 7 * 24 * 60 * 60_000;
 const HELD_LIST = 50;
-/** Held events tried again per run unless the caller says otherwise. */
-const HELD_PER_RUN = 100;
+/** Rows read per source query (review round 2 of #80: a long wait is read a page at a time). */
+const PAGE = 500;
+/** The waiting count stops here (`waitingMore`): the banner says "1 000+". */
+export const WAITING_MAX = 1_000;
 /** How long a void of money from before the start shows as a note. */
 const PRE_START_NOTE_DAYS = 30;
 const PRE_START_LIST = 20;
@@ -67,10 +74,16 @@ export interface PostingRunOptions {
   maxEvents?: number;
   /** Time at most, checked between events (new and held alike). */
   budgetMs?: number;
-  /** Held events tried again after the new ones (default 100); never counted for `complete`. */
+  /**
+   * Held events tried again after the new ones (none unless given: only the nightly run, "Post
+   * now" and the run after a hand-made change to the books, review round 2 of #80); never
+   * counted for `complete`.
+   */
   heldMax?: number;
   /** Read a week behind the cursor too (a late commit): the nightly run and "Post now". */
   sweep?: boolean;
+  /** Rows read per source query (500; tests read smaller pages). */
+  pageSize?: number;
 }
 
 const isFee = (e: MoneyEvent): e is FeeMoneyEvent => !('kind' in e);
@@ -84,7 +97,6 @@ const clip = (s: string, max = 300) => {
 const MAPPING_CODES = new Set([
   'FUND_UNKNOWN',
   'FUND_INACTIVE',
-  'FUND_RESTRICTED',
   'SYSTEM_ACCOUNT_MISSING',
   'LINES',
   'AMOUNT',
@@ -102,13 +114,15 @@ export function heldReason(error: unknown): HeldReason {
     const code = (error.getResponse() as { code?: string }).code;
     if (code === 'LOCKED') return 'LOCKED';
     if (code === 'FUND_BALANCE_LOW') return 'FUND_BALANCE_LOW';
-    if (code === 'BOOK_BELOW_ZERO') return 'CASH_LOW';
+    if (code === 'BOOK_BELOW_ZERO') return 'BOOK_LOW';
+    if (code === 'FUND_RESTRICTED') return 'RESTRICTED';
     if (code && MAPPING_CODES.has(code)) return 'MAPPING';
     return 'ERROR';
   }
   const message = error instanceof Error ? error.message : '';
   if (message.includes('ACCOUNT_FUND_BALANCE_LOW')) return 'FUND_BALANCE_LOW';
-  if (message.includes('ACCOUNT_BOOK_BELOW_ZERO')) return 'CASH_LOW';
+  if (message.includes('ACCOUNT_BOOK_BELOW_ZERO')) return 'BOOK_LOW';
+  if (message.includes('ACCOUNT_FUND_RESTRICTED:')) return 'RESTRICTED';
   if (message.includes('VOUCHER_LOCKED')) return 'LOCKED';
   return 'ERROR';
 }
@@ -118,9 +132,14 @@ interface Plan {
   timezone: string;
   /** The database's now, when the plan was read. */
   now: Date;
-  /** Events not tried yet, oldest first. */
+  /** Events not tried yet, oldest first (`maxEvents` at most). */
   fresh: MoneyEvent[];
-  /** Keys of the held ones, oldest day first (tried again after the new ones). */
+  /**
+   * Where the events not read yet begin (the next new event past `maxEvents`, or the end of the
+   * last page read); null when every event since the plan's start was read.
+   */
+  resume: Date | null;
+  /** Keys of the held ones to try again, oldest day first (`heldMax` at most). */
   held: string[];
 }
 
@@ -129,10 +148,12 @@ interface Plan {
  * docs/accounts.md → Posting). Each money event is posted once, by its source key, in its own
  * transaction, one posting at a time per institute (an advisory lock in each posting's
  * transaction; two runs may overlap, and the source key makes that harmless). A failure holds that
- * event (HELD, with the reason, tried again by later runs after the new events) and never stops
- * the others, and nothing here ever touches a fee payment or a donation. Runs after a payment's or
- * a donation's commit (the queue), before a report (a short run, as no one, before the report's
- * transaction), on demand and nightly.
+ * event (HELD, with the reason) and never stops the others; held events are tried again only by
+ * the nightly run, "Post now" and the run after a hand-made change to the books (review round 2
+ * of #80), and nothing here ever touches a fee payment or a donation. Runs after a payment's or
+ * a donation's commit (the queue), before a report and on "Post now" (as no one, before the
+ * request's transaction), after a hand-made change and nightly. The sources are read a page at a
+ * time (by time, stream and id), so a long wait is never read whole.
  */
 @Injectable()
 export class AccountsPostingService {
@@ -157,19 +178,59 @@ export class AccountsPostingService {
     return { start: dateFromDb(s.booksStartDate), cursor: s.postingCursor, timezone };
   }
 
-  /** Events since `since` (or, with ids, those sources' events), oldest first. */
+  /** Every event of these sources, whatever their day; oldest first. */
   private async events(
-    st: { start: IsoDate; since: Date | null; timezone: string },
-    ids?: { fee: string[]; donation: string[] },
+    timezone: string,
+    ids: { fee: string[]; donation: string[] },
   ): Promise<MoneyEvent[]> {
-    const q = { since: st.since, fromDay: st.start, timezone: st.timezone };
-    const [fee, donation] = await Promise.all([
-      !ids || ids.fee.length ? this.fees.list({ ...q, ids: ids?.fee }) : [],
-      !ids || ids.donation.length ? this.donations.list({ ...q, ids: ids?.donation }) : [],
-    ]);
+    const fee = await this.fees.list({ ids: ids.fee, timezone });
+    const donation = await this.donations.list({ ids: ids.donation, timezone });
     return [...fee, ...donation].sort(
       (a, b) => a.at.getTime() - b.at.getTime() || Number(a.isVoid) - Number(b.isVoid),
     );
+  }
+
+  /**
+   * One page of both sources' rows after `after` (oldest first, at most `limit`), and whether
+   * more may follow.
+   */
+  private async page(
+    st: { start: IsoDate; timezone: string },
+    since: Date | null,
+    after: MoneyEventPosition | null,
+    limit: number,
+  ): Promise<{ rows: MoneyEventRow<MoneyEvent>[]; more: boolean }> {
+    const q = { since, fromDay: st.start, timezone: st.timezone, after, limit };
+    const fee = await this.fees.page(q);
+    const donation = await this.donations.page(q);
+    return {
+      rows: firstRows<MoneyEvent>(limit, fee, donation),
+      more: fee.length + donation.length >= limit,
+    };
+  }
+
+  /**
+   * The events since `since` that have no posting row yet, a page at a time, oldest first: each
+   * page's new ones go to `take`, which says whether to read on.
+   */
+  private async scan(
+    st: { start: IsoDate; timezone: string },
+    since: Date | null,
+    pageSize: number,
+    take: (fresh: { pos: MoneyEventPosition; event: MoneyEvent }[]) => boolean,
+  ): Promise<{ last: MoneyEventPosition | null; done: boolean }> {
+    let after: MoneyEventPosition | null = null;
+    for (;;) {
+      const { rows, more } = await this.page(st, since, after, pageSize);
+      const known = await this.rows(rows.flatMap((r) => (r.event ? [r.event.key] : [])));
+      const fresh = rows.flatMap((r) =>
+        r.event && !known.has(r.event.key) ? [{ pos: r.pos, event: r.event }] : [],
+      );
+      const last: MoneyEventPosition | null = rows.at(-1)?.pos ?? after;
+      if (!take(fresh)) return { last, done: false };
+      if (!more) return { last, done: true };
+      after = last;
+    }
   }
 
   /** The posting rows of these keys. */
@@ -189,11 +250,21 @@ export class AccountsPostingService {
    * the cursor, so a late commit shows), the held ones, and the recent voids of money from before
    * the books' start (request transaction).
    */
-  async status(): Promise<PostingStatusView> {
+  async status(opts: { waitingMax?: number } = {}): Promise<PostingStatusView> {
     const st = await this.state();
-    if (!st) return { waiting: 0, held: [], heldCount: 0, preStartVoids: [] };
-    const events = await this.events({ ...st, since: swept(st.cursor) });
-    const known = await this.rows(events.map((e) => e.key));
+    if (!st) return { waiting: 0, waitingMore: false, held: [], heldCount: 0, preStartVoids: [] };
+    const max = opts.waitingMax ?? WAITING_MAX;
+    let waiting = 0;
+    let waitingMore = false;
+    await this.scan(st, swept(st.cursor), PAGE, (fresh) => {
+      waiting += fresh.length;
+      if (waiting > max) {
+        waiting = max;
+        waitingMore = true;
+        return false;
+      }
+      return true;
+    });
     const tx = this.db.tx;
     const [held, heldCount, preStartVoids] = await Promise.all([
       tx.accountsPosting.findMany({
@@ -205,7 +276,8 @@ export class AccountsPostingService {
       this.preStartVoids(st),
     ]);
     return {
-      waiting: events.filter((e) => !known.has(e.key)).length,
+      waiting,
+      waitingMore,
       held: held.map(heldView).filter((h): h is HeldPostingView => h !== null),
       heldCount,
       preStartVoids,
@@ -241,7 +313,7 @@ export class AccountsPostingService {
     // The originals' own days, read from their sources.
     const fee = keyed.filter((x) => x.k.source.startsWith('fee-')).map((x) => x.k.id);
     const donation = keyed.filter((x) => !x.k.source.startsWith('fee-')).map((x) => x.k.id);
-    const events = await this.events({ ...st, since: null }, { fee, donation });
+    const events = await this.events(st.timezone, { fee, donation });
     const days = new Map(events.map((e) => [e.key, e.originalDay]));
     return keyed.map(({ r, k }) => ({
       sourceKey: r.sourceKey!,
@@ -258,12 +330,13 @@ export class AccountsPostingService {
 
   /**
    * Post what waits for one institute (its books started, ACCOUNTS on): first the events not
-   * tried yet, oldest first, each in its own transaction, and the cursor moves once every one read
-   * has its row (`complete`); then, apart, the held ones again (oldest day first, `heldMax` at
-   * most), which never decide `complete`, so held events never starve new ones nor keep a job
-   * queueing itself (review round 1 of #80). `maxEvents` / `budgetMs` stop a short run early (the
-   * rest waits for the next). Never throws for one event; throws only when the database cannot be
-   * reached or the institute is closed.
+   * tried yet, oldest first (read a page at a time, `maxEvents` at most), each in its own
+   * transaction; the cursor moves to just before the run's moment once every event read has its
+   * row (`complete`), or else up to the first event left (review round 2 of #80); then, apart, up
+   * to `heldMax` held ones again (oldest day first; none unless given), which never decide
+   * `complete`, so held events never starve new ones nor keep a job queueing itself.
+   * `budgetMs` stops a short run early (the rest waits for the next). Never throws for one event;
+   * throws only when the database cannot be reached or the institute is closed.
    */
   async run(
     tenantId: string,
@@ -274,36 +347,37 @@ export class AccountsPostingService {
     if (!modules.includes('ACCOUNTS')) return result;
     const began = Date.now();
     const outOfTime = () => opts.budgetMs !== undefined && Date.now() - began > opts.budgetMs;
-    const plan = await this.jobs.run(tenantId, () => this.plan(opts.sweep === true));
+    const plan = await this.jobs.run(tenantId, () => this.plan(opts));
     if (!plan) return result;
-    let done = 0;
+    // Where the events not posted by this run begin (null: none are left).
+    let left = plan.resume;
     for (const e of plan.fresh) {
-      if ((opts.maxEvents !== undefined && done >= opts.maxEvents) || outOfTime()) {
-        result.complete = false;
+      if (outOfTime()) {
+        left = e.at;
         break;
       }
       const outcome = await this.postOne(tenantId, e);
-      done += 1;
       if (outcome === 'POSTED') result.posted += 1;
       else if (outcome === 'SKIPPED') result.skipped += 1;
       else if (outcome === 'HELD') result.held += 1;
     }
-    if (result.complete) {
-      // Every event read has its row now (posted, skipped or held): the cursor moves to just
-      // before the plan's moment (never back; not at all if the books' start moved meanwhile).
-      const cursor = new Date(plan.now.getTime() - POSTING_CURSOR_MARGIN_MS);
-      await this.jobs.run(
-        tenantId,
-        () =>
-          this.db.tx.$executeRaw`
-          UPDATE public.accounts_settings
-          SET posting_cursor = GREATEST(COALESCE(posting_cursor, '-infinity'::timestamptz), ${cursor})
-          WHERE books_start_date = ${dateToDb(plan.start)}`,
-      );
-    }
-    const heldMax = Math.min(opts.heldMax ?? HELD_PER_RUN, plan.held.length);
-    if (heldMax > 0 && !outOfTime()) {
-      const again = await this.jobs.run(tenantId, () => this.heldEvents(plan, heldMax));
+    result.complete = left === null;
+    // Every event before the new cursor has its row now (posted, skipped or held): the cursor
+    // moves to just before the plan's moment, or to the first event left if that is earlier
+    // (never back; not at all if the books' start moved meanwhile). A late commit before it is
+    // found by the week the nightly run, "Post now" and the status read behind it.
+    const margin = new Date(plan.now.getTime() - POSTING_CURSOR_MARGIN_MS);
+    const cursor = left && left < margin ? left : margin;
+    await this.jobs.run(
+      tenantId,
+      () =>
+        this.db.tx.$executeRaw`
+        UPDATE public.accounts_settings
+        SET posting_cursor = GREATEST(COALESCE(posting_cursor, '-infinity'::timestamptz), ${cursor})
+        WHERE books_start_date = ${dateToDb(plan.start)}`,
+    );
+    if (plan.held.length > 0 && !outOfTime()) {
+      const again = await this.jobs.run(tenantId, () => this.heldEvents(plan));
       for (const e of again) {
         if (outOfTime()) break;
         const outcome = await this.postOne(tenantId, e);
@@ -333,51 +407,73 @@ export class AccountsPostingService {
     }
   }
 
-  async runView(tenantId: string, opts: PostingRunOptions): Promise<PostingRunView> {
-    const r = await this.catchUp(tenantId, opts);
+  /** "Post now"'s answer: what the run did (PostNowGuard, before the transaction), the status. */
+  async runView(r: { posted: number; skipped: number; held: number }): Promise<PostingRunView> {
     return { ...(await this.status()), posted: r.posted, skipped: r.skipped, newlyHeld: r.held };
   }
 
-  private async plan(sweep: boolean): Promise<Plan | null> {
+  private async plan(opts: PostingRunOptions): Promise<Plan | null> {
     const st = await this.state();
     if (!st) return null;
     const [{ now }] = (await this.db.tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`) as [
       { now: Date },
     ];
-    const events = await this.events({ ...st, since: sweep ? swept(st.cursor) : st.cursor });
-    const known = await this.rows(events.map((e) => e.key));
-    const held = await this.db.tx.accountsPosting.findMany({
-      where: { status: 'HELD' },
-      orderBy: [{ eventDay: 'asc' }, { sourceKey: 'asc' }],
-      select: { sourceKey: true },
-    });
+    const max = opts.maxEvents ?? Number.POSITIVE_INFINITY;
+    const fresh: MoneyEvent[] = [];
+    let next = null as Date | null;
+    const read = await this.scan(
+      st,
+      opts.sweep === true ? swept(st.cursor) : st.cursor,
+      opts.pageSize ?? PAGE,
+      (page) => {
+        for (const r of page) {
+          if (fresh.length >= max) {
+            next = r.pos.at;
+            return false;
+          }
+          fresh.push(r.event);
+        }
+        return true;
+      },
+    );
+    const heldMax = opts.heldMax ?? 0;
+    const held =
+      heldMax > 0
+        ? await this.db.tx.accountsPosting.findMany({
+            where: { status: 'HELD' },
+            orderBy: [{ eventDay: 'asc' }, { sourceKey: 'asc' }],
+            select: { sourceKey: true },
+            take: heldMax,
+          })
+        : [];
     return {
       start: st.start,
       timezone: st.timezone,
       now,
-      fresh: events.filter((e) => !known.has(e.key)),
+      fresh,
+      // Unread events begin at the next new one past `maxEvents`, or where the last page ended.
+      resume: next ?? (read.done ? null : (read.last?.at ?? null)),
       held: held.map((h) => h.sourceKey),
     };
   }
 
   /**
-   * The first `max` held keys' events, read again from their sources whatever their day (one
-   * dated before a later start is then skipped, BEFORE_START).
+   * The held keys' events, read again from their sources whatever their day (one dated before a
+   * later start is then skipped, BEFORE_START).
    */
-  private async heldEvents(plan: Plan, max: number): Promise<MoneyEvent[]> {
-    const keys = plan.held.slice(0, max);
+  private async heldEvents(plan: Plan): Promise<MoneyEvent[]> {
     const fee: string[] = [];
     const donation: string[] = [];
-    for (const key of keys) {
+    for (const key of plan.held) {
       const k = parsePostingKey(key);
       if (!k) continue;
       (k.source.startsWith('fee-') ? fee : donation).push(k.id);
     }
-    const wanted = new Set(keys);
-    const events = await this.events(
-      { start: plan.start, since: null, timezone: plan.timezone },
-      { fee: [...new Set(fee)], donation: [...new Set(donation)] },
-    );
+    const wanted = new Set(plan.held);
+    const events = await this.events(plan.timezone, {
+      fee: [...new Set(fee)],
+      donation: [...new Set(donation)],
+    });
     return events.filter((e) => wanted.has(e.key));
   }
 
@@ -388,25 +484,28 @@ export class AccountsPostingService {
     } catch (error) {
       if (error instanceof InstituteClosedError) throw error;
       const reason = heldReason(error);
-      if (reason === 'ERROR') {
+      const changed = await this.jobs.run(tenantId, () => this.hold(e, reason));
+      // Logged once, when it comes to be held for an unknown failure (not at every try after).
+      if (changed && reason === 'ERROR') {
         this.logger.error(`Posting ${e.key} failed: ${(error as Error).message}`);
       }
-      await this.jobs.run(tenantId, () => this.hold(e, reason));
       return 'HELD';
     }
   }
 
-  /** Write (or move) the event's row to HELD, unless it became final meanwhile. */
-  private async hold(e: MoneyEvent, reason: HeldReason): Promise<void> {
+  /**
+   * Write (or move) the event's row to HELD, unless it became final meanwhile; whether its state
+   * changed (a new row or another reason).
+   */
+  private async hold(e: MoneyEvent, reason: HeldReason): Promise<boolean> {
     const tx = this.db.tx;
     await lockPosting(tx);
     const row = await tx.accountsPosting.findFirst({ where: { sourceKey: e.key } });
-    if (row && row.status !== 'HELD') return;
+    if (row && row.status !== 'HELD') return false;
     if (row) {
-      if (row.reason !== reason) {
-        await tx.accountsPosting.update({ where: { id: row.id }, data: { reason } });
-      }
-      return;
+      if (row.reason === reason) return false;
+      await tx.accountsPosting.update({ where: { id: row.id }, data: { reason } });
+      return true;
     }
     await tx.accountsPosting.create({
       data: {
@@ -418,6 +517,7 @@ export class AccountsPostingService {
         reason,
       },
     });
+    return true;
   }
 
   private async tenantId(): Promise<string> {
@@ -458,7 +558,9 @@ export class AccountsPostingService {
    * own); a void as the reversal of the posted voucher(s), dated the void's day (a closed day never
    * changes). An event voided before it was posted never enters the books (both SKIPPED, VOIDED).
    * Money from before the books' start is theirs (the opening balances), but its void after the
-   * start takes the money out after it: a reversal built from the maps of the void's day.
+   * start takes the money out after it: a reversal built from the maps of the void's day. An
+   * event's vouchers (a payment and its charge, or their reversals) are written together: every
+   * row lock of both before either's counter (review round 2 of #80).
    */
   private async post(e: MoneyEvent): Promise<Outcome> {
     const tx = this.db.tx;
@@ -472,23 +574,26 @@ export class AccountsPostingService {
         return this.finish(e, row, { skipped: 'BEFORE_START' });
       }
       await this.accounts.checkDate(e.day, settings);
-      const [main, charge] = await this.vouchersFor(e);
+      const { main, charge, restrict } = await this.vouchersFor(e);
       const note = `বাতিল (খাতা শুরুর আগের লেনদেন, ${e.originalDay})`;
-      if (charge) {
-        await this.accounts.writeVoucher(
-          reversed(charge, e, chargeKey(e, 'fee-payment-charge-void'), null, note),
-        );
-      }
-      const written = await this.accounts.writeVoucher(reversed(main, e, e.key, null, note));
-      return this.finish(e, row, { voucherId: written.id });
+      // The charge's reversal first (it gives money back to the fund), then the payment's.
+      const written = await this.write(
+        [
+          ...(charge
+            ? [reversed(charge, e, chargeKey(e, 'fee-payment-charge-void'), null, note)]
+            : []),
+          reversed(main, e, e.key, null, note),
+        ],
+        restrict,
+      );
+      return this.finish(e, row, { voucherId: written.at(-1)!.id });
     }
     if (!e.isVoid) {
       if (e.voidNow) return this.finish(e, row, { skipped: 'VOIDED' });
       await this.accounts.checkDate(e.day, settings);
-      const [main, charge] = await this.vouchersFor(e);
-      const written = await this.accounts.writeVoucher(main);
-      if (charge) await this.accounts.writeVoucher(charge);
-      return this.finish(e, row, { voucherId: written.id });
+      const { main, charge, restrict } = await this.vouchersFor(e);
+      const [written] = await this.write([main, ...(charge ? [charge] : [])], restrict);
+      return this.finish(e, row, { voucherId: written!.id });
     }
     // A void: the original's row decides.
     const parsed = parsePostingKey(e.key)!;
@@ -508,31 +613,52 @@ export class AccountsPostingService {
           select: { id: true },
         })
       : null;
-    if (chargeOf) {
-      await this.accounts.writeVoucher(
-        await this.reversalOf(chargeOf.id, e, chargeKey(e, 'fee-payment-charge-void')),
-      );
-    }
-    const reversal = await this.reversalOf(original.voucherId!, e, e.key);
-    const written = await this.accounts.writeVoucher(reversal);
-    return this.finish(e, row, { voucherId: written.id });
+    const written = await this.write(
+      [
+        ...(chargeOf
+          ? [await this.reversalOf(chargeOf.id, e, chargeKey(e, 'fee-payment-charge-void'))]
+          : []),
+        await this.reversalOf(original.voucherId!, e, e.key),
+      ],
+      new Set(),
+    );
+    return this.finish(e, row, { voucherId: written.at(-1)!.id });
+  }
+
+  /**
+   * An event's vouchers, together (AccountsService.writeVouchers); a books fund to restrict (its
+   * donation fund was restricted later) is restricted under their locks.
+   */
+  private write(vs: VoucherToWrite[], restrict: ReadonlySet<string>) {
+    const funds = [...restrict];
+    return this.accounts.writeVouchers(vs, {
+      lockFunds: funds,
+      underLocks: funds.length ? () => this.maps.restrictFunds(funds) : undefined,
+    });
   }
 
   /**
    * The event's voucher as posted from today's maps, and for an online fee payment with a known
    * gateway charge, the charge: a payment from the gateway's money account to gateway charges, in
-   * the fund that got most of the money.
+   * the fund that got most of the money. With the books funds to restrict that the maps found.
    */
-  private async vouchersFor(e: MoneyEvent): Promise<[VoucherToWrite, VoucherToWrite | null]> {
+  private async vouchersFor(
+    e: MoneyEvent,
+  ): Promise<{
+    main: VoucherToWrite;
+    charge: VoucherToWrite | null;
+    restrict: ReadonlySet<string>;
+  }> {
     const t = await this.maps.targets();
     const main = await this.voucherFor(e, t);
-    if (!isFee(e) || e.chargePaisa <= 0) return [main, null];
+    if (!isFee(e) || e.chargePaisa <= 0) return { main, charge: null, restrict: t.restrict };
     const money = main.lines
       .filter((l) => l.side === 'DEBIT')
       .reduce((a, b) => (b.amountPaisa > a.amountPaisa ? b : a));
-    return [
+    return {
       main,
-      {
+      restrict: t.restrict,
+      charge: {
         type: 'PAYMENT',
         purpose: 'ORDINARY',
         date: e.day,
@@ -555,7 +681,7 @@ export class AccountsPostingService {
         createdById: null,
         sourceKey: chargeKey(e, 'fee-payment-charge'),
       },
-    ];
+    };
   }
 
   private async voucherFor(

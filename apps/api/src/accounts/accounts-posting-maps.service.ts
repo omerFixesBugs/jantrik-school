@@ -62,6 +62,12 @@ export interface PostingTargets {
   account(key: string): string;
   /** The General fund. */
   general: string;
+  /**
+   * Books funds to restrict (their donation fund was restricted later), found while the event's
+   * vouchers were made and restricted only under their row locks (`restrictFunds`, review round 2
+   * of #80: a write lock taken before the ordered ones could deadlock).
+   */
+  readonly restrict: ReadonlySet<string>;
 }
 
 /**
@@ -110,6 +116,7 @@ export class AccountsPostingMaps {
     const methods = new Map(rows.filter((r) => r.kind === 'METHOD').map((r) => [r.method, r]));
     const heads = new Map(rows.filter((r) => r.kind === 'FEE_HEAD').map((r) => [r.feeHeadId, r]));
     const fines = rows.find((r) => r.kind === 'FEE_FINES');
+    const restrict = new Set<string>();
     return {
       method: (m) => methods.get(m)?.accountId ?? d.account(DEFAULT_METHOD_ACCOUNT[m]),
       feeHead: (id) => {
@@ -123,13 +130,37 @@ export class AccountsPostingMaps {
           ? { accountId: fines.accountId, fundId: fines.fundId! }
           : { accountId: d.account(DEFAULT_POSTING_ACCOUNTS.fines), fundId: d.general },
       donationFund: async (id) => {
-        const r = await this.ensureLink(id, d.account);
+        const r = await this.ensureLink(id, d.account, restrict);
         return { accountId: r.accountId, fundId: r.fundId!, payoutAccountId: r.payoutAccountId! };
       },
       gatewayCharges: d.gatewayCharges,
       account: d.account,
       general: d.general,
+      restrict,
     };
+  }
+
+  /**
+   * Restrict these books funds (their donation funds were restricted later), with the funds'
+   * row locks already held (AccountsService.writeVouchers' `underLocks`); one restricted
+   * meanwhile is left as it is.
+   */
+  async restrictFunds(ids: Iterable<string>): Promise<void> {
+    const tx = this.db.tx;
+    for (const id of ids) {
+      const changed = await tx.accountFund.updateMany({
+        where: { id, restricted: false },
+        data: { restricted: true },
+      });
+      if (changed.count === 0) continue;
+      await this.audit.record({
+        entity: 'account_fund',
+        entityId: id,
+        action: 'UPDATE',
+        oldValues: { restricted: false },
+        newValues: { restricted: true, because: 'DONATION_FUND_RESTRICTED' },
+      });
+    }
   }
 
   /**
@@ -137,12 +168,14 @@ export class AccountsPostingMaps {
    * and restriction that no other map uses, or a new one; its income account by its kind, its
    * payouts to help paid. A clash (that name taken otherwise) waits for the admin's map. At every
    * posting after, a restricted donation fund's money stays restricted (review round 1 of #80): a
-   * donation fund restricted later restricts its books fund too (a restriction only tightens),
-   * and a link to the General fund (never made here or by a map) holds the event.
+   * donation fund restricted later restricts its books fund too (a restriction only tightens;
+   * noted in `restrict`, done under the vouchers' locks), and a link to the General fund (never
+   * made here or by a map) holds the event.
    */
   private async ensureLink(
     donationFundId: string,
     account: (key: string) => string,
+    restrict: Set<string>,
   ): Promise<MapRow> {
     const tx = this.db.tx;
     const [fund] = await this.donations.funds([donationFundId]);
@@ -151,7 +184,7 @@ export class AccountsPostingMaps {
       where: { kind: 'DONATION_FUND', donationFundId },
     });
     if (existing) {
-      await this.keepRestricted(fund, existing.fundId!);
+      await this.keepRestricted(fund, existing.fundId!, restrict);
       return existing;
     }
     const same = await tx.accountFund.findFirst({ where: { nameBn: fund.nameBn, isActive: true } });
@@ -192,23 +225,21 @@ export class AccountsPostingMaps {
     });
   }
 
-  /** A restricted donation fund's books fund: restricted too (made so now), never General. */
-  private async keepRestricted(fund: { restricted: boolean }, fundId: string): Promise<void> {
+  /**
+   * A restricted donation fund's books fund: restricted too (noted for `restrictFunds`, under
+   * the vouchers' locks), never General.
+   */
+  private async keepRestricted(
+    fund: { restricted: boolean },
+    fundId: string,
+    restrict: Set<string>,
+  ): Promise<void> {
     if (!fund.restricted) return;
-    const tx = this.db.tx;
-    const books = await tx.accountFund.findUnique({ where: { id: fundId } });
+    const books = await this.db.tx.accountFund.findUnique({ where: { id: fundId } });
     if (!books || books.isGeneral) {
       throw new PostingHeld('MAPPING', 'A restricted donation fund’s money never goes to General');
     }
-    if (books.restricted) return;
-    await tx.accountFund.update({ where: { id: fundId }, data: { restricted: true } });
-    await this.audit.record({
-      entity: 'account_fund',
-      entityId: fundId,
-      action: 'UPDATE',
-      oldValues: { restricted: false },
-      newValues: { restricted: true, because: 'DONATION_FUND_RESTRICTED' },
-    });
+    if (!books.restricted) restrict.add(fundId);
   }
 
   /** Whether a map of these kinds sends money into this books fund. */

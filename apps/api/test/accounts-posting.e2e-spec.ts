@@ -931,10 +931,8 @@ describe('accounts: posting from fees and donations', () => {
       return row.id;
     });
     await admin.post('/accounts/postings/sync').expect(200);
-    expect(await postingRow(o.tenantId, `donation-transfer:${moved}`)).toMatchObject({
-      status: 'SKIPPED',
-      reason: 'BEFORE_START',
-    });
+    // Before the start: not the books' (the opening balances hold it).
+    expect(await posted(o.tenantId, `donation-transfer:${moved}`)).toEqual([]);
     // The books fund made at that run is nobody's doing: "Post now" ran as no one.
     const made = await withTenant(h.prisma, o.tenantId, (tx) =>
       tx.auditLog.findMany({ where: { entity: 'account_fund', action: 'CREATE' } }),
@@ -980,7 +978,7 @@ describe('accounts: posting from fees and donations', () => {
       waitingMore: true,
     });
 
-    // Pages of two, three events at most: the oldest three, and the cursor where the run stopped.
+    // Pages of two, three events at most: the oldest three, and the cursor at the first left.
     expect(await posting.run(o.tenantId, { maxEvents: 3, pageSize: 2 })).toMatchObject({
       posted: 3,
       complete: false,
@@ -988,7 +986,7 @@ describe('accounts: posting from fees and donations', () => {
     for (const id of gifts.slice(0, 3)) {
       expect(await posted(o.tenantId, `donation:${id}`)).toHaveLength(1);
     }
-    expect(await cursor()).toEqual(times[2]);
+    expect(await cursor()).toEqual(times[3]);
     expect(await statusOf()).toMatchObject({ waiting: 2, waitingMore: false });
     expect(await posting.run(o.tenantId, { maxEvents: 3, pageSize: 2 })).toMatchObject({
       posted: 2,

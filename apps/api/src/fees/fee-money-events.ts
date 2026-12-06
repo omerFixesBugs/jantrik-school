@@ -1,4 +1,5 @@
 import { Injectable, Module } from '@nestjs/common';
+import type { Prisma } from '@jantrik/db';
 import {
   addDays,
   dateFromDb,
@@ -11,7 +12,16 @@ import {
   type FeePaymentMethod,
   type IsoDate,
 } from '@jantrik/shared';
+import {
+  MONEY_EVENT_RANK,
+  afterPosition,
+  firstRows,
+  type MoneyEventPageQuery,
+  type MoneyEventRow,
+} from '../common/money-event-page.js';
 import { Db } from '../tenancy/db.service.js';
+import { FeeOnlineHooks, type GatewayAmounts } from './fee-online-hooks.js';
+import { FeesModule } from './fees.module.js';
 
 /** A fee payment's money in one fee head (its principal and its fine). */
 export interface FeeMoneyPart {
@@ -56,105 +66,163 @@ const select = {
   status: true,
   voidedAt: true,
   createdAt: true,
+  paymentIntentId: true,
   allocations: {
     select: { principalPaisa: true, finePaisa: true, due: { select: { feeHeadId: true } } },
     orderBy: { id: 'asc' },
   },
-  paymentIntent: { select: { validatedAmountPaisa: true, storeAmountPaisa: true } },
 } as const;
 
+type PaymentRow = Prisma.FeePaymentGetPayload<{ select: typeof select }>;
+
 /**
- * The fees module's money events, read for the books (build program item 3b, docs/accounts.md →
- * Posting). Read only: the fees module's own writes are untouched; the books find its payments
- * and voids here, in the caller's transaction (RLS: the institute's own).
+ * The fees module's money events, read for the books (build program item 3b,
+ * docs/accounts.md → Posting). Read only: the fees module's own writes are untouched; the books
+ * find its payments and voids here, in the caller's transaction (RLS: the institute's own). An
+ * online payment's gateway charge comes from the payments module (FeeOnlineHooks.chargesOf,
+ * review round 2 of #80: fees read none of its tables).
  */
 @Injectable()
 export class FeeMoneyEvents {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly online: FeeOnlineHooks,
+  ) {}
 
   /**
-   * Payments recorded on or after `fromDay` whose row was written at or after `since`, and voids
-   * made on or after `fromDay` (the institute's day) and at or after `since`, also of payments
-   * recorded before it (all of them when `since` is null); or, with `ids`, every event of those
-   * payments, whatever their day. Oldest first; a payment before its void.
+   * One page of events after `after` (oldest first, at most `limit` rows): payments recorded on
+   * or after `fromDay` whose row was written at or after `since`, and voids made at or after
+   * `since` (all when null); a void made before `fromDay` (the institute's day) is a row read
+   * with no event.
    */
-  async list(q: {
-    since: Date | null;
-    fromDay: IsoDate;
-    timezone: string;
-    ids?: string[];
-  }): Promise<FeeMoneyEvent[]> {
-    const from = dateToDb(q.fromDay);
+  async page(q: MoneyEventPageQuery): Promise<MoneyEventRow<FeeMoneyEvent>[]> {
+    const tx = this.db.tx;
     // A void's day is in the institute's timezone: a day early is early enough for any of them.
     const dayBefore = dateToDb(addDays(q.fromDay, -1));
     const voidSince = q.since && q.since > dayBefore ? q.since : dayBefore;
-    const where = q.ids
-      ? { id: { in: q.ids } }
-      : {
-          OR: [
-            { recordedOn: { gte: from }, ...(q.since ? { createdAt: { gte: q.since } } : {}) },
-            { voidedAt: { gte: voidSince } },
-          ],
+    const paymentRank = MONEY_EVENT_RANK['fee-payment'];
+    const voidRank = MONEY_EVENT_RANK['fee-payment-void'];
+    const payments = await tx.feePayment.findMany({
+      where: {
+        AND: [
+          { recordedOn: { gte: dateToDb(q.fromDay) } },
+          q.since ? { createdAt: { gte: q.since } } : {},
+          afterPosition('createdAt', paymentRank, q.after),
+        ],
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: q.limit,
+      select,
+    });
+    const voids = await tx.feePayment.findMany({
+      where: {
+        AND: [{ voidedAt: { gte: voidSince } }, afterPosition('voidedAt', voidRank, q.after)],
+      },
+      orderBy: [{ voidedAt: 'asc' }, { id: 'asc' }],
+      take: q.limit,
+      select,
+    });
+    const charges = await this.charges([...payments, ...voids]);
+    return firstRows<FeeMoneyEvent>(
+      q.limit,
+      payments.map((p) => ({
+        pos: { at: p.createdAt, rank: paymentRank, id: p.id },
+        event: this.paymentEvent(p, charges),
+      })),
+      voids.map((p) => {
+        const day = todayAt(q.timezone, p.voidedAt!);
+        return {
+          pos: { at: p.voidedAt!, rank: voidRank, id: p.id },
+          event: day >= q.fromDay ? this.voidEvent(p, day, charges) : null,
         };
-    const rows = await this.db.tx.feePayment.findMany({ where, select });
+      }),
+    );
+  }
+
+  /** Every event of these payments, whatever their day; oldest first, a payment before its void. */
+  async list(q: { ids: string[]; timezone: string }): Promise<FeeMoneyEvent[]> {
+    if (!q.ids.length) return [];
+    const rows = await this.db.tx.feePayment.findMany({ where: { id: { in: q.ids } }, select });
+    const charges = await this.charges(rows);
     const events: FeeMoneyEvent[] = [];
     for (const p of rows) {
-      const parts = new Map<string, FeeMoneyPart>();
-      for (const a of p.allocations) {
-        const part = parts.get(a.due.feeHeadId) ?? {
-          feeHeadId: a.due.feeHeadId,
-          principalPaisa: 0,
-          finePaisa: 0,
-        };
-        part.principalPaisa += a.principalPaisa;
-        part.finePaisa += a.finePaisa;
-        parts.set(a.due.feeHeadId, part);
-      }
-      const base = {
-        paymentId: p.id,
-        originalDay: dateFromDb(p.recordedOn),
-        voidNow: p.status === 'VOID',
-        receiptNumber: receiptNumber(p.receiptYear, p.receiptNo),
-        method: p.method,
-        channel: p.channel,
-        amountPaisa: p.amountPaisa,
-        chargePaisa:
-          p.channel === 'GATEWAY' && p.paymentIntent
-            ? gatewayChargePaisa({
-                amountPaisa: p.amountPaisa,
-                validatedPaisa: p.paymentIntent.validatedAmountPaisa,
-                storePaisa: p.paymentIntent.storeAmountPaisa,
-              })
-            : 0,
-        paidOn: dateFromDb(p.paidOn),
-        parts: [...parts.values()],
-      };
-      const listed = q.ids !== undefined;
-      if (listed || (base.originalDay >= q.fromDay && (!q.since || p.createdAt >= q.since))) {
-        events.push({
-          ...base,
-          key: postingKey('fee-payment', p.id),
-          isVoid: false,
-          at: p.createdAt,
-          day: base.originalDay,
-        });
-      }
-      if (p.voidedAt) {
-        const day = todayAt(q.timezone, p.voidedAt);
-        if (listed || (day >= q.fromDay && (!q.since || p.voidedAt >= q.since))) {
-          events.push({
-            ...base,
-            key: postingKey('fee-payment-void', p.id),
-            isVoid: true,
-            at: p.voidedAt,
-            day,
-          });
-        }
-      }
+      events.push(this.paymentEvent(p, charges));
+      if (p.voidedAt) events.push(this.voidEvent(p, todayAt(q.timezone, p.voidedAt), charges));
     }
     return events.sort(
       (a, b) => a.at.getTime() - b.at.getTime() || Number(a.isVoid) - Number(b.isVoid),
     );
+  }
+
+  /** The gateway's amounts of these payments' intents (the payments module's, read only). */
+  private charges(rows: PaymentRow[]): Promise<Map<string, GatewayAmounts>> {
+    const ids = [
+      ...new Set(
+        rows
+          .filter((p) => p.channel === 'GATEWAY' && p.paymentIntentId)
+          .map((p) => p.paymentIntentId!),
+      ),
+    ];
+    return ids.length ? this.online.chargesOf(ids) : Promise.resolve(new Map());
+  }
+
+  private base(p: PaymentRow, charges: Map<string, GatewayAmounts>) {
+    const parts = new Map<string, FeeMoneyPart>();
+    for (const a of p.allocations) {
+      const part = parts.get(a.due.feeHeadId) ?? {
+        feeHeadId: a.due.feeHeadId,
+        principalPaisa: 0,
+        finePaisa: 0,
+      };
+      part.principalPaisa += a.principalPaisa;
+      part.finePaisa += a.finePaisa;
+      parts.set(a.due.feeHeadId, part);
+    }
+    const gateway = p.paymentIntentId ? charges.get(p.paymentIntentId) : undefined;
+    return {
+      paymentId: p.id,
+      originalDay: dateFromDb(p.recordedOn),
+      voidNow: p.status === 'VOID',
+      receiptNumber: receiptNumber(p.receiptYear, p.receiptNo),
+      method: p.method,
+      channel: p.channel,
+      amountPaisa: p.amountPaisa,
+      chargePaisa:
+        p.channel === 'GATEWAY' && gateway
+          ? gatewayChargePaisa({
+              amountPaisa: p.amountPaisa,
+              validatedPaisa: gateway.validatedPaisa,
+              storePaisa: gateway.storePaisa,
+            })
+          : 0,
+      paidOn: dateFromDb(p.paidOn),
+      parts: [...parts.values()],
+    };
+  }
+
+  private paymentEvent(p: PaymentRow, charges: Map<string, GatewayAmounts>): FeeMoneyEvent {
+    const base = this.base(p, charges);
+    return {
+      ...base,
+      key: postingKey('fee-payment', p.id),
+      isVoid: false,
+      at: p.createdAt,
+      day: base.originalDay,
+    };
+  }
+
+  private voidEvent(
+    p: PaymentRow,
+    day: IsoDate,
+    charges: Map<string, GatewayAmounts>,
+  ): FeeMoneyEvent {
+    return {
+      ...this.base(p, charges),
+      key: postingKey('fee-payment-void', p.id),
+      isVoid: true,
+      at: p.voidedAt!,
+      day,
+    };
   }
 
   /** One fee head, if it is the institute's (a map names it). */
@@ -174,6 +242,9 @@ export class FeeMoneyEvents {
   }
 }
 
-/** The fees' money events for the books: a module of its own, so the books import only this. */
-@Module({ providers: [FeeMoneyEvents], exports: [FeeMoneyEvents] })
+/**
+ * The fees' money events for the books: a module of its own, so the books import only this (and
+ * through it the fees module's FeeOnlineHooks, where the payments module answers for the charge).
+ */
+@Module({ imports: [FeesModule], providers: [FeeMoneyEvents], exports: [FeeMoneyEvents] })
 export class FeeMoneyEventsModule {}

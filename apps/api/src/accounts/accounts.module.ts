@@ -14,6 +14,7 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -54,11 +55,10 @@ import {
   type VouchersPage,
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
-import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import { DonationMoneyEventsModule } from '../donations/donation-money-events.js';
 import { FeeMoneyEventsModule } from '../fees/fee-money-events.js';
-import { PostFirstGuard } from './accounts-posting-first.guard.js';
+import { PostFirstGuard, PostNowGuard, type WithPostNow } from './accounts-posting-first.guard.js';
 import { AccountsPostingMaps } from './accounts-posting-maps.service.js';
 import { ACCOUNTS_POSTING_QUEUE, AccountsPostingProcessor } from './accounts-posting.processor.js';
 import { AccountsPostingService } from './accounts-posting.service.js';
@@ -100,9 +100,6 @@ const postingMapBody: PipeTransform<unknown, PostingMapBody> = {
   },
 };
 
-/** "Post now": also a week behind the cursor (a late commit). */
-const ON_DEMAND = { maxEvents: 500, budgetMs: 8_000, heldMax: 200, sweep: true };
-
 /** A route id, checked and in lower case as the database returns it (donations' pattern). */
 const lowerCase: PipeTransform<string, string> = {
   transform: (value: string) => value.toLowerCase(),
@@ -131,7 +128,6 @@ export class AccountsController {
     private readonly reports: AccountsReportsService,
     private readonly posting: AccountsPostingService,
     private readonly maps: AccountsPostingMaps,
-    private readonly context: RequestContext,
   ) {}
 
   /** A report's answer with what still waits to be posted, as of it (3b: the banner on paper). */
@@ -155,10 +151,12 @@ export class AccountsController {
     return this.posting.status();
   }
 
+  // "Post now": the run first (PostNowGuard, before the transaction, as no one), then the status.
   @Post('postings/sync')
   @HttpCode(200)
-  sync(): Promise<PostingRunView> {
-    return this.posting.runView(this.context.requireTenantId(), ON_DEMAND);
+  @UseGuards(PostNowGuard)
+  sync(@Req() req: WithPostNow): Promise<PostingRunView> {
+    return this.posting.runView(req.postNow ?? { posted: 0, skipped: 0, held: 0 });
   }
 
   @Get('postings/maps')
@@ -368,6 +366,7 @@ export class AccountsAdminController {
     AccountsPostingService,
     AccountsPostingProcessor,
     PostFirstGuard,
+    PostNowGuard,
   ],
   exports: [AccountsService],
 })

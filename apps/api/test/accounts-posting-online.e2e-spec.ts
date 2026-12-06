@@ -179,7 +179,7 @@ describe('accounts: online payments posted into the books', () => {
     };
     try {
       await alongside();
-      expect(charges).toHaveBeenCalledWith([intent.id]);
+      expect(charges.mock.calls.flatMap(([ids]) => [...ids])).toContain(intent.id);
     } finally {
       charges.mockRestore();
     }

@@ -227,6 +227,7 @@ export class PaymentsModule implements OnModuleInit {
       gatewayVoided: (payment) => this.settle.gatewayVoided(payment),
       nightly: (tenantId) => this.reconcile.requeueTenant(tenantId),
       toReviewCount: () => this.review.count(),
+      chargesOf: (intentIds) => this.settle.chargesOf(intentIds),
     });
   }
 }

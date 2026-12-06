@@ -8,6 +8,12 @@ export interface GatewayVoid {
   paymentIntentId: string;
 }
 
+/** What the gateway validated and paid out for an intent (the books' gateway charge, 3b). */
+export interface GatewayAmounts {
+  validatedPaisa: number | null;
+  storePaisa: number | null;
+}
+
 export interface FeeOnlineHookSet {
   /** The child's dues an online payment in progress names (the counter's badge). */
   pendingDueIds(studentId: string): Promise<Set<string>>;
@@ -24,6 +30,12 @@ export interface FeeOnlineHookSet {
   nightly(tenantId: string): Promise<void>;
   /** Online payments waiting for a person (P7b): intents in review and money items. */
   toReviewCount(): Promise<number>;
+  /**
+   * The books (build program item 3b, review round 2 of #80): these intents' validated and store
+   * amounts, read only, in the caller's transaction (the gateway's charge is the difference). An
+   * intent not found is left out.
+   */
+  chargesOf(paymentIntentIds: readonly string[]): Promise<Map<string, GatewayAmounts>>;
 }
 
 /**
@@ -67,5 +79,10 @@ export class FeeOnlineHooks {
 
   toReviewCount(): Promise<number> {
     return this.hooks ? this.hooks.toReviewCount() : Promise.resolve(0);
+  }
+
+  /** Without the payments module no charge is known (none is posted). */
+  chargesOf(paymentIntentIds: readonly string[]): Promise<Map<string, GatewayAmounts>> {
+    return this.hooks ? this.hooks.chargesOf(paymentIntentIds) : Promise.resolve(new Map());
   }
 }
