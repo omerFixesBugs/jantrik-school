@@ -4277,8 +4277,8 @@ fund, the four voucher types with balanced lines, gap-free numbers, void never d
 date, opening balances, the reports, the roles, posting from fees and donations without touching
 their write paths). Plan: [plans/accounts.md](plans/accounts.md); built in
 `20261206220000_module_key_accounts`, `20261206220100_accounts` and
-`20261206220200_platform_module_accounts` ([accounts.md](accounts.md), [database.md](database.md)
-→ The books, [exit.md](exit.md)). Two stacked draft Tier C PRs: 3a (the books) and 3b (posting).
+`20261206220200_platform_module_accounts`, and 3b in `20261206220300_accounts_posting`
+([accounts.md](accounts.md), [database.md](database.md) → The books, [exit.md](exit.md)). Two stacked draft Tier C PRs: 3a (the books) and 3b (posting).
 **Every choice below was decided alone (6 Dec 2026), for the owner to confirm**; the owner decided
 only what the quoted request says.
 
@@ -4343,3 +4343,55 @@ only what the quoted request says.
   free-text rule (1–200), through the same database functions.
 - **AC-17. The demo:** the madrasa's books start on the year's first day with opening balances and
   six vouchers (none a fee or a donation), [demo-accounts.md](demo-accounts.md) → Accounts.
+
+#### 3b: posting from fees and donations
+
+- **AC-18. A void posts a reversal, dated the void's day** (the brief asked to choose and say
+  why): the posted voucher stays, and a new voucher with every line's side swapped (a receipt
+  turns payment, a payment receipt, a journal stays a journal) undoes it on the day the source was
+  voided. Why: a closed or locked day never changes, a report printed for the committee stays
+  true for its period, and the books show both the money and its undoing, as an accountant would
+  write it. The alternative (voiding the posted voucher) would change past days and could not
+  work across the lock date. A posted voucher is never voided in the books (409 `POSTED`); a
+  fund transfer's reversal may move money out of a restricted fund (it undoes a transfer into it).
+- **AC-19. No fees or donations write path changed.** The books read the money events through
+  two read-only classes (`FeeMoneyEvents`, `DonationMoneyEvents`: rows written or voided since a
+  cursor, in the books' transaction) and post them in transactions of their own. The after-commit
+  trigger is an observer on the audit service: every fee payment, donation, disbursement and
+  transfer write (and their voids) is already audited, so an observer on those entities queues a
+  posting run after the commit without a line in the fees or donations services. The observer
+  only queues (fire and forget); a failure there is logged and never reaches the payment.
+- **AC-20. Once, by the source key; held, never lost.** Each money event (`fee-payment:<id>`,
+  `donation-void:<id>`, …) gets one `accounts_postings` row: POSTED (with its voucher), SKIPPED
+  or HELD. An event voided before it was posted never enters the books (both SKIPPED, VOIDED);
+  one before the books' start is SKIPPED (BEFORE_START). A held event (LOCKED, FUND_BALANCE_LOW,
+  MAPPING, ERROR) is tried again at every run and never stops the others; POSTED and SKIPPED rows
+  never change (a database trigger). The owner may move the lock date back to let a LOCKED one in.
+- **AC-21. Event days:** a fee payment posts on its recorded day (`recordedOn`, the day the money
+  came, as the fees' reports count it), a donation on its received day, a disbursement on its
+  paid day, a transfer on its day, a void on the day it was voided (the institute's timezone).
+- **AC-22. Default maps,** until the owner or an admin changes them in setup: cash and "other" →
+  cash 1001; bKash, Nagad and Rocket → mobile money 1201; card, other online and bank → bank 1101;
+  every fee head → fee income 4001 and late fines → 4002, both in the General fund; a donation
+  fund's income by its kind (zakat 4102, lillah 4103, others 4101) and its payments → help paid
+  out 5401. A change applies from then on; a posted voucher never changes.
+- **AC-23. Each donation fund has its own books fund, linked once.** At its first posting it links
+  to an open books fund with the same name and restriction that no other donation fund uses (never
+  the General fund), otherwise a new books fund of its name is made (audited). A restricted
+  donation fund's money only goes to a restricted books fund; a books fund serves one donation
+  fund; the link never changes (a database trigger). The owner or an admin may link one before
+  its first posting. A name clash with a fund of another restriction holds the event (MAPPING).
+- **AC-24. Payments from donation funds and transfers between them are cash** (the donations
+  module records no method for them): they post through the cash method's account, so the cash
+  book shows them. A madrasa that pays from the bank re-maps the cash method or enters a contra.
+- **AC-25. When it runs:** after the commit (the queue `accounts-posting`, a 2-second delay, one
+  waiting run per institute), before every report and the overview (a short run of at most 100
+  events or 3 seconds, so a report never waits long; the rest is counted in the banner), on demand
+  ("Post now") and nightly at 02:30 Asia/Dhaka for every live institute. The cursor stays 5
+  minutes behind the database's clock (longer than any 15-second transaction), so an event that
+  committed late is still read; the unique source key makes the overlap harmless. The banner
+  above the overview and every report (and on paper) says how many events wait and which are
+  held, and why.
+- **AC-26. Who:** OWNER, ADMIN and ACCOUNTANT see the banner and may post now; OWNER and ADMIN
+  change the maps (`accounts_posting_map` audited, `MONEY_MARKS`). The posting queue is dropped
+  at an institute's exit like the other per-institute queues.

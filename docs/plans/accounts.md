@@ -196,6 +196,16 @@ Without touching the fees and donations write paths (CLAUDE.md rule 4):
   (lock date moved, money moved in), the waiting count, mappings, roles; the fees and donations
   e2e suites unchanged and green.
 
+**As built (departures from this plan):** the read interface is one `list({ since, fromDay,
+timezone, ids? })` per module (events written or voided since a cursor, or those sources' events
+for the held ones) instead of `count` / `list` / `get`; the void keys are `<source>-void:<id>`
+(`fee-payment-void:…`); SKIPPED is BEFORE_START or VOIDED (an event voided before it was posted:
+neither it nor its void enters the books; a transfer inside one books fund cannot happen, the
+link being one to one); HELD adds ERROR; "waiting" is the events since the cursor without a row,
+the held ones counted apart; a donation fund links at its first posting to an open books fund of
+the same name and restriction (or a new one). Docs: [accounts.md](../accounts.md) → Posting,
+AC-18…AC-26.
+
 ## Not in this item
 
 Balance sheet, fixed assets and depreciation, year closing, loans and shop credit (the matrix's

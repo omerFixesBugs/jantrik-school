@@ -277,8 +277,13 @@ journal (the owner's): cash ৳25,000 and bank ৳1,50,000 in the General fund, 
 day, never before the start): the annual mahfil's income ৳12,500 (receipt), the boarding's bazar
 ৳8,600 and an electricity bill ৳3,200 from the bank (payments), help ৳5,000 from zakat to a poor
 student (payment), ৳10,000 cash to the bank (contra) and teachers' salaries owed ৳25,000
-(journal). Money: General ৳1,75,700, zakat ৳35,000. Nothing is a fee or a donation (3b posts
-those). Only `apps/web/e2e/accounts.spec.ts` enters vouchers (a receipt and a payment).
+(journal). Money: General ৳1,75,700, zakat ৳35,000 before posting. The seed writes no fee or
+donation into the books: 3b posts them (the madrasa's fee payments and donations, the zakat and
+lillah payments and the transfer) at the first run, the first time the overview or a report is
+opened (100 events at a time; the banner counts the rest and "Post now" posts them) or nightly.
+The donation fund যাকাত তহবিল links to the books' যাকাত তহবিল (same name, both restricted); the
+other donation funds get books funds of their own names. Only `apps/web/e2e/accounts.spec.ts`
+enters vouchers by hand (a receipt and a payment) and posts a donation.
 
 ## Boarding (madrasa pack 2b, the madrasa's owner `01331000001`)
 

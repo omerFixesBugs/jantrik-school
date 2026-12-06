@@ -7,8 +7,8 @@ book, day book, ledger, trial balance, income and expense, fund statement). Modu
 [decisions-pending.md](decisions-pending.md) → Build program item 3 (decided alone, for the owner
 to confirm). Database: [database.md](database.md) → The books.
 
-Item 3a (this part) is the books themselves, entered by hand. Item 3b posts the fees' and the
-donations' money into them (a separate PR stacked on 3a).
+Item 3a is the books themselves, entered by hand. Item 3b posts the fees' and the donations'
+money into them (a separate PR stacked on 3a; [Posting](#posting-from-fees-and-donations-3b)).
 
 ## Who does what
 
@@ -107,6 +107,60 @@ taka with two decimals, formula-safe). Live vouchers only. At most 366 days a pe
 - **Overview** (`GET /accounts/overview`): funds' money, each cash and bank account's balance,
   this month's income and expense.
 
+## Posting from fees and donations (3b)
+
+The fees' and the donations' money enters the books by itself. Their write paths are unchanged:
+the books read their money events (`FeeMoneyEvents`, `apps/api/src/fees/fee-money-events.ts`;
+`DonationMoneyEvents`, `apps/api/src/donations/donation-money-events.ts`, read only, in the
+books' transaction) and write vouchers of their own. A posting never blocks a fee payment or a
+donation: it runs after their commit, in other transactions.
+
+**Events** (each with a source key, `fee-payment:<id>`, `donation-void:<id>`, …):
+
+| Event                        | Voucher, dated                         | Lines                                                                                               |
+| ---------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Fee payment                  | receipt, its recorded day              | Dr the method's money account; Cr each fee head's income (principal) and late fines, in their funds |
+| Donation                     | receipt, its received day              | Dr the method's money account, Cr the fund's income account, in the fund's books fund               |
+| Payment from a donation fund | payment, its paid day                  | Dr the fund's payout account, Cr cash, in the fund's books fund                                     |
+| Transfer between funds       | fund-transfer journal, its day         | cash of one books fund to cash of the other, through the fund transfers account                     |
+| A void of any of them        | the reversal, dated **the void's day** | the posted voucher's lines with every side swapped; a receipt turns payment and back                |
+
+- **Once, by the source key.** `accounts_postings` has one row per event (unique per institute):
+  POSTED with its voucher (the voucher carries the same `source_key`), SKIPPED (VOIDED: voided
+  before it was posted, so neither it nor its void enters the books; BEFORE_START: its day is
+  before the books' start), or HELD with a reason. POSTED and SKIPPED never change; a HELD one is
+  tried again at every run. One run at a time per institute (an advisory lock).
+- **Held, never lost:** LOCKED (its day is on or before the lock date; the owner can move the lock
+  back), FUND_BALANCE_LOW (the books fund would go below zero, e.g. a payment from a donation fund
+  whose money in the books is lower), MAPPING (the account or fund is closed or does not fit),
+  ERROR (anything else; logged). A held event never stops the others.
+- **When:** after a fee payment's or a donation's commit (the audit record's observer queues a
+  run, `accounts-posting`, a few seconds later, one per institute at a time); before every report
+  and the overview (a short run: at most 100 events or 3 s, the rest waits); on demand ("Post
+  now", `POST /accounts/postings/sync`); nightly at 02:30 Asia/Dhaka for every institute with
+  ACCOUNTS on and its books started. Events before the books' start are ignored; nothing posts
+  before the books are started.
+- **The report says when money waits:** the banner above the overview and every report (and on
+  paper) counts the events not in the books yet and lists the held ones with the reason; OWNER and
+  ADMIN get a link to the maps when one is held for its mapping.
+- **A posted voucher is never voided in the books** (409 `POSTED`): the source's void posts
+  the reversal. A closed (locked) day never changes: the reversal is dated the void's day.
+
+**Where the money goes** (`accounts_posting_maps`, OWNER/ADMIN in setup; defaults until set):
+
+- Each payment method's money account: cash (and "other") → cash 1001; bKash, Nagad, Rocket →
+  mobile money 1201; card, other online, bank → bank 1101.
+- Each fee head: fee income 4001 in the General fund; late fines: 4002 in the General fund.
+- Each donation fund: an income account by its kind (zakat 4102, lillah 4103, others 4101), a
+  payout account (help paid out 5401) and **its own books fund**, linked once and never changed.
+  At its first posting it links to an open books fund of the same name and restriction that no
+  other donation fund uses (never the General fund), or a new books fund of its name is made. A
+  restricted donation fund's money stays in a restricted books fund. The owner can link one before
+  its first posting.
+- Payments from donation funds and transfers between them use the cash method's account (the
+  donations module records no method for them).
+- A change applies to money posted from then on; a posted voucher never changes.
+
 ## API
 
 `/accounts` (module ACCOUNTS): `GET overview`, `GET setup` (chart, groups, funds, settings,
@@ -114,15 +168,18 @@ today), `GET funds`, `GET vouchers?from&to[&type]&page&pageSize`, `GET vouchers/
 `POST vouchers`, `POST fund-transfers`, `GET reports/{ledger,day-book,trial-balance,
 income-expense,funds}[/csv]`; OWNER/ADMIN: `POST setup/start`, `PATCH setup` (start date while
 nothing is live; lock date OWNER only), `POST|PATCH|DELETE chart/:id`, `POST|PATCH|DELETE
-groups/:id`, `POST|PATCH funds/:id`, `PUT opening`, `POST vouchers/:id/void`.
+groups/:id`, `POST|PATCH funds/:id`, `PUT opening`, `POST vouchers/:id/void`. Posting (3b):
+`GET postings` (what waits, the held ones), `POST postings/sync`, `GET postings/maps`; OWNER/ADMIN
+`PUT postings/maps` (one map: a method, a fee head, the fines or a donation fund).
 
 ## Screens
 
 `/accounts` (overview and quick entry), `/accounts/vouchers` (list), `/accounts/vouchers/new`
 (a simple two-field form for a receipt, payment or contra; "several lines" and every journal show
 each line), `/accounts/vouchers/:id` (print with signature lines, void), `/accounts/transfer`,
-`/accounts/reports/…`, `/accounts/setup` (start, lock date, funds, chart) and
-`/accounts/setup/opening`.
+`/accounts/reports/…`, `/accounts/setup` (start, lock date, funds, chart, and in 3b the posting
+maps) and `/accounts/setup/opening`. The posting banner (3b) shows above the overview and every
+report while money waits or is held.
 
 ## Tests
 
@@ -136,4 +193,12 @@ each line), `/accounts/vouchers/:id` (print with signature lines, void), `/accou
 - `apps/api/test/accounts.e2e-spec.ts`: roles, every voucher type, fund transfers, dates, the
   lock date, voids, idempotency, every report's numbers on one known data set, CSV.
 - `apps/web/e2e/accounts.spec.ts` (CI): a receipt and a payment at 390 px in Bangla, the cash
-  book and a balanced trial balance.
+  book and a balanced trial balance; (3b) a donation posted into the day book, the posting maps in
+  setup.
+- 3b: `packages/shared/src/accounts-posting.test.ts` (keys, default maps, receipt and reversed
+  lines); `packages/db/test/accounts-posting-rls.test.ts` (forced RLS, grants, the status checks,
+  final rows, the maps' shape and fixed fund link, a posted transfer's reversal out of a restricted
+  fund, the cursor cleared when the start moves); `apps/api/test/accounts-posting.e2e-spec.ts`
+  (posted once by head and fine, voids reversed or skipped, maps and roles, donations' link,
+  payout and transfers, held FUND_BALANCE_LOW and LOCKED then released, a report posts first,
+  the after-commit queue).
