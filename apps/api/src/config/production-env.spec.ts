@@ -496,24 +496,102 @@ describe('production env: online payments (sprint 1 P7a)', () => {
     );
   });
 
-  it('allows API_PUBLIC_URL only as an https address that is not local, in production', () => {
+  it("allows API_PUBLIC_URL in production only as the web app's own https origin, then /api", () => {
+    // Plan C, C7: the API is on the web app's origin under /api (SG-3), so the addresses
+    // SSLCommerz is given name a host Caddy serves.
+    expect(apiError({ ...api, API_PUBLIC_URL: 'https://app.jantrik.com.bd/api' })).toBe('');
     for (const url of [
-      'http://api.example.com',
-      'https://localhost:4000',
-      'https://127.0.0.1',
-      'https://api.jantrik.com.bd/api',
-      'https://user:pw@api.jantrik.com.bd',
+      'http://app.jantrik.com.bd/api',
+      'https://localhost:4000/api',
+      'https://127.0.0.1/api',
+      'https://user:pw@app.jantrik.com.bd/api',
       'not a url',
+    ]) {
+      expect(apiError({ ...api, API_PUBLIC_URL: url }), url).toMatch(
+        /API_PUBLIC_URL must be the web app's own https address followed by \/api/,
+      );
+    }
+    // Another path, none, a query or a fragment: refused in every environment (below too).
+    for (const url of [
+      'https://app.jantrik.com.bd',
+      'https://app.jantrik.com.bd/',
+      'https://app.jantrik.com.bd/API',
+      'https://app.jantrik.com.bd/api/v1',
+      'https://app.jantrik.com.bd/apis',
+      'https://app.jantrik.com.bd//api',
+      'https://app.jantrik.com.bd/api?x=1',
+      'https://app.jantrik.com.bd/api#top',
     ]) {
       expect(apiError({ ...api, API_PUBLIC_URL: url }), url).toMatch(/API_PUBLIC_URL/);
     }
-    expect(apiError({ ...api, API_PUBLIC_URL: 'https://api.jantrik.com.bd' })).toBe('');
+    // Another host than WEB_PUBLIC_URL's (the API's host of old included): Caddy serves no such
+    // site, so SSLCommerz's notifications would be lost.
+    for (const url of [
+      'https://api.jantrik.com.bd/api',
+      'https://platform.jantrik.com.bd/api',
+      'https://app.jantrik.com.bd:8443/api',
+    ]) {
+      expect(apiError({ ...api, API_PUBLIC_URL: url }), url).toMatch(
+        /API_PUBLIC_URL must be WEB_PUBLIC_URL's origin followed by \/api \(https:\/\/app\.jantrik\.com\.bd\/api\)/,
+      );
+    }
     // Optional: turning an institute's account on needs it (the account API answers 422).
     expect(apiError({ ...api, API_PUBLIC_URL: undefined })).toBe('');
     // Normalised (a trailing slash, the host's case): the base of the return and IPN addresses.
+    for (const url of ['https://APP.jantrik.com.bd/api/', 'https://app.jantrik.com.bd:443/api']) {
+      expect(envSchema.parse({ ...api, API_PUBLIC_URL: url }).API_PUBLIC_URL, url).toBe(
+        'https://app.jantrik.com.bd/api',
+      );
+      expect(apiError({ ...api, API_PUBLIC_URL: url }), url).toBe('');
+    }
+    // WEB_PUBLIC_URL written in another case or with a slash still matches.
     expect(
-      envSchema.parse({ ...api, API_PUBLIC_URL: 'https://API.jantrik.com.bd/' }).API_PUBLIC_URL,
-    ).toBe('https://api.jantrik.com.bd');
+      apiError({
+        ...api,
+        WEB_PUBLIC_URL: 'https://App.Jantrik.com.bd/',
+        API_PUBLIC_URL: 'https://app.jantrik.com.bd/api',
+      }),
+    ).toBe('');
+  });
+
+  it('API_PUBLIC_URL outside production: an origin then /api, nothing else', () => {
+    const dev = {
+      DATABASE_URL: 'postgresql://jantrik_app:x@localhost:5432/jantrik',
+      DATABASE_PLATFORM_URL: 'postgresql://jantrik_platform_app:x@localhost:5432/jantrik',
+      DATABASE_LOGIN_URL: 'postgresql://jantrik_login_app:x@localhost:5432/jantrik',
+      DATABASE_INGEST_URL: 'postgresql://jantrik_ingest_app:x@localhost:5432/jantrik',
+      JWT_ACCESS_SECRET: 'x'.repeat(40),
+      OTP_PEPPER: 'y'.repeat(40),
+    };
+    for (const NODE_ENV of ['development', 'test']) {
+      // The web app's port through its rewrite, or a tunnel to it (docs/payments.md).
+      for (const url of [
+        'http://localhost:3000/api',
+        'http://LOCALHOST:3000/api/',
+        'https://abc.trycloudflare.com/api',
+      ]) {
+        expect(apiError({ ...dev, NODE_ENV, API_PUBLIC_URL: url }), url).toBe('');
+      }
+      expect(
+        envSchema.parse({ ...dev, NODE_ENV, API_PUBLIC_URL: 'http://LOCALHOST:3000/api/' })
+          .API_PUBLIC_URL,
+      ).toBe('http://localhost:3000/api');
+      for (const url of [
+        // The API's own port of old: the IPN would miss the /api the rewrite expects.
+        'http://localhost:4000',
+        'http://localhost:3000/',
+        'http://localhost:3000/API',
+        'http://localhost:3000/api/public',
+        'http://localhost:3000/api?x=1',
+        'http://localhost:3000/api#x',
+        'http://user@localhost:3000/api',
+        'localhost:3000/api',
+      ]) {
+        expect(apiError({ ...dev, NODE_ENV, API_PUBLIC_URL: url }), url).toMatch(
+          /API_PUBLIC_URL must be an origin followed by \/api \(e\.g\. http:\/\/localhost:3000\/api\)/,
+        );
+      }
+    }
   });
 
   it('never gives the key to the device receiver', () => {
@@ -545,7 +623,7 @@ describe('production env: online payments (sprint 1 P7a)', () => {
       }
       // The owner's own sandbox store, for the two owner commands.
       expect(apiError({ ...dev, NODE_ENV, SSLCOMMERZ_SANDBOX_STORE_ID: 'teststore0001' })).toBe('');
-      expect(apiError({ ...dev, NODE_ENV, API_PUBLIC_URL: 'http://localhost:4000' })).toBe('');
+      expect(apiError({ ...dev, NODE_ENV, API_PUBLIC_URL: 'http://localhost:3000/api' })).toBe('');
     }
   });
 });
@@ -640,7 +718,7 @@ describe('production env: development and tests are not affected', () => {
       OTP_PEPPER: 'ci-only-otp-pepper-0123456789abcdefghijklmno',
       // The fake SSLCommerz and the API's own address (online payments).
       SSLCOMMERZ_BASE_URL: 'http://127.0.0.1:4090',
-      API_PUBLIC_URL: 'http://localhost:4000',
+      API_PUBLIC_URL: 'http://localhost:3000/api',
     };
     expect(apiError(e2e)).toBe('');
     // The API tests (apps/api/vitest.config.ts): TRUST_PROXY=true, memory SMS.
