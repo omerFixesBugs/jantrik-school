@@ -50,5 +50,41 @@ export const LABEL_KEYS = [
   // Build program item 1: the department grouping class levels (বিভাগ in a Qawmi madrasa; স্তর
   // where study_group is already বিভাগ). The same fallback, no backfill.
   'department',
+  // Build program item 2 (daily lesson evaluation, module LESSON_EVAL): a subject's books, and
+  // the four marks' words and their short forms for the grid (lesson-eval.ts has the defaults;
+  // the same fallback, no backfill).
+  'book',
+  'lesson_mark_good',
+  'lesson_mark_average',
+  'lesson_mark_weak',
+  'lesson_mark_absent',
+  'lesson_mark_good_short',
+  'lesson_mark_average_short',
+  'lesson_mark_weak_short',
+  'lesson_mark_absent_short',
 ] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];
+
+/** A short form fits a grid cell: at most this many characters. */
+export const LABEL_SHORT_MAX = 4;
+
+/** Keys only an institute with this module uses: the labels screen lists them while it is on. */
+export const LABEL_KEY_MODULES: Partial<Record<LabelKey, 'LESSON_EVAL'>> = {
+  book: 'LESSON_EVAL',
+  lesson_mark_good: 'LESSON_EVAL',
+  lesson_mark_average: 'LESSON_EVAL',
+  lesson_mark_weak: 'LESSON_EVAL',
+  lesson_mark_absent: 'LESSON_EVAL',
+  lesson_mark_good_short: 'LESSON_EVAL',
+  lesson_mark_average_short: 'LESSON_EVAL',
+  lesson_mark_weak_short: 'LESSON_EVAL',
+  lesson_mark_absent_short: 'LESSON_EVAL',
+};
+
+/** What is wrong with a label's word beyond the usual 1–40 characters (a short form's length). */
+export function labelKeyProblem(key: LabelKey, value: string): string | null {
+  if (key.endsWith('_short') && [...value.trim()].length > LABEL_SHORT_MAX) {
+    return `At most ${LABEL_SHORT_MAX} characters`;
+  }
+  return null;
+}

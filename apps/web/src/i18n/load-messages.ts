@@ -47,6 +47,12 @@ const DONATION_AREAS = ['donations'] as const;
 /** Boarding (madrasa pack 2b) likewise: messages/boarding/<area>.<locale>.json, into `boarding`. */
 const BOARDING_AREAS = ['boarding'] as const;
 
+/**
+ * Daily lesson evaluation (build program item 2) likewise: messages/lesson-eval/<area>.<locale>.json,
+ * into `lessonEval`.
+ */
+const LESSON_EVAL_AREAS = ['lesson-eval'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -111,6 +117,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/boarding/${area}.${locale}.json`)).default,
     ),
   );
+  const lessonEval = await Promise.all(
+    LESSON_EVAL_AREAS.map(
+      async (area) => (await import(`../../messages/lesson-eval/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -125,5 +136,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     hifz: Object.assign({}, ...hifz),
     donations: Object.assign({}, ...donations),
     boarding: Object.assign({}, ...boarding),
+    lessonEval: Object.assign({}, ...lessonEval),
   };
 }

@@ -229,3 +229,27 @@ export function formatHijriDate(
   if (!h) return null;
   return `${formatCount(h.day, locale)} ${HIJRI_MONTHS[locale][h.month - 1]} ${formatYear(h.year, locale)} ${ERA[locale]}`;
 }
+
+/**
+ * The Hijri months a Gregorian YYYY-MM month spans, for a monthly sheet's heading (build program
+ * item 2): "জিলহজ ১৪৪৭ – মুহাররম ১৪৪৮ হিজরি", "রজব – শাবান ১৪৪৮ হিজরি" or "রজব ১৪৪৮ হিজরি"; null
+ * when a day of the month is outside the table.
+ */
+export function formatHijriMonthSpan(
+  month: string,
+  adjustDays: number,
+  locale: UiLocale,
+): string | null {
+  const first = `${month}-01`;
+  let last = first;
+  while (addDays(last, 1).startsWith(month)) last = addDays(last, 1);
+  const a = hijriDate(first, adjustDays);
+  const b = hijriDate(last, adjustDays);
+  if (!a || !b) return null;
+  const name = (h: HijriDate) => HIJRI_MONTHS[locale][h.month - 1];
+  const year = (h: HijriDate) => formatYear(h.year, locale);
+  const era = ERA[locale];
+  if (a.year === b.year && a.month === b.month) return `${name(a)} ${year(a)} ${era}`;
+  if (a.year === b.year) return `${name(a)} – ${name(b)} ${year(b)} ${era}`;
+  return `${name(a)} ${year(a)} – ${name(b)} ${year(b)} ${era}`;
+}

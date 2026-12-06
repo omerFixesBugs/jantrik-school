@@ -4176,3 +4176,90 @@ confirm**; the owner decided only what the quoted request says.
 - **Also changed in review round 1:** the calendar page previews the year "next year" would
   propose (after the current year), and "add a year" follows the latest existing year, so the
   year in progress is not proposed again when it exists.
+
+## Build program item 2: daily lesson evaluation (6 Dec 2026)
+
+The owner's request (build program item 2): "Daily lesson evaluation: month grid per
+class/subject/book, good/average/weak/absent (renamable), no future dates, monthly printout with
+signature lines, guardian view." The coordinator's brief added the shape: a new unpriced module
+`LESSON_EVAL`, optional books per subject, the marks' words as renamable labels, one live mark per
+student, subject, book and day with idempotent saves, the teachers' edit window, the screens, the
+demo and stopping at anything Tier C. Plan:
+[plans/daily-lesson-evaluation.md](plans/daily-lesson-evaluation.md); built in
+`20261206210000_module_key_lesson_eval` and `20261206210100_lesson_evaluation`
+([lesson-evaluation.md](lesson-evaluation.md), [database.md](database.md) → Daily lesson
+evaluation, [exit.md](exit.md)). **Every choice below was decided alone (6 Dec 2026), for the owner
+to confirm**; the owner decided only what the quoted request says.
+
+- **DL-1. The platform's switch for LESSON_EVAL is not built (Tier C).** `platform_set_module` is a
+  SECURITY DEFINER function listing the switchable modules; adding LESSON_EVAL to it, to
+  `PLATFORM_MODULES` / `UNPRICED_MODULES` and to the platform's module words is a change to a
+  definer function and to the platform panel, so this PR stops before it. Until then the module is
+  on only where an institute is provisioned with it (the demo seed, the tests); the platform
+  screens never show a switch the database would refuse. The follow-up is one migration like
+  `20261129140300_platform_module_boarding` with `'LESSON_EVAL'` added, the two shared lists, the
+  word, and the platform tests. Unpriced: the billing SQL is unchanged (it prices CORE,
+  ATTENDANCE, FEES and EXAMS only).
+- **DL-2. Books are a tenant table, `subject_books`,** under a subject: a Bangla name (1–80, unique
+  within the subject), optional English and Arabic names (the classes' Arabic-name rule), an order,
+  active or not; never deleted (no DELETE grant), deactivated. A subject with active books is
+  marked per book (a save without one: `BOOK_REQUIRED`); without, the whole subject is. Marks given
+  before a subject had books stay under "no book" and are not moved: that sheet opens and prints
+  read only, offered in the pickers as "no book (earlier)" while the section has such marks
+  (review round 1). The pickers offer active subjects and books; a link to an inactive one opens
+  its sheet read only (review round 1: it no longer falls back to another book).
+- **DL-3. The words are label keys:** `lesson_mark_good`, `…_average`, `…_weak`, `…_absent` (ভালো,
+  মোটামুটি, দুর্বল, অনুপস্থিত; Good, Average, Weak, Absent), short forms `…_short` (ভা, মো, দু, অ;
+  G, Av, W, Ab) of **at most 4 letters** (the grid's cells and the print), and `book` (বই / Book),
+  the same for every institute type (a madrasa may rename বই to কিতাব). The labels screen lists them
+  only while the module is on and refuses a longer short form; the API refuses it too. Review
+  round 1: each mark keeps a word and a short form of its own (two marks with one word: 422
+  `LABELS_NOT_DISTINCT`), so colour is never the only difference.
+- **DL-4. Who marks:** the section's teachers (`section_teachers`, every subject of the section,
+  as attendance) and the subject's teachers of that section (`section_subject_teachers`, their
+  subject only); OWNER and ADMIN every section. ACCOUNTANT and STAFF do not.
+- **DL-5. When:** never a day to come (the institute's today); teachers today and the **7 days
+  before**, a constant (`LESSON_EVAL_EDIT_DAYS`; a setting is later); OWNER/ADMIN any day of the
+  current year up to today, audited with `lateEdit`.
+- **DL-6. A clear keeps the row** with no mark (its version goes on, so a stale phone still meets a
+  conflict); clearing a day never marked saves nothing (`entry: null`); the same mark sent again
+  changes only the submission id (no new version, no audit entry).
+- **DL-7. The roster:** the section's students on its register in the month, by roll; a subject
+  of a study group only that group's students, an optional subject only those who chose it.
+- **DL-8. The current year only:** sections of the current year; a month outside the year is
+  refused (422 `OUTSIDE_YEAR`). Past years' marks stay in the database and the export; no screen
+  shows them yet.
+- **DL-9. Off days are not shown on the grid:** every day of the month is a column and may be
+  marked (a madrasa may teach on a holiday); the demo seeds working days only.
+- **DL-10. Audit retention:** `lesson_evaluation` is `MONEY_MARKS` (marks, 7 years);
+  `subject_book` is `NOT_YET_LISTED` (setup, 7 years until the database's two-year list names it,
+  which is a change to `audit_two_year_entities()`, Tier C, as QS-12).
+- **DL-11. The demo:** the Urdu kitab of মীযান gets two books, উর্দু কী পহেলী and উর্দু কী দোসরী
+  (titles to verify with a Qawmi madrasa), a new teacher মাওলানা আব্দুল করিম (`01331000004`) as
+  its subject teacher in মীযান ক, and four weeks of working-day marks for মীযানুস সরফ (by the class
+  teacher) and the first Urdu book (by the Urdu teacher); today left to mark.
+- **DL-12. The grid and the phone:** from 1024 px the month grid, below it the day view (a switch
+  shows either). A grid cell opens one shared menu of the four marks and clear; in the day view the
+  four marks are buttons and tapping the chosen one clears it. Totals in the grid are the month's
+  or the year's (a switch).
+- **DL-13. The print:** the month's and the year's totals both; the class teacher's signature line
+  carries their name; the head's line the institute profile's head title, else "প্রতিষ্ঠান
+  প্রধান"; saved marks only (not marks still on a phone); the Hijri months the month spans when the
+  institute shows Hijri dates.
+- **DL-14. Colours:** GOOD green (success), AVERAGE the accent, WEAK amber (warning), ABSENT grey
+  (muted); every cell and chip also shows the word or short form, so colour is never alone.
+- **DL-15. The guardian's view covers the current year:** the month (back to the year's start)
+  per subject and book with any mark this year, each marked day, the month's and the year's totals,
+  and the totals over every subject; the child's card shows this month's totals. A child with no
+  section this year and no marks gets no line.
+- **DL-16. A deactivated section is read only** (review round 1): the pickers list active sections
+  only; a link opens its sheet read only and a save gets 422 `SECTION_INACTIVE`. Its marks stay
+  (and the guardian's view and the export keep them).
+- **DL-17. Marks kept on a phone for a student or day no longer on the sheet** (moved to another
+  section or left before the month) are never sent and are listed with the sheet's problems until
+  dropped (review round 1); the "can't reach the server" count includes them.
+- **DL-18. Indexes, measured** (review round 1, on a copy with 1.8M marks: a big madrasa's year):
+  the sheet reads through the two one-per-key indexes (~1 ms a month); the section index carries
+  `book_id` for the "no book (earlier)" probe (0.7 ms for 60 section-subject pairs, 111 ms
+  without); no `(tenant_id, subject_id)` index, since the subject's key check on deleting an unused
+  subject reads the section index's tenant prefix (~25 ms for that year).

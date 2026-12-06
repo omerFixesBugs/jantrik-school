@@ -3,7 +3,7 @@ import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
 import { toAsciiDigits } from './digits.js';
 import { isPlainText } from './documents/layout.js';
-import { addYears, LABEL_KEYS, type LabelKey } from './setup-values.js';
+import { addYears, LABEL_KEYS, labelKeyProblem, type LabelKey } from './setup-values.js';
 
 // Institute setup (OWNER/ADMIN): academic years, class levels, sections, shifts, subjects, study
 // groups and labels. Things in use are deactivated, never deleted (409 IN_USE).
@@ -213,7 +213,16 @@ export const updateLabelsSchema = z.object({
     )
     .min(1)
     .max(LABEL_KEYS.length)
-    .refine((l) => new Set(l.map((x) => x.key)).size === l.length, 'Duplicate label'),
+    .refine((l) => new Set(l.map((x) => x.key)).size === l.length, 'Duplicate label')
+    .superRefine((l, ctx) => {
+      // A mark's short form fits a grid cell (build program item 2).
+      l.forEach((x, i) => {
+        for (const lang of ['bn', 'en'] as const) {
+          const problem = labelKeyProblem(x.key, x[lang]);
+          if (problem) ctx.addIssue({ code: 'custom', message: problem, path: [i, lang] });
+        }
+      });
+    }),
 });
 export type UpdateLabelsInput = z.input<typeof updateLabelsSchema>;
 

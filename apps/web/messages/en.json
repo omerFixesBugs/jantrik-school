@@ -112,6 +112,7 @@
     "staff": "Staff",
     "documents": "Documents",
     "hifz": "Hifz",
+    "lessonEval": "Lesson evaluation",
     "donations": "Donations",
     "boarding": "Boarding and food"
   },
@@ -438,7 +439,8 @@
     "retry": "Try now",
     "login": "Go to sign in",
     "markDrafts": "{count} mark sheets on this phone are waiting to be sent. They will go as soon as the connection is back.",
-    "hifzDrafts": "{count} Hifz lessons on this phone are waiting to be sent. They go as soon as the connection is back."
+    "hifzDrafts": "{count} Hifz lessons on this phone are waiting to be sent. They go as soon as the connection is back.",
+    "lessonEvalDrafts": "{count} lesson marks on this phone are waiting to be sent. They go once the connection is back and the lesson evaluation page is open."
   },
   "errorPage": {
     "title": "Something went wrong",
@@ -719,6 +721,18 @@
     "labelKey_roll": "Roll / ID",
     "labelKey_subject": "Subject / Kitab",
     "labelKey_department": "Department / Level",
+    "labelKey_book": "Book (lesson evaluation)",
+    "labelKey_lesson_mark_good": "Lesson evaluation: Good",
+    "labelKey_lesson_mark_average": "Lesson evaluation: Average",
+    "labelKey_lesson_mark_weak": "Lesson evaluation: Weak",
+    "labelKey_lesson_mark_absent": "Lesson evaluation: Absent",
+    "labelKey_lesson_mark_good_short": "Lesson evaluation: Good, short",
+    "labelKey_lesson_mark_average_short": "Lesson evaluation: Average, short",
+    "labelKey_lesson_mark_weak_short": "Lesson evaluation: Weak, short",
+    "labelKey_lesson_mark_absent_short": "Lesson evaluation: Absent, short",
+    "labelShortHint": "At most 4 letters: the month grid and the print show this.",
+    "labelsShortTooLong": "A short form cannot be longer than 4 letters.",
+    "labelsMarksClash": "Each mark needs its own word and short form: two marks may not look the same.",
     "resetLabel": "Reset ({bn} / {en})",
     "bangla": "Bangla",
     "english": "English",

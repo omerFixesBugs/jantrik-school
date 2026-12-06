@@ -52,6 +52,7 @@ describe('provisionTenant copies the institute type template', () => {
       'EXAMS',
       'FEES',
       'HIFZ',
+      'LESSON_EVAL',
     ]);
     expect(
       modules

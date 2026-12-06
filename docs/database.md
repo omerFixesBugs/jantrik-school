@@ -1401,6 +1401,56 @@ updated_at)`; **no DELETE** (changes are audited as `academic_year_settings`). A
   column grants, the types' defaults); `schema-safety.test.ts` lists both tables;
   `madrasa-qawmi.test.ts` (the QAWMI classes in order).
 
+### Daily lesson evaluation (build program item 2, docs/lesson-evaluation.md)
+
+Two migrations (band `20261206210000`–`…219999`). Two new tenant tables; no policy, grant or
+function on an existing table changes.
+
+- `20261206210000_module_key_lesson_eval`: `module_key` + `LESSON_EVAL`, alone (a new enum value
+  cannot be used in the transaction that adds it). No backfill: a missing `tenant_modules` row is
+  "off". `platform_set_module` is **not** changed (Tier C, DL-1): the module is on only where an
+  institute is provisioned with it (the demo seed) until that follow-up. Never invoiced (the
+  billing SQL prices only CORE, ATTENDANCE, FEES and EXAMS).
+- `20261206210100_lesson_evaluation`: enum `lesson_mark` (GOOD, AVERAGE, WEAK, ABSENT) and:
+  - **`subject_books`**: a subject's books. `subject_id` → `subjects (tenant_id, id)` (composite,
+    `ON DELETE RESTRICT ON UPDATE RESTRICT`), `name_bn`, `name_en`, `name_ar`, `sort_order`,
+    `is_active`. `UNIQUE (tenant_id, id)`, `UNIQUE (tenant_id, subject_id, id)` (the entries' key),
+    `UNIQUE (tenant_id, subject_id, name_bn)`. CHECKs: `subject_books_name_bn` (1–80 characters
+    after trimming), `subject_books_name_en` (NULL or 1–80), `subject_books_sort_order` (0–9999),
+    `subject_books_name_ar` (the rule of `class_levels.name_ar`: an Arabic letter, no Cc, Cf, Zl or
+    Zp). Grants `SELECT, INSERT` and `UPDATE (name_bn, name_en, name_ar, sort_order, is_active,
+updated_at)`; **no DELETE** (deactivated instead; its subject never changes).
+  - **`lesson_evaluations`**: one mark per student, subject, book (or none) and day: `student_id`,
+    `section_id`, `class_level_id`, `subject_id`, `book_id` (nullable), `eval_date`, `mark`
+    (nullable: cleared), `version`, `last_submission_id`, `updated_by_id` → users, timestamps.
+    Composite keys, all RESTRICT: `(tenant_id, student_id)` → students;
+    `(tenant_id, section_id, class_level_id)` → sections and `(tenant_id, subject_id,
+class_level_id)` → subjects, so the subject is of the section's class; `(tenant_id, subject_id,
+book_id)` → `subject_books (tenant_id, subject_id, id)`, so a book is of that subject (not
+    checked when NULL). **One row per key:** partial unique `lesson_evaluations_one_per_subject`
+    `(tenant_id, student_id, subject_id, eval_date) WHERE book_id IS NULL` and
+    `lesson_evaluations_one_per_book` `(tenant_id, student_id, book_id, eval_date) WHERE book_id IS
+NOT NULL`; a sheet (its students, the subject or book, the month) reads through them.
+    Indexes `(tenant_id, section_id, subject_id, book_id, eval_date)` (the pickers' "no book
+    (earlier)" probe, an index-only lookup; the section's key) and `(tenant_id, student_id,
+eval_date)` (the guardian). No `(tenant_id, subject_id)` index: the subject's key check on a
+    subject delete (only an unused one is deleted) reads the section index's tenant prefix,
+    ~25 ms for a big madrasa's year of 1.8M marks (measured on a copy, as the migration notes).
+    CHECK `lesson_evaluations_version`
+    (≥ 1). Grants `SELECT, INSERT` and `UPDATE (mark, version, last_submission_id, updated_by_id,
+updated_at)`: its student, section, subject, book and day never change; **no DELETE** (a clear
+    keeps the row with `mark` NULL). The API locks a row `FOR NO KEY UPDATE` before a change.
+  - Both forced RLS with the wrapped `tenant_isolation` policy (`(SELECT app_current_tenant_id())`).
+- Label keys `book`, `lesson_mark_good`, `…_average`, `…_weak`, `…_absent` and their `…_short`
+  forms: template labels for every institute type (`templates.ts`, upserted on deploy, copied by
+  `provisionTenant()`), no backfill (the code's default is the fallback).
+- Exit: both tables INSTITUTE (`src/exit/tables.ts`). Audit entities: `lesson_evaluation`
+  (`MONEY_MARKS`, marks: 7 years) and `subject_book` (`NOT_YET_LISTED`: setup, 7 years until the
+  database's two-year list names it, DL-10).
+- Tests: `packages/db/test/lesson-eval-rls.test.ts` (two institutes, no context, every grant, no
+  DELETE, one live row per key with and without a book, the composite keys across institutes and
+  across subjects and classes, the CHECKs); `schema-safety.test.ts` lists both tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

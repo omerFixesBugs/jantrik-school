@@ -8,7 +8,15 @@ export const TENANT_HEADER = 'X-Jantrik-Tenant';
 export const TENANT_MISMATCH = 'TENANT_MISMATCH';
 
 export type ModuleKey =
-  'CORE' | 'ATTENDANCE' | 'FEES' | 'EXAMS' | 'HIFZ' | 'DONATIONS' | 'BOARDING';
+  | 'CORE'
+  | 'ATTENDANCE'
+  | 'FEES'
+  | 'EXAMS'
+  | 'HIFZ'
+  | 'DONATIONS'
+  | 'BOARDING'
+  /** Daily lesson evaluation (build program item 2): free; not yet on the platform's switches. */
+  | 'LESSON_EVAL';
 
 /** GET /me/context — everything the web shell needs after login or switch. */
 export interface MeContext {

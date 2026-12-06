@@ -1,8 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   LABEL_KEYS,
+  LESSON_MARK_LABELS,
   dateFromDb,
   dateToDb,
+  lessonMarkLabelClashes,
   type IsoDate,
   type LabelKey,
   type SetupAcademicYear,
@@ -932,8 +934,13 @@ export class SetupService {
     return LABEL_KEYS.map((key) => {
       const d = defaults.find((x) => x.key === key);
       const o = own.find((x) => x.key === key);
-      const defaultBn = d?.valueBn ?? key;
-      const defaultEn = d?.valueEn ?? key;
+      // A key the type's template does not have yet (before the deploy's template seed): the
+      // code's default word when there is one (the lesson marks), else the key.
+      const code = (LESSON_MARK_LABELS as Partial<Record<LabelKey, readonly [string, string]>>)[
+        key
+      ];
+      const defaultBn = d?.valueBn ?? code?.[0] ?? key;
+      const defaultEn = d?.valueEn ?? code?.[1] ?? key;
       return {
         key,
         bn: o?.valueBn ?? defaultBn,
@@ -947,6 +954,18 @@ export class SetupService {
   async updateLabels(labels: { key: LabelKey; bn: string; en: string }[]): Promise<SetupLabel[]> {
     const tx = this.db.tx;
     const before = await this.listLabels();
+    // Each lesson mark keeps a word and a short form of its own, compared with the words in
+    // force (build program item 2, DL-3): colour is never the only difference.
+    if (labels.some((l) => l.key.startsWith('lesson_mark_'))) {
+      const words = Object.fromEntries(before.map((b) => [b.key, { bn: b.bn, en: b.en }]));
+      for (const l of labels) words[l.key] = { bn: l.bn, en: l.en };
+      const clashes = lessonMarkLabelClashes(words);
+      if (clashes.length > 0) {
+        throw apiError(422, 'LABELS_NOT_DISTINCT', 'Each lesson mark needs its own word', {
+          keys: clashes,
+        });
+      }
+    }
     for (const l of labels) {
       await tx.tenantLabel.upsert({
         where: { tenantId_key: { tenantId: this.tenantId, key: l.key } },

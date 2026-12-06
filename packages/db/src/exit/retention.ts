@@ -109,6 +109,8 @@ export const AUDIT_ENTITIES = {
   // ── Marks: Hifz lessons (each heard and graded) and paras memorised ──
   hifz_lesson: 'MONEY_MARKS',
   hifz_para_status: 'MONEY_MARKS',
+  // ── Marks: daily lesson evaluation (build program item 2), each lesson's mark ──
+  lesson_evaluation: 'MONEY_MARKS',
   // ── Documents that carry results or dues (marksheets, transfer certificates, …) ──
   issued_document: 'MONEY_MARKS',
 
@@ -116,6 +118,8 @@ export const AUDIT_ENTITIES = {
   // Build program item 1: the departments, and how new academic years are proposed.
   academic_year_settings: 'NOT_YET_LISTED',
   department: 'NOT_YET_LISTED',
+  // Build program item 2: a subject's books (setup, so 2 years once listed; DL-12).
+  subject_book: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

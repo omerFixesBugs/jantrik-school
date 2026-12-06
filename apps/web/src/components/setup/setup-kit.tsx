@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { LESSON_MARK_LABELS, type ModuleKey } from '@jantrik/shared';
 import {
   EllipsisVerticalIcon,
   PencilIcon,
@@ -9,7 +10,7 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { PageGate } from '@/components/page-gate';
@@ -28,6 +29,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
@@ -39,6 +41,7 @@ export type SetupTab =
   | 'departments'
   | 'shifts'
   | 'subjects'
+  | 'books'
   | 'groups'
   | 'labels'
   | 'studentCode'
@@ -54,6 +57,8 @@ const TABS: { key: SetupTab; href: string }[] = [
   { key: 'departments', href: '/setup/departments' },
   { key: 'shifts', href: '/setup/shifts' },
   { key: 'subjects', href: '/setup/subjects' },
+  // Build program item 2: a subject's books, marked one by one (while LESSON_EVAL is on).
+  { key: 'books', href: '/setup/books' },
   { key: 'groups', href: '/setup/groups' },
   { key: 'labels', href: '/setup/labels' },
   { key: 'studentCode', href: '/setup/student-code' },
@@ -70,12 +75,17 @@ const TABS: { key: SetupTab; href: string }[] = [
 /** Tabs only the owner sees (their routes are OWNER only). */
 const OWNER_TABS: ReadonlySet<SetupTab> = new Set(['appearance', 'export']);
 
+/** Tabs of a module, shown only while the institute runs it. */
+const MODULE_TABS: Partial<Record<SetupTab, ModuleKey>> = { books: 'LESSON_EVAL' };
+
 /** The setup area's pages, labelled with the institute's own words. Wraps on narrow phones. */
 export function SetupTabs({ active }: { active: SetupTab }) {
   const t = useTranslations('setup');
+  const locale = useLocale() as Locale;
   const label = useLabel();
   const { data: context } = useMeContext();
   const owner = context?.roles.includes('OWNER') ?? false;
+  const modules = context?.modules ?? [];
   const text: Record<SetupTab, string> = {
     years: label('academic_year', 'Academic Year'),
     classes: t('tabClasses', {
@@ -85,6 +95,7 @@ export function SetupTabs({ active }: { active: SetupTab }) {
     departments: label('department', 'Department'),
     shifts: label('shift', 'Shift'),
     subjects: t('tabSubjects', { subject: label('subject', t('subject')) }),
+    books: label('book', LESSON_MARK_LABELS.book[locale === 'bn' ? 0 : 1]),
     groups: label('study_group', 'Group'),
     labels: t('tabLabels'),
     studentCode: t('tabStudentCode', { student: label('student', 'Student', { inText: true }) }),
@@ -96,7 +107,11 @@ export function SetupTabs({ active }: { active: SetupTab }) {
   return (
     <nav aria-label={t('title')}>
       <ul className="flex flex-wrap gap-2">
-        {TABS.filter((tab) => !OWNER_TABS.has(tab.key) || owner).map((tab) => (
+        {TABS.filter(
+          (tab) =>
+            (!OWNER_TABS.has(tab.key) || owner) &&
+            (!MODULE_TABS[tab.key] || modules.includes(MODULE_TABS[tab.key]!)),
+        ).map((tab) => (
           <li key={tab.key} className="min-w-0">
             <Link
               href={tab.href}

@@ -98,6 +98,9 @@ describe('schema safety net', () => {
         // Build program item 1 (docs/plans/qawmi-structure.md).
         'departments',
         'academic_year_settings',
+        // Build program item 2 (docs/lesson-evaluation.md).
+        'subject_books',
+        'lesson_evaluations',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

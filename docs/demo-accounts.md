@@ -24,6 +24,8 @@ database only through `pnpm db:reset`, which drops it first (README → Resettin
 | Teacher (ustad) | `01331000002` | password or OTP | the madrasa, class teacher of মীযান ক and of the Hifz halaqa                      |
 | Accountant      | `01331000003` | password or OTP | the madrasa's donations (receive, print, closing; no voids or payouts)            |
 | Guardian        | `01831000111` | OTP only        | father of Anas (the madrasa's Hifz halaqa, roll 1)                                |
+| Teacher         | `01331000004` | password or OTP | the madrasa's Urdu kitab teacher of মীযান ক (lesson evaluation)                   |
+| Guardian        | `01831000101` | OTP only        | father of Abdullah (the madrasa's মীযান ক, roll 1; lesson evaluation)             |
 | Owner           | `01341000001` | password or OTP | দারুল হুদা আলিয়া মাদ্রাসা (Darul Huda Aliya Madrasa, `aliya-madrasa`)            |
 | Teacher         | `01341000002` | password or OTP | the Aliya madrasa, class teacher of দশম শ্রেণি ক                                  |
 | Guardian        | `01841000101` | OTP only        | mother of Fatema (the Aliya madrasa's দশম শ্রেণি ক, roll 1)                       |
@@ -208,8 +210,8 @@ hold money, so none can be dismissed). "Check with SSLCommerz" needs the store s
 
 `nur-madrasa` comes from the QAWMI template (docs/madrasa.md): classes are জামাত and subjects কিতাব,
 with Arabic names, grouped into four বিভাগ (নূরানী / মক্তব, নাযেরা, হিফযুল কুরআন, কিতাব; since build
-program item 1, after a reseed), and new years are proposed by the Hijri calendar; ATTENDANCE, EXAMS
-and (since 1b) HIFZ are on (no fees demo). Sections: মীযান ক (8 students, rolls 1–8),
+program item 1, after a reseed), and new years are proposed by the Hijri calendar; ATTENDANCE, EXAMS,
+(since 1b) HIFZ and (since build program item 2) LESSON_EVAL are on. Sections: মীযান ক (8 students, rolls 1–8),
 হেদায়াতুন্নাহু ক (2) and the Hifz halaqa হিফয জামাত ক (5, since 1b); each student's guardian has a
 phone of their own (`01831000101`–`01831000115`). The annual exam (3–8 October) is published for
 মীযান in DIVISION mode with five kitabs: rolls 1–2 Mumtaz, 3–4 Jayyid Jiddan, 5 Jayyid, 6 and 8
@@ -223,6 +225,14 @@ with para 5 weak; guardians `01831000111`–`01831000115`) and 15 working days o
 amukhta heard by the ustad (`01331000002`, password or OTP); today is left to hear. Sign in as the
 ustad and open হিফয; as Anas's father (`01831000111`, OTP) the child's card shows today's sabaq.
 Only `apps/web/e2e/hifz.spec.ts` signs in as these two.
+
+**Daily lesson evaluation (build program item 2, [lesson-evaluation.md](lesson-evaluation.md)):**
+LESSON_EVAL is on (after a reseed). The Urdu kitab of মীযান has two books, উর্দু কী পহেলী and উর্দু কী
+দোসরী; মাওলানা আব্দুল করিম (`01331000004`, password or OTP) teaches it in মীযান ক as a subject teacher.
+Four weeks of working-day marks for মীযান ক: মীযানুস সরফ (no books) by the ustad (`01331000002`) and
+the first Urdu book by the Urdu teacher; today is left to mark. Sign in as either and open পাঠ
+মূল্যায়ন (the Urdu teacher picks a book); as Abdullah's father (`01831000101`, OTP) the child's card
+shows this month's marks. Only `apps/web/e2e/lesson-eval.spec.ts` signs in as these two.
 
 ## The Aliya madrasa (Aliya madrasa support, sign in as `01341000001`)
 

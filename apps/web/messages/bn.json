@@ -112,6 +112,7 @@
     "staff": "কর্মী ও শিক্ষক",
     "documents": "ডকুমেন্ট",
     "hifz": "হিফয",
+    "lessonEval": "পাঠ মূল্যায়ন",
     "donations": "দান ও তহবিল",
     "boarding": "বোর্ডিং ও খাবার"
   },
@@ -438,7 +439,8 @@
     "retry": "এখনই চেষ্টা করুন",
     "login": "লগইন পাতায় যান",
     "markDrafts": "এই ফোনে {count}টি নম্বরপত্র পাঠানোর অপেক্ষায় আছে। সংযোগ ফিরলেই চলে যাবে।",
-    "hifzDrafts": "এই ফোনে {count}টি হিফযের পড়া পাঠানোর অপেক্ষায় আছে। সংযোগ ফিরলেই চলে যাবে।"
+    "hifzDrafts": "এই ফোনে {count}টি হিফযের পড়া পাঠানোর অপেক্ষায় আছে। সংযোগ ফিরলেই চলে যাবে।",
+    "lessonEvalDrafts": "এই ফোনে {count}টি পাঠ মূল্যায়ন পাঠানোর অপেক্ষায় আছে। সংযোগ ফিরলে পাঠ মূল্যায়নের পাতা খুললেই চলে যাবে।"
   },
   "errorPage": {
     "title": "কিছু একটা সমস্যা হয়েছে",
@@ -719,6 +721,18 @@
     "labelKey_roll": "রোল / আইডি",
     "labelKey_subject": "বিষয় / কিতাব",
     "labelKey_department": "বিভাগ / স্তর",
+    "labelKey_book": "বই (পাঠ মূল্যায়ন)",
+    "labelKey_lesson_mark_good": "পাঠ মূল্যায়ন: ভালো",
+    "labelKey_lesson_mark_average": "পাঠ মূল্যায়ন: মোটামুটি",
+    "labelKey_lesson_mark_weak": "পাঠ মূল্যায়ন: দুর্বল",
+    "labelKey_lesson_mark_absent": "পাঠ মূল্যায়ন: অনুপস্থিত",
+    "labelKey_lesson_mark_good_short": "পাঠ মূল্যায়ন: ভালো, সংক্ষেপে",
+    "labelKey_lesson_mark_average_short": "পাঠ মূল্যায়ন: মোটামুটি, সংক্ষেপে",
+    "labelKey_lesson_mark_weak_short": "পাঠ মূল্যায়ন: দুর্বল, সংক্ষেপে",
+    "labelKey_lesson_mark_absent_short": "পাঠ মূল্যায়ন: অনুপস্থিত, সংক্ষেপে",
+    "labelShortHint": "সংক্ষেপে সর্বোচ্চ ৪ অক্ষর: মাসের ছকে ও প্রিন্টে এটাই দেখায়।",
+    "labelsShortTooLong": "সংক্ষিপ্ত রূপ ৪ অক্ষরের বেশি হতে পারে না।",
+    "labelsMarksClash": "প্রতিটি মূল্যায়নের নিজস্ব শব্দ ও সংক্ষিপ্ত রূপ চাই: দুটি মূল্যায়ন একরকম দেখাতে পারে না।",
     "resetLabel": "আগের মতো ({bn} / {en})",
     "bangla": "বাংলা",
     "english": "ইংরেজি",

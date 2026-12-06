@@ -24,6 +24,7 @@ import {
 } from './demo-exams.js';
 import { seedDemoFees } from './demo-fees.js';
 import { seedMadrasaHifz } from './demo-hifz.js';
+import { seedMadrasaLessonEval } from './demo-lesson-eval.js';
 import { seedAloNotices, seedShaplaNotices } from './demo-notices.js';
 import { seedDemoOnlinePayments } from './demo-payments.js';
 import { seedAloNextYear } from './demo-promotion.js';
@@ -118,6 +119,8 @@ interface DemoTenant {
     tx: TenantTx,
     ctx: DemoContext,
   ) => Promise<{ rooms: number; boarders: number; dues: number }>;
+  /** Books and four weeks of lesson marks (build program item 2): docs/lesson-evaluation.md. */
+  lessonEval?: (tx: TenantTx, ctx: DemoContext) => Promise<{ books: number; marks: number }>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -526,11 +529,13 @@ const DEMO_TENANTS: DemoTenant[] = [
     // HIFZ since the madrasa pack's 1b (the Hifz tracker; free until the S3 billing change).
     // DONATIONS since the madrasa pack's 2a (lillah, zakat and donation funds; free for now);
     // FEES and BOARDING since 2b (seats, meal plans and their monthly dues; boarding free for now).
-    modules: ['ATTENDANCE', 'EXAMS', 'HIFZ', 'DONATIONS', 'FEES', 'BOARDING'],
+    // LESSON_EVAL since build program item 2 (daily lesson evaluation; free).
+    modules: ['ATTENDANCE', 'EXAMS', 'HIFZ', 'DONATIONS', 'FEES', 'BOARDING', 'LESSON_EVAL'],
     exams: seedMadrasaExams,
     hifz: seedMadrasaHifz,
     donations: seedMadrasaDonations,
     boarding: seedMadrasaBoarding,
+    lessonEval: seedMadrasaLessonEval,
     studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -553,6 +558,14 @@ const DEMO_TENANTS: DemoTenant[] = [
         name: 'Abdul Hai',
         nameBn: 'আব্দুল হাই',
         role: 'ACCOUNTANT',
+      },
+      // The Urdu kitab's teacher of মীযান ক (build program item 2): a subject teacher, not a
+      // section teacher; only lesson-eval.spec signs in as them.
+      {
+        phone: '01331000004',
+        name: 'Maulana Abdul Karim',
+        nameBn: 'মাওলানা আব্দুল করিম',
+        role: 'TEACHER',
       },
     ],
     sectionTeachers: [
@@ -807,6 +820,10 @@ async function seedTenantData(
   if (def.boarding) {
     const b = await def.boarding(tx, ctx);
     notes.push(`${b.rooms} boarding rooms, ${b.boarders} boarders and ${b.dues} boarding dues`);
+  }
+  if (def.lessonEval) {
+    const l = await def.lessonEval(tx, ctx);
+    notes.push(`${l.books} books and ${l.marks} lesson marks`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
