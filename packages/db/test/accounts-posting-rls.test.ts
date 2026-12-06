@@ -221,6 +221,10 @@ describe('accounts posting: RLS, grants and rules', () => {
         status: 'HELD',
         reason: 'FUND_BALANCE_LOW',
       });
+      // Review round 1 of #80: cash in hand would go below zero (3a's AC-27).
+      await posting(tx, a, { key: `fee-payment:${uuid()}`, status: 'HELD', reason: 'CASH_LOW' });
+      // An online (gateway) payment's money has a map of its own (review round 1 of #80).
+      await map(tx, a, { kind: 'METHOD', method: 'GATEWAY', accountId: a.acc.BANK! });
     });
   });
 

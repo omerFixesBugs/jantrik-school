@@ -5,10 +5,12 @@ import {
   POSTING_METHODS,
   POSTING_SOURCES,
   defaultDonationIncome,
+  gatewayChargePaisa,
   isVoidSource,
   originalSource,
   parsePostingKey,
   postingKey,
+  postingMethodOf,
   receiptLines,
   reversedLines,
 } from './accounts-posting.js';
@@ -54,6 +56,38 @@ describe('posting keys', () => {
     expect(defaultDonationIncome('ZAKAT')).toBe('DONATION_ZAKAT');
     expect(defaultDonationIncome('LILLAH')).toBe('DONATION_LILLAH');
     expect(defaultDonationIncome('CONSTRUCTION')).toBe('DONATION_GENERAL');
+  });
+
+  it('an online (gateway) payment is mapped by its channel: the bank by default, whatever the instrument', () => {
+    expect(DEFAULT_METHOD_ACCOUNT.GATEWAY).toBe('BANK');
+    expect(postingMethodOf('BKASH', 'GATEWAY')).toBe('GATEWAY');
+    expect(postingMethodOf('ROCKET', 'GATEWAY')).toBe('GATEWAY');
+    expect(postingMethodOf('BKASH', 'MOBILE_MANUAL')).toBe('BKASH');
+    expect(postingMethodOf('CASH', 'COUNTER')).toBe('CASH');
+    expect(postingMethodOf('BANK')).toBe('BANK');
+    expect(originalSource('fee-payment-charge-void')).toBe('fee-payment-charge');
+  });
+
+  it("the gateway's charge: the validated amount less the store amount, when both are known and it fits", () => {
+    expect(
+      gatewayChargePaisa({ amountPaisa: 120000, validatedPaisa: 120000, storePaisa: 117600 }),
+    ).toBe(2400);
+    expect(
+      gatewayChargePaisa({ amountPaisa: 120000, validatedPaisa: 120000, storePaisa: 120000 }),
+    ).toBe(0);
+    expect(
+      gatewayChargePaisa({ amountPaisa: 120000, validatedPaisa: null, storePaisa: 117600 }),
+    ).toBe(0);
+    expect(
+      gatewayChargePaisa({ amountPaisa: 120000, validatedPaisa: 120000, storePaisa: null }),
+    ).toBe(0);
+    // A store amount above the validated one is no charge; a charge never reaches the payment.
+    expect(
+      gatewayChargePaisa({ amountPaisa: 120000, validatedPaisa: 120000, storePaisa: 130000 }),
+    ).toBe(0);
+    expect(
+      gatewayChargePaisa({ amountPaisa: 1000, validatedPaisa: 120000, storePaisa: 100000 }),
+    ).toBe(0);
   });
 });
 

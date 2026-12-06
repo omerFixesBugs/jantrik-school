@@ -4,6 +4,7 @@ import { withTenant } from '@jantrik/db';
 import {
   addDays,
   type DayBook,
+  type DonationFundView,
   type FeeHeadView,
   type FeeLedger,
   type FeeReceipt,
@@ -12,10 +13,16 @@ import {
   type PostingStatusView,
   type VoucherView,
 } from '@jantrik/shared';
-import type { Queue } from 'bullmq';
-import { ACCOUNTS_POSTING_QUEUE } from '../src/accounts/accounts-posting.processor.js';
+import type { Job, Queue } from 'bullmq';
+import {
+  ACCOUNTS_POSTING_QUEUE,
+  AccountsPostingProcessor,
+  NIGHTLY_RUN,
+  POSTING_SYNC_JOB,
+} from '../src/accounts/accounts-posting.processor.js';
+import { AccountsPostingService } from '../src/accounts/accounts-posting.service.js';
 import { accountsApi, chartIds, cr, dr } from './support/accounts.js';
-import { donationsApi, donationsSchool } from './support/donations.js';
+import { donationsApi, donationsSchool, type DonationsSchool } from './support/donations.js';
 import { feesSchool, type FeesSchool } from './support/fees.js';
 import { bearer, createHarness, http, type Harness } from './support/harness.js';
 
@@ -92,6 +99,41 @@ describe('accounts: posting from fees and donations', () => {
         .expect(201)
     ).body as FeeReceipt;
   };
+  /**
+   * A donation of `day` written straight in its table (as the API writes it, but on another day:
+   * the API writes today's only), not yet posted.
+   */
+  const donationOn = (
+    tenantId: string,
+    prefix: string,
+    day: string,
+    amountPaisa: number,
+    collectedById: string,
+  ) =>
+    withTenant(h.prisma, tenantId, async (tx) => {
+      const fund = await tx.donationFund.findFirstOrThrow({ where: { receiptPrefix: prefix } });
+      const year = Number(day.slice(0, 4));
+      const [counter] = await tx.$queryRaw<{ seq: number }[]>`
+        INSERT INTO donation_receipt_counters (id, tenant_id, fund_id, year, next_value, updated_at)
+        VALUES (gen_random_uuid(), app_current_tenant_id(), ${fund.id}::uuid, ${year}, 2, now())
+        ON CONFLICT (tenant_id, fund_id, year)
+          DO UPDATE SET next_value = donation_receipt_counters.next_value + 1, updated_at = now()
+        RETURNING next_value - 1 AS seq`;
+      const row = await tx.donation.create({
+        data: {
+          tenantId,
+          fundId: fund.id,
+          amountPaisa,
+          method: 'CASH',
+          receivedOn: new Date(`${day}T00:00:00Z`),
+          receiptYear: year,
+          receiptNo: Number(counter!.seq),
+          collectedById,
+          clientRequestId: randomUUID(),
+        },
+      });
+      return row.id;
+    });
   const sums = (r: FeeReceipt) => ({
     principal: r.lines.reduce((t, l) => t + l.principalPaisa, 0),
     fine: r.lines.reduce((t, l) => t + l.finePaisa, 0),
@@ -460,6 +502,407 @@ describe('accounts: posting from fees and donations', () => {
     await o.post('/accounts/postings/sync').expect(200);
     expect(await posted(other.tenantId, `donation:${gift.id}`)).toHaveLength(1);
     expect(await posted(s.tenantId, `donation:${gift.id}`)).toEqual([]);
+  });
+
+  // ──────────────────────── Review round 1 of #80 ────────────────────────
+
+  it('a restricted donation fund’s money stays restricted: restricted later, its books fund follows; never General', async () => {
+    const admin = api(s.tokens.admin);
+    const building = (
+      await admin
+        .post('/donations/funds', {
+          kind: 'CONSTRUCTION',
+          nameBn: 'ভবন নির্মাণ',
+          receiptPrefix: 'BN',
+          restricted: false,
+        })
+        .expect(201)
+    ).body as DonationFundView;
+    const d = donationsApi(h, s.tokens.accountant);
+    await d.donate(building.id, 8_000);
+    await sync();
+    const booksFund = async () =>
+      (await accountsApi(h, s.tokens.accountant).setup()).funds.find(
+        (f) => f.nameBn === 'ভবন নির্মাণ',
+      )!;
+    expect(await booksFund()).toMatchObject({ restricted: false, moneyPaisa: 8_000 });
+
+    // The donations side restricts the fund later: its next posting restricts the books fund.
+    await admin.patch(`/donations/funds/${building.id}`, { restricted: true }).expect(200);
+    const later = await d.donate(building.id, 2_000);
+    await sync();
+    expect(await posted(s.tenantId, `donation:${later.id}`)).toHaveLength(1);
+    const fund = await booksFund();
+    expect(fund).toMatchObject({ restricted: true, moneyPaisa: 10_000 });
+    // So no hand-made transfer takes its money out.
+    const out = await api(s.tokens.accountant)
+      .post('/accounts/fund-transfers', {
+        fromFundId: fund.id,
+        toFundId: ids.fund['সাধারণ তহবিল'],
+        fromAccountId: ids.acc.CASH,
+        toAccountId: ids.acc.CASH,
+        amountPaisa: 1_000,
+        date: s.today,
+        narration: 'ভবনের টাকা সাধারণে',
+        clientRequestId: randomUUID(),
+      })
+      .expect(409);
+    expect(out.body.code).toBe('FUND_RESTRICTED');
+
+    // A donation fund is never linked to the General fund ...
+    const help = (
+      await admin
+        .post('/donations/funds', {
+          kind: 'SADAQAH',
+          nameBn: 'বিশেষ সাহায্য',
+          receiptPrefix: 'BS',
+          restricted: true,
+        })
+        .expect(201)
+    ).body as DonationFundView;
+    const general = await admin
+      .put('/accounts/postings/maps', {
+        kind: 'DONATION_FUND',
+        donationFundId: help.id,
+        accountId: ids.acc.DONATION_GENERAL,
+        payoutAccountId: ids.acc.HELP_PAID,
+        fundId: ids.fund['সাধারণ তহবিল'],
+      })
+      .expect(422);
+    expect(general.body.code).toBe('MAP_GENERAL');
+    // ... and a link to it made some other way holds the restricted money (MAPPING).
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.accountsPostingMap.create({
+        data: {
+          tenantId: s.tenantId,
+          kind: 'DONATION_FUND',
+          donationFundId: help.id,
+          accountId: ids.acc.DONATION_GENERAL!,
+          payoutAccountId: ids.acc.HELP_PAID!,
+          fundId: ids.fund['সাধারণ তহবিল']!,
+        },
+      }),
+    );
+    const gift = await d.donate(help.id, 3_000);
+    const run = await sync();
+    expect(run.held).toContainEqual(
+      expect.objectContaining({ sourceId: gift.id, reason: 'MAPPING' }),
+    );
+    expect(await posted(s.tenantId, `donation:${gift.id}`)).toEqual([]);
+    // (Voided, so it leaves the banner for the tests below.)
+    await admin
+      .post(`/donations/receipts/${gift.id}/void`, { reason: 'ভুল ফান্ডে লেখা' })
+      .expect(200);
+    await sync();
+    expect(await postingRow(s.tenantId, `donation:${gift.id}`)).toMatchObject({
+      status: 'SKIPPED',
+      reason: 'VOIDED',
+    });
+
+    // A fund in the books holds a donation fund's money or fees, never both.
+    const mixed = await admin
+      .put('/accounts/postings/maps', {
+        kind: 'FEE_HEAD',
+        feeHeadId: tuition.id,
+        accountId: ids.acc.FEE_INCOME,
+        fundId: fund.id,
+      })
+      .expect(409);
+    expect(mixed.body.code).toBe('FUND_MIXED');
+    const fines = await admin
+      .put('/accounts/postings/maps', {
+        kind: 'FEE_FINES',
+        accountId: ids.acc.FINE_INCOME,
+        fundId: fund.id,
+      })
+      .expect(409);
+    expect(fines.body.code).toBe('FUND_MIXED');
+  });
+
+  it('a void after the books’ start of money from before it posts a reversal from today’s maps, noted', async () => {
+    const d = donationsApi(h, s.tokens.accountant);
+    // Money in the books fund of the general donations (so the reversal has money to take back).
+    await d.donate((await d.fund('G')).id, 5_000);
+    await sync();
+    const before = addDays(s.today, -41); // the books start 40 days ago
+    const bounced = await donationOn(s.tenantId, 'G', before, 3_000, s.userIds.accountant);
+    await sync();
+    // Before the start: not the books' (the opening balances hold it).
+    expect(await posted(s.tenantId, `donation:${bounced}`)).toEqual([]);
+    // The cheque bounces today: the money really leaves after the start.
+    await api(s.tokens.admin)
+      .post(`/donations/receipts/${bounced}/void`, { reason: 'চেক ফেরত এসেছে' })
+      .expect(200);
+    expect((await status()).waiting).toBe(1);
+    await sync();
+    const [v, ...more] = await posted(s.tenantId, `donation-void:${bounced}`);
+    expect(more).toEqual([]);
+    expect(v).toMatchObject({ type: 'PAYMENT', reversesId: null, status: 'ACTIVE' });
+    expect(v!.voucherDate.toISOString().slice(0, 10)).toBe(s.today);
+    expect(v!.narration).toContain('খাতা শুরুর আগের');
+    expect(linesOf(v!)).toEqual([
+      ['DONATION_GENERAL', 'সাধারণ দান', 'DEBIT', 3_000],
+      ['CASH', 'সাধারণ দান', 'CREDIT', 3_000],
+    ]);
+    const after = await status();
+    expect(after).toMatchObject({ waiting: 0 });
+    expect(after.preStartVoids).toContainEqual(
+      expect.objectContaining({
+        sourceKey: `donation-void:${bounced}`,
+        source: 'donation-void',
+        sourceId: bounced,
+        eventDay: s.today,
+        originalDay: before,
+        amountPaisa: 3_000,
+        voucherId: v!.id,
+      }),
+    );
+  });
+
+  it('a donation’s void and a payout’s void post their reversals; a void of a held event skips both', async () => {
+    const d = donationsApi(h, s.tokens.accountant);
+    const general = await d.fund('G');
+    const gift = await d.donate(general.id, 4_000);
+    await sync();
+    const [gv] = await posted(s.tenantId, `donation:${gift.id}`);
+    await api(s.tokens.admin)
+      .post(`/donations/receipts/${gift.id}/void`, { reason: 'ভুল ফান্ডে লেখা' })
+      .expect(200);
+    const payout = await donationsApi(h, s.tokens.admin).disburse(general.id, 1_000);
+    await sync();
+    const [pv] = await posted(s.tenantId, `donation-disbursement:${payout.id}`);
+    await api(s.tokens.admin)
+      .post(`/donations/disbursements/${payout.id}/void`, { reason: 'টাকা দেওয়া হয়নি' })
+      .expect(200);
+    await sync();
+    const swap = (v: Posted) =>
+      linesOf(v).map(([a, f, side, n]) => [a, f, side === 'DEBIT' ? 'CREDIT' : 'DEBIT', n]);
+    const [gBack] = await posted(s.tenantId, `donation-void:${gift.id}`);
+    expect(gBack).toMatchObject({ type: 'PAYMENT', reversesId: gv!.id });
+    expect(linesOf(gBack!)).toEqual(swap(gv!));
+    const [pBack] = await posted(s.tenantId, `donation-disbursement-void:${payout.id}`);
+    expect(pBack).toMatchObject({ type: 'RECEIPT', reversesId: pv!.id });
+    expect(linesOf(pBack!)).toEqual(swap(pv!));
+
+    // Held (yesterday is locked), then voided: neither enters the books, nothing stays held.
+    const yesterday = addDays(s.today, -1);
+    const late = await donationOn(s.tenantId, 'G', yesterday, 6_000, s.userIds.accountant);
+    await api(s.tokens.owner).patch('/accounts/setup', { lockDate: yesterday }).expect(200);
+    try {
+      expect((await sync()).held).toContainEqual(
+        expect.objectContaining({ sourceId: late, reason: 'LOCKED' }),
+      );
+      await api(s.tokens.admin)
+        .post(`/donations/receipts/${late}/void`, { reason: 'দুবার লেখা হয়েছিল' })
+        .expect(200);
+      await sync();
+      for (const key of [`donation:${late}`, `donation-void:${late}`]) {
+        expect(await postingRow(s.tenantId, key)).toMatchObject({
+          status: 'SKIPPED',
+          reason: 'VOIDED',
+        });
+      }
+      expect((await status()).held.some((x) => x.sourceId === late)).toBe(false);
+    } finally {
+      await api(s.tokens.owner).patch('/accounts/setup', { lockDate: null }).expect(200);
+    }
+  });
+
+  it('a bKash payment verified by staff posts into mobile money', async () => {
+    const bkash = (
+      await api(s.tokens.owner)
+        .post('/fees/mobile-accounts', { method: 'BKASH', phone: '01711000951', kind: 'PERSONAL' })
+        .expect(201)
+    ).body as { id: string };
+    const student = s.students[1]!.id;
+    const due = (await ledger(student)).dues.find(
+      (x) => x.status === 'OPEN' && x.balance.total > 0,
+    )!;
+    const submission = (
+      await api(s.tokens.accountant)
+        .post('/fees/submissions', {
+          studentId: student,
+          method: 'BKASH',
+          accountId: bkash.id,
+          amountPaisa: 10_000,
+          trxId: `BK${randomUUID().slice(0, 8).toUpperCase()}`,
+          senderPhone: '01811222333',
+          dueIds: [due.id],
+          clientRequestId: randomUUID(),
+        })
+        .expect(201)
+    ).body as { id: string };
+    const receipt = (
+      await api(s.tokens.accountant)
+        .post(`/fees/submissions/${submission.id}/verify`, { clientRequestId: randomUUID() })
+        .expect(200)
+    ).body as FeeReceipt;
+    expect(receipt).toMatchObject({ channel: 'MOBILE_MANUAL', method: 'BKASH' });
+    await sync();
+    const [v] = await posted(s.tenantId, `fee-payment:${receipt.id}`);
+    const debits = linesOf(v!).filter(([, , side]) => side === 'DEBIT');
+    expect(debits.every(([account]) => account === 'MOBILE')).toBe(true);
+    expect(debits.reduce((t, [, , , n]) => t + Number(n), 0)).toBe(10_000);
+  });
+
+  it('the observer never fails a payment; nothing is queued for an institute without ACCOUNTS', async () => {
+    const processor = h.app.get(AccountsPostingProcessor);
+    const broken = vi.spyOn(processor, 'enqueue').mockImplementation(() => {
+      throw new Error('redis is down');
+    });
+    try {
+      const receipt = await collect(s.students[1]!.id, 5_000);
+      expect(receipt.amountPaisa).toBe(5_000);
+    } finally {
+      broken.mockRestore();
+    }
+    const queued = vi.spyOn(processor, 'enqueue');
+    try {
+      const plain = await donationsSchool(h, { modules: ['DONATIONS'] });
+      await api(plain.tokens.admin).post('/donations/funds/defaults').expect(201);
+      const pd = donationsApi(h, plain.tokens.accountant);
+      await pd.donate((await pd.fund('G')).id, 1_000);
+      const d = donationsApi(h, s.tokens.accountant);
+      await d.donate((await d.fund('G')).id, 1_000);
+      await vi.waitFor(() => expect(queued).toHaveBeenCalledWith(s.tenantId), { timeout: 5_000 });
+      expect(queued).not.toHaveBeenCalledWith(plain.tenantId);
+    } finally {
+      queued.mockRestore();
+    }
+    await sync();
+  });
+
+  it('a report posts first, as no one, outside its transaction; its answer carries the status', async () => {
+    const admin = api(s.tokens.admin);
+    const hides = (
+      await admin
+        .post('/donations/funds', {
+          kind: 'HIDES',
+          nameBn: 'চামড়া বিক্রি',
+          receiptPrefix: 'CB',
+          restricted: false,
+        })
+        .expect(201)
+    ).body as DonationFundView;
+    const d = donationsApi(h, s.tokens.accountant);
+    const r = await d.donate(hides.id, 2_500);
+    const day = (
+      await api(s.tokens.accountant)
+        .get(`/accounts/reports/day-book?date=${s.today}&locale=bn`)
+        .expect(200)
+    ).body as DayBook & { posting: PostingStatusView };
+    expect(day.vouchers.some((v) => v.sourceKey === `donation:${r.id}`)).toBe(true);
+    expect(day.posting).toMatchObject({ waiting: 0 });
+    // The books fund made for it at that posting is nobody's doing: no person in its audit entry.
+    const [made] = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.auditLog.findMany({
+        where: { entity: 'account_fund', action: 'CREATE' },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+      }),
+    );
+    expect(made).toMatchObject({ actorUserId: null });
+    expect(made!.newValues).toMatchObject({ nameBn: 'চামড়া বিক্রি', donationFundId: hides.id });
+  });
+
+  describe('held events, the start and late commits (an institute of its own)', () => {
+    let o: DonationsSchool;
+    let posting: AccountsPostingService;
+    const oStatus = async () =>
+      (await api(o.tokens.accountant).get('/accounts/postings').expect(200))
+        .body as PostingStatusView;
+
+    beforeAll(async () => {
+      o = await donationsSchool(h, { modules: ['DONATIONS', 'ACCOUNTS'] });
+      await api(o.tokens.admin).post('/donations/funds/defaults').expect(201);
+      await api(o.tokens.admin)
+        .post('/accounts/setup/start', { booksStartDate: addDays(o.today, -10) })
+        .expect(201);
+      posting = h.app.get(AccountsPostingService);
+    });
+
+    it('new events go first; held ones are tried apart and never make a job run again', async () => {
+      const yesterday = addDays(o.today, -1);
+      const old = await donationOn(o.tenantId, 'G', yesterday, 2_000, o.userIds.accountant);
+      await api(o.tokens.owner).patch('/accounts/setup', { lockDate: yesterday }).expect(200);
+      try {
+        expect(
+          (await api(o.tokens.accountant).post('/accounts/postings/sync').expect(200)).body,
+        ).toMatchObject({ heldCount: 1 });
+        const d = donationsApi(h, o.tokens.accountant);
+        const fresh = await d.donate((await d.fund('G')).id, 1_000);
+        // One event only: the new one, not the held one written earlier.
+        const r = await posting.run(o.tenantId, { maxEvents: 1 });
+        expect(r).toMatchObject({ posted: 1, complete: true });
+        expect(await posted(o.tenantId, `donation:${fresh.id}`)).toHaveLength(1);
+        // A job with only held events left does not queue itself again.
+        const processor = h.app.get(AccountsPostingProcessor);
+        const again = vi.spyOn(processor, 'enqueue');
+        try {
+          await processor.process({
+            name: POSTING_SYNC_JOB,
+            data: { tenantId: o.tenantId },
+          } as Job<{
+            tenantId: string;
+          }>);
+          expect(again).not.toHaveBeenCalled();
+        } finally {
+          again.mockRestore();
+        }
+        expect(await oStatus()).toMatchObject({ waiting: 0, heldCount: 1 });
+        expect(await postingRow(o.tenantId, `donation:${old}`)).toMatchObject({ status: 'HELD' });
+      } finally {
+        await api(o.tokens.owner).patch('/accounts/setup', { lockDate: null }).expect(200);
+      }
+      await api(o.tokens.accountant).post('/accounts/postings/sync').expect(200);
+      expect(await oStatus()).toMatchObject({ waiting: 0, heldCount: 0 });
+    });
+
+    it('an event the cursor passed (a late commit) is counted as waiting and posted by the nightly run', async () => {
+      const d = donationsApi(h, o.tokens.accountant);
+      const late = await d.donate((await d.fund('G')).id, 1_200);
+      // As if it had committed after a run moved the cursor past its time.
+      await withTenant(
+        h.prisma,
+        o.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE accounts_settings SET posting_cursor = now() + interval '1 minute'`,
+      );
+      expect((await posting.run(o.tenantId)).posted).toBe(0);
+      expect((await oStatus()).waiting).toBe(1);
+      const night = await posting.run(o.tenantId, NIGHTLY_RUN);
+      expect(night.posted).toBe(1);
+      expect(await posted(o.tenantId, `donation:${late.id}`)).toHaveLength(1);
+      expect((await oStatus()).waiting).toBe(0);
+    });
+
+    it('a held event dated before a later start is skipped (BEFORE_START), not left held', async () => {
+      const fresh = await donationsSchool(h, { modules: ['DONATIONS', 'ACCOUNTS'] });
+      const admin = api(fresh.tokens.admin);
+      await admin.post('/donations/funds/defaults').expect(201);
+      await admin
+        .post('/accounts/setup/start', { booksStartDate: addDays(fresh.today, -10) })
+        .expect(201);
+      const day = addDays(fresh.today, -5);
+      const gift = await donationOn(fresh.tenantId, 'G', day, 3_000, fresh.userIds.accountant);
+      await api(fresh.tokens.owner)
+        .patch('/accounts/setup', { lockDate: addDays(fresh.today, -1) })
+        .expect(200);
+      const first = (await admin.post('/accounts/postings/sync').expect(200))
+        .body as PostingRunView;
+      expect(first.held).toEqual([expect.objectContaining({ sourceId: gift, reason: 'LOCKED' })]);
+      // Nothing is live yet, so the start may move: past the held donation's day.
+      await api(fresh.tokens.owner)
+        .patch('/accounts/setup', { booksStartDate: addDays(fresh.today, -2) })
+        .expect(200);
+      const after = (await admin.post('/accounts/postings/sync').expect(200))
+        .body as PostingRunView;
+      expect(after).toMatchObject({ heldCount: 0, waiting: 0 });
+      expect(await postingRow(fresh.tenantId, `donation:${gift}`)).toMatchObject({
+        status: 'SKIPPED',
+        reason: 'BEFORE_START',
+      });
+    });
   });
 
   it('after commit, the queue posts a donation on its own', async () => {
