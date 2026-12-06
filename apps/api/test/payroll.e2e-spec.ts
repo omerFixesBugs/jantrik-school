@@ -1,7 +1,6 @@
 import { withTenant } from '@jantrik/db';
 import {
   daysInMonth,
-  roundShare,
   type MyPayslipSummary,
   type PayrollComponentView,
   type PayrollEmployeeView,
@@ -192,7 +191,15 @@ describe('payroll', () => {
     const dim = daysInMonth(s.prev2);
     const a = slipOf(run1, emp.accountant!);
     expect(a.daysPaid).toBe(dim - 15);
-    expect(a.grossPaisa).toBe(roundShare(1_200_000 * (dim - 15), dim, 'TAKA'));
+    // ৳12 000 for the days from the 16th, worked by hand for each length of month: 16/31 →
+    // 6 193.55 → 6 194; 15/30 → 6 000; 14/29 → 5 793.10 → 5 793; 13/28 → 5 571.43 → 5 571.
+    const byLength: Record<number, number> = {
+      31: 619_400,
+      30: 600_000,
+      29: 579_300,
+      28: 557_100,
+    };
+    expect(a.grossPaisa).toBe(byLength[dim]);
     expect(slipOf(run1, emp.staff!)).toMatchObject({
       status: 'EXCLUDED',
       excludeReason: 'NO_STRUCTURE',

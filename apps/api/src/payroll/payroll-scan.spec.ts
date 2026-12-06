@@ -57,6 +57,9 @@ describe('payroll code scans', () => {
       'SELECT net_paisa FROM payroll_payslips',
       'include: { payrollEmployee: true }',
       'select: { payrollEmployee: { select: { id: true } } }',
+      "await tx['payrollRun'].findMany()",
+      'const rows = await this.db.tx["payrollPayslip"].findMany();',
+      'const d = tx[`payrollEmployee`];',
     ]) {
       expect(touchesPayrollTables(sample), sample).toBe(true);
     }
@@ -75,6 +78,9 @@ describe('payroll code scans', () => {
       "import { PaymentsService } from '../payments/payments.service.js';",
       "import { SmsService } from '../sms/sms.service.js';",
       'constructor(private readonly gateway: GatewayAccountService) {}',
+      "const { default: axios } = await import('axios');",
+      'const https = await import("node:https");',
+      "const got = (await import('got')).default;",
     ]) {
       expect(sendsAnything(sample), sample).toBe(true);
     }
@@ -82,6 +88,7 @@ describe('payroll code scans', () => {
       "import { createHash } from 'node:crypto';",
       "import { AuditService } from '../audit/audit.module.js';",
       'const fetched = rows.length;',
+      "const { createHash } = await import('node:crypto');",
     ]) {
       expect(sendsAnything(sample), sample).toBe(false);
     }
