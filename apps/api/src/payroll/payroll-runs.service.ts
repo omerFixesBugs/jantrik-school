@@ -31,6 +31,7 @@ import {
   type PayrollRunView,
   type PayrollSheetColumn,
   type PayrollSheetView,
+  type RecoveryInput,
   type StructureLineInput,
 } from '@jantrik/shared';
 import type { z } from 'zod';
@@ -39,6 +40,7 @@ import { apiError } from '../common/api-error.js';
 import { staffNames } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { ownPay, PayrollAccess } from './payroll-access.js';
+import { PayrollAdvancesService } from './payroll-advances.service.js';
 import { structureInForce } from './payroll.service.js';
 
 type RunRow = Prisma.PayrollRunGetPayload<object>;
@@ -120,6 +122,8 @@ interface Ctx {
   /** Live (ISSUED) payslips of the people, other runs, the lookback window up to the month. */
   issued: PayslipRow[];
   arrearsComponent: { id: string; nameBn: string; nameEn: string | null } | null;
+  /** 4b: a MONTHLY draft's advance recoveries by employee (PY-20). */
+  recoveries: Map<string, RecoveryInput[]>;
 }
 
 const structureInput = (s: StructureRow): StructureLineInput[] =>
@@ -149,6 +153,7 @@ export class PayrollRunsService {
     private readonly db: Db,
     private readonly audit: AuditService,
     private readonly access: PayrollAccess,
+    private readonly advances: PayrollAdvancesService,
   ) {}
 
   private async lockRun(id: string): Promise<RunRow> {
@@ -264,6 +269,10 @@ export class PayrollRunsService {
       structures: byEmployee,
       issued,
       arrearsComponent: arrears,
+      recoveries:
+        run.kind === 'MONTHLY' && run.status === 'DRAFT'
+          ? await this.advances.recoveriesFor(employeeIds, month)
+          : new Map(),
     };
   }
 
@@ -610,6 +619,8 @@ export class PayrollRunsService {
         createdById: l.createdById ?? undefined,
       })),
       arrears,
+      // 4b: a person with pay this month repays their advances (capped by the net, PY-21).
+      recoveries: st ? (ctx.recoveries.get(e.id) ?? []) : [],
     });
     const nothing = !st && manualRows.length === 0 && arrears.length === 0;
     let status: 'DRAFT' | 'EXCLUDED' = 'DRAFT';
@@ -705,6 +716,7 @@ export class PayrollRunsService {
           wantedPaisa: c.wantedPaisa,
           basisPoints: c.basisPoints,
           arrearsPeriod: c.arrearsMonth ? dateToDb(monthStart(c.arrearsMonth)) : null,
+          advanceId: c.advanceId,
         },
       });
     }
@@ -859,6 +871,9 @@ export class PayrollRunsService {
     }
     const toIssue = payslips.filter((p) => p.status === 'DRAFT' && p.grossPaisa > 0);
     if (toIssue.length === 0) throw apiError(422, 'RUN_EMPTY', 'Nothing to approve in this run');
+    // 4b: every recovery still fits its advance (a repayment or a void since: compute again).
+    const recoveryLines = toIssue.flatMap((p) => p.lines.filter((l) => l.advanceId !== null));
+    await this.advances.checkRecoveries(recoveryLines);
     const year = Number((await this.access.today()).slice(0, 4));
     const now = this.access.now();
     for (const p of payslips.filter((x) => x.status === 'DRAFT' && x.grossPaisa === 0)) {
@@ -883,6 +898,7 @@ export class PayrollRunsService {
       where: { id },
       data: { status: 'APPROVED', approvedById: me, approvedAt: now },
     });
+    await this.advances.sync(recoveryLines.map((l) => l.advanceId));
     await this.audit.record({
       entity: 'payroll_run',
       entityId: id,
@@ -929,11 +945,19 @@ export class PayrollRunsService {
       oldValues: { status: 'ISSUED' },
       newValues: { status: 'VOID', reason, netPaisa: p.netPaisa },
     });
+    // 4b: its recoveries no longer count; a settled advance is ACTIVE again.
+    await this.advances.sync(p.lines.map((l) => l.advanceId));
     return payslipView(row, row.run.kind);
   }
 
-  /** A hook for what must hold before a void (4b: no live payout). */
-  protected async beforeVoid(_p: PayslipRow): Promise<void> {}
+  /** 4b: a payslip with a live payout is voided only after its payouts (the database agrees). */
+  protected async beforeVoid(p: PayslipRow): Promise<void> {
+    const live = await this.db.tx.payrollPayout.count({
+      where: { payslipId: p.id, status: 'ACTIVE' },
+    });
+    if (live > 0)
+      throw apiError(409, 'PAYSLIP_PAID', 'This payslip is paid; void its payouts first');
+  }
 
   async payslip(id: string): Promise<PayrollPayslipView> {
     const p = await this.db.tx.payrollPayslip.findFirst({

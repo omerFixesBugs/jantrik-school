@@ -24,6 +24,7 @@ import type { Observable } from 'rxjs';
 import { z } from 'zod';
 import {
   acceptArrearsSchema,
+  advanceSchema,
   approveRunSchema,
   componentSchema,
   componentUpdateSchema,
@@ -31,10 +32,25 @@ import {
   employeeSchema,
   employeeUpdateSchema,
   manualLineSchema,
+  payManySchema,
+  payoutListQuerySchema,
+  payoutSchema,
   payrollSettingsSchema,
   reasonSchema,
+  repaymentSchema,
   structureSchema,
+  walletQuerySchema,
+  type MyAdvanceSummary,
   type MyPayslipSummary,
+  type PayrollAdvanceDetail,
+  type PayrollAdvanceView,
+  type PayrollBankAdviceView,
+  type PayrollPayManyResult,
+  type PayrollPayoutListView,
+  type PayrollPayoutView,
+  type PayrollRepaymentView,
+  type PayrollRunPaymentsView,
+  type PayrollWalletListView,
   type PayrollComponentView,
   type PayrollEmployeeDetail,
   type PayrollEmployeeView,
@@ -50,6 +66,8 @@ import {
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { PayrollAccess } from './payroll-access.js';
+import { PayrollAdvancesService } from './payroll-advances.service.js';
+import { PayrollPayoutsService } from './payroll-payouts.service.js';
 import { PayrollRunsService } from './payroll-runs.service.js';
 import { PayrollService } from './payroll.service.js';
 
@@ -65,6 +83,18 @@ class ReasonDto extends zodDto(reasonSchema) {}
 class AcceptArrearsDto extends zodDto(acceptArrearsSchema) {}
 class ApproveDto extends zodDto(approveRunSchema) {}
 class LocaleDto extends zodDto(z.object({ locale: z.enum(['bn', 'en']).default('bn') })) {}
+class PayoutDto extends zodDto(payoutSchema) {}
+class PayManyDto extends zodDto(payManySchema) {}
+class AdvanceDto extends zodDto(advanceSchema) {}
+class RepaymentDto extends zodDto(repaymentSchema) {}
+class PayoutListDto extends zodDto(payoutListQuerySchema) {}
+class WalletDto extends zodDto(walletQuerySchema) {}
+
+function sendCsv(res: Response, file: { filename: string; csv: string }): string {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+  return file.csv;
+}
 
 const lowerCase: PipeTransform<string, string> = {
   transform: (value: string) => value.toLowerCase(),
@@ -94,6 +124,8 @@ export class PayrollController {
   constructor(
     private readonly payroll: PayrollService,
     private readonly runs: PayrollRunsService,
+    private readonly payouts: PayrollPayoutsService,
+    private readonly advances: PayrollAdvancesService,
   ) {}
 
   @Get('setup')
@@ -199,6 +231,72 @@ export class PayrollController {
   voidPayslip(@Id() id: string, @Body() dto: ReasonDto): Promise<PayrollPayslipView> {
     return this.runs.voidPayslip(id, dto.reason);
   }
+
+  // ── 4b: payouts recorded only, the bank advice, the wallet lists ──
+
+  @Get('runs/:id/payments')
+  payments(@Id() id: string): Promise<PayrollRunPaymentsView> {
+    return this.payouts.runPayments(id);
+  }
+
+  @Post('payslips/:id/payouts')
+  pay(@Id() id: string, @Body() dto: PayoutDto): Promise<PayrollPayoutView> {
+    return this.payouts.record(id, dto);
+  }
+
+  @Post('runs/:id/pay-many')
+  payMany(@Id() id: string, @Body() dto: PayManyDto): Promise<PayrollPayManyResult> {
+    return this.payouts.payMany(id, dto);
+  }
+
+  @Get('runs/:id/bank-advice')
+  bankAdvice(@Id() id: string): Promise<PayrollBankAdviceView> {
+    return this.payouts.bankAdvice(id);
+  }
+
+  @Get('runs/:id/bank-advice/csv')
+  async bankAdviceCsv(
+    @Id() id: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    return sendCsv(res, await this.payouts.bankAdviceCsv(id));
+  }
+
+  @Get('runs/:id/wallet-list')
+  walletList(@Id() id: string, @Query() q: WalletDto): Promise<PayrollWalletListView> {
+    return this.payouts.walletList(id, q.method);
+  }
+
+  @Get('runs/:id/wallet-list/csv')
+  async walletListCsv(
+    @Id() id: string,
+    @Query() q: WalletDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    return sendCsv(res, await this.payouts.walletListCsv(id, q.method));
+  }
+
+  @Get('payouts')
+  payoutList(@Query() q: PayoutListDto): Promise<PayrollPayoutListView> {
+    return this.payouts.list(q.from, q.to);
+  }
+
+  // ── 4b: advances and loans (giving and voiding: PayrollAdminController) ──
+
+  @Get('advances')
+  advanceList(): Promise<PayrollAdvanceView[]> {
+    return this.advances.list();
+  }
+
+  @Get('advances/:id')
+  advance(@Id() id: string): Promise<PayrollAdvanceDetail> {
+    return this.advances.detail(id);
+  }
+
+  @Post('advances/:id/repayments')
+  repay(@Id() id: string, @Body() dto: RepaymentDto): Promise<PayrollRepaymentView> {
+    return this.advances.repay(id, dto);
+  }
 }
 
 /** Setup, employees, payout accounts and structures: OWNER and ADMIN (PY-6, PY-29). */
@@ -207,7 +305,11 @@ export class PayrollController {
 @Roles('OWNER', 'ADMIN')
 @UseInterceptors(NoStoreInterceptor)
 export class PayrollAdminController {
-  constructor(private readonly payroll: PayrollService) {}
+  constructor(
+    private readonly payroll: PayrollService,
+    private readonly payouts: PayrollPayoutsService,
+    private readonly advances: PayrollAdvancesService,
+  ) {}
 
   @Put('settings')
   settings(@Body() dto: SettingsDto): Promise<PayrollSettingsView> {
@@ -251,6 +353,31 @@ export class PayrollAdminController {
   addStructure(@Id() id: string, @Body() dto: StructureDto): Promise<PayrollStructureView> {
     return this.payroll.addStructure(id, dto);
   }
+
+  // ── 4b: voids, and giving advances and loans (PY-20) ──
+
+  @Post('payouts/:id/void')
+  @HttpCode(200)
+  voidPayout(@Id() id: string, @Body() dto: ReasonDto): Promise<PayrollPayoutView> {
+    return this.payouts.voidPayout(id, dto.reason);
+  }
+
+  @Post('advances')
+  give(@Body() dto: AdvanceDto): Promise<PayrollAdvanceDetail> {
+    return this.advances.give(dto);
+  }
+
+  @Post('advances/:id/void')
+  @HttpCode(200)
+  voidAdvance(@Id() id: string, @Body() dto: ReasonDto): Promise<PayrollAdvanceDetail> {
+    return this.advances.voidAdvance(id, dto.reason);
+  }
+
+  @Post('repayments/:id/void')
+  @HttpCode(200)
+  voidRepayment(@Id() id: string, @Body() dto: ReasonDto): Promise<PayrollAdvanceDetail> {
+    return this.advances.voidRepayment(id, dto.reason);
+  }
 }
 
 /**
@@ -262,11 +389,20 @@ export class PayrollAdminController {
 @Roles('OWNER', 'ADMIN', 'ACCOUNTANT', 'TEACHER', 'STAFF')
 @UseInterceptors(NoStoreInterceptor)
 export class MyPayslipsController {
-  constructor(private readonly runs: PayrollRunsService) {}
+  constructor(
+    private readonly runs: PayrollRunsService,
+    private readonly advances: PayrollAdvancesService,
+  ) {}
 
   @Get()
   list(): Promise<MyPayslipSummary[]> {
     return this.runs.myPayslips();
+  }
+
+  /** 4b: the person's own advances and loans, the balance only (before `:id`). */
+  @Get('advances')
+  myAdvances(): Promise<MyAdvanceSummary[]> {
+    return this.advances.mine();
   }
 
   @Get(':id')
@@ -277,7 +413,14 @@ export class MyPayslipsController {
 
 @Module({
   controllers: [PayrollController, PayrollAdminController, MyPayslipsController],
-  providers: [PayrollAccess, PayrollService, PayrollRunsService, NoStoreInterceptor],
+  providers: [
+    PayrollAccess,
+    PayrollService,
+    PayrollRunsService,
+    PayrollPayoutsService,
+    PayrollAdvancesService,
+    NoStoreInterceptor,
+  ],
   exports: [PayrollRunsService],
 })
 export class PayrollModule {}
