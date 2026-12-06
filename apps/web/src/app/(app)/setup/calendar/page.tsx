@@ -6,6 +6,9 @@ import {
   formatBanglaCalendarDate,
   formatDate,
   formatHijriDate,
+  hijriAcademicYearName,
+  proposeHijriYear,
+  type AcademicYearCalendar,
   type CalendarSettings,
   type HijriAdjustDays,
   type MeContext,
@@ -21,15 +24,16 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useErrorMessage, useMeContext } from '@/lib/hooks';
+import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 
 const ADJUST = { '-1': -1, '0': 0, '1': 1 } as const satisfies Record<string, HijriAdjustDays>;
 type AdjustKey = keyof typeof ADJUST;
 
 /**
  * The Hijri date beside the English and Bangla dates (madrasa pack 1c, docs/calendar.md): on or
- * off, and the institute's day (−1, 0, +1) when its area's moon sighting differs. Owners and
- * admins; everyone in the institute sees the result.
+ * off, and the institute's day (−1, 0, +1) when its area's moon sighting differs; and whether new
+ * academic years are proposed by the Hijri calendar (build program item 1). Owners and admins;
+ * everyone in the institute sees the result.
  */
 export default function CalendarSettingsPage() {
   const describe = useErrorMessage();
@@ -59,15 +63,24 @@ function CalendarForm({ initial }: { initial: CalendarSettings }) {
   const message = useSetupErrorMessage();
   const { client, session } = useAuth();
   const queryClient = useQueryClient();
+  const label = useLabel();
   const { data: context } = useMeContext();
   const [show, setShow] = useState(initial.showHijri);
   const [adjust, setAdjust] = useState<AdjustKey>(String(initial.hijriAdjustDays) as AdjustKey);
+  const [yearCalendar, setYearCalendar] = useState<AcademicYearCalendar>(
+    initial.academicYearCalendar,
+  );
+  const year = label('academic_year', 'Academic Year', { inText: true });
   const tenantId = session?.tenant?.id;
   const save = useMutation({
     mutationFn: () =>
       client.api<CalendarSettings>('/setup/calendar', {
         method: 'PUT',
-        json: { showHijri: show, hijriAdjustDays: ADJUST[adjust] },
+        json: {
+          showHijri: show,
+          hijriAdjustDays: ADJUST[adjust],
+          academicYearCalendar: yearCalendar,
+        },
       }),
     onSuccess: (next) => {
       queryClient.setQueryData(['calendar-settings', tenantId], next);
@@ -82,6 +95,9 @@ function CalendarForm({ initial }: { initial: CalendarSettings }) {
   // Today is the server's (phones often have the wrong date).
   const today = context?.today ?? null;
   const preview = today ? formatHijriDate(today, ADJUST[adjust], locale) : null;
+  // The year the year dialog would propose today (no year before it): the one in progress.
+  const hijriYear =
+    today && yearCalendar === 'HIJRI' ? proposeHijriYear({ today }, ADJUST[adjust]) : null;
   return (
     <form
       onSubmit={(e) => {
@@ -135,6 +151,39 @@ function CalendarForm({ initial }: { initial: CalendarSettings }) {
                 {preview ?? t('outside')}
               </p>
             </>
+          )}
+        </div>
+        <div className="flex flex-col gap-2">
+          <span aria-hidden className="font-medium">
+            {t('yearCalendar', { year })}
+          </span>
+          <SegmentedControl
+            value={yearCalendar}
+            onChange={setYearCalendar}
+            label={t('yearCalendar', { year })}
+            describedBy="year-calendar-hint"
+            testId="year-calendar"
+            className="w-fit max-w-full"
+            options={[
+              { value: 'GREGORIAN', label: t('yearGregorian') },
+              { value: 'HIJRI', label: t('yearHijri') },
+            ]}
+          />
+          <p id="year-calendar-hint" className="text-muted-foreground text-sm">
+            {t('yearCalendarHint', { year })}
+          </p>
+          {hijriYear && (
+            <p
+              className="text-sm font-medium"
+              data-testid="year-calendar-preview"
+              aria-live="polite"
+            >
+              {t('yearPreview', {
+                name: hijriAcademicYearName(hijriYear.hijriYear, locale),
+                start: formatDate(dateToDb(hijriYear.startDate), locale),
+                end: formatDate(dateToDb(hijriYear.endDate), locale),
+              })}
+            </p>
           )}
         </div>
         <Button type="submit" className="w-fit" disabled={save.isPending}>

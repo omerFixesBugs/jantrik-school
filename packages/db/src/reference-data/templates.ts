@@ -791,7 +791,8 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
       section: ['শাখা', 'Section'],
       academic_year: ['শিক্ষাবর্ষ', 'Academic Year'],
       shift: ['শিফট', 'Shift'],
-      study_group: ['বিভাগ', 'Group'],
+      // Not বিভাগ: that word names the departments here (build program item 1, QS-13).
+      study_group: ['গ্রুপ', 'Group'],
       // Not ছাত্র: that is male-only, and girls' madrasas exist (decision MP-3).
       student: ['শিক্ষার্থী', 'Student'],
       roll: ['রোল', 'Roll'],

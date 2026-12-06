@@ -1,14 +1,54 @@
 'use client';
 
-import { suggestNextYear, type SetupAcademicYear } from '@jantrik/shared';
-import { useTranslations } from 'next-intl';
+import {
+  hijriAcademicYearName,
+  proposeHijriYear,
+  suggestNextYear,
+  type MeContext,
+  type SetupAcademicYear,
+} from '@jantrik/shared';
+import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { TextField, ToggleField, useFieldErrors } from '@/components/form-kit';
 import { FormDialog, useSetupMutation } from '@/components/setup/setup-kit';
+import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useLabel } from '@/lib/hooks';
+import { useLabel, useMeContext } from '@/lib/hooks';
 
 const PATH = '/setup/academic-years';
+
+type Proposal = { name: string; startDate: string; endDate: string; hijri: boolean };
+
+/**
+ * What a new year starts with. An institute whose years follow the Hijri calendar (setup →
+ * calendar, build program item 1) gets 1 Shawwal to the last day of Shaban by its own day: after
+ * `from` the next such year, else the one in progress (in Ramadan the coming one). Otherwise, or
+ * outside the Hijri table, the next year by the Gregorian calendar, or nothing.
+ */
+function proposeYear(
+  from: SetupAcademicYear | undefined,
+  context: MeContext | undefined,
+  locale: Locale,
+): Proposal {
+  const calendar = context?.calendar;
+  if (calendar?.academicYearCalendar === 'HIJRI') {
+    const hijri = proposeHijriYear(
+      from ? { after: from } : { today: context!.today },
+      calendar.hijriAdjustDays,
+    );
+    if (hijri) {
+      return {
+        name: hijriAcademicYearName(hijri.hijriYear, locale),
+        startDate: hijri.startDate,
+        endDate: hijri.endDate,
+        hijri: true,
+      };
+    }
+  }
+  return from
+    ? { ...suggestNextYear(from), hijri: false }
+    : { name: '', startDate: '', endDate: '', hijri: false };
+}
 
 /**
  * Add or edit an academic year; with `from`, the next year after it (its sections can be copied).
@@ -24,10 +64,14 @@ export function YearDialog({
   onClose: () => void;
 }) {
   const t = useTranslations('setup');
+  const locale = useLocale() as Locale;
   const label = useLabel();
   const fieldErrors = useFieldErrors();
   const { client } = useAuth();
-  const initial = year ?? (from ? suggestNextYear(from) : { name: '', startDate: '', endDate: '' });
+  const { data: context } = useMeContext();
+  const proposal = proposeYear(from, context, locale);
+  const initial = year ?? proposal;
+  const hijriProposal = !year && proposal.hijri;
   const [name, setName] = useState(initial.name);
   const [startDate, setStart] = useState(initial.startDate);
   const [endDate, setEnd] = useState(initial.endDate);
@@ -58,6 +102,7 @@ export function YearDialog({
             ? t('nextYear', { year: yearInText })
             : t('addYear', { year: yearInText })
       }
+      description={hijriProposal ? t('hijriYearHint') : undefined}
       submitLabel={t('save')}
       pending={save.isPending}
       onSubmit={() => save.mutate(undefined)}

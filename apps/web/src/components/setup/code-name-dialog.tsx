@@ -1,16 +1,20 @@
 'use client';
 
-import { toAsciiDigits } from '@jantrik/shared';
-import { useTranslations } from 'next-intl';
+import { toAsciiDigits, type SetupDepartment } from '@jantrik/shared';
+import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { TextField, ToggleField, useFieldErrors } from '@/components/form-kit';
+import { SelectField, TextField, ToggleField, useFieldErrors } from '@/components/form-kit';
 import { FormDialog, useSetupMutation } from '@/components/setup/setup-kit';
+import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { useLabel } from '@/lib/hooks';
+import { displayName } from '@/lib/names';
 
 /**
  * Create/edit a class level or study group (code + Bangla/English names + order). Class levels
  * also take an optional Arabic name (`withArabic`: a Qawmi jamaat, madrasa pack 1a) and, while
- * the institute runs HIFZ, whether their sections are Hifz halaqas (`withHifz`, madrasa pack 1b).
+ * the institute runs HIFZ, whether their sections are Hifz halaqas (`withHifz`, madrasa pack 1b),
+ * and, when the institute has departments, their department (`departments`, build program item 1).
  */
 export function CodeNameDialog({
   path,
@@ -20,6 +24,7 @@ export function CodeNameDialog({
   onClose,
   withArabic = false,
   withHifz = false,
+  departments,
 }: {
   path: string;
   item: {
@@ -29,6 +34,7 @@ export function CodeNameDialog({
     nameEn: string;
     nameAr?: string | null;
     tracksHifz?: boolean;
+    departmentId?: string | null;
     sortOrder: number;
   } | null;
   title: string;
@@ -36,8 +42,12 @@ export function CodeNameDialog({
   onClose: () => void;
   withArabic?: boolean;
   withHifz?: boolean;
+  /** The institute's departments: a class picks one (or none). Absent for other lists. */
+  departments?: SetupDepartment[];
 }) {
   const t = useTranslations('setup');
+  const locale = useLocale() as Locale;
+  const label = useLabel();
   const fieldErrors = useFieldErrors();
   const { client } = useAuth();
   const [code, setCode] = useState(item?.code ?? '');
@@ -45,6 +55,11 @@ export function CodeNameDialog({
   const [nameEn, setNameEn] = useState(item?.nameEn ?? '');
   const [nameAr, setNameAr] = useState(item?.nameAr ?? '');
   const [tracksHifz, setTracksHifz] = useState(item?.tracksHifz ?? false);
+  const [departmentId, setDepartmentId] = useState(item?.departmentId ?? '');
+  // Active ones, and the class's own even when it was deactivated since (it may stay there).
+  const departmentOptions = (departments ?? [])
+    .filter((d) => d.isActive || d.id === item?.departmentId)
+    .map((d) => ({ value: d.id, label: displayName(d.nameBn, d.nameEn, locale) }));
   const [sortOrder, setSortOrder] = useState(String(item?.sortOrder ?? 0));
   const save = useSetupMutation(
     () => {
@@ -55,6 +70,7 @@ export function CodeNameDialog({
         // Empty clears it; only class levels have one.
         ...(withArabic ? { nameAr } : {}),
         ...(withHifz ? { tracksHifz } : {}),
+        ...(departments ? { departmentId: departmentId || null } : {}),
         sortOrder: Number(toAsciiDigits(sortOrder)) || 0,
       };
       return item
@@ -107,13 +123,24 @@ export function CodeNameDialog({
           error={errors['nameAr']}
         />
       )}
+      {departmentOptions.length > 0 && (
+        <SelectField
+          id="cn-department"
+          label={label('department', 'Department')}
+          value={departmentId}
+          onChange={setDepartmentId}
+          placeholder={t('noDepartment')}
+          options={departmentOptions}
+          error={errors['departmentId']}
+        />
+      )}
       {withHifz && (
         <ToggleField
           id="cn-tracks-hifz"
           checked={tracksHifz}
           onChange={setTracksHifz}
-          label={t('tracksHifz')}
-          hint={t('tracksHifzHint')}
+          label={t('tracksHifz', { section: label('section', 'Section', { inText: true }) })}
+          hint={t('tracksHifzHint', { section: label('section', 'Section', { inText: true }) })}
         />
       )}
       <div className="grid gap-3 sm:grid-cols-2">

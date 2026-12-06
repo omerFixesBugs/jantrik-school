@@ -213,6 +213,9 @@ describe('the QAWMI template: departments and jamaats (build program item 1)', (
     // The department's word.
     const label = await db.tenantLabel.findFirstOrThrow({ where: { key: 'department' } });
     expect([label.valueBn, label.valueEn]).toEqual(['বিভাগ', 'Department']);
+    // বিভাগ names the departments, so the (unused) study groups have another word (QS-13).
+    const group = await db.tenantLabel.findFirstOrThrow({ where: { key: 'study_group' } });
+    expect([group.valueBn, group.valueEn]).toEqual(['গ্রুপ', 'Group']);
   });
 
   it('a school gets no departments, and স্তর as the word (বিভাগ is its group)', async () => {
@@ -227,9 +230,12 @@ describe('the QAWMI template: departments and jamaats (build program item 1)', (
     expect(labels['study_group']).toEqual(['বিভাগ', 'Group']);
   });
 
-  it('every type has the department word, and every template class names a known department', () => {
+  it('every type has a department word of its own, and every template class names a known department', () => {
     for (const type of INSTITUTE_TYPES) {
       expect(type.labels['department'], type.key).toBeDefined();
+      // Two setup tabs with one name could not be told apart.
+      expect(type.labels['department']![0], type.key).not.toBe(type.labels['study_group']?.[0]);
+      expect(type.labels['department']![1], type.key).not.toBe(type.labels['study_group']?.[1]);
       const codes = new Set((type.departments ?? []).map((d) => d.code));
       for (const c of type.classLevels) {
         if (c.department) expect(codes.has(c.department), `${type.key}/${c.code}`).toBe(true);

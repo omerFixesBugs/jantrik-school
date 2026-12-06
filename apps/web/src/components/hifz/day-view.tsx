@@ -22,6 +22,7 @@ import { useEffect } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { useLabel } from '@/lib/hooks';
 import { dayIsOver } from '@/lib/hifz/day-query';
 import { useHifzDayController, useHifzDayQuery } from '@/lib/hifz/use-hifz-day';
 import { displayName } from '@/lib/names';
@@ -51,6 +52,7 @@ const dayHref = (sectionId: string, date?: IsoDate) =>
 export function HalaqaPicker({ isAdmin }: { isAdmin: boolean }) {
   const t = useTranslations('hifz.entry');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const q = useHalaqas();
   if (q.isPending) return <Skeleton className="h-32" />;
   if (q.isError) return <HifzLoadError onRetry={() => void q.refetch()} />;
@@ -78,7 +80,12 @@ export function HalaqaPicker({ isAdmin }: { isAdmin: boolean }) {
             <BookMarkedIcon aria-hidden className="size-6" />
           </span>
           <p className="font-medium">{t('noHalaqas')}</p>
-          <p className="text-muted-foreground max-w-md text-sm">{t('noHalaqasHint')}</p>
+          <p className="text-muted-foreground max-w-md text-sm">
+            {t('noHalaqasHint', {
+              classLevel: label('class_level', 'Class', { inText: true }),
+              section: label('section', 'Section', { inText: true }),
+            })}
+          </p>
         </div>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2" data-testid="hifz-halaqas">

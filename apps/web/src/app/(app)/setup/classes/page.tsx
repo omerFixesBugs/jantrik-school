@@ -4,6 +4,7 @@ import {
   formatCount,
   type SetupAcademicYear,
   type SetupClassLevel,
+  type SetupDepartment,
   type SetupSection,
   type SetupShift,
 } from '@jantrik/shared';
@@ -37,7 +38,10 @@ type Dialog =
   | { kind: 'delete-section'; item: SetupSection; name: string }
   | null;
 
-/** Class levels, and their sections in the chosen academic year. */
+/**
+ * Class levels, and their sections in the chosen academic year; grouped under their departments
+ * once a class has one (build program item 1), in the departments' order.
+ */
 export default function ClassesPage() {
   const t = useTranslations('setup');
   const locale = useLocale() as Locale;
@@ -49,6 +53,7 @@ export default function ClassesPage() {
   const years = useSetupQuery<SetupAcademicYear[]>('/setup/academic-years');
   const classLevels = useSetupQuery<SetupClassLevel[]>('/setup/class-levels');
   const shifts = useSetupQuery<SetupShift[]>('/setup/shifts');
+  const departments = useSetupQuery<SetupDepartment[]>('/setup/departments');
   const [yearId, setYearId] = useState<string | null>(null);
   const year =
     years.data?.find((y) => y.id === yearId) ??
@@ -90,6 +95,29 @@ export default function ClassesPage() {
   };
   const error = years.error ?? classLevels.error;
 
+  // The groups: one per department in use, in the departments' order, then the classes without
+  // one (or whose department did not load). No heading at all while no class has a department.
+  const allClasses = classLevels.data ?? [];
+  const departmentList = departments.data ?? [];
+  const known = new Set(departmentList.map((d) => d.id));
+  const grouped = departmentList.length > 0 && allClasses.some((c) => c.departmentId);
+  const groups: { key: string; department: SetupDepartment | null; classes: SetupClassLevel[] }[] =
+    grouped
+      ? [
+          ...departmentList.map((d) => ({
+            key: d.id,
+            department: d,
+            classes: allClasses.filter((c) => c.departmentId === d.id),
+          })),
+          {
+            key: 'none',
+            department: null,
+            classes: allClasses.filter((c) => !c.departmentId || !known.has(c.departmentId)),
+          },
+        ].filter((g) => g.classes.length > 0)
+      : [{ key: 'all', department: null, classes: allClasses }];
+  const departmentInText = label('department', 'Department', { inText: true });
+
   return (
     <SetupPage tab="classes">
       <SectionCard
@@ -116,7 +144,7 @@ export default function ClassesPage() {
             }))}
           />
         )}
-        {years.isPending || classLevels.isPending ? (
+        {years.isPending || classLevels.isPending || departments.isPending ? (
           <Skeleton className="h-48" />
         ) : error ? (
           <Alert variant="destructive">
@@ -125,107 +153,147 @@ export default function ClassesPage() {
         ) : !year ? (
           <p className="text-muted-foreground text-sm">{t('noYearYet')}</p>
         ) : (
-          <ul className="flex flex-col gap-3" data-testid="class-list">
-            {classLevels.data!.map((c) => {
-              const name = displayName(c.nameBn, c.nameEn, locale);
-              const mine = (sections.data ?? []).filter((s) => s.classLevelId === c.id);
-              return (
-                <li
-                  key={c.id}
-                  className={cn(
-                    'flex flex-col gap-2 rounded-lg border p-3',
-                    !c.isActive && 'bg-muted/40',
-                  )}
-                  data-testid="class-row"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                      <span className="font-semibold break-words">{name}</span>
-                      <ArabicName value={c.nameAr} className="ms-0" />
-                      <span className="text-muted-foreground font-mono text-xs" dir="ltr">
-                        {c.code}
-                      </span>
-                      <InactiveBadge active={c.isActive} />
-                    </span>
-                    {c.isActive && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setDialog({ kind: 'section', classLevel: c, item: null })}
-                      >
-                        <PlusIcon aria-hidden />
-                        {sectionLabel}
-                      </Button>
+          <div className="flex flex-col gap-4" data-testid="class-list">
+            {groups.map((g) => (
+              <section
+                key={g.key}
+                className="flex flex-col gap-2"
+                aria-labelledby={grouped ? `department-${g.key}` : undefined}
+                data-testid="department-group"
+              >
+                {grouped && (
+                  <h3
+                    id={`department-${g.key}`}
+                    className="text-muted-foreground flex flex-wrap items-center gap-2 text-sm font-semibold"
+                    data-testid="department-heading"
+                  >
+                    {g.department ? (
+                      <>
+                        <span className="break-words">
+                          {displayName(g.department.nameBn, g.department.nameEn, locale)}
+                        </span>
+                        <ArabicName value={g.department.nameAr} className="ms-0" />
+                        <InactiveBadge active={g.department.isActive} />
+                      </>
+                    ) : (
+                      t('withoutDepartment', { department: departmentInText })
                     )}
-                    <RowActions
-                      name={name}
-                      active={c.isActive}
-                      inUse={c.usage.sections + c.usage.subjects + c.usage.enrolments > 0}
-                      onEdit={() => setDialog({ kind: 'class', item: c })}
-                      onToggleActive={() => toggleClass.mutate(c)}
-                      onDelete={() => setDialog({ kind: 'delete-class', item: c })}
-                    />
-                  </div>
-                  {mine.length === 0 ? (
-                    <p className="text-muted-foreground text-sm">
-                      {t('noSections', { section: sectionInText })}
-                    </p>
-                  ) : (
-                    <ul className="flex flex-col divide-y rounded-md border">
-                      {mine.map((s) => {
-                        const shift = shiftName(s.shiftId);
-                        const sectionName = `${name}, ${s.name}`;
-                        return (
-                          <li
-                            key={s.id}
-                            className="flex items-center gap-2 px-3 py-2"
-                            data-testid="section-row"
-                          >
-                            <span className="flex min-w-0 flex-1 flex-col">
-                              <span className="flex flex-wrap items-center gap-2">
-                                <span className="font-medium break-words">{s.name}</span>
-                                <InactiveBadge active={s.isActive} />
-                              </span>
-                              <span className="text-muted-foreground text-sm break-words">
-                                {[
-                                  t('studentsCount', {
-                                    count: formatCount(s.usage.enrolments, locale),
-                                    n: s.usage.enrolments,
-                                  }),
-                                  s.capacity !== null
-                                    ? t('capacityOf', { count: formatCount(s.capacity, locale) })
-                                    : null,
-                                  shift,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </span>
+                  </h3>
+                )}
+                <ul className="flex flex-col gap-3">
+                  {g.classes.map((c) => {
+                    const name = displayName(c.nameBn, c.nameEn, locale);
+                    const mine = (sections.data ?? []).filter((s) => s.classLevelId === c.id);
+                    return (
+                      <li
+                        key={c.id}
+                        className={cn(
+                          'flex flex-col gap-2 rounded-lg border p-3',
+                          !c.isActive && 'bg-muted/40',
+                        )}
+                        data-testid="class-row"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                            <span className="font-semibold break-words">{name}</span>
+                            <ArabicName value={c.nameAr} className="ms-0" />
+                            <span className="text-muted-foreground font-mono text-xs" dir="ltr">
+                              {c.code}
                             </span>
-                            <RowActions
-                              name={sectionName}
-                              active={s.isActive}
-                              inUse={
-                                s.usage.enrolments +
-                                  s.usage.attendance +
-                                  s.usage.teachers +
-                                  s.usage.subjectTeachers >
-                                0
+                            <InactiveBadge active={c.isActive} />
+                          </span>
+                          {c.isActive && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setDialog({ kind: 'section', classLevel: c, item: null })
                               }
-                              onEdit={() => setDialog({ kind: 'section', classLevel: c, item: s })}
-                              onToggleActive={() => toggleSection.mutate(s)}
-                              onDelete={() =>
-                                setDialog({ kind: 'delete-section', item: s, name: sectionName })
-                              }
-                            />
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                            >
+                              <PlusIcon aria-hidden />
+                              {sectionLabel}
+                            </Button>
+                          )}
+                          <RowActions
+                            name={name}
+                            active={c.isActive}
+                            inUse={c.usage.sections + c.usage.subjects + c.usage.enrolments > 0}
+                            onEdit={() => setDialog({ kind: 'class', item: c })}
+                            onToggleActive={() => toggleClass.mutate(c)}
+                            onDelete={() => setDialog({ kind: 'delete-class', item: c })}
+                          />
+                        </div>
+                        {mine.length === 0 ? (
+                          <p className="text-muted-foreground text-sm">
+                            {t('noSections', { section: sectionInText })}
+                          </p>
+                        ) : (
+                          <ul className="flex flex-col divide-y rounded-md border">
+                            {mine.map((s) => {
+                              const shift = shiftName(s.shiftId);
+                              const sectionName = `${name}, ${s.name}`;
+                              return (
+                                <li
+                                  key={s.id}
+                                  className="flex items-center gap-2 px-3 py-2"
+                                  data-testid="section-row"
+                                >
+                                  <span className="flex min-w-0 flex-1 flex-col">
+                                    <span className="flex flex-wrap items-center gap-2">
+                                      <span className="font-medium break-words">{s.name}</span>
+                                      <InactiveBadge active={s.isActive} />
+                                    </span>
+                                    <span className="text-muted-foreground text-sm break-words">
+                                      {[
+                                        t('studentsCount', {
+                                          count: formatCount(s.usage.enrolments, locale),
+                                          n: s.usage.enrolments,
+                                        }),
+                                        s.capacity !== null
+                                          ? t('capacityOf', {
+                                              count: formatCount(s.capacity, locale),
+                                            })
+                                          : null,
+                                        shift,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </span>
+                                  </span>
+                                  <RowActions
+                                    name={sectionName}
+                                    active={s.isActive}
+                                    inUse={
+                                      s.usage.enrolments +
+                                        s.usage.attendance +
+                                        s.usage.teachers +
+                                        s.usage.subjectTeachers >
+                                      0
+                                    }
+                                    onEdit={() =>
+                                      setDialog({ kind: 'section', classLevel: c, item: s })
+                                    }
+                                    onToggleActive={() => toggleSection.mutate(s)}
+                                    onDelete={() =>
+                                      setDialog({
+                                        kind: 'delete-section',
+                                        item: s,
+                                        name: sectionName,
+                                      })
+                                    }
+                                  />
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
         )}
       </SectionCard>
 
@@ -244,6 +312,7 @@ export default function ClassesPage() {
           onClose={() => setDialog(null)}
           withArabic
           withHifz={hifzOn}
+          departments={departments.data}
         />
       )}
       {dialog?.kind === 'section' && year && (
