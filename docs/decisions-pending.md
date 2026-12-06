@@ -4199,7 +4199,10 @@ to confirm**; the owner decided only what the quoted request says.
   screens never show a switch the database would refuse. The follow-up is one migration like
   `20261129140300_platform_module_boarding` with `'LESSON_EVAL'` added, the two shared lists, the
   word, and the platform tests. Unpriced: the billing SQL is unchanged (it prices CORE,
-  ATTENDANCE, FEES and EXAMS only).
+  ATTENDANCE, FEES and EXAMS only). **The follow-up is built** as its own Tier C PR (#77), stacked on
+  #76: `20261206210200_platform_module_lesson_eval` (the last definition of `platform_set_module`,
+  2b's body with LESSON_EVAL added), LESSON_EVAL in `PLATFORM_MODULES` and `UNPRICED_MODULES`, the
+  platform's word (পাঠ মূল্যায়ন / Lesson evaluation) and tests; merging it is the owner's call.
 - **DL-2. Books are a tenant table, `subject_books`,** under a subject: a Bangla name (1–80, unique
   within the subject), optional English and Arabic names (the classes' Arabic-name rule), an order,
   active or not; never deleted (no DELETE grant), deactivated. A subject with active books is

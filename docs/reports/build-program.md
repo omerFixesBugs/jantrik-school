@@ -53,8 +53,9 @@ One entry per item, added when the item is done.
   round 1: the "no book (earlier)" sheet stays readable, rolls in ASCII digits, a left sheet's late
   answers change nothing on the phone, a deactivated section read only, distinct mark words, more
   tests (DL-16 to DL-18).
-- **Waits for the owner:** the platform's switch for the module (DL-1, Tier C: until then only a
-  reseeded demo or a newly provisioned institute has it), decisions DL-1 to DL-18
+- **Waits for the owner:** the platform's switch for the module (DL-1, Tier C, draft PR
+  [#77](https://github.com/omerFixesBugs/jantrik-school/pull/77) stacked on #76: until it is merged only a reseeded demo or a newly provisioned institute has it),
+  decisions DL-1 to DL-18
   ([decisions-pending.md](../decisions-pending.md)), above all the demo book titles (DL-11) and the
   edit window (DL-5). A local reseed is needed to see it in the demo madrasa. Not done: daily SMS or
   WhatsApp results, off days on the grid, past years' sheets.
