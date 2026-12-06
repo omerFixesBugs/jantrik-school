@@ -196,7 +196,10 @@ API returns nothing about an institute's students, guardians or attendance beyon
   billing change in [backlog.md](backlog.md). An institute made before them has no row for them;
   switching one on creates it (`platform_set_module` upserts). The modules cache is
   versioned like the roles cache and bumped after commit, so a request that raced the change
-  cannot cache the old modules again. An institute cannot change its own status or modules,
+  cannot cache the old modules again. LESSON_EVAL (daily lesson evaluation, build program item 2,
+  [lesson-evaluation.md](lesson-evaluation.md)) is not switchable here yet: adding it to
+  `platform_set_module` is a Tier C follow-up (DL-1), so it is on only where an institute was
+  provisioned with it. An institute cannot change its own status or modules,
   even through a bug: `jantrik_app` has no UPDATE or DELETE on `tenants` and `tenant_modules`,
   provisioning writes a row for every module (off unless chosen), and a restrictive policy lets
   `jantrik_app` insert module rows only while its institute has none (the provisioning insert).

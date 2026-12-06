@@ -200,6 +200,9 @@ and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact
 `INSTITUTE`: `departments` and `academic_year_settings`; `JANTRIK`: `template_departments`
 (template data). `class_levels.department_id` is the institute's own data (nothing to add).
 
+**Classified with build program item 2** (6 Dec 2026, daily lesson evaluation): `INSTITUTE`:
+`subject_books` and `lesson_evaluations`.
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -469,7 +472,7 @@ owner's rule: **nothing is removed before its period ends.**
   decision on an admission application (its status set by hand, or admitted:
   `admission_decision`; a rejection can free a seat), the admission test's scores and merit list
   and every change to the published list (a move up from the waitlist, positions renumbered:
-  `admission_merit_move_up`), Hifz lessons and paras, and
+  `admission_merit_move_up`), Hifz lessons and paras, daily lesson marks, and
   issued documents (marksheets, transfer certificates). **Read back by the app** (7 years too,
   `READ_BY_APP`): the device ID entries (`device_person`, `device_people_batch`), which say who a
   device still holds under an ID nobody holds (review round 2). Everything else is 2 years, an
@@ -485,6 +488,8 @@ owner's rule: **nothing is removed before its period ends.**
   the database keeps 7 years like any entity it does not list. Build program item 1 added two:
   `department` and `academic_year_settings` (setup, so 2 years once listed). Adding them to the
   two-year list is a change to the database function, left to the owner (QS-12).
+  Build program item 2 added `subject_book` (a subject's books, setup) the same way (DL-10); its
+  `lesson_evaluation` (the daily lesson marks) is `MONEY_MARKS`, 7 years like every mark.
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

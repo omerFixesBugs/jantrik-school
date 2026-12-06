@@ -36,3 +36,22 @@ One entry per item, added when the item is done.
   7-year audit retention of the two new entities until the database lists them (QS-12) and the
   new study-group word গ্রুপ (QS-13). A local reseed is needed to see the departments in the demo
   madrasa. Not done: Hijri-month fees (Tier C), a Hijri first year from the platform form.
+
+## Item 2: daily lesson evaluation (done, draft PR)
+
+- **Done:** the module LESSON_EVAL (unpriced); a subject's books (setup → books, never deleted);
+  one mark a day per student, subject and book, GOOD, AVERAGE, WEAK or ABSENT in the institute's
+  own words (renamable on the labels screen, with short forms); idempotent saves with conflicts,
+  never a day to come, the teachers' 7-day window and OWNER/ADMIN late edits audited; the month
+  grid at desk width and a day view on phones with marks kept on the phone and sent again; the
+  A4 landscape print with the legend, the Hijri months and signature lines; the guardian's page and
+  a line on the child's card; demo data in `nur-madrasa`. Docs:
+  [lesson-evaluation.md](../lesson-evaluation.md), [database.md](../database.md),
+  [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md); plan
+  [plans/daily-lesson-evaluation.md](../plans/daily-lesson-evaluation.md).
+- **PR:** (Tier B, draft).
+- **Waits for the owner:** the platform's switch for the module (DL-1, Tier C: until then only a
+  reseeded demo or a newly provisioned institute has it), decisions DL-1 to DL-15
+  ([decisions-pending.md](../decisions-pending.md)), above all the demo book titles (DL-11) and the
+  edit window (DL-5). A local reseed is needed to see it in the demo madrasa. Not done: daily SMS or
+  WhatsApp results, off days on the grid, past years' sheets.
