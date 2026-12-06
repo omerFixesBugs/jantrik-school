@@ -830,10 +830,13 @@ describe('accounts', () => {
       await accountsApi(h, t.tokens.accountant)
         .patch(`/accounts/chart/${a.BANK}`, { allowOverdraft: true })
         .expect(403);
-      const onCash = await o
-        .patch(`/accounts/chart/${a.CASH}`, { allowOverdraft: true })
-        .expect(422);
-      expect(onCash.body.code).toBe('OVERDRAFT_BANK_ONLY');
+      // Nor mobile money (a bKash number at 0 cannot pay), nor an account with no book.
+      for (const account of [a.CASH!, a.MOBILE!, a.FEE_INCOME!, a.PAYABLES!]) {
+        const refusedFlag = await o
+          .patch(`/accounts/chart/${account}`, { allowOverdraft: true })
+          .expect(422);
+        expect(refusedFlag.body.code).toBe('OVERDRAFT_BANK_ONLY');
+      }
       // The owner allows the bank one: the payment goes through, the bank at −2 000.
       const setup = (
         await o.patch(`/accounts/chart/${a.BANK}`, { allowOverdraft: true }).expect(200)
