@@ -1,11 +1,13 @@
 import type { MeContext, ModuleKey, Role } from '@jantrik/shared';
 import {
+  BanknoteIcon,
   BedDoubleIcon,
   BookMarkedIcon,
   BookOpenCheckIcon,
   CalculatorIcon,
   ClipboardCheckIcon,
   ClipboardPenLineIcon,
+  ReceiptTextIcon,
   CalendarCheckIcon,
   HandHeartIcon,
   IdCardIcon,
@@ -29,6 +31,8 @@ export type NavKey =
   | 'fees'
   | 'donations'
   | 'accounts'
+  | 'payroll'
+  | 'myPayslips'
   | 'boarding'
   | 'exams'
   | 'hifz'
@@ -148,6 +152,25 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'accounts',
     module: 'ACCOUNTS',
     roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
+  },
+  {
+    // Payroll (build program item 4, docs/payroll.md): module PAYROLL; OWNER/ADMIN/ACCOUNTANT
+    // prepare (PY-3, PY-29; setup and payout accounts OWNER/ADMIN, approval and voids the OWNER).
+    key: 'payroll',
+    href: '/payroll',
+    icon: BanknoteIcon,
+    group: 'accounts',
+    module: 'PAYROLL',
+    roles: ['OWNER', 'ADMIN', 'ACCOUNTANT'],
+  },
+  {
+    // A person's own payslips (PY-3): any staff role while PAYROLL is on.
+    key: 'myPayslips',
+    href: '/me/payslips',
+    icon: ReceiptTextIcon,
+    group: 'overview',
+    module: 'PAYROLL',
+    roles: STAFF_ROLES,
   },
   {
     // Boarding and food (madrasa pack 2b, docs/boarding.md): module BOARDING; OWNER/ADMIN manage,

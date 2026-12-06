@@ -534,6 +534,8 @@ const DEMO_TENANTS: DemoTenant[] = [
     // FEES and BOARDING since 2b (seats, meal plans and their monthly dues; boarding free for now).
     // LESSON_EVAL since build program item 2 (daily lesson evaluation; free).
     // ACCOUNTS since build program item 3 (the books; free for now, AC-2).
+    // PAYROLL since build program item 4 (salaries; free for now). No payroll data: the payroll
+    // spec makes its own (components, two employees, a month's run).
     modules: [
       'ATTENDANCE',
       'EXAMS',
@@ -543,6 +545,7 @@ const DEMO_TENANTS: DemoTenant[] = [
       'BOARDING',
       'LESSON_EVAL',
       'ACCOUNTS',
+      'PAYROLL',
     ],
     exams: seedMadrasaExams,
     hifz: seedMadrasaHifz,

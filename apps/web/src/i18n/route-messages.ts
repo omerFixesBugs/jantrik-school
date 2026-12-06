@@ -177,6 +177,29 @@ export const ROUTE_MESSAGES = {
   ],
 
   /**
+   * Payroll (build program item 4): runs, employees, structures, setup, the sheet and payslips;
+   * the fee screens' money field and reason dialog are reused.
+   */
+  payroll: [
+    'fees.common.money',
+    'fees.common.period',
+    'fees.counter.actions',
+    'fees.counter.search',
+    'payroll',
+    'setup',
+  ],
+  /** A person's own payslips (build program item 4, PY-3), phone first. */
+  myPayslips: [
+    'fees.common.period',
+    'fees.counter.search',
+    'payroll.common',
+    'payroll.errors',
+    'payroll.my',
+    'payroll.payslip',
+    'payroll.tabs',
+  ],
+
+  /**
    * Boarding (madrasa pack 2b): rooms and seats, meals and the kitchen, setup, one boarder (its
    * fee dues with the fee screens' period and status words).
    */
