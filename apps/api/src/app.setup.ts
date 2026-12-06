@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
+import { refuseCrossSite } from './auth/fetch-metadata.js';
 import { isAllowedOrigin } from './config/dev-lan.js';
 import { parseTrustProxy, type Env } from './config/env.js';
 import { verifyPaths } from './documents/public/verify-paths.js';
@@ -16,6 +17,9 @@ export function configureApp(app: INestApplication): void {
   express.set('trust proxy', parseTrustProxy(config.get('TRUST_PROXY', { infer: true })));
   express.disable('x-powered-by');
   app.use(helmet());
+  // Plan C, C6: what a browser marks as another site's request never reaches the auth or the
+  // platform routes (before the guards, the rate limits and the database; docs/auth.md).
+  app.use(['/auth', '/platform'], refuseCrossSite);
   app.use(cookieParser());
   // The gateway's return and IPN bodies (sprint 1 P7a2): read here, before the app's own
   // parsers, as a flat form of at most 16 KB (docs/payments.md → Signals).
