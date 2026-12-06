@@ -24,6 +24,14 @@ export const POSTING_SOURCES = [
   'donation-disbursement-void',
   'donation-transfer',
   'donation-transfer-void',
+  // Payroll (4c): a payslip's accrual journal, a payout (of a payslip or an advance), an advance's
+  // repayment, and their voids.
+  'payroll-payslip',
+  'payroll-payslip-void',
+  'payroll-payout',
+  'payroll-payout-void',
+  'payroll-repayment',
+  'payroll-repayment-void',
 ] as const;
 export type PostingSource = (typeof POSTING_SOURCES)[number];
 
@@ -142,6 +150,101 @@ export const DEFAULT_POSTING_ACCOUNTS = {
   gatewayCharges: 'GATEWAY_CHARGES',
   gatewayChargesFallback: 'OTHER_EXPENSE',
 } as const;
+
+/**
+ * Payroll's default accounts (build program item 4c, system keys of the default chart): each
+ * earning's expense (salaries 5001), salaries payable 2002, staff advances 1301 and salary
+ * deductions 4302. Books started before 4c have no 2002 or 4302: the maps screen creates or picks
+ * them, and until then payroll's events wait (MAPPING).
+ */
+export const PAYROLL_POSTING_ACCOUNTS = {
+  salary: 'SALARY',
+  payable: 'SALARIES_PAYABLE',
+  advances: 'STAFF_ADVANCES',
+  deductions: 'SALARY_DEDUCTIONS',
+} as const;
+
+/** The two accounts 4c adds to the default chart, as the maps screen creates them. */
+export const DEFAULT_PAYROLL_ACCOUNTS = {
+  SALARIES_PAYABLE: {
+    code: '2002',
+    nameBn: 'প্রদেয় বেতন',
+    nameEn: 'Salaries payable',
+    kind: 'LIABILITY',
+    group: 'PAYABLES',
+  },
+  SALARY_DEDUCTIONS: {
+    code: '4302',
+    nameBn: 'বেতন থেকে কর্তন ও জরিমানা',
+    nameEn: 'Salary deductions and fines',
+    kind: 'INCOME',
+    group: 'OTHER_INCOME',
+  },
+} as const;
+
+/** Payroll's maps of one account each (a component's expense is a map of its own). */
+export const PAYROLL_MAP_KINDS = [
+  'PAYROLL_PAYABLE',
+  'PAYROLL_ADVANCES',
+  'PAYROLL_DEDUCTIONS',
+] as const;
+export type PayrollMapKind = (typeof PAYROLL_MAP_KINDS)[number];
+
+/** The money account a payroll payout or repayment follows (3b's METHOD maps): a cheque is the bank's. */
+export function payrollPostingMethod(
+  method: 'CASH' | 'BANK' | 'BKASH' | 'NAGAD' | 'CHEQUE',
+): PostingMethod {
+  return method === 'CHEQUE' ? 'BANK' : method;
+}
+
+/** A payslip's accrual journal, in its fund (PB-9). */
+export interface PayslipJournal {
+  fundId: string;
+  /** Each earning line with its expense account (the component's map, salaries by default). */
+  earnings: readonly { accountId: string; amountPaisa: number }[];
+  payableAccountId: string;
+  netPaisa: number;
+  /** Staff advances, credited with the payslip's advance recoveries. */
+  advancesAccountId: string;
+  recoveredPaisa: number;
+  /** Every other deduction (structure and by hand). */
+  deductionsAccountId: string;
+  otherDeductionsPaisa: number;
+}
+
+/**
+ * A payslip's accrual journal (build program item 4c, PB-9): Dr each earning's expense account
+ * (one line an account), Cr salaries payable with the net, staff advances with the recoveries and
+ * salary deductions with every other deduction; no zero line. Null when it does not balance, a
+ * part is negative or nothing was earned (the posting holds it, ERROR).
+ */
+export function payslipJournalLines(j: PayslipJournal): LineDraft[] | null {
+  const debits = new Map<string, number>();
+  for (const e of j.earnings) {
+    if (!Number.isInteger(e.amountPaisa) || e.amountPaisa < 0) return null;
+    if (e.amountPaisa > 0) debits.set(e.accountId, (debits.get(e.accountId) ?? 0) + e.amountPaisa);
+  }
+  const credits = new Map<string, number>();
+  for (const [accountId, amount] of [
+    [j.payableAccountId, j.netPaisa],
+    [j.advancesAccountId, j.recoveredPaisa],
+    [j.deductionsAccountId, j.otherDeductionsPaisa],
+  ] as const) {
+    if (!Number.isInteger(amount) || amount < 0) return null;
+    if (amount > 0) credits.set(accountId, (credits.get(accountId) ?? 0) + amount);
+  }
+  const total = (m: Map<string, number>) => [...m.values()].reduce((s, n) => s + n, 0);
+  if (total(debits) === 0 || total(debits) !== total(credits)) return null;
+  const line =
+    (side: 'DEBIT' | 'CREDIT') =>
+    ([accountId, amountPaisa]: [string, number]): LineDraft => ({
+      accountId,
+      fundId: j.fundId,
+      side,
+      amountPaisa,
+    });
+  return [...[...debits].map(line('DEBIT')), ...[...credits].map(line('CREDIT'))];
+}
 
 /** One part of a receipt: an income account in a fund. */
 export interface ReceiptPart {
@@ -262,10 +365,29 @@ export interface DonationFundMapView {
   isDefault: boolean;
 }
 
+/** One of payroll's accounts (4c); null: the default account is not in this chart (create or pick). */
+export interface PayrollAccountMapView {
+  kind: PayrollMapKind;
+  accountId: string | null;
+  isDefault: boolean;
+}
+
+/** An earning component's expense account (4c; salaries 5001 by default). */
+export interface PayrollComponentMapView {
+  componentId: string;
+  nameBn: string;
+  nameEn: string | null;
+  isActive: boolean;
+  accountId: string | null;
+  isDefault: boolean;
+}
+
 /** `GET /accounts/postings/maps`: where every source's money goes (a default where no row is). */
 export interface PostingMapsView {
   methods: MethodMapView[];
   fines: { accountId: string; fundId: string; isDefault: boolean };
   feeHeads: FeeHeadMapView[];
   donationFunds: DonationFundMapView[];
+  /** Payroll (4c): its accounts and each earning component's expense. */
+  payroll: { accounts: PayrollAccountMapView[]; components: PayrollComponentMapView[] };
 }

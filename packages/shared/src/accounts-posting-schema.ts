@@ -14,6 +14,11 @@ export const postingMapSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('FEE_FINES'), accountId: id, fundId: id }),
   z.object({ kind: z.literal('METHOD'), method: z.enum(POSTING_METHODS), accountId: id }),
+  // Payroll (4c): an earning component's expense account, and payroll's three accounts.
+  z.object({ kind: z.literal('PAYROLL_COMPONENT'), componentId: id, accountId: id }),
+  z.object({ kind: z.literal('PAYROLL_PAYABLE'), accountId: id }),
+  z.object({ kind: z.literal('PAYROLL_ADVANCES'), accountId: id }),
+  z.object({ kind: z.literal('PAYROLL_DEDUCTIONS'), accountId: id }),
   z.object({
     kind: z.literal('DONATION_FUND'),
     donationFundId: id,

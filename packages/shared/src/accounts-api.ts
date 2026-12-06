@@ -122,6 +122,8 @@ export interface AccountFundRef {
 
 export interface AccountFundView extends AccountFundRef {
   sortOrder: number;
+  /** A restricted fund pays salaries only when this is on (payroll 4c; off by default). */
+  paysSalaries: boolean;
   /** The fund's money: its cash and bank lines of live vouchers (account_fund_money). */
   moneyPaisa: number;
 }
@@ -216,6 +218,8 @@ export const updateAccountFundSchema = z.object({
   restricted: z.literal(true).optional(),
   isActive: z.boolean().optional(),
   sortOrder: sortOrderSchema.optional(),
+  /** Payroll 4c: a restricted fund pays salaries only when this is on. */
+  paysSalaries: z.boolean().optional(),
 });
 
 const lineSchema = z.object({

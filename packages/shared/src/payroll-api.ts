@@ -131,6 +131,8 @@ const employeeFields = {
   joinedOn: isoDateSchema,
   leftOn: isoDateSchema.nullable().optional(),
   tin: optional(identifier(/^[0-9]{12}$/, 'A TIN is 12 digits')),
+  /** 4c: the fund in the books that pays this person (null: the General fund; absent: unchanged). */
+  payingFundId: uuidSchema.nullable().optional(),
   ...payoutFields,
 };
 const payoutShape = (
@@ -362,7 +364,24 @@ export interface PayrollSetupView {
   canApprove: boolean;
   /** May void payslips (the OWNER). */
   canVoid: boolean;
+  /**
+   * 4c: the funds in the books that may pay salaries (open; unrestricted, or restricted with
+   * "pays salaries" on); empty while the books are not set up (everything is the General fund's).
+   */
+  funds: PayrollFundOption[];
 }
+
+/** A fund in the books that may pay salaries (4c). */
+export interface PayrollFundOption {
+  id: string;
+  nameBn: string;
+  nameEn: string | null;
+  isGeneral: boolean;
+  restricted: boolean;
+}
+
+/** `PUT /payroll/payslips/:id/fund` (4c): a draft payslip's fund (null: the person's own). */
+export const payslipFundSchema = z.object({ fundId: uuidSchema.nullable() });
 
 export interface PayrollStructureView {
   id: string;
@@ -398,6 +417,8 @@ export interface PayrollEmployeeView {
   walletNo: string | null;
   tin: string | null;
   accountChangedAt: string | null;
+  /** 4c: the fund in the books that pays this person (null: the General fund). */
+  payingFundId: string | null;
   /** The basic of the structure in force this month (null: none yet). */
   basicPaisa: number | null;
 }
@@ -469,6 +490,10 @@ export interface PayrollPayslipView {
   issuedAt: string | null;
   voidedAt: string | null;
   voidReason: string | null;
+  /** 4c: the fund in the books that pays it (null: the General fund). */
+  fundId: string | null;
+  /** 4c: chosen on this payslip, not the person's own fund (audited, flagged). */
+  fundChosen: boolean;
   lines: PayrollPayslipLineView[];
 }
 
@@ -482,6 +507,7 @@ export const PAYROLL_FLAG_KINDS = [
   'ARREARS_PENDING',
   'SHORTFALL',
   'OWN_PAYSLIP',
+  'FUND_CHOSEN',
 ] as const;
 export type PayrollFlagKind = (typeof PAYROLL_FLAG_KINDS)[number];
 
