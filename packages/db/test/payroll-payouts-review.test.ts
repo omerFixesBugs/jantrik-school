@@ -215,7 +215,7 @@ describe('payroll payouts and advances after review round 1 of #82', () => {
         data: { ...VOID, voidedById: s.owner },
       });
     });
-    await as(s)((tx) =>
+    await asUser(app, s.tenantId, s.owner, (tx) =>
       addAdvance(tx, s, emp, 90_000, {
         kind: 'LOAN',
         instalmentPaisa: 30_000,
@@ -223,5 +223,65 @@ describe('payroll payouts and advances after review round 1 of #82', () => {
         openingRecoveredPaisa: 30_000,
       }),
     );
+  });
+
+  it('an opening balance is a person’s: never written without one (a job, the seed) (review round 2 of #82)', async () => {
+    const s = await payrollInstitute(app);
+    const emp = (await as(s)((tx) => addEmployee(tx, s, s.teacher))) as string;
+    const opening = (tx: TenantTx) =>
+      addAdvance(tx, s, emp, 90_000, {
+        kind: 'LOAN',
+        instalmentPaisa: 30_000,
+        opening: true,
+        openingRecoveredPaisa: 30_000,
+      });
+    await expect(as(s)(opening)).rejects.toThrow(/PAYROLL_OPENING_WHO/);
+    await asUser(app, s.tenantId, s.owner, opening);
+    // An advance given now (with its payout) still passes without a person, as with own pay.
+    await as(s)((tx) => addAdvance(tx, s, emp, 10_000));
+  });
+
+  it('an opening balance waits for an approval in flight and then sees it (the approvals’ lock, shared) (review round 2 of #82)', async () => {
+    const s = await payrollInstitute(app);
+    const { teacher, accountant } = (await as(s)(async (tx) => ({
+      teacher: await addEmployee(tx, s, s.teacher),
+      accountant: await addEmployee(tx, s, s.accountant),
+    }))) as { teacher: string; accountant: string };
+    await as(s)((tx) => addStructure(tx, s, accountant, 500_000));
+    // The institute's first monthly run approved, in a transaction held open under the
+    // approvals' lock (as the API approves).
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let ready!: () => void;
+    const approved = new Promise<void>((resolve) => (ready = resolve));
+    const approval = asUser(app, s.tenantId, s.owner, async (tx) => {
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended('payroll-approve:' || app_current_tenant_id()::text, 0))`;
+      const run = await addRun(tx, s);
+      await addPayslip(tx, s, run, accountant, 500_000);
+      await approve(tx, run, s.owner);
+      ready();
+      await held;
+    });
+    await approved;
+    let answered = false;
+    const opening = asUser(app, s.tenantId, s.admin, (tx) =>
+      addAdvance(tx, s, teacher, 90_000, {
+        kind: 'LOAN',
+        instalmentPaisa: 30_000,
+        opening: true,
+        openingRecoveredPaisa: 30_000,
+        by: s.admin,
+      }),
+    ).finally(() => {
+      answered = true;
+    });
+    opening.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    const waited = !answered;
+    release();
+    await approval;
+    expect(waited).toBe(true);
+    await expect(opening).rejects.toThrow(/PAYROLL_OPENING_WHO/);
   });
 });
