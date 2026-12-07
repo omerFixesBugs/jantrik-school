@@ -600,18 +600,63 @@ ever cross-origin, and the API answers none:
   elsewhere), it gets a narrow CORS of its own, through a plan.
 - **Fetch Metadata on `/auth/*` and `/platform/*`** ([`fetch-metadata.ts`](../apps/api/src/auth/fetch-metadata.ts)):
   a request the browser marks `Sec-Fetch-Site: cross-site` or `same-site` gets **403
-  `CROSS_SITE_REFUSED`** before any guard, rate limit or database call. That closes login CSRF (a
-  login form posted from another site would otherwise plant the attacker's session: the browser
-  keeps a `SameSite=Strict` cookie set by a top-level form POST), stops a code request posted from
-  elsewhere from sending an SMS, and keeps a script on `platform.` from using an institute session
-  (`same-site`). No header passes: the mobile app, servers, old browsers and plain http on a LAN
-  send none; so do `same-origin` and `none` (an address typed or bookmarked).
+  `CROSS_SITE_REFUSED`** before any guard, rate limit or database call. In the browsers that send
+  it, that closes login CSRF (a login form posted from another site would otherwise plant the
+  attacker's session: the browser keeps a `SameSite=Strict` cookie set by a top-level form POST),
+  stops a code request posted from elsewhere from sending an SMS, and keeps a script on
+  `platform.` from using an institute session (`same-site`). No header passes: the mobile app,
+  servers, old browsers and plain http on a LAN send none; so do `same-origin` and `none` (an
+  address typed or bookmarked). The next rule closes the forms for those too.
+- **Only JSON on `/auth/*` and `/platform/*`** ([`json-only.ts`](../apps/api/src/auth/json-only.ts)):
+  every request there with a method other than GET, HEAD or OPTIONS must say
+  `Content-Type: application/json`, with a body or without one (a logout, a refresh by cookie);
+  anything else gets **415 `JSON_REQUIRED`**. It runs right after the Fetch Metadata rule, before
+  the cookie parser, the body parsers, the guards and the rate limits, so a refused request sets
+  no cookie, sends no SMS and counts no code attempt or limit. A form can only send urlencoded,
+  multipart or `text/plain` bodies, and a script on another site cannot send `application/json`
+  without a preflight, which the API never answers (no CORS): this closes login CSRF, logout CSRF
+  and the code-request SMS in every browser, Fetch Metadata or not. Every caller sends JSON: the
+  web app (`auth-client.ts`, the boot refresh, `platform-api.ts`), the Playwright helpers and the
+  API tests' helpers. There is no mobile app in the repo yet; when one is built it sends JSON on
+  every write to `/auth/*`, the body-less logout and refresh included. Tests:
+  `json-only.spec.ts`, `json-only.e2e-spec.ts`; the web's `auth-client.test.ts`,
+  `platform-api.test.ts`.
 - **Answers are never pages.** On the app's origin an API answer a browser rendered would run as
   the app, so every answer carries `X-Content-Type-Options: nosniff` (helmet) and is JSON, a
   download (`Content-Disposition: attachment`: the CSVs, the XLSX template, the export ZIP), an
   image behind a token (JPEG, PNG or WebP), or plain text (the gateway's `OK`).
   `content-safety.e2e-spec.ts` checks the answers and `file-answers.spec.ts` scans the code: a new
   file route must be an attachment, or be added to that list with its reason.
+
+### Only JSON: the decisions
+
+The owner decided the rule itself (7 Dec 2026: "JSON-only sign-in routes"). The details below were
+**decided alone (7 Dec 2026), for the owner to confirm**:
+
+- **JO-1, where:** all of `/platform/*` as well as `/auth/*`, mounted with the same paths and the
+  same matching as the Fetch Metadata rule (Express's mount: any letter case, a trailing slash).
+  The platform is already closed to other sites by its origin rule; this is a second layer, and it
+  costs nothing: every platform write takes JSON (no upload or import route there), and
+  `platformApi` is its only caller. A route under either path that ever needs another body (an
+  upload, a form from an email link) gets its exception through a plan; none does today.
+- **JO-2, what counts as JSON:** `application/json` exactly, in any letter case, with well-formed
+  parameters (RFC 9110: `; name=value`, the value a token or a quoted string), so
+  `application/json; charset=utf-8` passes. Refused: the `+json` types
+  (`application/json-patch+json`, `application/vnd.api+json`), `text/json`, a list of types and
+  a parameter that does not parse. The body parser reads only up to the first `;` and would take
+  `application/json; x=, text/plain` for JSON, while browsers have read such values differently;
+  only one well-formed media type leaves no such gap. The check is a regular expression that runs
+  in linear time on any value (tested).
+- **JO-3, which requests:** every method but GET, HEAD and OPTIONS, with a body or without one.
+  Reads under `/auth` and `/platform` are not affected.
+- **JO-4, the order:** after Fetch Metadata (a form a current browser marks as another site's
+  still gets 403 `CROSS_SITE_REFUSED`) and so before the platform's origin rule (a platform write
+  that is not JSON gets 415 before `PLATFORM_ORIGIN_REFUSED` could; both refuse).
+- **JO-5, the answer:** 415 `{ statusCode, code: 'JSON_REQUIRED', message }`, the message in
+  English only. The web shows no text of its own for it: its calls are always JSON, so a person
+  never meets it; if one ever did, the screen shows the generic error (`errors.generic`).
+- **JO-6, the mobile app:** none in the repo yet. Its future client sends
+  `Content-Type: application/json` on every write to `/auth/*`, the body-less ones included.
 
 ## Web client (apps/web)
 

@@ -62,7 +62,9 @@ API returns nothing about an institute's students, guardians or attendance beyon
   - Anything else gets 403 `PLATFORM_ORIGIN_REFUSED`: another host (the institute app's
     included), another `Origin`, `Origin: null`, and a request with neither header.
   - `Sec-Fetch-Site: cross-site` or `same-site` never gets this far (403 `CROSS_SITE_REFUSED`,
-    [auth.md](auth.md) → Requests from other sites).
+    [auth.md](auth.md) → Requests from other sites), and neither does a write that is not JSON
+    (415 `JSON_REQUIRED`, same section): the web app sends every write as JSON, a body-less one
+    (logout, an invitation's resend or cancel) too.
   - Caddy answers 404 for `/api/platform*` on the institute app's host, as a second layer
     ([deploy.md](deploy.md) → HTTPS).
 - **The browsers it needs:** a request with neither `Origin` nor `Sec-Fetch-Site` is refused
