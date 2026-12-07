@@ -11,8 +11,9 @@ import {
   type FakeBrowser,
 } from './fake-browser';
 
-const API = 'http://localhost:4000';
-const runBootScript = () => new Function(bootRefreshScript(API, false))();
+// The API on the page's own origin (plan C, C1).
+const API = '/api';
+const runBootScript = () => new Function(bootRefreshScript(API))();
 const refreshes = (b: FakeBrowser) => b.calls.filter((c) => c.url === `${API}/auth/refresh`);
 
 /** A hand-over whose result the test settles later; taken once, like the script's. */

@@ -15,7 +15,8 @@ import { bearer, http, type Harness } from './harness.js';
 // Online payments, part 2 (sprint 1 P7a2): an institute with fees, a tuition head with a per-day
 // fine, and its SSLCommerz sandbox account (the fake) saved, tested and on.
 
-export const PUBLIC_API = 'https://api.jantrik.example';
+/** API_PUBLIC_URL: the web app's origin, then /api (plan C, C7). */
+export const PUBLIC_API = 'https://app.jantrik.example/api';
 export const PUBLIC_WEB = 'https://app.jantrik.example';
 /** SSLCommerz's documented sandbox address (a "listed" sender, P7a-C). */
 export const SSLCOMMERZ_IP = '103.26.139.87';

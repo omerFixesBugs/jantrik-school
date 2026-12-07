@@ -58,16 +58,11 @@ export function bootRefreshEnabled(setting: string | undefined): boolean {
 }
 
 /**
- * The (app) layout's script, or null when `JANTRIK_BOOT_REFRESH` switches it off. `apiUrl` is the
- * build's API address (CONFIGURED_API_URL); `development`: as AuthClient, a localhost API follows
- * the page's hostname (a phone on the LAN).
+ * The (app) layout's script, or null when `JANTRIK_BOOT_REFRESH` switches it off. `apiUrl` is
+ * the API's address, as AuthClient's (`/api` on the page's origin: lib/api/api-url.ts).
  */
-export function bootRefreshFor(
-  setting: string | undefined,
-  apiUrl: string,
-  development: boolean,
-): string | null {
-  return bootRefreshEnabled(setting) ? bootRefreshScript(apiUrl, development) : null;
+export function bootRefreshFor(setting: string | undefined, apiUrl: string): string | null {
+  return bootRefreshEnabled(setting) ? bootRefreshScript(apiUrl) : null;
 }
 
 /**
@@ -81,8 +76,8 @@ export function bootRefreshFor(
  * and does not broadcast its own result. Before the refresh: a logout means no refresh at all,
  * and a session that is not about to expire is reused (AuthClient's rule).
  */
-export function bootRefreshScript(apiUrl: string, followHost: boolean): string {
-  const config = JSON.stringify({ api: apiUrl, follow: followHost }).replace(/</g, '\\u003c');
+export function bootRefreshScript(apiUrl: string): string {
+  const config = JSON.stringify({ api: apiUrl }).replace(/</g, '\\u003c');
   return BOOT_SCRIPT_SOURCE.replace(/^[ \t]*\/\/.*\r?\n/gm, '')
     .replace(/^[ \t]+/gm, '')
     .replace('__CONFIG__', () => config); // a function: `$` in the URL is not a pattern
@@ -95,13 +90,6 @@ const BOOT_SCRIPT_SOURCE = `(function (c) {
     if (!nav || !nav.locks || typeof nav.locks.request !== 'function') return;
     if (typeof window.BroadcastChannel !== 'function' || typeof window.fetch !== 'function') return;
     var api = c.api;
-    if (c.follow) {
-      var u = new URL(api);
-      if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') {
-        u.hostname = location.hostname;
-        api = u.origin;
-      }
-    }
     var ch = new BroadcastChannel('jantrik-auth');
     // The newest thing known (this script's own outcome, or another tab's session or logout),
     // and how many messages were heard (to tell what arrived after the refresh was sent).

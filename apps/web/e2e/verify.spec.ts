@@ -134,16 +134,10 @@ test('a paper of an institute that left Jantrik: a neutral card with its registe
     let answered = 0;
     await page.route('**/public/verify/**', async (route) => {
       answered++;
-      // Cross-origin (the API's own origin): allowed as the API allows the web app's origin. The
-      // page fetches with no credentials, so the origin alone is enough.
-      const origin = route.request().headers()['origin'] ?? '*';
+      // The page's own origin, under /api (plan C): no CORS headers needed.
       await route.fulfill({
         status: 200,
-        headers: {
-          'access-control-allow-origin': origin,
-          'cache-control': 'no-store',
-          vary: 'Origin',
-        },
+        headers: { 'cache-control': 'no-store' },
         json: { status: 'INSTITUTE_LEFT', institute: { name } },
       });
     });

@@ -2,7 +2,7 @@
 # Production images (docs/deploy.md). One file, three targets, built from the repo root:
 #   api      the API (node dist/main.js). The same image runs the queue worker
 #            (node dist/worker-main.js) and the device receiver (node dist/ingest-main.js).
-#   web      the Next.js app (standalone server). NEXT_PUBLIC_API_URL is baked in at build time.
+#   web      the Next.js app (standalone server). It calls the API at /api on its own origin.
 #   migrate  one shot, as the owner role: prisma migrate deploy, then the templates; also the
 #            platform:admin CLI (node dist/cli/main.js).
 # deploy/docker-compose.prod.yml builds and runs them.
@@ -50,14 +50,13 @@ RUN rm -rf /out/db/prisma /out/db/prisma.config.ts \
  && cp -r packages/db/prisma packages/db/prisma.config.ts /out/db/
 
 # The web app as a standalone server. NEXT_PUBLIC_* values are inlined into the browser code here.
+# The browser calls the API at /api on its own origin (Caddy sends it on; plan C): no API address
+# is baked in. NEXT_OUTPUT=standalone also turns Next's /api rewrite off, and the build refuses
+# JANTRIK_API_UPSTREAM (apps/web/src/lib/api/rewrites.ts).
 FROM source AS build-web
-ARG NEXT_PUBLIC_API_URL
 # The public admission form's Turnstile site key (empty: a stand-in only the tests' fake verifier accepts).
 ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY=
-RUN test -n "$NEXT_PUBLIC_API_URL" \
- || (echo 'Set the build argument NEXT_PUBLIC_API_URL (e.g. https://api.example.com)' >&2 && exit 1)
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
-    NEXT_PUBLIC_TURNSTILE_SITE_KEY=$NEXT_PUBLIC_TURNSTILE_SITE_KEY \
+ENV NEXT_PUBLIC_TURNSTILE_SITE_KEY=$NEXT_PUBLIC_TURNSTILE_SITE_KEY \
     NEXT_OUTPUT=standalone
 RUN pnpm --filter "@jantrik/web..." run build
 

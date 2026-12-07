@@ -169,9 +169,11 @@ once get the same pair; the web client still serialises refreshes (Web Locks) to
 **Where the refresh token lives:**
 
 - **Web** (`client: "web"`): only in the cookie
-  `jantrik_rt; HttpOnly; Secure; SameSite=Strict; Path=/auth`. The body never contains it.
-  `POST /auth/refresh` reads the cookie only when the request also sends
-  `X-Jantrik-Client: web`, as extra CSRF protection.
+  `jantrik_rt; HttpOnly; Secure; SameSite=Strict; Path=/api/auth`, host-only (never a `Domain`):
+  the browser reaches the API on the web app's own origin, under `/api`
+  ([Web client](#web-client-appsweb)), so the cookie lives on `app.<domain>` alone and goes only
+  to `/api/auth/*`. The body never contains it. `POST /auth/refresh` reads the cookie only when
+  the request also sends `X-Jantrik-Client: web`, as extra CSRF protection.
 - **Mobile** (`client: "mobile"`): `refreshToken` in the body. Send it back in the body of
   `/auth/refresh`.
 
@@ -586,10 +588,57 @@ HTTP. So they talk to a separate server, not the API ([devices.md](devices.md)):
   passes on a client's `X-Forwarded-For` ([decisions-pending.md](decisions-pending.md) →
   Deployment requirements).
 
+## Requests from other sites
+
+The web apps reach the API on their own origin (plan C), so no real browser call of ours is
+ever cross-origin, and the API answers none:
+
+- **No CORS.** The API sends no `Access-Control-*` header to anyone (`app.setup.ts`;
+  `cors.e2e-spec.ts`). A script on another origin can neither read an answer nor send
+  `Authorization`, `X-Jantrik-Client` or `X-Jantrik-Tenant` (the preflight fails, so the request
+  is never sent). If a site of someone else's ever needs the API (an admission form embedded
+  elsewhere), it gets a narrow CORS of its own, through a plan.
+- **Fetch Metadata on `/auth/*` and `/platform/*`** ([`fetch-metadata.ts`](../apps/api/src/auth/fetch-metadata.ts)):
+  a request the browser marks `Sec-Fetch-Site: cross-site` or `same-site` gets **403
+  `CROSS_SITE_REFUSED`** before any guard, rate limit or database call. That closes login CSRF (a
+  login form posted from another site would otherwise plant the attacker's session: the browser
+  keeps a `SameSite=Strict` cookie set by a top-level form POST), stops a code request posted from
+  elsewhere from sending an SMS, and keeps a script on `platform.` from using an institute session
+  (`same-site`). No header passes: the mobile app, servers, old browsers and plain http on a LAN
+  send none; so do `same-origin` and `none` (an address typed or bookmarked).
+- **Answers are never pages.** On the app's origin an API answer a browser rendered would run as
+  the app, so every answer carries `X-Content-Type-Options: nosniff` (helmet) and is JSON, a
+  download (`Content-Disposition: attachment`: the CSVs, the XLSX template, the export ZIP), an
+  image behind a token (JPEG, PNG or WebP), or plain text (the gateway's `OK`).
+  `content-safety.e2e-spec.ts` checks the answers and `file-answers.spec.ts` scans the code: a new
+  file route must be an attachment, or be added to that list with its reason.
+
 ## Web client (apps/web)
 
 Code: [`apps/web/src/lib/auth/auth-client.ts`](../apps/web/src/lib/auth/auth-client.ts).
 
+- **The API is at `/api` on the page's own origin** ([`api-url.ts`](../apps/web/src/lib/api/api-url.ts)):
+  a relative address, so one build serves `app.`, `platform.` and a phone on the LAN with no
+  setting and no special rule. In production Caddy sends `/api/*` to the API and strips `/api`;
+  in development, Playwright and the perf builds Next's rewrite does the same
+  ([`rewrites.ts`](../apps/web/src/lib/api/rewrites.ts); `JANTRIK_API_UPSTREAM`, default the API
+  on port 4000; never in the production image). The rewrite sends the API's own `Host` and the
+  page's as `X-Forwarded-Host`, so development sets `TRUST_PROXY=loopback`; it gives up on a
+  request after 30 s, and answers 500 while the API is still starting (a 5xx is "unreachable",
+  never a sign-out). **The web app never has a page or route handler under `/api`**: Caddy sends
+  that path to the API, so it could never be reached (`rewrites.test.ts` checks).
+  - **Client addresses through the rewrite are not real (development only).** Next 16's rewrite
+    adds no `X-Forwarded-For` (its proxy runs without `xfwd`), so every request through it
+    (development, Playwright, a phone on the LAN with `DEV_LAN`) reaches the API from 127.0.0.1:
+    one rate-limit bucket for all of them, and a LAN phone shares the PC's login and code limits.
+    And the rewrite passes on an `X-Forwarded-For` the client sent itself, which
+    `TRUST_PROXY=loopback` then believes. `loopback` is there for the page's host
+    (`X-Forwarded-Host`), not for addresses. Production is not affected: Caddy replaces
+    `X-Forwarded-For` with the address it sees, and `TRUST_PROXY=1` trusts that one hop. No cheap,
+    safe fix in Next: the rewrite has no option to add the header, and its proxy (`proxy.ts`) no
+    longer sees the client's address (`request.ip` went in Next 15). If development ever needs
+    per-client limits, a local Caddy in front, sending `/api` to the API itself (as in CI's proxy
+    run), gives the API real addresses.
 - **Access token in memory only.** Never in localStorage, sessionStorage or a readable cookie. A
   reload restores the session through the refresh cookie (`POST /auth/refresh` with
   `X-Jantrik-Client: web`).
@@ -653,23 +702,23 @@ Code: [`apps/web/src/lib/auth/auth-client.ts`](../apps/web/src/lib/auth/auth-cli
 
 ## Configuration
 
-| Variable             | Purpose                                                                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `JWT_ACCESS_SECRET`  | at least 32 characters                                                                                                                                        |
-| `OTP_PEPPER`         | at least 32 characters                                                                                                                                        |
-| `CORS_ORIGINS`       | comma-separated allowlist; browsers may cache a preflight's answer for 2 h (`maxAge` in `app.setup.ts`), so a narrower list reaches open tabs up to 2 h later |
-| `PLATFORM_ORIGINS`   | the platform web app's origins: the only ones `/platform/*` answers (each also in `CORS_ORIGINS`); default `http://localhost:3000`, required in production    |
-| `COOKIE_SECURE`      | Secure flag on the refresh cookie                                                                                                                             |
-| `TRUST_PROXY`        | Express `trust proxy`; set it behind a load balancer so client IPs are right                                                                                  |
-| `INGEST_*`           | the device receiver: port, public host and port for the setup guide, `INGEST_TRUST_PROXY`, limits ([devices.md](devices.md))                                  |
-| `SMS_PROVIDER`       | `console` in development, `memory` in API tests, `outbox` (Redis list `sms:outbox:<phone>`) for Playwright; all refused in production                         |
-| rate-limit variables | see `.env.example`                                                                                                                                            |
+| Variable               | Purpose                                                                                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_ACCESS_SECRET`    | at least 32 characters                                                                                                                                                                                          |
+| `OTP_PEPPER`           | at least 32 characters                                                                                                                                                                                          |
+| `PLATFORM_ORIGINS`     | the platform web app's origins: `/platform/*` answers only requests to one of these hosts from that origin; default `http://localhost:3000`, required in production                                             |
+| `COOKIE_SECURE`        | Secure flag on the refresh cookie                                                                                                                                                                               |
+| `TRUST_PROXY`          | Express `trust proxy`: `1` behind Caddy (production: client addresses and the page's host are right); `loopback` in development (Next's rewrite: the page's host only; addresses are 127.0.0.1, see Web client) |
+| `JANTRIK_API_UPSTREAM` | the web's: where Next's `/api` rewrite sends (development, Playwright, perf builds); default `http://localhost:4000`; refused in the production image                                                           |
+| `INGEST_*`             | the device receiver: port, public host and port for the setup guide, `INGEST_TRUST_PROXY`, limits ([devices.md](devices.md))                                                                                    |
+| `SMS_PROVIDER`         | `console` in development, `memory` in API tests, `outbox` (Redis list `sms:outbox:<phone>`) for Playwright; all refused in production                                                                           |
+| rate-limit variables   | see `.env.example`                                                                                                                                                                                              |
 
-`CORS_ORIGINS` and `PLATFORM_ORIGINS` are normalised as browsers send `Origin` (lower-case host,
-no trailing slash or default port), so an entry written `https://App.example.com/` still matches.
-An entry with a login, a path, a query or a fragment is no origin (`https://app.example@evil.example`
-is not `https://evil.example`): production refuses it in either list, `PLATFORM_ORIGINS` everywhere,
-and in development a `CORS_ORIGINS` entry like that matches nothing.
+`PLATFORM_ORIGINS` is normalised as browsers send `Origin` (lower-case host, no trailing slash or
+default port), so an entry written `https://Platform.example.com/` still matches. An entry with a
+login, a path, a query or a fragment is no origin (`https://platform.example@evil.example` is not
+`https://evil.example`) and is refused everywhere. There is no `CORS_ORIGINS` any more: one left
+in an `.env` is ignored.
 
 In production `SMS_PROVIDER=none` stands in until a gateway is built: every SMS fails and is
 recorded as failed. What else production refuses: [deploy.md](deploy.md) → Environment checks.
@@ -681,13 +730,18 @@ guardians log in with OTP, e.g. `01811000101`.
 ## Platform admins (Jantrik staff)
 
 The `/platform` area has its own login: a password, then an authenticator app (TOTP, with
-one-time backup codes), never SMS. Its own session is an httpOnly cookie `jantrik_ps` on
-`/platform`: 30 minutes idle, 8 hours at most. It has its own guard and audit log.
+one-time backup codes), never SMS. Its own session is an httpOnly cookie `jantrik_ps`,
+host-only on the platform's own host and sent only to `/api/platform/*`: 30 minutes idle, 8 hours
+at most. It has its own guard and audit log.
 
 - Institute tokens never work there, and the platform cookie never works on institute routes.
-- Only the platform's own web origin may call it (`PLATFORM_ORIGINS`): the institute app is in
-  `CORS_ORIGINS` too and shares the cookie's site, so CORS alone would let an XSS there use a
-  platform session.
+- Only the platform's own web app may call it (`PLATFORM_ORIGINS`, plan C): the request's host
+  must be the platform's, and it must carry the platform's `Origin` (POSTs) or
+  `Sec-Fetch-Site: same-origin` with no `Origin` (GETs). Anything else gets 403
+  `PLATFORM_ORIGIN_REFUSED`, before anything else: another host (the institute app's included),
+  `Origin: null`, and a request with neither header (an old browser: platform admins use a current
+  Chrome, Edge, Firefox or Safari). Caddy also answers 404 for `/api/platform*` on the app's host,
+  so an XSS on the institute app cannot use a platform session.
 - Platform admins are not `users`.
 
 See [platform.md](platform.md).

@@ -72,6 +72,10 @@ would need CORS at all, so no preflights. That changes where the refresh cookie 
 deployment's DNS (chore/deploy-ready plans `api.<domain>`). It belongs with the deployment
 decisions; mentioned here because it removes the same round trips more completely than A and B.
 
+_Built (7 Dec 2026):_ planned in [plan-c-same-origin.md](plan-c-same-origin.md), approved by the
+owner on 7 Dec 2026, and built on `feature/plan-c-same-origin`. No CORS any more; the refresh
+cookie is on `Path=/api/auth`.
+
 ## Risks and how the build would cover them
 
 | Risk                                                     | Cover                                                                                                 |
