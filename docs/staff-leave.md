@@ -62,9 +62,11 @@ the staff leave part; homework and the diary come as their own PR.
 An approved leave's working days are **LEAVE** in the staff day and month views, their totals,
 CSVs and print, never absent or late (SL-12). Attendance reads the approved leaves
 (`StaffLeaveCalendar`); it writes no staff days for them. A day entered by hand stands (it is a
-person's decision); a device's day under an approved leave gives way to it (the day view says a
-device recorded the person, and that the day counts as leave). The month lists a person with a
-leave day even when their attendance is not kept (SL-20). See [devices.md](devices.md) → Staff
+person's decision, and no leave day in the month's grid, side panel or CSVs); a device's day
+under an approved leave gives way to it (the day view says a device recorded the person, and that
+the day counts as leave). A leave day still to come shows as leave in the month but is counted in
+its totals only once it has passed, like present and absent (and never before the person was
+staff). The month lists a person with a leave day even when their attendance is not kept (SL-20). See [devices.md](devices.md) → Staff
 attendance.
 
 ## Screens
@@ -73,7 +75,9 @@ attendance.
   admin what waits for their decision, plus anyone's own decisions not opened yet (SL-13; in the
   app only, no SMS).
 - `/leave`: one's year (a card per type: what is left of the allowance, taken, waiting), one's
-  applications with their decisions and buttons; opening it marks new decisions seen.
+  applications with their decisions and buttons; this year's page also lists what is still to
+  come and every application with a decision not seen yet, whatever its year or state, and
+  opening it marks them seen.
 - `/leave/apply`: the phone form (type, first and last day, reason), the working days and the
   allowance after them before sending; owners and admins may pick someone else. A save whose
   answer was lost keeps its request id and its fields locked, so "send again" can never make a
@@ -90,6 +94,13 @@ attendance.
 - `/leave/types` (owner, admin): add, change, retire, use again; the usual types.
 - The dashboard's leave card (staff): who is on leave today and what waits (owner, admin), one's
   own coming leave and new decisions.
+
+## Open for the owner
+
+- **Back early** (SL-10, SL-11): there is no "end early". Today a decider withdraws the leave
+  (its past days go back to their stored days, or absent) and the person applies again for the
+  days taken; a cancel request still open when the leave starts can only be declined. Options:
+  (a) an "end early" step for OWNER/ADMIN; (b) withdrawal only before the leave's last day.
 
 ## Not done (out of scope, SL list)
 

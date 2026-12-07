@@ -4951,7 +4951,10 @@ the owner to confirm**; the owner decided only what the quoted request says.
   brief: "the owner too if they are tracked staff"; staff attendance's default rule). Everyone
   else may apply whether their attendance is kept or not (leave is not only attendance).
   OWNER/ADMIN may enter an application for any such person (a paper application), and who
-  entered it is kept.
+  entered it is kept. Someone who has since left (no active staff role) gets no new application
+  (422 `NOT_ELIGIBLE`), but what they applied for while staff is still decided as usual
+  (approved, refused or withdrawn): the leave was asked for before they left, and the register
+  keeps their year (review round 1, 8 Dec 2026).
 - **SL-6. Dates:** whole days only (half days later); from on or before to; at most 366 days in
   one application; from no earlier than 90 days before today (sick leave is often applied for on
   return, and a paper application may be typed in late) and to no later than 365 days after
@@ -4976,12 +4979,21 @@ the owner to confirm**; the owner decided only what the quoted request says.
 - **SL-10. Notes and reasons:** an application needs a reason (3–500 characters); a refusal a
   note (3–500); an approval's note is optional. An approved leave is withdrawn with a reason
   (3–500) at any time, also after it started (the screen says that the days already passed then
-  show as their stored days, or absent).
+  show as their stored days, or absent). **Open for the owner (review round 1):** someone back
+  early has no "end early". Today the only path is to withdraw the leave (every leave day already
+  passed goes back to its stored day, or absent) and apply again for the days taken. The options:
+  (a) an "end early" step for OWNER/ADMIN that sets a new last day (the days after it are no
+  longer leave, the days before it stay); (b) allow withdrawal only before the leave's last day,
+  so a leave that has ended stays as it is. Today's behaviour stays, as the safe default, until
+  the owner decides.
 - **SL-11. Cancelling:** the applicant, or whoever entered the application, cancels a pending
   one. An approved one is the decider's: before it starts the applicant **asks to cancel** it
   (reason optional), and a decider accepts (it becomes cancelled, the allowance comes back) or
   declines with a note (it stays approved; the applicant may ask again). Once it has started a
   cancel request can no longer be accepted (409 `LEAVE_STARTED`): a decider withdraws it instead.
+  **Open for the owner (review round 1):** a cancel request still open when the leave starts can
+  then only be declined (or the leave withdrawn); the same options as SL-10 ((a) "end early",
+  (b) withdrawal only before the last day) would answer it too. Unchanged until the owner decides.
 - **SL-12. Attendance reads the approved leaves; it does not write staff days.** An approved
   leave's working days show as LEAVE in the staff day view and the staff month (grid, totals,
   side panel, print, both CSVs). The order: a day set by hand (MANUAL) > an approved leave > a
@@ -4993,10 +5005,14 @@ the owner to confirm**; the owner decided only what the quoted request says.
   refuses them, `FUTURE_DATE`), staff days have no DELETE (a withdrawn or cancelled leave could
   never be taken back), and each would need a made-up reason and updater. The device job is
   unchanged: it never writes ABSENT for a day without punches (those are computed in the views),
-  and the views put the leave above its days.
+  and the views put the leave above its days. A day set by hand is no leave day anywhere (the
+  grid, the side panel and both CSVs agree), and a leave day after today, or before the person
+  was staff, shows as leave but is counted in the month's totals only once it has passed (the
+  totals stop at today, as present and absent do) (review round 1).
 - **SL-13. Told in the app only** (no SMS, no new cost): the sidebar's "ছুটি" carries a count
   (deciders: applications and cancel requests waiting for them, their own left out; applicants:
-  decisions they have not opened yet, cleared when they open their leave page), and the dashboard
+  decisions they have not opened yet, cleared when they open their leave page, which lists every
+  application with a decision not yet seen, whatever its year or state), and the dashboard
   has a leave card (deciders: who is on leave today and what waits; staff: their coming leave and
   new decisions), shown only when there is something to say.
 - **SL-14. Audit entities `staff_leave_type` and `staff_leave_application`** are

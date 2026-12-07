@@ -200,10 +200,17 @@ One entry per item, added when the item is done.
 - **PR:** [#95](https://github.com/omerFixesBugs/jantrik-school/pull/95) (Tier B, draft): two new tenant tables and an enum with their CHECKs and
   triggers, new routes and screens in CORE, the staff attendance views reading approved leaves;
   no grant, policy, column, definer or request context on an existing table, no module, money or
-  auth.
+  auth. Review round 1: no must-fix; the three should-fix and the nits applied (one's leave page
+  lists every decision not yet seen, whatever its year or state, so the count clears; a leave day
+  still to come shows but counts in the month's totals only once passed, never before `since`;
+  no leave day under a day entered by hand in the panel or the CSVs; the waiting filter keeps the
+  person filter; someone who has left still has their applications decided, SL-5; the demo leave
+  starts on a working day; tests for two applications sent at once and a leave across 31
+  December). "Back early" (no "end early" step) recorded as open for the owner in SL-10/SL-11.
 - **Waits for the owner:** decisions SL-1 to SL-21 ([decisions-pending.md](../decisions-pending.md)),
   above all the usual allowances (SL-3: a start to verify, MPO rules differ), the calendar leave
   year (SL-2), that the allowance warns and never blocks (SL-8), that an approved leave wins over
   a device's day but not over a day entered by hand (SL-12), in-app notices only (SL-13) and the
-  7-year audit retention until listed (SL-14). A local reseed is needed to see the demo leave.
+  7-year audit retention until listed (SL-14), and "back early" (SL-10/SL-11: an "end early" step,
+  or withdrawal only before the last day). A local reseed is needed to see the demo leave.
   Not done: half days, carry-forward, encashment, pay, substitutions, SMS.
