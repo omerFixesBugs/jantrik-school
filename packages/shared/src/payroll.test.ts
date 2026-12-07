@@ -8,7 +8,9 @@ import {
   computePayslip,
   daysInMonth,
   daysPaid,
+  isEngineReason,
   maskAccount,
+  PAYROLL_ENGINE_REASONS,
   payslipNumber,
   payslipTooLarge,
   previewString,
@@ -179,6 +181,51 @@ describe('computePayslip', () => {
     expect(payslipTooLarge(arrears(MAX_PAYROLL_LINE_PAISA))).toBe(false);
     expect(payslipTooLarge(arrears(MAX_PAYROLL_LINE_PAISA + 1))).toBe(true);
     expect(MAX_PAYROLL_GROSS_PAISA).toBe(2_000_000_000);
+  });
+
+  it('too large to store: the employer’s share or the shortfall above ৳2 crore (review round 2 of #81)', () => {
+    const crore = (id: string, kind: 'DEDUCTION' | 'EMPLOYER') =>
+      fixed(id, MAX_PAYROLL_LINE_PAISA, kind);
+    const employer = computePayslip(
+      input({ structure: [basic(1_000_000), crore('e1', 'EMPLOYER'), crore('e2', 'EMPLOYER')] }),
+    );
+    expect(employer.employerPaisa).toBe(MAX_PAYROLL_GROSS_PAISA);
+    expect(payslipTooLarge(employer)).toBe(false);
+    const more = computePayslip(
+      input({
+        structure: [
+          basic(1_000_000),
+          crore('e1', 'EMPLOYER'),
+          crore('e2', 'EMPLOYER'),
+          fixed('e3', 100, 'EMPLOYER'),
+        ],
+      }),
+    );
+    expect(payslipTooLarge(more)).toBe(true);
+    // ৳10 000 of pay, ৳2 crore and ৳10 001 of deductions: all but ৳10 000 of them a shortfall.
+    const short = computePayslip(
+      input({
+        structure: [
+          basic(1_000_000),
+          crore('d1', 'DEDUCTION'),
+          crore('d2', 'DEDUCTION'),
+          fixed('d3', 1_000_100, 'DEDUCTION'),
+        ],
+      }),
+    );
+    expect(short.shortfallPaisa).toBe(MAX_PAYROLL_GROSS_PAISA + 100);
+    expect(payslipTooLarge(short)).toBe(true);
+    expect(payslipTooLarge({ ...short, shortfallPaisa: MAX_PAYROLL_GROSS_PAISA })).toBe(false);
+  });
+
+  it('the engine’s reasons for leaving a payslip out are never a person’s (review round 2 of #81)', () => {
+    expect(PAYROLL_ENGINE_REASONS).toEqual(['NO_STRUCTURE', 'PAID_ALREADY', 'NOTHING_TO_PAY']);
+    for (const r of ['NO_STRUCTURE', 'paid_already', ' Nothing_To_Pay ']) {
+      expect(isEngineReason(r), r).toBe(true);
+    }
+    for (const r of ['ছুটিতে আছেন', 'paid already', 'NO_STRUCTURE yet']) {
+      expect(isEngineReason(r), r).toBe(false);
+    }
   });
 
   it('a joiner on the 16th is paid 15 of 30 days, each line rounded once to the taka', () => {
