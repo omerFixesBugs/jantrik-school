@@ -614,13 +614,19 @@ ever cross-origin, and the API answers none:
   the cookie parser, the body parsers, the guards and the rate limits, so a refused request sets
   no cookie, sends no SMS and counts no code attempt or limit. A form can only send urlencoded,
   multipart or `text/plain` bodies, and a script on another site cannot send `application/json`
-  without a preflight, which the API never answers (no CORS): this closes login CSRF, logout CSRF
-  and the code-request SMS in every browser, Fetch Metadata or not. Every caller sends JSON: the
-  web app (`auth-client.ts`, the boot refresh, `platform-api.ts`), the Playwright helpers and the
-  API tests' helpers. There is no mobile app in the repo yet; when one is built it sends JSON on
-  every write to `/auth/*`, the body-less logout and refresh included. Tests:
-  `json-only.spec.ts`, `json-only.e2e-spec.ts`; the web's `auth-client.test.ts`,
-  `platform-api.test.ts`.
+  without a preflight, which the API never answers (no CORS): this closes login CSRF and the
+  sign-in code's SMS (`/auth/otp/request`) in every browser, Fetch Metadata or not. (Logout CSRF
+  was never open: `/auth/logout` needs the Bearer token, `/platform/auth/logout` the
+  `SameSite=Strict` cookie and the platform's origin rule.) The public admission form's code,
+  `/public/admission/:slug/otp`, stays reachable by a form by design: Turnstile guards it, and
+  nothing there sets a cookie (the phone token comes back in the answer's body and goes back in
+  `X-Admission-Token`; [The public admission form](#the-public-admission-form-no-login)).
+  Every caller sends JSON: the web app (`auth-client.ts`, the boot refresh, `platform-api.ts`, and
+  the login page's own code request in `app/(public)/login/page.tsx`), the Playwright helpers, the
+  perf tool (`perf/measure.mjs`) and the API tests' helpers. There is no mobile app in the repo
+  yet; when one is built it sends JSON on every write to `/auth/*`, the body-less logout and
+  refresh included. Tests: `json-only.spec.ts`, `json-only.e2e-spec.ts`; the web's
+  `auth-client.test.ts`, `platform-api.test.ts`.
 - **Answers are never pages.** On the app's origin an API answer a browser rendered would run as
   the app, so every answer carries `X-Content-Type-Options: nosniff` (helmet) and is JSON, a
   download (`Content-Disposition: attachment`: the CSVs, the XLSX template, the export ZIP), an
