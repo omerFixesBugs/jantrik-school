@@ -4415,3 +4415,74 @@ Plan C's Fetch Metadata rule closes it for every browser that sends `Sec-Fetch-S
 ones). **Open for the owner:** a browser without Fetch Metadata still could; accepting only JSON
 bodies on `/auth/*` (or requiring `X-Jantrik-Client: web` for a cookie answer) would close it for
 every browser. Not built here: it changes today's auth beyond the approved plan.
+
+## Build program item 5: the Hifz register (7 Dec 2026)
+
+The owner's request (build program item 5): "Full Hifz register (Tier B unless it touches Tier C
+areas)." The coordinator's brief named the scope: the Program-5 rows of the competitor matrix's
+"2. Hifz register" (lokma counted, daily tilawat and remarks, the weekly shabina Saturday to
+Friday, the monthly report with a print, blank Hifz forms and class/week printouts with the
+ustad's signature line, the guardian view switchable by the madrasa). Plan:
+[plans/hifz-register.md](plans/hifz-register.md); built in `20261207300000_hifz_register`
+([hifz.md](hifz.md), [database.md](database.md) → The Hifz register, [exit.md](exit.md)).
+**Every choice below was decided alone (7 Dec 2026), for the owner to confirm**; the owner decided
+only what the quoted request says. Layouts marked **(verify against a real madrasa's register)**
+were chosen without a madrasa's paper form.
+
+- **HR-1. Lokma, stumbles and mistakes are three counts.** ভুল (mistake): a wrong word, letter or
+  harakat that was corrected. আটকা (stumble): the student stopped or faltered and went on by
+  himself. লোকমা (lokma, a prompt): the ustad or the listener gave him the word; each prompt counts
+  once. Before this item a stumble was worded "where the student stopped and needed a prompt", so
+  an old আটকা may include prompts: old lessons keep their stumbles as they were and show lokma as
+  "not recorded" (—, লেখা হয়নি), never 0. No backfill.
+- **HR-2. Lokma has its own table, `hifz_lesson_prompts`, one row per lesson.** `hifz_lessons`
+  grants UPDATE by column; a `lokma` column there would need a new column grant on an existing
+  table (Tier C). The row is written in the lesson's request, under the lesson's lock and version
+  (a lokma change alone bumps the lesson's version and is audited as a `hifz_lesson` UPDATE).
+- **HR-3. Lokma is optional in `PUT /hifz/lessons`:** left out, the lesson's lokma is unchanged (a
+  phone with an old draft or an old page never clears a count); 0–99 records it. Once recorded it
+  never goes back to "not recorded" (0 says none). The day screen sends it on every save from now.
+- **HR-4. Tilawat is one record per student and day:** what was recited as a span (para and page
+  from–to; pages optional, so whole paras) and the ustad's remark (≤ 300 characters); either may be
+  empty, and a cleared record keeps its row (no DELETE, its version goes on). Who and when follow
+  the lessons (the halaqa's teachers and OWNER/ADMIN; never a future day; the teachers' edit
+  window). Entered as a fourth block on each student's card, saved by the same Save and kept on the
+  phone like the lessons. **(verify against a real madrasa's register: some count tilawat in paras
+  only)**
+- **HR-5. The shabina week runs Saturday to Friday** on the institute's calendar (Asia/Dhaka,
+  the server's today), stored by its Saturday (a CHECK). Paras set and paras recited are whole-para
+  counts (0–30, recited ≤ set; set 0 = no shabina that week), lokma and mistakes 0–999, a remark;
+  which paras goes in the remark. **(verify against a real madrasa's register: half paras, which
+  paras, a fixed shabina night)**
+- **HR-6. Who writes a week's shabina, and when:** the halaqa's teachers from the week's Saturday
+  until the attendance settings' edit window after its Friday; OWNER/ADMIN any begun week of the
+  current year (audited `lateEdit` past the teachers' window); never a week still to come (422
+  `FUTURE_DATE`). No phone drafts on the weekly form (it is filled once a week, at the madrasa);
+  a failed save keeps the form on screen and says so.
+- **HR-7. The monthly figures:** days present = present + late days on the attendance register
+  (each day's first register, as the report cards count; absent and leave shown too; "—" while
+  ATTENDANCE is off); sabaq days = days with a live sabaq; mistakes, stumbles and lokma = sums over
+  the month's live lessons of all three kinds (lokma over the lessons where it was recorded, saying
+  how many were not); the last sabaq = the month's last live sabaq; the shabina = the weeks whose
+  **Friday** falls in the month. Voided lessons never count.
+- **HR-8. The monthly print is A4 portrait** with the institute header as the documents print it
+  (logo, name, address, phone), the student, the halaqa and the month (with its Hijri months when
+  the institute shows Hijri dates), the figures, a table of the days with any entry, the shabina
+  weeks, the remarks, and signature lines for the ustad (the halaqa's class teacher by name, else
+  its first teacher) and the head (the institute profile's head title, e.g. মুহতামিম, else
+  প্রতিষ্ঠান প্রধান). **(verify against a real madrasa's register)**
+- **HR-9. The printouts:** a daily sheet and a weekly sheet per halaqa, A4 landscape, students by
+  roll, blank by default (the "blank Hifz form") or filled with what was saved (a switch), the
+  ustad's signature line and the day printed. Daily: সবক, সবকি, আমুখতা (para, page, ভুল, লোকমা
+  each), তিলাওয়াত, মন্তব্য. Weekly: three lines a student (সবক, সবকি, আমুখতা) by the seven days,
+  then শবিনা and মন্তব্য. **(verify against a real madrasa's register)**
+- **HR-10. The guardian view is a HIFZ setting, on by default** (`hifz_settings.guardian_view`; no
+  row = on, no backfill), switched by OWNER/ADMIN on setup → হিফয. Off: every guardian Hifz route
+  answers 403 `HIFZ_GUARDIAN_VIEW_OFF` whatever the child (so an id still reveals nothing), the
+  child card's Hifz line goes and the child's Hifz pages say the madrasa does not show them. Staff
+  screens are unaffected. `/me/context` is unchanged: the screens read the API's refusal.
+- **HR-11. Audit retention:** lokma under `hifz_lesson`; `hifz_tilawat` and `hifz_shabina` are
+  marks (`MONEY_MARKS`, 7 years like the lessons); `hifz_settings` is setup (`NOT_YET_LISTED`: the
+  database keeps it 7 years until its two-year list names it, as QS-12 and DL-10).
+- **HR-12. Guardians see the monthly report too** (on screen and its print) while the view is on;
+  read only.
