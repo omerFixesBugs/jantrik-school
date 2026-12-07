@@ -4,12 +4,25 @@ import type {
   HifzLessonInput,
   HifzLessonResponse,
   HifzLessonView,
+  HifzTilawatInput,
+  HifzTilawatResponse,
+  HifzTilawatView,
 } from '@jantrik/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError } from '@/lib/api/errors';
 import { HifzDayController } from './day-controller';
 import { countAllHifzDrafts, readHifzDraft } from './drafts';
-import { paraDialogStart, parseCount, prefill, sameLesson } from './entry';
+import {
+  formOf,
+  lessonInput,
+  paraDialogStart,
+  parseCount,
+  prefill,
+  sameLesson,
+  tilawatFormProblems,
+  tilawatInput,
+  tilawatStart,
+} from './entry';
 
 // The phone's storage and page events, as the controller uses them (no browser here).
 const store = new Map<string, string>();
@@ -40,6 +53,8 @@ const student = (id: string, over: Partial<HifzDayStudent> = {}): HifzDayStudent
   lessons: {},
   last: {},
   memorizedParas: 0,
+  tilawat: null,
+  lastTilawat: null,
   ...over,
 });
 
@@ -66,6 +81,7 @@ const view = (input: HifzLessonInput, version = 1): HifzLessonView => ({
   quality: input.quality,
   mistakes: input.mistakes ?? 0,
   stumbles: input.stumbles ?? 0,
+  lokma: input.lokma ?? null,
   note: input.note ?? null,
   completesPara: input.completesPara ?? false,
   status: 'ACTIVE',
@@ -77,12 +93,17 @@ const view = (input: HifzLessonInput, version = 1): HifzLessonView => ({
 });
 
 let ids = 0;
-const make = (d: HifzDay, send: (i: HifzLessonInput) => Promise<HifzLessonResponse>) => {
+const make = (
+  d: HifzDay,
+  send: (i: HifzLessonInput) => Promise<HifzLessonResponse>,
+  sendTilawat?: (i: HifzTilawatInput) => Promise<HifzTilawatResponse>,
+) => {
   const c = new HifzDayController(d, {
     userId: ME,
     tenantId: TENANT,
     sectionName: 'হিফয, ক',
     send,
+    ...(sendTilawat ? { sendTilawat } : {}),
     newId: () => `sub-${++ids}`,
     onChange: () => {},
   });
@@ -359,5 +380,241 @@ describe('HifzDayController after review round 1', () => {
       status: { kind: 'idle' },
     });
     expect(countAllHifzDrafts()).toBe(0);
+  });
+});
+
+// ─────────────────────────── The register (build program item 5) ───────────────────────────
+
+const tilawatView = (input: HifzTilawatInput, version = 1): HifzTilawatView => ({
+  id: `tilawat-${input.studentId}`,
+  studentId: input.studentId,
+  sectionId: input.sectionId,
+  date: input.date,
+  paraFrom: input.paraFrom ?? null,
+  pageFrom: input.pageFrom ?? null,
+  paraTo: input.paraTo ?? null,
+  pageTo: input.pageTo ?? null,
+  remark: input.remark ?? null,
+  version,
+  submissionId: input.submissionId,
+  recordedBy: { id: 'u', name: 'Ustad', nameBn: null },
+  updatedAt: '2026-11-14T04:00:00.000Z',
+});
+const tilawatOk = (input: HifzTilawatInput): Promise<HifzTilawatResponse> =>
+  Promise.resolve({ today: DATE, tilawat: tilawatView(input), replayed: false });
+
+describe('lokma on the day screen (HR-1 to HR-3)', () => {
+  it('a new lesson starts at 0 and sends it', async () => {
+    const send = vi.fn(ok);
+    const c = make(day([student('a')]), send);
+    expect(c.entry('a', 'SABAQ').form.lokma).toBe(0);
+    c.edit('a', 'SABAQ', { quality: 'GOOD', lokma: 2 });
+    await c.save('a');
+    expect(send.mock.calls[0]![0]).toMatchObject({ lokma: 2, stumbles: 0 });
+    expect(c.entry('a', 'SABAQ').saved?.lokma).toBe(2);
+  });
+
+  it('a lesson heard before lokma was counted stays "not recorded" unless the ustad sets it', async () => {
+    const heard = view(
+      {
+        studentId: 'a',
+        sectionId: 'sec-1',
+        date: DATE,
+        kind: 'SABQI',
+        paraFrom: 3,
+        paraTo: 3,
+        quality: 'GOOD',
+        submissionId: 'old',
+        baseVersion: null,
+      },
+      1,
+    );
+    expect(heard.lokma).toBeNull();
+    const send = vi.fn(ok);
+    const c = make(day([student('a', { lessons: { SABQI: heard } })]), send);
+    expect(c.entry('a', 'SABQI').form.lokma).toBeNull();
+    c.edit('a', 'SABQI', { mistakes: 1 });
+    await c.save('a');
+    expect(send.mock.calls[0]![0]).not.toHaveProperty('lokma');
+    // Set by the ustad: sent from then on.
+    c.edit('a', 'SABQI', { lokma: 0 });
+    await c.save('a');
+    expect(send.mock.calls[1]![0]).toMatchObject({ lokma: 0 });
+  });
+
+  it('a draft kept before lokma was counted is sent without it', () => {
+    const { lokma: _drop, ...old } = prefill('SABAQ', student('a'));
+    const input = lessonInput(
+      { ...(old as typeof old & { lokma: number | null }), quality: 'GOOD' },
+      {
+        kind: 'SABAQ',
+        studentId: 'a',
+        sectionId: 'sec-1',
+        date: DATE,
+        submissionId: 's',
+        baseVersion: null,
+      },
+    );
+    expect(input).not.toHaveProperty('lokma');
+  });
+
+  it('a different lokma is a different lesson (a conflict over it is not settled silently)', () => {
+    const l = {
+      ...view({
+        studentId: 'a',
+        sectionId: 'sec-1',
+        date: DATE,
+        kind: 'SABAQ',
+        paraFrom: 1,
+        paraTo: 1,
+        quality: 'GOOD',
+        submissionId: 's',
+        baseVersion: null,
+      }),
+      lokma: 3,
+    };
+    expect(sameLesson(formOf(l), l)).toBe(true);
+    expect(sameLesson({ ...formOf(l), lokma: 4 }, l)).toBe(false);
+  });
+});
+
+describe('the tilawat entry (HR-4)', () => {
+  it('an untouched tilawat is never sent; a change is kept and saved by the same Save', async () => {
+    const send = vi.fn(ok);
+    const sendTilawat = vi.fn(tilawatOk);
+    const c = make(day([student('a')]), send, sendTilawat);
+    await c.save('a');
+    expect(sendTilawat).not.toHaveBeenCalled();
+    c.edit('a', 'SABAQ', { quality: 'GOOD' });
+    c.edit('a', 'TILAWAT', { paraFrom: 5, pageFrom: 1, paraTo: 5, pageTo: 10, remark: ' ভালো ' });
+    expect(readHifzDraft(key)?.entries['a:TILAWAT']).toMatchObject({
+      state: 'draft',
+      form: { paraFrom: 5, remark: ' ভালো ' },
+    });
+    expect(c.unsent('a')).toEqual(['SABAQ', 'TILAWAT']);
+    expect(c.unsentCount()).toBe(2);
+    await c.save('a');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sendTilawat.mock.calls[0]![0]).toMatchObject({
+      studentId: 'a',
+      sectionId: 'sec-1',
+      date: DATE,
+      paraFrom: 5,
+      pageTo: 10,
+      remark: 'ভালো',
+      baseVersion: null,
+    });
+    expect(c.entry('a', 'TILAWAT')).toMatchObject({
+      status: { kind: 'idle' },
+      baseVersion: 1,
+      form: { remark: 'ভালো' },
+    });
+    expect(countAllHifzDrafts()).toBe(0);
+  });
+
+  it('opens with the saved tilawat; a kept draft the server holds word for word is settled', () => {
+    const saved = tilawatView({
+      studentId: 'a',
+      sectionId: 'sec-1',
+      date: DATE,
+      paraFrom: 2,
+      pageFrom: null,
+      paraTo: 3,
+      pageTo: null,
+      remark: 'মাশাআল্লাহ',
+      submissionId: 'x',
+      baseVersion: null,
+    });
+    const c = make(day([student('a', { tilawat: saved })]), ok, tilawatOk);
+    expect(c.entry('a', 'TILAWAT')).toMatchObject({
+      touched: true,
+      baseVersion: 1,
+      form: { paraFrom: 2, paraTo: 3, remark: 'মাশাআল্লাহ' },
+    });
+    c.edit('a', 'TILAWAT', { remark: 'মাশাআল্লাহ' });
+    c.destroy();
+    const again = make(day([student('a', { tilawat: saved })]), ok, tilawatOk);
+    expect(again.entry('a', 'TILAWAT').status.kind).toBe('idle');
+    expect(countAllHifzDrafts()).toBe(0);
+  });
+
+  it('a lost connection keeps it and sends the same submission again', async () => {
+    const sendTilawat = vi.fn((_: HifzTilawatInput): Promise<HifzTilawatResponse> =>
+      Promise.reject(new NetworkError()),
+    );
+    const c = make(day([student('a')]), ok, sendTilawat);
+    c.edit('a', 'TILAWAT', { remark: 'অসুস্থ' });
+    await c.save('a');
+    expect(c.entry('a', 'TILAWAT').status.kind).toBe('retrying');
+    expect(readHifzDraft(key)?.entries['a:TILAWAT']?.state).toBe('pending');
+    c.destroy();
+    vi.useFakeTimers();
+    const again = vi.fn(tilawatOk);
+    const c2 = make(day([student('a')]), ok, again);
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+    expect(again.mock.calls[0]![0].submissionId).toBe(sendTilawat.mock.calls[0]![0].submissionId);
+    expect(c2.entry('a', 'TILAWAT').status.kind).toBe('idle');
+  });
+
+  it('a conflict with another remark: keep theirs, or keep mine on their version', async () => {
+    const theirs = (input: HifzTilawatInput) =>
+      tilawatView({ ...input, remark: 'অন্য মন্তব্য' }, 2);
+    const sendTilawat = vi.fn((input: HifzTilawatInput): Promise<HifzTilawatResponse> => {
+      if (input.baseVersion === null) {
+        return Promise.reject(
+          new ApiError(409, 'VERSION_CONFLICT', 'x', undefined, { tilawat: theirs(input) }),
+        );
+      }
+      return Promise.resolve({ today: DATE, tilawat: tilawatView(input, 3), replayed: false });
+    });
+    const c = make(day([student('a')]), ok, sendTilawat);
+    c.edit('a', 'TILAWAT', { remark: 'আমার মন্তব্য' });
+    await c.save('a');
+    const status = c.entry('a', 'TILAWAT').status;
+    expect(status.kind).toBe('conflict');
+    expect(status.kind === 'conflict' && status.theirs?.remark).toBe('অন্য মন্তব্য');
+    await c.keepMine('a', 'TILAWAT');
+    expect(sendTilawat.mock.calls[1]![0]).toMatchObject({ baseVersion: 2, remark: 'আমার মন্তব্য' });
+    expect(c.entry('a', 'TILAWAT')).toMatchObject({ status: { kind: 'idle' }, baseVersion: 3 });
+  });
+
+  it('a half span is not sent', async () => {
+    const sendTilawat = vi.fn(tilawatOk);
+    const c = make(day([student('a')]), ok, sendTilawat);
+    c.edit('a', 'TILAWAT', { paraFrom: 4 });
+    await c.save('a');
+    expect(sendTilawat).not.toHaveBeenCalled();
+    expect(c.entry('a', 'TILAWAT').status).toEqual({ kind: 'error', error: 'INVALID' });
+  });
+
+  it('starts where the last tilawat ended; drops pages without a para; long remarks refused', () => {
+    expect(tilawatStart({ lastTilawat: null })).toEqual({
+      paraFrom: 1,
+      pageFrom: null,
+      paraTo: 1,
+      pageTo: null,
+      remark: '',
+    });
+    expect(
+      tilawatStart({
+        lastTilawat: { date: '2026-11-13', paraFrom: 4, pageFrom: 2, paraTo: 5, pageTo: 7 },
+      }),
+    ).toMatchObject({ paraFrom: 5, pageFrom: 7, paraTo: 5, pageTo: 7 });
+    expect(
+      tilawatInput(
+        { paraFrom: null, pageFrom: 3, paraTo: null, pageTo: 4, remark: '' },
+        { studentId: 'a', sectionId: 's', date: DATE, submissionId: 'x', baseVersion: null },
+      ),
+    ).toMatchObject({ pageFrom: null, pageTo: null, remark: null });
+    expect(
+      tilawatFormProblems({
+        paraFrom: null,
+        pageFrom: null,
+        paraTo: null,
+        pageTo: null,
+        remark: 'ক'.repeat(301),
+      }),
+    ).toEqual(['REMARK_LONG']);
   });
 });

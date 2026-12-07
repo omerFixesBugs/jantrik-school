@@ -3,7 +3,9 @@ import {
   HIFZ_MAX_PAGE,
   HIFZ_PAGES_PER_PARA,
   HIFZ_PARAS,
+  HIFZ_REMARK_MAX,
   hifzSpanProblems,
+  hifzTilawatProblems,
   toAsciiDigits,
   type HifzDayStudent,
   type HifzLessonInput,
@@ -13,6 +15,9 @@ import {
   type HifzParaState,
   type HifzQuality,
   type HifzSpanProblem,
+  type HifzTilawatInput,
+  type HifzTilawatProblem,
+  type HifzTilawatView,
   type IsoDate,
 } from '@jantrik/shared';
 
@@ -26,6 +31,11 @@ export interface LessonForm {
   quality: HifzQuality | null;
   mistakes: number;
   stumbles: number;
+  /**
+   * লোকমা (HR-1): the times the ustad gave the word. null: not recorded (a lesson heard before
+   * lokma was counted, left so until the ustad sets it; never sent, so the server keeps it).
+   */
+  lokma: number | null;
   note: string;
   completesPara: boolean;
 }
@@ -41,6 +51,7 @@ export const formOf = (l: HifzLessonView): LessonForm => ({
   quality: l.quality,
   mistakes: l.mistakes,
   stumbles: l.stumbles,
+  lokma: l.lokma,
   note: l.note ?? '',
   completesPara: l.completesPara,
 });
@@ -54,7 +65,14 @@ export const formOf = (l: HifzLessonView): LessonForm => ({
  */
 export function prefill(kind: HifzLessonKind, student: Pick<HifzDayStudent, 'last'>): LessonForm {
   const last = student.last[kind];
-  const blank = { quality: null, mistakes: 0, stumbles: 0, note: '', completesPara: false };
+  const blank = {
+    quality: null,
+    mistakes: 0,
+    stumbles: 0,
+    lokma: 0,
+    note: '',
+    completesPara: false,
+  };
   if (!last) {
     return kind === 'SABAQ'
       ? { paraFrom: 1, pageFrom: 1, paraTo: 1, pageTo: 1, ...blank }
@@ -118,6 +136,9 @@ export function lessonInput(
     quality: f.quality!,
     mistakes: f.mistakes,
     stumbles: f.stumbles,
+    // Not recorded stays so: left out, the server keeps what it has (HR-3). A draft kept before
+    // lokma was counted has none either.
+    ...(f.lokma === null || f.lokma === undefined ? {} : { lokma: f.lokma }),
     note: f.note.trim() || null,
     completesPara: at.kind === 'SABAQ' && f.completesPara,
   };
@@ -135,6 +156,7 @@ export function sameLesson(f: LessonForm, l: HifzLessonView | null | undefined):
     g.quality === f.quality &&
     g.mistakes === f.mistakes &&
     g.stumbles === f.stumbles &&
+    g.lokma === (f.lokma ?? null) &&
     g.note === f.note.trim() &&
     g.completesPara === f.completesPara
   );
@@ -158,4 +180,89 @@ export function parseCount(raw: string, max = HIFZ_MAX_COUNT, min = 0): number |
   if (!/^\d+$/.test(digits)) return null;
   const n = Number(digits);
   return n >= min && n <= max ? n : null;
+}
+
+// ─────────────────────────── The day's tilawat and remark (HR-4) ───────────────────────────
+
+/** What the ustad sets for a student's tilawat of the day: a span (or none) and a remark. */
+export interface TilawatForm {
+  paraFrom: number | null;
+  pageFrom: number | null;
+  paraTo: number | null;
+  pageTo: number | null;
+  remark: string;
+}
+
+export const blankTilawat = (): TilawatForm => ({
+  paraFrom: null,
+  pageFrom: null,
+  paraTo: null,
+  pageTo: null,
+  remark: '',
+});
+
+export const tilawatFormOf = (t: HifzTilawatView): TilawatForm => ({
+  paraFrom: t.paraFrom,
+  pageFrom: t.pageFrom,
+  paraTo: t.paraTo,
+  pageTo: t.pageTo,
+  remark: t.remark ?? '',
+});
+
+/**
+ * The span a tilawat starts from when the ustad turns it on: where the last one ended (its last
+ * page, as the student goes on from there), else para 1; whole paras when the last had no pages.
+ */
+export function tilawatStart(student: Pick<HifzDayStudent, 'lastTilawat'>): TilawatForm {
+  const last = student.lastTilawat ?? null;
+  if (!last) return { paraFrom: 1, pageFrom: null, paraTo: 1, pageTo: null, remark: '' };
+  return {
+    paraFrom: last.paraTo,
+    pageFrom: last.pageTo,
+    paraTo: last.paraTo,
+    pageTo: last.pageTo,
+    remark: '',
+  };
+}
+
+export type TilawatFormProblem = HifzTilawatProblem | 'REMARK_LONG';
+
+/** What stops the tilawat from being saved (the API checks the same). */
+export function tilawatFormProblems(f: TilawatForm): TilawatFormProblem[] {
+  const out: TilawatFormProblem[] = hifzTilawatProblems(f);
+  if (f.remark.trim().length > HIFZ_REMARK_MAX) out.push('REMARK_LONG');
+  return out;
+}
+
+/** The request for a tilawat form that has no problems. */
+export function tilawatInput(
+  f: TilawatForm,
+  at: {
+    studentId: string;
+    sectionId: string;
+    date: IsoDate;
+    submissionId: string;
+    baseVersion: number | null;
+  },
+): HifzTilawatInput {
+  return {
+    ...at,
+    paraFrom: f.paraFrom,
+    pageFrom: f.paraFrom === null ? null : f.pageFrom,
+    paraTo: f.paraTo,
+    pageTo: f.paraTo === null ? null : f.pageTo,
+    remark: f.remark.trim() || null,
+  };
+}
+
+/** True when the saved tilawat says what the form says. */
+export function sameTilawat(f: TilawatForm, t: HifzTilawatView | null | undefined): boolean {
+  if (!t) return false;
+  return (
+    t.paraFrom === f.paraFrom &&
+    t.pageFrom === f.pageFrom &&
+    t.paraTo === f.paraTo &&
+    t.pageTo === f.pageTo &&
+    (t.remark ?? '') === f.remark.trim()
+  );
 }

@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { HifzLoadError, useSpanText } from './text';
-import { useGuardianHifzOn, useHifzStudent } from './queries';
+import { isGuardianViewOff, useGuardianHifzOn, useHifzStudent } from './queries';
 
 /** The child card's Hifz line: today's sabaq ("আজ সবক: ৭ পারা, পৃষ্ঠা ১২–১৩") and the map's link. */
 export function ChildHifzLine({ childId }: { childId: string }) {
@@ -19,7 +19,9 @@ export function ChildHifzLine({ childId }: { childId: string }) {
   const on = useGuardianHifzOn();
   const q = useHifzStudent(childId, 'guardian', on === true);
   if (!on) return null;
+  // Not their child, or the madrasa does not show Hifz to guardians (HR-10): no line.
   if (q.error instanceof ApiError && q.error.status === 404) return null;
+  if (isGuardianViewOff(q.error)) return null;
   // Only a child in a halaqa, or one with a Hifz record, gets the line.
   if (q.data && !q.data.section && q.data.recent.length === 0 && q.data.summary.memorized === 0)
     return null;

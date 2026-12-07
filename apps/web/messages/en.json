@@ -806,7 +806,8 @@
     "nameArHint": "In Arabic script, e.g. الميزان. Shown beside the name; not used in search.",
     "tracksHifz": "Its {section}s are Hifz halaqas",
     "tracksHifzHint": "In Hifz, each of its {section}s gets sabaq, sabqi and amukhta, written by the {section}’s teachers.",
-    "tabExport": "Data export"
+    "tabExport": "Data export",
+    "tabHifz": "Hifz"
   },
   "staff": {
     "title": "Staff",
