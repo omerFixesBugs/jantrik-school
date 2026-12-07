@@ -40,7 +40,7 @@ function Student() {
       ) : q.isError ? (
         <HifzLoadError onRetry={() => void q.refetch()} />
       ) : (
-        <StudentReport report={q.data} canVoid={isAdmin} />
+        <StudentReport report={q.data} canVoid={isAdmin} monthHref={`/hifz/students/${id}/month`} />
       )}
     </div>
   );

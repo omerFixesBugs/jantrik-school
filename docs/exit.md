@@ -208,6 +208,10 @@ and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact
 `created_xact`) and `voucher_lines`; `WORKING`: `voucher_counters` (without `issued_xact`). The
 default chart's `system_key` and 3b's `source_key` are reviewed identifiers, not secrets.
 
+**Classified with build program item 5** (7 Dec 2026, the Hifz register): `INSTITUTE`:
+`hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and
+`hifz_settings`.
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -497,6 +501,9 @@ owner's rule: **nothing is removed before its period ends.**
   `lesson_evaluation` (the daily lesson marks) is `MONEY_MARKS`, 7 years like every mark.
   Build program item 3 (the books) added `voucher`, `account`, `account_group`, `account_fund`
   and `accounts_settings`, all `MONEY_MARKS` (7 years: books of account, AC-14).
+  Build program item 5 added `hifz_settings` (the guardian view, setup) as not yet listed
+  (HR-11); its `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly
+  shabina) are `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

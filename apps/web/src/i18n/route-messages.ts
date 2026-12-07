@@ -138,6 +138,9 @@ export const ROUTE_MESSAGES = {
     'fees.guardian',
     'hifz.common',
     'hifz.guardian',
+    // The monthly report and its print (build program item 5).
+    'hifz.month',
+    'hifz.print',
     'hifz.report',
     'lessonEval.common',
     'lessonEval.guardian',
@@ -195,6 +198,8 @@ export const ROUTE_MESSAGES = {
   setup: ['appearance', 'calendarSettings', 'instituteExport', 'setup'],
   /** A subject's books for lesson evaluation (build program item 2). */
   setupBooks: ['lessonEval.books', 'lessonEval.common'],
+  /** The madrasa's Hifz settings: the guardian view switch (build program item 5). */
+  setupHifz: ['hifz.settings'],
   /** The new-year wizard and a promotion run (P5). */
   newYear: ['promotion'],
   setupWelcome: ['attendanceSettings', 'dashboard', 'onboarding', 'staff'],
