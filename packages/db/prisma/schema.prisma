@@ -713,6 +713,9 @@ model User {
   hifzSettingsUpdated         HifzSettings[]          @relation("HifzSettingsUpdatedBy")
   // Build program item 7 (docs/plans/board-registration.md).
   boardListsFinalized         BoardRegistrationList[] @relation("BoardListFinalizedBy")
+  // Build program item 9 (docs/plans/class-routine.md).
+  routineVersionsCreated      RoutineVersion[]        @relation("RoutineVersionCreatedBy")
+  routineEntriesTaught        RoutineEntry[]          @relation("RoutineEntryTeacher")
 
   // Madrasa pack 2a (docs/donations.md).
   donationFundsCreated      DonationFund[]     @relation("DonationFundCreatedBy")
@@ -884,6 +887,11 @@ model Tenant {
   boardExamYears       BoardExamYear[]
   boardLists           BoardRegistrationList[]
   boardCandidates      BoardCandidate[]
+  // Build program item 9 (docs/plans/class-routine.md).
+  classRooms           ClassRoom[]
+  routineVersions      RoutineVersion[]
+  routinePeriods       RoutinePeriod[]
+  routineEntries       RoutineEntry[]
 
   // Madrasa pack 2a (docs/donations.md).
   donationFunds           DonationFund[]
@@ -982,6 +990,7 @@ model AcademicYear {
   admissionCycles   AdmissionCycle[]
   promotionRunsFrom PromotionRun[]   @relation("PromotionRunFromYear")
   promotionRunsTo   PromotionRun[]   @relation("PromotionRunToYear")
+  routineVersions   RoutineVersion[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1003,8 +1012,9 @@ model Shift {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  sections Section[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sections       Section[]
+  routinePeriods RoutinePeriod[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, nameEn])
@@ -1204,6 +1214,7 @@ model Subject {
   examSubjects       ExamSubject[]
   books              SubjectBook[]
   lessonEvaluations  LessonEvaluation[]
+  routineEntries     RoutineEntry[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a section's class.
@@ -1250,6 +1261,7 @@ model Section {
   hifzTilawatRecords   HifzTilawatRecord[]
   hifzShabinaWeeks     HifzShabinaWeek[]
   lessonEvaluations    LessonEvaluation[]
+  routineEntries       RoutineEntry[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -5732,4 +5744,127 @@ model BoardCandidate {
   @@unique([tenantId, examYearId, registrationNo], map: "board_candidates_one_registration_no", where: raw("registration_no IS NOT NULL"))
   @@index([tenantId, studentId, createdAt])
   @@map("board_candidates")
+}
+
+// ───────────────────────────── The class routine (build program item 9) ─────────────────────────────
+// docs/plans/class-routine.md (RT-1 to RT-15). Module CORE. A version is the institute's timetable
+// from a date; its bell (periods) and its cells belong to it.
+
+enum RoutinePeriodKind {
+  CLASS
+  BREAK
+
+  @@map("routine_period_kind")
+}
+
+/// A classroom for the routine (RT-7): not the exam seating plan (`exam_rooms`), not a boarding
+/// room. Deactivated instead of deleted once a cell uses it (the key refuses the delete).
+model ClassRoom {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  capacity  Int?
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries RoutineEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("class_rooms")
+}
+
+/// The institute's routine for an academic year from `valid_from` until the day before the next
+/// version's date, or the year's end (RT-2). Its date never changes.
+model RoutineVersion {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  validFrom      DateTime @map("valid_from") @db.Date
+  note           String?
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicYear AcademicYear    @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy    User?           @relation("RoutineVersionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  periods      RoutinePeriod[]
+  entries      RoutineEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, academicYearId, validFrom])
+  @@map("routine_versions")
+}
+
+/// A period of a version's bell (RT-3): wall-clock times in the institute's zone, CLASS or BREAK,
+/// for one shift's sections or (no shift) every section. No two periods of a version overlap (the
+/// constraint trigger `routine_periods_no_overlap`), so one time is one period institute-wide.
+model RoutinePeriod {
+  id        String            @id @default(uuid(7)) @db.Uuid
+  tenantId  String            @map("tenant_id") @db.Uuid
+  versionId String            @map("version_id") @db.Uuid
+  kind      RoutinePeriodKind
+  label     String?
+  shiftId   String?           @map("shift_id") @db.Uuid
+  startTime DateTime          @map("start_time") @db.Time(0)
+  endTime   DateTime          @map("end_time") @db.Time(0)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version RoutineVersion @relation(fields: [tenantId, versionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  shift   Shift?         @relation(fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  entries RoutineEntry[]
+
+  @@unique([tenantId, id])
+  /// The cells' key: a cell's period is of the cell's own version.
+  @@unique([tenantId, versionId, id])
+  @@index([tenantId, versionId, startTime])
+  @@index([tenantId, shiftId])
+  @@map("routine_periods")
+}
+
+/// One cell of the routine (RT-5): a section's class period on a working day, with a subject (or
+/// kitab) and/or a note, at most one teacher and one room. The three unique keys are the conflict
+/// checks (RT-8): a section, a teacher and a room each in one place per period and day.
+model RoutineEntry {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  versionId    String   @map("version_id") @db.Uuid
+  periodId     String   @map("period_id") @db.Uuid
+  sectionId    String   @map("section_id") @db.Uuid
+  classLevelId String   @map("class_level_id") @db.Uuid
+  /// ISO weekday: 1 = Monday … 7 = Sunday.
+  weekday      Int      @db.SmallInt
+  subjectId    String?  @map("subject_id") @db.Uuid
+  /// Global users table: the service checks for an ACTIVE staff membership here before writing.
+  teacherId    String?  @map("teacher_id") @db.Uuid
+  roomId       String?  @map("room_id") @db.Uuid
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version RoutineVersion @relation(fields: [tenantId, versionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  period  RoutinePeriod  @relation(fields: [tenantId, versionId, periodId], references: [tenantId, versionId, id], onDelete: Restrict, onUpdate: Restrict)
+  // The section and the subject joined by the class: the subject is of the section's class.
+  section Section        @relation(fields: [tenantId, sectionId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  subject Subject?       @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  teacher User?          @relation("RoutineEntryTeacher", fields: [teacherId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  room    ClassRoom?     @relation(fields: [tenantId, roomId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, periodId, weekday, sectionId], map: "routine_entries_section_slot")
+  @@unique([tenantId, periodId, weekday, teacherId], map: "routine_entries_teacher_slot")
+  @@unique([tenantId, periodId, weekday, roomId], map: "routine_entries_room_slot")
+  @@index([tenantId, versionId, sectionId])
+  @@index([tenantId, sectionId])
+  @@index([tenantId, teacherId])
+  @@index([tenantId, roomId])
+  @@index([tenantId, subjectId])
+  @@map("routine_entries")
 }
