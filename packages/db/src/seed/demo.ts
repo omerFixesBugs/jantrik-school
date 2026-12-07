@@ -847,7 +847,7 @@ async function seedTenantData(
   }
   if (def.routine) {
     const r = await def.routine(tx, ctx);
-    notes.push(`a class routine: ${r.periods} periods, ${r.rooms} rooms and ${r.cells} cells`);
+    notes.push(`a class routine (periods: ${r.periods}, rooms: ${r.rooms}, cells: ${r.cells})`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
