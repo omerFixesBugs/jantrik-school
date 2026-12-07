@@ -80,3 +80,5 @@ export * from './exits.js';
 export * from './exits-schema.js';
 export * from './board-registration.js';
 export * from './board-registration-schema.js';
+export * from './routine.js';
+export * from './routine-schema.js';
