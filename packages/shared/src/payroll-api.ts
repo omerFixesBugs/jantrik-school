@@ -11,6 +11,7 @@ import { bdPhoneSchema } from './phone-schema.js';
 import {
   MAX_PAYROLL_LINE_PAISA,
   normalizePayoutReference,
+  PAYROLL_PAY_MANY_MAX,
   PAYROLL_PAY_MANY_METHODS,
   PAYROLL_REPAYMENT_METHODS,
   PAYROLL_CALCS,
@@ -255,7 +256,7 @@ export const payManySchema = z
     payslips: z
       .array(z.object({ payslipId: uuidSchema, amountPaisa: moneySchema }))
       .min(1)
-      .max(1_000)
+      .max(PAYROLL_PAY_MANY_MAX)
       .refine((xs) => new Set(xs.map((x) => x.payslipId)).size === xs.length, {
         message: 'Each payslip once',
       }),
