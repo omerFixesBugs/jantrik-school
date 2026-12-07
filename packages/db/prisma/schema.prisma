@@ -65,6 +65,9 @@ enum ModuleKey {
   ACCOUNTS
   /// Staff salaries (build program item 4, docs/payroll.md): free until the S3 billing change (PY-1).
   PAYROLL
+  /// Homework and the class diary (build program item 10b, docs/diary.md): free until the S3
+  /// billing change (HW-1).
+  DIARY
 
   @@map("module_key")
 }

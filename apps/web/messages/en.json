@@ -1328,7 +1328,8 @@
       "BOARDING": "Boarding and food",
       "LESSON_EVAL": "Lesson evaluation",
       "ACCOUNTS": "Accounts",
-      "PAYROLL": "Payroll"
+      "PAYROLL": "Payroll",
+      "DIARY": "Diary"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",
