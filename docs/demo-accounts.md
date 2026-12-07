@@ -243,6 +243,16 @@ the first Urdu book by the Urdu teacher; today is left to mark. Sign in as eithe
 মূল্যায়ন (the Urdu teacher picks a book); as Abdullah's father (`01831000101`, OTP) the child's card
 shows this month's marks. Only `apps/web/e2e/lesson-eval.spec.ts` signs in as these two.
 
+**Board registration (build program item 7, [plans/board-registration.md](plans/board-registration.md)):**
+under EXAMS (after a reseed), পরীক্ষা → বোর্ড নিবন্ধন has বেফাকুল মাদারিসিল আরাবিয়া বাংলাদেশ (names in
+Bangla, English and Arabic, its address) with six marhalas, each linked to the jamaat that usually
+sits it: তাকমীল (দাওরায়ে হাদীস), ফযীলত (মেশকাত), সানাবিয়া উলইয়া (শরহে বেকায়া), মুতাওয়াসসিতা
+(হেদায়াতুন্নাহু), ইবতিদাইয়্যাহ (পঞ্চম শ্রেণি) and হিফযুল কুরআন (হিফয জামাত). No Ilhaq number and no
+exam year: add them (the year dialog proposes 1448 / 2027), then a list's markaz and fees, and
+register হেদায়াতুন্নাহু ক's two students under মুতাওয়াসসিতা. The names and classes are to verify
+with a Qawmi madrasa. `apps/web/e2e/board-registration.spec.ts` signs in as the owner (password),
+does exactly that, and on a retry first removes its years, its extra marhala and the number.
+
 ## The Aliya madrasa (Aliya madrasa support, sign in as `01341000001`)
 
 `aliya-madrasa`, দারুল হুদা আলিয়া মাদ্রাসা (a made-up name), comes from the ALIYA template

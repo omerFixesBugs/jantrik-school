@@ -718,6 +718,69 @@
   .hifz-sheet .hs-small {
     font-size: 6pt;
   }
+  /* Board registration's prints (components/exam-boards/print-screen.tsx, build program item 7):
+     the registration forms one A4 portrait page each, the candidate list on A4 landscape, in the
+     flow with the receipt's isolation. Rows are not split across pages; the list's head repeats.
+     (verify against a real Befaq form) */
+  @page board-a4-p {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  @page board-a4-l {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  body:has(.board-print.print-area) :not(:has(.board-print)):not(.board-print):not(.board-print *) {
+    display: none !important;
+  }
+  body:has(.board-print.print-area) :has(.board-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.board-print.print-area) .board-print.print-area {
+    position: static;
+    display: block;
+  }
+  .board-print.board-forms {
+    page: board-a4-p;
+    font-size: 10.5pt;
+  }
+  .board-print.board-list {
+    page: board-a4-l;
+    font-size: 9pt;
+  }
+  /* The list's table at the list's 9pt: its text-sm is for the screen. */
+  .board-print.board-list table {
+    font-size: inherit;
+  }
+  .board-forms .board-page {
+    display: flex;
+    min-height: 270mm;
+    break-after: page;
+  }
+  .board-forms .board-page:last-child {
+    break-after: auto;
+  }
+  .board-print th,
+  .board-print td {
+    border-color: #555 !important;
+  }
+  .board-print thead {
+    display: table-header-group;
+  }
+  .board-print tr,
+  .board-print .board-keep {
+    break-inside: avoid;
+  }
   /* Fee receipts (components/fees/receipt.tsx) print on their own page size: named pages leave
      the A4 landscape register above as it is. Thermal printers may ignore the height; the
      receipt fits 80 mm by width alone. */

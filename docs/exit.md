@@ -234,6 +234,12 @@ months a donation paid), `donation_receipt_books`, `donation_book_issues` and
 book); `WORKING`: `donation_chanda_requests` (what a request id did: an end, an issue or a return,
 so a retry is answered and never applied again; DC-23). No new column on an existing table.
 
+**Classified with build program item 7** (7 Dec 2026, board registration): `INSTITUTE`:
+`exam_boards` (with the madrasa's Ilhaq number; the logo is a stored file), `exam_board_marhalas`,
+`board_exam_years`, `board_registration_lists` (the markaz and the board's fees, information only)
+and `board_candidates` (the form's copy of the names, the serial, the board's registration
+number).
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -536,6 +542,9 @@ owner's rule: **nothing is removed before its period ends.**
   Build program item 6 (monthly chanda) added `donation_collector`, `donor_pledge`,
   `donation_receipt_book` and `donation_book_leaf`, all `MONEY_MARKS` (a chanda donation's
   months and leaf are in the donation's own audit row).
+  Build program item 7 added five as not yet listed (BR-13): `exam_board`, `exam_board_marhala`,
+  `board_exam_year`, `board_registration_list` and `board_candidate` (board registration: setup
+  and the board's paperwork; the board's fees are information, not money, so not `MONEY_MARKS`).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during
