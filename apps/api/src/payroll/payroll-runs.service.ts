@@ -929,6 +929,12 @@ export class PayrollRunsService {
 
   // ─────────────────────────── Approval and voids ───────────────────────────
 
+  /** The institute's approval lock: approvals, and payslip voids, one at a time (PB-35, PB-76). */
+  private async lockApprovals(): Promise<void> {
+    await this.db.tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended('payroll-approve:' || app_current_tenant_id()::text, 0))`;
+  }
+
   /**
    * Approve (PY-4, PY-16, PY-17, PB-35): one approval at a time in the institute; the run locked,
    * still a draft, the approver allowed; the draft computed again from today's inputs (a month or
@@ -940,8 +946,7 @@ export class PayrollRunsService {
    */
   async approve(id: string, previewToken: string): Promise<PayrollRunView> {
     // A second approval waits here, then computes its draft from the first one's payslips.
-    await this.db.tx.$executeRaw`
-      SELECT pg_advisory_xact_lock(hashtextextended('payroll-approve:' || app_current_tenant_id()::text, 0))`;
+    await this.lockApprovals();
     const run = await this.draftRun(id);
     const settings = await this.access.settings();
     if (!(await this.access.mayApprove(settings))) {
@@ -1010,6 +1015,9 @@ export class PayrollRunsService {
   async voidPayslip(id: string, reason: string): Promise<PayrollPayslipView> {
     if (!(await this.access.isOwner()))
       throw apiError(403, 'OWNER_ONLY', 'Only the owner voids a payslip');
+    // One at a time with approvals (review round 2 of #82, PB-76): an approval in flight could pay
+    // arrears for the month being voided (its check below would not see them yet).
+    await this.lockApprovals();
     const rows = await this.db.tx.$queryRaw<{ id: string }[]>`
       SELECT id::text FROM public.payroll_payslips WHERE id = ${id}::uuid FOR UPDATE`;
     if (rows.length !== 1) throw new NotFoundException('Payslip not found');
