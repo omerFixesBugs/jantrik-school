@@ -91,13 +91,15 @@ describe('bazarChangeProblem (BZ-2, BZ-9, BZ-10)', () => {
   });
 
   it('an accountant: their own entry, only on the day they recorded it', () => {
-    expect(bazarChangeProblem({ entry, today: '2026-12-05', me: 'acc', manages: false })).toBeNull();
     expect(
-      bazarChangeProblem({ entry, today: '2026-12-06', me: 'acc', manages: false }),
-    ).toBe('ENTRY_CLOSED');
-    expect(
-      bazarChangeProblem({ entry, today: '2026-12-05', me: 'other', manages: false }),
-    ).toBe('NOT_OWN_ENTRY');
+      bazarChangeProblem({ entry, today: '2026-12-05', me: 'acc', manages: false }),
+    ).toBeNull();
+    expect(bazarChangeProblem({ entry, today: '2026-12-06', me: 'acc', manages: false })).toBe(
+      'ENTRY_CLOSED',
+    );
+    expect(bazarChangeProblem({ entry, today: '2026-12-05', me: 'other', manages: false })).toBe(
+      'NOT_OWN_ENTRY',
+    );
     // Back-dated by them today: still theirs to change today.
     expect(
       bazarChangeProblem({
@@ -111,9 +113,9 @@ describe('bazarChangeProblem (BZ-2, BZ-9, BZ-10)', () => {
 
   it('a voided entry is never changed again, by anyone', () => {
     const voided = { ...entry, status: 'VOID' as const };
-    expect(bazarChangeProblem({ entry: voided, today: '2026-12-05', me: 'acc', manages: false })).toBe(
-      'ALREADY_VOID',
-    );
+    expect(
+      bazarChangeProblem({ entry: voided, today: '2026-12-05', me: 'acc', manages: false }),
+    ).toBe('ALREADY_VOID');
     expect(bazarChangeProblem({ entry: voided, today: '2026-12-05', me: 'x', manages: true })).toBe(
       'ALREADY_VOID',
     );
@@ -138,7 +140,9 @@ describe('the month’s totals (hand-computed)', () => {
     expect(t.count).toBe(5);
     expect(t.voidCount).toBe(1);
     expect(t.byCategory.map((c) => c.category)).toEqual([...BAZAR_CATEGORIES]);
-    expect(Object.fromEntries(t.byCategory.map((c) => [c.category, [c.totalPaisa, c.count]]))).toEqual({
+    expect(
+      Object.fromEntries(t.byCategory.map((c) => [c.category, [c.totalPaisa, c.count]])),
+    ).toEqual({
       BAZAR: [450_325, 2],
       FUEL: [120_050, 1],
       STAFF: [50_000, 1],
@@ -243,23 +247,31 @@ describe('the request schemas', () => {
   });
 
   it('a reference is normalised, refused for cash, and a typed one must be well formed', () => {
-    const bkash = createBazarEntrySchema.parse({ ...valid, method: 'BKASH', reference: ' 9ab ১২৩x ' });
+    const bkash = createBazarEntrySchema.parse({
+      ...valid,
+      method: 'BKASH',
+      reference: ' 9ab ১২৩x ',
+    });
     expect(bkash.reference).toBe('9AB123X');
     expect(createBazarEntrySchema.safeParse({ ...valid, reference: 'ABC123' }).success).toBe(false);
     expect(
       createBazarEntrySchema.safeParse({ ...valid, method: 'BANK', reference: 'a' }).success,
     ).toBe(false);
-    expect(createBazarEntrySchema.parse({ ...valid, method: 'BANK', reference: '' }).reference).toBe(
-      null,
-    );
+    expect(
+      createBazarEntrySchema.parse({ ...valid, method: 'BANK', reference: '' }).reference,
+    ).toBe(null);
   });
 
   it('refuses hidden characters, empty items, a bad date and unknown categories', () => {
     expect(createBazarEntrySchema.safeParse({ ...valid, items: 'চাল‮' }).success).toBe(false);
     expect(createBazarEntrySchema.safeParse({ ...valid, items: '   ' }).success).toBe(false);
-    expect(createBazarEntrySchema.safeParse({ ...valid, spentOn: '2026-02-30' }).success).toBe(false);
+    expect(createBazarEntrySchema.safeParse({ ...valid, spentOn: '2026-02-30' }).success).toBe(
+      false,
+    );
     expect(createBazarEntrySchema.safeParse({ ...valid, category: 'RICE' }).success).toBe(false);
-    expect(createBazarEntrySchema.safeParse({ ...valid, items: 'x'.repeat(501) }).success).toBe(false);
+    expect(createBazarEntrySchema.safeParse({ ...valid, items: 'x'.repeat(501) }).success).toBe(
+      false,
+    );
   });
 
   it('a void needs a reason of 3–500 characters', () => {

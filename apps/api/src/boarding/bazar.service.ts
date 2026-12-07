@@ -213,8 +213,36 @@ export class BazarService {
     const name = (p: { name: string; nameBn: string | null }) =>
       bn ? p.nameBn || p.name : p.name || p.nameBn || '';
     const header = bn
-      ? ['তারিখ', 'খাত', 'কী কেনা হলো', 'টাকা', 'মাধ্যম', 'রেফারেন্স', 'কে কিনলেন', 'দোকান', 'নোট', 'মেমোর ছবি', 'অবস্থা', 'বাতিলের কারণ', 'লিখেছেন']
-      : ['Date', 'Category', 'Items', 'Amount', 'Method', 'Reference', 'Bought by', 'Shop', 'Note', 'Memo photos', 'Status', 'Void reason', 'Recorded by'];
+      ? [
+          'তারিখ',
+          'খাত',
+          'কী কেনা হলো',
+          'টাকা',
+          'মাধ্যম',
+          'রেফারেন্স',
+          'কে কিনলেন',
+          'দোকান',
+          'নোট',
+          'মেমোর ছবি',
+          'অবস্থা',
+          'বাতিলের কারণ',
+          'লিখেছেন',
+        ]
+      : [
+          'Date',
+          'Category',
+          'Items',
+          'Amount',
+          'Method',
+          'Reference',
+          'Bought by',
+          'Shop',
+          'Note',
+          'Memo photos',
+          'Status',
+          'Void reason',
+          'Recorded by',
+        ];
     const rows = view.entries.map((e) => [
       e.spentOn,
       categories[e.category],
@@ -244,7 +272,10 @@ export class BazarService {
         [bn ? 'খাত' : 'Category', bn ? 'টাকা' : 'Amount', bn ? 'এন্ট্রি' : 'Entries'],
         ...view.totals.byCategory.map((c) => [categories[c.category], taka(c.totalPaisa), c.count]),
         [bn ? 'মোট' : 'Total', taka(view.totals.totalPaisa), view.totals.count],
-        [bn ? 'বাতিল এন্ট্রি (মোটে নেই)' : 'Voided entries (not in the total)', view.totals.voidCount],
+        [
+          bn ? 'বাতিল এন্ট্রি (মোটে নেই)' : 'Voided entries (not in the total)',
+          view.totals.voidCount,
+        ],
       ]),
     };
   }
@@ -610,7 +641,8 @@ export class BazarService {
     entryId: string,
     requestId: string,
   ): Promise<
-    { replay: BazarEntryView; row?: never; caller?: never } | { replay: null; row: EntryRow; caller: Caller }
+    | { replay: BazarEntryView; row?: never; caller?: never }
+    | { replay: null; row: EntryRow; caller: Caller }
   > {
     await this.lockRequest('photo', requestId);
     const c = await this.caller();

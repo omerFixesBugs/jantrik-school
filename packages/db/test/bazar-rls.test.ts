@@ -57,9 +57,9 @@ describe('bazar ledger RLS', () => {
     ...over,
   });
   const addEntry = (k: Kitchen, over: Partial<Prisma.BazarEntryUncheckedCreateInput> = {}) =>
-    inTenant(k, (tx) => tx.bazarEntry.create({ data: entryData(k, over), select: { id: true } })).then(
-      (e) => e.id,
-    );
+    inTenant(k, (tx) =>
+      tx.bazarEntry.create({ data: entryData(k, over), select: { id: true } }),
+    ).then((e) => e.id);
 
   const memo = (
     tx: TenantTx,
@@ -133,12 +133,14 @@ describe('bazar ledger RLS', () => {
     await inTenant(b, async (tx) => {
       expect(await tx.bazarEntry.findMany({ where: { id } })).toEqual([]);
       expect(await tx.bazarEntryPhoto.findMany({ where: { id: photo.id } })).toEqual([]);
-      expect(await tx.$executeRaw`UPDATE bazar_entries SET status = 'VOID' WHERE id = ${id}::uuid`).toBe(0);
+      expect(
+        await tx.$executeRaw`UPDATE bazar_entries SET status = 'VOID' WHERE id = ${id}::uuid`,
+      ).toBe(0);
     });
     // A's institute written while in B: refused by the policy.
-    await expect(
-      inTenant(b, (tx) => tx.bazarEntry.create({ data: entryData(a) })),
-    ).rejects.toThrow(RLS);
+    await expect(inTenant(b, (tx) => tx.bazarEntry.create({ data: entryData(a) }))).rejects.toThrow(
+      RLS,
+    );
     // B's own photo naming A's entry, or A's file: the composite keys find nothing.
     const entryB = await addEntry(b);
     await expect(
@@ -161,9 +163,17 @@ describe('bazar ledger RLS', () => {
       inTenant(a, (tx) => tx.$executeRaw`DELETE FROM bazar_entries WHERE id = ${id}::uuid`),
     ).rejects.toThrow(DENIED);
     await expect(
-      inTenant(a, (tx) => tx.$executeRaw`DELETE FROM bazar_entry_photos WHERE id = ${photo.id}::uuid`),
+      inTenant(
+        a,
+        (tx) => tx.$executeRaw`DELETE FROM bazar_entry_photos WHERE id = ${photo.id}::uuid`,
+      ),
     ).rejects.toThrow(DENIED);
-    for (const set of ['amount_paisa = 1', "items = 'x'", "spent_on = '2000-01-01'", 'buyer_user_id = NULL']) {
+    for (const set of [
+      'amount_paisa = 1',
+      "items = 'x'",
+      "spent_on = '2000-01-01'",
+      'buyer_user_id = NULL',
+    ]) {
       await expect(
         inTenant(a, (tx) =>
           tx.$executeRawUnsafe(`UPDATE bazar_entries SET ${set} WHERE id = $1::uuid`, id),
@@ -171,7 +181,11 @@ describe('bazar ledger RLS', () => {
       ).rejects.toThrow(DENIED);
     }
     await expect(
-      inTenant(a, (tx) => tx.$executeRaw`UPDATE bazar_entry_photos SET position = 2 WHERE id = ${photo.id}::uuid`),
+      inTenant(
+        a,
+        (tx) =>
+          tx.$executeRaw`UPDATE bazar_entry_photos SET position = 2 WHERE id = ${photo.id}::uuid`,
+      ),
     ).rejects.toThrow(DENIED);
     // A file a photo holds cannot be deleted (the key restricts it).
     await expect(
@@ -201,9 +215,7 @@ describe('bazar ledger RLS', () => {
     await expect(addEntry(a, { buyerUserId: a.userId })).rejects.toThrow(
       CHECK('bazar_entries_one_buyer'),
     );
-    await expect(
-      addEntry(a, { method: 'NAGAD', reference: 'TRX-12345' }),
-    ).resolves.toBeTruthy();
+    await expect(addEntry(a, { method: 'NAGAD', reference: 'TRX-12345' })).resolves.toBeTruthy();
   });
 
   it('one request id once per institute (idempotency), and two institutes may share one', async () => {
@@ -236,7 +248,10 @@ describe('bazar ledger RLS', () => {
     const id = await addEntry(a);
     // Half a void: the CHECK.
     await expect(
-      inTenant(a, (tx) => tx.$executeRaw`UPDATE bazar_entries SET status = 'VOID' WHERE id = ${id}::uuid`),
+      inTenant(
+        a,
+        (tx) => tx.$executeRaw`UPDATE bazar_entries SET status = 'VOID' WHERE id = ${id}::uuid`,
+      ),
     ).rejects.toThrow(CHECK('bazar_entries_void'));
     await expect(inTenant(a, (tx) => voidEntry(tx, a, id, 'না'))).rejects.toThrow(
       CHECK('bazar_entries_void'),
@@ -265,7 +280,11 @@ describe('bazar ledger RLS', () => {
       ),
     ).rejects.toThrow(/BAZAR_ENTRY_VOID_ONLY/);
     await expect(
-      withTenant(owner, a.tenantId, (tx) => tx.$executeRaw`UPDATE bazar_entries SET items = 'x' WHERE id = ${live}::uuid`),
+      withTenant(
+        owner,
+        a.tenantId,
+        (tx) => tx.$executeRaw`UPDATE bazar_entries SET items = 'x' WHERE id = ${live}::uuid`,
+      ),
     ).rejects.toThrow(/BAZAR_ENTRY_VOID_ONLY/);
   });
 
@@ -339,7 +358,9 @@ describe('bazar ledger RLS', () => {
       ]);
       expect(results[0]!.status).toBe('fulfilled');
       expect(results[1]!.status).toBe('rejected');
-      expect(String((results[1] as PromiseRejectedResult).reason)).toMatch(/BAZAR_PHOTO_ENTRY_VOID/);
+      expect(String((results[1] as PromiseRejectedResult).reason)).toMatch(
+        /BAZAR_PHOTO_ENTRY_VOID/,
+      );
     } finally {
       await second.$disconnect();
     }

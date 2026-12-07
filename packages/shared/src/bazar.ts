@@ -126,7 +126,11 @@ export function bazarMonthDays(month: string, entries: readonly BazarAmount[]): 
   const out: BazarDayTotal[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const live = entries.filter((e) => e.spentOn === d && e.status === 'ACTIVE');
-    out.push({ date: d, totalPaisa: live.reduce((n, e) => n + e.amountPaisa, 0), count: live.length });
+    out.push({
+      date: d,
+      totalPaisa: live.reduce((n, e) => n + e.amountPaisa, 0),
+      count: live.length,
+    });
   }
   return out;
 }

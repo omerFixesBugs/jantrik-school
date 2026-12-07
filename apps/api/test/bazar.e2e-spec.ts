@@ -134,13 +134,18 @@ describe('bazar ledger', () => {
       await them.get(`/boarding/bazar/entries/${mine.id}`).expect(404);
       await them.post(`/boarding/bazar/entries/${mine.id}/void`, { reason: 'অন্যের' }).expect(404);
       await upload(other.tokens.admin, mine.id, await jpeg()).expect(404);
-      await them.get(`/boarding/bazar/entries/${mine.id}/photos/${photo.photos[0]!.id}`).expect(404);
+      await them
+        .get(`/boarding/bazar/entries/${mine.id}/photos/${photo.photos[0]!.id}`)
+        .expect(404);
       const day = (await them.get(`/boarding/bazar/day?date=${s.today}`).expect(200))
         .body as BazarDayView;
       expect(day.entries).toEqual([]);
       // Its staff are not buyers here.
       await admin
-        .post('/boarding/bazar/entries', entry({ buyerName: null, buyerUserId: other.userIds.admin }))
+        .post(
+          '/boarding/bazar/entries',
+          entry({ buyerName: null, buyerUserId: other.userIds.admin }),
+        )
         .expect(422)
         .expect((r) => expect(r.body.code).toBe('BUYER_NOT_STAFF'));
     });
@@ -298,7 +303,8 @@ describe('bazar ledger', () => {
 
   describe('voiding (BZ-9)', () => {
     it('an admin voids with a reason: kept, marked, out of the totals, audited, once', async () => {
-      const date = addDays(s.today, -1) >= `${s.today.slice(0, 7)}-01` ? addDays(s.today, -1) : s.today;
+      const date =
+        addDays(s.today, -1) >= `${s.today.slice(0, 7)}-01` ? addDays(s.today, -1) : s.today;
       const before = (await admin.get(`/boarding/bazar/day?date=${date}`).expect(200))
         .body as BazarDayView;
       const e = await record(admin, { spentOn: date, amountPaisa: 99_999 });
@@ -336,7 +342,9 @@ describe('bazar ledger', () => {
       for (const reason of ['', 'না', 'x'.repeat(501), 'ভুল‏', undefined]) {
         await admin.post(`/boarding/bazar/entries/${e.id}/void`, { reason }).expect(400);
       }
-      await admin.post(`/boarding/bazar/entries/${randomUUID()}/void`, { reason: 'নেই' }).expect(404);
+      await admin
+        .post(`/boarding/bazar/entries/${randomUUID()}/void`, { reason: 'নেই' })
+        .expect(404);
     });
 
     it('an accountant voids only their own entry, only on the day they recorded it', async () => {
@@ -421,7 +429,9 @@ describe('bazar ledger', () => {
       }
       // Another entry's id with this photo: 404.
       const other = await record(admin);
-      await admin.get(`/boarding/bazar/entries/${other.id}/photos/${view.photos[0]!.id}`).expect(404);
+      await admin
+        .get(`/boarding/bazar/entries/${other.id}/photos/${view.photos[0]!.id}`)
+        .expect(404);
 
       const logs = await audit(e.id);
       expect(logs.at(-1)).toMatchObject({
@@ -461,10 +471,15 @@ describe('bazar ledger', () => {
 
     it('hostile or misplaced uploads are refused and store nothing', async () => {
       const files = () =>
-        withTenant(h.prisma, s.tenantId, (tx) => tx.storedFile.count({ where: { kind: 'BAZAR_MEMO' } }));
+        withTenant(h.prisma, s.tenantId, (tx) =>
+          tx.storedFile.count({ where: { kind: 'BAZAR_MEMO' } }),
+        );
       const e = await record(admin);
       const before = await files();
-      const tooBig = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(6 * 1024 * 1024)]);
+      const tooBig = Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff]),
+        Buffer.alloc(6 * 1024 * 1024),
+      ]);
       await upload(s.tokens.admin, e.id, tooBig).expect(413);
       await upload(s.tokens.admin, e.id, Buffer.from('not an image at all'))
         .expect(422)
@@ -480,7 +495,9 @@ describe('bazar ledger', () => {
         .attach('file', await jpeg(), { filename: 'memo.jpg', contentType: 'image/jpeg' })
         .expect(400);
       await upload(s.tokens.admin, randomUUID(), await jpeg()).expect(404);
-      await admin.post(`/boarding/bazar/entries/${e.id}/void`, { reason: 'ভুল এন্ট্রি' }).expect(200);
+      await admin
+        .post(`/boarding/bazar/entries/${e.id}/void`, { reason: 'ভুল এন্ট্রি' })
+        .expect(200);
       await upload(s.tokens.admin, e.id, await jpeg())
         .expect(409)
         .expect((r) => expect(r.body.code).toBe('ALREADY_VOID'));
