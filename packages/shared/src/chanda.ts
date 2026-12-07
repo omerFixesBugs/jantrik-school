@@ -1,0 +1,277 @@
+/**
+ * Monthly chanda (build program item 6, docs/donations.md → Monthly chanda): regular donors'
+ * pledges, their dues, and how a payment is spread over the months. Rules shared by the API, the
+ * web app, the seed and the tests. Months are Asia/Dhaka calendar months as `YYYY-MM` (the
+ * database stores the 1st). Money is integer paisa. The database holds the same rules itself
+ * (migration 20261207400000_donor_chanda: `donor_pledge_month_amount`, the allocation and term
+ * triggers); these functions mirror them for screens and tests.
+ */
+import type { IsoDate } from './dates.js';
+import { toAsciiDigits } from './digits.js';
+import { addMonths } from './format.js';
+
+/** A calendar month, `YYYY-MM`. */
+export type Month = string;
+
+/** How far ahead a payment may run (DC-9): this month and 12 more. */
+export const ADVANCE_MONTHS = 12;
+/** A pledge's first month: at most this many months before or after the current month (DC-6). */
+export const PLEDGE_FIRST_MONTH_SPAN = 12;
+/** A donor-wise report covers at most 12 months (DC-17). */
+export const REPORT_MAX_MONTHS = 12;
+/** A paper receipt book holds at most 1 000 leaves (DC-12). */
+export const BOOK_MAX_LEAVES = 1_000;
+/** Receipts printed together at most (DC-16). */
+export const BATCH_MAX_RECEIPTS = 200;
+
+/** One version of a pledge from a month on: an amount, or paused (`null`). */
+export interface PledgeTermInput {
+  version: number;
+  fromMonth: Month;
+  amountPaisa: number | null;
+}
+
+/** What the month rules need of a pledge. */
+export interface PledgeShape {
+  firstMonth: Month;
+  /** The last month it asks for; `null`: open-ended. */
+  lastMonth: Month | null;
+  terms: readonly PledgeTermInput[];
+}
+
+/** What was paid towards each month (live donations only), in paisa. */
+export type MonthPaid = ReadonlyMap<Month, number>;
+
+// ─────────────────────────── Months ───────────────────────────
+
+/** The month of a date. */
+export const monthOfDate = (date: IsoDate): Month => date.slice(0, 7);
+
+/** The 1st of a month (as the database stores it). */
+export const monthStartDate = (month: Month): IsoDate => `${month}-01`;
+
+/** Months from `a` to `b` (negative when `b` is before `a`). */
+export function monthsBetween(a: Month, b: Month): number {
+  const [ay, am] = a.split('-').map(Number) as [number, number];
+  const [by, bm] = b.split('-').map(Number) as [number, number];
+  return (by - ay) * 12 + (bm - am);
+}
+
+/** Every month from `from` to `to`, both included (none when `to` is before `from`). */
+export function monthRange(from: Month, to: Month): Month[] {
+  const n = monthsBetween(from, to);
+  return n < 0 ? [] : Array.from({ length: n + 1 }, (_, i) => addMonths(from, i));
+}
+
+/** Months in a report period, both ends included (DC-17: at most REPORT_MAX_MONTHS). */
+export const reportRangeMonths = (from: Month, to: Month): number => monthsBetween(from, to) + 1;
+
+/**
+ * The first month the pledge form proposes (DC-5): the month the pledge is made, so a pledge made
+ * mid-month counts that month. The office may choose another (firstMonthBounds).
+ */
+export const defaultFirstMonth = (today: IsoDate): Month => monthOfDate(today);
+
+/** A pledge's first month: at most 12 months before or after the current month (DC-6). */
+export function firstMonthBounds(current: Month): { min: Month; max: Month } {
+  return {
+    min: addMonths(current, -PLEDGE_FIRST_MONTH_SPAN),
+    max: addMonths(current, PLEDGE_FIRST_MONTH_SPAN),
+  };
+}
+
+/**
+ * A change (amount, pause, resume) applies from a month on (DC-7): never a past month, never
+ * before the first month, never after the last.
+ */
+export function termMonthBounds(
+  p: Pick<PledgeShape, 'firstMonth' | 'lastMonth'>,
+  current: Month,
+): { min: Month; max: Month | null } {
+  return { min: p.firstMonth > current ? p.firstMonth : current, max: p.lastMonth };
+}
+
+/**
+ * An end (DC-8): the last month is never before a month something was paid for, and at most the
+ * month before the first (no months at all: a pledge made by mistake).
+ */
+export function endMonthBounds(
+  p: Pick<PledgeShape, 'firstMonth'>,
+  paid: MonthPaid,
+): { min: Month } {
+  let min = addMonths(p.firstMonth, -1);
+  for (const [month, amount] of paid) if (amount > 0 && month > min) min = month;
+  return { min };
+}
+
+// ─────────────────────────── Amounts and dues ───────────────────────────
+
+/** The version in force for a month: the latest one whose `fromMonth` is not after it. */
+function termFor(p: PledgeShape, month: Month): PledgeTermInput | null {
+  let best: PledgeTermInput | null = null;
+  for (const t of p.terms) {
+    if (t.fromMonth <= month && (!best || t.version > best.version)) best = t;
+  }
+  return best;
+}
+
+/**
+ * What a month asks (the SQL `donor_pledge_month_amount`): the latest version from that month on;
+ * 0 when paused, before the first month or after the last.
+ */
+export function monthAmount(p: PledgeShape, month: Month): number {
+  if (month < p.firstMonth || (p.lastMonth !== null && month > p.lastMonth)) return 0;
+  return termFor(p, month)?.amountPaisa ?? 0;
+}
+
+/**
+ * The amount in force now (`null`: paused), or the first month's for a pledge not started yet: what
+ * the screens show as "৳500 a month", and what "resume" proposes when it is paused (the last
+ * amount: currentAmount of the month before).
+ */
+export function currentAmount(p: PledgeShape, current: Month): number | null {
+  const month = current < p.firstMonth ? p.firstMonth : current;
+  return termFor(p, month)?.amountPaisa ?? null;
+}
+
+/** The latest amount ever set (what "resume" proposes). */
+export function lastAmount(p: PledgeShape): number | null {
+  let best: PledgeTermInput | null = null;
+  for (const t of p.terms) {
+    if (t.amountPaisa !== null && (!best || t.version > best.version)) best = t;
+  }
+  return best?.amountPaisa ?? null;
+}
+
+export interface PledgeMonthLine {
+  month: Month;
+  amountPaisa: number;
+  paidPaisa: number;
+  remainingPaisa: number;
+}
+
+/** Each month from `from` to `to`: what it asks, what was paid, what remains (never below 0). */
+export function pledgeMonths(
+  p: PledgeShape,
+  paid: MonthPaid,
+  from: Month,
+  to: Month,
+): PledgeMonthLine[] {
+  return monthRange(from, to).map((month) => {
+    const amountPaisa = monthAmount(p, month);
+    const paidPaisa = paid.get(month) ?? 0;
+    return { month, amountPaisa, paidPaisa, remainingPaisa: Math.max(0, amountPaisa - paidPaisa) };
+  });
+}
+
+export interface PledgeDues {
+  /** What the months up to the current one asked. */
+  askedPaisa: number;
+  /** What was paid towards those months. */
+  paidPaisa: number;
+  /** What they still ask: a reminder, never an invoice (DC-10). Never below 0. */
+  duesPaisa: number;
+  /** Paid for months after the current one (an advance), shown apart. */
+  aheadPaisa: number;
+  /** Months up to the current one with something left. */
+  monthsBehind: number;
+}
+
+/** A pledge's dues as of a month (DC-10). */
+export function pledgeDues(p: PledgeShape, paid: MonthPaid, current: Month): PledgeDues {
+  const until = p.lastMonth !== null && p.lastMonth < current ? p.lastMonth : current;
+  const lines = pledgeMonths(p, paid, p.firstMonth, until);
+  let aheadPaisa = 0;
+  for (const [month, amount] of paid) if (month > current) aheadPaisa += amount;
+  return {
+    askedPaisa: lines.reduce((s, l) => s + l.amountPaisa, 0),
+    paidPaisa: lines.reduce((s, l) => s + l.paidPaisa, 0),
+    duesPaisa: lines.reduce((s, l) => s + l.remainingPaisa, 0),
+    aheadPaisa,
+    monthsBehind: lines.filter((l) => l.remainingPaisa > 0).length,
+  };
+}
+
+/** The last month a payment may reach: the pledge's end, at most ADVANCE_MONTHS ahead. */
+export function spreadHorizon(p: Pick<PledgeShape, 'lastMonth'>, current: Month): Month {
+  const cap = addMonths(current, ADVANCE_MONTHS);
+  return p.lastMonth !== null && p.lastMonth < cap ? p.lastMonth : cap;
+}
+
+export interface ChandaSpread {
+  /** The months the payment pays, oldest first, with what each takes. */
+  months: { month: Month; amountPaisa: number }[];
+  /** What no month could take (the API refuses a payment with any: CHANDA_TOO_MUCH). */
+  leftoverPaisa: number;
+  /** The most a payment could take now. */
+  maxPaisa: number;
+}
+
+/**
+ * How a payment is spread (DC-9): the oldest month with something left first (arrears, then the
+ * current month, then months ahead up to the end or ADVANCE_MONTHS ahead); a paused month takes
+ * nothing; a part payment leaves its last month part-paid.
+ */
+export function spreadChanda(
+  p: PledgeShape,
+  paid: MonthPaid,
+  amountPaisa: number,
+  current: Month,
+): ChandaSpread {
+  const lines = pledgeMonths(p, paid, p.firstMonth, spreadHorizon(p, current));
+  let left = amountPaisa;
+  const months: ChandaSpread['months'] = [];
+  for (const l of lines) {
+    if (left <= 0) break;
+    if (l.remainingPaisa <= 0) continue;
+    const take = Math.min(left, l.remainingPaisa);
+    months.push({ month: l.month, amountPaisa: take });
+    left -= take;
+  }
+  return {
+    months,
+    leftoverPaisa: left,
+    maxPaisa: lines.reduce((s, l) => s + l.remainingPaisa, 0),
+  };
+}
+
+export const PLEDGE_STATUSES = ['ACTIVE', 'PAUSED', 'ENDED', 'NOT_STARTED'] as const;
+export type PledgeStatus = (typeof PLEDGE_STATUSES)[number];
+
+/** Where a pledge stands in the current month. */
+export function pledgeStatus(p: PledgeShape, current: Month): PledgeStatus {
+  if (p.lastMonth !== null && (p.lastMonth < current || p.lastMonth < p.firstMonth)) return 'ENDED';
+  if (p.firstMonth > current) return 'NOT_STARTED';
+  return termFor(p, current)?.amountPaisa === null ? 'PAUSED' : 'ACTIVE';
+}
+
+// ─────────────────────────── Receipt books ───────────────────────────
+
+const BOOK_NO = /^[A-Z0-9][A-Z0-9-]{0,19}$/;
+
+/** A book number as typed → ASCII capitals, digits and hyphens (Bangla digits accepted), or null. */
+export function normalizeBookNo(input: string): string | null {
+  const v = toAsciiDigits(input).trim().toUpperCase();
+  return BOOK_NO.test(v) ? v : null;
+}
+
+/** A book's leaves not used or cancelled, as ranges `[from, to]`. */
+export function unusedLeafRanges(
+  first: number,
+  last: number,
+  taken: readonly number[],
+): [number, number][] {
+  const set = new Set(taken);
+  const out: [number, number][] = [];
+  let start: number | null = null;
+  for (let leaf = first; leaf <= last; leaf++) {
+    if (set.has(leaf)) {
+      if (start !== null) out.push([start, leaf - 1]);
+      start = null;
+    } else if (start === null) {
+      start = leaf;
+    }
+  }
+  if (start !== null) out.push([start, last]);
+  return out;
+}
