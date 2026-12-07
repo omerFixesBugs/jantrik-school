@@ -4,7 +4,9 @@ Module `HIFZ`. Plan: [plans/sprint-2-madrasa-phase-1.md](plans/sprint-2-madrasa-
 "PR 1b". API: [`apps/api/src/hifz`](../apps/api/src/hifz). Web: [`apps/web/src/app/(app)/hifz`](<../apps/web/src/app/(app)/hifz>),
 [`apps/web/src/components/hifz`](../apps/web/src/components/hifz) and
 [`apps/web/src/lib/hifz`](../apps/web/src/lib/hifz). Rules: [`packages/shared/src/hifz.ts`](../packages/shared/src/hifz.ts).
-Tables and RLS: [database.md](database.md) → "Madrasa pack 1b".
+Tables and RLS: [database.md](database.md) → "Madrasa pack 1b". The full register (lokma,
+tilawat, shabina, the monthly report, the printouts, the guardian switch) came with build program
+item 5: [The register](#the-register-build-program-item-5) below.
 
 The owner's words: "Hifz tracker (sabaq, sabqi, amukhta, progress by para, teacher entry on
 phone, guardian view)."
@@ -84,7 +86,7 @@ phone, guardian view)."
 | `GET /hifz/students/:id`                 | the student's halaqa teachers, OWNER/ADMIN | the 30-para map, summary, last 30 days, pace, projection               |
 | `PUT /hifz/students/:id/paras/:para`     | the student's halaqa teachers, OWNER/ADMIN | a para's state by hand                                                 |
 | `GET /hifz/overview?date=`               | OWNER/ADMIN                                | per halaqa sabaq heard and missing; weak paras; amukhta overdue (30 d) |
-| `GET /me/children/:id/hifz`              | GUARDIAN of that child (404 otherwise)     | the same report, read only                                             |
+| `GET /me/children/:id/hifz`              | GUARDIAN of that child (404 otherwise)     | the same report, read only (403 while the guardian view is off)        |
 
 A module that is off answers 403 (the module guard), as every module does. The platform switches
 HIFZ on or off ([platform.md](platform.md)); it is **free until the S3 billing change** (MP-14):
@@ -134,10 +136,74 @@ no price column, never on an invoice, and the platform screen says so.
 - **Guardians:** a line on the child's card ("আজ সবক: ৭ পারা, পৃষ্ঠা ১২–১৩", the paras memorised)
   and `/children/[id]/hifz`, the map and the last 30 days, read only. No Hifz SMS (MP-21).
 
+## The register (build program item 5)
+
+Plan: [plans/hifz-register.md](plans/hifz-register.md); decisions HR-1 to HR-12 in
+[decisions-pending.md](decisions-pending.md) → "Build program item 5" (decided alone, for the owner
+to confirm). Rules: [`packages/shared/src/hifz-register.ts`](../packages/shared/src/hifz-register.ts).
+Tables: [database.md](database.md) → "The Hifz register". Layouts marked **(verify against a real
+madrasa's register)** were chosen without a madrasa's paper form.
+
+- **Three counts a lesson** (HR-1): ভুল (a mistake, corrected), আটকা (a stumble: he stopped and
+  went on by himself) and **লোকমা** (lokma: he was given the word; each prompt counts once). Lokma
+  lives in its own table (`hifz_lesson_prompts`, HR-2), written with the lesson, under its lock,
+  version and audit (`hifz_lesson`). In `PUT /hifz/lessons` it is optional: left out, the lesson's
+  lokma is unchanged (HR-3). **A lesson heard before item 5 has none: "not recorded"** (—, লেখা
+  হয়নি), never 0; its stumbles stay as they were (an old আটকা may include prompts).
+- **Tilawat and remark** (HR-4): one record per student and day, what he recited (para and page
+  from–to, pages optional) and the ustad's remark (≤ 300 characters), either may be empty; a
+  cleared record keeps its row. `PUT /hifz/tilawat` follows the lesson save: `submissionId`
+  replays, `baseVersion` conflicts (409 `VERSION_CONFLICT` with the current `tilawat`), the halaqa
+  and date rules, audited `hifz_tilawat`. On the phone it is a fourth block per student, sent by
+  the same Save and kept in the same drafts. **(verify against a real madrasa's register)**
+- **The weekly shabina** (HR-5, HR-6): Saturday to Friday on the institute's calendar, stored by
+  its Saturday: paras set and recited (whole paras, 0–30, recited ≤ set; set 0: none that week),
+  lokma and mistakes (0–999), a remark. Teachers write from the Saturday until the edit window
+  after its Friday; OWNER/ADMIN any begun week of the year (late edits audited); never a week still
+  to come (422 `FUTURE_DATE`). `PUT /hifz/shabina` is idempotent with conflicts (`shabina` in the
+  409), audited `hifz_shabina`. No phone drafts on the weekly form. **(verify against a real
+  madrasa's register)**
+- **The monthly report** (HR-7, HR-8, HR-12): days present (present + late on the attendance
+  register; "—" while ATTENDANCE is off), sabaq days, sabaq pages, mistakes, stumbles and lokma
+  (over the lessons where it was recorded, saying how many were not), the paras memorised, the last
+  sabaq, by kind, the days with any entry, the shabina weeks **whose Friday falls in the month**,
+  the remarks. Voided lessons never count. Printed on A4 portrait with the institute header
+  (logo, name, address, phone), the Hijri months beside the Gregorian when the institute shows
+  Hijri dates, and signature lines for the ustad (the halaqa's class teacher, by name) and the head
+  (the profile's head title, else প্রতিষ্ঠান প্রধান). Guardians see it too, read only.
+- **The printouts** (HR-9): a day's and a week's sheet per halaqa, A4 landscape, students by
+  roll, blank by default (the blank Hifz form) or filled with what was saved, with the ustad's
+  signature line. **(verify against a real madrasa's register)**
+- **The guardian view** (HR-10): a HIFZ setting (`hifz_settings.guardian_view`, no row = on),
+  switched by OWNER/ADMIN on setup → হিফয. Off: every guardian Hifz route answers 403
+  `HIFZ_GUARDIAN_VIEW_OFF` whatever the child (checked before the link, so an id reveals
+  nothing); the child card's line goes and the child's Hifz pages say the madrasa does not show
+  them. Staff screens are unaffected. Audited `hifz_settings`.
+
+| Route                                       | Who                                          | Does                                                                     |
+| ------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------ |
+| `PUT /hifz/lessons` (+ `lokma`)             | the halaqa's teachers, OWNER/ADMIN           | `lokma` 0–99, optional: left out = unchanged                             |
+| `GET /hifz/halaqas/:sectionId/day` (+)      | the same                                     | each lesson's `lokma` (null: not recorded), each student's tilawat       |
+| `PUT /hifz/tilawat`                         | the same                                     | one student's tilawat and remark of a day                                |
+| `GET /hifz/halaqas/:sectionId/week?weekOf=` | the same                                     | Saturday–Friday: students, lessons, tilawat, shabina, the print header   |
+| `PUT /hifz/shabina`                         | the same                                     | one student's week                                                       |
+| `GET /hifz/students/:id/month?month=`       | the student's halaqa teachers, OWNER/ADMIN   | the monthly report with the print header (422 `OUTSIDE_YEAR` outside it) |
+| `GET /hifz/settings`, `PUT /hifz/settings`  | OWNER/ADMIN                                  | the guardian view switch                                                 |
+| `GET /me/children/:id/hifz/month?month=`    | GUARDIAN of that child, while the view is on | the monthly report, read only                                            |
+
+Screens: the day's lesson blocks gain a লোকমা stepper and a fourth block, **তিলাওয়াত ও মন্তব্য**;
+the day links to **`/hifz/week`** (the week's sabaq days and the shabina form per student, a week
+back or forward) and the printouts **`/hifz/print/day`** and **`/hifz/print/week`**; the student's
+report links to **`/hifz/students/[id]/month`**, the guardian's to **`/children/[id]/hifz/month`**;
+**setup → হিফয** (`/setup/hifz`) holds the switch. Playwright: `apps/web/e2e/hifz-register.spec.ts`.
+
 ## Demo data
 
 The demo madrasa (`nur-madrasa`) runs HIFZ: its halaqa হিফয জামাত ক (in the Hifz department) has
 five students (rolls 1–5; guardians `01831000111`–`01831000115`) with para states set by hand (one
 at 12 paras, one at 29, one with a weak para) and 15 working days of sabaq, sabqi and amukhta heard
-by its ustad (`01331000002`), deterministic; today is left to hear. Playwright:
-`apps/web/e2e/hifz.spec.ts`.
+by its ustad (`01331000002`), deterministic; today is left to hear. Since build program item 5: a
+lokma count on the last five working days' lessons (the older ones "not recorded"), a tilawat on
+most days with a remark now and then, and a shabina in each of the two whole weeks before this one
+(none for the student with nothing memorised yet). Playwright: `apps/web/e2e/hifz.spec.ts` and
+`hifz-register.spec.ts`.

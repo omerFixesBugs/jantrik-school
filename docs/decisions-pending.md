@@ -4441,7 +4441,9 @@ were chosen without a madrasa's paper form.
   (a lokma change alone bumps the lesson's version and is audited as a `hifz_lesson` UPDATE).
 - **HR-3. Lokma is optional in `PUT /hifz/lessons`:** left out, the lesson's lokma is unchanged (a
   phone with an old draft or an old page never clears a count); 0–99 records it. Once recorded it
-  never goes back to "not recorded" (0 says none). The day screen sends it on every save from now.
+  never goes back to "not recorded" (0 says none). The day screen sends it with every new lesson
+  (0 until the ustad counts a prompt); a lesson heard before keeps "—" and is saved without it until
+  the ustad sets a count.
 - **HR-4. Tilawat is one record per student and day:** what was recited as a span (para and page
   from–to; pages optional, so whole paras) and the ustad's remark (≤ 300 characters); either may be
   empty, and a cleared record keeps its row (no DELETE, its version goes on). Who and when follow

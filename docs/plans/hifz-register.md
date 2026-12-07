@@ -172,8 +172,9 @@ sheet for next week); writing follows the rules above. Another institute's ids a
 
 ## Demo seed (`nur-madrasa`, cheap)
 
-Lokma on the last week's lessons (older ones left "not recorded"), a tilawat record with a remark
-on most days, and the last two weeks' shabina for the halaqa. Deterministic, today left empty.
+Lokma on the last five working days' lessons (older ones left "not recorded"), a tilawat record on
+most days (a remark on some), and the shabina of the two whole weeks before this one for the
+students with paras memorised. Deterministic, today left empty.
 
 ## Not in this item
 
