@@ -53,7 +53,9 @@ each new madrasa like any other type.
   | মেশকাত (MISHKAT)                 | المشكاة                  | Fazilat                | Mishkat al-Masabih, Al-Hidaya (3–4), Sharh al-Aqa'id …       |
   | দাওরায়ে হাদীস (DAWRAH)          | دورة الحديث              | Takmil                 | Bukhari (two), Muslim, Tirmidhi, Abu Dawud, Nasa'i …         |
 
-  The marhala is not stored yet (MP-4): a class-level group table waits for board registration.
+  The marhala is not stored on the classes (MP-4). Since build program item 7 each board has its
+  own marhalas, each linked to the jamaat that usually sits it (BR-3, Exams → বোর্ড নিবন্ধন,
+  [exams.md](exams.md) → Board registration).
 
 - **Grading:** the scheme `QAWMI_DIVISION`, default result mode DIVISION:
 
@@ -118,6 +120,15 @@ letter ranges) refuse the rest. Display only: never a code, never searched, neve
 admission form. The web shows it in its own element (`<ArabicName>`: `lang="ar" dir="rtl"`, Noto
 Naskh Arabic, loaded only when Arabic text appears) beside the Bangla name in setup and on report
 cards.
+
+## Board registration (build program item 7)
+
+Befaq registration (and any other board's) is under Exams → বোর্ড নিবন্ধন: the board with the
+madrasa's Ilhaq number, its marhalas, the exam year in Hijri and Gregorian, each marhala's markaz
+and fees (information only), candidates registered from a jamaat with their Arabic names, and the
+printed forms and candidate list ([exams.md](exams.md) → Board registration,
+[plans/board-registration.md](plans/board-registration.md)). The demo madrasa has Befaq with six
+marhalas ([demo-accounts.md](demo-accounts.md)).
 
 ## Aliya madrasas
 

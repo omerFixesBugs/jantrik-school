@@ -22,15 +22,23 @@ import { useExamError, useExamRoles } from '@/lib/exams/api';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 
-/** The exams area's sections (setup is for OWNER/ADMIN); never printed. */
+/**
+ * The exams area's sections (setup and board registration, build program item 7, are for
+ * OWNER/ADMIN); never printed.
+ */
 export function ExamsTabs() {
   const t = useTranslations('exams.common.tabs');
   const pathname = usePathname();
   const { isAdmin } = useExamRoles();
+  const setup = pathname.startsWith('/exams/setup');
+  const boards = pathname.startsWith('/exams/boards');
   const tabs = [
-    { key: 'exams', href: '/exams', on: !pathname.startsWith('/exams/setup') },
+    { key: 'exams', href: '/exams', on: !setup && !boards },
     ...(isAdmin
-      ? [{ key: 'setup', href: '/exams/setup', on: pathname.startsWith('/exams/setup') }]
+      ? [
+          { key: 'setup', href: '/exams/setup', on: setup },
+          { key: 'boards', href: '/exams/boards', on: boards },
+        ]
       : []),
   ] as const;
   return (

@@ -36,6 +36,17 @@ function load(download: (path: string) => Promise<Blob>, path: string, key: stri
  * `version` is the stored file's id: a replaced image has a new one and is fetched again.
  */
 export function useAuthedImage(path: string | null, version: string | null): string | null {
+  return useAuthedImageState(path, version).url;
+}
+
+/**
+ * The image's object URL and whether its fetch has settled: true with no image, once it is in,
+ * and once it failed (a print waits for it, never forever).
+ */
+export function useAuthedImageState(
+  path: string | null,
+  version: string | null,
+): { url: string | null; settled: boolean } {
   const { client } = useAuth();
   const key = path && version ? `${path}#${version}` : null;
   const [shown, setShown] = useState<{ key: string; url: string | null } | null>(null);
@@ -49,7 +60,8 @@ export function useAuthedImage(path: string | null, version: string | null): str
       live = false;
     };
   }, [client, key, path]);
-  return key && shown?.key === key ? shown.url : null;
+  const current = key !== null && shown?.key === key;
+  return { url: current ? shown.url : null, settled: key === null || current };
 }
 
 /** The message for a failed image upload: the image codes, else the usual ones. */
