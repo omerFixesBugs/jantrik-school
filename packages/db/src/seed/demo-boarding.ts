@@ -349,6 +349,8 @@ async function seedMadrasaBazar(tx: TenantTx, ctx: DemoContext, today: IsoDate):
       data: {
         tenantId,
         spentOn: dateToDb(e.spentOn),
+        // Written on the seed day, as the API writes its today (BZ-16).
+        recordedOn: dateToDb(today),
         category: e.category,
         items: e.items,
         amountPaisa: e.amountPaisa,

@@ -560,7 +560,8 @@ const DEMO_TENANTS: DemoTenant[] = [
         role: 'OWNER',
       },
       { phone: '01331000002', name: 'Hafez Yusuf Ali', nameBn: 'হাফেজ ইউসুফ আলী', role: 'TEACHER' },
-      // The donations accountant (madrasa pack 2a, MD-21): only donations.spec signs in as them.
+      // The donations accountant (madrasa pack 2a, MD-21): only donations.spec and bazar.spec
+      // (build program item 8) sign in as them, by password.
       {
         phone: '01331000003',
         name: 'Abdul Hai',

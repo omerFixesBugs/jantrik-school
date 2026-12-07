@@ -5391,6 +5391,9 @@ model BazarEntry {
   shopName        String?            @map("shop_name")
   note            String?
   recordedById    String             @map("recorded_by_id") @db.Uuid
+  /// The institute's day it was recorded: the API's today then (BZ-16), never created_at's
+  /// clock. The day spent lies in its window (CHECK).
+  recordedOn      DateTime           @map("recorded_on") @db.Date
   clientRequestId String             @map("client_request_id") @db.Uuid
   status          BazarEntryStatus   @default(ACTIVE)
   voidedAt        DateTime?          @map("voided_at") @db.Timestamptz(3)

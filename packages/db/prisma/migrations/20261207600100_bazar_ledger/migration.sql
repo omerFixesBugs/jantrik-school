@@ -26,6 +26,7 @@ CREATE TABLE "bazar_entries" (
     "shop_name" TEXT,
     "note" TEXT,
     "recorded_by_id" UUID NOT NULL,
+    "recorded_on" DATE NOT NULL,
     "client_request_id" UUID NOT NULL,
     "status" "bazar_entry_status" NOT NULL DEFAULT 'ACTIVE',
     "voided_at" TIMESTAMPTZ(3),
@@ -101,6 +102,11 @@ ALTER TABLE "bazar_entry_photos" ADD CONSTRAINT "bazar_entry_photos_added_by_id_
 -- The boarding kitchen's own ledger: money spent, never edited or deleted, voided once with a
 -- reason (BZ-9), memo photos never changed or removed (BZ-10). Not posted into the books (BZ-1).
 -- Every CHECK tests nullable columns with IS [NOT] NULL first (a NULL CHECK passes).
+--
+-- Prisma does not run a migration in one transaction (a statement that fails leaves the ones
+-- before it applied), so the stored_files CHECKs below are added NOT VALID (a brief lock, no
+-- scan) and then validated (a scan that lets reads and writes go on), as
+-- 20261113000000_devices_hardening does.
 
 -- ───────────────────────────── RLS ─────────────────────────────
 ALTER TABLE bazar_entries ENABLE ROW LEVEL SECURITY;
@@ -125,9 +131,15 @@ GRANT SELECT, INSERT ON bazar_entry_photos TO jantrik_app;
 -- ───────────────────────────── CHECKs ─────────────────────────────
 -- Text: 1–n characters after trimming and no control, bidi-control, separator or byte-order
 -- character (the donations' rule; the API refuses every format character first). A reference:
--- the donations' form, never for cash (BZ-7). Amounts: 1 paisa to ৳10 lakh (BZ-6).
+-- the donations' form, never for cash (BZ-7). Amounts: 1 paisa to ৳10 lakh (BZ-6). The day it
+-- was recorded is the API's today then (BZ-16: the accountant's same-day rule reads it, not
+-- created_at, which is the database's clock); the day spent lies in that day's window (BZ-3: the
+-- 1st of the month before, to that day). Plain timestamp arithmetic: immutable.
 ALTER TABLE bazar_entries
   ADD CONSTRAINT bazar_entries_spent_on CHECK (spent_on >= DATE '2000-01-01'),
+  ADD CONSTRAINT bazar_entries_recorded_on CHECK (
+    spent_on <= recorded_on
+    AND spent_on >= (date_trunc('month', recorded_on::timestamp) - interval '1 month')::date),
   ADD CONSTRAINT bazar_entries_amount CHECK (amount_paisa BETWEEN 1 AND 100000000),
   ADD CONSTRAINT bazar_entries_items CHECK (
     char_length(btrim(items)) BETWEEN 1 AND 500
@@ -160,8 +172,9 @@ ALTER TABLE bazar_entry_photos
 
 -- The stored files' formats and caps per kind (docs/files.md, FILE_LIMITS in
 -- packages/shared/src/files.ts) gain BAZAR_MEMO: a JPEG of at most 256 KB. Every other kind's
--- rule is the same as in 20261116100000, word for word. Re-adding a CHECK reads every stored
--- file once, under the table's lock.
+-- rule is the same as in 20261116100000, word for word. Dropped and added in one statement (never
+-- a moment without them), NOT VALID (the table's lock only briefly, no scan: every row already
+-- meets the old rules, which the new ones contain), then validated.
 ALTER TABLE stored_files
   DROP CONSTRAINT stored_files_mime,
   DROP CONSTRAINT stored_files_size,
@@ -171,7 +184,7 @@ ALTER TABLE stored_files
     OR (kind = 'SIGNATURE' AND mime = 'image/png')
     OR (kind = 'DOCUMENT_ASSET' AND mime IN ('image/jpeg', 'image/png', 'image/webp'))
     OR (kind = 'BAZAR_MEMO' AND mime = 'image/jpeg')
-  ),
+  ) NOT VALID,
   ADD CONSTRAINT stored_files_size CHECK (
     size_bytes = octet_length(bytes)
     AND size_bytes > 0
@@ -182,20 +195,24 @@ ALTER TABLE stored_files
       WHEN 'BAZAR_MEMO' THEN 262144
       ELSE 102400
     END
-  );
+  ) NOT VALID;
+ALTER TABLE stored_files VALIDATE CONSTRAINT stored_files_mime;
+ALTER TABLE stored_files VALIDATE CONSTRAINT stored_files_size;
 
 -- ───────────────────────────── Triggers ─────────────────────────────
 -- Plain (invoker) plpgsql with a pinned search_path: RLS applies inside them. No context call, so
 -- no per-row signature check.
 
--- An entry is created live, never dated after the institute's today (its timezone, the
--- database's clock: the API checks the window against its own today first, BZ-3).
+-- An entry is created live, never dated or recorded after the institute's today (its timezone,
+-- the database's clock at the insert: the API checks the window against its own today first,
+-- BZ-3; a test day before the real one passes, BZ-16).
 CREATE FUNCTION bazar_entries_insert_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_timezone text;
+  v_today date;
 BEGIN
   IF NEW.status IS DISTINCT FROM 'ACTIVE' OR NEW.voided_at IS NOT NULL
      OR NEW.voided_by_id IS NOT NULL OR NEW.void_reason IS NOT NULL THEN
@@ -203,8 +220,14 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
   SELECT timezone INTO v_timezone FROM public.tenants WHERE id = NEW.tenant_id;
-  IF NEW.spent_on > (now() AT TIME ZONE coalesce(v_timezone, 'Asia/Dhaka'))::date THEN
+  -- clock_timestamp(), not now(): a request's transaction may have begun before midnight.
+  v_today := (clock_timestamp() AT TIME ZONE coalesce(v_timezone, 'Asia/Dhaka'))::date;
+  IF NEW.spent_on > v_today THEN
     RAISE EXCEPTION 'BAZAR_ENTRY_FUTURE_DATE: an entry is never dated after the institute''s today'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.recorded_on > v_today THEN
+    RAISE EXCEPTION 'BAZAR_ENTRY_RECORDED_FUTURE: an entry is never recorded after the institute''s today'
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;

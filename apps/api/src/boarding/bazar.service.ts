@@ -10,7 +10,6 @@ import {
   bazarWindow,
   dateFromDb,
   dateToDb,
-  localDateOf,
   monthBounds,
   monthMealCount,
   toCsv,
@@ -91,6 +90,7 @@ const select = {
   voidedById: true,
   voidReason: true,
   recordedById: true,
+  recordedOn: true,
   clientRequestId: true,
   createdAt: true,
   photos: {
@@ -103,7 +103,6 @@ type EntryRow = Prisma.BazarEntryGetPayload<{ select: typeof select }>;
 /** What a view needs to know about the caller (computed once per request). */
 interface Caller {
   today: IsoDate;
-  timezone: string;
   me: string;
   manages: boolean;
 }
@@ -149,7 +148,6 @@ export class BazarService {
     ]);
     return {
       today: todayAt(t.timezone, this.clock.now()),
-      timezone: t.timezone,
       me: me.userId,
       manages: roles.includes('OWNER') || roles.includes('ADMIN'),
     };
@@ -399,7 +397,7 @@ export class BazarService {
     const meta = new Map(metas.map((m) => [m.id, m]));
     return rows.map((r) => {
       const spentOn = dateFromDb(r.spentOn);
-      const recordedOn = localDateOf(r.createdAt, c.timezone);
+      const recordedOn = dateFromDb(r.recordedOn);
       const buyer = r.buyerUserId ? staffRef(names, r.buyerUserId) : null;
       return {
         id: r.id,
@@ -476,7 +474,7 @@ export class BazarService {
         status: row.status,
         spentOn: dateFromDb(row.spentOn),
         recordedById: row.recordedById,
-        recordedOn: localDateOf(row.createdAt, c.timezone),
+        recordedOn: dateFromDb(row.recordedOn),
       },
       today: c.today,
       me: c.me,
@@ -544,6 +542,8 @@ export class BazarService {
         shopName: input.shopName,
         note: input.note,
         recordedById: c.me,
+        // The API's today, the day the accountant's same-day rule reads (BZ-16).
+        recordedOn: dateToDb(c.today),
         clientRequestId: input.clientRequestId,
       },
       select,
@@ -562,6 +562,8 @@ export class BazarService {
         buyerUserId: input.buyerUserId,
         buyerName: input.buyerName,
         shopName: input.shopName,
+        note: input.note,
+        recordedOn: c.today,
       },
     });
     return (await this.views([row], c))[0]!;

@@ -62,7 +62,8 @@ export type BazarChangeProblem = 'ALREADY_VOID' | 'ENTRY_CLOSED' | 'NOT_OWN_ENTR
 /**
  * Why this person may not void an entry or add a memo photo to it (null: they may; BZ-2, BZ-9,
  * BZ-10). OWNER/ADMIN (`manages`): any live entry dated inside the window. An accountant: only
- * their own, on the day they recorded it.
+ * their own, on the day they recorded it (`recordedOn`: the API's today when it was written, kept
+ * on the entry, BZ-16).
  */
 export function bazarChangeProblem(input: {
   entry: { status: BazarEntryStatus; spentOn: IsoDate; recordedById: string; recordedOn: IsoDate };
@@ -137,8 +138,9 @@ export function bazarMonthDays(month: string, entries: readonly BazarAmount[]): 
 
 /**
  * The month's meals by the kitchen count (BZ-13): for each day of the month up to `through`, the
- * members of a plan with each meal less their absences (`kitchenCount`), summed. Information
- * beside the month's total; no cost per meal (the matrix's "later").
+ * members of a plan with each meal less their absences (`kitchenCount`), summed. These are meals
+ * planned, not meals served, so the screens show the count beside the month's total as
+ * information only and never divide the money by it (no cost per meal: the matrix's "later").
  */
 export function monthMealCount(input: {
   month: string;
@@ -189,7 +191,7 @@ export interface BazarEntryView {
   status: BazarEntryStatus;
   void: { at: string; reason: string; by: PersonRef } | null;
   recordedBy: PersonRef;
-  /** When it was recorded, and that day in the institute's calendar. */
+  /** When it was recorded; the institute's day it was recorded (the API's today then, BZ-16). */
   recordedAt: string;
   recordedOn: IsoDate;
   photos: BazarPhotoView[];
@@ -230,7 +232,10 @@ export interface BazarMonthView {
   days: BazarDayTotal[];
   /** Every entry of the month, voided ones too, by day then as recorded. */
   entries: BazarEntryView[];
-  /** The kitchen count over the month's days up to today (BZ-13); null with no meal plan. */
+  /**
+   * The kitchen count's planned meals over the month's days up to today (BZ-13, information only);
+   * null with no meal plan.
+   */
   meals: { count: number; through: IsoDate } | null;
   header: BazarPrintHeader;
 }
