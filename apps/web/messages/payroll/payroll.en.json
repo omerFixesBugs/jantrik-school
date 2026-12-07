@@ -103,7 +103,8 @@
     "OPENING_OWNER_ONLY": "After the first approved monthly pay run, only the owner records an opening balance.",
     "EMPLOYEE_LEFT": "This person has a leaving date: no advance or loan is given.",
     "AMOUNT_CHANGED": "What is left to pay changed since you opened this. The list is fresh now: check it and pay again.",
-    "PAID_BEFORE_APPROVAL": "A payout is dated on or after the day its run was approved."
+    "PAID_BEFORE_APPROVAL": "A payout is dated on or after the day its run was approved.",
+    "REPAID_BEFORE_GIVEN": "A repayment is dated on or after the day the advance or loan was given."
   },
   "runs": {
     "title": "Pay runs",
@@ -323,6 +324,7 @@
     "payManyTitle": "Pay many at once",
     "payManyText": "Each chosen payslip is paid what is left, by one method on one day. All or nothing.",
     "payManyTotal": "{count} people · {amount}",
+    "payManyMax": "At most {max} people at once: pay the rest in a second batch.",
     "payManyDone": "{count} payouts recorded.",
     "own": "Your own payslip: someone else records it.",
     "payouts": "Payouts",
@@ -364,7 +366,7 @@
     "changedTitle": "Accounts changed after the run was approved",
     "changedText": "These were not on the approval screen. Check each with the person before signing.",
     "changedSubtotal": "Subtotal of changed accounts",
-    "csvNote": "In a spreadsheet, open the account and wallet columns as text: otherwise it drops leading zeros and rounds numbers longer than 15 digits."
+    "csvNote": "In a spreadsheet, open the account and wallet columns as text: otherwise it drops leading zeros and rounds numbers longer than 15 digits. An account changed after the approval is listed last, marked yes under account_changed."
   },
   "wallet": {
     "title": "{method} list · {month}",

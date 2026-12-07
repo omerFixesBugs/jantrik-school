@@ -6,6 +6,7 @@ import {
   formatCount,
   formatDate,
   formatTaka,
+  PAYROLL_PAY_MANY_MAX,
   type PayrollPayManyResult,
   type PayrollPayoutMethod,
   type PayrollPayoutView,
@@ -33,6 +34,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { ApiError, NetworkError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { payManyChoice, payManyTooMany } from '@/lib/payroll/pay-many';
 import { randomId } from '@/lib/uuid';
 import {
   Money,
@@ -445,15 +447,15 @@ function PayManyDialog({
   const [method, setMethod] = useState<PayrollPayoutMethod>('CASH');
   const [reference, setReference] = useState('');
   const [paidOn, setPaidOn] = useState(today);
-  const [chosen, setChosen] = useState<Set<string>>(
-    () => new Set(rows.filter((r) => r.payoutMethod === 'CASH').map((r) => r.payslipId)),
-  );
+  // At most PAYROLL_PAY_MANY_MAX at once (review round 2 of #82): the rest in a second batch.
+  const [chosen, setChosen] = useState<Set<string>>(() => payManyChoice(rows, 'CASH'));
   const { busy, failure, run } = useSubmit();
   const picked = rows.filter((r) => chosen.has(r.payslipId));
   const total = picked.reduce((s, r) => s + r.leftPaisa, 0);
+  const tooMany = payManyTooMany(picked.length);
   const choose = (m: PayrollPayoutMethod) => {
     setMethod(m);
-    setChosen(new Set(rows.filter((r) => r.payoutMethod === m).map((r) => r.payslipId)));
+    setChosen(payManyChoice(rows, m));
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -519,6 +521,14 @@ function PayManyDialog({
               amount: formatTaka(total, locale),
             })}
           </p>
+          {rows.length > PAYROLL_PAY_MANY_MAX && (
+            <p
+              className={tooMany ? 'text-destructive text-sm' : 'text-muted-foreground text-xs'}
+              data-testid="payroll-many-max"
+            >
+              {t('payManyMax', { max: formatCount(PAYROLL_PAY_MANY_MAX, locale) })}
+            </p>
+          )}
         </div>
         {failure && (
           <p className="text-destructive text-sm" role="alert">
@@ -530,7 +540,9 @@ function PayManyDialog({
             {tCommon('cancel')}
           </Button>
           <Button
-            disabled={busy || picked.length === 0 || (method !== 'CASH' && !reference.trim())}
+            disabled={
+              busy || picked.length === 0 || tooMany || (method !== 'CASH' && !reference.trim())
+            }
             data-testid="payroll-many-confirm"
             onClick={() =>
               void run(async (batchId) => {
