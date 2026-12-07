@@ -4774,6 +4774,145 @@ Added after review round 1 (8 Dec 2026), **decided alone, for the owner to confi
 - **BZ-17. The print shows how each entry was paid** (the method, and the TrxID or reference under
   it) and no meals count (BZ-13: information on the month screen only).
 
+## Build program item 9: the class routine (7 Dec 2026)
+
+The class routine (timetable) with teacher and room conflict checks: plan
+[plans/class-routine.md](plans/class-routine.md). Each decision below was **decided alone (7 Dec
+2026), for the owner to confirm**.
+
+- **RT-1. Core, no new module.** Every institute has a routine (schools, madrasas, coaching
+  centres alike), so the routes are module CORE. A new module would redefine `platform_set_module`
+  (Tier C, stacked on the open chain). Nothing checks the institute type: a Qawmi madrasa's
+  routine is by kitab (its subject word) and ustad, the same screens.
+- **RT-2. Versions from a date.** A routine version is the whole institute's timetable for an
+  academic year from a date until the day before the next version's date (or the year's end). A
+  mid-year change is a new version copied from the one before (bell and cells), so the old one
+  stays as it was, for the record. The version in force and later ones can be corrected (audited);
+  a past one (the next is already in force) is read only; only a version not yet in force can be
+  deleted; the date is fixed once made (delete and make again while it is still to come). A new
+  version copied from another year takes its bell only (the sections are that year's).
+- **RT-3. One bell per version, periods tagged by shift, never overlapping.** Each period has a
+  start and an end (whole minutes, Asia/Dhaka wall clock, within one day), CLASS or BREAK, an
+  optional label and an optional shift (none: every section). A section sees its shift's periods
+  and the untagged ones; a section with no shift sees all. The database refuses two periods of one
+  version that overlap in time, so the same time is the same period across the whole institute
+  and a teacher or a room in two shifts at once is caught by the same keys. **Limit:** two shifts
+  running at the same hours with different bells cannot be set (most double-shift schools run one
+  after the other, as the demo school); per-shift bells with a time-based check are later. One bell
+  for every working day: a shorter day (a half-day Thursday) leaves its last periods empty; a
+  different bell on some days is later.
+- **RT-4. Working days come from the institute's weekend** (`attendance_settings.weekly_off_days`,
+  Friday by default, so Saturday to Thursday), Saturday first, with no second setting that could
+  drift from it. A day that later became an off day keeps its cells, shown marked; new cells there
+  are refused (422 `OFF_DAY`). Holidays do not change the routine; "today" says when it is one.
+- **RT-5. One cell per section, day and period**, holding a subject (or kitab) and/or a short
+  note (খেলাধুলা, লাইব্রেরি, জোহরের নামাজ), one teacher at most and one room at most. A split period
+  (two groups, or the 4th subject's choices, taught at once in one section by two teachers) cannot
+  be entered yet: the database refuses a second cell in the slot, as the brief asks. Later, with
+  per-group cells.
+- **RT-6. Any active teacher may be chosen, with a warning.** The picker offers this subject's
+  teachers of the section (`section_subject_teachers`) first, then every other person with an
+  active TEACHER, ADMIN or OWNER membership, marked "not this subject's teacher here". Not
+  refused: many madrasas have no subject teachers set, and the routine is often made before them.
+  A teacher who later leaves keeps their cells, marked, until changed.
+- **RT-7. A small `class_rooms` list, not the exam rooms.** `exam_rooms` is the seating plan
+  (benches × seats) under EXAMS: reusing it would tie the routine to the EXAMS module and make a
+  routine's room block an exam room's deletion; boarding rooms are beds. The room is optional on
+  every cell. One room list shared by both is later.
+- **RT-8. Conflicts in the database, explained in the editor.** Three unique keys on the cells:
+  (period, day, section), (period, day, teacher), (period, day, room); a period belongs to one
+  version, so each is per version, and NULL teachers and rooms never clash. Every routine write of
+  a version also takes the version's row lock first, so the API's own check (the editor's rule,
+  `routineConflicts`) is exact and answers 409 `ROUTINE_CONFLICT` with every clash and the other
+  section; a writer that loses a race to the keys gets the same 409 (told apart by the key's
+  name: a race on the section's own slot is 409 `ROUTINE_CHANGED`, its week saved meanwhile).
+  Two admins editing two sections at once: one waits for the other, and a clash is refused.
+  **Limit (not fixed):** the keys and the check are per version, and a version belongs to one
+  academic year, so two years whose dates overlap (a session year beside a calendar year) could
+  give one teacher or room two classes at the same hour on a day both years run. Rare (most
+  institutes run one year at a time); a check across years waits for the owner.
+- **RT-9. Who sees what.** OWNER and ADMIN edit everything. ACCOUNTANT reads every week, the
+  master routine and the CSV, and writes nothing. A TEACHER reads their own week and the whole week
+  of a section they teach (section teacher, subject teacher, or a cell of theirs in that version);
+  another section is 403 `NOT_ASSIGNED`. A GUARDIAN reads their child's current section week, read
+  only, with the subjects, times, rooms and teacher names (a routine on a school's notice board
+  names its teachers; the Hifz report already shows the ustad's name to guardians); another child
+  is 404. A child moved to another section sees that section's week only (the current year's
+  enrolment); a child who has left (not ACTIVE) has an empty week, as no class notice reaches them
+  either (the notices' rule), not a 404: the child is still on the guardian's list.
+- **RT-10. Today on the dashboard for teachers only.** The staff dashboard that is not the
+  principal's overview (teachers, accountants) gains a "আজকের ক্লাস" card in the existing card
+  style when the person has classes today (one small request). The principal's dashboard is left as
+  it is: a card there would change its layout, so it is proposed in the PR instead. **Review round
+  1:** "today" means the version in force today: a version still to come or already over (shown
+  when no date is given, so the routine screens have something to open) gives no card. The card,
+  and the line on a guardian's child card, show nothing while they load and nothing without
+  classes today (no heading, no skeleton), so the existing dashboards never show a block that then
+  disappears; on a day off the child's line is not shown, and the child's week opens from the line
+  on a school day (or by its address).
+- **RT-11. Print and CSV.** A4 landscape with the institute header: a section's week (with the class
+  teacher's and the head's signature lines), a teacher's week, a room's week, and the master
+  routine one working day per page (sections by shift and class × periods). The CSV has one row per
+  cell (day, period, times, class, section, subject, teacher, room, note) with ASCII digits.
+  No Hijri date on the print in this item.
+- **RT-12. Audit:** `class_room`, `routine_version`, `routine_bell` (a version's periods saved, old
+  → new) and `routine_week` (a section's week saved, the changed cells old → new), all
+  `NOT_YET_LISTED`: setup, so 2 years once the database's two-year list names them, 7 years
+  until then (as QS-12).
+- **RT-13. Limits:** at most 30 periods in a version (breaks included); labels 1–40 characters,
+  notes 1–60, room names 1–60 (capacity 1–999), a version's note 1–100.
+- **RT-14. A saved week is the section's whole week** (one Save), with a fingerprint of what was
+  loaded: if another admin saved the section meanwhile, 409 `ROUTINE_CHANGED` and the editor
+  reloads; a retry of a save that already went through is answered as saved. A cell that did not
+  change is never re-checked (a section moved to another shift keeps its old cells until
+  cleared).
+- **RT-15. Not in this item:** automatic generation, substitutions for an absent teacher, two
+  teachers in a cell, split periods, per-day or per-shift bells at the same hours, the Hijri date on
+  the print, a principal's dashboard card.
+
+Decided alone while building (8 Dec 2026), **for the owner to confirm**:
+
+- **RT-16. A new version's date.** The year's first version may start on any day of the year
+  (the routine is often entered after the session began); a later one starts today or later
+  (422 `DATE_IN_PAST`), inside the year (422 `OUTSIDE_YEAR`), never on another version's date
+  (409 `DUPLICATE`). The setup screen proposes the year's first day for the first version and
+  today for a later one, copying the version in force (or nothing).
+- **RT-17. A period's kind is not edited in place.** The bell's save replaces a period whose kind
+  changed (CLASS ↔ BREAK) when it has no cells; with cells the save is refused (409
+  `PERIOD_IN_USE`), as removing a used period is. A used period's shift is fixed the same way
+  (its cells are of that shift's sections; review round 1). The screen disables all three for a
+  used period.
+- **RT-18. Only the changed cells are re-checked.** A new cell meets every rule (a class period of
+  the section's shift, a working day); a changed cell only the rules of what changed (its
+  subject, teacher, room); an unchanged cell is never re-checked (RT-14). So a cell on a day that
+  later became an off day can still be changed or cleared, not added; the editor's "every day at
+  this period" fills the working days only.
+- **RT-19. The subject-teacher warning needs subject teachers.** The editor warns "not this
+  subject's teacher here" only when the section has teachers set for the subject; with none set
+  (common in madrasas) any teacher is taken without a warning.
+- **RT-20. A teacher's sections.** A TEACHER may open the week of a section where they are a
+  section teacher or a subject teacher, or where they have a cell in any version (not only the
+  version shown), so an older version stays readable to whoever taught in it.
+- **RT-21. The clash sentence.** "এই সময়ে {teacher} অন্য ক্লাস নিচ্ছেন: {section}" and "{room} এই
+  সময়ে অন্য ক্লাসের: {section}" (the section as "ষষ্ঠ শ্রেণি, ক"), with the day and period before
+  it in the list ("শনিবার, ১ম পিরিয়ড: …"); in English "{teacher} is teaching another class at this
+  time: {section}" and "{room} is taken at this time: {section}".
+- **RT-22. Names.** The nav item is ক্লাস রুটিন (Class routine); the views আমার রুটিন, শাখা, শিক্ষক,
+  কক্ষ and মাস্টার রুটিন (the usual school word for the institute-wide routine). The CSV's class,
+  section and subject headers use the institute's own labels (কিতাব in a Qawmi madrasa).
+- **RT-23. The office screen's pickers** come with the versions answer (`GET /routine/versions`
+  also returns the year's sections and the active teaching staff): one request instead of three.
+- **RT-24. Not built in this item:** renaming and reordering a class room on screen (the API takes
+  both; the screen adds, deactivates and deletes an unused one), editing a version's note on
+  screen (the API takes it). **Review round 1:** the setup deletes count the routine: a section or
+  a subject with routine cells, a shift in any version's bell, and a year with a routine version
+  are 409 `IN_USE` with the count (`routine`, `routinePeriods`, `routineVersions`), and the
+  screens disable Delete as for any other use. A version's cells and bell are kept for the record,
+  so **a shift used in a past version's bell can never be deleted**, only deactivated (a past
+  version is read only); a section or subject in a past version's cells likewise. When only the
+  routine keeps it, the screen says so ("এটি ক্লাস রুটিনে আছে (পুরনো রুটিনেও), তাই মোছা যাবে
+  না।").
+
 ## Build program item 10a: staff leave (8 Dec 2026)
 
 The owner's request (build program item 10, 7 Dec 2026): "Homework/diary and staff leave." This is

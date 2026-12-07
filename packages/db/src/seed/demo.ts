@@ -29,6 +29,7 @@ import { seedMadrasaLessonEval } from './demo-lesson-eval.js';
 import { seedAloNotices, seedShaplaNotices } from './demo-notices.js';
 import { seedDemoOnlinePayments } from './demo-payments.js';
 import { seedAloNextYear } from './demo-promotion.js';
+import { seedMadrasaRoutine, seedShaplaRoutine, type RoutineSeedResult } from './demo-routine.js';
 import { seedPastAttendance } from './past-attendance.js';
 
 // Four demo tenants for local development (the Qawmi madrasa since the madrasa pack, 1a; the Aliya
@@ -127,6 +128,8 @@ interface DemoTenant {
   lessonEval?: (tx: TenantTx, ctx: DemoContext) => Promise<{ books: number; marks: number }>;
   /** An exam board and its marhalas (build program item 7): docs/plans/board-registration.md. */
   boards?: (tx: TenantTx, ctx: DemoContext) => Promise<{ boards: number; marhalas: number }>;
+  /** A class routine: a version, its bell, rooms and cells (build program item 9). */
+  routine?: (tx: TenantTx, ctx: DemoContext) => Promise<RoutineSeedResult>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -315,6 +318,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     devices: true,
     notices: seedShaplaNotices,
     onlinePayments: true,
+    routine: seedShaplaRoutine,
     sectionTeachers: [
       { phone: '01711000002', section: 'CLASS_6/ক', classTeacher: true },
       { phone: '01911000999', section: 'CLASS_9/ক', classTeacher: true },
@@ -544,6 +548,8 @@ const DEMO_TENANTS: DemoTenant[] = [
     lessonEval: seedMadrasaLessonEval,
     // Befaq and its six marhalas since build program item 7 (board registration, under EXAMS).
     boards: seedMadrasaBoards,
+    // A bell and মীযান ক's week since build program item 9 (the class routine, CORE).
+    routine: seedMadrasaRoutine,
     studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -841,6 +847,10 @@ async function seedTenantData(
   if (def.boards) {
     const b = await def.boards(tx, ctx);
     notes.push(`${b.boards} exam board with ${b.marhalas} marhalas`);
+  }
+  if (def.routine) {
+    const r = await def.routine(tx, ctx);
+    notes.push(`a class routine (periods: ${r.periods}, rooms: ${r.rooms}, cells: ${r.cells})`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {

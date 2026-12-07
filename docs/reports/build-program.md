@@ -141,3 +141,37 @@ One entry per item, added when the item is done.
   accountant's same-day rule (BZ-9). A local reseed is needed to see the demo ledger. Not done:
   posting, a superintendent role, kitchen stock, removing a wrong photo (a void and a new entry
   instead).
+
+## Item 9: the class routine with conflict checks (done, draft PR)
+
+- **Done:** ক্লাস রুটিন (`/routine`, CORE: no new module, nothing checks the institute type) for
+  OWNER, ADMIN, TEACHER and ACCOUNTANT: routine versions valid from a date (a mid-year change is a
+  new version copied from the one before; a past one read only), a bell per version (periods and
+  breaks, each optionally of one shift, typed in either digits, never overlapping: a deferrable
+  constraint trigger), working days from the institute's weekend, the institute's own class rooms;
+  a section's week edited as a whole (subject or kitab, any staff member as the teacher with a
+  warning when not the subject's teacher, a room, a note; "every day at this period"), with the
+  teacher, room and section clashes enforced by three unique keys in the database (the second
+  writer refused under concurrency) and shown in the editor before saving, in Bangla; my routine
+  (a teacher's week, today first on a phone), a section's, a teacher's and a room's week, the
+  master routine; today's classes on a teacher's dashboard and on a guardian's child's card, the
+  child's week read only; print on A4 landscape with the institute header (a section's with the
+  class teacher's and the head's signature lines, the master routine a page per day) and CSV from
+  every view; every write audited; demo routines in `shapla-school` and `nur-madrasa`.
+  Docs: [database.md](../database.md), [exit.md](../exit.md),
+  [demo-accounts.md](../demo-accounts.md); plan [plans/class-routine.md](../plans/class-routine.md).
+- **PR:** [#92](https://github.com/omerFixesBugs/jantrik-school/pull/92) (Tier B, draft):
+  four new tenant tables and an enum, new routes and screens in CORE; no grant, policy, column,
+  definer or request context on an existing table, no module, money or auth. Review round 1: no
+  must-fix; the four should-fix and the nits applied (today's classes only from the version in
+  force, no skeleton or empty block on the dashboards, the setup deletes answer `IN_USE` with the
+  routine's counts, more guardian and staff tests, the keys and the bell's trigger told apart by
+  name and SQLSTATE, a used period's shift fixed; the cross-year limit recorded in RT-8).
+- **Waits for the owner:** decisions RT-1 to RT-24 ([decisions-pending.md](../decisions-pending.md)),
+  above all one bell per version with shifts that do not run at the same hours (RT-3), one cell
+  per section and period (no split groups yet, RT-5), any staff member as the teacher with a
+  warning (RT-6, RT-19), the routine's own room list (RT-7), the 7-year audit retention of the four
+  entities until the database lists them (RT-12), and the principal's dashboard card proposed in
+  the PR (RT-10). A local reseed is needed to see the demo routines. Not done: automatic
+  generation, substitutions, split periods, per-day bells, the Hijri date on the print, renaming
+  rooms and a version's note on screen (API only).
