@@ -29,8 +29,9 @@ x-api-env: &api-env
   DATABASE_LOGIN_URL: postgresql://jantrik_login_app:${DB_LOGIN_PASSWORD:?}@postgres:5432/${POSTGRES_DB_NAME:-jantrik}
   REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
   QUEUE_PREFIX: ${QUEUE_PREFIX:-jantrik}
-  CORS_ORIGINS: https://${APP_DOMAIN:?},https://${PLATFORM_DOMAIN:?}
-  # The only origin /platform/* answers (PlatformAuthGuard); Caddy's rule is the second layer.
+  # No CORS: each web app reaches the API on its own origin, under /api (Caddyfile; plan C).
+  # The only host and origin /platform/* answers (PlatformAuthGuard); Caddy's rule is the second
+  # layer (the app's host answers 404 for /api/platform).
   PLATFORM_ORIGINS: https://${PLATFORM_DOMAIN:?}
   # One proxy (Caddy) in front of the API. Never true (the API refuses it).
   TRUST_PROXY: ${TRUST_PROXY:-1}
@@ -39,11 +40,12 @@ x-api-env: &api-env
   OTP_PEPPER: ${OTP_PEPPER:?}
   PLATFORM_TOTP_KEY: ${PLATFORM_TOTP_KEY:?}
   # Online fee payments (docs/payments.md): the key of the institutes' SSLCommerz credentials, and
-  # the API's own address, the base of the return and IPN addresses SSLCommerz is given.
+  # the API's public address (the app's origin, under /api), the base of the return and IPN
+  # addresses SSLCommerz is given.
   PAYMENT_CREDENTIALS_KEY: ${PAYMENT_CREDENTIALS_KEY:?}
   # Issued documents (docs/documents.md): derives each document's verification code (the QR).
   DOCUMENT_CODE_KEY: ${DOCUMENT_CODE_KEY:?}
-  API_PUBLIC_URL: https://${API_DOMAIN:?}
+  API_PUBLIC_URL: https://${APP_DOMAIN:?}/api
   # An institute's full data export (docs/exit.md): the worker writes it to the export volume,
   # encrypted with this key; the API serves it to the owner from there.
   EXPORT_FILES_KEY: ${EXPORT_FILES_KEY:?}
@@ -228,8 +230,6 @@ services:
       dockerfile: Dockerfile
       target: web
       args:
-        # Inlined into the browser code: rebuild the image after changing the API's domain.
-        NEXT_PUBLIC_API_URL: https://${API_DOMAIN:?}
         # The Turnstile widget's site key for the public admission form (docs/admission.md).
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:?}
     image: jantrik-web:${IMAGE_TAG:-local}
@@ -251,7 +251,6 @@ services:
       - '443:443/udp'
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?}
-      API_DOMAIN: ${API_DOMAIN:?}
       PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:?}
       ACME_EMAIL: ${ACME_EMAIL:?}
     volumes:

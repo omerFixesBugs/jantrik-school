@@ -1,12 +1,13 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { API_URL, DEMO, logout, passwordLogin } from './helpers';
+import { APP_URL } from '../playwright.config';
 
 // The boot refresh (src/lib/auth/boot-refresh.ts; docs/auth.md → Web client): an inline script in
 // the institute app's HTML starts POST /auth/refresh and GET /me/context while the JavaScript
 // downloads, and AuthClient takes the results over. These cover where it runs, the hand-over,
 // and the races the plan lists (docs/plans/step-12-auth.md → Risks).
 
-const WEB = 'http://localhost:3000';
+const WEB = APP_URL;
 
 /** This page's calls to the refresh and context endpoints. */
 function track(page: Page) {
@@ -184,7 +185,15 @@ for (const [name, cookies] of [
   ['a forged signed-in hint (no session cookie)', []],
   [
     'a stale one (a refresh cookie the API does not know)',
-    [{ name: 'jantrik_rt', value: 'stale-token', domain: 'localhost', path: '/auth' }],
+    // On the API's path under the web's origin (plan C, C3).
+    [
+      {
+        name: 'jantrik_rt',
+        value: 'stale-token',
+        domain: new URL(APP_URL).hostname,
+        path: '/api/auth',
+      },
+    ],
   ],
 ] as const) {
   test(`${name}: one refresh, then the login page`, async ({ page, context }) => {

@@ -135,7 +135,10 @@ describe('refresh tokens: rotation, grace window, reuse detection', () => {
     expect(cookie).toMatch(/HttpOnly/);
     expect(cookie).toMatch(/Secure/);
     expect(cookie).toMatch(/SameSite=Strict/);
-    expect(cookie).toMatch(/Path=\/auth/);
+    // The browser reaches the API under /api on the app's own origin (plan C, C3): the cookie goes
+    // only to the auth routes, and it is host-only (no Domain), so no sibling host ever gets it.
+    expect(cookie).toMatch(/; Path=\/api\/auth(;|$)/);
+    expect(cookie).not.toMatch(/Domain=/i);
 
     const jar = cookie.split(';')[0]!;
     // Without the client header the cookie is ignored (CSRF defence).
@@ -147,7 +150,18 @@ describe('refresh tokens: rotation, grace window, reuse detection', () => {
       .send({})
       .expect(200);
     expect(ok.body.refreshToken).toBeUndefined();
-    expect(([] as string[]).concat(ok.headers['set-cookie'] ?? [])[0]).toMatch(/^jantrik_rt=/);
+    const rotated = ([] as string[]).concat(ok.headers['set-cookie'] ?? [])[0]!;
+    expect(rotated).toMatch(/^jantrik_rt=.*; Path=\/api\/auth(;|$)/);
+    expect(rotated).not.toMatch(/Domain=/i);
+
+    // Logout clears it on the same path (a cookie is cleared only on its own path).
+    const out = await http(h)
+      .post('/auth/logout')
+      .set(bearer(ok.body.accessToken as string))
+      .expect(204);
+    const cleared = ([] as string[]).concat(out.headers['set-cookie'] ?? [])[0]!;
+    expect(cleared).toMatch(/^jantrik_rt=;.*Path=\/api\/auth(;|$)/);
+    expect(cleared).toMatch(/Expires=Thu, 01 Jan 1970/);
   });
 
   it('stores device info on the session', async () => {

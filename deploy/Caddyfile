@@ -1,27 +1,60 @@
 # HTTPS in front of the web app and the API (docs/deploy.md → HTTPS). Caddy gets and renews the
 # Let's Encrypt certificates itself; the domains come from deploy/.env.prod. The device receiver
 # is not behind it: devices speak plain HTTP to port 4080 directly.
+#
+# The API has no host of its own (plan C): each web app reaches it on its own origin, under /api,
+# and Caddy strips /api, so the API sees the same paths as before. Caddy replaces any
+# X-Forwarded-For a client sends with the address it sees (TRUST_PROXY=1) and sets
+# X-Forwarded-Host to the host the browser asked for (the platform's rule reads it). No access log:
+# verification codes and export tokens are in paths.
 {
 	email {$ACME_EMAIL}
 }
 
 (common) {
 	encode zstd gzip
+	# HSTS on every answer: at once, so Caddy's own errors carry it too, and deferred (>), set again
+	# as the answer leaves, so it replaces the API's own (helmet's) instead of adding a second.
 	header Strict-Transport-Security "max-age=31536000"
+	header >Strict-Transport-Security "max-age=31536000"
 }
 
-# The institute app. The platform area has its own subdomain (deployment requirement 1).
+# The institute app, and its API under /api.
 {$APP_DOMAIN} {
 	import common
-	@platform path /platform /platform/*
-	redir @platform https://{$PLATFORM_DOMAIN}{uri}
-	reverse_proxy web:3000
+	# The platform's API never answers on this host. The API refuses it too (PlatformAuthGuard:
+	# only the platform's own host), and the platform's cookie is never sent here (host-only on
+	# the platform's host).
+	handle /api/platform* {
+		respond 404
+	}
+	# The API without its /api prefix.
+	handle /api/* {
+		uri strip_prefix /api
+		reverse_proxy api:4000
+	}
+	# The web app; the platform's pages live on its own host.
+	handle {
+		@platform path /platform /platform/*
+		redir @platform https://{$PLATFORM_DOMAIN}{uri}
+		reverse_proxy web:3000
+	}
 }
 
-# Jantrik's own admins: the same web app, its /platform pages only.
+# Jantrik's own admins: the /platform pages and the platform's API only.
 {$PLATFORM_DOMAIN} {
 	import common
 	redir / /platform 302
+	# Only /api is removed: the API sees /platform/...
+	handle /api/platform/* {
+		uri strip_prefix /api
+		reverse_proxy api:4000
+	}
+	# No other API path on this host: Caddy's own 404, never the web app (in development, Next's
+	# rewrite would forward it to the API).
+	handle /api/* {
+		respond 404
+	}
 	@platform path /platform /platform/* /_next/* /favicon.ico
 	handle @platform {
 		reverse_proxy web:3000
@@ -29,20 +62,4 @@
 	handle {
 		respond 404
 	}
-}
-
-{$API_DOMAIN} {
-	import common
-	# A browser may call /platform/* only from the platform's own origin, so a script on the
-	# institute app's origin cannot use an admin's platform cookie. The API refuses any other
-	# origin itself (PlatformAuthGuard, PLATFORM_ORIGINS), requests without an Origin included;
-	# this rule is the second layer in front of it (decision S27, docs/deploy.md → HTTPS).
-	@platformFromElsewhere {
-		path /platform /platform/*
-		header Origin *
-		not header Origin https://{$PLATFORM_DOMAIN}
-	}
-	respond @platformFromElsewhere 403
-	# Caddy replaces any X-Forwarded-For a client sends with the address it sees: TRUST_PROXY=1.
-	reverse_proxy api:4000
 }
