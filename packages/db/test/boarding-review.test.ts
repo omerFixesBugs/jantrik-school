@@ -423,7 +423,11 @@ describe('boarding: money review round 2', () => {
   // READ COMMITTED since MD-31, and the row writes stay as defence in depth.
   describe('item 6: mixed isolation levels', () => {
     const at = async () => createPrismaClient(APP_URL, { max: 1 });
-    /** `first` at READ COMMITTED holds its transaction open; `second` at REPEATABLE READ starts inside it. */
+    /**
+     * `first` at READ COMMITTED holds its transaction open; `second` at REPEATABLE READ starts
+     * inside it. `second` waits for `first`'s write (a signal, not a fixed delay: a slow runner
+     * once let `second` write first and the order flip).
+     */
     async function mixed(
       s: Institute,
       first: (tx: TenantTx) => Promise<unknown>,
@@ -431,14 +435,20 @@ describe('boarding: money review round 2', () => {
     ) {
       const a = await at();
       const b = await at();
+      let wrote!: () => void;
+      const firstWrote = new Promise<void>((resolve) => (wrote = resolve));
       try {
         return await Promise.allSettled([
           withTenantAt(a, s.tenantId, 'READ COMMITTED', async (tx) => {
-            await first(tx);
+            try {
+              await first(tx);
+            } finally {
+              wrote();
+            }
             await tx.$executeRaw`SELECT pg_sleep(0.5)`;
           }),
           (async () => {
-            await new Promise((r) => setTimeout(r, 100));
+            await firstWrote;
             return withTenantAt(b, s.tenantId, 'REPEATABLE READ', async (tx) => {
               // Take the snapshot before the seat commits, as a long REPEATABLE READ session would.
               await tx.$queryRaw`SELECT 1`;
