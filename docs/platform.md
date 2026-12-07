@@ -47,16 +47,34 @@ API returns nothing about an institute's students, guardians or attendance beyon
 
 - **Token and cookie:**
   - An opaque 32-byte token. Only its SHA-256 is stored (`platform_sessions`).
-  - It travels in the cookie `jantrik_ps`: httpOnly, Secure, SameSite=Strict, `Path=/platform`.
+  - It travels in the cookie `jantrik_ps`: httpOnly, Secure, SameSite=Strict,
+    `Path=/api/platform`, host-only (no `Domain`): the platform's web app reaches the API on its
+    own origin, `https://platform.<domain>/api` (plan C), so the cookie lives on the platform's
+    host alone and is never sent with the institute app's requests.
   - The browser never holds a token.
-- **Only from the platform's own web origin** (`PLATFORM_ORIGINS`, `https://platform.<domain>` in
-  production): any other `Origin`, or none, gets 403 `PLATFORM_ORIGIN_REFUSED`, checked before
-  everything else on every `/platform/*` route, the login included. The institute app is allowed
-  by CORS and shares the cookie's site (`api.` and `app.` are one site), so without this an XSS in
-  the institute app could use a platform session from an admin's browser. Caddy refuses other
-  origins too, as a second layer ([deploy.md](deploy.md) → HTTPS). If the API is ever served from
-  the platform's own origin (step 12, part C), same-origin GETs carry no `Origin`, and the check
-  must also accept `Sec-Fetch-Site: same-origin`.
+- **Only from the platform's own web app** (`PLATFORM_ORIGINS`, `https://platform.<domain>` in
+  production), checked before everything else on every `/platform/*` route, the login included
+  ([`platform-origin.ts`](../apps/api/src/platform/platform-origin.ts)):
+  - the request's host (Caddy's `X-Forwarded-Host`) must be the host of a `PLATFORM_ORIGINS`
+    entry, **and**
+  - it carries that entry as its `Origin` (browsers send it on same-origin POSTs), or no `Origin`
+    with `Sec-Fetch-Site: same-origin` (same-origin GETs).
+  - Anything else gets 403 `PLATFORM_ORIGIN_REFUSED`: another host (the institute app's
+    included), another `Origin`, `Origin: null`, and a request with neither header.
+  - `Sec-Fetch-Site: cross-site` or `same-site` never gets this far (403 `CROSS_SITE_REFUSED`,
+    [auth.md](auth.md) → Requests from other sites).
+  - Caddy answers 404 for `/api/platform*` on the institute app's host, as a second layer
+    ([deploy.md](deploy.md) → HTTPS).
+- **The browsers it needs:** a request with neither `Origin` nor `Sec-Fetch-Site` is refused
+  (fail closed), so platform admins use a current browser: Chrome or Edge 76+, Firefox 90+ or
+  Safari 16.4+. Institute users are not affected.
+- **Keep the browsers' default referrer policy on platform pages.** A page with
+  `Referrer-Policy: no-referrer` makes the browser send `Origin: null` on its POSTs, which the rule
+  refuses.
+- **Development:** the platform runs at `http://localhost:3000/platform`, the app's own origin
+  (`PLATFORM_ORIGINS` defaults to it), through Next's `/api` rewrite with `TRUST_PROXY=loopback`.
+  With `DEV_LAN` (development only), a private-LAN host on port 3000 with its own `Origin`, or
+  with neither header (plain http to a LAN address carries no Fetch Metadata), passes too.
 - **Every request sends `X-Jantrik-Client: platform`** (otherwise 403). With SameSite=Strict this
   is the CSRF defence, the same as for the institute refresh cookie.
 - **Short:** 30 minutes idle, 8 hours at most.
@@ -67,7 +85,7 @@ API returns nothing about an institute's students, guardians or attendance beyon
   - Institute bearer tokens are ignored on `/platform/*` (401).
   - The platform cookie is ignored on institute routes (401).
   - `@PlatformRoute()` makes the institute guards skip a route. `PlatformAuthGuard` checks the
-    origin, the header and the session. `PlatformContextInterceptor` runs the handler in one transaction with
+    host and origin, the header and the session. `PlatformContextInterceptor` runs the handler in one transaction with
     `app.platform_session` (the token hash) set.
 
 ## Database access

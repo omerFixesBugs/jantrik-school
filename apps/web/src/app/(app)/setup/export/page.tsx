@@ -24,7 +24,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
-import { API_URL } from '@/lib/auth/auth-client';
+import { apiAddress } from '@/lib/api/api-url';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
 
@@ -116,7 +116,8 @@ function Exports() {
         method: 'POST',
         json: { password: linkPassword },
       });
-      const url = new URL(link.path, API_URL).href;
+      // On this origin, under /api (plan C, C1): relative, for the probe and the navigation.
+      const url = apiAddress(link.path);
       // Looked at first (HEAD spends nothing): a link that cannot be used never leaves the page
       // for the API's bare error.
       const probe = await fetch(url, { method: 'HEAD' }).catch(() => null);

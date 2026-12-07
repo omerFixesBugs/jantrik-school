@@ -35,6 +35,11 @@ export class RefreshDto extends zodDto(refreshSchema) {}
 export class SwitchTenantDto extends zodDto(switchTenantSchema) {}
 
 export const REFRESH_COOKIE = 'jantrik_rt';
+/**
+ * The refresh cookie's path: the API is on the web app's own origin under `/api` (plan C, C3), so
+ * the browser sends it only to /api/auth/*, never to the web app's pages. Host-only (no Domain).
+ */
+export const REFRESH_COOKIE_PATH = '/api/auth';
 /** Cookie-based refresh must also send this header (CSRF defence on top of SameSite=Strict). */
 export const WEB_CLIENT_HEADER = 'x-jantrik-client';
 
@@ -146,7 +151,7 @@ export class AuthController {
         COOKIE_SECURE: this.config.get('COOKIE_SECURE', { infer: true }),
       }),
       sameSite: 'strict' as const,
-      path: '/auth',
+      path: REFRESH_COOKIE_PATH,
     };
   }
 }

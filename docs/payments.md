@@ -58,9 +58,11 @@ payments.
   `CREDENTIALS_UNREADABLE` when the test could not decrypt the credentials (the result is then
   `ERROR` and SSLCommerz is not asked). New credentials and a passing test clear it (P7a1-x19): it
   always describes the credentials the account has now.
-- **The IPN address** is `<API_PUBLIC_URL>/public/payments/sslcommerz/<slug>/ipn`, shown on the
-  page to paste into the store's SSLCommerz panel (each session also names it). Without
-  `API_PUBLIC_URL` the page says so and the account cannot be turned on.
+- **The IPN address** is `<API_PUBLIC_URL>/public/payments/sslcommerz/<slug>/ipn`, that is
+  `https://app.<domain>/api/public/payments/sslcommerz/<slug>/ipn` (the API is on the web app's
+  origin, under `/api`: plan C), shown on the page to paste into the store's SSLCommerz panel (each
+  session also names it). Without `API_PUBLIC_URL` the page says so and the account cannot be
+  turned on.
 - **Audit** (`payment_gateway_account`): saving `{ changed: ['storeId', 'storePassword'],
 enabled: false }` (CREATE the first time, UPDATE after, with the old `enabled`), each test
   result `{ test: 'OK' }` (with `enabled: false` when it switched the account off), on and off
@@ -611,7 +613,7 @@ Nothing in CI or in any local test calls SSLCommerz, the sandbox included.
   `http://127.0.0.1:9`, where nothing listens (`apps/api/vitest.config.ts`).
 - **Playwright** runs it on its own (`pnpm --filter @jantrik/api payments:fake`, 127.0.0.1:4090,
   store `jantrikfake01` / `jantrikfake01@ssl`), with the API's `SSLCOMMERZ_BASE_URL` pointing at it
-  and `API_PUBLIC_URL=http://localhost:4000`.
+  and `API_PUBLIC_URL=http://localhost:3000/api` (the web's origin; its rewrite sends `/api` on).
 - Tests: `packages/shared/src/payments.test.ts`, `packages/db/test/payments-secrets.test.ts`,
   `payments-rls.test.ts`, `payments-intents.test.ts` (the P7a2 tables, triggers and the gateway
   payment's rules), `payments-function.test.ts` (the signal function and its role),
@@ -642,8 +644,8 @@ Nothing in CI or in any local test calls SSLCommerz, the sandbox included.
 
 ## The owner's sandbox steps (P7b)
 
-With the sandbox store on (above) and `API_PUBLIC_URL` reachable by SSLCommerz (a tunnel in
-development), pay a due as a guardian with the sandbox's test card, then: close the browser tab
+With the sandbox store on (above) and `API_PUBLIC_URL` reachable by SSLCommerz (in development a
+tunnel to the web's port, 3000, with `API_PUBLIC_URL=https://<the tunnel's host>/api`), pay a due as a guardian with the sandbox's test card, then: close the browser tab
 before it returns and wait for the +5 minute query (the payment is posted by reconciliation);
 pay a due while the accountant takes it in cash (it waits in the review queue as "paid another
 way": apply it to the next month); look at the day's closing (the online line) and Reports →
@@ -670,13 +672,13 @@ Neither runs in CI. Both read the root `.env`.
 
 ## Environment
 
-| Variable                                    | Read by          | Rules                                                                                                                                                                                                    |
-| ------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PAYMENT_CREDENTIALS_KEY`                   | API, worker      | at least 32 characters; required in production (`openssl rand -base64 48`); development and tests derive one from `OTP_PEPPER`; production refuses an example marker and a value equal to another secret |
-| `API_PUBLIC_URL`                            | API, worker      | the API's own address, scheme, host and port only (normalised); optional; production refuses http, local hosts and anything else; the production compose sets it from `API_DOMAIN`                       |
-| `WEB_PUBLIC_URL`                            | API              | from P3b (required in production); where the payer's browser comes back to. Without it (development) no checkout starts                                                                                  |
-| `SSLCOMMERZ_SANDBOX_STORE_ID`, `…_PASSWORD` | the two commands | production refuses either one set                                                                                                                                                                        |
-| `SSLCOMMERZ_BASE_URL`                       | API, worker      | development and tests only, and only `http://127.0.0.1:<port>` or `http://localhost:<port>` (a fake); production refuses it                                                                              |
+| Variable                                    | Read by          | Rules                                                                                                                                                                                                                  |
+| ------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PAYMENT_CREDENTIALS_KEY`                   | API, worker      | at least 32 characters; required in production (`openssl rand -base64 48`); development and tests derive one from `OTP_PEPPER`; production refuses an example marker and a value equal to another secret               |
+| `API_PUBLIC_URL`                            | API, worker      | the web app's origin followed by `/api` (nothing else; normalised); optional; production refuses http, local hosts and any origin but `WEB_PUBLIC_URL`'s; the production compose sets it to `https://<APP_DOMAIN>/api` |
+| `WEB_PUBLIC_URL`                            | API              | from P3b (required in production); where the payer's browser comes back to. Without it (development) no checkout starts                                                                                                |
+| `SSLCOMMERZ_SANDBOX_STORE_ID`, `…_PASSWORD` | the two commands | production refuses either one set                                                                                                                                                                                      |
+| `SSLCOMMERZ_BASE_URL`                       | API, worker      | development and tests only, and only `http://127.0.0.1:<port>` or `http://localhost:<port>` (a fake); production refuses it                                                                                            |
 
 The device receiver never gets `PAYMENT_CREDENTIALS_KEY` (it refuses to start with it in
 production). Production: [deploy.md](deploy.md) → The settings file, Environment checks.

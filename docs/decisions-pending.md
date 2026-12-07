@@ -89,6 +89,9 @@ How the "Deployment requirements (step 11)" below are now covered:
   `platform.<domain>` and redirects them away from `app.<domain>`; the platform cookie keeps its
   flags. The `Origin` allowlist in `PlatformAuthGuard` is **not** built (an auth change for the
   owner); meanwhile Caddy refuses `/platform/*` API calls from any other browser origin (D9).
+  _Later:_ built in sprint 1's P0, then reworked by plan C (7 Dec 2026): the guard accepts only
+  the platform's own host with its own `Origin` or `Sec-Fetch-Site: same-origin`, and Caddy
+  serves the platform's API on `platform.` only (D9).
 - **2. Redis:** the production compose runs `--appendonly yes --appendfsync everysec
 --maxmemory-policy noeviction` with a `--maxmemory` (D10), so noeviction applies, plus a password.
 - **3. Roles and deploy order:** `deploy/postgres/create-roles.sh` creates every role before the
@@ -176,6 +179,9 @@ the platform's: a stopgap for the `PlatformAuthGuard` `Origin` check (owner).
 
 - To change: drop the `@platformFromElsewhere` rule once the guard checks the origin; another
   proxy needs the same routing (deploy.md → HTTPS).
+- _Replaced by plan C (7 Dec 2026):_ there is no `api.` site any more. The app's site answers 404
+  for `/api/platform*`, and the platform's site passes only `/api/platform/*` to the API
+  (docs/plans/plan-c-same-origin.md → C8; deploy.md § 10).
 
 D10. **Redis has a password** (`REDIS_PASSWORD`), though only the compose network reaches it,
 and a memory ceiling, `REDIS_MAXMEMORY` (default `512mb`): without one `noeviction` never applies
@@ -479,6 +485,9 @@ Recorded during step 8; to be done when the production setup is built.
      but it could still use it from the victim's browser. A separate origin, plus an `Origin`
      allowlist check in `PlatformAuthGuard`, removes that path.
    - Also: the platform cookie keeps `Path=/platform`, `SameSite=Strict`, `Secure`.
+   - _Done, then plan C (7 Dec 2026):_ the platform's API is on its own origin
+     (`https://platform.<domain>/api`); its cookie is host-only there with `Path=/api/platform`,
+     `SameSite=Strict`, `Secure`; the guard accepts only that host and origin.
 2. **Redis: `maxmemory-policy noeviction` and persistence (AOF, `appendfsync everysec` or
    stricter).**
    - Why: Redis holds state that must not silently disappear. The roles-cache versions (an evicted
@@ -4552,3 +4561,143 @@ The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
   100 before a report) and moves the cursor up to the first event it left (never closer than
   5 minutes to now, never back), so the next run starts there; the status counts the waiting
   events up to 1 000 and then says more wait (`waitingMore`; the banner: "more than 1 000").
+
+## Plan C build (7 Dec 2026)
+
+The owner approved [plan-c-same-origin.md](plans/plan-c-same-origin.md) on 7 Dec 2026 (every
+decision PC-1 to PC-8 at its recommended answer; platform admins use current browsers; no
+embedded admission form). Where the code forced a choice the plan does not make, the build took
+the safest one. Each is **decided alone (7 Dec 2026), for the owner to confirm**:
+
+- **PCB-1. An `Origin` must be the listed origin of the request's own host.** With two
+  `PLATFORM_ORIGINS` entries, a request to one host carrying the other's `Origin` is refused
+  (`platform-origin.ts`). The plan says "its `Origin` is in `PLATFORM_ORIGINS`".
+- **PCB-2. The Fetch Metadata rule is an Express middleware** on `/auth` and `/platform`, mounted in
+  `configureApp` before every guard, so a refused request costs no rate-limit count, no session
+  lookup and no database call. Its answer: 403 `CROSS_SITE_REFUSED` (JSON).
+- **PCB-3. `API_PUBLIC_URL` must end in exactly `/api`**, in every environment: an origin alone
+  (`http://localhost:4000`, today's development value) is refused as "another path", and so is
+  `/API`. A developer's `.env` with the old value stops the API with a message naming the new
+  form (`http://localhost:3000/api`).
+- **PCB-4. `TRUST_PROXY`'s default stays `false`** in the code; development sets `loopback` in
+  `.env` (`.env.example`, Playwright). Without it the API does not trust the rewrite's
+  `X-Forwarded-Host`, and the platform in development is refused (fail closed), not opened.
+- **PCB-5. The rewrite is a `beforeFiles` rewrite**, checked before the app's own pages, as Caddy
+  sends every `/api` path to the API. `JANTRIK_API_UPSTREAM` must be an http(s) origin (a blank
+  value counts as unset); the production image refuses it.
+- **PCB-6. The Caddyfile uses `handle /api/* { uri strip_prefix /api … }`** instead of the
+  sketch's `handle_path /api/*`: the same behaviour, but all of the app site's blocks are then one
+  `handle` group sorted by path (checked with `caddy adapt`), so the catch-all block can never
+  take `/api` first.
+- **PCB-7. The specs' own calls go through `/api` too** (`e2e/helpers.ts` → `API_URL`, the web's
+  origin plus `/api`), not to port 4000: the same address the pages use, so `page.route`
+  patterns and direct calls agree, and the proxy run's direct calls cross Caddy.
+- **PCB-8. The proxy run is a second, fresh `pnpm e2e`** (`E2E_PROXY=1`): the seed again and an
+  empty Redis, then `auth`, `session`, `boot-refresh`, `platform`, `verify`, `institute-export`,
+  `same-origin` (added: the no-other-origin check behind Caddy too) and `proxy-probes`. Reusing the
+  main run's database would have run into its one-time codes and enrolled authenticators. Its web
+  app is the standalone build, as in the image (PCB-18).
+- **PCB-9. `same-origin.spec.ts` and `proxy-probes.spec.ts` make their own platform admins** with
+  `pnpm platform:admin`'s CLI on the e2e database: the seeded admin is enrolled by
+  `platform.spec.ts` with a key only that spec knows.
+- **PCB-10. The probe of `platform.`'s `/api/platform/auth/me` sends the platform's headers**
+  (`Sec-Fetch-Site: same-origin`, `X-Jantrik-Client: platform`) to get the plan's 401; a bare
+  request gets the API's own 403 `PLATFORM_ORIGIN_REFUSED`, which the probe also checks.
+- **PCB-11. nosniff and attachments, as tests:** an e2e of the answers (`content-safety`) and a
+  code scan (`file-answers.spec.ts`): every non-JSON type set in the code comes with
+  `Content-Disposition: attachment`, except a named list (stored images and the applicant's photo,
+  behind a token; the photo batch's multipart for `fetch`; the gateway's plain-text `OK`; the device
+  receiver), and a route that answers a string or bytes itself must set a type (Express would
+  send a bare string as HTML).
+- **PCB-12. The export link refuses anything that is not a path of the API** (`apiAddress`: an
+  absolute address or `//host` throws), so it can never leave the origin.
+- **PCB-13. In production, `API_PUBLIC_URL` must be `WEB_PUBLIC_URL`'s origin plus `/api`**: Caddy
+  serves the API on no other host, so a different origin would put SSLCommerz's return and IPN
+  addresses where nothing answers.
+- **PCB-14. A `CORS_ORIGINS` left in an `.env` is ignored, not refused**: it no longer does
+  anything, and refusing it would stop a server over a harmless leftover line. The production
+  compose file no longer sets it; `.env.example` no longer has it.
+- **PCB-15. Staging's gate has four exceptions**: the health check and SSLCommerz's calls as
+  before, plus the verification page's and the admission form's calls, which fetch with
+  `credentials: 'omit'` and so leave out the gate's cookie (the plan's "Missed" item 10;
+  staging-deploy.md Step 7).
+- **PCB-16. Odd spellings of `/api/platform` on `app.` must get Caddy's own 404** (an empty body):
+  `/api/PLATFORM`, `/API/platform`, `/api//platform`, `/api/./platform`, `%70latform`,
+  `/api/%2Fplatform`, `/api/x/../platform`, `platform%2F…`. Caddy's path matcher lower-cases,
+  decodes and cleans the path first (checked on a local Caddy). _Changed in review round 1:_ the
+  probe first accepted 403 too, which would have let the API's backstop hide a Caddy regression.
+
+Review round 1 (at 2f448f14), also **decided alone (7 Dec 2026), for the owner to confirm**:
+
+- **PCB-17. HSTS is set twice in the Caddyfile's `(common)`: at once and deferred**
+  (`header >Strict-Transport-Security`). The deferred one replaces the API's own (helmet's), so an
+  API answer carries one header, not two (the review's must-fix 2; the proxy run showed
+  `max-age=31536000, max-age=31536000; includeSubDomains`). The immediate one stays because a
+  deferred header is not applied to answers Caddy writes from an error (a 502 with the API down,
+  basic auth's 401). One value, Caddy's (`max-age=31536000`, no `includeSubDomains`), as before.
+- **PCB-18. The proxy run serves the web app's standalone build** (`NEXT_OUTPUT=standalone`, as
+  the Dockerfile builds it, static files copied, on 127.0.0.1:3000), not `next start` from the
+  normal build: the standalone build has no `/api` rewrite, so a Caddyfile that lost its `/api`
+  route cannot pass through Next forwarding `/api` itself. A probe checks the web server answers
+  404 to `/api/health` while Caddy's `/api/health` is the API's. Chosen over rebuilding with a
+  dead `JANTRIK_API_UPSTREAM`: the same cost (one web build, under a minute), and it is what
+  production runs.
+- **PCB-19. Staging's gate is a cookie gate** (staging-deploy.md Step 7, rewritten; SG-4 keeps
+  Caddy and one shared password). Basic auth on every request breaks the signed-in app: its calls
+  carry `Authorization: Bearer`, so the browser adds no saved Basic credentials and Caddy would
+  answer 401. Instead the password is asked once at `/__gate/`, which sets `jantrik_gate` (a
+  random hex value only Caddy knows; `HttpOnly`, `Secure`, host-only, 30 days); without it every
+  request goes to `/__gate/`, the four exceptions apart. `SameSite=Lax`, not `Strict` as the review
+  suggested: links opened from a chat or an email, and SSLCommerz sending the payer back, are
+  navigations from another site, which carry no `Strict` cookie, so the gate would bounce them
+  between `/__gate/` and the page; it keeps strangers out and is no CSRF defence (the app's own
+  cookies stay `Strict`). The value is written into the gate's file (`root:root`, mode 600,
+  outside the checkout: made with `sudo install`) rather than passed in `.env.prod`, which avoids
+  compose's `$` handling of the password hash. Run on a local Caddy before it was written down:
+  no cookie → `/__gate/`; a made-up `Bearer` → `/__gate/`; the password → the cookie; the cookie
+  → through; a wrong value or a longer name → `/__gate/`.
+- **PCB-20. Client addresses through Next's rewrite are documented, not fixed** (auth.md → Web
+  client, README): the rewrite adds no `X-Forwarded-For`, so in development, Playwright and on a
+  LAN phone every request comes from 127.0.0.1 (one rate-limit bucket), and a client-sent
+  `X-Forwarded-For` is believed under `TRUST_PROXY=loopback`. Development only; no cheap, safe fix
+  in Next (no option on the rewrite; `request.ip` is gone from its proxy). A local Caddy in front
+  sending `/api` to the API itself would fix it if ever needed.
+- **PCB-21. The build's cache key holds `JANTRIK_API_UPSTREAM` and `NEXT_OUTPUT`** (`turbo.json`),
+  the second beyond the review's ask: a standalone build must not replay a normal `.next` either.
+- **PCB-22. `platform.` answers every other `/api` path with an explicit `handle /api/*`
+  404** after the platform's own. The proxy run's `GET /api/students → 400` that prompted it was
+  the probe's own GET body (Node sends it without a length; Caddy read the rest as a second
+  request on the kept-alive connection; reproduced locally), and the catch-all already answered
+  404, but the block keeps any `/api` path off the web app even if the page list grows. The
+  probes now require Caddy's own 404 (an empty body) for those paths.
+
+Review round 2 (at 72f33b31), also **decided alone (7 Dec 2026), for the owner to confirm**:
+
+- **PCB-23. The staging Caddyfile is built from `deploy/Caddyfile`, never edited by hand**
+  (staging-deploy.md Step 7, 3.; the review's should-fix): the gate is a snippet in a file of its
+  own (`/srv/jantrik-staging/gate.caddy`), and a documented `sed` adds
+  `import /etc/caddy/gate.caddy` before `(common)` and `import gate` after each site's
+  `import common`; both files are mounted. Step 11 checks after every checkout
+  (`staging_caddyfile | sudo diff - /srv/jantrik-staging/Caddyfile`) and rebuilds on a
+  difference; a count of the `import gate` lines catches a `deploy/Caddyfile` whose shape
+  changed. No hook in the production Caddyfile, and no script in the repository. Run as written
+  (the doc's own text, extracted) on a local Caddy.
+- **PCB-24. The gate is a folder, `/__gate/`** (`handle /__gate/*`), not `/__gate`: a browser
+  sends a saved Basic password again with later requests under the same folder, so under `/` it
+  would ride on every request of the app's without an `Authorization` of its own. `/__gate`
+  without the slash goes to `/__gate/` like any other gated path. The redirects still end: the
+  password's answer sets the cookie and sends the tester to `/`, which the cookie passes.
+- **PCB-25. The testers' password is 24 random characters** (`openssl rand -base64 18`), because
+  nothing limits guesses at `/__gate/` (Caddy's basic auth has no rate limit; each guess costs
+  one bcrypt check).
+
+**Login CSRF on today's code (step 1 of the build, reported 7 Dec 2026):** confirmed. A form
+posted from another site (`application/x-www-form-urlencoded`) to `/auth/login` or
+`/auth/otp/verify` with valid credentials gets 200 and a `jantrik_rt` cookie: browsers store a
+`SameSite=Strict` cookie set by a top-level navigation (RFC 6265bis § 5.7; Chromium's source), so
+the victim's browser is then signed in as the attacker. A form to `/auth/otp/request` sends an SMS.
+Multipart and `text/plain` bodies get 400; the platform's login is refused (its `Origin` rule).
+Plan C's Fetch Metadata rule closes it for every browser that sends `Sec-Fetch-Site` (all current
+ones). **Open for the owner:** a browser without Fetch Metadata still could; accepting only JSON
+bodies on `/auth/*` (or requiring `X-Jantrik-Client: web` for a cookie answer) would close it for
+every browser. Not built here: it changes today's auth beyond the approved plan.

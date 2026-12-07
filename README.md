@@ -27,7 +27,7 @@ Then open:
 | What            | URL                                                                                                    |
 | --------------- | ------------------------------------------------------------------------------------------------------ |
 | Web app         | http://localhost:3000                                                                                  |
-| API health      | http://localhost:4000/health                                                                           |
+| API health      | http://localhost:3000/api/health (the web forwards `/api` to the API on :4000)                         |
 | Device receiver | `localhost:4080` (ZKTeco attendance devices and `pnpm device:sim`; [docs/devices.md](docs/devices.md)) |
 | Postgres        | `localhost:5432`, db `jantrik` (roles: see [docs/database.md](docs/database.md))                       |
 | Redis           | `localhost:6379`                                                                                       |
@@ -95,19 +95,21 @@ Run a command in a single package with a filter, e.g. `pnpm --filter @jantrik/ap
 ### Testing on a phone (same Wi-Fi)
 
 1. Set `DEV_LAN=true` in `.env` and restart `pnpm dev`. Development only: the API refuses to start
-   with it in any other `NODE_ENV`. It allows CORS from `http://<private IP>:3000` and sends the
-   refresh cookie without `Secure` (the phone uses plain http).
+   with it in any other `NODE_ENV`. It sends the refresh cookie without `Secure` (the phone uses
+   plain http) and lets the platform pages answer on `http://<private IP>:3000`.
 2. Find the PC's Wi-Fi address: `ipconfig` → "Wireless LAN adapter Wi-Fi" → IPv4 Address.
 3. Once, in an **admin** PowerShell, let the phone reach the dev ports (Private networks only),
    and make sure Windows treats your Wi-Fi as a _Private_ network (Settings → Network & internet
    → Wi-Fi → your network → Private):
 
    ```powershell
-   New-NetFirewallRule -DisplayName "Jantrik dev (LAN)" -Direction Inbound -Protocol TCP -LocalPort 3000,4000 -Action Allow -Profile Private
+   New-NetFirewallRule -DisplayName "Jantrik dev (LAN)" -Direction Inbound -Protocol TCP -LocalPort 3000 -Action Allow -Profile Private
    ```
 
-4. On the phone, open `http://<that IP>:3000`. The web app talks to the API on the same host
-   automatically (port 4000); `localhost` keeps working on the PC.
+4. On the phone, open `http://<that IP>:3000`. The web app calls the API on its own address
+   (`/api`, which the web forwards to port 4000), so nothing else is needed; `localhost` keeps
+   working on the PC. The API sees the phone as 127.0.0.1, like the PC's browser, so both share
+   the login and code limits ([auth.md](docs/auth.md) → Web client).
 
 Staff log in with the demo passwords; a guardian's OTP code appears in the `pnpm dev` terminal.
 

@@ -10,13 +10,17 @@
  *
  * Usage (both builds served at once, each against its own API on the same database and Redis):
  *   node apps/web/perf/measure.mjs \
- *     --side A=http://localhost:3200,http://localhost:4200 \
- *     --side B=http://localhost:3201,http://localhost:4201 \
+ *     --side A=http://localhost:3200 \
+ *     --side B=http://localhost:3201 \
  *     --pairs 6 --redis redis://localhost:6379/3 --out perf.json [--pages a,b]
  *
- * Logins go straight to each side's API from the browser context (password; the guardian by OTP
- * through the test SMS outbox, so the API must run with SMS_PROVIDER=outbox). Each run is a new
- * browser context: empty cache, its own cookies.
+ * `--side NAME=WEB[,API]`: the API defaults to WEB/api, the web's own origin (plan C). Build each
+ * side with JANTRIK_API_UPSTREAM naming its own API (e.g. http://localhost:4200), so its /api
+ * rewrite reaches it. Give API only for a build from before plan C (its API on its own origin).
+ *
+ * Logins go to each side's API from the browser context (password; the guardian by OTP through
+ * the test SMS outbox, so the API must run with SMS_PROVIDER=outbox). Each run is a new browser
+ * context: empty cache, its own cookies.
  */
 import { writeFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
@@ -90,14 +94,15 @@ function parseArgs(argv) {
     if (a === '--side') {
       const [name, urls] = next().split('=');
       const [web, api] = urls.split(',');
-      args.sides.push({ name, web, api });
+      // The API on the web's own origin, under /api (plan C), unless named.
+      args.sides.push({ name, web, api: api || `${web.replace(/\/+$/, '')}/api` });
     } else if (a === '--pairs') args.pairs = Number(next());
     else if (a === '--pages') args.pages = next().split(',');
     else if (a === '--out') args.out = next();
     else if (a === '--redis') args.redis = next();
     else throw new Error(`unknown argument ${a}`);
   }
-  if (args.sides.length === 0) throw new Error('give at least one --side NAME=WEB,API');
+  if (args.sides.length === 0) throw new Error('give at least one --side NAME=WEB[,API]');
   return args;
 }
 

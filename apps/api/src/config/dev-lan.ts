@@ -31,14 +31,6 @@ export function isPrivateLanOrigin(origin: string): boolean {
   );
 }
 
-type CorsEnv = Pick<Env, 'NODE_ENV' | 'DEV_LAN' | 'CORS_ORIGINS'>;
-
-/** Whether a browser origin may call the API with credentials. */
-export function isAllowedOrigin(origin: string, env: CorsEnv): boolean {
-  if (env.CORS_ORIGINS.includes(origin)) return true;
-  return env.NODE_ENV === 'development' && env.DEV_LAN && isPrivateLanOrigin(origin);
-}
-
 /**
  * The refresh cookie's Secure flag. Browsers refuse Secure cookies over plain http except on
  * localhost, so a phone on the LAN needs it off: in development with DEV_LAN only.

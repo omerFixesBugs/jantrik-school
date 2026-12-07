@@ -5,6 +5,7 @@ import {
   apiEnvironmentProblems,
   apiProductionProblems,
   formatProblems,
+  normaliseApiPublicUrl,
   normaliseOrigin,
 } from './production-env.js';
 
@@ -53,25 +54,8 @@ export const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     API_PORT: z.coerce.number().int().positive().default(4000),
     /**
-     * Comma-separated allowlist of browser origins (credentials are allowed). Normalised as
-     * browsers send `Origin` (lower-case host, no trailing slash, no default port), so the CORS
-     * check (an exact match) allows what the production check passed. An entry that is not exactly
-     * an origin (not a URL, or with a login, a path, a query or a fragment) stays as written: it
-     * matches no browser's Origin, and production refuses it.
-     */
-    CORS_ORIGINS: z
-      .string()
-      .default('http://localhost:3000')
-      .transform((v) =>
-        v
-          .split(',')
-          .map((o) => o.trim())
-          .filter(Boolean)
-          .map((o) => normaliseOrigin(o) ?? o),
-      ),
-    /**
-     * The platform web app's origins (comma-separated): the only browser origins /platform/*
-     * answers (PlatformAuthGuard). Each must also be in CORS_ORIGINS. Normalised (lower-case
+     * The platform web app's origins (comma-separated): /platform/* answers only requests to
+     * one of these hosts from that origin (PlatformAuthGuard, plan C, C5). Normalised (lower-case
      * host, no trailing slash). Required in production (https://platform.<domain>).
      */
     PLATFORM_ORIGINS: z
@@ -133,9 +117,9 @@ export const envSchema = z
     /** Set the refresh cookie's Secure flag. Browsers accept Secure cookies on http://localhost. */
     COOKIE_SECURE: z.stringbool().default(true),
     /**
-     * Development only: allow the web app on a private LAN address (a phone on the same Wi-Fi):
-     * CORS for http://<private IP>:3000 and the refresh cookie without Secure (plain http).
-     * Refused in any other NODE_ENV. See src/config/dev-lan.ts.
+     * Development only: allow the web app on a private LAN address (a phone on the same Wi-Fi,
+     * http://<private IP>:3000): the refresh cookie without Secure (plain http) and the platform's
+     * LAN rule (platform-origin.ts). Refused in any other NODE_ENV. See src/config/dev-lan.ts.
      */
     DEV_LAN: z.stringbool().default(false),
     /**
@@ -218,17 +202,19 @@ export const envSchema = z
      */
     EXPORT_DIR: z.string().trim().min(1).optional(),
     /**
-     * The API's public address (scheme, host and port): the base of the return and IPN addresses
-     * SSLCommerz is given. Optional; an institute's account cannot be turned on without it.
-     * Normalised like an origin (lower-case host, no trailing slash); production refuses http and
-     * local hosts (production-env.ts).
+     * The API's public address: the web app's origin followed by /api (plan C, C7), e.g.
+     * https://app.<domain>/api; the base of the return and IPN addresses SSLCommerz is given.
+     * Optional; an institute's account cannot be turned on without it. Normalised (lower-case
+     * host, no default port, no trailing slash); any other path, a query or a fragment is refused
+     * everywhere; production also refuses http, local hosts and any origin but WEB_PUBLIC_URL's
+     * (production-env.ts).
      */
     API_PUBLIC_URL: z
       .string()
       .trim()
       .min(1)
       .optional()
-      .transform((v) => (v === undefined ? undefined : (normaliseOrigin(v) ?? v))),
+      .transform((v) => (v === undefined ? undefined : (normaliseApiPublicUrl(v) ?? v))),
     /**
      * Development and tests only: a fake SSLCommerz on this machine (apps/api/test/support/
      * fake-sslcommerz.ts). Production refuses it and always calls SSLCommerz's sandbox.
@@ -343,14 +329,14 @@ export const envSchema = z
     if (
       env.API_PUBLIC_URL !== undefined &&
       env.NODE_ENV !== 'production' &&
-      normaliseOrigin(env.API_PUBLIC_URL) === null
+      normaliseApiPublicUrl(env.API_PUBLIC_URL) === null
     ) {
       // Production explains what is wrong with it (production-env.ts).
       ctx.addIssue({
         code: 'custom',
         path: ['API_PUBLIC_URL'],
         message:
-          'API_PUBLIC_URL must be an address with scheme, host and port only (e.g. http://localhost:4000)',
+          "API_PUBLIC_URL must be an origin followed by /api (e.g. http://localhost:3000/api): the web app's address, then /api only, with no query or fragment",
       });
     }
     if (env.SSLCOMMERZ_BASE_URL !== undefined) {

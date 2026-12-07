@@ -21,7 +21,8 @@ import {
 
 const GOOD = { storeId: 'jantrik0001', storePassword: 'Good-Pw-31@ssl' };
 const SENTINEL = 'Sentinel-Pw-QX81zv@ssl';
-const PUBLIC_URL = 'https://api.jantrik.example';
+/** API_PUBLIC_URL: the web app's origin, then /api (plan C, C7). */
+const PUBLIC_URL = 'https://app.jantrik.example/api';
 const ACCOUNT = '/fees/online-payments/account';
 /** Well-formed (the database CHECK) but no key decrypts it. */
 const UNREADABLE = `v1.${'A'.repeat(60)}`;
@@ -146,7 +147,8 @@ describe('gateway account (OWNER)', () => {
       credentialsUpdatedAt: null,
       lastTest: null,
       lastFailure: null,
-      ipnUrl: `${PUBLIC_URL}/public/payments/sslcommerz/${slug}/ipn`,
+      // The address the owner pastes into SSLCommerz: on the app's own host, under /api.
+      ipnUrl: `https://app.jantrik.example/api/public/payments/sslcommerz/${slug}/ipn`,
     } satisfies GatewayAccountView);
     // No public address: nothing to paste.
     config.apiPublicUrl = null;
