@@ -124,6 +124,11 @@ describe('schema safety net', () => {
         'payroll_advance_repayments',
         'accounts_postings',
         'accounts_posting_maps',
+        // Build program item 5 (docs/plans/hifz-register.md).
+        'hifz_lesson_prompts',
+        'hifz_tilawat_records',
+        'hifz_shabina_weeks',
+        'hifz_settings',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

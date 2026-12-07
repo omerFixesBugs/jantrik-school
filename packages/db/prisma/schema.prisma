@@ -715,6 +715,10 @@ model User {
   accountsSettingsUpdated     AccountsSettings[]     @relation("AccountsSettingsUpdatedBy")
   vouchersCreated             Voucher[]              @relation("VoucherCreatedBy")
   vouchersVoided              Voucher[]              @relation("VoucherVoidedBy")
+  // Build program item 5 (docs/hifz.md → The register).
+  hifzTilawatRecorded         HifzTilawatRecord[]    @relation("HifzTilawatRecordedBy")
+  hifzShabinaRecorded         HifzShabinaWeek[]      @relation("HifzShabinaRecordedBy")
+  hifzSettingsUpdated         HifzSettings[]         @relation("HifzSettingsUpdatedBy")
 
   // Madrasa pack 2a (docs/donations.md).
   donationFundsCreated      DonationFund[]     @relation("DonationFundCreatedBy")
@@ -898,6 +902,11 @@ model Tenant {
   payrollAdvances       PayrollAdvance[]
   payrollPayouts        PayrollPayout[]
   payrollRepayments     PayrollAdvanceRepayment[]
+  // Build program item 5 (docs/hifz.md → The register).
+  hifzLessonPrompts     HifzLessonPrompt[]
+  hifzTilawatRecords    HifzTilawatRecord[]
+  hifzShabinaWeeks      HifzShabinaWeek[]
+  hifzSettings          HifzSettings?
 
   // Madrasa pack 2a (docs/donations.md).
   donationFunds           DonationFund[]
@@ -1259,6 +1268,8 @@ model Section {
   promotionRowsFrom    PromotionRunStudent[] @relation("PromotionRowFromSection")
   promotionRowsTargets PromotionRunStudent[] @relation("PromotionRowTargetSection")
   hifzLessons          HifzLesson[]
+  hifzTilawatRecords   HifzTilawatRecord[]
+  hifzShabinaWeeks     HifzShabinaWeek[]
   lessonEvaluations    LessonEvaluation[]
 
   @@unique([tenantId, id])
@@ -1354,6 +1365,8 @@ model Student {
   promotionRows           PromotionRunStudent[]
   hifzLessons             HifzLesson[]
   hifzParaStates          HifzParaStatus[]
+  hifzTilawatRecords      HifzTilawatRecord[]
+  hifzShabinaWeeks        HifzShabinaWeek[]
   lessonEvaluations       LessonEvaluation[]
   /// Madrasa pack 2a: disbursements a student received (zakat, lillah).
   fundDisbursements       FundDisbursement[]
@@ -4743,7 +4756,9 @@ model HifzLesson {
   lines            Int?             @db.SmallInt
   quality          HifzQuality
   mistakes         Int              @default(0) @db.SmallInt
-  /// আটকা: where the student stopped and needed a prompt.
+  /// আটকা: the student stopped or faltered and went on by himself (HR-1). Lessons heard before
+  /// build program item 5 counted "stopped and needed a prompt" here; lokma is in
+  /// hifz_lesson_prompts.
   stumbles         Int              @default(0) @db.SmallInt
   note             String?
   /// A sabaq that ends its para: the para becomes MEMORIZED in the same transaction.
@@ -4760,12 +4775,14 @@ model HifzLesson {
   createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  student        Student          @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  section        Section          @relation(fields: [tenantId, sectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  heardBy        User             @relation("HifzLessonHeardBy", fields: [heardById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  voidedBy       User?            @relation("HifzLessonVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student        Student           @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  section        Section           @relation(fields: [tenantId, sectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  heardBy        User              @relation("HifzLessonHeardBy", fields: [heardById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy       User?             @relation("HifzLessonVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   completedParas HifzParaStatus[]
+  /// লোকমা (build program item 5): none for a lesson heard before it was counted.
+  prompt         HifzLessonPrompt?
 
   @@unique([tenantId, id])
   /// So a para state can name only its own student's sabaq.
@@ -4808,6 +4825,108 @@ model HifzParaStatus {
   @@unique([tenantId, studentId, para])
   @@index([tenantId, completedByLessonId])
   @@map("hifz_para_status")
+}
+
+// Build program item 5: the full Hifz register (docs/hifz.md → The register)
+
+/// A lesson's লোকমা (lokma, HR-1): how many times the ustad gave the student the word. One row per
+/// lesson, written in the lesson's own request under its lock and version (HR-2: hifz_lessons
+/// grants UPDATE by column, so lokma has a table of its own). No row: not recorded.
+model HifzLessonPrompt {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  lessonId  String   @map("lesson_id") @db.Uuid
+  /// 0–99 (CHECK).
+  lokma     Int      @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lesson HifzLesson @relation(fields: [tenantId, lessonId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, lessonId])
+  @@map("hifz_lesson_prompts")
+}
+
+/// A student's তিলাওয়াত and the ustad's remark of a day (HR-4): what was recited (a span, pages
+/// optional) and a remark, either empty; all empty is a cleared record (rows are never deleted).
+model HifzTilawatRecord {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  studentId        String   @map("student_id") @db.Uuid
+  sectionId        String   @map("section_id") @db.Uuid
+  recordDate       DateTime @map("record_date") @db.Date
+  paraFrom         Int?     @map("para_from") @db.SmallInt
+  pageFrom         Int?     @map("page_from") @db.SmallInt
+  paraTo           Int?     @map("para_to") @db.SmallInt
+  pageTo           Int?     @map("page_to") @db.SmallInt
+  remark           String?
+  recordedById     String   @map("recorded_by_id") @db.Uuid
+  /// Optimistic concurrency, as a lesson's.
+  version          Int      @default(1)
+  lastSubmissionId String   @map("last_submission_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student    Student @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  section    Section @relation(fields: [tenantId, sectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User    @relation("HifzTilawatRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, studentId, recordDate])
+  @@index([tenantId, sectionId, recordDate])
+  @@map("hifz_tilawat_records")
+}
+
+/// A student's weekly শবিনা (HR-5), Saturday to Friday, stored by its Saturday: whole paras set and
+/// recited (set 0: no shabina that week), lokma, mistakes and a remark.
+model HifzShabinaWeek {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  studentId        String   @map("student_id") @db.Uuid
+  sectionId        String   @map("section_id") @db.Uuid
+  /// A Saturday (CHECK).
+  weekStart        DateTime @map("week_start") @db.Date
+  parasSet         Int      @map("paras_set") @db.SmallInt
+  parasRecited     Int      @map("paras_recited") @db.SmallInt
+  lokma            Int      @default(0) @db.SmallInt
+  mistakes         Int      @default(0) @db.SmallInt
+  remark           String?
+  recordedById     String   @map("recorded_by_id") @db.Uuid
+  version          Int      @default(1)
+  lastSubmissionId String   @map("last_submission_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student    Student @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  section    Section @relation(fields: [tenantId, sectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User    @relation("HifzShabinaRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, studentId, weekStart])
+  @@index([tenantId, sectionId, weekStart])
+  @@map("hifz_shabina_weeks")
+}
+
+/// The institute's Hifz settings (HR-10): at most one row, written on an admin's first change; no
+/// row means the defaults (guardians see the Hifz pages). No backfill.
+model HifzSettings {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @unique @map("tenant_id") @db.Uuid
+  /// Guardians see their children's Hifz pages; off: every guardian Hifz route answers 403.
+  guardianView Boolean  @default(true) @map("guardian_view")
+  updatedById  String?  @map("updated_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("HifzSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("hifz_settings")
 }
 
 // Madrasa pack 1c: Hijri dates (docs/calendar.md)

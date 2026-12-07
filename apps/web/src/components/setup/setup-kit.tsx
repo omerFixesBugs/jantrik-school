@@ -42,6 +42,7 @@ export type SetupTab =
   | 'shifts'
   | 'subjects'
   | 'books'
+  | 'hifz'
   | 'groups'
   | 'labels'
   | 'studentCode'
@@ -59,6 +60,8 @@ const TABS: { key: SetupTab; href: string }[] = [
   { key: 'subjects', href: '/setup/subjects' },
   // Build program item 2: a subject's books, marked one by one (while LESSON_EVAL is on).
   { key: 'books', href: '/setup/books' },
+  // Build program item 5: the madrasa's Hifz settings (while HIFZ is on).
+  { key: 'hifz', href: '/setup/hifz' },
   { key: 'groups', href: '/setup/groups' },
   { key: 'labels', href: '/setup/labels' },
   { key: 'studentCode', href: '/setup/student-code' },
@@ -76,7 +79,10 @@ const TABS: { key: SetupTab; href: string }[] = [
 const OWNER_TABS: ReadonlySet<SetupTab> = new Set(['appearance', 'export']);
 
 /** Tabs of a module, shown only while the institute runs it. */
-const MODULE_TABS: Partial<Record<SetupTab, ModuleKey>> = { books: 'LESSON_EVAL' };
+const MODULE_TABS: Partial<Record<SetupTab, ModuleKey>> = {
+  books: 'LESSON_EVAL',
+  hifz: 'HIFZ',
+};
 
 /** The setup area's pages, labelled with the institute's own words. Wraps on narrow phones. */
 export function SetupTabs({ active }: { active: SetupTab }) {
@@ -96,6 +102,7 @@ export function SetupTabs({ active }: { active: SetupTab }) {
     shifts: label('shift', 'Shift'),
     subjects: t('tabSubjects', { subject: label('subject', t('subject')) }),
     books: label('book', LESSON_MARK_LABELS.book[locale === 'bn' ? 0 : 1]),
+    hifz: t('tabHifz'),
     groups: label('study_group', 'Group'),
     labels: t('tabLabels'),
     studentCode: t('tabStudentCode', { student: label('student', 'Student', { inText: true }) }),
