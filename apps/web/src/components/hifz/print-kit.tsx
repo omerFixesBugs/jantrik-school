@@ -3,7 +3,6 @@
 import {
   formatBdPhone,
   formatDate,
-  formatHijriDate,
   formatHijriMonthSpan,
   type HifzPrintHeader,
   type IsoDate,
@@ -13,21 +12,24 @@ import { useLocale, useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import type { Locale } from '@/i18n/config';
 import { useAuthedImage } from '@/lib/authed-image';
-import { useMeContext } from '@/lib/hooks';
+import { useHijri, useMeContext } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
 // The Hifz register's printed pages (build program item 5, HR-8 and HR-9): the institute header
 // as the documents print it, the Hijri date beside the Gregorian, the signature lines.
 
-/** The Hijri date or month beside the Gregorian, when the institute shows Hijri dates. */
-export function useHijri() {
+/**
+ * The Hijri date (lib/hooks' `useHijri`) or month span beside the Gregorian, when the institute
+ * shows Hijri dates.
+ */
+export function useHijriText() {
   const locale = useLocale() as Locale;
+  const date = useHijri();
   const { data: context } = useMeContext();
   // An older API's context has no calendar: no Hijri line then.
   const calendar = (context as Partial<MeContext> | undefined)?.calendar;
   return {
-    date: (d: IsoDate): string | null =>
-      calendar?.showHijri ? formatHijriDate(d, calendar.hijriAdjustDays, locale) : null,
+    date,
     month: (m: string): string | null =>
       calendar?.showHijri ? formatHijriMonthSpan(m, calendar.hijriAdjustDays, locale) : null,
   };

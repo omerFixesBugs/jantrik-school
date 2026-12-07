@@ -76,7 +76,10 @@ export function StudentCard({
         <div className="flex min-w-0 flex-1 flex-col">
           <h3 className="truncate font-semibold">{name}</h3>
           <span className="text-muted-foreground text-sm">
-            {tCommon('memorizedParas', { count: formatCount(student.memorizedParas, locale) })}
+            {tCommon('memorizedParas', {
+              n: student.memorizedParas,
+              count: formatCount(student.memorizedParas, locale),
+            })}
           </span>
         </div>
         <Link

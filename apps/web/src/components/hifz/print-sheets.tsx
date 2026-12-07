@@ -18,6 +18,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { daySheetStudents, sheetDate } from '@/lib/hifz/print';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 import {
@@ -26,7 +27,7 @@ import {
   PrintedOn,
   SignatureLines,
   personName,
-  useHijri,
+  useHijriText,
 } from './print-kit';
 import { useHifzWeek } from './queries';
 import { HifzLoadError } from './text';
@@ -41,15 +42,16 @@ type Sheet = 'day' | 'week';
 export function HifzPrintSheet({ sheet }: { sheet: Sheet }) {
   const params = useSearchParams();
   const sectionId = params.get('section') ?? '';
-  const raw = params.get(sheet === 'day' ? 'date' : 'weekOf');
-  const date = raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? (raw as IsoDate) : undefined;
+  // A real calendar date or none (the server's today): a malformed one is never formatted.
+  const date = sheetDate(params.get(sheet === 'day' ? 'date' : 'weekOf'));
   const q = useHifzWeek(sectionId, date);
   if (q.isError) return <HifzLoadError onRetry={() => void q.refetch()} />;
   if (q.isPending) return <Skeleton className="h-96" />;
+  const day = date ?? q.data.today;
   return (
-    <PrintFrame sheet={sheet} week={q.data} filled={params.get('filled') === '1'}>
+    <PrintFrame sheet={sheet} week={q.data} date={day} filled={params.get('filled') === '1'}>
       {sheet === 'day' ? (
-        <DayTable week={q.data} date={date ?? q.data.today} filled={params.get('filled') === '1'} />
+        <DayTable week={q.data} date={day} filled={params.get('filled') === '1'} />
       ) : (
         <WeekTable week={q.data} filled={params.get('filled') === '1'} />
       )}
@@ -60,22 +62,24 @@ export function HifzPrintSheet({ sheet }: { sheet: Sheet }) {
 function PrintFrame({
   sheet,
   week,
+  date,
   filled,
   children,
 }: {
   sheet: Sheet;
   week: HifzWeek;
+  /** The day sheet's day: the validated parameter, else the server's today. */
+  date: IsoDate;
   filled: boolean;
   children: React.ReactNode;
 }) {
   const t = useTranslations('hifz.print');
   const tCommon = useTranslations('hifz.common');
   const locale = useLocale() as Locale;
-  const hijri = useHijri();
+  const hijri = useHijriText();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const date = (params.get('date') as IsoDate | null) ?? week.today;
   const halaqa = `${displayName(week.section.classLevel.nameBn, week.section.classLevel.nameEn, locale)}, ${week.section.name}`;
   const setFilled = (on: boolean) => {
     const next = new URLSearchParams(params);
@@ -234,7 +238,7 @@ function DayTable({ week, date, filled }: { week: HifzWeek; date: IsoDate; fille
         </tr>
       </thead>
       <tbody>
-        {week.students.map((s) => {
+        {daySheetStudents(week.students, date).map((s) => {
           const tilawat = filled ? s.tilawat.find((x) => x.date === date) : undefined;
           return (
             <tr key={s.id} className="h-10" data-testid="hifz-print-row">

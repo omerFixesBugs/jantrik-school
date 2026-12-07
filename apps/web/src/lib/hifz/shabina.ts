@@ -89,3 +89,28 @@ export function sameShabina(f: ShabinaForm, v: HifzShabinaView | null | undefine
     f.remark.trim() === (v.remark ?? '')
   );
 }
+
+/** How many ids of saves sent without an answer are kept (as the day screen keeps). */
+const UNANSWERED_KEPT = 5;
+
+/**
+ * The ids of saves sent without an answer (a lost connection or a server error: the save may have
+ * happened), the newest last, each once.
+ */
+export const rememberUnanswered = (kept: string[], id: string): string[] =>
+  [...kept.filter((x) => x !== id), id].slice(-UNANSWERED_KEPT);
+
+/**
+ * What a 409 means for the form: the week saved says the same (settled), it is this phone's own
+ * earlier save whose answer was lost (go on from it and send again, silently, as the day screen
+ * does), or someone else's change (ask: keep mine or theirs).
+ */
+export function shabinaConflict(
+  f: ShabinaForm,
+  theirs: HifzShabinaView | null,
+  unanswered: string[],
+): 'settled' | 'rebase' | 'conflict' {
+  if (theirs && sameShabina(f, theirs)) return 'settled';
+  if (theirs && unanswered.includes(theirs.submissionId)) return 'rebase';
+  return 'conflict';
+}

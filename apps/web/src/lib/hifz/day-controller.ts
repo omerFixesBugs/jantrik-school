@@ -24,6 +24,7 @@ import {
   blankTilawat,
   formOf,
   formProblems,
+  lessonAddsLokma,
   lessonInput,
   prefill,
   sameLesson,
@@ -90,6 +91,8 @@ interface KindRules {
   start(student: HifzDayStudent): AnyForm;
   invalid(form: AnyForm): boolean;
   same(form: AnyForm, saved: AnySaved | null | undefined): boolean;
+  /** The saved entry lacks only what the form adds (HR-14): go on from it, not a conflict. */
+  addsTo(form: AnyForm, saved: AnySaved): boolean;
   send(form: AnyForm, at: At): Promise<{ saved: AnySaved; voided: boolean }>;
   /** The saved entry a 409 carries. */
   theirs(body: unknown): AnySaved | null;
@@ -185,6 +188,7 @@ export class HifzDayController {
         start: () => blankTilawat(),
         invalid: (f) => tilawatFormProblems(f as TilawatForm).length > 0,
         same: (f, s) => sameTilawat(f as TilawatForm, s as HifzTilawatView | null | undefined),
+        addsTo: () => false,
         send: async (f, at) => {
           if (!this.opts.sendTilawat) throw new Error('NO_TILAWAT_SEND');
           const res = await this.opts.sendTilawat(tilawatInput(f as TilawatForm, at));
@@ -199,6 +203,7 @@ export class HifzDayController {
       start: (student) => prefill(kind, student),
       invalid: (f) => formProblems(kind, f as LessonForm).length > 0,
       same: (f, s) => sameLesson(f as LessonForm, s as HifzLessonView | null | undefined),
+      addsTo: (f, s) => lessonAddsLokma(f as LessonForm, s as HifzLessonView),
       send: async (f, at) => {
         const res = await this.opts.send(lessonInput(f as LessonForm, { ...at, kind }));
         // A retry answered from a lesson voided since: it is not heard any more.
@@ -355,8 +360,12 @@ export class HifzDayController {
         const theirs = rules.theirs(error.body);
         // Someone who saved the same: settled.
         if (theirs && rules.same(now.form, theirs)) return this.settle(studentId, kind, theirs);
-        if (theirs && now.unanswered.includes(theirs.submissionId)) {
-          // This phone's own earlier save whose answer was lost: go on from it, silently.
+        if (
+          theirs &&
+          (now.unanswered.includes(theirs.submissionId) || rules.addsTo(now.form, theirs))
+        ) {
+          // This phone's own earlier save whose answer was lost, or the same lesson saved by an
+          // older page without lokma (HR-14): go on from it, silently.
           const rebased = { ...now, saved: theirs, baseVersion: theirs.version, unanswered: [] };
           this.keep(studentId, kind, rebased, 'draft');
           this.set(studentId, kind, { ...rebased, status: { kind: 'draft' } });

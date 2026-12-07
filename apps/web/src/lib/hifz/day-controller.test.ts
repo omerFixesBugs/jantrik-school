@@ -618,3 +618,60 @@ describe('the tilawat entry (HR-4)', () => {
     ).toEqual(['REMARK_LONG']);
   });
 });
+
+describe('lokma while old pages are still open (HR-14, review of #87)', () => {
+  const base = {
+    studentId: 'a',
+    sectionId: 'sec-1',
+    date: DATE,
+    kind: 'SABAQ' as const,
+    paraFrom: 1,
+    pageFrom: 1,
+    paraTo: 1,
+    pageTo: 1,
+    quality: 'GOOD' as const,
+    submissionId: 'old-page',
+    baseVersion: null,
+  };
+
+  it('a form that sends no lokma says the same as a lesson with one (nothing of it would change)', () => {
+    const l = { ...view(base), lokma: 3 };
+    expect(sameLesson({ ...formOf(l), lokma: null }, l)).toBe(true);
+    expect(sameLesson({ ...formOf(l), lokma: null, mistakes: 1 }, l)).toBe(false);
+  });
+
+  it('an older page saved the same lesson without lokma first: mine goes on from it, silently', async () => {
+    // The older page's save: everything the same, lokma not recorded (it never sends one).
+    const theirs = view({ ...base }, 1);
+    expect(theirs.lokma).toBeNull();
+    const send = vi.fn((input: HifzLessonInput): Promise<HifzLessonResponse> => {
+      if (input.baseVersion === null) {
+        return Promise.reject(
+          new ApiError(409, 'VERSION_CONFLICT', 'x', undefined, { lesson: theirs }),
+        );
+      }
+      return Promise.resolve({ today: DATE, lesson: view(input, 2), replayed: false });
+    });
+    const c = make(day([student('a')]), send);
+    c.edit('a', 'SABAQ', { quality: 'GOOD', lokma: 2 });
+    await c.save('a');
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]![0]).toMatchObject({ baseVersion: 1, lokma: 2 });
+    expect(c.entry('a', 'SABAQ')).toMatchObject({ status: { kind: 'idle' }, baseVersion: 2 });
+    expect(c.entry('a', 'SABAQ').saved?.lokma).toBe(2);
+    expect(countAllHifzDrafts()).toBe(0);
+  });
+
+  it('anything else different (or a lokma recorded by them) is still a conflict', async () => {
+    for (const theirs of [view({ ...base, mistakes: 1 }, 1), view({ ...base, lokma: 1 }, 1)]) {
+      const c = make(day([student('a')]), () =>
+        Promise.reject(new ApiError(409, 'VERSION_CONFLICT', 'x', undefined, { lesson: theirs })),
+      );
+      c.edit('a', 'SABAQ', { quality: 'GOOD', lokma: 2 });
+      await c.save('a');
+      expect(c.entry('a', 'SABAQ').status.kind).toBe('conflict');
+      c.destroy();
+      store.clear();
+    }
+  });
+});

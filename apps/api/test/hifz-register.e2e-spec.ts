@@ -244,6 +244,33 @@ describe('the Hifz register', () => {
       expect(last.oldValues).toEqual({ pageTo: 9 });
     });
 
+    it('two first saves at once: one saved, the other 409; the same save twice: both answered (never a 500)', async () => {
+      const results = await Promise.all(
+        [s.teacher, s.admin].map((token, i) =>
+          putTilawat(token, tilawat({ studentId: s.a[0]!, pageTo: 9 + i })),
+        ),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const won = results.find((r) => r.status === 200)!.body as HifzTilawatResponse;
+      const lost = results.find((r) => r.status === 409)!;
+      expect(lost.body.code).toBe('VERSION_CONFLICT');
+      expect(lost.body.tilawat).toMatchObject({ id: won.tilawat.id, version: 1 });
+      // A retry racing its own first try (one submission sent twice): one record, one replayed.
+      const body = tilawat({ studentId: s.a[0]!, date: addDays(today, -1) });
+      const twice = await Promise.all([putTilawat(s.admin, body), putTilawat(s.admin, body)]);
+      expect(twice.map((r) => r.status)).toEqual([200, 200]);
+      const answers = twice.map((r) => r.body as HifzTilawatResponse);
+      expect(answers.map((a) => a.replayed).sort()).toEqual([false, true]);
+      expect(answers[0]!.tilawat).toEqual(answers[1]!.tilawat);
+      const rows = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.hifzTilawatRecord.findMany({ where: { studentId: s.a[0]! } }),
+      );
+      expect(rows).toHaveLength(2);
+      expect(await audits(answers[0]!.tilawat.id)).toEqual([
+        expect.objectContaining({ entity: 'hifz_tilawat', action: 'CREATE' }),
+      ]);
+    });
+
     it('a remark alone, whole paras, and clearing it all (the row stays)', async () => {
       const remarkOnly = (
         await putTilawat(
@@ -408,6 +435,33 @@ describe('the Hifz register', () => {
       expect(w.students[1]!.shabina).toMatchObject({ id: first.shabina.id, parasRecited: 3 });
     });
 
+    it('two first saves at once: one saved, the other 409; the same save twice: both answered (never a 500)', async () => {
+      const results = await Promise.all(
+        [s.teacher, s.admin].map((token, i) =>
+          putShabina(token, shabina({ studentId: s.a[0]!, parasRecited: 1 + i })),
+        ),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const won = results.find((r) => r.status === 200)!.body as HifzShabinaResponse;
+      const lost = results.find((r) => r.status === 409)!;
+      expect(lost.body.code).toBe('VERSION_CONFLICT');
+      expect(lost.body.shabina).toMatchObject({ id: won.shabina.id, version: 1 });
+      // A retry racing its own first try (one submission sent twice): one week, one replayed.
+      const body = shabina({ studentId: s.a[0]!, weekStart: addDays(hifzWeekStart(today), -7) });
+      const twice = await Promise.all([putShabina(s.admin, body), putShabina(s.admin, body)]);
+      expect(twice.map((r) => r.status)).toEqual([200, 200]);
+      const answers = twice.map((r) => r.body as HifzShabinaResponse);
+      expect(answers.map((a) => a.replayed).sort()).toEqual([false, true]);
+      expect(answers[0]!.shabina).toEqual(answers[1]!.shabina);
+      const rows = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.hifzShabinaWeek.findMany({ where: { studentId: s.a[0]! } }),
+      );
+      expect(rows).toHaveLength(2);
+      expect(await audits(answers[0]!.shabina.id)).toEqual([
+        expect.objectContaining({ entity: 'hifz_shabina', action: 'CREATE' }),
+      ]);
+    });
+
     it('refuses a week that does not start on Saturday and recited more than set (400)', async () => {
       const notSaturday = addDays(hifzWeekStart(today), 1);
       await putShabina(s.teacher, shabina({ weekStart: notSaturday })).expect(400);
@@ -447,6 +501,22 @@ describe('the Hifz register', () => {
       // halaqa B's ustad reads B's week.
       const b = await week(undefined, s.otherTeacher, s.halaqaB);
       expect(b.students.map((x) => x.id)).toEqual([s.b[0]]);
+    });
+
+    it('a student who left in the week stays on it with the day he left (for the day sheet), not on the next', async () => {
+      const ws = hifzWeekStart(today);
+      const leftOn = addDays(ws, 1); // the Sunday
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.student.update({
+          where: { id: s.b[0]! },
+          data: { status: 'TRANSFERRED', leftOn: dateToDb(leftOn) },
+        }),
+      );
+      const b = await week(ws, s.otherTeacher, s.halaqaB);
+      expect(b.students.map((x) => [x.id, x.leftOn])).toEqual([[s.b[0], leftOn]]);
+      expect((await week()).students.every((x) => x.leftOn === null)).toBe(true);
+      const next = await week(addDays(ws, 7), s.otherTeacher, s.halaqaB);
+      expect(next.students).toEqual([]);
     });
   });
 

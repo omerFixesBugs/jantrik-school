@@ -144,7 +144,11 @@ export function lessonInput(
   };
 }
 
-/** True when the saved lesson says what the form says (a conflict that changes nothing). */
+/**
+ * True when the saved lesson says what the form says (a conflict that changes nothing). A form
+ * without lokma (an old lesson, "not recorded") never sends one, so the saved count is no
+ * difference.
+ */
 export function sameLesson(f: LessonForm, l: HifzLessonView | null | undefined): boolean {
   if (!l) return false;
   const g = formOf(l);
@@ -156,10 +160,20 @@ export function sameLesson(f: LessonForm, l: HifzLessonView | null | undefined):
     g.quality === f.quality &&
     g.mistakes === f.mistakes &&
     g.stumbles === f.stumbles &&
-    g.lokma === (f.lokma ?? null) &&
+    (f.lokma === null || f.lokma === undefined || g.lokma === f.lokma) &&
     g.note === f.note.trim() &&
     g.completesPara === f.completesPara
   );
+}
+
+/**
+ * The saved lesson says what the form says but has no lokma, and the form counts it (HR-14): an
+ * older page, which never sends lokma, saved the same lesson first. Not a conflict: the form goes
+ * on from that save and sends its count on top, changing nothing else.
+ */
+export function lessonAddsLokma(f: LessonForm, l: HifzLessonView | null | undefined): boolean {
+  if (!l || l.lokma !== null || f.lokma === null || f.lokma === undefined) return false;
+  return sameLesson({ ...f, lokma: null }, l);
 }
 
 /**

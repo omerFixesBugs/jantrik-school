@@ -75,11 +75,12 @@ One entry per item, added when the item is done.
   [plans/hifz-register.md](../plans/hifz-register.md).
 - **PR:** [#87](https://github.com/omerFixesBugs/jantrik-school/pull/87) (Tier B, draft): four
   new tenant tables, new routes and screens in HIFZ; no grant, policy, definer or request context
-  on an existing table, no module, money or auth.
-- **Waits for the owner:** decisions HR-1 to HR-12 ([decisions-pending.md](../decisions-pending.md)),
+  on an existing table, no module, money or auth. Review round 1: no must-fix; both should-fix and
+  the nits applied (HR-13 to HR-15 recorded).
+- **Waits for the owner:** decisions HR-1 to HR-15 ([decisions-pending.md](../decisions-pending.md)),
   above all the layouts marked "(verify against a real madrasa's register)": the tilawat span
   (HR-4), the shabina's whole paras and Saturday-to-Friday week (HR-5), the monthly print (HR-8)
-  and the day and week sheets (HR-9); and the 7-year audit retention of `hifz_settings` until the
-  database lists it (HR-11). A local reseed is needed to see the demo register. Not done: Hifz
-  tests with merit lists (out of scope), a Hifz SMS, offline drafts on the weekly shabina form, a
-  per-madrasa shabina day.
+  and the day and week sheets (HR-9); the 7-year audit retention of `hifz_settings` until the
+  database lists it (HR-11); and a moved student's register following him (HR-13). A local reseed
+  is needed to see the demo register. Not done: Hifz tests with merit lists (out of scope), a Hifz
+  SMS, offline drafts on the weekly shabina form, a per-madrasa shabina day.

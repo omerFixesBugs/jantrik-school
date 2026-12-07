@@ -2,9 +2,11 @@ import type { HifzShabinaView } from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
 import {
   blankShabina,
+  rememberUnanswered,
   sameShabina,
   setParasSet,
   shabinaFormOf,
+  shabinaConflict,
   shabinaFormProblems,
   shabinaInput,
 } from './shabina';
@@ -82,5 +84,23 @@ describe('the shabina form', () => {
       mistakes: 6,
       remark: null,
     });
+  });
+});
+
+describe('a save whose answer was lost (review of #87)', () => {
+  it('remembers the last five ids sent without an answer, each once', () => {
+    let kept: string[] = [];
+    for (const id of ['a', 'b', 'a', 'c', 'd', 'e', 'f']) kept = rememberUnanswered(kept, id);
+    expect(kept).toEqual(['a', 'c', 'd', 'e', 'f']);
+    expect(rememberUnanswered(['x'], 'x')).toEqual(['x']);
+  });
+
+  it('a 409: the same week is settled, my own unanswered save is gone on from, else a conflict', () => {
+    const form = { ...shabinaFormOf(saved), lokma: 5 };
+    expect(shabinaConflict(shabinaFormOf(saved), saved, [])).toBe('settled');
+    // My earlier save (its answer lost), then an edit: no conflict with myself.
+    expect(shabinaConflict(form, saved, ['x'])).toBe('rebase');
+    expect(shabinaConflict(form, saved, ['other'])).toBe('conflict');
+    expect(shabinaConflict(form, null, ['x'])).toBe('conflict');
   });
 });

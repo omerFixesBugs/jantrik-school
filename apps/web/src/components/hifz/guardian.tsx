@@ -45,7 +45,10 @@ export function ChildHifzLine({ childId }: { childId: string }) {
             {today ? t('todaySabaq', { span: span(today) }) : t('noSabaqToday')}
           </p>
           <p className="text-muted-foreground text-sm">
-            {tCommon('memorizedParas', { count: formatCount(q.data.summary.memorized, locale) })}
+            {tCommon('memorizedParas', {
+              n: q.data.summary.memorized,
+              count: formatCount(q.data.summary.memorized, locale),
+            })}
           </p>
           <ButtonLink
             variant="outline"

@@ -4488,3 +4488,35 @@ were chosen without a madrasa's paper form.
   database keeps it 7 years until its two-year list names it, as QS-12 and DL-10).
 - **HR-12. Guardians see the monthly report too** (on screen and its print) while the view is on;
   read only.
+
+### Build program item 5 after the review (round 1)
+
+Review round 1 of #87: no must-fix; both should-fix and the nits applied, tests first (new lib
+tests for the lokma tile, the lost answer, the print date, the leaver and HR-14; the API's race
+tests reach the concurrent first-insert path, checked once by instrumenting it). Decided alone
+while fixing (7 Dec 2026), for the owner to confirm:
+
+- **HR-13. A student's register follows the student, not the halaqa.** Lessons, tilawat and the
+  shabina are unique per student and day (or week); the day screen already read them without the
+  halaqa, and the week and the filled sheets now say so too: a student moved to another halaqa
+  mid-week shows the week's earlier entries (saved by the old halaqa's ustad) on the new halaqa's
+  week and sheets. Filtering by halaqa would hide entries that still block a second record on the
+  same day. Recorded in [hifz.md](hifz.md) → The register.
+- **HR-14. Lokma while old pages are still open.** A lesson saved by a page from before item 5
+  carries no lokma (left out, HR-3). When a new page's save of the same lesson meets it as a 409
+  and the only difference is that lokma (the saved one has none, the form counts one), the new page
+  goes on from the saved lesson silently and sends its count on top, instead of showing a conflict
+  between two identical lessons. A form with lokma left out (an old draft of an old lesson) never
+  conflicts over a saved count: it cannot clear it anyway (HR-3). Any other difference is still a
+  conflict. Tested in `apps/web/src/lib/hifz/day-controller.test.ts`.
+- **HR-15. The day sheet drops a student who left before that day.** The week's roster is everyone
+  on the register on any of its days (a leaver stays on the week he left in); the day sheet keeps
+  only those still on the register that day (`leftOn` on or after it), so a student who left on
+  Sunday is not on Thursday's blank form. The week carries each student's `leftOn` for this.
+- **Other fixes (no new choice):** the month's lokma tile reads "—" when no lesson recorded it
+  (HR-1), as the table does; the week's shabina form remembers saves whose answer was lost and goes
+  on from one silently (as the day screen does) instead of calling it someone else's conflict; the
+  printouts format only a valid date (a malformed `date` or `weekOf` falls back to today); the
+  guardian's month page says Hifz is unavailable, not "could not load", when the guardian's
+  institute does not run it; the English counts use plurals ("1 day"); the print kit's Hijri hook
+  is `useHijriText` (no second `useHijri`).

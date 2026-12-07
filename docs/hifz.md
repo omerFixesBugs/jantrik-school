@@ -138,7 +138,7 @@ no price column, never on an invoice, and the platform screen says so.
 
 ## The register (build program item 5)
 
-Plan: [plans/hifz-register.md](plans/hifz-register.md); decisions HR-1 to HR-12 in
+Plan: [plans/hifz-register.md](plans/hifz-register.md); decisions HR-1 to HR-15 in
 [decisions-pending.md](decisions-pending.md) → "Build program item 5" (decided alone, for the owner
 to confirm). Rules: [`packages/shared/src/hifz-register.ts`](../packages/shared/src/hifz-register.ts).
 Tables: [database.md](database.md) → "The Hifz register". Layouts marked **(verify against a real
@@ -149,7 +149,11 @@ madrasa's register)** were chosen without a madrasa's paper form.
   lives in its own table (`hifz_lesson_prompts`, HR-2), written with the lesson, under its lock,
   version and audit (`hifz_lesson`). In `PUT /hifz/lessons` it is optional: left out, the lesson's
   lokma is unchanged (HR-3). **A lesson heard before item 5 has none: "not recorded"** (—, লেখা
-  হয়নি), never 0; its stumbles stay as they were (an old আটকা may include prompts).
+  হয়নি), never 0; its stumbles stay as they were (an old আটকা may include prompts). While phones
+  still hold pages from before item 5 (HR-14), a new page and an old one saving the same lesson
+  settle silently when the only difference is the lokma the old page left out: the new page goes
+  on from the saved lesson and adds its count; an old form (lokma left out) never conflicts over
+  a saved count.
 - **Tilawat and remark** (HR-4): one record per student and day, what he recited (para and page
   from–to, pages optional) and the ustad's remark (≤ 300 characters), either may be empty; a
   cleared record keeps its row. `PUT /hifz/tilawat` follows the lesson save: `submissionId`
@@ -173,7 +177,13 @@ madrasa's register)** were chosen without a madrasa's paper form.
   (the profile's head title, else প্রতিষ্ঠান প্রধান). Guardians see it too, read only.
 - **The printouts** (HR-9): a day's and a week's sheet per halaqa, A4 landscape, students by
   roll, blank by default (the blank Hifz form) or filled with what was saved, with the ustad's
-  signature line. **(verify against a real madrasa's register)**
+  signature line. The week (screen and sheet) lists everyone on the register on any of its days;
+  **the day sheet drops a student who left before that day** (HR-15: on it up to his leaving
+  day). **(verify against a real madrasa's register)**
+- **One register per student, whichever halaqa heard it** (HR-13): lessons, tilawat and shabina
+  are unique per student and day (or week), not per halaqa, so the day screen, the week and the
+  filled sheets show a student's entries whoever saved them. A student moved to another halaqa
+  takes the week's earlier entries with him; the old halaqa no longer lists him.
 - **The guardian view** (HR-10): a HIFZ setting (`hifz_settings.guardian_view`, no row = on),
   switched by OWNER/ADMIN on setup → হিফয. Off: every guardian Hifz route answers 403
   `HIFZ_GUARDIAN_VIEW_OFF` whatever the child (checked before the link, so an id reveals

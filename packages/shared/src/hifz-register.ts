@@ -366,6 +366,11 @@ export interface HifzWeekStudent {
   roll: number | null;
   nameBn: string | null;
   nameEn: string | null;
+  /**
+   * The day the student left (on the register through it), or null: a leaver stays on the week
+   * they left in, and the day sheet drops them after that day.
+   */
+  leftOn: IsoDate | null;
   /** The week's live lessons, oldest first. */
   lessons: HifzLessonView[];
   /** The week's tilawat records, oldest first. */

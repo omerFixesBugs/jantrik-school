@@ -212,11 +212,15 @@ export class HifzRegisterService {
       orderBy: [{ roll: { sort: 'asc', nulls: 'last' } }, { student: { studentCode: 'asc' } }],
       select: {
         roll: true,
-        student: { select: { id: true, studentCode: true, nameBn: true, nameEn: true } },
+        student: {
+          select: { id: true, studentCode: true, nameBn: true, nameEn: true, leftOn: true },
+        },
       },
     });
     const ids = roster.map((e) => e.student.id);
     const span = { gte: dateToDb(weekStart), lte: dateToDb(weekEnd) };
+    // The student's entries whichever halaqa heard them (HR-13): one register per student, as on
+    // the day screen, so a student who moved halaqa brings this week's earlier days with him.
     const lessons = await lessonViews(
       tx,
       await tx.hifzLesson.findMany({
@@ -248,6 +252,7 @@ export class HifzRegisterService {
       firstWeek: hifzWeekStart(halaqa.yearStart),
       students: roster.map((e): HifzWeekStudent => ({
         ...e.student,
+        leftOn: e.student.leftOn ? dateFromDb(e.student.leftOn) : null,
         roll: e.roll,
         lessons: lessons.filter((l) => l.studentId === e.student.id),
         tilawat: tilawat.filter((t) => t.studentId === e.student.id),

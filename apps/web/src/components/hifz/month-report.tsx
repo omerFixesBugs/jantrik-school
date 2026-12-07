@@ -9,7 +9,6 @@ import {
   formatIdentifier,
   formatMonth,
   hifzWeekEnd,
-  type HifzKindTotals,
   type HifzMonthDay,
   type HifzMonthLesson,
   type HifzMonthReport,
@@ -21,6 +20,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { lokmaText } from '@/lib/hifz/month';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 import {
@@ -29,7 +29,7 @@ import {
   PrintedOn,
   SignatureLines,
   personName,
-  useHijri,
+  useHijriText,
 } from './print-kit';
 import { isGuardianViewOff, useHifzMonth } from './queries';
 import { HifzLoadError, useSpanText } from './text';
@@ -132,7 +132,7 @@ function MonthArticle({ report: r, locale }: { report: HifzMonthReport; locale: 
   const t = useTranslations('hifz.month');
   const tCommon = useTranslations('hifz.common');
   const span = useSpanText();
-  const hijri = useHijri();
+  const hijri = useHijriText();
   const f = (n: number) => formatCount(n, locale);
   const s = r.summary;
   const name = displayName(r.student.nameBn, r.student.nameEn, locale);
@@ -145,7 +145,8 @@ function MonthArticle({ report: r, locale }: { report: HifzMonthReport; locale: 
   const tiles: { term: string; value: string; hint?: string; testId?: string }[] = [
     {
       term: t('daysPresent'),
-      value: s.daysPresent === null ? '—' : t('days', { count: f(s.daysPresent) }),
+      value:
+        s.daysPresent === null ? '—' : t('days', { n: s.daysPresent, count: f(s.daysPresent) }),
       hint:
         s.attendance === null
           ? t('attendanceOff')
@@ -158,7 +159,7 @@ function MonthArticle({ report: r, locale }: { report: HifzMonthReport; locale: 
     },
     {
       term: t('sabaqDays'),
-      value: t('days', { count: f(s.sabaqDays) }),
+      value: t('days', { n: s.sabaqDays, count: f(s.sabaqDays) }),
       hint: `${t('lessonDays')}: ${f(s.lessonDays)} · ${t('tilawatDays')}: ${f(s.tilawatDays)}`,
       testId: 'hifz-month-sabaq-days',
     },
@@ -167,9 +168,15 @@ function MonthArticle({ report: r, locale }: { report: HifzMonthReport; locale: 
     { term: tCommon('stumbles'), value: f(s.total.stumbles) },
     {
       term: tCommon('lokma'),
-      value: f(s.total.lokma),
+      // "Not recorded" is never 0 (HR-1): "—" when no lesson of the month has it.
+      value: lokmaText(s.total, f),
       ...(s.total.lokmaNotRecorded > 0
-        ? { hint: t('lokmaNotRecorded', { count: f(s.total.lokmaNotRecorded) }) }
+        ? {
+            hint: t('lokmaNotRecorded', {
+              n: s.total.lokmaNotRecorded,
+              count: f(s.total.lokmaNotRecorded),
+            }),
+          }
         : {}),
       testId: 'hifz-month-lokma',
     },
@@ -261,7 +268,7 @@ function MonthArticle({ report: r, locale }: { report: HifzMonthReport; locale: 
                   <td className="border px-2 py-1 text-center">{f(x.lessons)}</td>
                   <td className="border px-2 py-1 text-center">{f(x.mistakes)}</td>
                   <td className="border px-2 py-1 text-center">{f(x.stumbles)}</td>
-                  <td className="border px-2 py-1 text-center">{lokmaCell(x, f)}</td>
+                  <td className="border px-2 py-1 text-center">{lokmaText(x, f)}</td>
                 </tr>
               ))}
             </tbody>
@@ -357,6 +364,7 @@ function MonthArticle({ report: r, locale }: { report: HifzMonthReport; locale: 
             </div>
             <p className="text-sm" data-testid="hifz-month-shabina">
               {t('shabinaSummary', {
+                n: s.shabina.weeks,
                 weeks: f(s.shabina.weeks),
                 set: f(s.shabina.parasSet),
                 recited: f(s.shabina.parasRecited),
@@ -398,12 +406,6 @@ function MonthArticle({ report: r, locale }: { report: HifzMonthReport; locale: 
       </div>
     </article>
   );
-}
-
-/** Lokma over the lessons where it was recorded ("৭*": some were not, the note says how many). */
-function lokmaCell(x: HifzKindTotals, f: (n: number) => string): string {
-  if (x.lessons > 0 && x.lokmaNotRecorded === x.lessons) return '—';
-  return x.lokmaNotRecorded > 0 ? `${f(x.lokma)}*` : f(x.lokma);
 }
 
 function DayRow({ day, locale }: { day: HifzMonthDay; locale: Locale }) {

@@ -32,13 +32,15 @@ import { useState } from 'react';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
-import { ApiError } from '@/lib/api/errors';
+import { ApiError, NetworkError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { invalidateHifz } from '@/lib/hifz/invalidate';
 import {
   blankShabina,
+  rememberUnanswered,
   sameShabina,
   setParasSet,
+  shabinaConflict,
   shabinaFormOf,
   shabinaFormProblems,
   shabinaInput,
@@ -48,7 +50,7 @@ import { displayName, displayUserName } from '@/lib/names';
 import { randomId } from '@/lib/uuid';
 import { cn } from '@/lib/utils';
 import { Stepper } from './kit';
-import { useHijri } from './print-kit';
+import { useHijriText } from './print-kit';
 import { useHifzWeek } from './queries';
 import { HifzLoadError, QUALITY_TONE } from './text';
 
@@ -72,7 +74,7 @@ function Week({ week }: { week: HifzWeek }) {
   const tEntry = useTranslations('hifz.entry');
   const tCommon = useTranslations('hifz.common');
   const locale = useLocale() as Locale;
-  const hijri = useHijri();
+  const hijri = useHijriText();
   const halaqa = `${displayName(week.section.classLevel.nameBn, week.section.classLevel.nameEn, locale)}, ${week.section.name}`;
   const prev = addDays(week.weekStart, -7);
   const next = addDays(week.weekStart, 7);
@@ -179,6 +181,8 @@ function WeekCard({ week, student }: { week: HifzWeek; student: HifzWeekStudent 
   // One id per revision of the form, so a retry of the same form is answered, not doubled.
   const [submissionId, setSubmissionId] = useState(randomId);
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
+  // Ids of saves whose answer never came: a 409 naming one of them is this card's own save.
+  const [unanswered, setUnanswered] = useState<string[]>([]);
   const name = displayName(student.nameBn, student.nameEn, locale);
   const f = (n: number) => formatCount(n, locale);
   const changed = !sameShabina(form, saved);
@@ -188,7 +192,7 @@ function WeekCard({ week, student }: { week: HifzWeek; student: HifzWeekStudent 
     setSubmissionId(randomId());
     if (state.kind === 'error') setState({ kind: 'idle' });
   };
-  const send = async (base: number | null, id: string) => {
+  const send = async (base: number | null, id: string, lost: string[] = unanswered) => {
     setState({ kind: 'saving' });
     try {
       const res = await client.api<HifzShabinaResponse>('/hifz/shabina', {
@@ -205,21 +209,38 @@ function WeekCard({ week, student }: { week: HifzWeek; student: HifzWeekStudent 
       setForm(shabinaFormOf(res.shabina));
       setBaseVersion(res.shabina.version);
       setSubmissionId(randomId());
+      setUnanswered([]);
       setState({ kind: 'idle' });
       invalidateHifz(queryClient, session?.tenant?.id, student.id);
     } catch (error) {
       if (error instanceof ApiError && error.status === 409 && error.code === 'VERSION_CONFLICT') {
         const theirs =
           (error.body as { shabina?: HifzShabinaView | null } | undefined)?.shabina ?? null;
-        if (theirs && sameShabina(form, theirs)) {
+        const outcome = shabinaConflict(form, theirs, lost);
+        if (theirs && outcome === 'settled') {
           setSaved(theirs);
           setBaseVersion(theirs.version);
+          setUnanswered([]);
           setState({ kind: 'idle' });
           return;
+        }
+        if (theirs && outcome === 'rebase') {
+          // This card's own earlier save whose answer was lost: go on from it, silently.
+          setSaved(theirs);
+          setBaseVersion(theirs.version);
+          setUnanswered([]);
+          return send(theirs.version, id, []);
         }
         setState({ kind: 'conflict', theirs });
         return;
       }
+      // The save may have gone through with its answer lost (not when the server was busy).
+      const busy = error instanceof ApiError && error.status === 409 && error.code === 'BUSY';
+      if (
+        !busy &&
+        (error instanceof NetworkError || (error instanceof ApiError && error.status >= 500))
+      )
+        setUnanswered((kept) => rememberUnanswered(kept, id));
       setState({ kind: 'error', error });
     }
   };
@@ -240,7 +261,7 @@ function WeekCard({ week, student }: { week: HifzWeek; student: HifzWeekStudent 
         <div className="flex min-w-0 flex-1 flex-col">
           <h3 className="truncate font-semibold">{name}</h3>
           <span className="text-muted-foreground text-sm">
-            {t('sabaqDays', { count: f(days.size) })}
+            {t('sabaqDays', { n: days.size, count: f(days.size) })}
           </span>
         </div>
       </div>
