@@ -5691,7 +5691,8 @@ recommendation was kept, it says so; departures say why.
   the subjects with a subject teacher and whether each got homework or class notes that day, the
   general note, subjects posted without a subject teacher, sections with nothing, and sections with
   no subject teacher at all (then only their section teachers can post). The plan's
-  recommendation; which subjects a section has on a weekday will come from the class routine (item 9) in a follow-up.
+  recommendation; which subjects a section has on a weekday will come from the class routine
+  (item 9) in a follow-up.
 - **HW-19. Printing:** a section's week (`/diary/week`, the browser's print on A4 portrait, the
   institute's name, the section and the week; withdrawn entries left out of the print). The plan's
   recommendation, kept simple (no signature lines: it is a notice, not a register).
@@ -5730,11 +5731,11 @@ Added while building HW1, **decided alone (8 Dec 2026), for the owner to confirm
   online (the newer screens' interval, not attendance's 2–60 s backoff).
 - **HW-30. The guardian's page:** seven days ending on a day (today by default), today first, a
   week back or forward; "due soon" on top: homework due in the next 7 days, whenever it was set.
-- **HW-31. The child card's line:** only when the child has entries dated today ("আজ: বাড়ির কাজ ৩টি
-  বিষয়, ক্লাসের পড়া ২টি"); nothing while loading, on an error or when empty (no skeleton, no space:
-  the item 9 review found a layout jump from exactly that); its own small request
-  (`/me/children/:id/diary/today`) after the card renders, the card's code loaded with
-  `next/dynamic`.
+- **HW-31. The child card's line:** only when the child has entries dated today ("আজকের ডায়েরি:
+  বাড়ির কাজ ৩টি, ক্লাসের পড়া ২টি", a count of entries); nothing while loading, on an error or when
+  empty (no skeleton, no space: the item 9 review found a layout jump from exactly that); its own
+  small request (`/me/children/:id/diary/today`) after the card renders, the card's code loaded
+  with `next/dynamic`.
 - **HW-32. Audit:** entity `diary_entry` (create, edit, withdrawal), never the body (its length
   only), the withdrawal's reason kept; retention `NOT_YET_LISTED` (7 years until the database's
   two-year list names it, as the other new entities).

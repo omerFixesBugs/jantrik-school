@@ -184,7 +184,9 @@ Mode, weekly off days, teacher edit window, LEAVE rule, absent SMS on/off, the S
 per SMS, 67 per part), the correction delay, the daily cap (automatic = 2 × active students, or
 a number), holidays, and who takes attendance for each section (`GET /attendance/staff` lists
 active owners, admins and teachers). The dashboard checklist's last step, "turn on absent SMS",
-links here.
+links here. The weekly off days, the holidays and the teacher edit window are also the class
+diary's ([diary.md](diary.md): the days a teacher may still change, the next working day offered
+as a due day, the overview's off days).
 
 Device cards on the same page ([devices.md](devices.md)): **device attendance** (auto-mark,
 grace minutes 0–120, cutoff minutes 15–300, "school starts at" for sections without a shift),

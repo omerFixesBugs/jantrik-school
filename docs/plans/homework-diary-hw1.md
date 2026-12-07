@@ -188,7 +188,7 @@ UPDATE`; a retry with its `submissionId` is answered from the row (`replayed: tr
   typed (`dir="auto"`, links as text, line breaks kept), the due day, the teacher's name as the
   institute typed it and an "edited" mark; "due soon" (homework due in the next 7 days) on top; a
   week back and forward.
-- **The child card** on the guardian dashboard: one line, "আজ: বাড়ির কাজ ৩টি বিষয়, ক্লাসের পড়া ২টি",
+- **The child card** on the guardian dashboard: one line, "আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া ২টি",
   and the way to the page, **only when there is something today**: nothing while loading, on an
   error or when empty (no skeleton, no space taken), loaded with `next/dynamic` after the card
   renders.

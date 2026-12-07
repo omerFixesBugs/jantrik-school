@@ -274,3 +274,38 @@ One entry per item, added when the item is done.
   accountant's same-day rule (BZ-9). A local reseed is needed to see the demo ledger. Not done:
   posting, a superintendent role, kitchen stock, removing a wrong photo (a void and a new entry
   instead).
+
+## Item 10b: homework and the class diary, HW0 and HW1 (done, draft PR)
+
+- **Done:** the module DIARY (ডায়েরি / Diary, free, the platform's switch) and the class diary:
+  a section's entries per day, subject (or the general note) and kind (homework or class notes,
+  the institute's words), plain text up to 2000 characters, a due day for homework; written by
+  the section's teachers (any subject and the general note), a subject's teachers of the section
+  (that subject) and OWNER/ADMIN, from today back through attendance's edit window (OWNER/ADMIN
+  any day of the year, a late edit); edited and withdrawn (with a reason, never deleted), every
+  write audited without the text. The teacher's phone screen: a section's day, a composer per
+  subject with due-day chips and "also post to" the caller's other sections of the class, the
+  status always shown, every keystroke kept on the phone and sent on Save, idempotent retries
+  every 15 s and when back online, keep mine / keep theirs on a conflict. The section's week with
+  an A4 print; the head's "which classes got nothing today" overview; the guardian's page (the
+  child's current-year section only: general notes, the subjects the child takes; due soon on
+  top) and a line on the dashboard's child card only when there is something today (loaded with
+  `next/dynamic`). The database refuses a second live entry per key, a future day, any change to
+  a withdrawn entry and to the fixed columns itself. DIARY on for the demo Aliya madrasa (no
+  entries seeded). Docs: [diary.md](../diary.md), [database.md](../database.md) → The class diary,
+  [platform.md](../platform.md), [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md);
+  plans [plans/homework-diary.md](../plans/homework-diary.md) and
+  [plans/homework-diary-hw1.md](../plans/homework-diary-hw1.md).
+- **PR:** draft, Tier C (it redefines the SECURITY DEFINER `platform_set_module` to list DIARY),
+  stacked last on the chain: merge order #78 → #80 → #81 → #82 → #84 → #88 → this PR.
+- **Waits for the owner:** decisions HW-1 to HW-34 ([decisions-pending.md](../decisions-pending.md)
+  → Build program item 10b), above all the departures: every section teacher posts, not only the
+  class teacher (HW-3); a guardian sees the child's current section for the whole year, since no
+  date of joining a section exists (HW-11, HW-23); `diary_reads` and `diary_settings` moved to HW3
+  (HW-27); and the kinds' words for schools and madrasas (HW-21, verify). A local reseed is needed
+  to see DIARY on the demo Aliya madrasa (or switch it on from the platform).
+- **Next steps (not in this PR):** **HW2** photos on entries (a stored-file kind, the storage
+  share, retention); **HW3** the evening SMS (it spends the institute's SMS money: the owner's
+  choice) and the unread count, with `diary_reads` and `diary_settings`; **HW4** checking homework,
+  only if the owner wants it. The class routine (item 9, on `main`) could suggest the day's
+  subjects on the teacher's list and the overview once this branch meets `main`.
