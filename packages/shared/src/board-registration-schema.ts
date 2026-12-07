@@ -183,8 +183,15 @@ export const boardRegisterStudentsQuerySchema = z.object({
 export const boardRegisterSchema = z.object({ studentIds: uniqueIds(BOARD_REGISTER_MAX) });
 export type BoardRegisterInput = z.input<typeof boardRegisterSchema>;
 
-/** PUT …/order: every candidate of the list, in the new order. */
-export const boardOrderSchema = z.object({ candidateIds: uniqueIds(BOARD_SERIAL_MAX) });
+/**
+ * PUT …/order: every candidate of the list in the new order, and the order the client saw
+ * (`expectedIds`): a list that changed since is refused (409 LIST_CHANGED), so a stale reorder
+ * never wins.
+ */
+export const boardOrderSchema = z.object({
+  candidateIds: uniqueIds(BOARD_SERIAL_MAX),
+  expectedIds: uniqueIds(BOARD_SERIAL_MAX),
+});
 export type BoardOrderInput = z.input<typeof boardOrderSchema>;
 
 /** PATCH /exam-boards/candidates/:id: the form's fields and the registration number. */

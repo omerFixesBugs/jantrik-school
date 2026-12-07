@@ -1,5 +1,5 @@
 import type { IsoDate } from './dates.js';
-import { toAsciiDigits } from './digits.js';
+import { toAsciiDigits, toBanglaDigits } from './digits.js';
 import { formatYear, type UiLocale } from './format.js';
 import { gregorianOfHijri, HIJRI_ERA } from './hijri.js';
 import { hijriAcademicYearOf } from './hijri-year.js';
@@ -8,7 +8,7 @@ import type { GuardianRelation } from './students-values.js';
 
 /**
  * Board registration (build program item 7, docs/plans/board-registration.md; decisions BR-1 to
- * BR-18): an institute's exam boards (Befaq and other Qawmi boards), their marhalas and exam
+ * BR-25): an institute's exam boards (Befaq and other Qawmi boards), their marhalas and exam
  * years, the markaz and the board's fees per year and marhala (information only: never a
  * student's due, never in the books), the registered candidates with a gap-free serial, and the
  * printed forms and list. Every form layout is a default (verify against a real Befaq form).
@@ -161,9 +161,11 @@ export function candidateDefaults(
     student.guardians.find((g) => g.relation === relation && !isGeneratedGuardianName(g));
   const father = parent('FATHER');
   const mother = parent('MOTHER');
+  // The first value the form can hold: one too long or blank falls back to the next.
   const text = (...values: (string | null | undefined)[]) => {
     for (const v of values) {
-      if (v) return cleanBoardText(v, BOARD_NAME_MAX);
+      const clean = cleanBoardText(v, BOARD_NAME_MAX);
+      if (clean) return clean;
     }
     return null;
   };
@@ -215,10 +217,10 @@ export function moveCandidate(order: readonly string[], id: string, delta: -1 | 
 export const BOARD_PRINT_KINDS = ['FORMS', 'LIST'] as const;
 export type BoardPrintKind = (typeof BOARD_PRINT_KINDS)[number];
 
-/** Which candidates to print (BR-12). */
+/** Which candidates to print (BR-12); the ticked ones by their serials (BR-20). */
 export type BoardPrintChoice =
   | { kind: 'ALL' }
-  | { kind: 'SELECTED'; ids: readonly string[] }
+  | { kind: 'SELECTED'; serials: readonly number[] }
   | { kind: 'RANGE'; from: number; to: number };
 
 /** The candidates to print, always in serial order; a range is inclusive either way round. */
@@ -229,12 +231,53 @@ export function printSelection<T extends { id: string; serialNo: number }>(
   const sorted = [...candidates].sort((a, b) => a.serialNo - b.serialNo);
   if (choice.kind === 'ALL') return sorted;
   if (choice.kind === 'SELECTED') {
-    const ids = new Set(choice.ids);
-    return sorted.filter((c) => ids.has(c.id));
+    const serials = new Set(choice.serials);
+    return sorted.filter((c) => serials.has(c.serialNo));
   }
   const from = Math.min(choice.from, choice.to);
   const to = Math.max(choice.from, choice.to);
   return sorted.filter((c) => c.serialNo >= from && c.serialNo <= to);
+}
+
+const SERIAL_SET_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/** The longest set: six serials a character up to BOARD_SERIAL_MAX. */
+const SERIAL_SET_MAX_LENGTH = Math.ceil(BOARD_SERIAL_MAX / 6);
+
+/**
+ * The ticked serials for the print link (BR-20): a bit per serial, six to a URL-safe character
+ * (serial 1 is the first character's lowest bit), trailing empty characters dropped. At most
+ * 1,667 characters for any selection of a full list, so the link never outgrows a request header.
+ */
+export function encodeSerialSet(serials: readonly number[]): string {
+  const chars: number[] = [];
+  for (const n of serials) {
+    if (!Number.isInteger(n) || n < 1 || n > BOARD_SERIAL_MAX) continue;
+    const i = Math.floor((n - 1) / 6);
+    while (chars.length <= i) chars.push(0);
+    chars[i] = (chars[i] ?? 0) | (1 << ((n - 1) % 6));
+  }
+  return chars.map((c) => SERIAL_SET_ALPHABET[c]).join('');
+}
+
+/** The serials of a print link's selection, sorted; null when it is malformed or empty. */
+export function decodeSerialSet(text: string): number[] | null {
+  if (text.length === 0 || text.length > SERIAL_SET_MAX_LENGTH) return null;
+  const serials: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const bits = SERIAL_SET_ALPHABET.indexOf(text[i]!);
+    if (bits < 0) return null;
+    for (let b = 0; b < 6; b++) {
+      if (bits & (1 << b)) serials.push(i * 6 + b + 1);
+    }
+  }
+  if (serials.length === 0 || serials.at(-1)! > BOARD_SERIAL_MAX) return null;
+  return serials;
+}
+
+/** A serial on screen and on paper: Bangla digits in bn, never a thousands separator. */
+export function formatBoardSerial(serial: number, locale: UiLocale): string {
+  const text = String(serial);
+  return locale === 'bn' ? toBanglaDigits(text) : text;
 }
 
 // ─────────────────────────── The exam year (BR-4) ───────────────────────────
@@ -368,12 +411,23 @@ export interface BoardPlacement {
   rollNo: string | null;
 }
 
+/** Where the candidate was when registered (BR-21): kept on the candidate, printed on the form. */
+export interface BoardRegisteredFrom {
+  classNameBn: string;
+  classNameEn: string;
+  sectionName: string | null;
+  /** ASCII; null: no roll. */
+  rollNo: string | null;
+}
+
 export interface BoardCandidateView extends CandidateForm {
   id: string;
   studentId: string;
   studentCode: string;
   serialNo: number;
   registrationNo: string | null;
+  /** The class, section and roll at registration (BR-21); null for none. */
+  registeredFrom: BoardRegisteredFrom | null;
   /** This academic year's class; null when not enrolled now (left after registering). */
   placement: BoardPlacement | null;
 }
