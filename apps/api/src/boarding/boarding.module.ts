@@ -42,6 +42,8 @@ import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { FeeAudienceRoster } from '../fees/fee-audience.js';
 import { FeesModule } from '../fees/fees.module.js';
+import { BazarController } from './bazar.controller.js';
+import { BazarService } from './bazar.service.js';
 import { BoardingRoster } from './boarding-roster.service.js';
 import { BoardingService } from './boarding.service.js';
 
@@ -198,8 +200,8 @@ export class BoardingAdminController {
 
 @Module({
   imports: [FeesModule],
-  controllers: [BoardingController, BoardingAdminController],
-  providers: [BoardingService, BoardingRoster],
+  controllers: [BoardingController, BoardingAdminController, BazarController],
+  providers: [BoardingService, BoardingRoster, BazarService],
 })
 export class BoardingModule implements OnModuleInit {
   constructor(
