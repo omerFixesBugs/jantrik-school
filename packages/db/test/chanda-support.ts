@@ -194,3 +194,25 @@ export async function cancelLeaf(
     VALUES (gen_random_uuid(), ${s.tenantId}::uuid, ${bookId}::uuid, ${leafNo}, 'CANCELLED',
             ${reason}, ${s.userId}::uuid, now())`;
 }
+
+/** A request id's record (DC-23): an end (with the pledge's last month), an issue or a return. */
+export async function recordRequest(
+  tx: TenantTx,
+  s: DonationsInstitute,
+  r: {
+    kind: 'PLEDGE_END' | 'BOOK_ISSUE' | 'BOOK_RETURN';
+    pledgeId?: string | null;
+    lastMonth?: string | null;
+    bookId?: string | null;
+    collectorId?: string | null;
+  },
+): Promise<void> {
+  await tx.$executeRaw`
+    INSERT INTO donation_chanda_requests (id, tenant_id, client_request_id, kind, pledge_id,
+                                          last_month, book_id, collector_id, created_by_id,
+                                          updated_at)
+    VALUES (gen_random_uuid(), ${s.tenantId}::uuid, gen_random_uuid(),
+            ${r.kind}::donation_chanda_request_kind, ${r.pledgeId ?? null}::uuid,
+            ${r.lastMonth ?? null}::date, ${r.bookId ?? null}::uuid, ${r.collectorId ?? null}::uuid,
+            ${s.userId}::uuid, now())`;
+}

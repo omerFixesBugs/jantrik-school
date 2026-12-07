@@ -1,6 +1,6 @@
 import { addDays } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { withTenant, type PrismaClient } from '../src/index.js';
+import { withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import {
   addTerm,
   allocate,
@@ -14,6 +14,7 @@ import {
   namedCollector,
   paidOf,
   payChanda,
+  recordRequest,
   returnBook,
   staffCollector,
   useLeaf,
@@ -29,6 +30,7 @@ const TABLES = [
   'donation_receipt_books',
   'donation_book_issues',
   'donation_book_leaves',
+  'donation_chanda_requests',
 ] as const;
 
 const DENIED = /permission denied/i;
@@ -79,6 +81,7 @@ describe('monthly chanda: RLS, grants and money rules', () => {
       await issueBook(tx, a.s, book, collector);
       const gift = await payChanda(tx, a.s, a.p, [[month(-2), 50_000]]);
       await useLeaf(tx, a.s, book, 7, gift);
+      await recordRequest(tx, a.s, { kind: 'BOOK_ISSUE', bookId: book, collectorId: collector });
     });
     for (const table of TABLES) {
       const [mine] = await withTenant(app, a.s.tenantId, (tx) =>
@@ -198,7 +201,7 @@ describe('monthly chanda: RLS, grants and money rules', () => {
     ).rejects.toThrow(/DONATION_COLLECTOR_FIXED/);
   });
 
-  it('no DELETE on any of the seven tables; history columns cannot be updated', async () => {
+  it('no DELETE on any of the eight tables; history columns cannot be updated', async () => {
     const a = await setup();
     await withTenant(app, a.s.tenantId, async (tx) => {
       const collector = await namedCollector(tx, a.s);
@@ -206,6 +209,7 @@ describe('monthly chanda: RLS, grants and money rules', () => {
       await issueBook(tx, a.s, book, collector);
       const gift = await payChanda(tx, a.s, a.p, [[month(-2), 50_000]]);
       await useLeaf(tx, a.s, book, 1, gift);
+      await recordRequest(tx, a.s, { kind: 'PLEDGE_END', pledgeId: a.pledgeId });
     });
     for (const table of TABLES) {
       await expect(
@@ -224,6 +228,11 @@ describe('monthly chanda: RLS, grants and money rules', () => {
       `UPDATE donation_book_issues SET collector_id = collector_id`,
       `UPDATE donation_book_leaves SET status = 'CANCELLED'`,
       `UPDATE donation_collectors SET user_id = user_id`,
+      // Nothing changes a book's note (review round 1 of #88): no grant.
+      `UPDATE donation_receipt_books SET note = 'x'`,
+      `UPDATE donation_book_leaves SET collector_id = collector_id`,
+      `UPDATE donor_pledge_allocations SET collector_id = collector_id`,
+      `UPDATE donation_chanda_requests SET last_month = last_month`,
     ];
     for (const sql of attempts) {
       await expect(
@@ -238,6 +247,7 @@ describe('monthly chanda: RLS, grants and money rules', () => {
       [`UPDATE donor_pledge_allocations SET amount_paisa = 1`, /CHANDA_FINAL/],
       [`UPDATE donation_receipt_books SET last_leaf = 5`, /BOOK_FIXED/],
       [`UPDATE donation_book_leaves SET leaf_no = 2`, /LEAF_FINAL/],
+      [`UPDATE donation_chanda_requests SET last_month = last_month`, /REQUEST_FINAL/],
     ] as const;
     for (const [sql, code] of final) {
       await expect(
@@ -703,5 +713,121 @@ describe('monthly chanda: RLS, grants and money rules', () => {
     await expect(
       withTenant(app, a.s.tenantId, (tx) => returnBook(tx, a.s, issue, addDays(today(), -1))),
     ).rejects.toThrow(/donation_book_issues_return/);
+  });
+
+  // ─────────────────────────── Review round 1 of #88 (DC-23 to DC-26) ───────────────────────────
+
+  const collectorOf = async (tx: TenantTx, sql: string) => {
+    const [row] = await tx.$queryRawUnsafe<{ c: string | null }[]>(sql);
+    return row?.c ?? null;
+  };
+
+  it('a chanda month and a leaf record who collected them, whatever is given (DC-25)', async () => {
+    const a = await setup();
+    await withTenant(app, a.s.tenantId, async (tx) => {
+      const first = await namedCollector(tx, a.s, 'প্রথম জন');
+      const second = await namedCollector(tx, a.s, 'দ্বিতীয় জন');
+      await tx.$executeRaw`
+        UPDATE donor_pledges SET collector_id = ${first}::uuid WHERE id = ${a.pledgeId}::uuid`;
+      const book = await createBook(tx, a.s, { bookNo: 'R-1', first: 1, last: 20 });
+      const issue = await issueBook(tx, a.s, book, first);
+      // Another collector named on the row is replaced by the pledge's own.
+      const gift = await donate(tx, a.s, a.general, 50_000, { donorId: a.donorId });
+      await tx.$executeRaw`
+        INSERT INTO donor_pledge_allocations (id, tenant_id, donation_id, pledge_id, month,
+                                              amount_paisa, collector_id, updated_at)
+        VALUES (gen_random_uuid(), ${a.s.tenantId}::uuid, ${gift}::uuid, ${a.pledgeId}::uuid,
+                ${month(-2)}::date, 50000, ${second}::uuid, now())`;
+      await useLeaf(tx, a.s, book, 1, gift);
+      const sql = (table: string, donation: string) =>
+        `SELECT collector_id::text AS c FROM ${table} WHERE donation_id = '${donation}'`;
+      expect(await collectorOf(tx, sql('donor_pledge_allocations', gift))).toBe(first);
+      expect(await collectorOf(tx, sql('donation_book_leaves', gift))).toBe(first);
+      // Returned and issued again the same day: a leaf recorded now is the new holder's; a
+      // cancelled leaf too. The pledge given to the second collector: its next month is theirs,
+      // the first month stays the first's.
+      await returnBook(tx, a.s, issue);
+      await issueBook(tx, a.s, book, second);
+      await tx.$executeRaw`
+        UPDATE donor_pledges SET collector_id = ${second}::uuid WHERE id = ${a.pledgeId}::uuid`;
+      const next = await payChanda(tx, a.s, a.p, [[month(-1), 50_000]]);
+      await useLeaf(tx, a.s, book, 2, next);
+      await cancelLeaf(tx, a.s, book, 3);
+      expect(await collectorOf(tx, sql('donor_pledge_allocations', next))).toBe(second);
+      expect(await collectorOf(tx, sql('donation_book_leaves', next))).toBe(second);
+      expect(await collectorOf(tx, sql('donor_pledge_allocations', gift))).toBe(first);
+      expect(
+        await collectorOf(
+          tx,
+          `SELECT collector_id::text AS c FROM donation_book_leaves WHERE leaf_no = 3`,
+        ),
+      ).toBe(second);
+    });
+  });
+
+  it("a month at most 12 after the donation's; a leaf dated up to 365 days before it (DC-24)", async () => {
+    const a = await setup();
+    await expect(
+      withTenant(app, a.s.tenantId, (tx) => payChanda(tx, a.s, a.p, [[month(13), 50_000]])),
+    ).rejects.toThrow(/DONATION_CHANDA_AHEAD/);
+    await withTenant(app, a.s.tenantId, (tx) => payChanda(tx, a.s, a.p, [[month(12), 50_000]]));
+    const book = await withTenant(app, a.s.tenantId, async (tx) => {
+      const id = await createBook(tx, a.s, { bookNo: 'P-1', first: 1, last: 10 });
+      await issueBook(tx, a.s, id, await namedCollector(tx, a.s));
+      return id;
+    });
+    const onLeaf = (leafNo: number, paperDate: string) =>
+      withTenant(app, a.s.tenantId, async (tx) => {
+        const gift = await donate(tx, a.s, a.general, 100);
+        await useLeaf(tx, a.s, book, leafNo, gift, paperDate);
+      });
+    await expect(onLeaf(1, addDays(today(), -366))).rejects.toThrow(/DONATION_LEAF_DATE/);
+    await onLeaf(2, addDays(today(), -365));
+  });
+
+  it('books of one series never share a leaf number; numbers of digits only have none (DC-26)', async () => {
+    const a = await setup();
+    const book = (bookNo: string, first: number, last: number) =>
+      withTenant(app, a.s.tenantId, (tx) => createBook(tx, a.s, { bookNo, first, last }));
+    await book('A-1', 1, 100);
+    await expect(book('A-2', 50, 150)).rejects.toThrow(/DONATION_BOOK_OVERLAP/);
+    await expect(book('A12', 100, 100)).rejects.toThrow(/DONATION_BOOK_OVERLAP/);
+    await book('A-2', 101, 200);
+    await book('B-1', 1, 100);
+    await book('7', 1, 100);
+    await book('8', 1, 100);
+  });
+
+  it("a request's record names the state it left, and never changes (DC-23)", async () => {
+    const a = await setup();
+    const { book, collector } = await withTenant(app, a.s.tenantId, async (tx) => ({
+      book: await createBook(tx, a.s, { bookNo: 'Q-1', first: 1, last: 10 }),
+      collector: await namedCollector(tx, a.s),
+    }));
+    const record = (r: Parameters<typeof recordRequest>[2]) =>
+      withTenant(app, a.s.tenantId, (tx) => recordRequest(tx, a.s, r));
+    // An end names the pledge's last month as it now stands (open-ended here).
+    await expect(
+      record({ kind: 'PLEDGE_END', pledgeId: a.pledgeId, lastMonth: month() }),
+    ).rejects.toThrow(/DONATION_REQUEST_STATE/);
+    await record({ kind: 'PLEDGE_END', pledgeId: a.pledgeId, lastMonth: null });
+    // An issue names the book's holder; a return, a book held by nobody.
+    await expect(
+      record({ kind: 'BOOK_ISSUE', bookId: book, collectorId: collector }),
+    ).rejects.toThrow(/DONATION_REQUEST_STATE/);
+    const issue = await withTenant(app, a.s.tenantId, (tx) => issueBook(tx, a.s, book, collector));
+    await record({ kind: 'BOOK_ISSUE', bookId: book, collectorId: collector });
+    await expect(record({ kind: 'BOOK_RETURN', bookId: book })).rejects.toThrow(
+      /DONATION_REQUEST_STATE/,
+    );
+    await withTenant(app, a.s.tenantId, (tx) => returnBook(tx, a.s, issue));
+    await record({ kind: 'BOOK_RETURN', bookId: book });
+    // The shape: an end names a pledge only, an issue a book and a collector.
+    await expect(
+      record({ kind: 'PLEDGE_END', pledgeId: a.pledgeId, lastMonth: null, bookId: book }),
+    ).rejects.toThrow(/donation_chanda_requests_shape/);
+    await expect(record({ kind: 'BOOK_ISSUE', bookId: book })).rejects.toThrow(
+      /donation_chanda_requests_shape/,
+    );
   });
 });

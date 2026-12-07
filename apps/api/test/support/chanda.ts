@@ -49,10 +49,15 @@ export function chandaApi(h: Harness, token: string) {
           .post(`/donations/pledges/${pledgeId}/terms`, { clientRequestId: randomUUID(), ...body })
           .expect(status)
       ).body as PledgeDetail,
-    end: async (pledgeId: string, lastMonth: string | null, status = 200) =>
+    end: async (
+      pledgeId: string,
+      lastMonth: string | null,
+      status = 200,
+      clientRequestId = randomUUID(),
+    ) =>
       (
         await d
-          .post(`/donations/pledges/${pledgeId}/end`, { lastMonth, clientRequestId: randomUUID() })
+          .post(`/donations/pledges/${pledgeId}/end`, { lastMonth, clientRequestId })
           .expect(status)
       ).body as PledgeDetail,
     /** Pay a pledge: a donation of its donor into its fund, naming it. */
@@ -81,11 +86,19 @@ export function chandaApi(h: Harness, token: string) {
     ) => (await d.post('/donations/books', body).expect(status)).body as ReceiptBookDetail,
     bookDetail: async (bookId: string) =>
       (await d.get(`/donations/books/${bookId}`).expect(200)).body as ReceiptBookDetail,
-    issue: async (bookId: string, collectorId: string, status = 200) =>
-      (await d.post(`/donations/books/${bookId}/issue`, { collectorId }).expect(status))
-        .body as ReceiptBookDetail,
-    giveBack: async (bookId: string, status = 200) =>
-      (await d.post(`/donations/books/${bookId}/return`, {}).expect(status))
+    issue: async (
+      bookId: string,
+      collectorId: string,
+      status = 200,
+      clientRequestId = randomUUID(),
+    ) =>
+      (
+        await d
+          .post(`/donations/books/${bookId}/issue`, { collectorId, clientRequestId })
+          .expect(status)
+      ).body as ReceiptBookDetail,
+    giveBack: async (bookId: string, status = 200, clientRequestId = randomUUID()) =>
+      (await d.post(`/donations/books/${bookId}/return`, { clientRequestId }).expect(status))
         .body as ReceiptBookDetail,
     cancelLeaf: async (bookId: string, leafNo: number, reason = 'কালি পড়ে নষ্ট', status = 200) =>
       (await d.post(`/donations/books/${bookId}/leaves`, { leafNo, reason }).expect(status))

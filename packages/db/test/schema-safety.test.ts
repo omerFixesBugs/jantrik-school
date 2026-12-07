@@ -144,6 +144,7 @@ describe('schema safety net', () => {
         'donation_receipt_books',
         'donation_book_issues',
         'donation_book_leaves',
+        'donation_chanda_requests',
         // Madrasa pack 2b (docs/boarding.md).
         'boarding_rooms',
         'boarding_allotments',

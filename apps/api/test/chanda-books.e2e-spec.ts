@@ -90,13 +90,24 @@ describe('paper receipt books', () => {
       .post('/donations/books', { bookNo: 'B-13', firstLeaf: 1, lastLeaf: 1001 })
       .expect(400);
     await admin.post('/donations/books', { bookNo: 'বই', firstLeaf: 1, lastLeaf: 10 }).expect(400);
+    // Books of one series never share a leaf number (DC-26): B-12 has 1–50.
+    await admin
+      .post('/donations/books', { bookNo: 'B-13', firstLeaf: 40, lastLeaf: 60 })
+      .expect(409)
+      .expect((r) => {
+        expect(r.body.code).toBe('BOOK_OVERLAP');
+        expect(r.body.bookNo).toBe('B-12');
+      });
     // Accountants see books, never make them.
     const list = (await accountant.get('/donations/books').expect(200)).body as ReceiptBookView[];
     expect(list.map((b) => b.id)).toEqual([book.id]);
+    expect(await audit('donation_receipt_book')).toHaveLength(1);
     await accountant
       .post('/donations/books', { bookNo: 'B-14', firstLeaf: 1, lastLeaf: 10 })
       .expect(403);
-    expect(await audit('donation_receipt_book')).toHaveLength(1);
+    const next = await admin.book({ bookNo: 'B-13', firstLeaf: 51, lastLeaf: 100 });
+    expect(next.bookNo).toBe('B-13');
+    expect(await audit('donation_receipt_book')).toHaveLength(2);
   });
 
   it('a leaf of a book never issued is refused', async () => {
@@ -110,16 +121,31 @@ describe('paper receipt books', () => {
   });
 
   it('issued to one collector at a time; the same issue again changes nothing', async () => {
-    const issued = await admin.issue(book.id, karim.id);
+    const issueId = randomUUID();
+    const issued = await admin.issue(book.id, karim.id, 200, issueId);
     expect(issued).toMatchObject({
       state: 'ISSUED',
       issue: { collector: { id: karim.id }, issuedOn: '2026-12-20', returnedOn: null },
     });
     expect((await admin.issue(book.id, karim.id)).issues).toHaveLength(1);
+    // A retry is the same issue (DC-23); its id naming another collector is refused.
+    expect((await admin.issue(book.id, karim.id, 200, issueId)).issues).toHaveLength(1);
     await admin
-      .post(`/donations/books/${book.id}/issue`, { collectorId: rahim.id })
+      .post(`/donations/books/${book.id}/issue`, {
+        collectorId: rahim.id,
+        clientRequestId: issueId,
+      })
+      .expect(422)
+      .expect((r) => expect(r.body.code).toBe('IDEMPOTENCY_MISMATCH'));
+    await admin
+      .post(`/donations/books/${book.id}/issue`, {
+        collectorId: rahim.id,
+        clientRequestId: randomUUID(),
+      })
       .expect(409)
       .expect((r) => expect(r.body.code).toBe('BOOK_ISSUED'));
+    // An issue names its request id (400 without one).
+    await admin.post(`/donations/books/${book.id}/issue`, { collectorId: karim.id }).expect(400);
     const held = (await accountant.get('/donations/collectors').expect(200)).body.find(
       (c: CollectorView) => c.id === karim.id,
     ) as CollectorView;
@@ -253,36 +279,85 @@ describe('paper receipt books', () => {
     ]);
   });
 
-  it('returned, then issued again; receipts printed together by the field collector', async () => {
-    const back = await admin.giveBack(book.id);
+  it('returned, then issued again; a retried return never returns the new issue (DC-23)', async () => {
+    const returnId = randomUUID();
+    const back = await admin.giveBack(book.id, 200, returnId);
     expect(back).toMatchObject({ state: 'RETURNED', issue: { returnedOn: '2026-12-20' } });
     // Again: nothing changes.
     expect((await admin.giveBack(book.id)).issues).toHaveLength(1);
-    // A leaf written before the return can still be recorded.
+    // A leaf written before the return can still be recorded (DC-13): Karim's, its last holder.
     await leafPost({ bookId: book.id, leafNo: 30 }).expect(201);
     const again = await admin.issue(book.id, rahim.id);
     expect(again.issues).toHaveLength(2);
     expect(again.issue!.collector.id).toBe(rahim.id);
-    // Karim's day: the chanda of his pledge and the leaves of the book he held.
-    const karims = (
-      await accountant
-        .get(`/donations/receipts/batch?date=2026-12-20&collectorId=${karim.id}`)
-        .expect(200)
-    ).body as ReceiptBatch;
-    expect(karims.receipts.length).toBeGreaterThanOrEqual(3);
-    expect(karims.receipts.every((r) => r.status === 'ACTIVE')).toBe(true);
+    // The first return's retry, after the book went out again: the same answer, still issued.
+    const retried = await admin.giveBack(book.id, 200, returnId);
+    expect(retried).toMatchObject({ state: 'ISSUED', issue: { collector: { id: rahim.id } } });
+    await admin
+      .post(`/donations/books/${again.id}/issue`, {
+        collectorId: rahim.id,
+        clientRequestId: returnId,
+      })
+      .expect(422)
+      .expect((r) => expect(r.body.code).toBe('IDEMPOTENCY_MISMATCH'));
     const never = await admin.book({ bookNo: 'N-1', firstLeaf: 1, lastLeaf: 5 });
     await admin
-      .post(`/donations/books/${never.id}/return`, {})
+      .post(`/donations/books/${never.id}/return`, { clientRequestId: randomUUID() })
       .expect(409)
       .expect((r) => expect(r.body.code).toBe('BOOK_NOT_ISSUED'));
+    await admin
+      .post(`/donations/books/${never.id}/return`, { clientRequestId: returnId })
+      .expect(422)
+      .expect((r) => expect(r.body.code).toBe('IDEMPOTENCY_MISMATCH'));
+  });
+
+  it('receipts printed by collector: each leaf is its holder’s when recorded (DC-25)', async () => {
+    const day = '2026-12-20';
+    const batch = async (collectorId: string, date = day) =>
+      (
+        (
+          await accountant
+            .get(`/donations/receipts/batch?date=${date}&collectorId=${collectorId}`)
+            .expect(200)
+        ).body as ReceiptBatch
+      ).receipts.map((r) => r.id);
+    const leafDonation = async (bookId: string, leafNo: number) =>
+      (await accountant.bookDetail(bookId)).leaves.find((l) => l.leafNo === leafNo)!.donation!.id;
+    // Leaf 31, recorded after the book went out again the same day: Rahim's alone.
+    await leafPost({ bookId: book.id, leafNo: 31 }).expect(201);
+    const zbook = (await accountant.get('/donations/books').expect(200)).body.find(
+      (b: ReceiptBookView) => b.bookNo === 'Z-1',
+    ) as ReceiptBookView;
+    // Karim held B-12 for leaves 9, 20 and 30 (7's donation is void); Rahim, Z-1's 101 and 31.
+    const karims = [
+      await leafDonation(book.id, 9),
+      await leafDonation(book.id, 20),
+      await leafDonation(book.id, 30),
+    ];
+    const rahims = [await leafDonation(zbook.id, 101), await leafDonation(book.id, 31)];
+    expect((await batch(karim.id)).sort()).toEqual(karims.sort());
+    expect((await batch(rahim.id)).sort()).toEqual(rahims.sort());
+    // The pledge given to Rahim: the day's receipts already printed stay Karim's.
+    await admin.patch(`/donations/pledges/${pledge.id}`, { collectorId: rahim.id }).expect(200);
+    expect((await batch(karim.id)).sort()).toEqual(karims.sort());
+    // Returned; a leaf recorded the next day is its last holder's (Rahim's), on that day.
+    await admin.giveBack(book.id);
+    clock.set('2026-12-21T04:00:00.000Z');
+    await leafPost({ bookId: book.id, leafNo: 32 }).expect(201);
+    expect(await batch(rahim.id, '2026-12-21')).toEqual([await leafDonation(book.id, 32)]);
+    expect(await batch(karim.id, '2026-12-21')).toEqual([]);
   });
 
   it('another institute sees none of it', async () => {
     const other = await donationsSchool(h);
     const api = chandaApi(h, other.tokens.admin);
     await api.get(`/donations/books/${book.id}`).expect(404);
-    await api.post(`/donations/books/${book.id}/issue`, { collectorId: karim.id }).expect(404);
+    await api
+      .post(`/donations/books/${book.id}/issue`, {
+        collectorId: karim.id,
+        clientRequestId: randomUUID(),
+      })
+      .expect(404);
     expect((await api.get('/donations/books').expect(200)).body).toEqual([]);
     expect((await api.get('/donations/collectors').expect(200)).body).toEqual([]);
   });

@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   ADVANCE_MONTHS,
   BOOK_MAX_LEAVES,
+  bookSeries,
   currentAmount,
   defaultFirstMonth,
+  duesBetween,
+  earlierDues,
+  endChangeAsksPast,
   endMonthBounds,
   firstMonthBounds,
   monthAmount,
+  monthListBounds,
   monthOfDate,
   monthRange,
   monthsBetween,
@@ -21,12 +26,15 @@ import {
   type PledgeShape,
 } from './chanda.js';
 import {
+  bookIssueSchema,
+  bookReturnSchema,
   chandaMonthQuerySchema,
   createPledgeSchema,
   donorReportQuerySchema,
   pledgeTermSchema,
   receiptBookSchema,
 } from './chanda-api.js';
+import { addMonths } from './format.js';
 
 /** ৳500 a month from October 2026; ৳700 from January 2027; paused March–April; ৳700 again May. */
 const pledge: PledgeShape = {
@@ -361,5 +369,113 @@ describe('request schemas', () => {
     );
     expect(chandaMonthQuerySchema.safeParse({ month: '2026-10' }).success).toBe(true);
     expect(chandaMonthQuerySchema.safeParse({ month: '2026-10-01' }).success).toBe(false);
+  });
+});
+
+describe('review round 1 of #88 (DC-21 onward)', () => {
+  /** The month-by-month sums the arithmetic must equal (the old way: one line per month). */
+  const byLines = (p: PledgeShape, paidMap: Map<string, number>, from: string, to: string) => {
+    const lines = pledgeMonths(p, paidMap, from, to);
+    return {
+      askedPaisa: lines.reduce((s, l) => s + l.amountPaisa, 0),
+      paidPaisa: lines.reduce((s, l) => s + l.paidPaisa, 0),
+      duesPaisa: lines.reduce((s, l) => s + l.remainingPaisa, 0),
+      monthsBehind: lines.filter((l) => l.remainingPaisa > 0).length,
+    };
+  };
+
+  it('dues are arithmetic per version, equal to the month-by-month sums (DC-21)', () => {
+    const paidMap = paid([
+      ['2026-10', 50_000],
+      ['2026-11', 20_000],
+      ['2027-01', 70_000],
+      ['2027-05', 10_000],
+    ]);
+    const ended: PledgeShape = { ...pledge, lastMonth: '2027-06' };
+    for (const p of [pledge, ended]) {
+      for (const [from, to] of [
+        ['2026-10', '2027-08'],
+        ['2026-01', '2026-12'],
+        ['2027-02', '2027-04'],
+        ['2027-04', '2027-03'],
+        ['2026-10', '2036-10'],
+      ] as const) {
+        expect(duesBetween(p, paidMap, from, to)).toEqual(byLines(p, paidMap, from, to));
+      }
+    }
+    // Random pledges and payments: still equal.
+    let seed = 7;
+    const rand = (n: number) => ((seed = (seed * 48271) % 2147483647), seed % n);
+    for (let run = 0; run < 200; run++) {
+      const first = addMonths('2025-01', rand(24));
+      const terms = [{ version: 1, fromMonth: first, amountPaisa: 1 + rand(5) * 10_000 }];
+      for (let v = 2; v <= 1 + rand(5); v++) {
+        terms.push({
+          version: v,
+          fromMonth: addMonths(first, rand(30)),
+          amountPaisa: rand(3) === 0 ? null : 1 + rand(5) * 10_000,
+        } as never);
+      }
+      const p: PledgeShape = {
+        firstMonth: first,
+        lastMonth: rand(2) === 0 ? null : addMonths(first, rand(36) - 1),
+        terms,
+      };
+      const m = new Map<string, number>();
+      for (let i = 0; i < rand(8); i++) {
+        const month = addMonths(first, rand(36));
+        const ask = monthAmount(p, month);
+        if (ask > 0) m.set(month, 1 + rand(ask));
+      }
+      const from = addMonths(first, rand(20) - 6);
+      const to = addMonths(from, rand(40) - 3);
+      expect(duesBetween(p, m, from, to)).toEqual(byLines(p, m, from, to));
+    }
+  });
+
+  it("the month's list: 24 months back to 12 ahead; earlier dues never count months not yet due", () => {
+    expect(monthListBounds('2026-12')).toEqual({ min: '2024-12', max: '2027-12' });
+    const paidMap = paid([['2026-10', 50_000]]);
+    // In December 2026, for March 2027: October paid, November and December due; nothing after.
+    expect(earlierDues(pledge, paidMap, '2027-03', '2026-12')).toBe(100_000);
+    // For the current month: the months before it.
+    expect(earlierDues(pledge, paidMap, '2026-12', '2026-12')).toBe(50_000);
+    // For a past month: the months before that one.
+    expect(earlierDues(pledge, paidMap, '2026-11', '2026-12')).toBe(0);
+    // A month far ahead costs no more than a near one (no line per month).
+    expect(earlierDues(pledge, paidMap, '2099-12', '2026-12')).toBe(100_000);
+  });
+
+  it('an end moves later only when no past month would start asking (DC-22)', () => {
+    // Ended March 2026, in December: opening it again would ask April–November.
+    expect(endChangeAsksPast('2026-03', null, '2026-12')).toBe(true);
+    expect(endChangeAsksPast('2026-03', '2026-12', '2026-12')).toBe(true);
+    // Ending earlier, or moving an end that is still ahead: fine.
+    expect(endChangeAsksPast('2026-03', '2026-02', '2026-12')).toBe(false);
+    expect(endChangeAsksPast('2027-03', null, '2026-12')).toBe(false);
+    expect(endChangeAsksPast(null, '2027-03', '2026-12')).toBe(false);
+    // Ended last month: opening it again continues from this month, nothing missed.
+    expect(endChangeAsksPast('2026-11', null, '2026-12')).toBe(false);
+    expect(endChangeAsksPast('2026-10', '2026-11', '2026-12')).toBe(true);
+  });
+
+  it("a book's series is its number without the trailing number (DC-26)", () => {
+    expect(bookSeries('A-1')).toBe('A');
+    expect(bookSeries('A-12')).toBe('A');
+    expect(bookSeries('A12')).toBe('A');
+    expect(bookSeries('2026-B-03')).toBe('2026-B');
+    expect(bookSeries('12')).toBe('');
+    expect(bookSeries('KHA')).toBe('KHA');
+  });
+
+  it('months are 2000–2099; book issues and returns carry a request id (DC-21, DC-23)', () => {
+    expect(chandaMonthQuerySchema.safeParse({ month: '9999-12' }).success).toBe(false);
+    expect(chandaMonthQuerySchema.safeParse({ month: '1999-12' }).success).toBe(false);
+    expect(chandaMonthQuerySchema.safeParse({ month: '2099-12' }).success).toBe(true);
+    const id = '0190f0c2-6d3e-7a3b-8c1d-2e4f5a6b7c8d';
+    expect(bookIssueSchema.safeParse({ collectorId: id }).success).toBe(false);
+    expect(bookIssueSchema.safeParse({ collectorId: id, clientRequestId: id }).success).toBe(true);
+    expect(bookReturnSchema.safeParse({}).success).toBe(false);
+    expect(bookReturnSchema.safeParse({ clientRequestId: id }).success).toBe(true);
   });
 });
