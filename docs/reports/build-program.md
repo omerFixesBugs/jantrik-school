@@ -159,7 +159,7 @@ One entry per item, added when the item is done.
   madrasa. Not in item 4: deductions from attendance (PY-22) and PY4 (provident fund, tax
   certificates, bonus runs).
 
-## Item 6: donors and monthly chanda (done, draft PR)
+## Item 6: donors and monthly chanda (done, draft PR #88)
 
 - **Done:** regular donors' monthly chanda in the DONATIONS module (no new module or role):
   collectors (a staff member or a named person), a pledge per donor and fund with versions from a
@@ -179,7 +179,8 @@ One entry per item, added when the item is done.
   Docs: [donations.md](../donations.md) → Monthly chanda and Paper receipt books,
   [database.md](../database.md) → Donations, [exit.md](../exit.md); plan
   [plans/donor-chanda.md](../plans/donor-chanda.md).
-- **PR:** draft, Tier C, stacked on #84 (merge order #78 → #80 → #81 → #82 → #84 → item 6).
+- **PR:** [#88](https://github.com/omerFixesBugs/jantrik-school/pull/88) (Tier C, draft, stacked
+  on #84; merge order #78 → #80 → #81 → #82 → #84 → #88).
 - **Waits for the owner:** decisions DC-1 to DC-20
   ([decisions-pending.md](../decisions-pending.md)), above all the receipt book's layout (DC-12),
   a voided donation's leaf staying used (DC-14), the 12-month advance cap (DC-9) and whether field
