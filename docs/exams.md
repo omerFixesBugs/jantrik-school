@@ -237,6 +237,18 @@ The documents module reads exams only through it:
   institute-wide; seating alternates classes column by column over the chosen rooms (409
   `CAPACITY_SHORT` with the shortfall); printed per room.
 
+## Board registration (build program item 7)
+
+Registering candidates for a board's central exam (Befaq and other Qawmi boards, or any board) is
+the third tab, **বোর্ড নিবন্ধন** (`/exams/boards`, OWNER and ADMIN, gated by EXAMS): the boards with
+the institute's Ilhaq number, their marhalas, exam years (Hijri with Gregorian), each list's markaz
+and the board's fees (information only, never dues), the candidates with the form's own copy of
+their names in Bangla, English and Arabic, and the printed forms (A4 portrait, one per candidate)
+and candidate list with the fee total (A4 landscape). Plan and tables:
+[plans/board-registration.md](plans/board-registration.md); decisions BR-1…BR-25 in
+[decisions-pending.md](decisions-pending.md). Every layout is a default **(verify against a real
+Befaq form)**.
+
 ## Guardians
 
 `GET /me/children/:id/results` (published only, newest first) and

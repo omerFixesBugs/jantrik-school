@@ -365,6 +365,15 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   hifz_tilawat_records: institute,
   hifz_shabina_weeks: institute,
   hifz_settings: institute,
+  // ── Build program item 7 (board registration, docs/plans/board-registration.md) ──
+  // The boards (with the madrasa's Ilhaq number), their marhalas, exam years, each year's lists
+  // (the markaz and the board's fees, information only) and the registered candidates with the
+  // form's copy of their names: the institute's own records.
+  exam_boards: institute,
+  exam_board_marhalas: institute,
+  board_exam_years: institute,
+  board_registration_lists: institute,
+  board_candidates: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,

@@ -383,7 +383,11 @@ export class SetupService {
   async listClassLevels(): Promise<SetupClassLevel[]> {
     const rows = await this.db.tx.classLevel.findMany({
       orderBy: [{ sortOrder: 'asc' }, { nameEn: 'asc' }],
-      include: { _count: { select: { sections: true, subjects: true, enrolments: true } } },
+      include: {
+        _count: {
+          select: { sections: true, subjects: true, enrolments: true, boardMarhalas: true },
+        },
+      },
     });
     return rows.map(toClassLevel);
   }
@@ -450,7 +454,11 @@ export class SetupService {
   private async classLevel(id: string): Promise<SetupClassLevel> {
     const row = await this.db.tx.classLevel.findUnique({
       where: { id },
-      include: { _count: { select: { sections: true, subjects: true, enrolments: true } } },
+      include: {
+        _count: {
+          select: { sections: true, subjects: true, enrolments: true, boardMarhalas: true },
+        },
+      },
     });
     if (!row) throw new NotFoundException('Class level not found');
     return toClassLevel(row);
@@ -1031,7 +1039,7 @@ function toClassLevel(
       tracksHifz: boolean;
       departmentId: string | null;
     },
-    { sections: number; subjects: number; enrolments: number }
+    { sections: number; subjects: number; enrolments: number; boardMarhalas: number }
   >,
 ): SetupClassLevel {
   const { _count, ...rest } = c;

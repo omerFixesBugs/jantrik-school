@@ -13,6 +13,7 @@ import { findOrCreateUser } from '../tenancy/users.js';
 import { seedAloAdmission } from './demo-admission.js';
 import type { DemoContext } from './demo-common.js';
 import { seedMadrasaBoarding } from './demo-boarding.js';
+import { seedMadrasaBoards } from './demo-boards.js';
 import { seedDemoDevices } from './demo-devices.js';
 import { seedMadrasaAccounts } from './demo-accounts.js';
 import { seedMadrasaDonations } from './demo-donations.js';
@@ -127,6 +128,8 @@ interface DemoTenant {
   lessonEval?: (tx: TenantTx, ctx: DemoContext) => Promise<{ books: number; marks: number }>;
   /** The books: started, opening balances and a few vouchers (build program item 3). */
   accounts?: (tx: TenantTx, ctx: DemoContext) => Promise<{ vouchers: number }>;
+  /** An exam board and its marhalas (build program item 7): docs/plans/board-registration.md. */
+  boards?: (tx: TenantTx, ctx: DemoContext) => Promise<{ boards: number; marhalas: number }>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -553,6 +556,8 @@ const DEMO_TENANTS: DemoTenant[] = [
     boarding: seedMadrasaBoarding,
     lessonEval: seedMadrasaLessonEval,
     accounts: seedMadrasaAccounts,
+    // Befaq and its six marhalas since build program item 7 (board registration, under EXAMS).
+    boards: seedMadrasaBoards,
     studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -847,6 +852,10 @@ async function seedTenantData(
   if (def.accounts) {
     const a = await def.accounts(tx, ctx);
     notes.push(`the books started with ${a.vouchers} vouchers`);
+  }
+  if (def.boards) {
+    const b = await def.boards(tx, ctx);
+    notes.push(`${b.boards} exam board with ${b.marhalas} marhalas`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
