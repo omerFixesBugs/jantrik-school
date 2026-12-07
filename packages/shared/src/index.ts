@@ -76,6 +76,8 @@ export * from './boarding.js';
 export * from './boarding-api.js';
 export * from './accounts.js';
 export * from './accounts-api.js';
+export * from './bazar.js';
+export * from './bazar-schema.js';
 export * from './exports.js';
 export * from './exports-schema.js';
 export * from './exits.js';

@@ -82,6 +82,8 @@ export const AUDIT_ENTITIES = {
   // ── Money: boarding and meal charges (a seat or a meal plan's membership makes the dues) ──
   boarding_allotment: 'MONEY_MARKS',
   meal_plan_member: 'MONEY_MARKS',
+  // ── Money: the boarding kitchen's bazar ledger (build program item 8: entries, voids, photos) ──
+  bazar_entry: 'MONEY_MARKS',
   // ── Money: Jantrik's billing of the institute (plan, modules, status, invoices) ──
   platform_invoice: 'MONEY_MARKS',
   tenant: 'MONEY_MARKS',

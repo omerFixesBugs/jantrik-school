@@ -11,16 +11,17 @@ fees planner in [`fees.ts`](../packages/shared/src/fees.ts); shapes:
 [plans/sprint-2-madrasa-phase-2.md](plans/sprint-2-madrasa-phase-2.md).
 
 Kept light on purpose (MB-1): rooms, seats, meal plans, meal absences and monthly charges. No
-inventory, kitchen stock or purchasing. The platform switches the module on (free until the S3
-billing change, MB-2).
+inventory or kitchen stock. The platform switches the module on (free until the S3 billing change,
+MB-2). Since build program item 8 the module also keeps the kitchen's bazar ledger (what was
+bought, for how much, with photos of the shop's memo): [The bazar ledger](#the-bazar-ledger).
 
 ## Who does what (MB-13)
 
-| Who               | May                                                                                             |
-| ----------------- | ----------------------------------------------------------------------------------------------- |
-| OWNER, ADMIN      | rooms and meal plans (create, edit, close), seats (give, change room, end), members, absences   |
-| ACCOUNTANT        | read everything: rooms and who is where, meal plans and members, the absence sheet, the kitchen |
-| TEACHER, GUARDIAN | no boarding route (403)                                                                         |
+| Who               | May                                                                                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OWNER, ADMIN      | rooms and meal plans (create, edit, close), seats (give, change room, end), members, absences; the bazar ledger (write, void, add photos)                       |
+| ACCOUNTANT        | read everything (rooms, seats, meal plans, members, absences, the kitchen); the bazar ledger: write, and void or add a photo to their own entry that day (BZ-2) |
+| TEACHER, GUARDIAN | no boarding route (403)                                                                                                                                         |
 
 A hostel superintendent is an ADMIN for now (no own role).
 
@@ -139,6 +140,53 @@ donations ([donations.md](donations.md)). Nothing moves between the modules by i
   the members that day whose plan has it, minus their absences. A member needs no seat to count
   (the plan said "with a seat"; a lunch-only day student eats too).
 
+## The bazar ledger
+
+Build program item 8 (plan: [plans/bazar-ledger.md](plans/bazar-ledger.md); decisions BZ-1 to BZ-17
+in [decisions-pending.md](decisions-pending.md)). The kitchen's daily bazar and expenses, written
+by whoever went to the bazar or the office afterwards, with photos of the shop's memo. Rules:
+[`packages/shared/src/bazar.ts`](../packages/shared/src/bazar.ts) (the window, who may change,
+totals); routes: [`apps/api/src/boarding/bazar.controller.ts`](../apps/api/src/boarding/bazar.controller.ts);
+tables: [database.md](database.md) → The bazar ledger.
+
+- **Not in the books yet (BZ-1).** Nothing here posts into the accounts. Until a read-only
+  money-events interface lets the accounts post it (each entry a payment voucher, a void its
+  reversal; a Tier C follow-up), the accountant enters the month's total as one payment voucher by
+  hand. The month screen says so.
+- **Who (BZ-2, MB-13):** OWNER and ADMIN write, void and add photos; an ACCOUNTANT writes, reads
+  everything, and voids or adds a photo to their own entry only on the day they wrote it (403
+  `NOT_OWN_ENTRY`, 409 `ENTRY_CLOSED`). "The day they wrote it" is kept on the entry
+  (`recorded_on`, the API's today then, BZ-16) and compared with the API's today. TEACHER and
+  GUARDIAN: 403. No role of its own (a hostel superintendent is an ADMIN; open question in BZ-2).
+- **An entry:** the day it was spent (this month or the month before, never after today: 422
+  `FUTURE_DATE`, `TOO_OLD`; the database refuses a future day too, BZ-3), a category (বাজার,
+  জ্বালানি, রান্নার লোকের মজুরি, হাঁড়ি-পাতিল ও সরঞ্জাম, অন্যান্য: BZ-4), what was bought (free text,
+  1–500, BZ-5), the amount (1 paisa to ৳10 lakh, BZ-6), how it was paid (cash, bKash, Nagad, bank,
+  other; a reference for the non-cash ones, BZ-7), who bought it (a staff member of the institute,
+  else 422 `BUYER_NOT_STAFF`, or a typed name: exactly one; the form chooses the person entering
+  when they are staff, BZ-8), the shop and a note. Idempotent per `clientRequestId` (BZ-11): a
+  retry returns the entry with `replayed`; the same id with other details is 422
+  `IDEMPOTENCY_MISMATCH`. After a lost connection the form keeps the id and its fields locked, so
+  saving again writes the entry once (BZ-15).
+- **Corrections (BZ-9):** never an edit or a delete. An entry is voided once, with a reason of 3–500
+  characters; it stays in the ledger, the CSV and the audit, marked, and leaves the totals. OWNER
+  and ADMIN void entries dated inside the window; the accountant as above.
+- **Memo photos (BZ-10):** up to four per entry (409 `TOO_MANY_PHOTOS`), through the image pipeline
+  ([files.md](files.md), kind `BAZAR_MEMO`): any JPEG, PNG or WebP up to 5 MB, stored as a JPEG in
+  a 1600 px box of at most 256 KB, its metadata (location, camera) dropped. Added to a live entry
+  only (409 `ALREADY_VOID`), never changed or removed. Read by everyone who reads the ledger
+  (`GET /boarding/bazar/entries/:id/photos/:photoId`). The phone opens its back camera straight
+  away; the page shrinks the photo before sending it, and sends each photo on its own with its
+  own request id, so a lost connection sends it again once.
+- **The day and the month (BZ-12):** the day's entries and total by category; the month's total, by
+  category and by day, the month's planned meals beside it (the kitchen count summed to today:
+  information only, never divided into a cost per meal, BZ-13), a CSV (every entry, voided ones
+  with their reason; formula-safe) and the printed ledger: A4 portrait, the institute's header,
+  the live entries by day (with how each was paid and its reference, BZ-17) and the day's total,
+  the totals by category, the voided ones counted in a note, and signature lines (prepared by, the
+  accountant, the head by the profile's title, e.g. মুহতামিম).
+- **Audit:** every write (`bazar_entry`: create, void, photo added), kept with the money logs.
+
 ## Screens
 
 - `/boarding`: today's rooms (occupied, free), who holds which seat; give a seat, change a room,
@@ -147,6 +195,10 @@ donations ([donations.md](donations.md)). Nothing moves between the modules by i
 - `/boarding/setup` (OWNER/ADMIN): rooms, meal plans, their members.
 - `/boarding/students/[id]`: one boarder's seats, meal plans and boarding and meal dues (from the
   fee ledger; paid at the fee counter).
+- `/boarding/bazar?date=` (the bazar tab, phone first): the day's total and entries, ‹ › through
+  the window; `/boarding/bazar/new` (an expense with its memo photos); `/boarding/bazar/entries/[id]`
+  (one entry: photos, add a photo, void); `/boarding/bazar/month?month=` (the month, CSV);
+  `/boarding/bazar/print?month=` (the printed ledger).
 
 ## Demo data
 
