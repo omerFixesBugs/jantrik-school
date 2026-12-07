@@ -39,6 +39,14 @@ export const hifzLessonSchema = z
     quality: z.enum(HIFZ_QUALITIES),
     mistakes: z.number().int().min(0).max(HIFZ_MAX_COUNT).default(0),
     stumbles: z.number().int().min(0).max(HIFZ_MAX_COUNT).default(0),
+    /** লোকমা (HR-1, HR-3): 0–99; left out (or null) the lesson's lokma stays as it is. */
+    lokma: z
+      .number()
+      .int()
+      .min(0)
+      .max(HIFZ_MAX_COUNT)
+      .nullish()
+      .transform((v) => v ?? undefined),
     note: z
       .string()
       .trim()
