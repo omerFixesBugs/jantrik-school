@@ -101,26 +101,26 @@ back-relations are on the new table only.
 
 ## API (module CORE, `apps/api/src/staff-leave`)
 
-| Route                                                         | Who                                    |
-| ------------------------------------------------------------- | -------------------------------------- |
-| `GET /staff-leave/types`                                      | staff (active types; admins all)       |
-| `POST /staff-leave/types`, `PATCH /staff-leave/types/:id`     | OWNER, ADMIN                           |
-| `POST /staff-leave/types/defaults`                            | OWNER, ADMIN (only with no types)      |
-| `GET /staff-leave/me?year=`                                   | staff: own balances and applications   |
-| `GET /staff-leave/preview?typeId&from&to[&userId]`            | staff (self), OWNER/ADMIN (anyone)     |
-| `GET /staff-leave/people`                                     | OWNER, ADMIN: who may have leave       |
-| `POST /staff-leave/applications`                              | staff (self), OWNER/ADMIN (anyone)     |
-| `GET /staff-leave/applications?status&userId&year`            | OWNER, ADMIN (all); staff (own)        |
-| `GET /staff-leave/applications/:id`                           | the applicant, OWNER, ADMIN (else 404) |
-| `POST …/:id/approve`, `…/refuse`, `…/withdraw`                | OWNER, ADMIN, not the applicant        |
-| `POST …/:id/cancel`                                           | the applicant or whoever entered it    |
-| `POST …/:id/cancel-request`                                   | the applicant                          |
+| Route                                                          | Who                                    |
+| -------------------------------------------------------------- | -------------------------------------- |
+| `GET /staff-leave/types`                                       | staff (active types; admins all)       |
+| `POST /staff-leave/types`, `PATCH /staff-leave/types/:id`      | OWNER, ADMIN                           |
+| `POST /staff-leave/types/defaults`                             | OWNER, ADMIN (only with no types)      |
+| `GET /staff-leave/me?year=`                                    | staff: own balances and applications   |
+| `GET /staff-leave/preview?typeId&from&to[&userId]`             | staff (self), OWNER/ADMIN (anyone)     |
+| `GET /staff-leave/people`                                      | OWNER, ADMIN: who may have leave       |
+| `POST /staff-leave/applications`                               | staff (self), OWNER/ADMIN (anyone)     |
+| `GET /staff-leave/applications?status&userId&year`             | OWNER, ADMIN (all); staff (own)        |
+| `GET /staff-leave/applications/:id`                            | the applicant, OWNER, ADMIN (else 404) |
+| `POST …/:id/approve`, `…/refuse`, `…/withdraw`                 | OWNER, ADMIN, not the applicant        |
+| `POST …/:id/cancel`                                            | the applicant or whoever entered it    |
+| `POST …/:id/cancel-request`                                    | the applicant                          |
 | `POST …/:id/cancel-request/accept`, `…/cancel-request/decline` | OWNER, ADMIN, not the applicant        |
-| `POST /staff-leave/me/seen`                                   | staff: decisions opened                |
-| `GET /staff-leave/summary`                                    | staff: the badge and dashboard card    |
-| `GET /staff-leave/register?year=`, `…/register/csv`           | OWNER, ADMIN                           |
-| `GET /staff-leave/register/:userId?year=`                     | OWNER, ADMIN, or the person            |
-| `GET /staff-leave/overview?month=`                            | OWNER, ADMIN: today and the month      |
+| `POST /staff-leave/me/seen`                                    | staff: decisions opened                |
+| `GET /staff-leave/summary`                                     | staff: the badge and dashboard card    |
+| `GET /staff-leave/register?year=`, `…/register/csv`            | OWNER, ADMIN                           |
+| `GET /staff-leave/register/:userId?year=`                      | OWNER, ADMIN, or the person            |
+| `GET /staff-leave/overview?month=`                             | OWNER, ADMIN: today and the month      |
 
 - Errors: 422 `NOT_ELIGIBLE`, `TYPE_RETIRED`, `NO_WORKING_DAYS`, `DATE_ORDER`, `TOO_LONG`,
   `TOO_OLD`, `TOO_FAR`, `NOTE_REQUIRED`, `IDEMPOTENCY_MISMATCH`, `NAME_TAKEN`; 409 `OVERLAP`,

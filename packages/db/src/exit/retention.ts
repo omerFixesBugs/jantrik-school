@@ -136,6 +136,10 @@ export const AUDIT_ENTITIES = {
   board_registration_list: 'NOT_YET_LISTED',
   exam_board: 'NOT_YET_LISTED',
   exam_board_marhala: 'NOT_YET_LISTED',
+  // Build program item 10a: staff leave, its types and applications (leave will count for pay:
+  // 7 years until the owner decides, SL-14).
+  staff_leave_application: 'NOT_YET_LISTED',
+  staff_leave_type: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**
