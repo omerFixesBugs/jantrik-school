@@ -48,6 +48,18 @@ export const NO_STRUCTURE = 'NO_STRUCTURE';
  * to the person in another run (a month is paid once, whatever the run's kind).
  */
 export const PAID_ALREADY = 'PAID_ALREADY';
+/** The reason recorded on a payslip left out at approval: nothing to pay on it (a gross of 0). */
+export const NOTHING_TO_PAY = 'NOTHING_TO_PAY';
+/**
+ * The engine's reasons for leaving a payslip out: it sets them as it computes and approves (the
+ * database's own-pay rule passes them), so a person never types one (review round 2 of #81).
+ */
+export const PAYROLL_ENGINE_REASONS = [NO_STRUCTURE, PAID_ALREADY, NOTHING_TO_PAY] as const;
+
+/** Whether a typed reason is one of the engine's, whatever its letter case or the spaces around it. */
+export function isEngineReason(reason: string): boolean {
+  return (PAYROLL_ENGINE_REASONS as readonly string[]).includes(reason.trim().toUpperCase());
+}
 
 /**
  * The usual components (PY-7, **verify the names and amounts** with two institutes' salary
@@ -460,10 +472,17 @@ export function previewString(payslips: PreviewPayslip[], flags: PreviewFlag[] =
   return flagText.length === 0 ? slips : `${slips}\n\nflags\n${flagText.join('\n')}`;
 }
 
-/** Whether a computed payslip is too large to store: a gross above ৳2 crore, a line above ৳1 crore. */
-export function payslipTooLarge(p: Pick<ComputedPayslip, 'grossPaisa' | 'lines'>): boolean {
+/**
+ * Whether a computed payslip is too large to store: a gross, an employer's share or a shortfall
+ * above ৳2 crore (each column holds at most ৳2.1 crore), a line above ৳1 crore.
+ */
+export function payslipTooLarge(
+  p: Pick<ComputedPayslip, 'grossPaisa' | 'employerPaisa' | 'shortfallPaisa' | 'lines'>,
+): boolean {
   return (
     p.grossPaisa > MAX_PAYROLL_GROSS_PAISA ||
+    p.employerPaisa > MAX_PAYROLL_GROSS_PAISA ||
+    p.shortfallPaisa > MAX_PAYROLL_GROSS_PAISA ||
     p.lines.some(
       (l) => l.amountPaisa > MAX_PAYROLL_LINE_PAISA || l.wantedPaisa > MAX_PAYROLL_LINE_PAISA,
     )
