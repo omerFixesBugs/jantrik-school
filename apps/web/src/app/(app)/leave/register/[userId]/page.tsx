@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { formatCount, type StaffLeavePersonYear } from '@jantrik/shared';
+import { formatYear, type StaffLeavePersonYear } from '@jantrik/shared';
 import { ChevronLeftIcon, ChevronRightIcon, PrinterIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -71,7 +71,7 @@ function PersonYear() {
   if (!q.data) return <Skeleton className="h-96 w-full" />;
   const p = q.data;
   const thisYear = Number(p.today.slice(0, 4));
-  const yearText = formatCount(p.year, locale).replace(/[,٬]/g, '');
+  const yearText = formatYear(p.year, locale);
   const base = `/leave/register/${userId}`;
   const go = (y: number) => router.push(y === thisYear ? base : `${base}?year=${y}`);
 

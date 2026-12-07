@@ -1,7 +1,12 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { formatCount, type StaffLeaveMine, type StaffLeaveSummary } from '@jantrik/shared';
+import {
+  formatCount,
+  formatYear,
+  type StaffLeaveMine,
+  type StaffLeaveSummary,
+} from '@jantrik/shared';
 import { ChevronLeftIcon, ChevronRightIcon, InboxIcon, PlusIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -127,7 +132,7 @@ function Mine() {
           <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
         </Button>
         <span className="font-numeric font-medium" data-testid="leave-year">
-          {t('yearLabel', { year: formatCount(m.year, locale).replace(/[,٬]/g, '') })}
+          {t('yearLabel', { year: formatYear(m.year, locale) })}
         </span>
         <Button
           variant="outline"

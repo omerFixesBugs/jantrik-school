@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import {
-  formatCount,
+  formatYear,
   type StaffLeaveApplicationView,
   type StaffLeaveSummary,
 } from '@jantrik/shared';
@@ -117,9 +117,7 @@ function Requests() {
             >
               <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
             </Button>
-            <span className="font-numeric font-medium">
-              {formatCount(shownYear, locale).replace(/[,٬]/g, '')}
-            </span>
+            <span className="font-numeric font-medium">{formatYear(shownYear, locale)}</span>
             <Button
               variant="outline"
               size="icon"

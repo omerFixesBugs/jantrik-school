@@ -4,6 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   STAFF_LEAVE_LIMITS,
   formatCount,
+  formatYear,
   type StaffLeaveApplicationView,
   type StaffLeavePerson,
   type StaffLeavePreview,
@@ -411,10 +412,10 @@ function ApplyPreview({
                 className={cn('font-numeric', note.kind === 'over' && 'text-warning font-medium')}
               >
                 {note.kind === 'over'
-                  ? t('afterOver', { year: f(year), over: f(note.over) })
+                  ? t('afterOver', { year: formatYear(year, locale), over: f(note.over) })
                   : note.kind === 'within'
-                    ? t('afterLeft', { year: f(year), left: f(note.left) })
-                    : t('afterNoLimit', { year: f(year), taken: f(note.taken) })}
+                    ? t('afterLeft', { year: formatYear(year, locale), left: f(note.left) })
+                    : t('afterNoLimit', { year: formatYear(year, locale), taken: f(note.taken) })}
               </li>
             ))}
           </ul>

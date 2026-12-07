@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   formatCount,
+  formatYear,
   formatDate,
   type StaffLeavePersonYear,
   type StaffLeaveRegister,
@@ -127,7 +128,7 @@ function InstitutePrint({ year }: { year: number | null }) {
   if (!q.data) return <Skeleton className="h-96" />;
   const r = q.data;
   const f = (n: number) => formatCount(n, locale);
-  const yearText = f(r.year).replace(/[,٬]/g, '');
+  const yearText = formatYear(r.year, locale);
   return (
     <Sheet
       kind="institute"
@@ -208,7 +209,7 @@ function PersonPrint({ userId, year }: { userId: string; year: number | null }) 
   const dash = (n: number | null) => (n === null ? '—' : f(n));
   const name = (x: { name: string; nameBn: string | null } | null) =>
     x ? leavePersonName(x, locale) : '—';
-  const yearText = f(p.year).replace(/[,٬]/g, '');
+  const yearText = formatYear(p.year, locale);
   return (
     <Sheet
       kind="person"

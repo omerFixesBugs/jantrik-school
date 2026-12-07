@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   STAFF_LEAVE_LIMITS,
   formatCount,
+  formatYear,
   type StaffLeaveActions,
   type StaffLeaveApplicationView,
   type StaffLeavePreview,
@@ -146,10 +147,10 @@ function DecisionAllowance({ a }: { a: StaffLeaveApplicationView }) {
       {allowanceNotes(preview.data).map(({ year, note }) => (
         <li key={year} className={note.kind === 'over' ? 'text-warning font-medium' : undefined}>
           {note.kind === 'over'
-            ? t('afterOver', { year: f(year), over: f(note.over) })
+            ? t('afterOver', { year: formatYear(year, locale), over: f(note.over) })
             : note.kind === 'within'
-              ? t('afterLeft', { year: f(year), left: f(note.left) })
-              : t('afterNoLimit', { year: f(year), taken: f(note.taken) })}
+              ? t('afterLeft', { year: formatYear(year, locale), left: f(note.left) })
+              : t('afterNoLimit', { year: formatYear(year, locale), taken: f(note.taken) })}
         </li>
       ))}
     </ul>

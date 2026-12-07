@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   formatCount,
+  formatYear,
   formatMonth,
   type StaffLeaveOverview,
   type StaffLeaveRegister,
@@ -154,7 +155,7 @@ function Register() {
   const r = q.data;
   const thisYear = Number(r.today.slice(0, 4));
   const f = (n: number) => formatCount(n, locale);
-  const yearText = f(r.year).replace(/[,٬]/g, '');
+  const yearText = formatYear(r.year, locale);
   const go = (y: number) =>
     router.push(y === thisYear ? '/leave/register' : `/leave/register?year=${y}`);
   const csv = async () => {
