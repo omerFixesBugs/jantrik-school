@@ -422,28 +422,39 @@ export class StaffLeaveService {
     });
   }
 
-  /** A person's year: balances and the applications that touch it (newest first). */
+  /**
+   * A person's year: balances and the applications that touch it (newest first). One's own page
+   * for this year (`own`) also lists what is still to come next year, and every application
+   * with a decision not seen yet, whatever its year or state, so opening it clears the count.
+   */
   async personYear(
     userId: string,
     year: number,
     c: LeaveCaller,
-    alsoUpcoming = false,
+    own = false,
   ): Promise<{ balances: StaffLeaveBalanceView[]; applications: StaffLeaveApplicationView[] }> {
     const tx = this.db.tx;
     const { from, to } = leaveYearBounds(year);
     const inYear = { fromDate: { lte: dateToDb(to) }, toDate: { gte: dateToDb(from) } };
+    const unseen = own
+      ? (
+          await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM staff_leave_applications
+            WHERE user_id = ${userId}::uuid AND ${unseenSql}`
+        ).map((r) => r.id)
+      : [];
     const rows = await tx.staffLeaveApplication.findMany({
       where: {
         userId,
         OR: [
           inYear,
-          // This year's page also lists what is still to come next year.
-          ...(alsoUpcoming
+          ...(own
             ? [
                 {
                   toDate: { gte: dateToDb(c.today) },
                   status: { in: ['PENDING', 'APPROVED'] as StaffLeaveStatus[] },
                 },
+                ...(unseen.length > 0 ? [{ id: { in: unseen } }] : []),
               ]
             : []),
         ],
@@ -473,11 +484,14 @@ export class StaffLeaveService {
   /** Deciders: everyone's (filtered); anyone else: their own. */
   async list(q: StaffLeaveListQuery): Promise<StaffLeaveApplicationView[]> {
     const c = await this.caller();
+    // Each filter holds on its own (what waits leaves one's own out: both userId conditions).
     const where: Prisma.StaffLeaveApplicationWhereInput = c.isDecider
       ? {
-          ...(q.userId ? { userId: q.userId } : {}),
-          ...(q.status ? { status: q.status } : {}),
-          ...(q.waiting ? waitingWhere(c.me) : {}),
+          AND: [
+            ...(q.userId ? [{ userId: q.userId }] : []),
+            ...(q.status ? [{ status: q.status }] : []),
+            ...(q.waiting ? [waitingWhere(c.me)] : []),
+          ],
         }
       : { userId: c.me, ...(q.status ? { status: q.status } : {}) };
     if (q.year) {

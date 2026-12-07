@@ -215,11 +215,17 @@ export class StaffAttendanceMonthService {
       });
       details.set(r.userId, list);
     }
+    // A day set by hand stands over a leave (SL-12): it is no leave day in the grid, the side
+    // panel or either CSV.
+    const byHand = new Set(
+      rows.filter((r) => r.source === 'MANUAL').map((r) => `${r.userId}|${dateFromDb(r.date)}`),
+    );
     const leaveDays = new Map<string, ({ date: IsoDate } & StaffLeaveOnDay)[]>();
     for (const l of await this.leaves.approved(from, to)) {
       const list = leaveDays.get(l.userId) ?? [];
       for (const date of dates) {
         if (date < l.from || date > l.to || nonWorking[date]) continue;
+        if (byHand.has(`${l.userId}|${date}`)) continue;
         list.push({ date, applicationId: l.applicationId, type: l.type, from: l.from, to: l.to });
       }
       if (list.length > 0) leaveDays.set(l.userId, list);

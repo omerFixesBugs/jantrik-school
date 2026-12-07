@@ -225,7 +225,10 @@ export function StaffDayView({
 const noDeviceData = (r: StaffDayReport) =>
   r.people.every((p) => p.punches.length === 0 && p.day?.source !== 'DEVICE');
 
-/** Counts of the day among the people whose attendance is kept. */
+/**
+ * Counts of the day: present, late and absent among the people whose attendance is kept; leave
+ * for anyone on an approved leave that day, whether their attendance is kept or not (SL-20).
+ */
 function DaySummary({ report }: { report: StaffDayReport }) {
   const t = useTranslations('staffAttendance.day');
   const locale = useLocale() as Locale;

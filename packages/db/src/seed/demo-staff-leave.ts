@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { addDays, DEFAULT_STAFF_LEAVE_TYPES, isoWeekday, type IsoDate } from '@jantrik/shared';
+import {
+  addDays,
+  dateToDb,
+  DEFAULT_STAFF_LEAVE_TYPES,
+  isoWeekday,
+  type IsoDate,
+} from '@jantrik/shared';
 import type { TenantTx } from '../tenancy/context.js';
 import { seedDay, staffUser, type DemoContext } from './demo-common.js';
 
@@ -25,6 +31,13 @@ export async function seedStaffLeaveTypes(
   return { types: count, applications: 0 };
 }
 
+/** `date`, or the first day after it that is not off (a weekly off day or a holiday). */
+export function nextWorkingDay(date: IsoDate, isOff: (d: IsoDate) => boolean): IsoDate {
+  let d = date;
+  for (let i = 0; i < 366 && isOff(d); i += 1) d = addDays(d, 1);
+  return d;
+}
+
 export async function seedShaplaStaffLeave(
   tx: TenantTx,
   ctx: DemoContext,
@@ -45,10 +58,16 @@ export async function seedShaplaStaffLeave(
   const sharmin = staffUser(ctx, '01911000999');
   const shahana = staffUser(ctx, '01711000004');
   const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
-  // The demo institutes keep Friday off: a seeded leave starts on a working day.
-  const working = (d: IsoDate): IsoDate => (isoWeekday(d) === 5 ? addDays(d, 1) : d);
-  const sickFrom = working(addDays(today, 7));
-  const casualDay = working(addDays(today, 14));
+  // A seeded leave starts on a working day: not a weekly off day, not a holiday (2 December + 14
+  // is Victory Day), so it always has a working day.
+  const settings = await tx.attendanceSettings.findFirst({ select: { weeklyOffDays: true } });
+  const weeklyOff = settings?.weeklyOffDays ?? [5];
+  const holidays = await tx.holiday.findMany({ select: { startDate: true, endDate: true } });
+  const isOff = (d: IsoDate) =>
+    weeklyOff.includes(isoWeekday(d)) ||
+    holidays.some((h) => dateToDb(d) >= h.startDate && dateToDb(d) <= h.endDate);
+  const sickFrom = nextWorkingDay(addDays(today, 7), isOff);
+  const casualDay = nextWorkingDay(addDays(today, 14), isOff);
 
   // Sharmin's sick leave, two days a week ahead: approved by the owner (and seen by her).
   const sick = await tx.staffLeaveApplication.create({

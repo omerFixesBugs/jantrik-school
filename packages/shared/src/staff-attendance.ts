@@ -116,7 +116,8 @@ export interface StaffMonthRow {
 /**
  * The month grid. A day's cell, first match wins (SL-12): a row set by hand (MANUAL); an approved
  * leave's working day (LEAVE, never absent, late or early, even over the device's row); the
- * device's row; otherwise computed (`staffDayState`).
+ * device's row; otherwise computed (`staffDayState`). A leave day after today or before `since`
+ * shows but is not in the totals, which stop at today like the rest.
  */
 export function staffMonth(input: {
   month: string;
@@ -184,7 +185,8 @@ export function staffMonth(input: {
         onLeave: leave,
       });
       if (state === 'LEAVE') {
-        totals.leave += 1;
+        // Counted once it has happened and they were staff; a leave still to come only shows.
+        if (day.date <= input.today && day.date >= person.since) totals.leave += 1;
         return 'LEAVE';
       }
       if (state === 'ABSENT') {
