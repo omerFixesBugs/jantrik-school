@@ -123,6 +123,31 @@ describe('processImage', () => {
     },
   );
 
+  it('a bazar memo (BZ-10) stays readable: a JPEG with its long side 1600 px, under 256 KB', async () => {
+    // A phone photo of a paper memo: dark handwriting-like strokes on off-white, 3000 × 4000.
+    const lines = Array.from(
+      { length: 60 },
+      (_, i) =>
+        `<path d="M ${150 + (i % 7) * 20} ${200 + i * 60} q 400 ${(i % 5) * 9 - 18} 2600 ${(i % 3) * 7}" stroke="#222" stroke-width="9" fill="none"/>`,
+    ).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="4000"><rect width="3000" height="4000" fill="#f3efe6"/>${lines}</svg>`;
+    const input = await sharp(Buffer.from(svg)).jpeg({ quality: 92 }).toBuffer();
+    const out = await processImage('BAZAR_MEMO', input);
+    expect(out.mime).toBe('image/jpeg');
+    expect(out.bytes.length).toBeLessThanOrEqual(256 * 1024);
+    expect([out.width, out.height]).toEqual([1200, 1600]);
+  });
+
+  it('a bazar memo of pure noise (the worst case) still fits, in time', async () => {
+    const input = await noise(2400, 2400, 3).png({ compressionLevel: 1 }).toBuffer();
+    const started = Date.now();
+    const out = await processImage('BAZAR_MEMO', input);
+    expect(out.mime).toBe('image/jpeg');
+    expect(out.bytes.length).toBeLessThanOrEqual(256 * 1024);
+    expect(Math.max(out.width, out.height)).toBeLessThanOrEqual(1600);
+    expect(Date.now() - started).toBeLessThan(8_000);
+  });
+
   it('a signature is a PNG within 600 × 240', async () => {
     const out = await processImage('SIGNATURE', await noise(1200, 400).jpeg().toBuffer());
     expect(out.mime).toBe('image/png');

@@ -740,6 +740,11 @@ model User {
   mealPlanMembersCreated    MealPlanMember[]    @relation("MealPlanMemberCreatedBy")
   mealPlanMembersEnded      MealPlanMember[]    @relation("MealPlanMemberEndedBy")
   mealAbsencesCreated       MealAbsence[]       @relation("MealAbsenceCreatedBy")
+  // Build program item 8 (docs/boarding.md → The bazar ledger).
+  bazarEntriesBought        BazarEntry[]        @relation("BazarEntryBuyer")
+  bazarEntriesRecorded      BazarEntry[]        @relation("BazarEntryRecordedBy")
+  bazarEntriesVoided        BazarEntry[]        @relation("BazarEntryVoidedBy")
+  bazarPhotosAdded          BazarEntryPhoto[]   @relation("BazarEntryPhotoAddedBy")
 
   instituteExportsRequested  InstituteExport[] @relation("InstituteExportRequestedBy")
   instituteExportsDownloaded InstituteExport[] @relation("InstituteExportDownloadedBy")
@@ -930,6 +935,9 @@ model Tenant {
   mealPlans          MealPlan[]
   mealPlanMembers    MealPlanMember[]
   mealAbsences       MealAbsence[]
+  // Build program item 8 (docs/boarding.md → The bazar ledger).
+  bazarEntries       BazarEntry[]
+  bazarEntryPhotos   BazarEntryPhoto[]
 
   instituteExports  InstituteExport[]
   exits             TenantExit[]
@@ -3607,6 +3615,8 @@ enum StoredFileKind {
   SIGNATURE
   SEAL
   DOCUMENT_ASSET
+  /// A photo of a shop's memo (build program item 8, docs/boarding.md → The bazar ledger).
+  BAZAR_MEMO
 
   @@map("stored_file_kind")
 }
@@ -3638,6 +3648,7 @@ model StoredFile {
   profileSeal      InstituteProfile?      @relation("InstituteProfileSeal")
   documentAsset    DocumentTemplateAsset? @relation("DocumentTemplateAssetFile")
   examBoardLogo    ExamBoard?             @relation("ExamBoardLogo")
+  bazarPhoto       BazarEntryPhoto?       @relation("BazarEntryPhotoFile")
 
   @@unique([tenantId, id])
   // What the kind-bound foreign keys point at.
@@ -5357,6 +5368,111 @@ model MealAbsence {
   @@unique([tenantId, studentId, onDate, meal])
   @@index([tenantId, onDate])
   @@map("meal_absences")
+}
+
+// ───────────── The bazar ledger (build program item 8, docs/boarding.md) ─────────────
+
+/// What a kitchen expense was for (BZ-4): a fixed list.
+enum BazarCategory {
+  /// Groceries: rice, vegetables, fish, spices.
+  BAZAR
+  /// Gas, firewood, fuel.
+  FUEL
+  /// The cook's or helpers' wage paid in cash from the kitchen.
+  STAFF
+  /// Utensils and equipment.
+  UTENSILS
+  OTHER
+
+  @@map("bazar_category")
+}
+
+/// How a bazar entry was paid (BZ-7). No shop credit.
+enum BazarPaymentMethod {
+  CASH
+  BKASH
+  NAGAD
+  BANK
+  OTHER
+
+  @@map("bazar_payment_method")
+}
+
+enum BazarEntryStatus {
+  ACTIVE
+  VOID
+
+  @@map("bazar_entry_status")
+}
+
+/// One bazar or kitchen expense (BZ-1…BZ-14): never edited or deleted; voided once with a
+/// reason (trigger). Not posted into the books (BZ-1).
+model BazarEntry {
+  id              String             @id @default(uuid(7)) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  /// The day it was spent, in the institute's calendar: never after today (trigger).
+  spentOn         DateTime           @map("spent_on") @db.Date
+  category        BazarCategory
+  /// What was bought, as typed (BZ-5).
+  items           String
+  amountPaisa     Int                @map("amount_paisa")
+  method          BazarPaymentMethod
+  /// A TrxID, cheque or bank reference (never for cash).
+  reference       String?
+  /// The buyer: a staff member, or a typed name (exactly one, BZ-8).
+  buyerUserId     String?            @map("buyer_user_id") @db.Uuid
+  buyerName       String?            @map("buyer_name")
+  shopName        String?            @map("shop_name")
+  note            String?
+  recordedById    String             @map("recorded_by_id") @db.Uuid
+  /// The institute's day it was recorded: the API's today then (BZ-16), never created_at's
+  /// clock. The day spent lies in its window (CHECK).
+  recordedOn      DateTime           @map("recorded_on") @db.Date
+  clientRequestId String             @map("client_request_id") @db.Uuid
+  status          BazarEntryStatus   @default(ACTIVE)
+  voidedAt        DateTime?          @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?            @map("voided_by_id") @db.Uuid
+  voidReason      String?            @map("void_reason")
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  buyer      User?             @relation("BazarEntryBuyer", fields: [buyerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User              @relation("BazarEntryRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy   User?             @relation("BazarEntryVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  photos     BazarEntryPhoto[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
+  @@index([tenantId, spentOn])
+  @@map("bazar_entries")
+}
+
+/// A photo of an entry's memo (BZ-10): at most four per entry, never changed or removed.
+model BazarEntryPhoto {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  tenantId        String         @map("tenant_id") @db.Uuid
+  entryId         String         @map("entry_id") @db.Uuid
+  fileId          String         @map("file_id") @db.Uuid
+  /// Always BAZAR_MEMO (CHECK): part of the foreign key, so the file can only be a memo photo.
+  fileKind        StoredFileKind @default(BAZAR_MEMO) @map("file_kind")
+  /// 1–4 (CHECK), once per entry.
+  position        Int            @db.SmallInt
+  addedById       String         @map("added_by_id") @db.Uuid
+  clientRequestId String         @map("client_request_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry   BazarEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  file    StoredFile @relation("BazarEntryPhotoFile", fields: [tenantId, fileId, fileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  addedBy User       @relation("BazarEntryPhotoAddedBy", fields: [addedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // One file is used in one place (also the foreign key's index).
+  @@unique([tenantId, fileId, fileKind])
+  @@unique([tenantId, entryId, position])
+  @@unique([tenantId, clientRequestId])
+  @@map("bazar_entry_photos")
 }
 
 // ───────────── The issued documents register (sprint 1 P9a, docs/documents.md) ─────────────

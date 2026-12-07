@@ -109,15 +109,15 @@ only SMS and audit rows past their period, in every institute.** Code:
 
 One ZIP:
 
-| Path                      | What                                                                                                                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `README.md`               | In Bangla and English: what each file is, its columns and row count, what is not included and why, the institute and the time                                                |
-| `manifest.json`           | Format version, the export, the institute, the time, and per file its path, table, class, rows, columns, size and SHA-256; the excluded columns with their reasons           |
-| `data/<table>.csv`        | One CSV per exported table, ids kept so rows can be joined                                                                                                                   |
-| `people/students.csv`     | Students with their current class, section, roll and guardians (not the deleted ones)                                                                                        |
-| `people/staff.csv`        | Staff as the institute recorded them (staff profiles), with their roles                                                                                                      |
-| `people/guardians.csv`    | Guardians with their children                                                                                                                                                |
-| `files/<kind>/<id>.<ext>` | Student photos, logo, signature, seal, document artwork (`student-photo`, `logo`, …: the stored files) and admission applicants' photos (`admission-photo/<application id>`) |
+| Path                      | What                                                                                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README.md`               | In Bangla and English: what each file is, its columns and row count, what is not included and why, the institute and the time                                                                                 |
+| `manifest.json`           | Format version, the export, the institute, the time, and per file its path, table, class, rows, columns, size and SHA-256; the excluded columns with their reasons                                            |
+| `data/<table>.csv`        | One CSV per exported table, ids kept so rows can be joined                                                                                                                                                    |
+| `people/students.csv`     | Students with their current class, section, roll and guardians (not the deleted ones)                                                                                                                         |
+| `people/staff.csv`        | Staff as the institute recorded them (staff profiles), with their roles                                                                                                                                       |
+| `people/guardians.csv`    | Guardians with their children                                                                                                                                                                                 |
+| `files/<kind>/<id>.<ext>` | Student photos, logo, signature, seal, document artwork, bazar memo photos (`student-photo`, `logo`, `bazar-memo`, …: the stored files) and admission applicants' photos (`admission-photo/<application id>`) |
 
 CSV rules: UTF-8 with a BOM (Excel shows Bangla), CRLF, RFC 4180 quoting. Money columns
 (`…_paisa`) get a `…_taka` column next to them; every time (`timestamptz`) is ISO in UTC plus a
@@ -228,6 +228,10 @@ paid to is kept masked to its last 4), `payroll_advances` and `payroll_advance_r
 `board_exam_years`, `board_registration_lists` (the markaz and the board's fees, information only)
 and `board_candidates` (the form's copy of the names, the serial, the board's registration
 number).
+
+**Classified with build program item 8** (7 Dec 2026, the bazar ledger): `INSTITUTE`:
+`bazar_entries` (the kitchen's expenses, voids kept) and `bazar_entry_photos` (each binds a memo
+photo, a stored file of kind `BAZAR_MEMO`, which the export writes under `files/bazar-memo/`).
 
 ## Delivery and storage (decision X-E)
 
@@ -492,7 +496,7 @@ owner's rule: **nothing is removed before its period ends.**
   as the marker); the job logs how many. Its row goes at 13 months like any other.
 - **Money and marks** (7 years) are, by entity: fees (setup, dues, concessions, payments,
   submissions, reminders), online payments and the gateway, donations and funds, boarding seats and
-  meal plan memberships (they make the dues), Jantrik's billing of the institute (invoices, plan,
+  meal plan memberships (they make the dues), the bazar ledger's entries, Jantrik's billing of the institute (invoices, plan,
   modules, status), marks and what turns them into results (mark sheets, remarks, full and pass
   marks, components, grading, the exam itself, optional subjects), publishing results and telling
   guardians, promotions (each student's PROMOTE or REPEAT and the exam it was decided by), a staff
@@ -531,6 +535,8 @@ owner's rule: **nothing is removed before its period ends.**
   Build program item 7 added five the same way (BR-13): `exam_board`, `exam_board_marhala`,
   `board_exam_year`, `board_registration_list` and `board_candidate` (board registration: setup
   and the board's paperwork; the board's fees are information, not money, so not `MONEY_MARKS`).
+  Build program item 8 added `bazar_entry` (an entry, its void and its memo photos) as
+  `MONEY_MARKS`: it is money spent, kept 7 years like the fee and donation logs.
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during
