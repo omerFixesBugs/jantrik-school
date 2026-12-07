@@ -14,7 +14,7 @@ import { QUALITY_TONE } from './text';
 /**
  * A whole number with − and + (44 px each on a phone) and a field that takes Bangla digits. The
  * field shows the number in the UI's digits; what is typed is read as soon as it is a number in
- * range.
+ * range. A null value (a count not recorded) shows "—": + starts it at one, or type a number.
  */
 export function Stepper({
   label,
@@ -26,7 +26,7 @@ export function Stepper({
   testId,
 }: {
   label: string;
-  value: number;
+  value: number | null;
   min: number;
   max: number;
   onChange: (n: number) => void;
@@ -39,6 +39,7 @@ export function Stepper({
   // What is being typed (null: show the value), so a change from outside always shows.
   const [typed, setTyped] = useState<string | null>(null);
   const set = (n: number) => onChange(Math.min(max, Math.max(min, n)));
+  const shown = value === null ? '—' : formatCount(value, locale);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid={testId}>
       <label htmlFor={id} className="text-muted-foreground text-xs font-medium">
@@ -49,8 +50,8 @@ export function Stepper({
           type="button"
           variant="outline"
           className="size-11 shrink-0 rounded-e-none px-0"
-          onClick={() => set(value - 1)}
-          disabled={disabled || value <= min}
+          onClick={() => value !== null && set(value - 1)}
+          disabled={disabled || value === null || value <= min}
           aria-label={t('decrease', { what: label })}
         >
           <MinusIcon aria-hidden />
@@ -59,7 +60,7 @@ export function Stepper({
           id={id}
           inputMode="numeric"
           className="border-input bg-card h-11 w-full min-w-11 border-y text-center text-base font-semibold tabular-nums"
-          value={typed ?? formatCount(value, locale)}
+          value={typed ?? shown}
           disabled={disabled}
           onChange={(e) => {
             setTyped(e.target.value);
@@ -75,8 +76,8 @@ export function Stepper({
           type="button"
           variant="outline"
           className="size-11 shrink-0 rounded-s-none px-0"
-          onClick={() => set(value + 1)}
-          disabled={disabled || value >= max}
+          onClick={() => set(value === null ? Math.max(min, 1) : value + 1)}
+          disabled={disabled || (value !== null && value >= max)}
           aria-label={t('increase', { what: label })}
         >
           <PlusIcon aria-hidden />

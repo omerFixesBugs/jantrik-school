@@ -203,6 +203,10 @@ and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact
 **Classified with build program item 2** (6 Dec 2026, daily lesson evaluation): `INSTITUTE`:
 `subject_books` and `lesson_evaluations`.
 
+**Classified with build program item 5** (7 Dec 2026, the Hifz register): `INSTITUTE`:
+`hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and
+`hifz_settings`.
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -490,6 +494,9 @@ owner's rule: **nothing is removed before its period ends.**
   two-year list is a change to the database function, left to the owner (QS-12).
   Build program item 2 added `subject_book` (a subject's books, setup) the same way (DL-10); its
   `lesson_evaluation` (the daily lesson marks) is `MONEY_MARKS`, 7 years like every mark.
+  Build program item 5 added `hifz_settings` (the guardian view, setup) the same way (HR-11); its
+  `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly shabina) are
+  `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

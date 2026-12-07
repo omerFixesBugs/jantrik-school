@@ -11,14 +11,17 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import {
   BookMarkedIcon,
+  CalendarRangeIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloudOffIcon,
   LayoutListIcon,
+  PrinterIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect } from 'react';
+import { ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -192,6 +195,37 @@ function Day({ day, showBack, over }: { day: HifzDay; showBack: boolean; over: b
             <span className="size-11" aria-hidden />
           )}
         </nav>
+      </div>
+      {/* The register (build program item 5): the week's shabina and the paper forms. */}
+      <div className="flex flex-wrap gap-2">
+        <ButtonLink
+          href={`/hifz/week?section=${day.section.id}${day.date === day.today ? '' : `&weekOf=${day.date}`}`}
+          variant="outline"
+          size="sm"
+          className="min-h-11"
+          data-testid="hifz-week-link"
+        >
+          <CalendarRangeIcon aria-hidden />
+          {t('weekLink')}
+        </ButtonLink>
+        <ButtonLink
+          href={`/hifz/print/day?section=${day.section.id}&date=${day.date}`}
+          variant="outline"
+          size="sm"
+          className="min-h-11"
+        >
+          <PrinterIcon aria-hidden />
+          {t('printDay')}
+        </ButtonLink>
+        <ButtonLink
+          href={`/hifz/print/week?section=${day.section.id}&weekOf=${day.date}`}
+          variant="outline"
+          size="sm"
+          className="min-h-11"
+        >
+          <PrinterIcon aria-hidden />
+          {t('printWeek')}
+        </ButtonLink>
       </div>
       {day.blockedReason && (
         <p className="bg-warning-soft rounded-xl px-4 py-3 text-sm" role="status">

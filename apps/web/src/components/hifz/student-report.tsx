@@ -13,13 +13,19 @@ import {
   type HifzStudentReport,
 } from '@jantrik/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckIcon, CircleDashedIcon, CircleDotIcon, TriangleAlertIcon } from 'lucide-react';
+import {
+  CalendarRangeIcon,
+  CheckIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { ToggleField } from '@/components/form-kit';
 import { DateInput } from '@/components/date-input';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonLink } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -132,9 +138,12 @@ export function StudentReport({
   report,
   /** OWNER/ADMIN: lessons can be voided from the list. */
   canVoid = false,
+  /** The student's monthly report (staff's or the guardian's route). */
+  monthHref,
 }: {
   report: HifzStudentReport;
   canVoid?: boolean;
+  monthHref?: string;
 }) {
   const t = useTranslations('hifz.report');
   const tCommon = useTranslations('hifz.common');
@@ -146,14 +155,27 @@ export function StudentReport({
   const name = displayName(report.student.nameBn, report.student.nameEn, locale);
   return (
     <div className="flex flex-col gap-4" data-testid="hifz-report">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold">{name}</h2>
-        <p className="text-muted-foreground text-sm">
-          {report.section
-            ? `${displayName(report.section.classLevel.nameBn, report.section.classLevel.nameEn, locale)}, ${report.section.name}`
-            : t('noHalaqa')}
-          {report.student.roll != null && ` · ${formatIdentifier(report.student.roll)}`}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="text-xl font-semibold">{name}</h2>
+          <p className="text-muted-foreground text-sm">
+            {report.section
+              ? `${displayName(report.section.classLevel.nameBn, report.section.classLevel.nameEn, locale)}, ${report.section.name}`
+              : t('noHalaqa')}
+            {report.student.roll != null && ` · ${formatIdentifier(report.student.roll)}`}
+          </p>
+        </div>
+        {monthHref && (
+          <ButtonLink
+            href={monthHref}
+            variant="outline"
+            className="min-h-11"
+            data-testid="hifz-month-link"
+          >
+            <CalendarRangeIcon aria-hidden />
+            {t('openMonth')}
+          </ButtonLink>
+        )}
       </div>
       <dl className="grid grid-cols-3 gap-2">
         {(
@@ -236,7 +258,12 @@ export function StudentReport({
                 <span className="flex-auto text-sm break-words">{span(l)}</span>
                 <QualityPill quality={l.quality} />
                 <span className="text-muted-foreground text-xs">
-                  {tCommon('counts', { mistakes: f(l.mistakes), stumbles: f(l.stumbles) })}
+                  {/* Lokma "—": heard before it was counted (not recorded, HR-1). */}
+                  {tCommon('countsWithLokma', {
+                    mistakes: f(l.mistakes),
+                    stumbles: f(l.stumbles),
+                    lokma: l.lokma === null ? '—' : f(l.lokma),
+                  })}
                 </span>
                 {canVoid && (
                   <Button

@@ -1,12 +1,12 @@
 import type { HifzLessonKind, IsoDate } from '@jantrik/shared';
-import type { LessonForm } from './entry';
+import type { LessonForm, TilawatForm } from './entry';
 
 /**
  * Hifz drafts, kept on the phone so an ustad never loses a lesson on bad internet (as the
  * attendance drafts in lib/attendance/drafts.ts).
  *
  * - One draft per user, institute, halaqa and day (`jantrik.hifz:<user>:<tenant>:<section>:<date>`),
- *   holding the lessons not confirmed yet, each with its own submissionId.
+ *   holding the lessons and tilawat records not confirmed yet, each with its own submissionId.
  * - Written synchronously on every change (localStorage), so even a killed tab keeps it.
  * - Holds only what the screen needs offline: student id, roll and name, and the lesson. Never
  *   phone numbers, photos or guardian details.
@@ -24,8 +24,11 @@ export interface HifzDraftStudent {
   nameEn: string | null;
 }
 
-export interface HifzDraftEntry {
-  form: LessonForm;
+/** What the day screen keeps: a lesson of a kind, or the day's tilawat and remark (HR-4). */
+export type HifzEntryKind = HifzLessonKind | 'TILAWAT';
+
+export interface HifzDraftEntry<F extends LessonForm | TilawatForm = LessonForm | TilawatForm> {
+  form: F;
   /** The version it was based on; null for a lesson not heard yet. */
   baseVersion: number | null;
   /** New for every change, so a retry of an old revision can't be mistaken for this one. */
@@ -45,7 +48,7 @@ export interface HifzDraft {
   sectionName: string;
   /** The day, from the server (never the device clock). */
   date: IsoDate;
-  /** `${studentId}:${kind}` → the lesson. */
+  /** `${studentId}:${kind}` → the lesson (or `${studentId}:TILAWAT` → the tilawat). */
   entries: Record<string, HifzDraftEntry>;
   students: HifzDraftStudent[];
   updatedAt: number;
@@ -61,7 +64,7 @@ export interface HifzDraftKey {
 export const hifzDraftKey = (k: HifzDraftKey): string =>
   `${PREFIX}${k.userId}:${k.tenantId}:${k.sectionId}:${k.date}`;
 
-export const entryKey = (studentId: string, kind: HifzLessonKind): string => `${studentId}:${kind}`;
+export const entryKey = (studentId: string, kind: HifzEntryKind): string => `${studentId}:${kind}`;
 
 function storage(): Storage | null {
   try {
@@ -122,11 +125,11 @@ function write(d: HifzDraft): boolean {
   }
 }
 
-/** Keep one lesson (and its student's name, for lists while offline). */
+/** Keep one lesson or tilawat (and its student's name, for lists while offline). */
 export function writeHifzEntry(
   k: HifzDraftKey & { sectionName: string },
   student: HifzDraftStudent,
-  kind: HifzLessonKind,
+  kind: HifzEntryKind,
   entry: HifzDraftEntry,
 ): boolean {
   const d: HifzDraft = readHifzDraft(k) ?? {
@@ -145,7 +148,7 @@ export function writeHifzEntry(
 export function removeHifzEntry(
   k: HifzDraftKey,
   studentId: string,
-  kind: HifzLessonKind,
+  kind: HifzEntryKind,
   confirmedSubmissionId?: string,
 ): void {
   const d = readHifzDraft(k);

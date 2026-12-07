@@ -24,6 +24,7 @@ database only through `pnpm db:reset`, which drops it first (README → Resettin
 | Teacher (ustad) | `01331000002` | password or OTP | the madrasa, class teacher of মীযান ক and of the Hifz halaqa                      |
 | Accountant      | `01331000003` | password or OTP | the madrasa's donations (receive, print, closing; no voids or payouts)            |
 | Guardian        | `01831000111` | OTP only        | father of Anas (the madrasa's Hifz halaqa, roll 1)                                |
+| Guardian        | `01831000113` | OTP only        | father of Muaz (the madrasa's Hifz halaqa, roll 3; the Hifz register)             |
 | Teacher         | `01331000004` | password or OTP | the madrasa's Urdu kitab teacher of মীযান ক (lesson evaluation)                   |
 | Guardian        | `01831000101` | OTP only        | father of Abdullah (the madrasa's মীযান ক, roll 1; lesson evaluation)             |
 | Owner           | `01341000001` | password or OTP | দারুল হুদা আলিয়া মাদ্রাসা (Darul Huda Aliya Madrasa, `aliya-madrasa`)            |
@@ -224,7 +225,15 @@ students (rolls 1–5: আনাস বিন মালেক at 12 paras, য�
 with para 5 weak; guardians `01831000111`–`01831000115`) and 15 working days of sabaq, sabqi and
 amukhta heard by the ustad (`01331000002`, password or OTP); today is left to hear. Sign in as the
 ustad and open হিফয; as Anas's father (`01831000111`, OTP) the child's card shows today's sabaq.
-Only `apps/web/e2e/hifz.spec.ts` signs in as these two.
+Only `apps/web/e2e/hifz.spec.ts` signs in as Anas's father.
+
+**The Hifz register (build program item 5, [hifz.md](hifz.md) → The register):** the last five
+working days' lessons carry a lokma count (older ones show "—", not recorded), most days have a
+tilawat (some with the ustad's remark), and the two whole weeks before this one have a shabina for
+the four students with paras memorised. As the ustad open হিফয → সাপ্তাহিক শবিনা, the day's and
+the week's forms, and a student's মাসিক রিপোর্ট; as the owner, setup → হিফয holds the guardian
+switch. `apps/web/e2e/hifz-register.spec.ts` signs in as the ustad (password), the owner and
+Muaz's father (`01831000113`, OTP; only that spec), and turns the switch back on after.
 
 **Daily lesson evaluation (build program item 2, [lesson-evaluation.md](lesson-evaluation.md)):**
 LESSON_EVAL is on (after a reseed). The Urdu kitab of মীযান has two books, উর্দু কী পহেলী and উর্দু কী

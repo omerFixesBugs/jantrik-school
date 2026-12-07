@@ -323,6 +323,13 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // A subject's books and the lesson marks given: the institute's own setup and records.
   subject_books: institute,
   lesson_evaluations: institute,
+  // ── Build program item 5 (the Hifz register, docs/hifz.md) ──
+  // Each lesson's lokma, the daily tilawat and remarks, the weekly shabina and the Hifz setting:
+  // the institute's own records and setting.
+  hifz_lesson_prompts: institute,
+  hifz_tilawat_records: institute,
+  hifz_shabina_weeks: institute,
+  hifz_settings: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,
