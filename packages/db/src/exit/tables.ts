@@ -389,6 +389,15 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   donations: institute,
   fund_disbursements: institute,
   fund_transfers: institute,
+  // Monthly chanda (build program item 6): field collectors, regular donors' pledges and their
+  // versions, which months each chanda donation paid, paper receipt books, their issues and leaves.
+  donation_collectors: institute,
+  donor_pledges: institute,
+  donor_pledge_terms: institute,
+  donor_pledge_allocations: institute,
+  donation_receipt_books: institute,
+  donation_book_issues: institute,
+  donation_book_leaves: institute,
   // Boarding and food: rooms, seats, meal plans, members and absences, the institute's records.
   boarding_rooms: institute,
   boarding_allotments: institute,

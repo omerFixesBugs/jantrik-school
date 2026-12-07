@@ -131,6 +131,14 @@ describe('schema safety net', () => {
         'donations',
         'fund_disbursements',
         'fund_transfers',
+        // Build program item 6 (docs/donations.md → Monthly chanda).
+        'donation_collectors',
+        'donor_pledges',
+        'donor_pledge_terms',
+        'donor_pledge_allocations',
+        'donation_receipt_books',
+        'donation_book_issues',
+        'donation_book_leaves',
         // Madrasa pack 2b (docs/boarding.md).
         'boarding_rooms',
         'boarding_allotments',
