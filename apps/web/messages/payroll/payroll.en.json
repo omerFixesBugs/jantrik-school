@@ -58,6 +58,8 @@
     "setup": "Setup"
   },
   "errors": {
+    "RESERVED_REASON": "That reason is the system’s own (no structure, paid already, nothing to pay); write why in your own words.",
+    "ARREARS_PAID_LATER": "This month’s arrears were paid on a later payslip: void that payslip first, then this one.",
     "OWN_PAY": "Nobody changes or approves their own pay. Ask the owner.",
     "APPROVER_ONLY": "Only the owner approves a pay run.",
     "RUN_CHANGED": "The run, or what it is computed from, changed since you looked. Compute it again, check it, then approve.",
