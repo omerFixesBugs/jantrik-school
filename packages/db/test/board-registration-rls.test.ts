@@ -371,7 +371,7 @@ describe('board registration RLS', () => {
   });
 
   it('one candidate per serial; a renumbering in one statement passes through its own serials', async () => {
-    const ids = [];
+    const ids: string[] = [];
     for (const [i, s] of a.students.slice(0, 3).entries()) {
       ids.push((await addCandidate(a, { studentId: s, serialNo: i + 1 })).id);
     }
