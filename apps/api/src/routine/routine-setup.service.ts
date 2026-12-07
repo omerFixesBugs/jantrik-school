@@ -17,12 +17,16 @@ import { Clock } from '../common/clock.js';
 import { RequestContext } from '../common/request-context.js';
 import { Db } from '../tenancy/db.service.js';
 import {
+  bySection,
   loadVersion,
   lockVersion,
   periodSelect,
   periodView,
   readOnly,
+  sectionRef,
+  sectionSelect,
   shiftRefs,
+  teachingStaff,
   timeToDb,
   yearRef,
   yearSelect,
@@ -123,6 +127,14 @@ export class RoutineSetupService {
       year: year ? yearRef(year) : null,
       years: years.map(yearRef),
       versions: year ? await yearVersions(tx, year, today) : [],
+      sections: year
+        ? (
+            await tx.section.findMany({ where: { academicYearId: year.id }, select: sectionSelect })
+          )
+            .map(sectionRef)
+            .sort(bySection)
+        : [],
+      teachers: await teachingStaff(tx),
     };
   }
 

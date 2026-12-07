@@ -408,6 +408,9 @@ export interface RoutineVersionsResponse {
   year: RoutineYearRef | null;
   years: RoutineYearRef[];
   versions: RoutineVersionView[];
+  /** The year's sections and the active teaching staff: the office screen's pickers. */
+  sections: RoutineSectionRef[];
+  teachers: RoutineStaffMember[];
 }
 
 export interface RoutinePeriodView {

@@ -108,6 +108,12 @@ describe('class routine', () => {
       expect(res).toMatchObject({ today: TODAY, versions: [] });
       expect(res.year?.id).toBe(s.yearId);
       expect(res.years.map((y) => y.id)).toEqual(expect.arrayContaining([s.yearId, s.nextYearId]));
+      // The pickers: this year's sections in order, the teaching staff (not the accountant).
+      expect(res.sections.map((x) => x.id)).toEqual([s.six, s.sixB, s.seven]);
+      expect(res.teachers.map((x) => x.id)).toEqual(
+        expect.arrayContaining([s.adminId, s.t1Id, s.t2Id, s.t3Id]),
+      );
+      expect(res.teachers.map((x) => x.id)).not.toContain(s.accountantId);
       await post(s.accountant, '/routine/versions', {
         academicYearId: s.yearId,
         validFrom: TODAY,
