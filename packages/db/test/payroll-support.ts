@@ -235,6 +235,8 @@ export async function addAdvance(
     clientRequestId?: string;
     /** Given out with its payout of the whole amount, as the API does (default; never an opening one). */
     payout?: boolean;
+    /** 4c: the fund in the books it is given from (none: General). */
+    fundId?: string | null;
   } = {},
 ): Promise<string> {
   const number = await nextNumber(tx, 'ADVANCE', 2026);
@@ -253,6 +255,7 @@ export async function addAdvance(
       opening: opts.opening ?? false,
       openingRecoveredPaisa: opts.openingRecoveredPaisa ?? 0,
       reason: 'চিকিৎসা',
+      fundId: opts.fundId ?? null,
       createdById: opts.by ?? s.owner,
     },
   });

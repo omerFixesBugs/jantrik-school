@@ -3,6 +3,7 @@ import { withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import { DEFAULT_ACCOUNTS } from '../src/reference-data/accounts-chart.js';
 import { appClient } from './helpers.js';
 import {
+  addAdvance,
   addEmployee,
   addPayslip,
   addRun,
@@ -34,7 +35,7 @@ describe('payroll posting: funds and maps as jantrik_app', () => {
     tx: TenantTx,
     s: PayrollInstitute,
     code: string,
-    kind: 'EXPENSE' | 'LIABILITY',
+    kind: 'EXPENSE' | 'LIABILITY' | 'INCOME',
   ) =>
     tx.account
       .create({ data: { tenantId: s.tenantId, code, nameBn: `হিসাব ${code}`, kind } })
@@ -199,5 +200,62 @@ describe('payroll posting: funds and maps as jantrik_app', () => {
         });
       }),
     ).rejects.toThrow(/permission denied|POSTING_MAP_FIXED/);
+  });
+
+  // Review round 1 of #84: a fund holding a donation fund's money pays salaries only when it says
+  // so (PB-68); an advance's fund is checked when it is given (PB-72).
+  it('a donation fund’s books fund pays salaries only with "pays salaries" on; an advance’s fund is checked when given', async () => {
+    const s = await payrollInstitute(app);
+    const { emp, building, closed, zakat } = await as(s)(async (tx) => {
+      const emp = await addEmployee(tx, s, s.teacher);
+      const closed = await fund(tx, s, 'বন্ধ তহবিল');
+      await tx.accountFund.update({ where: { id: closed }, data: { isActive: false } });
+      return {
+        emp,
+        building: await fund(tx, s, 'ভবন তহবিল'),
+        closed,
+        zakat: await fund(tx, s, 'যাকাত তহবিল', true),
+      };
+    });
+    const setFund = (payingFundId: string | null) =>
+      as(s)((tx) => tx.payrollEmployee.update({ where: { id: emp }, data: { payingFundId } }));
+    const advance = (fundId: string) =>
+      as(s)((tx) => addAdvance(tx, s, emp, 10_000, { fundId, payout: false }));
+    // An unrestricted fund pays salaries, until a donation fund's money goes into it.
+    await setFund(building);
+    await setFund(null);
+    await as(s)(async (tx) => {
+      const df = await tx.donationFund.create({
+        data: {
+          tenantId: s.tenantId,
+          kind: 'CONSTRUCTION',
+          nameBn: 'ভবন নির্মাণ',
+          receiptPrefix: 'BN',
+          restricted: false,
+          createdById: s.owner,
+        },
+      });
+      await tx.accountsPostingMap.create({
+        data: {
+          tenantId: s.tenantId,
+          kind: 'DONATION_FUND',
+          donationFundId: df.id,
+          accountId: await account(tx, s, '4901', 'INCOME'),
+          payoutAccountId: await account(tx, s, '5991', 'EXPENSE'),
+          fundId: building,
+        },
+      });
+    });
+    await expect(setFund(building)).rejects.toThrow(/PAYROLL_FUND_DONATION/);
+    await expect(advance(building)).rejects.toThrow(/PAYROLL_FUND_DONATION/);
+    await expect(advance(zakat)).rejects.toThrow(/PAYROLL_FUND_RESTRICTED/);
+    await expect(advance(closed)).rejects.toThrow(/PAYROLL_FUND_CLOSED/);
+    await expect(advance(otherFund)).rejects.toThrow();
+    // "Pays salaries" on: it may.
+    await as(s)((tx) =>
+      tx.accountFund.update({ where: { id: building }, data: { paysSalaries: true } }),
+    );
+    await setFund(building);
+    await advance(building);
   });
 });
