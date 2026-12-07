@@ -50,6 +50,7 @@ import {
   UserXIcon,
   WalletIcon,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState, type ReactNode } from 'react';
@@ -59,8 +60,6 @@ import { ChildResultsSummary } from '@/components/exams/child-results-summary';
 import { ChildHifzLine } from '@/components/hifz/guardian';
 import { HifzTile } from '@/components/hifz/hifz-tile';
 import { ChildLessonEvalLine } from '@/components/lesson-eval/child-line';
-import { ChildRoutineLine } from '@/components/routine/child-line';
-import { RoutineTodayCard } from '@/components/routine/today-card';
 import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
 import { BillingNoticeBanner } from '@/components/billing-notice';
 import { ExitNoticeBanner } from '@/components/exit-notice';
@@ -128,6 +127,15 @@ export default function DashboardPage() {
     </>
   );
 }
+
+// The class routine's card (a teacher's classes today) and a child's routine line load only where
+// they are shown, so the other roles' dashboard carries none of the routine's code.
+const RoutineTodayCard = dynamic(() =>
+  import('@/components/routine/today-card').then((m) => m.RoutineTodayCard),
+);
+const ChildRoutineLine = dynamic(() =>
+  import('@/components/routine/child-line').then((m) => m.ChildRoutineLine),
+);
 
 const GREETING = {
   morning: 'greetingMorning',
