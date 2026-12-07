@@ -469,14 +469,17 @@ function CandidateRow({
     : t('candidate.notEnrolled');
   return (
     <li className="flex items-start gap-3 px-3 py-2.5" data-testid="candidate-row">
-      <input
-        type="checkbox"
-        className="accent-primary mt-1 size-5 shrink-0"
-        checked={ticked}
-        onChange={(e) => onTick(e.target.checked)}
-        aria-label={t('candidate.tick', { name })}
-        data-testid="candidate-tick"
-      />
+      {/* The label makes the tick a 44 px target on a phone. */}
+      <label className="-my-1.5 -ms-3 flex size-11 shrink-0 items-center justify-center">
+        <input
+          type="checkbox"
+          className="accent-primary size-5"
+          checked={ticked}
+          onChange={(e) => onTick(e.target.checked)}
+          aria-label={t('candidate.tick', { name })}
+          data-testid="candidate-tick"
+        />
+      </label>
       <span
         className="bg-muted mt-0.5 inline-flex h-7 min-w-9 shrink-0 items-center justify-center rounded-md px-1.5 text-sm font-semibold tabular-nums"
         data-testid="candidate-serial"
