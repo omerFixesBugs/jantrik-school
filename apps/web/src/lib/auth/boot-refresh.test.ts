@@ -15,8 +15,10 @@ import {
   type BootResult,
 } from './boot-refresh';
 
-const API = 'http://localhost:4000';
-const run = (followHost = false) => new Function(bootRefreshScript(API, followHost))();
+// The API on the page's own origin (plan C, C1): one relative address for app., platform., a
+// phone on the LAN and the development server alike.
+const API = '/api';
+const run = () => new Function(bootRefreshScript(API))();
 const context = (tenantId = 't1') => ({ tenant: { id: tenantId, name: 'School' }, labels: {} });
 
 afterEach(uninstallFakeBrowser);
@@ -269,29 +271,33 @@ describe('the boot refresh script', () => {
     expect(b.maxConcurrentRefreshes()).toBe(1);
   });
 
-  it('in development a localhost API follows the page host, as AuthClient does', async () => {
+  it("calls the API on the page's own origin, under /api, wherever the page is", async () => {
     const b = installFakeBrowser();
+    // A phone on the LAN needs nothing special any more: the address is relative.
     vi.stubGlobal('location', { protocol: 'http:', hostname: '192.168.0.20', pathname: '/' });
-    run(true);
+    run();
     await b.untilCalls(1);
-    expect(b.calls[0]!.url).toBe('http://192.168.0.20:4000/auth/refresh');
+    expect(b.calls[0]!.url).toBe('/api/auth/refresh');
+    b.calls[0]!.reply(200, authBody('tok-1'));
+    await b.untilCalls(2);
+    expect(b.calls[1]!.url).toBe('/api/me/context');
   });
 
   it('a `$` in the API address is taken literally', async () => {
     const b = installFakeBrowser();
-    new Function(bootRefreshScript("https://api.example/$&$'x", false))();
+    new Function(bootRefreshScript("https://api.example/$&$'x"))();
     await b.untilCalls(1);
     expect(b.calls[0]!.url).toBe("https://api.example/$&$'x/auth/refresh");
   });
 
   it('keeps the configuration inside the script tag', () => {
-    expect(bootRefreshScript('https://api.example/</script><script>x()', false)).not.toContain(
+    expect(bootRefreshScript('https://api.example/</script><script>x()')).not.toContain(
       '</script>',
     );
   });
 
   it('ships without its comments and indentation (it is sent twice)', () => {
-    const script = bootRefreshScript(API, false);
+    const script = bootRefreshScript(API);
     expect(script).not.toMatch(/^\s*\/\//m);
     expect(script).not.toMatch(/^[ \t]/m);
     expect(script.length).toBeLessThan(3000);
@@ -300,8 +306,8 @@ describe('the boot refresh script', () => {
 
 describe('the switch (JANTRIK_BOOT_REFRESH)', () => {
   it('the layout gets no script when it is off, the script when it is on', () => {
-    expect(bootRefreshFor('off', API, false)).toBeNull();
-    expect(bootRefreshFor(undefined, API, false)).toBe(bootRefreshScript(API, false));
+    expect(bootRefreshFor('off', API)).toBeNull();
+    expect(bootRefreshFor(undefined, API)).toBe(bootRefreshScript(API));
   });
 
   it.each([undefined, '', 'on', 'true', '1'])('%s: on', (value) => {

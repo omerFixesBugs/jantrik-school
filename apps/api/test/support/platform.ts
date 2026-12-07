@@ -38,15 +38,21 @@ export async function createPlatformAdmin(
 
 /** The platform web app's origin in the API tests (PLATFORM_ORIGINS in vitest.config.ts). */
 export const TEST_PLATFORM_ORIGIN = 'http://localhost:3000';
+/**
+ * Its host, as the proxy in front of the API passes it on (X-Forwarded-Host: Caddy in production,
+ * Next's rewrite in development; the tests' TRUST_PROXY believes it). Plan C, C5.
+ */
+export const TEST_PLATFORM_HOST = 'localhost:3000';
 
 /**
- * Request helpers that send what the platform web app sends: its origin and client header (and
- * a cookie, if given).
+ * Request helpers that send what the platform web app sends: its origin and client header, on
+ * the platform's host (and a cookie, if given).
  */
 export const platform = (h: Harness, cookie?: string) => {
   const ip = randomIp();
   const withHeaders = <T extends { set: (k: string, v: string) => T }>(r: T): T => {
     r.set('Origin', TEST_PLATFORM_ORIGIN)
+      .set('X-Forwarded-Host', TEST_PLATFORM_HOST)
       .set('X-Jantrik-Client', PLATFORM_CLIENT)
       .set('X-Forwarded-For', ip);
     return cookie ? r.set('Cookie', cookie) : r;
