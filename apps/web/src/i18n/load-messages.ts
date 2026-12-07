@@ -44,8 +44,11 @@ const HIFZ_AREAS = ['hifz'] as const;
 /** Donations (madrasa pack 2a) likewise: messages/donations/<area>.<locale>.json, into `donations`. */
 const DONATION_AREAS = ['donations'] as const;
 
-/** Boarding (madrasa pack 2b) likewise: messages/boarding/<area>.<locale>.json, into `boarding`. */
-const BOARDING_AREAS = ['boarding'] as const;
+/**
+ * Boarding (madrasa pack 2b) likewise: messages/boarding/<area>.<locale>.json, into `boarding`;
+ * the bazar ledger (build program item 8) under `boarding.bazar`.
+ */
+const BOARDING_AREAS = ['boarding', 'bazar'] as const;
 
 /**
  * Daily lesson evaluation (build program item 2) likewise: messages/lesson-eval/<area>.<locale>.json,

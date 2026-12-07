@@ -386,6 +386,11 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   meal_plans: institute,
   meal_plan_members: institute,
   meal_absences: institute,
+  // ── Build program item 8 (the bazar ledger, docs/plans/bazar-ledger.md) ──
+  // The kitchen's bazar and expense entries (voided ones too) and which memo photos belong to
+  // which entry: the institute's own accounts. The photos are stored files (files/bazar-memo/).
+  bazar_entries: institute,
+  bazar_entry_photos: institute,
 
   // ── Files (P2) ──
   stored_files: {
