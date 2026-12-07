@@ -94,6 +94,10 @@ CREATE TABLE "board_candidates" (
     "mother_name_ar" TEXT,
     "date_of_birth" DATE,
     "registration_no" TEXT,
+    "class_name_bn" TEXT,
+    "class_name_en" TEXT,
+    "section_name" TEXT,
+    "roll" INTEGER,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -105,6 +109,9 @@ CREATE UNIQUE INDEX "exam_boards_tenant_id_id_key" ON "exam_boards"("tenant_id",
 
 -- CreateIndex
 CREATE UNIQUE INDEX "exam_boards_tenant_id_logo_file_id_logo_file_kind_key" ON "exam_boards"("tenant_id", "logo_file_id", "logo_file_kind");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "exam_boards_tenant_id_name_bn_key" ON "exam_boards"("tenant_id", "name_bn");
 
 -- CreateIndex
 CREATE INDEX "exam_board_marhalas_tenant_id_class_level_id_idx" ON "exam_board_marhalas"("tenant_id", "class_level_id");
@@ -347,4 +354,16 @@ ALTER TABLE board_candidates
     )
   ),
   ADD CONSTRAINT board_candidates_registration_no CHECK (
-    registration_no IS NULL OR registration_no ~ '^[A-Z0-9/-]{1,30}$');
+    registration_no IS NULL OR registration_no ~ '^[A-Z0-9/-]{1,30}$'),
+  -- The class, section and roll at registration, copied once from the enrolment then (BR-21):
+  -- none (not enrolled then), or the class in both scripts with an optional section and roll.
+  ADD CONSTRAINT board_candidates_registered_from CHECK (
+    (class_name_bn IS NULL AND class_name_en IS NULL AND section_name IS NULL AND roll IS NULL)
+    OR (
+      class_name_bn IS NOT NULL AND class_name_en IS NOT NULL
+      AND char_length(btrim(class_name_bn)) BETWEEN 1 AND 200
+      AND char_length(btrim(class_name_en)) BETWEEN 1 AND 200
+      AND (section_name IS NULL OR char_length(btrim(section_name)) BETWEEN 1 AND 200)
+      AND (roll IS NULL OR roll > 0)
+    )
+  );

@@ -5602,6 +5602,8 @@ model ExamBoard {
   @@unique([tenantId, id])
   // One file is used in one place (also the foreign key's index).
   @@unique([tenantId, logoFileId, logoFileKind])
+  /// A board's Bangla name once per institute (BR-22).
+  @@unique([tenantId, nameBn])
   @@map("exam_boards")
 }
 
@@ -5709,6 +5711,12 @@ model BoardCandidate {
   dateOfBirth    DateTime? @map("date_of_birth") @db.Date
   /// The board's registration number, entered after the board issues it (ASCII).
   registrationNo String?   @map("registration_no")
+  /// The class, section and roll at registration, copied once from the enrolment then (none:
+  /// not enrolled then). The printed form shows these, not today's class (BR-21).
+  classNameBn    String?   @map("class_name_bn")
+  classNameEn    String?   @map("class_name_en")
+  sectionName    String?   @map("section_name")
+  roll           Int?
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
