@@ -362,9 +362,8 @@ export interface BoardPlacement {
   classNameBn: string;
   classNameEn: string;
   classSortOrder: number;
-  sectionId: string;
-  sectionNameBn: string;
-  sectionNameEn: string;
+  sectionId: string | null;
+  sectionName: string | null;
   /** ASCII; null: no roll. */
   rollNo: string | null;
 }
