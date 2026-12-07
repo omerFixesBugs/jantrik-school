@@ -138,7 +138,8 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     // Boarding and food (madrasa pack 2b, docs/boarding.md): module BOARDING; OWNER/ADMIN manage,
-    // ACCOUNTANT reads (MB-13; the pages hide the writes from the accountant, the API refuses them).
+    // ACCOUNTANT reads (MB-13; the pages hide the writes from the accountant, the API refuses them)
+    // and writes the bazar ledger (BZ-2).
     key: 'boarding',
     href: '/boarding',
     icon: BedDoubleIcon,

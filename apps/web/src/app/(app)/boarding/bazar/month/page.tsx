@@ -28,7 +28,7 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { barPercent, bazarKeys, costPerMeal, monthNeighbours } from '@/lib/bazar';
+import { barPercent, bazarKeys, monthNeighbours } from '@/lib/bazar';
 
 export default function BazarMonthPage() {
   return (
@@ -44,8 +44,9 @@ export default function BazarMonthPage() {
 }
 
 /**
- * The month's bazar (build program item 8, BZ-12): the total, the kitchen's meals and the cost per
- * meal (BZ-13, information only), by category and by day; a CSV and the printed ledger.
+ * The month's bazar (build program item 8, BZ-12): the total, the kitchen count's planned meals
+ * beside it (BZ-13, information only: never a cost per meal), by category and by day; a CSV and
+ * the printed ledger.
  */
 function Month() {
   const t = useTranslations('boarding.bazar.month');
@@ -77,7 +78,6 @@ function Month() {
   const m = q.data;
   const { prev, next } = monthNeighbours(m.month, m.today);
   const largest = Math.max(0, ...m.totals.byCategory.map((c) => c.totalPaisa));
-  const perMeal = costPerMeal(m.totals.totalPaisa, m.meals?.count);
   const days = m.days.filter((d) => d.count > 0);
 
   const csv = async () => {
@@ -148,27 +148,29 @@ function Month() {
         )}
       </nav>
 
-      <dl className="grid grid-cols-2 gap-(--gap) sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-(--gap) sm:grid-cols-3">
         <Figure term={tCommon('total')} testId="bazar-month-total">
           {formatTaka(m.totals.totalPaisa, locale)}
         </Figure>
-        <Figure term={tCommon('entries', { count: '' }).trim()}>
+        <Figure term={t('entriesLabel')} testId="bazar-month-entries">
           {formatCount(m.totals.count, locale)}
         </Figure>
         {m.meals && (
-          <Figure term={t('meals')} hint={t('mealsThrough', { date: dateText(m.meals.through) })}>
+          <Figure
+            term={t('meals')}
+            hint={t('mealsHint', { date: dateText(m.meals.through) })}
+            testId="bazar-month-meals"
+          >
             {formatCount(m.meals.count, locale)}
-          </Figure>
-        )}
-        {perMeal !== null && (
-          <Figure term={t('perMeal')} hint={t('perMealHint')} testId="bazar-per-meal">
-            {formatTaka(perMeal, locale)}
           </Figure>
         )}
       </dl>
       {m.totals.voidCount > 0 && (
         <p className="text-muted-foreground text-sm">
-          {tCommon('voidCount', { count: formatCount(m.totals.voidCount, locale) })}
+          {tCommon('voidCount', {
+            count: formatCount(m.totals.voidCount, locale),
+            n: m.totals.voidCount,
+          })}
         </p>
       )}
 
@@ -214,7 +216,7 @@ function Month() {
                     <span>{dateText(d.date)}</span>
                     <span className="flex items-baseline gap-3">
                       <span className="text-muted-foreground text-sm">
-                        {tCommon('entries', { count: formatCount(d.count, locale) })}
+                        {tCommon('entries', { count: formatCount(d.count, locale), n: d.count })}
                       </span>
                       <span className="font-medium tabular-nums">
                         {formatTaka(d.totalPaisa, locale)}

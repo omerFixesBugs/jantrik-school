@@ -129,7 +129,10 @@ export function EntryCard({ entry }: { entry: BazarEntryView }) {
           {entry.photos.length > 0 && (
             <span className="inline-flex items-center gap-1">
               <ImageIcon aria-hidden className="size-3.5" />
-              {t('photos', { count: formatCount(entry.photos.length, locale) })}
+              {t('photos', {
+                count: formatCount(entry.photos.length, locale),
+                n: entry.photos.length,
+              })}
             </span>
           )}
           {voided && (

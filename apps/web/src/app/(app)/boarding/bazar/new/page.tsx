@@ -6,6 +6,7 @@ import {
   BAZAR_LIMITS,
   BAZAR_MAX_PHOTOS,
   BAZAR_METHODS,
+  bazarWindow,
   formatTaka,
   type BazarBuyer,
   type BazarCategory,
@@ -26,13 +27,16 @@ import { ChooseImageButton, imageForm } from '@/components/image-upload';
 import { PageGate } from '@/components/page-gate';
 import { Button, ButtonLink } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
-import { NetworkError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
+  bazarAttemptAfter,
   bazarEntryBody,
+  bazarFieldsLocked,
   bazarFormProblem,
   bazarKeys,
   bazarPersonName,
+  defaultBuyer,
+  orderBuyers,
   sendPendingPhotos,
   type BazarBuyerChoice,
   type PendingPhoto,
@@ -58,9 +62,11 @@ type FormPhoto = PendingPhoto & { preview: string };
 
 /**
  * A new bazar expense (build program item 8), phone first: the day, what was bought, how much,
- * who bought it, and the shop's memo photographed with the phone's camera. The entry is saved
- * first (idempotent: a retry after a lost connection stores it once), then each photo is sent on
- * its own, so a slow line loses at most one photo, which is sent again with the same request id.
+ * who bought it (the person entering, by default, when they are staff: BZ-8), and the shop's memo
+ * photographed with the phone's camera. The entry is saved first (idempotent: after a lost
+ * connection the fields stay locked and saving again sends the same entry with the same request
+ * id, so it is stored once, BZ-15), then each photo is sent on its own, so a slow line loses at
+ * most one photo, which is sent again with the same request id.
  */
 function NewEntry() {
   const t = useTranslations('boarding.bazar.form');
@@ -68,6 +74,7 @@ function NewEntry() {
   const locale = useLocale() as Locale;
   const { client, session } = useAuth();
   const tenantId = session?.tenant?.id;
+  const me = session?.user.id;
   const { data: context } = useMeContext();
   const router = useRouter();
   const params = useSearchParams();
@@ -94,10 +101,22 @@ function NewEntry() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<BazarEntryView | null>(null);
-  const requestId = useRef<string | null>(null);
+  // A save whose answer never came: its request id, sent again with the same fields (BZ-15).
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [buyerDefaulted, setBuyerDefaulted] = useState(false);
 
   // The day once the context has it (a link may name another).
   if (spentOn === '' && context?.today) setSpentOn(params.get('date') ?? context.today);
+  // The buyer, once the list is here: the person entering when they are staff (BZ-8), unless a
+  // name was typed meanwhile.
+  if (!buyerDefaulted && buyers.data) {
+    setBuyerDefaulted(true);
+    const mine = defaultBuyer(buyers.data, me);
+    if (mine && buyerName === '') {
+      setBuyerKind('staff');
+      setBuyerUserId(mine);
+    }
+  }
 
   // Every preview made here, revoked when the page goes.
   const previews = useRef(new Set<string>());
@@ -158,18 +177,18 @@ function NewEntry() {
       setError(t(`problem.${problem}`));
       return;
     }
-    requestId.current ??= randomId();
+    const id = pendingId ?? randomId();
     setSaving(true);
     try {
       const entry = await client.api<BazarEntryView>('/boarding/bazar/entries', {
         method: 'POST',
-        json: bazarEntryBody({ ...form, spentOn, category, shopName, note }, requestId.current),
+        json: bazarEntryBody({ ...form, spentOn, category, shopName, note }, id),
       });
-      requestId.current = null;
+      setPendingId(null);
       setSaved(entry);
       await sendPhotos(entry, photos);
     } catch (err) {
-      if (!(err instanceof NetworkError)) requestId.current = null;
+      setPendingId(bazarAttemptAfter(err, id));
       setError(describe(err));
     } finally {
       setSaving(false);
@@ -187,8 +206,9 @@ function NewEntry() {
     }
   };
 
-  const staff = buyers.data ?? [];
-  const locked = saved !== null || saving;
+  const staff = orderBuyers(buyers.data ?? [], me);
+  const locked = bazarFieldsLocked({ saving, saved: saved !== null, pendingId });
+  const allowed = context?.today ? bazarWindow(context.today) : null;
 
   return (
     <form
@@ -213,7 +233,8 @@ function NewEntry() {
           hint={t('dateHint')}
           value={spentOn}
           onChange={setSpentOn}
-          max={context?.today}
+          min={allowed?.from}
+          max={allowed?.to}
           required
           disabled={locked}
         />
@@ -276,7 +297,7 @@ function NewEntry() {
       </SectionCard>
 
       <SectionCard id="bazar-who" title={t('buyer')}>
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t('buyer')}>
+        <fieldset className="flex flex-wrap gap-2" aria-label={t('buyer')} disabled={locked}>
           <ChoiceChip
             type="radio"
             name="bazar-buyer"
@@ -293,7 +314,7 @@ function NewEntry() {
           >
             {t('buyerStaff')}
           </ChoiceChip>
-        </div>
+        </fieldset>
         {buyerKind === 'name' ? (
           <TextField
             id="bazar-buyer-name"
@@ -403,6 +424,11 @@ function NewEntry() {
       </SectionCard>
 
       <FormError error={error} />
+      {pendingId && !saving && (
+        <p className="text-muted-foreground text-sm" role="status" data-testid="bazar-pending">
+          {t('pending')}
+        </p>
+      )}
       {saved ? (
         <div className="flex flex-wrap gap-2">
           {photos.some((p) => p.state === 'failed') && (

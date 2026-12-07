@@ -23,7 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useAuthedImage } from '@/lib/authed-image';
-import { bazarKeys, bazarPersonName, costPerMeal } from '@/lib/bazar';
+import { bazarKeys, bazarPersonName } from '@/lib/bazar';
 
 export default function BazarPrintPage() {
   return (
@@ -37,9 +37,10 @@ export default function BazarPrintPage() {
 
 /**
  * The month's bazar ledger on A4 portrait (build program item 8, BZ-12): the institute's header,
- * every live entry by day with the day's total, the month's total and the totals by category,
- * the voided entries counted in a note (they stay in the app and the CSV), the meals and the cost
- * per meal, and the signature lines (prepared by, the accountant, the head by the profile's title).
+ * every live entry by day (what, the shop, the category, the buyer, how it was paid with its
+ * reference, the amount) with the day's total, the month's total and the totals by category, the
+ * voided entries counted in a note (they stay in the app and the CSV), and the signature lines
+ * (prepared by, the accountant, the head by the profile's title). No meals count (BZ-17).
  */
 function PrintScreen() {
   const tCommon = useTranslations('boarding.bazar.common');
@@ -93,7 +94,6 @@ function Ledger({ m, locale }: { m: BazarMonthView; locale: Locale }) {
   const byDay = new Map<string, BazarEntryView[]>();
   for (const e of live) byDay.set(e.spentOn, [...(byDay.get(e.spentOn) ?? []), e]);
   const dayTotals = new Map(m.days.map((d) => [d.date, d.totalPaisa]));
-  const perMeal = costPerMeal(m.totals.totalPaisa, m.meals?.count);
   const head = (locale === 'bn' ? m.header.headTitleBn : m.header.headTitleEn) ?? t('head');
   const money = (paisa: number) => formatTaka(paisa, locale);
 
@@ -108,13 +108,14 @@ function Ledger({ m, locale }: { m: BazarMonthView; locale: Locale }) {
         <p className="text-center text-sm">{t('empty')}</p>
       ) : (
         <div className="overflow-x-auto print:overflow-visible">
-          <table className="w-full min-w-[36rem] border-collapse text-sm print:min-w-0">
+          <table className="w-full min-w-[40rem] border-collapse text-sm print:min-w-0">
             <thead>
               <tr className="border-b-2 border-current text-start">
                 <th className="px-2 py-1 text-start font-semibold">{t('date')}</th>
                 <th className="px-2 py-1 text-start font-semibold">{t('items')}</th>
                 <th className="px-2 py-1 text-start font-semibold">{t('category')}</th>
                 <th className="px-2 py-1 text-start font-semibold">{t('buyer')}</th>
+                <th className="px-2 py-1 text-start font-semibold">{t('method')}</th>
                 <th className="px-2 py-1 text-end font-semibold">{t('amount')}</th>
               </tr>
             </thead>
@@ -136,11 +137,19 @@ function Ledger({ m, locale }: { m: BazarMonthView; locale: Locale }) {
                     </td>
                     <td className="px-2 py-1">{labels.category(e.category)}</td>
                     <td className="px-2 py-1">{bazarPersonName(e.buyer, locale)}</td>
+                    <td className="px-2 py-1" data-testid="bazar-print-method">
+                      {labels.method(e.method)}
+                      {e.reference && (
+                        <span className="text-muted-foreground block text-xs break-all print:text-black">
+                          {e.reference}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-2 py-1 text-end tabular-nums">{money(e.amountPaisa)}</td>
                   </tr>
                 ))}
                 <tr className="border-b-2">
-                  <td colSpan={4} className="px-2 py-1 text-end font-medium">
+                  <td colSpan={5} className="px-2 py-1 text-end font-medium">
                     {t('dayTotal')}
                   </td>
                   <td className="px-2 py-1 text-end font-medium tabular-nums">
@@ -151,7 +160,7 @@ function Ledger({ m, locale }: { m: BazarMonthView; locale: Locale }) {
             ))}
             <tfoot>
               <tr className="border-t-2 border-current">
-                <td colSpan={4} className="px-2 py-2 text-end font-semibold">
+                <td colSpan={5} className="px-2 py-2 text-end font-semibold">
                   {t('grandTotal')}
                 </td>
                 <td
@@ -182,14 +191,12 @@ function Ledger({ m, locale }: { m: BazarMonthView; locale: Locale }) {
             {money(m.totals.totalPaisa)}
           </dd>
         </dl>
-        {m.meals && perMeal !== null && (
-          <p className="text-sm">
-            {t('meals', { meals: formatCount(m.meals.count, locale), perMeal: money(perMeal) })}
-          </p>
-        )}
         {m.totals.voidCount > 0 && (
           <p className="text-sm" data-testid="bazar-print-void-note">
-            {t('voidNote', { count: formatCount(m.totals.voidCount, locale) })}
+            {t('voidNote', {
+              count: formatCount(m.totals.voidCount, locale),
+              n: m.totals.voidCount,
+            })}
           </p>
         )}
       </section>

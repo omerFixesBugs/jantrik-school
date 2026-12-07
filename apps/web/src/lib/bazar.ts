@@ -8,6 +8,7 @@ import {
   type BazarMethod,
   type IsoDate,
 } from '@jantrik/shared';
+import { NetworkError } from './api/errors';
 
 // The bazar ledger's screen rules (build program item 8, docs/plans/bazar-ledger.md), apart from
 // the components so they are tested without a browser.
@@ -48,12 +49,6 @@ export function monthNeighbours(
   return { prev: addMonths(month, -1), next: next <= today.slice(0, 7) ? next : null };
 }
 
-/** The month's spending per meal served, in whole paisa (rounded); null with no meal. */
-export function costPerMeal(totalPaisa: number, meals: number | null | undefined): number | null {
-  if (!meals || meals <= 0) return null;
-  return Math.round(totalPaisa / meals);
-}
-
 /** A bar's width on the month's "by category" list: its share of the largest, in percent. */
 export function barPercent(value: number, largest: number): number {
   if (largest <= 0 || value <= 0) return 0;
@@ -75,13 +70,48 @@ export function bazarFormProblem(
   form: BazarFormState,
 ): 'amount' | 'items' | 'buyer' | 'reference' | null {
   if (form.amountPaisa === null || form.amountPaisa <= 0) return 'amount';
-  const items = form.items.trim();
-  if (items === '' || items.length > BAZAR_LIMITS.items) return 'items';
+  // Characters as the API and the database count them (code points, not UTF-16 units).
+  const items = [...form.items.trim()].length;
+  if (items === 0 || items > BAZAR_LIMITS.items) return 'items';
   if (form.buyer.kind === 'staff' ? form.buyer.userId === '' : form.buyer.name.trim() === '') {
     return 'buyer';
   }
   if (form.method === 'CASH' && form.reference.trim() !== '') return 'reference';
   return null;
+}
+
+/**
+ * A save's request id after its answer (BZ-15): kept only when no answer came (a lost
+ * connection), since the entry may be saved already; the form then keeps its fields locked, so
+ * saving again sends the same entry with the same id and the API answers with the one it made,
+ * never a second. Any answer ends the attempt: the next save is a new request.
+ */
+export function bazarAttemptAfter(error: unknown, requestId: string): string | null {
+  return error instanceof NetworkError ? requestId : null;
+}
+
+/** The form's fields are locked while saving, once saved, and while a save waits for its answer. */
+export const bazarFieldsLocked = (s: {
+  saving: boolean;
+  saved: boolean;
+  pendingId: string | null;
+}) => s.saving || s.saved || s.pendingId !== null;
+
+/** The buyer list with the person entering first when they are staff here (BZ-8). */
+export function orderBuyers<T extends { userId: string }>(
+  buyers: readonly T[],
+  me: string | undefined,
+): T[] {
+  const mine = buyers.filter((b) => b.userId === me);
+  return [...mine, ...buyers.filter((b) => b.userId !== me)];
+}
+
+/** The buyer by default: the person entering when they are staff here, else none (a name). */
+export function defaultBuyer(
+  buyers: readonly { userId: string }[],
+  me: string | undefined,
+): string | null {
+  return me !== undefined && buyers.some((b) => b.userId === me) ? me : null;
 }
 
 /** The request body for POST /boarding/bazar/entries. */

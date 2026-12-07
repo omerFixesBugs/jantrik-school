@@ -147,9 +147,12 @@ function Day() {
           </span>
         </div>
         <p className="text-muted-foreground text-sm">
-          {tCommon('entries', { count: formatCount(v.totals.count, locale) })}
+          {tCommon('entries', { count: formatCount(v.totals.count, locale), n: v.totals.count })}
           {v.totals.voidCount > 0 &&
-            ` · ${tCommon('voidCount', { count: formatCount(v.totals.voidCount, locale) })}`}
+            ` · ${tCommon('voidCount', {
+              count: formatCount(v.totals.voidCount, locale),
+              n: v.totals.voidCount,
+            })}`}
         </p>
         {used.length > 0 && (
           <ul className="flex flex-wrap gap-2">
