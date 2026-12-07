@@ -86,10 +86,9 @@ jobs:
   checks:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-24.04
-    # Measured on 7 Dec 2026: 16 to 23 minutes (the Test step alone took 16.5 minutes in run
-    # 47842448109; all API test files run one after another), and 20 cut passing runs off in the
-    # Build step. This only stops a hung job, so it leaves room to grow.
-    timeout-minutes: 35
+    # Runs take 16 to 20 minutes now (all API test files run one after another; the books' and
+    # payroll's suites since 3b and item 4); this only stops a hung job, so it leaves room to grow.
+    timeout-minutes: 30
 
     services:
       postgres:
