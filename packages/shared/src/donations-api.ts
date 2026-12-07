@@ -162,10 +162,11 @@ export interface DonorView {
   /** Live donations: how many, and their total. */
   donations: { count: number; totalPaisa: number };
   /**
-   * Monthly chanda (build program item 6): their pledges that are not ended, and the dues of all
-   * their pledges as of the current month (a reminder, DC-10).
+   * Monthly chanda (build program item 6): their pledges that are not ended, and the dues of their
+   * pledges as of the current month (a reminder, DC-10): of open funds, and of closed funds apart
+   * (nobody can collect them: DC-33).
    */
-  chanda: { pledges: number; duesPaisa: number };
+  chanda: { pledges: number; duesPaisa: number; closedDuesPaisa: number };
 }
 
 // ─────────────────────────── Donations ───────────────────────────

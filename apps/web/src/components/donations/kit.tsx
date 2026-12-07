@@ -66,8 +66,6 @@ interface ErrorBody {
   lastLeaf?: number;
   /** FUND_HAS_PLEDGES: how many live pledges (DC-27). */
   pledges?: number;
-  /** BOOK_OVERLAP: the other book of the series (DC-26). */
-  bookNo?: string;
   /** PLEDGE_REOPEN_PAST: the month it ended with (DC-22). */
   lastMonth?: string | null;
 }
@@ -96,7 +94,6 @@ export function useDonationError() {
           first: body?.firstLeaf === undefined ? '' : String(body.firstLeaf),
           last: body?.lastLeaf === undefined ? '' : String(body.lastLeaf),
           count: formatCount(body?.pledges ?? 0, locale),
-          book: body?.bookNo ?? '',
           lastMonth: month(body?.lastMonth),
         });
       }

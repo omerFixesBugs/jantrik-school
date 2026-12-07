@@ -390,6 +390,11 @@ export interface ReceiptBookDetail extends ReceiptBookView {
   unusedRanges: [number, number][];
   /** Money recorded on its leaves: live donations, and void ones apart. */
   money: { liveCount: number; livePaisa: number; voidCount: number; voidPaisa: number };
+  /**
+   * Other books with some of its leaf numbers (DC-29): a warning only ("if your books share one
+   * numbering, check this"), never a refusal; by book number.
+   */
+  overlaps: { id: string; bookNo: string; firstLeaf: number; lastLeaf: number }[];
 }
 
 // ─────────────────────────── The donor-wise report ───────────────────────────
@@ -424,6 +429,8 @@ export interface DonorReportRow {
   givenPaisa: number;
   /** null: no pledge of this donor to this fund. */
   pledge: DonorReportPledge | null;
+  /** The fund is closed: its pledge's dues cannot be collected and stay outside the totals' dues. */
+  fundClosed: boolean;
 }
 
 export interface DonorReport {
@@ -433,5 +440,6 @@ export interface DonorReport {
   currentMonth: Month;
   institute: { name: string };
   rows: DonorReportRow[];
-  totals: { byMonth: number[]; givenPaisa: number } & DonorReportPledge;
+  /** `duesPaisa`: open funds only; `closedDuesPaisa`: closed funds' dues, apart (DC-33). */
+  totals: { byMonth: number[]; givenPaisa: number; closedDuesPaisa: number } & DonorReportPledge;
 }

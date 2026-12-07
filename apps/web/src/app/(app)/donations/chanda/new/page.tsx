@@ -4,14 +4,17 @@ import { useQuery } from '@tanstack/react-query';
 import {
   PLEDGE_FIRST_MONTH_SPAN,
   addMonths,
+  continuationFirstMonth,
+  formatMonth,
+  lastAmount,
   monthRange,
   type DonorView,
   type PledgeDetail,
 } from '@jantrik/shared';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useTranslations } from 'next-intl';
-import { useRef, useState, type FormEvent } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useLocale, useTranslations } from 'next-intl';
+import { Suspense, useRef, useState, type FormEvent } from 'react';
 import {
   MonthSelect,
   useCollectorName,
@@ -31,6 +34,7 @@ import { ChoiceChip, SectionCard, SelectField, TextField } from '@/components/fo
 import { ContextGate } from '@/components/page-gate';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { Locale } from '@/i18n/config';
 import { ApiError, NetworkError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { monthsAround } from '@/lib/chanda';
@@ -48,10 +52,40 @@ export default function NewPledgePage() {
     >
       <div className="flex flex-col gap-(--section-gap)">
         <DonationsTabs />
-        <NewPledge />
+        <Suspense>
+          <NewPledgeAfter />
+        </Suspense>
       </div>
     </ContextGate>
   );
+}
+
+/**
+ * `?after=<pledge>`: a new pledge continuing an ended one (DC-31: an end set to the wrong past
+ * month is mended this way, never undone): the same donor, fund, amount and collector, from the
+ * month after its last month (12 months back at the earliest, DC-6). Everything can be changed.
+ */
+function NewPledgeAfter() {
+  const after = useSearchParams().get('after');
+  const tCommon = useTranslations('donations.common');
+  const { client, session } = useAuth();
+  const describe = useDonationError();
+  const old = useQuery({
+    queryKey: donationKeys.pledge(session?.tenant?.id, after ?? ''),
+    queryFn: () => client.api<PledgeDetail>(`/donations/pledges/${after}`),
+    enabled: after !== null,
+  });
+  if (after === null) return <NewPledge />;
+  if (old.isPending) return <Skeleton className="h-96 w-full max-w-xl" />;
+  if (old.isError) {
+    return (
+      <LoadError
+        message={`${tCommon('loadFailed')} ${describe(old.error)}`}
+        onRetry={() => void old.refetch()}
+      />
+    );
+  }
+  return <NewPledge after={old.data} />;
 }
 
 /** How far ahead the form offers a last month (the API has no limit; a pledge may be open). */
@@ -62,8 +96,9 @@ const LAST_MONTH_SPAN = 60;
  * month, the first month (this month by default, at most a year either way), an optional last
  * month and the collector. A retry after a lost answer reuses the request id.
  */
-function NewPledge() {
+function NewPledge({ after }: { after?: PledgeDetail }) {
   const t = useTranslations('donations.pledgeNew');
+  const locale = useLocale() as Locale;
   const tReceive = useTranslations('donations.receive');
   const tCommon = useTranslations('donations.common');
   const { client, session } = useAuth();
@@ -77,15 +112,21 @@ function NewPledge() {
   const collectors = useCollectors();
   const [mode, setMode] = useState<'existing' | 'new'>('existing');
   const [q, setQ] = useState('');
-  const [donor, setDonor] = useState<DonorView | null>(null);
+  const [donor, setDonor] = useState<Pick<DonorView, 'id' | 'name'> | null>(
+    after ? { id: after.donor.id, name: after.donor.name } : null,
+  );
   const [donorName, setDonorName] = useState('');
   const [donorPhone, setDonorPhone] = useState('');
   const [donorAddress, setDonorAddress] = useState('');
-  const [fundId, setFundId] = useState('');
-  const [amount, setAmount] = useState<number | null>(null);
-  const [firstMonth, setFirstMonth] = useState('');
+  const [fundId, setFundId] = useState(after?.fund.isActive ? after.fund.id : '');
+  const [amount, setAmount] = useState<number | null>(after ? lastAmount(after) : null);
+  const [firstMonth, setFirstMonth] = useState(
+    after?.lastMonth ? continuationFirstMonth(after.lastMonth, after.currentMonth) : '',
+  );
   const [lastMonth, setLastMonth] = useState('');
-  const [collectorId, setCollectorId] = useState('');
+  const [collectorId, setCollectorId] = useState(
+    after?.collector?.isActive ? after.collector.id : '',
+  );
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [existing, setExisting] = useState<string | null>(null);
@@ -170,6 +211,18 @@ function NewPledge() {
       className="flex max-w-xl flex-col gap-(--gap)"
       noValidate
     >
+      {after?.lastMonth && (
+        <p
+          className="bg-muted rounded-card px-4 py-3 text-sm"
+          role="status"
+          data-testid="pledge-continues"
+        >
+          {t('continues', {
+            name: after.donor.name,
+            last: formatMonth(after.lastMonth, locale),
+          })}
+        </p>
+      )}
       <SectionCard id="pledge-donor" title={t('donor')}>
         <div className="flex flex-wrap gap-2" role="group" aria-label={t('donor')}>
           {(['existing', 'new'] as const).map((m) => (

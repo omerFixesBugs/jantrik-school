@@ -13,7 +13,7 @@ const DESK = { viewport: { width: 1366, height: 900 } };
 const RUN = Date.now().toString(36).slice(-5).toUpperCase();
 const DONOR = `চাঁদা দাতা ${RUN}`;
 const COLLECTOR = `আদায়কারী ${RUN}`;
-// Its own series (DC-26: books of one series never share a leaf number), whatever ran before.
+// A number of its own (unique in the institute), whatever ran before.
 const BOOK = `B-${RUN}-1`;
 const GENERAL = 'সাধারণ দান';
 

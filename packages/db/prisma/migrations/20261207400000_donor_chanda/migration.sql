@@ -135,6 +135,7 @@ CREATE TABLE "donation_chanda_requests" (
     "last_month" DATE,
     "book_id" UUID,
     "collector_id" UUID,
+    "note" TEXT,
     "created_by_id" UUID NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -445,7 +446,7 @@ ALTER TABLE donation_book_leaves
   ADD CONSTRAINT donation_book_leaves_collector CHECK (collector_id IS NOT NULL);
 
 -- A request id's record (DC-23): an end names its pledge and the last month it left (or none),
--- an issue its book and collector, a return its book.
+-- an issue its book and collector, a return its book (and the note sent, compared on a retry).
 ALTER TABLE donation_chanda_requests
   ADD CONSTRAINT donation_chanda_requests_shape CHECK (
     (kind = 'PLEDGE_END' AND pledge_id IS NOT NULL AND book_id IS NULL AND collector_id IS NULL
@@ -453,7 +454,9 @@ ALTER TABLE donation_chanda_requests
     OR (kind = 'BOOK_ISSUE' AND book_id IS NOT NULL AND collector_id IS NOT NULL
         AND pledge_id IS NULL AND last_month IS NULL)
     OR (kind = 'BOOK_RETURN' AND book_id IS NOT NULL AND collector_id IS NULL
-        AND pledge_id IS NULL AND last_month IS NULL));
+        AND pledge_id IS NULL AND last_month IS NULL)),
+  ADD CONSTRAINT donation_chanda_requests_note CHECK (
+    note IS NULL OR (kind = 'BOOK_RETURN' AND length(note) <= 300));
 
 -- ───────────────────────── A month's amount and what was paid towards it ─────────────────────────
 
@@ -557,6 +560,16 @@ BEGIN
        OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
       RAISE EXCEPTION 'DONATION_PLEDGE_FIXED: a pledge''s donor, fund and first month never change'
         USING ERRCODE = 'check_violation';
+    END IF;
+    -- Opened again, or its end moved later: only while the fund is open (DC-30), its row FOR
+    -- SHARE, so a closing waits for it or is seen by it.
+    IF OLD.last_month IS NOT NULL
+       AND (NEW.last_month IS NULL OR NEW.last_month > OLD.last_month) THEN
+      SELECT is_active INTO v_active FROM public.donation_funds WHERE id = NEW.fund_id FOR SHARE;
+      IF v_active IS NOT TRUE THEN
+        RAISE EXCEPTION 'DONATION_FUND_INACTIVE: a closed fund''s pledge is not opened again'
+          USING ERRCODE = 'check_violation';
+      END IF;
     END IF;
     IF NEW.last_month IS NOT NULL AND NEW.last_month IS DISTINCT FROM OLD.last_month THEN
       SELECT a.month INTO v_month
@@ -774,43 +787,17 @@ CREATE CONSTRAINT TRIGGER donor_pledge_allocations_sum AFTER INSERT ON donor_ple
 
 -- ───────────────────────── Paper receipt books ─────────────────────────
 
--- A book's series (DC-26): its number without the trailing number and hyphens (A-1, A-2 → A); a
--- number of digits only has none. The shared bookSeries() is the same rule.
-CREATE FUNCTION donation_book_series(p_book_no text) RETURNS text
-  LANGUAGE sql IMMUTABLE
-  SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT rtrim(regexp_replace(p_book_no, '[0-9]+$', ''), '-')
-$$;
-REVOKE ALL ON FUNCTION donation_book_series(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION donation_book_series(text) TO jantrik_app;
-
--- A new book needs an open fund (when it has one) and shares no leaf number with another book of
--- its series (under the series' advisory lock, the API's too: DC-26); its number, leaves, fund and
--- creator never change.
+-- A new book needs an open fund (when it has one); its number, leaves, fund and creator never
+-- change. Two books may share leaf numbers (DC-29: how a madrasa numbers its books is to verify,
+-- DC-12): only the number unique in the institute and each leaf once in its book are certain.
 CREATE FUNCTION donation_receipt_books_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_active boolean;
-  v_series text;
-  v_other text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    v_series := public.donation_book_series(NEW.book_no);
-    IF v_series <> '' THEN
-      PERFORM pg_advisory_xact_lock(hashtextextended(
-        'donations-book-series:' || NEW.tenant_id::text || ':' || v_series, 0));
-      SELECT b.book_no INTO v_other FROM public.donation_receipt_books b
-      WHERE b.tenant_id = NEW.tenant_id AND public.donation_book_series(b.book_no) = v_series
-        AND b.first_leaf <= NEW.last_leaf AND NEW.first_leaf <= b.last_leaf
-      LIMIT 1;
-      IF v_other IS NOT NULL THEN
-        RAISE EXCEPTION 'DONATION_BOOK_OVERLAP: book % of this series has these leaf numbers', v_other
-          USING ERRCODE = 'check_violation';
-      END IF;
-    END IF;
     IF NEW.fund_id IS NOT NULL THEN
       SELECT is_active INTO v_active FROM public.donation_funds WHERE id = NEW.fund_id FOR SHARE;
       IF v_active IS NOT TRUE THEN

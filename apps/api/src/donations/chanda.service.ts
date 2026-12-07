@@ -436,7 +436,7 @@ export class ChandaService {
   /** OWNER/ADMIN: a regular donor's monthly chanda. Idempotent per clientRequestId. */
   async createPledge(input: CreatePledgeInput): Promise<PledgeDetail> {
     const tx = this.db.tx;
-    await this.donations.lockRequest(input.clientRequestId);
+    await this.donations.lockRequest(input.clientRequestId, 'PLEDGE');
     // The donor's pledges, right after the request id (docs/donations.md → Locks).
     if (input.donorId) await this.lockDonorPledges(input.donorId);
     const previous = await tx.donorPledge.findFirst({
@@ -545,7 +545,7 @@ export class ChandaService {
    */
   async addTerm(id: string, input: TermInput): Promise<PledgeDetail> {
     const tx = this.db.tx;
-    await this.donations.lockRequest(input.clientRequestId);
+    await this.donations.lockRequest(input.clientRequestId, 'TERM');
     const amountPaisa = input.kind === 'AMOUNT' ? input.amountPaisa! : null;
     const previous = await tx.donorPledgeTerm.findFirst({
       where: { clientRequestId: input.clientRequestId },
@@ -620,7 +620,7 @@ export class ChandaService {
    */
   async endPledge(id: string, input: EndInput): Promise<PledgeDetail> {
     const tx = this.db.tx;
-    await this.donations.lockRequest(input.clientRequestId);
+    await this.donations.lockRequest(input.clientRequestId, 'CHANDA');
     const previous = await tx.donationChandaRequest.findFirst({
       where: { clientRequestId: input.clientRequestId },
     });
@@ -739,10 +739,12 @@ export class ChandaService {
         bounds,
       );
     }
+    // A closed fund's pledges stay off: nobody can collect their dues (DC-33).
     const rows = await tx.donorPledge.findMany({
       where: {
         ...(q.collectorId ? { collectorId: q.collectorId } : {}),
         ...(q.fundId ? { fundId: q.fundId } : {}),
+        fund: { isActive: true },
       },
       include: pledgeInclude,
     });
@@ -928,6 +930,7 @@ export class ChandaService {
         byMonth,
         givenPaisa: byMonth.reduce((t, v) => t + v, 0),
         pledge,
+        fundClosed: !fund.isActive,
       };
     });
     const order = new Map(funds.map((f) => [f.id, f.sortOrder]));
@@ -942,7 +945,12 @@ export class ChandaService {
       givenPaisa: rows.reduce((t, r) => t + r.givenPaisa, 0),
       askedPaisa: rows.reduce((t, r) => t + (r.pledge?.askedPaisa ?? 0), 0),
       paidPaisa: rows.reduce((t, r) => t + (r.pledge?.paidPaisa ?? 0), 0),
-      duesPaisa: rows.reduce((t, r) => t + (r.pledge?.duesPaisa ?? 0), 0),
+      // What can be collected: a closed fund's dues apart (DC-33).
+      duesPaisa: rows.reduce((t, r) => t + (r.fundClosed ? 0 : (r.pledge?.duesPaisa ?? 0)), 0),
+      closedDuesPaisa: rows.reduce(
+        (t, r) => t + (r.fundClosed ? (r.pledge?.duesPaisa ?? 0) : 0),
+        0,
+      ),
     };
     return {
       from: q.from,
@@ -967,6 +975,28 @@ export class ChandaService {
     ];
     const pledgeCells = (p: { askedPaisa: number; paidPaisa: number; duesPaisa: number } | null) =>
       p ? [taka(p.askedPaisa), taka(p.paidPaisa), taka(p.duesPaisa)] : ['', '', ''];
+    // A closed fund's row says so: its dues cannot be collected (DC-33).
+    const fundCell = (row: DonorReportRow) => {
+      const name = bn ? row.fund.nameBn : (row.fund.nameEn ?? row.fund.nameBn);
+      return row.fundClosed ? `${name} (${bn ? 'তহবিল বন্ধ' : 'fund closed'})` : name;
+    };
+    const closedLine =
+      r.totals.closedDuesPaisa > 0
+        ? [
+            [
+              bn
+                ? 'বন্ধ তহবিলের বকেয়া (আদায়যোগ্য নয়)'
+                : 'Dues of closed funds (not collectable)',
+              '',
+              '',
+              ...r.months.map(() => ''),
+              '',
+              '',
+              '',
+              taka(r.totals.closedDuesPaisa),
+            ],
+          ]
+        : [];
     return {
       filename: `donors-${r.from}-${r.to}.csv`,
       csv: toCsv([
@@ -975,7 +1005,7 @@ export class ChandaService {
         ...r.rows.map((row) => [
           row.donor.name,
           row.donor.phone ?? '',
-          bn ? row.fund.nameBn : (row.fund.nameEn ?? row.fund.nameBn),
+          fundCell(row),
           ...row.byMonth.map(taka),
           taka(row.givenPaisa),
           ...pledgeCells(row.pledge),
@@ -988,6 +1018,7 @@ export class ChandaService {
           taka(r.totals.givenPaisa),
           ...pledgeCells(r.totals),
         ],
+        ...closedLine,
       ]),
     };
   }

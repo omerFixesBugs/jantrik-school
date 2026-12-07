@@ -2,11 +2,11 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatCount, formatDate, formatTaka, type ReceiptBookDetail } from '@jantrik/shared';
-import { ArrowLeftIcon, PrinterIcon } from 'lucide-react';
+import { ArrowLeftIcon, PrinterIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useRef, useState, type FormEvent } from 'react';
+import { Fragment, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import {
   BookStatePill,
@@ -144,6 +144,34 @@ function Book() {
             </span>
           </p>
         </section>
+
+        {b.overlaps.length > 0 && (
+          // Books may share leaf numbers (DC-29): a warning, never a refusal.
+          <div
+            role="status"
+            data-testid="book-overlaps"
+            className="border-warning/40 bg-warning-soft rounded-card flex items-start gap-3 border px-4 py-3 print:hidden"
+          >
+            <TriangleAlertIcon aria-hidden className="text-warning mt-0.5 size-5 shrink-0" />
+            <p className="text-sm">
+              {t.rich('overlaps', {
+                count: b.overlaps.length,
+                books: () =>
+                  b.overlaps.map((o, i) => (
+                    <Fragment key={o.id}>
+                      {i > 0 && ', '}
+                      <Link
+                        href={`/donations/books/${o.id}`}
+                        className="font-mono font-medium underline underline-offset-2"
+                      >
+                        {o.bookNo} ({o.firstLeaf}–{o.lastLeaf})
+                      </Link>
+                    </Fragment>
+                  )),
+              })}
+            </p>
+          </div>
+        )}
 
         {manages && (
           <div className="print:hidden">

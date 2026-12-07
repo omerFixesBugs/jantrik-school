@@ -208,9 +208,12 @@ One entry per item, added when the item is done.
   on #84; merge order #78 → #80 → #81 → #82 → #84 → #88). Review round 1: the must-fix (the month's
   list bounded, 24 back to 12 ahead, its dues never counting months not due) and the four
   should-fix and the nits applied (DC-21 to DC-28 recorded; a new table of request records).
-- **Waits for the owner:** decisions DC-1 to DC-28
-  ([decisions-pending.md](../decisions-pending.md)), above all the receipt book's layout and its
-  series (DC-12, DC-26), a long-ended pledge never opened again (DC-22),
+  Review round 2 (no must-fix): books may share leaf numbers, an overlap only a warning (DC-29,
+  replacing DC-26); a closed fund's dues off the month's list and apart elsewhere (DC-33); the
+  nits applied (DC-30 to DC-32).
+- **Waits for the owner:** decisions DC-1 to DC-33
+  ([decisions-pending.md](../decisions-pending.md)), above all the receipt book's layout and
+  whether books share one numbering (DC-12, DC-29), a long-ended pledge never opened again (DC-22),
   a voided donation's leaf staying used (DC-14), the 12-month advance cap (DC-9) and whether field
   collectors should sign in (DC-20, an open question). No demo data was added: a local reseed is
   not needed. Not in item 6: sponsors of orphan or poor students, donor SMS.

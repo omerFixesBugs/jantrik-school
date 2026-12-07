@@ -10,6 +10,7 @@ import {
   formatDate,
   formatMonth,
   formatTaka,
+  continuationFirstMonth,
   lastAmount,
   monthRange,
   termMonthBounds,
@@ -144,6 +145,11 @@ function Summary({ pledge: p }: { pledge: PledgeDetail }) {
           <span className="flex flex-wrap items-center gap-2 text-sm">
             {fundName(p.fund)}
             {p.fund.restricted && <RestrictedBadge />}
+            {!p.fund.isActive && (
+              <span className="text-muted-foreground" data-testid="pledge-fund-closed">
+                ({t('fundClosed')})
+              </span>
+            )}
           </span>
         </div>
         <PledgeStatusPill status={p.status} />
@@ -211,6 +217,16 @@ function Collect({ pledge: p }: { pledge: PledgeDetail }) {
   });
   const taka = (paisa: number) => formatTaka(paisa, locale);
 
+  // A closed fund takes no payment (DC-33): its dues stay for the record only.
+  if (!p.fund.isActive) {
+    return (
+      <SectionCard id="pledge-collect" title={t('collect')}>
+        <p className="text-muted-foreground" data-testid="pledge-fund-closed-collect">
+          {t('fundClosedCollect')}
+        </p>
+      </SectionCard>
+    );
+  }
   if (p.maxPaymentPaisa <= 0) {
     return (
       <SectionCard id="pledge-collect" title={t('collect')}>
@@ -756,8 +772,15 @@ function Manage({ pledge: p }: { pledge: PledgeDetail }) {
         {p.lastMonth && reopenPast && (
           <p className="text-muted-foreground text-sm" data-testid="pledge-reopen-past">
             {t('reopenPast', { month: formatMonth(p.lastMonth, locale) })}{' '}
-            <Link href="/donations/chanda/new" className="text-primary underline">
-              {t('newPledgeInstead')}
+            {/* DC-31: a mistaken end is mended by a new pledge, filled from this one. */}
+            <Link
+              href={`/donations/chanda/new?after=${p.id}`}
+              className="text-primary underline"
+              data-testid="pledge-continue"
+            >
+              {t('newPledgeInstead', {
+                month: formatMonth(continuationFirstMonth(p.lastMonth, p.currentMonth), locale),
+              })}
             </Link>
           </p>
         )}

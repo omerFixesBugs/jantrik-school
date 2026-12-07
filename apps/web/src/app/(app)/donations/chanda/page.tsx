@@ -385,13 +385,17 @@ function PledgeList({ collectorId, fundId }: { collectorId: string; fundId: stri
           </div>
           <p className="text-muted-foreground text-sm">
             {fundName(p.fund)}
+            {!p.fund.isActive && <> ({t('fundClosed')})</>}
             {p.collector && <> · {collectorName(p.collector)}</>}
             {' · '}
             {p.amountPaisa === null ? t('paused') : t('perMonth', { amount: taka(p.amountPaisa) })}
           </p>
           {p.dues.duesPaisa > 0 && (
-            <p className="text-sm font-medium">
-              {t('dues', {
+            // A closed fund's dues cannot be collected (DC-33): shown, not as something to collect.
+            <p
+              className={p.fund.isActive ? 'text-sm font-medium' : 'text-muted-foreground text-sm'}
+            >
+              {t(p.fund.isActive ? 'dues' : 'closedDues', {
                 amount: taka(p.dues.duesPaisa),
                 months: formatCount(p.dues.monthsBehind, locale),
               })}

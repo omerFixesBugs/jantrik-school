@@ -77,8 +77,7 @@
     "BOOK_FUND": "This book is for another fund.",
     "CHANDA_MONTH_RANGE": "Choose a month from {min} to {max}.",
     "PLEDGE_REOPEN_PAST": "This pledge ended with {lastMonth}, before last month: opening it again would make the months since then due. Start a new pledge from this month instead.",
-    "FUND_HAS_PLEDGES": "This fund still has {count} live monthly pledges. End them first, then close the fund.",
-    "BOOK_OVERLAP": "Book {book} of this series already has these leaf numbers."
+    "FUND_HAS_PLEDGES": "This fund still has {count} live monthly pledges. End them first, then close the fund."
   },
   "overview": {
     "title": "Donation funds",
@@ -240,7 +239,8 @@
     "created": "Donor added.",
     "chandaDues": "Chanda due: {amount}",
     "chandaRegular": "Regular donor",
-    "report": "Donor report"
+    "report": "Donor report",
+    "chandaClosedDues": "fund closed, not collectable: {amount}"
   },
   "closing": {
     "title": "Donations closing",
@@ -294,7 +294,9 @@
       "PAUSED": "Paused",
       "ENDED": "Ended",
       "NOT_STARTED": "Not started"
-    }
+    },
+    "fundClosed": "fund closed",
+    "closedDues": "Due {amount} ({months} months): not collectable, the fund is closed"
   },
   "pledgeNew": {
     "chooseDonor": "Choose a donor, or add a new one.",
@@ -312,7 +314,8 @@
     "collectorHint": "Who collects it from the donor. Add collectors in donations setup.",
     "noCollector": "No collector",
     "openExisting": "Open their chanda",
-    "submit": "Save the regular donor"
+    "submit": "Save the regular donor",
+    "continues": "Continues {name}'s chanda, which ended with {last}: the same fund, amount and collector, from the month after (a year back at most). The months from then on will be due. Change anything before saving."
   },
   "pledge": {
     "report": "Donor report",
@@ -383,7 +386,9 @@
     "termAmount": "From {month}: {amount} a month",
     "bookReturnedOption": "{book} (leaves {first}–{last}), returned: a leaf written before",
     "reopenPast": "It ended with {month}, before last month: opening it again would make the months since then due.",
-    "newPledgeInstead": "Start a new pledge from this month"
+    "newPledgeInstead": "Start a new pledge from {month}",
+    "fundClosed": "fund closed",
+    "fundClosedCollect": "Its fund is closed: no chanda is collected into it, and its dues are not on the month’s list. Open the fund again in donations setup to collect them."
   },
   "batch": {
     "title": "Receipts",
@@ -473,7 +478,8 @@
     "reason": "Reason",
     "reasonHint": "At least 3 letters.",
     "cancelLeaf": "Cancel the leaf",
-    "leafCancelledDone": "Leaf {leaf} is cancelled."
+    "leafCancelledDone": "Leaf {leaf} is cancelled.",
+    "overlaps": "{count, plural, one {These leaves overlap book <books></books>.} other {These leaves overlap books <books></books>.}} If your books share one numbering, check this."
   },
   "report": {
     "title": "Donor report",
@@ -497,7 +503,10 @@
     "note": "Given: live donations by the month received. Asked, paid and due: the pledge's months in the period, up to this month.",
     "signAccountant": "Accountant",
     "signHead": "Muhtamim / head",
-    "signCommittee": "Committee"
+    "signCommittee": "Committee",
+    "fundClosed": "fund closed",
+    "closedDues": "Dues of closed funds (not collectable, not in the total above)",
+    "closedDuesLine": "Dues of closed funds, not collectable: {amount}"
   },
   "collectors": {
     "title": "Chanda collectors",

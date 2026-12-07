@@ -199,7 +199,10 @@ function Report() {
                       {taka(r.givenPaisa)}
                     </span>
                   </div>
-                  <p className="text-muted-foreground text-sm">{fundName(r.fund)}</p>
+                  <p className="text-muted-foreground text-sm">
+                    {fundName(r.fund)}
+                    {r.fundClosed && <FundClosedTag />}
+                  </p>
                   {r.pledge && (
                     <p className="text-sm tabular-nums" data-testid="report-card-pledge">
                       {t('pledgeLine', {
@@ -242,7 +245,10 @@ function Report() {
                           </span>
                         )}
                       </td>
-                      <td className={TD}>{fundName(r.fund)}</td>
+                      <td className={TD}>
+                        {fundName(r.fund)}
+                        {r.fundClosed && <FundClosedTag />}
+                      </td>
                       {r.byMonth.map((paisa, i) => (
                         <MoneyCell key={report.data.months[i]} paisa={paisa} blankZero />
                       ))}
@@ -272,14 +278,43 @@ function Report() {
                     <MoneyCell paisa={report.data.totals.paidPaisa} />
                     <MoneyCell paisa={report.data.totals.duesPaisa} />
                   </tr>
+                  {report.data.totals.closedDuesPaisa > 0 && (
+                    <tr
+                      className="text-muted-foreground font-normal"
+                      data-testid="report-closed-dues"
+                    >
+                      <td className={TD} colSpan={report.data.months.length + 5}>
+                        {t('closedDues')}
+                      </td>
+                      <MoneyCell paisa={report.data.totals.closedDuesPaisa} />
+                    </tr>
+                  )}
                 </tfoot>
               </table>
             </div>
+            {report.data.totals.closedDuesPaisa > 0 && (
+              <p className="text-sm sm:hidden print:hidden" data-testid="report-closed-dues-line">
+                {t('closedDuesLine', { amount: taka(report.data.totals.closedDuesPaisa) })}
+              </p>
+            )}
             <p className="text-muted-foreground text-sm">{t('note')}</p>
             <Signatures roles={[t('signAccountant'), t('signHead'), t('signCommittee')]} />
           </div>
         </>
       )}
     </div>
+  );
+}
+
+/** A closed fund's row (DC-33): its dues cannot be collected, and are not in the total. */
+function FundClosedTag() {
+  const t = useTranslations('donations.report');
+  return (
+    <span
+      className="bg-muted text-muted-foreground ms-1.5 inline-block rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap"
+      data-testid="report-fund-closed"
+    >
+      {t('fundClosed')}
+    </span>
   );
 }

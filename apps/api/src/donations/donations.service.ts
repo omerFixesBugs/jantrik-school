@@ -61,6 +61,10 @@ export const fundRef = (f: FundRow): DonationFundRef => ({
   isActive: f.isActive,
 });
 
+/** The kinds of request that keep a request id, each in its own table (DC-32). */
+export type DonationRequestKind =
+  'DONATION' | 'DISBURSEMENT' | 'TRANSFER' | 'PLEDGE' | 'TERM' | 'CHANDA';
+
 /** The same request id with another request, or from another person (review round 1). */
 const mismatch = () =>
   apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
@@ -113,11 +117,37 @@ export class DonationsService {
     return this.context.requirePrincipal().userId;
   }
 
-  /** One writer per request id: a retry in flight waits for the first, then finds its row. */
-  async lockRequest(clientRequestId: string): Promise<void> {
+  /**
+   * One writer per request id: a retry in flight waits for the first, then finds its row. An id
+   * already kept by another kind of request (a donation, a payment out, a transfer, a pledge, a
+   * pledge's change, a chanda request: an end, an issue or a return) is 422 IDEMPOTENCY_MISMATCH
+   * (DC-32): each kind then looks for its own. A pledge's first version keeps the pledge's id.
+   */
+  async lockRequest(clientRequestId: string, own: DonationRequestKind): Promise<void> {
     await this.db.tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtextextended(
         'donations-req:' || (SELECT app_current_tenant_id())::text || ':' || ${clientRequestId}, 0))`;
+    const id = clientRequestId;
+    const [row] = await this.db.tx.$queryRaw<{ kinds: (DonationRequestKind | null)[] }[]>`
+      SELECT ARRAY[
+        CASE WHEN EXISTS (SELECT 1 FROM public.donations WHERE client_request_id = ${id}::uuid)
+          THEN 'DONATION' END,
+        CASE WHEN EXISTS (SELECT 1 FROM public.fund_disbursements WHERE client_request_id = ${id}::uuid)
+          THEN 'DISBURSEMENT' END,
+        CASE WHEN EXISTS (SELECT 1 FROM public.fund_transfers WHERE client_request_id = ${id}::uuid)
+          THEN 'TRANSFER' END,
+        CASE WHEN EXISTS (SELECT 1 FROM public.donor_pledges WHERE client_request_id = ${id}::uuid)
+          THEN 'PLEDGE' END,
+        CASE WHEN EXISTS (SELECT 1 FROM public.donor_pledge_terms WHERE client_request_id = ${id}::uuid)
+          THEN 'TERM' END,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM public.donation_chanda_requests WHERE client_request_id = ${id}::uuid)
+          THEN 'CHANDA' END
+      ]::text[] AS kinds`;
+    const others = (row?.kinds ?? []).filter(
+      (k) => k !== null && k !== own && !(own === 'PLEDGE' && k === 'TERM'),
+    );
+    if (others.length > 0) throw mismatch();
   }
 
   /**
@@ -365,7 +395,7 @@ export class DonationsService {
         count: byDonor.get(r.id)?._count._all ?? 0,
         totalPaisa: byDonor.get(r.id)?._sum.amountPaisa ?? 0,
       },
-      chanda: chanda.get(r.id) ?? { pledges: 0, duesPaisa: 0 },
+      chanda: chanda.get(r.id) ?? { pledges: 0, duesPaisa: 0, closedDuesPaisa: 0 },
     }));
   }
 
@@ -499,7 +529,7 @@ export class DonationsService {
 
   async record(input: DonationInput): Promise<DonationReceipt> {
     const tx = this.db.tx;
-    await this.lockRequest(input.clientRequestId);
+    await this.lockRequest(input.clientRequestId, 'DONATION');
     // A retry of a request that already succeeded gets the same receipt (checked under the lock).
     const previous = await tx.donation.findFirst({
       where: { clientRequestId: input.clientRequestId },
@@ -743,7 +773,7 @@ export class DonationsService {
 
   async disburse(input: DisbursementInput): Promise<FundDisbursementView> {
     const tx = this.db.tx;
-    await this.lockRequest(input.clientRequestId);
+    await this.lockRequest(input.clientRequestId, 'DISBURSEMENT');
     const previous = await tx.fundDisbursement.findFirst({
       where: { clientRequestId: input.clientRequestId },
     });
@@ -859,7 +889,7 @@ export class DonationsService {
   /** OWNER/ADMIN: never out of a restricted fund (review focus 1), never below zero. */
   async transfer(input: TransferInput): Promise<FundTransferView> {
     const tx = this.db.tx;
-    await this.lockRequest(input.clientRequestId);
+    await this.lockRequest(input.clientRequestId, 'TRANSFER');
     const previous = await tx.fundTransfer.findFirst({
       where: { clientRequestId: input.clientRequestId },
     });

@@ -131,11 +131,24 @@ function DonorRow({
               total: formatTaka(donor.donations.totalPaisa, locale),
             })}
           </span>
-          {(donor.chanda.pledges > 0 || donor.chanda.duesPaisa > 0) && (
+          {(donor.chanda.pledges > 0 ||
+            donor.chanda.duesPaisa > 0 ||
+            donor.chanda.closedDuesPaisa > 0) && (
             <span className="text-sm" data-testid="donor-chanda">
               {donor.chanda.duesPaisa > 0
                 ? t('chandaDues', { amount: formatTaka(donor.chanda.duesPaisa, locale) })
-                : t('chandaRegular')}{' '}
+                : donor.chanda.pledges > 0
+                  ? t('chandaRegular')
+                  : null}
+              {donor.chanda.closedDuesPaisa > 0 && (
+                // A closed fund's dues: nobody can collect them (DC-33).
+                <span className="text-muted-foreground" data-testid="donor-chanda-closed">
+                  {donor.chanda.duesPaisa > 0 || donor.chanda.pledges > 0 ? ' · ' : ''}
+                  {t('chandaClosedDues', {
+                    amount: formatTaka(donor.chanda.closedDuesPaisa, locale),
+                  })}
+                </span>
+              )}{' '}
               ·{' '}
               <Link href={`/donations/report?donor=${donor.id}`} className="text-link">
                 {t('report')}

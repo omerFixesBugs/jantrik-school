@@ -177,7 +177,7 @@ them; nothing else writes these tables):
 
 Regular donors (মাসিক চাঁদা): a **pledge** per donor and fund, an amount a month from a first
 month, optionally a last month and a collector (build plan: [plans/donor-chanda.md](plans/donor-chanda.md),
-decisions DC-1 to DC-28 in [decisions-pending.md](decisions-pending.md) → "Build program item 6").
+decisions DC-1 to DC-33 in [decisions-pending.md](decisions-pending.md) → "Build program item 6").
 Rules shared by the API, the web app and the tests: [`chanda.ts`](../packages/shared/src/chanda.ts);
 shapes: [`chanda-api.ts`](../packages/shared/src/chanda-api.ts). Same module, no new role: OWNER
 and ADMIN add collectors and pledges and change them; an ACCOUNTANT collects chanda and sees and
@@ -195,7 +195,9 @@ prints the lists and the report (DC-1).
   month (never before a month already paid; at most the month before the first: a mistake), or
   `null` to open it again. An end moved later, or removed, never makes a past month ask: only
   while the old last month is last month or later (DC-22, else 422 `PLEDGE_REOPEN_PAST`: a new
-  pledge starts from now), and only in an open fund. An end keeps its request id's record (DC-23).
+  pledge starts from now), and only in an open fund (the database refuses it too: DC-30). An end
+  set to the wrong past month is mended by a new pledge from the month after it (DC-31: the
+  pledge's page fills the form). An end keeps its request id's record (DC-23).
 - **What a month asks** is one SQL definition, `donor_pledge_month_amount(pledge, month)`: the
   latest version whose `from_month` is not after the month; 0 when paused, before the first month
   or after the last. `chanda.ts` mirrors it for the screens.
@@ -215,7 +217,8 @@ prints the lists and the report (DC-1).
   amount, paid, earlier dues and what to collect; A4 with the institute's name, a blank
   "collected" column and signature lines; CSV in bn or en. The month is 24 back to 12 ahead of the
   current one (422 `CHANDA_MONTH_RANGE`, DC-21); earlier dues never count a month after the
-  current one, and are summed per version, never month by month.
+  current one, and are summed per version, never month by month. A closed fund's pledges are not
+  on it, nor in its totals: nobody can pay them (DC-33).
 - **Receipts printed together** (`GET /donations/receipts/batch`, DC-16): recorded receipts only,
   chosen ones by id or a day's (optionally of who recorded them, or of a field collector), at most
   200, in receipt order (`total` says how many matched); the web page prints them on A5 (one a
@@ -227,6 +230,15 @@ prints the lists and the report (DC-1).
   DC-17): at most 12 months; per donor and fund, live donations by the month received, and for a
   pledge what its months in the period (up to the current month) asked, what was paid and the
   dues. Accountants see phones masked, no addresses or notes, on paper and in CSVs too (DC-18).
+  A closed fund's rows are marked "fund closed" and their dues are apart from the collectable
+  total (`closedDuesPaisa`), as on the donors list (DC-33).
+- **Closing a fund** (DC-27): only once each pledge of it has ended. **A fund whose pledges have
+  paid the current month cannot close until next month**: an end is never before a paid month
+  (DC-8), so such a pledge is live until the month has passed; to close sooner, void the payment
+  for the month (or ahead) first, then end the pledge.
+- **One request id, one request** (DC-32): an id already used by another kind of request
+  (a donation, a payment out, a transfer, a pledge, a change, an end, an issue or a return) is 422
+  `IDEMPOTENCY_MISMATCH`.
 
 **What the database refuses itself** (migration `20261207400000_donor_chanda`, raw SQL and
 `jantrik_app` alike): a month paid beyond what it asks (`DONATION_CHANDA_OVERPAID`; the
@@ -239,7 +251,8 @@ version out of sequence, before the first month or after the last, or leaving a 
 (`DONATION_PLEDGE_MONTH_PAID`); a pledge without its first version at commit; a last month before a
 paid month; any change of a pledge's donor, fund, first month or creator, of a version, or of an
 allocation; a new pledge into a closed fund; an inactive collector given a pledge or a book; a
-month more than 12 months after the donation's month (`DONATION_CHANDA_AHEAD`, DC-24). The
+month more than 12 months after the donation's month (`DONATION_CHANDA_AHEAD`, DC-24); a
+pledge opened again, or its end moved later, in a closed fund (`DONATION_FUND_INACTIVE`, DC-30). The
 database also records each month's collector (the pledge's, whatever is sent: DC-25). Rules that
 need the institute's current month are the API's alone (DC-24): a change never from a past month
 (DC-7), a first month within a year (DC-6), the re-open rule (DC-22), the month's list bounds
@@ -255,13 +268,14 @@ madrasa's receipt book)**.
 
 - **A book** (`POST /donations/books`, managers): its number (A–Z, digits, hyphens; Bangla digits
   accepted), its leaves, optionally a fund (then only that fund's donations). Range and fund never
-  change; the number is unique in the institute (409 `BOOK_NO_TAKEN`). Books of one series (the
-  number without its trailing number and hyphens: A-1 and A-2 are series A) never share a leaf
-  number (409 `BOOK_OVERLAP`, DC-26).
+  change; the number is unique in the institute (409 `BOOK_NO_TAKEN`). Books may share leaf
+  numbers (DC-29): a book whose leaves overlap another's lists them (`overlaps`) when it is made
+  and on its page, as a warning ("if your books share one numbering, check this"); nothing is
+  refused until a real madrasa's book layout is verified (DC-12).
 - **Issued and returned** (`POST …/:id/issue`, `…/return`, managers, DC-13): with one active
   collector at a time (409 `BOOK_ISSUED`), returned once, issued again afterwards; every issue
-  stays in its history. Each names a request id whose record is kept (DC-23): a late retry is
-  answered and never applied again. The web's leaf picker offers returned books too, marked, for a
+  stays in its history. Each names a request id whose record is kept (DC-23; a return's note
+  too, DC-32): a late retry is answered and never applied again. The web's leaf picker offers returned books too, marked, for a
   leaf written before the return (DC-13).
 - **A leaf is recorded once** (DC-14): used by one donation (`paperLeaf` on the donation, after the
   book was issued at least once; the leaf in range, `LEAF_RANGE`; of the book's fund, `BOOK_FUND`;
@@ -276,8 +290,9 @@ The database refuses the same itself: the unique `(tenant_id, book_id, leaf_no)`
 range (`DONATION_LEAF_RANGE`), of a book never issued (`DONATION_BOOK_NOT_ISSUED`), of another
 fund (`DONATION_BOOK_FUND`), of a void donation or outside its transaction, a paper date after the
 donation's day or more than 365 days before it (`DONATION_LEAF_DATE`, DC-24), any change of a
-leaf, a second open issue, an issue reopened (`DONATION_BOOK_RETURNED`) or before the last return,
-a book overlapping another of its series (`DONATION_BOOK_OVERLAP`). It records each leaf's
+leaf, a second open issue, an issue reopened (`DONATION_BOOK_RETURNED`) or before the last return. It
+keeps only what is certain about books (DC-29): a book number once in the institute, a leaf once in
+its book. It records each leaf's
 collector (DC-25), and each end's, issue's and return's request (`donation_chanda_requests`,
 checked against the state it left).
 
@@ -304,10 +319,9 @@ checked against the state it left).
 Item 6's other advisory locks, taken right after the request id's: `donations-collector:<tenant>`
 (adding a collector), `donations-pledges:<tenant>:<donorId>` (a pledge made with an existing
 donor, and every end or re-open: one live pledge per donor and fund) and
-`donations-book-series:<tenant>:<series>` (adding a book; `donations-book:<tenant>:<bookNo>` for a
-number of digits only; the book trigger takes the series lock too). A pledge made, ended or opened
-again then takes its fund's row FOR SHARE (step 3), so a fund's closing waits for it or is seen by
-it (DC-27). A void takes no pledge or book lock: it only lowers what a month holds.
+`donations-book:<tenant>:<bookNo>` (adding a book). A pledge made, ended or opened again then takes
+its fund's row FOR SHARE (step 3), so a fund's closing waits for it or is seen by it (DC-27); the
+pledge trigger takes it FOR SHARE too when an end moves later or is removed (DC-30). A void takes no pledge or book lock: it only lowers what a month holds.
 
 ## Reports
 

@@ -5457,6 +5457,8 @@ model DonationChandaRequest {
   bookId          String?                   @map("book_id") @db.Uuid
   /// BOOK_ISSUE: the collector it went to.
   collectorId     String?                   @map("collector_id") @db.Uuid
+  /// BOOK_RETURN: the note sent with it (a retry compares it).
+  note            String?
   createdById     String                    @map("created_by_id") @db.Uuid
   createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)

@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
-  bookSeries,
   dateFromDb,
   dateToDb,
   donationReceiptNumber,
@@ -187,27 +186,28 @@ export class ReceiptBooksService {
         leaves.map((l) => l.leafNo),
       ),
       money,
+      overlaps: await tx.donationReceiptBook.findMany({
+        where: {
+          id: { not: row.id },
+          firstLeaf: { lte: row.lastLeaf },
+          lastLeaf: { gte: row.firstLeaf },
+        },
+        select: { id: true, bookNo: true, firstLeaf: true, lastLeaf: true },
+        orderBy: [{ bookNo: 'asc' }],
+      }),
     };
   }
 
   /**
    * OWNER/ADMIN: a printed book (DC-12). The same number again with the same leaves and fund is
-   * the same book (a retry is safe); with others, 409 BOOK_NO_TAKEN. Books of one series (A-1,
-   * A-2: bookSeries) never share a leaf number (DC-26: 409 BOOK_OVERLAP), under the series' lock
-   * (the trigger takes the same); a number of digits only has no series.
+   * the same book (a retry is safe); with others, 409 BOOK_NO_TAKEN. Books may share leaf numbers
+   * (DC-29): the answer lists the others (`overlaps`), a warning only.
    */
   async createBook(input: BookInput): Promise<ReceiptBookDetail> {
     const tx = this.db.tx;
-    const series = bookSeries(input.bookNo);
-    if (series) {
-      await tx.$executeRaw`
-        SELECT pg_advisory_xact_lock(hashtextextended(
-          'donations-book-series:' || (SELECT app_current_tenant_id())::text || ':' || ${series}, 0))`;
-    } else {
-      await tx.$executeRaw`
-        SELECT pg_advisory_xact_lock(hashtextextended(
-          'donations-book:' || (SELECT app_current_tenant_id())::text || ':' || ${input.bookNo}, 0))`;
-    }
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(
+        'donations-book:' || (SELECT app_current_tenant_id())::text || ':' || ${input.bookNo}, 0))`;
     const fundId = input.fundId ?? null;
     const existing = await tx.donationReceiptBook.findFirst({ where: { bookNo: input.bookNo } });
     if (existing) {
@@ -217,19 +217,6 @@ export class ReceiptBooksService {
         existing.fundId === fundId;
       if (!same) throw apiError(409, 'BOOK_NO_TAKEN', 'Another book has this number');
       return this.book(existing.id);
-    }
-    if (series) {
-      const sharing = await tx.donationReceiptBook.findMany({
-        where: { firstLeaf: { lte: input.lastLeaf }, lastLeaf: { gte: input.firstLeaf } },
-        select: { bookNo: true },
-        orderBy: [{ bookNo: 'asc' }],
-      });
-      const other = sharing.find((b) => bookSeries(b.bookNo) === series);
-      if (other) {
-        throw apiError(409, 'BOOK_OVERLAP', 'Another book of this series has these leaf numbers', {
-          bookNo: other.bookNo,
-        });
-      }
     }
     if (fundId) {
       const [fund] = await tx.$queryRaw<{ active: boolean }[]>`
@@ -284,6 +271,7 @@ export class ReceiptBooksService {
     kind: 'BOOK_ISSUE' | 'BOOK_RETURN',
     bookId: string,
     collectorId: string | null,
+    note: string | null = null,
   ): Promise<void> {
     await this.db.tx.donationChandaRequest.create({
       data: {
@@ -292,6 +280,7 @@ export class ReceiptBooksService {
         kind,
         bookId,
         collectorId,
+        note,
         createdById: this.me(),
       },
     });
@@ -303,7 +292,7 @@ export class ReceiptBooksService {
    */
   async issue(id: string, input: IssueInput): Promise<ReceiptBookDetail> {
     const tx = this.db.tx;
-    await this.donations.lockRequest(input.clientRequestId);
+    await this.donations.lockRequest(input.clientRequestId, 'CHANDA');
     const previous = await this.previous(input.clientRequestId);
     if (previous) {
       const same =
@@ -362,12 +351,13 @@ export class ReceiptBooksService {
    */
   async giveBack(id: string, input: ReturnInput): Promise<ReceiptBookDetail> {
     const tx = this.db.tx;
-    await this.donations.lockRequest(input.clientRequestId);
+    await this.donations.lockRequest(input.clientRequestId, 'CHANDA');
     const previous = await this.previous(input.clientRequestId);
     if (previous) {
       const same =
         previous.kind === 'BOOK_RETURN' &&
         previous.bookId === id &&
+        previous.note === (input.note ?? null) &&
         previous.createdById === this.me();
       if (!same) throw mismatch();
       return this.book(id);
@@ -377,7 +367,7 @@ export class ReceiptBooksService {
       if (issues.length === 0) {
         throw apiError(409, 'BOOK_NOT_ISSUED', 'This book was never issued to a collector');
       }
-      await this.keep(input.clientRequestId, 'BOOK_RETURN', id, null);
+      await this.keep(input.clientRequestId, 'BOOK_RETURN', id, null, input.note ?? null);
       return this.book(id);
     }
     const { today } = await this.donations.today();
@@ -396,7 +386,7 @@ export class ReceiptBooksService {
       oldValues: { issued: { issueId: open.id, collectorId: open.collectorId } },
       newValues: { returned: { issueId: open.id, returnedOn: today, note: input.note ?? null } },
     });
-    await this.keep(input.clientRequestId, 'BOOK_RETURN', id, null);
+    await this.keep(input.clientRequestId, 'BOOK_RETURN', id, null, input.note ?? null);
     return this.book(id);
   }
 

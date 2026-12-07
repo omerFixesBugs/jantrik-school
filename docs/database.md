@@ -1159,7 +1159,8 @@ policy or grant changes. Months are `date` columns holding the 1st (CHECK `extra
   (nullable; CHECK at least the month before the first), note, `client_request_id`. UPDATE
   (collector_id, last_month, note, updated_at). Trigger `donor_pledges_guard` (a new pledge needs
   an open fund, its row FOR SHARE; donor, fund, first month and creator fixed; the last month
-  never before a month live donations paid for; a collector given to it active); deferred
+  never before a month live donations paid for; a last month moved later or removed only in an
+  open fund, its row FOR SHARE, DC-30; a collector given to it active); deferred
   constraint trigger `donor_pledges_has_term` (version 1 at commit).
 - **`donor_pledge_terms`**: pledge, `version` (1, 2, …), `from_month`, `amount_paisa` (NULL:
   paused), `client_request_id`. SELECT, INSERT only. Trigger `donor_pledge_terms_guard` (writes
@@ -1176,9 +1177,8 @@ policy or grant changes. Months are `date` columns holding the 1st (CHECK `extra
 - **`donation_receipt_books`**: `book_no` (unique per tenant, CHECK `^[A-Z0-9][A-Z0-9-]{0,19}$`),
   `first_leaf`, `last_leaf` (at most 1 000 leaves), `fund_id` (nullable), note. UPDATE
   (updated_at) only, the row lock. Trigger `donation_receipt_books_guard`: range, fund and number
-  fixed; a new book shares no leaf number with another of its series
-  (`donation_book_series(book_no)`, under the series' advisory lock: `DONATION_BOOK_OVERLAP`,
-  DC-26).
+  fixed. Books may share leaf numbers (DC-29: the layout is unverified, DC-12); a leaf is unique
+  within its book (`donation_book_leaves`).
 - **`donation_book_issues`**: book, collector, `issued_on`, `issued_by_id`, `returned_on`,
   `returned_by_id`, `return_note`; one open issue per book (partial unique index). UPDATE
   (returned_on, returned_by_id, return_note, updated_at). Trigger `donation_book_issues_guard`
@@ -1193,8 +1193,9 @@ policy or grant changes. Months are `date` columns holding the 1st (CHECK `extra
   `DONATION_LEAF_DATE`, DC-24; never updated).
 - **`donation_chanda_requests`** (DC-23): a request id's record of an end or re-open
   (`PLEDGE_END`: the pledge and the last month it left), an issue (`BOOK_ISSUE`: the book and its
-  holder) or a return (`BOOK_RETURN`: the book), unique per `client_request_id`; CHECK on each
-  kind's columns. SELECT, INSERT only. Trigger `donation_chanda_requests_guard` (writes the
+  holder) or a return (`BOOK_RETURN`: the book, and `note`, the note sent with it, compared on a
+  retry: DC-32), unique per `client_request_id`; CHECK on each kind's columns. A request id is one
+  request across the donations tables: the API looks in all six under its lock (DC-32). SELECT, INSERT only. Trigger `donation_chanda_requests_guard` (writes the
   pledge's or book's row; the record names the state the request left: `DONATION_REQUEST_STATE`;
   never updated).
 - **What only the API checks** (it needs the institute's current month, which the database never
@@ -1206,8 +1207,7 @@ policy or grant changes. Months are `date` columns holding the 1st (CHECK `extra
 - **Functions** (SQL, STABLE, invoker; `jantrik_app` may run them, RLS applies):
   `donor_pledge_month_amount(uuid, date)` (what a month asks: the latest version from that month
   on; 0 when paused or outside first … last) and `donor_pledge_month_paid(uuid, date)` (live
-  donations only); `donation_collector_require_active(uuid)`; `donation_book_series(text)`
-  (IMMUTABLE; the shared `bookSeries` is the same rule).
+  donations only); `donation_collector_require_active(uuid)`.
 - Tests: `packages/db/test/chanda-rls.test.ts` (two institutes, grants, fixed columns for the app
   and the owner role, every trigger; two payments of one pledge at once, a change against a payment,
   a leaf used twice at once, a void freeing its months, the recorded collectors, the series

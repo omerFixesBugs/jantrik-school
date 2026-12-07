@@ -89,6 +89,16 @@ export function firstMonthBounds(current: Month): { min: Month; max: Month } {
 }
 
 /**
+ * A pledge ended by mistake in the past continues as a new pledge (DC-31): from the month after its
+ * last month, never more than 12 months back (DC-6).
+ */
+export function continuationFirstMonth(lastMonth: Month, current: Month): Month {
+  const next = addMonths(lastMonth, 1);
+  const { min } = firstMonthBounds(current);
+  return next < min ? min : next;
+}
+
+/**
  * A change (amount, pause, resume) applies from a month on (DC-7): never a past month, never
  * before the first month, never after the last.
  */
@@ -315,14 +325,6 @@ export function pledgeStatus(p: PledgeShape, current: Month): PledgeStatus {
 // ─────────────────────────── Receipt books ───────────────────────────
 
 const BOOK_NO = /^[A-Z0-9][A-Z0-9-]{0,19}$/;
-
-/**
- * A book's series (DC-26): its number without the trailing number and hyphens (A-1, A-2 → A;
- * 2026-B-03 → 2026-B; a number of digits only has none). Books of one series never share a leaf
- * number (the SQL `donation_book_series` is the same rule).
- */
-export const bookSeries = (bookNo: string): string =>
-  bookNo.replace(/[0-9]+$/, '').replace(/-+$/, '');
 
 /** A book number as typed → ASCII capitals, digits and hyphens (Bangla digits accepted), or null. */
 export function normalizeBookNo(input: string): string | null {

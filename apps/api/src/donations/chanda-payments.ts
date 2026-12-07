@@ -240,27 +240,31 @@ export class ChandaPayments {
     return rows.filter((p) => !pledgeEnded(p, current)).length;
   }
 
-  /** Each donor's regular giving: pledges not ended, and their dues as of the current month. */
+  /**
+   * Each donor's regular giving: pledges not ended, and their dues as of the current month; a
+   * closed fund's dues apart (DC-33: nobody can collect them).
+   */
   async donorChanda(
     donorIds: string[],
     current: Month,
-  ): Promise<Map<string, { pledges: number; duesPaisa: number }>> {
-    const out = new Map<string, { pledges: number; duesPaisa: number }>();
+  ): Promise<Map<string, { pledges: number; duesPaisa: number; closedDuesPaisa: number }>> {
+    const out = new Map<string, { pledges: number; duesPaisa: number; closedDuesPaisa: number }>();
     if (donorIds.length === 0) return out;
     const pledges = await this.db.tx.donorPledge.findMany({
       where: { donorId: { in: donorIds } },
-      include: { terms: { orderBy: { version: 'asc' } } },
+      include: { terms: { orderBy: { version: 'asc' } }, fund: { select: { isActive: true } } },
     });
     const paid = await paidByPledge(
       this.db.tx,
       pledges.map((p) => p.id),
     );
     for (const p of pledges) {
-      const now = out.get(p.donorId) ?? { pledges: 0, duesPaisa: 0 };
-      const dues = pledgeDues(shapeOf(p), paid.get(p.id) ?? new Map(), current);
+      const now = out.get(p.donorId) ?? { pledges: 0, duesPaisa: 0, closedDuesPaisa: 0 };
+      const dues = pledgeDues(shapeOf(p), paid.get(p.id) ?? new Map(), current).duesPaisa;
       out.set(p.donorId, {
         pledges: now.pledges + (pledgeEnded(p, current) ? 0 : 1),
-        duesPaisa: now.duesPaisa + dues.duesPaisa,
+        duesPaisa: now.duesPaisa + (p.fund.isActive ? dues : 0),
+        closedDuesPaisa: now.closedDuesPaisa + (p.fund.isActive ? 0 : dues),
       });
     }
     return out;

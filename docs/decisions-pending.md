@@ -5335,14 +5335,51 @@ API's e2e). Decided alone while fixing (7 Dec 2026), for the owner to confirm:
   written on a leaf recorded as theirs, and any other chanda recorded with them as the pledge's
   collector: a later change of the pledge's collector, or a book returned and issued again the same
   day, never moves a receipt, and a leaf recorded after its book came back is its last holder's.
-- **DC-26. Books of one series never share a leaf number.** A book's series is its number without
-  the trailing number and hyphens (A-1 and A-2 are series A; a number of digits only has none);
-  a new book whose leaves overlap another of its series is refused (409 `BOOK_OVERLAP`, naming it),
-  by the API and the database under the series' lock. How a madrasa numbers its books and leaves
-  is still to **verify against a real madrasa's receipt book** (DC-12).
+- **DC-26. Replaced by DC-29 (review round 2), before merging.** Round 1 refused a new book whose
+  leaves overlapped another book of its "series" (its number without the trailing number). That
+  assumed a book layout nobody has verified (DC-12), and it was wrong for yearly books (R-2026 and
+  R-2027 each from leaf 1), for books that each restart at leaf 1 (A-1 and A-2), and it left
+  numbers of digits only unprotected.
 - **DC-27. A fund is not closed while a pledge of it has not ended** (409 `FUND_HAS_PLEDGES`,
   saying how many): their dues would keep growing while every payment is refused. End them first.
   The check runs under the fund's lock; a pledge made, or opened again, takes the fund FOR SHARE.
 - **DC-28. A staff member added again as a collector while inactive is made active again**
   (audited); a named person's name is not who they are, so an inactive name added again is a new
   collector (DC-3).
+
+### Build program item 6 after the review (round 2)
+
+Review round 2 of #88 (at 4480778e): no must-fix; two should-fix and the nits, all applied, tests
+first (shared rules, the database's triggers as `jantrik_app`, the API's e2e). Decided alone while
+fixing (7 Dec 2026), for the owner to confirm:
+
+- **DC-29. Books may share leaf numbers; an overlap is a warning only.** The database keeps only
+  what is certain: a book number once in the institute, a leaf once within its book. A book whose
+  leaves overlap another's lists them (`overlaps`, in the answer to its creation and on its page:
+  "these leaves overlap book X; if your books share one numbering, check this"); nothing is
+  refused. Whether a madrasa's books share one numbering (series, years, a restart at leaf 1) is
+  still to **verify against a real madrasa's receipt book**, with DC-12; a rule found then is added
+  by a new migration without loosening one.
+- **DC-30. The database refuses opening a pledge again, or moving its end later, in a closed fund**
+  (`DONATION_FUND_INACTIVE`): the pledge's update takes the fund FOR SHARE when its last month
+  moves later or is removed, as a pledge made does (DC-27). An end moved earlier needs no open
+  fund. The API refused both already (422 `FUND_INACTIVE`, DC-22).
+- **DC-31. A mistaken end is mended by a new pledge, never by undoing it.** An end set in error to
+  a past month (June picked in December instead of December) cannot be moved later (DC-22: past
+  months would ask again). The pledge's page offers a new pledge for the same donor, fund, amount
+  and collector, starting the month after the old last month, or 12 months back if that is earlier
+  (DC-6); the form shows it and the manager can change it. Undoing "an end recorded this month" was
+  not chosen: it needs the end's date against the institute's month, and the database's clock is
+  not the API's (DC-24); a new pledge also leaves both histories as they were.
+- **DC-32. A request id is one request, whatever its kind.** A donation, a payment out, a transfer,
+  a pledge, a change of a pledge, an end, an issue and a return each keep their id in their own
+  table; under the request id's lock the API looks in all six, and an id kept by another kind is
+  422 `IDEMPOTENCY_MISMATCH` (a pledge's first version keeps the pledge's own id). A return keeps
+  its note too, and the same id with another note is 422.
+- **DC-33. A closed fund's dues are not to collect.** A fund closes only once its pledges have
+  ended (DC-27), but an ended pledge can still have dues, and no payment into a closed fund is
+  taken (422 `FUND_INACTIVE`). Such pledges leave the month's list, its CSV and the "to collect"
+  totals. The donors list and the donor-wise report still show their dues, marked "fund closed" and
+  apart from the collectable dues (`closedDuesPaisa`). Ended pledges never count for
+  `FUND_HAS_PLEDGES`, so a fund can always close once its pledges have ended; opening the fund
+  again brings its dues back.
