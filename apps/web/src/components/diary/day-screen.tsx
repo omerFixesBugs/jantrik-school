@@ -225,7 +225,12 @@ function DayBody({
           <span className="min-w-0 flex-1 font-medium">
             {t('unsent', { count: formatCount(unsent, locale) })}
           </span>
-          <Button size="sm" variant="outline" onClick={() => void controller.retryAll()}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="min-h-11"
+            onClick={() => void controller.retryAll()}
+          >
             <SendIcon aria-hidden />
             {t('sendNow')}
           </Button>
@@ -485,7 +490,7 @@ function Composer({
                 type="button"
                 size="sm"
                 variant={e.form.dueOn === value && !picking ? 'default' : 'outline'}
-                className="min-h-11"
+                className="min-h-11 min-w-11"
                 aria-pressed={e.form.dueOn === value && !picking}
                 onClick={() => {
                   setPicking(false);
@@ -506,7 +511,7 @@ function Composer({
                   ? 'default'
                   : 'outline'
               }
-              className="min-h-11"
+              className="min-h-11 min-w-11"
               onClick={() => setPicking(true)}
             >
               {t('duePick')}
@@ -755,11 +760,12 @@ function WithdrawDialog({
           </p>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" className="min-h-11" onClick={onClose}>
             {t('cancel')}
           </Button>
           <Button
             variant="destructive"
+            className="min-h-11"
             disabled={!ok || busy}
             onClick={() => void submit()}
             data-testid="diary-withdraw-confirm"

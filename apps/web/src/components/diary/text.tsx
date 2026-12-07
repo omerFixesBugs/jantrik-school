@@ -96,7 +96,7 @@ export function DiaryLoadError({ onRetry }: { onRetry: () => void }) {
     <Alert variant="destructive" data-testid="diary-load-error">
       <AlertDescription className="flex flex-wrap items-center gap-3">
         <span className="flex-1">{t('loadError')}</span>
-        <Button size="sm" variant="outline" onClick={onRetry}>
+        <Button size="sm" variant="outline" className="min-h-11" onClick={onRetry}>
           <RotateCcwIcon aria-hidden />
           {t('retry')}
         </Button>
