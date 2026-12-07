@@ -122,7 +122,7 @@ interface DemoTenant {
   boarding?: (
     tx: TenantTx,
     ctx: DemoContext,
-  ) => Promise<{ rooms: number; boarders: number; dues: number }>;
+  ) => Promise<{ rooms: number; boarders: number; dues: number; bazar: number }>;
   /** Books and four weeks of lesson marks (build program item 2): docs/lesson-evaluation.md. */
   lessonEval?: (tx: TenantTx, ctx: DemoContext) => Promise<{ books: number; marks: number }>;
   /** An exam board and its marhalas (build program item 7): docs/plans/board-registration.md. */
@@ -829,7 +829,9 @@ async function seedTenantData(
   }
   if (def.boarding) {
     const b = await def.boarding(tx, ctx);
-    notes.push(`${b.rooms} boarding rooms, ${b.boarders} boarders and ${b.dues} boarding dues`);
+    notes.push(
+      `${b.rooms} boarding rooms, ${b.boarders} boarders, ${b.dues} boarding dues and ${b.bazar} bazar entries`,
+    );
   }
   if (def.lessonEval) {
     const l = await def.lessonEval(tx, ctx);

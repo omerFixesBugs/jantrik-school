@@ -130,10 +130,11 @@ boarding route, MB-13); BOARDING off 403; another institute's entry or photo 404
   amount, items, shop, buyer, method; a camera mark with the photo count; voided ones struck
   through with the reason), and **নতুন খরচ** (new entry).
 - **New entry (`/boarding/bazar/new`):** date (today; the window's days), category (five
-  pills), amount (taka, Bangla digits accepted), items, shop, buyer (me / another staff member /
-  a typed name), method (cash first) and the reference when not cash, note, and **memo photos**
-  (the phone camera, `capture="environment"`, up to four, previews). Save stores the entry, then
-  sends each photo; a photo that fails stays on screen with "try again" (the entry is saved).
+  pills), amount (taka, Bangla digits accepted), items, shop, buyer (a staff member from a list,
+  or a typed name), method (cash first) and the reference when not cash, note, and **memo photos**
+  (the phone camera, `capture="environment"`, or the gallery; up to four, previews). Save stores
+  the entry, then sends each photo; a photo that fails stays on screen with "try again" (the entry
+  is saved).
 - **One entry (`/boarding/bazar/entries/[id]`):** every field, the photos large (tap to open),
   who recorded it and when, **Add photo** and **Void** (with the reason) when allowed.
 - **The month (`/boarding/bazar/month?month=`):** the total, the meals count beside it as
@@ -163,7 +164,9 @@ boarding route, MB-13); BOARDING off 403; another institute's entry or photo 404
   window); photos (stored as a JPEG without EXIF inside the box, a non-image refused, over 5 MB
   413, a fifth refused, a replay stores nothing twice, read by the accountant, refused to a
   teacher, 404 to another institute); the day and month figures on a known set; the CSV; audit.
-- **Web unit:** the form's amount and payload, the print's grouping.
+- **Web unit (`apps/web/src/lib/bazar.test.ts`):** the day's and month's ‹ ›, the cost per meal
+  and the category bars, the form's problems and payload, which entries take a photo, and the
+  photos sent one by one (a failure kept for a retry with its request id).
 - **Playwright (CI only, `apps/web/e2e/bazar.spec.ts`):** on a 390 px phone an admin enters a
   day's bazar with a memo photo, voids one with a reason, and prints the month's ledger.
 
