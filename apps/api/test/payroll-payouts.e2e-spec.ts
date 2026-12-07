@@ -354,7 +354,7 @@ describe('payroll payouts, advances and loans', () => {
     expect(csv.headers['cache-control']).toBe('no-store');
     expect(csv.headers['content-disposition']).toContain(`bank-advice-${s.prev}.csv`);
     expect(csv.text).toBe(
-      '﻿employee_code,name,bank,branch,account_no,routing_no,amount\r\nT-001,Teacher Ali,Sonali Bank,Motijheel,0012345678,200270522,6000.00\r\n',
+      '﻿employee_code,name,bank,branch,account_no,routing_no,amount,account_changed\r\nT-001,Teacher Ali,Sonali Bank,Motijheel,0012345678,200270522,6000.00,\r\n',
     );
     const bkash = (
       await accountant.get(`/payroll/runs/${run1.id}/wallet-list?method=BKASH`).expect(200)
@@ -366,7 +366,7 @@ describe('payroll payouts, advances and loans', () => {
       .get(`/payroll/runs/${run1.id}/wallet-list/csv?method=NAGAD`)
       .expect(200);
     expect(nagad.text).toBe(
-      '﻿employee_code,name,wallet_no,amount\r\nD-001,Admin Karim,01812345678,9000.00\r\n',
+      '﻿employee_code,name,wallet_no,amount,account_changed\r\nD-001,Admin Karim,01812345678,9000.00,\r\n',
     );
     await accountant.get(`/payroll/runs/${run1.id}/wallet-list?method=CASH`).expect(400);
     // A draft has no payouts and no advice.
