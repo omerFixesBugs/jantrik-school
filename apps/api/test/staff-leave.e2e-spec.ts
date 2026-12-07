@@ -35,8 +35,8 @@ import {
  * triggers, nobody deciding their own, concurrent approvals) are tested as jantrik_app in
  * packages/db (staff-leave-rls).
  *
- * Today is Tuesday 8 December 2026, 10:00 in Dhaka (before the office end, 16:00). Fridays are
- * the weekly off day (the provisioned default); no holidays unless a test adds one.
+ * Today is Tuesday 8 December 2026, 10:00 in Dhaka (office hours 08:00–16:00, the provisioned
+ * defaults). Fridays are the weekly off day (the default); no holidays unless a test adds one.
  * December 2026: Tue 1, Wed 2, Thu 3, Fri 4, Sat 5 … Fri 11 … Fri 18, Fri 25; Fri 1 January 2027.
  */
 
@@ -854,6 +854,7 @@ describe('staff leave', () => {
         'বিনা বেতনে ছুটি: বাকি',
         'মোট নেওয়া',
         'অপেক্ষায়',
+        'বরাদ্দের বেশি',
       ]);
       expect(bn.find((r) => r[0] === 'Teacher One')).toEqual([
         'Teacher One',
@@ -865,6 +866,7 @@ describe('staff leave', () => {
         '',
         '3',
         '2',
+        '0',
       ]);
       const en = await csv(s.admin, '/staff-leave/register/csv', { year: '2026', locale: 'en' });
       expect(en[0]!.slice(0, 3)).toEqual(['Name', 'Casual leave: taken', 'Casual leave: left']);
@@ -891,8 +893,8 @@ describe('staff leave', () => {
             userId,
             date: dateToDb(date),
             status: 'PRESENT',
-            inAt: at(date, '09:25:00'),
-            officeStart: timeToDb('09:00'),
+            inAt: at(date, '08:25:00'),
+            officeStart: timeToDb('08:00'),
             officeEnd: timeToDb('16:00'),
             lateMinutes: late,
             source: 'DEVICE',
@@ -913,7 +915,7 @@ describe('staff leave', () => {
       await deviceDay(s, s.teacher.userId, '2026-12-02', 25);
       await put(s.admin, `/staff-attendance/${s.teacher.userId}/2026-12-03`, {
         status: 'PRESENT',
-        inAt: '09:00',
+        inAt: '08:00',
         outAt: '16:00',
         reason: 'খাতায় সই আছে',
         baseVersion: 0,

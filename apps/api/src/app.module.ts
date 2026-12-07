@@ -43,6 +43,7 @@ import { RedisModule } from './redis/redis.module.js';
 import { SmsModule } from './sms/sms.module.js';
 import { SetupModule } from './setup/setup.module.js';
 import { StaffAttendanceModule } from './staff-attendance/staff-attendance.module.js';
+import { StaffLeaveModule } from './staff-leave/staff-leave.module.js';
 import { StaffModule } from './staff/staff.module.js';
 import { StudentsModule } from './students/students.module.js';
 import { TenancyModule } from './tenancy/tenancy.module.js';
@@ -90,6 +91,7 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     AttendanceModule,
     DevicesModule,
     StaffAttendanceModule,
+    StaffLeaveModule,
     FeesModule,
     PaymentsModule,
     ExamsModule,

@@ -7,7 +7,9 @@ import {
   monthDates,
   staffMonth,
   toCsv,
+  type IsoDate,
   type StaffCell,
+  type StaffLeaveOnDay,
   type StaffMonthCsvQuery,
   type StaffMonthDay,
   type StaffMonthDetail,
@@ -15,6 +17,7 @@ import {
   type StaffMonthReport,
 } from '@jantrik/shared';
 import { AttendanceSettingsService } from '../attendance/attendance-settings.service.js';
+import { StaffLeaveCalendar } from '../staff-leave/staff-leave-calendar.js';
 import { Db } from '../tenancy/db.service.js';
 import { StaffAttendanceService } from './staff-attendance.service.js';
 
@@ -35,7 +38,7 @@ const CSV_LABELS = {
     source: 'উৎস',
     reason: 'কারণ',
     statuses: { PRESENT: 'উপস্থিত', ABSENT: 'অনুপস্থিত', LEAVE: 'ছুটি' },
-    sources: { DEVICE: 'ডিভাইস', MANUAL: 'হাতে' },
+    sources: { DEVICE: 'ডিভাইস', MANUAL: 'হাতে', LEAVE: 'ছুটির আবেদন' },
   },
   en: {
     name: 'Name',
@@ -53,7 +56,7 @@ const CSV_LABELS = {
     source: 'Source',
     reason: 'Reason',
     statuses: { PRESENT: 'Present', ABSENT: 'Absent', LEAVE: 'Leave' },
-    sources: { DEVICE: 'Device', MANUAL: 'Manual' },
+    sources: { DEVICE: 'Device', MANUAL: 'Manual', LEAVE: 'Leave application' },
   },
 } as const;
 
@@ -61,7 +64,8 @@ const CSV_LABELS = {
  * The staff month: people × days by `staffMonth` (the same rules as the day view), each stored
  * day for the side panel, and the two CSVs built from that same report. Late and early minutes
  * are the stored ones, judged by the office hours of their day, so new hours never change a past
- * month.
+ * month. An approved leave's working days are LEAVE (staff leave, SL-12): over a device's day,
+ * never over a day set by hand; the days CSV lists them as rows of their own.
  */
 @Injectable()
 export class StaffAttendanceMonthService {
@@ -69,6 +73,7 @@ export class StaffAttendanceMonthService {
     private readonly db: Db,
     private readonly settings: AttendanceSettingsService,
     private readonly staff: StaffAttendanceService,
+    private readonly leaves: StaffLeaveCalendar,
   ) {}
 
   async month(month: string): Promise<StaffMonthReport> {
@@ -114,6 +119,8 @@ export class StaffAttendanceMonthService {
     } else {
       const time = (at: string | null) =>
         at ? localTimeOf(new Date(at), timeZone).slice(0, 5) : '';
+      const typeName = (t: StaffLeaveOnDay['type']) =>
+        query.locale === 'bn' ? t.nameBn : (t.nameEn ?? t.nameBn);
       rows = [
         [
           labels.date,
@@ -127,17 +134,39 @@ export class StaffAttendanceMonthService {
           labels.reason,
         ],
         ...report.people.flatMap((p) =>
-          p.details.map((d) => [
-            d.date,
-            nameOf(p),
-            labels.statuses[d.status],
-            time(d.inAt),
-            time(d.outAt),
-            d.lateMinutes,
-            d.earlyMinutes,
-            labels.sources[d.source],
-            d.reason,
-          ]),
+          [
+            ...p.details.map((d) => ({
+              date: d.date,
+              cells: [
+                d.date,
+                nameOf(p),
+                labels.statuses[d.status],
+                time(d.inAt),
+                time(d.outAt),
+                d.lateMinutes,
+                d.earlyMinutes,
+                labels.sources[d.source],
+                d.reason,
+              ],
+            })),
+            // A leave day: its own row, the leave type as the reason (a device day too is a clash).
+            ...p.leaveDays.map((d) => ({
+              date: d.date,
+              cells: [
+                d.date,
+                nameOf(p),
+                labels.statuses.LEAVE,
+                '',
+                '',
+                '',
+                '',
+                labels.sources.LEAVE,
+                typeName(d.type),
+              ],
+            })),
+          ]
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .map((r) => r.cells),
         ),
       ];
     }
@@ -146,7 +175,10 @@ export class StaffAttendanceMonthService {
     return { filename: `staff-attendance-${query.month}${suffix}.csv`, csv: toCsv(rows) };
   }
 
-  /** Tracked staff, and anyone with a stored day in the month (people no longer staff too). */
+  /**
+   * Tracked staff, and anyone with a stored day or an approved leave in the month (people no
+   * longer staff too; a leave shows whether attendance is kept or not, SL-20).
+   */
   private async build(month: string): Promise<{ report: StaffMonthReport; timeZone: string }> {
     const t = await this.settings.load();
     const dates = monthDates(month);
@@ -183,9 +215,18 @@ export class StaffAttendanceMonthService {
       });
       details.set(r.userId, list);
     }
-    const people = (await this.staff.people(t.timezone, [...details.keys()])).filter(
-      (p) => p.tracked || details.has(p.userId),
-    );
+    const leaveDays = new Map<string, ({ date: IsoDate } & StaffLeaveOnDay)[]>();
+    for (const l of await this.leaves.approved(from, to)) {
+      const list = leaveDays.get(l.userId) ?? [];
+      for (const date of dates) {
+        if (date < l.from || date > l.to || nonWorking[date]) continue;
+        list.push({ date, applicationId: l.applicationId, type: l.type, from: l.from, to: l.to });
+      }
+      if (list.length > 0) leaveDays.set(l.userId, list);
+    }
+    const people = (
+      await this.staff.people(t.timezone, [...details.keys(), ...leaveDays.keys()])
+    ).filter((p) => p.tracked || details.has(p.userId) || leaveDays.has(p.userId));
     const days = dates.map((date): StaffMonthDay => {
       const off = nonWorking[date];
       if (off?.reason === 'HOLIDAY') {
@@ -205,8 +246,10 @@ export class StaffAttendanceMonthService {
           status: d.status,
           lateMinutes: d.lateMinutes,
           earlyMinutes: d.earlyMinutes,
+          source: d.source,
         })),
       ),
+      leaves: [...leaveDays].flatMap(([key, list]) => list.map((d) => ({ key, date: d.date }))),
       officeEndPassedToday: this.staff.officeEndPassedToday(t),
     });
     return {
@@ -222,6 +265,7 @@ export class StaffAttendanceMonthService {
           cells: grid[i]!.cells,
           totals: grid[i]!.totals,
           details: details.get(p.userId) ?? [],
+          leaveDays: (leaveDays.get(p.userId) ?? []).sort((a, b) => a.date.localeCompare(b.date)),
         })),
       },
     };
