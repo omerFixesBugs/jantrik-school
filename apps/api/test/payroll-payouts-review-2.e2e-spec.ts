@@ -312,7 +312,7 @@ describe('payroll payouts and advances: review round 2 of #82', () => {
           method: 'CASH',
         }).expect(201)
       ).body as PayrollAdvanceView;
-    const [l1, l2] = [await loan(emp.accountant!), await loan(emp.admin!)];
+    const [l1, l2] = [await loan(emp.accountant!), await loan(emp.teacher!)];
     const ng = 'NG98ZY76XW';
     const first = heldOpen(async (tx) => {
       await tx.payrollAdvanceRepayment.create({
