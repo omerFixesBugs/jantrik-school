@@ -46,6 +46,10 @@ export const DEMO = {
   lessonEvalGuardian: '01831000101',
   // The demo Aliya madrasa's owner (Aliya madrasa support): only aliya.spec signs in as them.
   aliyaOwner: '01341000001',
+  // The Aliya madrasa's class teacher of দশম শ্রেণি ক and the guardian of Fatema (its roll 1, OTP
+  // only), build program item 10b: only diary.spec signs in as them.
+  aliyaTeacher: '01341000002',
+  aliyaGuardian: '01841000101',
   // Platform admin (Jantrik staff, /platform): password + authenticator app; enrols on first login.
   platformAdmin: '01700000001',
 };
