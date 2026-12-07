@@ -181,7 +181,8 @@ describe('staffLeaveDateProblem (SL-6)', () => {
     expect(staffLeaveDateProblem({ from: today, to: today, today })).toBeNull();
     expect(staffLeaveDateProblem({ from: '2026-09-09', to: '2026-09-09', today })).toBeNull();
     expect(staffLeaveDateProblem({ from: '2027-12-08', to: '2027-12-08', today })).toBeNull();
-    expect(staffLeaveDateProblem({ from: '2027-01-01', to: '2027-12-31', today })).toBeNull();
+    // 366 days, from today to today + 365.
+    expect(staffLeaveDateProblem({ from: today, to: '2027-12-08', today })).toBeNull();
   });
   it('refuses the wrong order, more than 366 days, too far back and too far ahead', () => {
     expect(staffLeaveDateProblem({ from: '2026-12-10', to: '2026-12-09', today })).toBe(
