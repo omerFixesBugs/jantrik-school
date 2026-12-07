@@ -1733,6 +1733,12 @@ FROM PUBLIC`.
   on a void), `payroll_payouts_guard` and `payroll_advance_repayments_guard` (own pay on a void)
   and the lines guard (`PAYROLL_RECOVERY_MONTHLY`). Tests:
   `packages/db/test/payroll-payouts-review.test.ts`.
+- `20261207100330_payroll_payouts_review_2` (4b after review round 2 of #82, PB-78): redefines
+  `payroll_advances_guard` only: an opening balance needs a person in the request
+  (`PAYROLL_OPENING_WHO` when `app_current_user_id()` is null), and takes
+  `pg_advisory_xact_lock_shared(hashtextextended('payroll-approve:' || tenant_id, 0))` (the lock
+  approvals take exclusive) before it reads whether a MONTHLY run is approved. No table, column or
+  backfill. Tests: `packages/db/test/payroll-payouts-review.test.ts`.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
