@@ -48,7 +48,7 @@ import {
   type FundsReport,
   type IncomeExpenseReport,
   type LedgerReport,
-  type OpeningAdvancesView,
+  type OpeningPayrollView,
   type PostingMapsView,
   type PostingRunView,
   type PostingStatusView,
@@ -350,10 +350,13 @@ export class AccountsAdminController {
     return this.maps.createPayrollAccount(dto.kind);
   }
 
-  /** What was outstanding at the books' start on payroll's opening advances, per fund (PB-69). */
-  @Get('postings/opening-advances')
-  openingAdvances(): Promise<OpeningAdvancesView> {
-    return this.posting.openingAdvances();
+  /**
+   * Payroll's part of the opening balances: staff advances and salaries payable at the books'
+   * start per fund, and the opening advances a voucher by hand settles (PB-69, PB-82, PB-83).
+   */
+  @Get('postings/opening-payroll')
+  openingPayroll(): Promise<OpeningPayrollView> {
+    return this.posting.openingPayroll();
   }
 
   @Put('opening')

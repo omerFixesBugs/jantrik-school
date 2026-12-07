@@ -17,7 +17,7 @@ import {
   type HeldPostingView,
   type HeldReason,
   type IsoDate,
-  type OpeningAdvancesView,
+  type OpeningPayrollView,
   type PostingRunView,
   type PostingStatusView,
   type PreStartVoidView,
@@ -296,18 +296,29 @@ export class AccountsPostingService {
   }
 
   /**
-   * `GET /accounts/postings/opening-advances` (OWNER/ADMIN; review round 1 of #84, PB-69): what was
-   * outstanding at the books' start on payroll's opening advances, per fund. They were given
-   * before Jantrik (no payout, so never given in the books) while their recoveries and repayments
-   * credit staff advances: what was outstanding then belongs in the opening balances.
+   * `GET /accounts/postings/opening-payroll` (OWNER/ADMIN; review rounds 1 and 2 of #84, PB-69,
+   * PB-82, PB-83): payroll's part of the opening balances. What payroll recorded before the
+   * books' start is never posted, while what follows it is (a recovery or a repayment credits
+   * staff advances, a payout debits salaries payable): staff advances and salaries payable
+   * outstanding at the start belong in the opening balances, per fund, in payroll's accounts;
+   * the opening advances they cannot settle are listed for a voucher by hand.
    */
-  async openingAdvances(): Promise<OpeningAdvancesView> {
+  async openingPayroll(): Promise<OpeningPayrollView> {
     const st = await this.state();
-    if (!st) return { funds: [] };
-    const rows = await this.payroll.openingAdvances({ fromDay: st.start, timezone: st.timezone });
-    if (!rows.length) return { funds: [] };
+    const empty: OpeningPayrollView = {
+      advances: { accountId: null, funds: [] },
+      payable: { accountId: null, funds: [] },
+      byHand: [],
+    };
+    if (!st) return empty;
+    const o = await this.payroll.opening({ fromDay: st.start, timezone: st.timezone });
+    const advancesAccountId = await this.maps.payrollAccountId('PAYROLL_ADVANCES');
+    const payableAccountId = await this.maps.payrollAccountId('PAYROLL_PAYABLE');
+    const ids = new Set(
+      [...o.advances, ...o.payable, ...o.byHand].flatMap((r) => (r.fundId ? [r.fundId] : [])),
+    );
     const funds = await this.db.tx.accountFund.findMany({
-      where: { OR: [{ isGeneral: true }, { id: { in: rows.flatMap((r) => r.fundId ?? []) } }] },
+      where: { OR: [{ isGeneral: true }, { id: { in: [...ids] } }] },
       orderBy: [{ isGeneral: 'desc' }, { sortOrder: 'asc' }, { nameBn: 'asc' }],
       select: {
         id: true,
@@ -318,19 +329,47 @@ export class AccountsPostingService {
         isActive: true,
       },
     });
-    const general = funds.find((f) => f.isGeneral)?.id ?? null;
-    const of = new Map<string | null, { outstandingPaisa: number; advances: number }>();
-    for (const r of rows) {
-      const key = r.fundId ?? general;
-      const sum = of.get(key) ?? { outstandingPaisa: 0, advances: 0 };
-      sum.outstandingPaisa += r.outstandingPaisa;
-      sum.advances += r.advances;
-      of.set(key, sum);
-    }
+    const general = funds.find((f) => f.isGeneral);
+    const fundOf = (id: string | null) => (id ? funds.find((f) => f.id === id) : general);
+    /** Sums per books fund (null: General), in the funds' order. */
+    const perFund = <T extends { fundId: string | null }, V extends object>(
+      rows: T[],
+      add: (sum: V | undefined, r: T) => V,
+    ) => {
+      const by = new Map<string, V>();
+      for (const r of rows) {
+        const f = fundOf(r.fundId);
+        if (f) by.set(f.id, add(by.get(f.id), r));
+      }
+      return funds.flatMap((fund) => {
+        const v = by.get(fund.id);
+        return v ? [{ fund, ...v }] : [];
+      });
+    };
     return {
-      funds: funds.flatMap((fund) => {
-        const r = of.get(fund.id);
-        return r ? [{ fund, outstandingPaisa: r.outstandingPaisa, advances: r.advances }] : [];
+      advances: {
+        accountId: advancesAccountId,
+        funds: perFund(
+          o.advances,
+          (sum: { outstandingPaisa: number; advances: number } | undefined, r) => ({
+            outstandingPaisa: (sum?.outstandingPaisa ?? 0) + r.outstandingPaisa,
+            advances: (sum?.advances ?? 0) + r.advances,
+          }),
+        ),
+      },
+      payable: {
+        accountId: payableAccountId,
+        funds: perFund(
+          o.payable,
+          (sum: { payablePaisa: number; payslips: number } | undefined, r) => ({
+            payablePaisa: (sum?.payablePaisa ?? 0) + r.payablePaisa,
+            payslips: (sum?.payslips ?? 0) + r.payslips,
+          }),
+        ),
+      },
+      byHand: o.byHand.flatMap(({ fundId, ...r }) => {
+        const fund = fundOf(fundId);
+        return fund ? [{ ...r, fund }] : [];
       }),
     };
   }

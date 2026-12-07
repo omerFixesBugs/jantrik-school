@@ -1,5 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import type { Prisma, TenantTx } from '@jantrik/db';
+import { HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, type TenantTx } from '@jantrik/db';
 import {
   DEFAULT_METHOD_ACCOUNT,
   DEFAULT_PAYROLL_ACCOUNTS,
@@ -37,6 +37,18 @@ export class PostingHeld extends Error {
     super(message);
     this.name = 'PostingHeld';
   }
+}
+
+/**
+ * The account code is someone else's already: their row, committed since this request read the
+ * chart, failed its insert on the unique index (P2002), or the chart's own check found it.
+ */
+function codeTaken(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P2002';
+  return (
+    error instanceof HttpException &&
+    (error.getResponse() as { code?: string }).code === 'CODE_TAKEN'
+  );
 }
 
 /** One posting (or map change) at a time per institute: short transactions, in turn. */
@@ -442,7 +454,9 @@ export class AccountsPostingMaps {
    * of the default's code when the books have one (picked), else the default chart's account made
    * (the chart's own add, with its code, names and group); then mapped. An account of that code
    * that is closed: 409 `CODE_TAKEN` (reopen it in the chart, or pick another); one of another
-   * kind: 422 `MAP_ACCOUNT`.
+   * kind: 422 `MAP_ACCOUNT`. Two at the same moment (two admins, or the chart's own add of that
+   * code): the one that comes second picks the account the first made (review round 2 of #84,
+   * PB-84).
    */
   async createPayrollAccount(
     kind: 'PAYROLL_PAYABLE' | 'PAYROLL_DEDUCTIONS',
@@ -452,30 +466,63 @@ export class AccountsPostingMaps {
         kind === 'PAYROLL_PAYABLE' ? 'SALARIES_PAYABLE' : 'SALARY_DEDUCTIONS'
       ];
     const tx = this.db.tx;
-    const there = await tx.account.findFirst({ where: { code: d.code } });
-    if (there && !there.isActive) {
-      throw apiError(
-        409,
-        'CODE_TAKEN',
-        `Account ${d.code} is closed: reopen it in the chart, or pick another`,
-      );
-    }
-    let accountId = there?.id;
+    const found = async () => {
+      const there = await tx.account.findFirst({ where: { code: d.code } });
+      if (there && !there.isActive) {
+        throw apiError(
+          409,
+          'CODE_TAKEN',
+          `Account ${d.code} is closed: reopen it in the chart, or pick another`,
+        );
+      }
+      return there?.id;
+    };
+    let accountId = await found();
     if (!accountId) {
       const group = await tx.accountGroup.findFirst({
         where: { systemKey: d.group, kind: d.kind },
         select: { id: true },
       });
-      const setup = await this.books.createAccount({
-        code: d.code,
-        nameBn: d.nameBn,
-        nameEn: d.nameEn,
-        kind: d.kind,
-        groupId: group?.id ?? null,
-      });
-      accountId = setup.accounts.find((a) => a.code === d.code)!.id;
+      // Another request may make this code at the same moment: its row, once committed, fails
+      // this one's insert on the code's unique index, which ends a Postgres transaction unless a
+      // savepoint takes it back; then the account it made is picked.
+      await tx.$executeRawUnsafe('SAVEPOINT payroll_account');
+      try {
+        const setup = await this.books.createAccount({
+          code: d.code,
+          nameBn: d.nameBn,
+          nameEn: d.nameEn,
+          kind: d.kind,
+          groupId: group?.id ?? null,
+        });
+        await tx.$executeRawUnsafe('RELEASE SAVEPOINT payroll_account');
+        accountId = setup.accounts.find((a) => a.code === d.code)!.id;
+      } catch (error) {
+        if (!codeTaken(error)) throw error;
+        await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT payroll_account');
+        accountId = await found();
+        if (!accountId) throw error;
+      }
     }
     return this.put({ kind, accountId });
+  }
+
+  /**
+   * Payroll's account of a map (the institute's choice, else the default chart's; null: none in
+   * the chart), for the opening balances' screen (review round 2 of #84).
+   */
+  async payrollAccountId(kind: PayrollMapKind): Promise<string | null> {
+    const tx = this.db.tx;
+    const row = await tx.accountsPostingMap.findFirst({
+      where: { kind },
+      select: { accountId: true },
+    });
+    if (row) return row.accountId;
+    const fallback = await tx.account.findFirst({
+      where: { systemKey: PAYROLL_DEFAULT[kind] },
+      select: { id: true },
+    });
+    return fallback?.id ?? null;
   }
 
   /**

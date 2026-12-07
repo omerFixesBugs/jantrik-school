@@ -9,6 +9,7 @@ import {
   postingKey,
   todayAt,
   type IsoDate,
+  type OpeningPayrollByHandReason,
   type PayrollPayoutMethod,
   type PostingSource,
 } from '@jantrik/shared';
@@ -104,6 +105,26 @@ export function isPayrollMoneyWrite(entry: {
 
 /** A payroll money event, as the books post it (build program item 4c). */
 export type PayrollMoneyEvent = PayslipEvent | PayoutEvent | RepaymentEvent;
+
+/**
+ * Payroll's part of the opening balances, as `PayrollMoneyEvents.opening` reads it (fund null:
+ * the General fund); the books name the funds and the accounts (`OpeningPayrollView`).
+ */
+export interface PayrollOpening {
+  advances: { fundId: string | null; outstandingPaisa: number; advances: number }[];
+  payable: { fundId: string | null; payablePaisa: number; payslips: number }[];
+  byHand: {
+    advanceId: string;
+    number: string;
+    employeeCode: string;
+    fundId: string | null;
+    reason: OpeningPayrollByHandReason;
+    givenOn: IsoDate;
+    voidedOn: IsoDate | null;
+    amountPaisa: number;
+    recoveredBeforePaisa: number;
+  }[];
+}
 
 /** An earning component, for the books' map of where its expense goes. */
 export interface PayrollComponentInfo {
@@ -413,36 +434,57 @@ export class PayrollMoneyEvents {
   }
 
   /**
-   * What was outstanding at the books' start on the opening advances (given before Jantrik, so
-   * never given in the books), per fund (null: General; review round 1 of #84, PB-69): each live
-   * one's amount less what was recovered before Jantrik and what Jantrik recorded before the
-   * start (a recovery on a payslip issued, a repayment paid, before it, unless voided before it:
-   * the books skip those, and a void after the start posts its reversal).
+   * Payroll's part of the opening balances (review rounds 1 and 2 of #84, PB-69, PB-82, PB-83):
+   * what was outstanding at the books' start (`fromDay`), as Jantrik recorded it then; the books
+   * skip all of it (before the start) while what follows it posts. An entry counts when it was
+   * live at the start (not void, or voided on or after it: that void posts its reversal).
+   *
+   * - Staff advances, per fund (null: General): every advance given before the start (an opening
+   *   one, or one given in Jantrik, its payout before the start), less what was recovered before
+   *   Jantrik and what Jantrik recorded before the start (a recovery on a payslip issued, a
+   *   repayment paid, before it).
+   * - Salaries payable, per payslip fund: each payslip issued before the start, its net less its
+   *   payouts paid before it (a payout is never before its approval).
+   * - By hand: each opening advance given on or after the start (the books never see it given),
+   *   and each one live at the start but voided since (the books keep what they hold for it).
    */
-  async openingAdvances(q: {
-    fromDay: IsoDate;
-    timezone: string;
-  }): Promise<{ fundId: string | null; outstandingPaisa: number; advances: number }[]> {
+  async opening(q: { fromDay: IsoDate; timezone: string }): Promise<PayrollOpening> {
     const tx = this.db.tx;
-    const advances = await tx.payrollAdvance.findMany({
-      where: { opening: true, status: { not: 'VOID' } },
-      select: { id: true, fundId: true, amountPaisa: true, openingRecoveredPaisa: true },
-      orderBy: [{ year: 'asc' }, { number: 'asc' }],
-    });
-    if (!advances.length) return [];
-    const ids = advances.map((a) => a.id);
+    const start = dateToDb(q.fromDay);
+    // A day is in the institute's timezone: a day late is late enough for any of them.
+    const dayAfter = dateToDb(addDays(q.fromDay, 1));
     const before = (at: Date | null) => at !== null && todayAt(q.timezone, at) < q.fromDay;
     const liveAtStart = (r: { status: string; voidedAt: Date | null }) =>
       r.status !== 'VOID' || !before(r.voidedAt);
+
+    const advances = await tx.payrollAdvance.findMany({
+      where: { OR: [{ givenOn: { lt: start } }, { opening: true }] },
+      select: {
+        id: true,
+        fundId: true,
+        amountPaisa: true,
+        openingRecoveredPaisa: true,
+        opening: true,
+        givenOn: true,
+        status: true,
+        voidedAt: true,
+        year: true,
+        number: true,
+        employee: { select: { employeeCode: true } },
+      },
+      orderBy: [{ year: 'asc' }, { number: 'asc' }],
+    });
+    const atStart = advances.filter((a) => a.givenOn < start && liveAtStart(a));
+    const counted = new Set(atStart.map((a) => a.id));
     const taken = new Map<string, number>();
     const take = (id: string | null, n: number) => {
-      if (id) taken.set(id, (taken.get(id) ?? 0) + n);
+      if (id && counted.has(id)) taken.set(id, (taken.get(id) ?? 0) + n);
     };
     const lines = await tx.payrollPayslipLine.findMany({
       where: {
-        advanceId: { in: ids },
         source: 'ADVANCE_RECOVERY',
-        payslip: { status: { in: ['ISSUED', 'VOID'] } },
+        advanceId: { not: null },
+        payslip: { status: { in: ['ISSUED', 'VOID'] }, issuedAt: { lt: dayAfter } },
       },
       select: {
         advanceId: true,
@@ -454,19 +496,79 @@ export class PayrollMoneyEvents {
       if (before(l.payslip.issuedAt) && liveAtStart(l.payslip)) take(l.advanceId, l.amountPaisa);
     }
     const repayments = await tx.payrollAdvanceRepayment.findMany({
-      where: { advanceId: { in: ids }, paidOn: { lt: dateToDb(q.fromDay) } },
+      where: { paidOn: { lt: start } },
       select: { advanceId: true, amountPaisa: true, status: true, voidedAt: true },
     });
     for (const r of repayments) if (liveAtStart(r)) take(r.advanceId, r.amountPaisa);
-    const byFund = new Map<string | null, { outstandingPaisa: number; advances: number }>();
-    for (const a of advances) {
+    const owed = new Map<string | null, { outstandingPaisa: number; advances: number }>();
+    for (const a of atStart) {
       const left = a.amountPaisa - a.openingRecoveredPaisa - (taken.get(a.id) ?? 0);
-      const f = byFund.get(a.fundId) ?? { outstandingPaisa: 0, advances: 0 };
+      if (left === 0) continue;
+      const f = owed.get(a.fundId) ?? { outstandingPaisa: 0, advances: 0 };
       f.outstandingPaisa += left;
       f.advances += 1;
-      byFund.set(a.fundId, f);
+      owed.set(a.fundId, f);
     }
-    return [...byFund].map(([fundId, f]) => ({ fundId, ...f }));
+
+    const byHand: PayrollOpening['byHand'] = [];
+    for (const a of advances) {
+      if (!a.opening) continue;
+      const given = a.givenOn >= start;
+      if (!given && !(a.status === 'VOID' && counted.has(a.id))) continue;
+      byHand.push({
+        advanceId: a.id,
+        number: advanceNumber(a.year, a.number),
+        employeeCode: a.employee.employeeCode,
+        fundId: a.fundId,
+        reason: given ? 'GIVEN_AFTER_START' : 'VOIDED_AFTER_START',
+        givenOn: dateFromDb(a.givenOn),
+        voidedOn: a.voidedAt ? todayAt(q.timezone, a.voidedAt) : null,
+        amountPaisa: given ? a.amountPaisa : a.amountPaisa - a.openingRecoveredPaisa,
+        recoveredBeforePaisa: a.openingRecoveredPaisa,
+      });
+    }
+
+    const slips = (
+      await tx.payrollPayslip.findMany({
+        where: {
+          status: { in: ['ISSUED', 'VOID'] },
+          grossPaisa: { gt: 0 },
+          issuedAt: { lt: dayAfter },
+        },
+        select: {
+          id: true,
+          fundId: true,
+          netPaisa: true,
+          status: true,
+          issuedAt: true,
+          voidedAt: true,
+        },
+      })
+    ).filter((p) => before(p.issuedAt) && liveAtStart(p));
+    const paid = new Map<string, number>();
+    const slipIds = new Set(slips.map((p) => p.id));
+    for (const o of await tx.payrollPayout.findMany({
+      where: { payslipId: { not: null }, paidOn: { lt: start } },
+      select: { payslipId: true, amountPaisa: true, status: true, voidedAt: true },
+    })) {
+      if (slipIds.has(o.payslipId!) && liveAtStart(o)) {
+        paid.set(o.payslipId!, (paid.get(o.payslipId!) ?? 0) + o.amountPaisa);
+      }
+    }
+    const payable = new Map<string | null, { payablePaisa: number; payslips: number }>();
+    for (const p of slips) {
+      const left = p.netPaisa - (paid.get(p.id) ?? 0);
+      if (left === 0) continue;
+      const f = payable.get(p.fundId) ?? { payablePaisa: 0, payslips: 0 };
+      f.payablePaisa += left;
+      f.payslips += 1;
+      payable.set(p.fundId, f);
+    }
+    return {
+      advances: [...owed].map(([fundId, f]) => ({ fundId, ...f })),
+      payable: [...payable].map(([fundId, f]) => ({ fundId, ...f })),
+      byHand,
+    };
   }
 
   /** The earning components (for the books' map of where each one's expense goes). */
