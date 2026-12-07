@@ -34,9 +34,12 @@ export const DEMO = {
   // The demo Qawmi madrasa's owner (madrasa pack 1a): only madrasa.spec signs in as them.
   madrasaOwner: '01331000001',
   // The madrasa's ustad (the Hifz halaqa's teacher) and the guardian of Anas (the halaqa's roll
-  // 1, OTP only), madrasa pack 1b: only hifz.spec signs in as them.
+  // 1, OTP only), madrasa pack 1b: only hifz.spec signs in as Anas's father; it and
+  // hifz-register.spec (build program item 5) sign in as the ustad, by password.
   madrasaUstad: '01331000002',
   anasGuardian: '01831000111',
+  // The guardian of Muaz (the halaqa's roll 3, OTP only): only hifz-register.spec signs in as them.
+  muazGuardian: '01831000113',
   // The madrasa's Urdu kitab teacher of মীযান ক (a subject teacher) and the guardian of Abdullah
   // (মীযান ক, roll 1, OTP only), build program item 2: only lesson-eval.spec signs in as them.
   lessonEvalTeacher: '01331000004',

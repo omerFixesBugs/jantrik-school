@@ -159,6 +159,31 @@ One entry per item, added when the item is done.
   madrasa. Not in item 4: deductions from attendance (PY-22) and PY4 (provident fund, tax
   certificates, bonus runs).
 
+## Item 5: the full Hifz register (done, draft PR)
+
+- **Done:** lokma (লোকমা, the word given) counted per lesson beside mistakes and stumbles, in a
+  table of its own (`hifz_lesson_prompts`, so no grant on `hifz_lessons` changes), old lessons
+  "not recorded"; the daily tilawat and the ustad's remark as a fourth block on the ustad's phone,
+  saved and kept offline with the lessons; the weekly shabina, Saturday to Friday, on a new week
+  screen; the monthly report on screen and on A4 portrait (institute header, Hijri months, the
+  ustad's and the head's signature lines), for staff and guardians; blank and filled day and week
+  sheets on A4 landscape with the ustad's signature line; the guardian view as a HIFZ setting, on
+  by default, the API refusing every guardian Hifz route (403) when off; demo data in
+  `nur-madrasa`. Docs: [hifz.md](../hifz.md) → The register, [database.md](../database.md),
+  [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md); plan
+  [plans/hifz-register.md](../plans/hifz-register.md).
+- **PR:** [#87](https://github.com/omerFixesBugs/jantrik-school/pull/87) (Tier B, draft): four
+  new tenant tables, new routes and screens in HIFZ; no grant, policy, definer or request context
+  on an existing table, no module, money or auth. Review round 1: no must-fix; both should-fix and
+  the nits applied (HR-13 to HR-15 recorded).
+- **Waits for the owner:** decisions HR-1 to HR-15 ([decisions-pending.md](../decisions-pending.md)),
+  above all the layouts marked "(verify against a real madrasa's register)": the tilawat span
+  (HR-4), the shabina's whole paras and Saturday-to-Friday week (HR-5), the monthly print (HR-8)
+  and the day and week sheets (HR-9); the 7-year audit retention of `hifz_settings` until the
+  database lists it (HR-11); and a moved student's register following him (HR-13). A local reseed
+  is needed to see the demo register. Not done: Hifz tests with merit lists (out of scope), a Hifz
+  SMS, offline drafts on the weekly shabina form, a per-madrasa shabina day.
+
 ## Item 6: donors and monthly chanda (done, draft PR #88)
 
 - **Done:** regular donors' monthly chanda in the DONATIONS module (no new module or role):

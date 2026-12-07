@@ -223,6 +223,10 @@ paid to is kept masked to its last 4), `payroll_advances` and `payroll_advance_r
 `payroll_advances.fund_id`, `accounts_posting_maps.payroll_component_id`) are exported with their
 tables.
 
+**Classified with build program item 5** (7 Dec 2026, the Hifz register): `INSTITUTE`:
+`hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and
+`hifz_settings`.
+
 **Classified with build program item 6** (7 Dec 2026, donors and monthly chanda): `INSTITUTE`:
 `donation_collectors`, `donor_pledges`, `donor_pledge_terms`, `donor_pledge_allocations` (which
 months a donation paid), `donation_receipt_books`, `donation_book_issues` and
@@ -524,9 +528,13 @@ owner's rule: **nothing is removed before its period ends.**
   `payroll_employee` (account numbers masked to their last 4 in the rows), `payroll_structure`,
   `payroll_run`, `payroll_payslip` and `payroll_payslip_line`, all `MONEY_MARKS` (7 years: pay
   records), and in 4b `payroll_payout`, `payroll_advance` and `payroll_advance_repayment`,
-  `MONEY_MARKS` too. Build program item 6 (monthly chanda) added `donation_collector`,
-  `donor_pledge`, `donation_receipt_book` and `donation_book_leaf`, all `MONEY_MARKS` (a chanda
-  donation's months and leaf are in the donation's own audit row).
+  `MONEY_MARKS` too.
+  Build program item 5 added `hifz_settings` (the guardian view, setup) as not yet listed
+  (HR-11); its `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly
+  shabina) are `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).
+  Build program item 6 (monthly chanda) added `donation_collector`, `donor_pledge`,
+  `donation_receipt_book` and `donation_book_leaf`, all `MONEY_MARKS` (a chanda donation's
+  months and leaf are in the donation's own audit row).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

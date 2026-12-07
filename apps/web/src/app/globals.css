@@ -632,6 +632,92 @@
   .lesson-print-signatures {
     break-inside: avoid;
   }
+  /* The Hifz register's prints (components/hifz/month-report.tsx and print-sheets.tsx, build
+     program item 5): the monthly report on A4 portrait, the day and week sheets on A4 landscape,
+     in the flow (several pages) with the receipt's isolation. Rows and figure blocks are not split
+     across pages; the table head repeats on each page. */
+  @page hifz-a4-p {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  @page hifz-a4-l {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+  body:has(.hifz-print.print-area) :not(:has(.hifz-print)):not(.hifz-print):not(.hifz-print *) {
+    display: none !important;
+  }
+  body:has(.hifz-print.print-area) :has(.hifz-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.hifz-print.print-area) .hifz-print.print-area {
+    position: static;
+    display: flex;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .hifz-print.hifz-portrait {
+    page: hifz-a4-p;
+    font-size: 9.5pt;
+    gap: 8pt;
+  }
+  .hifz-print.hifz-landscape {
+    page: hifz-a4-l;
+    font-size: 8pt;
+    gap: 6pt;
+  }
+  .hifz-print table {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  .hifz-print th,
+  .hifz-print td {
+    border-color: #777 !important;
+  }
+  .hifz-print thead {
+    display: table-header-group;
+  }
+  .hifz-print tr,
+  .hifz-print tbody.hifz-print-keep,
+  .hifz-print .hifz-print-keep {
+    break-inside: avoid;
+  }
+  .hifz-sheet {
+    table-layout: fixed;
+    font-size: 7.5pt;
+  }
+  .hifz-sheet .hs-roll {
+    width: 3.5%;
+  }
+  .hifz-sheet .hs-name {
+    width: 14%;
+    overflow-wrap: anywhere;
+  }
+  .hifz-sheet .hs-kind {
+    width: 6%;
+  }
+  .hifz-sheet .hs-num {
+    width: 3.6%;
+  }
+  .hifz-sheet .hs-day {
+    width: 7.5%;
+  }
+  .hifz-sheet .hs-wide {
+    width: 11%;
+  }
+  .hifz-sheet .hs-small {
+    font-size: 6pt;
+  }
   /* Fee receipts (components/fees/receipt.tsx) print on their own page size: named pages leave
      the A4 landscape register above as it is. Thermal printers may ignore the height; the
      receipt fits 80 mm by width alone. */
