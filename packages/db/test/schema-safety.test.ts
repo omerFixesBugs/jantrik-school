@@ -101,6 +101,11 @@ describe('schema safety net', () => {
         // Build program item 2 (docs/lesson-evaluation.md).
         'subject_books',
         'lesson_evaluations',
+        // Build program item 5 (docs/plans/hifz-register.md).
+        'hifz_lesson_prompts',
+        'hifz_tilawat_records',
+        'hifz_shabina_weeks',
+        'hifz_settings',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',
