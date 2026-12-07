@@ -122,10 +122,24 @@ export interface AccountFundRef {
 
 export interface AccountFundView extends AccountFundRef {
   sortOrder: number;
-  /** A restricted fund pays salaries only when this is on (payroll 4c; off by default). */
+  /**
+   * A restricted fund, or one holding a donation fund's money, pays salaries only when this is on
+   * (payroll 4c; off by default; review round 1 of #84).
+   */
   paysSalaries: boolean;
+  /** A donation fund's money goes into it (a DONATION_FUND posting map points at it). */
+  donationLinked: boolean;
   /** The fund's money: its cash and bank lines of live vouchers (account_fund_money). */
   moneyPaisa: number;
+}
+
+/**
+ * `GET /accounts/postings/opening-advances` (OWNER/ADMIN; review round 1 of #84, PB-69): what was
+ * outstanding at the books' start on payroll's opening advances (given before Jantrik, so never
+ * given in the books), per fund: it belongs in the opening balances, as staff advances.
+ */
+export interface OpeningAdvancesView {
+  funds: { fund: AccountFundRef; outstandingPaisa: number; advances: number }[];
 }
 
 export interface AccountsSettingsView {

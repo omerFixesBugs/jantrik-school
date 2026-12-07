@@ -197,8 +197,9 @@ export function payrollPostingMethod(
   return method === 'CHEQUE' ? 'BANK' : method;
 }
 
-/** A payslip's accrual journal, in its fund (PB-9). */
+/** A payslip's accrual journal, in its fund (PB-9), and its recoveries in their advances' funds. */
 export interface PayslipJournal {
+  /** The fund that pays the payslip. */
   fundId: string;
   /** Each earning line with its expense account (the component's map, salaries by default). */
   earnings: readonly { accountId: string; amountPaisa: number }[];
@@ -206,7 +207,8 @@ export interface PayslipJournal {
   netPaisa: number;
   /** Staff advances, credited with the payslip's advance recoveries. */
   advancesAccountId: string;
-  recoveredPaisa: number;
+  /** Each advance recovery, in the fund its advance was given from (PB-29). */
+  recoveries: readonly { fundId: string; amountPaisa: number }[];
   /** Every other deduction (structure and by hand). */
   deductionsAccountId: string;
   otherDeductionsPaisa: number;
@@ -215,8 +217,11 @@ export interface PayslipJournal {
 /**
  * A payslip's accrual journal (build program item 4c, PB-9): Dr each earning's expense account
  * (one line an account), Cr salaries payable with the net, staff advances with the recoveries and
- * salary deductions with every other deduction; no zero line. Null when it does not balance, a
- * part is negative or nothing was earned (the posting holds it, ERROR).
+ * salary deductions with every other deduction; no zero line. A recovery of an advance given from
+ * another fund (review round 1 of #84, PB-67) is in that fund: Dr expense, Cr staff advances
+ * there, the expense taken from the earnings' accounts in their order (the first earning's
+ * account first); the payslip's fund bears the rest. Every fund balances. Null when it does not
+ * balance, a part is negative or nothing was earned (the posting holds it, ERROR).
  */
 export function payslipJournalLines(j: PayslipJournal): LineDraft[] | null {
   const debits = new Map<string, number>();
@@ -224,17 +229,41 @@ export function payslipJournalLines(j: PayslipJournal): LineDraft[] | null {
     if (!Number.isInteger(e.amountPaisa) || e.amountPaisa < 0) return null;
     if (e.amountPaisa > 0) debits.set(e.accountId, (debits.get(e.accountId) ?? 0) + e.amountPaisa);
   }
+  const recovered = new Map<string, number>();
+  for (const r of j.recoveries) {
+    if (!Number.isInteger(r.amountPaisa) || r.amountPaisa < 0) return null;
+    if (r.amountPaisa > 0) recovered.set(r.fundId, (recovered.get(r.fundId) ?? 0) + r.amountPaisa);
+  }
+  const sameFund = recovered.get(j.fundId) ?? 0;
   const credits = new Map<string, number>();
   for (const [accountId, amount] of [
     [j.payableAccountId, j.netPaisa],
-    [j.advancesAccountId, j.recoveredPaisa],
+    [j.advancesAccountId, sameFund],
     [j.deductionsAccountId, j.otherDeductionsPaisa],
   ] as const) {
     if (!Number.isInteger(amount) || amount < 0) return null;
     if (amount > 0) credits.set(accountId, (credits.get(accountId) ?? 0) + amount);
   }
   const total = (m: Map<string, number>) => [...m.values()].reduce((s, n) => s + n, 0);
-  if (total(debits) === 0 || total(debits) !== total(credits)) return null;
+  const otherFunds = [...recovered].filter(([fundId]) => fundId !== j.fundId);
+  const elsewhere = otherFunds.reduce((s, [, n]) => s + n, 0);
+  if (total(debits) === 0 || total(debits) !== total(credits) + elsewhere) return null;
+  // Each other fund's part of the expense, from the earnings' accounts in their order.
+  const left = [...debits];
+  let at = 0;
+  const others: LineDraft[] = [];
+  for (const [fundId, amount] of otherFunds) {
+    let owed = amount;
+    while (owed > 0) {
+      const part = left[at]!;
+      const take = Math.min(owed, part[1]);
+      others.push({ accountId: part[0], fundId, side: 'DEBIT', amountPaisa: take });
+      part[1] -= take;
+      owed -= take;
+      if (part[1] === 0) at += 1;
+    }
+    others.push({ accountId: j.advancesAccountId, fundId, side: 'CREDIT', amountPaisa: amount });
+  }
   const line =
     (side: 'DEBIT' | 'CREDIT') =>
     ([accountId, amountPaisa]: [string, number]): LineDraft => ({
@@ -243,7 +272,25 @@ export function payslipJournalLines(j: PayslipJournal): LineDraft[] | null {
       side,
       amountPaisa,
     });
-  return [...[...debits].map(line('DEBIT')), ...[...credits].map(line('CREDIT'))];
+  return [
+    ...left.filter(([, n]) => n > 0).map(line('DEBIT')),
+    ...[...credits].map(line('CREDIT')),
+    ...others,
+  ];
+}
+
+/**
+ * Whether a fund in the books may pay salaries (4c, PB-27): open, and "pays salaries" on, or
+ * unrestricted and holding no donation fund's money (a DONATION_FUND map points at it; review
+ * round 1 of #84, PB-68). The General fund always may (never restricted, never a donation's).
+ */
+export function fundPaysSalaries(f: {
+  isActive: boolean;
+  restricted: boolean;
+  paysSalaries: boolean;
+  donationLinked: boolean;
+}): boolean {
+  return f.isActive && (f.paysSalaries || (!f.restricted && !f.donationLinked));
 }
 
 /** One part of a receipt: an income account in a fund. */

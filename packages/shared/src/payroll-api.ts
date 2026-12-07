@@ -389,13 +389,19 @@ export interface PayrollSetupView {
   openingOwnerOnly: boolean;
 }
 
-/** A fund in the books that may pay salaries (4c). */
+/**
+ * A fund in the books, for payroll (4c): every fund is listed (a payslip's or a person's fund
+ * always shows by its own name), with whether it may pay salaries now (review round 1 of #84).
+ */
 export interface PayrollFundOption {
   id: string;
   nameBn: string;
   nameEn: string | null;
   isGeneral: boolean;
   restricted: boolean;
+  isActive: boolean;
+  /** Open, and "pays salaries" on, or unrestricted and not a donation fund's (PB-27, PB-68). */
+  canPaySalaries: boolean;
 }
 
 /** `PUT /payroll/payslips/:id/fund` (4c): a draft payslip's fund (null: the person's own). */

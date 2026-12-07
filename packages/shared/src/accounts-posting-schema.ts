@@ -29,3 +29,12 @@ export const postingMapSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type PostingMapInput = z.input<typeof postingMapSchema>;
+
+/**
+ * `POST /accounts/postings/maps/payroll-account` (OWNER/ADMIN; review round 1 of #84): payroll's
+ * payable or deductions account, for books started before 4c: the default chart's account made
+ * (or the open account of its code already there picked) and mapped, in one request.
+ */
+export const payrollAccountSchema = z.object({
+  kind: z.enum(['PAYROLL_PAYABLE', 'PAYROLL_DEDUCTIONS']),
+});
