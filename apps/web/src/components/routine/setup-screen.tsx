@@ -591,7 +591,7 @@ function BellForm({ bell }: { bell: RoutineBellResponse }) {
                 <select
                   id={`bell-shift-${r.key}`}
                   value={r.shiftId}
-                  disabled={!editable || shifts.length === 0}
+                  disabled={!editable || used || shifts.length === 0}
                   onChange={(e) => update(r.key, { shiftId: e.target.value })}
                   className={SELECT_CLASS}
                   data-testid="routine-bell-shift"

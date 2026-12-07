@@ -296,5 +296,44 @@ export async function routinePrintHeader(
   };
 }
 
-export const isUniqueViolation = (error: unknown): boolean =>
-  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+/** The Postgres error under a Prisma 7 error (the pg adapter's cause), if any. */
+type DriverCause = {
+  originalCode?: unknown;
+  code?: unknown;
+  constraint?: { index?: unknown } | null;
+};
+const driverCause = (error: Prisma.PrismaClientKnownRequestError): DriverCause | undefined =>
+  (error.meta as { driverAdapterError?: { cause?: DriverCause } } | undefined)?.driverAdapterError
+    ?.cause;
+
+/** The cells' three keys (RT-8), by the name of the index that refused a row. */
+const CELL_KEYS: Record<string, 'SECTION' | 'TEACHER' | 'ROOM'> = {
+  routine_entries_section_slot: 'SECTION',
+  routine_entries_teacher_slot: 'TEACHER',
+  routine_entries_room_slot: 'ROOM',
+};
+
+/**
+ * Which of a cell's keys refused a write (P2002, by the index's name): a section's slot (its week
+ * saved meanwhile), a teacher's or a room's (a clash). Anything else: null.
+ */
+export function routineUniqueViolation(error: unknown): 'SECTION' | 'TEACHER' | 'ROOM' | null {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+    return null;
+  }
+  const index = driverCause(error)?.constraint?.index;
+  if (typeof index === 'string') return CELL_KEYS[index] ?? null;
+  // Without the adapter's detail, the message names the constraint.
+  const named = Object.keys(CELL_KEYS).find((name) => error.message.includes(name));
+  return named ? CELL_KEYS[named]! : null;
+}
+
+/**
+ * The bell's no-overlap trigger refused it: SQLSTATE 23P01 (exclusion_violation), which only
+ * `routine_periods_no_overlap` raises on the routine's tables.
+ */
+export function isBellOverlap(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  const cause = driverCause(error);
+  return cause?.originalCode === '23P01' || cause?.code === '23P01';
+}

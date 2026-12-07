@@ -26,7 +26,7 @@ import {
   cellInput,
   cellSelect,
   cellsRevision,
-  isUniqueViolation,
+  routineUniqueViolation,
   loadVersion,
   lockVersion,
   periodSelect,
@@ -245,9 +245,15 @@ export class RoutineEditorService {
         });
       }
     } catch (error) {
-      // Another writer that skipped the version's lock: the database's keys said no.
-      if (isUniqueViolation(error)) {
-        throw apiError(409, 'ROUTINE_CONFLICT', conflictMessage, { conflicts: [] });
+      // Another writer that skipped the version's lock: the database's keys said no. The section's
+      // own slot is its week saved meanwhile; a teacher's or a room's key is a clash (which one
+      // is unknown here: the transaction is over, so the screen reloads who is busy).
+      const key = routineUniqueViolation(error);
+      if (key === 'SECTION') {
+        throw apiError(409, 'ROUTINE_CHANGED', 'Someone changed this routine meanwhile');
+      }
+      if (key) {
+        throw apiError(409, 'ROUTINE_CONFLICT', conflictMessage, { conflicts: [], key });
       }
       throw error;
     }

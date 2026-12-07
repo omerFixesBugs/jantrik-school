@@ -18,6 +18,7 @@ import { RequestContext } from '../common/request-context.js';
 import { Db } from '../tenancy/db.service.js';
 import {
   bySection,
+  isBellOverlap,
   loadVersion,
   lockVersion,
   periodSelect,
@@ -82,10 +83,6 @@ const roomView = (r: Prisma.ClassRoomGetPayload<{ select: typeof roomSelect }>):
 
 const roomNameTaken = () =>
   apiError(409, 'DUPLICATE', 'A room of this name exists', { field: 'name' });
-
-const isBellOverlap = (error: unknown): boolean =>
-  error instanceof Prisma.PrismaClientKnownRequestError &&
-  /ROUTINE_PERIOD_OVERLAP/.test(error.message);
 
 /**
  * The routine's setup (OWNER/ADMIN; reads also ACCOUNTANT): the year's versions (RT-2), a
@@ -312,8 +309,10 @@ export class RoutineSetupService {
   /**
    * The bell saved as a whole (RT-3): periods kept by id, new ones added, missing ones removed
    * while no cell is on them (409 PERIOD_IN_USE); a period's kind is fixed, so an unused one that
-   * changes kind is replaced. The no-overlap trigger is deferred to the end of the writes, so a
-   * bell moved by ten minutes is checked as a whole (the schema refused overlaps already).
+   * changes kind is replaced, and a used one keeps its kind and its shift (409 PERIOD_IN_USE). The
+   * no-overlap trigger is deferred to the end of the writes, so a bell moved by ten minutes is
+   * checked as a whole (the schema refused overlaps already; the trigger's own refusal is 422
+   * BELL_OVERLAP, by its SQLSTATE).
    */
   async saveBell(id: string, periods: BellPeriodInput[]): Promise<RoutineBellResponse> {
     const tx = this.db.tx;
@@ -346,7 +345,18 @@ export class RoutineSetupService {
       ...current.filter((p) => !kept.has(p.id)),
       ...replaced.map((p) => byId.get(p.id!)!),
     ];
-    const used = gone.find((p) => p._count.entries > 0);
+    // A used period keeps its shift as it keeps its kind: its cells are of that shift's sections
+    // (or, untagged, of any), so moving it would leave them on a period their section cannot see.
+    const moved = periods.find((p) => {
+      const old = p.id ? byId.get(p.id) : undefined;
+      return (
+        old !== undefined &&
+        old.kind === p.kind &&
+        old._count.entries > 0 &&
+        periodView(old).shiftId !== p.shiftId
+      );
+    });
+    const used = gone.find((p) => p._count.entries > 0) ?? (moved && byId.get(moved.id!));
     if (used) {
       throw apiError(409, 'PERIOD_IN_USE', 'A period with classes on it cannot be removed', {
         periodId: used.id,

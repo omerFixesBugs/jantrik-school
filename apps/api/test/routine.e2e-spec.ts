@@ -1,3 +1,4 @@
+import { HttpException } from '@nestjs/common';
 import { withTenant } from '@jantrik/db';
 import type {
   ClassRoomView,
@@ -10,6 +11,9 @@ import type {
   RoutineVersionsResponse,
   RoutineWeek,
 } from '@jantrik/shared';
+import { RoutineSetupService } from '../src/routine/routine-setup.service.js';
+import { routineUniqueViolation } from '../src/routine/routine-views.js';
+import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { FakeClock } from './support/clock.js';
 import { bearer, createHarness, http, type Harness } from './support/harness.js';
 import { routineSchool, type RoutineSchool } from './support/routine.js';
@@ -30,6 +34,8 @@ describe('class routine', () => {
   let s: RoutineSchool;
   /** The year's first version (from 1 January), and its periods by start time. */
   let v1: string;
+  /** The version from today (copied from v1 in 'versions in time'). */
+  let v2: string;
   let p: Record<string, string>;
   let rooms: Record<string, string>;
 
@@ -322,6 +328,11 @@ describe('class routine', () => {
           cell({ weekday: 1, periodId: p['09:10'], note: 'x', teacherId: s.guardianId }),
           'NOT_STAFF',
         ],
+        // A teacher with an active membership in another institute only.
+        [
+          cell({ weekday: 1, periodId: p['09:10'], note: 'x', teacherId: s.other.teacherId }),
+          'NOT_STAFF',
+        ],
         [
           cell({ weekday: 1, periodId: p['09:10'], note: 'x', roomId: rooms.r102 }),
           'ROOM_INACTIVE',
@@ -453,6 +464,42 @@ describe('class routine', () => {
         ],
       }).expect(200);
     });
+
+    it("the database's keys are told apart by name: a section's slot, a teacher's, a room's", async () => {
+      // A writer that skipped the version's lock meets the keys themselves; the save tells them
+      // apart (a section's slot: its week saved meanwhile; a teacher's or a room's: a clash).
+      const insert = (over: {
+        sectionId: string;
+        weekday: number;
+        periodId: string;
+        teacherId?: string;
+        roomId?: string;
+      }) =>
+        withTenant(h.prisma, s.tenantId, (tx) =>
+          tx.routineEntry.create({
+            data: {
+              tenantId: s.tenantId,
+              versionId: v1,
+              classLevelId: s.class6,
+              note: 'x',
+              ...over,
+            },
+          }),
+        ).then(
+          () => 'saved',
+          (error: unknown) => routineUniqueViolation(error),
+        );
+      // 6 ক has Saturday's first period already.
+      expect(await insert({ sectionId: s.six, weekday: 6, periodId: p['07:30']! })).toBe('SECTION');
+      // Kamal Uddin teaches 6 ক on Sunday's first period; 6 খ is free then.
+      expect(
+        await insert({ sectionId: s.sixB, weekday: 7, periodId: p['07:30']!, teacherId: s.t3Id }),
+      ).toBe('TEACHER');
+      // Room 101 holds 6 খ on Saturday at 09:10; 6 ক is free then.
+      expect(
+        await insert({ sectionId: s.six, weekday: 6, periodId: p['09:10']!, roomId: rooms.r101 }),
+      ).toBe('ROOM');
+    });
   });
 
   describe('the weeks', () => {
@@ -550,8 +597,6 @@ describe('class routine', () => {
   });
 
   describe('versions in time', () => {
-    let v2: string;
-
     it('a new version from today copies the bell and every cell; the old one is past, read only', async () => {
       const before = (await bell(v1)).version;
       const v = (
@@ -609,6 +654,13 @@ describe('class routine', () => {
         (await put(s.admin, `/routine/versions/${v2}/bell`, { periods: kind }).expect(409)).body
           .code,
       ).toBe('PERIOD_IN_USE');
+      // Nor move to another shift: its cells are of the morning's sections.
+      const shift = b.periods.map(({ cellCount: _, ...x }) =>
+        x.id === used.id ? { ...x, shiftId: s.day } : x,
+      );
+      expect(
+        (await put(s.admin, `/routine/versions/${v2}/bell`, { periods: shift }).expect(409)).body,
+      ).toMatchObject({ code: 'PERIOD_IN_USE', periodId: used.id });
       const plus10 = (t: string) => {
         const [hh, mm] = t.split(':').map(Number) as [number, number];
         const m = hh * 60 + mm + 10;
@@ -638,6 +690,32 @@ describe('class routine', () => {
       );
     });
 
+    it("an overlap the request's schema would refuse meets the trigger: 422 BELL_OVERLAP", async () => {
+      // The schema refuses overlapping periods before the service; called directly (as a job
+      // would), the service meets the database's trigger and answers by its SQLSTATE (23P01).
+      const b = await bell(v2);
+      const periods = b.periods.map(({ cellCount: _, ...x }) => x);
+      const first = periods[0]!;
+      const overlapping = [
+        ...periods,
+        { ...first, id: null, kind: 'BREAK' as const, label: null, shiftId: null },
+      ];
+      const error = await h.app
+        .get(TenantJobRunner)
+        .run(s.tenantId, () => h.app.get(RoutineSetupService).saveBell(v2, overlapping), {
+          actorUserId: s.adminId,
+        })
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(422);
+      expect((error as HttpException).getResponse()).toMatchObject({ code: 'BELL_OVERLAP' });
+      // Nothing was saved.
+      expect((await bell(v2)).periods.map((x) => x.id)).toEqual(periods.map((x) => x.id));
+    });
+
     it("another year's version copies the bell only; this year's section is not in it", async () => {
       const next = (
         await post(s.admin, '/routine/versions', {
@@ -661,6 +739,117 @@ describe('class routine', () => {
     });
   });
 
+  describe('setup deletes: what the routine uses', () => {
+    // Before, the database's keys refused these deletes with a bare REFERENCE_CONFLICT; now each
+    // is 409 IN_USE with the routine's count, and the lists carry it (the screens disable Delete).
+    it('a section or a subject with routine cells only', async () => {
+      const sixC = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.section.create({
+          data: {
+            tenantId: s.tenantId,
+            academicYearId: s.yearId,
+            classLevelId: s.class6,
+            name: 'গ',
+            shiftId: s.morning,
+          },
+        }),
+      );
+      const period = (await bell(v2)).periods.find(
+        (x) => x.kind === 'CLASS' && x.shiftId === s.morning,
+      )!;
+      const e = await editor(v2, sixC.id);
+      await save(v2, sixC.id, {
+        revision: e.revision,
+        cells: [cell({ weekday: 1, periodId: period.id, subjectId: s.math6 })],
+      }).expect(200);
+      const section = await del(s.admin, `/setup/sections/${sixC.id}`).expect(409);
+      expect(section.body).toMatchObject({
+        code: 'IN_USE',
+        usage: { enrolments: 0, attendance: 0, teachers: 0, subjectTeachers: 0, routine: 1 },
+      });
+      const sections = (
+        await get(s.admin, `/setup/sections?academicYearId=${s.yearId}`).expect(200)
+      ).body as { id: string; usage: { routine: number } }[];
+      expect(sections.find((x) => x.id === sixC.id)!.usage.routine).toBe(1);
+      const subject = await del(s.admin, `/setup/subjects/${s.math6}`).expect(409);
+      expect(subject.body).toMatchObject({ code: 'IN_USE', usage: { subjectTeachers: 0 } });
+      expect(subject.body.usage.routine).toBeGreaterThan(1);
+      // Its week emptied, the section goes.
+      const emptied = await editor(v2, sixC.id);
+      await save(v2, sixC.id, { revision: emptied.revision, cells: [] }).expect(200);
+      await del(s.admin, `/setup/sections/${sixC.id}`).expect(204);
+    });
+
+    it("a shift in a bell, a past version's too, until no bell has it", async () => {
+      const evening = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.shift.create({
+          data: {
+            tenantId: s.tenantId,
+            nameBn: 'সান্ধ্য',
+            nameEn: 'Evening',
+            startTime: new Date('1970-01-01T17:00:00.000Z'),
+            endTime: new Date('1970-01-01T20:00:00.000Z'),
+            sortOrder: 3,
+          },
+        }),
+      );
+      const periods = (await bell(v2)).periods.map(({ cellCount: _, ...x }) => x);
+      await put(s.admin, `/routine/versions/${v2}/bell`, {
+        periods: [
+          ...periods,
+          { kind: 'CLASS', label: null, shiftId: evening.id, startTime: '17:30', endTime: '18:10' },
+        ],
+      }).expect(200);
+      const refused = await del(s.admin, `/setup/shifts/${evening.id}`).expect(409);
+      expect(refused.body).toMatchObject({
+        code: 'IN_USE',
+        usage: { sections: 0, routinePeriods: 1 },
+      });
+      const shifts = (await get(s.admin, '/setup/shifts').expect(200)).body as {
+        id: string;
+        usage: { routinePeriods: number };
+      }[];
+      expect(shifts.find((x) => x.id === evening.id)!.usage.routinePeriods).toBe(1);
+      // Out of the bell (no cell on it), the shift goes.
+      await put(s.admin, `/routine/versions/${v2}/bell`, { periods }).expect(200);
+      await del(s.admin, `/setup/shifts/${evening.id}`).expect(204);
+      // The morning's periods count in the past version's bell too (3 there, 3 today).
+      const morning = await del(s.admin, `/setup/shifts/${s.morning}`).expect(409);
+      expect(morning.body.usage.routinePeriods).toBe(6);
+    });
+
+    it('a year with only a routine version, until the version is deleted', async () => {
+      const year = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.academicYear.create({
+          data: {
+            tenantId: s.tenantId,
+            name: '2028',
+            startDate: new Date('2028-01-01'),
+            endDate: new Date('2028-12-31'),
+          },
+        }),
+      );
+      const v = (
+        await post(s.admin, '/routine/versions', {
+          academicYearId: year.id,
+          validFrom: '2028-01-01',
+        }).expect(201)
+      ).body as RoutineVersionView;
+      const refused = await del(s.admin, `/setup/academic-years/${year.id}`).expect(409);
+      expect(refused.body).toMatchObject({
+        code: 'IN_USE',
+        usage: { sections: 0, enrolments: 0, routineVersions: 1 },
+      });
+      const years = (await get(s.admin, '/setup/academic-years').expect(200)).body as {
+        id: string;
+        routineVersionCount: number;
+      }[];
+      expect(years.find((x) => x.id === year.id)!.routineVersionCount).toBe(1);
+      await del(s.admin, `/routine/versions/${v.id}`).expect(204);
+      await del(s.admin, `/setup/academic-years/${year.id}`).expect(204);
+    });
+  });
+
   describe('the guardian', () => {
     it("sees their child's section week only", async () => {
       const w = (await get(s.guardian, `/me/children/${s.child}/routine`).expect(200))
@@ -672,6 +861,50 @@ describe('class routine', () => {
       await get(s.guardian, `/me/children/${s.otherChild}/routine`).expect(404);
       await get(s.t1, `/me/children/${s.child}/routine`).expect(403);
       await get(s.guardian, `/routine/sections/${s.six}/week`).expect(403);
+    });
+
+    it("two children: each sees their own section's week", async () => {
+      const one = await week(s.guardian, `/me/children/${s.child}/routine`);
+      const two = await week(s.guardian, `/me/children/${s.child2}/routine`);
+      expect(one.section?.id).toBe(s.six);
+      expect(two.section?.id).toBe(s.seven);
+      expect(two.cells.length).toBeGreaterThan(0);
+      expect(new Set(one.cells.map((c) => c.section.id))).toEqual(new Set([s.six]));
+      expect(new Set(two.cells.map((c) => c.section.id))).toEqual(new Set([s.seven]));
+    });
+
+    it('a child moved to another section sees only that section', async () => {
+      const move = (sectionId: string) =>
+        withTenant(h.prisma, s.tenantId, (tx) =>
+          tx.enrolment.updateMany({
+            where: { studentId: s.child, academicYearId: s.yearId },
+            data: { sectionId },
+          }),
+        );
+      await move(s.sixB);
+      try {
+        const w = await week(s.guardian, `/me/children/${s.child}/routine`);
+        expect(w.section?.id).toBe(s.sixB);
+        expect(w.cells.length).toBeGreaterThan(0);
+        expect(new Set(w.cells.map((c) => c.section.id))).toEqual(new Set([s.sixB]));
+      } finally {
+        await move(s.six);
+      }
+    });
+
+    it('a child who has left (not ACTIVE) has no routine, as for the notices', async () => {
+      const status = (value: 'ACTIVE' | 'TRANSFERRED') =>
+        withTenant(h.prisma, s.tenantId, (tx) =>
+          tx.student.update({ where: { id: s.child2 }, data: { status: value } }),
+        );
+      await status('TRANSFERRED');
+      try {
+        const w = await week(s.guardian, `/me/children/${s.child2}/routine`);
+        expect(w.section).toBeNull();
+        expect(w.cells).toEqual([]);
+      } finally {
+        await status('ACTIVE');
+      }
     });
   });
 

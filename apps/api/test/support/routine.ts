@@ -33,6 +33,8 @@ export interface RoutineSchool {
   guardian: string;
   guardianId: string;
   child: string;
+  /** The same guardian's second child, in 7 ক (the day shift). */
+  child2: string;
   /** A 7 ক student of another guardian. */
   otherChild: string;
   /** Shifts: morning (প্রভাতী) and day (দিবা). */
@@ -47,8 +49,14 @@ export interface RoutineSchool {
   bangla6: string;
   math6: string;
   bangla7: string;
-  /** Another institute's rows (404 here). */
-  other: { tenantId: string; sectionId: string; roomId: string; versionId: string };
+  /** Another institute's rows (404 here), and a teacher of it (not staff here). */
+  other: {
+    tenantId: string;
+    sectionId: string;
+    roomId: string;
+    versionId: string;
+    teacherId: string;
+  };
 }
 
 const at = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
@@ -92,7 +100,8 @@ export async function routineSchool(h: Harness): Promise<RoutineSchool> {
     const nextSix = await section(class6.id, 'ক', morning.id, nextYear.id);
     const subject = (classLevelId: string, code: string) =>
       tx.subject.findFirstOrThrow({ where: { classLevelId, code }, select: { id: true } });
-    const enrol = async (sectionId: string, classLevelId: string, phone: string) => {
+    /** A student enrolled in the section, with a guardian of that phone (made once per phone). */
+    const enrol = async (sectionId: string, classLevelId: string, phone: string, roll = 1) => {
       const s = await tx.student.create({
         data: {
           tenantId,
@@ -108,10 +117,12 @@ export async function routineSchool(h: Harness): Promise<RoutineSchool> {
           academicYearId: year.id,
           classLevelId,
           sectionId,
-          roll: 1,
+          roll,
         },
       });
-      const g = await tx.guardian.create({ data: { tenantId, nameEn: 'Parent', phone } });
+      const g =
+        (await tx.guardian.findFirst({ where: { phone } })) ??
+        (await tx.guardian.create({ data: { tenantId, nameEn: 'Parent', phone } }));
       await tx.studentGuardian.create({
         data: { tenantId, studentId: s.id, guardianId: g.id, relation: 'FATHER', isPrimary: true },
       });
@@ -132,6 +143,7 @@ export async function routineSchool(h: Harness): Promise<RoutineSchool> {
       math6: (await subject(class6.id, 'MATH')).id,
       bangla7: (await subject(class7.id, 'BAN')).id,
       child: await enrol(six.id, class6.id, guardianPhone),
+      child2: await enrol(seven.id, class7.id, guardianPhone, 2),
       otherChild: await enrol(seven.id, class7.id, randomPhone()),
     };
   });
@@ -181,6 +193,8 @@ export async function routineSchool(h: Harness): Promise<RoutineSchool> {
     });
     return { tenantId: otherTenant, sectionId: section.id, roomId: room.id, versionId: version.id };
   });
+  // A teacher there, active (a membership in another institute is not staff here).
+  const otherTeacher = await addMember(h, otherTenant, { roles: ['TEACHER'], name: 'Elsewhere' });
 
   return {
     tenantId,
@@ -197,6 +211,6 @@ export async function routineSchool(h: Harness): Promise<RoutineSchool> {
     t3Id: t3.id,
     guardian,
     guardianId: g.userId,
-    other,
+    other: { ...other, teacherId: otherTeacher.userId },
   };
 }

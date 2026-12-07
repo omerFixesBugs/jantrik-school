@@ -227,7 +227,7 @@ export class RoutineWeeksService {
     const userId = this.context.requirePrincipal().userId;
     const link = await tx.studentGuardian.findFirst({
       where: { studentId, guardian: { userId }, student: { deletedAt: null } },
-      select: { id: true },
+      select: { student: { select: { status: true } } },
     });
     if (!link) throw new NotFoundException('Child not found');
     const enrolment = await tx.enrolment.findFirst({
@@ -235,7 +235,9 @@ export class RoutineWeeksService {
       select: { academicYearId: true, section: { select: sectionSelect } },
     });
     const q = date ? { date } : {};
-    if (!enrolment?.section) {
+    // A child who has left (not ACTIVE) has no routine, as no class notice reaches them: the
+    // week is empty, like a child with no section.
+    if (!enrolment?.section || link.student.status !== 'ACTIVE') {
       return this.build('section', enrolment?.academicYearId ?? null, q, { id: { in: [] } }, {});
     }
     return this.build(
