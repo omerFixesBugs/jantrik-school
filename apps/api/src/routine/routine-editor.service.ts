@@ -246,8 +246,9 @@ export class RoutineEditorService {
       }
     } catch (error) {
       // Another writer that skipped the version's lock: the database's keys said no. The section's
-      // own slot is its week saved meanwhile; a teacher's or a room's key is a clash (which one
-      // is unknown here: the transaction is over, so the screen reloads who is busy).
+      // own slot is its week saved meanwhile; a teacher's or a room's key is a clash (its cell and
+      // the other section are unknown here: the transaction is over, so the screen reloads who is
+      // busy).
       const key = routineUniqueViolation(error);
       if (key === 'SECTION') {
         throw apiError(409, 'ROUTINE_CHANGED', 'Someone changed this routine meanwhile');
