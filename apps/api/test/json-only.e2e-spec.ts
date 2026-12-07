@@ -102,6 +102,21 @@ describe('the sign-in routes accept only JSON (login CSRF in every browser)', ()
     });
   });
 
+  it('refused before the body parsers: a form over their size limit still gets 415, not 413', async () => {
+    // Nest's urlencoded parser refuses a body over 100 KB with 413. Had it read this one first
+    // (the rule mounted after the parsers), the answer would be 413.
+    const big = `identifier=01700000000&password=${'x'.repeat(150_000)}`;
+    for (const path of ['/auth/login', '/platform/auth/login']) {
+      const res = await http(h)
+        .post(path)
+        .set('X-Forwarded-For', randomIp())
+        .type('form')
+        .send(big);
+      expect(`${path} → ${res.status}`).toBe(`${path} → 415`);
+      refused(res);
+    }
+  });
+
   it('the counters checked above do exist after a JSON request (the control)', async () => {
     const ip = randomIp();
     await http(h)
