@@ -758,6 +758,10 @@
     page: board-a4-l;
     font-size: 9pt;
   }
+  /* The list's table at the list's 9pt: its text-sm is for the screen. */
+  .board-print.board-list table {
+    font-size: inherit;
+  }
   .board-forms .board-page {
     display: flex;
     min-height: 270mm;

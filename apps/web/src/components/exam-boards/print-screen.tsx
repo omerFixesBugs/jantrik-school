@@ -3,6 +3,7 @@
 import {
   boardFeeTotals,
   formatBdPhone,
+  formatBoardSerial,
   formatCount,
   formatDate,
   formatIdentifier,
@@ -20,7 +21,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
-import { useAuthedImage } from '@/lib/authed-image';
+import { useAuthedImage, useAuthedImageState } from '@/lib/authed-image';
 import { useBoardQuery } from '@/lib/exam-boards/api';
 import { parseBoardPrint } from '@/lib/exam-boards/print';
 import { displayName } from '@/lib/names';
@@ -32,7 +33,7 @@ import { Arabic, BackLink, BoardLogo, useExamYearText } from './kit';
 // (globals.css → .board-print). Every layout is a default (verify against a real Befaq form):
 // the note is on the print dialog, never on the page.
 
-/** `/exams/boards/print?year&marhala&kind&pick[&ids][&from&to]`. */
+/** `/exams/boards/print?year&marhala&kind&pick[&sel][&from&to]` (a bad link: a message). */
 export function BoardPrintScreen() {
   const t = useTranslations('exams.boards.print');
   const params = useSearchParams();
@@ -82,10 +83,26 @@ function PrintFrame({
   const t = useTranslations('exams.boards.print');
   const locale = useLocale() as Locale;
   const [waiting, setWaiting] = useState(false);
-  // Arabic is shaped by Noto Naskh Arabic: print once the fonts are in (BR-10).
+  // The board's logo (both prints) and the institute's (the forms): Print waits until they are
+  // fetched (or failed), the same fetches the pages show them from.
+  const boardLogo = useAuthedImageState(
+    data.board.logoFileId ? `/exam-boards/${data.board.id}/logo` : null,
+    data.board.logoFileId,
+  );
+  const instituteLogo = useAuthedImageState(
+    kind === 'FORMS' && data.institute.logoFileId ? '/institute/profile/logo' : null,
+    data.institute.logoFileId,
+  );
+  const logosIn = boardLogo.settled && instituteLogo.settled;
+  // Arabic is shaped by Noto Naskh Arabic, and the logos must be drawn: print once the fonts are
+  // in and every image on the pages is decoded (BR-10).
   const print = () => {
     setWaiting(true);
-    void document.fonts.ready.then(() => {
+    const images = Array.from(document.querySelectorAll<HTMLImageElement>('.board-print img'));
+    void Promise.all([
+      document.fonts.ready,
+      ...images.map((img) => img.decode().catch(() => undefined)),
+    ]).then(() => {
       setWaiting(false);
       window.print();
     });
@@ -102,7 +119,7 @@ function PrintFrame({
           </span>
           <Button
             onClick={print}
-            disabled={count === 0 || waiting}
+            disabled={count === 0 || waiting || !logosIn}
             className="min-h-11"
             data-testid="board-print-button"
           >
@@ -253,7 +270,9 @@ function RegistrationForm({
               {
                 term: t('serial'),
                 value: (
-                  <span data-testid="board-form-serial">{formatCount(c.serialNo, locale)}</span>
+                  <span data-testid="board-form-serial">
+                    {formatBoardSerial(c.serialNo, locale)}
+                  </span>
                 ),
               },
               {
@@ -321,9 +340,7 @@ function RegistrationForm({
             <th className="w-[18%] border p-1.5 text-start">{tf('who')}</th>
             <th className="border p-1.5 text-start">{tf('bangla')}</th>
             <th className="border p-1.5 text-start">{tf('english')}</th>
-            <th className="border p-1.5 text-end" lang="ar" dir="rtl">
-              {tf('arabic')}
-            </th>
+            <th className="border p-1.5 text-right">{tf('arabic')}</th>
           </tr>
         </thead>
         <tbody>
@@ -336,7 +353,12 @@ function RegistrationForm({
               <td className="border p-1.5" lang="en">
                 {p.en}
               </td>
-              <td className="border p-1.5 text-end" lang="ar" dir="rtl" data-testid="board-form-ar">
+              <td
+                className="border p-1.5 text-start"
+                lang="ar"
+                dir="rtl"
+                data-testid="board-form-ar"
+              >
                 {p.ar}
               </td>
             </tr>
@@ -350,13 +372,14 @@ function RegistrationForm({
             value: c.dateOfBirth ? formatDate(c.dateOfBirth, locale) : '____________',
           },
           {
+            // The class at registration, kept on the candidate (BR-21), never today's.
             term: t('class'),
-            value: c.placement
+            value: c.registeredFrom
               ? [
-                  displayName(c.placement.classNameBn, c.placement.classNameEn, locale),
-                  c.placement.sectionName,
-                  c.placement.rollNo
-                    ? t('roll', { roll: formatIdentifier(c.placement.rollNo) })
+                  displayName(c.registeredFrom.classNameBn, c.registeredFrom.classNameEn, locale),
+                  c.registeredFrom.sectionName,
+                  c.registeredFrom.rollNo
+                    ? t('roll', { roll: formatIdentifier(c.registeredFrom.rollNo) })
                     : null,
                 ]
                   .filter(Boolean)
@@ -428,9 +451,7 @@ function CandidateList({ data, rows }: { data: BoardListResponse; rows: BoardCan
             <tr>
               <th className="w-[6%] border p-1.5 text-start">{t('serial')}</th>
               <th className="border p-1.5 text-start">{tf('nameBn')}</th>
-              <th className="border p-1.5 text-end" lang="ar" dir="rtl">
-                {tf('nameAr')}
-              </th>
+              <th className="border p-1.5 text-right">{tf('nameAr')}</th>
               <th className="border p-1.5 text-start">{tf('fatherNameBn')}</th>
               <th className="w-[12%] border p-1.5 text-start">{tf('dateOfBirth')}</th>
               <th className="w-[13%] border p-1.5 text-start">{t('registrationNo')}</th>
@@ -440,11 +461,13 @@ function CandidateList({ data, rows }: { data: BoardListResponse; rows: BoardCan
           <tbody>
             {rows.map((c) => (
               <tr key={c.id} data-testid="board-list-row">
-                <td className="border p-1.5 tabular-nums">{formatCount(c.serialNo, locale)}</td>
+                <td className="border p-1.5 tabular-nums">
+                  {formatBoardSerial(c.serialNo, locale)}
+                </td>
                 <td className="border p-1.5" lang="bn">
                   {c.nameBn ?? c.nameEn}
                 </td>
-                <td className="border p-1.5 text-end" lang="ar" dir="rtl">
+                <td className="border p-1.5 text-start" lang="ar" dir="rtl">
                   {c.nameAr}
                 </td>
                 <td className="border p-1.5">{c.fatherNameBn ?? c.fatherNameEn}</td>

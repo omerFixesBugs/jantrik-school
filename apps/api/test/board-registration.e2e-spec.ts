@@ -229,7 +229,7 @@ describe('board registration', () => {
         .expect(200);
       // The printed forms carry the year: a final list keeps it.
       expect((await patchYear({ hijriYear: 1450 }).expect(409)).body).toMatchObject({
-        code: 'LIST_FINAL',
+        code: 'YEAR_FINAL',
       });
       await patchYear({ gregorianYear: 2029 }).expect(409);
       // The same values change nothing, so nothing is refused.

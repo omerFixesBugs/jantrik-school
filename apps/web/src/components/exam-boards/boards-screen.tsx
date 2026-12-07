@@ -29,6 +29,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { ExamsTabs, LoadError } from '@/components/exams/kit';
+import { localDigits } from '@/components/fees/setup/kit';
 import { InactiveBadge, SelectField, TextField, useFieldErrors } from '@/components/form-kit';
 import { ChooseImageButton, imageForm } from '@/components/image-upload';
 import { ConfirmDialog, FormDialog } from '@/components/setup/setup-kit';
@@ -385,6 +386,7 @@ const sortValue = (v: string) => Number(toAsciiDigits(v)) || 0;
 function BoardDialog({ board, onClose }: { board: ExamBoardView | null; onClose: () => void }) {
   const t = useTranslations('exams.boards.board');
   const tSetup = useTranslations('setup');
+  const locale = useLocale() as Locale;
   const { client } = useAuth();
   const fieldErrors = useFieldErrors();
   const [f, setF] = useState({
@@ -396,7 +398,7 @@ function BoardDialog({ board, onClose }: { board: ExamBoardView | null; onClose:
     addressEn: board?.addressEn ?? '',
     addressAr: board?.addressAr ?? '',
     ilhaqNo: board?.ilhaqNo ?? '',
-    sortOrder: String(board?.sortOrder ?? 0),
+    sortOrder: localDigits(String(board?.sortOrder ?? 0), locale),
   });
   const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
   const save = useBoardMutation(
@@ -599,7 +601,7 @@ function MarhalaDialog({
   const [nameAr, setNameAr] = useState(marhala?.nameAr ?? '');
   const [classLevelId, setClassLevelId] = useState(marhala?.classLevelId ?? '');
   const [sortOrder, setSortOrder] = useState(
-    String(marhala?.sortOrder ?? board.marhalas.length + 1),
+    localDigits(String(marhala?.sortOrder ?? board.marhalas.length + 1), locale),
   );
   const save = useBoardMutation(
     () => {
@@ -705,8 +707,10 @@ function YearDialog({
   const { client } = useAuth();
   const fieldErrors = useFieldErrors();
   const start = year ?? proposed;
-  const [hijri, setHijri] = useState(start ? String(start.hijriYear) : '');
-  const [gregorian, setGregorian] = useState(start ? String(start.gregorianYear) : '');
+  const [hijri, setHijri] = useState(start ? localDigits(String(start.hijriYear), locale) : '');
+  const [gregorian, setGregorian] = useState(
+    start ? localDigits(String(start.gregorianYear), locale) : '',
+  );
   const h = Number(toAsciiDigits(hijri));
   const g = Number(toAsciiDigits(gregorian));
   const save = useBoardMutation(

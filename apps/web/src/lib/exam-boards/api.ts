@@ -30,6 +30,7 @@ export function useBoardError() {
         IN_USE: t('inUse'),
         REFERENCE_CONFLICT: t('inUse'),
         LIST_FINAL: t('listFinal'),
+        YEAR_FINAL: t('yearFinal'),
         LIST_CHANGED: t('listChanged'),
         LIST_FULL: t('listFull'),
         EMPTY_LIST: t('emptyList'),

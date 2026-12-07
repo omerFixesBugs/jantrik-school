@@ -1,4 +1,6 @@
 import {
+  decodeSerialSet,
+  encodeSerialSet,
   toAsciiDigits,
   type BoardCandidateView,
   type BoardPrintChoice,
@@ -17,7 +19,11 @@ export interface BoardPrintRequest {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** `/exams/boards/print?year&marhala&kind=forms|list&pick=all|selected|range[&ids][&from&to]`. */
+/**
+ * `/exams/boards/print?year&marhala&kind=forms|list&pick=all|selected|range[&sel][&from&to]`.
+ * The ticked serials go as a bit set (`sel`, six serials a character, BR-20): any selection of a
+ * full list stays under 1,700 characters, far below a server's header limit.
+ */
 export function boardPrintHref(r: BoardPrintRequest): string {
   const q = new URLSearchParams({
     year: r.yearId,
@@ -25,7 +31,7 @@ export function boardPrintHref(r: BoardPrintRequest): string {
     kind: r.kind.toLowerCase(),
     pick: r.choice.kind.toLowerCase(),
   });
-  if (r.choice.kind === 'SELECTED') q.set('ids', r.choice.ids.join(','));
+  if (r.choice.kind === 'SELECTED') q.set('sel', encodeSerialSet(r.choice.serials));
   if (r.choice.kind === 'RANGE') {
     q.set('from', String(r.choice.from));
     q.set('to', String(r.choice.to));
@@ -41,23 +47,36 @@ export function parseSerial(value: string | null | undefined): number | null {
   return n >= 1 ? n : null;
 }
 
-/** The print page's request from its link; null when the year or the marhala is missing. */
+/**
+ * The print page's request from its link; null (the "bad link" message) when the year or the
+ * marhala is missing, or the link asked for some candidates and its range or selection cannot be
+ * read: such a link never prints everything.
+ */
 export function parseBoardPrint(params: URLSearchParams): BoardPrintRequest | null {
   const yearId = params.get('year') ?? '';
   const marhalaId = params.get('marhala') ?? '';
   if (!UUID.test(yearId) || !UUID.test(marhalaId)) return null;
   const kind: BoardPrintKind = params.get('kind') === 'list' ? 'LIST' : 'FORMS';
-  const pick = params.get('pick');
-  let choice: BoardPrintChoice = { kind: 'ALL' };
-  if (pick === 'selected') {
-    const ids = (params.get('ids') ?? '').split(',').filter((id) => UUID.test(id));
-    choice = { kind: 'SELECTED', ids };
-  } else if (pick === 'range') {
-    const from = parseSerial(params.get('from'));
-    const to = parseSerial(params.get('to'));
-    if (from !== null && to !== null) choice = { kind: 'RANGE', from, to };
+  const choice = parseChoice(params);
+  return choice ? { yearId, marhalaId, kind, choice } : null;
+}
+
+function parseChoice(params: URLSearchParams): BoardPrintChoice | null {
+  switch (params.get('pick') ?? 'all') {
+    case 'all':
+      return { kind: 'ALL' };
+    case 'selected': {
+      const serials = decodeSerialSet(params.get('sel') ?? '');
+      return serials ? { kind: 'SELECTED', serials } : null;
+    }
+    case 'range': {
+      const from = parseSerial(params.get('from'));
+      const to = parseSerial(params.get('to'));
+      return from !== null && to !== null ? { kind: 'RANGE', from, to } : null;
+    }
+    default:
+      return null;
   }
-  return { yearId, marhalaId, kind, choice };
 }
 
 const rollKey = (roll: string | null) => {

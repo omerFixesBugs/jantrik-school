@@ -4,6 +4,7 @@ import {
   BOARD_NAME_MAX,
   candidateGaps,
   candidateName,
+  formatBoardSerial,
   formatCount,
   formatDate,
   formatIdentifier,
@@ -35,6 +36,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { ExamDialog, ExamsTabs, LoadError } from '@/components/exams/kit';
 import { MoneyField } from '@/components/fees/money-field';
+import { localDigits } from '@/components/fees/setup/kit';
 import { SelectField, TextField, useFieldErrors } from '@/components/form-kit';
 import { Pill } from '@/components/kit/pill';
 import { ConfirmDialog } from '@/components/setup/setup-kit';
@@ -266,8 +268,9 @@ function CandidatesCard({
   const ids = candidates.map((c) => c.id);
   // Ticks of candidates no longer on the list are dropped.
   const ticked = new Set([...selected].filter((id) => ids.includes(id)));
+  // The order this page shows goes with the new one: a list changed since is refused (BR-23).
   const order = useBoardMutation((candidateIds: string[]) =>
-    client.api(`${path}/order`, { method: 'PUT', json: { candidateIds } }),
+    client.api(`${path}/order`, { method: 'PUT', json: { candidateIds, expectedIds: ids } }),
   );
   const state = useBoardMutation(
     (action: 'finalize' | 'reopen') => client.api(`${path}/${action}`, { method: 'POST' }),
@@ -381,7 +384,7 @@ function CandidatesCard({
       {printing && (
         <PrintDialog
           data={data}
-          ticked={candidates.filter((c) => ticked.has(c.id)).map((c) => c.id)}
+          ticked={candidates.filter((c) => ticked.has(c.id)).map((c) => c.serialNo)}
           yearId={yearId}
           marhalaId={marhalaId}
           onClose={() => setPrinting(false)}
@@ -416,7 +419,7 @@ function CandidatesCard({
           onOpenChange={(o) => !o && setConfirm(null)}
           title={t('candidate.removeTitle', {
             name: candidateName(confirm.remove, locale),
-            serial: formatCount(confirm.remove.serialNo, locale),
+            serial: formatBoardSerial(confirm.remove.serialNo, locale),
           })}
           body={t('candidate.removeBody')}
           confirmLabel={t('candidate.remove')}
@@ -484,7 +487,7 @@ function CandidateRow({
         className="bg-muted mt-0.5 inline-flex h-7 min-w-9 shrink-0 items-center justify-center rounded-md px-1.5 text-sm font-semibold tabular-nums"
         data-testid="candidate-serial"
       >
-        {formatCount(c.serialNo, locale)}
+        {formatBoardSerial(c.serialNo, locale)}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex flex-wrap items-center gap-x-2">
@@ -707,7 +710,7 @@ function RegisterDialog({
                                 s.registered.marhala.nameEn,
                                 locale,
                               ),
-                              serial: formatCount(s.registered.serialNo, locale),
+                              serial: formatBoardSerial(s.registered.serialNo, locale),
                             })
                           : null,
                       ]
@@ -806,7 +809,7 @@ function CandidateDialog({
       onClose={onClose}
       title={t('candidate.editTitle', {
         name: candidateName(candidate, locale),
-        serial: formatCount(candidate.serialNo, locale),
+        serial: formatBoardSerial(candidate.serialNo, locale),
       })}
       description={t('candidate.editHint')}
       submitLabel={tSetup('save')}
@@ -855,7 +858,8 @@ function PrintDialog({
   onClose,
 }: {
   data: BoardListResponse;
-  ticked: string[];
+  /** The ticked candidates' serials. */
+  ticked: number[];
   yearId: string;
   marhalaId: string;
   onClose: () => void;
@@ -864,16 +868,20 @@ function PrintDialog({
   const locale = useLocale() as Locale;
   const router = useRouter();
   const count = data.candidates.length;
+  // Everyone ticked prints as "all" (BR-20).
+  const allTicked = count > 0 && ticked.length === count;
   const [kind, setKind] = useState<BoardPrintKind>('FORMS');
-  const [pick, setPick] = useState<BoardPrintChoice['kind']>(ticked.length ? 'SELECTED' : 'ALL');
-  const [from, setFrom] = useState('1');
-  const [to, setTo] = useState(String(count));
+  const [pick, setPick] = useState<BoardPrintChoice['kind']>(
+    ticked.length && !allTicked ? 'SELECTED' : 'ALL',
+  );
+  const [from, setFrom] = useState(localDigits('1', locale));
+  const [to, setTo] = useState(localDigits(String(count), locale));
   const fromN = parseSerial(from);
   const toN = parseSerial(to);
   const rangeBad = pick === 'RANGE' && (fromN === null || toN === null);
   const choice: BoardPrintChoice =
-    pick === 'SELECTED'
-      ? { kind: 'SELECTED', ids: ticked }
+    pick === 'SELECTED' && !allTicked
+      ? { kind: 'SELECTED', serials: ticked }
       : pick === 'RANGE' && fromN !== null && toN !== null
         ? { kind: 'RANGE', from: fromN, to: toN }
         : { kind: 'ALL' };

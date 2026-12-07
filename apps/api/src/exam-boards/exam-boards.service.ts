@@ -410,7 +410,7 @@ export class ExamBoardsService {
   }
 
   /**
-   * The Hijri and Gregorian year, audited. Refused (409 LIST_FINAL) while a list of the year is
+   * The Hijri and Gregorian year, audited. Refused (409 YEAR_FINAL) while a list of the year is
    * final: its forms went to the board with this year on them (BR-24). The year's row is locked
    * first, as finalizing a list locks it, so no list turns final in between.
    */
@@ -433,7 +433,7 @@ export class ExamBoardsService {
     ) {
       throw apiError(
         409,
-        'LIST_FINAL',
+        'YEAR_FINAL',
         'A list of this exam year is final: reopen it to change the year',
       );
     }

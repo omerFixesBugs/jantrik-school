@@ -172,6 +172,7 @@
       "duplicate": "This name, year or number already exists.",
       "inUse": "This is in use, so it cannot be deleted; deactivate it instead.",
       "listFinal": "The list is final. Reopen it to change its candidates or their order.",
+      "yearFinal": "A list of this year is final. Reopen it to change the year.",
       "listChanged": "The list changed meanwhile. Reload the page and try again.",
       "listFull": "A list holds at most 9999 candidates.",
       "emptyList": "The list is empty; register candidates first.",
