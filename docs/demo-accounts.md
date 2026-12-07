@@ -22,7 +22,7 @@ database only through `pnpm db:reset`, which drops it first (README → Resettin
 | Guardian        | `01811000102` | OTP only        | mother of Tasnim (Shapla)                                                         |
 | Owner           | `01331000001` | password or OTP | নূরুল উলূম কওমি মাদ্রাসা (Nurul Uloom Qawmi Madrasa, `nur-madrasa`)               |
 | Teacher (ustad) | `01331000002` | password or OTP | the madrasa, class teacher of মীযান ক and of the Hifz halaqa                      |
-| Accountant      | `01331000003` | password or OTP | the madrasa's donations (receive, print, closing; no voids or payouts)            |
+| Accountant      | `01331000003` | password or OTP | the madrasa's donations (receive, print, closing; no voids or payouts); the bazar |
 | Guardian        | `01831000111` | OTP only        | father of Anas (the madrasa's Hifz halaqa, roll 1)                                |
 | Guardian        | `01831000113` | OTP only        | father of Muaz (the madrasa's Hifz halaqa, roll 3; the Hifz register)             |
 | Teacher         | `01331000004` | password or OTP | the madrasa's Urdu kitab teacher of মীযান ক (lesson evaluation)                   |
@@ -304,5 +304,7 @@ entries, no memo photo. On the seed day: rice and oil ৳4,850 (bought and writt
 আব্দুল হাই, মদিনা স্টোর) and a gas cylinder ৳1,450 (bKash, reference BK7XQ2M9, the cook). The day
 before: fish and vegetables ৳2,360.50 and chicken ৳1,600, voided by the owner ("একই মেমো দুবার লেখা
 হয়েছিল"). On the 1st: the cook's wage ৳8,000. On the 15th of the month before: rice and lentils
-৳4,850 and a large pot ৳2,200. Only `apps/web/e2e/bazar.spec.ts` uses the ledger's pages (the
-owner writes a fish entry with a memo photo, voids it and prints the month).
+৳4,850 and a large pot ৳2,200. Every entry is recorded on the seed day. Only
+`apps/web/e2e/bazar.spec.ts` uses the ledger's pages (the owner writes a fish entry with a memo
+photo, voids it and prints the month; the accountant writes an expense of the month before and
+voids it the same day).

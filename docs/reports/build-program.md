@@ -122,9 +122,10 @@ One entry per item, added when the item is done.
   straight away, each photo sent on its own with its own request id; corrections only as a void
   with a reason (OWNER/ADMIN inside the window, the accountant their own entry on the day), never
   an edit or a delete, every write audited; the day screen (total, categories, entries), the
-  month (by category and by day, the kitchen's meals and the cost per meal as information), a CSV
-  and the printed ledger (A4 portrait, institute header, day totals, voided ones counted, signature
-  lines with the head's title); demo entries in `nur-madrasa`. Not posted into the books (BZ-1).
+  month (by category and by day, the kitchen count's planned meals as information, no cost per
+  meal), a CSV and the printed ledger (A4 portrait, institute header, how each entry was paid, day
+  totals, voided ones counted, signature lines with the head's title); demo entries in
+  `nur-madrasa`. Not posted into the books (BZ-1).
   Docs: [boarding.md](../boarding.md) → The bazar ledger, [files.md](../files.md),
   [database.md](../database.md), [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md);
   plan [plans/bazar-ledger.md](../plans/bazar-ledger.md).
@@ -133,7 +134,7 @@ One entry per item, added when the item is done.
   re-made with one more kind, every other kind's rule unchanged), new routes and screens under
   BOARDING; no grant, policy, definer or request context on an existing table, no module, auth or
   posting of money.
-- **Waits for the owner:** decisions BZ-1 to BZ-14 ([decisions-pending.md](../decisions-pending.md)),
+- **Waits for the owner:** decisions BZ-1 to BZ-17 ([decisions-pending.md](../decisions-pending.md)),
   above all posting into the accounts (BZ-1: a Tier C follow-up, a read-only money-events
   interface; until then the accountant enters the month's total as a payment voucher), whether a
   hostel superintendent needs a role of their own (BZ-2), the five categories (BZ-4) and the

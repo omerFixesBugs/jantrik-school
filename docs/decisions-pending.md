@@ -4712,9 +4712,9 @@ only what the quoted request says.
   donations: this is money going out). **Shop credit (বাকি) is not in scope:** an entry is made when
   the money is paid; a shop's running credit is the matrix's "loans and shop credit" (later).
 - **BZ-8. Who bought it:** a staff member of the institute (an active membership with a staff
-  role; the form offers the person entering first) or a typed name (a cook or helper without an
-  account), exactly one. The buyer is information; the person who recorded the entry is kept
-  separately.
+  role; the form offers the person entering first, and chooses them by default when they are
+  staff: typing a name is one tap away) or a typed name (a cook or helper without an account),
+  exactly one. The buyer is information; the person who recorded the entry is kept separately.
 - **BZ-9. Corrections: never edited, never deleted.** A wrong entry is voided with a reason (3–500
   characters) and entered again; no same-day edits. OWNER/ADMIN void any live entry dated inside
   the window (BZ-3), so a month outside it is final (409 `ENTRY_CLOSED`); the accountant voids
@@ -4738,11 +4738,38 @@ only what the quoted request says.
 - **BZ-12. The ledger:** a day (its entries, total and categories), a month (the total, by
   category, by day, the entries), the month's CSV (UTF-8 with BOM, ASCII digits, formula-safe, in
   Bangla or English) and an A4 portrait print with the institute header (logo, name, address,
-  phone), the entries by day with each day's subtotal, totals by category, and signature lines
+  phone), the entries by day (what, the shop, the category, the buyer, how it was paid with its
+  reference, the amount) with each day's subtotal, totals by category, and signature lines
   (prepared by, the accountant, the head of the institute by the profile's title, e.g. মুহতামিম).
   Voided entries are left out of the print and counted in a note; the CSV lists them, marked.
 - **BZ-13. The meals count beside the month's total, as information:** the kitchen count (members
-  of a plan with the meal minus their absences, MB-16) summed over the month's days up to today.
-  No cost per meal (the matrix's "later"; the meals count is planned meals, not meals served).
+  of a plan with the meal minus their absences, MB-16) summed over the month's days up to today,
+  on the month screen only, labelled as planned meals ("খাবারের বেলা (রান্নাঘরের হিসাব,
+  পরিকল্পিত)"). **No cost per meal anywhere** (the matrix's "later"): the count is meals planned,
+  not meals served, so the money divided by it would mislead. (Amended 8 Dec 2026 after review
+  round 1: the first version showed a cost per meal on the month screen and the print.)
 - **BZ-14. Demo data:** `nur-madrasa` gets a few entries this month and last (groceries, gas, the
   cook's wage), one voided; no photos (no image in the seed).
+
+Added after review round 1 (8 Dec 2026), **decided alone, for the owner to confirm**:
+
+- **BZ-15. A save whose answer never came keeps the form locked.** After a lost connection the
+  new-entry form keeps the request id and its fields locked (a note says the expense may already
+  be written); saving again sends the same entry with the same id, so the API answers with the
+  entry it made, never a second. Any answer (saved, or refused) ends the attempt and unlocks the
+  form; the next save is a new request. Not the Hifz day controller's "a change gets a new id":
+  that one carries a version that catches a lost save, an expense has none, so a new id after a
+  lost answer could write the money twice. (The first version kept the id but let the fields be
+  edited: a changed retry was refused as `IDEMPOTENCY_MISMATCH`, which dropped the id, and the
+  next save then made a second live entry.) Leaving the page abandons the attempt; the day screen
+  shows whether it was written.
+- **BZ-16. The day an entry was recorded is kept on it (`recorded_on`):** the API's today when it
+  was written, not the database's `created_at` read in the institute's timezone. The
+  accountant's same-day rule (BZ-2, BZ-9, BZ-10) compares it with the API's today, so both sides
+  use one clock (and a test day: the Playwright suite's fixed day covers an accountant's void). A
+  CHECK keeps the day spent inside that day's window (the 1st of the month before, to the day
+  recorded); the insert trigger refuses a day recorded after the database's today (its clock at
+  the insert, `clock_timestamp()`, so a request begun before midnight is not refused after it).
+  Never changed (not in the UPDATE grant; the void trigger compares every other column).
+- **BZ-17. The print shows how each entry was paid** (the method, and the TrxID or reference under
+  it) and no meals count (BZ-13: information on the month screen only).

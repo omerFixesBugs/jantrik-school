@@ -44,14 +44,17 @@ transaction that adds it): `ALTER TYPE stored_file_kind ADD VALUE 'BAZAR_MEMO'`.
    (`bazar_payment_method`: `CASH`, `BKASH`, `NAGAD`, `BANK`, `OTHER`), `reference` (optional,
    `^[A-Z0-9-]{3,30}$`, never for cash), the buyer (`buyer_user_id` → users, or `buyer_name` 1–100:
    exactly one), `shop_name` (optional, 1–100), `note` (optional, 1–300), `recorded_by_id` →
-   users, `client_request_id` (unique per institute), `status` (`bazar_entry_status`: `ACTIVE`,
+   users, `recorded_on` (the API's today when written; `spent_on` inside its window by a CHECK:
+   review round 1, BZ-16), `client_request_id` (unique per institute), `status`
+   (`bazar_entry_status`: `ACTIVE`,
    `VOID`), `voided_at`, `voided_by_id` → users, `void_reason` (3–500; the void fields set exactly
    when VOID). No hidden characters in any text (the donations' CHECK). Index
    `(tenant_id, spent_on)`.
    - Grants `SELECT, INSERT, UPDATE (status, voided_at, voided_by_id, void_reason, updated_at)`;
      **no DELETE**.
    - Trigger `bazar_entries_insert_guard` (invoker, pinned `search_path`): created live; never
-     dated after the institute's today (`tenants.timezone`, the database's clock) or before 2000.
+     dated or recorded after the institute's today (`tenants.timezone`, the database's clock) or
+     dated before 2000.
    - Trigger `bazar_entries_void_only`: ACTIVE → VOID once, every other column unchanged
      (compared as jsonb), for every role.
 2. **`bazar_entry_photos`** (a memo photo of an entry): `entry_id` (composite key →
@@ -141,8 +144,9 @@ boarding route, MB-13); BOARDING off 403; another institute's entry or photo 404
   information, by category (a bar list), by day (a table on a desk, cards on a phone; a day opens
   the day page), CSV and Print.
 - **Print (`/boarding/bazar/print?month=`):** A4 portrait: the institute header (logo, name,
-  address, phone), the month, the entries by day (date, category, items, shop, buyer, method,
-  amount; each day's subtotal; voided entries left out and counted in a note), totals by category
+  address, phone), the month, the entries by day (date, category, items, shop, buyer, method with
+  its reference, amount; each day's subtotal; voided entries left out and counted in a note),
+  totals by category
   and the month's total, signature lines (prepared by; the accountant; the head of the institute
   by the profile's title, e.g. মুহতামিম), the day printed.
 
@@ -164,11 +168,14 @@ boarding route, MB-13); BOARDING off 403; another institute's entry or photo 404
   window); photos (stored as a JPEG without EXIF inside the box, a non-image refused, over 5 MB
   413, a fifth refused, a replay stores nothing twice, read by the accountant, refused to a
   teacher, 404 to another institute); the day and month figures on a known set; the CSV; audit.
-- **Web unit (`apps/web/src/lib/bazar.test.ts`):** the day's and month's ‹ ›, the cost per meal
-  and the category bars, the form's problems and payload, which entries take a photo, and the
-  photos sent one by one (a failure kept for a retry with its request id).
-- **Playwright (CI only, `apps/web/e2e/bazar.spec.ts`):** on a 390 px phone an admin enters a
-  day's bazar with a memo photo, voids one with a reason, and prints the month's ledger.
+- **Web unit (`apps/web/src/lib/bazar.test.ts`):** the day's and month's ‹ ›, the category bars,
+  the form's problems and payload, the save attempt (its request id kept, and the fields locked,
+  only while no answer came: BZ-15), the default buyer, which entries take a photo, and the photos
+  sent one by one (a failure kept for a retry with its request id).
+- **Playwright (CI only, `apps/web/e2e/bazar.spec.ts`):** on a 390 px phone the owner (the demo
+  madrasa has no admin) enters a day's bazar with a memo photo, voids one with a reason, and
+  prints the month's ledger; the accountant enters last month's expense (bought by them by
+  default) and voids it the same day under the suite's fixed day (BZ-16).
 
 ## Demo (`packages/db/src/seed`)
 

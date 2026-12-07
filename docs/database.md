@@ -1557,8 +1557,8 @@ Rules: [boarding.md](boarding.md) → The bazar ledger. Two migrations (band
 `20261207600100_bazar_ledger` adds two tenant tables and re-makes two CHECKs of `stored_files`. No
 policy, grant, function or column of an existing table changes: the two `stored_files` CHECKs
 (`stored_files_mime`, `stored_files_size`) are dropped and added again with one more kind (a JPEG
-of at most 256 KB), every other kind's rule word for word; re-adding them reads each stored file
-once under the table's lock.
+of at most 256 KB), every other kind's rule word for word, in one statement and `NOT VALID` (the
+table's lock only briefly), then validated (a scan that lets reads and writes go on).
 
 Both tables: forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tenant_id, id)`,
 composite keys `ON DELETE RESTRICT ON UPDATE RESTRICT`, indexes leading with `tenant_id`, no
@@ -1568,12 +1568,15 @@ DELETE grant.
   UTENSILS, OTHER), `items` (1–500 after trimming), `amount_paisa` (1–100 000 000), `method`
   (`bazar_payment_method`), `reference` (`^[A-Z0-9-]{3,30}$`, never for CASH), the buyer
   (`buyer_user_id` → users, or `buyer_name`: exactly one, `num_nonnulls`), `shop_name`, `note`,
-  `recorded_by_id`, `client_request_id` (unique per institute), and the void (`status`
+  `recorded_by_id`, `recorded_on` (the API's today when written, BZ-16; CHECK
+  `bazar_entries_recorded_on`: `spent_on` from the 1st of the month before it to it),
+  `client_request_id` (unique per institute), and the void (`status`
   `bazar_entry_status`, `voided_at`, `voided_by_id`, `void_reason` 3–500: all or none, by
   CHECK). Every text has the hidden-character CHECK of the shared rules. Grants: `SELECT, INSERT`,
   and `UPDATE` of the void columns and `updated_at` only. Triggers (plain plpgsql, pinned
-  `search_path`): `bazar_entries_insert_guard` (created live; `spent_on` never after the
-  institute's today by the database's clock and the tenant's timezone, `BAZAR_ENTRY_FUTURE_DATE`)
+  `search_path`): `bazar_entries_insert_guard` (created live; `spent_on` and `recorded_on` never
+  after the institute's today by the database's clock at the insert and the tenant's timezone,
+  `BAZAR_ENTRY_FUTURE_DATE`, `BAZAR_ENTRY_RECORDED_FUTURE`)
   and `bazar_entries_void_only` (ACTIVE → VOID once, every other column unchanged, compared as
   jsonb, for every role: `BAZAR_ENTRY_VOID_ONLY`). The users key cannot tell a staff member from
   anyone else: the API checks the buyer's active staff membership (BZ-8).
