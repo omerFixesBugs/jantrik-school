@@ -111,6 +111,13 @@ describe('staffDayState', () => {
     expect(staffDayState({ ...day, tracked: false })).toBe('NONE');
     expect(staffDayState({ ...day, date: day.today, tracked: false })).toBe('NONE');
   });
+
+  it('LEAVE on an approved leave, whether kept or not, even today before office end (SL-12)', () => {
+    expect(staffDayState({ ...day, onLeave: true })).toBe('LEAVE');
+    expect(staffDayState({ ...day, onLeave: true, tracked: false })).toBe('LEAVE');
+    expect(staffDayState({ ...day, onLeave: true, date: day.today })).toBe('LEAVE');
+    expect(staffDayState({ ...day, onLeave: true, off: true })).toBe('OFF');
+  });
 });
 
 describe('staffMonth', () => {
@@ -129,7 +136,8 @@ describe('staffMonth', () => {
     status: 'PRESENT' | 'ABSENT' | 'LEAVE',
     lateMinutes = 0,
     earlyMinutes = 0,
-  ) => ({ key, date, status, lateMinutes, earlyMinutes });
+    source: 'MANUAL' | 'DEVICE' = 'DEVICE',
+  ) => ({ key, date, status, lateMinutes, earlyMinutes, source });
 
   it('builds cells and totals', () => {
     const r = staffMonth({
@@ -207,6 +215,90 @@ describe('staffMonth', () => {
     })[0]!;
     expect(r.cells).toEqual(['NONE', 'OFF', 'LEAVE', 'NONE', 'NONE', 'NONE', 'NONE']);
     expect(r.totals).toMatchObject({ absent: 0, leave: 1 });
+  });
+
+  it('an approved leave is LEAVE: never absent, late or early; a day set by hand still wins (SL-12)', () => {
+    const r = staffMonth({
+      month: '2026-10',
+      days,
+      today: '2026-10-06',
+      officeEndPassedToday: false,
+      people: [{ key: 'a', since: '2026-09-01' }],
+      rows: [
+        // The device: came in late on a leave day, and a day whose punches were all rejected.
+        row('a', '2026-10-03', 'PRESENT', 25, 10),
+        row('a', '2026-10-04', 'ABSENT'),
+        // An admin's entry on a leave day.
+        row('a', '2026-10-05', 'PRESENT', 0, 0, 'MANUAL'),
+      ],
+      leaves: [
+        { key: 'a', date: '2026-10-01' },
+        { key: 'a', date: '2026-10-02' }, // an off day: stays off
+        { key: 'a', date: '2026-10-03' },
+        { key: 'a', date: '2026-10-04' },
+        { key: 'a', date: '2026-10-05' },
+        { key: 'a', date: '2026-10-06' }, // today, before office end
+      ],
+    })[0]!;
+    expect(r.cells).toEqual(['LEAVE', 'OFF', 'LEAVE', 'LEAVE', 'PRESENT', 'LEAVE', 'NONE']);
+    expect(r.totals).toEqual({
+      present: 1,
+      late: 0,
+      early: 0,
+      absent: 0,
+      leave: 4,
+      lateMinutes: 0,
+      earlyMinutes: 0,
+    });
+  });
+
+  it('a leave shows for someone whose attendance is not kept', () => {
+    const r = staffMonth({
+      month: '2026-10',
+      days,
+      today: '2026-10-06',
+      officeEndPassedToday: true,
+      people: [{ key: 'owner', since: '2026-09-01', tracked: false }],
+      rows: [],
+      leaves: [{ key: 'owner', date: '2026-10-05' }],
+    })[0]!;
+    expect(r.cells).toEqual(['NONE', 'OFF', 'NONE', 'NONE', 'LEAVE', 'NONE', 'NONE']);
+    expect(r.totals).toMatchObject({ absent: 0, leave: 1 });
+  });
+
+  it('a leave still to come shows but is not counted yet; today is counted', () => {
+    const r = staffMonth({
+      month: '2026-10',
+      days,
+      today: '2026-10-04',
+      officeEndPassedToday: false,
+      people: [{ key: 'a', since: '2026-09-01' }],
+      rows: [],
+      leaves: [
+        { key: 'a', date: '2026-10-04' }, // today
+        { key: 'a', date: '2026-10-05' },
+        { key: 'a', date: '2026-10-06' },
+      ],
+    })[0]!;
+    expect(r.cells).toEqual(['ABSENT', 'OFF', 'ABSENT', 'LEAVE', 'LEAVE', 'LEAVE', 'NONE']);
+    expect(r.totals).toMatchObject({ absent: 2, leave: 1 });
+  });
+
+  it('a leave before someone was staff (since) shows but is not counted', () => {
+    const r = staffMonth({
+      month: '2026-10',
+      days,
+      today: '2026-10-07',
+      officeEndPassedToday: true,
+      people: [{ key: 'a', since: '2026-10-04' }],
+      rows: [],
+      leaves: [
+        { key: 'a', date: '2026-10-03' },
+        { key: 'a', date: '2026-10-04' },
+      ],
+    })[0]!;
+    expect(r.cells).toEqual(['NONE', 'OFF', 'LEAVE', 'LEAVE', 'ABSENT', 'ABSENT', 'ABSENT']);
+    expect(r.totals).toMatchObject({ absent: 3, leave: 1 });
   });
 
   it('has bn and en cell codes', () => {

@@ -395,6 +395,13 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   board_exam_years: institute,
   board_registration_lists: institute,
   board_candidates: institute,
+  // ── Build program item 9 (the class routine, docs/plans/class-routine.md) ──
+  // The class rooms, the routine versions with their bells (periods) and their cells: the
+  // institute's own setup and timetable.
+  class_rooms: institute,
+  routine_versions: institute,
+  routine_periods: institute,
+  routine_entries: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,
@@ -412,6 +419,11 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // which entry: the institute's own accounts. The photos are stored files (files/bazar-memo/).
   bazar_entries: institute,
   bazar_entry_photos: institute,
+  // ── Build program item 10a (staff leave, docs/plans/staff-leave.md) ──
+  // The institute's leave types and its staff's applications with their decisions, cancel
+  // requests and ends: the institute's own staff records.
+  staff_leave_types: institute,
+  staff_leave_applications: institute,
 
   // ── Files (P2) ──
   stored_files: {

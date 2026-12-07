@@ -273,7 +273,8 @@ export default function ClassesPage() {
                                       s.usage.enrolments +
                                         s.usage.attendance +
                                         s.usage.teachers +
-                                        s.usage.subjectTeachers >
+                                        s.usage.subjectTeachers +
+                                        s.usage.routine >
                                       0
                                     }
                                     onEdit={() =>

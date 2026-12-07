@@ -98,6 +98,8 @@ const STATE: Record<StaffDayState, { icon: LucideIcon; tone: PillTone } | null> 
   ABSENT: { icon: XIcon, tone: 'destructive' },
   NOT_YET: { icon: HourglassIcon, tone: 'info' },
   OFF: { icon: CalendarOffIcon, tone: 'neutral' },
+  // An approved leave's working day (staff leave, SL-12): the stored LEAVE's look.
+  LEAVE: { icon: CalendarOffIcon, tone: 'neutral' },
   NONE: null,
 };
 
