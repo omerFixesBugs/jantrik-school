@@ -56,6 +56,7 @@ import {
   primaryRole,
 } from '@/lib/navigation';
 import { NoticeUnreadBadge } from '@/components/notices/notice-unread-badge';
+import { LeaveBadge } from '@/components/staff-leave/leave-badge';
 import { cn } from '@/lib/utils';
 
 const COLLAPSED_KEY = 'jantrik.sidebar.collapsed';
@@ -137,6 +138,7 @@ function NavLinks({
                       {item.key === 'notices' && (
                         <NoticeUnreadBadge active={active} collapsed={collapsed} />
                       )}
+                      {item.key === 'leave' && <LeaveBadge active={active} collapsed={collapsed} />}
                       {item.soon && (
                         <span
                           className={cn(

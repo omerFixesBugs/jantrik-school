@@ -1907,6 +1907,99 @@ DELETE grant.
   CHECKs, the triggers, the photos' positions and kind-bound key, a photo racing a void both ways);
   `files-rls.test.ts` (the memo's mime and cap); `schema-safety.test.ts` lists the two tables.
 
+### The class routine (build program item 9, docs/plans/class-routine.md)
+
+One migration, `20261207700000_class_routine` (band `20261207700000`–`…709999`). Four new
+tenant tables and the enum `routine_period_kind` (CLASS, BREAK); no policy, grant, column or
+function of an existing table changes (foreign keys to `tenants`, `academic_years`, `shifts`,
+`sections`, `subjects` and `users` only). Each is forced RLS with the wrapped
+`tenant_isolation` policy, has `UNIQUE (tenant_id, id)`, composite keys `ON DELETE RESTRICT ON
+UPDATE RESTRICT`, indexes leading with `tenant_id`, and grants `SELECT, INSERT, DELETE` with
+UPDATE by column. Text columns have the length and hidden-character CHECKs of the shared rules.
+
+- **`class_rooms`**: the routine's own room list (RT-7, not the exam seating rooms): `name`
+  (1–60), `capacity` (NULL or 1–999), `sort_order`, `is_active`; `UNIQUE (tenant_id, name)`.
+  UPDATE on `name, capacity, sort_order, is_active`. A room in use is deactivated (the cells' key
+  refuses its deletion).
+- **`routine_versions`**: an academic year's routine from `valid_from` until the day before the
+  next version's date, or the year's end (RT-2); `note` (NULL or 1–100), `created_by_id` →
+  users `ON DELETE SET NULL`. `UNIQUE (tenant_id, academic_year_id, valid_from)`. UPDATE on
+  `note` only: the date never changes.
+- **`routine_periods`** (the bell, RT-3): `kind`, `label` (NULL or 1–40), `shift_id` →
+  `shifts` (none: every section), `start_time` and `end_time` (`time(0)`, the institute's wall
+  clock; CHECKs: start before end, whole minutes). `UNIQUE (tenant_id, version_id, id)` is the
+  cells' key. UPDATE on `label, shift_id, start_time, end_time`: a period's version and kind never
+  change (a kind changed in the bell is a new period). The constraint trigger
+  **`routine_periods_no_overlap`** (`DEFERRABLE INITIALLY IMMEDIATE`, invoker, pinned
+  `search_path`) locks the version's row (`FOR NO KEY UPDATE`) and refuses a period that shares a
+  minute with another of its version (SQLSTATE `23P01`, `ROUTINE_PERIOD_OVERLAP`); touching ends
+  are allowed. The bell's save defers it to the end of its writes, so a whole bell moved by ten
+  minutes is checked once.
+- **`routine_entries`** (the cells, RT-5): `weekday` (ISO 1–7), `subject_id` (optional; through
+  `(tenant_id, subject_id, class_level_id)`, so of the section's class), `teacher_id` → users
+  (optional), `room_id` → `class_rooms` (optional), `note` (NULL or 1–60); CHECK: a subject or a
+  note. The period through `(tenant_id, version_id, period_id)` (a cell's period is of its own
+  version). **The three conflict keys (RT-8):** `routine_entries_section_slot`
+  `(tenant_id, period_id, weekday, section_id)`, `routine_entries_teacher_slot`
+  `(tenant_id, period_id, weekday, teacher_id)` and `routine_entries_room_slot`
+  `(tenant_id, period_id, weekday, room_id)`; a period belongs to one version, so each is per
+  version, and NULL teachers and rooms never clash. UPDATE on `subject_id, teacher_id, room_id,
+note`: a cell's slot never changes.
+- The API takes the version's row lock (`FOR NO KEY UPDATE`) before any write of a version's
+  bell or cells, so its own clash check (`routineConflicts`) is exact; a writer that still loses
+  a race to a key gets the same 409 `ROUTINE_CONFLICT`.
+- Exit: all four INSTITUTE (`src/exit/tables.ts`). Audit entities `class_room`,
+  `routine_version`, `routine_bell` and `routine_week`, all `NOT_YET_LISTED` (RT-12).
+- Tests: `packages/db/test/routine-rls.test.ts` (two institutes, no context, every grant, the
+  CHECKs, the keys across institutes, versions and classes, RESTRICT deletes, the three conflict
+  keys each also under two concurrent transactions, the bell's overlap trigger: touching allowed,
+  a whole bell moved in one deferred save, two concurrent overlapping inserts);
+  `schema-safety.test.ts` lists the four tables.
+
+### Staff leave (build program item 10a, docs/staff-leave.md)
+
+One migration, `20261207800000_staff_leave` (band `20261207800000`–`…809999`). Two new tenant
+tables and the enum `staff_leave_status` (PENDING, APPROVED, REFUSED, CANCELLED, WITHDRAWN); no
+policy, grant, column or function of an existing table changes (foreign keys to `tenants`,
+`staff_profiles` and `users` only). Both are forced RLS with the wrapped `tenant_isolation`
+policy, have `UNIQUE (tenant_id, id)`, composite keys `ON DELETE RESTRICT ON UPDATE RESTRICT`,
+indexes leading with `tenant_id`, and **no DELETE grant**: a type is retired, an application
+refused, cancelled or withdrawn, and both stay as the record (SL-4). Texts have the length and
+hidden-character CHECKs of the shared rules.
+
+- **`staff_leave_types`**: `name_bn` (1–40, `UNIQUE (tenant_id, name_bn)`), `name_en` (NULL or
+  1–40), `yearly_days` (NULL: no limit, or 0–366 working days a calendar year, SL-2),
+  `paid`, `sort_order` (0–999), `is_active`. UPDATE on every one of those.
+- **`staff_leave_applications`**: the person through `(tenant_id, user_id)` → `staff_profiles`
+  (this institute's staff), the type through `(tenant_id, leave_type_id)`, `from_date` ≤
+  `to_date` (at most 366 days), `reason` (3–500), `applied_by_id` → users (the person, or an
+  owner or admin for them), `client_request_id` (`UNIQUE (tenant_id, client_request_id)`,
+  SL-17), `status`; the decision (`decided_by_id`, `decided_at`, `decision_note`), a cancel
+  request (`cancel_requested_at`, `cancel_request_reason`, `cancel_declined_at`,
+  `cancel_declined_by_id`, `cancel_decline_note`), the end (`closed_by_id`, `closed_at`,
+  `close_reason`) and `decision_seen_at` (SL-13). CHECKs tie each status to its columns (a
+  decision only once decided; an end only when cancelled or withdrawn; a refusal's and a
+  withdrawal's text required) and **`staff_leave_applications_not_own`: nobody decides their
+  own application**, answers its cancel request or ends it after a decision (SL-9); only a pending
+  one is ended by its applicant. UPDATE only on the decision, request,
+  end and seen columns and `updated_at`: what was applied for never changes.
+- **Triggers** (invoker, pinned `search_path`): `staff_leave_applications_insert_guard` (created
+  PENDING with no decision) and `staff_leave_applications_update_guard` (what was applied for
+  never changes; the status moves only PENDING → APPROVED, REFUSED or CANCELLED and APPROVED →
+  WITHDRAWN or CANCELLED; a decision and an end are written once; a final application changes
+  no more but its `decision_seen_at`; **an approval takes the person's advisory lock
+  `'staff-leave:' || tenant || ':' || user` and refuses another approved leave of theirs over
+  the same days**, SL-7, without btree_gist). The API takes the same lock before applying and
+  approving, and an application's row `FOR UPDATE` before any change.
+- Staff attendance reads the approved leaves (`StaffLeaveCalendar` in the API); it writes no
+  `staff_attendance_days` for them (SL-12).
+- Exit: both INSTITUTE (`src/exit/tables.ts`). Audit entities `staff_leave_type` and
+  `staff_leave_application`, both `NOT_YET_LISTED` (SL-14: 7 years until listed; leave may count
+  for pay).
+- Tests: `packages/db/test/staff-leave-rls.test.ts` (two institutes, no context, every grant,
+  the composite keys across institutes, the CHECKs, the triggers, two concurrent overlapping
+  approvals: one wins); `schema-safety.test.ts` lists both tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

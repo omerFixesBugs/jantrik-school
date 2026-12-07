@@ -36,6 +36,8 @@
     "peekMinutes": "Late {late} minutes in all · left early {early} minutes",
     "peekDays": "Days recorded",
     "peekNone": "No days recorded this month.",
+    "peekLeave": "Leave this month",
+    "peekLeaveDays": "{dates} · {count} working days this month",
     "peekTimes": "{in} – {out}"
   }
 }

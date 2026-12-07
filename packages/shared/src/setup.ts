@@ -236,6 +236,8 @@ export interface SetupAcademicYear {
   isCurrent: boolean;
   sectionCount: number;
   enrolmentCount: number;
+  /** Class routine versions of the year (build program item 9): any > 0 keeps it. */
+  routineVersionCount: number;
 }
 
 export interface SetupClassLevel {
@@ -291,7 +293,8 @@ export interface SetupShift {
   endTime: string;
   sortOrder: number;
   isActive: boolean;
-  usage: { sections: number };
+  /** routinePeriods: the class routine's bell periods of the shift, past versions' too. */
+  usage: { sections: number; routinePeriods: number };
 }
 
 export interface SetupSection {
@@ -303,7 +306,14 @@ export interface SetupSection {
   capacity: number | null;
   sortOrder: number;
   isActive: boolean;
-  usage: { enrolments: number; attendance: number; teachers: number; subjectTeachers: number };
+  /** routine: the class routine's cells of the section (every version). */
+  usage: {
+    enrolments: number;
+    attendance: number;
+    teachers: number;
+    subjectTeachers: number;
+    routine: number;
+  };
 }
 
 export interface SetupSubject {
@@ -318,8 +328,11 @@ export interface SetupSubject {
   isOptional: boolean;
   sortOrder: number;
   isActive: boolean;
-  /** subjectTeachers / choices: exams (who enters marks, students' elective choices). */
-  usage: { attendance: number; subjectTeachers: number; choices: number };
+  /**
+   * subjectTeachers / choices: exams (who enters marks, students' elective choices); routine: the
+   * class routine's cells (every version).
+   */
+  usage: { attendance: number; subjectTeachers: number; choices: number; routine: number };
 }
 
 export interface SetupLabel {
