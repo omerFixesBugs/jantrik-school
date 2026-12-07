@@ -263,6 +263,13 @@ export class PayrollAdvancesService {
     if (employee.leftOn !== null) {
       throw apiError(409, 'EMPLOYEE_LEFT', 'This person has a leaving date; nothing is given');
     }
+    // An opening balance queues with approvals (the approvals' lock, shared: an approval in flight
+    // commits first and the read below sees it; the database's guard does the same; review round
+    // 2 of #82).
+    if (input.opening) {
+      await this.db.tx
+        .$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended('payroll-approve:' || app_current_tenant_id()::text, 0))`;
+    }
     if (input.opening && !(await this.access.isOwner())) {
       const live = await this.db.tx.payrollRun.findFirst({
         where: { kind: 'MONTHLY', status: 'APPROVED' },
@@ -348,8 +355,9 @@ export class PayrollAdvancesService {
    * A cash, bank or wallet repayment (ACCOUNTANT too), never above what is left. A retry (every
    * field and the same person) returns the repayment recorded. A bKash or Nagad TrxID is one
    * transfer: refused when a live repayment or payout has it, or the fees or donations module
-   * counts it (their services, under the fees module's per-TrxID lock: MD-26; review round 1 of
-   * #82).
+   * counts it (their services, under the fees module's per-TrxID lock, which `checkTrxId` takes:
+   * MD-26; review rounds 1 and 2 of #82). Never dated before the advance was given (review round
+   * 2 of #82).
    */
   async repay(
     advanceId: string,
@@ -377,8 +385,14 @@ export class PayrollAdvancesService {
     await this.access.refuseOwn(a.employee.userId);
     if (a.status !== 'ACTIVE') throw notActive();
     await this.payouts.checkDay(input.paidOn);
+    const givenOn = dateFromDb(a.givenOn);
+    if (input.paidOn < givenOn) {
+      throw apiError(422, 'REPAID_BEFORE_GIVEN', 'A repayment is dated on or after the advance', {
+        givenOn,
+      });
+    }
     if ((input.method === 'BKASH' || input.method === 'NAGAD') && input.reference !== null) {
-      await this.fees.lock(input.method, input.reference);
+      // The per-TrxID lock first (in checkTrxId), then every reader under it.
       await this.payouts.checkTrxId(input.method, input.reference);
       if (
         (await this.fees.inUse(input.method, input.reference)) ||
