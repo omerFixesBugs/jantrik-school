@@ -1679,6 +1679,10 @@ FROM PUBLIC`.
   `payroll_payslip_lines_guard` again (a draft payslip of a person not employed in its month goes
   with its manual lines, whoever computes). 4a's `payroll_number_counters_used` knows PAYSLIP
   numbers only (4b's `20261207100300` redefines it for ADVANCE).
+- `20261207100260_payroll_review_arrears` (review round 2 of #81, PB-63; no table, column or
+  backfill): `payroll_payslips_issued_check` again, with one rule more, `PAYROLL_ARREARS_PAID`: a
+  month's pay from a structure is never issued while that month's arrears stand issued on another
+  payslip of the person (a month voided and paid again would pay them twice).
 - Exit: all nine INSTITUTE but the counter (WORKING); audit entities `payroll_settings`,
   `payroll_component`, `payroll_employee`, `payroll_structure`, `payroll_run`,
   `payroll_payslip`, `payroll_payslip_line`: `MONEY_MARKS`.
@@ -1718,6 +1722,17 @@ FROM PUBLIC`.
   more, with both 4b's recovery rule and 4a's review exemption (a draft payslip of a person not
   employed in its month goes with its manual lines, whoever computes), since 4b's `100300`,
   applied after `100250`, had left the exemption out. No table, column or backfill.
+- `20261207100320_payroll_payouts_review` (4b after review round 1 of #82, PB-46 to PB-52):
+  `payroll_advances.client_request_id` (UUID, `UNIQUE (tenant_id, client_request_id)`; rows from
+  before get a fresh one); the partial unique index `payroll_advance_repayments_trxid` (one live
+  bKash or Nagad TrxID a method); CHECKs `payroll_payouts_wallet_trxid` and
+  `payroll_advance_repayments_wallet_trxid` (`^[A-Z0-9]{8,20}$` for BKASH and NAGAD). Redefines
+  `payroll_advance_check` (`PAYROLL_ADVANCE_UNPAID`: a live advance that is not an opening balance
+  has live payouts of exactly its amount), `payroll_advances_guard` (`PAYROLL_OPENING_WHO`: an
+  opening balance by an active OWNER, or an active ADMIN while no MONTHLY run is approved; own pay
+  on a void), `payroll_payouts_guard` and `payroll_advance_repayments_guard` (own pay on a void)
+  and the lines guard (`PAYROLL_RECOVERY_MONTHLY`). Tests:
+  `packages/db/test/payroll-payouts-review.test.ts`.
 - `20261207100400_posting_map_kind_payroll` (4c): `posting_map_kind` + `PAYROLL_COMPONENT`,
   `PAYROLL_PAYABLE`, `PAYROLL_ADVANCES`, `PAYROLL_DEDUCTIONS`, alone (a new enum value cannot be
   used in the transaction that adds it).

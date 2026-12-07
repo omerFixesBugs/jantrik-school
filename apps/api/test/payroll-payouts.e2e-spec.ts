@@ -268,24 +268,43 @@ describe('payroll payouts, advances and loans', () => {
           ...body,
         })
         .expect(status);
+    const both = [
+      { payslipId: a, amountPaisa: 800_000 },
+      { payslipId: g, amountPaisa: 600_000 },
+    ];
     // The accountant's own payslip is in it: nothing at all is paid.
-    expect((await many(accountant, { payslipIds: [a, g] }, 403)).body.code).toBe('OWN_PAY');
+    expect((await many(accountant, { payslips: both }, 403)).body.code).toBe('OWN_PAY');
     // A payslip with nothing left: refused, nothing paid.
-    expect((await many(admin, { payslipIds: [g, t] }, 409)).body).toMatchObject({
+    expect(
+      (
+        await many(
+          admin,
+          {
+            payslips: [
+              { payslipId: g, amountPaisa: 600_000 },
+              { payslipId: t, amountPaisa: 1 },
+            ],
+          },
+          409,
+        )
+      ).body,
+    ).toMatchObject({
       code: 'NOTHING_LEFT',
       payslipId: t,
     });
     expect(rowOf(await payments(run2.id), emp.staff!).paidPaisa).toBe(0);
-    const done = (await many(admin, { payslipIds: [a, g] }, 201)).body as PayrollPayManyResult;
+    const done = (await many(admin, { payslips: both }, 201)).body as PayrollPayManyResult;
     expect(done.replayed).toBe(false);
     expect(done.payouts.map((x) => [x.employeeCode, x.amountPaisa, x.batchId])).toEqual([
       ['A-001', 800_000, batchId],
       ['G-001', 600_000, batchId],
     ]);
-    const again = (await many(admin, { payslipIds: [a, g] }, 201)).body as PayrollPayManyResult;
+    const again = (await many(admin, { payslips: both }, 201)).body as PayrollPayManyResult;
     expect(again.replayed).toBe(true);
     expect(again.payouts.map((x) => x.id)).toEqual(done.payouts.map((x) => x.id));
-    expect((await many(admin, { payslipIds: [a] }, 422)).body.code).toBe('IDEMPOTENCY_MISMATCH');
+    expect((await many(admin, { payslips: both.slice(0, 1) }, 422)).body.code).toBe(
+      'IDEMPOTENCY_MISMATCH',
+    );
     const p = await payments(run2.id);
     expect(p.totals).toMatchObject({ paid: 3, leftPaisa: 900_000 - 100 });
   });
@@ -306,7 +325,7 @@ describe('payroll payouts, advances and loans', () => {
         accountChanged: false,
       }),
     ]);
-    expect(advice.totalPaisa).toBe(600_000);
+    expect(advice).toMatchObject({ totalPaisa: 600_000, changedPaisa: 0 });
     // An account changed after the approval was never on the approval screen: the advice marks it.
     const t = (await owner.get(`/payroll/employees/${emp.teacher}`).expect(200))
       .body as PayrollEmployeeView;
@@ -327,6 +346,8 @@ describe('payroll payouts, advances and loans', () => {
     const changed = (await accountant.get(`/payroll/runs/${run1.id}/bank-advice`).expect(200))
       .body as PayrollBankAdviceView;
     expect(changed.rows[0]).toMatchObject({ accountNo: '0099887766', accountChanged: true });
+    // Listed apart on paper with its own subtotal, still in the total (review round 1 of #82).
+    expect(changed).toMatchObject({ totalPaisa: 600_000, changedPaisa: 600_000 });
     await account('0012345678');
     const csv = await accountant.get(`/payroll/runs/${run1.id}/bank-advice/csv`).expect(200);
     expect(csv.headers['content-type']).toMatch(/text\/csv/);
@@ -424,8 +445,20 @@ describe('payroll payouts, advances and loans', () => {
         })
       ).body as PayrollAdvanceView
     ).id;
+    // The institute's first monthly run is approved (run2): an opening balance is the owner's
+    // alone now (review round 1 of #82).
+    const openingBody = {
+      employeeId: emp.accountant,
+      kind: 'LOAN',
+      amountPaisa: 1_000_000,
+      instalmentPaisa: 250_000,
+      opening: true,
+      openingRecoveredPaisa: 500_000,
+      givenOn: '2025-06-01',
+    };
+    expect((await give(admin, openingBody, 403)).body.code).toBe('OPENING_OWNER_ONLY');
     const opening = (
-      await give(admin, {
+      await give(owner, {
         employeeId: emp.accountant,
         kind: 'LOAN',
         amountPaisa: 1_000_000,
@@ -491,6 +524,10 @@ describe('payroll payouts, advances and loans', () => {
     runNow = (await accountant.post(`/payroll/runs/${runNow.id}/recompute`).expect(200)).body;
     expect(rec(emp.teacher!).map((l) => l.amountPaisa)).toEqual([500_000]);
     runNow = await owner.approve(runNow.id);
+    // The guard's payslip has a net of 0: nothing is due, counted as paid (review round 1 of #82).
+    const p = await payments(runNow.id);
+    expect(rowOf(p, emp.staff!)).toMatchObject({ state: 'NOTHING_DUE', leftPaisa: 0 });
+    expect(p.totals).toMatchObject({ paid: 1, payslips: 4 });
     expect(await advance(adv.loan!)).toMatchObject({
       status: 'SETTLED',
       recoveredPaisa: 1_500_000,
@@ -604,12 +641,24 @@ describe('payroll payouts, advances and loans', () => {
     const list = (
       await accountant.get(`/payroll/payouts?from=${s.today}&to=${s.today}`).expect(200)
     ).body as PayrollPayoutListView;
-    const live = list.payouts.filter((p) => p.status === 'ACTIVE');
-    expect(list.totalPaisa).toBe(live.reduce((t, p) => t + p.amountPaisa, 0));
-    expect(list.byMethod.map((m) => m.method)).toEqual(
-      expect.arrayContaining(['CASH', 'BANK', 'BKASH']),
-    );
-    expect(list.byRecorder.find((r) => r.recordedBy === 'Accountant Hasan')).toBeTruthy();
+    // Every payout of this file, worked by hand (review round 1 of #82): live ones counted, the
+    // guard's voided bKash payout (৳6 000) and the voided advance's (৳500) not.
+    expect(list).toMatchObject({
+      count: 10,
+      truncated: false,
+      totalPaisa: 5_100_100,
+      byMethod: [
+        { method: 'CASH', amountPaisa: 3_700_000, count: 5 },
+        { method: 'BANK', amountPaisa: 600_000, count: 1 },
+        { method: 'BKASH', amountPaisa: 800_100, count: 2 },
+      ],
+      byRecorder: [
+        { recordedBy: 'Admin Karim', amountPaisa: 2_900_000, count: 3 },
+        { recordedBy: 'Accountant Hasan', amountPaisa: 1_400_100, count: 4 },
+        { recordedBy: 'Owner Rahman', amountPaisa: 800_000, count: 1 },
+      ],
+    });
+    expect(list.payouts).toHaveLength(10);
     const mine = (await payrollApi(h, s.tokens.teacher).get('/me/payslips/advances').expect(200))
       .body as MyAdvanceSummary[];
     expect(mine.map((a) => [a.kind, a.status, a.leftPaisa])).toEqual([['LOAN', 'SETTLED', 0]]);

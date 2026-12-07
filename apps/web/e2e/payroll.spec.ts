@@ -33,9 +33,10 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
   test.describe.configure({ timeout: 120_000 });
   let page: Page;
   let runId: string;
+  let token: string;
 
   test.beforeAll(async ({ browser, baseURL }) => {
-    const token = await apiLogin(DEMO.madrasaOwner);
+    token = await apiLogin(DEMO.madrasaOwner);
     const setup = await api<{
       today: string;
       components: { id: string; systemKey: string | null; nameEn: string | null }[];
@@ -195,16 +196,33 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
 
   // 4b: a payout recorded after the money was paid (Jantrik sends nothing anywhere).
   test('a payout recorded: the payslip is paid; the advances and payouts pages', async () => {
+    // Every try pays through the screen (review round 1 of #82): a payout an earlier try (a
+    // retried worker) recorded is voided first, so E2E-2 always starts unpaid.
+    const before = await api<{ payouts: { id: string; employeeCode: string; status: string }[] }>(
+      token,
+      `/payroll/runs/${runId}/payments`,
+    );
+    for (const x of before.payouts) {
+      if (x.employeeCode === 'E2E-2' && x.status === 'ACTIVE') {
+        await api(token, `/payroll/payouts/${x.id}/void`, {
+          method: 'POST',
+          json: { reason: 'আগের চেষ্টার পরিশোধ' },
+        });
+      }
+    }
     await page.goto(`/payroll/runs/${runId}`);
     const row = page.getByTestId('payroll-pay-row-E2E-2');
-    await expect(row).toBeVisible();
-    if ((await row.getAttribute('data-state')) !== 'PAID') {
-      await page.getByTestId('payroll-pay-E2E-2').click();
-      await expect(page.getByTestId('payroll-payout-dialog')).toBeVisible();
-      await expectClean(page, 'payout dialog 390');
-      await page.getByTestId('payroll-payout-confirm').click();
-      await expect(row).toHaveAttribute('data-state', 'PAID');
-    }
+    await expect(row).toHaveAttribute('data-state', 'UNPAID');
+    await page.getByTestId('payroll-pay-E2E-2').click();
+    await expect(page.getByTestId('payroll-payout-dialog')).toBeVisible();
+    await expectClean(page, 'payout dialog 390');
+    await page.getByTestId('payroll-payout-confirm').click();
+    await expect(row).toHaveAttribute('data-state', 'PAID');
+    // E2E-1's deductions took the whole month (net 0): nothing to pay, counted as paid.
+    const first = page.getByTestId('payroll-pay-row-E2E-1');
+    await expect(first).toHaveAttribute('data-state', 'NOTHING_DUE');
+    await expect(first).toContainText('দেওয়ার কিছু নেই');
+    await expect(page.getByTestId('payroll-payments-totals')).toContainText('২ জনের ২ জন');
     await expect(page.getByTestId('payroll-payout-list')).toContainText('E2E-2');
     await expectClean(page, 'payments 390');
     await page.goto('/payroll/payouts');

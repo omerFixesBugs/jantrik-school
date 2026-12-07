@@ -5,6 +5,7 @@ import {
   ARREARS_LOOKBACK_MONTHS,
   MAX_PAYROLL_LINE_PAISA,
   NO_STRUCTURE,
+  NOTHING_TO_PAY,
   PAID_ALREADY,
   addMonths,
   arrearsDue,
@@ -12,6 +13,7 @@ import {
   dateFromDb,
   dateToDb,
   employedIn,
+  isEngineReason,
   maskAccount,
   monthOf,
   monthStart,
@@ -55,8 +57,33 @@ type StructureRow = Prisma.PayrollStructureGetPayload<{
   include: { lines: { include: { component: true } } };
 }>;
 
-/** Nothing left to pay in an approved run's payslip (gross 0): left out at approval. */
-export const NOTHING_TO_PAY = 'NOTHING_TO_PAY';
+/** The salary sheet CSV's status in Bangla (the screens' `payroll.slipStatus`). */
+const SLIP_STATUS_BN: Record<string, string> = {
+  DRAFT: 'খসড়া',
+  EXCLUDED: 'বাদ',
+  ISSUED: 'জারি',
+  VOID: 'বাতিল',
+};
+
+/** A value as compared between a row held and one computed (dates by their instant). */
+const held = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v ?? null));
+
+/** Whether a payslip row already holds every field computed for it. */
+function sameFields(row: object, data: object): boolean {
+  const r = row as Record<string, unknown>;
+  return Object.entries(data).every(([k, v]) => held(r[k]) === held(v));
+}
+
+/** Whether a payslip's computed lines are the ones it holds (each field, whatever the order). */
+function sameLines(lines: object[], rows: object[]): boolean {
+  if (lines.length !== rows.length) return false;
+  if (rows.length === 0) return true;
+  const keys = Object.keys(rows[0]!).filter((k) => k !== 'tenantId');
+  const key = (l: object) => keys.map((k) => held((l as Record<string, unknown>)[k])).join('|');
+  const a = lines.map(key).sort();
+  const b = rows.map(key).sort();
+  return a.every((x, i) => x === b[i]);
+}
 /** The label of an arrears line when the institute has no ARREARS component. */
 const ARREARS_LABEL = { labelBn: 'বকেয়া', labelEn: 'Arrears' };
 
@@ -68,7 +95,7 @@ const tooLarge = (employeeId: string) =>
   apiError(
     422,
     'AMOUNT_TOO_LARGE',
-    'Too large for one payslip: a gross above ৳2 crore or a line above ৳1 crore',
+    'Too large for one payslip: a gross, an employer’s share or a shortfall above ৳2 crore, or a line above ৳1 crore',
     { employeeId },
   );
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -721,13 +748,47 @@ export class PayrollRunsService {
       fundId: existing?.fundChosen ? existing.fundId : e.payingFundId,
       fundChosen: existing?.fundChosen ?? false,
     };
+    // The computed lines numbered around the lines by hand, which keep theirs.
+    const used = new Set(manualRows.map((l) => l.lineNo));
+    let next = 1;
+    const rows: Omit<Prisma.PayrollPayslipLineCreateManyInput, 'payslipId'>[] = [];
+    for (const c of computed.lines.filter((l) => l.source !== 'MANUAL')) {
+      while (used.has(next)) next += 1;
+      used.add(next);
+      rows.push({
+        tenantId: e.tenantId,
+        lineNo: next,
+        kind: c.kind,
+        source: c.source,
+        componentId: c.componentId,
+        labelBn: c.labelBn,
+        labelEn: c.labelEn,
+        amountPaisa: c.amountPaisa,
+        wantedPaisa: c.wantedPaisa,
+        basisPoints: c.basisPoints,
+        arrearsPeriod: c.arrearsMonth ? dateToDb(monthStart(c.arrearsMonth)) : null,
+        advanceId: c.advanceId,
+      });
+    }
+    // A payslip computed to what it holds already is not written again, and the computed lines go
+    // in one insert (review round 2 of #81: an approval computes every payslip again inside the
+    // request's 15 s).
     let payslipId: string;
+    let linesHeld = false;
     if (existing) {
       payslipId = existing.id;
-      await this.db.tx.payrollPayslipLine.deleteMany({
-        where: { payslipId, source: { not: 'MANUAL' } },
-      });
-      await this.db.tx.payrollPayslip.update({ where: { id: payslipId }, data });
+      linesHeld = sameLines(
+        existing.lines.filter((l) => l.source !== 'MANUAL'),
+        rows,
+      );
+      if (!linesHeld) {
+        await this.db.tx.payrollPayslipLine.deleteMany({
+          where: { payslipId, source: { not: 'MANUAL' } },
+        });
+      }
+      if (!sameFields(existing, data)) {
+        await this.db.tx.payrollPayslip.update({ where: { id: payslipId }, data });
+      }
     } else {
       payslipId = (
         await this.db.tx.payrollPayslip.create({
@@ -743,7 +804,6 @@ export class PayrollRunsService {
     }
     // Manual lines stay; one whose capped amount moved keeps its row and only its amount moves
     // (PB-41: the database lets nothing else of a line change, and a cut only to net 0).
-    const used = new Set(manualRows.map((l) => l.lineNo));
     for (const c of computed.lines.filter((l) => l.source === 'MANUAL')) {
       const row = manualRows.find((l) => l.id === c.manualId);
       if (!row || row.amountPaisa === c.amountPaisa) continue;
@@ -752,26 +812,9 @@ export class PayrollRunsService {
         data: { amountPaisa: c.amountPaisa },
       });
     }
-    let next = 1;
-    for (const c of computed.lines.filter((l) => l.source !== 'MANUAL')) {
-      while (used.has(next)) next += 1;
-      used.add(next);
-      await this.db.tx.payrollPayslipLine.create({
-        data: {
-          tenantId: e.tenantId,
-          payslipId,
-          lineNo: next,
-          kind: c.kind,
-          source: c.source,
-          componentId: c.componentId,
-          labelBn: c.labelBn,
-          labelEn: c.labelEn,
-          amountPaisa: c.amountPaisa,
-          wantedPaisa: c.wantedPaisa,
-          basisPoints: c.basisPoints,
-          arrearsPeriod: c.arrearsMonth ? dateToDb(monthStart(c.arrearsMonth)) : null,
-          advanceId: c.advanceId,
-        },
+    if (!linesHeld && rows.length > 0) {
+      await this.db.tx.payrollPayslipLine.createMany({
+        data: rows.map((r) => ({ ...r, payslipId })),
       });
     }
   }
@@ -896,7 +939,19 @@ export class PayrollRunsService {
     return this.run(run.id);
   }
 
+  /**
+   * Leave a draft payslip out with a person's reason, or bring it back (`null`). A typed reason is
+   * never one of the engine's (review round 2 of #81: the engine lifts its own as it computes, and
+   * the database's own-pay rule passes them): 422 `RESERVED_REASON`.
+   */
   async exclude(payslipId: string, reason: string | null): Promise<PayrollRunView> {
+    if (reason !== null && isEngineReason(reason)) {
+      throw apiError(
+        422,
+        'RESERVED_REASON',
+        'That reason is the system’s own; write why in your own words',
+      );
+    }
     const { run, payslip, employee } = await this.draftPayslip(payslipId);
     await this.access.refuseOwn(employee.userId);
     await this.db.tx.payrollPayslip.update({
@@ -1013,6 +1068,32 @@ export class PayrollRunsService {
     if (p.status === 'VOID') throw apiError(409, 'ALREADY_VOID', 'This payslip is void already');
     if (p.status !== 'ISSUED')
       throw apiError(409, 'NOT_ISSUED', 'Only an issued payslip is voided');
+    // A month whose arrears a later payslip paid: voided and paid again at the new structure, its
+    // arrears would be paid twice; that payslip is voided first (review round 2 of #81; the
+    // database refuses the month's pay again at commit, PAYROLL_ARREARS_PAID).
+    if (p.structureId !== null) {
+      const later = await this.db.tx.payrollPayslipLine.findFirst({
+        where: {
+          source: 'ARREARS',
+          arrearsPeriod: p.period,
+          payslip: { employeeId: p.employeeId, status: 'ISSUED' },
+        },
+        select: { payslip: { select: { year: true, number: true } } },
+      });
+      if (later) {
+        throw apiError(
+          409,
+          'ARREARS_PAID_LATER',
+          'This month’s arrears were paid on a later payslip; void that payslip first',
+          {
+            payslipNumber:
+              later.payslip.year !== null && later.payslip.number !== null
+                ? payslipNumber(later.payslip.year, later.payslip.number)
+                : null,
+          },
+        );
+      }
+    }
     await this.beforeVoid(p);
     const row = await this.db.tx.payrollPayslip.update({
       where: { id },
@@ -1168,7 +1249,7 @@ export class PayrollRunsService {
           taka(r.grossPaisa),
           taka(r.deductionsPaisa),
           taka(r.netPaisa),
-          r.status,
+          bn ? (SLIP_STATUS_BN[r.status] ?? r.status) : r.status,
         ]),
         [
           bn ? 'মোট' : 'Total',

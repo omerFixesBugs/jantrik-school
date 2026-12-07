@@ -5,6 +5,7 @@ import {
   DEFAULT_PAYROLL_COMPONENTS,
   normalizePayoutReference,
   paidOnProblem,
+  isPaidState,
   payState,
   recoveryDue,
   walletListCsv,
@@ -142,12 +143,17 @@ describe('payouts (PY2)', () => {
     expect(paidOnProblem('2026-12-07', '2026-11-05')).toBe('TOO_OLD');
     expect(paidOnProblem('2026-12-07', '2026-11-06')).toBeNull();
     expect(paidOnProblem('2026-12-07', '2026-12-07')).toBeNull();
+    // Review round 1 of #82: a payslip's payout is never dated before its run was approved.
+    expect(paidOnProblem('2026-12-07', '2026-12-02', '2026-12-03')).toBe('BEFORE_APPROVAL');
+    expect(paidOnProblem('2026-12-07', '2026-12-03', '2026-12-03')).toBeNull();
+    expect(paidOnProblem('2026-12-07', '2026-12-08', '2026-12-03')).toBe('FUTURE');
   });
 
-  it('pay many: cash, bank or cheque only; a bank or cheque payment names its reference', () => {
+  it('pay many: cash, bank or cheque only; a bank or cheque payment names its reference; each payslip once with the amount confirmed', () => {
+    const slip = '0190a9c4-0000-7000-8000-000000000003';
     const base = {
       batchId: '0190a9c4-0000-7000-8000-000000000002',
-      payslipIds: ['0190a9c4-0000-7000-8000-000000000003'],
+      payslips: [{ payslipId: slip, amountPaisa: 600_000 }],
       paidOn: '2026-12-07',
     };
     expect(payManySchema.safeParse({ ...base, method: 'BKASH', reference: 'X1234' }).success).toBe(
@@ -155,15 +161,31 @@ describe('payouts (PY2)', () => {
     );
     expect(payManySchema.safeParse({ ...base, method: 'BANK' }).success).toBe(false);
     expect(payManySchema.safeParse({ ...base, method: 'CASH' }).success).toBe(true);
-    expect(payManySchema.safeParse({ ...base, method: 'CASH', payslipIds: [] }).success).toBe(
-      false,
-    );
+    expect(payManySchema.safeParse({ ...base, method: 'CASH', payslips: [] }).success).toBe(false);
+    // Review round 1 of #82: the amounts the person confirmed travel with the payslips.
+    expect(
+      payManySchema.safeParse({ ...base, method: 'CASH', payslips: [{ payslipId: slip }] }).success,
+    ).toBe(false);
+    expect(
+      payManySchema.safeParse({
+        ...base,
+        method: 'CASH',
+        payslips: [
+          { payslipId: slip, amountPaisa: 1 },
+          { payslipId: slip.toUpperCase(), amountPaisa: 1 },
+        ],
+      }).success,
+    ).toBe(false);
   });
 
-  it('a payslip is unpaid, part paid or paid', () => {
+  it('a payslip is unpaid, part paid or paid; with a net of 0 nothing is due (counted as paid)', () => {
     expect(payState(1_000, 0)).toBe('UNPAID');
     expect(payState(1_000, 400)).toBe('PART');
     expect(payState(1_000, 1_000)).toBe('PAID');
+    expect(payState(0, 0)).toBe('NOTHING_DUE');
+    expect(isPaidState('NOTHING_DUE')).toBe(true);
+    expect(isPaidState('PAID')).toBe(true);
+    expect(isPaidState('PART')).toBe(false);
   });
 
   it('the bank advice CSV: generic columns, ASCII digits, taka with two decimals, formula-safe', () => {

@@ -6,10 +6,13 @@ import {
   bankAdviceCsv,
   dateFromDb,
   dateToDb,
+  isPaidState,
   localWallet,
   maskAccount,
   monthOf,
   paidOnProblem,
+  PAYOUT_LIST_ROWS,
+  PAYROLL_PAYOUT_METHODS,
   payState,
   payslipNumber,
   walletListCsv,
@@ -46,6 +49,31 @@ const MAX_LIST_DAYS = 366;
 
 const notApproved = () =>
   apiError(409, 'NOT_APPROVED', 'Only an approved run has payouts and lists');
+
+export const idempotencyMismatch = (what: string) =>
+  apiError(422, 'IDEMPOTENCY_MISMATCH', `This request id was used for another ${what}`);
+
+/**
+ * A retried request (its `clientRequestId` or `batchId`) waits here for the first one, then sees
+ * what it recorded and replays it: a double click is one payout, never a 409 or a 500 (review
+ * round 1 of #82). Held to the end of the transaction.
+ */
+export async function lockRequest(db: Db, id: string): Promise<void> {
+  await db.tx
+    .$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('payroll-request:' || app_current_tenant_id()::text || ':' || ${id}, 0))`;
+}
+
+/** The TrxID's unique index (on payouts or repayments) settled a race: 409 TRXID_USED. */
+export function trxIdRace(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002' &&
+    JSON.stringify(error.meta ?? {}).includes('reference')
+  );
+}
+
+export const trxIdUsed = (extra?: Record<string, unknown>) =>
+  apiError(409, 'TRXID_USED', 'This TrxID is on another payout or repayment', extra);
 
 /** The account paid to, as printed and audited: its last 4 characters (PY-6). */
 export function accountMaskFor(e: EmployeeRow, method: PayrollPayoutMethod): string | null {
@@ -118,24 +146,39 @@ export class PayrollPayoutsService {
     return replayed ? { ...v!, replayed: true } : v!;
   }
 
-  /** PY-18: never after today, at most 31 days back (the institute's today). */
-  async checkDay(paidOn: IsoDate): Promise<void> {
-    const problem = paidOnProblem(await this.access.today(), paidOn);
+  /**
+   * PY-18: never after today, at most 31 days back (the institute's today); a payslip's payout
+   * never before its run was approved (`approvedAt`, review round 1 of #82).
+   */
+  async checkDay(paidOn: IsoDate, approvedAt?: Date | null): Promise<void> {
+    const approvedOn = approvedAt ? await this.access.dayOf(approvedAt) : undefined;
+    const problem = paidOnProblem(await this.access.today(), paidOn, approvedOn);
     if (problem === 'FUTURE')
       throw apiError(422, 'PAID_ON_FUTURE', 'A payment is dated today or earlier');
     if (problem === 'TOO_OLD')
       throw apiError(422, 'PAID_ON_TOO_OLD', 'A payment is dated at most 31 days back');
+    if (problem === 'BEFORE_APPROVAL')
+      throw apiError(422, 'PAID_BEFORE_APPROVAL', 'A payout is dated on or after its approval', {
+        approvedOn,
+      });
   }
 
-  /** A bKash or Nagad TrxID used by a live payout: 409 with that payout. */
-  private async checkTrxId(method: PayrollPayoutMethod, reference: string | null): Promise<void> {
+  /**
+   * A bKash or Nagad TrxID on a live payout or a live repayment (one transfer is one payment,
+   * whichever way it went): 409 with the row's id. The unique indexes settle a race within each.
+   */
+  async checkTrxId(method: PayrollPayoutMethod, reference: string | null): Promise<void> {
     if ((method !== 'BKASH' && method !== 'NAGAD') || reference === null) return;
     const used = await this.db.tx.payrollPayout.findFirst({
       where: { method, reference, status: 'ACTIVE' },
       select: { id: true },
     });
-    if (used)
-      throw apiError(409, 'TRXID_USED', 'This TrxID is on another payout', { payoutId: used.id });
+    if (used) throw trxIdUsed({ payoutId: used.id });
+    const repaid = await this.db.tx.payrollAdvanceRepayment.findFirst({
+      where: { method, reference, status: 'ACTIVE' },
+      select: { id: true },
+    });
+    if (repaid) throw trxIdUsed({ repaymentId: repaid.id });
   }
 
   /** Live payouts by payslip. */
@@ -187,13 +230,7 @@ export class PayrollPayoutsService {
         })
       ).id;
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002' &&
-        JSON.stringify(error.meta ?? {}).includes('reference')
-      ) {
-        throw apiError(409, 'TRXID_USED', 'This TrxID is on another payout');
-      }
+      if (trxIdRace(error)) throw trxIdUsed();
       throw error;
     }
     await this.audit.record({
@@ -228,11 +265,15 @@ export class PayrollPayoutsService {
     });
   }
 
-  /** PY2: one payout to an issued payslip, at most what is left of its net. */
+  /**
+   * PY2: one payout to an issued payslip, at most what is left of its net. A retry (the same
+   * `clientRequestId`, every field and the same person: MD-29) returns the payout recorded.
+   */
   async record(
     payslipId: string,
     input: z.output<typeof payoutSchema>,
   ): Promise<PayrollPayoutView> {
+    await lockRequest(this.db, input.clientRequestId);
     const previous = await this.db.tx.payrollPayout.findFirst({
       where: { clientRequestId: input.clientRequestId },
     });
@@ -240,9 +281,12 @@ export class PayrollPayoutsService {
       if (
         previous.payslipId !== payslipId ||
         previous.amountPaisa !== input.amountPaisa ||
-        previous.method !== input.method
+        previous.method !== input.method ||
+        previous.reference !== input.reference ||
+        dateFromDb(previous.paidOn) !== input.paidOn ||
+        previous.recordedById !== this.access.me()
       ) {
-        throw apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another payout');
+        throw idempotencyMismatch('payout');
       }
       return this.view(previous.id, true);
     }
@@ -252,7 +296,8 @@ export class PayrollPayoutsService {
       where: { id: p!.employeeId },
     });
     await this.access.refuseOwn(employee.userId);
-    await this.checkDay(input.paidOn);
+    const run = await this.db.tx.payrollRun.findFirstOrThrow({ where: { id: p!.runId } });
+    await this.checkDay(input.paidOn, run.approvedAt);
     const left = p!.netPaisa - ((await this.paidBy([payslipId])).get(payslipId) ?? 0);
     if (input.amountPaisa > left) {
       throw apiError(422, 'OVERPAID', 'More than is left to pay on this payslip', {
@@ -279,28 +324,42 @@ export class PayrollPayoutsService {
   }
 
   /**
-   * Pay many at once: the chosen payslips of an approved run, each its whole remaining net, one
-   * method and day, all or nothing; a retry with the same `batchId` returns the same payouts.
+   * Pay many at once: the chosen payslips of an approved run, each its whole remaining net (the
+   * amount the person confirmed, or 409 AMOUNT_CHANGED), one method and day, all or nothing. A
+   * retry with the same `batchId` (every field and the same person) returns the same payouts; a
+   * double click waits for the first and replays it.
    */
   async payMany(
     runId: string,
     input: z.output<typeof payManySchema>,
   ): Promise<PayrollPayManyResult> {
-    const ids = [...new Set(input.payslipIds)].sort();
+    const confirmed = new Map(input.payslips.map((x) => [x.payslipId, x.amountPaisa]));
+    const ids = [...confirmed.keys()].sort();
+    await lockRequest(this.db, input.batchId);
     const previous = await this.db.tx.payrollPayout.findMany({
       where: { batchId: input.batchId },
       include: payoutInclude,
       orderBy: { employee: { employeeCode: 'asc' } },
     });
     if (previous.length > 0) {
+      const asked = ids.map((id) => `${id}:${confirmed.get(id)}`).join(',');
+      const recorded = previous
+        .map((x) => `${x.payslipId}:${x.amountPaisa}`)
+        .sort()
+        .join(',');
       const same =
-        previous.every((x) => x.method === input.method) &&
-        JSON.stringify(previous.map((x) => x.payslipId).sort()) === JSON.stringify(ids);
-      if (!same)
-        throw apiError(422, 'IDEMPOTENCY_MISMATCH', 'This batch id was used for other payouts');
+        recorded === asked &&
+        previous.every(
+          (x) =>
+            x.method === input.method &&
+            x.reference === input.reference &&
+            dateFromDb(x.paidOn) === input.paidOn &&
+            x.recordedById === this.access.me(),
+        );
+      if (!same) throw idempotencyMismatch('batch of payouts');
       return { batchId: input.batchId, payouts: await this.views(previous), replayed: true };
     }
-    await this.approvedRun(runId);
+    const run = await this.approvedRun(runId);
     const payslips = await this.lockPayslips(ids);
     if (payslips.some((p) => p.runId !== runId)) throw new NotFoundException('Payslip not found');
     const employees = new Map(
@@ -311,14 +370,20 @@ export class PayrollPayoutsService {
       ).map((e) => [e.id, e]),
     );
     for (const p of payslips) await this.access.refuseOwn(employees.get(p.employeeId)!.userId);
-    await this.checkDay(input.paidOn);
+    await this.checkDay(input.paidOn, run.approvedAt);
     const paid = await this.paidBy(ids);
     for (const p of payslips) {
       if (p.status !== 'ISSUED')
         throw apiError(409, 'NOT_ISSUED', 'Only an issued payslip is paid', { payslipId: p.id });
-      if (p.netPaisa - (paid.get(p.id) ?? 0) <= 0)
+      const left = p.netPaisa - (paid.get(p.id) ?? 0);
+      if (left <= 0)
         throw apiError(409, 'NOTHING_LEFT', 'Nothing is left to pay on a payslip', {
           payslipId: p.id,
+        });
+      if (left !== confirmed.get(p.id))
+        throw apiError(409, 'AMOUNT_CHANGED', 'What is left to pay changed; look again', {
+          payslipId: p.id,
+          leftPaisa: left,
         });
     }
     const created: string[] = [];
@@ -430,7 +495,7 @@ export class PayrollPayoutsService {
         netPaisa: live.reduce((s, r) => s + r.netPaisa, 0),
         paidPaisa: live.reduce((s, r) => s + r.paidPaisa, 0),
         leftPaisa: live.reduce((s, r) => s + r.leftPaisa, 0),
-        paid: live.filter((r) => r.state === 'PAID').length,
+        paid: live.filter((r) => isPaidState(r.state)).length,
         payslips: live.length,
       },
       canVoid: await this.access.manages(),
@@ -493,10 +558,14 @@ export class PayrollPayoutsService {
       routingNo: p.employee.bankRoutingNo,
       amountPaisa: left,
     }));
+    const listed = out.filter((r) => r.accountNo);
     return {
       run: summary,
-      rows: out.filter((r) => r.accountNo),
-      totalPaisa: out.filter((r) => r.accountNo).reduce((s, r) => s + r.amountPaisa, 0),
+      rows: listed,
+      totalPaisa: listed.reduce((s, r) => s + r.amountPaisa, 0),
+      // Review round 1 of #82: on paper the changed accounts are listed apart, with this subtotal,
+      // for the owner to see before signing (and still in the total: they are owed).
+      changedPaisa: listed.filter((r) => r.accountChanged).reduce((s, r) => s + r.amountPaisa, 0),
       missing: out
         .filter((r) => !r.accountNo)
         .map((r) => ({ employeeCode: r.employeeCode, name: r.name })),
@@ -520,11 +589,18 @@ export class PayrollPayoutsService {
       walletNo: localWallet(p.employee.walletNo),
       amountPaisa: left,
     }));
+    // As the bank advice: nobody without a wallet number in the list or its total (review round 1
+    // of #82); they are named apart to fix the record first.
+    const listed = out.filter((r) => r.walletNo);
     return {
       run: summary,
       method,
-      rows: out,
-      totalPaisa: out.reduce((s, r) => s + r.amountPaisa, 0),
+      rows: listed,
+      totalPaisa: listed.reduce((s, r) => s + r.amountPaisa, 0),
+      changedPaisa: listed.filter((r) => r.accountChanged).reduce((s, r) => s + r.amountPaisa, 0),
+      missing: out
+        .filter((r) => !r.walletNo)
+        .map((r) => ({ employeeCode: r.employeeCode, name: r.name })),
     };
   }
 
@@ -548,40 +624,63 @@ export class PayrollPayoutsService {
     const days =
       (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000 + 1;
     if (days > MAX_LIST_DAYS) throw apiError(422, 'RANGE', 'At most a year at once');
+    const where = { paidOn: { gte: dateToDb(start), lte: dateToDb(end) } };
+    // The totals are SQL sums over the whole range, never over the rows shown (review round 1 of
+    // #82); the list shows the newest PAYOUT_LIST_ROWS and says when there are more.
+    // One after another: the request's transaction is one connection.
+    const count = await this.db.tx.payrollPayout.count({ where });
     const rows = await this.db.tx.payrollPayout.findMany({
-      where: { paidOn: { gte: dateToDb(start), lte: dateToDb(end) } },
+      where,
       include: payoutInclude,
-      orderBy: [{ paidOn: 'desc' }, { createdAt: 'desc' }],
-      take: 5_000,
+      orderBy: [{ paidOn: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      take: PAYOUT_LIST_ROWS,
     });
-    const payouts = await this.views(rows);
-    const live = payouts.filter((p) => p.status === 'ACTIVE');
-    const byMethod = new Map<PayrollPayoutMethod, { amountPaisa: number; count: number }>();
-    const byRecorder = new Map<
-      string,
-      { recordedBy: string | null; amountPaisa: number; count: number }
-    >();
-    for (const p of live) {
-      const m = byMethod.get(p.method) ?? { amountPaisa: 0, count: 0 };
-      byMethod.set(p.method, { amountPaisa: m.amountPaisa + p.amountPaisa, count: m.count + 1 });
-      const r = byRecorder.get(p.recordedById) ?? {
-        recordedBy: p.recordedBy,
-        amountPaisa: 0,
-        count: 0,
-      };
-      byRecorder.set(p.recordedById, {
-        ...r,
-        amountPaisa: r.amountPaisa + p.amountPaisa,
-        count: r.count + 1,
-      });
-    }
+    const methods = await this.db.tx.payrollPayout.groupBy({
+      by: ['method'],
+      where: { ...where, status: 'ACTIVE' },
+      _sum: { amountPaisa: true },
+      _count: { _all: true },
+    });
+    const recorders = await this.db.tx.payrollPayout.groupBy({
+      by: ['recordedById'],
+      where: { ...where, status: 'ACTIVE' },
+      _sum: { amountPaisa: true },
+      _count: { _all: true },
+    });
+    const names = await staffNames(
+      this.db.tx,
+      recorders.map((r) => r.recordedById),
+    );
+    const byMethod = methods
+      .map((m) => ({
+        method: m.method,
+        amountPaisa: m._sum.amountPaisa ?? 0,
+        count: m._count._all,
+      }))
+      .sort(
+        (a, b) =>
+          PAYROLL_PAYOUT_METHODS.indexOf(a.method) - PAYROLL_PAYOUT_METHODS.indexOf(b.method),
+      );
+    const byRecorder = recorders
+      .map((r) => ({
+        recordedById: r.recordedById,
+        recordedBy: names.get(r.recordedById)?.name ?? null,
+        amountPaisa: r._sum.amountPaisa ?? 0,
+        count: r._count._all,
+      }))
+      .sort(
+        (a, b) =>
+          b.amountPaisa - a.amountPaisa || (a.recordedBy ?? '').localeCompare(b.recordedBy ?? ''),
+      );
     return {
       from: start,
       to: end,
-      payouts,
-      byMethod: [...byMethod.entries()].map(([method, v]) => ({ method, ...v })),
-      byRecorder: [...byRecorder.entries()].map(([recordedById, v]) => ({ recordedById, ...v })),
-      totalPaisa: live.reduce((s, p) => s + p.amountPaisa, 0),
+      payouts: await this.views(rows),
+      count,
+      truncated: count > rows.length,
+      byMethod,
+      byRecorder,
+      totalPaisa: byMethod.reduce((s, m) => s + m.amountPaisa, 0),
     };
   }
 }

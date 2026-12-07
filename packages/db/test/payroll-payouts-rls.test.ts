@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import { appClient } from './helpers.js';
@@ -53,6 +54,9 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
     });
   }
 
+  /** Starts `fn` 300 ms later: while a transaction begun now still holds its locks. */
+  const later = <T>(fn: () => Promise<T>) => new Promise((r) => setTimeout(r, 300)).then(fn);
+
   const as =
     (s: PayrollInstitute) =>
     <T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> =>
@@ -61,8 +65,8 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
   it('forced RLS on the three tables; another institute sees nothing and points at nothing', async () => {
     const { s, emp, slip } = await issued();
     const adv = await as(s)(async (tx) => {
+      // Given out with its payout of ৳1 000 (addAdvance records it, as the API does).
       const a = await addAdvance(tx, s, emp, 100_000);
-      await addPayout(tx, s, emp, { advanceId: a }, 100_000);
       await addRepayment(tx, s, emp, a, 40_000);
       await addPayout(tx, s, emp, { payslipId: slip }, 500_000);
       return a;
@@ -124,7 +128,7 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
       expect(as(s)(fn)).rejects.toThrow(/check|violat|PAYROLL/i);
     // Both or neither of payslip and advance.
     await bad(async (tx) => {
-      const a = await addAdvance(tx, s, emp, 100);
+      const a = await addAdvance(tx, s, emp, 100, { payout: false });
       await addPayout(tx, s, emp, { payslipId: slip, advanceId: a } as { payslipId: string }, 1);
     });
     // A wallet, bank or cheque payout carries its reference; a reference is ASCII upper case.
@@ -177,15 +181,25 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
     await expect(
       as(s)((tx) => addPayout(tx, s, emp, { payslipId: slip }, 400_001)),
     ).rejects.toThrow(/PAYROLL_OVERPAID/);
-    // Two at once, each fitting alone: the second waits for the first and is refused.
+    // Two at once, each fitting alone (review round 1 of #82): the first runs its commit check
+    // now (SET CONSTRAINTS … IMMEDIATE, which locks the payslip's row) and stays open; the second
+    // starts meanwhile, its check waits for that lock, then sees the first's ৳3 000 and is refused.
+    // Without the lock both checks would read ৳6 000 paid and both commit.
     const results = await Promise.allSettled([
-      as(s)((tx) => addPayout(tx, s, emp, { payslipId: slip }, 300_000)),
-      as(s)((tx) => addPayout(tx, s, emp, { payslipId: slip }, 300_000)),
+      as(s)(async (tx) => {
+        await addPayout(tx, s, emp, { payslipId: slip }, 300_000);
+        await tx.$executeRaw`SET CONSTRAINTS payroll_payouts_checked IMMEDIATE`;
+        await tx.$queryRaw`SELECT 1 AS one FROM pg_sleep(0.8)`;
+      }),
+      later(() =>
+        as(s)(async (tx) => {
+          await addPayout(tx, s, emp, { payslipId: slip }, 300_000);
+          await tx.$executeRaw`SET CONSTRAINTS payroll_payouts_checked IMMEDIATE`;
+        }),
+      ),
     ]);
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    expect(
-      String((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason),
-    ).toMatch(/PAYROLL_OVERPAID/);
+    expect(results[0].status).toBe('fulfilled');
+    expect(String((results[1] as PromiseRejectedResult).reason)).toMatch(/PAYROLL_OVERPAID/);
     await as(s)((tx) => addPayout(tx, s, emp, { payslipId: slip }, 100_000));
     // A draft payslip is not paid; a payout to someone else's payslip neither.
     await expect(
@@ -290,9 +304,8 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
     const s = await payrollInstitute(app);
     const emp = (await as(s)((tx) => addEmployee(tx, s, s.teacher))) as string;
     const adv = (await as(s)(async (tx) => {
-      const a = await addAdvance(tx, s, emp, 300_000, { kind: 'LOAN', instalmentPaisa: 100_000 });
-      await addPayout(tx, s, emp, { advanceId: a }, 300_000);
-      return a;
+      // With its payout of ৳3 000 (addAdvance records it).
+      return addAdvance(tx, s, emp, 300_000, { kind: 'LOAN', instalmentPaisa: 100_000 });
     })) as string;
     await expect(as(s)((tx) => addPayout(tx, s, emp, { advanceId: adv }, 1))).rejects.toThrow(
       /PAYROLL_OVERPAID/,
@@ -357,6 +370,35 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
     });
   });
 
+  it('two repayments at once, each fitting alone: the second waits for the advance and is refused', async () => {
+    const s = await payrollInstitute(app);
+    const emp = (await as(s)((tx) => addEmployee(tx, s, s.teacher))) as string;
+    const adv = (await as(s)((tx) =>
+      addAdvance(tx, s, emp, 100_000, { kind: 'LOAN', instalmentPaisa: 50_000 }),
+    )) as string;
+    // ৳600 each, ৳1 000 owed (review round 1 of #82): the first checks now (locking the advance's
+    // row) and stays open; the second's check waits, then sees ৳1 200 recovered.
+    const results = await Promise.allSettled([
+      as(s)(async (tx) => {
+        await addRepayment(tx, s, emp, adv, 60_000);
+        await tx.$executeRaw`SET CONSTRAINTS payroll_advance_repayments_checked IMMEDIATE`;
+        await tx.$queryRaw`SELECT 1 AS one FROM pg_sleep(0.8)`;
+      }),
+      later(() =>
+        as(s)(async (tx) => {
+          await addRepayment(tx, s, emp, adv, 60_000);
+          await tx.$executeRaw`SET CONSTRAINTS payroll_advance_repayments_checked IMMEDIATE`;
+        }),
+      ),
+    ]);
+    expect(results[0].status).toBe('fulfilled');
+    expect(String((results[1] as PromiseRejectedResult).reason)).toMatch(/PAYROLL_ADVANCE_OVER/);
+    const live = (await as(s)((tx) =>
+      tx.payrollAdvanceRepayment.count({ where: { advanceId: adv, status: 'ACTIVE' } }),
+    )) as number;
+    expect(live).toBe(1);
+  });
+
   it('a recovery is of the employee’s own live advance; a void advance has nothing recovered or paid', async () => {
     const s = await payrollInstitute(app);
     const { emp, other } = (await as(s)(async (tx) => ({
@@ -371,10 +413,12 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
         await addRecovery(tx, s, p, adv, 50_000);
       }),
     ).rejects.toThrow(/PAYROLL_RECOVERY_ADVANCE/);
-    // Paid out, then voided with its payout live: refused; payout voided first: fine; then final.
-    const payout = (await as(s)((tx) =>
-      addPayout(tx, s, other, { advanceId: adv }, 50_000),
-    )) as string;
+    // Voided with its payout live: refused; payout voided with it: fine; then final.
+    const payout = (
+      (await as(s)((tx) => tx.payrollPayout.findFirstOrThrow({ where: { advanceId: adv } }))) as {
+        id: string;
+      }
+    ).id;
     const voidAdv = (tx: TenantTx) =>
       tx.payrollAdvance.update({
         where: { id: adv },
@@ -432,6 +476,7 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
             firstPeriod: new Date(DEC),
             givenOn: new Date(DEC),
             reason: 'x',
+            clientRequestId: randomUUID(),
             createdById: s.owner,
           },
         }),

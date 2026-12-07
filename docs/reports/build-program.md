@@ -114,7 +114,9 @@ One entry per item, added when the item is done.
   their own pay (the API and a trigger). Review round 1 of #81: approval computes the draft again
   and refuses a stale one; a month's pay and a month's arrears are paid once whatever the run
   (the API and the database); only the owner lets admins approve; the payslip shows the
-  shortfall. Docs: [payroll.md](../payroll.md),
+  shortfall. Review round 2 of #81: a month whose arrears were paid later is voided only after
+  them (the API and the database); the engine's reasons are never typed; an employer's share and
+  a shortfall bounded; the Bangla sheet CSV's status in Bangla; approval's lines in one insert. Docs: [payroll.md](../payroll.md),
   [database.md](../database.md) → Payroll, [exit.md](../exit.md),
   [demo-accounts.md](../demo-accounts.md); plans [plans/payroll.md](../plans/payroll.md) and
   [plans/payroll-build.md](../plans/payroll-build.md).
@@ -126,7 +128,14 @@ One entry per item, added when the item is done.
   list by day, method and recorder; advances and interest-free loans with their payout, recovered
   from monthly pay by instalments capped by the net, repaid in cash, opening balances, settled by
   themselves, voided only while nothing is recovered; each person's own advances on My payslips.
-  Docs as 4a, plus decisions PB-15 to PB-25.
+  Review round 1 of #82: every advance retried safely by its request id, opening balances the
+  owner's after go-live, a repayment's TrxID once (across payouts, fees and donations), own pay
+  and recovery rules in the database, a net of 0 shown as nothing due, the bank advice's changed
+  accounts printed apart, the payout list's totals over the whole range, pay many with the
+  confirmed amounts. Docs as 4a, plus decisions PB-15 to PB-25 and PB-46 to PB-62.
+- **Not built in 4b:** the ACCOUNTANT recording an advance's payout (an advance is given with its
+  payout by the OWNER or an ADMIN); importing a CSV of TrxIDs or marking payouts paid from a
+  file; fees and donations asking payroll about a TrxID (payroll asks them). PB-48, PB-62.
 - **Done (4c, which fund pays it):** payroll posts into the books through 3b's posting
   (read-only `PayrollMoneyEvents`; per payslip a journal on its approval day, each payout a payment,
   each repayment a receipt, each void its reversal on the void's day); a person's paying fund and
@@ -142,7 +151,7 @@ One entry per item, added when the item is done.
   stacked on #80); [#82](https://github.com/omerFixesBugs/jantrik-school/pull/82) (4b, Tier C,
   draft, stacked on #81); [#84](https://github.com/omerFixesBugs/jantrik-school/pull/84) (4c, Tier
   C, draft, stacked on #82).
-- **Waits for the owner:** decisions PB-1 to PB-45 ([decisions-pending.md](../decisions-pending.md)),
+- **Waits for the owner:** decisions PB-1 to PB-66 ([decisions-pending.md](../decisions-pending.md)),
   above all the usual components' amounts (PB-2), the institute's name as the payslip header
   (PB-6), the numbers' year (PB-8), who voids payouts (PB-17) and a bank's own advice format
   (PY-19, PB-18), "pays salaries" for restricted funds (PB-27) and where deductions go (PB-31).

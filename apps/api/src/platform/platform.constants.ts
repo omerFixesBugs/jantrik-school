@@ -1,6 +1,9 @@
-/** The platform session cookie (httpOnly, Secure, SameSite=Strict), sent only to /platform. */
+/**
+ * The platform session cookie (httpOnly, Secure, SameSite=Strict, host-only), sent only to
+ * /api/platform/* on the platform's own origin (plan C, C3).
+ */
 export const PLATFORM_COOKIE = 'jantrik_ps';
-export const PLATFORM_COOKIE_PATH = '/platform';
+export const PLATFORM_COOKIE_PATH = '/api/platform';
 /** Short sessions (approved): 30 minutes idle, 8 hours at most. */
 export const PLATFORM_IDLE_SEC = 30 * 60;
 export const PLATFORM_MAX_SEC = 8 * 3600;

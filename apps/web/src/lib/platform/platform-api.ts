@@ -3,8 +3,9 @@ import { NetworkError, toApiError } from '@/lib/api/errors';
 import { API_URL } from '@/lib/auth/auth-client';
 
 /**
- * Platform API calls. The session is an httpOnly cookie on the API (path /platform), so the
- * browser never holds a token; every call sends X-Jantrik-Client: platform (CSRF defence).
+ * Platform API calls, at /api/platform on the platform's own origin (plan C). The session is an
+ * httpOnly cookie, host-only on that origin with Path=/api/platform, so the browser's scripts never
+ * hold a token; every call sends X-Jantrik-Client: platform (CSRF defence).
  */
 export async function platformApi<T>(
   path: string,

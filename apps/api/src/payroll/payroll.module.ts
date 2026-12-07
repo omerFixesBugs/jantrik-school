@@ -66,6 +66,8 @@ import {
 } from '@jantrik/shared';
 import { AccountsFundsReaderModule } from '../accounts/accounts-funds-reader.js';
 import { RequireModule, Roles } from '../common/decorators.js';
+import { DonationTrxIdsModule } from '../donations/donation-trx-ids.js';
+import { FeesModule } from '../fees/fees.module.js';
 import { zodDto } from '../common/zod.js';
 import { PayrollAccess } from './payroll-access.js';
 import { PayrollAdvancesService } from './payroll-advances.service.js';
@@ -421,8 +423,10 @@ export class MyPayslipsController {
 }
 
 @Module({
-  // 4c: the books' funds (which may pay salaries), read through accounts' own reader.
-  imports: [AccountsFundsReaderModule],
+  // 4c: the books' funds (which may pay salaries), read through accounts' own reader. A
+  // repayment's bKash or Nagad TrxID is checked against fees and donations through their own
+  // services (FeeTrxIds, DonationTrxIds: MD-26), never their tables (review round 1 of #82).
+  imports: [AccountsFundsReaderModule, FeesModule, DonationTrxIdsModule],
   controllers: [PayrollController, PayrollAdminController, MyPayslipsController],
   providers: [
     PayrollAccess,

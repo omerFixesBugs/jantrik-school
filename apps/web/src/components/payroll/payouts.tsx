@@ -31,7 +31,7 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
-import { NetworkError } from '@/lib/api/errors';
+import { ApiError, NetworkError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { randomId } from '@/lib/uuid';
 import {
@@ -240,6 +240,7 @@ export function RunPayments({ runId }: { runId: string }) {
             setMany(false);
             await refresh();
           }}
+          onStale={refresh}
         />
       )}
       {voiding && (
@@ -426,12 +427,15 @@ function PayManyDialog({
   today,
   onClose,
   onDone,
+  onStale,
 }: {
   runId: string;
   rows: PayrollRunPaymentRow[];
   today: string;
   onClose: () => void;
   onDone: () => Promise<void>;
+  /** What is left changed since the list was read (409 AMOUNT_CHANGED): read it again. */
+  onStale: () => Promise<void>;
 }) {
   const t = useTranslations('payroll.payments');
   const tCommon = useTranslations('payroll.common');
@@ -530,19 +534,26 @@ function PayManyDialog({
             data-testid="payroll-many-confirm"
             onClick={() =>
               void run(async (batchId) => {
-                const res = await client.api<PayrollPayManyResult>(
-                  `/payroll/runs/${runId}/pay-many`,
-                  {
+                // The amounts shown travel with the payslips: one that changed since is refused
+                // (409 AMOUNT_CHANGED) and the list is read again (review round 1 of #82).
+                const res = await client
+                  .api<PayrollPayManyResult>(`/payroll/runs/${runId}/pay-many`, {
                     method: 'POST',
                     json: {
                       batchId,
-                      payslipIds: picked.map((r) => r.payslipId),
+                      payslips: picked.map((r) => ({
+                        payslipId: r.payslipId,
+                        amountPaisa: r.leftPaisa,
+                      })),
                       method,
                       reference: method === 'CASH' ? null : reference,
                       paidOn,
                     },
-                  },
-                );
+                  })
+                  .catch(async (err: unknown) => {
+                    if (err instanceof ApiError && err.code === 'AMOUNT_CHANGED') await onStale();
+                    throw err;
+                  });
                 toast.success(t('payManyDone', { count: formatCount(res.payouts.length, locale) }));
                 await onDone();
               })

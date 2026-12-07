@@ -152,7 +152,10 @@ function GiveDialog({ onClose }: { onClose: () => void }) {
   const person = usePersonName();
   const month = useMonth();
   const setup = usePayrollSetup();
+  const { owns } = usePayrollRoles();
   const today = setup.data?.today ?? new Date().toISOString().slice(0, 10);
+  // After the institute's first approved monthly run an opening balance is the owner's alone.
+  const openingClosed = Boolean(setup.data?.openingOwnerOnly) && !owns;
   const employees = useQuery({
     queryKey: payrollKeys.employees(session?.tenant?.id),
     queryFn: () => client.api<PayrollEmployeeView[]>('/payroll/employees'),
@@ -162,7 +165,9 @@ function GiveDialog({ onClose }: { onClose: () => void }) {
   const [amount, setAmount] = useState<number | null>(null);
   const [instalment, setInstalment] = useState<number | null>(null);
   const [firstMonth, setFirstMonth] = useState(today.slice(0, 7));
-  const [opening, setOpening] = useState(false);
+  const [openingWanted, setOpening] = useState(false);
+  // Never an opening balance once it is not this person's to record (the switch is off).
+  const opening = openingWanted && !openingClosed;
   const [recovered, setRecovered] = useState<number | null>(0);
   const [givenOn, setGivenOn] = useState(today);
   const [method, setMethod] = useState<PayrollPayoutMethod>('CASH');
@@ -230,7 +235,8 @@ function GiveDialog({ onClose }: { onClose: () => void }) {
             onChange={setEmployeeId}
             placeholder=""
             options={(employees.data ?? [])
-              .filter((e) => e.status === 'ACTIVE')
+              // Nobody gives themselves an advance (PY-5; the owner may), nor to someone leaving.
+              .filter((e) => e.status === 'ACTIVE' && (owns || e.userId !== session?.user.id))
               .map((e) => ({ value: e.id, label: `${e.employeeCode} · ${person(e)}` }))}
             required
           />
@@ -273,7 +279,8 @@ function GiveDialog({ onClose }: { onClose: () => void }) {
             checked={opening}
             onChange={setOpening}
             label={t('opening')}
-            hint={t('openingHint')}
+            hint={openingClosed ? t('openingOwnerOnly') : t('openingHint')}
+            disabled={openingClosed}
           />
           {opening && (
             <MoneyField

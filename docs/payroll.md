@@ -90,15 +90,16 @@ back-dated increment: the next monthly run proposes the arrears (below).
   deductions applied in order (structure, by hand, then 4b's recoveries) and each cut to what
   still fits, so **net pay is never below zero**: what did not fit is the shortfall, listed on the
   payslip and flagged (PY-21). The employer's share is printed apart and never in the net. A
-  payslip above ৳2 crore gross, or a line above ৳1 crore, is refused (422 `AMOUNT_TOO_LARGE`,
-  PB-42).
+  payslip above ৳2 crore gross, employer's share or shortfall, or a line above ৳1 crore, is
+  refused (422 `AMOUNT_TOO_LARGE`, PB-42, PB-65).
 - **A draft** may be computed again at any time ("compute again" after a structure or an employee
   changed): lines by hand, accepted arrears months and people left out (for a person's reason)
   stay; every computed line is written again. A line by hand keeps its row: only a deduction's
   amount moves as the cap moves (PB-41).
 - **Lines by hand** (PY-12): an earning or a deduction with a label, an amount and always a
   reason; audited; flagged.
-- **Leave out** with a reason, **put back**.
+- **Leave out** with a reason, **put back**. A typed reason is never one of the engine's
+  (`NO_STRUCTURE`, `PAID_ALREADY`, `NOTHING_TO_PAY`: 422 `RESERVED_REASON`, PB-64).
 - **Arrears** (PB-4): for each of the last 12 months a person was paid, what the structure now in
   force would have paid (earnings less structure deductions, the same days) less what was paid
   (that month's structure lines); only a positive difference is proposed, and the preparer adds
@@ -124,10 +125,14 @@ back-dated increment: the next monthly run proposes the arrears (below).
   (`NOTHING_TO_PAY`); the run is approved. Approved payslips and their lines **never change** (a
   trigger, for every role). The database checks at commit that the approver is an active owner (or
   an active admin when allowed), that a payslip is issued only in an approved run, and that each
-  month and each month's arrears is paid once.
+  month and each month's arrears is paid once. Approving 300 people took about 2.6 s on a
+  developer's machine (an API test holds it under half the request's 15 s).
 - **Void** (OWNER, with a reason, PY-16): an issued payslip becomes VOID; its number stays used and
   it prints VOID. The person is paid again by a supplementary run (or an adjustment next month).
-  From 4b a payslip with a live payout cannot be voided.
+  A payslip whose month's arrears a later payslip paid is voided only after that one (409
+  `ARREARS_PAID_LATER`, naming it): paid again at the new structure, the month would pay its
+  arrears twice; the database refuses the month's pay again while they stand (PB-63). From 4b a
+  payslip with a live payout cannot be voided.
 - **Cancel** a draft run (with a reason): kept, nothing in it is paid.
 
 ## The salary sheet and payslips
@@ -136,7 +141,7 @@ back-dated increment: the next monthly run proposes the arrears (below).
   by hand in "other earnings" and "other deductions"), gross, deductions, net and the payslip
   number; void payslips struck through and out of the totals; A4 landscape on paper with
   signature lines, and the same as CSV (UTF-8 with BOM, ASCII digits, taka with two decimals,
-  formula-safe; `salary-sheet-YYYY-MM.csv`).
+  formula-safe; `salary-sheet-YYYY-MM.csv`; the status in the CSV's language: PB-66).
 - **Payslips** (`/payroll/payslips/[id]/print`, `/payroll/runs/[id]/print`): A4 portrait, one a
   page, black on white, with the institute's name as the fee receipt prints it (PB-6: no PAYSLIP
   document template, which would not be cheap), the person, the month, the days paid, how they are
@@ -156,21 +161,27 @@ or Nagad app, a cheque) and records here what it paid. Nothing in payroll calls 
 or a gateway, and nothing is sent by SMS.
 
 - **The payments panel** on an approved run (`/payroll/runs/[id]`, OWNER, ADMIN and ACCOUNTANT):
-  every issued payslip with its net, what is paid and what is left (unpaid, part paid, paid), the
-  run's totals and the payouts recorded, newest first.
+  every issued payslip with its net, what is paid and what is left (unpaid, part paid, paid, or
+  nothing due for a net of ৳0, counted as paid: PB-53), the run's totals and the payouts recorded,
+  newest first.
 - **A payout** (one payslip): the amount (by default what is left; **partial payouts** allowed,
   never more than what is left: 422 `OVERPAID`), the method (the person's own by default: cash,
   bank, bKash, Nagad, cheque), the reference and the day paid (today or up to 31 days back:
-  `PAID_ON_FUTURE`, `PAID_ON_TOO_OLD`). The reference is required for everything but cash: a
+  `PAID_ON_FUTURE`, `PAID_ON_TOO_OLD`; never before the day the run was approved:
+  `PAID_BEFORE_APPROVAL`, PB-59). The reference is required for everything but cash: a
   bKash or Nagad **TrxID** (8 to 20 letters and digits, typed with spaces or hyphens and kept
-  without them, upper case; one TrxID is never on two live payouts: 409 `TRXID_USED`), a bank
+  without them, upper case; one TrxID is never on two live payouts, nor on a payout and a live
+  advance repayment: 409 `TRXID_USED`), a bank
   transfer's or a cheque's reference (4 to 40 letters, digits, `/` and `-`). The account paid to is
-  kept on the payout, masked to its last 4. A repeated request (the same request id) gives back the
-  first payout; the same id with something else is 422 `IDEMPOTENCY_MISMATCH`.
+  kept on the payout, masked to its last 4. A repeated request (the same request id, every field
+  the same and the same person) gives back the first payout, and two clicks at once wait for each
+  other (PB-57); the same id with something else is 422 `IDEMPOTENCY_MISMATCH`.
 - **Pay many at once** (cash, bank or cheque; never a wallet, whose TrxIDs differ person by
-  person): the payslips chosen, each paid what is left on it, in one go with one reference and one
-  day. Any payslip not issued or with nothing left refuses the whole batch (`NOT_ISSUED`,
-  `NOTHING_LEFT`, with the payslip). A repeated batch id gives back the first batch.
+  person): the payslips chosen, each paid what is left on it as the screen showed it, in one go
+  with one reference and one day. Any payslip not issued or with nothing left refuses the whole
+  batch (`NOT_ISSUED`, `NOTHING_LEFT`, with the payslip), and so does one whose amount left changed
+  since (409 `AMOUNT_CHANGED`, with what is left now; the screen reloads: PB-58). A repeated batch
+  id gives back the first batch.
 - **Void a payout** (OWNER or ADMIN, with a reason): it stays listed, struck through, and stops
   counting; its TrxID may then be used again. An advance's payout is voided only with the advance
   (`ADVANCE_PAYOUT`). **A payslip with a live payout cannot be voided** (`PAYSLIP_PAID`): void the
@@ -178,16 +189,22 @@ or a gateway, and nothing is sent by SMS.
 - **The bank advice** (`/payroll/runs/[id]/bank-advice`, PY-19, **verify a bank's format**): a
   letter to the institute's bank, A4 portrait, listing everyone paid by bank on the run with their
   bank, branch, account and routing numbers (in full: the institute's own letter) and what is left
-  to pay; the people paid by bank with no account number are listed apart. The same as a generic
-  CSV (`bank-advice-YYYY-MM.csv`: `employee_code,name,bank,branch,account_no,routing_no,amount`;
-  UTF-8 with BOM, ASCII digits, taka with two decimals, formula-safe). Nothing is sent to the bank.
+  to pay; the people paid by bank with no account number are listed apart. Accounts changed after
+  the approval are printed in a section of their own, each marked "check before sending money",
+  with their subtotal, and stay in the letter's total (PB-54). The same as a generic CSV
+  (`bank-advice-YYYY-MM.csv`: `employee_code,name,bank,branch,account_no,routing_no,amount`; UTF-8
+  with BOM, ASCII digits, taka with two decimals, formula-safe); the screen notes that a
+  spreadsheet may drop leading zeros, so open it as text (PB-61). Nothing is sent to the bank.
 - **The bKash and Nagad lists** (`/payroll/runs/[id]/wallet-list?method=BKASH|NAGAD`): who is paid
   by the wallet, the wallet number and what is left, to send from the institute's own app or
-  portal; the TrxIDs are then recorded one by one. CSV `bkash-list-YYYY-MM.csv`
-  (`employee_code,name,wallet_no,amount`, the wallet number as `01…`).
+  portal; the TrxIDs are then recorded one by one. A wallet payee with no wallet number is named
+  apart, out of the list and its total (PB-55). CSV `bkash-list-YYYY-MM.csv`
+  (`employee_code,name,wallet_no,amount`, the wallet number as `01…`). There is no import of
+  TrxIDs or "mark paid" from a file (PB-62).
 - **The payout list** (`/payroll/payouts`, PY-26: apart from the fee closing): salary and advance
-  payouts between two days (at most a year), with totals by method and by who recorded them; void
-  ones struck through and out of the totals.
+  payouts between two days (at most a year), with totals by method and by who recorded them over
+  the whole range; void ones struck through and out of the totals. The newest 500 are listed, and
+  the screen says how many there are when there are more (PB-56).
 
 ## Advances and loans (4b: PY-20)
 
@@ -196,9 +213,14 @@ or a gateway, and nothing is sent by SMS.
   (interest-free, a fixed monthly instalment), the first month recovered
   (never before the month it is given: `FIRST_MONTH_EARLY`), the day given and a reason. Numbered
   `ADV-YYYY-NNNN` (gap-free, the year of the day it is recorded). The money given is recorded as
-  its payout (the method, reference and day as for a salary payout).
+  its payout (the method, reference and day as for a salary payout), in full and with it (the
+  ACCOUNTANT records neither: PB-62). Nobody with a leaving date is given one (409
+  `EMPLOYEE_LEFT`, PB-60). A retry with the same request id, every field the same and the same
+  person, returns the advance given (PB-46).
 - **An opening balance** (PY-20, at go-live): an advance or loan given before Jantrik, with what
-  was already recovered; no payout is recorded for it.
+  was already recovered; no payout is recorded for it. Recorded by the OWNER or an ADMIN until
+  the institute's first approved monthly run, by the OWNER alone after it (403
+  `OPENING_OWNER_ONLY`, PB-47).
 - **Recovery from pay:** a monthly draft run puts an **advance recovery** line (অগ্রিম কর্তন) on
   the person's payslip for each live advance from its first month, oldest first: the instalment,
   never more than what is left, and like every deduction cut to what fits under the net (PY-21:
@@ -208,8 +230,9 @@ or a gateway, and nothing is sent by SMS.
   refused (409 `RUN_CHANGED`, PB-35) and the screen shows the draft computed again; each recovery
   is still checked against its advance just before issuing (409 `RECOVERY_CHANGED`).
 - **Repaid in cash** (OWNER, ADMIN or ACCOUNTANT; cash, bank, bKash or Nagad, the same reference
-  and day rules), never more than what is left (`REPAYMENT_TOO_MUCH`). A repayment is voided by the
-  OWNER or an ADMIN with a reason.
+  and day rules), never more than what is left (`REPAYMENT_TOO_MUCH`). A bKash or Nagad TrxID is
+  one transfer: never on another live repayment or payout, nor one the fees or donations module
+  counts (409 `TRXID_USED`, PB-48). A repayment is voided by the OWNER or an ADMIN with a reason.
 - **SETTLED** by itself when everything is recovered, and back to ACTIVE if a recovery or repayment
   is voided. **Void** an advance (OWNER or ADMIN, a reason) only when nothing was recovered or
   repaid (`ADVANCE_RECOVERED`); its payout is voided with it.
@@ -274,6 +297,10 @@ below what was wanted only when nothing is left to pay (net 0); a draft payslip 
 employed in its month goes with its lines whoever computes the draft. Tested as `jantrik_app` in
 `packages/db/test/payroll-guards-rls.test.ts` (direct SQL, two approvals at once).
 
+Review round 2 of #81 (`20261207100260_payroll_review_arrears`, PB-63): at commit, a month's pay
+from a structure is never issued while that month's arrears stand issued on another payslip of the
+person (`PAYROLL_ARREARS_PAID`). Tested in the same file.
+
 ## The database's rules for payouts and advances (`20261207100300_payroll_payouts`)
 
 Forced RLS on `payroll_payouts`, `payroll_advances` and `payroll_advance_repayments`; grants of
@@ -291,4 +318,13 @@ rather than both fitting): the live payouts on a payslip never exceed its net; a
 recoveries, repayments and opening part never exceed the amount, SETTLED exactly when all of it is
 recovered, a void only with nothing recovered; the counter moved exactly as many advance numbers as
 it handed out. Tested as `jantrik_app` in `packages/db/test/payroll-payouts-rls.test.ts`
-(concurrent payouts included).
+(concurrent payouts and repayments included, each first transaction held open at its check).
+
+Review round 1 of #82 (`20261207100320_payroll_payouts_review`, PB-46 to PB-52): every advance
+has its request id, unique in the institute; an opening balance is written by the owner or an
+admin before the institute's first approved monthly run and by the owner after it; a bKash or
+Nagad TrxID is on one live repayment of its method, and in the wallet form (8 to 20 upper-case
+letters and digits) on payouts and repayments; nobody but the owner voids their own payout,
+repayment or advance; a recovery line is on a monthly payslip only; at commit, a live advance given
+in Jantrik has live payouts of exactly its amount. Tested as `jantrik_app` in
+`packages/db/test/payroll-payouts-review.test.ts`.

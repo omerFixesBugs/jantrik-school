@@ -178,9 +178,11 @@ const PAY_TONE: Record<PayrollPayState, { tone: PillTone; icon: typeof CircleChe
   UNPAID: { tone: 'warning', icon: CircleDashedIcon },
   PART: { tone: 'info', icon: CircleMinusIcon },
   PAID: { tone: 'success', icon: CircleCheckIcon },
+  // A net of 0 (the deductions took it all): nothing to pay, counted as paid.
+  NOTHING_DUE: { tone: 'success', icon: CircleCheckIcon },
 };
 
-/** 4b: a payslip unpaid, part paid or paid: icon and word. */
+/** 4b: a payslip unpaid, part paid, paid, or with nothing due: icon and word. */
 export function PayStatePill({ state }: { state: PayrollPayState }) {
   const t = useTranslations('payroll.payments.state');
   const { tone, icon: Icon } = PAY_TONE[state];

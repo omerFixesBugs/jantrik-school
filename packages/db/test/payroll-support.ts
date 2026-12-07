@@ -232,6 +232,9 @@ export async function addAdvance(
     opening?: boolean;
     openingRecoveredPaisa?: number;
     by?: string;
+    clientRequestId?: string;
+    /** Given out with its payout of the whole amount, as the API does (default; never an opening one). */
+    payout?: boolean;
   } = {},
 ): Promise<string> {
   const number = await nextNumber(tx, 'ADVANCE', 2026);
@@ -239,6 +242,7 @@ export async function addAdvance(
     data: {
       tenantId: s.tenantId,
       employeeId,
+      clientRequestId: opts.clientRequestId ?? randomUUID(),
       kind: opts.kind ?? 'ADVANCE',
       year: 2026,
       number,
@@ -252,6 +256,9 @@ export async function addAdvance(
       createdById: opts.by ?? s.owner,
     },
   });
+  if (!opts.opening && opts.payout !== false) {
+    await addPayout(tx, s, employeeId, { advanceId: a.id }, amountPaisa);
+  }
   return a.id;
 }
 
@@ -287,6 +294,7 @@ export async function addRepayment(
   employeeId: string,
   advanceId: string,
   amountPaisa: number,
+  opts: { method?: 'CASH' | 'BANK' | 'BKASH' | 'NAGAD'; reference?: string } = {},
 ): Promise<string> {
   const r = await tx.payrollAdvanceRepayment.create({
     data: {
@@ -294,7 +302,8 @@ export async function addRepayment(
       employeeId,
       advanceId,
       amountPaisa,
-      method: 'CASH',
+      method: opts.method ?? 'CASH',
+      reference: opts.reference ?? null,
       paidOn: new Date('2026-12-03'),
       clientRequestId: randomUUID(),
       recordedById: s.accountant,

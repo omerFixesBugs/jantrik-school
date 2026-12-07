@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { formatDate, type PayrollPayoutListView } from '@jantrik/shared';
+import { formatCount, formatDate, type PayrollPayoutListView } from '@jantrik/shared';
 import { BanknoteIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -116,6 +116,18 @@ function PayoutList({ today }: { today: string }) {
               </ul>
             </Panel>
           </div>
+          {list.data.truncated && (
+            <p
+              className="text-muted-foreground text-sm"
+              role="status"
+              data-testid="payroll-payouts-truncated"
+            >
+              {t('truncated', {
+                shown: formatCount(list.data.payouts.length, locale),
+                count: formatCount(list.data.count, locale),
+              })}
+            </p>
+          )}
           <ul className="bg-card rounded-card divide-y border text-sm">
             {list.data.payouts.map((p) => (
               <li
