@@ -568,7 +568,7 @@ describe('bazar ledger', () => {
       }
     });
 
-    it('a void between the upload\'s check and its store: refused, nothing kept', async () => {
+    it("a void between the upload's check and its store: refused, nothing kept", async () => {
       const e = await record(admin);
       const files = () =>
         withTenant(h.prisma, s.tenantId, (tx) =>
@@ -670,9 +670,7 @@ describe('bazar ledger', () => {
         note: '-2+3',
         buyerName: '@SUM(A1)',
       });
-      await admin
-        .post(`/boarding/bazar/entries/${e.id}/void`, { reason: '=1+1 ভুল' })
-        .expect(200);
+      await admin.post(`/boarding/bazar/entries/${e.id}/void`, { reason: '=1+1 ভুল' }).expect(200);
       const csv = await http(h)
         .get(`/boarding/bazar/month/csv?month=${s.today.slice(0, 7)}&locale=en`)
         .set(bearer(s.tokens.owner))
