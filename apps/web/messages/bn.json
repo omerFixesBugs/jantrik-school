@@ -733,6 +733,8 @@
     "labelKey_lesson_mark_average_short": "পাঠ মূল্যায়ন: মোটামুটি, সংক্ষেপে",
     "labelKey_lesson_mark_weak_short": "পাঠ মূল্যায়ন: দুর্বল, সংক্ষেপে",
     "labelKey_lesson_mark_absent_short": "পাঠ মূল্যায়ন: অনুপস্থিত, সংক্ষেপে",
+    "labelKey_diary_homework": "ডায়েরি: বাড়ির কাজ",
+    "labelKey_diary_classwork": "ডায়েরি: ক্লাসের পড়া",
     "labelShortHint": "সংক্ষেপে সর্বোচ্চ ৪ অক্ষর: মাসের ছকে ও প্রিন্টে এটাই দেখায়।",
     "labelsShortTooLong": "সংক্ষিপ্ত রূপ ৪ অক্ষরের বেশি হতে পারে না।",
     "labelsMarksClash": "প্রতিটি মূল্যায়নের নিজস্ব শব্দ ও সংক্ষিপ্ত রূপ চাই: দুটি মূল্যায়ন একরকম দেখাতে পারে না।",

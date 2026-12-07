@@ -1,0 +1,60 @@
+import { z } from 'zod';
+import { isoDateSchema } from './dates-schema.js';
+import { DIARY_BODY_MAX, DIARY_KINDS, DIARY_REASON_MAX, DIARY_REASON_MIN } from './diary.js';
+
+// The class diary API's request schemas, apart from diary.ts so the browser can use its rules and
+// types without loading zod (see dates-schema.ts).
+
+const nullableId = z
+  .uuid()
+  .nullish()
+  .transform((v) => v ?? null);
+
+/** Plain text as typed, trimmed at the ends; never empty, never a NUL (HW-7). */
+const bodySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(DIARY_BODY_MAX)
+  .refine((v) => /\S/u.test(v) && !v.includes('\u0000'), 'Write something');
+
+/** GET /diary/day: a section's day (today when left out). */
+export const diaryDayQuerySchema = z.object({
+  sectionId: z.uuid(),
+  date: isoDateSchema.optional(),
+});
+
+/** PUT /diary/entries: one entry of a section's day, idempotent per submissionId. */
+export const diaryEntrySchema = z.object({
+  sectionId: z.uuid(),
+  /** Null: the section's general note. */
+  subjectId: nullableId,
+  date: isoDateSchema,
+  kind: z.enum(DIARY_KINDS),
+  body: bodySchema,
+  /** Homework only: the day after to 30 days after (checked by the service). */
+  dueOn: isoDateSchema.nullish().transform((v) => v ?? null),
+  /** New for every change on the client; a retry with the same id is answered, not re-applied. */
+  submissionId: z.uuid(),
+  /** The version the client started from; null for a key with no live entry. */
+  baseVersion: z.number().int().min(1).nullable(),
+});
+export type DiaryEntryInput = z.input<typeof diaryEntrySchema>;
+
+/** POST /diary/entries/:id/withdraw. */
+export const diaryWithdrawSchema = z.object({
+  reason: z.string().trim().min(DIARY_REASON_MIN).max(DIARY_REASON_MAX),
+});
+export type DiaryWithdrawInput = z.input<typeof diaryWithdrawSchema>;
+
+/** GET /diary/week: seven days from `from` (the six days before today and today when left out). */
+export const diaryWeekQuerySchema = z.object({
+  sectionId: z.uuid(),
+  from: isoDateSchema.optional(),
+});
+
+/** GET /diary/overview: a day (today when left out). */
+export const diaryOverviewQuerySchema = z.object({ date: isoDateSchema.optional() });
+
+/** GET /me/children/:id/diary: seven days ending on `to` (today when left out). */
+export const childDiaryQuerySchema = z.object({ to: isoDateSchema.optional() });

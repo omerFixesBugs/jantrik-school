@@ -733,6 +733,8 @@
     "labelKey_lesson_mark_average_short": "Lesson evaluation: Average, short",
     "labelKey_lesson_mark_weak_short": "Lesson evaluation: Weak, short",
     "labelKey_lesson_mark_absent_short": "Lesson evaluation: Absent, short",
+    "labelKey_diary_homework": "Diary: Homework",
+    "labelKey_diary_classwork": "Diary: Class notes",
     "labelShortHint": "At most 4 letters: the month grid and the print show this.",
     "labelsShortTooLong": "A short form cannot be longer than 4 letters.",
     "labelsMarksClash": "Each mark needs its own word and short form: two marks may not look the same.",
