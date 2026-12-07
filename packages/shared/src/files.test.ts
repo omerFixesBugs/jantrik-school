@@ -22,6 +22,15 @@ describe('file limits (docs/files.md, the stored_files CHECKs)', () => {
     expect(FILE_LIMITS.SIGNATURE.mimes).toEqual(['image/png']);
     expect(UPLOAD_MAX_BYTES).toBe(5 * 1024 * 1024);
   });
+
+  it('a bazar memo (build program item 8, BZ-10): a readable JPEG, 1600 px, at most 256 KB', () => {
+    expect(STORED_FILE_KINDS).toContain('BAZAR_MEMO');
+    expect(FILE_LIMITS.BAZAR_MEMO).toEqual({
+      maxBytes: 262_144,
+      box: { width: 1600, height: 1600 },
+      mimes: ['image/jpeg'],
+    });
+  });
 });
 
 describe('instituteProfileSchema', () => {
