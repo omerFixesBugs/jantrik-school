@@ -154,10 +154,12 @@ export function useChangeNotice() {
   };
 }
 
-type Tab = 'rooms' | 'meals' | 'setup';
+type Tab = 'rooms' | 'meals' | 'bazar' | 'setup';
 const TABS: { key: Tab; href: string; managersOnly?: boolean }[] = [
   { key: 'rooms', href: '/boarding' },
   { key: 'meals', href: '/boarding/meals' },
+  // The bazar ledger (build program item 8): an accountant records there too.
+  { key: 'bazar', href: '/boarding/bazar' },
   { key: 'setup', href: '/boarding/setup', managersOnly: true },
 ];
 
