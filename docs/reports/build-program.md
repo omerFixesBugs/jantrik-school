@@ -243,3 +243,34 @@ One entry per item, added when the item is done.
   (BR-13). A local reseed is needed to see the demo Befaq. Not done: the blank form, consent
   letter, markaz nomination and Ilhaq application (matrix "later"), the board's results, a global
   Befaq record, the stored photo on the form.
+
+## Item 8: the boarding bazar ledger with memo photos (done, draft PR)
+
+- **Done:** Boarding → বাজার খরচ (the BOARDING module, no new module or role): the kitchen's daily
+  bazar and expenses (the day: this month or the month before, never after today; five fixed
+  categories; what was bought; the amount in paisa; cash, bKash, Nagad, bank or other with a
+  reference; the buyer as a staff member or a typed name; the shop and a note), idempotent per
+  request; up to four memo photos per entry through the image pipeline (a new stored-file kind
+  `BAZAR_MEMO`: JPEG in a 1600 px box, 256 KB, metadata dropped), the phone's back camera opening
+  straight away, each photo sent on its own with its own request id; corrections only as a void
+  with a reason (OWNER/ADMIN inside the window, the accountant their own entry on the day), never
+  an edit or a delete, every write audited; the day screen (total, categories, entries), the
+  month (by category and by day, the kitchen count's planned meals as information, no cost per
+  meal), a CSV and the printed ledger (A4 portrait, institute header, how each entry was paid, day
+  totals, voided ones counted, signature lines with the head's title); demo entries in
+  `nur-madrasa`. Not posted into the books (BZ-1).
+  Docs: [boarding.md](../boarding.md) → The bazar ledger, [files.md](../files.md),
+  [database.md](../database.md), [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md);
+  plan [plans/bazar-ledger.md](../plans/bazar-ledger.md).
+- **PR:** [#91](https://github.com/omerFixesBugs/jantrik-school/pull/91) (Tier B, draft): two
+  new tenant tables, a new stored-file kind (its enum value and the two `stored_files` CHECKs
+  re-made with one more kind, every other kind's rule unchanged), new routes and screens under
+  BOARDING; no grant, policy, definer or request context on an existing table, no module, auth or
+  posting of money.
+- **Waits for the owner:** decisions BZ-1 to BZ-17 ([decisions-pending.md](../decisions-pending.md)),
+  above all posting into the accounts (BZ-1: a Tier C follow-up, a read-only money-events
+  interface; until then the accountant enters the month's total as a payment voucher), whether a
+  hostel superintendent needs a role of their own (BZ-2), the five categories (BZ-4) and the
+  accountant's same-day rule (BZ-9). A local reseed is needed to see the demo ledger. Not done:
+  posting, a superintendent role, kitchen stock, removing a wrong photo (a void and a new entry
+  instead).

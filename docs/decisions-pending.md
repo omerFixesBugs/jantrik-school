@@ -5527,3 +5527,112 @@ fixing (7 Dec 2026), for the owner to confirm:
   marhalas in its usage (`boardMarhalas`), so the class screen disables Delete with its usual
   hint and the API answers 409 `IN_USE` (its usual message) instead of a generic reference
   conflict.
+
+## Build program item 8: the boarding bazar ledger (7 Dec 2026)
+
+The owner's request (build program item 8): "Boarding bazar ledger with memo photo (Tier C if it
+posts money into the books)." The coordinator's brief named the scope: the Program-8 row of the
+competitor matrix's "8. Boarding" (daily bazar and expense entries with a photo of the memo).
+Plan: [plans/bazar-ledger.md](plans/bazar-ledger.md); built in `20261207600000` and
+`20261207600100_bazar_ledger` ([boarding.md](boarding.md) → The bazar ledger,
+[database.md](database.md) → The bazar ledger, [files.md](files.md), [exit.md](exit.md)).
+**Every choice below was decided alone (7 Dec 2026), for the owner to confirm**; the owner decided
+only what the quoted request says.
+
+- **BZ-1. The ledger does not post into the books.** It is the boarding kitchen's own ledger
+  (Tier B, on main): the books (accounts, item 3) are still an unmerged Tier C draft, and posting
+  would make this Tier C and stack it on that chain. Proposed as a later small Tier C follow-up: a
+  read-only money-events interface in the boarding module, as fees and donations have for item
+  3b (a bazar entry = a PAYMENT voucher from the kitchen's cash, bank or mobile-money account,
+  dated the entry's day, by category to a kitchen expense account; a void = its reversal, dated
+  the day the void was made). The tables carry what it needs without a change (a stable id, the
+  day, the amount in paisa, the method, the category, the status and the void's time).
+  Meanwhile an accountant who keeps the books enters the month's bazar total (the month page and
+  print give it by category) as one payment voucher by hand.
+- **BZ-2. Who:** OWNER and ADMIN enter, read, void and add memo photos (a hostel superintendent
+  is an ADMIN, as boarding.md says); the ACCOUNTANT reads everything, enters, and voids or adds
+  photos to **their own entries on the day they recorded them**; TEACHER and GUARDIAN have no
+  route (403, MB-13). No new role. **Open question for the owner:** a hostel superintendent or
+  kitchen role of its own (who may enter bazar but not touch seats or fees).
+- **BZ-3. The dates an entry may have:** the institute's today back to the 1st of the previous
+  month (on 7 December: 1 November to 7 December), in the institute's calendar (Asia/Dhaka, the
+  server's today); never a day to come (422 `FUTURE_DATE`), never earlier (422 `TOO_OLD`). The
+  database also refuses a date after the institute's real today (its own clock; it cannot know
+  the test suite's fixed day, so the window itself is the API's).
+- **BZ-4. Five fixed categories:** বাজার (groceries: rice, vegetables, fish, spices), জ্বালানি
+  (gas, firewood, fuel), রান্নার লোকের মজুরি (the cook's or helpers' wage paid in cash from the
+  kitchen), হাঁড়ি-পাতিল ও সরঞ্জাম (utensils and equipment), অন্যান্য (other). Not editable by the
+  institute (a database enum; a sixth is a small migration). A salaried cook is paid through
+  payroll, not here.
+- **BZ-5. What was bought is one free text** (up to 500 characters, e.g. "চাল ৫০ কেজি, ডাল ১০
+  কেজি, তেল ৫ লিটার"); the entry's amount is its total, which is what counts. No item lines,
+  quantities, units or prices (no stock: MB-1 keeps boarding light); the memo photo carries the
+  detail.
+- **BZ-6. An amount is 1 paisa to ৳10 lakh** per entry (the taka parser's limit); a larger bulk
+  purchase is entered as two entries.
+- **BZ-7. How it was paid:** cash, bKash, Nagad, bank or other, with an optional reference for
+  anything but cash (a TrxID or cheque number, `A-Z 0-9 -`, 3–30, never compared with fees or
+  donations: this is money going out). **Shop credit (বাকি) is not in scope:** an entry is made when
+  the money is paid; a shop's running credit is the matrix's "loans and shop credit" (later).
+- **BZ-8. Who bought it:** a staff member of the institute (an active membership with a staff
+  role; the form offers the person entering first, and chooses them by default when they are
+  staff: typing a name is one tap away) or a typed name (a cook or helper without an account),
+  exactly one. The buyer is information; the person who recorded the entry is kept separately.
+- **BZ-9. Corrections: never edited, never deleted.** A wrong entry is voided with a reason (3–500
+  characters) and entered again; no same-day edits. OWNER/ADMIN void any live entry dated inside
+  the window (BZ-3), so a month outside it is final (409 `ENTRY_CLOSED`); the accountant voids
+  their own on the day they recorded it. A voided entry stays listed, struck through with its
+  reason, and counts in no total (its own day's total drops: the window keeps that to the current
+  and previous month). Audited (`bazar_entry`: create, void, photo added).
+- **BZ-10. Memo photos:** a new stored-file kind `BAZAR_MEMO` through the existing pipeline (only
+  JPEG/PNG/WebP by content, EXIF with GPS and every other metadata dropped, upright), stored as a
+  JPEG inside a 1600 × 1600 box under 256 KB (a memo's handwriting stays readable; a memo a day
+  is about 70–90 MB a year of the institute's 1 GB). Up to **four** per entry (a long memo in
+  parts). Added by whoever may void the entry, while it is live (the same rule as BZ-9: a photo
+  taken a little later is welcome). **Never removed or replaced:** a photo is the evidence of
+  money spent; a wrong photo means voiding the entry and entering it again (the voided entry keeps
+  its photos, and they are in the export). Seen by everyone who reads the ledger (OWNER, ADMIN,
+  ACCOUNTANT). The `stored_files` kind list and its two CHECKs gain the kind (every other kind's
+  rule unchanged); no grant, policy or function changes.
+- **BZ-11. Idempotent writes:** a new entry carries a `clientRequestId` (a retry gets the same
+  entry, `replayed: true`, only when every field and the person match, else 422
+  `IDEMPOTENCY_MISMATCH`), under an advisory lock on the id as donations do; each photo upload
+  carries its own `requestId` (a retried upload whose answer was lost stores nothing twice).
+- **BZ-12. The ledger:** a day (its entries, total and categories), a month (the total, by
+  category, by day, the entries), the month's CSV (UTF-8 with BOM, ASCII digits, formula-safe, in
+  Bangla or English) and an A4 portrait print with the institute header (logo, name, address,
+  phone), the entries by day (what, the shop, the category, the buyer, how it was paid with its
+  reference, the amount) with each day's subtotal, totals by category, and signature lines
+  (prepared by, the accountant, the head of the institute by the profile's title, e.g. মুহতামিম).
+  Voided entries are left out of the print and counted in a note; the CSV lists them, marked.
+- **BZ-13. The meals count beside the month's total, as information:** the kitchen count (members
+  of a plan with the meal minus their absences, MB-16) summed over the month's days up to today,
+  on the month screen only, labelled as planned meals ("খাবারের বেলা (রান্নাঘরের হিসাব,
+  পরিকল্পিত)"). **No cost per meal anywhere** (the matrix's "later"): the count is meals planned,
+  not meals served, so the money divided by it would mislead. (Amended 8 Dec 2026 after review
+  round 1: the first version showed a cost per meal on the month screen and the print.)
+- **BZ-14. Demo data:** `nur-madrasa` gets a few entries this month and last (groceries, gas, the
+  cook's wage), one voided; no photos (no image in the seed).
+
+Added after review round 1 (8 Dec 2026), **decided alone, for the owner to confirm**:
+
+- **BZ-15. A save whose answer never came keeps the form locked.** After a lost connection the
+  new-entry form keeps the request id and its fields locked (a note says the expense may already
+  be written); saving again sends the same entry with the same id, so the API answers with the
+  entry it made, never a second. Any answer (saved, or refused) ends the attempt and unlocks the
+  form; the next save is a new request. Not the Hifz day controller's "a change gets a new id":
+  that one carries a version that catches a lost save, an expense has none, so a new id after a
+  lost answer could write the money twice. (The first version kept the id but let the fields be
+  edited: a changed retry was refused as `IDEMPOTENCY_MISMATCH`, which dropped the id, and the
+  next save then made a second live entry.) Leaving the page abandons the attempt; the day screen
+  shows whether it was written.
+- **BZ-16. The day an entry was recorded is kept on it (`recorded_on`):** the API's today when it
+  was written, not the database's `created_at` read in the institute's timezone. The
+  accountant's same-day rule (BZ-2, BZ-9, BZ-10) compares it with the API's today, so both sides
+  use one clock (and a test day: the Playwright suite's fixed day covers an accountant's void). A
+  CHECK keeps the day spent inside that day's window (the 1st of the month before, to the day
+  recorded); the insert trigger refuses a day recorded after the database's today (its clock at
+  the insert, `clock_timestamp()`, so a request begun before midnight is not refused after it).
+  Never changed (not in the UPDATE grant; the void trigger compares every other column).
+- **BZ-17. The print shows how each entry was paid** (the method, and the TrxID or reference under
+  it) and no meals count (BZ-13: information on the month screen only).

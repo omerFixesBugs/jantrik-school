@@ -1932,6 +1932,49 @@ Ilhaq number, the markaz code and the registration number `^[A-Z0-9/-]{1,30}$`.
   registration per student and year, the serial key under two concurrent transactions and a
   renumbering in one statement); `schema-safety.test.ts` lists the five tables.
 
+### The bazar ledger (build program item 8, docs/boarding.md)
+
+Rules: [boarding.md](boarding.md) → The bazar ledger. Two migrations (band
+`20261207600000`–`…609999`): `20261207600000_stored_file_kind_bazar_memo` adds `BAZAR_MEMO` to
+`stored_file_kind` (alone: a new enum value cannot be used in the transaction that adds it), and
+`20261207600100_bazar_ledger` adds two tenant tables and re-makes two CHECKs of `stored_files`. No
+policy, grant, function or column of an existing table changes: the two `stored_files` CHECKs
+(`stored_files_mime`, `stored_files_size`) are dropped and added again with one more kind (a JPEG
+of at most 256 KB), every other kind's rule word for word, in one statement and `NOT VALID` (the
+table's lock only briefly), then validated (a scan that lets reads and writes go on).
+
+Both tables: forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tenant_id, id)`,
+composite keys `ON DELETE RESTRICT ON UPDATE RESTRICT`, indexes leading with `tenant_id`, no
+DELETE grant.
+
+- **`bazar_entries`**: `spent_on` (date), `category` (`bazar_category`: BAZAR, FUEL, STAFF,
+  UTENSILS, OTHER), `items` (1–500 after trimming), `amount_paisa` (1–100 000 000), `method`
+  (`bazar_payment_method`), `reference` (`^[A-Z0-9-]{3,30}$`, never for CASH), the buyer
+  (`buyer_user_id` → users, or `buyer_name`: exactly one, `num_nonnulls`), `shop_name`, `note`,
+  `recorded_by_id`, `recorded_on` (the API's today when written, BZ-16; CHECK
+  `bazar_entries_recorded_on`: `spent_on` from the 1st of the month before it to it),
+  `client_request_id` (unique per institute), and the void (`status`
+  `bazar_entry_status`, `voided_at`, `voided_by_id`, `void_reason` 3–500: all or none, by
+  CHECK). Every text has the hidden-character CHECK of the shared rules. Grants: `SELECT, INSERT`,
+  and `UPDATE` of the void columns and `updated_at` only. Triggers (plain plpgsql, pinned
+  `search_path`): `bazar_entries_insert_guard` (created live; `spent_on` and `recorded_on` never
+  after the institute's today by the database's clock at the insert and the tenant's timezone,
+  `BAZAR_ENTRY_FUTURE_DATE`, `BAZAR_ENTRY_RECORDED_FUTURE`)
+  and `bazar_entries_void_only` (ACTIVE → VOID once, every other column unchanged, compared as
+  jsonb, for every role: `BAZAR_ENTRY_VOID_ONLY`). The users key cannot tell a staff member from
+  anyone else: the API checks the buyer's active staff membership (BZ-8).
+- **`bazar_entry_photos`**: `entry_id`, the kind-bound file (`file_id`, `file_kind` always
+  `BAZAR_MEMO` → `stored_files (tenant_id, id, kind)`), `position` 1–4 (unique per entry),
+  `added_by_id`, `client_request_id` (unique per institute). Grants: `SELECT, INSERT` only, so a
+  memo photo and its file are never changed or deleted. Trigger `bazar_entry_photos_insert_guard`
+  locks the entry's row `FOR SHARE` and refuses a voided one (`BAZAR_PHOTO_ENTRY_VOID`): a void and a
+  photo of one entry never cross (the API also locks the entry `FOR NO KEY UPDATE` first).
+- Exit: both INSTITUTE (`src/exit/tables.ts`). Audit entity `bazar_entry`, `MONEY_MARKS` (kept 7
+  years).
+- Tests: `packages/db/test/bazar-rls.test.ts` (no context, two institutes, every grant, the
+  CHECKs, the triggers, the photos' positions and kind-bound key, a photo racing a void both ways);
+  `files-rls.test.ts` (the memo's mime and cap); `schema-safety.test.ts` lists the two tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

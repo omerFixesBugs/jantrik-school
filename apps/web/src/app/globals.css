@@ -781,6 +781,52 @@
   .board-print .board-keep {
     break-inside: avoid;
   }
+  /* The bazar ledger's print (app/(app)/boarding/bazar/print, build program item 8): the month on
+     A4 portrait, in the flow (several pages) with the receipt's isolation. A day's rows are not
+     split across pages when they fit; the table head repeats on each page. */
+  @page bazar-a4-p {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body:has(.bazar-print.print-area) :not(:has(.bazar-print)):not(.bazar-print):not(.bazar-print *) {
+    display: none !important;
+  }
+  body:has(.bazar-print.print-area) :has(.bazar-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.bazar-print.print-area) .bazar-print.print-area {
+    position: static;
+    display: flex;
+    page: bazar-a4-p;
+    font-size: 9.5pt;
+    gap: 8pt;
+  }
+  .bazar-print table {
+    min-width: 0 !important;
+    width: 100% !important;
+    font-size: inherit;
+  }
+  .bazar-print th,
+  .bazar-print td {
+    border-color: #777 !important;
+  }
+  .bazar-print thead {
+    display: table-header-group;
+  }
+  .bazar-print tr,
+  .bazar-print .bazar-print-keep {
+    break-inside: avoid;
+  }
   /* Fee receipts (components/fees/receipt.tsx) print on their own page size: named pages leave
      the A4 landscape register above as it is. Thermal printers may ignore the height; the
      receipt fits 80 mm by width alone. */
