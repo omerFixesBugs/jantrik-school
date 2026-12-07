@@ -4712,6 +4712,64 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
 - **PB-25. Staff see their own advances and loans** on My payslips (amount, instalment, recovered,
   left, status), not the payouts' references or accounts.
 
+### 4b review round 1 (#82): decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-46. Every advance has its request id** (opening balances too, replacing PB-21's "no
+  request id"): unique in the institute (`client_request_id`, the database). A retry with the same
+  id returns the advance given when every field matches (the person, kind, amount, instalment,
+  first month, day given, opening and its recovered part, reason, and the payout's method and
+  reference) and the same person records it; anything else is 422 `IDEMPOTENCY_MISMATCH`, as is an
+  id already used by a payout. Advances written before the migration get a fresh id.
+- **PB-47. Opening balances, who:** the OWNER or an ADMIN until the institute's first approved
+  MONTHLY run (go-live), the OWNER alone after it (403 `OPENING_OWNER_ONLY`; the database too,
+  `PAYROLL_OPENING_WHO`). An approved supplementary run does not end go-live. The give dialog
+  turns the opening switch off for an admin after it and says why.
+- **PB-48. A repayment's TrxID is one transfer:** a bKash or Nagad TrxID is on one live repayment
+  of its method (a partial unique index, free again after a void), never on a live payout (and a
+  payout's never on a live repayment), and never one the fees or the donations module counts:
+  asked through their own services (`FeeTrxIds.inUse`, `DonationTrxIds.inUse`) under the fees
+  module's per-TrxID lock (MD-26), never by reading their tables; all 409 `TRXID_USED`. **Not
+  built (a follow-up):** fees and donations do not yet ask payroll about a TrxID; that needs a
+  payroll interface they can call, since neither reads payroll's tables.
+- **PB-49. A wallet TrxID's form in the database too:** a CHECK on payouts and repayments (8 to 20
+  upper-case letters and digits, as the API stores it).
+- **PB-50. Nobody voids their own payout, repayment or advance** (PY-5): the API already refused;
+  now the triggers too (`OWN_PAY`; the owner may, as everywhere in payroll).
+- **PB-51. A recovery line only on a monthly payslip** (PB-23), in the database too
+  (`PAYROLL_RECOVERY_MONTHLY`).
+- **PB-52. An advance given in Jantrik is paid out in full with it:** at commit, a live advance
+  that is not an opening balance has live payouts of exactly its amount (`PAYROLL_ADVANCE_UNPAID`),
+  so its payout is voided only with it (the database now holds PB-17's `ADVANCE_PAYOUT`).
+- **PB-53. Nothing due:** a payslip with a net of ৳0 shows "nothing due" (`NOTHING_DUE`), counts
+  as paid in the run's totals and is never offered for payment.
+- **PB-54. The bank advice's changed accounts:** on the printed letter, accounts changed after the
+  approval are listed in a section of their own, each marked "check before sending money", with
+  their own subtotal; they stay in the letter's total (the money is still owed: the mark asks to
+  check the number, not to hold the pay). The CSV keeps one row a person and one total.
+- **PB-55. A wallet payee with no wallet number** is named apart on the bKash or Nagad list, out
+  of the list and its total (as the bank advice does for a bank payee with no account number).
+- **PB-56. The payout list's totals are over the whole range** (sums in the database, by method
+  and by who recorded); the list shows the newest 500 payouts and says how many fall in the range
+  when there are more (choose fewer days to see them all).
+- **PB-57. A double click replays:** a payout, a pay-many batch, an advance and a repayment take a
+  lock on their request id (an advisory lock for the transaction) before looking for a first one,
+  so a second click at once waits and gets the first answer. A retry matches every field and the
+  person recording (MD-29), else 422 `IDEMPOTENCY_MISMATCH`.
+- **PB-58. Pay many pays what the screen showed:** each payslip is sent with the amount the screen
+  confirmed; if what is left on any changed meanwhile, the whole batch is refused (409
+  `AMOUNT_CHANGED`, with the payslip and what is left now) and the screen reloads the payments.
+- **PB-59. Never paid before the approval:** a payout's day paid is never before the day its run
+  was approved (422 `PAID_BEFORE_APPROVAL`; the API only).
+- **PB-60. No advance to a leaver:** nobody with a leaving date (past or still to come) is given an
+  advance or a loan, opening balance included (409 `EMPLOYEE_LEFT`). The give dialog lists active
+  people only and leaves out the person giving (unless the owner, who may give to themselves).
+- **PB-61. A CSV's leading zeros:** the bank advice and the wallet lists say on screen that a
+  spreadsheet may drop the leading zeros of account and wallet numbers, so open the CSV as text;
+  the file itself stays plain (no `="…"`).
+- **PB-62. Not built (S5):** the ACCOUNTANT does not record an advance's payout (an advance is
+  given with its payout, by the OWNER or an ADMIN: PY-29, PB-17); and there is no import of a CSV
+  of TrxIDs or "mark paid" from a file: payouts are recorded one by one or with pay many.
+
 ## Plan C build (7 Dec 2026)
 
 The owner approved [plan-c-same-origin.md](plans/plan-c-same-origin.md) on 7 Dec 2026 (every
