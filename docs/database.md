@@ -1679,6 +1679,10 @@ FROM PUBLIC`.
   `payroll_payslip_lines_guard` again (a draft payslip of a person not employed in its month goes
   with its manual lines, whoever computes). 4a's `payroll_number_counters_used` knows PAYSLIP
   numbers only (4b's `20261207100300` redefines it for ADVANCE).
+- `20261207100260_payroll_review_arrears` (review round 2 of #81, PB-63; no table, column or
+  backfill): `payroll_payslips_issued_check` again, with one rule more, `PAYROLL_ARREARS_PAID`: a
+  month's pay from a structure is never issued while that month's arrears stand issued on another
+  payslip of the person (a month voided and paid again would pay them twice).
 - Exit: all nine INSTITUTE but the counter (WORKING); audit entities `payroll_settings`,
   `payroll_component`, `payroll_employee`, `payroll_structure`, `payroll_run`,
   `payroll_payslip`, `payroll_payslip_line`: `MONEY_MARKS`.

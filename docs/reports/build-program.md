@@ -114,13 +114,15 @@ One entry per item, added when the item is done.
   their own pay (the API and a trigger). Review round 1 of #81: approval computes the draft again
   and refuses a stale one; a month's pay and a month's arrears are paid once whatever the run
   (the API and the database); only the owner lets admins approve; the payslip shows the
-  shortfall. Docs: [payroll.md](../payroll.md),
+  shortfall. Review round 2 of #81: a month whose arrears were paid later is voided only after
+  them (the API and the database); the engine's reasons are never typed; an employer's share and
+  a shortfall bounded; the Bangla sheet CSV's status in Bangla; approval's lines in one insert. Docs: [payroll.md](../payroll.md),
   [database.md](../database.md) → Payroll, [exit.md](../exit.md),
   [demo-accounts.md](../demo-accounts.md); plans [plans/payroll.md](../plans/payroll.md) and
   [plans/payroll-build.md](../plans/payroll-build.md).
 - **PRs:** [#81](https://github.com/omerFixesBugs/jantrik-school/pull/81) (4a, Tier C, draft,
   stacked on #80).
-- **Waits for the owner:** decisions PB-1 to PB-14 and PB-35 to PB-45
+- **Waits for the owner:** decisions PB-1 to PB-14, PB-35 to PB-45 and PB-63 to PB-66
   ([decisions-pending.md](../decisions-pending.md)),
   above all the usual components' amounts (PB-2), the institute's name as the payslip header
   (PB-6) and the numbers' year (PB-8). A local reseed is needed to switch PAYROLL on in the demo

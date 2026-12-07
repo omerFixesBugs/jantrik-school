@@ -87,15 +87,16 @@ back-dated increment: the next monthly run proposes the arrears (below).
   deductions applied in order (structure, by hand, then 4b's recoveries) and each cut to what
   still fits, so **net pay is never below zero**: what did not fit is the shortfall, listed on the
   payslip and flagged (PY-21). The employer's share is printed apart and never in the net. A
-  payslip above ৳2 crore gross, or a line above ৳1 crore, is refused (422 `AMOUNT_TOO_LARGE`,
-  PB-42).
+  payslip above ৳2 crore gross, employer's share or shortfall, or a line above ৳1 crore, is
+  refused (422 `AMOUNT_TOO_LARGE`, PB-42, PB-65).
 - **A draft** may be computed again at any time ("compute again" after a structure or an employee
   changed): lines by hand, accepted arrears months and people left out (for a person's reason)
   stay; every computed line is written again. A line by hand keeps its row: only a deduction's
   amount moves as the cap moves (PB-41).
 - **Lines by hand** (PY-12): an earning or a deduction with a label, an amount and always a
   reason; audited; flagged.
-- **Leave out** with a reason, **put back**.
+- **Leave out** with a reason, **put back**. A typed reason is never one of the engine's
+  (`NO_STRUCTURE`, `PAID_ALREADY`, `NOTHING_TO_PAY`: 422 `RESERVED_REASON`, PB-64).
 - **Arrears** (PB-4): for each of the last 12 months a person was paid, what the structure now in
   force would have paid (earnings less structure deductions, the same days) less what was paid
   (that month's structure lines); only a positive difference is proposed, and the preparer adds
@@ -121,10 +122,14 @@ back-dated increment: the next monthly run proposes the arrears (below).
   (`NOTHING_TO_PAY`); the run is approved. Approved payslips and their lines **never change** (a
   trigger, for every role). The database checks at commit that the approver is an active owner (or
   an active admin when allowed), that a payslip is issued only in an approved run, and that each
-  month and each month's arrears is paid once.
+  month and each month's arrears is paid once. Approving 300 people took about 2.6 s on a
+  developer's machine (an API test holds it under half the request's 15 s).
 - **Void** (OWNER, with a reason, PY-16): an issued payslip becomes VOID; its number stays used and
   it prints VOID. The person is paid again by a supplementary run (or an adjustment next month).
-  From 4b a payslip with a live payout cannot be voided.
+  A payslip whose month's arrears a later payslip paid is voided only after that one (409
+  `ARREARS_PAID_LATER`, naming it): paid again at the new structure, the month would pay its
+  arrears twice; the database refuses the month's pay again while they stand (PB-63). From 4b a
+  payslip with a live payout cannot be voided.
 - **Cancel** a draft run (with a reason): kept, nothing in it is paid.
 
 ## The salary sheet and payslips
@@ -133,7 +138,7 @@ back-dated increment: the next monthly run proposes the arrears (below).
   by hand in "other earnings" and "other deductions"), gross, deductions, net and the payslip
   number; void payslips struck through and out of the totals; A4 landscape on paper with
   signature lines, and the same as CSV (UTF-8 with BOM, ASCII digits, taka with two decimals,
-  formula-safe; `salary-sheet-YYYY-MM.csv`).
+  formula-safe; `salary-sheet-YYYY-MM.csv`; the status in the CSV's language: PB-66).
 - **Payslips** (`/payroll/payslips/[id]/print`, `/payroll/runs/[id]/print`): A4 portrait, one a
   page, black on white, with the institute's name as the fee receipt prints it (PB-6: no PAYSLIP
   document template, which would not be cheap), the person, the month, the days paid, how they are
@@ -179,3 +184,7 @@ for a person's reason is own pay; only a line's amount moves in place, on a draf
 below what was wanted only when nothing is left to pay (net 0); a draft payslip of a person not
 employed in its month goes with its lines whoever computes the draft. Tested as `jantrik_app` in
 `packages/db/test/payroll-guards-rls.test.ts` (direct SQL, two approvals at once).
+
+Review round 2 of #81 (`20261207100260_payroll_review_arrears`, PB-63): at commit, a month's pay
+from a structure is never issued while that month's arrears stand issued on another payslip of the
+person (`PAYROLL_ARREARS_PAID`). Tested in the same file.

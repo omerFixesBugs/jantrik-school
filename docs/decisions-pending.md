@@ -4675,6 +4675,26 @@ my payslips), 4b (payouts recorded only, advances and loans) and 4c (which fund 
   due and what was not deducted, and the payslip the month's total not deducted, on paper and in
   "my payslips".
 
+### 4a review round 2 (#81): decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-63. A month whose arrears were paid later is voided after them.** Voiding a payslip whose
+  month's arrears a later payslip paid is refused (409 `ARREARS_PAID_LATER`, naming that payslip):
+  paid again at the new structure, the month would pay its arrears twice. Void the arrears payslip
+  first, then the month; a supplementary run then pays the month at the structure in force. The
+  database refuses, at commit, a month's pay from a structure while that month's arrears stand
+  issued on another payslip (`PAYROLL_ARREARS_PAID`). Chosen at the void rather than at computing
+  or approving: the void is where the problem starts, and its message says what to do.
+- **PB-64. The engine's reasons are its own.** A reason typed to leave a payslip out is never
+  `NO_STRUCTURE`, `PAID_ALREADY` or `NOTHING_TO_PAY` (any letter case: 422 `RESERVED_REASON`), so
+  computing again never lifts a person's choice and the database's own-pay rule never passes one.
+  Not a separate column for the engine's reasons: the database cannot tell the engine's write from
+  a person's (PB-40), so a column would add no rule it could hold.
+- **PB-65. An employer's share or a shortfall above ৳2 crore** on one payslip is refused like a
+  gross above it (422 `AMOUNT_TOO_LARGE`, PB-42): each is stored in a column holding at most ৳2.1
+  crore.
+- **PB-66. The Bangla salary sheet CSV** prints each payslip's status in Bangla (খসড়া, জারি,
+  বাতিল); the English one keeps the code (`DRAFT`, `ISSUED`, `VOID`).
+
 ## Plan C build (7 Dec 2026)
 
 The owner approved [plan-c-same-origin.md](plans/plan-c-same-origin.md) on 7 Dec 2026 (every

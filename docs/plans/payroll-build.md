@@ -378,6 +378,18 @@ ACCOUNTANT; "আমার বেতন স্লিপ" for a staff person when 
 - Web: on `RUN_CHANGED` the run screen computes the run again and says so; the payslip shows
   what a cut deduction wanted and the month's shortfall (PB-45); the admins-approve switch is the
   owner's.
+
+### Review round 2 of #81 (7 Dec 2026, PB-63 to PB-66)
+
+- Migration `20261207100260_payroll_review_arrears` (no table or column):
+  `payroll_payslips_issued_check` again with `PAYROLL_ARREARS_PAID` (a month's pay from a
+  structure is never issued while that month's arrears stand issued on another payslip).
+- API: a payslip whose month's arrears a later payslip paid is voided only after it (409
+  `ARREARS_PAID_LATER`); a typed reason is never an engine reason (422 `RESERVED_REASON`); an
+  employer's share or a shortfall above ৳2 crore is `AMOUNT_TOO_LARGE`; the Bangla sheet CSV's
+  status in Bangla; a payslip computed to what it holds is not written again and the computed
+  lines go in one insert (approving 300 people: about 2.6 s locally, from 7.9 s). Tests: two
+  approvals at once of runs paying the same month or the same arrears (200 and 409, never a 500).
 - Tests: `packages/db/test/payroll-guards-rls.test.ts`, `apps/api/test/payroll-review.e2e-spec.ts`,
   `packages/shared/src/payroll.test.ts` (the preview string's new parts, too large, February and a
   31-day month by hand), the e2e proration in literal numbers, the scans' new samples, Playwright
