@@ -14,6 +14,7 @@ import {
   LayoutDashboardIcon,
   MegaphoneIcon,
   MessageSquareTextIcon,
+  NotebookPenIcon,
   Settings2Icon,
   UserCogIcon,
   UsersIcon,
@@ -37,6 +38,7 @@ export type NavKey =
   | 'exams'
   | 'hifz'
   | 'lessonEval'
+  | 'diary'
   | 'documents'
   | 'setup'
   | 'staff';
@@ -208,6 +210,16 @@ export const NAV_ITEMS: NavItem[] = [
     icon: ClipboardCheckIcon,
     group: 'academic',
     module: 'LESSON_EVAL',
+    roles: STAFF,
+  },
+  {
+    // Homework and the class diary (build program item 10b): a section's and its subjects'
+    // teachers, OWNER/ADMIN; module DIARY.
+    key: 'diary',
+    href: '/diary',
+    icon: NotebookPenIcon,
+    group: 'academic',
+    module: 'DIARY',
     roles: STAFF,
   },
   {

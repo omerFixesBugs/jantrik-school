@@ -59,6 +59,7 @@ import { ChildResultsSummary } from '@/components/exams/child-results-summary';
 import { ChildHifzLine } from '@/components/hifz/guardian';
 import { HifzTile } from '@/components/hifz/hifz-tile';
 import { ChildLessonEvalLine } from '@/components/lesson-eval/child-line';
+import { ChildDiaryLine } from '@/components/diary/child-line';
 import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
 import { BillingNoticeBanner } from '@/components/billing-notice';
 import { ExitNoticeBanner } from '@/components/exit-notice';
@@ -1260,6 +1261,7 @@ function GuardianDashboard({ context }: { context: MeContext }) {
                 showExams={context.modules.includes('EXAMS')}
                 showHifz={context.modules.includes('HIFZ')}
                 showLessonEval={context.modules.includes('LESSON_EVAL')}
+                showDiary={context.modules.includes('DIARY')}
               />
             ))}
           </ul>
@@ -1276,6 +1278,7 @@ function ChildCard({
   showExams,
   showHifz,
   showLessonEval,
+  showDiary,
 }: {
   child: GuardianChild;
   showAttendance: boolean;
@@ -1283,6 +1286,7 @@ function ChildCard({
   showExams: boolean;
   showHifz: boolean;
   showLessonEval: boolean;
+  showDiary: boolean;
 }) {
   const t = useTranslations('guardian');
   const tStudents = useTranslations('students');
@@ -1336,6 +1340,7 @@ function ChildCard({
       {showExams && <ChildResultsSummary childId={child.id} />}
       {showHifz && <ChildHifzLine childId={child.id} />}
       {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
+      {showDiary && <ChildDiaryLine childId={child.id} />}
       {showAttendance && <ChildCalendar studentId={child.id} />}
       {!showExams && (
         <p className="bg-canvas text-muted-foreground flex items-center gap-2 border-t px-4 py-3 text-sm sm:px-5">

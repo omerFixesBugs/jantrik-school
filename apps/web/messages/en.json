@@ -113,6 +113,7 @@
     "documents": "Documents",
     "hifz": "Hifz",
     "lessonEval": "Lesson evaluation",
+    "diary": "Diary",
     "donations": "Donations",
     "accounts": "Books of account",
     "payroll": "Payroll",
@@ -443,7 +444,8 @@
     "login": "Go to sign in",
     "markDrafts": "{count} mark sheets on this phone are waiting to be sent. They will go as soon as the connection is back.",
     "hifzDrafts": "{count} Hifz lessons on this phone are waiting to be sent. They go as soon as the connection is back.",
-    "lessonEvalDrafts": "{count} lesson marks on this phone are waiting to be sent. They go once the connection is back and the lesson evaluation page is open."
+    "lessonEvalDrafts": "{count} lesson marks on this phone are waiting to be sent. They go once the connection is back and the lesson evaluation page is open.",
+    "diaryDrafts": "{count} diary entries on this phone are waiting to be sent. They go once the connection is back and their day of the diary is open."
   },
   "errorPage": {
     "title": "Something went wrong",

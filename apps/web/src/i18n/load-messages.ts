@@ -62,6 +62,9 @@ const ACCOUNTS_AREAS = ['accounts'] as const;
 /** Payroll (build program item 4) likewise: messages/payroll/<area>.<locale>.json, into `payroll`. */
 const PAYROLL_AREAS = ['payroll'] as const;
 
+/** The class diary (build program item 10b) likewise: messages/diary/<area>.<locale>.json, into `diary`. */
+const DIARY_AREAS = ['diary'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -141,6 +144,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/payroll/${area}.${locale}.json`)).default,
     ),
   );
+  const diary = await Promise.all(
+    DIARY_AREAS.map(
+      async (area) => (await import(`../../messages/diary/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -158,5 +166,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     lessonEval: Object.assign({}, ...lessonEval),
     accounts: Object.assign({}, ...accounts),
     payroll: Object.assign({}, ...payroll),
+    diary: Object.assign({}, ...diary),
   };
 }
