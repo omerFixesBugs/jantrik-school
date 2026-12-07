@@ -112,6 +112,11 @@ describe('schema safety net', () => {
         'board_exam_years',
         'board_registration_lists',
         'board_candidates',
+        // Build program item 9 (docs/plans/class-routine.md).
+        'class_rooms',
+        'routine_versions',
+        'routine_periods',
+        'routine_entries',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',
