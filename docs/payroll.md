@@ -128,8 +128,11 @@ back-dated increment: the next monthly run proposes the arrears (below).
   it prints VOID. The person is paid again by a supplementary run (or an adjustment next month).
   A payslip whose month's arrears a later payslip paid is voided only after that one (409
   `ARREARS_PAID_LATER`, naming it): paid again at the new structure, the month would pay its
-  arrears twice; the database refuses the month's pay again while they stand (PB-63). From 4b a
-  payslip with a live payout cannot be voided.
+  arrears twice; the database refuses the month's pay again while they stand (PB-63). Voiding the
+  arrears payslip also gives back the other arrears months it paid (and, from 4b, its advance
+  recoveries); a supplementary re-issue carries neither: they come back in the next monthly run
+  (arrears within its 12-month lookback), or by hand. A void waits for an approval in flight (one
+  at a time, PB-76). From 4b a payslip with a live payout cannot be voided.
 - **Cancel** a draft run (with a reason): kept, nothing in it is paid.
 
 ## The salary sheet and payslips
