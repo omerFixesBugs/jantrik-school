@@ -465,6 +465,9 @@ describe('class routine RLS', () => {
       });
       await vi.waitFor(() => expect(firstXid).not.toBe(''), { timeout: 10_000 });
       const two = addCell(a, second);
+      // `two` is refused as soon as `one` commits, which can be before `expect(two).rejects`
+      // below attaches; a handler now keeps that from counting as an unhandled rejection.
+      two.catch(() => undefined);
       await vi.waitFor(
         async () => {
           const [w] = await inTenant(
@@ -604,6 +607,7 @@ describe('class routine RLS', () => {
       });
       await vi.waitFor(() => expect(started).toBe(true), { timeout: 10_000 });
       const two = addPeriod(a, '10:20', '11:00');
+      two.catch(() => undefined); // as in `race`: refused before `expect(two).rejects` attaches
       // The second waits on the version's row lock the first holds.
       await vi.waitFor(
         async () => {
