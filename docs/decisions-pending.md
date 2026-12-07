@@ -4520,3 +4520,99 @@ while fixing (7 Dec 2026), for the owner to confirm:
   guardian's month page says Hifz is unavailable, not "could not load", when the guardian's
   institute does not run it; the English counts use plurals ("1 day"); the print kit's Hijri hook
   is `useHijriText` (no second `useHijri`).
+
+## Build program item 7: board registration (7 Dec 2026)
+
+Befaq (and other Qawmi boards') registration: plan
+[plans/board-registration.md](plans/board-registration.md). No Befaq form was in hand, so every
+form layout is a default **(verify against a real Befaq form)**. Each decision below was **decided
+alone (7 Dec 2026), for the owner to confirm**.
+
+- **BR-1. Module EXAMS, OWNER and ADMIN only, no new module.** Registration is the entry to the
+  board's central exam, so it sits under Exams (a third tab, বোর্ড নিবন্ধন) and its routes need
+  EXAMS. A new module would redefine `platform_set_module` (Tier C, stacked on the open chain).
+  Teachers, accountants and guardians get 403 (office work, as documents, P8-E). Any institute with
+  EXAMS sees the tab: nothing checks the institute type, and a school with no board set up sees an
+  empty page that says what to do.
+- **BR-2. A board is the institute's own record**, typed once per madrasa: names in Bangla,
+  English and Arabic, a short name, the address in Bangla, Arabic and English, the logo, and the
+  madrasa's Ilhaq (affiliation) number with that board. No global Befaq record shared by every
+  madrasa (it would be a platform table and a platform screen; later if wanted).
+- **BR-3. Marhalas belong to a board**, each with names in three scripts, its order and the class
+  whose students usually sit it (offered first when registering; any class may be chosen). No
+  marhala list is built into the code; the demo madrasa's Befaq has six (তাকমীল, ফযীলত, সানাবিয়া
+  উলইয়া, মুতাওয়াসসিতা, ইবতিদাইয়্যাহ, হিফযুল কুরআন), linked to দাওরায়ে হাদীস, মেশকাত, শরহে
+  বেকায়া, হেদায়াতুন্নাহু, পঞ্চম শ্রেণি and হিফয জামাত. **(verify the names and the classes with a
+  Qawmi madrasa)** This is the marhala table MP-4 left for board registration, kept per board
+  rather than on the classes.
+- **BR-4. An exam year is a Hijri year with its Gregorian year**, both required, one per board and
+  Hijri year. Proposed: the Hijri year that ends the academic year in progress (on 7 Dec 2026,
+  Jumada II 1448, that is 1448, as the 1447–1448 year ends in Shaban 1448) and the Gregorian year
+  of its 1 Shaban (2027); both editable. Shown "১৪৪৮ হিজরি (২০২৭ ঈসায়ী)" / "1448 AH (2027)":
+  ঈসায়ী as Qawmi boards write the Gregorian era. **(verify)**
+- **BR-5. The markaz and the fees are per exam year and marhala**, on the marhala's list: the
+  markaz's name (Bangla, Arabic) and code, a registration fee and an exam fee per candidate
+  (integer paisa, either may be 0). **Information only:** never a student's due, never posted
+  into the books, never collected through Fees; the screen says so. The list's total is its
+  candidates × (registration + exam fee); the year shows the sum of its lists.
+- **BR-6. One registration per student, board and exam year** (whichever marhala), refused by the
+  database too: a second marhala for the same student in the same year would double the fees and
+  the board's paperwork. A student may be registered with two different boards. **(verify: a Hafiz
+  sitting the Hifz and a kitab marhala in one year)**
+- **BR-7. Serials are gap-free, 1 to N per list, and frozen once the list is final.** New
+  candidates are appended in the order chosen (the class's roll order); removing one closes the
+  gap (the ones after move up by one); while the list is a draft it can be reordered (up and down,
+  or numbered by class and roll). Finalizing (OWNER/ADMIN) freezes the serials and the membership:
+  no add, remove or reorder; the form's fields and the registration numbers stay editable (the
+  board issues the numbers after the forms are sent). Reopening a final list is allowed and
+  audited, for a board that asks for a change; the screen warns that forms already printed carry
+  the old serials. Safe default: printed forms match the list only while it is final, so the forms
+  are meant to be printed from a final list (the print dialog says when the list is still a draft).
+- **BR-8. The candidate row is the form's copy.** At registration it copies from the student record
+  the names and the parents' names in Bangla and English and the birth date, and the three Arabic
+  names from the student's latest earlier candidacy (any board) that has each, else blank. It is
+  edited on the candidate only and never written back to the student: `students` and `guardians`
+  are untouched (a new column there would need its grants checked; the form needs its own copy
+  anyway, as the board knows it). A Bangla or English name never fills an Arabic field; a blank
+  Arabic name prints as an empty line.
+- **BR-9. The board's registration number** is entered after the board issues it: ASCII letters,
+  digits, `-` and `/`, at most 30 (Bangla digits typed are converted, letters upper-cased), at most
+  once per exam year of the board. The Ilhaq number and the markaz code follow the same shape.
+- **BR-10. The registration form: one A4 portrait page per candidate.** The board's logo, names
+  (Bangla and Arabic) and address; নিবন্ধন ফরম / استمارة التسجيل; the exam year; the serial and the
+  registration number; the marhala (Bangla and Arabic); the markaz and its code; the madrasa's name,
+  address and Ilhaq number; a table of the candidate's, father's and mother's names in Bangla,
+  English and Arabic; the birth date; a box for an attested photo (the stored photo is not printed:
+  boards ask for an attested print); signature lines for the candidate and the head of the
+  institute (the profile's head title, e.g. মুহতামিম, with the seal). **(verify against a real
+  Befaq form)**
+- **BR-11. The candidate list: A4 landscape.** The institute's header, the board, the exam year,
+  the marhala, the markaz and the Ilhaq number; a row per candidate: serial, name (Bangla), name
+  (Arabic), father's name (Bangla), birth date, registration number, fee; the footer gives the
+  number of candidates, the fee per candidate and the total; the head's signature line.
+  **(verify against a real Befaq form)**
+- **BR-12. What can be printed:** all the list's candidates, the ticked ones, or a serial range
+  (from–to, inclusive); always in serial order.
+- **BR-13. Audit:** every write, as `exam_board`, `exam_board_marhala`, `board_exam_year`,
+  `board_registration_list` (markaz, fees, finalize, reopen, reorder) and `board_candidate`
+  (register, edit, remove), kept 7 years until the database's two-year list names them
+  (`NOT_YET_LISTED`, as QS-12, DL-10 and HR-11). Fees are information, not money, so not
+  `MONEY_MARKS`.
+- **BR-14. Deleting:** a board only while it has no exam year (its marhalas go with it), a marhala
+  only while it has no list, an exam year only while it has no candidate (its empty lists go with
+  it), a candidate only while its list is a draft. Otherwise deactivate (boards, marhalas) or
+  reopen.
+- **BR-15. Who can be registered:** the chosen class's (and optionally section's) active students
+  of the current academic year. Those already registered with the board that year show where and
+  cannot be ticked; the API refuses them (409 `ALREADY_REGISTERED`) and leavers (422 `NOT_ACTIVE`).
+  A student who leaves after registering stays on the list until the office removes them (draft).
+- **BR-16. The logo goes through the existing image pipeline** as a `LOGO` file (512 px, at most
+  100 KB, re-encoded, no metadata), one per board, the replaced file deleted in the same
+  transaction, counted in the institute's storage. The print shows it beside the board's name.
+- **BR-17. Names:** Bangla and English names (the candidate's, the parents') at most 120
+  characters of plain text; Arabic names follow the Arabic-name rule (an Arabic letter, no hidden
+  or control characters, at most 120). The board's and the markaz's Arabic name and the Arabic
+  address follow it too (the address at most 300).
+- **BR-18. Tier B:** five new tenant tables with the full checklist; foreign keys to existing
+  tables only (no grant, policy, column or function on them changes); EXAMS gating; no money, auth
+  or new module.
