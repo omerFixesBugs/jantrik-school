@@ -26,7 +26,7 @@ export interface PayrollSchool {
 
 export async function payrollSchool(
   h: Harness,
-  opts: { modules?: ('PAYROLL' | 'ACCOUNTS' | 'ATTENDANCE')[] } = {},
+  opts: { modules?: ('PAYROLL' | 'ACCOUNTS' | 'ATTENDANCE' | 'DONATIONS')[] } = {},
 ): Promise<PayrollSchool> {
   const tenantId = (await createTenant(h, { modules: opts.modules ?? ['PAYROLL'] })).id;
   const staff = async (role: StaffRole, name: string) => {

@@ -4,6 +4,8 @@ import { withTenant } from '@jantrik/db';
 import {
   addDays,
   type AccountFundView,
+  type DonationFundView,
+  type OpeningAdvancesView,
   type PayrollAdvanceDetail,
   type PayrollEmployeeView,
   type PayrollPayoutView,
@@ -21,6 +23,7 @@ import {
   AccountsPostingProcessor,
 } from '../src/accounts/accounts-posting.processor.js';
 import { AccountsPostingService } from '../src/accounts/accounts-posting.service.js';
+import { isPayrollMoneyWrite } from '../src/payroll/payroll-money-events.js';
 import { accountsApi, chartIds, cr, dr } from './support/accounts.js';
 import { createHarness, type Harness } from './support/harness.js';
 import { payrollApi, payrollSchool, type PayrollSchool } from './support/payroll.js';
@@ -52,8 +55,10 @@ describe('payroll posting into the books', () => {
   const GENERAL = 'সাধারণ তহবিল';
 
   /** An institute with PAYROLL and ACCOUNTS on, its books started 40 days ago, cash and bank in. */
-  async function school() {
-    const s = await payrollSchool(h, { modules: ['PAYROLL', 'ACCOUNTS'] });
+  async function school(
+    modules: Parameters<typeof payrollSchool>[1]['modules'] = ['PAYROLL', 'ACCOUNTS'],
+  ) {
+    const s = await payrollSchool(h, { modules });
     const owner = payrollApi(h, s.tokens.owner);
     const admin = payrollApi(h, s.tokens.admin);
     const accountant = payrollApi(h, s.tokens.accountant);
@@ -381,11 +386,19 @@ describe('payroll posting into the books', () => {
         .expect(expect);
     // Zakat stays safe: a restricted fund pays no salary until it says so.
     expect((await edit(zakat.id, 422)).body.code).toBe('FUND_RESTRICTED');
+    // Every fund is listed (so a payslip's fund always shows by its name), with whether it may
+    // pay salaries now (review round 1 of #84).
     let setup = (await accountant.get('/payroll/setup').expect(200)).body as PayrollSetupView;
-    expect(setup.funds.map((f) => f.nameBn)).toEqual([GENERAL]);
+    expect(setup.funds.map((f) => [f.nameBn, f.canPaySalaries, f.isActive])).toEqual([
+      [GENERAL, true, true],
+      ['যাকাত তহবিল', false, true],
+    ]);
     await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: true }).expect(200);
     setup = (await accountant.get('/payroll/setup').expect(200)).body as PayrollSetupView;
-    expect(setup.funds.map((f) => f.nameBn)).toEqual([GENERAL, 'যাকাত তহবিল']);
+    expect(setup.funds.map((f) => [f.nameBn, f.canPaySalaries])).toEqual([
+      [GENERAL, true],
+      ['যাকাত তহবিল', true],
+    ]);
     expect(((await edit(zakat.id, 200)).body as PayrollEmployeeView).payingFundId).toBe(zakat.id);
 
     // The draft takes the person's fund; the preparer may choose another, flagged and audited.
@@ -405,7 +418,25 @@ describe('payroll posting into the books', () => {
     run = (await accountant.put(`/payroll/payslips/${slip.id}/fund`, { fundId: null }).expect(200))
       .body as PayrollRunView;
     expect(slipOf(run, 'T-001')).toMatchObject({ fundId: zakat.id, fundChosen: false });
-    run = await owner.approve(run.id);
+    // Choosing the person's own fund is "the person's own", never a flagged choice (review round 1
+    // of #84); none of these draft changes queues a posting run, the approval does (PB-73).
+    const processor = h.app.get(AccountsPostingProcessor);
+    const queued = vi.spyOn(processor, 'enqueue');
+    try {
+      run = (
+        await accountant.put(`/payroll/payslips/${slip.id}/fund`, { fundId: zakat.id }).expect(200)
+      ).body as PayrollRunView;
+      expect(slipOf(run, 'T-001')).toMatchObject({ fundId: zakat.id, fundChosen: false });
+      expect(run.flags.map((f) => f.kind)).not.toContain('FUND_CHOSEN');
+      await accountant.post(`/payroll/runs/${run.id}/recompute`).expect(200);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(queued).not.toHaveBeenCalledWith(s.tenantId);
+      run = await owner.approve(run.id);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(queued).toHaveBeenCalledWith(s.tenantId);
+    } finally {
+      queued.mockRestore();
+    }
 
     // The accrual posts (no money moves); paying from zakat, which has no money, waits.
     const p = await payout(s, slip.id, { amountPaisa: 1_000_000 });
@@ -452,10 +483,10 @@ describe('payroll posting into the books', () => {
     ]);
 
     // "Pays salaries" turned off later: money paid from zakat for salaries waits (RESTRICTED):
-    // an advance given to the teacher (from their fund, zakat) is held, never moved.
-    await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: false }).expect(200);
-    const adv = (
-      await admin
+    // an advance given to the teacher (from their fund, zakat) before is held, never moved; a new
+    // one is refused while their fund cannot pay (review round 1 of #84, PB-72).
+    const give = (expect: number) =>
+      admin
         .post('/payroll/advances', {
           clientRequestId: randomUUID(),
           employeeId: teacher,
@@ -466,8 +497,14 @@ describe('payroll posting into the books', () => {
           reason: 'জরুরি',
           method: 'CASH',
         })
-        .expect(201)
-    ).body as PayrollAdvanceDetail;
+        .expect(expect);
+    const adv = (await give(201)).body as PayrollAdvanceDetail;
+    await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: false }).expect(200);
+    expect((await give(409)).body).toMatchObject({
+      code: 'ADVANCE_FUND_CANNOT_PAY',
+      fundId: zakat.id,
+      because: 'FUND_RESTRICTED',
+    });
     expect(await sync(s)).toMatchObject({ posted: 0, newlyHeld: 1 });
     expect(await postingRow(s, `payroll-payout:${adv.payouts[0]!.id}`)).toMatchObject({
       status: 'HELD',
@@ -581,5 +618,451 @@ describe('payroll posting into the books', () => {
     ]);
     expect((await posted(s, `payroll-payout:${rest.id}`))[0]!.type).toBe('PAYMENT');
     expect(await sync(s)).toMatchObject({ posted: 0 });
+  });
+
+  // ──────────────────────── Review round 1 of #84 ────────────────────────
+
+  it('an advance from General recovered on a payslip paid from zakat: each fund bears its part; per-fund trial balances after the approval, the payout and the void (PB-67)', async () => {
+    const { s, owner, admin, accountant, ids, G, component, add } = await school();
+    const ZAKAT = 'যাকাত তহবিল';
+    const zakat = (
+      (await admin.post('/accounts/funds', { nameBn: ZAKAT, restricted: true }).expect(201))
+        .body as AccountFundView[]
+    ).find((f) => f.nameBn === ZAKAT)!;
+    await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: true }).expect(200);
+    const staff = await add(s.userIds.staff, 'S-001', { payoutMethod: 'CASH' }, [
+      { componentId: component('BASIC'), amountPaisa: 800_000 },
+    ]);
+    // ৳2 000 given from General (the person's fund that day), in cash.
+    const advance = (
+      await admin
+        .post('/payroll/advances', {
+          clientRequestId: randomUUID(),
+          employeeId: staff,
+          kind: 'ADVANCE',
+          amountPaisa: 200_000,
+          firstMonth: s.month,
+          givenOn: s.today,
+          reason: 'চিকিৎসা',
+          method: 'CASH',
+        })
+        .expect(201)
+    ).body as PayrollAdvanceDetail;
+    // From now on zakat pays the person; the advance keeps its fund (PB-29). ৳10 000 into zakat.
+    await owner
+      .patch(`/payroll/employees/${staff}`, {
+        employeeCode: 'S-001',
+        designationBn: 'শিক্ষক',
+        joinedOn: '2020-01-01',
+        payoutMethod: 'CASH',
+        payingFundId: zakat.id,
+      })
+      .expect(200);
+    await accountant
+      .post('/accounts/fund-transfers', {
+        fromFundId: G,
+        toFundId: zakat.id,
+        fromAccountId: ids.acc.CASH,
+        toAccountId: ids.acc.CASH,
+        amountPaisa: 1_000_000,
+        date: s.today,
+        narration: 'বেতনের জন্য',
+        clientRequestId: randomUUID(),
+      })
+      .expect(201);
+    let run = (
+      await accountant.post('/payroll/runs', { kind: 'MONTHLY', month: s.month }).expect(201)
+    ).body as PayrollRunView;
+    run = await owner.approve(run.id);
+    const slip = slipOf(run, 'S-001');
+    expect(slip).toMatchObject({ fundId: zakat.id, netPaisa: 600_000 });
+
+    // Approved: zakat bears the net (৳6 000, owed); General the ৳2 000 recovered of its advance.
+    expect(await sync(s)).toMatchObject({ posted: 2, newlyHeld: 0, heldCount: 0 });
+    expect((await posted(s, `payroll-payout:${advance.payouts[0]!.id}`))[0]!.lines).toEqual([
+      ['STAFF_ADVANCES', GENERAL, 'DEBIT', 200_000],
+      ['CASH', GENERAL, 'CREDIT', 200_000],
+    ]);
+    expect(await posted(s, `payroll-payslip:${slip.id}`)).toEqual([
+      {
+        type: 'JOURNAL',
+        date: s.today,
+        reverses: false,
+        lines: [
+          ['SALARY', ZAKAT, 'DEBIT', 600_000],
+          ['SALARIES_PAYABLE', ZAKAT, 'CREDIT', 600_000],
+          ['SALARY', GENERAL, 'DEBIT', 200_000],
+          ['STAFF_ADVANCES', GENERAL, 'CREDIT', 200_000],
+        ],
+      },
+    ]);
+    // General: cash 100 000 − 2 000 − 10 000; bank 50 000; transferred out 10 000; salaries
+    // 2 000; staff advances back at 0. Zakat: cash 10 000 in; salaries 6 000 owed.
+    const generalAfterApproval = {
+      rows: [
+        ['1001', 8_800_000, 0],
+        ['1101', 5_000_000, 0],
+        ['3101', 1_000_000, 0],
+        ['4301', 0, 15_000_000],
+        ['5001', 200_000, 0],
+      ],
+      debit: 15_000_000,
+      credit: 15_000_000,
+    };
+    expect(await trial(s, G)).toEqual(generalAfterApproval);
+    expect(await trial(s, zakat.id)).toEqual({
+      rows: [
+        ['1001', 1_000_000, 0],
+        ['2002', 0, 600_000],
+        ['3101', 0, 1_000_000],
+        ['5001', 600_000, 0],
+      ],
+      debit: 1_600_000,
+      credit: 1_600_000,
+    });
+
+    // Paid in cash from zakat.
+    const paid = await payout(s, slip.id, { amountPaisa: 600_000 });
+    expect(await sync(s)).toMatchObject({ posted: 1, newlyHeld: 0 });
+    expect((await posted(s, `payroll-payout:${paid.id}`))[0]!.lines).toEqual([
+      ['SALARIES_PAYABLE', ZAKAT, 'DEBIT', 600_000],
+      ['CASH', ZAKAT, 'CREDIT', 600_000],
+    ]);
+    expect(await trial(s, G)).toEqual(generalAfterApproval);
+    expect(await trial(s, zakat.id)).toEqual({
+      rows: [
+        ['1001', 400_000, 0],
+        ['3101', 0, 1_000_000],
+        ['5001', 600_000, 0],
+      ],
+      debit: 1_000_000,
+      credit: 1_000_000,
+    });
+
+    // Voided (the payout, then the payslip): the exact mirror, in both funds.
+    await admin.post(`/payroll/payouts/${paid.id}/void`, { reason: 'ভুল এন্ট্রি' }).expect(200);
+    await owner.post(`/payroll/payslips/${slip.id}/void`, { reason: 'ভুল হিসাব' }).expect(200);
+    expect(await sync(s)).toMatchObject({ posted: 2, newlyHeld: 0 });
+    expect(await posted(s, `payroll-payslip-void:${slip.id}`)).toEqual([
+      {
+        type: 'JOURNAL',
+        date: s.today,
+        reverses: true,
+        lines: [
+          ['SALARY', ZAKAT, 'CREDIT', 600_000],
+          ['SALARIES_PAYABLE', ZAKAT, 'DEBIT', 600_000],
+          ['SALARY', GENERAL, 'CREDIT', 200_000],
+          ['STAFF_ADVANCES', GENERAL, 'DEBIT', 200_000],
+        ],
+      },
+    ]);
+    expect(await trial(s, G)).toEqual({
+      rows: [
+        ['1001', 8_800_000, 0],
+        ['1101', 5_000_000, 0],
+        ['1301', 200_000, 0],
+        ['3101', 1_000_000, 0],
+        ['4301', 0, 15_000_000],
+      ],
+      debit: 15_000_000,
+      credit: 15_000_000,
+    });
+    expect(await trial(s, zakat.id)).toEqual({
+      rows: [
+        ['1001', 1_000_000, 0],
+        ['3101', 0, 1_000_000],
+      ],
+      debit: 1_000_000,
+      credit: 1_000_000,
+    });
+  });
+
+  it('from before the books’ start, voided after it: an advance’s payout given back posts even into a fund that no longer pays salaries; a repayment’s void (money out) waits for "pays salaries" (PB-71)', async () => {
+    const s = await payrollSchool(h, { modules: ['PAYROLL', 'ACCOUNTS'] });
+    const owner = payrollApi(h, s.tokens.owner);
+    const admin = payrollApi(h, s.tokens.admin);
+    const accountant = payrollApi(h, s.tokens.accountant);
+    // The books start 10 days ago; the advance was given 20 days ago and repaid in part 15 days ago.
+    await admin
+      .post('/accounts/setup/start', { booksStartDate: addDays(s.today, -10) })
+      .expect(201);
+    const ZAKAT = 'যাকাত তহবিল';
+    const zakat = (
+      (await admin.post('/accounts/funds', { nameBn: ZAKAT, restricted: true }).expect(201))
+        .body as AccountFundView[]
+    ).find((f) => f.nameBn === ZAKAT)!;
+    await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: true }).expect(200);
+    await owner.post('/payroll/components/defaults').expect(201);
+    const staff = (
+      await owner
+        .post('/payroll/employees', {
+          userId: s.userIds.staff,
+          employeeCode: 'S-001',
+          designationBn: 'প্রহরী',
+          joinedOn: '2020-01-01',
+          payoutMethod: 'CASH',
+          payingFundId: zakat.id,
+        })
+        .expect(201)
+    ).body as PayrollEmployeeView;
+    const advance = (
+      await admin
+        .post('/payroll/advances', {
+          clientRequestId: randomUUID(),
+          employeeId: staff.id,
+          kind: 'ADVANCE',
+          amountPaisa: 300_000,
+          firstMonth: s.month,
+          givenOn: addDays(s.today, -20),
+          reason: 'চিকিৎসা',
+          method: 'CASH',
+        })
+        .expect(201)
+    ).body as PayrollAdvanceDetail;
+    const repaid = (
+      await accountant
+        .post(`/payroll/advances/${advance.id}/repayments`, {
+          clientRequestId: randomUUID(),
+          amountPaisa: 100_000,
+          method: 'CASH',
+          paidOn: addDays(s.today, -15),
+        })
+        .expect(201)
+    ).body as PayrollRepaymentView;
+    // Both before the books' start: theirs (the opening balances).
+    expect(await sync(s)).toMatchObject({ posted: 0, skipped: 2, newlyHeld: 0 });
+
+    // Zakat stops paying salaries; both are voided today.
+    await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: false }).expect(200);
+    await admin
+      .post(`/payroll/repayments/${repaid.id}/void`, { reason: 'ভুল এন্ট্রি' })
+      .expect(200);
+    await admin.post(`/payroll/advances/${advance.id}/void`, { reason: 'ভুল এন্ট্রি' }).expect(200);
+    const payoutId = advance.payouts[0]!.id;
+    expect(await sync(s)).toMatchObject({ posted: 1, newlyHeld: 1 });
+    // The advance's money comes back into zakat: no restriction stops money coming in.
+    expect(await posted(s, `payroll-payout-void:${payoutId}`)).toEqual([
+      {
+        type: 'RECEIPT',
+        date: s.today,
+        reverses: false,
+        lines: [
+          ['STAFF_ADVANCES', ZAKAT, 'CREDIT', 300_000],
+          ['CASH', ZAKAT, 'DEBIT', 300_000],
+        ],
+      },
+    ]);
+    // The repayment's void takes money out of zakat for a salary advance: it waits.
+    expect(await postingRow(s, `payroll-repayment-void:${repaid.id}`)).toMatchObject({
+      status: 'HELD',
+      reason: 'RESTRICTED',
+    });
+    // "Pays salaries" on again: it posts.
+    await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: true }).expect(200);
+    expect(await sync(s)).toMatchObject({ posted: 1, heldCount: 0 });
+    expect((await posted(s, `payroll-repayment-void:${repaid.id}`))[0]!.lines).toEqual([
+      ['CASH', ZAKAT, 'CREDIT', 100_000],
+      ['STAFF_ADVANCES', ZAKAT, 'DEBIT', 100_000],
+    ]);
+    expect(await trial(s, zakat.id)).toEqual({
+      rows: [
+        ['1001', 200_000, 0],
+        ['1301', 0, 200_000],
+      ],
+      debit: 200_000,
+      credit: 200_000,
+    });
+  });
+
+  it('a fund holding a donation fund’s money pays salaries only when it says so, as a restricted one (PB-68)', async () => {
+    const { s, owner, admin, accountant, ids, component, add } = await school([
+      'PAYROLL',
+      'ACCOUNTS',
+      'DONATIONS',
+    ]);
+    const BUILDING = 'ভবন তহবিল';
+    const building = (
+      (await admin.post('/accounts/funds', { nameBn: BUILDING }).expect(201))
+        .body as AccountFundView[]
+    ).find((f) => f.nameBn === BUILDING)!;
+    // The teacher is paid from it while it is an ordinary fund.
+    await add(
+      s.userIds.teacher,
+      'T-001',
+      { payoutMethod: 'CASH' },
+      [{ componentId: component('BASIC'), amountPaisa: 500_000 }],
+      { payingFundId: building.id },
+    );
+    // Then a donation fund's money goes into it.
+    const df = (
+      await admin
+        .post('/donations/funds', {
+          kind: 'CONSTRUCTION',
+          nameBn: 'ভবন নির্মাণ',
+          receiptPrefix: 'BN',
+          restricted: false,
+        })
+        .expect(201)
+    ).body as DonationFundView;
+    await admin
+      .put('/accounts/postings/maps', {
+        kind: 'DONATION_FUND',
+        donationFundId: df.id,
+        accountId: ids.acc.DONATION_GENERAL,
+        payoutAccountId: ids.acc.HELP_PAID,
+        fundId: building.id,
+      })
+      .expect(200);
+    const books = (await accountant.get('/accounts/funds').expect(200)).body as AccountFundView[];
+    expect(books.find((f) => f.id === building.id)).toMatchObject({
+      restricted: false,
+      donationLinked: true,
+      paysSalaries: false,
+    });
+    let setup = (await accountant.get('/payroll/setup').expect(200)).body as PayrollSetupView;
+    expect(setup.funds.find((f) => f.id === building.id)).toMatchObject({
+      canPaySalaries: false,
+    });
+    // No one else is put on it, and nothing is given from it.
+    const staff = await add(s.userIds.staff, 'S-001', { payoutMethod: 'CASH' }, [
+      { componentId: component('BASIC'), amountPaisa: 400_000 },
+    ]);
+    const onIt = await owner
+      .patch(`/payroll/employees/${staff}`, {
+        employeeCode: 'S-001',
+        designationBn: 'শিক্ষক',
+        joinedOn: '2020-01-01',
+        payoutMethod: 'CASH',
+        payingFundId: building.id,
+      })
+      .expect(422);
+    expect(onIt.body.code).toBe('FUND_DONATION');
+    // The teacher's payslip (their fund, set before) waits: RESTRICTED.
+    let run = (
+      await accountant.post('/payroll/runs', { kind: 'MONTHLY', month: s.month }).expect(201)
+    ).body as PayrollRunView;
+    const chosen = await accountant
+      .put(`/payroll/payslips/${slipOf(run, 'S-001').id}/fund`, { fundId: building.id })
+      .expect(422);
+    expect(chosen.body.code).toBe('FUND_DONATION');
+    run = await owner.approve(run.id);
+    const slip = slipOf(run, 'T-001');
+    expect(slip.fundId).toBe(building.id);
+    expect(await sync(s)).toMatchObject({ newlyHeld: 1 });
+    expect(await postingRow(s, `payroll-payslip:${slip.id}`)).toMatchObject({
+      status: 'HELD',
+      reason: 'RESTRICTED',
+    });
+    // "Pays salaries" on: it posts there, and it may be chosen.
+    await admin.patch(`/accounts/funds/${building.id}`, { paysSalaries: true }).expect(200);
+    expect(await sync(s)).toMatchObject({ posted: 1, heldCount: 0 });
+    expect((await posted(s, `payroll-payslip:${slip.id}`))[0]!.lines).toEqual([
+      ['SALARY', BUILDING, 'DEBIT', 500_000],
+      ['SALARIES_PAYABLE', BUILDING, 'CREDIT', 500_000],
+    ]);
+    setup = (await accountant.get('/payroll/setup').expect(200)).body as PayrollSetupView;
+    expect(setup.funds.find((f) => f.id === building.id)).toMatchObject({ canPaySalaries: true });
+  });
+
+  it('an opening advance is never given in the books; its recoveries and repayments credit staff advances; what was outstanding at the books’ start, per fund, for the opening balances (PB-69)', async () => {
+    const { s, owner, admin, accountant, ids, G, component, add } = await school();
+    const teacher = await add(s.userIds.teacher, 'T-001', { payoutMethod: 'CASH' }, [
+      { componentId: component('BASIC'), amountPaisa: 500_000 },
+    ]);
+    // A loan from before Jantrik: ৳3 000, ৳1 000 of it recovered then, ৳500 a month.
+    const loan = (
+      await owner
+        .post('/payroll/advances', {
+          clientRequestId: randomUUID(),
+          employeeId: teacher,
+          kind: 'LOAN',
+          amountPaisa: 300_000,
+          instalmentPaisa: 50_000,
+          firstMonth: s.month,
+          givenOn: addDays(s.today, -100),
+          reason: 'পুরনো ঋণ',
+          opening: true,
+          openingRecoveredPaisa: 100_000,
+        })
+        .expect(201)
+    ).body as PayrollAdvanceDetail;
+    expect(loan.payouts).toEqual([]);
+    const atStart = async () =>
+      (await admin.get('/accounts/postings/opening-advances').expect(200))
+        .body as OpeningAdvancesView;
+    const expected: OpeningAdvancesView = {
+      funds: [
+        {
+          fund: expect.objectContaining({ id: G, nameBn: GENERAL }) as never,
+          outstandingPaisa: 200_000,
+          advances: 1,
+        },
+      ],
+    };
+    expect(await atStart()).toEqual(expected);
+    await accountant.get('/accounts/postings/opening-advances').expect(403);
+
+    // A month recovers ৳500; ৳200 is repaid in cash: each credits staff advances, nothing ever
+    // debited it (no payout), so it is below zero in the books ...
+    let run = (
+      await accountant.post('/payroll/runs', { kind: 'MONTHLY', month: s.month }).expect(201)
+    ).body as PayrollRunView;
+    run = await owner.approve(run.id);
+    const slip = slipOf(run, 'T-001');
+    const repaid = (
+      await accountant
+        .post(`/payroll/advances/${loan.id}/repayments`, {
+          clientRequestId: randomUUID(),
+          amountPaisa: 20_000,
+          method: 'CASH',
+          paidOn: s.today,
+        })
+        .expect(201)
+    ).body as PayrollRepaymentView;
+    expect(await sync(s)).toMatchObject({ posted: 2, newlyHeld: 0 });
+    expect((await posted(s, `payroll-payslip:${slip.id}`))[0]!.lines).toEqual([
+      ['SALARY', GENERAL, 'DEBIT', 500_000],
+      ['SALARIES_PAYABLE', GENERAL, 'CREDIT', 450_000],
+      ['STAFF_ADVANCES', GENERAL, 'CREDIT', 50_000],
+    ]);
+    expect((await posted(s, `payroll-repayment:${repaid.id}`))[0]!.lines).toEqual([
+      ['CASH', GENERAL, 'DEBIT', 20_000],
+      ['STAFF_ADVANCES', GENERAL, 'CREDIT', 20_000],
+    ]);
+    expect((await trial(s, G)).rows).toContainEqual(['1301', 0, 70_000]);
+    // ... until the opening balances hold what was outstanding at the start (unchanged by what
+    // was recovered after it): then staff advances is what the loan still owes, ৳1 300.
+    expect(await atStart()).toEqual(expected);
+    await admin
+      .put('/accounts/opening', {
+        lines: [dr(ids.acc.STAFF_ADVANCES!, G, 200_000)],
+        clientRequestId: randomUUID(),
+      })
+      .expect(200);
+    expect((await trial(s, G)).rows).toContainEqual(['1301', 130_000, 0]);
+    const now = (await accountant.get(`/payroll/advances/${loan.id}`).expect(200))
+      .body as PayrollAdvanceDetail;
+    expect(now.leftPaisa).toBe(130_000);
+  });
+
+  it('only payroll’s money writes queue a posting run: an approval, a payslip’s void, a payout, a repayment (PB-73)', () => {
+    const write = (entity: string, action: 'CREATE' | 'UPDATE' | 'DELETE', newValues?: object) =>
+      isPayrollMoneyWrite({ entity, action, newValues } as never);
+    expect(write('payroll_run', 'UPDATE', { status: 'APPROVED', issued: 2 })).toBe(true);
+    expect(write('payroll_run', 'CREATE', { kind: 'MONTHLY' })).toBe(false);
+    expect(write('payroll_run', 'UPDATE', { recomputed: true })).toBe(false);
+    expect(write('payroll_run', 'UPDATE', { status: 'CANCELLED' })).toBe(false);
+    expect(write('payroll_payslip', 'UPDATE', { status: 'VOID', reason: 'x' })).toBe(true);
+    expect(write('payroll_payslip', 'UPDATE', { fundId: null, fundChosen: false })).toBe(false);
+    expect(write('payroll_payslip', 'UPDATE', { status: 'EXCLUDED' })).toBe(false);
+    expect(write('payroll_payslip', 'DELETE')).toBe(false);
+    expect(write('payroll_payout', 'CREATE', { amountPaisa: 1 })).toBe(true);
+    expect(write('payroll_payout', 'UPDATE', { status: 'VOID' })).toBe(true);
+    expect(write('payroll_advance_repayment', 'CREATE', { amountPaisa: 1 })).toBe(true);
+    expect(write('payroll_advance_repayment', 'UPDATE', { status: 'VOID' })).toBe(true);
+    // An advance's money is its payout's entry; its own entries are not money.
+    expect(write('payroll_advance', 'CREATE', { amountPaisa: 1 })).toBe(false);
+    expect(write('payroll_advance', 'UPDATE', { status: 'SETTLED' })).toBe(false);
+    expect(write('fee_payment', 'CREATE')).toBe(false);
   });
 });
