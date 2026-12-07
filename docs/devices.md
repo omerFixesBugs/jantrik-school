@@ -579,6 +579,14 @@ OWNER/ADMIN, under Attendance → Staff (`/attendance/staff`).
   from `staffMonth`.
 - The device never writes LEAVE; it writes PRESENT, and ABSENT only when a review rejected every
   punch of an existing device day.
+- **Approved leave** (build program item 10a, [staff-leave.md](staff-leave.md), SL-12): an
+  approved leave's working days are LEAVE in the day and the month (the pill, the ছু cells, the
+  totals, the print and both CSVs: the days CSV adds a row per leave day, source "ছুটির
+  আবেদন"), never absent or late. Nothing is stored for them: the views read the approved leaves.
+  A day entered by hand stands over a leave; a device's day under a leave gives way to it (the
+  day view keeps its punches and says a device recorded the person). The day view names the
+  leave's type and days; the month's person panel lists the month's leave. A person with leave
+  days is listed in the month even when their attendance is not kept (SL-20).
 
 ## Retention
 

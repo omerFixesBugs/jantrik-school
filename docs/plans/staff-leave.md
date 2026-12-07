@@ -122,10 +122,13 @@ back-relations are on the new table only.
 | `GET /staff-leave/register/:userId?year=`                      | OWNER, ADMIN, or the person            |
 | `GET /staff-leave/overview?month=`                             | OWNER, ADMIN: today and the month      |
 
-- Errors: 422 `NOT_ELIGIBLE`, `TYPE_RETIRED`, `NO_WORKING_DAYS`, `DATE_ORDER`, `TOO_LONG`,
-  `TOO_OLD`, `TOO_FAR`, `NOTE_REQUIRED`, `IDEMPOTENCY_MISMATCH`, `NAME_TAKEN`; 409 `OVERLAP`,
-  `NOT_PENDING`, `NOT_APPROVED`, `LEAVE_STARTED`, `NO_CANCEL_REQUEST`, `TYPES_EXIST`; 403
-  `OWN_APPLICATION`; 404 for another person's application (never 403, so an id says nothing).
+- Errors: 422 `NOT_ELIGIBLE`, `UNKNOWN_TYPE`, `TYPE_RETIRED`, `NO_WORKING_DAYS`, `DATE_ORDER`,
+  `TOO_LONG`, `TOO_OLD`, `TOO_FAR`, `IDEMPOTENCY_MISMATCH`; 409 `OVERLAP` (with the overlapping
+  application), `NOT_PENDING`, `NOT_APPROVED`, `LEAVE_STARTED`, `NO_CANCEL_REQUEST`,
+  `CANCEL_REQUEST_OPEN`, `TYPES_EXIST`, `NAME_TAKEN`; 403 `OWN_APPLICATION`,
+  `ON_BEHALF_NOT_ALLOWED`, `NOT_ALLOWED` (cancelling someone else's application, asking to cancel
+  another's leave); 404 for another person's application (never 403, so an id says nothing). A
+  missing or short note or reason is the validation's 400 (no `NOTE_REQUIRED` code). As built.
 - Every write is audited (`staff_leave_type`, `staff_leave_application`) with old and new values;
   the reason's text is kept (it is the application).
 - Locks: an application's row `FOR UPDATE` before a change; approval takes the person's advisory
@@ -142,15 +145,16 @@ back-relations are on the new table only.
   pending), my applications (status pills with icon and word, the decision note, cancel / ask to
   cancel), "আবেদন করুন". Deciders also see what waits for them and links to the requests, the
   register and the types.
-- `/leave/apply`: the phone form: the type as radio cards with what is left, from and to (the
-  Bangla-friendly date field), the working days and the allowance after it (a warning when over),
+- `/leave/apply`: the phone form: the type (a native select, as built; what is left shows in the
+  preview below it), from and to (the Bangla-friendly date field), the working days and the allowance after it (a warning when over),
   the reason; OWNER/ADMIN pick the person ("on behalf of"). A save whose answer was lost keeps
   the request id (BZ-15's rule).
 - `/leave/requests` (OWNER/ADMIN): waiting (applications and cancel requests) first, then the
-  rest by status; each with the person's balance for the type; approve / refuse / withdraw /
+  rest by status; the person's balance for the type in the approve dialog (as built); approve / refuse / withdraw /
   accept or decline a cancel in dialogs with the note.
 - `/leave/register` (OWNER/ADMIN): the year (people × types: taken / allowance, left), on leave
-  today and this month; a person's year at `/leave/register/[userId]`; CSV; print.
+  today and this month; a person's year at `/leave/register/[userId]`; CSV (per type taken and
+  left, the total, waiting, and the days over the allowance as their own column); print.
 - `/leave/print?year=[&userId=]`: A4 (the institute: landscape, people × types; a person:
   portrait, their applications and balances), institute header, `print-area`.
 - `/leave/types` (OWNER/ADMIN): the list, add, edit, retire / bring back, the usual types.

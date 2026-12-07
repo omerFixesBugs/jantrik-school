@@ -222,6 +222,18 @@ owner to edit a week or the bell (বেল, কক্ষ ও সংস্কর
 Shapla's owner and Nasrin Akter (password); it makes a version from 1 November 2026, and on a retry
 first deletes that version.
 
+### Staff leave (build program item 10a, every demo institute)
+
+After a reseed, ছুটি (`/leave`) has the usual types in every demo institute (নৈমিত্তিক ছুটি 10
+days, অসুস্থতাজনিত ছুটি 14, বিনা বেতনে ছুটি with no limit). In **Shapla**, Sharmin Sultana
+(`01911000999`) has a two-day sick leave a week after the seed day, approved by the owner, and
+Shahana Parvin (`01711000004`) a one-day casual leave two weeks ahead waiting for a decision: the
+owner (`01711000001`) or the admin Rafiqul Islam (`01711000003`) sees it under আবেদনগুলো and the
+count beside ছুটি. `apps/web/e2e/staff-leave.spec.ts` signs in as Nasrin Akter (`01711000002`,
+on a phone) and Rafiqul Islam (password): Nasrin applies for 19–20 October 2026, Rafiqul
+approves; on a retry the API first refuses or withdraws an earlier run's application over those
+days.
+
 ## The Qawmi madrasa (madrasa pack 1a, sign in as `01331000001`)
 
 `nur-madrasa` comes from the QAWMI template (docs/madrasa.md): classes are জামাত and subjects কিতাব,
