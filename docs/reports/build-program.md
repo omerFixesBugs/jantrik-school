@@ -158,3 +158,30 @@ One entry per item, added when the item is done.
   A local reseed is needed to switch PAYROLL on in the demo
   madrasa. Not in item 4: deductions from attendance (PY-22) and PY4 (provident fund, tax
   certificates, bonus runs).
+
+## Item 6: donors and monthly chanda (done, draft PR)
+
+- **Done:** regular donors' monthly chanda in the DONATIONS module (no new module or role):
+  collectors (a staff member or a named person), a pledge per donor and fund with versions from a
+  month on (an amount, a pause, a resume), ends and reopenings, never deleted, all audited; dues as
+  a reminder only (never an invoice, never posted). Collecting chanda is recording a donation
+  through the existing path (receipt numbers, TrxIDs, closing, audit and 3b's posting unchanged)
+  plus, in the same transaction, the months it pays: the oldest first, or from a month the donor
+  names; part payments, advances up to 12 months, several months at once; a void frees its months.
+  The month's list by collector and fund (A4 with the institute's name and signature lines, CSV);
+  recorded receipts printed together on A5 or 80 mm (chosen ones, or a day's by recorder or field
+  collector). Paper receipt books: stocked, issued, returned, each leaf recorded once (a spoiled one
+  cancelled with a reason), the reconciliation with used, cancelled, unused leaves and the money;
+  our receipt number stays the official one (book layout marked "(verify against a real madrasa's
+  receipt book)"). The donor-wise report (≤ 12 months; given by month, the pledge's asked, paid and
+  dues; screen, A4, CSV). Accountants see phones masked and no notes (MD-25). The database refuses
+  a month paid beyond its amount, a leaf used twice, and every fixed column changing, itself.
+  Docs: [donations.md](../donations.md) → Monthly chanda and Paper receipt books,
+  [database.md](../database.md) → Donations, [exit.md](../exit.md); plan
+  [plans/donor-chanda.md](../plans/donor-chanda.md).
+- **PR:** draft, Tier C, stacked on #84 (merge order #78 → #80 → #81 → #82 → #84 → item 6).
+- **Waits for the owner:** decisions DC-1 to DC-20
+  ([decisions-pending.md](../decisions-pending.md)), above all the receipt book's layout (DC-12),
+  a voided donation's leaf staying used (DC-14), the 12-month advance cap (DC-9) and whether field
+  collectors should sign in (DC-20, an open question). No demo data was added: a local reseed is
+  not needed. Not in item 6: sponsors of orphan or poor students, donor SMS.

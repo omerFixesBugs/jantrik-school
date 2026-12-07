@@ -5100,3 +5100,93 @@ Plan C's Fetch Metadata rule closes it for every browser that sends `Sec-Fetch-S
 ones). **Open for the owner:** a browser without Fetch Metadata still could; accepting only JSON
 bodies on `/auth/*` (or requiring `X-Jantrik-Client: web` for a cookie answer) would close it for
 every browser. Not built here: it changes today's auth beyond the approved plan.
+
+## Build program item 6: donors and monthly chanda (7 Dec 2026)
+
+The owner's words (build program item 6): "Donors and monthly chanda (money: Tier C, stacked on
+accounts, two review rounds)." The build plan is [plans/donor-chanda.md](plans/donor-chanda.md);
+the spec is [research/competitor-matrix.md](research/competitor-matrix.md) → "6. Donors and
+monthly chanda". One draft Tier C PR stacked on the chain (#78 → #80 → #81 → #82 → #84), migration
+`20261207400000_donor_chanda`. Docs: [donations.md](donations.md) → Monthly chanda and Paper
+receipt books, [database.md](database.md) → Donations, [exit.md](exit.md). Not here: sponsors of
+orphan or poor students, donor SMS (MD-11).
+
+### decided alone (7 Dec 2026), for the owner to confirm
+
+- **DC-1. Module DONATIONS, no new module and no new role.** No `platform_set_module` change. Who
+  does what follows MD-15: OWNER/ADMIN add collectors, pledges and books, change and end pledges,
+  issue and take back books and cancel leaves; an ACCOUNTANT collects chanda (records the
+  donation), sees and prints the month's list, the receipts, the books and the donor-wise report;
+  teachers and guardians have no route at all.
+- **DC-2. Collecting chanda is recording a donation** (`POST /donations/receipts` with the pledge):
+  the existing path writes it (receipt numbers, MD-29, TrxIDs, restricted funds, the closing, the
+  audit and 3b's posting, unchanged), and the same transaction records which months it pays. Its
+  date is the day it is recorded (MD-10). A pledge and its dues are never posted: only money
+  received is.
+- **DC-3. A collector is a staff member or a named person without an account** (the usual field
+  collector who never signs in). Who a collector is never changes; a named person's name may be
+  corrected; one who stops is made inactive (never deleted), after their books are back. The same
+  staff member, or an active collector with the same name, added again is the same collector.
+- **DC-4. A paper leaf's own date is information only**, today or within the last 365 days; the
+  donation's date stays the day it is recorded (MD-10).
+- **DC-5. Months are Asia/Dhaka calendar months, and the month a pledge is made counts**: the
+  form proposes the current month as the first one.
+- **DC-6. A first month at most 12 months before or after the current one, and one live pledge per
+  donor and fund** (another while one is not ended: 409 `PLEDGE_EXISTS`, with a link to it). A
+  donor giving to two funds has two pledges.
+- **DC-7. An amount change, a pause and a resume are versions "from a month on"**, never from a
+  past month (the current month at the earliest, never before the first month or after the last);
+  months already passed keep their amount. A paused month asks nothing. A change that would leave
+  a month paid beyond its new amount is refused (409 `PLEDGE_MONTH_PAID`): void that payment
+  first, or change from a later month. Versions are never edited; the latest one for a month wins.
+- **DC-8. An end names the last month**, never before a month something was paid for, and at most
+  the month before the first (no months at all: a pledge made by mistake). "Open it again" removes
+  the end (refused while another live pledge of the donor and fund exists).
+- **DC-9. A payment is spread oldest month first**: the oldest month with something left (arrears,
+  then the current month, then months ahead), a part payment leaving its last month part paid; or,
+  when the donor names a month (`chandaFrom`), from that month on, earlier dues staying due. It
+  reaches at most to the pledge's end or 12 months ahead; more is refused (422 `CHANDA_TOO_MUCH`,
+  with the most it takes), never kept as a credit.
+- **DC-10. Dues** = what the months up to the current one ask − what live donations paid towards
+  them, never below 0; money paid ahead is shown apart. A reminder for the collector, never an
+  invoice, never posted, never sent to anyone.
+- **DC-11. A void frees its months by itself**: allocations of a void donation never count, so the
+  months are due again and can be paid again.
+- **DC-12. A paper receipt book** has a number (letters A–Z, digits and hyphens, up to 20,
+  Bangla digits accepted), its printed leaf range (at most 1 000 leaves) and optionally one fund
+  (then it records only that fund's donations); its range and fund never change. The same number
+  again with the same range and fund is the same book; otherwise 409 `BOOK_NO_TAKEN`. **Our receipt
+  number stays the official one**; the book and leaf are printed on our receipt as a reference, in
+  ASCII. The layout of a book (leaves per book, numbering, one fund or any) is **(verify against
+  a real madrasa's receipt book)**.
+- **DC-13. A book is with one active collector at a time**: issued, returned once, issued again
+  after its return. A leaf can be recorded only once the book has been issued (also after its
+  return, for a late entry). Issuing to the same collector again, or taking back a returned book,
+  changes nothing.
+- **DC-14. A leaf is recorded once** (the book number is unique in the institute, so once in the
+  institute): used by one donation, or cancelled by a manager with a reason (spoiled or lost). A
+  leaf never changes; **a voided donation's leaf stays used** (the paper was written) and the
+  reconciliation shows it as void, with its money apart.
+- **DC-15. The month's list** shows each pledge that asks something that month or still has
+  earlier dues: the month's amount, what is paid towards it, the earlier dues and what to collect
+  (the month's remainder plus the earlier dues), by collector then donor; for one collector or one
+  fund; on A4 with the institute's name, a blank "collected" column and signature lines, and as
+  CSV.
+- **DC-16. Receipts printed together are recorded receipts only** (never money that was not
+  recorded): a selection by id (a void one prints as VOID, exactly as alone), or a day's live
+  receipts, optionally of who recorded them or of a field collector (the pledge's collector, or a
+  book issued to them on that day); at most 200 at once, in receipt order; A5 one per sheet, 80 mm
+  one after another with a cut line.
+- **DC-17. The donor-wise report** covers at most 12 months: per donor and fund, what live
+  donations gave month by month (by the month received, chanda or not), and for a pledge what its
+  months in the period up to the current month asked, what was paid towards them, and the dues.
+- **DC-18. Accountants see donor phones masked, no address and no donor or pledge note** (MD-25),
+  on screen, on paper and in the CSVs.
+- **DC-19. Idempotency:** a pledge, an amount change or pause, and an end carry a request id (a
+  retry gets the same answer; other details 422 `IDEMPOTENCY_MISMATCH`); collectors and books are
+  the same by their natural key under an advisory lock; issuing, returning and cancelling the same
+  leaf with the same reason again change nothing; a chanda donation's retry compares its pledge,
+  its month and its leaf too.
+- **DC-20. Open question for the owner: a collector role.** Field collectors do not sign in; the
+  office records what they bring (from the paper leaf). A role for a collector who records their
+  own chanda on a phone (their donors only) is not built.
