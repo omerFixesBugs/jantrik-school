@@ -312,8 +312,8 @@ export class AccountsPostingService {
     };
     if (!st) return empty;
     const o = await this.payroll.opening({ fromDay: st.start, timezone: st.timezone });
-    const advancesAccountId = await this.maps.payrollAccountId('PAYROLL_ADVANCES');
-    const payableAccountId = await this.maps.payrollAccountId('PAYROLL_PAYABLE');
+    const advancesAccountId = await this.maps.salaryMapAccountId('PAYROLL_ADVANCES');
+    const payableAccountId = await this.maps.salaryMapAccountId('PAYROLL_PAYABLE');
     const ids = new Set(
       [...o.advances, ...o.payable, ...o.byHand].flatMap((r) => (r.fundId ? [r.fundId] : [])),
     );

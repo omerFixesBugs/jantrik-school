@@ -486,7 +486,7 @@ export class AccountsPostingMaps {
       // Another request may make this code at the same moment: its row, once committed, fails
       // this one's insert on the code's unique index, which ends a Postgres transaction unless a
       // savepoint takes it back; then the account it made is picked.
-      await tx.$executeRawUnsafe('SAVEPOINT payroll_account');
+      await tx.$executeRawUnsafe('SAVEPOINT map_account');
       try {
         const setup = await this.books.createAccount({
           code: d.code,
@@ -495,11 +495,11 @@ export class AccountsPostingMaps {
           kind: d.kind,
           groupId: group?.id ?? null,
         });
-        await tx.$executeRawUnsafe('RELEASE SAVEPOINT payroll_account');
+        await tx.$executeRawUnsafe('RELEASE SAVEPOINT map_account');
         accountId = setup.accounts.find((a) => a.code === d.code)!.id;
       } catch (error) {
         if (!codeTaken(error)) throw error;
-        await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT payroll_account');
+        await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT map_account');
         accountId = await found();
         if (!accountId) throw error;
       }
@@ -511,7 +511,7 @@ export class AccountsPostingMaps {
    * Payroll's account of a map (the institute's choice, else the default chart's; null: none in
    * the chart), for the opening balances' screen (review round 2 of #84).
    */
-  async payrollAccountId(kind: PayrollMapKind): Promise<string | null> {
+  async salaryMapAccountId(kind: PayrollMapKind): Promise<string | null> {
     const tx = this.db.tx;
     const row = await tx.accountsPostingMap.findFirst({
       where: { kind },
