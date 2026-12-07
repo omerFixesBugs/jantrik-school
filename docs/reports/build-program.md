@@ -170,3 +170,29 @@ One entry per item, added when the item is done.
   database lists it (HR-11); and a moved student's register following him (HR-13). A local reseed
   is needed to see the demo register. Not done: Hifz tests with merit lists (out of scope), a Hifz
   SMS, offline drafts on the weekly shabina form, a per-madrasa shabina day.
+
+## Item 7: Befaq board registration (done, draft PR)
+
+- **Done:** Exams → বোর্ড নিবন্ধন for OWNER/ADMIN (the EXAMS module, no new module): boards with
+  names and address in Bangla, English and Arabic, the logo through the image pipeline and the
+  institute's Ilhaq number; marhalas per board linked to the class that usually sits them; exam
+  years in Hijri with Gregorian; per year and marhala the markaz and the board's fees (information
+  only: never dues, never in the books); candidates registered from a class's students with
+  gap-free serials (reorder while a draft, frozen once final), the form's own copy of the names in
+  three scripts with the birth date, and the board's registration number; printed registration
+  forms (all, ticked or a serial range; A4 portrait) and the candidate list with the fee total (A4
+  landscape), Arabic right to left; demo Befaq with six marhalas in `nur-madrasa`. Docs:
+  [exams.md](../exams.md) → Board registration, [madrasa.md](../madrasa.md),
+  [database.md](../database.md), [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md);
+  plan [plans/board-registration.md](../plans/board-registration.md).
+- **PR:** [#89](https://github.com/omerFixesBugs/jantrik-school/pull/89) (Tier B, draft): five
+  new tenant tables, new routes and screens under EXAMS; no grant, policy, column, definer or
+  request context on an existing table, no module, money or auth.
+- **Waits for the owner:** decisions BR-1 to BR-19 ([decisions-pending.md](../decisions-pending.md)),
+  above all every layout marked "(verify against a real Befaq form)": the registration form
+  (BR-10) and the candidate list (BR-11); the demo's marhala names and classes (BR-3), the exam
+  year's proposal and the ঈসায়ী era (BR-4), one registration per student and year (BR-6), the serial
+  rules (BR-7) and the 7-year audit retention of the five entities until the database lists them
+  (BR-13). A local reseed is needed to see the demo Befaq. Not done: the blank form, consent
+  letter, markaz nomination and Ilhaq application (matrix "later"), the board's results, a global
+  Befaq record, the stored photo on the form.
