@@ -128,10 +128,11 @@ One entry per item, added when the item is done.
   Docs: [boarding.md](../boarding.md) → The bazar ledger, [files.md](../files.md),
   [database.md](../database.md), [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md);
   plan [plans/bazar-ledger.md](../plans/bazar-ledger.md).
-- **PR:** (Tier B, draft): two new tenant tables, a new stored-file kind (its enum value and the
-  two `stored_files` CHECKs re-made with one more kind, every other kind's rule unchanged), new
-  routes and screens under BOARDING; no grant, policy, definer or request context on an existing
-  table, no module, auth or posting of money.
+- **PR:** [#91](https://github.com/omerFixesBugs/jantrik-school/pull/91) (Tier B, draft): two
+  new tenant tables, a new stored-file kind (its enum value and the two `stored_files` CHECKs
+  re-made with one more kind, every other kind's rule unchanged), new routes and screens under
+  BOARDING; no grant, policy, definer or request context on an existing table, no module, auth or
+  posting of money.
 - **Waits for the owner:** decisions BZ-1 to BZ-14 ([decisions-pending.md](../decisions-pending.md)),
   above all posting into the accounts (BZ-1: a Tier C follow-up, a read-only money-events
   interface; until then the accountant enters the month's total as a payment voucher), whether a
