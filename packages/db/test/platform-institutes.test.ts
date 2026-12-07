@@ -552,4 +552,37 @@ describe('platform institute functions', () => {
       ['INSTITUTE_MODULE_ON', 'LESSON_EVAL'],
     ]);
   });
+
+  it('DIARY (build program item 10b, HW-1): switched on for an institute made before it; PAYROLL and LESSON_EVAL still switch', async () => {
+    const t = await createTenant(app);
+    await withTenant(owner, t.id, (tx) =>
+      tx.tenantModule.deleteMany({ where: { moduleKey: 'DIARY' } }),
+    );
+    const setModule = (module: string, enabled: boolean) =>
+      asPlatform(async (tx) => {
+        const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
+          SELECT platform_set_module(${t.id}::uuid, ${module}, ${enabled}, NULL) AS changed`;
+        return row!.changed;
+      });
+    expect(await setModule('DIARY', false)).toBe(false);
+    expect(await setModule('DIARY', true)).toBe(true);
+    const rows = await withTenant(app, t.id, (tx) =>
+      tx.tenantModule.findMany({ where: { moduleKey: 'DIARY' } }),
+    );
+    expect(rows).toEqual([expect.objectContaining({ enabled: true, enabledAt: expect.any(Date) })]);
+    expect(await setModule('DIARY', false)).toBe(true);
+    // PAYROLL (#81) and LESSON_EVAL (#77) still switch: this definition kept every module.
+    expect(await setModule('PAYROLL', true)).toBe(true);
+    expect(await setModule('LESSON_EVAL', true)).toBe(true);
+    const logs = await owner.platformAuditLog.findMany({
+      where: { targetTenantId: t.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(logs.map((l) => [l.action, l.entityId])).toEqual([
+      ['INSTITUTE_MODULE_ON', 'DIARY'],
+      ['INSTITUTE_MODULE_OFF', 'DIARY'],
+      ['INSTITUTE_MODULE_ON', 'PAYROLL'],
+      ['INSTITUTE_MODULE_ON', 'LESSON_EVAL'],
+    ]);
+  });
 });
