@@ -6192,6 +6192,8 @@ model PayrollAdvance {
   opening               Boolean              @default(false)
   openingRecoveredPaisa Int                  @default(0) @map("opening_recovered_paisa")
   reason                String
+  /// The giving request's id: a retry, opening balance or not, returns the advance given.
+  clientRequestId       String               @map("client_request_id") @db.Uuid
   status                PayrollAdvanceStatus @default(ACTIVE)
   settledAt             DateTime?            @map("settled_at") @db.Timestamptz(3)
   voidedAt              DateTime?            @map("voided_at") @db.Timestamptz(3)
@@ -6208,6 +6210,7 @@ model PayrollAdvance {
   repayments PayrollAdvanceRepayment[]
 
   @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
   @@unique([tenantId, year, number])
   @@index([tenantId, employeeId])
   @@map("payroll_advances")
@@ -6276,6 +6279,7 @@ model PayrollAdvanceRepayment {
 
   @@unique([tenantId, id])
   @@unique([tenantId, clientRequestId])
+  @@unique([tenantId, method, reference], map: "payroll_advance_repayments_trxid", where: raw("((status = 'ACTIVE'::payroll_record_status) AND (method = ANY (ARRAY['BKASH'::payroll_payout_method, 'NAGAD'::payroll_payout_method])))"))
   @@index([tenantId, advanceId])
   @@index([tenantId, employeeId])
   @@map("payroll_advance_repayments")

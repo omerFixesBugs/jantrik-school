@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import { appClient } from './helpers.js';
@@ -476,6 +477,7 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
             firstPeriod: new Date(DEC),
             givenOn: new Date(DEC),
             reason: 'x',
+            clientRequestId: randomUUID(),
             createdById: s.owner,
           },
         }),
