@@ -30,6 +30,11 @@ import { seedAloNotices, seedShaplaNotices } from './demo-notices.js';
 import { seedDemoOnlinePayments } from './demo-payments.js';
 import { seedAloNextYear } from './demo-promotion.js';
 import { seedMadrasaRoutine, seedShaplaRoutine, type RoutineSeedResult } from './demo-routine.js';
+import {
+  seedShaplaStaffLeave,
+  seedStaffLeaveTypes,
+  type StaffLeaveSeedResult,
+} from './demo-staff-leave.js';
 import { seedPastAttendance } from './past-attendance.js';
 
 // Four demo tenants for local development (the Qawmi madrasa since the madrasa pack, 1a; the Aliya
@@ -130,6 +135,8 @@ interface DemoTenant {
   boards?: (tx: TenantTx, ctx: DemoContext) => Promise<{ boards: number; marhalas: number }>;
   /** A class routine: a version, its bell, rooms and cells (build program item 9). */
   routine?: (tx: TenantTx, ctx: DemoContext) => Promise<RoutineSeedResult>;
+  /** Leave types, and in Shapla a few applications (build program item 10a, SL-21). */
+  staffLeave?: (tx: TenantTx, ctx: DemoContext) => Promise<StaffLeaveSeedResult>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -319,6 +326,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     notices: seedShaplaNotices,
     onlinePayments: true,
     routine: seedShaplaRoutine,
+    staffLeave: seedShaplaStaffLeave,
     sectionTeachers: [
       { phone: '01711000002', section: 'CLASS_6/ক', classTeacher: true },
       { phone: '01911000999', section: 'CLASS_9/ক', classTeacher: true },
@@ -410,6 +418,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     exams: seedAloExams,
     nextYear: true,
     notices: seedAloNotices,
+    staffLeave: seedStaffLeaveTypes,
     studentCode: { prefix: 'ALO', pattern: '{PREFIX}-{YY}-{NNN}' },
     shifts: [],
     sections: [
@@ -550,6 +559,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     boards: seedMadrasaBoards,
     // A bell and মীযান ক's week since build program item 9 (the class routine, CORE).
     routine: seedMadrasaRoutine,
+    staffLeave: seedStaffLeaveTypes,
     studentCode: { prefix: 'NUR', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -608,6 +618,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     instituteTypeKey: 'ALIYA',
     modules: ['ATTENDANCE', 'EXAMS'],
     exams: seedAliyaExams,
+    staffLeave: seedStaffLeaveTypes,
     studentCode: { prefix: 'DHA', pattern: '{PREFIX}-{YEAR}-{NNNN}' },
     shifts: [],
     sections: [
@@ -851,6 +862,12 @@ async function seedTenantData(
   if (def.routine) {
     const r = await def.routine(tx, ctx);
     notes.push(`a class routine (periods: ${r.periods}, rooms: ${r.rooms}, cells: ${r.cells})`);
+  }
+  if (def.staffLeave) {
+    const l = await def.staffLeave(tx, ctx);
+    notes.push(
+      `${l.types} leave types${l.applications ? ` and ${l.applications} leave applications` : ''}`,
+    );
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
