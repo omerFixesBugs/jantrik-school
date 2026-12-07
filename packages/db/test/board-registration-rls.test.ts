@@ -327,6 +327,11 @@ describe('board registration RLS', () => {
       'UPDATE board_candidates SET list_id = list_id',
       'UPDATE board_candidates SET exam_year_id = exam_year_id',
       'UPDATE board_candidates SET tenant_id = tenant_id',
+      // The class at registration is written once (BR-21).
+      'UPDATE board_candidates SET class_name_bn = class_name_bn',
+      'UPDATE board_candidates SET class_name_en = class_name_en',
+      'UPDATE board_candidates SET section_name = section_name',
+      'UPDATE board_candidates SET roll = roll',
     ]) {
       await expect(
         inTenant(a, (tx) => tx.$executeRawUnsafe(sql)),
@@ -354,6 +359,18 @@ describe('board registration RLS', () => {
         updated_at = now()`;
     });
     await clearCandidates(a);
+  });
+
+  it("a board's Bangla name once per institute; another institute may use it (BR-22)", async () => {
+    const befaq = 'বেফাকুল মাদারিসিল আরাবিয়া বাংলাদেশ';
+    await expect(
+      inTenant(a, (tx) => tx.examBoard.create({ data: { tenantId: a.tenantId, nameBn: befaq } })),
+    ).rejects.toThrow(UNIQUE);
+    // Both institutes have their own Befaq.
+    const counts = await Promise.all(
+      [a, b].map((m) => inTenant(m, (tx) => tx.examBoard.count({ where: { nameBn: befaq } }))),
+    );
+    expect(counts).toEqual([1, 1]);
   });
 
   it('one registration per student, board and exam year; a registration number once a year', async () => {
@@ -478,6 +495,26 @@ describe('board registration RLS', () => {
     await expect(setList({ markazNameAr: 'Markaz' })).rejects.toThrow(
       /board_registration_lists_markaz_name_ar/,
     );
+    // The class at registration (BR-21): all or none, the class in both scripts, a roll ≥ 1.
+    const from = /board_candidates_registered_from/;
+    await expect(addCandidate(a, { classNameBn: 'দাওরা', classNameEn: null })).rejects.toThrow(
+      from,
+    );
+    await expect(addCandidate(a, { sectionName: 'ক' })).rejects.toThrow(from);
+    await expect(
+      addCandidate(a, { classNameBn: 'দাওরা', classNameEn: 'Dawrah', roll: 0 }),
+    ).rejects.toThrow(from);
+    await expect(
+      addCandidate(a, { classNameBn: ' ', classNameEn: 'Dawrah', roll: 1 }),
+    ).rejects.toThrow(from);
+    await addCandidate(a, {
+      classNameBn: 'দাওরায়ে হাদীস',
+      classNameEn: 'Dawrah',
+      sectionName: 'ক',
+      roll: 3,
+    });
+    await addCandidate(a, { studentId: a.students[1]!, serialNo: 2 });
+    await clearCandidates(a);
     const [user] = await inTenant(
       a,
       (tx) => tx.$queryRaw<{ id: string }[]>`
