@@ -1,7 +1,12 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { formatDate, formatTaka, type PayrollBankAdviceView } from '@jantrik/shared';
+import {
+  formatDate,
+  formatTaka,
+  type PayrollBankAdviceRow,
+  type PayrollBankAdviceView,
+} from '@jantrik/shared';
 import { DownloadIcon, PrinterIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -48,7 +53,6 @@ function Advice() {
   const { client, session } = useAuth();
   const { data: me } = useMeContext();
   const describe = usePayrollError();
-  const person = usePersonName();
   const month = useMonth();
   const setup = usePayrollSetup();
   const { id } = useParams<{ id: string }>();
@@ -68,6 +72,8 @@ function Advice() {
   }
   const a = advice.data;
   const today = setup.data?.today;
+  const checked = a.rows.filter((r) => !r.accountChanged);
+  const changed = a.rows.filter((r) => r.accountChanged);
 
   return (
     <div className="flex flex-col gap-(--gap)" data-testid="payroll-advice">
@@ -109,6 +115,7 @@ function Advice() {
           </Button>
         </div>
       </div>
+      <p className="text-muted-foreground text-xs print:hidden">{t('csvNote')}</p>
       {a.missing.length > 0 && (
         <p className="text-warning text-sm print:hidden" role="status">
           {t('missing', { names: a.missing.map((m) => `${m.employeeCode} ${m.name}`).join(', ') })}
@@ -131,60 +138,41 @@ function Advice() {
             </div>
             <p className="font-semibold">{t('subject', { month: month(a.run.month) })}</p>
             <p>{t('body')}</p>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-xs" data-testid="payroll-advice-table">
-                <thead>
-                  <tr className="border-y border-black">
-                    <th className="px-1 py-1 text-start">{t('code')}</th>
-                    <th className="px-1 py-1 text-start">{t('name')}</th>
-                    <th className="px-1 py-1 text-start">{t('bank')}</th>
-                    <th className="px-1 py-1 text-start">{t('account')}</th>
-                    <th className="px-1 py-1 text-start">{t('routing')}</th>
-                    <th className="px-1 py-1 text-end">{t('amount')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {a.rows.map((r) => (
-                    <tr key={r.payslipId} className="border-b border-black/30">
-                      <td className="px-1 py-1 font-mono">{r.employeeCode}</td>
-                      <td className="px-1 py-1">
-                        {person(r)}
-                        {r.accountChanged && (
-                          <span
-                            className="text-warning block text-xs print:hidden"
-                            data-testid={`payroll-advice-changed-${r.employeeCode}`}
-                          >
-                            {t('changed')}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-1 py-1">
-                        {r.bankName}
-                        {r.bankBranch && <span className="block">{r.bankBranch}</span>}
-                      </td>
-                      <td className="px-1 py-1 font-mono">{r.accountNo}</td>
-                      <td className="px-1 py-1 font-mono">{r.routingNo}</td>
-                      <td className="px-1 py-1 text-end tabular-nums">
-                        {formatTaka(r.amountPaisa, locale)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr className="border-b border-black font-semibold">
-                    <td className="px-1 py-1" colSpan={5}>
-                      {t('total')}
-                    </td>
-                    <td
-                      className="px-1 py-1 text-end tabular-nums"
-                      data-testid="payroll-advice-total"
-                    >
-                      {formatTaka(a.totalPaisa, locale)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+            {checked.length > 0 && (
+              <AdviceTable
+                rows={checked}
+                testId="payroll-advice-table"
+                total={changed.length > 0 ? t('subtotal') : t('total')}
+                totalPaisa={a.totalPaisa - a.changedPaisa}
+                totalTestId={
+                  changed.length > 0 ? 'payroll-advice-subtotal' : 'payroll-advice-total'
+                }
+              />
+            )}
+            {changed.length > 0 && (
+              <section className="flex flex-col gap-1" data-testid="payroll-advice-changed">
+                {/* Printed too (review round 1 of #82): an account changed after the approval was
+                    never on the owner's approval screen; it is listed apart, with its own
+                    subtotal, for the signer to check before signing. */}
+                <p className="font-semibold">{t('changedTitle')}</p>
+                <p className="text-xs">{t('changedText')}</p>
+                <AdviceTable
+                  rows={changed}
+                  testId="payroll-advice-changed-table"
+                  total={t('changedSubtotal')}
+                  totalPaisa={a.changedPaisa}
+                  totalTestId="payroll-advice-changed-total"
+                  marked
+                />
+                <p
+                  className="flex justify-between border-b border-black px-1 py-1 text-xs font-semibold"
+                  data-testid="payroll-advice-total"
+                >
+                  <span>{t('total')}</span>
+                  <span className="tabular-nums">{formatTaka(a.totalPaisa, locale)}</span>
+                </p>
+              </section>
+            )}
             <div className="mt-10 grid grid-cols-2 gap-8 text-center text-xs">
               <p className="border-t border-black pt-1">{t('sign')}</p>
               <p className="border-t border-black pt-1">{t('sign2')}</p>
@@ -192,6 +180,80 @@ function Advice() {
           </article>
         </div>
       )}
+    </div>
+  );
+}
+
+/** The advice's table of accounts, with its (sub)total; `marked`: each row says it changed. */
+function AdviceTable({
+  rows,
+  testId,
+  total,
+  totalPaisa,
+  totalTestId,
+  marked = false,
+}: {
+  rows: PayrollBankAdviceRow[];
+  testId: string;
+  total: string;
+  totalPaisa: number;
+  totalTestId: string;
+  marked?: boolean;
+}) {
+  const t = useTranslations('payroll.advice');
+  const locale = useLocale() as Locale;
+  const person = usePersonName();
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-xs" data-testid={testId}>
+        <thead>
+          <tr className="border-y border-black">
+            <th className="px-1 py-1 text-start">{t('code')}</th>
+            <th className="px-1 py-1 text-start">{t('name')}</th>
+            <th className="px-1 py-1 text-start">{t('bank')}</th>
+            <th className="px-1 py-1 text-start">{t('account')}</th>
+            <th className="px-1 py-1 text-start">{t('routing')}</th>
+            <th className="px-1 py-1 text-end">{t('amount')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.payslipId} className="border-b border-black/30">
+              <td className="px-1 py-1 font-mono">{r.employeeCode}</td>
+              <td className="px-1 py-1">
+                {person(r)}
+                {marked && (
+                  <span
+                    className="block text-xs font-semibold"
+                    data-testid={`payroll-advice-changed-${r.employeeCode}`}
+                  >
+                    {t('changed')}
+                  </span>
+                )}
+              </td>
+              <td className="px-1 py-1">
+                {r.bankName}
+                {r.bankBranch && <span className="block">{r.bankBranch}</span>}
+              </td>
+              <td className="px-1 py-1 font-mono">{r.accountNo}</td>
+              <td className="px-1 py-1 font-mono">{r.routingNo}</td>
+              <td className="px-1 py-1 text-end tabular-nums">
+                {formatTaka(r.amountPaisa, locale)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-b border-black font-semibold">
+            <td className="px-1 py-1" colSpan={5}>
+              {total}
+            </td>
+            <td className="px-1 py-1 text-end tabular-nums" data-testid={totalTestId}>
+              {formatTaka(totalPaisa, locale)}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
     </div>
   );
 }

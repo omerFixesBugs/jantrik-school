@@ -85,7 +85,7 @@
     "OVERPAID": "More than is left to pay on this payslip.",
     "PAID_ON_FUTURE": "A payment is dated today or earlier.",
     "PAID_ON_TOO_OLD": "A payment is dated at most 31 days back.",
-    "TRXID_USED": "This TrxID is on another payout.",
+    "TRXID_USED": "This TrxID is on another payout or repayment, or is a fee’s or a donation’s.",
     "IDEMPOTENCY_MISMATCH": "This was sent before with other details. Close the form and try again.",
     "NOTHING_LEFT": "A chosen payslip has nothing left to pay.",
     "NOT_APPROVED": "Only an approved run is paid.",
@@ -97,7 +97,11 @@
     "RECOVERY_CHANGED": "An advance changed since this run was computed. Compute again, then approve.",
     "FIRST_MONTH_EARLY": "Recovery starts in the month it was given or later.",
     "RANGE": "Choose at most a year, the start on or before the end.",
-    "AMOUNT_TOO_LARGE": "Too large for one payslip: a gross above ৳2 crore or a line above ৳1 crore. Check the structure and the lines."
+    "AMOUNT_TOO_LARGE": "Too large for one payslip: a gross above ৳2 crore or a line above ৳1 crore. Check the structure and the lines.",
+    "OPENING_OWNER_ONLY": "After the first approved monthly pay run, only the owner records an opening balance.",
+    "EMPLOYEE_LEFT": "This person has a leaving date: no advance or loan is given.",
+    "AMOUNT_CHANGED": "What is left to pay changed since you opened this. The list is fresh now: check it and pay again.",
+    "PAID_BEFORE_APPROVAL": "A payout is dated on or after the day its run was approved."
   },
   "runs": {
     "title": "Pay runs",
@@ -301,7 +305,8 @@
     "state": {
       "UNPAID": "Unpaid",
       "PART": "Part paid",
-      "PAID": "Paid"
+      "PAID": "Paid",
+      "NOTHING_DUE": "Nothing to pay"
     },
     "pay": "Record payout",
     "payTitle": "Payout · {name}",
@@ -352,13 +357,19 @@
     "sign": "Authorised signature",
     "sign2": "Second signature",
     "verify": "A generic format: check it with your bank before sending.",
-    "changed": "Changed after the run was approved: check it before sending money."
+    "changed": "Changed after the run was approved: check it before sending money.",
+    "subtotal": "Subtotal",
+    "changedTitle": "Accounts changed after the run was approved",
+    "changedText": "These were not on the approval screen. Check each with the person before signing.",
+    "changedSubtotal": "Subtotal of changed accounts",
+    "csvNote": "In a spreadsheet, open the account and wallet columns as text: otherwise it drops leading zeros and rounds numbers longer than 15 digits."
   },
   "wallet": {
     "title": "{method} list · {month}",
     "note": "Send these from the institute's own {method} app or portal (Jantrik sends nothing), then record each TrxID on the run.",
     "wallet": "Wallet number",
-    "empty": "Nothing is left to pay by {method} in this run."
+    "empty": "Nothing is left to pay by {method} in this run.",
+    "missing": "Paid by {method} but with no wallet number (fix the employee first; not in the list or its total): {names}"
   },
   "advances": {
     "title": "Advances and loans",
@@ -409,7 +420,8 @@
     "voidText": "Only an advance with nothing recovered is voided; its payout is voided with it.",
     "voided": "Voided.",
     "payouts": "Payout",
-    "instalmentOf": "{amount} a month"
+    "instalmentOf": "{amount} a month",
+    "openingOwnerOnly": "The first monthly pay run is approved: only the owner records an opening balance now."
   },
   "payoutList": {
     "title": "Payouts",
@@ -421,6 +433,7 @@
     "byRecorder": "By who recorded",
     "total": "Total",
     "forPayslip": "Payslip {number}",
-    "forAdvance": "Advance {number}"
+    "forAdvance": "Advance {number}",
+    "truncated": "Showing the newest {shown} of {count} payouts. The totals are of all of them; choose fewer days to see the rest."
   }
 }

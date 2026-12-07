@@ -105,6 +105,15 @@ function WalletList() {
           {tAdvice('csv')}
         </Button>
       </div>
+      <p className="text-muted-foreground text-xs">{tAdvice('csvNote')}</p>
+      {w.missing.length > 0 && (
+        <p className="text-warning text-sm" role="status" data-testid="payroll-wallet-missing">
+          {t('missing', {
+            method: methodName,
+            names: w.missing.map((m) => `${m.employeeCode} ${m.name}`).join(', '),
+          })}
+        </p>
+      )}
       {w.rows.length === 0 ? (
         <p className="text-muted-foreground">{t('empty', { method: methodName })}</p>
       ) : (
