@@ -7,7 +7,10 @@ import {
   candidateGaps,
   candidateName,
   cleanBoardText,
+  decodeSerialSet,
+  encodeSerialSet,
   formatBoardExamYear,
+  formatBoardSerial,
   moveCandidate,
   normalizeBoardIdentifier,
   printSelection,
@@ -141,6 +144,22 @@ describe('candidateDefaults (BR-8: the form copy and the name fallbacks)', () =>
     expect(generated.fatherNameEn).toBeNull();
   });
 
+  it("a parent's name the form cannot hold falls back to the guardian record's", () => {
+    const d = candidateDefaults(
+      student({
+        fatherNameBn: 'ক'.repeat(121),
+        motherNameEn: '   ',
+        guardians: [
+          { relation: 'FATHER', nameBn: 'করিম', nameEn: null },
+          { relation: 'MOTHER', nameBn: null, nameEn: 'Amina' },
+        ],
+      }),
+      [],
+    );
+    expect(d.fatherNameBn).toBe('করিম');
+    expect(d.motherNameEn).toBe('Amina');
+  });
+
   it('cleans what the form cannot hold: hidden characters dropped, too long left blank', () => {
     const d = candidateDefaults(
       student({ nameBn: '  \u200Fআব্দুল্লাহ\u202E ', nameEn: 'A'.repeat(121), dateOfBirth: null }),
@@ -200,8 +219,8 @@ describe('printSelection (BR-12: always in serial order)', () => {
     expect(printSelection(list, { kind: 'ALL' }).map((c) => c.serialNo)).toEqual([1, 2, 3, 4, 5]);
   });
 
-  it('prints the ticked ones, in serial order, ignoring ids not on the list', () => {
-    const chosen = printSelection(list, { kind: 'SELECTED', ids: ['c4', 'c2', 'zz'] });
+  it('prints the ticked serials, in serial order, ignoring serials not on the list', () => {
+    const chosen = printSelection(list, { kind: 'SELECTED', serials: [4, 2, 99] });
     expect(chosen.map((c) => c.id)).toEqual(['c2', 'c4']);
   });
 
@@ -213,6 +232,43 @@ describe('printSelection (BR-12: always in serial order)', () => {
     expect(range(4, 99)).toEqual([4, 5]);
     expect(range(3, 3)).toEqual([3]);
     expect(range(6, 9)).toEqual([]);
+  });
+});
+
+describe('encodeSerialSet and decodeSerialSet (BR-20: a ticked selection in the print link)', () => {
+  const all = Array.from({ length: BOARD_SERIAL_MAX }, (_, i) => i + 1);
+
+  it('round-trips any selection, sorted and once each', () => {
+    expect(decodeSerialSet(encodeSerialSet([5, 1, 2, 3, 8, 3, 12]))).toEqual([1, 2, 3, 5, 8, 12]);
+    expect(decodeSerialSet(encodeSerialSet([BOARD_SERIAL_MAX]))).toEqual([BOARD_SERIAL_MAX]);
+    const odd = all.filter((n) => n % 2 === 1);
+    expect(decodeSerialSet(encodeSerialSet(odd))).toEqual(odd);
+  });
+
+  it('stays short: six serials a character, the largest list under 1,700 characters', () => {
+    expect(encodeSerialSet([1, 2, 3, 4, 5, 6])).toHaveLength(1);
+    expect(encodeSerialSet(all).length).toBeLessThanOrEqual(1667);
+    expect(encodeSerialSet(all.filter((n) => n % 2 === 0)).length).toBeLessThanOrEqual(1667);
+    // Only URL-safe characters.
+    expect(encodeSerialSet(all.filter((n) => n % 3 !== 0))).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+
+  it('ignores serials outside 1..9999 when writing', () => {
+    expect(decodeSerialSet(encodeSerialSet([0, -1, 2, 10_000, 1.5]))).toEqual([2]);
+  });
+
+  it('refuses a malformed or empty link', () => {
+    for (const bad of ['', 'A', 'AAAA', '*', 'ab c', 'A'.repeat(1668), '+/']) {
+      expect(decodeSerialSet(bad), bad).toBeNull();
+    }
+  });
+});
+
+describe('formatBoardSerial (no grouping: a serial is a number on a form)', () => {
+  it('writes Bangla digits in bn and ASCII in en, never a comma', () => {
+    expect(formatBoardSerial(1000, 'bn')).toBe('১০০০');
+    expect(formatBoardSerial(9999, 'en')).toBe('9999');
+    expect(formatBoardSerial(7, 'bn')).toBe('৭');
   });
 });
 
@@ -345,8 +401,15 @@ describe('the request schemas', () => {
     expect(boardRegisterSchema.parse({ studentIds: [a, b] }).studentIds).toEqual([a, b]);
     expect(boardRegisterSchema.safeParse({ studentIds: [] }).success).toBe(false);
     expect(boardRegisterSchema.safeParse({ studentIds: [a, a] }).success).toBe(false);
-    expect(boardOrderSchema.safeParse({ candidateIds: [a, a] }).success).toBe(false);
-    expect(boardOrderSchema.parse({ candidateIds: [b, a] }).candidateIds).toEqual([b, a]);
+    const order = (candidateIds: string[], expectedIds: string[]) =>
+      boardOrderSchema.safeParse({ candidateIds, expectedIds });
+    expect(order([a, a], [a, b]).success).toBe(false);
+    expect(order([b, a], [a, a]).success).toBe(false);
+    expect(boardOrderSchema.safeParse({ candidateIds: [b, a] }).success).toBe(false);
+    expect(boardOrderSchema.parse({ candidateIds: [b, a], expectedIds: [a, b] })).toEqual({
+      candidateIds: [b, a],
+      expectedIds: [a, b],
+    });
   });
 
   it("a candidate's form fields and registration number", () => {
