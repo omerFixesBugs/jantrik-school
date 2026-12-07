@@ -128,9 +128,7 @@ export class RoutineSetupService {
       years: years.map(yearRef),
       versions: year ? await yearVersions(tx, year, today) : [],
       sections: year
-        ? (
-            await tx.section.findMany({ where: { academicYearId: year.id }, select: sectionSelect })
-          )
+        ? (await tx.section.findMany({ where: { academicYearId: year.id }, select: sectionSelect }))
             .map(sectionRef)
             .sort(bySection)
         : [],
