@@ -220,7 +220,7 @@ describe('payroll posting: funds and maps as jantrik_app', () => {
     const setFund = (payingFundId: string | null) =>
       as(s)((tx) => tx.payrollEmployee.update({ where: { id: emp }, data: { payingFundId } }));
     const advance = (fundId: string) =>
-      as(s)((tx) => addAdvance(tx, s, emp, 10_000, { fundId, payout: false }));
+      as(s)((tx) => addAdvance(tx, s, emp, 10_000, { fundId }));
     // An unrestricted fund pays salaries, until a donation fund's money goes into it.
     await setFund(building);
     await setFund(null);
