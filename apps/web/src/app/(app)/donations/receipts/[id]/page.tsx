@@ -13,7 +13,7 @@ import {
   useDonationError,
   useDonationRoles,
 } from '@/components/donations/kit';
-import { DonationReceiptView, type DonationReceiptPaper } from '@/components/donations/receipt';
+import { DonationReceiptView, PaperChoice, useReceiptPaper } from '@/components/donations/receipt';
 import { LoadError, StatusPill } from '@/components/fees/counter/kit';
 import { ReasonDialog } from '@/components/fees/counter/reason-dialog';
 import { PageGate } from '@/components/page-gate';
@@ -22,27 +22,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { cn } from '@/lib/utils';
-
-/** The paper this browser printed on last (shared with the fee receipts' choice). */
-const PAPER_KEY = 'jantrik.receiptPaper';
-const PAPERS: readonly DonationReceiptPaper[] = ['a5', '80'];
-
-function readPaper(): DonationReceiptPaper {
-  try {
-    return window.localStorage.getItem(PAPER_KEY) === '80' ? '80' : 'a5';
-  } catch {
-    return 'a5';
-  }
-}
-
-function savePaper(paper: DonationReceiptPaper) {
-  try {
-    window.localStorage.setItem(PAPER_KEY, paper);
-  } catch {
-    // Private mode or blocked storage: the choice is just not remembered.
-  }
-}
 
 export default function DonationReceiptPage() {
   return (
@@ -71,7 +50,7 @@ function ReceiptScreen() {
     queryKey: key,
     queryFn: () => client.api<DonationReceipt>(`/donations/receipts/${id}`),
   });
-  const [paper, setPaper] = useState<DonationReceiptPaper>(readPaper);
+  const [paper, setPaper] = useReceiptPaper();
   const [voiding, setVoiding] = useState(false);
 
   if (receipt.isPending) {
@@ -92,7 +71,9 @@ function ReceiptScreen() {
     <div className="flex flex-col gap-(--section-gap)" data-testid="donation-receipt-page">
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <ButtonLink
-          href={`/donations/funds/${r.fund.id}`}
+          href={
+            r.chanda ? `/donations/chanda/${r.chanda.pledgeId}` : `/donations/funds/${r.fund.id}`
+          }
           variant="ghost"
           size="sm"
           className="-ms-2"
@@ -101,31 +82,7 @@ function ReceiptScreen() {
           {tCommon('back')}
         </ButtonLink>
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label={t('paper')}
-            className="bg-muted inline-flex gap-1 rounded-full p-1"
-          >
-            {PAPERS.map((p) => (
-              <button
-                key={p}
-                type="button"
-                aria-pressed={paper === p}
-                onClick={() => {
-                  setPaper(p);
-                  savePaper(p);
-                }}
-                className={cn(
-                  'focus-visible:ring-ring min-h-(--control-h-sm) rounded-full px-3.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2',
-                  paper === p
-                    ? 'bg-card text-foreground ring-input font-semibold shadow-sm ring-1'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {p === 'a5' ? t('paperA5') : t('paper80')}
-              </button>
-            ))}
-          </div>
+          <PaperChoice paper={paper} onChange={setPaper} />
           <Button onClick={() => window.print()} data-testid="donation-print">
             <PrinterIcon aria-hidden />
             {tCommon('print')}

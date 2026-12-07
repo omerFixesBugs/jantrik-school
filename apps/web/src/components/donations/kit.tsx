@@ -1,6 +1,6 @@
 'use client';
 
-import { formatTaka, type DonationFundRef } from '@jantrik/shared';
+import { formatMonth, formatTaka, type DonationFundRef } from '@jantrik/shared';
 import { LockIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -11,6 +11,7 @@ import { ApiError } from '@/lib/api/errors';
 import type { AuthClient } from '@/lib/auth/auth-client';
 import { pick } from '@/lib/fees';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
+import { donationsTabOf, type DonationsTab } from '@/lib/chanda';
 import { cn } from '@/lib/utils';
 
 /** Query keys: everything starts with 'donations', so one invalidation refreshes the area. */
@@ -24,6 +25,17 @@ export const donationKeys = {
   donors: (tenant: string | undefined, q: string) => ['donations', 'donors', tenant, q] as const,
   closing: (tenant: string | undefined, date: string) =>
     ['donations', 'closing', tenant, date] as const,
+  // Monthly chanda and paper receipt books (build program item 6).
+  collectors: (tenant: string | undefined) => ['donations', 'collectors', tenant] as const,
+  pledges: (tenant: string | undefined, q: string) => ['donations', 'pledges', tenant, q] as const,
+  pledge: (tenant: string | undefined, id: string) => ['donations', 'pledge', tenant, id] as const,
+  chandaMonth: (tenant: string | undefined, q: string) =>
+    ['donations', 'chanda-month', tenant, q] as const,
+  books: (tenant: string | undefined) => ['donations', 'books', tenant] as const,
+  book: (tenant: string | undefined, id: string) => ['donations', 'book', tenant, id] as const,
+  donorReport: (tenant: string | undefined, q: string) =>
+    ['donations', 'donor-report', tenant, q] as const,
+  batch: (tenant: string | undefined, q: string) => ['donations', 'batch', tenant, q] as const,
 };
 
 /** OWNER/ADMIN set up, void, pay out and move money (MD-15); the API checks it too. */
@@ -40,6 +52,20 @@ export function useFundName() {
     pick(locale, { nameBn: fund.nameBn, nameEn: fund.nameEn });
 }
 
+/** What the donation errors carry (each code its own few). */
+interface ErrorBody {
+  balancePaisa?: number;
+  maxPaisa?: number;
+  month?: string;
+  min?: string;
+  max?: string | null;
+  receiptNumber?: string | null;
+  status?: string;
+  reason?: string | null;
+  firstLeaf?: number;
+  lastLeaf?: number;
+}
+
 /** An API error in words: the donation codes first, then the usual messages. */
 export function useDonationError() {
   const t = useTranslations('donations.errors');
@@ -48,8 +74,22 @@ export function useDonationError() {
   return useCallback(
     (error: unknown): string => {
       if (error instanceof ApiError && error.code && t.has(error.code)) {
-        const body = error.body as { balancePaisa?: number } | undefined;
-        return t(error.code, { balance: formatTaka(body?.balancePaisa ?? 0, locale) });
+        const body = error.body as ErrorBody | undefined;
+        const month = (m: unknown) =>
+          typeof m === 'string' && /^\d{4}-\d{2}$/.test(m) ? formatMonth(m, locale) : '';
+        return t(error.code, {
+          balance: formatTaka(body?.balancePaisa ?? 0, locale),
+          maxTaka: formatTaka(body?.maxPaisa ?? 0, locale),
+          month: month(body?.month),
+          min: month(body?.min),
+          max: month(body?.max),
+          // Receipt and leaf numbers are identifiers: ASCII.
+          receipt: body?.receiptNumber ?? '',
+          status: body?.status ?? '',
+          reason: body?.reason ?? '',
+          first: body?.firstLeaf === undefined ? '' : String(body.firstLeaf),
+          last: body?.lastLeaf === undefined ? '' : String(body.lastLeaf),
+        });
       }
       return describe(error);
     },
@@ -87,11 +127,14 @@ export async function downloadCsv(client: AuthClient, path: string, filename: st
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
-type Tab = 'overview' | 'receive' | 'donors' | 'closing' | 'setup';
-const TABS: { key: Tab; href: string; managersOnly?: boolean }[] = [
+const TABS: { key: DonationsTab; href: string; managersOnly?: boolean }[] = [
   { key: 'overview', href: '/donations' },
   { key: 'receive', href: '/donations/receive' },
+  { key: 'chanda', href: '/donations/chanda' },
+  { key: 'receipts', href: '/donations/receipts' },
   { key: 'donors', href: '/donations/donors' },
+  { key: 'report', href: '/donations/report' },
+  { key: 'books', href: '/donations/books' },
   { key: 'closing', href: '/donations/closing' },
   { key: 'setup', href: '/donations/setup', managersOnly: true },
 ];
@@ -101,15 +144,7 @@ export function DonationsTabs() {
   const t = useTranslations('donations.tabs');
   const pathname = usePathname();
   const { manages } = useDonationRoles();
-  const current = (href: string) =>
-    href === '/donations'
-      ? pathname === '/donations' ||
-        pathname.startsWith('/donations/funds') ||
-        pathname.startsWith('/donations/disburse') ||
-        pathname.startsWith('/donations/transfer')
-      : pathname === href ||
-        pathname.startsWith(`${href}/`) ||
-        (href === '/donations/receive' && pathname.startsWith('/donations/receipts'));
+  const current = donationsTabOf(pathname);
   return (
     <nav aria-label={t('label')} className="-mx-1 overflow-x-auto px-1 print:hidden">
       <ul className="flex w-max gap-2 py-1">
@@ -117,12 +152,12 @@ export function DonationsTabs() {
           <li key={tab.key}>
             <Link
               href={tab.href}
-              aria-current={current(tab.href) ? 'page' : undefined}
+              aria-current={tab.key === current ? 'page' : undefined}
               data-testid={`donations-tab-${tab.key}`}
               className={cn(
                 'inline-flex min-h-(--control-h) items-center rounded-full border px-4 text-sm font-medium whitespace-nowrap transition-colors',
                 'focus-visible:ring-ring focus-visible:ring-3 focus-visible:outline-none',
-                current(tab.href)
+                tab.key === current
                   ? 'border-primary-ink bg-primary-soft text-accent-foreground'
                   : 'bg-card hover:bg-muted',
               )}
