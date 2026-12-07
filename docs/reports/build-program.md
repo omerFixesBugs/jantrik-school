@@ -197,7 +197,7 @@ One entry per item, added when the item is done.
   [exit.md](../exit.md), [devices.md](../devices.md) → Staff attendance,
   [demo-accounts.md](../demo-accounts.md), [backlog.md](../backlog.md); plan
   [plans/staff-leave.md](../plans/staff-leave.md).
-- **PR:** PR_LINK (Tier B, draft): two new tenant tables and an enum with their CHECKs and
+- **PR:** [#95](https://github.com/omerFixesBugs/jantrik-school/pull/95) (Tier B, draft): two new tenant tables and an enum with their CHECKs and
   triggers, new routes and screens in CORE, the staff attendance views reading approved leaves;
   no grant, policy, column, definer or request context on an existing table, no module, money or
   auth.
