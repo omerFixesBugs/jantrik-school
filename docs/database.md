@@ -1513,7 +1513,7 @@ Ilhaq number, the markaz code and the registration number `^[A-Z0-9/-]{1,30}$`.
   short name, the address in three scripts, `ilhaq_no`, the logo
   (`(tenant_id, logo_file_id, logo_file_kind)` → `stored_files (tenant_id, id, kind)` with
   `logo_file_kind` always `LOGO`, as the institute profile's logo; one board per file),
-  `sort_order`, `is_active`.
+  `sort_order`, `is_active`; `UNIQUE (tenant_id, name_bn)` (BR-22).
 - **`exam_board_marhalas`**: a board's marhalas (BR-3), `UNIQUE (tenant_id, board_id, name_bn)`,
   `class_level_id` → `class_levels` (the jamaat that usually sits it, optional), and
   `UNIQUE (tenant_id, board_id, id)` for the lists' key.
@@ -1529,7 +1529,9 @@ Ilhaq number, the markaz code and the registration number `^[A-Z0-9/-]{1,30}$`.
 - **`board_candidates`**: a registered student (`(tenant_id, student_id)` → `students`), the
   list (`(tenant_id, exam_year_id, list_id)` → the list's `(tenant_id, exam_year_id, id)`, so the
   candidate's year is the list's), `serial_no` 1–9999, the form's own copy of the names and the
-  birth date (BR-8; `students` and `guardians` are only read), `registration_no`.
+  birth date (BR-8; `students` and `guardians` are only read), `registration_no`, and the class,
+  section and roll at registration (`class_name_bn`, `class_name_en`, `section_name`, `roll`,
+  BR-21: copied once from the enrolment, no keys, all NULL or the class in both names).
   `UNIQUE (tenant_id, exam_year_id, student_id)` (one registration per student, board and year,
   BR-6), a partial unique on `(tenant_id, exam_year_id, registration_no)`, and
   `UNIQUE (tenant_id, list_id, serial_no) DEFERRABLE INITIALLY IMMEDIATE`: checked at the end of

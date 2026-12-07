@@ -245,7 +245,7 @@ the institute's Ilhaq number, their marhalas, exam years (Hijri with Gregorian),
 and the board's fees (information only, never dues), the candidates with the form's own copy of
 their names in Bangla, English and Arabic, and the printed forms (A4 portrait, one per candidate)
 and candidate list with the fee total (A4 landscape). Plan and tables:
-[plans/board-registration.md](plans/board-registration.md); decisions BR-1…BR-19 in
+[plans/board-registration.md](plans/board-registration.md); decisions BR-1…BR-25 in
 [decisions-pending.md](decisions-pending.md). Every layout is a default **(verify against a real
 Befaq form)**.
 

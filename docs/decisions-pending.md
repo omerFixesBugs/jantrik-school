@@ -4622,3 +4622,45 @@ alone (7 Dec 2026), for the owner to confirm**.
   screens and prints say "প্রতিষ্ঠান / Institute" where the madrasa is named (the form's line for
   the institute's name, the Ilhaq hint): any institute with EXAMS sees the tab (BR-1), and the code
   names no institute type.
+
+### Build program item 7 after the review (round 1)
+
+Review round 1 of #89: no must-fix; both should-fix and every nit applied, tests first (shared
+unit tests, database tests for the new key and CHECK, API tests for each change, the races and the
+other institute's 404s, web tests for the print link and the print markup). Decided alone while
+fixing (7 Dec 2026), for the owner to confirm:
+
+- **BR-20. Printing the ticked candidates:** the print link carries the ticked serials as a bit set
+  (`sel`, six serials a URL-safe character, at most 1,667 characters for any selection of a full
+  list) instead of the candidates' ids (about 39 characters each: some 420 ticked went past the
+  server's 16 KB header limit, a 431). Everyone ticked prints as "all". By serial, as the office
+  saw them: a draft renumbered between ticking and printing prints the serials' present holders
+  (the draft warning already says a draft's serials may change). Not sessionStorage: the link
+  would not survive another tab or a reload. A link that asked for some candidates but whose range
+  or selection cannot be read shows the "bad link" message, never everything.
+- **BR-21. The class at registration:** each candidate keeps a copy of the class (both names),
+  section and roll from the enrolment at registration (`class_name_bn`, `class_name_en`,
+  `section_name`, `roll`), written once, with no keys to the class tables (a later rename,
+  promotion or deleted section leaves it as it was). The printed form shows this copy, never
+  today's class; without one (none can be made now: registering needs a current enrolment) the
+  line is left blank. The list screen's row and "number by class and roll" keep using the present
+  class, which is what orders a draft list now.
+- **BR-22. A board's Bangla name once per institute** under a database key
+  (`UNIQUE (tenant_id, name_bn)`, as a marhala's within its board). Two creates or edits of one
+  name at once: one wins, the other gets the same 409 `DUPLICATE` (`nameBn`) as the check before.
+- **BR-23. A reorder names the order it was made from** (`expectedIds`): if the list changed since
+  (reordered in another tab, a registration, a removal), 409 `LIST_CHANGED` instead of the older
+  order winning. The members are compared as a set.
+- **BR-24. A year's Hijri and Gregorian year change only while none of its lists is final**
+  (409 `YEAR_FINAL`: reopen the list first), audited as before. The forms and the list that went to
+  the board carry the year, so of the review's two options (refuse, or allow and audit) the safe
+  one. The year's row is locked first, as finalizing locks it.
+- **BR-25. Small print and screen rules:** serials are written without grouping (১০০০, not
+  ১,০০০) on the forms, the list and the screens; number inputs (the print range, the exam year,
+  sort orders) are pre-filled in the UI language's digits, as the exams and fees screens do, and
+  read in either; the Arabic cells align right, and the column labels in the UI language are not
+  marked as Arabic; Print waits for the board's and the institute's logos as well as the fonts;
+  the list's table prints at the list's 9 pt. A class that a board marhala names counts those
+  marhalas in its usage (`boardMarhalas`), so the class screen disables Delete with its usual
+  hint and the API answers 409 `IN_USE` (its usual message) instead of a generic reference
+  conflict.

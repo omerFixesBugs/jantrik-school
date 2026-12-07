@@ -3,7 +3,7 @@
 Branch `feature/board-registration`. **Tier B:** five new tenant tables with the full checklist,
 new routes and screens gated by the existing module EXAMS, new print pages. No grant, policy,
 definer function or request context on an existing table changes; no new module, no money (the
-board's fees are information only, below), no auth. Decisions BR-1 to BR-19 in
+board's fees are information only, below), no auth. Decisions BR-1 to BR-25 in
 [decisions-pending.md](../decisions-pending.md) → "Build program item 7: board registration",
 decided alone (7 Dec 2026), for the owner to confirm.
 
@@ -50,7 +50,8 @@ its parent says so below), indexes leading with `tenant_id`, UPDATE granted by c
    hidden characters, or NULL), `ilhaq_no` (the madrasa's affiliation number with this board:
    `^[A-Z0-9/-]{1,30}$` or NULL, ASCII), `logo_file_id` with `logo_file_kind` (CHECK `LOGO`) →
    `stored_files (tenant_id, id, kind)` (the kind-bound key every file reference uses; `UNIQUE
-(tenant_id, logo_file_id, logo_file_kind)`), `sort_order` (0–9999), `is_active`.
+(tenant_id, logo_file_id, logo_file_kind)`), `sort_order` (0–9999), `is_active`;
+   `UNIQUE (tenant_id, name_bn)` (BR-22).
    Grants `SELECT, INSERT, DELETE` and `UPDATE (name_bn, name_en, name_ar, short_name,
 address_bn, address_en, address_ar, ilhaq_no, logo_file_id, sort_order, is_active,
 updated_at)`. DELETE only while it has no exam year (the API; the keys refuse it too).
@@ -83,7 +84,10 @@ registration_fee_paisa, exam_fee_paisa, finalized_at, finalized_by_id, updated_a
    `students`, `serial_no` (1–9999), the form's copy: `name_bn`, `name_en`, `name_ar`,
    `father_name_bn`, `father_name_en`, `father_name_ar`, `mother_name_bn`, `mother_name_en`,
    `mother_name_ar` (Bangla and English 1–120 or NULL, no control characters; Arabic the rule),
-   `date_of_birth` (date or NULL), `registration_no` (ASCII `^[A-Z0-9/-]{1,30}$` or NULL).
+   `date_of_birth` (date or NULL), `registration_no` (ASCII `^[A-Z0-9/-]{1,30}$` or NULL); the
+   class at registration (BR-21): `class_name_bn`, `class_name_en`, `section_name`, `roll`, copied
+   once from the enrolment then (CHECK `board_candidates_registered_from`: all NULL, or both class
+   names 1–200 with an optional section 1–200 and a roll ≥ 1; not in the UPDATE grant).
    - **One registration per student, board and exam year:** `UNIQUE (tenant_id, exam_year_id,
 student_id)`.
    - **One candidate per serial in a list**, checked at the end of each statement:
@@ -115,8 +119,10 @@ as QS-12; BR-13).
   English name in an Arabic field (BR-8, "name fallbacks").
 - `candidateGaps(candidate)`: what a form still lacks (the Arabic names, the English names, the
   birth date), for the list's warnings.
-- `printSelection(candidates, choice)`: all; selected ids (in serial order); a serial range
-  `from`–`to` (inclusive, clamped to the list) (BR-12).
+- `printSelection(candidates, choice)`: all; the ticked serials (in serial order); a serial range
+  `from`–`to` (inclusive, clamped to the list) (BR-12). `encodeSerialSet` / `decodeSerialSet`:
+  the ticked serials as a bit set for the print link, six a character, at most 1,667 (BR-20);
+  `formatBoardSerial`: a serial in the UI's digits without grouping (BR-25).
 - `renumber(order)`: serials 1..N in the given order; `moveCandidate(order, id, ±1)`.
 - `proposeBoardExamYear(today, adjust)`: the Hijri year that ends the academic year in progress
   (`hijriAcademicYearOf + 1`: 1448 on 7 Dec 2026) and the Gregorian year of its 1 Shaban (2027);
@@ -126,23 +132,23 @@ as QS-12; BR-13).
 
 ## Routes (module EXAMS, OWNER/ADMIN on every one)
 
-| Route                                                                            | Does                                                                                                      |
-| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `GET /exam-boards`                                                               | the boards with their marhalas and exam years (candidate counts)                                          |
-| `POST /exam-boards`, `PATCH /exam-boards/:id`                                    | a board; (de)activate                                                                                     |
-| `DELETE /exam-boards/:id`                                                        | only with no exam year (409 `IN_USE`); its marhalas go with it                                            |
-| `GET`, `PUT`, `DELETE /exam-boards/:id/logo`                                     | the logo through the image pipeline (`@OwnTransaction`, kind LOGO)                                        |
-| `POST /exam-boards/:id/marhalas`, `PATCH /exam-boards/marhalas/:id`, `DELETE …`  | a marhala; delete only with no list (409 `IN_USE`)                                                        |
-| `POST /exam-boards/:id/years`, `PATCH`, `DELETE /exam-boards/years/:id`          | an exam year; delete only with no candidate (its empty lists go with it)                                  |
-| `GET /exam-boards/years/:id`                                                     | the year: its board and each marhala's list (markaz, fees, count, total, state)                           |
-| `GET /exam-boards/years/:id/marhalas/:marhalaId`                                 | the list: markaz, fees, state, candidates by serial (each with its current class, roll), the print header |
-| `PUT /exam-boards/years/:id/marhalas/:marhalaId`                                 | the markaz and the fees (creates the list)                                                                |
-| `GET /exam-boards/years/:id/marhalas/:marhalaId/students?classLevelId&sectionId` | a class's active students this year, each with where they are registered this year                        |
-| `POST …/candidates` `{studentIds}`                                               | register (appended in the order sent); 409 `LIST_FINAL`, 409 `ALREADY_REGISTERED`, 422 `NOT_ACTIVE`       |
-| `PUT …/order` `{candidateIds}`                                                   | the whole new order (draft only); 409 `LIST_CHANGED` unless it is exactly the list                        |
-| `POST …/finalize`, `POST …/reopen`                                               | the list's state (finalize: 422 `EMPTY_LIST` for none)                                                    |
-| `PATCH /exam-boards/candidates/:id`                                              | the form's fields and the registration number (also on a final list); 409 `DUPLICATE`                     |
-| `DELETE /exam-boards/candidates/:id`                                             | draft only (409 `LIST_FINAL`); the serials after it close up                                              |
+| Route                                                                            | Does                                                                                                                                             |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /exam-boards`                                                               | the boards with their marhalas and exam years (candidate counts)                                                                                 |
+| `POST /exam-boards`, `PATCH /exam-boards/:id`                                    | a board; (de)activate                                                                                                                            |
+| `DELETE /exam-boards/:id`                                                        | only with no exam year (409 `IN_USE`); its marhalas go with it                                                                                   |
+| `GET`, `PUT`, `DELETE /exam-boards/:id/logo`                                     | the logo through the image pipeline (`@OwnTransaction`, kind LOGO)                                                                               |
+| `POST /exam-boards/:id/marhalas`, `PATCH /exam-boards/marhalas/:id`, `DELETE …`  | a marhala; delete only with no list (409 `IN_USE`)                                                                                               |
+| `POST /exam-boards/:id/years`, `PATCH`, `DELETE /exam-boards/years/:id`          | an exam year; delete only with no candidate (its empty lists go with it); its years change only while no list is final (409 `YEAR_FINAL`, BR-24) |
+| `GET /exam-boards/years/:id`                                                     | the year: its board and each marhala's list (markaz, fees, count, total, state)                                                                  |
+| `GET /exam-boards/years/:id/marhalas/:marhalaId`                                 | the list: markaz, fees, state, candidates by serial (each with its class at registration and now), the print header                              |
+| `PUT /exam-boards/years/:id/marhalas/:marhalaId`                                 | the markaz and the fees (creates the list)                                                                                                       |
+| `GET /exam-boards/years/:id/marhalas/:marhalaId/students?classLevelId&sectionId` | a class's active students this year, each with where they are registered this year                                                               |
+| `POST …/candidates` `{studentIds}`                                               | register (appended in the order sent); 409 `LIST_FINAL`, 409 `ALREADY_REGISTERED`, 422 `NOT_ACTIVE`                                              |
+| `PUT …/order` `{candidateIds, expectedIds}`                                      | the whole new order (draft only); 409 `LIST_CHANGED` unless `expectedIds` is the list's order now and `candidateIds` the same candidates (BR-23) |
+| `POST …/finalize`, `POST …/reopen`                                               | the list's state (finalize: 422 `EMPTY_LIST` for none)                                                                                           |
+| `PATCH /exam-boards/candidates/:id`                                              | the form's fields and the registration number (also on a final list); 409 `DUPLICATE`                                                            |
+| `DELETE /exam-boards/candidates/:id`                                             | draft only (409 `LIST_FINAL`); the serials after it close up                                                                                     |
 
 Every write is audited (old and new values; the order as the serials before and after). Another
 institute's board, year, marhala, list, candidate or student is 404. Every list write (and a
@@ -170,12 +176,15 @@ not exist yet has no row to lock.)
   with where); edit a candidate (the form's fields, Arabic in its own right-to-left inputs);
   remove, move up and down, "number by class and roll" (draft); finalize / reopen; the
   registration numbers editable on a final list; print.
-- **Print settings dialog**: forms or the list; all, the ticked candidates or a serial range; the
-  note "(verify against a real Befaq form)" in the UI's words (not printed).
+- **Print settings dialog**: forms or the list; all, the ticked candidates (everyone ticked
+  prints as all) or a serial range; the note "(verify against a real Befaq form)" in the UI's
+  words (not printed). The link carries the ticked serials as a short bit set (BR-20); a link
+  whose range or selection cannot be read shows "bad link", never everything.
 - **`/exams/boards/print`**: the forms (one A4 portrait page each) or the list (A4 landscape),
-  the receipt's isolation and named pages like the Hifz prints; Print waits for the fonts
-  (`document.fonts.ready`) so Arabic is shaped by Noto Naskh Arabic, in its own
-  `lang="ar" dir="rtl"` elements.
+  the receipt's isolation and named pages like the Hifz prints; Print waits for the board's and
+  the institute's logos and for the fonts (`document.fonts.ready`), and decodes the images, so
+  Arabic is shaped by Noto Naskh Arabic, in its own `lang="ar" dir="rtl"` elements aligned right
+  (`text-start` there). The form's class line is the class at registration (BR-21).
 
 Bangla digits for serials, counts, dates, years and fees in bn; ASCII for the Ilhaq, markaz code
 and registration numbers. Light theme first, good at 390 px (rows, not wide tables).
