@@ -194,10 +194,14 @@ by the constraint.
   signature lines, the master prints one page per working day. **CSV** from every view.
 - **Dashboard (RT-10):** the staff dashboard that is not the principal's overview (teachers,
   accountants) gains a "আজকের ক্লাস" card in the existing card style, only when the person has
-  classes today (one small request; nothing on a day without classes, an off day or a holiday). The principal's dashboard
-  is not changed (a card there needs a layout change: proposed in the PR body).
+  classes today in the version in force (one small request; nothing while it loads, nothing on a
+  day without classes, an off day or a holiday, nothing from a version still to come or over).
+  The principal's dashboard is not changed (a card there needs a layout change: proposed in the PR
+  body).
 - **Guardian (`/children/[id]/routine`):** the child's section week, read only (the phone list),
-  linked from the child's card in its existing style.
+  linked from the child's card in its existing style (a line with today's classes, shown only when
+  the child has classes today). A child moved to another section sees that one; a child who has
+  left (not ACTIVE) has an empty week (RT-9).
 
 ## Tests
 

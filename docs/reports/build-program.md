@@ -162,7 +162,11 @@ One entry per item, added when the item is done.
   [demo-accounts.md](../demo-accounts.md); plan [plans/class-routine.md](../plans/class-routine.md).
 - **PR:** [#92](https://github.com/omerFixesBugs/jantrik-school/pull/92) (Tier B, draft):
   four new tenant tables and an enum, new routes and screens in CORE; no grant, policy, column,
-  definer or request context on an existing table, no module, money or auth.
+  definer or request context on an existing table, no module, money or auth. Review round 1: no
+  must-fix; the four should-fix and the nits applied (today's classes only from the version in
+  force, no skeleton or empty block on the dashboards, the setup deletes answer `IN_USE` with the
+  routine's counts, more guardian and staff tests, the keys and the bell's trigger told apart by
+  name and SQLSTATE, a used period's shift fixed; the cross-year limit recorded in RT-8).
 - **Waits for the owner:** decisions RT-1 to RT-24 ([decisions-pending.md](../decisions-pending.md)),
   above all one bell per version with shifts that do not run at the same hours (RT-3), one cell
   per section and period (no split groups yet, RT-5), any staff member as the teacher with a

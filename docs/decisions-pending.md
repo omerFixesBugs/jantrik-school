@@ -4824,19 +4824,32 @@ The class routine (timetable) with teacher and room conflict checks: plan
   version, so each is per version, and NULL teachers and rooms never clash. Every routine write of
   a version also takes the version's row lock first, so the API's own check (the editor's rule,
   `routineConflicts`) is exact and answers 409 `ROUTINE_CONFLICT` with every clash and the other
-  section; a writer that loses a race to the keys gets the same 409. Two admins editing two
-  sections at once: one waits for the other, and a clash is refused.
+  section; a writer that loses a race to the keys gets the same 409 (told apart by the key's
+  name: a race on the section's own slot is 409 `ROUTINE_CHANGED`, its week saved meanwhile).
+  Two admins editing two sections at once: one waits for the other, and a clash is refused.
+  **Limit (not fixed):** the keys and the check are per version, and a version belongs to one
+  academic year, so two years whose dates overlap (a session year beside a calendar year) could
+  give one teacher or room two classes at the same hour on a day both years run. Rare (most
+  institutes run one year at a time); a check across years waits for the owner.
 - **RT-9. Who sees what.** OWNER and ADMIN edit everything. ACCOUNTANT reads every week, the
   master routine and the CSV, and writes nothing. A TEACHER reads their own week and the whole week
   of a section they teach (section teacher, subject teacher, or a cell of theirs in that version);
   another section is 403 `NOT_ASSIGNED`. A GUARDIAN reads their child's current section week, read
   only, with the subjects, times, rooms and teacher names (a routine on a school's notice board
   names its teachers; the Hifz report already shows the ustad's name to guardians); another child
-  is 404.
+  is 404. A child moved to another section sees that section's week only (the current year's
+  enrolment); a child who has left (not ACTIVE) has an empty week, as no class notice reaches them
+  either (the notices' rule), not a 404: the child is still on the guardian's list.
 - **RT-10. Today on the dashboard for teachers only.** The staff dashboard that is not the
   principal's overview (teachers, accountants) gains a "আজকের ক্লাস" card in the existing card
   style when the person has classes today (one small request). The principal's dashboard is left as
-  it is: a card there would change its layout, so it is proposed in the PR instead.
+  it is: a card there would change its layout, so it is proposed in the PR instead. **Review round
+  1:** "today" means the version in force today: a version still to come or already over (shown
+  when no date is given, so the routine screens have something to open) gives no card. The card,
+  and the line on a guardian's child card, show nothing while they load and nothing without
+  classes today (no heading, no skeleton), so the existing dashboards never show a block that then
+  disappears; on a day off the child's line is not shown, and the child's week opens from the line
+  on a school day (or by its address).
 - **RT-11. Print and CSV.** A4 landscape with the institute header: a section's week (with the class
   teacher's and the head's signature lines), a teacher's week, a room's week, and the master
   routine one working day per page (sections by shift and class × periods). The CSV has one row per
@@ -4866,7 +4879,9 @@ Decided alone while building (8 Dec 2026), **for the owner to confirm**:
   today for a later one, copying the version in force (or nothing).
 - **RT-17. A period's kind is not edited in place.** The bell's save replaces a period whose kind
   changed (CLASS ↔ BREAK) when it has no cells; with cells the save is refused (409
-  `PERIOD_IN_USE`), as removing a used period is. The screen disables both for a used period.
+  `PERIOD_IN_USE`), as removing a used period is. A used period's shift is fixed the same way
+  (its cells are of that shift's sections; review round 1). The screen disables all three for a
+  used period.
 - **RT-18. Only the changed cells are re-checked.** A new cell meets every rule (a class period of
   the section's shift, a working day); a changed cell only the rules of what changed (its
   subject, teacher, room); an unchanged cell is never re-checked (RT-14). So a cell on a day that
@@ -4889,5 +4904,11 @@ Decided alone while building (8 Dec 2026), **for the owner to confirm**:
   also returns the year's sections and the active teaching staff): one request instead of three.
 - **RT-24. Not built in this item:** renaming and reordering a class room on screen (the API takes
   both; the screen adds, deactivates and deletes an unused one), editing a version's note on
-  screen (the API takes it), and usage counts on the class and subject screens: a section or
-  subject in the routine cannot be deleted (the keys answer 409 `REFERENCE_CONFLICT`).
+  screen (the API takes it). **Review round 1:** the setup deletes count the routine: a section or
+  a subject with routine cells, a shift in any version's bell, and a year with a routine version
+  are 409 `IN_USE` with the count (`routine`, `routinePeriods`, `routineVersions`), and the
+  screens disable Delete as for any other use. A version's cells and bell are kept for the record,
+  so **a shift used in a past version's bell can never be deleted**, only deactivated (a past
+  version is read only); a section or subject in a past version's cells likewise. When only the
+  routine keeps it, the screen says so ("এটি ক্লাস রুটিনে আছে (পুরনো রুটিনেও), তাই মোছা যাবে
+  না।").
