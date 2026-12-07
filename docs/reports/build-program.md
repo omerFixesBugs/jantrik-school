@@ -73,8 +73,9 @@ One entry per item, added when the item is done.
   `nur-madrasa`. Docs: [hifz.md](../hifz.md) → The register, [database.md](../database.md),
   [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md); plan
   [plans/hifz-register.md](../plans/hifz-register.md).
-- **PR:** [#87](https://github.com/omerFixesBugs/jantrik-school/pull/87) (Tier B, draft): four new tenant tables, new routes and screens in HIFZ; no grant,
-  policy, definer or request context on an existing table, no module, money or auth.
+- **PR:** [#87](https://github.com/omerFixesBugs/jantrik-school/pull/87) (Tier B, draft): four
+  new tenant tables, new routes and screens in HIFZ; no grant, policy, definer or request context
+  on an existing table, no module, money or auth.
 - **Waits for the owner:** decisions HR-1 to HR-12 ([decisions-pending.md](../decisions-pending.md)),
   above all the layouts marked "(verify against a real madrasa's register)": the tilawat span
   (HR-4), the shabina's whole paras and Saturday-to-Friday week (HR-5), the monthly print (HR-8)
