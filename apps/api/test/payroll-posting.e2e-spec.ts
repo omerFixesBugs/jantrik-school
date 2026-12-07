@@ -56,7 +56,7 @@ describe('payroll posting into the books', () => {
 
   /** An institute with PAYROLL and ACCOUNTS on, its books started 40 days ago, cash and bank in. */
   async function school(
-    modules: Parameters<typeof payrollSchool>[1]['modules'] = ['PAYROLL', 'ACCOUNTS'],
+    modules: NonNullable<Parameters<typeof payrollSchool>[1]>['modules'] = ['PAYROLL', 'ACCOUNTS'],
   ) {
     const s = await payrollSchool(h, { modules });
     const owner = payrollApi(h, s.tokens.owner);
@@ -829,8 +829,9 @@ describe('payroll posting into the books', () => {
         })
         .expect(201)
     ).body as PayrollRepaymentView;
-    // Both before the books' start: theirs (the opening balances).
-    expect(await sync(s)).toMatchObject({ posted: 0, skipped: 2, newlyHeld: 0 });
+    // Both before the books' start: theirs (the opening balances); never read.
+    expect(await sync(s)).toMatchObject({ posted: 0, newlyHeld: 0, heldCount: 0 });
+    expect(await postingRow(s, `payroll-payout:${advance.payouts[0]!.id}`)).toBeNull();
 
     // Zakat stops paying salaries; both are voided today.
     await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: false }).expect(200);
@@ -1047,15 +1048,15 @@ describe('payroll posting into the books', () => {
 
   it('books started before 4c: payroll’s payable made and mapped in one request; an account of that code already there is picked, or refused while closed', async () => {
     const { s, admin, accountant, ids } = await school();
-    // As if the chart were made before 4c: no 2002 at all.
-    await withTenant(h.prisma, s.tenantId, (tx) =>
-      tx.account.delete({ where: { id: ids.acc.SALARIES_PAYABLE! } }),
-    );
+    // As if the chart were made before 4c: no account 2002 (the default one renumbered, closed).
+    await admin
+      .patch(`/accounts/chart/${ids.acc.SALARIES_PAYABLE}`, { code: '2992', isActive: false })
+      .expect(200);
     const maps = async () =>
       ((await accountant.get('/accounts/postings/maps').expect(200)).body as PostingMapsView)
         .payroll.accounts;
     expect((await maps()).find((a) => a.kind === 'PAYROLL_PAYABLE')).toMatchObject({
-      accountId: null,
+      isDefault: true,
     });
     const make = (kind: string, expect: number, as = admin) =>
       as.post('/accounts/postings/maps/payroll-account', { kind }).expect(expect);
