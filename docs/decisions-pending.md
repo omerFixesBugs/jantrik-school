@@ -4714,7 +4714,9 @@ payroll posted into the books). Docs:
   or hyphens, kept without them, upper case); a bank transfer's or a cheque's reference is 4 to 40
   letters, digits, `/` and `-`; cash has none. One TrxID is on one live payout of its method in an
   institute (a unique index, plus a check first for a clear 409 `TRXID_USED`; no advisory lock: two
-  at once meet the index). A voided payout's TrxID may be used again.
+  at once meet the index). A voided payout's TrxID may be used again. **Superseded by PB-77**
+  (review round 2 of #82): the check now runs under the fees module's per-TrxID lock; the index
+  still settles a race that slips past it.
 - **PB-16. Pay many at once** is cash, bank or cheque only (a wallet's TrxID differs person by
   person); all or nothing; each payslip is paid what is left on it, with one reference and one day.
 - **PB-17. Who voids:** the OWNER or an ADMIN voids a payout, a repayment or an advance, with a
@@ -4896,7 +4898,8 @@ load, with a retry, rather than showing nothing.
   it as staff advances. Said on the advances screen when one is entered and in the docs. **Proposed
   for the owner, not built:** an automatic posting of it (a journal on the books' start, or each
   opening advance's "given" as a journal when it is entered), which would need the opening
-  balances to leave 1301 alone.
+  balances to leave 1301 alone. **Its set is corrected by PB-82** (review round 2 of #84), and
+  the route is now `GET /accounts/postings/opening-payroll`.
 - **PB-70. Every fund is listed for payroll** (`/payroll/setup` `funds`, each with
   `canPaySalaries` and `isActive`), so a payslip's or a person's fund always shows by its own
   name, marked "closed" or "no longer pays salaries", never as General. The run screen offers
@@ -4905,8 +4908,8 @@ load, with a retry, rather than showing nothing.
 - **PB-71. A void of money from before the books' start** (built from today's maps) follows its own
   direction: a payout's or a payslip's void is never held for a fund's restriction (money or the
   expense coming back); a repayment's void (money going out for an advance) waits (RESTRICTED)
-  while the fund does not pay salaries. (A payslip's case is the same rule; untested, as a
-  payslip's day is its approval day and cannot be before the books' start in a test.)
+  while the fund does not pay salaries. (A payslip's case is the same rule, tested since review
+  round 2 of #84 with a payslip back-dated before the books' start: PB-85.)
 - **PB-72. An advance is refused while the person's fund cannot pay salaries** (409
   `ADVANCE_FUND_CANNOT_PAY`, with the fund and why), opening ones too, rather than the giver
   picking a fund: change the person's fund first. The database checks an advance's fund when it
@@ -4918,6 +4921,45 @@ load, with a retry, rather than showing nothing.
 /accounts/postings/maps/payroll-account`): the open account of the default's code is picked if
   the books have one; a closed one is refused (409 `CODE_TAKEN`: reopen it, or pick another).
 - **PB-75. Employer lines not posted** is said on the maps' payroll section and in the docs.
+
+### 4c review round 2 (#84): decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-82. Payroll's part of the opening balances follows the posting's own rule** (the review's
+  should-fix: the figure was over the opening advances live today, so an opening advance given
+  after the books' start was counted, one voided after the start was dropped, and an advance given
+  in Jantrik before the start was missed, its later recoveries taking 1301 below zero). As
+  Jantrik recorded it at the start (an entry counts when live then: not void, or voided on or
+  after the start, a void that posts its reversal), never moved by what came after: **staff
+  advances**, every advance given before the start (an opening one, or one given in Jantrik: its
+  payout is before the start), less what was recovered before Jantrik and what Jantrik recorded
+  before the start (a recovery on a payslip issued, a repayment paid, before it); **salaries
+  payable**, each payslip issued before the start, its net less its payouts paid before it (a
+  payout is never before its approval, so a later payslip has none). Each per fund, with
+  payroll's mapped account (staff advances, salaries payable), on the opening balances screen and
+  `GET /accounts/postings/opening-payroll` (OWNER/ADMIN; renamed from `opening-advances`). Still
+  entered by hand (PB-69's proposal stands).
+- **PB-83. Opening advances the opening balances cannot settle are listed for a voucher by
+  hand:** one given on or after the start (a payment: Dr staff advances, Cr where it was paid
+  from; what was recovered before Jantrik is credited to staff advances with those months'
+  salaries, which the books also need by hand); one live at the start but voided after it
+  (counted at the start; the books then hold its amount less what was recovered before Jantrik,
+  as the voids of its recoveries post their reversals: set the opening balances again that much
+  lower while the start is not locked, or a journal crediting staff advances). A voided one given
+  after the start stays listed ("void its voucher too"). **Not built, for the owner:** posting an
+  opening advance's void after the start as a reversal by itself (it would need the opening
+  balance account, which only the opening journal uses).
+- **PB-84. "Create 2002" at the same moment as another picks the account the other made:** the
+  account is made under a savepoint; when the other request's row (another admin's "create", or
+  the chart's own add of that code) fails the insert on the code's unique index, or the chart's
+  check finds it, the savepoint is rolled back and that account is picked (409 `CODE_TAKEN` if it
+  is closed). Before, the second answered 409 `DUPLICATE`. Not the posting lock first: the
+  chart's own add never takes it.
+- **PB-85. A payslip before the books' start, in the tests:** a run's approval and its payslips'
+  issue are back-dated as the schema owner, with the guards that freeze an approved run and an
+  issued payslip off inside that one transaction (its deferred checks run first: a table with
+  pending ones is never altered). Test only; it lets the tests check PB-71's payslip direction and
+  the salaries payable at the start.
+- Also: the Bangla count on the opening balances is a plural's `#` (Bangla digits, as `waiting`).
 
 ## Plan C build (7 Dec 2026)
 

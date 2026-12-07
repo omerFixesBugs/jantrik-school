@@ -279,11 +279,14 @@ fails because of the books, and with ACCOUNTS off nothing posts (switched on, th
   refused (`FUND_RESTRICTED`, `FUND_DONATION`) and offered only marked. Turned off later (or
   linked to a donation fund later), what is still to post from that fund waits (RESTRICTED) in the
   books' banner.
-- **Opening advances** (given before Jantrik) are never given in the books (no payout), while
-  their recoveries and repayments reduce staff advances: what was outstanding on them when the
-  books started belongs in the books' opening balances, as staff advances in their fund. The
-  advances screen says so when one is entered; the opening balances screen shows the total per
-  fund.
+- **Before the books' start** (the books may start after payroll did, or before it; review
+  round 2 of #84): what payroll recorded before the start is never posted, while what follows it
+  is. Staff advances outstanding at the start (opening advances, given before Jantrik, and
+  advances given in Jantrik before the start) and salaries payable at the start (payslips issued
+  before it, less what was paid before it) belong in the books' opening balances, each in its
+  fund, as they stood at the start. The opening balances screen shows both with their accounts,
+  and lists the opening advances a voucher by hand settles (given after the books' start, or
+  voided after it). The advances screen says so when an opening advance is entered.
 - **Employer lines** (EMPLOYER components) are not posted into the books (PY4).
 - **A fund short of money** in the books: the payout waits (FUND_BALANCE_LOW) until money is
   moved in; the payout itself is recorded as usual (Jantrik never sends money).

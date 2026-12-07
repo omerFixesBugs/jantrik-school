@@ -301,16 +301,27 @@ and never fails because of one (the queueing after commit is the fees' and donat
   advance) waits (RESTRICTED) as an advance's payout would.
 - **ACCOUNTS off:** payroll works and nothing is queued or posted; switched on, the next run posts
   everything from the books' start (what is before it is skipped, BEFORE_START, as 3b).
-- **Opening advances (PB-69).** An advance or loan entered as an opening balance (given before
-  Jantrik) has no payout, so the books never debit staff advances (1301) for it, while its
-  recoveries on payslips and its repayments credit 1301. What was outstanding on it at the books'
-  start belongs in the **opening balances**, as staff advances in its fund: `GET
-/accounts/postings/opening-advances` (OWNER/ADMIN) and the opening balances screen show it per
-  fund (each live opening advance's amount, less what was recovered before Jantrik and what
-  Jantrik recorded before the books' start); the advances screen says so when one is entered. One
-  given after the books' start (they started before payroll) is a hand voucher instead (Dr 1301,
-  Cr where it was paid from). Until then 1301 may be below zero. Not automatic (an automatic way
-  is proposed in #84 for the owner to decide).
+- **Payroll's part of the opening balances (PB-69; review round 2 of #84, PB-82, PB-83).** What
+  payroll recorded before the books' start is never posted, while what follows it is: a recovery
+  or a repayment credits staff advances (1301), a payout debits salaries payable (2002). What was
+  outstanding at the start belongs in the **opening balances**, each in its fund: `GET
+/accounts/postings/opening-payroll` (OWNER/ADMIN) and the opening balances screen show it as
+  Jantrik recorded it then (an entry counts when it was live at the start: not void, or voided on
+  or after it, a void that posts its reversal; nothing after the start moves it), with payroll's
+  account for each. Until entered, 1301 or 2002 may be off; not automatic (an automatic way is
+  proposed in #84 for the owner to decide):
+  - **staff advances** (a debit): every advance given before the start, an opening one (given
+    before Jantrik, no payout) or one given in Jantrik (its payout before the start), less what was
+    recovered before Jantrik and what Jantrik recorded before the start (a recovery on a payslip
+    issued, a repayment paid, before it);
+  - **salaries payable** (a credit): each payslip issued before the start, its net less its payouts
+    paid before it (a payout is never before its approval);
+  - **a voucher by hand** for each opening advance the opening balances cannot settle (listed
+    there): one given on or after the start (a payment: Dr 1301, Cr where it was paid from; what
+    was recovered before Jantrik is credited to 1301 with those months' salaries); one live at the
+    start but voided after it (counted at the start; the books hold its amount less what was
+    recovered before Jantrik: set the opening balances again that much lower while the start is
+    not locked, or a journal crediting 1301).
 - **Only payroll's money writes queue a run (PB-73):** an approval, a payslip's void, a payout or
   its void and a repayment or its void (`isPayrollMoneyWrite`); a draft's changes never do (the
   nightly run catches anything missed).
@@ -341,7 +352,8 @@ groups/:id`, `POST|PATCH funds/:id` (4c: `paysSalaries`), `PUT opening`, `POST v
 `GET postings` (what waits, the held ones), `POST postings/sync`, `GET postings/maps`; OWNER/ADMIN
 `PUT postings/maps` (one map: a method, a fee head, the fines or a donation fund; 4c: a payroll
 component, salaries payable, staff advances or salary deductions), `POST
-postings/maps/payroll-account` and `GET postings/opening-advances` (4c, review round 1 of #84).
+postings/maps/payroll-account` (4c, review round 1 of #84) and `GET postings/opening-payroll` (4c,
+review rounds 1 and 2 of #84).
 
 ## Screens
 
@@ -350,7 +362,8 @@ postings/maps/payroll-account` and `GET postings/opening-advances` (4c, review r
 each line), `/accounts/vouchers/:id` (print with signature lines, void), `/accounts/transfer`,
 `/accounts/reports/…`, `/accounts/setup` (start, lock date, funds, chart, and in 3b the posting
 maps; 4c: payroll's maps and the "pays salaries" of a restricted fund or one holding a donation
-fund's money) and `/accounts/setup/opening` (4c: payroll's opening advances per fund). The posting banner (3b) shows above the overview and every
+fund's money) and `/accounts/setup/opening` (4c: payroll's part, staff advances and salaries payable at the
+books' start per fund, and the opening advances for a voucher by hand). The posting banner (3b) shows above the overview and every
 report while money waits or is held.
 
 ## Tests
@@ -398,5 +411,7 @@ CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of
   component fixed); `apps/api/test/payroll-posting.e2e-spec.ts` (a month approved and paid on
   known numbers: every voucher's lines and the trial balance typed in the test; once only; voids
   reversed; a repayment; which fund pays it, a short fund held then released; a missing payable
-  account held then mapped; ACCOUNTS off, then on; the queueing down);
+  account held then mapped; ACCOUNTS off, then on; the queueing down; review round 2 of #84:
+  payroll's part of the opening balances on hand-computed numbers, entered so the books agree
+  with payroll; a payslip from before the start voided after it; two "create 2002" at once);
   `apps/web/e2e/payroll.spec.ts` (CI: payroll's maps in setup at 390 px).
