@@ -222,6 +222,12 @@ numbers are the institute's own records: exported in full, as the staff profiles
 `hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and
 `hifz_settings`.
 
+**Classified with build program item 7** (7 Dec 2026, board registration): `INSTITUTE`:
+`exam_boards` (with the madrasa's Ilhaq number; the logo is a stored file), `exam_board_marhalas`,
+`board_exam_years`, `board_registration_lists` (the markaz and the board's fees, information only)
+and `board_candidates` (the form's copy of the names, the serial, the board's registration
+number).
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -520,6 +526,9 @@ owner's rule: **nothing is removed before its period ends.**
   Build program item 5 added `hifz_settings` (the guardian view, setup) as not yet listed
   (HR-11); its `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly
   shabina) are `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).
+  Build program item 7 added five the same way (BR-13): `exam_board`, `exam_board_marhala`,
+  `board_exam_year`, `board_registration_list` and `board_candidate` (board registration: setup
+  and the board's paperwork; the board's fees are information, not money, so not `MONEY_MARKS`).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

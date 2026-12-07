@@ -217,7 +217,13 @@ export default function ClassesPage() {
                           <RowActions
                             name={name}
                             active={c.isActive}
-                            inUse={c.usage.sections + c.usage.subjects + c.usage.enrolments > 0}
+                            inUse={
+                              c.usage.sections +
+                                c.usage.subjects +
+                                c.usage.enrolments +
+                                c.usage.boardMarhalas >
+                              0
+                            }
                             onEdit={() => setDialog({ kind: 'class', item: c })}
                             onToggleActive={() => toggleClass.mutate(c)}
                             onDelete={() => setDialog({ kind: 'delete-class', item: c })}

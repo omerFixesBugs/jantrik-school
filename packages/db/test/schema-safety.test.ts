@@ -126,6 +126,12 @@ describe('schema safety net', () => {
         'hifz_tilawat_records',
         'hifz_shabina_weeks',
         'hifz_settings',
+        // Build program item 7 (docs/plans/board-registration.md).
+        'exam_boards',
+        'exam_board_marhalas',
+        'board_exam_years',
+        'board_registration_lists',
+        'board_candidates',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

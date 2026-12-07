@@ -110,6 +110,11 @@ export const ROUTE_MESSAGES = {
     'setup',
   ],
   examSetup: ['exams.parts', 'exams.setup'],
+  /**
+   * Board registration (build program item 7): boards, exam years, lists and their prints; the
+   * fee screens' money field for the board's fees (information only).
+   */
+  examBoards: ['exams.boards', 'fees.common.money'],
   examDetail: [
     'exams.detail',
     'exams.parts',
