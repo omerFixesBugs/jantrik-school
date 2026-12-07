@@ -230,8 +230,9 @@ tables.
 **Classified with build program item 6** (7 Dec 2026, donors and monthly chanda): `INSTITUTE`:
 `donation_collectors`, `donor_pledges`, `donor_pledge_terms`, `donor_pledge_allocations` (which
 months a donation paid), `donation_receipt_books`, `donation_book_issues` and
-`donation_book_leaves` (each paper leaf used or cancelled, with its reason). No `WORKING` table and
-no new column on an existing table.
+`donation_book_leaves` (each paper leaf used or cancelled, with its reason, and who held the
+book); `WORKING`: `donation_chanda_requests` (what a request id did: an end, an issue or a return,
+so a retry is answered and never applied again; DC-23). No new column on an existing table.
 
 ## Delivery and storage (decision X-E)
 

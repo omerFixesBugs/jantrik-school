@@ -7,9 +7,12 @@ import {
   dateFromDb,
   dateToDb,
   donationReceiptNumber,
+  earlierDues,
+  endChangeAsksPast,
   endMonthBounds,
   firstMonthBounds,
   monthAmount,
+  monthListBounds,
   monthOfDate,
   monthRange,
   pledgeDues,
@@ -85,8 +88,9 @@ const EMPTY: MonthPaid = new Map();
  * an invoice, never posted (DC-10).
  *
  * Locks, in the order of docs/donations.md → Locks: the request id's advisory lock (2a's); a
- * donor's pledges' advisory lock (one live pledge per donor and fund); the pledge's row, written;
- * a collector's row FOR SHARE when one is given (the triggers take the same).
+ * donor's pledges' advisory lock (one live pledge per donor and fund), right after it; the fund's
+ * row FOR SHARE; the pledge's row, written; a collector's row FOR SHARE when one is given (the
+ * triggers take the same).
  */
 @Injectable()
 export class ChandaService {
@@ -150,7 +154,8 @@ export class ChandaService {
 
   /**
    * A staff member of the institute, or a named person without an account (DC-3). The same staff
-   * member, or an active collector of the same name, again is that collector (a retry is safe).
+   * member, or an active collector of the same name, again is that collector (a retry is safe); a
+   * staff member who is an inactive collector is made active again (DC-28, audited).
    */
   async createCollector(input: CreateCollectorInput): Promise<CollectorView> {
     const tx = this.db.tx;
@@ -162,7 +167,25 @@ export class ChandaService {
     const existing = await tx.donationCollector.findFirst({
       where: userId ? { userId } : { name, isActive: true },
     });
-    if (existing) return this.collectorView(existing.id);
+    if (existing) {
+      // Only a staff member's collector is found inactive (a name is looked up among active ones).
+      if (!existing.isActive && existing.userId) {
+        const staff = await tx.staffProfile.findFirst({
+          where: { userId: existing.userId },
+          select: { id: true },
+        });
+        if (!staff) throw new NotFoundException('Staff member not found');
+        await tx.donationCollector.update({ where: { id: existing.id }, data: { isActive: true } });
+        await this.audit.record({
+          entity: 'donation_collector',
+          entityId: existing.id,
+          action: 'UPDATE',
+          oldValues: { isActive: false },
+          newValues: { isActive: true },
+        });
+      }
+      return this.collectorView(existing.id);
+    }
     if (userId) {
       const staff = await tx.staffProfile.findFirst({ where: { userId }, select: { id: true } });
       if (!staff) throw new NotFoundException('Staff member not found');
@@ -414,6 +437,8 @@ export class ChandaService {
   async createPledge(input: CreatePledgeInput): Promise<PledgeDetail> {
     const tx = this.db.tx;
     await this.donations.lockRequest(input.clientRequestId);
+    // The donor's pledges, right after the request id (docs/donations.md → Locks).
+    if (input.donorId) await this.lockDonorPledges(input.donorId);
     const previous = await tx.donorPledge.findFirst({
       where: { clientRequestId: input.clientRequestId },
       select: { id: true, createdById: true },
@@ -440,10 +465,7 @@ export class ChandaService {
       if (!donor) throw new NotFoundException('Donor not found');
     }
     if (input.collectorId) await this.requireActiveCollector(input.collectorId);
-    if (input.donorId) {
-      await this.lockDonorPledges(input.donorId);
-      await this.assertNoLivePledge(input.donorId, input.fundId, current, null);
-    }
+    if (input.donorId) await this.assertNoLivePledge(input.donorId, input.fundId, current, null);
     const donorId = input.donorId ?? (await this.donations.createDonorRow(input.newDonor!)).id;
     const pledge = await tx.donorPledge.create({
       data: {
@@ -591,29 +613,86 @@ export class ChandaService {
 
   /**
    * OWNER/ADMIN: the last month it asks for (DC-8), never before a month already paid; or none
-   * (opened again). The same end again changes nothing.
+   * (opened again). An end moved later, or removed, never makes a past month ask (DC-22: 422
+   * PLEDGE_REOPEN_PAST; a new pledge starts from now) and needs an open fund. Idempotent per
+   * clientRequestId (DC-23): the request's record is kept, so a retry is answered and never applied
+   * again, and the id reused for anything else is refused. The same end again changes nothing.
    */
   async endPledge(id: string, input: EndInput): Promise<PledgeDetail> {
     const tx = this.db.tx;
     await this.donations.lockRequest(input.clientRequestId);
+    const previous = await tx.donationChandaRequest.findFirst({
+      where: { clientRequestId: input.clientRequestId },
+    });
+    if (previous) {
+      const same =
+        previous.kind === 'PLEDGE_END' &&
+        previous.pledgeId === id &&
+        (previous.lastMonth ? monthOf(previous.lastMonth) : null) === input.lastMonth &&
+        previous.createdById === this.me();
+      if (!same) throw mismatch();
+      return this.pledge(id);
+    }
+    // Locks in order: the donor's pledges, the fund FOR SHARE (a closing waits), the pledge's row.
+    const head = await tx.donorPledge.findUnique({
+      where: { id },
+      select: { donorId: true, fundId: true },
+    });
+    if (!head) throw new NotFoundException('Pledge not found');
+    await this.lockDonorPledges(head.donorId);
+    const [fund] = await tx.$queryRaw<{ active: boolean }[]>`
+      SELECT is_active AS active FROM public.donation_funds WHERE id = ${head.fundId}::uuid FOR SHARE`;
     const p = await this.payments.lockPledge(id);
     if (!p) throw new NotFoundException('Pledge not found');
     const old = p.lastMonth ? monthOf(p.lastMonth) : null;
-    if (old === input.lastMonth) return this.pledge(id);
+    if (old !== input.lastMonth) await this.moveEnd(p, old, input.lastMonth, fund?.active === true);
+    await tx.donationChandaRequest.create({
+      data: {
+        tenantId: this.context.requireTenantId(),
+        clientRequestId: input.clientRequestId,
+        kind: 'PLEDGE_END',
+        pledgeId: p.id,
+        lastMonth: input.lastMonth ? monthToDb(input.lastMonth) : null,
+        createdById: this.me(),
+      },
+    });
+    return this.pledge(id);
+  }
+
+  /** The end's change itself, under the pledge's lock. */
+  private async moveEnd(
+    p: PledgeRow,
+    old: Month | null,
+    lastMonth: Month | null,
+    fundActive: boolean,
+  ): Promise<void> {
+    const tx = this.db.tx;
     const { current } = await this.now();
     const shape = shapeOf(p);
-    if (input.lastMonth !== null) {
-      const paid = (await paidByPledge(tx, [id])).get(id) ?? EMPTY;
-      const later = [...paid.entries()]
-        .filter(([month, amount]) => amount > 0 && month > input.lastMonth!)
+    if (endChangeAsksPast(old, lastMonth, current)) {
+      throw apiError(
+        422,
+        'PLEDGE_REOPEN_PAST',
+        'This pledge ended before last month: start a new pledge from this month instead',
+        { lastMonth: old },
+      );
+    }
+    const later = old !== null && (lastMonth === null || lastMonth > old);
+    if (later && !fundActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
+    if (lastMonth !== null) {
+      const paid = (await paidByPledge(tx, [p.id])).get(p.id) ?? EMPTY;
+      const paidLater = [...paid.entries()]
+        .filter(([month, amount]) => amount > 0 && month > lastMonth)
         .map(([month]) => month)
         .sort()
         .at(-1);
-      if (later) {
-        throw apiError(409, 'PLEDGE_MONTH_PAID', 'A later month is already paid', { month: later });
+      if (paidLater) {
+        throw apiError(409, 'PLEDGE_MONTH_PAID', 'A later month is already paid', {
+          month: paidLater,
+        });
       }
       const { min } = endMonthBounds(shape, paid);
-      if (input.lastMonth < min) {
+      if (lastMonth < min) {
         throw apiError(422, 'END_MONTH', 'The last month is at most the month before the first', {
           min,
         });
@@ -621,37 +700,45 @@ export class ChandaService {
     }
     // Opened again (or ended later): still one live pledge per donor and fund.
     const nextEnded = pledgeEnded(
-      { firstMonth: p.firstMonth, lastMonth: input.lastMonth ? monthToDb(input.lastMonth) : null },
+      { firstMonth: p.firstMonth, lastMonth: lastMonth ? monthToDb(lastMonth) : null },
       current,
     );
     if (pledgeEnded(p, current) && !nextEnded) {
-      await this.lockDonorPledges(p.donorId);
-      await this.assertNoLivePledge(p.donorId, p.fundId, current, id);
+      await this.assertNoLivePledge(p.donorId, p.fundId, current, p.id);
     }
     await tx.donorPledge.update({
-      where: { id },
-      data: { lastMonth: input.lastMonth ? monthToDb(input.lastMonth) : null },
+      where: { id: p.id },
+      data: { lastMonth: lastMonth ? monthToDb(lastMonth) : null },
     });
     await this.audit.record({
       entity: 'donor_pledge',
-      entityId: id,
+      entityId: p.id,
       action: 'UPDATE',
       oldValues: { lastMonth: old },
-      newValues: { lastMonth: input.lastMonth },
+      newValues: { lastMonth },
     });
-    return this.pledge(id);
   }
 
   // ─────────────────────────── The month's list ───────────────────────────
 
   /**
    * One month's regular donors (DC-15): each pledge that asks something that month or still has
-   * earlier dues; the month's amount, paid, left, and earlier dues (as of today's payments).
+   * earlier dues; the month's amount, paid, left, and earlier dues (as of today's payments; never
+   * a month after the current one). The month is 24 months back to 12 ahead (DC-21: 422).
    */
   async monthList(q: MonthQuery): Promise<ChandaMonthList> {
     const tx = this.db.tx;
     const { today, current } = await this.now();
     const month = q.month ?? current;
+    const bounds = monthListBounds(current);
+    if (month < bounds.min || month > bounds.max) {
+      throw apiError(
+        422,
+        'CHANDA_MONTH_RANGE',
+        'A month from 24 months back to 12 months ahead',
+        bounds,
+      );
+    }
     const rows = await tx.donorPledge.findMany({
       where: {
         ...(q.collectorId ? { collectorId: q.collectorId } : {}),
@@ -673,12 +760,7 @@ export class ChandaService {
       const mine = paid.get(r.id) ?? EMPTY;
       const amount = monthAmount(shape, month);
       const monthPaid = mine.get(month) ?? 0;
-      const before = addMonths(month, -1);
-      const until = shape.lastMonth !== null && shape.lastMonth < before ? shape.lastMonth : before;
-      const earlier = pledgeMonths(shape, mine, shape.firstMonth, until).reduce(
-        (sum, l) => sum + l.remainingPaisa,
-        0,
-      );
+      const earlier = earlierDues(shape, mine, month, current);
       if (amount === 0 && earlier === 0) return;
       const view = views[i]!;
       const left = Math.max(0, amount - monthPaid);
@@ -914,8 +996,10 @@ export class ChandaService {
 
   /**
    * Recorded receipts only (DC-16): a selection (void ones show as void), or a day's live
-   * receipts, optionally of who recorded them or of a field collector (their pledges' chanda, and
-   * the leaves of a book they held that day). At most BATCH_MAX_RECEIPTS, in receipt order.
+   * receipts, optionally of who recorded them or of a field collector (DC-25): a donation written
+   * on a leaf is the collector's who held the book when it was recorded; any other chanda, the
+   * collector's of its pledge then (both recorded with it, never moved by a later change). At
+   * most BATCH_MAX_RECEIPTS, in receipt order; `total` says how many matched.
    */
   async batch(q: BatchQuery): Promise<ReceiptBatch> {
     if (q.ids) {
@@ -932,21 +1016,10 @@ export class ChandaService {
       ...(q.collectorId
         ? {
             OR: [
-              { allocations: { some: { pledge: { collectorId: q.collectorId } } } },
+              { paperLeaf: { is: { collectorId: q.collectorId } } },
               {
-                paperLeaf: {
-                  is: {
-                    book: {
-                      issues: {
-                        some: {
-                          collectorId: q.collectorId,
-                          issuedOn: { lte: day },
-                          OR: [{ returnedOn: null }, { returnedOn: { gte: day } }],
-                        },
-                      },
-                    },
-                  },
-                },
+                paperLeaf: { is: null },
+                allocations: { some: { collectorId: q.collectorId } },
               },
             ],
           }

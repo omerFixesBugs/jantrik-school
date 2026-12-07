@@ -6,7 +6,7 @@ import { ArrowLeftIcon, PrinterIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import {
   BookStatePill,
@@ -32,10 +32,11 @@ import { PageGate } from '@/components/page-gate';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
-import { ApiError } from '@/lib/api/errors';
+import { ApiError, NetworkError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { parseLeafNo } from '@/lib/chanda';
 import { pick } from '@/lib/fees';
+import { randomId } from '@/lib/uuid';
 
 export default function ReceiptBookPage() {
   return (
@@ -255,15 +256,30 @@ function IssueReturn({ book: b }: { book: ReceiptBookDetail }) {
   const [collectorId, setCollectorId] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  // A request id per issue and per return (DC-23): kept for a retry after a network error, so a
+  // late retry is answered and never applied again.
+  const issueRequest = useRef<string | null>(null);
+  const returnRequest = useRef<string | null>(null);
   const key = donationKeys.book(session?.tenant?.id, b.id);
-  const post = async (path: string, json: Record<string, unknown>, done: string) => {
+  const post = async (
+    request: { current: string | null },
+    path: string,
+    json: Record<string, unknown>,
+    done: string,
+  ) => {
+    request.current ??= randomId();
     setBusy(true);
     try {
-      const next = await client.api<ReceiptBookDetail>(path, { method: 'POST', json });
+      const next = await client.api<ReceiptBookDetail>(path, {
+        method: 'POST',
+        json: { ...json, clientRequestId: request.current },
+      });
+      request.current = null;
       queryClient.setQueryData(key, next);
       toast.success(done);
       setNote('');
     } catch (err) {
+      if (!(err instanceof NetworkError)) request.current = null;
       toast.error(describe(err));
     } finally {
       setBusy(false);
@@ -287,7 +303,9 @@ function IssueReturn({ book: b }: { book: ReceiptBookDetail }) {
             variant="outline"
             className="self-start"
             disabled={busy}
-            onClick={() => void post(`/donations/books/${b.id}/return`, { note }, t('returned'))}
+            onClick={() =>
+              void post(returnRequest, `/donations/books/${b.id}/return`, { note }, t('returned'))
+            }
             data-testid="book-return"
           >
             {t('return')}
@@ -299,7 +317,10 @@ function IssueReturn({ book: b }: { book: ReceiptBookDetail }) {
             id="book-issue-collector"
             label={t('collector')}
             value={collectorId}
-            onChange={setCollectorId}
+            onChange={(v) => {
+              setCollectorId(v);
+              issueRequest.current = null;
+            }}
             placeholder={t('chooseCollector')}
             options={(collectors.data ?? [])
               .filter((c) => c.isActive)
@@ -310,7 +331,12 @@ function IssueReturn({ book: b }: { book: ReceiptBookDetail }) {
             type="button"
             disabled={busy || !collectorId}
             onClick={() =>
-              void post(`/donations/books/${b.id}/issue`, { collectorId }, t('issued'))
+              void post(
+                issueRequest,
+                `/donations/books/${b.id}/issue`,
+                { collectorId },
+                t('issued'),
+              )
             }
             data-testid="book-issue"
           >

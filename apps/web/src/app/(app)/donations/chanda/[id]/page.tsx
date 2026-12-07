@@ -5,6 +5,7 @@ import {
   DONATION_METHODS,
   DONATION_METHODS_WITH_TRX,
   addMonths,
+  endChangeAsksPast,
   formatCount,
   formatDate,
   formatMonth,
@@ -222,9 +223,11 @@ function Collect({ pledge: p }: { pledge: PledgeDetail }) {
 
   const startMonths = chandaStartMonths(p);
   const preview = amount && amount > 0 ? previewChanda(p, amount, from || null) : null;
-  const usableBooks = (books.data ?? []).filter(
-    (b) => b.state === 'ISSUED' && (!b.fund || b.fund.id === p.fund.id),
-  );
+  // A book now with a collector, or returned (DC-13: a leaf written before the return is still
+  // recorded); the returned ones marked, after the others.
+  const usableBooks = (books.data ?? [])
+    .filter((b) => b.state !== 'IN_STOCK' && (!b.fund || b.fund.id === p.fund.id))
+    .sort((a, b) => Number(a.state !== 'ISSUED') - Number(b.state !== 'ISSUED'));
   const needsRef = DONATION_METHODS_WITH_TRX.includes(method);
   const changed = () => {
     requestId.current = null;
@@ -416,7 +419,7 @@ function Collect({ pledge: p }: { pledge: PledgeDetail }) {
                 placeholder={t('chooseBook')}
                 options={usableBooks.map((b) => ({
                   value: b.id,
-                  label: t('bookOption', {
+                  label: t(b.state === 'ISSUED' ? 'bookOption' : 'bookReturnedOption', {
                     book: b.bookNo,
                     first: String(b.firstLeaf),
                     last: String(b.lastLeaf),
@@ -581,7 +584,12 @@ function Manage({ pledge: p }: { pledge: PledgeDetail }) {
   const [busy, setBusy] = useState<string | null>(null);
   const termRequest = useRef<string | null>(null);
   const endRequest = useRef<string | null>(null);
-  const endMonths = monthRange(p.endMin, addMonths(p.currentMonth, 24));
+  const reopenRequest = useRef<string | null>(null);
+  // DC-22: an end is never moved later, nor removed, when a past month would ask again.
+  const endMonths = monthRange(p.endMin, addMonths(p.currentMonth, 24)).filter(
+    (m) => !endChangeAsksPast(p.lastMonth, m, p.currentMonth),
+  );
+  const reopenPast = endChangeAsksPast(p.lastMonth, null, p.currentMonth);
   const taka = (paisa: number) => formatTaka(paisa, locale);
 
   const send = async (
@@ -725,7 +733,7 @@ function Manage({ pledge: p }: { pledge: PledgeDetail }) {
           >
             {t('end')}
           </Button>
-          {p.lastMonth && (
+          {p.lastMonth && !reopenPast && (
             <Button
               type="button"
               variant="ghost"
@@ -733,7 +741,7 @@ function Manage({ pledge: p }: { pledge: PledgeDetail }) {
               onClick={() =>
                 void send(
                   'reopen',
-                  endRequest,
+                  reopenRequest,
                   `/donations/pledges/${p.id}/end`,
                   'POST',
                   { lastMonth: null },
@@ -745,6 +753,14 @@ function Manage({ pledge: p }: { pledge: PledgeDetail }) {
             </Button>
           )}
         </div>
+        {p.lastMonth && reopenPast && (
+          <p className="text-muted-foreground text-sm" data-testid="pledge-reopen-past">
+            {t('reopenPast', { month: formatMonth(p.lastMonth, locale) })}{' '}
+            <Link href="/donations/chanda/new" className="text-primary underline">
+              {t('newPledgeInstead')}
+            </Link>
+          </p>
+        )}
       </div>
 
       <div className="grid gap-(--gap) rounded-md border p-3 sm:grid-cols-2">

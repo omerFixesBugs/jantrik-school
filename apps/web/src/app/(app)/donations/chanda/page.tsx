@@ -2,6 +2,8 @@
 
 import { useQuery } from '@tanstack/react-query';
 import {
+  MONTH_LIST_AHEAD,
+  MONTH_LIST_PAST,
   formatCount,
   formatMonth,
   formatTaka,
@@ -118,7 +120,8 @@ function Chanda() {
             label={t('month')}
             value={shownMonth}
             onChange={setMonth}
-            months={monthsAround(today.month, 24, 12)}
+            // DC-21: the API answers 24 months back to 12 ahead.
+            months={monthsAround(today.month, MONTH_LIST_PAST, MONTH_LIST_AHEAD)}
           />
         )}
         <SelectField

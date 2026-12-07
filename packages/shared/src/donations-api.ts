@@ -224,7 +224,7 @@ export const createDonationSchema = z
      */
     chandaFrom: z
       .string()
-      .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'A month is YYYY-MM')
+      .regex(/^20\d{2}-(0[1-9]|1[0-2])$/, 'A month is YYYY-MM, 2000 to 2099')
       .nullable()
       .optional(),
     /** Written on a paper receipt book's leaf (build program item 6). */

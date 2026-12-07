@@ -36,7 +36,9 @@ const visible = { message: 'A name needs a letter or a digit' };
 const uuidSchema = z.uuid().transform((v) => v.toLowerCase());
 const amountSchema = z.number().int().min(1).max(MAX_DONATION_PAISA);
 /** A calendar month, `YYYY-MM`. */
-export const chandaMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'A month is YYYY-MM');
+export const chandaMonthSchema = z
+  .string()
+  .regex(/^20\d{2}-(0[1-9]|1[0-2])$/, 'A month is YYYY-MM, 2000 to 2099');
 const nameSchema = (max: number) =>
   z
     .string()
@@ -229,7 +231,10 @@ export interface PledgeDetail extends PledgeView {
 
 // ─────────────────────────── The month's list ───────────────────────────
 
-/** GET /donations/chanda/month: one month's regular donors (optionally a collector or fund). */
+/**
+ * GET /donations/chanda/month: one month's regular donors (optionally a collector or fund); the
+ * month 24 back to 12 ahead of the current one (DC-21: 422 CHANDA_MONTH_RANGE otherwise).
+ */
 export const chandaMonthQuerySchema = z.object({
   month: chandaMonthSchema.optional(),
   collectorId: uuidSchema.optional(),
@@ -322,10 +327,13 @@ export const receiptBookSchema = z
   });
 export type ReceiptBookInput = z.input<typeof receiptBookSchema>;
 
-/** POST /donations/books/:id/issue (OWNER/ADMIN). */
-export const bookIssueSchema = z.object({ collectorId: uuidSchema });
-/** POST /donations/books/:id/return (OWNER/ADMIN). */
-export const bookReturnSchema = z.object({ note: optionalText(300) });
+/** POST /donations/books/:id/issue (OWNER/ADMIN): idempotent per clientRequestId (DC-23). */
+export const bookIssueSchema = z.object({ collectorId: uuidSchema, clientRequestId: uuidSchema });
+/** POST /donations/books/:id/return (OWNER/ADMIN): idempotent per clientRequestId (DC-23). */
+export const bookReturnSchema = z.object({
+  note: optionalText(300),
+  clientRequestId: uuidSchema,
+});
 /** POST /donations/books/:id/leaves (OWNER/ADMIN): a spoiled or cancelled leaf (DC-14). */
 export const leafCancelSchema = z.object({ leafNo: leafNoSchema, reason: reasonSchema });
 export const booksQuerySchema = z.object({

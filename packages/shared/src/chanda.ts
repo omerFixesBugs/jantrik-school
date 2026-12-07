@@ -23,6 +23,9 @@ export const REPORT_MAX_MONTHS = 12;
 export const BOOK_MAX_LEAVES = 1_000;
 /** Receipts printed together at most (DC-16). */
 export const BATCH_MAX_RECEIPTS = 200;
+/** The month's list: at most this many months back, and ahead (DC-21). */
+export const MONTH_LIST_PAST = 24;
+export const MONTH_LIST_AHEAD = 12;
 
 /** One version of a pledge from a month on: an amount, or paused (`null`). */
 export interface PledgeTermInput {
@@ -72,6 +75,11 @@ export const reportRangeMonths = (from: Month, to: Month): number => monthsBetwe
  */
 export const defaultFirstMonth = (today: IsoDate): Month => monthOfDate(today);
 
+/** The months the month's list may show (DC-21): 24 back to 12 ahead of the current month. */
+export function monthListBounds(current: Month): { min: Month; max: Month } {
+  return { min: addMonths(current, -MONTH_LIST_PAST), max: addMonths(current, MONTH_LIST_AHEAD) };
+}
+
 /** A pledge's first month: at most 12 months before or after the current month (DC-6). */
 export function firstMonthBounds(current: Month): { min: Month; max: Month } {
   return {
@@ -89,6 +97,20 @@ export function termMonthBounds(
   current: Month,
 ): { min: Month; max: Month | null } {
   return { min: p.firstMonth > current ? p.firstMonth : current, max: p.lastMonth };
+}
+
+/**
+ * Whether moving an end (DC-22) would make a past month ask again: an end moves later, or is
+ * removed (opened again), only while the old last month is the month before the current one or
+ * later. A pledge that ended earlier is not opened again: a new pledge starts from now.
+ */
+export function endChangeAsksPast(
+  oldLast: Month | null,
+  nextLast: Month | null,
+  current: Month,
+): boolean {
+  const later = oldLast !== null && (nextLast === null || nextLast > oldLast);
+  return later && oldLast < addMonths(current, -1);
 }
 
 /**
@@ -164,32 +186,74 @@ export function pledgeMonths(
   });
 }
 
-export interface PledgeDues {
-  /** What the months up to the current one asked. */
+/** What a run of months asked, what was paid towards them, and what they still ask. */
+export interface MonthsDues {
+  /** What the months asked. */
   askedPaisa: number;
   /** What was paid towards those months. */
   paidPaisa: number;
   /** What they still ask: a reminder, never an invoice (DC-10). Never below 0. */
   duesPaisa: number;
+  /** Months with something left. */
+  monthsBehind: number;
+}
+
+export interface PledgeDues extends MonthsDues {
   /** Paid for months after the current one (an advance), shown apart. */
   aheadPaisa: number;
-  /** Months up to the current one with something left. */
-  monthsBehind: number;
+}
+
+/**
+ * The months `from`…`to` (both included) as one sum (DC-21): arithmetic per version (a version's
+ * amount times its months), then each paid month, so a long run of months costs no more than a
+ * short one. The same figures as adding pledgeMonths' lines.
+ */
+export function duesBetween(p: PledgeShape, paid: MonthPaid, from: Month, to: Month): MonthsDues {
+  const a = from < p.firstMonth ? p.firstMonth : from;
+  const b = p.lastMonth !== null && p.lastMonth < to ? p.lastMonth : to;
+  let askedPaisa = 0;
+  let asking = 0;
+  const starts = [...new Set(p.terms.map((t) => t.fromMonth))].sort();
+  starts.forEach((start, i) => {
+    const next = starts[i + 1];
+    const lo = start > a ? start : a;
+    const end = next === undefined ? b : addMonths(next, -1);
+    const hi = end < b ? end : b;
+    const months = monthsBetween(lo, hi) + 1;
+    const amount = termFor(p, start)?.amountPaisa ?? 0;
+    if (months <= 0 || amount <= 0) return;
+    askedPaisa += amount * months;
+    asking += months;
+  });
+  let paidPaisa = 0;
+  let covered = 0;
+  let settled = 0;
+  for (const [month, amount] of paid) {
+    if (month < from || month > to) continue;
+    paidPaisa += amount;
+    const ask = monthAmount(p, month);
+    if (ask <= 0) continue;
+    covered += Math.min(amount, ask);
+    if (amount >= ask) settled += 1;
+  }
+  return { askedPaisa, paidPaisa, duesPaisa: askedPaisa - covered, monthsBehind: asking - settled };
 }
 
 /** A pledge's dues as of a month (DC-10). */
 export function pledgeDues(p: PledgeShape, paid: MonthPaid, current: Month): PledgeDues {
   const until = p.lastMonth !== null && p.lastMonth < current ? p.lastMonth : current;
-  const lines = pledgeMonths(p, paid, p.firstMonth, until);
   let aheadPaisa = 0;
   for (const [month, amount] of paid) if (month > current) aheadPaisa += amount;
-  return {
-    askedPaisa: lines.reduce((s, l) => s + l.amountPaisa, 0),
-    paidPaisa: lines.reduce((s, l) => s + l.paidPaisa, 0),
-    duesPaisa: lines.reduce((s, l) => s + l.remainingPaisa, 0),
-    aheadPaisa,
-    monthsBehind: lines.filter((l) => l.remainingPaisa > 0).length,
-  };
+  return { ...duesBetween(p, paid, p.firstMonth, until), aheadPaisa };
+}
+
+/**
+ * The month's list's "earlier dues" for `month` (DC-15, DC-21): what the months before it still
+ * ask, never counting a month after the current one (not due yet).
+ */
+export function earlierDues(p: PledgeShape, paid: MonthPaid, month: Month, current: Month): number {
+  const before = addMonths(month, -1);
+  return duesBetween(p, paid, p.firstMonth, before < current ? before : current).duesPaisa;
 }
 
 /** The last month a payment may reach: the pledge's end, at most ADVANCE_MONTHS ahead. */
@@ -251,6 +315,14 @@ export function pledgeStatus(p: PledgeShape, current: Month): PledgeStatus {
 // ─────────────────────────── Receipt books ───────────────────────────
 
 const BOOK_NO = /^[A-Z0-9][A-Z0-9-]{0,19}$/;
+
+/**
+ * A book's series (DC-26): its number without the trailing number and hyphens (A-1, A-2 → A;
+ * 2026-B-03 → 2026-B; a number of digits only has none). Books of one series never share a leaf
+ * number (the SQL `donation_book_series` is the same rule).
+ */
+export const bookSeries = (bookNo: string): string =>
+  bookNo.replace(/[0-9]+$/, '').replace(/-+$/, '');
 
 /** A book number as typed → ASCII capitals, digits and hyphens (Bangla digits accepted), or null. */
 export function normalizeBookNo(input: string): string | null {

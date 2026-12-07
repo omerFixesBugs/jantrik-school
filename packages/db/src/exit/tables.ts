@@ -405,6 +405,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   donation_receipt_books: institute,
   donation_book_issues: institute,
   donation_book_leaves: institute,
+  // What a request id did (an end, an issue, a return), so a retry is answered, not applied again
+  // (DC-23): working rows.
+  donation_chanda_requests: working,
   // Boarding and food: rooms, seats, meal plans, members and absences, the institute's records.
   boarding_rooms: institute,
   boarding_allotments: institute,

@@ -177,14 +177,15 @@ them; nothing else writes these tables):
 
 Regular donors (মাসিক চাঁদা): a **pledge** per donor and fund, an amount a month from a first
 month, optionally a last month and a collector (build plan: [plans/donor-chanda.md](plans/donor-chanda.md),
-decisions DC-1 to DC-20 in [decisions-pending.md](decisions-pending.md) → "Build program item 6").
+decisions DC-1 to DC-28 in [decisions-pending.md](decisions-pending.md) → "Build program item 6").
 Rules shared by the API, the web app and the tests: [`chanda.ts`](../packages/shared/src/chanda.ts);
 shapes: [`chanda-api.ts`](../packages/shared/src/chanda-api.ts). Same module, no new role: OWNER
 and ADMIN add collectors and pledges and change them; an ACCOUNTANT collects chanda and sees and
 prints the lists and the report (DC-1).
 
 - **Collectors** (`/donations/collectors`): a staff member, or a named person without an account
-  (DC-3). Never deleted; made inactive once their books are back (409 `COLLECTOR_HOLDS_BOOK`).
+  (DC-3). Never deleted; made inactive once their books are back (409 `COLLECTOR_HOLDS_BOOK`); a
+  staff member added again while inactive is active again (DC-28).
 - **A pledge** (`POST /donations/pledges`, an existing donor or a new one): one live pledge per
   donor and fund (409 `PLEDGE_EXISTS`); the first month within a year of the current one, the month
   it is made by default (DC-5, DC-6). Its donor, fund and first month never change.
@@ -192,7 +193,9 @@ prints the lists and the report (DC-1).
   a resume, from the current month at the earliest; each is a new version (1, 2, …) and past months
   keep their amount. A paused month asks nothing. **An end** (`POST …/end`, DC-8) names the last
   month (never before a month already paid; at most the month before the first: a mistake), or
-  `null` to open it again.
+  `null` to open it again. An end moved later, or removed, never makes a past month ask: only
+  while the old last month is last month or later (DC-22, else 422 `PLEDGE_REOPEN_PAST`: a new
+  pledge starts from now), and only in an open fund. An end keeps its request id's record (DC-23).
 - **What a month asks** is one SQL definition, `donor_pledge_month_amount(pledge, month)`: the
   latest version whose `from_month` is not after the month; 0 when paused, before the first month
   or after the last. `chanda.ts` mirrors it for the screens.
@@ -210,10 +213,16 @@ prints the lists and the report (DC-1).
 - **The month's list** (`GET /donations/chanda/month?month&collectorId&fundId`, and `/csv`,
   DC-15): each pledge that asks something that month or still has earlier dues, with the month's
   amount, paid, earlier dues and what to collect; A4 with the institute's name, a blank
-  "collected" column and signature lines; CSV in bn or en.
+  "collected" column and signature lines; CSV in bn or en. The month is 24 back to 12 ahead of the
+  current one (422 `CHANDA_MONTH_RANGE`, DC-21); earlier dues never count a month after the
+  current one, and are summed per version, never month by month.
 - **Receipts printed together** (`GET /donations/receipts/batch`, DC-16): recorded receipts only,
   chosen ones by id or a day's (optionally of who recorded them, or of a field collector), at most
-  200, in receipt order; the web page prints them on A5 (one a sheet) or 80 mm (one after another).
+  200, in receipt order (`total` says how many matched); the web page prints them on A5 (one a
+  sheet) or 80 mm (one after another). A field collector's receipts (DC-25): those written on a
+  leaf the database recorded as theirs (they held the book, or were its last holder, when the leaf
+  was recorded), and any other chanda recorded with them as the pledge's collector; a later
+  change of collector or a book issued again never moves a receipt.
 - **The donor-wise report** (`GET /donations/reports/donors?from&to&donorId&fundId`, and `/csv`,
   DC-17): at most 12 months; per donor and fund, live donations by the month received, and for a
   pledge what its months in the period (up to the current month) asked, what was paid and the
@@ -229,7 +238,13 @@ allocations of two pledges or not adding up to its amount (deferred, `DONATION_C
 version out of sequence, before the first month or after the last, or leaving a month overpaid
 (`DONATION_PLEDGE_MONTH_PAID`); a pledge without its first version at commit; a last month before a
 paid month; any change of a pledge's donor, fund, first month or creator, of a version, or of an
-allocation; a new pledge into a closed fund; an inactive collector given a pledge or a book.
+allocation; a new pledge into a closed fund; an inactive collector given a pledge or a book; a
+month more than 12 months after the donation's month (`DONATION_CHANDA_AHEAD`, DC-24). The
+database also records each month's collector (the pledge's, whatever is sent: DC-25). Rules that
+need the institute's current month are the API's alone (DC-24): a change never from a past month
+(DC-7), a first month within a year (DC-6), the re-open rule (DC-22), the month's list bounds
+(DC-21) and a fund never closed while a pledge of it has not ended (409 `FUND_HAS_PLEDGES`,
+DC-27).
 
 ## Paper receipt books (build program item 6)
 
@@ -240,10 +255,14 @@ madrasa's receipt book)**.
 
 - **A book** (`POST /donations/books`, managers): its number (A–Z, digits, hyphens; Bangla digits
   accepted), its leaves, optionally a fund (then only that fund's donations). Range and fund never
-  change; the number is unique in the institute (409 `BOOK_NO_TAKEN`).
+  change; the number is unique in the institute (409 `BOOK_NO_TAKEN`). Books of one series (the
+  number without its trailing number and hyphens: A-1 and A-2 are series A) never share a leaf
+  number (409 `BOOK_OVERLAP`, DC-26).
 - **Issued and returned** (`POST …/:id/issue`, `…/return`, managers, DC-13): with one active
   collector at a time (409 `BOOK_ISSUED`), returned once, issued again afterwards; every issue
-  stays in its history.
+  stays in its history. Each names a request id whose record is kept (DC-23): a late retry is
+  answered and never applied again. The web's leaf picker offers returned books too, marked, for a
+  leaf written before the return (DC-13).
 - **A leaf is recorded once** (DC-14): used by one donation (`paperLeaf` on the donation, after the
   book was issued at least once; the leaf in range, `LEAF_RANGE`; of the book's fund, `BOOK_FUND`;
   its own date today or within a year, information only, `LEAF_DATE`), or cancelled by a manager
@@ -255,8 +274,12 @@ madrasa's receipt book)**.
 
 The database refuses the same itself: the unique `(tenant_id, book_id, leaf_no)`, a leaf out of
 range (`DONATION_LEAF_RANGE`), of a book never issued (`DONATION_BOOK_NOT_ISSUED`), of another
-fund (`DONATION_BOOK_FUND`), of a void donation or outside its transaction, any change of a leaf,
-a second open issue, an issue reopened (`DONATION_BOOK_RETURNED`) or before the last return.
+fund (`DONATION_BOOK_FUND`), of a void donation or outside its transaction, a paper date after the
+donation's day or more than 365 days before it (`DONATION_LEAF_DATE`, DC-24), any change of a
+leaf, a second open issue, an issue reopened (`DONATION_BOOK_RETURNED`) or before the last return,
+a book overlapping another of its series (`DONATION_BOOK_OVERLAP`). It records each leaf's
+collector (DC-25), and each end's, issue's and return's request (`donation_chanda_requests`,
+checked against the state it left).
 
 ## Locks (always in this order)
 
@@ -272,16 +295,19 @@ a second open issue, an issue reopened (`DONATION_BOOK_RETURNED`) or before the 
    edit, and the triggers write the fund they check the same way; a donation takes its fund
    **FOR SHARE** only (it never lowers a balance), so donations do not wait on each other;
 4. **a pledge's row, written** (`updated_at = updated_at`): a chanda donation, an amount change or
-   pause, an end (item 6); the allocation and version triggers write it the same way, so two
-   payments of one pledge, or a payment and a change, wait for each other;
+   pause, an end (item 6); the allocation, version and request triggers write it the same way, so
+   two payments of one pledge, or a payment and a change or an end, wait for each other;
 5. **a receipt book's row, written**: a leaf used (a donation from a paper leaf) or cancelled, an
-   issue, a return (item 6); the leaf and issue triggers write it the same way;
+   issue, a return (item 6); the leaf, issue and request triggers write it the same way;
 6. the receipt counter row (through the upsert), for a donation only.
 
 Item 6's other advisory locks, taken right after the request id's: `donations-collector:<tenant>`
-(adding a collector), `donations-pledges:<tenant>:<donorId>` (a pledge made or opened again: one
-live pledge per donor and fund) and `donations-book:<tenant>:<bookNo>` (adding a book). A void
-takes no pledge or book lock: it only lowers what a month holds.
+(adding a collector), `donations-pledges:<tenant>:<donorId>` (a pledge made with an existing
+donor, and every end or re-open: one live pledge per donor and fund) and
+`donations-book-series:<tenant>:<series>` (adding a book; `donations-book:<tenant>:<bookNo>` for a
+number of digits only; the book trigger takes the series lock too). A pledge made, ended or opened
+again then takes its fund's row FOR SHARE (step 3), so a fund's closing waits for it or is seen by
+it (DC-27). A void takes no pledge or book lock: it only lowers what a month holds.
 
 ## Reports
 

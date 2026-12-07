@@ -1,6 +1,6 @@
 'use client';
 
-import { formatMonth, formatTaka, type DonationFundRef } from '@jantrik/shared';
+import { formatCount, formatMonth, formatTaka, type DonationFundRef } from '@jantrik/shared';
 import { LockIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -64,6 +64,12 @@ interface ErrorBody {
   reason?: string | null;
   firstLeaf?: number;
   lastLeaf?: number;
+  /** FUND_HAS_PLEDGES: how many live pledges (DC-27). */
+  pledges?: number;
+  /** BOOK_OVERLAP: the other book of the series (DC-26). */
+  bookNo?: string;
+  /** PLEDGE_REOPEN_PAST: the month it ended with (DC-22). */
+  lastMonth?: string | null;
 }
 
 /** An API error in words: the donation codes first, then the usual messages. */
@@ -89,6 +95,9 @@ export function useDonationError() {
           reason: body?.reason ?? '',
           first: body?.firstLeaf === undefined ? '' : String(body.firstLeaf),
           last: body?.lastLeaf === undefined ? '' : String(body.lastLeaf),
+          count: formatCount(body?.pledges ?? 0, locale),
+          book: body?.bookNo ?? '',
+          lastMonth: month(body?.lastMonth),
         });
       }
       return describe(error);

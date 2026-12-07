@@ -737,6 +737,7 @@ model User {
   donationBookIssuesIssued    DonationBookIssue[]   @relation("DonationBookIssueIssuedBy")
   donationBookIssuesReturned  DonationBookIssue[]   @relation("DonationBookIssueReturnedBy")
   donationBookLeavesRecorded  DonationBookLeaf[]    @relation("DonationBookLeafRecordedBy")
+  donationChandaRequests      DonationChandaRequest[] @relation("DonationChandaRequestCreatedBy")
 
   // Madrasa pack 2b (docs/boarding.md).
   boardingRoomsCreated      BoardingRoom[]      @relation("BoardingRoomCreatedBy")
@@ -931,6 +932,7 @@ model Tenant {
   donationReceiptBooks    DonationReceiptBook[]
   donationBookIssues      DonationBookIssue[]
   donationBookLeaves      DonationBookLeaf[]
+  donationChandaRequests  DonationChandaRequest[]
 
   // Madrasa pack 2b (docs/boarding.md).
   boardingRooms      BoardingRoom[]
@@ -5223,6 +5225,15 @@ enum DonationLeafStatus {
   @@map("donation_leaf_status")
 }
 
+/// What a request id did (DC-23): an end or a re-open of a pledge, a book issued or returned.
+enum DonationChandaRequestKind {
+  PLEDGE_END
+  BOOK_ISSUE
+  BOOK_RETURN
+
+  @@map("donation_chanda_request_kind")
+}
+
 /// Who collects chanda in the field (DC-3): a staff member of the institute, or a named person
 /// without an account. Not a role. Never deleted: deactivated.
 model DonationCollector {
@@ -5242,6 +5253,9 @@ model DonationCollector {
   createdBy    User                @relation("DonationCollectorCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   pledges      DonorPledge[]
   bookIssues   DonationBookIssue[]
+  allocations  DonorPledgeAllocation[]
+  leaves       DonationBookLeaf[]
+  requests     DonationChandaRequest[]
 
   @@unique([tenantId, id])
   /// A staff member is one collector.
@@ -5276,6 +5290,7 @@ model DonorPledge {
   createdBy   User                    @relation("DonorPledgeCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   terms       DonorPledgeTerm[]
   allocations DonorPledgeAllocation[]
+  requests    DonationChandaRequest[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, clientRequestId])
@@ -5320,16 +5335,20 @@ model DonorPledgeAllocation {
   /// The 1st of the month it pays.
   month       DateTime @db.Date
   amountPaisa Int      @map("amount_paisa")
+  /// The pledge's collector when the donation was recorded (set by the database, DC-25).
+  collectorId String?  @map("collector_id") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  donation Donation    @relation(fields: [tenantId, donationId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  pledge   DonorPledge @relation(fields: [tenantId, pledgeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  donation  Donation           @relation(fields: [tenantId, donationId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  pledge    DonorPledge        @relation(fields: [tenantId, pledgeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  collector DonationCollector? @relation(fields: [tenantId, collectorId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, donationId, month])
   @@index([tenantId, pledgeId, month])
+  @@index([tenantId, collectorId])
   @@map("donor_pledge_allocations")
 }
 
@@ -5354,6 +5373,7 @@ model DonationReceiptBook {
   createdBy User                @relation("DonationReceiptBookCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   issues    DonationBookIssue[]
   leaves    DonationBookLeaf[]
+  requests  DonationChandaRequest[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, bookNo])
@@ -5402,6 +5422,8 @@ model DonationBookLeaf {
   reason       String?
   /// The leaf's own date, for information only (DC-4).
   paperDate    DateTime?          @map("paper_date") @db.Date
+  /// Who held the book (its last issue) when the leaf was recorded (set by the database, DC-25).
+  collectorId  String?            @map("collector_id") @db.Uuid
   recordedById String             @map("recorded_by_id") @db.Uuid
   createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -5409,6 +5431,7 @@ model DonationBookLeaf {
   tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   book       DonationReceiptBook @relation(fields: [tenantId, bookId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   donation   Donation?           @relation(fields: [tenantId, donationId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  collector  DonationCollector?  @relation(fields: [tenantId, collectorId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   recordedBy User                @relation("DonationBookLeafRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
@@ -5416,7 +5439,40 @@ model DonationBookLeaf {
   @@unique([tenantId, bookId, leafNo])
   /// A donation is written on one leaf at most.
   @@unique([tenantId, donationId])
+  @@index([tenantId, collectorId])
   @@map("donation_book_leaves")
+}
+
+/// A request id's record (DC-23): what an end or re-open of a pledge, or a book's issue or return,
+/// did, so a retry gets the same answer and is never applied again, and a reused id with other
+/// details is refused. Insert-only; written under the pledge's or book's lock, after the change.
+model DonationChandaRequest {
+  id              String                    @id @default(uuid(7)) @db.Uuid
+  tenantId        String                    @map("tenant_id") @db.Uuid
+  clientRequestId String                    @map("client_request_id") @db.Uuid
+  kind            DonationChandaRequestKind
+  pledgeId        String?                   @map("pledge_id") @db.Uuid
+  /// PLEDGE_END: the last month the pledge was left with (null: open-ended).
+  lastMonth       DateTime?                 @map("last_month") @db.Date
+  bookId          String?                   @map("book_id") @db.Uuid
+  /// BOOK_ISSUE: the collector it went to.
+  collectorId     String?                   @map("collector_id") @db.Uuid
+  createdById     String                    @map("created_by_id") @db.Uuid
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  pledge    DonorPledge?         @relation(fields: [tenantId, pledgeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  book      DonationReceiptBook? @relation(fields: [tenantId, bookId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  collector DonationCollector?   @relation(fields: [tenantId, collectorId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User                 @relation("DonationChandaRequestCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
+  @@index([tenantId, pledgeId])
+  @@index([tenantId, bookId])
+  @@index([tenantId, collectorId])
+  @@map("donation_chanda_requests")
 }
 
 // ───────────────────────────── Boarding (madrasa pack 2b, docs/boarding.md) ─────────────────────────────

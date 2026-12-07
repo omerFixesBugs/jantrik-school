@@ -13,7 +13,8 @@ const DESK = { viewport: { width: 1366, height: 900 } };
 const RUN = Date.now().toString(36).slice(-5).toUpperCase();
 const DONOR = `চাঁদা দাতা ${RUN}`;
 const COLLECTOR = `আদায়কারী ${RUN}`;
-const BOOK = `B-${RUN}`;
+// Its own series (DC-26: books of one series never share a leaf number), whatever ran before.
+const BOOK = `B-${RUN}-1`;
 const GENERAL = 'সাধারণ দান';
 
 async function expectClean(page: Page, where: string) {

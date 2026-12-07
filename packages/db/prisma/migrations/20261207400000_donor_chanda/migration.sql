@@ -1,12 +1,15 @@
 -- Build program item 6 (docs/donations.md → Monthly chanda; plan docs/plans/donor-chanda.md):
 -- regular donors' pledges (মাসিক চাঁদা) and their versions by month, which months of which pledge a
 -- chanda donation pays, field collectors, and paper receipt books with their issues and leaves.
--- Seven tenant tables; no existing table, policy or grant changes. Module DONATIONS (no
+-- Eight tenant tables; no existing table, policy or grant changes. Module DONATIONS (no
 -- platform_set_module change). Every rule below is the database's own, for jantrik_app and raw
 -- SQL alike; the API checks the same first, under the same locks, with clear codes.
 
 -- CreateEnum
 CREATE TYPE "donation_leaf_status" AS ENUM ('USED', 'CANCELLED');
+
+-- CreateEnum
+CREATE TYPE "donation_chanda_request_kind" AS ENUM ('PLEDGE_END', 'BOOK_ISSUE', 'BOOK_RETURN');
 
 -- CreateTable
 CREATE TABLE "donation_collectors" (
@@ -64,6 +67,7 @@ CREATE TABLE "donor_pledge_allocations" (
     "pledge_id" UUID NOT NULL,
     "month" DATE NOT NULL,
     "amount_paisa" INTEGER NOT NULL,
+    "collector_id" UUID,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -113,11 +117,29 @@ CREATE TABLE "donation_book_leaves" (
     "donation_id" UUID,
     "reason" TEXT,
     "paper_date" DATE,
+    "collector_id" UUID,
     "recorded_by_id" UUID NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "donation_book_leaves_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "donation_chanda_requests" (
+    "id" UUID NOT NULL,
+    "tenant_id" UUID NOT NULL,
+    "client_request_id" UUID NOT NULL,
+    "kind" "donation_chanda_request_kind" NOT NULL,
+    "pledge_id" UUID,
+    "last_month" DATE,
+    "book_id" UUID,
+    "collector_id" UUID,
+    "created_by_id" UUID NOT NULL,
+    "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "donation_chanda_requests_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
@@ -163,6 +185,9 @@ CREATE UNIQUE INDEX "donor_pledge_allocations_tenant_id_id_key" ON "donor_pledge
 CREATE UNIQUE INDEX "donor_pledge_allocations_tenant_id_donation_id_month_key" ON "donor_pledge_allocations"("tenant_id", "donation_id", "month");
 
 -- CreateIndex
+CREATE INDEX "donor_pledge_allocations_tenant_id_collector_id_idx" ON "donor_pledge_allocations"("tenant_id", "collector_id");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "donation_receipt_books_tenant_id_id_key" ON "donation_receipt_books"("tenant_id", "id");
 
 -- CreateIndex
@@ -188,6 +213,24 @@ CREATE UNIQUE INDEX "donation_book_leaves_tenant_id_book_id_leaf_no_key" ON "don
 
 -- CreateIndex
 CREATE UNIQUE INDEX "donation_book_leaves_tenant_id_donation_id_key" ON "donation_book_leaves"("tenant_id", "donation_id");
+
+-- CreateIndex
+CREATE INDEX "donation_book_leaves_tenant_id_collector_id_idx" ON "donation_book_leaves"("tenant_id", "collector_id");
+
+-- CreateIndex
+CREATE INDEX "donation_chanda_requests_tenant_id_pledge_id_idx" ON "donation_chanda_requests"("tenant_id", "pledge_id");
+
+-- CreateIndex
+CREATE INDEX "donation_chanda_requests_tenant_id_book_id_idx" ON "donation_chanda_requests"("tenant_id", "book_id");
+
+-- CreateIndex
+CREATE INDEX "donation_chanda_requests_tenant_id_collector_id_idx" ON "donation_chanda_requests"("tenant_id", "collector_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "donation_chanda_requests_tenant_id_id_key" ON "donation_chanda_requests"("tenant_id", "id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "donation_chanda_requests_tenant_id_client_request_id_key" ON "donation_chanda_requests"("tenant_id", "client_request_id");
 
 -- AddForeignKey
 ALTER TABLE "donation_collectors" ADD CONSTRAINT "donation_collectors_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;
@@ -232,6 +275,9 @@ ALTER TABLE "donor_pledge_allocations" ADD CONSTRAINT "donor_pledge_allocations_
 ALTER TABLE "donor_pledge_allocations" ADD CONSTRAINT "donor_pledge_allocations_tenant_id_pledge_id_fkey" FOREIGN KEY ("tenant_id", "pledge_id") REFERENCES "donor_pledges"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 -- AddForeignKey
+ALTER TABLE "donor_pledge_allocations" ADD CONSTRAINT "donor_pledge_allocations_tenant_id_collector_id_fkey" FOREIGN KEY ("tenant_id", "collector_id") REFERENCES "donation_collectors"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
 ALTER TABLE "donation_receipt_books" ADD CONSTRAINT "donation_receipt_books_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 -- AddForeignKey
@@ -266,6 +312,24 @@ ALTER TABLE "donation_book_leaves" ADD CONSTRAINT "donation_book_leaves_tenant_i
 
 -- AddForeignKey
 ALTER TABLE "donation_book_leaves" ADD CONSTRAINT "donation_book_leaves_recorded_by_id_fkey" FOREIGN KEY ("recorded_by_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
+ALTER TABLE "donation_book_leaves" ADD CONSTRAINT "donation_book_leaves_tenant_id_collector_id_fkey" FOREIGN KEY ("tenant_id", "collector_id") REFERENCES "donation_collectors"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
+ALTER TABLE "donation_chanda_requests" ADD CONSTRAINT "donation_chanda_requests_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
+ALTER TABLE "donation_chanda_requests" ADD CONSTRAINT "donation_chanda_requests_tenant_id_pledge_id_fkey" FOREIGN KEY ("tenant_id", "pledge_id") REFERENCES "donor_pledges"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
+ALTER TABLE "donation_chanda_requests" ADD CONSTRAINT "donation_chanda_requests_tenant_id_book_id_fkey" FOREIGN KEY ("tenant_id", "book_id") REFERENCES "donation_receipt_books"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
+ALTER TABLE "donation_chanda_requests" ADD CONSTRAINT "donation_chanda_requests_tenant_id_collector_id_fkey" FOREIGN KEY ("tenant_id", "collector_id") REFERENCES "donation_collectors"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+
+-- AddForeignKey
+ALTER TABLE "donation_chanda_requests" ADD CONSTRAINT "donation_chanda_requests_created_by_id_fkey" FOREIGN KEY ("created_by_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 -- ───────────────────────── Row-Level Security: the standard policy ─────────────────────────
 
@@ -311,6 +375,12 @@ CREATE POLICY tenant_isolation ON donation_book_leaves
   USING (tenant_id = (SELECT app_current_tenant_id()))
   WITH CHECK (tenant_id = (SELECT app_current_tenant_id()));
 
+ALTER TABLE donation_chanda_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE donation_chanda_requests FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON donation_chanda_requests
+  USING (tenant_id = (SELECT app_current_tenant_id()))
+  WITH CHECK (tenant_id = (SELECT app_current_tenant_id()));
+
 -- ───────────────────────── Grants: no DELETE anywhere; history never changes ─────────────────────────
 
 GRANT SELECT, INSERT ON donation_collectors TO jantrik_app;
@@ -320,10 +390,11 @@ GRANT UPDATE (collector_id, last_month, note, updated_at) ON donor_pledges TO ja
 GRANT SELECT, INSERT ON donor_pledge_terms TO jantrik_app;
 GRANT SELECT, INSERT ON donor_pledge_allocations TO jantrik_app;
 GRANT SELECT, INSERT ON donation_receipt_books TO jantrik_app;
-GRANT UPDATE (note, updated_at) ON donation_receipt_books TO jantrik_app;
+GRANT UPDATE (updated_at) ON donation_receipt_books TO jantrik_app;
 GRANT SELECT, INSERT ON donation_book_issues TO jantrik_app;
 GRANT UPDATE (returned_on, returned_by_id, return_note, updated_at) ON donation_book_issues TO jantrik_app;
 GRANT SELECT, INSERT ON donation_book_leaves TO jantrik_app;
+GRANT SELECT, INSERT ON donation_chanda_requests TO jantrik_app;
 
 -- ───────────────────────── CHECKs ─────────────────────────
 
@@ -369,7 +440,20 @@ ALTER TABLE donation_book_leaves
   ADD CONSTRAINT donation_book_leaves_shape CHECK (
     (status = 'USED' AND donation_id IS NOT NULL AND reason IS NULL)
     OR (status = 'CANCELLED' AND donation_id IS NULL AND paper_date IS NULL
-        AND reason IS NOT NULL AND donation_text_ok(reason, 3, 500)));
+        AND reason IS NOT NULL AND donation_text_ok(reason, 3, 500))),
+  -- Set by the guard from the book's last issue (DC-25); every leaf's book was issued.
+  ADD CONSTRAINT donation_book_leaves_collector CHECK (collector_id IS NOT NULL);
+
+-- A request id's record (DC-23): an end names its pledge and the last month it left (or none),
+-- an issue its book and collector, a return its book.
+ALTER TABLE donation_chanda_requests
+  ADD CONSTRAINT donation_chanda_requests_shape CHECK (
+    (kind = 'PLEDGE_END' AND pledge_id IS NOT NULL AND book_id IS NULL AND collector_id IS NULL
+     AND (last_month IS NULL OR extract(day FROM last_month) = 1))
+    OR (kind = 'BOOK_ISSUE' AND book_id IS NOT NULL AND collector_id IS NOT NULL
+        AND pledge_id IS NULL AND last_month IS NULL)
+    OR (kind = 'BOOK_RETURN' AND book_id IS NOT NULL AND collector_id IS NULL
+        AND pledge_id IS NULL AND last_month IS NULL));
 
 -- ───────────────────────── A month's amount and what was paid towards it ─────────────────────────
 
@@ -595,7 +679,9 @@ CREATE TRIGGER donor_pledge_terms_paid_check AFTER INSERT ON donor_pledge_terms
 -- Under the pledge's lock (a write of its row, so two payments of one month wait for each other
 -- and the second sees the first): a live donation of the pledge's donor and fund, recorded in this
 -- very transaction (its fund's counter issued its number now, 2a's check), for a month the pledge
--- asks something, never beyond what that month asks (DC-9). Which months never change.
+-- asks something, never beyond what that month asks, at most 12 months after the donation's month
+-- (DC-9, DC-24). The pledge's collector at that moment is recorded with it (DC-25). Which months
+-- never change.
 CREATE FUNCTION donor_pledge_allocations_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
@@ -611,18 +697,22 @@ DECLARE
   v_next integer;
   v_written boolean;
   v_amount integer;
+  v_day date;
+  v_collector uuid;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     RAISE EXCEPTION 'DONATION_CHANDA_FINAL: which months a donation paid never changes'
       USING ERRCODE = 'check_violation';
   END IF;
   UPDATE public.donor_pledges SET updated_at = updated_at
-  WHERE id = NEW.pledge_id RETURNING donor_id, fund_id INTO v_donor, v_fund;
+  WHERE id = NEW.pledge_id RETURNING donor_id, fund_id, collector_id
+    INTO v_donor, v_fund, v_collector;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'DONATION_PLEDGE_MISSING: no such pledge' USING ERRCODE = 'foreign_key_violation';
   END IF;
-  SELECT d.status::text, d.fund_id, d.donor_id, d.receipt_year, d.receipt_no
-    INTO v_status, v_d_fund, v_d_donor, v_year, v_no
+  NEW.collector_id := v_collector;
+  SELECT d.status::text, d.fund_id, d.donor_id, d.receipt_year, d.receipt_no, d.received_on
+    INTO v_status, v_d_fund, v_d_donor, v_year, v_no, v_day
   FROM public.donations d WHERE d.id = NEW.donation_id;
   IF v_status IS DISTINCT FROM 'ACTIVE' OR v_d_fund IS DISTINCT FROM v_fund
      OR v_d_donor IS DISTINCT FROM v_donor THEN
@@ -635,6 +725,10 @@ BEGIN
   IF v_next IS NULL OR v_written IS NOT TRUE OR v_no <> v_next - 1 THEN
     RAISE EXCEPTION 'DONATION_CHANDA_LATE: the months are recorded with their donation'
       USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.month > (date_trunc('month', v_day) + interval '12 months')::date THEN
+    RAISE EXCEPTION 'DONATION_CHANDA_AHEAD: % is more than 12 months after the donation''s month',
+      NEW.month USING ERRCODE = 'check_violation';
   END IF;
   v_amount := public.donor_pledge_month_amount(NEW.pledge_id, NEW.month);
   IF v_amount = 0 THEN
@@ -680,15 +774,43 @@ CREATE CONSTRAINT TRIGGER donor_pledge_allocations_sum AFTER INSERT ON donor_ple
 
 -- ───────────────────────── Paper receipt books ─────────────────────────
 
--- A new book needs an open fund (when it has one); its number, leaves, fund and creator never change.
+-- A book's series (DC-26): its number without the trailing number and hyphens (A-1, A-2 → A); a
+-- number of digits only has none. The shared bookSeries() is the same rule.
+CREATE FUNCTION donation_book_series(p_book_no text) RETURNS text
+  LANGUAGE sql IMMUTABLE
+  SET search_path = pg_catalog, public, pg_temp
+AS $$
+  SELECT rtrim(regexp_replace(p_book_no, '[0-9]+$', ''), '-')
+$$;
+REVOKE ALL ON FUNCTION donation_book_series(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION donation_book_series(text) TO jantrik_app;
+
+-- A new book needs an open fund (when it has one) and shares no leaf number with another book of
+-- its series (under the series' advisory lock, the API's too: DC-26); its number, leaves, fund and
+-- creator never change.
 CREATE FUNCTION donation_receipt_books_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
   v_active boolean;
+  v_series text;
+  v_other text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    v_series := public.donation_book_series(NEW.book_no);
+    IF v_series <> '' THEN
+      PERFORM pg_advisory_xact_lock(hashtextextended(
+        'donations-book-series:' || NEW.tenant_id::text || ':' || v_series, 0));
+      SELECT b.book_no INTO v_other FROM public.donation_receipt_books b
+      WHERE b.tenant_id = NEW.tenant_id AND public.donation_book_series(b.book_no) = v_series
+        AND b.first_leaf <= NEW.last_leaf AND NEW.first_leaf <= b.last_leaf
+      LIMIT 1;
+      IF v_other IS NOT NULL THEN
+        RAISE EXCEPTION 'DONATION_BOOK_OVERLAP: book % of this series has these leaf numbers', v_other
+          USING ERRCODE = 'check_violation';
+      END IF;
+    END IF;
     IF NEW.fund_id IS NOT NULL THEN
       SELECT is_active INTO v_active FROM public.donation_funds WHERE id = NEW.fund_id FOR SHARE;
       IF v_active IS NOT TRUE THEN
@@ -757,9 +879,10 @@ CREATE TRIGGER donation_book_issues_guard BEFORE INSERT OR UPDATE ON donation_bo
   FOR EACH ROW EXECUTE FUNCTION donation_book_issues_guard();
 
 -- Under the book's lock (a write of its row): a leaf of the book's range, of a book issued at least
--- once; a used leaf names a live donation recorded in this very transaction (2a's counter check),
--- of the book's fund when it has one, its paper date not after the donation's day. Each leaf once
--- (the unique index); a leaf never changes (DC-14).
+-- once; the collector holding the book (or its last holder) is recorded with it (DC-25); a used
+-- leaf names a live donation recorded in this very transaction (2a's counter check), of the book's
+-- fund when it has one, its paper date not after the donation's day nor more than 365 days before
+-- it (DC-4, DC-24). Each leaf once (the unique index); a leaf never changes (DC-14).
 CREATE FUNCTION donation_book_leaves_guard() RETURNS trigger
   LANGUAGE plpgsql
   SET search_path = pg_catalog, public, pg_temp
@@ -775,6 +898,7 @@ DECLARE
   v_day date;
   v_next integer;
   v_written boolean;
+  v_collector uuid;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     RAISE EXCEPTION 'DONATION_LEAF_FINAL: a recorded leaf never changes'
@@ -789,11 +913,15 @@ BEGIN
     RAISE EXCEPTION 'DONATION_LEAF_RANGE: leaf % is not in this book', NEW.leaf_no
       USING ERRCODE = 'check_violation';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.donation_book_issues i
-                 WHERE i.tenant_id = NEW.tenant_id AND i.book_id = NEW.book_id) THEN
+  SELECT i.collector_id INTO v_collector FROM public.donation_book_issues i
+  WHERE i.tenant_id = NEW.tenant_id AND i.book_id = NEW.book_id
+  ORDER BY i.returned_on IS NULL DESC, i.issued_on DESC, i.returned_on DESC, i.created_at DESC, i.id DESC
+  LIMIT 1;
+  IF v_collector IS NULL THEN
     RAISE EXCEPTION 'DONATION_BOOK_NOT_ISSUED: a book never issued has no written leaf'
       USING ERRCODE = 'check_violation';
   END IF;
+  NEW.collector_id := v_collector;
   IF NEW.status = 'USED' THEN
     SELECT d.status::text, d.fund_id, d.receipt_year, d.receipt_no, d.received_on
       INTO v_status, v_fund, v_year, v_no, v_day
@@ -813,8 +941,8 @@ BEGIN
       RAISE EXCEPTION 'DONATION_BOOK_FUND: this book is for another fund'
         USING ERRCODE = 'check_violation';
     END IF;
-    IF NEW.paper_date IS NOT NULL AND NEW.paper_date > v_day THEN
-      RAISE EXCEPTION 'DONATION_LEAF_DATE: a leaf is not dated after its donation'
+    IF NEW.paper_date IS NOT NULL AND (NEW.paper_date > v_day OR NEW.paper_date < v_day - 365) THEN
+      RAISE EXCEPTION 'DONATION_LEAF_DATE: a leaf is dated on its donation''s day or up to 365 days before'
         USING ERRCODE = 'check_violation';
     END IF;
   END IF;
@@ -824,3 +952,50 @@ $$;
 REVOKE ALL ON FUNCTION donation_book_leaves_guard() FROM PUBLIC;
 CREATE TRIGGER donation_book_leaves_guard BEFORE INSERT OR UPDATE ON donation_book_leaves
   FOR EACH ROW EXECUTE FUNCTION donation_book_leaves_guard();
+
+-- ───────────────────────── Request ids of ends, issues and returns ─────────────────────────
+
+-- Under the pledge's or book's lock (a write of its row), after the change: an end's record names
+-- the last month the pledge now has (or none); an issue's, the collector now holding the book; a
+-- return's, a book now held by nobody. A record never changes (DC-23).
+CREATE FUNCTION donation_chanda_requests_guard() RETURNS trigger
+  LANGUAGE plpgsql
+  SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+  v_last date;
+  v_open uuid;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    RAISE EXCEPTION 'DONATION_REQUEST_FINAL: a request''s record never changes'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.kind = 'PLEDGE_END' THEN
+    UPDATE public.donor_pledges SET updated_at = updated_at
+    WHERE id = NEW.pledge_id RETURNING last_month INTO v_last;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'DONATION_PLEDGE_MISSING: no such pledge' USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF NEW.last_month IS DISTINCT FROM v_last THEN
+      RAISE EXCEPTION 'DONATION_REQUEST_STATE: an end''s record names the pledge''s last month'
+        USING ERRCODE = 'check_violation';
+    END IF;
+  ELSE
+    UPDATE public.donation_receipt_books SET updated_at = updated_at WHERE id = NEW.book_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'DONATION_BOOK_MISSING: no such book' USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    SELECT i.collector_id INTO v_open FROM public.donation_book_issues i
+    WHERE i.tenant_id = NEW.tenant_id AND i.book_id = NEW.book_id AND i.returned_on IS NULL;
+    IF (NEW.kind = 'BOOK_ISSUE' AND v_open IS DISTINCT FROM NEW.collector_id)
+       OR (NEW.kind = 'BOOK_RETURN' AND v_open IS NOT NULL) THEN
+      RAISE EXCEPTION 'DONATION_REQUEST_STATE: an issue''s record names the holder, a return''s none'
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION donation_chanda_requests_guard() FROM PUBLIC;
+CREATE TRIGGER donation_chanda_requests_guard BEFORE INSERT OR UPDATE ON donation_chanda_requests
+  FOR EACH ROW EXECUTE FUNCTION donation_chanda_requests_guard();

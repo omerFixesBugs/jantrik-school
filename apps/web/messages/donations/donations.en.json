@@ -74,7 +74,11 @@
     "LEAF_RANGE": "This leaf is not in this book (leaves {first}–{last}).",
     "LEAF_USED": "{status, select, CANCELLED {This leaf was cancelled: {reason}} other {This leaf is already recorded on receipt {receipt}.}}",
     "LEAF_DATE": "A leaf's date is today or within the last year.",
-    "BOOK_FUND": "This book is for another fund."
+    "BOOK_FUND": "This book is for another fund.",
+    "CHANDA_MONTH_RANGE": "Choose a month from {min} to {max}.",
+    "PLEDGE_REOPEN_PAST": "This pledge ended with {lastMonth}, before last month: opening it again would make the months since then due. Start a new pledge from this month instead.",
+    "FUND_HAS_PLEDGES": "This fund still has {count} live monthly pledges. End them first, then close the fund.",
+    "BOOK_OVERLAP": "Book {book} of this series already has these leaf numbers."
   },
   "overview": {
     "title": "Donation funds",
@@ -336,7 +340,7 @@
     "oldestFirst": "The oldest month first",
     "pays": "This pays:",
     "onLeaf": "Written on a paper receipt book's leaf",
-    "noBooks": "No book of this fund is with a collector now.",
+    "noBooks": "No book of this fund has been issued yet.",
     "book": "Receipt book",
     "chooseBook": "Choose a book",
     "bookOption": "{book} (leaves {first}–{last})",
@@ -376,7 +380,10 @@
     "saved": "Saved.",
     "history": "Changes",
     "termPaused": "From {month}: paused",
-    "termAmount": "From {month}: {amount} a month"
+    "termAmount": "From {month}: {amount} a month",
+    "bookReturnedOption": "{book} (leaves {first}–{last}), returned: a leaf written before",
+    "reopenPast": "It ended with {month}, before last month: opening it again would make the months since then due.",
+    "newPledgeInstead": "Start a new pledge from this month"
   },
   "batch": {
     "title": "Receipts",

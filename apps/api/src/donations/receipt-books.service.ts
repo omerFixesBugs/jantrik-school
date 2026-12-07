@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
+  bookSeries,
   dateFromDb,
   dateToDb,
   donationReceiptNumber,
@@ -37,6 +38,9 @@ const bookInclude = {
 type BookRow = Prisma.DonationReceiptBookGetPayload<{ include: typeof bookInclude }>;
 type BookWithIssues = ReceiptBookView & { issues: BookIssueView[] };
 
+const mismatch = () =>
+  apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another entry');
+
 /**
  * Paper receipt books (build program item 6, docs/donations.md → Paper receipt books; "verify
  * against a real madrasa's receipt book"): a printed book of leaves, issued to a collector and
@@ -45,7 +49,8 @@ type BookWithIssues = ReceiptBookView & { issues: BookIssueView[] };
  * number stays the official one; the leaf is a reference printed on it.
  *
  * Every write takes the book's row, written (`updated_at = updated_at`), first; the database's
- * triggers take the same (each leaf once, one open issue, returned once).
+ * triggers take the same (each leaf once, one open issue, returned once). An issue and a return
+ * name a request id (DC-23): its record is kept, so a retry is answered and never applied again.
  */
 @Injectable()
 export class ReceiptBooksService {
@@ -187,13 +192,22 @@ export class ReceiptBooksService {
 
   /**
    * OWNER/ADMIN: a printed book (DC-12). The same number again with the same leaves and fund is
-   * the same book (a retry is safe); with others, 409 BOOK_NO_TAKEN.
+   * the same book (a retry is safe); with others, 409 BOOK_NO_TAKEN. Books of one series (A-1,
+   * A-2: bookSeries) never share a leaf number (DC-26: 409 BOOK_OVERLAP), under the series' lock
+   * (the trigger takes the same); a number of digits only has no series.
    */
   async createBook(input: BookInput): Promise<ReceiptBookDetail> {
     const tx = this.db.tx;
-    await tx.$executeRaw`
-      SELECT pg_advisory_xact_lock(hashtextextended(
-        'donations-book:' || (SELECT app_current_tenant_id())::text || ':' || ${input.bookNo}, 0))`;
+    const series = bookSeries(input.bookNo);
+    if (series) {
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended(
+          'donations-book-series:' || (SELECT app_current_tenant_id())::text || ':' || ${series}, 0))`;
+    } else {
+      await tx.$executeRaw`
+        SELECT pg_advisory_xact_lock(hashtextextended(
+          'donations-book:' || (SELECT app_current_tenant_id())::text || ':' || ${input.bookNo}, 0))`;
+    }
     const fundId = input.fundId ?? null;
     const existing = await tx.donationReceiptBook.findFirst({ where: { bookNo: input.bookNo } });
     if (existing) {
@@ -203,6 +217,19 @@ export class ReceiptBooksService {
         existing.fundId === fundId;
       if (!same) throw apiError(409, 'BOOK_NO_TAKEN', 'Another book has this number');
       return this.book(existing.id);
+    }
+    if (series) {
+      const sharing = await tx.donationReceiptBook.findMany({
+        where: { firstLeaf: { lte: input.lastLeaf }, lastLeaf: { gte: input.firstLeaf } },
+        select: { bookNo: true },
+        orderBy: [{ bookNo: 'asc' }],
+      });
+      const other = sharing.find((b) => bookSeries(b.bookNo) === series);
+      if (other) {
+        throw apiError(409, 'BOOK_OVERLAP', 'Another book of this series has these leaf numbers', {
+          bookNo: other.bookNo,
+        });
+      }
     }
     if (fundId) {
       const [fund] = await tx.$queryRaw<{ active: boolean }[]>`
@@ -246,12 +273,53 @@ export class ReceiptBooksService {
     return { book, issues, open: issues.find((i) => i.returnedOn === null) ?? null };
   }
 
-  /** OWNER/ADMIN: to one active collector at a time (DC-13); the same issue again changes nothing. */
+  /** A request id's record (DC-23), or null when the id is new. */
+  private async previous(clientRequestId: string) {
+    return this.db.tx.donationChandaRequest.findFirst({ where: { clientRequestId } });
+  }
+
+  /** After the change, under the book's lock: what the request left (the trigger checks it). */
+  private async keep(
+    clientRequestId: string,
+    kind: 'BOOK_ISSUE' | 'BOOK_RETURN',
+    bookId: string,
+    collectorId: string | null,
+  ): Promise<void> {
+    await this.db.tx.donationChandaRequest.create({
+      data: {
+        tenantId: this.context.requireTenantId(),
+        clientRequestId,
+        kind,
+        bookId,
+        collectorId,
+        createdById: this.me(),
+      },
+    });
+  }
+
+  /**
+   * OWNER/ADMIN: to one active collector at a time (DC-13); the same issue again changes nothing.
+   * Idempotent per clientRequestId (DC-23).
+   */
   async issue(id: string, input: IssueInput): Promise<ReceiptBookDetail> {
     const tx = this.db.tx;
+    await this.donations.lockRequest(input.clientRequestId);
+    const previous = await this.previous(input.clientRequestId);
+    if (previous) {
+      const same =
+        previous.kind === 'BOOK_ISSUE' &&
+        previous.bookId === id &&
+        previous.collectorId === input.collectorId &&
+        previous.createdById === this.me();
+      if (!same) throw mismatch();
+      return this.book(id);
+    }
     const { open } = await this.locked(id);
     if (open) {
-      if (open.collectorId === input.collectorId) return this.book(id);
+      if (open.collectorId === input.collectorId) {
+        await this.keep(input.clientRequestId, 'BOOK_ISSUE', id, input.collectorId);
+        return this.book(id);
+      }
       throw apiError(
         409,
         'BOOK_ISSUED',
@@ -284,17 +352,32 @@ export class ReceiptBooksService {
       action: 'UPDATE',
       newValues: { issued: { issueId: issue.id, collectorId: input.collectorId, issuedOn: today } },
     });
+    await this.keep(input.clientRequestId, 'BOOK_ISSUE', id, input.collectorId);
     return this.book(id);
   }
 
-  /** OWNER/ADMIN: taken back today; a book already back changes nothing. */
+  /**
+   * OWNER/ADMIN: taken back today; a book already back changes nothing. Idempotent per
+   * clientRequestId (DC-23): a retry arriving after the book went out again returns nothing.
+   */
   async giveBack(id: string, input: ReturnInput): Promise<ReceiptBookDetail> {
     const tx = this.db.tx;
+    await this.donations.lockRequest(input.clientRequestId);
+    const previous = await this.previous(input.clientRequestId);
+    if (previous) {
+      const same =
+        previous.kind === 'BOOK_RETURN' &&
+        previous.bookId === id &&
+        previous.createdById === this.me();
+      if (!same) throw mismatch();
+      return this.book(id);
+    }
     const { issues, open } = await this.locked(id);
     if (!open) {
       if (issues.length === 0) {
         throw apiError(409, 'BOOK_NOT_ISSUED', 'This book was never issued to a collector');
       }
+      await this.keep(input.clientRequestId, 'BOOK_RETURN', id, null);
       return this.book(id);
     }
     const { today } = await this.donations.today();
@@ -313,6 +396,7 @@ export class ReceiptBooksService {
       oldValues: { issued: { issueId: open.id, collectorId: open.collectorId } },
       newValues: { returned: { issueId: open.id, returnedOn: today, note: input.note ?? null } },
     });
+    await this.keep(input.clientRequestId, 'BOOK_RETURN', id, null);
     return this.book(id);
   }
 

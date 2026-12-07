@@ -231,6 +231,15 @@ export class ChandaPayments {
     return out;
   }
 
+  /** How many of a fund's pledges have not ended (DC-27: the fund stays open while any has). */
+  async livePledges(fundId: string, current: Month): Promise<number> {
+    const rows = await this.db.tx.donorPledge.findMany({
+      where: { fundId },
+      select: { firstMonth: true, lastMonth: true },
+    });
+    return rows.filter((p) => !pledgeEnded(p, current)).length;
+  }
+
   /** Each donor's regular giving: pledges not ended, and their dues as of the current month. */
   async donorChanda(
     donorIds: string[],

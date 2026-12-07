@@ -277,11 +277,32 @@ export class DonationsService {
     return { created };
   }
 
+  /**
+   * Monthly chanda (DC-27): a fund is not closed while a pledge of it has not ended (its dues would
+   * keep growing while every payment is refused); 409 saying how many. Under the fund's lock: a
+   * pledge made or opened again takes the fund FOR SHARE, so it waits for the closing, or is seen.
+   */
+  private async assertNoLivePledges(fundId: string): Promise<void> {
+    const current = monthOfDate((await this.today()).today);
+    const pledges = await this.chanda.livePledges(fundId, current);
+    if (pledges > 0) {
+      throw apiError(
+        409,
+        'FUND_HAS_PLEDGES',
+        'Monthly pledges of this fund are live: end them first',
+        {
+          pledges,
+        },
+      );
+    }
+  }
+
   async updateFund(id: string, input: UpdateFundInput): Promise<DonationFundView> {
     const fund = (await this.lockFunds([id])).get(id.toLowerCase())!;
     if (input.restricted === false && fund.restricted) {
       throw apiError(422, 'RESTRICTION_PERMANENT', 'A restricted fund stays restricted');
     }
+    if (input.isActive === false && fund.isActive) await this.assertNoLivePledges(fund.id);
     const data: Prisma.DonationFundUpdateInput = {};
     const oldValues: Record<string, unknown> = {};
     const newValues: Record<string, unknown> = {};
