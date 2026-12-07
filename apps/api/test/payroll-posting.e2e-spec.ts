@@ -3,9 +3,10 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { withTenant } from '@jantrik/db';
 import {
   addDays,
+  addMonths,
   type AccountFundView,
   type DonationFundView,
-  type OpeningAdvancesView,
+  type OpeningPayrollView,
   type PayrollAdvanceDetail,
   type PayrollEmployeeView,
   type PayrollPayoutView,
@@ -22,12 +23,13 @@ import {
   ACCOUNTS_POSTING_QUEUE,
   AccountsPostingProcessor,
 } from '../src/accounts/accounts-posting.processor.js';
+import { lockPosting } from '../src/accounts/accounts-posting-maps.service.js';
 import { AccountsPostingService } from '../src/accounts/accounts-posting.service.js';
 import { isPayrollMoneyWrite } from '../src/payroll/payroll-money-events.js';
 import { accountsApi, chartIds, cr, dr } from './support/accounts.js';
 import { createHarness, type Harness } from './support/harness.js';
 import { payrollApi, payrollSchool, type PayrollSchool } from './support/payroll.js';
-import { platform, platformAdminCookie } from './support/platform.js';
+import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
 
 /**
  * Payroll 4c (build program item 4, docs/accounts.md → Posting): payroll's money in the books
@@ -54,16 +56,20 @@ describe('payroll posting into the books', () => {
 
   const GENERAL = 'সাধারণ তহবিল';
 
-  /** An institute with PAYROLL and ACCOUNTS on, its books started 40 days ago, cash and bank in. */
+  /**
+   * An institute with PAYROLL and ACCOUNTS on, its books started `startedDaysAgo` days ago (40),
+   * cash and bank in (today).
+   */
   async function school(
     modules: NonNullable<Parameters<typeof payrollSchool>[1]>['modules'] = ['PAYROLL', 'ACCOUNTS'],
+    startedDaysAgo = 40,
   ) {
     const s = await payrollSchool(h, { modules });
     const owner = payrollApi(h, s.tokens.owner);
     const admin = payrollApi(h, s.tokens.admin);
     const accountant = payrollApi(h, s.tokens.accountant);
     await admin
-      .post('/accounts/setup/start', { booksStartDate: addDays(s.today, -40) })
+      .post('/accounts/setup/start', { booksStartDate: addDays(s.today, -startedDaysAgo) })
       .expect(201);
     const books = accountsApi(h, s.tokens.accountant);
     const ids = chartIds(await books.setup());
@@ -155,7 +161,7 @@ describe('payroll posting into the books', () => {
   const payout = async (
     s: PayrollSchool,
     payslipId: string,
-    body: { amountPaisa?: number; method?: string; reference?: string },
+    body: { amountPaisa?: number; method?: string; reference?: string; paidOn?: string },
     expect = 201,
   ) =>
     (
@@ -170,6 +176,39 @@ describe('payroll posting into the books', () => {
     ).body as PayrollPayoutView & { code?: string };
   const slipOf = (run: PayrollRunView, code: string) =>
     run.payslipList.find((p) => p.employeeCode === code)!;
+  const openingPayroll = async (s: PayrollSchool) =>
+    (await payrollApi(h, s.tokens.admin).get('/accounts/postings/opening-payroll').expect(200))
+      .body as OpeningPayrollView;
+
+  /**
+   * Back-dates a run's approval and its payslips' issue to noon of `day` (Dhaka), to put them
+   * before the books' start. As the schema owner, with the guards that freeze an approved run and
+   * an issued payslip off inside that one transaction only (they never change otherwise; PB-85).
+   */
+  async function backDate(s: PayrollSchool, runId: string, day: string) {
+    const at = new Date(`${day}T06:00:00.000Z`);
+    const owner = ownerClient();
+    try {
+      await withTenant(owner, s.tenantId, async (tx) => {
+        await tx.$executeRawUnsafe('ALTER TABLE payroll_runs DISABLE TRIGGER payroll_runs_guard');
+        await tx.$executeRawUnsafe(
+          'ALTER TABLE payroll_payslips DISABLE TRIGGER payroll_payslips_guard',
+        );
+        await tx.$executeRaw`UPDATE payroll_runs SET approved_at = ${at} WHERE id = ${runId}::uuid`;
+        await tx.$executeRaw`
+          UPDATE payroll_payslips SET issued_at = ${at}
+           WHERE run_id = ${runId}::uuid AND issued_at IS NOT NULL`;
+        // The deferred checks of these rows run now: a table with pending ones is never altered.
+        await tx.$executeRawUnsafe('SET CONSTRAINTS ALL IMMEDIATE');
+        await tx.$executeRawUnsafe(
+          'ALTER TABLE payroll_payslips ENABLE TRIGGER payroll_payslips_guard',
+        );
+        await tx.$executeRawUnsafe('ALTER TABLE payroll_runs ENABLE TRIGGER payroll_runs_guard');
+      });
+    } finally {
+      await owner.$disconnect();
+    }
+  }
 
   it('a month approved and paid: each payslip’s journal, each payout, the advance and its recovery, on known numbers; once only', async () => {
     const { s, owner, admin, accountant, ids, component, add } = await school();
@@ -988,20 +1027,23 @@ describe('payroll posting into the books', () => {
         .expect(201)
     ).body as PayrollAdvanceDetail;
     expect(loan.payouts).toEqual([]);
-    const atStart = async () =>
-      (await admin.get('/accounts/postings/opening-advances').expect(200))
-        .body as OpeningAdvancesView;
-    const expected: OpeningAdvancesView = {
-      funds: [
-        {
-          fund: expect.objectContaining({ id: G, nameBn: GENERAL }) as never,
-          outstandingPaisa: 200_000,
-          advances: 1,
-        },
-      ],
+    const atStart = () => openingPayroll(s);
+    const expected: OpeningPayrollView = {
+      advances: {
+        accountId: ids.acc.STAFF_ADVANCES!,
+        funds: [
+          {
+            fund: expect.objectContaining({ id: G, nameBn: GENERAL }) as never,
+            outstandingPaisa: 200_000,
+            advances: 1,
+          },
+        ],
+      },
+      payable: { accountId: ids.acc.SALARIES_PAYABLE!, funds: [] },
+      byHand: [],
     };
     expect(await atStart()).toEqual(expected);
-    await accountant.get('/accounts/postings/opening-advances').expect(403);
+    await accountant.get('/accounts/postings/opening-payroll').expect(403);
 
     // A month recovers ৳500; ৳200 is repaid in cash: each credits staff advances, nothing ever
     // debited it (no payout), so it is below zero in the books ...
@@ -1044,6 +1086,249 @@ describe('payroll posting into the books', () => {
     const now = (await accountant.get(`/payroll/advances/${loan.id}`).expect(200))
       .body as PayrollAdvanceDetail;
     expect(now.leftPaisa).toBe(130_000);
+  });
+
+  it('payroll’s part of the opening balances: staff advances outstanding at the start (given in Jantrik before it, or opening ones live then), salaries payable at the start, and the opening advances a voucher by hand settles; entered so, the books agree with payroll (PB-82, PB-83)', async () => {
+    const { s, owner, admin, accountant, books, ids, G, component, add } = await school(
+      undefined,
+      10,
+    );
+    const basic = component('BASIC');
+    const teacher = await add(s.userIds.teacher, 'T-001', { payoutMethod: 'CASH' }, [
+      { componentId: basic, amountPaisa: 500_000 },
+    ]);
+    const staff = await add(s.userIds.staff, 'S-001', { payoutMethod: 'CASH' }, [
+      { componentId: basic, amountPaisa: 400_000 },
+    ]);
+    const next = addMonths(s.month, 1);
+    const give = async (by: ReturnType<typeof payrollApi>, body: object) =>
+      (
+        await by
+          .post('/payroll/advances', {
+            clientRequestId: randomUUID(),
+            kind: 'ADVANCE',
+            reason: 'চিকিৎসা',
+            ...body,
+          })
+          .expect(201)
+      ).body as PayrollAdvanceDetail;
+    // Given in Jantrik 20 days ago, before the books' start (its payout is the books' past),
+    // ৳1 000 of it repaid 15 days ago: ৳2 000 outstanding at the start.
+    const given = await give(admin, {
+      employeeId: staff,
+      amountPaisa: 300_000,
+      firstMonth: next,
+      givenOn: addDays(s.today, -20),
+      method: 'CASH',
+    });
+    await accountant
+      .post(`/payroll/advances/${given.id}/repayments`, {
+        clientRequestId: randomUUID(),
+        amountPaisa: 100_000,
+        method: 'CASH',
+        paidOn: addDays(s.today, -15),
+      })
+      .expect(201);
+    // A loan from before Jantrik: ৳3 000, ৳1 000 of it recovered then, ৳500 a month from now.
+    const loan = await give(owner, {
+      employeeId: teacher,
+      kind: 'LOAN',
+      amountPaisa: 300_000,
+      instalmentPaisa: 50_000,
+      firstMonth: s.month,
+      givenOn: addDays(s.today, -100),
+      opening: true,
+      openingRecoveredPaisa: 100_000,
+    });
+    // An opening advance given 5 days ago, after the books' start: a voucher by hand.
+    const late = await give(owner, {
+      employeeId: staff,
+      amountPaisa: 50_000,
+      firstMonth: next,
+      givenOn: addDays(s.today, -5),
+      opening: true,
+    });
+    // An opening advance given 30 days ago (live at the start), voided today as a mistake.
+    const wrong = await give(owner, {
+      employeeId: teacher,
+      amountPaisa: 80_000,
+      firstMonth: next,
+      givenOn: addDays(s.today, -30),
+      opening: true,
+    });
+    // This month's run, approved 12 days ago (before the start): the teacher's ৳5 000 less the
+    // loan's ৳500, the staff member's ৳4 000; ৳2 000 and ৳4 000 paid 11 days ago.
+    let run = (
+      await accountant.post('/payroll/runs', { kind: 'MONTHLY', month: s.month }).expect(201)
+    ).body as PayrollRunView;
+    run = await owner.approve(run.id);
+    await backDate(s, run.id, addDays(s.today, -12));
+    const t = slipOf(run, 'T-001');
+    const g = slipOf(run, 'S-001');
+    expect([t.netPaisa, g.netPaisa]).toEqual([450_000, 400_000]);
+    await payout(s, t.id, { amountPaisa: 200_000, paidOn: addDays(s.today, -11) });
+    await payout(s, g.id, { amountPaisa: 400_000, paidOn: addDays(s.today, -11) });
+    await admin.post(`/payroll/advances/${wrong.id}/void`, { reason: 'ভুল এন্ট্রি' }).expect(200);
+    // All of it is the books' past: nothing posts.
+    expect(await sync(s)).toMatchObject({ posted: 0, newlyHeld: 0, heldCount: 0 });
+
+    const general = expect.objectContaining({ id: G, nameBn: GENERAL }) as never;
+    const expected: OpeningPayrollView = {
+      // ৳3 000 − ৳1 000 repaid; the loan's ৳3 000 − ৳1 000 before Jantrik − ৳500 on the payslip
+      // before the start; the one voided today, ৳800 (live at the start). Not the late one.
+      advances: {
+        accountId: ids.acc.STAFF_ADVANCES!,
+        funds: [{ fund: general, outstandingPaisa: 430_000, advances: 3 }],
+      },
+      // The teacher's ৳4 500 less ৳2 000 paid before the start; the staff member's paid in full.
+      payable: {
+        accountId: ids.acc.SALARIES_PAYABLE!,
+        funds: [{ fund: general, payablePaisa: 250_000, payslips: 1 }],
+      },
+      byHand: [
+        {
+          advanceId: late.id,
+          number: late.number,
+          employeeCode: 'S-001',
+          fund: general,
+          reason: 'GIVEN_AFTER_START',
+          givenOn: addDays(s.today, -5),
+          voidedOn: null,
+          amountPaisa: 50_000,
+          recoveredBeforePaisa: 0,
+        },
+        {
+          advanceId: wrong.id,
+          number: wrong.number,
+          employeeCode: 'T-001',
+          fund: general,
+          reason: 'VOIDED_AFTER_START',
+          givenOn: addDays(s.today, -30),
+          voidedOn: s.today,
+          amountPaisa: 80_000,
+          recoveredBeforePaisa: 0,
+        },
+      ],
+    };
+    expect(await openingPayroll(s)).toEqual(expected);
+
+    // Entered as the screen says: the opening balances (with cash), the late advance's voucher
+    // on its day, and the voided one taken out of the opening balances again.
+    const opening = (advancesPaisa: number) =>
+      admin
+        .put('/accounts/opening', {
+          lines: [
+            dr(ids.acc.CASH!, G, 1_000_000),
+            dr(ids.acc.STAFF_ADVANCES!, G, advancesPaisa),
+            cr(ids.acc.SALARIES_PAYABLE!, G, 250_000),
+          ],
+          clientRequestId: randomUUID(),
+        })
+        .expect(200);
+    await opening(430_000);
+    await books.voucher('PAYMENT', addDays(s.today, -5), [
+      dr(ids.acc.STAFF_ADVANCES!, G, 50_000),
+      cr(ids.acc.CASH!, G, 50_000),
+    ]);
+    await opening(350_000);
+    // After the start: the teacher's last ৳2 500 paid, ৳500 of the first advance repaid.
+    await payout(s, t.id, { amountPaisa: 250_000 });
+    await accountant
+      .post(`/payroll/advances/${given.id}/repayments`, {
+        clientRequestId: randomUUID(),
+        amountPaisa: 50_000,
+        method: 'CASH',
+        paidOn: s.today,
+      })
+      .expect(201);
+    expect(await sync(s)).toMatchObject({ posted: 2, newlyHeld: 0 });
+    // Staff advances is what payroll says is still owed (৳1 500 + ৳1 500 + ৳500); salaries
+    // payable is 0. Cash: ৳10 000 opening + ৳100 000 in − ৳500 − ৳2 500 + ৳500.
+    expect(await trial(s, G)).toEqual({
+      rows: [
+        ['1001', 10_750_000, 0],
+        ['1101', 5_000_000, 0],
+        ['1301', 350_000, 0],
+        ['3001', 0, 1_100_000],
+        ['4301', 0, 15_000_000],
+      ],
+      debit: 16_100_000,
+      credit: 16_100_000,
+    });
+    let owed = 0;
+    for (const a of [given, loan, late, wrong]) {
+      owed += (
+        (await accountant.get(`/payroll/advances/${a.id}`).expect(200)).body as PayrollAdvanceDetail
+      ).leftPaisa;
+    }
+    expect(owed).toBe(350_000);
+    // What was outstanding at the start never moves with what came after it.
+    expect(await openingPayroll(s)).toEqual(expected);
+  });
+
+  it('a payslip from before the books’ start, voided after it: its reversal posts in its fund even when the fund no longer pays salaries (the expense comes back; PB-71)', async () => {
+    const { s, owner, admin, accountant, ids, component, add } = await school(undefined, 10);
+    const ZAKAT = 'যাকাত তহবিল';
+    const zakat = (
+      (await admin.post('/accounts/funds', { nameBn: ZAKAT, restricted: true }).expect(201))
+        .body as AccountFundView[]
+    ).find((f) => f.nameBn === ZAKAT)!;
+    await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: true }).expect(200);
+    await add(
+      s.userIds.teacher,
+      'T-001',
+      { payoutMethod: 'CASH' },
+      [{ componentId: component('BASIC'), amountPaisa: 500_000 }],
+      { payingFundId: zakat.id },
+    );
+    let run = (
+      await accountant.post('/payroll/runs', { kind: 'MONTHLY', month: s.month }).expect(201)
+    ).body as PayrollRunView;
+    run = await owner.approve(run.id);
+    await backDate(s, run.id, addDays(s.today, -12));
+    const slip = slipOf(run, 'T-001');
+    expect(await sync(s)).toMatchObject({ posted: 0, newlyHeld: 0 });
+    // Owed at the start, in zakat: the opening balances hold it.
+    const zakatRef = expect.objectContaining({ id: zakat.id, nameBn: ZAKAT }) as never;
+    expect((await openingPayroll(s)).payable.funds).toEqual([
+      { fund: zakatRef, payablePaisa: 500_000, payslips: 1 },
+    ]);
+    await admin
+      .put('/accounts/opening', {
+        lines: [cr(ids.acc.SALARIES_PAYABLE!, zakat.id, 500_000)],
+        clientRequestId: randomUUID(),
+      })
+      .expect(200);
+
+    // Zakat stops paying salaries; the payslip is voided today.
+    await admin.patch(`/accounts/funds/${zakat.id}`, { paysSalaries: false }).expect(200);
+    await owner.post(`/payroll/payslips/${slip.id}/void`, { reason: 'ভুল হিসাব' }).expect(200);
+    expect(await sync(s)).toMatchObject({ posted: 1, newlyHeld: 0, heldCount: 0 });
+    // The reversal of the journal today's maps give it (no voucher to point at), on the void's
+    // day, in zakat: the expense back, nothing owed.
+    expect(await posted(s, `payroll-payslip-void:${slip.id}`)).toEqual([
+      {
+        type: 'JOURNAL',
+        date: s.today,
+        reverses: false,
+        lines: [
+          ['SALARY', ZAKAT, 'CREDIT', 500_000],
+          ['SALARIES_PAYABLE', ZAKAT, 'DEBIT', 500_000],
+        ],
+      },
+    ]);
+    expect(await trial(s, zakat.id)).toEqual({
+      rows: [
+        ['3001', 500_000, 0],
+        ['5001', 0, 500_000],
+      ],
+      debit: 500_000,
+      credit: 500_000,
+    });
+    // Still what was owed at the start (it was live then).
+    expect((await openingPayroll(s)).payable.funds).toEqual([
+      { fund: zakatRef, payablePaisa: 500_000, payslips: 1 },
+    ]);
   });
 
   it('books started before 4c: payroll’s payable made and mapped in one request; an account of that code already there is picked, or refused while closed', async () => {
@@ -1094,6 +1379,81 @@ describe('payroll posting into the books', () => {
       accountId: ids.acc.SALARY_DEDUCTIONS,
       isDefault: false,
     });
+  });
+
+  it('two "create 2002" at the same moment: the one that comes second picks the account the first made, never an error (PB-84)', async () => {
+    const { s, admin, owner, ids } = await school();
+    await admin
+      .patch(`/accounts/chart/${ids.acc.SALARIES_PAYABLE}`, { code: '2992', isActive: false })
+      .expect(200);
+    const key = `accounts-posting:${s.tenantId}`;
+    /** How many wait for the posting lock, and how many for another transaction to end. */
+    const waiting = async () => {
+      const [row] = await h.prisma.$queryRaw<{ posting: number; tx: number }[]>`
+        WITH k AS (SELECT hashtext(${key})::bigint AS v)
+        SELECT count(*) FILTER (
+                 WHERE l.locktype = 'advisory' AND l.objsubid = 1
+                   AND l.classid::bigint = ((k.v >> 32) & 4294967295)
+                   AND l.objid::bigint = (k.v & 4294967295))::int AS posting,
+               count(*) FILTER (WHERE l.locktype = 'transactionid')::int AS tx
+          FROM pg_locks l, k
+         WHERE NOT l.granted`;
+      return row!;
+    };
+    // A posting run holds the institute's posting lock while both requests come in.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const holding = new Promise<void>((resolve) => (locked = resolve));
+    const run = withTenant(
+      h.prisma,
+      s.tenantId,
+      async (tx) => {
+        await lockPosting(tx);
+        locked();
+        await held;
+      },
+      { timeout: 30_000 },
+    );
+    try {
+      await holding;
+      const make = (as: ReturnType<typeof payrollApi>) =>
+        Promise.resolve(
+          as.post('/accounts/postings/maps/payroll-account', { kind: 'PAYROLL_PAYABLE' }),
+        );
+      // The first makes 2002 and waits to map it; the second finds none yet, and its own 2002
+      // waits for the first's (the code is unique).
+      const first = make(admin);
+      await vi.waitFor(
+        async () => {
+          if ((await waiting()).posting < 1) throw new Error('the first is not waiting yet');
+        },
+        { timeout: 5_000, interval: 25 },
+      );
+      const second = make(owner);
+      await vi.waitFor(
+        async () => {
+          const w = await waiting();
+          if (w.posting < 2 && w.tx < 1) throw new Error('the second is not waiting yet');
+        },
+        { timeout: 5_000, interval: 25 },
+      );
+      release();
+      await run;
+      const [a, b] = await Promise.all([first, second]);
+      expect([a.status, b.status]).toEqual([201, 201]);
+      const chart = await accountsApi(h, s.tokens.accountant).setup();
+      const made = chart.accounts.filter((x) => x.code === '2002');
+      expect(made).toHaveLength(1);
+      for (const r of [a, b]) {
+        expect(
+          (r.body as PostingMapsView).payroll.accounts.find((x) => x.kind === 'PAYROLL_PAYABLE'),
+        ).toMatchObject({ accountId: made[0]!.id, isDefault: false });
+      }
+    } finally {
+      release();
+      await run.catch(() => undefined);
+    }
   });
 
   it('only payroll’s money writes queue a posting run: an approval, a payslip’s void, a payout, a repayment (PB-73)', () => {
