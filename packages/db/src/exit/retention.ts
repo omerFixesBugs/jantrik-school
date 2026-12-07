@@ -118,6 +118,10 @@ export const AUDIT_ENTITIES = {
   hifz_para_status: 'MONEY_MARKS',
   // ── Marks: daily lesson evaluation (build program item 2), each lesson's mark ──
   lesson_evaluation: 'MONEY_MARKS',
+  // ── Marks: the Hifz register (build program item 5): the daily tilawat and remark, the weekly
+  // shabina (a lesson's lokma is audited with its lesson, `hifz_lesson`) ──
+  hifz_shabina: 'MONEY_MARKS',
+  hifz_tilawat: 'MONEY_MARKS',
   // ── Documents that carry results or dues (marksheets, transfer certificates, …) ──
   issued_document: 'MONEY_MARKS',
 
@@ -127,6 +131,9 @@ export const AUDIT_ENTITIES = {
   department: 'NOT_YET_LISTED',
   // Build program item 2: a subject's books (setup, so 2 years once listed; DL-12).
   subject_book: 'NOT_YET_LISTED',
+  // Build program item 5: the Hifz settings, the guardian view (setup, so 2 years once listed;
+  // HR-11).
+  hifz_settings: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

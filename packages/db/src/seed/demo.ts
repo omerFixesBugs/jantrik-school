@@ -97,8 +97,11 @@ interface DemoTenant {
   fees?: boolean;
   /** Exams, marks and published results: docs/exams.md. */
   exams?: (tx: TenantTx, ctx: ExamSeedContext) => Promise<void>;
-  /** Hifz para states and lessons (madrasa pack 1b): docs/hifz.md. */
-  hifz?: (tx: TenantTx, ctx: DemoContext) => Promise<{ lessons: number; paras: number }>;
+  /**
+   * Hifz para states and lessons (madrasa pack 1b), the register's lokma, tilawat and shabina
+   * (build program item 5): docs/hifz.md.
+   */
+  hifz?: (tx: TenantTx, ctx: DemoContext) => ReturnType<typeof seedMadrasaHifz>;
   /** Two devices, device IDs and a month of staff attendance: docs/demo-accounts.md. */
   devices?: boolean;
   /**
@@ -814,8 +817,10 @@ async function seedTenantData(
     notes.push(`the next year with its batches, an admission cycle (${applications} applications)`);
   }
   if (def.hifz) {
-    const { lessons, paras } = await def.hifz(tx, ctx);
-    notes.push(`${lessons} Hifz lessons and ${paras} para states`);
+    const h = await def.hifz(tx, ctx);
+    notes.push(
+      `${h.lessons} Hifz lessons (${h.lokma} with lokma), ${h.paras} para states, ${h.tilawat} tilawat days and ${h.shabina} shabina weeks`,
+    );
   }
   if (def.notices) {
     const { notices, broadcasts } = await def.notices(tx, ctx);
