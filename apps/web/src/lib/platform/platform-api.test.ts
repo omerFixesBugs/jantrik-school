@@ -25,7 +25,9 @@ describe('platformApi', () => {
       const fetch = stubFetch(204);
       await platformApi('/platform/auth/logout', { method });
       await platformApi('/platform/settings', { method, json: { smsCostPaisa: 30 } });
-      const [[url, bare], [, withBody]] = fetch.mock.calls as [string, RequestInit][];
+      const calls = fetch.mock.calls as [string, RequestInit][];
+      const [url, bare] = calls[0]!;
+      const withBody = calls[1]![1];
       expect(url).toBe('/api/platform/auth/logout');
       for (const init of [bare, withBody]) {
         expect(init.method).toBe(method);
@@ -33,15 +35,15 @@ describe('platformApi', () => {
         expect(header(init, 'Content-Type')).toBe('application/json');
         expect(header(init, 'X-Jantrik-Client')).toBe('platform');
       }
-      expect(bare!.body).toBeUndefined();
-      expect(withBody!.body).toBe('{"smsCostPaisa":30}');
+      expect(bare.body).toBeUndefined();
+      expect(withBody.body).toBe('{"smsCostPaisa":30}');
     },
   );
 
   it('a GET sends neither a body nor a Content-Type', async () => {
     const fetch = stubFetch(200);
     await platformApi('/platform/auth/me');
-    const [[, init]] = fetch.mock.calls as [string, RequestInit][];
+    const init = (fetch.mock.calls as [string, RequestInit][])[0]![1];
     expect(init.method).toBe('GET');
     expect(header(init, 'Content-Type')).toBeNull();
     expect(header(init, 'X-Jantrik-Client')).toBe('platform');
