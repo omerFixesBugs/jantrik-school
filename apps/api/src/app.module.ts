@@ -31,6 +31,7 @@ import { ExitsModule } from './exits/exits.module.js';
 import { HealthModule } from './health/health.module.js';
 import { HifzModule } from './hifz/hifz.module.js';
 import { LessonEvalModule } from './lesson-eval/lesson-eval.module.js';
+import { ExamBoardsModule } from './exam-boards/exam-boards.module.js';
 import { ImportsModule } from './imports/imports.module.js';
 import { InstituteProfileModule } from './institute/institute-profile.module.js';
 import { MeModule } from './me/me.module.js';
@@ -96,6 +97,7 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     PromotionModule,
     HifzModule,
     LessonEvalModule,
+    ExamBoardsModule,
     DonationsModule,
     AccountsModule,
     BoardingModule,

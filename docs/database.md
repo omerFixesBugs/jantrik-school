@@ -1595,6 +1595,57 @@ updated_at)`.
   DELETE, one row per lesson, student-day, student-week and institute, the composite keys across
   institutes, the CHECKs); `schema-safety.test.ts` lists the four tables.
 
+### Board registration (build program item 7, docs/plans/board-registration.md)
+
+One migration, `20261207500000_board_registration` (band `20261207500000`–`…509999`). Five new
+tenant tables; no policy, grant, column or function of an existing table changes (foreign keys
+to `tenants`, `stored_files`, `class_levels`, `students` and `users` only). Each is forced RLS
+with the wrapped `tenant_isolation` policy, has `UNIQUE (tenant_id, id)`, composite keys
+`ON DELETE RESTRICT ON UPDATE RESTRICT`, indexes leading with `tenant_id`, and grants `SELECT,
+INSERT, DELETE` with UPDATE by column. Text columns have the length and hidden-character CHECKs of
+the shared rules; Arabic names (and the Arabic address) the Arabic-name rule of class levels; the
+Ilhaq number, the markaz code and the registration number `^[A-Z0-9/-]{1,30}$`.
+
+- **`exam_boards`**: the institute's own record of a board (BR-2): names in three scripts, a
+  short name, the address in three scripts, `ilhaq_no`, the logo
+  (`(tenant_id, logo_file_id, logo_file_kind)` → `stored_files (tenant_id, id, kind)` with
+  `logo_file_kind` always `LOGO`, as the institute profile's logo; one board per file),
+  `sort_order`, `is_active`; `UNIQUE (tenant_id, name_bn)` (BR-22).
+- **`exam_board_marhalas`**: a board's marhalas (BR-3), `UNIQUE (tenant_id, board_id, name_bn)`,
+  `class_level_id` → `class_levels` (the jamaat that usually sits it, optional), and
+  `UNIQUE (tenant_id, board_id, id)` for the lists' key.
+- **`board_exam_years`**: `hijri_year` 1400–1600 and `gregorian_year` 2000–2100,
+  `UNIQUE (tenant_id, board_id, hijri_year)` and `UNIQUE (tenant_id, board_id, id)`.
+- **`board_registration_lists`**: one per exam year and marhala
+  (`UNIQUE (tenant_id, exam_year_id, marhala_id)`), both keys through `board_id` so they are of
+  one board; the markaz,
+  `registration_fee_paisa` and `exam_fee_paisa` (integers 0–`MAX_FEE_PAISA`; **information only**,
+  never dues: nothing in Fees or the books reads them); `finalized_at` with `finalized_by_id` →
+  users `ON DELETE SET NULL` (CHECK: no finalizer on a draft; a final list's finalizer may be
+  deleted later). Created on the first write, never backfilled.
+- **`board_candidates`**: a registered student (`(tenant_id, student_id)` → `students`), the
+  list (`(tenant_id, exam_year_id, list_id)` → the list's `(tenant_id, exam_year_id, id)`, so the
+  candidate's year is the list's), `serial_no` 1–9999, the form's own copy of the names and the
+  birth date (BR-8; `students` and `guardians` are only read), `registration_no`, and the class,
+  section and roll at registration (`class_name_bn`, `class_name_en`, `section_name`, `roll`,
+  BR-21: copied once from the enrolment, no keys, all NULL or the class in both names).
+  `UNIQUE (tenant_id, exam_year_id, student_id)` (one registration per student, board and year,
+  BR-6), a partial unique on `(tenant_id, exam_year_id, registration_no)`, and
+  `UNIQUE (tenant_id, list_id, serial_no) DEFERRABLE INITIALLY IMMEDIATE`: checked at the end of
+  each statement, so a renumbering in one `UPDATE … FROM unnest(…)` passes through its own serials
+  while two transactions still never commit one serial twice.
+- The API locks the exam year's row (`FOR NO KEY UPDATE`) before any list or candidate write, so
+  a year's registrations, reorders, removals and the lists' creation take turns; serials are
+  computed after the lock (max + 1) and kept gap-free (BR-7). Deleting a year locks it
+  `FOR UPDATE`.
+- Exit: all five INSTITUTE (`src/exit/tables.ts`). Audit entities `exam_board`,
+  `exam_board_marhala`, `board_exam_year`, `board_registration_list`, `board_candidate`, all
+  `NOT_YET_LISTED` (BR-13).
+- Tests: `packages/db/test/board-registration-rls.test.ts` (two institutes, no context, every
+  grant, the CHECKs, the kind-bound logo key, the keys across institutes and boards, one
+  registration per student and year, the serial key under two concurrent transactions and a
+  renumbering in one statement); `schema-safety.test.ts` lists the five tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
