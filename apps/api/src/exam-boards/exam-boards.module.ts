@@ -148,7 +148,7 @@ export class ExamBoardsController {
     @MarhalaId() marhalaId: string,
     @Body() dto: BoardOrderDto,
   ): Promise<BoardListResponse> {
-    return this.lists.reorder(id, marhalaId, dto.candidateIds);
+    return this.lists.reorder(id, marhalaId, dto.candidateIds, dto.expectedIds);
   }
 
   @Post('years/:id/marhalas/:marhalaId/finalize')

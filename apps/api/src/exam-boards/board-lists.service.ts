@@ -9,6 +9,7 @@ import {
   dateToDb,
   type BoardCandidateView,
   type BoardListResponse,
+  type BoardPlacement,
   type BoardRegisterStudentsResponse,
   type BoardYearResponse,
   type boardCandidateUpdateSchema,
@@ -195,6 +196,15 @@ export class BoardListsService {
       studentCode: code.get(r.studentId) ?? '',
       serialNo: r.serialNo,
       ...formValues(r),
+      registeredFrom:
+        r.classNameBn !== null && r.classNameEn !== null
+          ? {
+              classNameBn: r.classNameBn,
+              classNameEn: r.classNameEn,
+              sectionName: r.sectionName,
+              rollNo: r.roll === null ? null : String(r.roll),
+            }
+          : null,
       placement: placed.get(r.studentId) ?? null,
     }));
     return {
@@ -437,6 +447,8 @@ export class BoardListsService {
       select: { studentId: true, nameAr: true, fatherNameAr: true, motherNameAr: true },
     });
     const byId = new Map(students.map((s) => [s.id, s]));
+    // The class, section and roll now, kept on the candidate (BR-21).
+    const placed = await placements(tx, studentIds);
     const data = studentIds.map((studentId, i) => {
       const s = byId.get(studentId)!;
       const form = candidateDefaults(
@@ -460,6 +472,7 @@ export class BoardListsService {
         serialNo: start + i + 1,
         ...form,
         dateOfBirth: form.dateOfBirth ? dateToDb(form.dateOfBirth) : null,
+        ...registeredFrom(placed.get(studentId)),
       };
     });
     const rows = await tx.boardCandidate.createManyAndReturn({ data });
@@ -487,11 +500,16 @@ export class BoardListsService {
     return this.get(yearId, marhalaId);
   }
 
-  /** The whole new order (draft only); 409 LIST_CHANGED unless it is exactly the list. */
+  /**
+   * The whole new order (draft only). 409 LIST_CHANGED unless `expectedIds` is the list's order
+   * now and `candidateIds` holds the same candidates: an order made from an older copy of the
+   * list (another tab reordered, registered or removed since) does not win (BR-23).
+   */
   async reorder(
     yearId: string,
     marhalaId: string,
     candidateIds: string[],
+    expectedIds: string[],
   ): Promise<BoardListResponse> {
     const tx = this.db.tx;
     const year = await findYear(tx, yearId);
@@ -500,8 +518,12 @@ export class BoardListsService {
     const list = await this.list(yearId, marhalaId);
     const rows = list ? await this.candidates(list.id) : [];
     const current = rows.map((r) => r.id);
+    const members = new Set(current);
     const same =
-      current.length === candidateIds.length && candidateIds.every((id) => current.includes(id));
+      current.length === expectedIds.length &&
+      current.every((id, i) => expectedIds[i] === id) &&
+      candidateIds.length === current.length &&
+      candidateIds.every((id) => members.has(id));
     if (!list || !same) {
       throw apiError(409, 'LIST_CHANGED', 'The list changed: reload it and order it again');
     }
@@ -603,6 +625,18 @@ export class BoardListsService {
     });
     return this.get(before.examYearId, before.list.marhalaId);
   }
+}
+
+/** The candidate's copy of the class, section and roll at registration (none: not placed). */
+function registeredFrom(p: BoardPlacement | undefined) {
+  return p
+    ? {
+        classNameBn: p.classNameBn,
+        classNameEn: p.classNameEn,
+        sectionName: p.sectionName,
+        roll: p.rollNo === null ? null : Number(p.rollNo),
+      }
+    : {};
 }
 
 /** A roll as a number for ordering (none last). */

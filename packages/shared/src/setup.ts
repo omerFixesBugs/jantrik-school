@@ -251,8 +251,11 @@ export interface SetupClassLevel {
   tracksHifz: boolean;
   /** Its department (বিভাগ), if any. */
   departmentId: string | null;
-  /** Anything > 0 means it cannot be deleted, only deactivated. */
-  usage: { sections: number; subjects: number; enrolments: number };
+  /**
+   * Anything > 0 means it cannot be deleted, only deactivated. `boardMarhalas`: the exam board
+   * marhalas (build program item 7) that name it as their class.
+   */
+  usage: { sections: number; subjects: number; enrolments: number; boardMarhalas: number };
 }
 
 /** GET /setup/departments: every staff member reads them; OWNER/ADMIN change them. */

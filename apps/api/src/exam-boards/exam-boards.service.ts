@@ -1,5 +1,5 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import type { Prisma } from '@jantrik/db';
+import { Prisma } from '@jantrik/db';
 import {
   proposeBoardExamYear,
   todayAt,
@@ -36,6 +36,9 @@ export const BOARD_EDITORS = ['OWNER', 'ADMIN'] as const;
 const duplicate = (field: string, message: string) =>
   apiError(409, 'DUPLICATE', message, { field });
 const inUse = (message: string) => apiError(409, 'IN_USE', message);
+const boardNameTaken = () => duplicate('nameBn', 'A board of this name exists');
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 
 /** Only the fields given, for a PATCH. */
 function given<T extends object>(input: T): Partial<T> {
@@ -156,12 +159,27 @@ export class ExamBoardsService {
       where: { nameBn, ...(except ? { id: { not: except } } : {}) },
       select: { id: true },
     });
-    if (other) throw duplicate('nameBn', 'A board of this name exists');
+    if (other) throw boardNameTaken();
+  }
+
+  /**
+   * A board write; the name's unique key (BR-22) settles two writes of one name at once, and the
+   * loser gets the same 409 as the check before it (the only key a create or a PATCH can break).
+   */
+  private async nameKept<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (error) {
+      if (isUniqueViolation(error)) throw boardNameTaken();
+      throw error;
+    }
   }
 
   async createBoard(input: CreateBoard): Promise<ExamBoardView> {
     await this.boardNameFree(input.nameBn);
-    const row = await this.db.tx.examBoard.create({ data: { tenantId: this.tenantId, ...input } });
+    const row = await this.nameKept(() =>
+      this.db.tx.examBoard.create({ data: { tenantId: this.tenantId, ...input } }),
+    );
     await this.audit.record({
       entity: 'exam_board',
       entityId: row.id,
@@ -175,7 +193,7 @@ export class ExamBoardsService {
     const before = await this.board(id);
     if (input.nameBn !== undefined) await this.boardNameFree(input.nameBn, id);
     const data = given(input);
-    const after = await this.db.tx.examBoard.update({ where: { id }, data });
+    const after = await this.nameKept(() => this.db.tx.examBoard.update({ where: { id }, data }));
     const diff = changes(before, after, Object.keys(data) as (keyof typeof before)[]);
     if (diff.changed) {
       await this.audit.record({
@@ -391,10 +409,34 @@ export class ExamBoardsService {
     return row;
   }
 
+  /**
+   * The Hijri and Gregorian year, audited. Refused (409 LIST_FINAL) while a list of the year is
+   * final: its forms went to the board with this year on them (BR-24). The year's row is locked
+   * first, as finalizing a list locks it, so no list turns final in between.
+   */
   async updateYear(id: string, input: UpdateYear): Promise<ExamBoardView> {
+    const tx = this.db.tx;
+    await tx.$queryRaw`
+      SELECT id FROM public.board_exam_years WHERE id = ${id}::uuid FOR UPDATE`;
     const before = await this.year(id);
     if (input.hijriYear !== undefined)
       await this.hijriYearFree(before.boardId, input.hijriYear, id);
+    const changing =
+      (input.hijriYear !== undefined && input.hijriYear !== before.hijriYear) ||
+      (input.gregorianYear !== undefined && input.gregorianYear !== before.gregorianYear);
+    if (
+      changing &&
+      (await tx.boardRegistrationList.findFirst({
+        where: { examYearId: id, finalizedAt: { not: null } },
+        select: { id: true },
+      }))
+    ) {
+      throw apiError(
+        409,
+        'LIST_FINAL',
+        'A list of this exam year is final: reopen it to change the year',
+      );
+    }
     const data = given(input);
     const after = await this.db.tx.boardExamYear.update({ where: { id }, data });
     const diff = changes(before, after, Object.keys(data) as (keyof typeof before)[]);
