@@ -144,40 +144,32 @@ export function allowanceNotes(p: StaffLeavePreview): { year: number; note: Allo
   }));
 }
 
-/** The month's leave days grouped by leave, for the staff month's side panel. */
-export function leavePeriods(
-  days: StaffMonthPerson['leaveDays'],
-): {
+/** A leave's days inside the month shown. */
+export interface LeavePeriod {
   applicationId: string;
   type: StaffMonthPerson['leaveDays'][number]['type'];
   from: IsoDate;
   to: IsoDate;
   days: number;
-}[] {
-  const out = new Map<
-    string,
-    {
-      applicationId: string;
-      type: StaffMonthPerson['leaveDays'][number]['type'];
-      from: IsoDate;
-      to: IsoDate;
-      days: number;
-    }
-  >();
+}
+
+/** The month's leave days grouped by leave, earliest first, for the staff month's side panel. */
+export function leavePeriods(days: StaffMonthPerson['leaveDays']): LeavePeriod[] {
+  const out = new Map<string, LeavePeriod>();
   for (const d of days) {
     const found = out.get(d.applicationId);
     if (found) found.days += 1;
-    else
-      out.set(d.applicationId, {
-        applicationId: d.applicationId,
-        type: d.type,
-        from: d.from,
-        to: d.to,
-        days: 1,
-      });
+    else out.set(d.applicationId, { ...pick(d), days: 1 });
   }
   return [...out.values()].sort((a, b) => a.from.localeCompare(b.from));
 }
+
+const pick = (d: StaffMonthPerson['leaveDays'][number]) => ({
+  applicationId: d.applicationId,
+  type: d.type,
+  from: d.from,
+  to: d.to,
+});
 
 /** A type's name in the UI language. */
 export const leaveTypeName = (
