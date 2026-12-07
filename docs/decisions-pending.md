@@ -5742,5 +5742,9 @@ Added while building HW1, **decided alone (8 Dec 2026), for the owner to confirm
   the institute's today (its clock and timezone); a withdrawn entry never changes again; the
   section, class, subject, day, kind and author never change (triggers, also for raw SQL and the
   owner); one live entry per key (two partial unique indexes).
-- **HW-34. No demo data in this PR** (a teacher's posts would need a deterministic week per demo
-  section; left for a later seed change, so no local reseed is needed for this PR).
+- **HW-34. No demo entries in this PR** (a teacher's posts would need a deterministic week per demo
+  section; left for a later seed change). The one seed change: DIARY is on for the demo Aliya
+  madrasa (`aliya-madrasa`), so the Playwright spec can post as its class teacher and read as a
+  guardian there; it posts its own entries. A local database gets it only from a fresh seed (the
+  seed skips an institute that exists); until then the platform's switch turns DIARY on (decided
+  alone, 8 Dec 2026, for the owner to confirm).

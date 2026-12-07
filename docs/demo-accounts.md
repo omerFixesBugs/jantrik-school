@@ -28,8 +28,8 @@ database only through `pnpm db:reset`, which drops it first (README → Resettin
 | Teacher         | `01331000004` | password or OTP | the madrasa's Urdu kitab teacher of মীযান ক (lesson evaluation)                   |
 | Guardian        | `01831000101` | OTP only        | father of Abdullah (the madrasa's মীযান ক, roll 1; lesson evaluation)             |
 | Owner           | `01341000001` | password or OTP | দারুল হুদা আলিয়া মাদ্রাসা (Darul Huda Aliya Madrasa, `aliya-madrasa`)            |
-| Teacher         | `01341000002` | password or OTP | the Aliya madrasa, class teacher of দশম শ্রেণি ক                                  |
-| Guardian        | `01841000101` | OTP only        | mother of Fatema (the Aliya madrasa's দশম শ্রেণি ক, roll 1)                       |
+| Teacher         | `01341000002` | password or OTP | the Aliya madrasa, class teacher of দশম শ্রেণি ক (the class diary)                |
+| Guardian        | `01841000101` | OTP only        | mother of Fatema (the Aliya madrasa's দশম শ্রেণি ক, roll 1; the class diary)      |
 
 **Setting a password (staff only).** Sign in as any staff account above (with the code or the
 demo password), open the user menu → "পাসওয়ার্ড" / "Password", send the code (it is printed in the
@@ -257,9 +257,10 @@ does exactly that, and on a retry first removes its years, its extra marhala and
 
 `aliya-madrasa`, দারুল হুদা আলিয়া মাদ্রাসা (a made-up name), comes from the ALIYA template
 ([aliya.md](aliya.md)): classes are শ্রেণি from Ibtedayi to Alim with Arabic names, subjects
-বিষয়, NCTB's GPA. ATTENDANCE and EXAMS are on (no fees demo), and the dashboard shows the Hijri
-date (the type's default). Staff: the owner মাওলানা আব্দুল কাদের (`01341000001`) and the teacher
-শফিকুল ইসলাম (`01341000002`, class teacher of দশম শ্রেণি ক). Sections, student codes
+বিষয়, NCTB's GPA. ATTENDANCE, EXAMS and DIARY (the class diary, [diary.md](diary.md); no entries
+seeded) are on (no fees demo), and the dashboard shows the Hijri date (the type's default). Staff:
+the owner মাওলানা আব্দুল কাদের (`01341000001`) and the teacher শফিকুল ইসলাম (`01341000002`, class
+teacher of দশম শ্রেণি ক). Sections, student codes
 `DHA-2026-0001` to `0011`, each student's guardian on a phone of their own (`01841000101`–
 `01841000111`, OTP only):
 
@@ -275,7 +276,9 @@ passed only on both papers together (25 + 45 of 200: D); roll 4 3.50 (Humanities
 Hadith CQ 15 of 70); roll 6 4.00, Higher Maths (the 4th subject) failed and changing nothing. The parts,
 pass marks and grade bands are the template's defaults, to verify against a real Dakhil/Alim
 marksheet. Only
-`apps/web/e2e/aliya.spec.ts` signs in as the owner.
+`apps/web/e2e/aliya.spec.ts` signs in as the owner, and only `apps/web/e2e/diary.spec.ts` as the
+teacher and Fatema's guardian (`01841000101`): the teacher posts homework to দশম শ্রেণি ক's general
+note today, the guardian reads it.
 
 ## Donations (madrasa pack 2a, the madrasa's owner `01331000001` and accountant `01331000003`)
 
