@@ -1,5 +1,6 @@
 import type { PersonRef, SectionRef } from './attendance.js';
 import { addDays, isoWeekday, type IsoDate } from './dates.js';
+import type { HifzTilawatSpan, HifzTilawatView } from './hifz-register.js';
 
 /**
  * The Hifz tracker (madrasa pack 1b, docs/hifz.md): the owner's terms (MP-16) are sabaq (the new
@@ -17,7 +18,10 @@ export const HIFZ_MAX_PAGE = 30;
 export const HIFZ_PAGES_PER_PARA = 20;
 export const HIFZ_LINES_PER_PAGE = 15;
 export const HIFZ_MAX_LINES = 600;
-/** Mistakes and stumbles (আটকা) are counted 0–99. */
+/**
+ * Mistakes (ভুল), stumbles (আটকা: stopped and went on by himself) and lokma (লোকমা: given the
+ * word) are counted 0–99 a lesson (HR-1).
+ */
 export const HIFZ_MAX_COUNT = 99;
 export const HIFZ_NOTE_MAX = 300;
 /** A sabaq crosses at most one para end. */
@@ -291,6 +295,8 @@ export interface HifzLessonView extends HifzSpan {
   quality: HifzQuality;
   mistakes: number;
   stumbles: number;
+  /** লোকমা, prompts given (HR-1); null: not recorded (lessons heard before it was counted). */
+  lokma: number | null;
   note: string | null;
   completesPara: boolean;
   status: HifzLessonStatus;
@@ -329,6 +335,10 @@ export interface HifzDayStudent {
     >
   >;
   memorizedParas: number;
+  /** The day's tilawat and remark (HR-4), if recorded. */
+  tilawat: HifzTilawatView | null;
+  /** The last tilawat before the day that named what was recited (the closed block's hint). */
+  lastTilawat: (HifzTilawatSpan & { date: IsoDate }) | null;
 }
 
 /** GET /hifz/halaqas/:sectionId/day. */

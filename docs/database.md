@@ -1690,6 +1690,44 @@ FROM PUBLIC`.
   `jantrik_app`); `schema-safety.test.ts`,
   `provision.test.ts`, `platform-billing.test.ts` and `platform-institutes.test.ts` know PAYROLL.
 
+### The Hifz register (build program item 5, docs/hifz.md)
+
+One migration, `20261207300000_hifz_register` (band `20261207300000`–`…309999`). Four new tenant
+tables; no policy or grant on an existing table changes. Each is forced RLS with the wrapped
+`tenant_isolation` policy, has `UNIQUE (tenant_id, id)`, composite keys `ON DELETE RESTRICT ON
+UPDATE RESTRICT`, indexes leading with `tenant_id`, and **no DELETE**.
+
+- **`hifz_lesson_prompts`** (lokma, লোকমা): one row per lesson (`UNIQUE (tenant_id, lesson_id)`;
+  `(tenant_id, lesson_id)` → `hifz_lessons (tenant_id, id)`), `lokma` 0–99 (CHECK). **A table of
+  its own because `hifz_lessons` grants UPDATE by column:** a new column there would need a grant
+  change on an existing table (Tier C). A lesson without a row is "not recorded" (every lesson
+  heard before item 5; no backfill). Grants `SELECT, INSERT` and `UPDATE (lokma, updated_at)`.
+- **`hifz_tilawat_records`**: a student's tilawat and the ustad's remark of a day
+  (`UNIQUE (tenant_id, student_id, record_date)`; index `(tenant_id, section_id, record_date)`;
+  keys → students, sections; `recorded_by_id` → users). CHECKs: the span all NULL or both paras
+  1–30 with pages 1–30 or NULL, in order (the lessons' rule); a remark of 1–300 characters;
+  version ≥ 1. A cleared record keeps its row with everything NULL. Grants `SELECT, INSERT` and
+  `UPDATE (para_from, page_from, para_to, page_to, remark, recorded_by_id, version,
+last_submission_id, updated_at)`.
+- **`hifz_shabina_weeks`**: a student's weekly shabina, stored by its Saturday
+  (`UNIQUE (tenant_id, student_id, week_start)`; index `(tenant_id, section_id, week_start)`).
+  CHECKs: `week_start` a Saturday (`extract(isodow FROM week_start) = 6`), `paras_set` 0–30
+  (0: no shabina that week), `paras_recited` 0–`paras_set`, lokma and mistakes 0–999, a remark of
+  1–300 characters, version ≥ 1. Grants `SELECT, INSERT` and `UPDATE (paras_set, paras_recited,
+lokma, mistakes, remark, recorded_by_id, version, last_submission_id, updated_at)`.
+- **`hifz_settings`**: at most one row per institute (`UNIQUE (tenant_id)`), `guardian_view`
+  (default true), `updated_by_id` → users `ON DELETE SET NULL`. No row: the defaults (guardians
+  see the Hifz pages). Grants `SELECT, INSERT` and `UPDATE (guardian_view, updated_by_id,
+updated_at)`.
+- The API writes a lesson's lokma under the lesson's own lock (`FOR NO KEY UPDATE`) and version;
+  a tilawat, shabina or settings row is locked `FOR UPDATE` before a change.
+- Exit: all four INSTITUTE (`src/exit/tables.ts`). Audit entities: `hifz_tilawat` and
+  `hifz_shabina` (`MONEY_MARKS`, marks: 7 years), `hifz_settings` (`NOT_YET_LISTED`, HR-11); a
+  lokma change is audited with its lesson (`hifz_lesson`).
+- Tests: `packages/db/test/hifz-register-rls.test.ts` (two institutes, no context, every grant, no
+  DELETE, one row per lesson, student-day, student-week and institute, the composite keys across
+  institutes, the CHECKs); `schema-safety.test.ts` lists the four tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

@@ -1,7 +1,14 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { HifzDay, HifzLessonInput, HifzLessonResponse, IsoDate } from '@jantrik/shared';
+import type {
+  HifzDay,
+  HifzLessonInput,
+  HifzLessonResponse,
+  HifzTilawatInput,
+  HifzTilawatResponse,
+  IsoDate,
+} from '@jantrik/shared';
 import { useEffect, useReducer, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { randomId } from '@/lib/uuid';
@@ -30,6 +37,14 @@ export function useHifzDayController(day: HifzDay, sectionName: string) {
         sectionName,
         send: async (input: HifzLessonInput) => {
           const res = await client.api<HifzLessonResponse>('/hifz/lessons', {
+            method: 'PUT',
+            json: input,
+          });
+          invalidateHifz(queryClient, session?.tenant?.id, input.studentId);
+          return res;
+        },
+        sendTilawat: async (input: HifzTilawatInput) => {
+          const res = await client.api<HifzTilawatResponse>('/hifz/tilawat', {
             method: 'PUT',
             json: input,
           });
