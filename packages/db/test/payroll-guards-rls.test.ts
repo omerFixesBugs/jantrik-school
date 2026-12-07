@@ -396,4 +396,30 @@ describe('payroll: pay once, who approves, and the guards of review round 1', ()
     );
     await drop();
   });
+
+  it('a month whose arrears were issued later is paid from a structure again only once that payslip is voided (review round 2 of #81)', async () => {
+    const s = await payrollInstitute(app);
+    const { oct, nov, octSlip, novSlip, again } = await as(s)(async (tx) => {
+      const emp = await addEmployee(tx, s, s.teacher);
+      const st = await addStructure(tx, s, emp, 1_000_000, OCT);
+      const oct = await addRun(tx, s, OCT);
+      const nov = await addRun(tx, s, NOV);
+      const octSlip = await structurePayslip(tx, s, oct, emp, st, OCT);
+      const novSlip = await structurePayslip(tx, s, nov, emp, st, NOV);
+      await arrearsLine(tx, s, novSlip, OCT);
+      const again = await addRun(tx, s, OCT, 'SUPPLEMENTARY');
+      await structurePayslip(tx, s, again, emp, st, OCT);
+      return { oct, nov, octSlip, novSlip, again };
+    });
+    await as(s)((tx) => approve(tx, oct, s.owner));
+    await as(s)((tx) => approve(tx, nov, s.owner));
+    // October voided while its arrears stand on November's payslip: paying October again from
+    // the structure would pay the arrears twice.
+    await as(s)((tx) => voidSlip(tx, s, octSlip));
+    await expect(as(s)((tx) => approve(tx, again, s.owner))).rejects.toThrow(
+      /PAYROLL_ARREARS_PAID/,
+    );
+    await as(s)((tx) => voidSlip(tx, s, novSlip));
+    await as(s)((tx) => approve(tx, again, s.owner));
+  });
 });
