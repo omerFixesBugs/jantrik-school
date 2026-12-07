@@ -5,20 +5,23 @@ import { API_URL } from '@/lib/auth/auth-client';
 /**
  * Platform API calls, at /api/platform on the platform's own origin (plan C). The session is an
  * httpOnly cookie, host-only on that origin with Path=/api/platform, so the browser's scripts never
- * hold a token; every call sends X-Jantrik-Client: platform (CSRF defence).
+ * hold a token; every call sends X-Jantrik-Client: platform (CSRF defence). Every write is JSON,
+ * a body-less one too (logout, an invitation's resend or cancel): the API answers any other write
+ * to /platform/* with 415 JSON_REQUIRED (docs/auth.md → Requests from other sites).
  */
 export async function platformApi<T>(
   path: string,
   init: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; json?: unknown } = {},
 ): Promise<T> {
+  const method = init.method ?? 'GET';
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
-      method: init.method ?? 'GET',
+      method,
       credentials: 'include',
       headers: {
         'X-Jantrik-Client': PLATFORM_CLIENT,
-        ...(init.json !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}),
     });

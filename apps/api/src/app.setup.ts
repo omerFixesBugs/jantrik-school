@@ -4,6 +4,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { refuseCrossSite } from './auth/fetch-metadata.js';
+import { requireJson } from './auth/json-only.js';
 import { parseTrustProxy, type Env } from './config/env.js';
 import { verifyPaths } from './documents/public/verify-paths.js';
 import { signalBodyReader } from './payments/public/signal-body.js';
@@ -19,6 +20,10 @@ export function configureApp(app: INestApplication): void {
   // Plan C, C6: what a browser marks as another site's request never reaches the auth or the
   // platform routes (before the guards, the rate limits and the database; docs/auth.md).
   app.use(['/auth', '/platform'], refuseCrossSite);
+  // And they accept only JSON (login CSRF in every browser, with or without Fetch Metadata): a
+  // write that is not `application/json` gets 415 before the cookie parser, the body parsers, the
+  // guards and the rate limits (docs/auth.md → Requests from other sites).
+  app.use(['/auth', '/platform'], requireJson);
   app.use(cookieParser());
   // The gateway's return and IPN bodies (sprint 1 P7a2): read here, before the app's own
   // parsers, as a flat form of at most 16 KB (docs/payments.md → Signals).
