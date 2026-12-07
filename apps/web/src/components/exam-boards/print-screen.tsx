@@ -298,7 +298,7 @@ function RegistrationForm({
             )}
             <Facts
               facts={[
-                { term: t('madrasa'), value: institute.name },
+                { term: t('institute'), value: institute.name },
                 {
                   term: t('ilhaqNo'),
                   value: data.board.ilhaqNo ? formatIdentifier(data.board.ilhaqNo) : '________',
