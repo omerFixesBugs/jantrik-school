@@ -219,6 +219,10 @@ numbers are the institute's own records: exported in full, as the staff profiles
 `issued_xact`). **With 4b** (payouts and advances): `INSTITUTE`: `payroll_payouts` (the account
 paid to is kept masked to its last 4), `payroll_advances` and `payroll_advance_repayments`.
 
+**Classified with build program item 5** (7 Dec 2026, the Hifz register): `INSTITUTE`:
+`hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and
+`hifz_settings`.
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -515,6 +519,9 @@ owner's rule: **nothing is removed before its period ends.**
   `payroll_run`, `payroll_payslip` and `payroll_payslip_line`, all `MONEY_MARKS` (7 years: pay
   records), and in 4b `payroll_payout`, `payroll_advance` and `payroll_advance_repayment`,
   `MONEY_MARKS` too.
+  Build program item 5 added `hifz_settings` (the guardian view, setup) as not yet listed
+  (HR-11); its `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly
+  shabina) are `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

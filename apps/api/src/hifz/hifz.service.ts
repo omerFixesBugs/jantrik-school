@@ -25,6 +25,7 @@ import {
   type HifzQuality,
   type HifzStudentRef,
   type HifzStudentReport,
+  type HifzTilawatSpan,
   type IsoDate,
   type SectionRef,
 } from '@jantrik/shared';
@@ -36,9 +37,9 @@ import {
 } from '../attendance/attendance-settings.service.js';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
-import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
+import { lessonViews, tilawatViews } from './hifz-views.js';
 
 export interface LessonInput {
   studentId: string;
@@ -55,6 +56,8 @@ export interface LessonInput {
   stumbles: number;
   note: string | null;
   completesPara: boolean;
+  /** লোকমা 0–99; left out: unchanged (HR-3). */
+  lokma?: number | undefined;
   submissionId: string;
   baseVersion: number | null;
 }
@@ -65,12 +68,12 @@ export interface ParaInput {
   memorizedOn: IsoDate | null;
 }
 
-interface Caller {
+export interface Caller {
   userId: string;
   isAdmin: boolean;
 }
 
-interface Halaqa {
+export interface Halaqa {
   id: string;
   academicYearId: string;
   yearStart: IsoDate;
@@ -210,6 +213,32 @@ export class HifzService {
       where: { studentId: { in: ids }, state: 'MEMORIZED' },
       _count: { _all: true },
     });
+    // The day's tilawat and remark (HR-4), and each student's last tilawat before it (the prefill).
+    const tilawat = await tilawatViews(
+      this.db.tx,
+      await this.db.tx.hifzTilawatRecord.findMany({
+        where: { studentId: { in: ids }, recordDate: dateToDb(day) },
+      }),
+    );
+    const lastTilawat =
+      ids.length === 0
+        ? []
+        : await this.db.tx.$queryRaw<
+            {
+              student_id: string;
+              record_date: Date;
+              para_from: number;
+              page_from: number | null;
+              para_to: number;
+              page_to: number | null;
+            }[]
+          >`
+            SELECT DISTINCT ON (student_id) student_id::text, record_date, para_from, page_from,
+                   para_to, page_to
+            FROM hifz_tilawat_records
+            WHERE student_id = ANY(${ids}::uuid[]) AND record_date < ${dateToDb(day)}::date
+              AND para_from IS NOT NULL
+            ORDER BY student_id, record_date DESC`;
     return {
       today: tenant.today,
       date: day,
@@ -241,6 +270,8 @@ export class HifzService {
               ]),
           ),
           memorizedParas: memorized.find((m) => m.studentId === id)?._count._all ?? 0,
+          tilawat: tilawat.find((t) => t.studentId === id) ?? null,
+          lastTilawat: lastTilawatOf(lastTilawat.find((t) => t.student_id === id)),
         };
       }),
     };
@@ -310,29 +341,40 @@ export class HifzService {
         });
       }
       const changed = LESSON_FIELDS.filter((k) => current[k] !== fields[k]);
+      // Lokma (HR-2, HR-3): its own row, under this lesson's lock and version; left out, unchanged.
+      const prompt = await tx.hifzLessonPrompt.findFirst({ where: { lessonId: current.id } });
+      const lokmaBefore = prompt?.lokma ?? null;
+      const lokmaChanged = input.lokma !== undefined && input.lokma !== lokmaBefore;
+      const anyChange = changed.length > 0 || lokmaChanged;
       const updated = await tx.hifzLesson.update({
         where: { id: current.id },
-        data:
-          changed.length === 0
-            ? { lastSubmissionId: input.submissionId }
-            : {
-                ...fields,
-                heardById: caller.userId,
-                version: { increment: 1 },
-                lastSubmissionId: input.submissionId,
-              },
+        data: !anyChange
+          ? { lastSubmissionId: input.submissionId }
+          : {
+              ...fields,
+              heardById: caller.userId,
+              version: { increment: 1 },
+              lastSubmissionId: input.submissionId,
+            },
       });
-      if (changed.length > 0) {
+      if (lokmaChanged) await this.writeLokma(current.id, prompt?.id ?? null, input.lokma!);
+      if (anyChange) {
         await this.audit.record({
           entity: 'hifz_lesson',
           entityId: current.id,
           action: 'UPDATE',
-          oldValues: Object.fromEntries(changed.map((k) => [k, current[k]])),
+          oldValues: {
+            ...Object.fromEntries(changed.map((k) => [k, current[k]])),
+            ...(lokmaChanged ? { lokma: lokmaBefore } : {}),
+          },
           newValues: {
             ...Object.fromEntries(changed.map((k) => [k, updated[k]])),
+            ...(lokmaChanged ? { lokma: input.lokma } : {}),
             lateEdit: access.lateEdit,
           },
         });
+      }
+      if (changed.length > 0) {
         await this.syncParas(
           input.studentId,
           [...sabaqParas(current), ...sabaqParas(updated)],
@@ -383,6 +425,7 @@ export class HifzService {
         lesson: theirs ? (await this.views([theirs]))[0] : null,
       });
     }
+    if (input.lokma !== undefined) await this.writeLokma(created.id, null, input.lokma);
     await this.audit.record({
       entity: 'hifz_lesson',
       entityId: created.id,
@@ -393,11 +436,27 @@ export class HifzService {
         date: input.date,
         kind: input.kind,
         ...fields,
+        lokma: input.lokma ?? null,
         lateEdit: access.lateEdit,
       },
     });
     await this.syncParas(input.studentId, sabaqParas(created), caller);
     return this.answer(created, tenant, false);
+  }
+
+  /**
+   * A lesson's lokma row (HR-2): changed, or created on its first count. The caller holds the
+   * lesson's row lock (or has just created the lesson), so no other request writes this row.
+   */
+  private async writeLokma(lessonId: string, promptId: string | null, lokma: number) {
+    const tx = this.db.tx;
+    if (promptId) {
+      await tx.hifzLessonPrompt.update({ where: { id: promptId }, data: { lokma } });
+    } else {
+      await tx.hifzLessonPrompt.create({
+        data: { tenantId: this.context.requirePrincipal().tenantId!, lessonId, lokma },
+      });
+    }
   }
 
   /** OWNER/ADMIN: void a lesson with a reason (never deleted). A second void changes nothing. */
@@ -578,16 +637,40 @@ export class HifzService {
     return this.report(studentId, tenant, true);
   }
 
-  /** A guardian's own child only (404 otherwise, so an id reveals nothing). Read only. */
+  /**
+   * A guardian's own child only (404 otherwise, so an id reveals nothing), while the madrasa
+   * shows Hifz to guardians (HR-10). Read only.
+   */
   async childReport(studentId: string): Promise<HifzStudentReport> {
     const tenant = await this.settings.load();
+    await this.assertGuardianChild(studentId);
+    return this.report(studentId, tenant, false);
+  }
+
+  /**
+   * A guardian Hifz route's checks: the guardian view first (403 HIFZ_GUARDIAN_VIEW_OFF while the
+   * institute has it off, whatever the id, HR-10), then the child is theirs (404 otherwise).
+   */
+  async assertGuardianChild(studentId: string): Promise<void> {
+    if (!(await this.guardianView())) {
+      throw apiError(
+        403,
+        'HIFZ_GUARDIAN_VIEW_OFF',
+        'This institute does not show Hifz records to guardians',
+      );
+    }
     const userId = this.context.requirePrincipal().userId;
     const link = await this.db.tx.studentGuardian.findFirst({
       where: { studentId, guardian: { userId }, student: { deletedAt: null } },
       select: { id: true },
     });
     if (!link) throw new NotFoundException('Child not found');
-    return this.report(studentId, tenant, false);
+  }
+
+  /** Do guardians see the Hifz pages? No settings row: the default, on (HR-10). */
+  async guardianView(): Promise<boolean> {
+    const row = await this.db.tx.hifzSettings.findFirst({ select: { guardianView: true } });
+    return row?.guardianView ?? true;
   }
 
   async overview(date?: IsoDate): Promise<HifzOverview> {
@@ -740,14 +823,14 @@ export class HifzService {
 
   // ─────────────────────────── Rules ───────────────────────────
 
-  private async caller(): Promise<Caller> {
+  async caller(): Promise<Caller> {
     const p = this.context.requirePrincipal();
     const roles = await this.access.getRoles(p.tenantId!, p.userId);
     return { userId: p.userId, isAdmin: roles.includes('OWNER') || roles.includes('ADMIN') };
   }
 
   /** A current-year section of a class that tracks Hifz. */
-  private async halaqa(sectionId: string): Promise<Halaqa> {
+  async halaqa(sectionId: string): Promise<Halaqa> {
     const section = await this.db.tx.section.findUnique({
       where: { id: sectionId },
       select: sectionSelect,
@@ -772,7 +855,7 @@ export class HifzService {
     };
   }
 
-  private async teaches(sectionId: string, userId: string): Promise<boolean> {
+  async teaches(sectionId: string, userId: string): Promise<boolean> {
     const row = await this.db.tx.sectionTeacher.findFirst({
       where: { sectionId, userId },
       select: { id: true },
@@ -781,13 +864,13 @@ export class HifzService {
   }
 
   /** The halaqa's teachers; OWNER/ADMIN any (403 NOT_ASSIGNED otherwise). */
-  private async assertTeaches(sectionId: string, caller: Caller): Promise<void> {
+  async assertTeaches(sectionId: string, caller: Caller): Promise<void> {
     if (caller.isAdmin || (await this.teaches(sectionId, caller.userId))) return;
     throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this halaqa');
   }
 
   /** The student's halaqa this year (a section of a class that tracks Hifz), if any. */
-  private async halaqaEnrolment(
+  async halaqaEnrolment(
     studentId: string,
   ): Promise<{ sectionId: string; roll: number | null; ref: SectionRef } | null> {
     const e = await this.db.tx.enrolment.findFirst({
@@ -803,7 +886,7 @@ export class HifzService {
   }
 
   /** OWNER/ADMIN: any student; a teacher: the students of their halaqas this year. */
-  private async assertMayEditStudent(studentId: string, caller: Caller): Promise<void> {
+  async assertMayEditStudent(studentId: string, caller: Caller): Promise<void> {
     const student = await this.db.tx.student.findFirst({
       where: { id: studentId, deletedAt: null },
       select: { id: true },
@@ -816,7 +899,7 @@ export class HifzService {
   }
 
   /** As attendance: never the future; teachers within the edit window; admins any past date. */
-  private dateAccess(
+  dateAccess(
     date: IsoDate,
     tenant: AttendanceTenant,
     caller: Caller,
@@ -844,33 +927,31 @@ export class HifzService {
     return { today: tenant.today, lesson: (await this.views([row]))[0]!, replayed };
   }
 
-  private async views(rows: HifzLesson[]): Promise<HifzLessonView[]> {
-    const names = await staffNames(this.db.tx, [...new Set(rows.map((r) => r.heardById))]);
-    return rows.map((r) => ({
-      id: r.id,
-      studentId: r.studentId,
-      sectionId: r.sectionId,
-      date: dateFromDb(r.lessonDate),
-      kind: r.kind,
-      paraFrom: r.paraFrom,
-      pageFrom: r.pageFrom,
-      paraTo: r.paraTo,
-      pageTo: r.pageTo,
-      lines: r.lines,
-      quality: r.quality,
-      mistakes: r.mistakes,
-      stumbles: r.stumbles,
-      note: r.note,
-      completesPara: r.completesPara,
-      status: r.status,
-      version: r.version,
-      submissionId: r.lastSubmissionId,
-      heardBy: staffRef(names, r.heardById),
-      updatedAt: r.updatedAt.toISOString(),
-      voidReason: r.voidReason,
-    }));
+  private views(rows: HifzLesson[]): Promise<HifzLessonView[]> {
+    return lessonViews(this.db.tx, rows);
   }
 }
+
+const lastTilawatOf = (
+  row:
+    | {
+        record_date: Date;
+        para_from: number;
+        page_from: number | null;
+        para_to: number;
+        page_to: number | null;
+      }
+    | undefined,
+): (HifzTilawatSpan & { date: IsoDate }) | null =>
+  row
+    ? {
+        date: dateFromDb(row.record_date),
+        paraFrom: row.para_from,
+        pageFrom: row.page_from,
+        paraTo: row.para_to,
+        pageTo: row.page_to,
+      }
+    : null;
 
 /** The paras a live-sabaq change can move: a sabaq's span (nothing for sabqi and amukhta). */
 const sabaqParas = (l: Pick<HifzLesson, 'kind' | 'paraFrom' | 'paraTo'>): number[] =>
