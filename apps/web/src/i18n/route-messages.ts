@@ -69,6 +69,8 @@ export const ROUTE_MESSAGES = {
     'routine.common',
     'routine.dashboard',
     'routine.guardian',
+    // Staff leave's card (build program item 10a).
+    'staffLeave.card',
     'students',
   ],
 
@@ -166,6 +168,12 @@ export const ROUTE_MESSAGES = {
 
   /** The class routine (build program item 9): the weeks, the editor, the setup, the prints. */
   routine: ['routine.common', 'routine.editor', 'routine.print', 'routine.setup', 'routine.week'],
+
+  /**
+   * Staff leave (build program item 10a): one's own, applying, the requests, the register and its
+   * print, the types (the form kit's words for its fields).
+   */
+  staffLeave: ['setup', 'staffLeave'],
 
   /**
    * Donations (madrasa pack 2a): funds, receipts, statements, the closing; the fee screens' money
