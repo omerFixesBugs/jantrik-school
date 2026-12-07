@@ -781,6 +781,70 @@
   .board-print .board-keep {
     break-inside: avoid;
   }
+  /* The class routine's prints (components/routine/print-view.tsx, build program item 9): a week
+     on A4 landscape, the master routine one page per day, in the flow with the receipt's
+     isolation. Fixed columns that share the page's width; rows are not split across pages and the
+     table head repeats. */
+  @page routine-a4-l {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+  body:has(.routine-print.print-area)
+    :not(:has(.routine-print)):not(.routine-print):not(.routine-print *) {
+    display: none !important;
+  }
+  body:has(.routine-print.print-area) :has(.routine-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.routine-print.print-area) .routine-print.print-area {
+    position: static;
+    display: block;
+    page: routine-a4-l;
+    font-size: 8.5pt;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .routine-print .routine-print-page {
+    break-after: page;
+  }
+  .routine-print .routine-print-page:last-child {
+    break-after: auto;
+  }
+  .routine-print-table {
+    table-layout: fixed;
+    width: 100% !important;
+    font-size: 7.5pt;
+  }
+  .routine-print-table th,
+  .routine-print-table td {
+    border-color: #555 !important;
+    padding: 2pt !important;
+    overflow-wrap: anywhere;
+  }
+  .routine-print-table .rp-day {
+    width: 11%;
+  }
+  .routine-print-table .rp-break {
+    width: 4%;
+    background: #eee !important;
+  }
+  .routine-print-table thead {
+    display: table-header-group;
+  }
+  .routine-print-table tr,
+  .routine-print-keep {
+    break-inside: avoid;
+  }
   /* Fee receipts (components/fees/receipt.tsx) print on their own page size: named pages leave
      the A4 landscape register above as it is. Thermal printers may ignore the height; the
      receipt fits 80 mm by width alone. */

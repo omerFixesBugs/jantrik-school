@@ -59,6 +59,8 @@ import { ChildResultsSummary } from '@/components/exams/child-results-summary';
 import { ChildHifzLine } from '@/components/hifz/guardian';
 import { HifzTile } from '@/components/hifz/hifz-tile';
 import { ChildLessonEvalLine } from '@/components/lesson-eval/child-line';
+import { ChildRoutineLine } from '@/components/routine/child-line';
+import { RoutineTodayCard } from '@/components/routine/today-card';
 import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
 import { BillingNoticeBanner } from '@/components/billing-notice';
 import { ExitNoticeBanner } from '@/components/exit-notice';
@@ -363,6 +365,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
           {/* Money needs the room of two tiles: a lakh in Bangla digits is wide. */}
           {canSeeFees && <FeesTile className="col-span-2" />}
         </ul>
+        {context.roles.includes('TEACHER') && <RoutineTodayCard />}
         {isAdmin && <GettingStarted context={context} />}
         <ExamsCard context={context} />
       </>
@@ -1334,6 +1337,7 @@ function ChildCard({
       </dl>
       {showFees && <ChildFeesSummary childId={child.id} />}
       {showExams && <ChildResultsSummary childId={child.id} />}
+      <ChildRoutineLine childId={child.id} />
       {showHifz && <ChildHifzLine childId={child.id} />}
       {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
       {showAttendance && <ChildCalendar studentId={child.id} />}

@@ -3,6 +3,7 @@ import {
   BedDoubleIcon,
   BookMarkedIcon,
   BookOpenCheckIcon,
+  CalendarClockIcon,
   ClipboardCheckIcon,
   ClipboardPenLineIcon,
   CalendarCheckIcon,
@@ -31,6 +32,7 @@ export type NavKey =
   | 'exams'
   | 'hifz'
   | 'lessonEval'
+  | 'routine'
   | 'documents'
   | 'setup'
   | 'staff';
@@ -117,6 +119,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'academic',
     module: 'ATTENDANCE',
     roles: STAFF,
+  },
+  {
+    // The class routine (build program item 9): CORE; OWNER/ADMIN edit, teachers read their own
+    // week and their sections', the accountant reads (guardians see their child's on the dashboard).
+    key: 'routine',
+    href: '/routine',
+    icon: CalendarClockIcon,
+    group: 'academic',
+    module: 'CORE',
+    roles: ['OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT'],
   },
   {
     key: 'fees',
