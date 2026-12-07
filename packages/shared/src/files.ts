@@ -11,6 +11,7 @@ export const STORED_FILE_KINDS = [
   'SIGNATURE',
   'SEAL',
   'DOCUMENT_ASSET',
+  'BAZAR_MEMO',
 ] as const;
 export type StoredFileKind = (typeof STORED_FILE_KINDS)[number];
 
@@ -48,6 +49,12 @@ export const FILE_LIMITS: Record<StoredFileKind, FileLimit> = {
     maxBytes: 256 * 1024,
     box: null,
     mimes: ['image/jpeg', 'image/png', 'image/webp'],
+  },
+  // A photo of a shop's memo (build program item 8, BZ-10): large enough to read handwriting.
+  BAZAR_MEMO: {
+    maxBytes: 256 * 1024,
+    box: { width: 1600, height: 1600 },
+    mimes: ['image/jpeg'],
   },
 };
 

@@ -122,7 +122,7 @@ interface DemoTenant {
   boarding?: (
     tx: TenantTx,
     ctx: DemoContext,
-  ) => Promise<{ rooms: number; boarders: number; dues: number }>;
+  ) => Promise<{ rooms: number; boarders: number; dues: number; bazar: number }>;
   /** Books and four weeks of lesson marks (build program item 2): docs/lesson-evaluation.md. */
   lessonEval?: (tx: TenantTx, ctx: DemoContext) => Promise<{ books: number; marks: number }>;
   /** An exam board and its marhalas (build program item 7): docs/plans/board-registration.md. */
@@ -560,7 +560,8 @@ const DEMO_TENANTS: DemoTenant[] = [
         role: 'OWNER',
       },
       { phone: '01331000002', name: 'Hafez Yusuf Ali', nameBn: 'হাফেজ ইউসুফ আলী', role: 'TEACHER' },
-      // The donations accountant (madrasa pack 2a, MD-21): only donations.spec signs in as them.
+      // The donations accountant (madrasa pack 2a, MD-21): only donations.spec and bazar.spec
+      // (build program item 8) sign in as them, by password.
       {
         phone: '01331000003',
         name: 'Abdul Hai',
@@ -829,7 +830,9 @@ async function seedTenantData(
   }
   if (def.boarding) {
     const b = await def.boarding(tx, ctx);
-    notes.push(`${b.rooms} boarding rooms, ${b.boarders} boarders and ${b.dues} boarding dues`);
+    notes.push(
+      `${b.rooms} boarding rooms, ${b.boarders} boarders, ${b.dues} boarding dues and ${b.bazar} bazar entries`,
+    );
   }
   if (def.lessonEval) {
     const l = await def.lessonEval(tx, ctx);

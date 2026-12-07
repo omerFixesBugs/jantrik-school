@@ -25,7 +25,7 @@ import { seedDay, staffUser, type DemoContext } from './demo-common.js';
 export async function seedMadrasaBoarding(
   tx: TenantTx,
   ctx: DemoContext,
-): Promise<{ rooms: number; boarders: number; dues: number }> {
+): Promise<{ rooms: number; boarders: number; dues: number; bazar: number }> {
   const { tenantId } = ctx;
   const owner = staffUser(ctx, '01331000001');
   const year = await tx.academicYear.findFirstOrThrow({ where: { isCurrent: true } });
@@ -248,5 +248,129 @@ export async function seedMadrasaBoarding(
     );
   });
   if (rows.length > 0) await tx.feeDue.createMany({ data: rows, skipDuplicates: true });
-  return { rooms: 2, boarders: students.length, dues: rows.length };
+  const bazar = await seedMadrasaBazar(tx, ctx, today);
+  return { rooms: 2, boarders: students.length, dues: rows.length, bazar };
+}
+
+/**
+ * The kitchen's bazar ledger (build program item 8, BZ-14): a few entries today, yesterday, on
+ * the 1st and in the month before, one of them voided with its reason; no memo photos (a photo is
+ * the person's own, taken at the shop). Written as the app role, so the ledger's rules apply (no
+ * entry dated after the database's today, a void only once).
+ */
+async function seedMadrasaBazar(tx: TenantTx, ctx: DemoContext, today: IsoDate): Promise<number> {
+  const { tenantId } = ctx;
+  const owner = staffUser(ctx, '01331000001');
+  const accountant = staffUser(ctx, '01331000003');
+  const yesterday = addDays(today, -1);
+  const first = `${today.slice(0, 7)}-01`;
+  const lastMonth = `${addDays(first, -1).slice(0, 7)}-15`;
+  const cook = 'বাবুর্চি করিম';
+  const entries: {
+    spentOn: IsoDate;
+    category: 'BAZAR' | 'FUEL' | 'STAFF' | 'UTENSILS' | 'OTHER';
+    items: string;
+    amountPaisa: number;
+    method?: 'CASH' | 'BKASH';
+    reference?: string;
+    buyerUserId?: string;
+    buyerName?: string;
+    shopName?: string;
+    recordedById: string;
+    voidReason?: string;
+  }[] = [
+    {
+      spentOn: lastMonth,
+      category: 'BAZAR',
+      items: 'চাল ৫০ কেজি, মসুর ডাল ১০ কেজি',
+      amountPaisa: 485_000,
+      buyerUserId: accountant,
+      shopName: 'মদিনা স্টোর',
+      recordedById: accountant,
+    },
+    {
+      spentOn: lastMonth,
+      category: 'UTENSILS',
+      items: 'বড় ডেকচি ১টি',
+      amountPaisa: 220_000,
+      buyerName: cook,
+      shopName: 'থালা-বাসন ঘর',
+      recordedById: owner,
+    },
+    {
+      spentOn: first,
+      category: 'STAFF',
+      items: 'বাবুর্চির গত মাসের মজুরি',
+      amountPaisa: 800_000,
+      buyerUserId: owner,
+      recordedById: owner,
+    },
+    {
+      spentOn: yesterday,
+      category: 'BAZAR',
+      items: 'সবজি ও মাছ',
+      amountPaisa: 236_050,
+      buyerName: cook,
+      shopName: 'কাঁচাবাজার',
+      recordedById: owner,
+    },
+    {
+      spentOn: yesterday,
+      category: 'BAZAR',
+      items: 'মুরগি ৮ কেজি',
+      amountPaisa: 160_000,
+      buyerName: cook,
+      shopName: 'কাঁচাবাজার',
+      recordedById: owner,
+      voidReason: 'একই মেমো দুবার লেখা হয়েছিল',
+    },
+    {
+      spentOn: today,
+      category: 'BAZAR',
+      items: 'চাল ২৫ কেজি, সয়াবিন তেল ৫ লিটার',
+      amountPaisa: 485_000,
+      buyerUserId: accountant,
+      shopName: 'মদিনা স্টোর',
+      recordedById: accountant,
+    },
+    {
+      spentOn: today,
+      category: 'FUEL',
+      items: 'গ্যাস সিলিন্ডার ১টি',
+      amountPaisa: 145_000,
+      method: 'BKASH',
+      reference: 'BK7XQ2M9',
+      buyerName: cook,
+      recordedById: owner,
+    },
+  ];
+  for (const [i, e] of entries.entries()) {
+    const row = await tx.bazarEntry.create({
+      data: {
+        tenantId,
+        spentOn: dateToDb(e.spentOn),
+        // Written on the seed day, as the API writes its today (BZ-16).
+        recordedOn: dateToDb(today),
+        category: e.category,
+        items: e.items,
+        amountPaisa: e.amountPaisa,
+        method: e.method ?? 'CASH',
+        reference: e.reference ?? null,
+        buyerUserId: e.buyerUserId ?? null,
+        buyerName: e.buyerName ?? null,
+        shopName: e.shopName ?? null,
+        recordedById: e.recordedById,
+        // Stable per entry, so the seed's rows are recognisable (never a real request's id).
+        clientRequestId: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+      },
+      select: { id: true },
+    });
+    if (e.voidReason) {
+      await tx.bazarEntry.update({
+        where: { id: row.id },
+        data: { status: 'VOID', voidedAt: new Date(), voidedById: owner, voidReason: e.voidReason },
+      });
+    }
+  }
+  return entries.length;
 }
