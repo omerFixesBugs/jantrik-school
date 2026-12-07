@@ -127,6 +127,13 @@ export const AUDIT_ENTITIES = {
   // Build program item 5: the Hifz settings, the guardian view (setup, so 2 years once listed;
   // HR-11).
   hifz_settings: 'NOT_YET_LISTED',
+  // Build program item 7: board registration (setup and the board's paperwork; the fees are
+  // information, not money: BR-13).
+  board_candidate: 'NOT_YET_LISTED',
+  board_exam_year: 'NOT_YET_LISTED',
+  board_registration_list: 'NOT_YET_LISTED',
+  exam_board: 'NOT_YET_LISTED',
+  exam_board_marhala: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

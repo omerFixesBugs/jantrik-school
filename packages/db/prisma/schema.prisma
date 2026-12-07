@@ -698,19 +698,21 @@ model User {
   issuedDocumentsPrinted   IssuedDocument[]          @relation("IssuedDocumentPrintedBy")
   issuedDocumentsRevoked   IssuedDocument[]          @relation("IssuedDocumentRevokedBy")
 
-  hifzLessonsHeard            HifzLesson[]           @relation("HifzLessonHeardBy")
-  hifzLessonsVoided           HifzLesson[]           @relation("HifzLessonVoidedBy")
-  hifzParasUpdated            HifzParaStatus[]       @relation("HifzParaUpdatedBy")
+  hifzLessonsHeard            HifzLesson[]            @relation("HifzLessonHeardBy")
+  hifzLessonsVoided           HifzLesson[]            @relation("HifzLessonVoidedBy")
+  hifzParasUpdated            HifzParaStatus[]        @relation("HifzParaUpdatedBy")
   // Build program item 2 (docs/lesson-evaluation.md).
-  lessonEvaluationsUpdated    LessonEvaluation[]     @relation("LessonEvaluationUpdatedBy")
+  lessonEvaluationsUpdated    LessonEvaluation[]      @relation("LessonEvaluationUpdatedBy")
   // Madrasa pack 1c (docs/calendar.md).
-  calendarSettingsUpdated     CalendarSettings[]     @relation("CalendarSettingsUpdatedBy")
+  calendarSettingsUpdated     CalendarSettings[]      @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
-  academicYearSettingsUpdated AcademicYearSettings[] @relation("AcademicYearSettingsUpdatedBy")
+  academicYearSettingsUpdated AcademicYearSettings[]  @relation("AcademicYearSettingsUpdatedBy")
   // Build program item 5 (docs/hifz.md → The register).
-  hifzTilawatRecorded         HifzTilawatRecord[]    @relation("HifzTilawatRecordedBy")
-  hifzShabinaRecorded         HifzShabinaWeek[]      @relation("HifzShabinaRecordedBy")
-  hifzSettingsUpdated         HifzSettings[]         @relation("HifzSettingsUpdatedBy")
+  hifzTilawatRecorded         HifzTilawatRecord[]     @relation("HifzTilawatRecordedBy")
+  hifzShabinaRecorded         HifzShabinaWeek[]       @relation("HifzShabinaRecordedBy")
+  hifzSettingsUpdated         HifzSettings[]          @relation("HifzSettingsUpdatedBy")
+  // Build program item 7 (docs/plans/board-registration.md).
+  boardListsFinalized         BoardRegistrationList[] @relation("BoardListFinalizedBy")
 
   // Madrasa pack 2a (docs/donations.md).
   donationFundsCreated      DonationFund[]     @relation("DonationFundCreatedBy")
@@ -876,6 +878,12 @@ model Tenant {
   hifzTilawatRecords   HifzTilawatRecord[]
   hifzShabinaWeeks     HifzShabinaWeek[]
   hifzSettings         HifzSettings?
+  // Build program item 7 (docs/plans/board-registration.md).
+  examBoards           ExamBoard[]
+  examBoardMarhalas    ExamBoardMarhala[]
+  boardExamYears       BoardExamYear[]
+  boardLists           BoardRegistrationList[]
+  boardCandidates      BoardCandidate[]
 
   // Madrasa pack 2a (docs/donations.md).
   donationFunds           DonationFund[]
@@ -1097,6 +1105,8 @@ model ClassLevel {
   admissionCycleClasses AdmissionCycleClass[]
   promotionRuns         PromotionRun[]
   promotionRowsTargets  PromotionRunStudent[]
+  /// Build program item 7: the board marhalas whose students usually come from this class.
+  boardMarhalas         ExamBoardMarhala[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1344,6 +1354,8 @@ model Student {
   mealPlanMembers         MealPlanMember[]
   mealAbsences            MealAbsence[]
   issuedDocuments         IssuedDocument[]
+  /// Build program item 7: board registrations (the form's copy of the names).
+  boardCandidates         BoardCandidate[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -3592,6 +3604,7 @@ model StoredFile {
   profileSignature InstituteProfile?      @relation("InstituteProfileSignature")
   profileSeal      InstituteProfile?      @relation("InstituteProfileSeal")
   documentAsset    DocumentTemplateAsset? @relation("DocumentTemplateAssetFile")
+  examBoardLogo    ExamBoard?             @relation("ExamBoardLogo")
 
   @@unique([tenantId, id])
   // What the kind-bound foreign keys point at.
@@ -5553,4 +5566,170 @@ model LessonEvaluation {
   @@index([tenantId, sectionId, subjectId, bookId, evalDate])
   @@index([tenantId, studentId, evalDate])
   @@map("lesson_evaluations")
+}
+
+// ───────────────────── Board registration (build program item 7) ─────────────────────
+
+/// An exam board as this institute knows it (Befaq or another Qawmi board, docs/plans/
+/// board-registration.md): names and address in three scripts, the logo and the madrasa's Ilhaq
+/// (affiliation) number with it. Deleted only while it has no exam year.
+model ExamBoard {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  tenantId     String         @map("tenant_id") @db.Uuid
+  nameBn       String         @map("name_bn")
+  nameEn       String?        @map("name_en")
+  /// The Arabic-name CHECK of class levels; display only.
+  nameAr       String?        @map("name_ar")
+  shortName    String?        @map("short_name")
+  addressBn    String?        @map("address_bn")
+  addressEn    String?        @map("address_en")
+  addressAr    String?        @map("address_ar")
+  /// The madrasa's affiliation number with this board: ASCII letters, digits, - and /.
+  ilhaqNo      String?        @map("ilhaq_no")
+  logoFileId   String?        @map("logo_file_id") @db.Uuid
+  /// Always LOGO (CHECK): part of the foreign key, so the logo can only be a logo.
+  logoFileKind StoredFileKind @default(LOGO) @map("logo_file_kind")
+  sortOrder    Int            @default(0) @map("sort_order")
+  isActive     Boolean        @default(true) @map("is_active")
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  logoFile StoredFile?        @relation("ExamBoardLogo", fields: [tenantId, logoFileId, logoFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  marhalas ExamBoardMarhala[]
+  years    BoardExamYear[]
+
+  @@unique([tenantId, id])
+  // One file is used in one place (also the foreign key's index).
+  @@unique([tenantId, logoFileId, logoFileKind])
+  /// A board's Bangla name once per institute (BR-22).
+  @@unique([tenantId, nameBn])
+  @@map("exam_boards")
+}
+
+/// A board's marhala (stage), with the class whose students usually sit it.
+model ExamBoardMarhala {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  boardId      String   @map("board_id") @db.Uuid
+  nameBn       String   @map("name_bn")
+  nameEn       String?  @map("name_en")
+  nameAr       String?  @map("name_ar")
+  /// Offered first when registering; any class may be chosen.
+  classLevelId String?  @map("class_level_id") @db.Uuid
+  sortOrder    Int      @default(0) @map("sort_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  board      ExamBoard               @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  classLevel ClassLevel?             @relation(fields: [tenantId, classLevelId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  lists      BoardRegistrationList[]
+
+  @@unique([tenantId, id])
+  /// So a list names only a marhala of its own year's board.
+  @@unique([tenantId, boardId, id])
+  @@unique([tenantId, boardId, nameBn])
+  @@index([tenantId, classLevelId])
+  @@map("exam_board_marhalas")
+}
+
+/// A board's exam year: a Hijri year with its Gregorian year (BR-4).
+model BoardExamYear {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  boardId       String   @map("board_id") @db.Uuid
+  hijriYear     Int      @map("hijri_year") @db.SmallInt
+  gregorianYear Int      @map("gregorian_year") @db.SmallInt
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  board  ExamBoard               @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  lists  BoardRegistrationList[]
+
+  @@unique([tenantId, id])
+  /// So a list's year and marhala are of one board.
+  @@unique([tenantId, boardId, id])
+  @@unique([tenantId, boardId, hijriYear])
+  @@map("board_exam_years")
+}
+
+/// One exam year's list of a marhala: the markaz, the board's fees (information only, never
+/// dues, BR-5) and whether the list is final (its serials frozen, BR-7).
+model BoardRegistrationList {
+  id                   String    @id @default(uuid(7)) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  boardId              String    @map("board_id") @db.Uuid
+  examYearId           String    @map("exam_year_id") @db.Uuid
+  marhalaId            String    @map("marhala_id") @db.Uuid
+  markazNameBn         String?   @map("markaz_name_bn")
+  markazNameAr         String?   @map("markaz_name_ar")
+  markazCode           String?   @map("markaz_code")
+  /// Per candidate, in paisa: information only (never a due, never in the books).
+  registrationFeePaisa Int       @default(0) @map("registration_fee_paisa")
+  examFeePaisa         Int       @default(0) @map("exam_fee_paisa")
+  finalizedAt          DateTime? @map("finalized_at") @db.Timestamptz(3)
+  finalizedById        String?   @map("finalized_by_id") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  examYear    BoardExamYear    @relation(fields: [tenantId, boardId, examYearId], references: [tenantId, boardId, id], onDelete: Restrict, onUpdate: Restrict)
+  marhala     ExamBoardMarhala @relation(fields: [tenantId, boardId, marhalaId], references: [tenantId, boardId, id], onDelete: Restrict, onUpdate: Restrict)
+  finalizedBy User?            @relation("BoardListFinalizedBy", fields: [finalizedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  candidates  BoardCandidate[]
+
+  @@unique([tenantId, id])
+  /// So a candidate's year is its list's year.
+  @@unique([tenantId, examYearId, id])
+  @@unique([tenantId, examYearId, marhalaId])
+  @@index([tenantId, boardId, marhalaId])
+  @@map("board_registration_lists")
+}
+
+/// A registered candidate: the student link and the form's own copy of the names (BR-8), the
+/// serial in its list (gap-free, BR-7) and the board's registration number once issued (BR-9).
+model BoardCandidate {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  examYearId     String    @map("exam_year_id") @db.Uuid
+  listId         String    @map("list_id") @db.Uuid
+  studentId      String    @map("student_id") @db.Uuid
+  /// 1..N in its list, no gaps; unique per list at the end of each statement (DEFERRABLE).
+  serialNo       Int       @map("serial_no")
+  nameBn         String?   @map("name_bn")
+  nameEn         String?   @map("name_en")
+  nameAr         String?   @map("name_ar")
+  fatherNameBn   String?   @map("father_name_bn")
+  fatherNameEn   String?   @map("father_name_en")
+  fatherNameAr   String?   @map("father_name_ar")
+  motherNameBn   String?   @map("mother_name_bn")
+  motherNameEn   String?   @map("mother_name_en")
+  motherNameAr   String?   @map("mother_name_ar")
+  dateOfBirth    DateTime? @map("date_of_birth") @db.Date
+  /// The board's registration number, entered after the board issues it (ASCII).
+  registrationNo String?   @map("registration_no")
+  /// The class, section and roll at registration, copied once from the enrolment then (none:
+  /// not enrolled then). The printed form shows these, not today's class (BR-21).
+  classNameBn    String?   @map("class_name_bn")
+  classNameEn    String?   @map("class_name_en")
+  sectionName    String?   @map("section_name")
+  roll           Int?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  list    BoardRegistrationList @relation(fields: [tenantId, examYearId, listId], references: [tenantId, examYearId, id], onDelete: Restrict, onUpdate: Restrict)
+  student Student               @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// One registration per student, board and exam year (BR-6).
+  @@unique([tenantId, examYearId, studentId])
+  /// Made DEFERRABLE INITIALLY IMMEDIATE in the migration (a renumbering is one statement).
+  @@unique([tenantId, listId, serialNo])
+  @@unique([tenantId, examYearId, registrationNo], map: "board_candidates_one_registration_no", where: raw("registration_no IS NOT NULL"))
+  @@index([tenantId, studentId, createdAt])
+  @@map("board_candidates")
 }

@@ -7,7 +7,7 @@ import type { Locale } from './config';
 const FEE_AREAS = ['common', 'counter', 'setup', 'reports', 'guardian', 'online'] as const;
 
 /** Exam screens likewise: messages/exams/<area>.<locale>.json, merged into `exams`. */
-const EXAM_AREAS = ['common', 'marks', 'setup', 'results', 'guardian'] as const;
+const EXAM_AREAS = ['common', 'marks', 'setup', 'results', 'guardian', 'boards'] as const;
 
 /** Attendance devices likewise: messages/devices/<area>.<locale>.json, merged into `devices`. */
 const DEVICE_AREAS = ['devices', 'people'] as const;
