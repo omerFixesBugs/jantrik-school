@@ -279,4 +279,19 @@ describe('the request schemas', () => {
     expect(voidBazarEntrySchema.parse({ reason: ' ভুল দাম ' }).reason).toBe('ভুল দাম');
     expect(bazarMonthCsvQuerySchema.parse({}).locale).toBe('bn');
   });
+
+  it('counts characters as the database does (code points, not UTF-16 units)', () => {
+    // Two emoji are four UTF-16 units but two characters: too short a reason (the CHECK's
+    // char_length), never a 500 from the database.
+    expect(voidBazarEntrySchema.safeParse({ reason: '😀😀' }).success).toBe(false);
+    expect(voidBazarEntrySchema.safeParse({ reason: '😀😀😀' }).success).toBe(true);
+    expect(voidBazarEntrySchema.safeParse({ reason: '😀'.repeat(500) }).success).toBe(true);
+    expect(voidBazarEntrySchema.safeParse({ reason: '😀'.repeat(501) }).success).toBe(false);
+    const sized = (field: string, n: number) =>
+      createBazarEntrySchema.safeParse({ ...valid, [field]: '😀'.repeat(n) }).success;
+    expect([sized('items', 500), sized('items', 501)]).toEqual([true, false]);
+    expect([sized('buyerName', 100), sized('buyerName', 101)]).toEqual([true, false]);
+    expect([sized('shopName', 100), sized('shopName', 101)]).toEqual([true, false]);
+    expect([sized('note', 300), sized('note', 301)]).toEqual([true, false]);
+  });
 });

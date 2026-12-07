@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { ApiError, NetworkError } from './api/errors';
 import {
   barPercent,
+  bazarAttemptAfter,
   bazarEntryBody,
+  bazarFieldsLocked,
   bazarFormProblem,
   bazarPersonName,
   canAddPhoto,
-  costPerMeal,
   dayNeighbours,
+  defaultBuyer,
   monthNeighbours,
+  orderBuyers,
   sendPendingPhotos,
   type BazarFormState,
   type PendingPhoto,
@@ -45,14 +49,7 @@ describe('monthNeighbours', () => {
   });
 });
 
-describe('costPerMeal and barPercent', () => {
-  it('the month’s spending per meal, rounded to a paisa; none without meals', () => {
-    // ৳6,303.75 over 1,860 meals = 338.91… paisa → 339.
-    expect(costPerMeal(630_375, 1_860)).toBe(339);
-    expect(costPerMeal(630_375, 0)).toBeNull();
-    expect(costPerMeal(630_375, null)).toBeNull();
-  });
-
+describe('barPercent', () => {
   it('a bar is its share of the largest, never a sliver under 2%', () => {
     expect(barPercent(450_325, 450_325)).toBe(100);
     expect(barPercent(120_050, 450_325)).toBe(27);
@@ -77,6 +74,9 @@ describe('the entry form', () => {
     expect(bazarFormProblem({ ...ok, amountPaisa: 0 })).toBe('amount');
     expect(bazarFormProblem({ ...ok, items: '   ' })).toBe('items');
     expect(bazarFormProblem({ ...ok, items: 'x'.repeat(501) })).toBe('items');
+    // Characters as the API and the database count them (code points).
+    expect(bazarFormProblem({ ...ok, items: '😀'.repeat(500) })).toBeNull();
+    expect(bazarFormProblem({ ...ok, items: '😀'.repeat(501) })).toBe('items');
     expect(bazarFormProblem({ ...ok, buyer: { kind: 'name', name: ' ' } })).toBe('buyer');
     expect(bazarFormProblem({ ...ok, buyer: { kind: 'staff', userId: '' } })).toBe('buyer');
     expect(bazarFormProblem({ ...ok, buyer: { kind: 'staff', userId: 'u1' } })).toBeNull();
@@ -107,6 +107,46 @@ describe('the entry form', () => {
         'r2',
       ),
     ).toMatchObject({ reference: 'NG-7', buyerUserId: 'u1', buyerName: null });
+  });
+});
+
+describe('the save attempt (BZ-15)', () => {
+  it('keeps the request id only when no answer came, and the fields stay locked meanwhile', () => {
+    // A lost connection: the entry may be saved, so the same id goes again with the same fields.
+    expect(bazarAttemptAfter(new NetworkError(), 'r1')).toBe('r1');
+    // Any answer ends the attempt: the next save is a new request.
+    for (const answer of [
+      new ApiError(422, 'IDEMPOTENCY_MISMATCH', 'x'),
+      new ApiError(422, 'FUTURE_DATE', 'x'),
+      new ApiError(500, undefined, 'x'),
+      new Error('x'),
+    ]) {
+      expect(bazarAttemptAfter(answer, 'r1')).toBeNull();
+    }
+    expect(bazarFieldsLocked({ saving: false, saved: false, pendingId: 'r1' })).toBe(true);
+    expect(bazarFieldsLocked({ saving: true, saved: false, pendingId: null })).toBe(true);
+    expect(bazarFieldsLocked({ saving: false, saved: true, pendingId: null })).toBe(true);
+    expect(bazarFieldsLocked({ saving: false, saved: false, pendingId: null })).toBe(false);
+  });
+});
+
+describe('the buyer (BZ-8)', () => {
+  const list = [
+    { userId: 'a', name: 'Abdul', nameBn: null },
+    { userId: 'me', name: 'Me', nameBn: null },
+    { userId: 'z', name: 'Zakir', nameBn: null },
+  ];
+
+  it('the person entering first, when they are staff here; the rest in the list’s order', () => {
+    expect(orderBuyers(list, 'me').map((b) => b.userId)).toEqual(['me', 'a', 'z']);
+    expect(orderBuyers(list, 'guest').map((b) => b.userId)).toEqual(['a', 'me', 'z']);
+    expect(orderBuyers(list, undefined).map((b) => b.userId)).toEqual(['a', 'me', 'z']);
+  });
+
+  it('is by default the person entering when they are staff here, else none (a typed name)', () => {
+    expect(defaultBuyer(list, 'me')).toBe('me');
+    expect(defaultBuyer(list, 'guest')).toBeNull();
+    expect(defaultBuyer(list, undefined)).toBeNull();
   });
 });
 

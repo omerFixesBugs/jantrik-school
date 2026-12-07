@@ -11,6 +11,7 @@ import {
   type CreateBazarEntryInput,
 } from '@jantrik/shared';
 import sharp from 'sharp';
+import { ImageUploads } from '../src/files/files.module.js';
 import { api, boardingSchool, day, type BoardingSchool } from './support/boarding.js';
 import { feesSchool } from './support/fees.js';
 import { addMember, bearer, createHarness, http, type Harness } from './support/harness.js';
@@ -60,13 +61,22 @@ describe('bazar ledger', () => {
         orderBy: { createdAt: 'asc' },
       }),
     );
-  /** An entry written as a fixture: recorded on another day, or dated before the window. */
-  const fixture = (data: { spentOn: string; recordedById: string; createdAt?: Date }) =>
+  /**
+   * An entry written as a fixture: recorded on another day (`recordedOn`, by default the day it
+   * was spent), or dated before the window; `createdAt` apart from the day recorded.
+   */
+  const fixture = (data: {
+    spentOn: string;
+    recordedById: string;
+    recordedOn?: string;
+    createdAt?: Date;
+  }) =>
     withTenant(h.prisma, s.tenantId, (tx) =>
       tx.bazarEntry.create({
         data: {
           tenantId: s.tenantId,
           spentOn: dateToDb(data.spentOn),
+          recordedOn: dateToDb(data.recordedOn ?? data.spentOn),
           category: 'FUEL',
           items: 'লাকড়ি',
           amountPaisa: 30_000,
@@ -187,7 +197,12 @@ describe('bazar ledger', () => {
       expect(logs[0]).toMatchObject({
         action: 'CREATE',
         actorUserId: s.userIds.admin,
-        newValues: { amountPaisa: 145_050, category: 'FUEL', buyerUserId: kashem },
+        newValues: {
+          amountPaisa: 145_050,
+          category: 'FUEL',
+          buyerUserId: kashem,
+          note: 'মাসের প্রথম সিলিন্ডার',
+        },
       });
     });
 
@@ -355,9 +370,8 @@ describe('bazar ledger', () => {
         .expect(403)
         .expect((r) => expect(r.body.code).toBe('NOT_OWN_ENTRY'));
       const yesterday = await fixture({
-        spentOn: s.today,
+        spentOn: addDays(s.today, -1),
         recordedById: s.userIds.accountant,
-        createdAt: new Date(Date.now() - 36 * 3600_000),
       });
       const listed = (await accountant.get(`/boarding/bazar/entries/${yesterday.id}`).expect(200))
         .body as BazarEntryView;
@@ -377,6 +391,23 @@ describe('bazar ledger', () => {
             .body as BazarEntryView
         ).canChange,
       ).toBe(false);
+      await accountant
+        .post(`/boarding/bazar/entries/${own.id}/void`, { reason: 'ভুল খাত' })
+        .expect(200);
+    });
+
+    it("the day recorded is the API's today, kept on the entry (BZ-16), not the row's clock", async () => {
+      // Recorded today by the API's calendar though its row was written 36 hours ago (a server
+      // whose clock or test day differs from the database's): still the accountant's today.
+      const own = await fixture({
+        spentOn: s.today,
+        recordedById: s.userIds.accountant,
+        recordedOn: s.today,
+        createdAt: new Date(Date.now() - 36 * 3600_000),
+      });
+      const view = (await accountant.get(`/boarding/bazar/entries/${own.id}`).expect(200))
+        .body as BazarEntryView;
+      expect(view).toMatchObject({ recordedOn: s.today, canChange: true });
       await accountant
         .post(`/boarding/bazar/entries/${own.id}/void`, { reason: 'ভুল খাত' })
         .expect(200);
@@ -512,6 +543,67 @@ describe('bazar ledger', () => {
         .expect(403)
         .expect((r) => expect(r.body.code).toBe('NOT_OWN_ENTRY'));
     });
+
+    it('an accountant adds no photo to their own entry on a later day', async () => {
+      const yesterday = await fixture({
+        spentOn: addDays(s.today, -1),
+        recordedById: s.userIds.accountant,
+      });
+      await upload(s.tokens.accountant, yesterday.id, await jpeg())
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('ENTRY_CLOSED'));
+      // An admin still may (inside the window).
+      await upload(s.tokens.admin, yesterday.id, await jpeg()).expect(201);
+    });
+
+    it('nobody adds a photo to an entry dated before the window', async () => {
+      const old = await fixture({
+        spentOn: `${addMonths(s.today.slice(0, 7), -2)}-15`,
+        recordedById: s.userIds.owner,
+      });
+      for (const token of [s.tokens.owner, s.tokens.admin]) {
+        await upload(token, old.id, await jpeg())
+          .expect(409)
+          .expect((r) => expect(r.body.code).toBe('ENTRY_CLOSED'));
+      }
+    });
+
+    it('a void between the upload\'s check and its store: refused, nothing kept', async () => {
+      const e = await record(admin);
+      const files = () =>
+        withTenant(h.prisma, s.tenantId, (tx) =>
+          tx.storedFile.count({ where: { kind: 'BAZAR_MEMO' } }),
+        );
+      const before = await files();
+      // The image is decoded between the two transactions (holding no connection): the owner
+      // voids the entry right then.
+      const uploads = h.app.get(ImageUploads);
+      const prepare = uploads.prepare.bind(uploads);
+      let voided = false;
+      vi.spyOn(uploads, 'prepare').mockImplementation(async (kind, file) => {
+        const image = await prepare(kind, file);
+        if (!voided) {
+          voided = true;
+          await owner
+            .post(`/boarding/bazar/entries/${e.id}/void`, { reason: 'মাঝপথে বাতিল' })
+            .expect(200);
+        }
+        return image;
+      });
+      try {
+        await upload(s.tokens.admin, e.id, await jpeg())
+          .expect(409)
+          .expect((r) => expect(r.body.code).toBe('ALREADY_VOID'));
+      } finally {
+        vi.restoreAllMocks();
+      }
+      expect(voided).toBe(true);
+      expect(await files()).toBe(before);
+      const after = (await admin.get(`/boarding/bazar/entries/${e.id}`).expect(200))
+        .body as BazarEntryView;
+      expect(after).toMatchObject({ status: 'VOID', photos: [] });
+      expect((await audit(e.id)).map((l) => l.action)).toEqual(['CREATE', 'UPDATE']);
+    });
   });
 
   describe('the month (BZ-12, BZ-13)', () => {
@@ -571,7 +663,34 @@ describe('bazar ledger', () => {
       await admin.get('/boarding/bazar/month?month=2026-13').expect(400);
     });
 
-    it("the month's kitchen count up to today, for the cost per meal (BZ-13)", async () => {
+    it('every text cell of the CSV is formula-safe (the house rule: a leading apostrophe)', async () => {
+      const e = await record(admin, {
+        items: '=HYPERLINK("http://x.example","দেখুন")',
+        shopName: '+8801711000001',
+        note: '-2+3',
+        buyerName: '@SUM(A1)',
+      });
+      await admin
+        .post(`/boarding/bazar/entries/${e.id}/void`, { reason: '=1+1 ভুল' })
+        .expect(200);
+      const csv = await http(h)
+        .get(`/boarding/bazar/month/csv?month=${s.today.slice(0, 7)}&locale=en`)
+        .set(bearer(s.tokens.owner))
+        .buffer(true)
+        .expect(200);
+      const text = csv.text;
+      expect(text).toContain(`"'=HYPERLINK(""http://x.example"",""দেখুন"")"`);
+      expect(text).toContain(",'+8801711000001,");
+      expect(text).toContain(",'-2+3,");
+      expect(text).toContain(",'@SUM(A1),");
+      expect(text).toContain(",'=1+1 ভুল,");
+      // No cell starts a formula.
+      for (const line of text.split('\r\n')) {
+        for (const cell of line.split(',')) expect(cell).not.toMatch(/^[=+\-@]/);
+      }
+    });
+
+    it("the month's kitchen count up to today: planned meals, information only (BZ-13)", async () => {
       for (const studentId of [s.boarders[0]!, s.boarders[1]!]) {
         await admin
           .post(`/boarding/meal-plans/${s.fullBoard}/members`, { studentId, fromDate: s.today })

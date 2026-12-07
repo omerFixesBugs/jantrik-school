@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { addDays, todayIn } from '@jantrik/shared';
+import { addDays, addMonths, todayIn } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { findOrCreateUser, withTenant, type PrismaClient, type TenantTx } from '../src/index.js';
 import type { Prisma } from '../src/generated/prisma/client.js';
@@ -7,10 +7,11 @@ import { appClient, createTenant, ownerClient, randomPhone } from './helpers.js'
 
 // The boarding bazar ledger (build program item 8, docs/plans/bazar-ledger.md): forced RLS on
 // bazar_entries and bazar_entry_photos in two institutes; the grants (no DELETE, an entry's only
-// UPDATE its void columns, photos insert-only); the CHECKs; the triggers (created live, never a
-// future day, voided once and nothing else, a photo only on a live entry, also while a void is in
-// flight); the photo's kind-bound key and the BAZAR_MEMO caps on stored_files. Runs as
-// jantrik_app (and the owner role where a rule must hold for it too).
+// UPDATE its void columns, photos insert-only); the CHECKs (the day spent inside the window of
+// the day recorded, BZ-16); the triggers (created live, never a future day, voided once and
+// nothing else, a photo only on a live entry, also while a void is in flight); the photo's
+// kind-bound key and the BAZAR_MEMO caps on stored_files. Runs as jantrik_app (and the owner role
+// where a rule must hold for it too).
 
 const DENIED = /permission denied/i;
 const FK = /Foreign key constraint/i;
@@ -29,6 +30,7 @@ describe('bazar ledger RLS', () => {
   let a: Kitchen;
   let b: Kitchen;
   const today = () => todayIn('Asia/Dhaka');
+  const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
   const kitchen = async (): Promise<Kitchen> => {
     const tenantId = (await createTenant(app, { modules: ['BOARDING'] })).id;
@@ -46,7 +48,8 @@ describe('bazar ledger RLS', () => {
     over: Partial<Prisma.BazarEntryUncheckedCreateInput> = {},
   ): Prisma.BazarEntryUncheckedCreateInput => ({
     tenantId: k.tenantId,
-    spentOn: new Date(`${today()}T00:00:00Z`),
+    spentOn: day(today()),
+    recordedOn: day(today()),
     category: 'BAZAR',
     items: 'চাল ৫০ কেজি, ডাল ১০ কেজি',
     amountPaisa: 450_000,
@@ -172,6 +175,7 @@ describe('bazar ledger RLS', () => {
       'amount_paisa = 1',
       "items = 'x'",
       "spent_on = '2000-01-01'",
+      "recorded_on = '2000-01-01'",
       'buyer_user_id = NULL',
     ]) {
       await expect(
@@ -205,7 +209,11 @@ describe('bazar ledger RLS', () => {
     ['a blank buyer name', { buyerName: '  ' }, 'bazar_entries_buyer_name'],
     ['a shop name over 100', { shopName: 'x'.repeat(101) }, 'bazar_entries_shop_name'],
     ['a note with a control character', { note: 'a\u0007b' }, 'bazar_entries_note'],
-    ['a day before 2000', { spentOn: new Date('1999-12-31T00:00:00Z') }, 'bazar_entries_spent_on'],
+    [
+      'a day before 2000',
+      { spentOn: day('1999-12-31'), recordedOn: day('1999-12-31') },
+      'bazar_entries_spent_on',
+    ],
   ])('refuses %s', async (_name, over, rule) => {
     await expect(addEntry(a, over)).rejects.toThrow(CHECK(rule));
   });
@@ -238,10 +246,30 @@ describe('bazar ledger RLS', () => {
         voidReason: 'আগেই বাতিল',
       }),
     ).rejects.toThrow(/BAZAR_ENTRY_CREATED_LIVE/);
-    // An old day is the API's to refuse (the window): the database allows it.
+    // The day it was recorded is never after today either (the API's today, BZ-16).
+    await expect(addEntry(a, { recordedOn: day(addDays(today(), 1)) })).rejects.toThrow(
+      /BAZAR_ENTRY_RECORDED_FUTURE/,
+    );
+    // An old day recorded back then: the database allows it (the window is the API's).
+    const old = addDays(today(), -400);
+    await expect(addEntry(a, { spentOn: day(old), recordedOn: day(old) })).resolves.toBeTruthy();
+  });
+
+  it('the day spent lies in the window of the day recorded: its month before to that day (BZ-16)', async () => {
+    const recorded = addDays(today(), -60);
+    const from = `${addMonths(recorded.slice(0, 7), -1)}-01`;
+    const at = (spent: string) => addEntry(a, { spentOn: day(spent), recordedOn: day(recorded) });
+    await expect(at(recorded)).resolves.toBeTruthy();
+    await expect(at(from)).resolves.toBeTruthy();
+    await expect(at(addDays(from, -1))).rejects.toThrow(CHECK('bazar_entries_recorded_on'));
+    await expect(at(addDays(recorded, 1))).rejects.toThrow(CHECK('bazar_entries_recorded_on'));
+    // Recorded on 31 March: back to 1 February (a short month), never 31 January.
     await expect(
-      addEntry(a, { spentOn: new Date(`${addDays(today(), -400)}T00:00:00Z`) }),
+      addEntry(a, { spentOn: day('2025-02-01'), recordedOn: day('2025-03-31') }),
     ).resolves.toBeTruthy();
+    await expect(
+      addEntry(a, { spentOn: day('2025-01-31'), recordedOn: day('2025-03-31') }),
+    ).rejects.toThrow(CHECK('bazar_entries_recorded_on'));
   });
 
   it('a void is ACTIVE → VOID once, complete, and nothing else changes (the owner role too)', async () => {
