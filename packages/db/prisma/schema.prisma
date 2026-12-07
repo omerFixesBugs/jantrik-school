@@ -723,22 +723,22 @@ model User {
   boardListsFinalized         BoardRegistrationList[] @relation("BoardListFinalizedBy")
 
   // Madrasa pack 2a (docs/donations.md).
-  donationFundsCreated        DonationFund[]        @relation("DonationFundCreatedBy")
-  donorsCreated               Donor[]               @relation("DonorCreatedBy")
-  donationsCollected          Donation[]            @relation("DonationCollectedBy")
-  donationsVoided             Donation[]            @relation("DonationVoidedBy")
-  fundDisbursementsRecorded   FundDisbursement[]    @relation("FundDisbursementRecordedBy")
-  fundDisbursementsVoided     FundDisbursement[]    @relation("FundDisbursementVoidedBy")
-  fundTransfersRecorded       FundTransfer[]        @relation("FundTransferRecordedBy")
-  fundTransfersVoided         FundTransfer[]        @relation("FundTransferVoidedBy")
+  donationFundsCreated        DonationFund[]          @relation("DonationFundCreatedBy")
+  donorsCreated               Donor[]                 @relation("DonorCreatedBy")
+  donationsCollected          Donation[]              @relation("DonationCollectedBy")
+  donationsVoided             Donation[]              @relation("DonationVoidedBy")
+  fundDisbursementsRecorded   FundDisbursement[]      @relation("FundDisbursementRecordedBy")
+  fundDisbursementsVoided     FundDisbursement[]      @relation("FundDisbursementVoidedBy")
+  fundTransfersRecorded       FundTransfer[]          @relation("FundTransferRecordedBy")
+  fundTransfersVoided         FundTransfer[]          @relation("FundTransferVoidedBy")
   // Build program item 6 (docs/donations.md → Monthly chanda).
-  donationCollectorsCreated   DonationCollector[]   @relation("DonationCollectorCreatedBy")
-  donorPledgesCreated         DonorPledge[]         @relation("DonorPledgeCreatedBy")
-  donorPledgeTermsCreated     DonorPledgeTerm[]     @relation("DonorPledgeTermCreatedBy")
-  donationReceiptBooksCreated DonationReceiptBook[] @relation("DonationReceiptBookCreatedBy")
-  donationBookIssuesIssued    DonationBookIssue[]   @relation("DonationBookIssueIssuedBy")
-  donationBookIssuesReturned  DonationBookIssue[]   @relation("DonationBookIssueReturnedBy")
-  donationBookLeavesRecorded  DonationBookLeaf[]    @relation("DonationBookLeafRecordedBy")
+  donationCollectorsCreated   DonationCollector[]     @relation("DonationCollectorCreatedBy")
+  donorPledgesCreated         DonorPledge[]           @relation("DonorPledgeCreatedBy")
+  donorPledgeTermsCreated     DonorPledgeTerm[]       @relation("DonorPledgeTermCreatedBy")
+  donationReceiptBooksCreated DonationReceiptBook[]   @relation("DonationReceiptBookCreatedBy")
+  donationBookIssuesIssued    DonationBookIssue[]     @relation("DonationBookIssueIssuedBy")
+  donationBookIssuesReturned  DonationBookIssue[]     @relation("DonationBookIssueReturnedBy")
+  donationBookLeavesRecorded  DonationBookLeaf[]      @relation("DonationBookLeafRecordedBy")
   donationChandaRequests      DonationChandaRequest[] @relation("DonationChandaRequestCreatedBy")
 
   // Madrasa pack 2b (docs/boarding.md).
@@ -5261,9 +5261,9 @@ model DonationCollector {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  staffProfile StaffProfile?       @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
-  createdBy    User                @relation("DonationCollectorCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant       Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  staffProfile StaffProfile?           @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy    User                    @relation("DonationCollectorCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   pledges      DonorPledge[]
   bookIssues   DonationBookIssue[]
   allocations  DonorPledgeAllocation[]
@@ -5381,9 +5381,9 @@ model DonationReceiptBook {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant    Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  fund      DonationFund?       @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User                @relation("DonationReceiptBookCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant    Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fund      DonationFund?           @relation(fields: [tenantId, fundId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User                    @relation("DonationReceiptBookCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   issues    DonationBookIssue[]
   leaves    DonationBookLeaf[]
   requests  DonationChandaRequest[]
