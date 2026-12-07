@@ -10,25 +10,26 @@ import { api, API_URL, apiLogin, DEMO, passwordLogin } from './helpers';
 import { findLayoutProblems, findSmallTargets } from './layout-check';
 
 // Build program item 7: board registration in the demo madrasa (docs/plans/board-registration.md).
-// Its owner, on a 390 px phone, sets Befaq up with the madrasa's Ilhaq number, a marhala taken
-// from the হেদায়াতুন্নাহু jamaat and the 1448 exam year; gives the list its markaz and fees;
+// The seed gives the madrasa Befaq with six marhalas and no Ilhaq number or exam year. Its owner,
+// on a 390 px phone, gives Befaq the madrasa's Ilhaq number, a seventh marhala and the 1448 exam
+// year; gives মুতাওয়াসসিতা's list (usually হেদায়াতুন্নাহু's students) its markaz and fees;
 // registers the jamaat's two students (Imran, roll 1, and Tanvir, roll 2), writes their Arabic
 // names and fathers' names and Imran's board registration number; prints the forms for a serial
 // range (Tanvir's alone) and the candidate list with the fee total; then looks at the list and
-// its print at 1366 px. One password sign-in. The board is this spec's alone: a retry first
-// removes what an earlier attempt made, through the API.
+// its print at 1366 px. One password sign-in. Befaq's years are this spec's alone: a retry first
+// undoes what an earlier attempt did, through the API.
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 const A4_PORTRAIT = /\/MediaBox\s*\[\s*0\s+0\s+(594|595)(\.\d+)?\s+(841|842)(\.\d+)?\s*\]/;
 const A4_LANDSCAPE = /\/MediaBox\s*\[\s*0\s+0\s+(841|842)(\.\d+)?\s+(594|595)(\.\d+)?\s*\]/;
 
+/** The seeded board (packages/db/src/seed/demo-boards.ts). */
 const BOARD = {
   nameBn: 'বেফাকুল মাদারিসিল আরাবিয়া বাংলাদেশ',
   nameAr: 'وفاق المدارس العربية بنغلاديش',
   nameEn: 'Befaqul Madarisil Arabia Bangladesh',
-  addressBn: 'কাজলা, যাত্রাবাড়ী, ঢাকা-১২৩৬',
-  addressAr: 'كاجلا، جاترابارى، داكا',
 };
+const TAJWID = 'ইলমুত তাজবীদ ওয়াল কিরাআত';
 const IMRAN = 'ইমরান হোসাইন';
 const TANVIR = 'তানভীর আহমদ';
 const IMRAN_AR = 'عمران حسين';
@@ -59,28 +60,33 @@ async function remove(token: string, path: string) {
   expect(res.ok, `DELETE ${path} → ${res.status}`).toBe(true);
 }
 
-/** What an earlier attempt of this spec left: its board, years, lists and candidates. */
-async function removeEarlierAttempts() {
+/** Befaq as seeded again: an earlier attempt's years, candidates, marhala and number gone. */
+async function undoEarlierAttempts() {
   const token = await apiLogin(DEMO.madrasaOwner);
   const { boards } = await api<ExamBoardsResponse>(token, '/exam-boards');
-  for (const board of boards.filter((b) => b.nameEn === BOARD.nameEn)) {
-    for (const year of board.years) {
-      const { lists } = await api<BoardYearResponse>(token, `/exam-boards/years/${year.id}`);
-      for (const list of lists.filter((l) => l.candidateCount > 0)) {
-        const path = `/exam-boards/years/${year.id}/marhalas/${list.marhala.id}`;
-        if (list.finalizedAt) await api(token, `${path}/reopen`, { method: 'POST' });
-        const { candidates } = await api<BoardListResponse>(token, path);
-        for (const c of candidates) await remove(token, `/exam-boards/candidates/${c.id}`);
-      }
-      await remove(token, `/exam-boards/years/${year.id}`);
+  const befaq = boards.find((b) => b.nameEn === BOARD.nameEn);
+  if (!befaq) throw new Error('The demo seed has no Befaq');
+  for (const year of befaq.years) {
+    const { lists } = await api<BoardYearResponse>(token, `/exam-boards/years/${year.id}`);
+    for (const list of lists.filter((l) => l.candidateCount > 0)) {
+      const path = `/exam-boards/years/${year.id}/marhalas/${list.marhala.id}`;
+      if (list.finalizedAt) await api(token, `${path}/reopen`, { method: 'POST' });
+      const { candidates } = await api<BoardListResponse>(token, path);
+      for (const c of candidates) await remove(token, `/exam-boards/candidates/${c.id}`);
     }
-    await remove(token, `/exam-boards/${board.id}`);
+    await remove(token, `/exam-boards/years/${year.id}`);
+  }
+  for (const m of befaq.marhalas.filter((x) => x.nameBn === TAJWID)) {
+    await remove(token, `/exam-boards/marhalas/${m.id}`);
+  }
+  if (befaq.ilhaqNo) {
+    await api(token, `/exam-boards/${befaq.id}`, { method: 'PATCH', json: { ilhaqNo: null } });
   }
 }
 
 test.describe.serial('board registration: Befaq in the demo madrasa', () => {
   test.describe.configure({ timeout: 240_000 });
-  test.beforeAll(async () => removeEarlierAttempts());
+  test.beforeAll(async () => undoEarlierAttempts());
 
   test('the owner sets Befaq up, registers a jamaat with Arabic names and prints forms and the list', async ({
     browser,
@@ -111,35 +117,37 @@ test.describe.serial('board registration: Befaq in the demo madrasa', () => {
     await page.getByTestId('exams-tab-boards').click();
     await expect(page).toHaveURL(/\/exams\/boards$/);
 
-    // The board: names in Bangla, Arabic and English, the address in Bangla and Arabic, and the
-    // madrasa's Ilhaq number (typed with Bangla digits, kept in ASCII).
-    await page.getByTestId('board-add').first().click();
+    // Befaq as seeded: names in Bangla and Arabic, six marhalas, no Ilhaq number yet.
+    const card = page.getByTestId('board-card').filter({ hasText: BOARD.nameBn });
+    await expect(card).toHaveCount(1);
+    await expect(card.locator('bdi[lang="ar"]').first()).toHaveText(BOARD.nameAr);
+    await expect(card.getByTestId('board-ilhaq')).toHaveText('নেই');
+    const marhalas = card.getByTestId('marhala-row');
+    await expect(marhalas).toHaveCount(6);
+    await expect(marhalas.filter({ hasText: 'মুতাওয়াসসিতা' })).toContainText(
+      'সাধারণত হেদায়াতুন্নাহু থেকে',
+    );
+
+    // The madrasa's Ilhaq number, typed with Bangla digits and kept in ASCII.
+    await card.getByRole('button', { name: `${BOARD.nameBn}: আরও কাজ` }).click();
+    await page.getByRole('menuitem', { name: 'সম্পাদনা' }).click();
     const boardDialog = page.getByTestId('board-dialog');
-    await boardDialog.locator('#board-name-bn').fill(BOARD.nameBn);
-    await boardDialog.locator('#board-name-ar').fill(BOARD.nameAr);
-    await boardDialog.locator('#board-name-en').fill(BOARD.nameEn);
-    await boardDialog.locator('#board-short-name').fill('বেফাক');
-    await boardDialog.locator('#board-address-bn').fill(BOARD.addressBn);
-    await boardDialog.locator('#board-address-ar').fill(BOARD.addressAr);
+    await expect(boardDialog.locator('#board-name-ar')).toHaveValue(BOARD.nameAr);
     await page.getByTestId('board-ilhaq-input').fill('DHK-১২৩৪');
     await expectClean(page, 'the board dialog, 390');
     await boardDialog.getByRole('button', { name: 'সংরক্ষণ করুন' }).click();
     await expect(boardDialog).toBeHidden();
-    const card = page.getByTestId('board-card').filter({ hasText: BOARD.nameBn });
-    await expect(card).toHaveCount(1);
     await expect(card.getByTestId('board-ilhaq')).toHaveText('DHK-1234');
-    await expect(card.locator('bdi[lang="ar"]').first()).toHaveText(BOARD.nameAr);
 
-    // A marhala, usually taken from the হেদায়াতুন্নাহু jamaat.
+    // A seventh marhala, in Bangla and Arabic, with no usual jamaat.
     await card.getByTestId('marhala-add').click();
     const marhalaDialog = page.getByTestId('marhala-dialog');
-    await marhalaDialog.locator('#marhala-name-bn').fill('মুতাওয়াসসিতা');
-    await marhalaDialog.locator('#marhala-name-ar').fill('المرحلة المتوسطة');
-    await marhalaDialog.locator('#marhala-class').selectOption({ label: 'হেদায়াতুন্নাহু' });
+    await marhalaDialog.locator('#marhala-name-bn').fill(TAJWID);
+    await marhalaDialog.locator('#marhala-name-ar').fill('علم التجويد والقراءات');
     await marhalaDialog.getByRole('button', { name: 'সংরক্ষণ করুন' }).click();
     await expect(marhalaDialog).toBeHidden();
-    await expect(card.getByTestId('marhala-row')).toHaveCount(1);
-    await expect(card.getByTestId('marhala-row')).toContainText('সাধারণত হেদায়াতুন্নাহু থেকে');
+    await expect(marhalas).toHaveCount(7);
+    await expect(marhalas.filter({ hasText: TAJWID })).toContainText('علم التجويد والقراءات');
 
     // The exam year, Hijri beside Gregorian, typed with Bangla digits.
     await card.getByTestId('year-add').click();
