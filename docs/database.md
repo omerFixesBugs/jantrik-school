@@ -1592,6 +1592,55 @@ DELETE grant.
   CHECKs, the triggers, the photos' positions and kind-bound key, a photo racing a void both ways);
   `files-rls.test.ts` (the memo's mime and cap); `schema-safety.test.ts` lists the two tables.
 
+### The class routine (build program item 9, docs/plans/class-routine.md)
+
+One migration, `20261207700000_class_routine` (band `20261207700000`–`…709999`). Four new
+tenant tables and the enum `routine_period_kind` (CLASS, BREAK); no policy, grant, column or
+function of an existing table changes (foreign keys to `tenants`, `academic_years`, `shifts`,
+`sections`, `subjects` and `users` only). Each is forced RLS with the wrapped
+`tenant_isolation` policy, has `UNIQUE (tenant_id, id)`, composite keys `ON DELETE RESTRICT ON
+UPDATE RESTRICT`, indexes leading with `tenant_id`, and grants `SELECT, INSERT, DELETE` with
+UPDATE by column. Text columns have the length and hidden-character CHECKs of the shared rules.
+
+- **`class_rooms`**: the routine's own room list (RT-7, not the exam seating rooms): `name`
+  (1–60), `capacity` (NULL or 1–999), `sort_order`, `is_active`; `UNIQUE (tenant_id, name)`.
+  UPDATE on `name, capacity, sort_order, is_active`. A room in use is deactivated (the cells' key
+  refuses its deletion).
+- **`routine_versions`**: an academic year's routine from `valid_from` until the day before the
+  next version's date, or the year's end (RT-2); `note` (NULL or 1–100), `created_by_id` →
+  users `ON DELETE SET NULL`. `UNIQUE (tenant_id, academic_year_id, valid_from)`. UPDATE on
+  `note` only: the date never changes.
+- **`routine_periods`** (the bell, RT-3): `kind`, `label` (NULL or 1–40), `shift_id` →
+  `shifts` (none: every section), `start_time` and `end_time` (`time(0)`, the institute's wall
+  clock; CHECKs: start before end, whole minutes). `UNIQUE (tenant_id, version_id, id)` is the
+  cells' key. UPDATE on `label, shift_id, start_time, end_time`: a period's version and kind never
+  change (a kind changed in the bell is a new period). The constraint trigger
+  **`routine_periods_no_overlap`** (`DEFERRABLE INITIALLY IMMEDIATE`, invoker, pinned
+  `search_path`) locks the version's row (`FOR NO KEY UPDATE`) and refuses a period that shares a
+  minute with another of its version (SQLSTATE `23P01`, `ROUTINE_PERIOD_OVERLAP`); touching ends
+  are allowed. The bell's save defers it to the end of its writes, so a whole bell moved by ten
+  minutes is checked once.
+- **`routine_entries`** (the cells, RT-5): `weekday` (ISO 1–7), `subject_id` (optional; through
+  `(tenant_id, subject_id, class_level_id)`, so of the section's class), `teacher_id` → users
+  (optional), `room_id` → `class_rooms` (optional), `note` (NULL or 1–60); CHECK: a subject or a
+  note. The period through `(tenant_id, version_id, period_id)` (a cell's period is of its own
+  version). **The three conflict keys (RT-8):** `routine_entries_section_slot`
+  `(tenant_id, period_id, weekday, section_id)`, `routine_entries_teacher_slot`
+  `(tenant_id, period_id, weekday, teacher_id)` and `routine_entries_room_slot`
+  `(tenant_id, period_id, weekday, room_id)`; a period belongs to one version, so each is per
+  version, and NULL teachers and rooms never clash. UPDATE on `subject_id, teacher_id, room_id,
+note`: a cell's slot never changes.
+- The API takes the version's row lock (`FOR NO KEY UPDATE`) before any write of a version's
+  bell or cells, so its own clash check (`routineConflicts`) is exact; a writer that still loses
+  a race to a key gets the same 409 `ROUTINE_CONFLICT`.
+- Exit: all four INSTITUTE (`src/exit/tables.ts`). Audit entities `class_room`,
+  `routine_version`, `routine_bell` and `routine_week`, all `NOT_YET_LISTED` (RT-12).
+- Tests: `packages/db/test/routine-rls.test.ts` (two institutes, no context, every grant, the
+  CHECKs, the keys across institutes, versions and classes, RESTRICT deletes, the three conflict
+  keys each also under two concurrent transactions, the bell's overlap trigger: touching allowed,
+  a whole bell moved in one deferred save, two concurrent overlapping inserts);
+  `schema-safety.test.ts` lists the four tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

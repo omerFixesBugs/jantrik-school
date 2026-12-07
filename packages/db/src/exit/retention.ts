@@ -136,6 +136,12 @@ export const AUDIT_ENTITIES = {
   board_registration_list: 'NOT_YET_LISTED',
   exam_board: 'NOT_YET_LISTED',
   exam_board_marhala: 'NOT_YET_LISTED',
+  // Build program item 9: the class routine (setup: the rooms, the versions, a version's bell and
+  // a section's week; 2 years once listed, RT-12).
+  class_room: 'NOT_YET_LISTED',
+  routine_bell: 'NOT_YET_LISTED',
+  routine_version: 'NOT_YET_LISTED',
+  routine_week: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**
