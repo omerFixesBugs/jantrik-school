@@ -308,8 +308,9 @@ describe('the sign-in routes accept only JSON (login CSRF in every browser)', ()
         .expect(200);
       expect(refreshCookie(ok)).toBeDefined();
     }
-    // A JSON body under another type: the body parser would read the last one as JSON, but it is
-    // not one well-formed media type, and browsers have read such values differently.
+    // A JSON body under any other type. The body parser reads only up to the first `;`, so it
+    // would take the last value for JSON; but it is not one well-formed media type, and a browser
+    // may read such a value differently.
     for (const type of [
       'application/json-patch+json',
       'application/vnd.api+json',

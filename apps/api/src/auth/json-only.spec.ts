@@ -45,10 +45,10 @@ describe('isJsonMediaType (Content-Type)', () => {
     'application/*',
     '*/*',
     'json',
-    // More than one type, or parameters that do not parse. A browser's CORS check may read
-    // another type from such a value (the Fetch standard takes the last type of a list), while
-    // the body parser, which reads only up to the first `;`, would still parse the body as JSON:
-    // `application/json; x=, text/plain` could be sent without a preflight.
+    // More than one type, or parameters that do not parse. A browser may read such a value
+    // differently from the server, while the body parser, which reads only up to the first `;`,
+    // would still parse `application/json; x=, text/plain` as JSON: refusing them all leaves no
+    // reading under which a request a browser sent without a preflight is taken for JSON.
     'application/json, text/plain',
     'text/plain, application/json',
     'application/json; x=, text/plain',
