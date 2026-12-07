@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ADVANCE_MONTHS,
   BOOK_MAX_LEAVES,
-  bookSeries,
+  continuationFirstMonth,
   currentAmount,
   defaultFirstMonth,
   duesBetween,
@@ -459,13 +459,13 @@ describe('review round 1 of #88 (DC-21 onward)', () => {
     expect(endChangeAsksPast('2026-10', '2026-11', '2026-12')).toBe(true);
   });
 
-  it("a book's series is its number without the trailing number (DC-26)", () => {
-    expect(bookSeries('A-1')).toBe('A');
-    expect(bookSeries('A-12')).toBe('A');
-    expect(bookSeries('A12')).toBe('A');
-    expect(bookSeries('2026-B-03')).toBe('2026-B');
-    expect(bookSeries('12')).toBe('');
-    expect(bookSeries('KHA')).toBe('KHA');
+  it('a pledge ended by mistake continues as a new one from the month after its end (DC-31)', () => {
+    // Ended with June by mistake in December: the new pledge asks from July.
+    expect(continuationFirstMonth('2026-06', '2026-12')).toBe('2026-07');
+    // Never more than 12 months back (DC-6).
+    expect(continuationFirstMonth('2025-01', '2026-12')).toBe('2025-12');
+    expect(continuationFirstMonth('2025-11', '2026-12')).toBe('2025-12');
+    expect(continuationFirstMonth('2026-11', '2026-12')).toBe('2026-12');
   });
 
   it('months are 2000–2099; book issues and returns carry a request id (DC-21, DC-23)', () => {

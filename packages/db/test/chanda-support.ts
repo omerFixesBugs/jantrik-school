@@ -205,14 +205,15 @@ export async function recordRequest(
     lastMonth?: string | null;
     bookId?: string | null;
     collectorId?: string | null;
+    note?: string | null;
   },
 ): Promise<void> {
   await tx.$executeRaw`
     INSERT INTO donation_chanda_requests (id, tenant_id, client_request_id, kind, pledge_id,
-                                          last_month, book_id, collector_id, created_by_id,
+                                          last_month, book_id, collector_id, note, created_by_id,
                                           updated_at)
     VALUES (gen_random_uuid(), ${s.tenantId}::uuid, gen_random_uuid(),
             ${r.kind}::donation_chanda_request_kind, ${r.pledgeId ?? null}::uuid,
             ${r.lastMonth ?? null}::date, ${r.bookId ?? null}::uuid, ${r.collectorId ?? null}::uuid,
-            ${s.userId}::uuid, now())`;
+            ${r.note ?? null}, ${s.userId}::uuid, now())`;
 }

@@ -1022,4 +1022,161 @@ describe('monthly chanda', () => {
       expect((await oa.collector({ name: 'পুরনো সংগ্রাহক' })).id).not.toBe(named.id);
     });
   });
+
+  describe('review round 2 of #88 (DC-29 onward)', () => {
+    let o: DonationsSchool;
+    let oa: ReturnType<typeof chandaApi>;
+    let oc: ReturnType<typeof chandaApi>;
+    let g: string;
+    let z: string;
+
+    beforeAll(async () => {
+      clock.set('2027-01-05T04:00:00.000Z');
+      o = await donationsSchool(h);
+      oa = chandaApi(h, o.tokens.admin);
+      oc = chandaApi(h, o.tokens.accountant);
+      await oa.post('/donations/funds/defaults').expect(201);
+      g = (await oa.fund('G')).id;
+      z = (await oa.fund('Z')).id;
+    });
+
+    it('a closed fund’s dues stay off the month’s list and outside what is to collect (DC-33)', async () => {
+      // ৳500 a month January to March 2026 into zakat, ended with nothing paid.
+      const donor = (await oa.post('/donations/donors', { name: 'বন্ধ তহবিলের দাতা' }).expect(201))
+        .body as DonorView;
+      const closed = await oa.pledge({
+        donorId: donor.id,
+        fundId: z,
+        amountPaisa: 50_000,
+        firstMonth: '2026-01',
+        lastMonth: '2026-03',
+      });
+      // And a live one into the general fund: ৳100 from January 2027.
+      const live = await oa.pledge({
+        newDonor: { name: 'চলমান দাতা' },
+        fundId: g,
+        amountPaisa: 10_000,
+        firstMonth: '2027-01',
+      });
+      const before = (await oc.get('/donations/chanda/month').expect(200)).body as ChandaMonthList;
+      expect(before.rows.find((r) => r.pledgeId === closed.id)!.earlierDuesPaisa).toBe(150_000);
+      // Its pledge has ended: the fund closes (DC-27 counts live pledges only).
+      await oa.patch(`/donations/funds/${z}`, { isActive: false }).expect(200);
+      const list = (await oc.get('/donations/chanda/month').expect(200)).body as ChandaMonthList;
+      expect(list.rows.map((r) => r.pledgeId)).toEqual([live.id]);
+      expect(list.totals).toMatchObject({ earlierDuesPaisa: 0, toCollectPaisa: 10_000 });
+      const csv = await oc.get('/donations/chanda/month/csv').expect(200);
+      expect(csv.text).not.toContain('বন্ধ তহবিলের দাতা');
+      // The donors list: a closed fund's dues apart.
+      const found = (
+        await oa.get(`/donations/donors?q=${encodeURIComponent('বন্ধ তহবিলের')}`).expect(200)
+      ).body as DonorView[];
+      expect(found.find((d) => d.id === donor.id)!.chanda).toEqual({
+        pledges: 0,
+        duesPaisa: 0,
+        closedDuesPaisa: 150_000,
+      });
+      // The donor-wise report: the row marked, its dues outside the totals' dues.
+      const report = (await oc.get('/donations/reports/donors?from=2026-01&to=2026-12').expect(200))
+        .body as DonorReport;
+      expect(report.rows.find((r) => r.donor.id === donor.id)).toMatchObject({
+        fundClosed: true,
+        pledge: { askedPaisa: 150_000, paidPaisa: 0, duesPaisa: 150_000 },
+      });
+      expect(report.rows.find((r) => r.donor.id === live.donor.id)!.fundClosed).toBe(false);
+      expect(report.totals).toMatchObject({
+        askedPaisa: 150_000,
+        duesPaisa: 0,
+        closedDuesPaisa: 150_000,
+      });
+      const en = await oc
+        .get('/donations/reports/donors/csv?from=2026-01&to=2026-12&locale=en')
+        .expect(200);
+      expect(en.text).toContain('fund closed');
+      // Its chanda is still refused.
+      await oc
+        .post('/donations/receipts', {
+          fundId: z,
+          donorId: donor.id,
+          pledgeId: closed.id,
+          amountPaisa: 50_000,
+          method: 'CASH',
+          clientRequestId: randomUUID(),
+        })
+        .expect(422)
+        .expect((r) => expect(r.body.code).toBe('FUND_INACTIVE'));
+    });
+
+    it('a request id is one request’s, whatever its kind (DC-32)', async () => {
+      const p = await oa.pledge({
+        newDonor: { name: 'এক অনুরোধ' },
+        fundId: g,
+        amountPaisa: 10_000,
+        firstMonth: '2027-01',
+      });
+      const endId = randomUUID();
+      await oa.end(p.id, '2027-06', 200, endId);
+      const refused = (r: { body: { code: string } }) =>
+        expect(r.body.code).toBe('IDEMPOTENCY_MISMATCH');
+      // The end's id for a pledge, a change or a donation: refused, nothing written.
+      await oa
+        .post('/donations/pledges', {
+          newDonor: { name: 'অন্য দাতা' },
+          fundId: g,
+          amountPaisa: 10_000,
+          firstMonth: '2027-01',
+          clientRequestId: endId,
+        })
+        .expect(422)
+        .expect(refused);
+      await oa
+        .post(`/donations/pledges/${p.id}/terms`, {
+          kind: 'PAUSE',
+          fromMonth: '2027-03',
+          clientRequestId: endId,
+        })
+        .expect(422)
+        .expect(refused);
+      await oc
+        .post('/donations/receipts', {
+          fundId: g,
+          amountPaisa: 100,
+          method: 'CASH',
+          clientRequestId: endId,
+        })
+        .expect(422)
+        .expect(refused);
+      // A pledge's id for a change of it; a donation's for an end.
+      const body = {
+        newDonor: { name: 'নতুন অনুরোধ' },
+        fundId: g,
+        amountPaisa: 10_000,
+        firstMonth: '2027-01',
+        clientRequestId: randomUUID(),
+      };
+      const q = await oa.pledge(body);
+      await oa
+        .post(`/donations/pledges/${q.id}/terms`, {
+          kind: 'AMOUNT',
+          fromMonth: '2027-01',
+          amountPaisa: 10_000,
+          clientRequestId: body.clientRequestId,
+        })
+        .expect(422)
+        .expect(refused);
+      const giftId = randomUUID();
+      await oc.donate(g, 100, { clientRequestId: giftId });
+      await oa
+        .post(`/donations/pledges/${p.id}/end`, { lastMonth: '2027-05', clientRequestId: giftId })
+        .expect(422)
+        .expect(refused);
+      // Nothing was applied; each one's own retry is still answered.
+      const now = await oa.detail(p.id);
+      expect(now.lastMonth).toBe('2027-06');
+      expect(now.terms).toHaveLength(1);
+      expect((await oa.end(p.id, '2027-06', 200, endId)).lastMonth).toBe('2027-06');
+      expect((await oa.pledge(body)).id).toBe(q.id);
+      expect((await oc.donate(g, 100, { clientRequestId: giftId })).replayed).toBe(true);
+    });
+  });
 });

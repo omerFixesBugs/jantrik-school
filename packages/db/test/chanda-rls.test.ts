@@ -785,17 +785,56 @@ describe('monthly chanda: RLS, grants and money rules', () => {
     await onLeaf(2, addDays(today(), -365));
   });
 
-  it('books of one series never share a leaf number; numbers of digits only have none (DC-26)', async () => {
+  it('books may share leaf numbers; a number once in the institute, a leaf once in its book (DC-29)', async () => {
     const a = await setup();
     const book = (bookNo: string, first: number, last: number) =>
       withTenant(app, a.s.tenantId, (tx) => createBook(tx, a.s, { bookNo, first, last }));
-    await book('A-1', 1, 100);
-    await expect(book('A-2', 50, 150)).rejects.toThrow(/DONATION_BOOK_OVERLAP/);
-    await expect(book('A12', 100, 100)).rejects.toThrow(/DONATION_BOOK_OVERLAP/);
-    await book('A-2', 101, 200);
-    await book('B-1', 1, 100);
-    await book('7', 1, 100);
-    await book('8', 1, 100);
+    // Books that restart their leaves, yearly books, numbers of digits only: all accepted.
+    const a1 = await book('A-1', 1, 50);
+    const a2 = await book('A-2', 1, 50);
+    await book('R-2026', 1, 100);
+    await book('R-2027', 1, 100);
+    await book('1', 1, 100);
+    await book('2', 1, 100);
+    await expect(book('A-1', 51, 100)).rejects.toThrow(
+      /donation_receipt_books_tenant_id_book_no_key/,
+    );
+    // Leaf 7 of A-1 and leaf 7 of A-2 are two leaves; leaf 7 of A-1 again is refused.
+    await withTenant(app, a.s.tenantId, async (tx) => {
+      const collector = await namedCollector(tx, a.s);
+      await issueBook(tx, a.s, a1, collector);
+      await issueBook(tx, a.s, a2, collector);
+      await cancelLeaf(tx, a.s, a1, 7);
+      await cancelLeaf(tx, a.s, a2, 7);
+    });
+    await expect(withTenant(app, a.s.tenantId, (tx) => cancelLeaf(tx, a.s, a1, 7))).rejects.toThrow(
+      /donation_book_leaves_tenant_id_book_id_leaf_no_key/,
+    );
+  });
+
+  it('a pledge of a closed fund is not opened again nor ended later; ended earlier, it may be (DC-30)', async () => {
+    const a = await setup({ last: month(2) });
+    const close = (active: boolean) =>
+      withTenant(
+        owner,
+        a.s.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE donation_funds SET is_active = ${active} WHERE id = ${a.general}::uuid`,
+      );
+    await close(false);
+    const setLast = (last: string | null) =>
+      withTenant(
+        app,
+        a.s.tenantId,
+        (tx) =>
+          tx.$executeRaw`
+          UPDATE donor_pledges SET last_month = ${last}::date WHERE id = ${a.pledgeId}::uuid`,
+      );
+    await expect(setLast(null)).rejects.toThrow(/DONATION_FUND_INACTIVE/);
+    await expect(setLast(month(3))).rejects.toThrow(/DONATION_FUND_INACTIVE/);
+    await setLast(month(1));
+    await close(true);
+    await setLast(null);
   });
 
   it("a request's record names the state it left, and never changes (DC-23)", async () => {
@@ -822,6 +861,35 @@ describe('monthly chanda: RLS, grants and money rules', () => {
     );
     await withTenant(app, a.s.tenantId, (tx) => returnBook(tx, a.s, issue));
     await record({ kind: 'BOOK_RETURN', bookId: book });
+    // Another institute names none of these (RLS hides them; the composite keys refuse them).
+    const b = await donationsInstitute(app);
+    const asB = (r: Parameters<typeof recordRequest>[2]) =>
+      withTenant(app, b.tenantId, (tx) => recordRequest(tx, b, r));
+    await expect(
+      asB({ kind: 'PLEDGE_END', pledgeId: a.pledgeId, lastMonth: null }),
+    ).rejects.toThrow(/DONATION_PLEDGE_MISSING/);
+    await expect(asB({ kind: 'BOOK_RETURN', bookId: book })).rejects.toThrow(
+      /DONATION_BOOK_MISSING/,
+    );
+    const theirs = await withTenant(app, b.tenantId, async (tx) => {
+      const bBook = await createBook(tx, b, { bookNo: 'Q-1', first: 1, last: 10 });
+      await issueBook(tx, b, bBook, await namedCollector(tx, b));
+      return bBook;
+    });
+    await expect(
+      asB({ kind: 'BOOK_ISSUE', bookId: theirs, collectorId: collector }),
+    ).rejects.toThrow();
+    // The owner role sees past RLS: the composite keys refuse another institute's rows.
+    await expect(
+      withTenant(owner, b.tenantId, (tx) =>
+        recordRequest(tx, b, { kind: 'PLEDGE_END', pledgeId: a.pledgeId, lastMonth: null }),
+      ),
+    ).rejects.toThrow(/donation_chanda_requests_tenant_id_pledge_id_fkey|DONATION_PLEDGE_MISSING/);
+    // A return's note, and nothing else's.
+    await record({ kind: 'BOOK_RETURN', bookId: book, note: 'ভালো অবস্থায় ফেরত' });
+    await expect(
+      record({ kind: 'PLEDGE_END', pledgeId: a.pledgeId, lastMonth: null, note: 'x' }),
+    ).rejects.toThrow(/donation_chanda_requests_note/);
     // The shape: an end names a pledge only, an issue a book and a collector.
     await expect(
       record({ kind: 'PLEDGE_END', pledgeId: a.pledgeId, lastMonth: null, bookId: book }),

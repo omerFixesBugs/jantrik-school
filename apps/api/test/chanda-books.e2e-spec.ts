@@ -90,14 +90,7 @@ describe('paper receipt books', () => {
       .post('/donations/books', { bookNo: 'B-13', firstLeaf: 1, lastLeaf: 1001 })
       .expect(400);
     await admin.post('/donations/books', { bookNo: 'বই', firstLeaf: 1, lastLeaf: 10 }).expect(400);
-    // Books of one series never share a leaf number (DC-26): B-12 has 1–50.
-    await admin
-      .post('/donations/books', { bookNo: 'B-13', firstLeaf: 40, lastLeaf: 60 })
-      .expect(409)
-      .expect((r) => {
-        expect(r.body.code).toBe('BOOK_OVERLAP');
-        expect(r.body.bookNo).toBe('B-12');
-      });
+    expect(book.overlaps).toEqual([]);
     // Accountants see books, never make them.
     const list = (await accountant.get('/donations/books').expect(200)).body as ReceiptBookView[];
     expect(list.map((b) => b.id)).toEqual([book.id]);
@@ -105,9 +98,16 @@ describe('paper receipt books', () => {
     await accountant
       .post('/donations/books', { bookNo: 'B-14', firstLeaf: 1, lastLeaf: 10 })
       .expect(403);
-    const next = await admin.book({ bookNo: 'B-13', firstLeaf: 51, lastLeaf: 100 });
-    expect(next.bookNo).toBe('B-13');
-    expect(await audit('donation_receipt_book')).toHaveLength(2);
+    // Books may share leaf numbers (DC-29): the answer names the others, never refuses.
+    const next = await admin.book({ bookNo: 'B-13', firstLeaf: 40, lastLeaf: 60 });
+    expect(next.overlaps).toEqual([{ id: book.id, bookNo: 'B-12', firstLeaf: 1, lastLeaf: 50 }]);
+    expect((await accountant.bookDetail(book.id)).overlaps).toEqual([
+      { id: next.id, bookNo: 'B-13', firstLeaf: 40, lastLeaf: 60 },
+    ]);
+    expect((await admin.book({ bookNo: '7', firstLeaf: 51, lastLeaf: 60 })).overlaps).toEqual([
+      { id: next.id, bookNo: 'B-13', firstLeaf: 40, lastLeaf: 60 },
+    ]);
+    expect(await audit('donation_receipt_book')).toHaveLength(3);
   });
 
   it('a leaf of a book never issued is refused', async () => {
@@ -281,8 +281,26 @@ describe('paper receipt books', () => {
 
   it('returned, then issued again; a retried return never returns the new issue (DC-23)', async () => {
     const returnId = randomUUID();
-    const back = await admin.giveBack(book.id, 200, returnId);
-    expect(back).toMatchObject({ state: 'RETURNED', issue: { returnedOn: '2026-12-20' } });
+    const back = (
+      await admin
+        .post(`/donations/books/${book.id}/return`, {
+          note: 'দুটি পাতা ছেঁড়া',
+          clientRequestId: returnId,
+        })
+        .expect(200)
+    ).body as ReceiptBookDetail;
+    expect(back).toMatchObject({
+      state: 'RETURNED',
+      issue: { returnedOn: '2026-12-20', note: 'দুটি পাতা ছেঁড়া' },
+    });
+    // Its id with another note is another request.
+    await admin
+      .post(`/donations/books/${book.id}/return`, { note: 'অন্য কথা', clientRequestId: returnId })
+      .expect(422)
+      .expect((r) => expect(r.body.code).toBe('IDEMPOTENCY_MISMATCH'));
+    await admin
+      .post(`/donations/books/${book.id}/return`, { clientRequestId: returnId })
+      .expect(422);
     // Again: nothing changes.
     expect((await admin.giveBack(book.id)).issues).toHaveLength(1);
     // A leaf written before the return can still be recorded (DC-13): Karim's, its last holder.
@@ -291,7 +309,14 @@ describe('paper receipt books', () => {
     expect(again.issues).toHaveLength(2);
     expect(again.issue!.collector.id).toBe(rahim.id);
     // The first return's retry, after the book went out again: the same answer, still issued.
-    const retried = await admin.giveBack(book.id, 200, returnId);
+    const retried = (
+      await admin
+        .post(`/donations/books/${book.id}/return`, {
+          note: 'দুটি পাতা ছেঁড়া',
+          clientRequestId: returnId,
+        })
+        .expect(200)
+    ).body as ReceiptBookDetail;
     expect(retried).toMatchObject({ state: 'ISSUED', issue: { collector: { id: rahim.id } } });
     await admin
       .post(`/donations/books/${again.id}/issue`, {
