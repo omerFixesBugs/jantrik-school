@@ -6,8 +6,6 @@ import { boardPrintHref, orderByClassAndRoll, parseBoardPrint, parseSerial } fro
 
 const YEAR = '0190a1a0-0000-7000-8000-00000000000a';
 const MARHALA = '0190a1a0-0000-7000-8000-00000000000b';
-const A = '0190a1a0-0000-7000-8000-000000000001';
-const B = '0190a1a0-0000-7000-8000-000000000002';
 
 const params = (href: string) => new URL(href, 'http://x').searchParams;
 
@@ -15,7 +13,7 @@ describe('the print link', () => {
   it('round-trips each choice', () => {
     for (const choice of [
       { kind: 'ALL' } as const,
-      { kind: 'SELECTED', ids: [B, A] } as const,
+      { kind: 'SELECTED', serials: [2, 5, 9] } as const,
       { kind: 'RANGE', from: 3, to: 9 } as const,
     ]) {
       for (const kind of ['FORMS', 'LIST'] as const) {
@@ -31,22 +29,45 @@ describe('the print link', () => {
     }
   });
 
-  it('needs the year and the marhala; a bad range or ids fall back safely', () => {
+  it('carries any ticked selection in a short link: under 1,900 characters', () => {
+    // Every serial but one of a full list (9,999), and every other serial of 4,000.
+    const all = Array.from({ length: 9999 }, (_, i) => i + 1);
+    for (const serials of [
+      all.filter((n) => n !== 4321),
+      all.filter((n) => n % 2 === 0 && n <= 4000),
+    ]) {
+      const href = boardPrintHref({
+        yearId: YEAR,
+        marhalaId: MARHALA,
+        kind: 'FORMS',
+        choice: { kind: 'SELECTED', serials },
+      });
+      expect(href.length).toBeLessThan(1900);
+      expect(parseBoardPrint(params(href))?.choice).toEqual({ kind: 'SELECTED', serials });
+    }
+  });
+
+  it('needs the year and the marhala; a malformed range or selection is a bad link', () => {
     expect(parseBoardPrint(new URLSearchParams(`year=${YEAR}`))).toBeNull();
     expect(parseBoardPrint(new URLSearchParams(`year=x&marhala=${MARHALA}`))).toBeNull();
     const base = `year=${YEAR}&marhala=${MARHALA}`;
-    expect(parseBoardPrint(new URLSearchParams(`${base}&pick=range&from=a&to=3`))?.choice).toEqual({
-      kind: 'ALL',
-    });
-    expect(parseBoardPrint(new URLSearchParams(`${base}&pick=range&from=১&to=৫`))?.choice).toEqual({
-      kind: 'RANGE',
-      from: 1,
-      to: 5,
-    });
-    expect(
-      parseBoardPrint(new URLSearchParams(`${base}&pick=selected&ids=${A},nope`))?.choice,
-    ).toEqual({ kind: 'SELECTED', ids: [A] });
-    expect(parseBoardPrint(new URLSearchParams(`${base}&kind=other`))?.kind).toBe('FORMS');
+    const parse = (q: string) => parseBoardPrint(new URLSearchParams(`${base}&${q}`));
+    expect(parse('pick=range&from=১&to=৫')?.choice).toEqual({ kind: 'RANGE', from: 1, to: 5 });
+    // Never "everything" for a link that asked for less.
+    for (const q of [
+      'pick=range&from=a&to=3',
+      'pick=range&from=1',
+      'pick=range&from=0&to=3',
+      'pick=selected',
+      'pick=selected&sel=',
+      'pick=selected&sel=*',
+      'pick=selected&sel=AAAA',
+      'pick=some',
+    ]) {
+      expect(parse(q), q).toBeNull();
+    }
+    expect(parseBoardPrint(new URLSearchParams(base))?.choice).toEqual({ kind: 'ALL' });
+    expect(parse('kind=other')?.kind).toBe('FORMS');
   });
 
   it('reads serials with Bangla digits, never zero or negative', () => {
@@ -81,6 +102,7 @@ const candidate = (
     id,
     serialNo,
     placement,
+    registeredFrom: null,
     studentCode,
     studentId: id,
     registrationNo: null,
