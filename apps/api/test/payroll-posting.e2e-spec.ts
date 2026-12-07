@@ -1045,6 +1045,56 @@ describe('payroll posting into the books', () => {
     expect(now.leftPaisa).toBe(130_000);
   });
 
+  it('books started before 4c: payroll’s payable made and mapped in one request; an account of that code already there is picked, or refused while closed', async () => {
+    const { s, admin, accountant, ids } = await school();
+    // As if the chart were made before 4c: no 2002 at all.
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.account.delete({ where: { id: ids.acc.SALARIES_PAYABLE! } }),
+    );
+    const maps = async () =>
+      ((await accountant.get('/accounts/postings/maps').expect(200)).body as PostingMapsView)
+        .payroll.accounts;
+    expect((await maps()).find((a) => a.kind === 'PAYROLL_PAYABLE')).toMatchObject({
+      accountId: null,
+    });
+    const make = (kind: string, expect: number, as = admin) =>
+      as.post('/accounts/postings/maps/payroll-account', { kind }).expect(expect);
+    await make('PAYROLL_PAYABLE', 403, accountant);
+    await make('PAYROLL_ADVANCES', 400);
+    const made = (await make('PAYROLL_PAYABLE', 201)).body as PostingMapsView;
+    const chart = chartIds(await accountsApi(h, s.tokens.accountant).setup());
+    const setup = await accountsApi(h, s.tokens.accountant).setup();
+    const payable = setup.accounts.find((a) => a.code === '2002')!;
+    expect(payable).toMatchObject({
+      kind: 'LIABILITY',
+      isActive: true,
+      nameEn: 'Salaries payable',
+    });
+    expect(payable.groupId).toBe(chart.group.PAYABLES);
+    expect(made.payroll.accounts.find((a) => a.kind === 'PAYROLL_PAYABLE')).toMatchObject({
+      accountId: payable.id,
+      isDefault: false,
+    });
+    // Again: the 2002 there is picked, nothing new is made.
+    await make('PAYROLL_PAYABLE', 201);
+    expect(
+      (await accountsApi(h, s.tokens.accountant).setup()).accounts.filter((a) => a.code === '2002'),
+    ).toHaveLength(1);
+    // A closed 4302 is never made again or picked: reopen it (or pick another).
+    await admin
+      .patch(`/accounts/chart/${ids.acc.SALARY_DEDUCTIONS}`, { isActive: false })
+      .expect(200);
+    expect((await make('PAYROLL_DEDUCTIONS', 409)).body.code).toBe('CODE_TAKEN');
+    await admin
+      .patch(`/accounts/chart/${ids.acc.SALARY_DEDUCTIONS}`, { isActive: true })
+      .expect(200);
+    const picked = (await make('PAYROLL_DEDUCTIONS', 201)).body as PostingMapsView;
+    expect(picked.payroll.accounts.find((a) => a.kind === 'PAYROLL_DEDUCTIONS')).toMatchObject({
+      accountId: ids.acc.SALARY_DEDUCTIONS,
+      isDefault: false,
+    });
+  });
+
   it('only payroll’s money writes queue a posting run: an approval, a payslip’s void, a payout, a repayment (PB-73)', () => {
     const write = (entity: string, action: 'CREATE' | 'UPDATE' | 'DELETE', newValues?: object) =>
       isPayrollMoneyWrite({ entity, action, newValues } as never);
