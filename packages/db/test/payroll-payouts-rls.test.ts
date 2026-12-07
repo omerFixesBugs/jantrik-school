@@ -55,8 +55,7 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
   }
 
   /** Starts `fn` 300 ms later: while a transaction begun now still holds its locks. */
-  const later = <T>(fn: () => Promise<T>) =>
-    new Promise((r) => setTimeout(r, 300)).then(fn);
+  const later = <T>(fn: () => Promise<T>) => new Promise((r) => setTimeout(r, 300)).then(fn);
 
   const as =
     (s: PayrollInstitute) =>

@@ -201,7 +201,12 @@ describe('payroll payouts and advances: review round 1 of #82', () => {
       );
     }
     const trx = 'RP12AB34CD';
-    const r1 = { clientRequestId: randomUUID(), amountPaisa: 10_000, method: 'BKASH', reference: trx };
+    const r1 = {
+      clientRequestId: randomUUID(),
+      amountPaisa: 10_000,
+      method: 'BKASH',
+      reference: trx,
+    };
     const first = (await repay(accountant, loan.id, r1).expect(201)).body as { id: string };
     expect((await repay(accountant, loan.id, r1).expect(201)).body).toMatchObject({
       id: first.id,
@@ -271,11 +276,12 @@ describe('payroll payouts and advances: review round 1 of #82', () => {
     await patchEmployee(emp.teacher!, { bankAccountNo: '0099887766' });
     const advice = (await accountant.get(`/payroll/runs/${run2.id}/bank-advice`).expect(200))
       .body as PayrollBankAdviceView;
-    expect(advice.rows.map((r) => [r.employeeCode, r.accountNo, r.amountPaisa, r.accountChanged]))
-      .toEqual([
-        ['D-001', '0012345678', 900_000, false],
-        ['T-001', '0099887766', 1_000_000, true],
-      ]);
+    expect(
+      advice.rows.map((r) => [r.employeeCode, r.accountNo, r.amountPaisa, r.accountChanged]),
+    ).toEqual([
+      ['D-001', '0012345678', 900_000, false],
+      ['T-001', '0099887766', 1_000_000, true],
+    ]);
     expect(advice).toMatchObject({ totalPaisa: 1_900_000, changedPaisa: 1_000_000 });
     await patchEmployee(emp.teacher!, { bankAccountNo: '0022334455' });
     // The guard's wallet number gone (paid in cash from now on): the bKash list names them apart.
@@ -339,7 +345,11 @@ describe('payroll payouts and advances: review round 1 of #82', () => {
       { payslipId: a, amountPaisa: 800_000 },
       { payslipId: g, amountPaisa: 600_000 },
     ]).expect(409);
-    expect(changed.body).toMatchObject({ code: 'AMOUNT_CHANGED', payslipId: g, leftPaisa: 599_900 });
+    expect(changed.body).toMatchObject({
+      code: 'AMOUNT_CHANGED',
+      payslipId: g,
+      leftPaisa: 599_900,
+    });
     const confirmed = [
       { payslipId: a, amountPaisa: 800_000 },
       { payslipId: g, amountPaisa: 599_900 },
@@ -369,19 +379,22 @@ describe('payroll payouts and advances: review round 1 of #82', () => {
   it('S4: the payout list totals its whole range and says when it shows only the newest rows', async () => {
     const day = addDays(s.today, -3);
     const d = slipOf(run2, emp.admin!).id;
-    await withTenant(h.prisma, s.tenantId, (tx) =>
-      tx.payrollPayout.createMany({
-        data: Array.from({ length: 501 }, () => ({
-          tenantId: s.tenantId,
-          employeeId: emp.admin!,
-          payslipId: d,
-          amountPaisa: 100,
-          method: 'CASH' as const,
-          paidOn: new Date(`${day}T00:00:00Z`),
-          clientRequestId: randomUUID(),
-          recordedById: s.userIds.accountant,
-        })),
-      }),
+    await withTenant(
+      h.prisma,
+      s.tenantId,
+      (tx) =>
+        tx.payrollPayout.createMany({
+          data: Array.from({ length: 501 }, () => ({
+            tenantId: s.tenantId,
+            employeeId: emp.admin!,
+            payslipId: d,
+            amountPaisa: 100,
+            method: 'CASH' as const,
+            paidOn: new Date(`${day}T00:00:00Z`),
+            clientRequestId: randomUUID(),
+            recordedById: s.userIds.accountant,
+          })),
+        }),
       { timeout: 30_000 },
     );
     const list = (await accountant.get(`/payroll/payouts?from=${day}&to=${day}`).expect(200))
@@ -461,7 +474,13 @@ describe('payroll payouts and advances: review round 1 of #82', () => {
   it('S1: a payslip with a net of 0 is nothing due and counted as paid', async () => {
     // The guard's pay this month taken whole by a deduction typed with its reason.
     let run = (
-      await accountant.post('/payroll/runs', { kind: 'SUPPLEMENTARY', month: s.prev, title: 'বকেয়া', employeeIds: [emp.staff] })
+      await accountant
+        .post('/payroll/runs', {
+          kind: 'SUPPLEMENTARY',
+          month: s.prev,
+          title: 'বকেয়া',
+          employeeIds: [emp.staff],
+        })
         .expect(201)
     ).body as PayrollRunView;
     const slip = slipOf(run, emp.staff!);

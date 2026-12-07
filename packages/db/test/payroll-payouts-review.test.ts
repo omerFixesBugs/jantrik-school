@@ -107,15 +107,14 @@ describe('payroll payouts and advances after review round 1 of #82', () => {
       as(s)((tx) => addRepayment(tx, s, emp, adv, 50_000, { method: 'BKASH', reference: ref })),
     ).rejects.toThrow(/payroll_advance_repayments_trxid|Unique/i);
     // Another method's TrxID space: Nagad's own.
+    await as(s)((tx) => addRepayment(tx, s, emp, adv, 50_000, { method: 'NAGAD', reference: ref }));
     await as(s)((tx) =>
-      addRepayment(tx, s, emp, adv, 50_000, { method: 'NAGAD', reference: ref }),
+      tx.payrollAdvanceRepayment.update({
+        where: { id: first },
+        data: { ...VOID, voidedById: s.owner },
+      }),
     );
-    await as(s)((tx) =>
-      tx.payrollAdvanceRepayment.update({ where: { id: first }, data: { ...VOID, voidedById: s.owner } }),
-    );
-    await as(s)((tx) =>
-      addRepayment(tx, s, emp, adv, 50_000, { method: 'BKASH', reference: ref }),
-    );
+    await as(s)((tx) => addRepayment(tx, s, emp, adv, 50_000, { method: 'BKASH', reference: ref }));
     // A wallet's TrxID is 8 to 20 letters and digits, on a repayment and on a payout alike.
     for (const bad of ['AB/12345', '9JK4-ABC123', 'AB12']) {
       await expect(
@@ -192,9 +191,9 @@ describe('payroll payouts and advances after review round 1 of #82', () => {
     const s = await payrollInstitute(app);
     const emp = (await as(s)((tx) => addEmployee(tx, s, s.teacher))) as string;
     const UNPAID = /PAYROLL_ADVANCE_UNPAID/;
-    await expect(
-      as(s)((tx) => addAdvance(tx, s, emp, 100_000, { payout: false })),
-    ).rejects.toThrow(UNPAID);
+    await expect(as(s)((tx) => addAdvance(tx, s, emp, 100_000, { payout: false }))).rejects.toThrow(
+      UNPAID,
+    );
     await expect(
       as(s)(async (tx) => {
         const a = await addAdvance(tx, s, emp, 100_000, { payout: false });
@@ -211,7 +210,10 @@ describe('payroll payouts and advances after review round 1 of #82', () => {
     // With the advance, in one transaction: fine (an opening balance never has a payout).
     await as(s)(async (tx) => {
       await voidPayout(tx);
-      await tx.payrollAdvance.update({ where: { id: adv }, data: { ...VOID, voidedById: s.owner } });
+      await tx.payrollAdvance.update({
+        where: { id: adv },
+        data: { ...VOID, voidedById: s.owner },
+      });
     });
     await as(s)((tx) =>
       addAdvance(tx, s, emp, 90_000, {
