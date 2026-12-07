@@ -35,7 +35,7 @@ const P = (
   id: string,
   startTime: string,
   endTime: string,
-  over: Partial<BellPeriodInput> = {},
+  over: Partial<Omit<BellPeriodInput, 'id'>> = {},
 ) => ({
   id,
   kind: 'CLASS' as const,
