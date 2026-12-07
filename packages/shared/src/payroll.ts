@@ -497,6 +497,8 @@ export type PayrollRecordStatus = 'ACTIVE' | 'VOID';
 export const PAYROLL_PAY_MANY_METHODS = ['CASH', 'BANK', 'CHEQUE'] as const;
 /** A repayment of an advance: cash, a bank deposit or a wallet transfer (never a cheque). */
 export const PAYROLL_REPAYMENT_METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD'] as const;
+/** The payout list shows at most this many rows; its totals are always of the whole range. */
+export const PAYOUT_LIST_ROWS = 500;
 /** A payout is dated at most this many days back (PY-18), never after today. */
 export const PAYOUT_DAYS_BACK = 31;
 /** The label of a recovery line when the institute has no ADVANCE_RECOVERY component. */
@@ -525,18 +527,37 @@ export function normalizePayoutReference(
   return REFERENCE.test(ref) ? ref : null;
 }
 
-/** Why a payout's day is refused (PY-18), or null: never after today, at most 31 days back. */
-export function paidOnProblem(today: IsoDate, paidOn: IsoDate): 'FUTURE' | 'TOO_OLD' | null {
+/**
+ * Why a payout's day is refused (PY-18), or null: never after today, at most 31 days back, and a
+ * payslip's never before its run was approved (`approvedOn`, the institute's day; review round 1
+ * of #82).
+ */
+export function paidOnProblem(
+  today: IsoDate,
+  paidOn: IsoDate,
+  approvedOn?: IsoDate,
+): 'FUTURE' | 'TOO_OLD' | 'BEFORE_APPROVAL' | null {
   if (paidOn > today) return 'FUTURE';
   if (paidOn < addDays(today, -PAYOUT_DAYS_BACK)) return 'TOO_OLD';
+  if (approvedOn !== undefined && paidOn < approvedOn) return 'BEFORE_APPROVAL';
   return null;
 }
 
-/** A payslip's state from its net and its live payouts. */
-export function payState(netPaisa: number, paidPaisa: number): 'UNPAID' | 'PART' | 'PAID' {
+export type PayrollPayState = 'UNPAID' | 'PART' | 'PAID' | 'NOTHING_DUE';
+
+/**
+ * A payslip's state from its net and its live payouts: with a net of 0 (the deductions took it
+ * all) nothing is due, and it counts as paid (review round 1 of #82).
+ */
+export function payState(netPaisa: number, paidPaisa: number): PayrollPayState {
+  if (netPaisa <= 0) return 'NOTHING_DUE';
   if (paidPaisa <= 0) return 'UNPAID';
   return paidPaisa >= netPaisa ? 'PAID' : 'PART';
 }
+
+/** Counted among the paid in "x of y paid": paid in full, or nothing was due. */
+export const isPaidState = (state: PayrollPayState): boolean =>
+  state === 'PAID' || state === 'NOTHING_DUE';
 
 /**
  * This month's recovery of an advance or loan (PY-20): nothing before its first month; then its

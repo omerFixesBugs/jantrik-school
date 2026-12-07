@@ -23,6 +23,7 @@ import {
   type PayrollComponentKind,
   type PayrollLineSource,
   type PayrollPayoutMethod,
+  type PayrollPayState,
   type PayrollPayslipStatus,
   type PayrollRecordStatus,
   type PayrollRounding,
@@ -243,11 +244,21 @@ export const payoutSchema = z
   })
   .transform(withReference);
 
-/** Pay many at once: each chosen payslip its whole remaining net, all or nothing (`batchId`). */
+/**
+ * Pay many at once: each chosen payslip its whole remaining net, all or nothing (`batchId`). Each
+ * payslip comes with the amount the person confirmed; one that changed since is refused (409
+ * `AMOUNT_CHANGED`, review round 1 of #82).
+ */
 export const payManySchema = z
   .object({
     batchId: uuidSchema,
-    payslipIds: z.array(uuidSchema).min(1).max(1_000),
+    payslips: z
+      .array(z.object({ payslipId: uuidSchema, amountPaisa: moneySchema }))
+      .min(1)
+      .max(1_000)
+      .refine((xs) => new Set(xs.map((x) => x.payslipId)).size === xs.length, {
+        message: 'Each payslip once',
+      }),
     method: z.enum(PAYROLL_PAY_MANY_METHODS),
     reference: referenceField,
     paidOn: isoDateSchema,
@@ -364,6 +375,11 @@ export interface PayrollSetupView {
   canVoid: boolean;
   /** May let admins approve, or stop them (the OWNER, PB-38). */
   canSetApprovers: boolean;
+  /**
+   * 4b: an opening balance (an advance or loan from before Jantrik) is the owner's alone: the
+   * institute's first monthly run is approved (before it, an admin's too; review round 1 of #82).
+   */
+  openingOwnerOnly: boolean;
 }
 
 export interface PayrollStructureView {
@@ -585,8 +601,6 @@ export interface PayrollPayoutView {
   replayed?: boolean;
 }
 
-export type PayrollPayState = 'UNPAID' | 'PART' | 'PAID';
-
 export interface PayrollRunPaymentRow {
   payslipId: string;
   employeeId: string;
@@ -642,8 +656,12 @@ export interface PayrollBankAdviceRow {
 
 export interface PayrollBankAdviceView {
   run: PayrollRunSummary;
+  /** Everyone paid by bank with an account number (those changed since approval marked). */
   rows: PayrollBankAdviceRow[];
+  /** All of `rows`. */
   totalPaisa: number;
+  /** The rows whose account changed after the run was approved: listed apart on paper. */
+  changedPaisa: number;
   /** BANK payees whose account number is missing: fix the employee record first. */
   missing: { employeeCode: string; name: string }[];
 }
@@ -661,13 +679,22 @@ export interface PayrollWalletListView {
     walletNo: string | null;
     amountPaisa: number;
   }[];
+  /** All of `rows` (people with a wallet number). */
   totalPaisa: number;
+  /** The rows whose wallet changed after the run was approved. */
+  changedPaisa: number;
+  /** Paid by this wallet but with no wallet number: fix the employee record first. */
+  missing: { employeeCode: string; name: string }[];
 }
 
 export interface PayrollPayoutListView {
   from: IsoDate;
   to: IsoDate;
+  /** The newest payouts of the range, at most PAYOUT_LIST_ROWS (`truncated` says when more). */
   payouts: PayrollPayoutView[];
+  /** Every payout of the range, live and void. */
+  count: number;
+  truncated: boolean;
   /** Live payouts only. */
   byMethod: { method: PayrollPayoutMethod; amountPaisa: number; count: number }[];
   byRecorder: {
