@@ -24,7 +24,12 @@ import {
   hasUnsafeText,
   type DonationEntryStatus,
 } from './donations.js';
-import { donorSchema, leafNoSchema, type DonationFundRef } from './donations-api.js';
+import {
+  donorSchema,
+  leafNoSchema,
+  type DonationFundRef,
+  type DonationReceipt,
+} from './donations-api.js';
 
 const safe = { message: 'Invisible or control characters are not allowed' };
 const visible = { message: 'A name needs a letter or a digit' };
@@ -280,6 +285,13 @@ export const receiptBatchQuerySchema = z
     message: 'Choose receipts, or a day',
     path: ['date'],
   });
+
+/** GET /donations/receipts/batch: at most BATCH_MAX_RECEIPTS, in receipt order. */
+export interface ReceiptBatch {
+  receipts: DonationReceipt[];
+  /** How many matched (more than shown when over the limit). */
+  total: number;
+}
 
 // ─────────────────────────── Paper receipt books ───────────────────────────
 

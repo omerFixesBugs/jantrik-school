@@ -218,12 +218,25 @@ export const createDonationSchema = z
      * pledge's; the months are spread oldest first (DC-9).
      */
     pledgeId: uuidSchema.nullable().optional(),
+    /**
+     * The month the chanda pays from, when the donor names one (DC-9): earlier dues stay due. By
+     * default the oldest month with something left.
+     */
+    chandaFrom: z
+      .string()
+      .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'A month is YYYY-MM')
+      .nullable()
+      .optional(),
     /** Written on a paper receipt book's leaf (build program item 6). */
     paperLeaf: paperLeafSchema.nullable().optional(),
   })
   .refine((d) => !(d.pledgeId && d.newDonor), {
     message: 'Chanda comes from the pledge donor',
     path: ['newDonor'],
+  })
+  .refine((d) => !d.chandaFrom || !!d.pledgeId, {
+    message: 'A month is named for chanda only',
+    path: ['chandaFrom'],
   })
   .refine((d) => !(d.donorId && d.newDonor), {
     message: 'Choose a donor or add a new one, not both',

@@ -210,15 +210,18 @@ export interface ChandaSpread {
 /**
  * How a payment is spread (DC-9): the oldest month with something left first (arrears, then the
  * current month, then months ahead up to the end or ADVANCE_MONTHS ahead); a paused month takes
- * nothing; a part payment leaves its last month part-paid.
+ * nothing; a part payment leaves its last month part-paid. `from`: the donor names the month the
+ * payment starts at (earlier dues stay due); by default the first month.
  */
 export function spreadChanda(
   p: PledgeShape,
   paid: MonthPaid,
   amountPaisa: number,
   current: Month,
+  from?: Month | null,
 ): ChandaSpread {
-  const lines = pledgeMonths(p, paid, p.firstMonth, spreadHorizon(p, current));
+  const start = from && from > p.firstMonth ? from : p.firstMonth;
+  const lines = pledgeMonths(p, paid, start, spreadHorizon(p, current));
   let left = amountPaisa;
   const months: ChandaSpread['months'] = [];
   for (const l of lines) {

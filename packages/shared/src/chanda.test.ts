@@ -222,6 +222,24 @@ describe('spreading a payment (DC-9: the oldest month with something left first)
     expect(far.maxPaisa).toBe(50_000 * (ADVANCE_MONTHS + 1));
   });
 
+  it('from a month the donor names: earlier dues stay, later months are filled from it', () => {
+    const p = paid([['2026-10', 50_000]]);
+    // November is still due; the donor pays for December and January.
+    expect(spreadChanda(pledge, p, 120_000, '2026-12', '2026-12')).toEqual({
+      months: [
+        { month: '2026-12', amountPaisa: 50_000 },
+        { month: '2027-01', amountPaisa: 70_000 },
+      ],
+      leftoverPaisa: 0,
+      // Dec, Jan, Feb, then May…Dec 2027 (the horizon: 12 months after December 2026).
+      maxPaisa: 50_000 + 70_000 * 2 + 70_000 * 8,
+    });
+    // A month before the first is the first.
+    expect(spreadChanda(pledge, paid([]), 50_000, '2026-12', '2026-01').months).toEqual([
+      { month: '2026-10', amountPaisa: 50_000 },
+    ]);
+  });
+
   it('a pledge not started yet takes its first months in advance', () => {
     const later: PledgeShape = {
       firstMonth: '2027-02',
