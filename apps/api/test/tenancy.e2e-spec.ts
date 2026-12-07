@@ -102,7 +102,7 @@ describe('tenant selection and per-request tenant context', () => {
 
     await http(h).get('/test/students').set(bearer(login.accessToken)).expect(403);
     await http(h).get('/auth/me').set(bearer(login.accessToken)).expect(200);
-    await http(h).post('/auth/logout').set(bearer(login.accessToken)).expect(204);
+    await http(h).post('/auth/logout').type('json').set(bearer(login.accessToken)).expect(204);
   });
 
   it('a token without a tenant has no tenant data', async () => {

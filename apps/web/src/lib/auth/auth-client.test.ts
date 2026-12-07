@@ -248,3 +248,42 @@ describe('AuthClient taking over the boot refresh', () => {
     expect(await again).toMatchObject({ accessToken: 'tok-2' });
   });
 });
+
+// The API answers every write to /auth/* that is not JSON with 415 JSON_REQUIRED (login CSRF;
+// docs/auth.md → Requests from other sites), body-less ones too. A logout refused that way would
+// fail silently (its errors are ignored) and leave the session alive on the server.
+describe('every call to /auth is JSON', () => {
+  const contentType = (call: Call) => new Headers(call.init.headers).get('Content-Type');
+
+  it('refresh, both logins, the institute switch and logout send Content-Type: application/json', async () => {
+    const b = installFakeBrowser({ hint: false });
+    const { c } = client();
+    const answer = async <T>(pending: Promise<T>, n: number, status: number, body?: unknown) => {
+      await b.untilCalls(n);
+      b.calls[n - 1]!.reply(status, body);
+      return pending;
+    };
+    await answer(c.bootstrap(), 1, 200, authBody('tok-1'));
+    const password = { identifier: '01711111111', password: 'pw' };
+    await answer(c.login('/auth/login', password), 2, 200, authBody('tok-2'));
+    const code = { phone: '+8801711111111', code: '123456' };
+    await answer(c.login('/auth/otp/verify', code), 3, 200, authBody('tok-3'));
+    await answer(c.switchTenant('t2'), 4, 200, {
+      accessToken: 'tok-4',
+      expiresIn: 900,
+      tenant: { id: 't2', name: 'Other', slug: 'other' },
+      roles: ['ADMIN'],
+    });
+    await answer(c.logout(), 5, 204);
+
+    expect(b.calls.map((call) => [call.url, call.init.method, contentType(call)])).toEqual([
+      [`${API}/auth/refresh`, 'POST', 'application/json'],
+      [`${API}/auth/login`, 'POST', 'application/json'],
+      [`${API}/auth/otp/verify`, 'POST', 'application/json'],
+      [`${API}/auth/switch-tenant`, 'POST', 'application/json'],
+      [`${API}/auth/logout`, 'POST', 'application/json'],
+    ]);
+    // The logout still carries the session's token.
+    expect(new Headers(b.calls[4]!.init.headers).get('Authorization')).toBe('Bearer tok-4');
+  });
+});
