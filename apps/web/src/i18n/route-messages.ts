@@ -182,13 +182,15 @@ export const ROUTE_MESSAGES = {
 
   /**
    * Boarding (madrasa pack 2b): rooms and seats, meals and the kitchen, setup, one boarder (its
-   * fee dues with the fee screens' period and status words).
+   * fee dues with the fee screens' period and status words); the bazar ledger (build program
+   * item 8) with the fee screens' money field and reason dialog.
    */
   boarding: [
     'boarding',
     'fees.common.money',
     'fees.common.period',
     'fees.common.status',
+    'fees.counter.actions',
     'fees.counter.search',
     'setup',
   ],

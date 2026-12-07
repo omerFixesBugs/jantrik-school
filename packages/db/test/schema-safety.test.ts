@@ -112,6 +112,9 @@ describe('schema safety net', () => {
         'board_exam_years',
         'board_registration_lists',
         'board_candidates',
+        // Build program item 8 (docs/plans/bazar-ledger.md).
+        'bazar_entries',
+        'bazar_entry_photos',
         // Build program item 9 (docs/plans/class-routine.md).
         'class_rooms',
         'routine_versions',

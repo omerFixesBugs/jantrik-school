@@ -48,13 +48,14 @@ decoding anything. The browser also shrinks a chosen image to 1600 px on the lon
 (`apps/web/src/lib/image-shrink.ts`: JPEG 0.85 for photos, PNG otherwise; the original when the
 browser cannot decode it or the copy is not smaller), so a phone photo is about 300 KB.
 
-| Kind              | Stored as                         | Cap    | Box       | Used by                                |
-| ----------------- | --------------------------------- | ------ | --------- | -------------------------------------- |
-| `STUDENT_PHOTO`   | JPEG (transparency on white)      | 200 KB | 600 × 800 | the student's page, report cards       |
-| `APPLICANT_PHOTO` | JPEG                              | 200 KB | 600 × 800 | P3 (online admission)                  |
-| `LOGO`, `SEAL`    | PNG, or WebP when a PNG won't fit | 100 KB | 512 × 512 | the institute profile                  |
-| `SIGNATURE`       | PNG                               | 100 KB | 600 × 240 | the institute profile (the head)       |
-| `DOCUMENT_ASSET`  | JPEG, PNG or WebP                 | 256 KB | —         | P8: a template's artwork (upload: P8b) |
+| Kind              | Stored as                         | Cap    | Box         | Used by                                |
+| ----------------- | --------------------------------- | ------ | ----------- | -------------------------------------- |
+| `STUDENT_PHOTO`   | JPEG (transparency on white)      | 200 KB | 600 × 800   | the student's page, report cards       |
+| `APPLICANT_PHOTO` | JPEG                              | 200 KB | 600 × 800   | P3 (online admission)                  |
+| `LOGO`, `SEAL`    | PNG, or WebP when a PNG won't fit | 100 KB | 512 × 512   | the institute profile                  |
+| `SIGNATURE`       | PNG                               | 100 KB | 600 × 240   | the institute profile (the head)       |
+| `DOCUMENT_ASSET`  | JPEG, PNG or WebP                 | 256 KB | —           | P8: a template's artwork (upload: P8b) |
+| `BAZAR_MEMO`      | JPEG (transparency on white)      | 256 KB | 1600 × 1600 | a bazar entry's memo photo (item 8)    |
 
 The caps are in `packages/shared/src/files.ts` (`FILE_LIMITS`) and again in the database
 (`stored_files_size`, `stored_files_mime`), so a bug in the code cannot store more.
@@ -122,6 +123,11 @@ Entity routes only; there is no `/files/:id`.
 - **Artwork** (`DOCUMENT_ASSET`) is tied to its template by `document_template_assets`, a
   kind-bound foreign key like the others ([database.md](database.md) → Documents), so it cannot
   be deleted while the template exists. The upload route arrives with the designer (P8b).
+- **Memo photos** (`BAZAR_MEMO`, build program item 8, [boarding.md](boarding.md) → The bazar
+  ledger): `bazar_entry_photos` binds each to its entry (kind-bound foreign key, at most four,
+  positions 1–4). A memo is never changed or removed: the table has no UPDATE or DELETE grant, so
+  the file can never be deleted either. `POST /boarding/bazar/entries/:id/photos?requestId=` is an
+  `@OwnTransaction()` upload; its `requestId` makes a retry store nothing twice.
 
 ## Backups and size
 

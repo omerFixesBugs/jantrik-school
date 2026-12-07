@@ -10,7 +10,9 @@ import { shrinkForUpload } from '@/lib/image-shrink';
  * A "choose image" button around a hidden file input. The chosen image is shrunk in the browser
  * first (image-shrink.ts: a phone photo becomes about 300 KB); a file still over 5 MB is refused
  * here with the server's own message, before anything is sent. The server decides the rest by
- * content. `opaque`: a photo (sent as JPEG); otherwise transparency is kept (PNG).
+ * content. `opaque`: a photo (sent as JPEG); otherwise transparency is kept (PNG). `capture`: a
+ * phone opens its back camera straight away (a memo photo, build program item 8); without it the
+ * phone offers the gallery and the camera.
  */
 export function ChooseImageButton({
   onChoose,
@@ -21,6 +23,7 @@ export function ChooseImageButton({
   size,
   disabled,
   testId,
+  capture,
 }: {
   onChoose: (file: File) => void;
   onTooLarge: () => void;
@@ -30,6 +33,7 @@ export function ChooseImageButton({
   size?: 'sm' | 'default';
   disabled?: boolean;
   testId?: string;
+  capture?: 'environment';
 }) {
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -41,6 +45,7 @@ export function ChooseImageButton({
         id={id}
         type="file"
         accept={UPLOAD_ACCEPT}
+        capture={capture}
         className="sr-only"
         tabIndex={-1}
         data-testid={testId ? `${testId}-input` : undefined}
