@@ -1,4 +1,10 @@
-import type { RoutineCellView, RoutinePeriodView, RoutineSectionRef } from '@jantrik/shared';
+import type {
+  RoutineCellView,
+  RoutinePeriodView,
+  RoutineSectionRef,
+  RoutineVersionState,
+  RoutineVersionView,
+} from '@jantrik/shared';
 import { describe, expect, it } from 'vitest';
 import {
   cellsBySlot,
@@ -45,6 +51,17 @@ const cell = (weekday: number, periodId: string, sectionId = 's1'): RoutineCellV
   note: null,
 });
 
+const version = (state: RoutineVersionState): RoutineVersionView => ({
+  id: 'v1',
+  academicYearId: 'y1',
+  validFrom: '2027-01-12',
+  validTo: '2027-12-31',
+  state,
+  note: null,
+  periodCount: 4,
+  cellCount: 1,
+});
+
 describe('the week laid out', () => {
   it('numbers the class periods; breaks have no number', () => {
     expect(routineColumns(periods).map((c) => [c.period.id, c.ordinal])).toEqual([
@@ -79,9 +96,23 @@ describe('the week laid out', () => {
   });
 
   it("today's classes: only those with a class, none on an off day", () => {
-    const week = { periods, cells: [cell(3, 'p1'), cell(3, 'p3'), cell(4, 'p2')], todayWeekday: 3 };
+    const week = {
+      periods,
+      cells: [cell(3, 'p1'), cell(3, 'p3'), cell(4, 'p2')],
+      todayWeekday: 3,
+      version: version('CURRENT'),
+    };
     expect(todayClasses({ ...week, todayOff: null }).map((x) => x.column.ordinal)).toEqual([1, 3]);
     expect(todayClasses({ ...week, todayOff: 'HOLIDAY' })).toEqual([]);
+  });
+
+  it("today's classes: none from a routine not in force today (still to come, or over)", () => {
+    // Without a date the week is the version in force, else the next, else the last: a routine
+    // from 12 January is not "today" on 5 January, nor is the last one after it ended.
+    const week = { periods, cells: [cell(3, 'p1')], todayWeekday: 3, todayOff: null };
+    expect(todayClasses({ ...week, version: version('UPCOMING') })).toEqual([]);
+    expect(todayClasses({ ...week, version: version('PAST') })).toEqual([]);
+    expect(todayClasses({ ...week, version: null })).toEqual([]);
   });
 
   it('names a section with its class', () => {

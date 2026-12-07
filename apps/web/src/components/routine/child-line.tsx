@@ -3,9 +3,7 @@
 import { ChevronRightIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { ButtonLink } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
-import { ApiError } from '@/lib/api/errors';
 import { displayName } from '@/lib/names';
 import { todayClasses } from '@/lib/routine/week';
 import { useChildRoutine } from './queries';
@@ -19,11 +17,12 @@ export function ChildRoutineLine({ childId }: { childId: string }) {
   const locale = useLocale() as Locale;
   const period = usePeriodWords();
   const q = useChildRoutine(childId);
-  if (q.error instanceof ApiError && q.error.status === 404) return null;
-  if (q.isError) return null;
-  // Only a child in a section with a routine gets the line.
-  if (q.data && (!q.data.section || !q.data.version || q.data.cells.length === 0)) return null;
-  const today = q.data ? todayClasses(q.data) : [];
+  // Nothing until it is known, and nothing without classes today in the routine in force (an
+  // institute without a routine, a day off, a routine still to come or over): the child's card
+  // never shows a line that then disappears.
+  if (!q.data) return null;
+  const today = todayClasses(q.data);
+  if (today.length === 0) return null;
   return (
     <section
       className="flex flex-col gap-2 border-t px-4 py-4 sm:px-5"
@@ -33,45 +32,31 @@ export function ChildRoutineLine({ childId }: { childId: string }) {
       <h4 id={`child-routine-${childId}`} className="font-semibold">
         {t('lineToday')}
       </h4>
-      {q.isPending ? (
-        <Skeleton className="h-10" />
-      ) : (
-        <>
-          {today.length === 0 ? (
-            <p className="text-muted-foreground text-sm">
-              {q.data.todayOff ? t('noClassesOff') : t('noClassesToday')}
-            </p>
-          ) : (
-            <ol className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-              {today.map(({ column, cells }) => (
-                <li key={column.period.id}>
-                  <span className="text-muted-foreground">
-                    {period.ordinal(column.ordinal, column.period.label)}:
-                  </span>{' '}
-                  <span className="font-medium">
-                    {cells
-                      .map((c) =>
-                        c.subject
-                          ? displayName(c.subject.nameBn, c.subject.nameEn, locale)
-                          : c.note,
-                      )
-                      .join(', ')}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-          <ButtonLink
-            variant="outline"
-            size="sm"
-            className="min-h-11 w-fit"
-            href={`/children/${childId}/routine`}
-          >
-            {t('open')}
-            <ChevronRightIcon aria-hidden className="rtl:rotate-180" />
-          </ButtonLink>
-        </>
-      )}
+      <ol className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+        {today.map(({ column, cells }) => (
+          <li key={column.period.id}>
+            <span className="text-muted-foreground">
+              {period.ordinal(column.ordinal, column.period.label)}:
+            </span>{' '}
+            <span className="font-medium">
+              {cells
+                .map((c) =>
+                  c.subject ? displayName(c.subject.nameBn, c.subject.nameEn, locale) : c.note,
+                )
+                .join(', ')}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <ButtonLink
+        variant="outline"
+        size="sm"
+        className="min-h-11 w-fit"
+        href={`/children/${childId}/routine`}
+      >
+        {t('open')}
+        <ChevronRightIcon aria-hidden className="rtl:rotate-180" />
+      </ButtonLink>
     </section>
   );
 }

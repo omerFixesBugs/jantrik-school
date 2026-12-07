@@ -53,11 +53,15 @@ export function dayCells(
     .filter((x) => x.cells.length > 0 || x.column.period.kind === 'CLASS');
 }
 
-/** Today's classes of a week ("my week" on the dashboard): none on an off day or a holiday. */
+/**
+ * Today's classes of a week ("my week" on the dashboard, a child's card): none on an off day or a
+ * holiday, and none from a routine not in force today. Without a date the API answers with the
+ * version in force, else the next, else the last; one still to come or already over is not today.
+ */
 export function todayClasses(
-  week: Pick<RoutineWeek, 'periods' | 'cells' | 'todayWeekday' | 'todayOff'>,
+  week: Pick<RoutineWeek, 'periods' | 'cells' | 'todayWeekday' | 'todayOff' | 'version'>,
 ): { column: RoutineColumn; cells: RoutineCellView[] }[] {
-  if (week.todayOff) return [];
+  if (week.todayOff || week.version?.state !== 'CURRENT') return [];
   return dayCells(week, week.todayWeekday).filter((x) => x.cells.length > 0);
 }
 

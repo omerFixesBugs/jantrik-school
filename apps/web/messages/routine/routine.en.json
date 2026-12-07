@@ -193,7 +193,7 @@
       "DATE_IN_PAST": "A new version can start today or a later day.",
       "DUPLICATE": "Another version already starts on this date.",
       "VERSION_IN_FORCE": "A version in force or ended cannot be deleted.",
-      "PERIOD_IN_USE": "A period with classes cannot be removed or made a break. Move its classes first.",
+      "PERIOD_IN_USE": "A period with classes cannot be removed, made a break or moved to another shift. Move its classes first.",
       "BELL_OVERLAP": "Two periods share time.",
       "UNKNOWN_SHIFT": "This shift no longer exists. Open the page again.",
       "UNKNOWN_PERIOD": "The bell changed meanwhile. Open the page again.",
@@ -225,8 +225,6 @@
     "back": "Back",
     "title": "Class routine: {section}",
     "lineToday": "Today's classes",
-    "noClassesToday": "No classes in the routine today.",
-    "noClassesOff": "Today is a day off.",
     "open": "See the whole routine",
     "notFound": "The routine was not found.",
     "noSection": "No section has been given for this academic year yet."

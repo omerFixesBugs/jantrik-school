@@ -3,7 +3,6 @@
 import { CalendarClockIcon, ChevronRightIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { ButtonLink } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { displayName } from '@/lib/names';
 import { todayClasses } from '@/lib/routine/week';
@@ -20,9 +19,10 @@ export function RoutineTodayCard() {
   const period = usePeriodWords();
   const sectionText = useSectionText();
   const q = useRoutineWeek({ kind: 'my' });
-  if (q.isPending) return <Skeleton className="rounded-card h-32" />;
-  // A failed or empty routine says nothing here: the dashboard's own cards carry on.
-  if (q.isError || !q.data.version) return null;
+  // Nothing while it loads, fails or has no classes today in the routine in force (an institute
+  // without a routine, a day off, a routine still to come or over): the dashboard never shows a
+  // card that then disappears, and its own cards carry on.
+  if (!q.data) return null;
   const today = todayClasses(q.data);
   if (today.length === 0) return null;
   return (
