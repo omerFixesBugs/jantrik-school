@@ -289,6 +289,7 @@ function PayrollMaps(props: {
   const label = useAccountLabel();
   const describe = useAccountsError();
   const { client } = useAuth();
+  const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const open = (pred: (a: AccountView) => boolean) =>
     props.setup.accounts
@@ -301,23 +302,17 @@ function PayrollMaps(props: {
   };
   const expense = open((a) => a.kind === 'EXPENSE');
   const disabled = props.disabled || creating;
+  // One request (review round 1 of #84): the account made (or the open one of its code picked)
+  // and mapped together; a closed one of that code is refused (reopen it in the chart).
   const create = async (kind: PayrollMapKind) => {
-    const d = DEFAULT_PAYROLL_ACCOUNTS[CREATABLE[kind]!];
     setCreating(true);
     try {
-      const group = props.setup.groups.find((g) => g.systemKey === d.group);
-      const setup = await client.api<AccountsSetup>('/accounts/chart', {
+      await client.api<PostingMapsView>('/accounts/postings/maps/payroll-account', {
         method: 'POST',
-        json: {
-          code: d.code,
-          nameBn: d.nameBn,
-          nameEn: d.nameEn,
-          kind: d.kind,
-          groupId: group?.id ?? null,
-        },
+        json: { kind },
       });
-      const made = setup.accounts.find((a) => a.code === d.code);
-      if (made) await props.onSave(kind, { kind, accountId: made.id });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success(t('saved'));
     } catch (error) {
       toast.error(describe(error));
     } finally {

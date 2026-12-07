@@ -102,6 +102,8 @@
     "FUND_UNKNOWN": "That fund is not in the books.",
     "FUND_CLOSED": "That fund is closed.",
     "FUND_RESTRICTED": "A restricted fund (zakat, lillah) pays salaries only when accounts setup says it does.",
+    "FUND_DONATION": "This fund holds a donation fund's money: it pays salaries only when accounts setup says it does.",
+    "ADVANCE_FUND_CANNOT_PAY": "This person's fund cannot pay salaries now (closed, or not allowed to pay salaries). Change their fund first, or let the fund pay salaries in accounts setup.",
     "AMOUNT_TOO_LARGE": "Too large for one payslip: a gross above ৳2 crore or a line above ৳1 crore. Check the structure and the lines.",
     "OPENING_OWNER_ONLY": "After the first approved monthly pay run, only the owner records an opening balance.",
     "EMPLOYEE_LEFT": "This person has a leaving date: no advance or loan is given.",
@@ -179,9 +181,11 @@
     "open": "Open",
     "nobodyLeft": "Every staff member is on payroll.",
     "payingFund": "Salary paid from fund",
-    "payingFundHint": "Usually the General fund. A restricted fund appears only if accounts setup says it pays salaries.",
+    "payingFundHint": "Usually the General fund. A restricted fund, or one holding a donation fund's money, appears only if accounts setup says it pays salaries.",
     "generalFund": "General fund",
-    "restrictedFund": "restricted"
+    "restrictedFund": "restricted",
+    "fundClosed": "closed",
+    "fundNotPaying": "no longer pays salaries"
   },
   "employee": {
     "details": "Details",
@@ -269,7 +273,9 @@
     "fundOwnHint": "Choose another fund for this month only.",
     "fundChosenHint": "Chosen for this month; the approver sees it.",
     "fundPaidFrom": "Paid from: {fund}",
-    "fundGeneral": "General fund"
+    "fundGeneral": "General fund",
+    "fundMarkedClosed": "{fund} (closed)",
+    "fundMarkedNotPaying": "{fund} (no longer pays salaries)"
   },
   "sheet": {
     "title": "Salary sheet",
@@ -406,6 +412,7 @@
     "givenOn": "Given on",
     "opening": "Given before Jantrik (opening balance)",
     "openingHint": "No payout is recorded; say what was recovered already.",
+    "openingBooks": "The books never record this being given (it was before Jantrik), but its recoveries and repayments reduce staff advances. What was outstanding on it when the books started belongs in the accounts' opening balances, as staff advances in its fund (accounts setup → opening balances shows the total).",
     "openingRecovered": "Recovered before",
     "method": "Paid out by",
     "reference": "Reference or TrxID",

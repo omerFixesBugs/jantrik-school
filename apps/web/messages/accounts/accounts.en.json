@@ -343,12 +343,16 @@
     "allowOverdraft": "Allow an overdraft",
     "stopOverdraft": "Stop the overdraft",
     "paysSalaries": "pays salaries",
+    "donationLinked": "a donation fund's",
     "paySalaries": "Let it pay salaries",
     "stopSalaries": "Stop paying salaries"
   },
   "opening": {
     "title": "Opening balances, {date}",
     "hint": "Assets (cash, bank, advances) as debits, liabilities as credits, per fund. Each fund's difference goes to the opening balance account by itself.",
+    "payrollAdvancesTitle": "Staff advances from before Jantrik (payroll)",
+    "payrollAdvancesHint": "Payroll's opening advances were given before Jantrik, so the books never recorded them being given, while their recoveries and repayments reduce staff advances. Enter what was outstanding at the books' start here, as staff advances (a debit) in each fund:",
+    "payrollAdvancesFund": "{fund}: {amount} ({count, plural, one {# advance} other {# advances}})",
     "balancing": "{fund}: {amount} {side} to the opening balance account",
     "saved": "Opening balances saved",
     "replace": "Save new opening balances (the old ones are voided)",
@@ -416,7 +420,7 @@
     "preStartVoids": "Voids of money from before the books' start, posted from today's maps:",
     "preStartVoid": "{source} of {original} · voided {day} · {amount}",
     "payroll": "Payroll",
-    "payrollHint": "Where salaries go in the books: each payslip is owed (payable) until paid; advances are the staff's debt; other deductions are the institute's. Each earning's expense account.",
+    "payrollHint": "Where salaries go in the books: each payslip is owed (payable) until paid; advances are the staff's debt; other deductions are the institute's. Each earning's expense account. Employer contributions (employer lines) are not posted yet.",
     "payrollKinds": {
       "PAYROLL_PAYABLE": "Salaries payable",
       "PAYROLL_ADVANCES": "Staff advances",

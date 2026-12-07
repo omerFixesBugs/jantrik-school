@@ -7,6 +7,7 @@ import {
   formatTaka,
   fundNets,
   type AccountsSetup,
+  type OpeningAdvancesView,
   type VoucherSide,
   type VoucherView,
 } from '@jantrik/shared';
@@ -78,7 +79,50 @@ function OpeningScreen() {
     );
   }
   if (!setup.data?.settings) return <NotStarted />;
-  return <OpeningForm setup={setup.data} live={openingId ? (live.data ?? null) : null} />;
+  return (
+    <>
+      <OpeningAdvances />
+      <OpeningForm setup={setup.data} live={openingId ? (live.data ?? null) : null} />
+    </>
+  );
+}
+
+/**
+ * Payroll's opening advances (given before Jantrik: never given in the books, while their
+ * recoveries and repayments credit staff advances): what was outstanding on them at the books'
+ * start, per fund, to enter here as staff advances (review round 1 of #84, PB-69). Nothing when
+ * there are none.
+ */
+function OpeningAdvances() {
+  const t = useTranslations('accounts.opening');
+  const locale = useLocale() as Locale;
+  const name = useName();
+  const { client, session } = useAuth();
+  const q = useQuery({
+    queryKey: ['accounts', 'opening-advances', session?.tenant?.id],
+    queryFn: () => client.api<OpeningAdvancesView>('/accounts/postings/opening-advances'),
+  });
+  if (!q.data?.funds.length) return null;
+  return (
+    <aside
+      className="bg-muted/40 flex max-w-3xl flex-col gap-2 rounded-md border p-4 text-sm"
+      data-testid="opening-payroll-advances"
+    >
+      <h3 className="font-medium">{t('payrollAdvancesTitle')}</h3>
+      <p className="text-muted-foreground">{t('payrollAdvancesHint')}</p>
+      <ul className="flex flex-col gap-1">
+        {q.data.funds.map((f) => (
+          <li key={f.fund.id}>
+            {t('payrollAdvancesFund', {
+              fund: name(f.fund),
+              amount: formatTaka(f.outstandingPaisa, locale),
+              count: f.advances,
+            })}
+          </li>
+        ))}
+      </ul>
+    </aside>
+  );
 }
 
 interface Row {

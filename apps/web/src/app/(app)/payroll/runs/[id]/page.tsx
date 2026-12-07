@@ -49,6 +49,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { fundById, payslipFundChoices, type FundChoice } from '@/lib/payroll/funds';
 
 export default function PayrollRunPage() {
   return (
@@ -691,7 +692,9 @@ function PayslipRow({
 /**
  * Which fund pays a payslip (4c, docs/accounts.md → Posting): the person's own fund unless one is
  * chosen here on the draft (flagged for the approver); once issued, the fund it was paid from.
- * Shown only when the books have a fund other than General that may pay salaries.
+ * Every fund that may pay salaries is offered but the person's own (so General whenever theirs is
+ * another); a fund that can no longer pay shows as itself, marked (review round 1 of #84). Shown
+ * when the books have a fund other than General that may pay salaries, or the payslip's is another.
  */
 function PayslipFund({
   run,
@@ -708,20 +711,25 @@ function PayslipFund({
   const setup = usePayrollSetup();
   const [busy, setBusy] = useState(false);
   const all = setup.data?.funds ?? [];
-  const funds = all.filter((f) => !f.isGeneral);
-  if (funds.length === 0) return null;
-  const name = (id: string | null) => {
-    const f = id ? all.find((x) => x.id === id) : all.find((x) => x.isGeneral);
-    return f ? label(f.nameBn, f.nameEn) : t('fundGeneral');
-  };
+  const named = (f: FundChoice) =>
+    f.mark === 'CLOSED'
+      ? t('fundMarkedClosed', { fund: label(f.nameBn, f.nameEn) })
+      : f.mark === 'NOT_PAYING'
+        ? t('fundMarkedNotPaying', { fund: label(f.nameBn, f.nameEn) })
+        : label(f.nameBn, f.nameEn);
   if (run.status !== 'DRAFT' || p.status !== 'DRAFT') {
     if (p.status !== 'ISSUED' && p.status !== 'VOID') return null;
+    const f = fundById(all, p.fundId);
+    // Paid from General while no other fund may pay salaries: nothing to say.
+    if (!f || (f.isGeneral && !all.some((x) => x.canPaySalaries && !x.isGeneral))) return null;
     return (
       <p className="text-muted-foreground text-sm" data-testid={`payroll-fund-${p.employeeCode}`}>
-        {t('fundPaidFrom', { fund: name(p.fundId) })}
+        {t('fundPaidFrom', { fund: label(f.nameBn, f.nameEn) })}
       </p>
     );
   }
+  const choices = payslipFundChoices(all, p);
+  if (!choices) return null;
   return (
     <SelectField
       id={`payroll-fund-${p.id}`}
@@ -729,8 +737,8 @@ function PayslipFund({
       hint={p.fundChosen ? t('fundChosenHint') : t('fundOwnHint')}
       value={p.fundChosen ? (p.fundId ?? '') : ''}
       disabled={busy}
-      placeholder={p.fundChosen ? t('fundOwnPlain') : t('fundOwn', { fund: name(p.fundId) })}
-      options={funds.map((f) => ({ value: f.id, label: label(f.nameBn, f.nameEn) }))}
+      placeholder={choices.own ? t('fundOwn', { fund: named(choices.own) }) : t('fundOwnPlain')}
+      options={choices.options.map((f) => ({ value: f.id, label: named(f) }))}
       className="max-w-sm"
       onChange={(v) => {
         setBusy(true);

@@ -291,7 +291,10 @@ function Funds({ setup }: { setup: AccountsSetup }) {
                 {name(f)}
                 {f.isGeneral ? ` · ${t('general')}` : ''}
                 {f.restricted ? ` · ${tCommon('restricted')}` : ''}
-                {f.restricted && f.paysSalaries ? ` · ${t('paysSalaries')}` : ''}
+                {f.donationLinked ? ` · ${t('donationLinked')}` : ''}
+                {(f.restricted || f.donationLinked) && f.paysSalaries
+                  ? ` · ${t('paysSalaries')}`
+                  : ''}
               </span>
               <span className="flex flex-wrap items-center gap-1">
                 <Money paisa={f.moneyPaisa} className="me-2 font-semibold" />
@@ -309,7 +312,7 @@ function Funds({ setup }: { setup: AccountsSetup }) {
                     {t('restrict')}
                   </Button>
                 )}
-                {f.restricted && f.isActive && (
+                {(f.restricted || f.donationLinked) && f.isActive && (
                   <Button
                     size="sm"
                     variant="ghost"
