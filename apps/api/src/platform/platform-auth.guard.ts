@@ -14,7 +14,7 @@ import { apiError } from '../common/api-error.js';
 import { PLATFORM } from '../common/decorators.js';
 import { RequestContext, type PlatformPrincipal } from '../common/request-context.js';
 import type { Env } from '../config/env.js';
-import { isPlatformOrigin, type PlatformOriginEnv } from './platform-origin.js';
+import { isPlatformRequest, type PlatformOriginEnv } from './platform-origin.js';
 import { PlatformPrismaService } from './platform-prisma.service.js';
 import { RateLimiter } from '../redis/rate-limiter.service.js';
 import {
@@ -26,16 +26,17 @@ import {
 type PlatformRequest = Request & { platform?: PlatformPrincipal };
 
 /**
- * Guards /platform/* routes (@PlatformRoute). Every request must come from a PLATFORM_ORIGINS
- * origin (checked first: 403 PLATFORM_ORIGIN_REFUSED) and send X-Jantrik-Client: platform (with
- * the SameSite=Strict cookie, the CSRF defence). Session routes need the
+ * Guards /platform/* routes (@PlatformRoute). Every request must come from the platform's own web
+ * app: its host and its origin, PLATFORM_ORIGINS (checked first: 403 PLATFORM_ORIGIN_REFUSED), and
+ * send X-Jantrik-Client: platform (with the SameSite=Strict cookie, the CSRF defence). Session
+ * routes need the
  * jantrik_ps cookie of a live session: checked in the database on every request, which also
  * renews the idle timeout (never past the 8-hour end). Institute tokens never count here, and
  * this cookie never counts on institute routes.
  */
 @Injectable()
 export class PlatformAuthGuard implements CanActivate {
-  /** Read once: which browser origins may call /platform/* (env.ts → PLATFORM_ORIGINS). */
+  /** Read once: which web app may call /platform/* (env.ts → PLATFORM_ORIGINS). */
   private readonly originEnv: PlatformOriginEnv;
 
   constructor(
@@ -59,9 +60,14 @@ export class PlatformAuthGuard implements CanActivate {
     ]);
     if (!mode) return true;
     const req = ctx.switchToHttp().getRequest<PlatformRequest>();
-    // First, before anything else: only the platform's own web origin. The institute app is
-    // allowed by CORS too and shares the cookie's site (deployment requirement 1).
-    if (!isPlatformOrigin(req.get('Origin'), this.originEnv)) {
+    // First, before anything else: only the platform's own web app, on its own host (plan C, C5;
+    // deployment requirement 1). Requests marked as another site's never got here (C6).
+    if (
+      !isPlatformRequest(
+        { host: req.host, origin: req.get('Origin'), secFetchSite: req.get('Sec-Fetch-Site') },
+        this.originEnv,
+      )
+    ) {
       throw apiError(
         403,
         'PLATFORM_ORIGIN_REFUSED',

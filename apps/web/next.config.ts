@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
+import { apiRewrites } from './src/lib/api/rewrites';
 
 // Single root .env for the monorepo (cwd is apps/web when run via pnpm/turbo).
 // Not @next/env's loadEnvConfig: Next has already called it for apps/web by now, and a second
@@ -31,8 +32,17 @@ const standalone =
       }
     : {};
 
+// Development, Playwright and the perf builds: /api/* goes to the API on this machine, as Caddy
+// does in production (plan C, C2; src/lib/api/rewrites.ts). Never in the production image: Caddy
+// answers /api there. Computed now, so an image built with JANTRIK_API_UPSTREAM fails at once.
+const rewrites = apiRewrites({
+  NEXT_OUTPUT: process.env['NEXT_OUTPUT'],
+  JANTRIK_API_UPSTREAM: process.env['JANTRIK_API_UPSTREAM'],
+});
+
 const nextConfig: NextConfig = {
   ...standalone,
+  rewrites: async () => rewrites,
   ...(process.env['DEV_LAN'] === 'true' ? { allowedDevOrigins: LAN_DEV_ORIGINS } : {}),
   // cacheComponents is off: the root layout reads the locale cookie, and every page is per-user
   // with data fetched in the browser, so prerendered/cached components would not help.

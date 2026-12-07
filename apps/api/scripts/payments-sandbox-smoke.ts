@@ -210,7 +210,8 @@ async function main(): Promise<void> {
     provider,
     log: (line) => console.log(line),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    returnBase: process.env['API_PUBLIC_URL'] || 'http://localhost:4000',
+    // The web app's port and its /api rewrite (plan C, C7): SSLCommerz cannot reach it anyway.
+    returnBase: process.env['API_PUBLIC_URL'] || 'http://localhost:3000/api',
   });
 }
 

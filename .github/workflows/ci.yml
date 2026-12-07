@@ -45,7 +45,6 @@ env:
   DATABASE_URL_E2E: postgresql://jantrik_app:app_ci_password@localhost:5432/jantrik_e2e
   DATABASE_MIGRATION_URL_E2E: postgresql://jantrik_owner:owner_ci_password@localhost:5432/jantrik_e2e
   REDIS_URL_E2E: redis://localhost:6379/2
-  NEXT_PUBLIC_API_URL: http://localhost:4000
   # CI-only throwaway secrets (not used anywhere else).
   JWT_ACCESS_SECRET: ci-only-access-secret-0123456789abcdefghijkl
   OTP_PEPPER: ci-only-otp-pepper-0123456789abcdefghijklmno
@@ -175,8 +174,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
-    # Normal runs take about 8 minutes (the exams specs about 2.5 of them).
-    timeout-minutes: 20
+    # Measured on 72f33b31: the main run about 11 minutes (10m43s), then the proxy run about 1m40s
+    # with its standalone build; the whole job about 14 minutes.
+    timeout-minutes: 30
 
     services:
       postgres:
@@ -244,9 +244,55 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm --filter @jantrik/web exec playwright install --with-deps chromium
 
-      # Starts the built API (outbox SMS provider) and web app against jantrik_e2e.
+      # Starts the built API (outbox SMS provider) and web app against jantrik_e2e. The browser
+      # reaches the API through Next's /api rewrite (plan C).
       - name: End-to-end tests
         run: pnpm e2e
+
+      # The proxy run (plan C, PC-7): the real deploy/Caddyfile in front of the API and the web
+      # app as the production image builds it, as https://app.localhost and
+      # https://platform.localhost, with certificates from Caddy's own local CA (so the cookies are
+      # Secure as in production). The web app first: the standalone server, which has no /api
+      # rewrite, so a Caddyfile that lost its /api route fails instead of Next forwarding /api
+      # itself (the Dockerfile's build-web and web stages, by hand).
+      - name: Build the web app as the production image does (standalone)
+        run: |
+          pnpm --filter @jantrik/web run build
+          cp -r apps/web/.next/static apps/web/.next/standalone/apps/web/.next/static
+        env:
+          NEXT_OUTPUT: standalone
+
+      # Caddy on the host network, its upstreams `api` and `web` pointed at this machine.
+      - name: Start Caddy with the production Caddyfile
+        run: |
+          echo '127.0.0.1 app.localhost platform.localhost' | sudo tee -a /etc/hosts
+          mkdir -p "$RUNNER_TEMP/caddy-data"
+          docker run -d --name caddy --network host \
+            --add-host api:127.0.0.1 --add-host web:127.0.0.1 \
+            -e APP_DOMAIN=app.localhost -e PLATFORM_DOMAIN=platform.localhost \
+            -e ACME_EMAIL=ci@example.com \
+            -v "$GITHUB_WORKSPACE/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -v "$RUNNER_TEMP/caddy-data:/data" \
+            caddy:2-alpine
+          # Its root certificate, made at start, for Node (the specs' own calls and the probes).
+          for _ in $(seq 1 30); do
+            docker exec caddy test -s /data/caddy/pki/authorities/local/root.crt && break
+            sleep 1
+          done
+          docker exec caddy cat /data/caddy/pki/authorities/local/root.crt > "$RUNNER_TEMP/caddy-root.crt"
+          test -s "$RUNNER_TEMP/caddy-root.crt"
+
+      # A fresh suite run behind Caddy: the seed again, then the specs that cross it and the
+      # probes (apps/web/playwright.config.ts → PROXY_RUN, e2e/proxy-probes.spec.ts).
+      - name: End-to-end tests behind Caddy (the proxy run)
+        run: pnpm e2e
+        env:
+          E2E_PROXY: '1'
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/caddy-root.crt
+
+      - name: Caddy's log
+        if: failure()
+        run: docker logs caddy 2>&1 | tail -n 200
 
       - name: Upload Playwright report
         if: failure()

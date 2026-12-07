@@ -50,7 +50,8 @@ test.describe('online payments setup (P7a1)', () => {
       await page.getByTestId('fees-online-enable').click();
       await expect(page.getByTestId('fees-online-state')).toHaveText('চালু');
       await expect(page.getByTestId('fees-online-ipn-url')).toHaveValue(
-        /^http:\/\/localhost:4000\/public\/payments\/sslcommerz\/shapla-school\/ipn$/,
+        // On the web's origin, under /api (plan C, C7).
+        /^http:\/\/localhost:3000\/api\/public\/payments\/sslcommerz\/shapla-school\/ipn$/,
       );
 
       // bn at 1366 and 390 px: nothing clipped or overlapping.

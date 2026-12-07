@@ -13,6 +13,7 @@ import {
   createTenant,
   http,
   otpLogin,
+  randomIp,
   type Harness,
 } from './support/harness.js';
 import {
@@ -22,6 +23,7 @@ import {
   ownerClient,
   platform,
   platformLogin,
+  TEST_PLATFORM_HOST,
   TEST_PLATFORM_ORIGIN,
 } from './support/platform.js';
 
@@ -69,7 +71,10 @@ describe('platform auth', () => {
     )!;
     expect(raw).toMatch(/HttpOnly/i);
     expect(raw).toMatch(/SameSite=Strict/i);
-    expect(raw).toMatch(/Path=\/platform/);
+    // Under /api on the platform's own origin (plan C, C3), and host-only: never sent to the
+    // institute app's host, nor to the platform's pages.
+    expect(raw).toMatch(/; Path=\/api\/platform(;|$)/);
+    expect(raw).not.toMatch(/Domain=/i);
     expect(raw).toMatch(/Secure/i);
     const me = (await platform(h, cookieFrom(raw)).get('/platform/auth/me').expect(200))
       .body as PlatformAdminInfo;
@@ -189,21 +194,24 @@ describe('platform auth', () => {
     const noClient = await http(h)
       .get('/platform/auth/me')
       .set('Origin', TEST_PLATFORM_ORIGIN)
+      .set('X-Forwarded-Host', TEST_PLATFORM_HOST)
       .set('Cookie', cookie)
       .expect(403);
     expect(noClient.body.code).toBe('PLATFORM_CLIENT_REQUIRED');
     await http(h)
       .post('/platform/auth/login')
       .set('Origin', TEST_PLATFORM_ORIGIN)
+      .set('X-Forwarded-Host', TEST_PLATFORM_HOST)
       .send({ identifier: admin.phone, password: admin.password })
       .expect(403);
   });
 
-  describe("only the platform's own origin (PLATFORM_ORIGINS)", () => {
-    it('refuses a platform login without an Origin: 403 PLATFORM_ORIGIN_REFUSED', async () => {
+  describe("only the platform's own web app: its host, its origin (plan C, C5)", () => {
+    it('refuses a platform login with neither an Origin nor Fetch Metadata: 403 PLATFORM_ORIGIN_REFUSED', async () => {
       const admin = await createPlatformAdmin(owner);
       const res = await http(h)
         .post('/platform/auth/login')
+        .set('X-Forwarded-Host', TEST_PLATFORM_HOST)
         .set('X-Jantrik-Client', PLATFORM_CLIENT)
         .send({ identifier: admin.phone, password: admin.password })
         .expect(403);
@@ -232,22 +240,49 @@ describe('platform auth', () => {
         .expect(401);
     });
 
-    it("refuses the institute app's origin, which CORS allows (review focus 1)", async () => {
-      // The premise: the browser's preflight from the institute app passes...
-      const preflight = await http(h)
-        .options('/platform/auth/me')
-        .set('Origin', 'http://app.test')
-        .set('Access-Control-Request-Method', 'GET')
-        .set('Access-Control-Request-Headers', 'x-jantrik-client')
-        .expect(204);
-      expect(preflight.headers['access-control-allow-origin']).toBe('http://app.test');
-      // ...so the platform session must be refused by the API itself.
+    it('a same-origin GET passes: no Origin, Sec-Fetch-Site: same-origin, on the platform host', async () => {
       const { cookie } = await platformLogin(h, await createPlatformAdmin(owner));
-      const res = await platform(h, cookie)
+      // What the browser sends for the platform page's own GET (no Origin on a same-origin GET).
+      const get = (host: string, site?: string) => {
+        const r = http(h)
+          .get('/platform/auth/me')
+          .set('X-Forwarded-Host', host)
+          .set('X-Jantrik-Client', PLATFORM_CLIENT)
+          .set('X-Forwarded-For', randomIp())
+          .set('Cookie', cookie);
+        return site ? r.set('Sec-Fetch-Site', site) : r;
+      };
+      await get(TEST_PLATFORM_HOST, 'same-origin').expect(200);
+      // The same GET on the institute app's host (a script there, or the proxy misrouting it).
+      expect((await get('app.test', 'same-origin').expect(403)).body.code).toBe(
+        'PLATFORM_ORIGIN_REFUSED',
+      );
+      // Without Fetch Metadata (an old browser): refused, fail closed (PC-4).
+      expect((await get(TEST_PLATFORM_HOST).expect(403)).body.code).toBe('PLATFORM_ORIGIN_REFUSED');
+      // From a sibling host (same-site): refused before the platform's own checks (C6).
+      expect((await get(TEST_PLATFORM_HOST, 'same-site').expect(403)).body.code).toBe(
+        'CROSS_SITE_REFUSED',
+      );
+    });
+
+    it("refuses the institute app's host, even with the platform's origin (review focus 1)", async () => {
+      const { cookie } = await platformLogin(h, await createPlatformAdmin(owner));
+      for (const origin of ['http://app.test', TEST_PLATFORM_ORIGIN]) {
+        const res = await platform(h, cookie)
+          .get('/platform/auth/me')
+          .set('X-Forwarded-Host', 'app.test')
+          .set('Origin', origin)
+          .expect(403);
+        expect(res.body.code).toBe('PLATFORM_ORIGIN_REFUSED');
+      }
+      // The API's own address is no platform host either (a request that bypassed the proxy).
+      const direct = await http(h)
         .get('/platform/auth/me')
-        .set('Origin', 'http://app.test')
+        .set('Origin', TEST_PLATFORM_ORIGIN)
+        .set('X-Jantrik-Client', PLATFORM_CLIENT)
+        .set('Cookie', cookie)
         .expect(403);
-      expect(res.body.code).toBe('PLATFORM_ORIGIN_REFUSED');
+      expect(direct.body.code).toBe('PLATFORM_ORIGIN_REFUSED');
     });
   });
 
@@ -276,7 +311,11 @@ describe('platform auth', () => {
     const hours = (Date.parse(me.sessionExpiresAt!) - Date.now()) / 3_600_000;
     expect(hours).toBeGreaterThan(7.9);
     expect(hours).toBeLessThanOrEqual(8);
-    await platform(h, out.cookie).post('/platform/auth/logout').expect(204);
+    const loggedOut = await platform(h, out.cookie).post('/platform/auth/logout').expect(204);
+    // Cleared on its own path (plan C, C3).
+    expect(String(loggedOut.headers['set-cookie'])).toMatch(
+      /^jantrik_ps=;.*Path=\/api\/platform(;|$)/,
+    );
     await platform(h, out.cookie).get('/platform/auth/me').expect(401);
 
     const off = await signedIn();

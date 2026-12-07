@@ -1,4 +1,4 @@
-import { isAllowedOrigin, isPrivateLanOrigin, refreshCookieSecure } from './dev-lan.js';
+import { isPrivateLanOrigin, refreshCookieSecure } from './dev-lan.js';
 import { envSchema } from './env.js';
 
 const base = {
@@ -13,7 +13,6 @@ const base = {
 /** What every production environment also needs (production-env.spec.ts tests these rules). */
 const prodRest = {
   SMS_PROVIDER: 'none',
-  CORS_ORIGINS: 'https://app.example.com,https://platform.example.com',
   PLATFORM_ORIGINS: 'https://platform.example.com',
   TURNSTILE_SECRET_KEY: '0x4AAAAAAAexampleRealSecretKeyXYZ',
   WEB_PUBLIC_URL: 'https://app.example.com',
@@ -140,31 +139,6 @@ describe('LAN origins', () => {
     ['not a url', false],
   ])('%s → %s', (origin, ok) => {
     expect(isPrivateLanOrigin(origin)).toBe(ok);
-  });
-});
-
-describe('CORS', () => {
-  const env = (NODE_ENV: 'development' | 'test' | 'production', DEV_LAN: boolean) => ({
-    NODE_ENV,
-    DEV_LAN,
-    CORS_ORIGINS: ['http://localhost:3000'],
-  });
-
-  it('the allowlist always works', () => {
-    expect(isAllowedOrigin('http://localhost:3000', env('production', false))).toBe(true);
-    expect(isAllowedOrigin('http://localhost:3000', env('development', true))).toBe(true);
-  });
-
-  it('a LAN origin only in development with DEV_LAN', () => {
-    expect(isAllowedOrigin('http://192.168.0.200:3000', env('development', true))).toBe(true);
-    expect(isAllowedOrigin('http://192.168.0.200:3000', env('development', false))).toBe(false);
-    // Validation refuses DEV_LAN outside development; even if it got through, it does nothing.
-    expect(isAllowedOrigin('http://192.168.0.200:3000', env('production', true))).toBe(false);
-    expect(isAllowedOrigin('http://192.168.0.200:3000', env('test', true))).toBe(false);
-  });
-
-  it('public origins never', () => {
-    expect(isAllowedOrigin('https://evil.example.com', env('development', true))).toBe(false);
   });
 });
 

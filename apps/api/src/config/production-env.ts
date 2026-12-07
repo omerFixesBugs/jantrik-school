@@ -41,6 +41,26 @@ export function normaliseOrigin(value: string): string | null {
   return url.origin === 'null' ? null : url.origin;
 }
 
+/** Where the API is on the web app's origin (plan C, PC-1): Caddy and Next's rewrite strip it. */
+export const API_PATH = '/api';
+
+/**
+ * API_PUBLIC_URL as the payments code uses it: an origin (as {@link normaliseOrigin}) followed by
+ * exactly `/api` (a trailing slash dropped), or null when it is anything else: another path (case
+ * included), none, a login, a query or a fragment (plan C, C7).
+ */
+export function normaliseApiPublicUrl(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.search || url.hash) return null;
+  if (url.pathname !== API_PATH && url.pathname !== `${API_PATH}/`) return null;
+  return url.origin === 'null' ? null : `${url.origin}${API_PATH}`;
+}
+
 /** Why a browser origin may not be allowed in production, or null when it may. */
 export function unsafeOrigin(origin: string): string | null {
   if (origin === '*') return 'a wildcard';
@@ -200,7 +220,6 @@ export interface ApiProductionEnv {
   TRUST_PROXY: string;
   INGEST_TRUST_PROXY: string;
   INGEST_IN_PROCESS?: boolean | undefined;
-  CORS_ORIGINS: string[];
   /** Normalised by env.ts. */
   PLATFORM_ORIGINS: string[];
   REDIS_URL: string;
@@ -212,7 +231,7 @@ export interface ApiProductionEnv {
   /** The web app's address: printed on every issued document's QR (sprint 1 P9a). */
   WEB_PUBLIC_URL?: string | undefined;
   EXPORT_FILES_KEY?: string | undefined;
-  /** Normalised by env.ts (an origin when it is one). */
+  /** Normalised by env.ts (an origin then /api, when it is one). */
   API_PUBLIC_URL?: string | undefined;
   DATABASE_URL: string;
   DATABASE_PLATFORM_URL: string;
@@ -260,20 +279,12 @@ export function apiProductionProblems(env: ApiProductionEnv): EnvProblem[] {
       'INGEST_IN_PROCESS must not be true in production: the device receiver runs as its own process (ingest-main.js) without the API logins and secrets',
     );
   }
-  if (env.CORS_ORIGINS.length === 0) add('CORS_ORIGINS', 'CORS_ORIGINS must list the web origins');
-  for (const origin of env.CORS_ORIGINS) {
-    const why = unsafeOrigin(origin);
-    if (why) {
-      add('CORS_ORIGINS', `CORS_ORIGINS must hold https origins only; "${origin}" is ${why}`);
-    }
-  }
   if (env.PLATFORM_ORIGINS.length === 0) {
     add(
       'PLATFORM_ORIGINS',
       "PLATFORM_ORIGINS must list the platform's web origin (https://platform.<domain>)",
     );
   }
-  const cors = new Set(env.CORS_ORIGINS); // normalised by env.ts, as PLATFORM_ORIGINS
   for (const origin of env.PLATFORM_ORIGINS) {
     const why = unsafeOrigin(origin);
     if (why) {
@@ -281,20 +292,24 @@ export function apiProductionProblems(env: ApiProductionEnv): EnvProblem[] {
         'PLATFORM_ORIGINS',
         `PLATFORM_ORIGINS must hold https origins only; "${origin}" is ${why}`,
       );
-    } else if (!cors.has(origin)) {
-      add(
-        'PLATFORM_ORIGINS',
-        `PLATFORM_ORIGINS must also be in CORS_ORIGINS (the browser's preflight needs it): ${origin}`,
-      );
     }
   }
   if (env.API_PUBLIC_URL !== undefined) {
-    // SSLCommerz posts the payer's browser and its notifications here (sprint 1 P7a).
-    const why = unsafeOrigin(env.API_PUBLIC_URL);
+    // SSLCommerz posts the payer's browser and its notifications here (sprint 1 P7a): the web
+    // app's own origin, under /api (plan C, C7), so it names a host Caddy serves.
+    const base = normaliseApiPublicUrl(env.API_PUBLIC_URL);
+    const origin = base === null ? null : base.slice(0, -API_PATH.length);
+    const why = origin === null ? 'not an origin followed by /api' : unsafeOrigin(origin);
+    const web = env.WEB_PUBLIC_URL === undefined ? null : normaliseOrigin(env.WEB_PUBLIC_URL);
     if (why) {
       add(
         'API_PUBLIC_URL',
-        `API_PUBLIC_URL must be the API's own https address (https://api.<domain>); it is ${why}`,
+        `API_PUBLIC_URL must be the web app's own https address followed by /api (https://app.<domain>/api); it is ${why}`,
+      );
+    } else if (web !== null && origin !== web) {
+      add(
+        'API_PUBLIC_URL',
+        `API_PUBLIC_URL must be WEB_PUBLIC_URL's origin followed by /api (${web}${API_PATH}): Caddy serves the API on no other host`,
       );
     }
   }
