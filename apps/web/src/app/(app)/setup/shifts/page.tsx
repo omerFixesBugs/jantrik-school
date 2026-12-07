@@ -91,7 +91,7 @@ export default function ShiftsPage() {
                   <RowActions
                     name={name}
                     active={s.isActive}
-                    inUse={s.usage.sections > 0}
+                    inUse={s.usage.sections + s.usage.routinePeriods > 0}
                     onEdit={() => setEditing(s)}
                     onToggleActive={() => toggle.mutate(s)}
                     onDelete={() => setDeleting(s)}
