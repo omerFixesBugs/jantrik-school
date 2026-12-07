@@ -161,9 +161,9 @@ by the constraint.
 
 ## Screens (v3 kit; new screens; the dashboard and the child card only gain a card and a link in their own style)
 
-- **Nav:** রুটিন (`/routine`, CORE) for OWNER, ADMIN, TEACHER and ACCOUNTANT.
+- **Nav:** ক্লাস রুটিন (`/routine`, CORE) for OWNER, ADMIN, TEACHER and ACCOUNTANT (RT-22).
 - **`/routine`** (OWNER, ADMIN, ACCOUNTANT): the version bar (the version and its dates, its state
-  pill, a picker), a view switch শাখা | শিক্ষক | কক্ষ | সমন্বিত (SegmentedControl), the picker
+  pill, a picker), a view switch (আমার রুটিন for those who teach) শাখা | শিক্ষক | কক্ষ | মাস্টার রুটিন (SegmentedControl), the picker
   of the section, teacher or room, the week, and Print and CSV; for OWNER and ADMIN, Edit (the
   section) and Setup. A TEACHER (and anyone choosing আমার) sees **আমার রুটিন**: their week, today
   first on a phone, and links to the weeks of their sections.
@@ -178,7 +178,7 @@ by the constraint.
   phone):** the section's week; a cell opens a dialog: subject (the class's subjects; or a note),
   teacher (this subject's teachers of the section first, then every other active teacher, marked
   with a warning, RT-6), room, note; while choosing, the clash is said in Bangla ("এই সময়ে
-  রফিকুল ইসলাম ৯ম শ্রেণি, ক শাখায় ক্লাস নিচ্ছেন"; "কক্ষ ১০১ এই সময়ে ৬ষ্ঠ শ্রেণি, খ শাখার");
+  রফিকুল ইসলাম অন্য ক্লাস নিচ্ছেন: নবম শ্রেণি, ক"; "১০১ এই সময়ে অন্য ক্লাসের: ষষ্ঠ শ্রেণি, খ"; RT-21);
   "every day at this period" fills the row; Clear. Changed cells are marked; a clash marks the
   cell (ring, icon and the sentence) and is listed above the sticky save bar, which keeps Save off
   until it is solved. A 409 from the server (someone else's save meanwhile) shows its clashes the
@@ -186,15 +186,15 @@ by the constraint.
 - **Setup (`/routine/setup?version=`, OWNER/ADMIN):** the year's versions (dates, state, note,
   counts; New version: date, note, copy from; delete an upcoming one); the bell of the chosen
   version (rows: kind, label, shift, start, end; times typed in Bangla or ASCII digits and read
-  back in words; problems inline; saved as a whole); the class rooms (add, rename, capacity,
-  order, deactivate, delete an unused one).
-- **Print (`/routine/print?kind=section|teacher|room|master&id=&version=`):** A4 landscape: the
-  institute header, the title (the section, teacher or room; "সমন্বিত ক্লাস রুটিন"), "কার্যকর:
+  back in words; problems inline; saved as a whole); the class rooms (add with a capacity, deactivate,
+  delete an unused one; renaming and reordering are API only for now, RT-24).
+- **Print (`/routine/print?kind=section|teacher|room|master|my&id=&versionId=`):** A4 landscape: the
+  institute header, the title ("ক্লাস রুটিন", a teacher's or a room's; "মাস্টার রুটিন" with the day), "কার্যকর:
   <from> থেকে <to>", the week table; the section's adds the class teacher's and the head's
   signature lines, the master prints one page per working day. **CSV** from every view.
 - **Dashboard (RT-10):** the staff dashboard that is not the principal's overview (teachers,
   accountants) gains a "আজকের ক্লাস" card in the existing card style, only when the person has
-  classes today (one small request; a holiday or an off day says so). The principal's dashboard
+  classes today (one small request; nothing on a day without classes, an off day or a holiday). The principal's dashboard
   is not changed (a card there needs a layout change: proposed in the PR body).
 - **Guardian (`/children/[id]/routine`):** the child's section week, read only (the phone list),
   linked from the child's card in its existing style.

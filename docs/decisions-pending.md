@@ -4747,3 +4747,38 @@ The class routine (timetable) with teacher and room conflict checks: plan
 - **RT-15. Not in this item:** automatic generation, substitutions for an absent teacher, two
   teachers in a cell, split periods, per-day or per-shift bells at the same hours, the Hijri date on
   the print, a principal's dashboard card.
+
+Decided alone while building (8 Dec 2026), **for the owner to confirm**:
+
+- **RT-16. A new version's date.** The year's first version may start on any day of the year
+  (the routine is often entered after the session began); a later one starts today or later
+  (422 `DATE_IN_PAST`), inside the year (422 `OUTSIDE_YEAR`), never on another version's date
+  (409 `DUPLICATE`). The setup screen proposes the year's first day for the first version and
+  today for a later one, copying the version in force (or nothing).
+- **RT-17. A period's kind is not edited in place.** The bell's save replaces a period whose kind
+  changed (CLASS ↔ BREAK) when it has no cells; with cells the save is refused (409
+  `PERIOD_IN_USE`), as removing a used period is. The screen disables both for a used period.
+- **RT-18. Only the changed cells are re-checked.** A new cell meets every rule (a class period of
+  the section's shift, a working day); a changed cell only the rules of what changed (its
+  subject, teacher, room); an unchanged cell is never re-checked (RT-14). So a cell on a day that
+  later became an off day can still be changed or cleared, not added; the editor's "every day at
+  this period" fills the working days only.
+- **RT-19. The subject-teacher warning needs subject teachers.** The editor warns "not this
+  subject's teacher here" only when the section has teachers set for the subject; with none set
+  (common in madrasas) any teacher is taken without a warning.
+- **RT-20. A teacher's sections.** A TEACHER may open the week of a section where they are a
+  section teacher or a subject teacher, or where they have a cell in any version (not only the
+  version shown), so an older version stays readable to whoever taught in it.
+- **RT-21. The clash sentence.** "এই সময়ে {teacher} অন্য ক্লাস নিচ্ছেন: {section}" and "{room} এই
+  সময়ে অন্য ক্লাসের: {section}" (the section as "ষষ্ঠ শ্রেণি, ক"), with the day and period before
+  it in the list ("শনিবার, ১ম পিরিয়ড: …"); in English "{teacher} is teaching another class at this
+  time: {section}" and "{room} is taken at this time: {section}".
+- **RT-22. Names.** The nav item is ক্লাস রুটিন (Class routine); the views আমার রুটিন, শাখা, শিক্ষক,
+  কক্ষ and মাস্টার রুটিন (the usual school word for the institute-wide routine). The CSV's class,
+  section and subject headers use the institute's own labels (কিতাব in a Qawmi madrasa).
+- **RT-23. The office screen's pickers** come with the versions answer (`GET /routine/versions`
+  also returns the year's sections and the active teaching staff): one request instead of three.
+- **RT-24. Not built in this item:** renaming and reordering a class room on screen (the API takes
+  both; the screen adds, deactivates and deletes an unused one), editing a version's note on
+  screen (the API takes it), and usage counts on the class and subject screens: a section or
+  subject in the routine cannot be deleted (the keys answer 409 `REFERENCE_CONFLICT`).

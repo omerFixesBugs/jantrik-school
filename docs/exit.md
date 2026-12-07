@@ -213,6 +213,9 @@ and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact
 and `board_candidates` (the form's copy of the names, the serial, the board's registration
 number).
 
+**Classified with build program item 9** (8 Dec 2026, the class routine): `INSTITUTE`:
+`class_rooms`, `routine_versions`, `routine_periods` (the bell) and `routine_entries` (the cells).
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -506,6 +509,9 @@ owner's rule: **nothing is removed before its period ends.**
   Build program item 7 added five the same way (BR-13): `exam_board`, `exam_board_marhala`,
   `board_exam_year`, `board_registration_list` and `board_candidate` (board registration: setup
   and the board's paperwork; the board's fees are information, not money, so not `MONEY_MARKS`).
+  Build program item 9 added four the same way (RT-12): `class_room`, `routine_version`,
+  `routine_bell` (a version's periods) and `routine_week` (a section's week): the class routine,
+  setup.
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during
