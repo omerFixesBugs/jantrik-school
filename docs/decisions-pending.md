@@ -4773,3 +4773,115 @@ Added after review round 1 (8 Dec 2026), **decided alone, for the owner to confi
   Never changed (not in the UPDATE grant; the void trigger compares every other column).
 - **BZ-17. The print shows how each entry was paid** (the method, and the TrxID or reference under
   it) and no meals count (BZ-13: information on the month screen only).
+
+## Build program item 10a: staff leave (8 Dec 2026)
+
+The owner's request (build program item 10, 7 Dec 2026): "Homework/diary and staff leave." This is
+the staff leave part (homework and the diary come after it as their own PR): the Program-10 row of
+the competitor matrix's "7. Staff, salary and leave" (staff leave applications and approval) and
+backlog.md → "Staff: … a leave register". Plan: [plans/staff-leave.md](plans/staff-leave.md);
+built in `20261207800000_staff_leave`. **Every choice below was decided alone (8 Dec 2026), for
+the owner to confirm**; the owner decided only what the quoted request says.
+
+- **SL-1. Module CORE, no new module.** Every institute has staff and their leave, whether it
+  keeps attendance or not; a new module would redefine `platform_set_module` (Tier C, stacked on
+  the open chain). The staff attendance views that show leave stay under ATTENDANCE. The working
+  days come from the attendance calendar (weekly off days and holidays), which every institute
+  has (its type's defaults until an admin saves the settings).
+- **SL-2. The leave year is the calendar year** (1 January to 31 December), not the academic
+  year: an academic year can be Hijri (Shawwal to Shaban) and moves with the moon, years can be
+  missing or overlap while the new one is set up, and staff leave rules in Bangladesh (the Labour
+  Act, government and MPO service rules) count by the calendar year. A leave across 31 December
+  counts each day in its own year. (A per-institute choice of the academic year is a later
+  setting if the owner wants it.)
+- **SL-3. The usual types:** নৈমিত্তিক ছুটি / Casual leave **10 days**, অসুস্থতাজনিত ছুটি / Sick
+  leave **14 days**, both paid, and বিনা বেতনে ছুটি / Unpaid leave with **no limit** (verify:
+  10 and 14 are the Bangladesh Labour Act 2006's casual and sick leave, ss. 115–116, which private
+  schools and madrasas usually follow; government and MPO teachers have their own service rules,
+  e.g. 20 days' casual leave, and Qawmi madrasas set their own). They are made by "add the usual
+  types" (OWNER/ADMIN), offered only while the institute has no type at all (409 `TYPES_EXIST`
+  after), as donations' "create the usual funds" is; the demo institutes get them from the seed.
+  No backfill (a migration cannot write tenant rows), no type made behind anyone's back on a read.
+- **SL-4. Types are never deleted, they are retired.** No DELETE grant: a retired type keeps its
+  applications and its place in the register, takes no new application (422 `TYPE_RETIRED`) and
+  can be brought back. OWNER/ADMIN rename it, change the allowance (0–366 days, or none), mark it
+  paid or unpaid and order the list; each change is audited. A Bangla name is unique in the
+  institute, retired types included (409 `NAME_TAKEN`).
+- **SL-5. Who may have leave:** a person with an active staff role here and a staff profile,
+  except someone whose only staff role is OWNER unless their attendance is switched on (the
+  brief: "the owner too if they are tracked staff"; staff attendance's default rule). Everyone
+  else may apply whether their attendance is kept or not (leave is not only attendance).
+  OWNER/ADMIN may enter an application for any such person (a paper application), and who
+  entered it is kept.
+- **SL-6. Dates:** whole days only (half days later); from on or before to; at most 366 days in
+  one application; from no earlier than 90 days before today (sick leave is often applied for on
+  return, and a paper application may be typed in late) and to no later than 365 days after
+  today. Only **working days** count: the range's days that are neither a weekly off day nor a
+  holiday on the attendance calendar **as it is now** (a holiday declared later gives the day
+  back, in the register and in attendance alike). A range with no working day is refused (422
+  `NO_WORKING_DAYS`).
+- **SL-7. No overlaps:** a person's pending and approved applications never overlap (the API,
+  409 `OVERLAP`), and two approved ones never do (the database: a trigger under the person's
+  advisory lock, as the boarding seats do without btree_gist, MB-4). Changing dates is cancel and
+  apply again.
+- **SL-8. The allowance warns, never blocks:** taken = approved working days in the year; pending
+  is shown apart; left = allowance − taken. The form, the decision dialog and the register say
+  when an application or a person goes over ("৩ দিন বেশি"); nothing refuses it. A type without
+  a limit shows only what was taken.
+- **SL-9. Deciders:** OWNER and ADMIN, never on their own application: an admin's goes to the
+  owner or another admin, the owner's to an admin or another owner (403 `OWN_APPLICATION`). The
+  database refuses it too (CHECKs on the decider, the person withdrawing and the person answering
+  a cancel request). An institute with a single owner and no admin cannot decide that owner's own
+  application in the app (they enter the days as LEAVE by hand on the staff attendance day
+  page, as before).
+- **SL-10. Notes and reasons:** an application needs a reason (3–500 characters); a refusal a
+  note (3–500); an approval's note is optional. An approved leave is withdrawn with a reason
+  (3–500) at any time, also after it started (the screen says that the days already passed then
+  show as their stored days, or absent).
+- **SL-11. Cancelling:** the applicant, or whoever entered the application, cancels a pending
+  one. An approved one is the decider's: before it starts the applicant **asks to cancel** it
+  (reason optional), and a decider accepts (it becomes cancelled, the allowance comes back) or
+  declines with a note (it stays approved; the applicant may ask again). Once it has started a
+  cancel request can no longer be accepted (409 `LEAVE_STARTED`): a decider withdraws it instead.
+- **SL-12. Attendance reads the approved leaves; it does not write staff days.** An approved
+  leave's working days show as LEAVE in the staff day view and the staff month (grid, totals,
+  side panel, print, both CSVs). The order: a day set by hand (MANUAL) > an approved leave > a
+  day from the device > a day without a row (computed). So an approved leave is never absent,
+  late or early; an admin's manual entry still wins. A device day on a leave day (the person came
+  in) is a **clash**: shown as leave, with "came in on leave" and the punches, and listed in the
+  day CSV, so the admin withdraws the leave or enters the day by hand. Not written as MANUAL
+  LEAVE days because: a leave approved in advance would need future days (the manual path
+  refuses them, `FUTURE_DATE`), staff days have no DELETE (a withdrawn or cancelled leave could
+  never be taken back), and each would need a made-up reason and updater. The device job is
+  unchanged: it never writes ABSENT for a day without punches (those are computed in the views),
+  and the views put the leave above its days.
+- **SL-13. Told in the app only** (no SMS, no new cost): the sidebar's "ছুটি" carries a count
+  (deciders: applications and cancel requests waiting for them, their own left out; applicants:
+  decisions they have not opened yet, cleared when they open their leave page), and the dashboard
+  has a leave card (deciders: who is on leave today and what waits; staff: their coming leave and
+  new decisions), shown only when there is something to say.
+- **SL-14. Audit entities `staff_leave_type` and `staff_leave_application`** are
+  `NOT_YET_LISTED` (kept 7 years until the database's two-year list names them): leave will count
+  for pay. Moving them is the owner's (as QS-12).
+- **SL-15. Who sees what:** a staff member sees only their own applications and balances (another
+  person's application is 404); OWNER and ADMIN see everyone's, the register and the requests.
+  An accountant sees only their own until payroll needs more.
+- **SL-16. Paid or unpaid** is a flag on the type, information only for now; counting unpaid leave
+  days for pay is a follow-up once payroll (#81 to #84) merges. Not here: half days,
+  carry-forward, encashment, substitutions.
+- **SL-17. Idempotent applying:** each application carries a `clientRequestId`; a retry with the
+  same id and the same fields gets the same application (`replayed: true`), different fields 422
+  `IDEMPOTENCY_MISMATCH`. A save whose answer never came keeps the form locked and the id (BZ-15's
+  rule).
+- **SL-18. The register:** a person's year: for each type the allowance, taken, pending and left
+  (or over), and their applications; the institute's year: a row per person with taken per type
+  and the total; who is on leave today and this month. CSV (UTF-8 with a BOM, ASCII digits,
+  formula-safe, Bangla or English) and an A4 print (the institute: landscape; a person:
+  portrait) with the institute's header. People listed: everyone who may have leave, and anyone
+  with an application that year.
+- **SL-19. The dashboard card is in the existing style** (the notices card's), below the role's
+  own cards, one request; it is not a KPI tile and changes nothing else on the dashboard.
+- **SL-20. Leave shows on anyone's attendance**, tracked or not: the month lists a person with a
+  leave day even when their attendance is not kept.
+- **SL-21. Demo data:** the demo institutes get the usual types and a few applications (one
+  approved this month, one waiting) for their teachers.
