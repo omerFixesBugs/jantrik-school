@@ -649,14 +649,14 @@ export class HifzService {
 
   /**
    * A guardian Hifz route's checks: the guardian view first (403 HIFZ_GUARDIAN_VIEW_OFF while the
-   * madrasa has it off, whatever the id, HR-10), then the child is theirs (404 otherwise).
+   * institute has it off, whatever the id, HR-10), then the child is theirs (404 otherwise).
    */
   async assertGuardianChild(studentId: string): Promise<void> {
     if (!(await this.guardianView())) {
       throw apiError(
         403,
         'HIFZ_GUARDIAN_VIEW_OFF',
-        'This madrasa does not show Hifz records to guardians',
+        'This institute does not show Hifz records to guardians',
       );
     }
     const userId = this.context.requirePrincipal().userId;

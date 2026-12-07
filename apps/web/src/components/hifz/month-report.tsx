@@ -71,18 +71,18 @@ export function MonthReportView({
           {tCommon('back')}
         </Link>
         {r && (
-          <div className="flex items-center gap-2">
-            <nav className="flex items-center gap-1" aria-label={t('month')}>
+          <div className="flex flex-wrap items-center gap-2">
+            <nav className="flex shrink-0 items-center gap-1" aria-label={t('month')}>
               {r.month > r.firstMonth ? (
                 <Link
                   href={hrefFor(addMonths(r.month, -1))}
-                  className="hover:bg-muted inline-flex size-11 items-center justify-center rounded-md border"
+                  className="hover:bg-muted inline-flex size-11 shrink-0 items-center justify-center rounded-md border"
                   aria-label={t('prev')}
                 >
                   <ChevronLeftIcon aria-hidden className="size-5 rtl:rotate-180" />
                 </Link>
               ) : (
-                <span className="size-11" aria-hidden />
+                <span className="size-11 shrink-0" aria-hidden />
               )}
               <span className="min-w-28 px-2 text-center text-sm font-medium">
                 {formatMonth(r.month, locale)}
@@ -90,13 +90,13 @@ export function MonthReportView({
               {r.month < r.today.slice(0, 7) ? (
                 <Link
                   href={hrefFor(addMonths(r.month, 1))}
-                  className="hover:bg-muted inline-flex size-11 items-center justify-center rounded-md border"
+                  className="hover:bg-muted inline-flex size-11 shrink-0 items-center justify-center rounded-md border"
                   aria-label={t('next')}
                 >
                   <ChevronRightIcon aria-hidden className="size-5 rtl:rotate-180" />
                 </Link>
               ) : (
-                <span className="size-11" aria-hidden />
+                <span className="size-11 shrink-0" aria-hidden />
               )}
             </nav>
             <Button

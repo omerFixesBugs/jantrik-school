@@ -86,7 +86,8 @@ test.describe.serial('the Hifz register: the ustad, a guardian, the switch', () 
     const muaz = card(page, MUAZ);
     const sabaq = muaz.locator('[data-testid$="-SABAQ"]');
     await sabaq.locator('button[aria-expanded]').click();
-    await sabaq.getByText('ভালো', { exact: true }).click();
+    // The chip (a saved lesson's closed line says its quality too).
+    await sabaq.getByRole('group').getByText('ভালো', { exact: true }).click();
     const lokma = sabaq.locator('[data-testid$="-SABAQ-lokma"] input');
     await lokma.fill('২');
     await lokma.blur();
@@ -254,7 +255,7 @@ test.describe.serial('the Hifz register: the ustad, a guardian, the switch', () 
     await page.goto(monthPath);
     expect((await month).status()).toBe(403);
     await expect(page.getByTestId('child-hifz-unavailable')).toHaveText(
-      'এই মাদ্রাসা অভিভাবকদের হিফযের তথ্য দেখায় না।',
+      'এই প্রতিষ্ঠান অভিভাবকদের হিফযের তথ্য দেখায় না।',
     );
     await expect(page.getByTestId('hifz-month-report')).toHaveCount(0);
 
