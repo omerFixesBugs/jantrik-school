@@ -7,6 +7,7 @@ import {
   dateToDb,
   donationReceiptNumber,
   maskPhone,
+  monthOfDate,
   normalizeBdPhone,
   todayAt,
   type createDisbursementSchema,
@@ -36,6 +37,7 @@ import { FeeTrxIds, type MobileTrxMethod } from '../fees/fee-trx-ids.js';
 import { DonationTrxIds } from './donation-trx-ids.js';
 import { RequestContext } from '../common/request-context.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
+import { ChandaPayments } from './chanda-payments.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 
@@ -91,6 +93,7 @@ export class DonationsService {
     private readonly clock: Clock,
     private readonly feeTrxIds: FeeTrxIds,
     private readonly trxIds: DonationTrxIds,
+    private readonly chanda: ChandaPayments,
   ) {}
 
   /** Today in the institute's timezone (entries are dated the day they are recorded, MD-10). */
@@ -111,7 +114,7 @@ export class DonationsService {
   }
 
   /** One writer per request id: a retry in flight waits for the first, then finds its row. */
-  private async lockRequest(clientRequestId: string): Promise<void> {
+  async lockRequest(clientRequestId: string): Promise<void> {
     await this.db.tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtextextended(
         'donations-req:' || (SELECT app_current_tenant_id())::text || ':' || ${clientRequestId}, 0))`;
@@ -324,6 +327,11 @@ export class DonationsService {
       _sum: { amountPaisa: true },
     });
     const byDonor = new Map(totals.map((t) => [t.donorId, t]));
+    // Monthly chanda (build program item 6): pledges not ended and their dues (DC-10).
+    const chanda = await this.chanda.donorChanda(
+      rows.map((r) => r.id),
+      monthOfDate((await this.today()).today),
+    );
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
@@ -336,6 +344,7 @@ export class DonationsService {
         count: byDonor.get(r.id)?._count._all ?? 0,
         totalPaisa: byDonor.get(r.id)?._sum.amountPaisa ?? 0,
       },
+      chanda: chanda.get(r.id) ?? { pledges: 0, duesPaisa: 0 },
     }));
   }
 
@@ -358,7 +367,8 @@ export class DonationsService {
     return this.donorViews(rows);
   }
 
-  private async createDonorRow(input: DonorInput): Promise<DonorRow> {
+  /** A new donor's row and its audit (a donation's or a pledge's new donor, or the donors list). */
+  async createDonorRow(input: DonorInput): Promise<DonorRow> {
     const donor = await this.db.tx.donor.create({
       data: {
         tenantId: this.context.requireTenantId(),
@@ -421,15 +431,29 @@ export class DonationsService {
     previous: Prisma.DonationGetPayload<{ include: { donor: true } }>,
     input: DonationInput,
   ): Promise<boolean> {
-    let createdWithIt = false;
-    if (previous.donor) {
-      const created = await this.db.tx.auditLog.findFirst({
+    const [created, parts] = await Promise.all([
+      this.db.tx.auditLog.findFirst({
         where: { entity: 'donation', entityId: previous.id, action: 'CREATE' },
         select: { newValues: true },
-      });
-      createdWithIt =
-        (created?.newValues as { donorCreated?: unknown } | null)?.donorCreated === true;
-    }
+      }),
+      this.chanda.receiptParts([previous.id]),
+    ]);
+    const values = (created?.newValues ?? null) as {
+      donorCreated?: unknown;
+      chandaFrom?: unknown;
+    } | null;
+    const createdWithIt = !!previous.donor && values?.donorCreated === true;
+    // Monthly chanda (build program item 6): the same pledge (and month named), the same leaf.
+    const { chanda, paperLeaf } = parts.get(previous.id)!;
+    const leaf = input.paperLeaf ?? null;
+    const sameChanda =
+      (chanda?.pledgeId ?? null) === (input.pledgeId ?? null) &&
+      (values?.chandaFrom ?? null) === (input.chandaFrom ?? null);
+    const sameLeaf = leaf
+      ? paperLeaf?.bookId === leaf.bookId &&
+        paperLeaf.leafNo === leaf.leafNo &&
+        paperLeaf.paperDate === (leaf.paperDate ?? null)
+      : paperLeaf === null;
     const donor = input.newDonor
       ? createdWithIt &&
         previous.donor!.name === input.newDonor.name &&
@@ -441,6 +465,8 @@ export class DonationsService {
         : previous.donorId === null;
     return (
       donor &&
+      sameChanda &&
+      sameLeaf &&
       previous.fundId === input.fundId &&
       previous.amountPaisa === input.amountPaisa &&
       previous.method === input.method &&
@@ -489,8 +515,11 @@ export class DonationsService {
     const [shared] = await tx.$queryRaw<{ active: boolean }[]>`
       SELECT is_active AS active FROM public.donation_funds WHERE id = ${fund.id}::uuid FOR SHARE`;
     if (!shared?.active) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
-    if (input.newDonor) donorId = (await this.createDonorRow(input.newDonor)).id;
     const { today } = await this.today();
+    // Monthly chanda and a paper leaf (build program item 6): the pledge's row, then the book's,
+    // written (lock steps 4 and 5), checked before the receipt number is taken.
+    const plan = await this.chanda.plan(input, today);
+    if (input.newDonor) donorId = (await this.createDonorRow(input.newDonor)).id;
     const year = Number(today.slice(0, 4));
     const receiptNo = await this.nextReceiptNo(fund.id, year);
     const donation = await tx.donation.create({
@@ -510,6 +539,8 @@ export class DonationsService {
       },
       select: { id: true },
     });
+    // Its months and leaf, before any other receipt number (the triggers check it is this one).
+    await this.chanda.write(donation.id, plan);
     await this.audit.record({
       entity: 'donation',
       entityId: donation.id,
@@ -524,27 +555,59 @@ export class DonationsService {
         donorId,
         // A replay of this request is matched against the donor it created (sameDonation).
         donorCreated: !!input.newDonor,
+        ...(plan.pledgeId
+          ? {
+              pledgeId: plan.pledgeId,
+              chandaFrom: input.chandaFrom ?? null,
+              chandaMonths: plan.months,
+            }
+          : {}),
+        ...(plan.leaf ? { paperLeaf: plan.leaf } : {}),
       },
     });
     return this.receipt(donation.id);
   }
 
   async receipt(id: string): Promise<DonationReceipt> {
+    const [receipt] = await this.receiptsOf([id]);
+    if (!receipt) throw new NotFoundException('Receipt not found');
+    return receipt;
+  }
+
+  /**
+   * Receipts as printed, in receipt-number order (a fund's prefix, the year, the number); ids not
+   * of this institute are left out. With what a chanda donation paid and its paper leaf (item 6).
+   */
+  async receiptsOf(ids: string[]): Promise<DonationReceipt[]> {
     const tx = this.db.tx;
-    const d = await tx.donation.findUnique({
-      where: { id },
+    if (ids.length === 0) return [];
+    const rows = await tx.donation.findMany({
+      where: { id: { in: ids } },
       include: { fund: true, donor: { select: { id: true, name: true } } },
+      orderBy: [{ fund: { receiptPrefix: 'asc' } }, { receiptYear: 'asc' }, { receiptNo: 'asc' }],
     });
-    if (!d) throw new NotFoundException('Receipt not found');
-    const [tenant, names] = await Promise.all([
+    if (rows.length === 0) return [];
+    const [tenant, names, parts] = await Promise.all([
       tx.tenant.findFirstOrThrow({ select: { name: true } }),
-      staffNames(tx, [d.collectedById]),
+      staffNames(tx, [
+        ...new Set(
+          rows.flatMap((d) => (d.voidedById ? [d.collectedById, d.voidedById] : [d.collectedById])),
+        ),
+      ]),
+      this.chanda.receiptParts(rows.map((d) => d.id)),
     ]);
-    return {
+    return rows.map((d) => ({
       id: d.id,
       receiptNumber: donationReceiptNumber(d.fund.receiptPrefix, d.receiptYear, d.receiptNo),
       status: d.status,
-      void: await this.voidView(d.voidedAt, d.voidReason, d.voidedById),
+      void:
+        d.voidedAt && d.voidReason && d.voidedById
+          ? {
+              at: d.voidedAt.toISOString(),
+              reason: d.voidReason,
+              by: staffRef(names, d.voidedById),
+            }
+          : null,
       fund: fundRef(d.fund),
       donor: d.donor,
       amountPaisa: d.amountPaisa,
@@ -555,7 +618,8 @@ export class DonationsService {
       createdAt: d.createdAt.toISOString(),
       institute: { name: tenant.name },
       collectedBy: staffRef(names, d.collectedById),
-    };
+      ...parts.get(d.id)!,
+    }));
   }
 
   /** The day's donations (today by default), newest first, void ones included. */

@@ -1,17 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  Module,
-  Param,
-  ParseUUIDPipe,
-  Patch,
-  type PipeTransform,
-  Post,
-  Query,
-  Res,
-} from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Module, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import {
   createDisbursementSchema,
@@ -24,6 +11,7 @@ import {
   donorSchema,
   donorSearchSchema,
   fundStatementQuerySchema,
+  receiptBatchQuerySchema,
   updateDonationFundSchema,
   updateDonorSchema,
   type DonationClosing,
@@ -35,13 +23,19 @@ import {
   type FundDisbursementView,
   type FundStatement,
   type FundTransferView,
+  type ReceiptBatch,
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { FeesModule } from '../fees/fees.module.js';
+import { ChandaPayments } from './chanda-payments.js';
+import { ChandaAdminController, ChandaController } from './chanda.controller.js';
+import { ChandaService } from './chanda.service.js';
 import { DonationReportsService } from './donation-reports.service.js';
 import { DonationTrxIdsModule } from './donation-trx-ids.js';
+import { Id, sendCsv } from './donations-http.js';
 import { DonationsService } from './donations.service.js';
+import { ReceiptBooksService } from './receipt-books.service.js';
 
 class CreateDonationFundDto extends zodDto(createDonationFundSchema) {}
 class UpdateDonationFundDto extends zodDto(updateDonationFundSchema) {}
@@ -55,23 +49,7 @@ class CreateDisbursementDto extends zodDto(createDisbursementSchema) {}
 class CreateTransferDto extends zodDto(createTransferSchema) {}
 class FundStatementQueryDto extends zodDto(fundStatementQuerySchema) {}
 class DonationClosingQueryDto extends zodDto(donationClosingQuerySchema) {}
-
-/**
- * A route id, checked and in lower case as the database returns it (review round 2 of #54): the
- * service compares ids as strings (a fund's view, a transfer's direction on a statement).
- */
-const lowerCase: PipeTransform<string, string> = {
-  transform: (value: string) => value.toLowerCase(),
-};
-const Id = () => Param('id', ParseUUIDPipe, lowerCase);
-
-/** A CSV download (fees' pattern): UTF-8 with BOM, an ASCII filename, never cached. */
-function sendCsv(res: Response, file: { filename: string; csv: string }): string {
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
-  res.setHeader('Cache-Control', 'no-store');
-  return file.csv;
-}
+class ReceiptBatchQueryDto extends zodDto(receiptBatchQuerySchema) {}
 
 /**
  * Donations (madrasa pack 2a, docs/donations.md), module DONATIONS: what an accountant does too
@@ -85,6 +63,7 @@ export class DonationsController {
   constructor(
     private readonly donations: DonationsService,
     private readonly reports: DonationReportsService,
+    private readonly chanda: ChandaService,
   ) {}
 
   @Get('funds')
@@ -125,6 +104,15 @@ export class DonationsController {
   @Get('receipts')
   receipts(@Query() q: DonationReceiptsQueryDto): Promise<DonationReceiptsPage> {
     return this.donations.listReceipts(q);
+  }
+
+  /**
+   * Recorded receipts printed together (build program item 6, DC-16): a selection, or a day's
+   * (of who recorded them, or of a field collector). Declared before receipts/:id.
+   */
+  @Get('receipts/batch')
+  batch(@Query() q: ReceiptBatchQueryDto): Promise<ReceiptBatch> {
+    return this.chanda.batch(q);
   }
 
   @Get('receipts/:id')
@@ -200,8 +188,21 @@ export class DonationsAdminController {
   // DonationTrxIds: the donations module's own reader of live TrxIDs, which the fees module asks
   // the reverse (MD-26); a module of its own so the fees module imports it with no cycle.
   imports: [FeesModule, DonationTrxIdsModule],
-  controllers: [DonationsController, DonationsAdminController],
-  providers: [DonationsService, DonationReportsService],
+  // Monthly chanda and paper receipt books (build program item 6): their own controllers and
+  // services; ChandaPayments is the donations service's part of a chanda donation.
+  controllers: [
+    DonationsController,
+    DonationsAdminController,
+    ChandaController,
+    ChandaAdminController,
+  ],
+  providers: [
+    DonationsService,
+    DonationReportsService,
+    ChandaPayments,
+    ChandaService,
+    ReceiptBooksService,
+  ],
   exports: [DonationsService],
 })
 export class DonationsModule {}

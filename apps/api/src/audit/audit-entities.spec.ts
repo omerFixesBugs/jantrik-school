@@ -59,6 +59,7 @@ describe('every audited entity is classified for retention', () => {
     const READERS: Record<string, string[]> = {
       'admission/result-sms.service.ts': ['admission_result_sms_run'],
       'devices/device-people-roster.ts': ['device_person', 'device_people_batch'],
+      'donations/chanda.service.ts': ['donor_pledge'],
       'donations/donations.service.ts': ['donation'],
       'exams/marks/mark-sheet.service.ts': ['exam_mark_sheet'],
       'exams/results/result-sms.service.ts': ['exam_result_sms_run'],

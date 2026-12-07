@@ -140,19 +140,18 @@ export const updatePledgeSchema = z.object({
  * POST /donations/pledges/:id/terms (OWNER/ADMIN): from a month on (DC-7), a new amount (also to
  * resume a paused pledge) or a pause.
  */
-export const pledgeTermSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('AMOUNT'),
+export const pledgeTermSchema = z
+  .object({
+    kind: z.enum(['AMOUNT', 'PAUSE']),
     fromMonth: chandaMonthSchema,
-    amountPaisa: amountSchema,
+    /** With AMOUNT only. */
+    amountPaisa: amountSchema.optional(),
     clientRequestId: uuidSchema,
-  }),
-  z.object({
-    kind: z.literal('PAUSE'),
-    fromMonth: chandaMonthSchema,
-    clientRequestId: uuidSchema,
-  }),
-]);
+  })
+  .refine((t) => (t.kind === 'AMOUNT') === (t.amountPaisa !== undefined), {
+    message: 'An amount comes with AMOUNT only',
+    path: ['amountPaisa'],
+  });
 export type PledgeTermRequest = z.input<typeof pledgeTermSchema>;
 
 /**

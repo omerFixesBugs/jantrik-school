@@ -340,6 +340,14 @@ describe('request schemas', () => {
       pledgeTermSchema.safeParse({ kind: 'AMOUNT', fromMonth: '2027-01', clientRequestId: id })
         .success,
     ).toBe(false);
+    expect(
+      pledgeTermSchema.safeParse({
+        kind: 'PAUSE',
+        fromMonth: '2027-01',
+        amountPaisa: 1,
+        clientRequestId: id,
+      }).success,
+    ).toBe(false);
   });
 
   it('a report covers at most 12 months; a month list names its month', () => {
