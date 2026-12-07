@@ -1760,6 +1760,14 @@ FROM PUBLIC`.
     and at a books start; no backfill of any institute's chart.
   - Exit: no new table; the new columns are exported with their tables. Tests:
     `packages/db/test/payroll-posting-rls.test.ts` (as `jantrik_app`).
+- `20261207100510_payroll_posting_review` (4c, review round 1 of #84; no table changes):
+  - `payroll_fund_check` replaced: a fund a DONATION_FUND posting map points at (holding a
+    donation fund's money) pays salaries only with `pays_salaries` on, as a restricted one
+    (`PAYROLL_FUND_DONATION`).
+  - Trigger `payroll_advances_fund` (before insert; `payroll_advances_fund()`, invoker, pinned
+    `search_path`, `REVOKE ALL FROM PUBLIC`): an advance's fund passes `payroll_fund_check` when it
+    is given (its `fund_id` is never updated: no grant). Tests:
+    `packages/db/test/payroll-posting-rls.test.ts`.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 

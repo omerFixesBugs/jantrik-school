@@ -4829,6 +4829,53 @@ payroll posted into the books). Docs:
   chosen payslip fund), beyond the plan's API check, as every other money rule here.
 - **PB-34. The posting banner and the maps' title** now say "fees, donations and payroll".
 
+### 4c review round 1 (#84): decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-67. A recovery of an advance from another fund is posted in the advance's fund** (the
+  review's must-fix: every line was in the payslip's fund, so General's staff advances stayed
+  owed while zakat's went below zero). There: Dr expense, Cr staff advances with what was
+  recovered; in the payslip's fund: Dr expense with the rest of the gross, Cr payable (the net),
+  staff advances (that fund's own recoveries) and deductions; each fund balances; the void is the
+  exact mirror. **The expense split:** the part in another fund is taken from the earnings'
+  expense accounts in the payslip's order (the basic's account first, the next only when the
+  first is used up); two other funds in the order their recoveries appear. **No restriction
+  holds the other fund's part** (its money left it when the advance was given, checked then), even
+  if that fund has stopped paying salaries since.
+- **PB-68. A fund holding a donation fund's money pays salaries only with "pays salaries" on**,
+  as a restricted fund (default off), even when the donation fund is unrestricted (construction,
+  general): a DONATION_FUND map pointing at it is the test. In the reader (`FUND_DONATION`), the
+  database (`PAYROLL_FUND_DONATION`) and the posting (RESTRICTED when it is linked or turned off
+  later). Accounts setup shows the switch for such a fund and marks it "a donation fund's".
+- **PB-69. Opening advances: shown, not posted.** What was outstanding on the opening advances at
+  the books' start (each live one's amount, less what was recovered before Jantrik and what
+  Jantrik recorded before the start, as the posting skips it) is shown per fund on the opening
+  balances screen (`GET /accounts/postings/opening-advances`, OWNER/ADMIN); the accountant enters
+  it as staff advances. Said on the advances screen when one is entered and in the docs. **Proposed
+  for the owner, not built:** an automatic posting of it (a journal on the books' start, or each
+  opening advance's "given" as a journal when it is entered), which would need the opening
+  balances to leave 1301 alone.
+- **PB-70. Every fund is listed for payroll** (`/payroll/setup` `funds`, each with
+  `canPaySalaries` and `isActive`), so a payslip's or a person's fund always shows by its own
+  name, marked "closed" or "no longer pays salaries", never as General. The run screen offers
+  every fund that may pay but the person's own (so General whenever their fund is another), and
+  choosing the person's own fund sets the payslip back to "their own" (never flagged).
+- **PB-71. A void of money from before the books' start** (built from today's maps) follows its own
+  direction: a payout's or a payslip's void is never held for a fund's restriction (money or the
+  expense coming back); a repayment's void (money going out for an advance) waits (RESTRICTED)
+  while the fund does not pay salaries. (A payslip's case is the same rule; untested, as a
+  payslip's day is its approval day and cannot be before the books' start in a test.)
+- **PB-72. An advance is refused while the person's fund cannot pay salaries** (409
+  `ADVANCE_FUND_CANNOT_PAY`, with the fund and why), opening ones too, rather than the giver
+  picking a fund: change the person's fund first. The database checks an advance's fund when it
+  is given.
+- **PB-73. Only payroll's money writes queue a posting run:** a run's approval, a payslip's void,
+  a payout or its void, a repayment or its void. A draft's changes (computing, a fund chosen,
+  excluding) and an advance's own entries (its money is its payout's entry) no longer do.
+- **PB-74. Payroll's payable or deductions account is made and mapped in one request** (`POST
+/accounts/postings/maps/payroll-account`): the open account of the default's code is picked if
+  the books have one; a closed one is refused (409 `CODE_TAKEN`: reopen it, or pick another).
+- **PB-75. Employer lines not posted** is said on the maps' payroll section and in the docs.
+
 ## Plan C build (7 Dec 2026)
 
 The owner approved [plan-c-same-origin.md](plans/plan-c-same-origin.md) on 7 Dec 2026 (every
