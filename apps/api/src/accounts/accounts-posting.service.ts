@@ -17,6 +17,7 @@ import {
   type HeldPostingView,
   type HeldReason,
   type IsoDate,
+  type OpeningAdvancesView,
   type PostingRunView,
   type PostingStatusView,
   type PreStartVoidView,
@@ -291,6 +292,46 @@ export class AccountsPostingService {
       held: held.map(heldView).filter((h): h is HeldPostingView => h !== null),
       heldCount,
       preStartVoids,
+    };
+  }
+
+  /**
+   * `GET /accounts/postings/opening-advances` (OWNER/ADMIN; review round 1 of #84, PB-69): what was
+   * outstanding at the books' start on payroll's opening advances, per fund. They were given
+   * before Jantrik (no payout, so never given in the books) while their recoveries and repayments
+   * credit staff advances: what was outstanding then belongs in the opening balances.
+   */
+  async openingAdvances(): Promise<OpeningAdvancesView> {
+    const st = await this.state();
+    if (!st) return { funds: [] };
+    const rows = await this.payroll.openingAdvances({ fromDay: st.start, timezone: st.timezone });
+    if (!rows.length) return { funds: [] };
+    const funds = await this.db.tx.accountFund.findMany({
+      where: { OR: [{ isGeneral: true }, { id: { in: rows.flatMap((r) => r.fundId ?? []) } }] },
+      orderBy: [{ isGeneral: 'desc' }, { sortOrder: 'asc' }, { nameBn: 'asc' }],
+      select: {
+        id: true,
+        nameBn: true,
+        nameEn: true,
+        isGeneral: true,
+        restricted: true,
+        isActive: true,
+      },
+    });
+    const general = funds.find((f) => f.isGeneral)?.id ?? null;
+    const of = new Map<string | null, { outstandingPaisa: number; advances: number }>();
+    for (const r of rows) {
+      const key = r.fundId ?? general;
+      const sum = of.get(key) ?? { outstandingPaisa: 0, advances: 0 };
+      sum.outstandingPaisa += r.outstandingPaisa;
+      sum.advances += r.advances;
+      of.set(key, sum);
+    }
+    return {
+      funds: funds.flatMap((fund) => {
+        const r = of.get(fund.id);
+        return r ? [{ fund, outstandingPaisa: r.outstandingPaisa, advances: r.advances }] : [];
+      }),
     };
   }
 
@@ -768,7 +809,18 @@ export class AccountsPostingService {
       }
       // Payroll (4c): a payslip's accrual journal (PB-9), a payout, a repayment.
       case 'PAYSLIP': {
-        const fundId = await t.salaryFund(e.fundId, true);
+        // A void built here (of a payslip from before the books' start) takes the expense back:
+        // no fund's restriction stops it (review round 1 of #84, PB-71).
+        const fundId = await t.salaryFund(e.fundId, !e.isVoid);
+        // Each recovery in its advance's fund (PB-67): the money left that fund when the advance
+        // was given (checked then), so no restriction holds its recovery.
+        const funds = new Map<string | null, string>([[e.fundId, fundId]]);
+        const recoveries: { fundId: string; amountPaisa: number }[] = [];
+        for (const r of e.recoveries) {
+          if (!funds.has(r.fundId)) funds.set(r.fundId, await t.salaryFund(r.fundId, false));
+          recoveries.push({ fundId: funds.get(r.fundId)!, amountPaisa: r.amountPaisa });
+        }
+        const recovered = recoveries.some((r) => r.amountPaisa > 0);
         // An account is needed only for a part that is there (books started before 4c may lack
         // 4302 and post every payslip without other deductions).
         const lines = payslipJournalLines({
@@ -779,8 +831,8 @@ export class AccountsPostingService {
           })),
           payableAccountId: e.netPaisa > 0 ? t.salaryAccount('PAYROLL_PAYABLE') : '',
           netPaisa: e.netPaisa,
-          advancesAccountId: e.recoveredPaisa > 0 ? t.salaryAccount('PAYROLL_ADVANCES') : '',
-          recoveredPaisa: e.recoveredPaisa,
+          advancesAccountId: recovered ? t.salaryAccount('PAYROLL_ADVANCES') : '',
+          recoveries,
           deductionsAccountId:
             e.otherDeductionsPaisa > 0 ? t.salaryAccount('PAYROLL_DEDUCTIONS') : '',
           otherDeductionsPaisa: e.otherDeductionsPaisa,
@@ -794,7 +846,9 @@ export class AccountsPostingService {
         };
       }
       case 'PAYOUT': {
-        const fundId = await t.salaryFund(e.fundId, true);
+        // Money out of the fund; a void built here (of a payout from before the books' start)
+        // brings it back, and no restriction stops money coming in (PB-71).
+        const fundId = await t.salaryFund(e.fundId, !e.isVoid);
         const owed = t.salaryAccount(
           e.target === 'PAYSLIP' ? 'PAYROLL_PAYABLE' : 'PAYROLL_ADVANCES',
         );
@@ -814,8 +868,9 @@ export class AccountsPostingService {
         };
       }
       case 'REPAYMENT': {
-        // Money coming back: no fund's restriction stops it.
-        const fundId = await t.salaryFund(e.fundId, false);
+        // Money coming back: no fund's restriction stops it. A void built here (of a repayment
+        // from before the books' start) takes it out again, as an advance does (PB-71).
+        const fundId = await t.salaryFund(e.fundId, e.isVoid);
         return {
           ...base,
           type: 'RECEIPT',

@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma, TenantTx } from '@jantrik/db';
 import {
   DEFAULT_METHOD_ACCOUNT,
+  DEFAULT_PAYROLL_ACCOUNTS,
   DEFAULT_POSTING_ACCOUNTS,
   PAYROLL_MAP_KINDS,
   PAYROLL_POSTING_ACCOUNTS,
@@ -21,6 +22,7 @@ import { DonationMoneyEvents } from '../donations/donation-money-events.js';
 import { FeeMoneyEvents } from '../fees/fee-money-events.js';
 import { PayrollMoneyEvents } from '../payroll/payroll-money-events.js';
 import { Db } from '../tenancy/db.service.js';
+import { AccountsService } from './accounts.service.js';
 
 type MapInput = z.output<typeof postingMapSchema>;
 type MapRow = Prisma.AccountsPostingMapGetPayload<object>;
@@ -106,6 +108,7 @@ export class AccountsPostingMaps {
     private readonly fees: FeeMoneyEvents,
     private readonly donations: DonationMoneyEvents,
     private readonly payroll: PayrollMoneyEvents,
+    private readonly books: AccountsService,
   ) {}
 
   private async defaults() {
@@ -144,6 +147,9 @@ export class AccountsPostingMaps {
       rows.filter((r) => r.kind === 'PAYROLL_COMPONENT').map((r) => [r.componentId, r]),
     );
     const payrollRows = new Map(rows.map((r) => [r.kind, r]));
+    const donationFunds = new Set(
+      rows.filter((r) => r.kind === 'DONATION_FUND').map((r) => r.fundId!),
+    );
     return {
       method: (m) => methods.get(m)?.accountId ?? d.account(DEFAULT_METHOD_ACCOUNT[m]),
       feeHead: (id) => {
@@ -181,10 +187,17 @@ export class AccountsPostingMaps {
         if (!fundId) return d.general;
         const f = await this.db.tx.accountFund.findUnique({ where: { id: fundId } });
         if (!f) throw new PostingHeld('MAPPING', 'Fund not found');
-        if (paying && f.restricted && !f.paysSalaries) {
+        if (paying && !f.paysSalaries && f.restricted) {
           throw new PostingHeld(
             'RESTRICTED',
             'A restricted fund pays salaries only when it says so (accounts setup)',
+          );
+        }
+        // A fund holding a donation fund's money is as a restricted one (review round 1 of #84).
+        if (paying && !f.paysSalaries && donationFunds.has(f.id)) {
+          throw new PostingHeld(
+            'RESTRICTED',
+            'A donation fund’s fund pays salaries only when it says so (accounts setup)',
           );
         }
         return f.id;
@@ -421,6 +434,48 @@ export class AccountsPostingMaps {
     const f = await this.db.tx.accountFund.findUnique({ where: { id } });
     if (!f || !f.isActive) throw apiError(422, 'MAP_FUND', 'Choose an open fund');
     return f;
+  }
+
+  /**
+   * `POST /accounts/postings/maps/payroll-account` (OWNER/ADMIN; review round 1 of #84): payroll's
+   * payable or deductions account for books started before 4c, in one request: the open account
+   * of the default's code when the books have one (picked), else the default chart's account made
+   * (the chart's own add, with its code, names and group); then mapped. An account of that code
+   * that is closed: 409 `CODE_TAKEN` (reopen it in the chart, or pick another); one of another
+   * kind: 422 `MAP_ACCOUNT`.
+   */
+  async createPayrollAccount(
+    kind: 'PAYROLL_PAYABLE' | 'PAYROLL_DEDUCTIONS',
+  ): Promise<PostingMapsView> {
+    const d =
+      DEFAULT_PAYROLL_ACCOUNTS[
+        kind === 'PAYROLL_PAYABLE' ? 'SALARIES_PAYABLE' : 'SALARY_DEDUCTIONS'
+      ];
+    const tx = this.db.tx;
+    const there = await tx.account.findFirst({ where: { code: d.code } });
+    if (there && !there.isActive) {
+      throw apiError(
+        409,
+        'CODE_TAKEN',
+        `Account ${d.code} is closed: reopen it in the chart, or pick another`,
+      );
+    }
+    let accountId = there?.id;
+    if (!accountId) {
+      const group = await tx.accountGroup.findFirst({
+        where: { systemKey: d.group, kind: d.kind },
+        select: { id: true },
+      });
+      const setup = await this.books.createAccount({
+        code: d.code,
+        nameBn: d.nameBn,
+        nameEn: d.nameEn,
+        kind: d.kind,
+        groupId: group?.id ?? null,
+      });
+      accountId = setup.accounts.find((a) => a.code === d.code)!.id;
+    }
+    return this.put({ kind, accountId });
   }
 
   /**

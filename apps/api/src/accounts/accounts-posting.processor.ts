@@ -6,7 +6,7 @@ import { RequestContext } from '../common/request-context.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 import { TenantJobRunner, isInstituteClosed } from '../tenancy/tenant-job-runner.service.js';
 import { AccountsPostingService, type PostingRunOptions } from './accounts-posting.service.js';
-import { PAYROLL_MONEY_ENTITIES } from '../payroll/payroll-money-events.js';
+import { isPayrollMoneyWrite } from '../payroll/payroll-money-events.js';
 
 export const ACCOUNTS_POSTING_QUEUE = 'accounts-posting';
 export const POSTING_SYNC_JOB = 'sync';
@@ -14,16 +14,10 @@ export const POSTING_HELD_JOB = 'held';
 export const POSTING_NIGHTLY_JOB = 'accounts-posting-nightly';
 
 /**
- * The audit entities of the fees', the donations' and payroll's money (their own writes name
- * them; payroll's are payroll's own list, 4c).
+ * The audit entities of the fees' and the donations' money (their own writes name them); payroll's
+ * money writes are payroll's own to say (4c; only those, review round 1 of #84).
  */
-const MONEY_ENTITIES = new Set([
-  'fee_payment',
-  'donation',
-  'fund_disbursement',
-  'fund_transfer',
-  ...PAYROLL_MONEY_ENTITIES,
-]);
+const MONEY_ENTITIES = new Set(['fee_payment', 'donation', 'fund_disbursement', 'fund_transfer']);
 /**
  * The audit entities of a hand-made change to the books that may let a held event post: a
  * voucher or its void (the opening and fund transfers too), the settings (the lock date), a map,
@@ -84,11 +78,12 @@ export class AccountsPostingProcessor extends WorkerHost implements OnModuleInit
 
   async onModuleInit(): Promise<void> {
     this.audit.observe((entry, tenantId) => {
-      const job = MONEY_ENTITIES.has(entry.entity)
-        ? POSTING_SYNC_JOB
-        : HAND_ENTITIES.has(entry.entity) && this.context.principal?.userId
-          ? POSTING_HELD_JOB
-          : null;
+      const job =
+        MONEY_ENTITIES.has(entry.entity) || isPayrollMoneyWrite(entry)
+          ? POSTING_SYNC_JOB
+          : HAND_ENTITIES.has(entry.entity) && this.context.principal?.userId
+            ? POSTING_HELD_JOB
+            : null;
       if (!job) return;
       // Pushed to the transaction's after-commit list now; dropped if it rolls back. The callback
       // starts the queueing and returns at once (review round 2 of #80: the write's answer never

@@ -917,17 +917,23 @@ export class PayrollRunsService {
   }
 
   /**
-   * 4c: the fund in the books that pays a draft payslip: one that may pay salaries (open;
-   * unrestricted, or restricted with "pays salaries" on), or null for the person's own. Audited;
-   * flagged on the approval screen (FUND_CHOSEN); frozen once issued (the database).
+   * 4c: the fund in the books that pays a draft payslip: one that may pay salaries (open; "pays
+   * salaries" on, or unrestricted and holding no donation fund's money), or null (or the person's
+   * own fund) for the person's own. Audited; flagged on the approval screen (FUND_CHOSEN); frozen
+   * once issued (the database).
    */
   async setFund(payslipId: string, fundId: string | null): Promise<PayrollRunView> {
     const { run, payslip, employee } = await this.draftPayslip(payslipId);
     await this.access.refuseOwn(employee.userId);
     if (fundId) await this.funds.requireSalaryFund(fundId);
-    const data = fundId
-      ? { fundId, fundChosen: true }
-      : { fundId: employee.payingFundId, fundChosen: false };
+    // The person's own fund chosen is "the person's own" (review round 1 of #84): never flagged.
+    const own =
+      fundId === null ||
+      fundId === employee.payingFundId ||
+      (employee.payingFundId === null && (await this.funds.isGeneral(fundId)));
+    const data = own
+      ? { fundId: employee.payingFundId, fundChosen: false }
+      : { fundId, fundChosen: true };
     await this.db.tx.payrollPayslip.update({ where: { id: payslipId }, data });
     await this.audit.record({
       entity: 'payroll_payslip',

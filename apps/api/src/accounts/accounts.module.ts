@@ -31,6 +31,7 @@ import {
   incomeExpenseQuerySchema,
   ledgerQuerySchema,
   openingBalancesSchema,
+  payrollAccountSchema,
   postingMapSchema,
   startBooksSchema,
   trialBalanceQuerySchema,
@@ -47,6 +48,7 @@ import {
   type FundsReport,
   type IncomeExpenseReport,
   type LedgerReport,
+  type OpeningAdvancesView,
   type PostingMapsView,
   type PostingRunView,
   type PostingStatusView,
@@ -84,6 +86,7 @@ class DayBookQueryDto extends zodDto(dayBookQuerySchema) {}
 class TrialBalanceQueryDto extends zodDto(trialBalanceQuerySchema) {}
 class IncomeExpenseQueryDto extends zodDto(incomeExpenseQuerySchema) {}
 class FundsReportQueryDto extends zodDto(fundsReportQuerySchema) {}
+class PayrollAccountDto extends zodDto(payrollAccountSchema) {}
 type PostingMapBody = z.output<typeof postingMapSchema>;
 
 /** A posting map's body: a union by kind, so a pipe of its own (zodDto takes an object schema). */
@@ -283,6 +286,7 @@ export class AccountsAdminController {
   constructor(
     private readonly books: AccountsService,
     private readonly maps: AccountsPostingMaps,
+    private readonly posting: AccountsPostingService,
   ) {}
 
   @Post('setup/start')
@@ -338,6 +342,18 @@ export class AccountsAdminController {
   @Put('postings/maps')
   putPostingMap(@Body(postingMapBody) dto: PostingMapBody): Promise<PostingMapsView> {
     return this.maps.put(dto);
+  }
+
+  /** Payroll's payable or deductions account made (or picked) and mapped (review round 1 of #84). */
+  @Post('postings/maps/payroll-account')
+  payrollAccount(@Body() dto: PayrollAccountDto): Promise<PostingMapsView> {
+    return this.maps.createPayrollAccount(dto.kind);
+  }
+
+  /** What was outstanding at the books' start on payroll's opening advances, per fund (PB-69). */
+  @Get('postings/opening-advances')
+  openingAdvances(): Promise<OpeningAdvancesView> {
+    return this.posting.openingAdvances();
   }
 
   @Put('opening')
