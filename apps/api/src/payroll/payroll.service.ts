@@ -142,6 +142,12 @@ export class PayrollService {
       canApprove: await this.access.mayApprove(settings),
       canVoid: await this.access.isOwner(),
       canSetApprovers: await this.access.isOwner(),
+      // 4b: after the first approved monthly run an opening balance is the owner's alone.
+      openingOwnerOnly:
+        (await this.db.tx.payrollRun.findFirst({
+          where: { kind: 'MONTHLY', status: 'APPROVED' },
+          select: { id: true },
+        })) !== null,
     };
   }
 

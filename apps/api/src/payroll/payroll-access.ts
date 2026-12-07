@@ -68,8 +68,13 @@ export class PayrollAccess {
   }
 
   async today(): Promise<IsoDate> {
+    return this.dayOf(this.clock.now());
+  }
+
+  /** The institute's day at a moment (its timezone). */
+  async dayOf(at: Date): Promise<IsoDate> {
     const t = await this.db.tx.tenant.findFirstOrThrow({ select: { timezone: true } });
-    return todayAt(t.timezone, this.clock.now());
+    return todayAt(t.timezone, at);
   }
 
   now(): Date {

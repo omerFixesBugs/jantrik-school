@@ -20,10 +20,18 @@ import {
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
+import { DonationTrxIds } from '../donations/donation-trx-ids.js';
+import { FeeTrxIds } from '../fees/fee-trx-ids.js';
 import { staffNames } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { PayrollAccess } from './payroll-access.js';
-import { PayrollPayoutsService } from './payroll-payouts.service.js';
+import {
+  idempotencyMismatch,
+  lockRequest,
+  PayrollPayoutsService,
+  trxIdRace,
+  trxIdUsed,
+} from './payroll-payouts.service.js';
 
 type AdvanceRow = Prisma.PayrollAdvanceGetPayload<{
   include: { employee: { select: { userId: true; employeeCode: true } } };
@@ -73,6 +81,8 @@ export class PayrollAdvancesService {
     private readonly audit: AuditService,
     private readonly access: PayrollAccess,
     private readonly payouts: PayrollPayoutsService,
+    private readonly fees: FeeTrxIds,
+    private readonly donations: DonationTrxIds,
   ) {}
 
   private async lock(id: string): Promise<AdvanceRow> {
@@ -208,34 +218,64 @@ export class PayrollAdvancesService {
   /**
    * Give an advance or a loan (OWNER, ADMIN; never to oneself: PY-5): numbered from the ADVANCE
    * counter, with its payout in the same transaction (an opening balance has none). A retry with
-   * the same `clientRequestId` returns the advance given.
+   * the same `clientRequestId`, opening balance or not, returns the advance given when every field
+   * and the person match (MD-29), and waits for a first one still in flight (review round 1 of
+   * #82). An opening balance is the owner's or an admin's until the institute's first approved
+   * monthly run, the owner's alone after it; nobody with a leaving date is given one.
    */
   async give(input: z.output<typeof advanceSchema>): Promise<PayrollAdvanceDetail> {
-    if (!input.opening) {
-      const previous = await this.db.tx.payrollPayout.findFirst({
-        where: { clientRequestId: input.clientRequestId },
-        include: { advance: true },
-      });
-      if (previous) {
-        if (
-          !previous.advance ||
-          previous.advance.employeeId !== input.employeeId ||
-          previous.advance.amountPaisa !== input.amountPaisa
-        ) {
-          throw apiError(
-            422,
-            'IDEMPOTENCY_MISMATCH',
-            'This request id was used for another payout',
-          );
-        }
-        return this.detail(previous.advance.id, true);
-      }
+    await lockRequest(this.db, input.clientRequestId);
+    const previous = await this.db.tx.payrollAdvance.findFirst({
+      where: { clientRequestId: input.clientRequestId },
+      include: { payouts: { where: { clientRequestId: input.clientRequestId } } },
+    });
+    if (previous) {
+      const payout = previous.payouts[0] ?? null;
+      const same =
+        previous.employeeId === input.employeeId &&
+        previous.kind === input.kind &&
+        previous.amountPaisa === input.amountPaisa &&
+        previous.instalmentPaisa === input.instalmentPaisa &&
+        monthOf(dateFromDb(previous.firstPeriod)) === input.firstMonth &&
+        dateFromDb(previous.givenOn) === input.givenOn &&
+        previous.opening === input.opening &&
+        previous.openingRecoveredPaisa === input.openingRecoveredPaisa &&
+        previous.reason === input.reason &&
+        previous.createdById === this.access.me() &&
+        (input.opening
+          ? payout === null
+          : payout !== null &&
+            payout.method === input.method &&
+            payout.reference === input.reference);
+      if (!same) throw idempotencyMismatch('advance');
+      return this.detail(previous.id, true);
     }
+    const usedByPayout = await this.db.tx.payrollPayout.findFirst({
+      where: { clientRequestId: input.clientRequestId },
+      select: { id: true },
+    });
+    if (usedByPayout) throw idempotencyMismatch('advance');
     const employee = await this.db.tx.payrollEmployee.findFirst({
       where: { id: input.employeeId },
     });
     if (!employee) throw new NotFoundException('Employee not found');
     await this.access.refuseOwn(employee.userId);
+    if (employee.leftOn !== null) {
+      throw apiError(409, 'EMPLOYEE_LEFT', 'This person has a leaving date; nothing is given');
+    }
+    if (input.opening && !(await this.access.isOwner())) {
+      const live = await this.db.tx.payrollRun.findFirst({
+        where: { kind: 'MONTHLY', status: 'APPROVED' },
+        select: { id: true },
+      });
+      if (live) {
+        throw apiError(
+          403,
+          'OPENING_OWNER_ONLY',
+          'After the first approved monthly run, only the owner records an opening balance',
+        );
+      }
+    }
     const today = await this.access.today();
     if (input.givenOn > today)
       throw apiError(422, 'PAID_ON_FUTURE', 'An advance is given today or earlier');
@@ -269,6 +309,7 @@ export class PayrollAdvancesService {
         opening: input.opening,
         openingRecoveredPaisa: input.openingRecoveredPaisa,
         reason: input.reason,
+        clientRequestId: input.clientRequestId,
         createdById: this.access.me(),
       },
     });
@@ -303,21 +344,31 @@ export class PayrollAdvancesService {
     return this.detail(a.id);
   }
 
-  /** A cash, bank or wallet repayment (ACCOUNTANT too), never above what is left. */
+  /**
+   * A cash, bank or wallet repayment (ACCOUNTANT too), never above what is left. A retry (every
+   * field and the same person) returns the repayment recorded. A bKash or Nagad TrxID is one
+   * transfer: refused when a live repayment or payout has it, or the fees or donations module
+   * counts it (their services, under the fees module's per-TrxID lock: MD-26; review round 1 of
+   * #82).
+   */
   async repay(
     advanceId: string,
     input: z.output<typeof repaymentSchema>,
   ): Promise<PayrollRepaymentView> {
+    await lockRequest(this.db, input.clientRequestId);
     const previous = await this.db.tx.payrollAdvanceRepayment.findFirst({
       where: { clientRequestId: input.clientRequestId },
     });
     if (previous) {
-      if (previous.advanceId !== advanceId || previous.amountPaisa !== input.amountPaisa) {
-        throw apiError(
-          422,
-          'IDEMPOTENCY_MISMATCH',
-          'This request id was used for another repayment',
-        );
+      if (
+        previous.advanceId !== advanceId ||
+        previous.amountPaisa !== input.amountPaisa ||
+        previous.method !== input.method ||
+        previous.reference !== input.reference ||
+        dateFromDb(previous.paidOn) !== input.paidOn ||
+        previous.recordedById !== this.access.me()
+      ) {
+        throw idempotencyMismatch('repayment');
       }
       const names = await staffNames(this.db.tx, [previous.recordedById]);
       return repaymentView(previous, names, true);
@@ -326,25 +377,41 @@ export class PayrollAdvancesService {
     await this.access.refuseOwn(a.employee.userId);
     if (a.status !== 'ACTIVE') throw notActive();
     await this.payouts.checkDay(input.paidOn);
+    if ((input.method === 'BKASH' || input.method === 'NAGAD') && input.reference !== null) {
+      await this.fees.lock(input.method, input.reference);
+      await this.payouts.checkTrxId(input.method, input.reference);
+      if (
+        (await this.fees.inUse(input.method, input.reference)) ||
+        (await this.donations.inUse(input.method, input.reference))
+      ) {
+        throw trxIdUsed();
+      }
+    }
     const left = a.amountPaisa - this.recoveredOf(a, (await this.sums([a.id])).get(a.id)!);
     if (input.amountPaisa > left) {
       throw apiError(422, 'REPAYMENT_TOO_MUCH', 'More than is left on this advance', {
         leftPaisa: left,
       });
     }
-    const r = await this.db.tx.payrollAdvanceRepayment.create({
-      data: {
-        tenantId: a.tenantId,
-        advanceId: a.id,
-        employeeId: a.employeeId,
-        amountPaisa: input.amountPaisa,
-        method: input.method,
-        reference: input.reference,
-        paidOn: dateToDb(input.paidOn),
-        clientRequestId: input.clientRequestId,
-        recordedById: this.access.me(),
-      },
-    });
+    let r: RepaymentRow;
+    try {
+      r = await this.db.tx.payrollAdvanceRepayment.create({
+        data: {
+          tenantId: a.tenantId,
+          advanceId: a.id,
+          employeeId: a.employeeId,
+          amountPaisa: input.amountPaisa,
+          method: input.method,
+          reference: input.reference,
+          paidOn: dateToDb(input.paidOn),
+          clientRequestId: input.clientRequestId,
+          recordedById: this.access.me(),
+        },
+      });
+    } catch (error) {
+      if (trxIdRace(error)) throw trxIdUsed();
+      throw error;
+    }
     await this.audit.record({
       entity: 'payroll_advance_repayment',
       entityId: r.id,
