@@ -3,7 +3,7 @@
 Branch `feature/board-registration`. **Tier B:** five new tenant tables with the full checklist,
 new routes and screens gated by the existing module EXAMS, new print pages. No grant, policy,
 definer function or request context on an existing table changes; no new module, no money (the
-board's fees are information only, below), no auth. Decisions BR-1 to BR-n in
+board's fees are information only, below), no auth. Decisions BR-1 to BR-19 in
 [decisions-pending.md](../decisions-pending.md) → "Build program item 7: board registration",
 decided alone (7 Dec 2026), for the owner to confirm.
 
@@ -159,8 +159,8 @@ not exist yet has no row to lock.)
 
 - **`/exams/boards`**: the boards as cards (logo, names in three scripts, address, Ilhaq number),
   each with its marhalas (names, the usual class) and exam years (the year, candidates, a link);
-  dialogs to add and edit a board (logo upload with the existing `ImageUpload` field), a marhala
-  and a year (the proposed year filled in). Empty state: one sentence and the button.
+  dialogs to add and edit a board (the logo in the edit dialog, once the board exists, with the
+  existing image chooser), a marhala and a year (the proposed year filled in). Empty state: one sentence and the button.
 - **`/exams/boards/years/[id]`**: the year's marhalas: markaz, fees, candidates, the list's total
   and state, and the year's total; each opens its list.
 - **`/exams/boards/years/[id]/[marhalaId]`**: the list. The markaz and fees card ("information
@@ -174,8 +174,8 @@ not exist yet has no row to lock.)
   note "(verify against a real Befaq form)" in the UI's words (not printed).
 - **`/exams/boards/print`**: the forms (one A4 portrait page each) or the list (A4 landscape),
   the receipt's isolation and named pages like the Hifz prints; Print waits for the fonts
-  (`document.fonts.ready`) so Arabic is shaped by Noto Naskh Arabic, in its own `lang="ar"
-dir="rtl"` elements.
+  (`document.fonts.ready`) so Arabic is shaped by Noto Naskh Arabic, in its own
+  `lang="ar" dir="rtl"` elements.
 
 Bangla digits for serials, counts, dates, years and fees in bn; ASCII for the Ilhaq, markaz code
 and registration numbers. Light theme first, good at 390 px (rows, not wide tables).
