@@ -71,9 +71,10 @@ board_id, id)`, `marhala_id` → `exam_board_marhalas (tenant_id, board_id, id)`
    the marhala are of one board), `markaz_name_bn` (1–120 or NULL), `markaz_name_ar` (the rule or
    NULL), `markaz_code` (ASCII as the Ilhaq number, or NULL), `registration_fee_paisa` and
    `exam_fee_paisa` (integers 0–10,00,00,000 paisa, default 0), `finalized_at`, `finalized_by_id`
-   → users (`ON DELETE SET NULL`; CHECK: both or neither). `UNIQUE (tenant_id, exam_year_id,
+   → users (`ON DELETE SET NULL`; CHECK: no finalizer on a draft). `UNIQUE (tenant_id, exam_year_id,
 marhala_id)`, `UNIQUE (tenant_id, exam_year_id, id)` (the candidates' key). Created on the
-   first markaz/fee save or the first registration (`ON CONFLICT DO NOTHING`), never backfilled.
+   first markaz/fee save or the first registration (under the year's lock, below), never
+   backfilled.
    Grants `SELECT, INSERT, DELETE`, `UPDATE (markaz_name_bn, markaz_name_ar, markaz_code,
 registration_fee_paisa, exam_fee_paisa, finalized_at, finalized_by_id, updated_at)`. DELETE
    only with its exam year (no candidates).
@@ -144,10 +145,15 @@ as QS-12; BR-13).
 | `DELETE /exam-boards/candidates/:id`                                             | draft only (409 `LIST_FINAL`); the serials after it close up                                              |
 
 Every write is audited (old and new values; the order as the serials before and after). Another
-institute's board, year, marhala, list, candidate or student is 404. Every list write locks the
-list row `FOR UPDATE` first (created with `ON CONFLICT DO NOTHING`), so two registrations, a
-reorder and a removal take turns; serials are computed after the lock (max + 1), and the
-deferrable unique key backs it.
+institute's board, year, marhala, list, candidate or student is 404. Every list write (and a
+candidate's edit) first locks its **exam year's row** (`SELECT … FOR NO KEY UPDATE`: the foreign
+keys' KEY SHARE locks still pass), so two registrations, a reorder, a removal and the list's
+creation take turns in one exam year; the list row is then read or created under that lock (no
+`ON CONFLICT`), serials are computed after it (max + 1), and the deferrable unique key backs it.
+One lock per year rather than per list also serializes "one registration per student and year"
+across the year's marhalas with a clean 409. Deleting a year locks it `FOR UPDATE`. (Built this
+way instead of the first draft's list-row lock with `ON CONFLICT DO NOTHING`: a list that does
+not exist yet has no row to lock.)
 
 ## Screens (v3 kit; Exams → a third tab "বোর্ড নিবন্ধন" for OWNER/ADMIN)
 
@@ -193,16 +199,18 @@ and registration numbers. Light theme first, good at 390 px (rows, not wide tabl
   logo upload.
 - **Web unit**: the list's pure helpers (selection, the print URL, sorting by class and roll).
 - **Playwright** (`apps/web/e2e/board-registration.spec.ts`, CI only): the demo madrasa's owner
-  adds a board with the Ilhaq number, a marhala and a year with a markaz and fees, registers a
-  class's candidates, gives Arabic names, prints the forms for a serial range and the list with
-  the fee total (bn at 390 px and 1366 px).
+  gives the seeded Befaq the Ilhaq number, adds a marhala and the 1448 exam year, sets a list's
+  markaz and fees, registers হেদায়াতুন্নাহু's two students, gives Arabic names, prints the forms
+  for a serial range (A4 portrait) and the list with the fee total (A4 landscape); bn at 390 px,
+  then the list and its print at 1366 px. A retry first undoes the earlier attempt through the
+  API.
 
 ## Demo data
 
-The demo madrasa (`nur-madrasa`) gets Befaq (names in three scripts, an address, an Ilhaq number),
-its usual marhalas linked to the jamaats, and the 1448 exam year with a markaz and fees (no
-candidates: the Playwright spec registers its own on a board it creates). Seed changes only in
-`packages/db/src/seed`.
+The demo madrasa (`nur-madrasa`) gets Befaq (names in three scripts, an address) and its six
+usual marhalas linked to the jamaats (`packages/db/src/seed/demo-boards.ts`). No Ilhaq number, exam
+year, list or candidate: the office adds them, and the Playwright spec does exactly that on this
+board (a seeded year would leave the spec nothing to set up). docs/demo-accounts.md says so.
 
 ## Not here
 

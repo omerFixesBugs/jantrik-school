@@ -4616,3 +4616,9 @@ alone (7 Dec 2026), for the owner to confirm**.
 - **BR-18. Tier B:** five new tenant tables with the full checklist; foreign keys to existing
   tables only (no grant, policy, column or function on them changes); EXAMS gating; no money, auth
   or new module.
+- **BR-19. The demo and the tab's words:** the demo madrasa gets Befaq with its address and the
+  six marhalas of BR-3, and no Ilhaq number, exam year or candidate (the office adds them; the
+  Playwright spec does so on that board, and a seeded year would leave it nothing to set up). The
+  screens and prints say "প্রতিষ্ঠান / Institute" where the madrasa is named (the form's line for
+  the institute's name, the Ilhaq hint): any institute with EXAMS sees the tab (BR-1), and the code
+  names no institute type.
