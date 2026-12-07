@@ -719,6 +719,9 @@ model User {
   hifzSettingsUpdated         HifzSettings[]          @relation("HifzSettingsUpdatedBy")
   // Build program item 7 (docs/plans/board-registration.md).
   boardListsFinalized         BoardRegistrationList[] @relation("BoardListFinalizedBy")
+  // Build program item 9 (docs/plans/class-routine.md).
+  routineVersionsCreated      RoutineVersion[]        @relation("RoutineVersionCreatedBy")
+  routineEntriesTaught        RoutineEntry[]          @relation("RoutineEntryTeacher")
 
   // Madrasa pack 2a (docs/donations.md).
   donationFundsCreated      DonationFund[]     @relation("DonationFundCreatedBy")
@@ -731,18 +734,23 @@ model User {
   fundTransfersVoided       FundTransfer[]     @relation("FundTransferVoidedBy")
 
   // Madrasa pack 2b (docs/boarding.md).
-  boardingRoomsCreated      BoardingRoom[]      @relation("BoardingRoomCreatedBy")
-  boardingAllotmentsCreated BoardingAllotment[] @relation("BoardingAllotmentCreatedBy")
-  boardingAllotmentsEnded   BoardingAllotment[] @relation("BoardingAllotmentEndedBy")
-  mealPlansCreated          MealPlan[]          @relation("MealPlanCreatedBy")
-  mealPlanMembersCreated    MealPlanMember[]    @relation("MealPlanMemberCreatedBy")
-  mealPlanMembersEnded      MealPlanMember[]    @relation("MealPlanMemberEndedBy")
-  mealAbsencesCreated       MealAbsence[]       @relation("MealAbsenceCreatedBy")
+  boardingRoomsCreated      BoardingRoom[]          @relation("BoardingRoomCreatedBy")
+  boardingAllotmentsCreated BoardingAllotment[]     @relation("BoardingAllotmentCreatedBy")
+  boardingAllotmentsEnded   BoardingAllotment[]     @relation("BoardingAllotmentEndedBy")
+  mealPlansCreated          MealPlan[]              @relation("MealPlanCreatedBy")
+  mealPlanMembersCreated    MealPlanMember[]        @relation("MealPlanMemberCreatedBy")
+  mealPlanMembersEnded      MealPlanMember[]        @relation("MealPlanMemberEndedBy")
+  mealAbsencesCreated       MealAbsence[]           @relation("MealAbsenceCreatedBy")
   // Build program item 8 (docs/boarding.md → The bazar ledger).
-  bazarEntriesBought        BazarEntry[]        @relation("BazarEntryBuyer")
-  bazarEntriesRecorded      BazarEntry[]        @relation("BazarEntryRecordedBy")
-  bazarEntriesVoided        BazarEntry[]        @relation("BazarEntryVoidedBy")
-  bazarPhotosAdded          BazarEntryPhoto[]   @relation("BazarEntryPhotoAddedBy")
+  bazarEntriesBought        BazarEntry[]            @relation("BazarEntryBuyer")
+  bazarEntriesRecorded      BazarEntry[]            @relation("BazarEntryRecordedBy")
+  bazarEntriesVoided        BazarEntry[]            @relation("BazarEntryVoidedBy")
+  bazarPhotosAdded          BazarEntryPhoto[]       @relation("BazarEntryPhotoAddedBy")
+  // Build program item 10a (docs/staff-leave.md).
+  staffLeavesApplied        StaffLeaveApplication[] @relation("StaffLeaveAppliedBy")
+  staffLeavesDecided        StaffLeaveApplication[] @relation("StaffLeaveDecidedBy")
+  staffLeavesCancelDeclined StaffLeaveApplication[] @relation("StaffLeaveCancelDeclinedBy")
+  staffLeavesClosed         StaffLeaveApplication[] @relation("StaffLeaveClosedBy")
 
   instituteExportsRequested  InstituteExport[] @relation("InstituteExportRequestedBy")
   instituteExportsDownloaded InstituteExport[] @relation("InstituteExportDownloadedBy")
@@ -905,6 +913,11 @@ model Tenant {
   boardExamYears       BoardExamYear[]
   boardLists           BoardRegistrationList[]
   boardCandidates      BoardCandidate[]
+  // Build program item 9 (docs/plans/class-routine.md).
+  classRooms           ClassRoom[]
+  routineVersions      RoutineVersion[]
+  routinePeriods       RoutinePeriod[]
+  routineEntries       RoutineEntry[]
 
   // Madrasa pack 2a (docs/donations.md).
   donationFunds           DonationFund[]
@@ -915,14 +928,17 @@ model Tenant {
   fundTransfers           FundTransfer[]
 
   // Madrasa pack 2b (docs/boarding.md).
-  boardingRooms      BoardingRoom[]
-  boardingAllotments BoardingAllotment[]
-  mealPlans          MealPlan[]
-  mealPlanMembers    MealPlanMember[]
-  mealAbsences       MealAbsence[]
+  boardingRooms          BoardingRoom[]
+  boardingAllotments     BoardingAllotment[]
+  mealPlans              MealPlan[]
+  mealPlanMembers        MealPlanMember[]
+  mealAbsences           MealAbsence[]
   // Build program item 8 (docs/boarding.md → The bazar ledger).
-  bazarEntries       BazarEntry[]
-  bazarEntryPhotos   BazarEntryPhoto[]
+  bazarEntries           BazarEntry[]
+  bazarEntryPhotos       BazarEntryPhoto[]
+  // Build program item 10a (docs/staff-leave.md).
+  staffLeaveTypes        StaffLeaveType[]
+  staffLeaveApplications StaffLeaveApplication[]
 
   instituteExports  InstituteExport[]
   exits             TenantExit[]
@@ -1006,6 +1022,7 @@ model AcademicYear {
   admissionCycles   AdmissionCycle[]
   promotionRunsFrom PromotionRun[]   @relation("PromotionRunFromYear")
   promotionRunsTo   PromotionRun[]   @relation("PromotionRunToYear")
+  routineVersions   RoutineVersion[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1027,8 +1044,9 @@ model Shift {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  sections Section[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sections       Section[]
+  routinePeriods RoutinePeriod[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, nameEn])
@@ -1228,6 +1246,7 @@ model Subject {
   examSubjects       ExamSubject[]
   books              SubjectBook[]
   lessonEvaluations  LessonEvaluation[]
+  routineEntries     RoutineEntry[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a section's class.
@@ -1274,6 +1293,7 @@ model Section {
   hifzTilawatRecords   HifzTilawatRecord[]
   hifzShabinaWeeks     HifzShabinaWeek[]
   lessonEvaluations    LessonEvaluation[]
+  routineEntries       RoutineEntry[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -1590,8 +1610,9 @@ model StaffProfile {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-  devicePeople   DevicePerson[]
-  attendanceDays StaffAttendanceDay[]
+  devicePeople      DevicePerson[]
+  attendanceDays    StaffAttendanceDay[]
+  leaveApplications StaffLeaveApplication[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -6210,4 +6231,215 @@ model BoardCandidate {
   @@unique([tenantId, examYearId, registrationNo], map: "board_candidates_one_registration_no", where: raw("registration_no IS NOT NULL"))
   @@index([tenantId, studentId, createdAt])
   @@map("board_candidates")
+}
+
+// ───────────────────────────── The class routine (build program item 9) ─────────────────────────────
+// docs/plans/class-routine.md (RT-1 to RT-15). Module CORE. A version is the institute's timetable
+// from a date; its bell (periods) and its cells belong to it.
+
+enum RoutinePeriodKind {
+  CLASS
+  BREAK
+
+  @@map("routine_period_kind")
+}
+
+/// A classroom for the routine (RT-7): not the exam seating plan (`exam_rooms`), not a boarding
+/// room. Deactivated instead of deleted once a cell uses it (the key refuses the delete).
+model ClassRoom {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  capacity  Int?
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries RoutineEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("class_rooms")
+}
+
+/// The institute's routine for an academic year from `valid_from` until the day before the next
+/// version's date, or the year's end (RT-2). Its date never changes.
+model RoutineVersion {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  validFrom      DateTime @map("valid_from") @db.Date
+  note           String?
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicYear AcademicYear    @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy    User?           @relation("RoutineVersionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  periods      RoutinePeriod[]
+  entries      RoutineEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, academicYearId, validFrom])
+  @@map("routine_versions")
+}
+
+/// A period of a version's bell (RT-3): wall-clock times in the institute's zone, CLASS or BREAK,
+/// for one shift's sections or (no shift) every section. No two periods of a version overlap (the
+/// constraint trigger `routine_periods_no_overlap`), so one time is one period institute-wide.
+model RoutinePeriod {
+  id        String            @id @default(uuid(7)) @db.Uuid
+  tenantId  String            @map("tenant_id") @db.Uuid
+  versionId String            @map("version_id") @db.Uuid
+  kind      RoutinePeriodKind
+  label     String?
+  shiftId   String?           @map("shift_id") @db.Uuid
+  startTime DateTime          @map("start_time") @db.Time(0)
+  endTime   DateTime          @map("end_time") @db.Time(0)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version RoutineVersion @relation(fields: [tenantId, versionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  shift   Shift?         @relation(fields: [tenantId, shiftId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  entries RoutineEntry[]
+
+  @@unique([tenantId, id])
+  /// The cells' key: a cell's period is of the cell's own version.
+  @@unique([tenantId, versionId, id])
+  @@index([tenantId, versionId, startTime])
+  @@index([tenantId, shiftId])
+  @@map("routine_periods")
+}
+
+/// One cell of the routine (RT-5): a section's class period on a working day, with a subject (or
+/// kitab) and/or a note, at most one teacher and one room. The three unique keys are the conflict
+/// checks (RT-8): a section, a teacher and a room each in one place per period and day.
+model RoutineEntry {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  versionId    String   @map("version_id") @db.Uuid
+  periodId     String   @map("period_id") @db.Uuid
+  sectionId    String   @map("section_id") @db.Uuid
+  classLevelId String   @map("class_level_id") @db.Uuid
+  /// ISO weekday: 1 = Monday … 7 = Sunday.
+  weekday      Int      @db.SmallInt
+  subjectId    String?  @map("subject_id") @db.Uuid
+  /// Global users table: the service checks for an ACTIVE staff membership here before writing.
+  teacherId    String?  @map("teacher_id") @db.Uuid
+  roomId       String?  @map("room_id") @db.Uuid
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version RoutineVersion @relation(fields: [tenantId, versionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  period  RoutinePeriod  @relation(fields: [tenantId, versionId, periodId], references: [tenantId, versionId, id], onDelete: Restrict, onUpdate: Restrict)
+  // The section and the subject joined by the class: the subject is of the section's class.
+  section Section        @relation(fields: [tenantId, sectionId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  subject Subject?       @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  teacher User?          @relation("RoutineEntryTeacher", fields: [teacherId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  room    ClassRoom?     @relation(fields: [tenantId, roomId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, periodId, weekday, sectionId], map: "routine_entries_section_slot")
+  @@unique([tenantId, periodId, weekday, teacherId], map: "routine_entries_teacher_slot")
+  @@unique([tenantId, periodId, weekday, roomId], map: "routine_entries_room_slot")
+  @@index([tenantId, versionId, sectionId])
+  @@index([tenantId, sectionId])
+  @@index([tenantId, teacherId])
+  @@index([tenantId, roomId])
+  @@index([tenantId, subjectId])
+  @@map("routine_entries")
+}
+
+// ───────────────────────────── Staff leave (build program item 10a) ─────────────────────────────
+// docs/staff-leave.md, decisions SL-1 to SL-21. Module CORE. Attendance reads approved leaves
+// (never writes staff days for them, SL-12).
+
+enum StaffLeaveStatus {
+  PENDING
+  APPROVED
+  REFUSED
+  CANCELLED
+  WITHDRAWN
+
+  @@map("staff_leave_status")
+}
+
+/// A kind of staff leave and its yearly allowance (SL-3, SL-4): retired, never deleted.
+model StaffLeaveType {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  nameBn     String   @map("name_bn")
+  nameEn     String?  @map("name_en")
+  /// Working days a year (the calendar year, SL-2); NULL: no limit.
+  yearlyDays Int?     @map("yearly_days") @db.SmallInt
+  /// Information for payroll later (SL-16).
+  paid       Boolean  @default(true)
+  sortOrder  Int      @default(0) @map("sort_order") @db.SmallInt
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  applications StaffLeaveApplication[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nameBn])
+  @@map("staff_leave_types")
+}
+
+/// A staff member's leave application and what became of it. The person, type, dates and reason
+/// never change (grants); the status moves only along its paths, once each (trigger).
+model StaffLeaveApplication {
+  id                  String           @id @default(uuid(7)) @db.Uuid
+  tenantId            String           @map("tenant_id") @db.Uuid
+  /// The person on leave: composite to staff_profiles (tenant_id, user_id), this institute's staff.
+  userId              String           @map("user_id") @db.Uuid
+  leaveTypeId         String           @map("leave_type_id") @db.Uuid
+  /// Whole days, from ≤ to, at most 366 days (CHECK).
+  fromDate            DateTime         @map("from_date") @db.Date
+  toDate              DateTime         @map("to_date") @db.Date
+  reason              String
+  /// Who entered it: the person, or an owner or admin for them (a paper application).
+  appliedById         String           @map("applied_by_id") @db.Uuid
+  clientRequestId     String           @map("client_request_id") @db.Uuid
+  status              StaffLeaveStatus @default(PENDING)
+  /// Approved or refused (never by the applicant: CHECK).
+  decidedById         String?          @map("decided_by_id") @db.Uuid
+  decidedAt           DateTime?        @map("decided_at") @db.Timestamptz(3)
+  decisionNote        String?          @map("decision_note")
+  /// The applicant asked to cancel an approved leave (SL-11); a decider may decline it.
+  cancelRequestedAt   DateTime?        @map("cancel_requested_at") @db.Timestamptz(3)
+  cancelRequestReason String?          @map("cancel_request_reason")
+  cancelDeclinedAt    DateTime?        @map("cancel_declined_at") @db.Timestamptz(3)
+  cancelDeclinedById  String?          @map("cancel_declined_by_id") @db.Uuid
+  cancelDeclineNote   String?          @map("cancel_decline_note")
+  /// Cancelled or withdrawn: who, when and why.
+  closedById          String?          @map("closed_by_id") @db.Uuid
+  closedAt            DateTime?        @map("closed_at") @db.Timestamptz(3)
+  closeReason         String?          @map("close_reason")
+  /// When the applicant last opened their leave: decisions after it are new to them (SL-13).
+  decisionSeenAt      DateTime?        @map("decision_seen_at") @db.Timestamptz(3)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  staffProfile     StaffProfile   @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  leaveType        StaffLeaveType @relation(fields: [tenantId, leaveTypeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  appliedBy        User           @relation("StaffLeaveAppliedBy", fields: [appliedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy        User?          @relation("StaffLeaveDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  cancelDeclinedBy User?          @relation("StaffLeaveCancelDeclinedBy", fields: [cancelDeclinedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  closedBy         User?          @relation("StaffLeaveClosedBy", fields: [closedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
+  @@index([tenantId, userId, fromDate])
+  @@index([tenantId, fromDate])
+  @@index([tenantId, status])
+  @@map("staff_leave_applications")
 }

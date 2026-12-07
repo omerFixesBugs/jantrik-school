@@ -31,6 +31,7 @@ import { ExitsModule } from './exits/exits.module.js';
 import { HealthModule } from './health/health.module.js';
 import { HifzModule } from './hifz/hifz.module.js';
 import { LessonEvalModule } from './lesson-eval/lesson-eval.module.js';
+import { RoutineModule } from './routine/routine.module.js';
 import { ExamBoardsModule } from './exam-boards/exam-boards.module.js';
 import { ImportsModule } from './imports/imports.module.js';
 import { InstituteProfileModule } from './institute/institute-profile.module.js';
@@ -44,6 +45,7 @@ import { RedisModule } from './redis/redis.module.js';
 import { SmsModule } from './sms/sms.module.js';
 import { SetupModule } from './setup/setup.module.js';
 import { StaffAttendanceModule } from './staff-attendance/staff-attendance.module.js';
+import { StaffLeaveModule } from './staff-leave/staff-leave.module.js';
 import { StaffModule } from './staff/staff.module.js';
 import { StudentsModule } from './students/students.module.js';
 import { TenancyModule } from './tenancy/tenancy.module.js';
@@ -91,12 +93,14 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     AttendanceModule,
     DevicesModule,
     StaffAttendanceModule,
+    StaffLeaveModule,
     FeesModule,
     PaymentsModule,
     ExamsModule,
     PromotionModule,
     HifzModule,
     LessonEvalModule,
+    RoutineModule,
     ExamBoardsModule,
     DonationsModule,
     AccountsModule,

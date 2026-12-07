@@ -490,6 +490,7 @@ describe('the demo device seed in the database', () => {
           status: r.status,
           lateMinutes: r.lateMinutes,
           earlyMinutes: r.earlyMinutes,
+          source: r.source,
         })),
         officeEndPassedToday: false,
       });

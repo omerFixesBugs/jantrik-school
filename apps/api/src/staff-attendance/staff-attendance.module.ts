@@ -26,6 +26,7 @@ import { AttendanceModule } from '../attendance/attendance.module.js';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { DevicesModule } from '../devices/devices.module.js';
+import { StaffLeaveModule } from '../staff-leave/staff-leave.module.js';
 import { StaffAttendanceMonthService } from './staff-attendance-month.service.js';
 import { StaffAttendanceService } from './staff-attendance.service.js';
 
@@ -91,8 +92,9 @@ export class StaffAttendanceController {
 
 @Module({
   // AttendanceModule: settings, office hours and working days. DevicesModule: the punch lock
-  // (DeviceAttendanceService) and active staff roles (DevicePeopleRoster).
-  imports: [AttendanceModule, DevicesModule],
+  // (DeviceAttendanceService) and active staff roles (DevicePeopleRoster). StaffLeaveModule: the
+  // approved leaves the day and the month show (StaffLeaveCalendar, decision SL-12).
+  imports: [AttendanceModule, DevicesModule, StaffLeaveModule],
   controllers: [StaffAttendanceController],
   providers: [StaffAttendanceService, StaffAttendanceMonthService],
 })

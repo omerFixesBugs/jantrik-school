@@ -36,6 +36,8 @@
     "peekMinutes": "মোট দেরি {late} মিনিট · আগে প্রস্থান {early} মিনিট",
     "peekDays": "লেখা দিনগুলো",
     "peekNone": "এই মাসে কোনো দিন লেখা নেই।",
+    "peekLeave": "এই মাসের ছুটি",
+    "peekLeaveDays": "{dates} · এই মাসে {count} কর্মদিবস",
     "peekTimes": "{in} – {out}"
   }
 }
