@@ -380,6 +380,26 @@ describe('staff leave', () => {
       await apply(s.teacher, s.casual.id, '2026-12-12', '2026-12-14');
     });
 
+    it('two overlapping applications sent at once: one is made, the other is an overlap', async () => {
+      const s = await institute();
+      for (let round = 0; round < 3; round += 1) {
+        const day = (['2026-12-14', '2026-12-15', '2026-12-16'] as const)[round]!;
+        const results = await Promise.all([
+          post(s.teacher, '/staff-leave/applications', body(s.casual.id, day, day)),
+          post(s.teacher, '/staff-leave/applications', body(s.sick.id, day, day)),
+        ]);
+        expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+        expect(results.find((r) => r.status === 409)!.body.code).toBe('OVERLAP');
+      }
+      const all = (await get(s.teacher, '/staff-leave/applications').expect(200))
+        .body as StaffLeaveApplicationView[];
+      expect(all.map((a) => [a.from, a.status]).sort()).toEqual([
+        ['2026-12-14', 'PENDING'],
+        ['2026-12-15', 'PENDING'],
+        ['2026-12-16', 'PENDING'],
+      ]);
+    });
+
     it('on behalf: an admin enters a paper application; a teacher cannot; who may have leave', async () => {
       const s = await institute();
       const paper = await apply(s.admin, s.sick.id, '2026-12-01', '2026-12-02', {
@@ -588,6 +608,28 @@ describe('staff leave', () => {
       expect(logs[2]!.oldValues).toMatchObject({ status: 'APPROVED' });
     });
 
+    it('someone who has since left: a decider still decides what they applied for; nothing new (SL-5)', async () => {
+      const s = await institute();
+      const a = await apply(s.teacher, s.casual.id, '2026-12-01', '2026-12-02');
+      const b = await apply(s.teacher, s.sick.id, '2026-12-14', '2026-12-14');
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.membership.updateMany({
+          where: { userId: s.teacher.userId },
+          data: { status: 'DISABLED' },
+        }),
+      );
+      expect(await act(s.admin, a.id, 'approve')).toMatchObject({ status: 'APPROVED' });
+      expect(await act(s.admin, b.id, 'refuse', { note: 'আর কর্মরত নন' })).toMatchObject({
+        status: 'REFUSED',
+      });
+      const again = await post(
+        s.admin,
+        '/staff-leave/applications',
+        body(s.casual.id, '2026-12-15', '2026-12-15', { userId: s.teacher.userId }),
+      );
+      expect([again.status, again.body.code]).toEqual([422, 'NOT_ELIGIBLE']);
+    });
+
     it('nobody decides their own: an admin’s goes to the owner', async () => {
       const s = await institute();
       const own = await apply(s.admin, s.casual.id, '2026-12-09', '2026-12-09');
@@ -730,6 +772,19 @@ describe('staff leave', () => {
         await get(s.admin, '/staff-leave/applications', { waiting: '1' }).expect(200)
       ).body as StaffLeaveApplicationView[];
       expect(waiting.map((x) => x.id)).toEqual([b.id]);
+      // What waits, for one person: both conditions hold.
+      for (const [who, ids] of [
+        [s.teacher, []],
+        [s.other, [b.id]],
+      ] as const) {
+        const theirsWaiting = (
+          await get(s.admin, '/staff-leave/applications', {
+            waiting: '1',
+            userId: who.userId,
+          }).expect(200)
+        ).body as StaffLeaveApplicationView[];
+        expect(theirsWaiting.map((x) => x.id)).toEqual(ids);
+      }
       const approvedOnes = (
         await get(s.admin, '/staff-leave/applications', { status: 'APPROVED' }).expect(200)
       ).body as StaffLeaveApplicationView[];
@@ -787,6 +842,45 @@ describe('staff leave', () => {
         }),
       ]);
       expect((await summary(s.teacher)).onLeaveToday).toEqual([]);
+    });
+
+    it('a new decision in another year, or on an ended application, is on this year’s page until seen', async () => {
+      const s = await institute();
+      // On 8 December she applies for 5 January; the admin refuses it.
+      const next = await apply(s.teacher, s.casual.id, '2027-01-05', '2027-01-05');
+      await act(s.admin, next.id, 'refuse', { note: 'জানুয়ারিতে পরীক্ষা' });
+      expect((await summary(s.teacher)).unseen).toBe(1);
+      const page = await mine(s.teacher);
+      expect(page.year).toBe(2026);
+      expect(page.applications.find((a) => a.id === next.id)).toMatchObject({
+        status: 'REFUSED',
+        unseen: true,
+      });
+      await post(s.teacher, '/staff-leave/me/seen').expect(204);
+      expect((await summary(s.teacher)).unseen).toBe(0);
+      // Seen and ended in another year: off this year's page again.
+      expect((await mine(s.teacher)).applications.map((a) => a.id)).not.toContain(next.id);
+
+      // A late-December leave, approved and seen; withdrawn after New Year.
+      const late = await approved(s.teacher, s.admin, s.casual.id, '2026-12-28', '2026-12-29');
+      await post(s.teacher, '/staff-leave/me/seen').expect(204);
+      clock.set(at('2027-01-04'));
+      await act(s.admin, late.id, 'withdraw', { reason: 'ভুল করে অনুমোদন' });
+      expect((await summary(s.teacher)).unseen).toBe(1);
+      const after = await mine(s.teacher);
+      expect(after.year).toBe(2027);
+      expect(after.applications.find((a) => a.id === late.id)).toMatchObject({
+        status: 'WITHDRAWN',
+        unseen: true,
+      });
+      // The 2026 days count in no 2027 balance.
+      expect(after.balances.find((b) => b.type.id === s.casual.id)).toMatchObject({
+        taken: 0,
+        pending: 0,
+      });
+      await post(s.teacher, '/staff-leave/me/seen').expect(204);
+      expect((await summary(s.teacher)).unseen).toBe(0);
+      expect((await mine(s.teacher)).applications.map((a) => a.id)).not.toContain(late.id);
     });
   });
 
@@ -883,6 +977,38 @@ describe('staff leave', () => {
     });
   });
 
+  describe('the register across 31 December', () => {
+    it('a leave across New Year counts its working days in each year (SL-2)', async () => {
+      const s = await institute();
+      // Wed 30 and Thu 31 December; Fri 1 January off; Sat 2 and Sun 3 January.
+      const leave = await approved(s.teacher, s.admin, s.casual.id, '2026-12-30', '2027-01-03');
+      expect(leave.workingDays).toBe(4);
+      for (const [year, taken] of [
+        [2025, 0],
+        [2026, 2],
+        [2027, 2],
+      ] as const) {
+        const reg = (
+          await get(s.admin, '/staff-leave/register', { year: String(year) }).expect(200)
+        ).body as StaffLeaveRegister;
+        const row = reg.people.find((p) => p.userId === s.teacher.userId)!;
+        expect([year, row.taken, row.balances[0]]).toEqual([
+          year,
+          taken,
+          { typeId: s.casual.id, allowance: 10, taken, pending: 0, left: 10 - taken, over: 0 },
+        ]);
+        const person = (
+          await get(s.admin, `/staff-leave/register/${s.teacher.userId}`, {
+            year: String(year),
+          }).expect(200)
+        ).body as StaffLeavePersonYear;
+        expect(person.applications.map((a) => a.id)).toEqual(taken > 0 ? [leave.id] : []);
+      }
+      const csv2027 = await csv(s.admin, '/staff-leave/register/csv', { year: '2027' });
+      expect(csv2027.find((r) => r[0] === 'Teacher One')!.slice(1, 3)).toEqual(['2', '8']);
+    });
+  });
+
   describe('attendance', () => {
     /** A day the device wrote: came in at `inAt`, late by `late` minutes. */
     const deviceDay = (s: Institute, userId: string, date: IsoDate, late: number) =>
@@ -920,6 +1046,8 @@ describe('staff leave', () => {
         reason: 'খাতায় সই আছে',
         baseVersion: 0,
       }).expect(200);
+      // Another's leave still to come (Mon 14 and Tue 15): it shows, but is not counted yet.
+      const coming = await approved(s.other, s.admin, s.casual.id, '2026-12-14', '2026-12-15');
 
       let report = await month(s);
       let row = report.people.find((p) => p.userId === s.teacher.userId)!;
@@ -944,10 +1072,10 @@ describe('staff leave', () => {
         lateMinutes: 0,
         earlyMinutes: 0,
       });
+      // The 3rd was set by hand: no leave day there, in the side panel or the days CSV.
       expect(row.leaveDays.map((d) => d.date)).toEqual([
         '2026-12-01',
         '2026-12-02',
-        '2026-12-03',
         '2026-12-05',
         '2026-12-06',
         '2026-12-07',
@@ -961,6 +1089,12 @@ describe('staff leave', () => {
       // Someone without leave is absent on those days, as before.
       const other = report.people.find((p) => p.userId === s.other.userId)!;
       expect(other.cells.slice(0, 2)).toEqual(['ABSENT', 'ABSENT']);
+      expect(other.cells.slice(13, 15)).toEqual(['LEAVE', 'LEAVE']);
+      expect(other.totals).toMatchObject({ absent: 6, leave: 0 });
+      expect(other.leaveDays.map((d) => [d.date, d.applicationId])).toEqual([
+        ['2026-12-14', coming.id],
+        ['2026-12-15', coming.id],
+      ]);
 
       const clash = (await day(s, '2026-12-02')).people.find((p) => p.userId === s.teacher.userId)!;
       expect(clash).toMatchObject({
@@ -989,6 +1123,11 @@ describe('staff leave', () => {
       });
       const gridRow = grid.find((r) => r[0] === 'Teacher One')!;
       expect(gridRow.slice(1, 8)).toEqual(['ছু', 'ছু', 'উ', '', 'ছু', 'ছু', 'ছু']);
+      // After the 31 days: present, late, early, absent, leave.
+      expect(gridRow.slice(32, 37)).toEqual(['1', '0', '0', '0', '5']);
+      const otherGrid = grid.find((r) => r[0] === 'Teacher Two')!;
+      expect(otherGrid.slice(14, 16)).toEqual(['ছু', 'ছু']);
+      expect(otherGrid.slice(32, 37)).toEqual(['0', '0', '0', '6', '0']);
       const days = await csv(s.admin, '/staff-attendance/month/csv', {
         month: '2026-12',
         kind: 'days',
@@ -998,11 +1137,16 @@ describe('staff leave', () => {
       expect(leaveRows.map((r) => [r[0], r[2], r[8]])).toEqual([
         ['2026-12-01', 'Leave', 'Sick leave'],
         ['2026-12-02', 'Leave', 'Sick leave'],
-        ['2026-12-03', 'Leave', 'Sick leave'],
         ['2026-12-05', 'Leave', 'Sick leave'],
         ['2026-12-06', 'Leave', 'Sick leave'],
         ['2026-12-07', 'Leave', 'Sick leave'],
       ]);
+      // One row on the 3rd: the hand-set day.
+      expect(
+        days
+          .filter((r) => r[0] === '2026-12-03' && r[1] === 'Teacher One')
+          .map((r) => [r[2], r[7]]),
+      ).toEqual([['Present', 'Manual']]);
 
       // Withdrawn: the days are what they were (absent, or the device's late day).
       await act(s.owner, leave.id, 'withdraw', { reason: 'ভুল করে মঞ্জুর' });

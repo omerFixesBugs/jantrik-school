@@ -266,6 +266,41 @@ describe('staffMonth', () => {
     expect(r.totals).toMatchObject({ absent: 0, leave: 1 });
   });
 
+  it('a leave still to come shows but is not counted yet; today is counted', () => {
+    const r = staffMonth({
+      month: '2026-10',
+      days,
+      today: '2026-10-04',
+      officeEndPassedToday: false,
+      people: [{ key: 'a', since: '2026-09-01' }],
+      rows: [],
+      leaves: [
+        { key: 'a', date: '2026-10-04' }, // today
+        { key: 'a', date: '2026-10-05' },
+        { key: 'a', date: '2026-10-06' },
+      ],
+    })[0]!;
+    expect(r.cells).toEqual(['ABSENT', 'OFF', 'ABSENT', 'LEAVE', 'LEAVE', 'LEAVE', 'NONE']);
+    expect(r.totals).toMatchObject({ absent: 2, leave: 1 });
+  });
+
+  it('a leave before someone was staff (since) shows but is not counted', () => {
+    const r = staffMonth({
+      month: '2026-10',
+      days,
+      today: '2026-10-07',
+      officeEndPassedToday: true,
+      people: [{ key: 'a', since: '2026-10-04' }],
+      rows: [],
+      leaves: [
+        { key: 'a', date: '2026-10-03' },
+        { key: 'a', date: '2026-10-04' },
+      ],
+    })[0]!;
+    expect(r.cells).toEqual(['NONE', 'OFF', 'LEAVE', 'LEAVE', 'ABSENT', 'ABSENT', 'ABSENT']);
+    expect(r.totals).toMatchObject({ absent: 3, leave: 1 });
+  });
+
   it('has bn and en cell codes', () => {
     expect(STAFF_CELL_CODES.bn).toEqual({
       PRESENT: 'উ',
