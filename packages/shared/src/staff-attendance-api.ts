@@ -1,6 +1,7 @@
 import type { NonWorkingDay, PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
 import type { StaffCell, StaffDayState, StaffMonthTotals } from './staff-attendance.js';
+import type { StaffLeaveTypeRef } from './staff-leave-api.js';
 import type { StaffRole } from './staff.js';
 
 // Staff attendance (OWNER/ADMIN, module ATTENDANCE): a day's list with manual entries, each
@@ -58,10 +59,23 @@ export interface StaffDayPerson {
   tracked: boolean;
   /** Their own switch; null = the default rule (everyone except an owner with no other role). */
   trackedSetting: boolean | null;
-  /** The stored day, or null and `state` says what the day is. */
+  /**
+   * The stored day, or null and `state` says what the day is. A device's day inside an approved
+   * leave is kept here, but `state` is LEAVE: the leave wins over it (staff leave, SL-12).
+   */
   day: StaffDayRecord | null;
   state: StaffDayState | null;
   punches: StaffDayPunch[];
+  /** The approved leave this day falls in, if any (staff leave). */
+  leave: StaffLeaveOnDay | null;
+}
+
+/** An approved leave over a day. */
+export interface StaffLeaveOnDay {
+  applicationId: string;
+  type: StaffLeaveTypeRef;
+  from: IsoDate;
+  to: IsoDate;
 }
 
 /** GET /staff-attendance/day */
@@ -109,9 +123,14 @@ export interface StaffMonthPerson {
   cells: StaffCell[];
   totals: StaffMonthTotals;
   details: StaffMonthDetail[];
+  /** The month's working days inside an approved leave (staff leave, SL-12). */
+  leaveDays: ({ date: IsoDate } & StaffLeaveOnDay)[];
 }
 
-/** GET /staff-attendance/month: tracked staff, and anyone with a stored day that month. */
+/**
+ * GET /staff-attendance/month: tracked staff, and anyone with a stored day or an approved leave
+ * that month.
+ */
 export interface StaffMonthReport {
   month: string;
   days: StaffMonthDay[];

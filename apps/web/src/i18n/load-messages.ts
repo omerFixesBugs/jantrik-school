@@ -62,6 +62,12 @@ const LESSON_EVAL_AREAS = ['lesson-eval'] as const;
  */
 const ROUTINE_AREAS = ['routine'] as const;
 
+/**
+ * Staff leave (build program item 10a) likewise: messages/staff-leave/<area>.<locale>.json, into
+ * `staffLeave`.
+ */
+const STAFF_LEAVE_AREAS = ['leave'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -136,6 +142,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/routine/${area}.${locale}.json`)).default,
     ),
   );
+  const staffLeave = await Promise.all(
+    STAFF_LEAVE_AREAS.map(
+      async (area) => (await import(`../../messages/staff-leave/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -152,5 +163,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     boarding: Object.assign({}, ...boarding),
     lessonEval: Object.assign({}, ...lessonEval),
     routine: Object.assign({}, ...routine),
+    staffLeave: Object.assign({}, ...staffLeave),
   };
 }

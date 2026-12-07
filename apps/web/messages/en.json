@@ -95,6 +95,7 @@
     "schemeToDark": "Switch to dark",
     "password": "Password",
     "unreadNotices": "{count} unread notices",
+    "leaveCount": "Leave: {count} new decisions or waiting applications",
     "readOnly": "This institute is read-only: its access with Jantrik has ended. Owners can still read everything and download the full data export.",
     "readOnlyExport": "Data export"
   },
@@ -114,6 +115,7 @@
     "hifz": "Hifz",
     "lessonEval": "Lesson evaluation",
     "routine": "Class routine",
+    "leave": "Leave",
     "donations": "Donations",
     "boarding": "Boarding and food"
   },

@@ -61,13 +61,14 @@ export function staffDay(input: {
   return { inAt, outAt, lateMinutes, earlyMinutes };
 }
 
-/** A day without a row, as the day view shows it. */
-export type StaffDayState = 'ABSENT' | 'NOT_YET' | 'OFF' | 'NONE';
+/** A day without a row (or with only the device's), as the day view shows it. */
+export type StaffDayState = 'ABSENT' | 'NOT_YET' | 'OFF' | 'NONE' | 'LEAVE';
 
 /**
- * One person's day without a row: OFF on a non-working day; NONE when their attendance is not
- * kept, before `since` (they were not staff yet) or after today; NOT_YET today before office end;
- * otherwise ABSENT. Computed, never stored.
+ * One person's day without a row: OFF on a non-working day; LEAVE inside an approved leave (staff
+ * leave, SL-12), whether their attendance is kept or not; NONE when it is not kept, before `since`
+ * (they were not staff yet) or after today; NOT_YET today before office end; otherwise ABSENT.
+ * Computed, never stored.
  */
 export function staffDayState(input: {
   date: IsoDate;
@@ -76,8 +77,11 @@ export function staffDayState(input: {
   off: boolean;
   tracked: boolean;
   officeEndPassedToday: boolean;
+  /** Inside an approved leave. */
+  onLeave?: boolean;
 }): StaffDayState {
   if (input.off) return 'OFF';
+  if (input.onLeave) return 'LEAVE';
   if (!input.tracked || input.date < input.since || input.date > input.today) return 'NONE';
   if (input.date === input.today && !input.officeEndPassedToday) return 'NOT_YET';
   return 'ABSENT';
@@ -109,6 +113,12 @@ export interface StaffMonthRow {
   totals: StaffMonthTotals;
 }
 
+/**
+ * The month grid. A day's cell, first match wins (SL-12): a row set by hand (MANUAL); an approved
+ * leave's working day (LEAVE, never absent, late or early, even over the device's row); the
+ * device's row; otherwise computed (`staffDayState`). A leave day after today or before `since`
+ * shows but is not in the totals, which stop at today like the rest.
+ */
 export function staffMonth(input: {
   month: string;
   days: { date: IsoDate; off: boolean }[];
@@ -121,11 +131,15 @@ export function staffMonth(input: {
     status: 'PRESENT' | 'ABSENT' | 'LEAVE';
     lateMinutes: number;
     earlyMinutes: number;
+    source: 'MANUAL' | 'DEVICE';
   }[];
+  /** Each person's dates inside an approved leave. */
+  leaves?: { key: string; date: IsoDate }[];
   officeEndPassedToday: boolean;
 }): StaffMonthRow[] {
   const byPersonDay = new Map<string, (typeof input.rows)[number]>();
   for (const r of input.rows) byPersonDay.set(`${r.key}|${r.date}`, r);
+  const onLeave = new Set((input.leaves ?? []).map((l) => `${l.key}|${l.date}`));
 
   return input.people.map((person) => {
     const totals: StaffMonthTotals = {
@@ -138,7 +152,11 @@ export function staffMonth(input: {
       earlyMinutes: 0,
     };
     const cells = input.days.map((day): StaffCell => {
-      const row = byPersonDay.get(`${person.key}|${day.date}`);
+      const k = `${person.key}|${day.date}`;
+      const found = byPersonDay.get(k);
+      const leave = !day.off && onLeave.has(k);
+      // A device row under a leave gives way to it; a row set by hand does not.
+      const row = found && (found.source === 'MANUAL' || !leave) ? found : undefined;
       if (row) {
         if (row.status === 'LEAVE') {
           totals.leave += 1;
@@ -164,7 +182,13 @@ export function staffMonth(input: {
         off: day.off,
         tracked: person.tracked ?? true,
         officeEndPassedToday: input.officeEndPassedToday,
+        onLeave: leave,
       });
+      if (state === 'LEAVE') {
+        // Counted once it has happened and they were staff; a leave still to come only shows.
+        if (day.date <= input.today && day.date >= person.since) totals.leave += 1;
+        return 'LEAVE';
+      }
       if (state === 'ABSENT') {
         totals.absent += 1;
         return 'ABSENT';

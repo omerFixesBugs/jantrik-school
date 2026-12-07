@@ -120,6 +120,9 @@ describe('schema safety net', () => {
         'routine_versions',
         'routine_periods',
         'routine_entries',
+        // Build program item 10a (docs/plans/staff-leave.md).
+        'staff_leave_types',
+        'staff_leave_applications',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

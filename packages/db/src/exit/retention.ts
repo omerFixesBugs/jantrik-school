@@ -142,6 +142,10 @@ export const AUDIT_ENTITIES = {
   routine_bell: 'NOT_YET_LISTED',
   routine_version: 'NOT_YET_LISTED',
   routine_week: 'NOT_YET_LISTED',
+  // Build program item 10a: staff leave, its types and applications (leave will count for pay:
+  // 7 years until the owner decides, SL-14).
+  staff_leave_application: 'NOT_YET_LISTED',
+  staff_leave_type: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

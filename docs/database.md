@@ -1641,6 +1641,50 @@ note`: a cell's slot never changes.
   a whole bell moved in one deferred save, two concurrent overlapping inserts);
   `schema-safety.test.ts` lists the four tables.
 
+### Staff leave (build program item 10a, docs/staff-leave.md)
+
+One migration, `20261207800000_staff_leave` (band `20261207800000`–`…809999`). Two new tenant
+tables and the enum `staff_leave_status` (PENDING, APPROVED, REFUSED, CANCELLED, WITHDRAWN); no
+policy, grant, column or function of an existing table changes (foreign keys to `tenants`,
+`staff_profiles` and `users` only). Both are forced RLS with the wrapped `tenant_isolation`
+policy, have `UNIQUE (tenant_id, id)`, composite keys `ON DELETE RESTRICT ON UPDATE RESTRICT`,
+indexes leading with `tenant_id`, and **no DELETE grant**: a type is retired, an application
+refused, cancelled or withdrawn, and both stay as the record (SL-4). Texts have the length and
+hidden-character CHECKs of the shared rules.
+
+- **`staff_leave_types`**: `name_bn` (1–40, `UNIQUE (tenant_id, name_bn)`), `name_en` (NULL or
+  1–40), `yearly_days` (NULL: no limit, or 0–366 working days a calendar year, SL-2),
+  `paid`, `sort_order` (0–999), `is_active`. UPDATE on every one of those.
+- **`staff_leave_applications`**: the person through `(tenant_id, user_id)` → `staff_profiles`
+  (this institute's staff), the type through `(tenant_id, leave_type_id)`, `from_date` ≤
+  `to_date` (at most 366 days), `reason` (3–500), `applied_by_id` → users (the person, or an
+  owner or admin for them), `client_request_id` (`UNIQUE (tenant_id, client_request_id)`,
+  SL-17), `status`; the decision (`decided_by_id`, `decided_at`, `decision_note`), a cancel
+  request (`cancel_requested_at`, `cancel_request_reason`, `cancel_declined_at`,
+  `cancel_declined_by_id`, `cancel_decline_note`), the end (`closed_by_id`, `closed_at`,
+  `close_reason`) and `decision_seen_at` (SL-13). CHECKs tie each status to its columns (a
+  decision only once decided; an end only when cancelled or withdrawn; a refusal's and a
+  withdrawal's text required) and **`staff_leave_applications_not_own`: nobody decides their
+  own application**, answers its cancel request or ends it after a decision (SL-9); only a pending
+  one is ended by its applicant. UPDATE only on the decision, request,
+  end and seen columns and `updated_at`: what was applied for never changes.
+- **Triggers** (invoker, pinned `search_path`): `staff_leave_applications_insert_guard` (created
+  PENDING with no decision) and `staff_leave_applications_update_guard` (what was applied for
+  never changes; the status moves only PENDING → APPROVED, REFUSED or CANCELLED and APPROVED →
+  WITHDRAWN or CANCELLED; a decision and an end are written once; a final application changes
+  no more but its `decision_seen_at`; **an approval takes the person's advisory lock
+  `'staff-leave:' || tenant || ':' || user` and refuses another approved leave of theirs over
+  the same days**, SL-7, without btree_gist). The API takes the same lock before applying and
+  approving, and an application's row `FOR UPDATE` before any change.
+- Staff attendance reads the approved leaves (`StaffLeaveCalendar` in the API); it writes no
+  `staff_attendance_days` for them (SL-12).
+- Exit: both INSTITUTE (`src/exit/tables.ts`). Audit entities `staff_leave_type` and
+  `staff_leave_application`, both `NOT_YET_LISTED` (SL-14: 7 years until listed; leave may count
+  for pay).
+- Tests: `packages/db/test/staff-leave-rls.test.ts` (two institutes, no context, every grant,
+  the composite keys across institutes, the CHECKs, the triggers, two concurrent overlapping
+  approvals: one wins); `schema-safety.test.ts` lists both tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

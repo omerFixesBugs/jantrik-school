@@ -13,6 +13,7 @@ import {
   MegaphoneIcon,
   MessageSquareTextIcon,
   Settings2Icon,
+  TreePalmIcon,
   UserCogIcon,
   UsersIcon,
   WalletIcon,
@@ -22,6 +23,7 @@ import {
 export type NavKey =
   | 'dashboard'
   | 'notices'
+  | 'leave'
   | 'broadcasts'
   | 'students'
   | 'admission'
@@ -87,6 +89,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'overview',
     module: 'CORE',
     roles: [...STAFF_ROLES, 'GUARDIAN'],
+  },
+  {
+    // Staff leave (build program item 10a): everyone who works here applies and sees their own;
+    // OWNER/ADMIN decide, keep the types and read the register (the pages narrow, the API refuses).
+    key: 'leave',
+    href: '/leave',
+    icon: TreePalmIcon,
+    group: 'overview',
+    module: 'CORE',
+    roles: STAFF_ROLES,
   },
   {
     key: 'broadcasts',

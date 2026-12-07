@@ -122,6 +122,7 @@ export default function DashboardPage() {
       ) : (
         <Greeting subtitle={null} today={context.today} />
       )}
+      {context.modules.includes('CORE') && isStaff(context.roles) && <LeaveCard />}
       {context.modules.includes('CORE') &&
         (isStaff(context.roles) || context.roles.includes('GUARDIAN')) && <NoticesCard />}
     </>
@@ -135,6 +136,10 @@ const RoutineTodayCard = dynamic(() =>
 );
 const ChildRoutineLine = dynamic(() =>
   import('@/components/routine/child-line').then((m) => m.ChildRoutineLine),
+);
+// Staff leave's card (build program item 10a): staff only, so guardians' dashboard carries none of it.
+const LeaveCard = dynamic(() =>
+  import('@/components/staff-leave/leave-card').then((m) => m.LeaveCard),
 );
 
 const GREETING = {

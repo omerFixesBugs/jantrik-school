@@ -175,3 +175,42 @@ One entry per item, added when the item is done.
   the PR (RT-10). A local reseed is needed to see the demo routines. Not done: automatic
   generation, substitutions, split periods, per-day bells, the Hijri date on the print, renaming
   rooms and a version's note on screen (API only).
+
+## Item 10a: staff leave (done, draft PR)
+
+- **Done:** ছুটি (`/leave`, CORE: no new module, nothing checks the institute type) for every
+  staff role: the institute's leave types with a yearly allowance in working days or none (the
+  usual three one tap away: casual 10, sick 14, unpaid with no limit, to verify), retired and
+  never deleted; applying on a phone (the working days and the allowance after them shown before
+  sending: over the allowance warns, never blocks), an owner or admin entering a paper
+  application for someone else, idempotent per request (a lost answer sends the same
+  application again); owners and admins approve, refuse with a note or withdraw with a reason,
+  never their own (the API and a database CHECK), no overlapping applications (the API under the
+  person's lock, the trigger for approvals); cancelling a pending application, asking to cancel an
+  approved one before it starts (accepted or declined with a note); every write audited. An
+  approved leave's working days are LEAVE in the staff day and month, their totals, CSVs and
+  print, never absent or late (a device's day gives way, a day entered by hand stands; read, not
+  written). The register (each person × type, today and this month, a person's year), its CSV and
+  A4 print (landscape for the institute, portrait for a person); the sidebar's count and a
+  dashboard card (in the app only); demo types in every demo institute and two applications in
+  `shapla-school`. Docs: [staff-leave.md](../staff-leave.md), [database.md](../database.md),
+  [exit.md](../exit.md), [devices.md](../devices.md) → Staff attendance,
+  [demo-accounts.md](../demo-accounts.md), [backlog.md](../backlog.md); plan
+  [plans/staff-leave.md](../plans/staff-leave.md).
+- **PR:** [#95](https://github.com/omerFixesBugs/jantrik-school/pull/95) (Tier B, draft): two new tenant tables and an enum with their CHECKs and
+  triggers, new routes and screens in CORE, the staff attendance views reading approved leaves;
+  no grant, policy, column, definer or request context on an existing table, no module, money or
+  auth. Review round 1: no must-fix; the three should-fix and the nits applied (one's leave page
+  lists every decision not yet seen, whatever its year or state, so the count clears; a leave day
+  still to come shows but counts in the month's totals only once passed, never before `since`;
+  no leave day under a day entered by hand in the panel or the CSVs; the waiting filter keeps the
+  person filter; someone who has left still has their applications decided, SL-5; the demo leave
+  starts on a working day; tests for two applications sent at once and a leave across 31
+  December). "Back early" (no "end early" step) recorded as open for the owner in SL-10/SL-11.
+- **Waits for the owner:** decisions SL-1 to SL-21 ([decisions-pending.md](../decisions-pending.md)),
+  above all the usual allowances (SL-3: a start to verify, MPO rules differ), the calendar leave
+  year (SL-2), that the allowance warns and never blocks (SL-8), that an approved leave wins over
+  a device's day but not over a day entered by hand (SL-12), in-app notices only (SL-13) and the
+  7-year audit retention until listed (SL-14), and "back early" (SL-10/SL-11: an "end early" step,
+  or withdrawal only before the last day). A local reseed is needed to see the demo leave.
+  Not done: half days, carry-forward, encashment, pay, substitutions, SMS.
