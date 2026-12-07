@@ -31,6 +31,7 @@ import {
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
+import { FeeTrxIds } from '../fees/fee-trx-ids.js';
 import { staffNames } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { PayrollAccess } from './payroll-access.js';
@@ -63,13 +64,20 @@ export async function lockRequest(db: Db, id: string): Promise<void> {
     .$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('payroll-request:' || app_current_tenant_id()::text || ':' || ${id}, 0))`;
 }
 
-/** The TrxID's unique index (on payouts or repayments) settled a race: 409 TRXID_USED. */
+/** The TrxID's partial unique indexes, on live bKash and Nagad payouts and repayments. */
+const TRXID_INDEXES = ['payroll_payouts_trxid', 'payroll_advance_repayments_trxid'] as const;
+
+/**
+ * The TrxID's unique index (on payouts or repayments) settled a race: 409 TRXID_USED. Matched on
+ * the index's name, whole: Prisma 7 with the pg adapter names the index (`constraint: { index }`
+ * and the message), never its columns (review round 2 of #82, measured).
+ */
 export function trxIdRace(error: unknown): boolean {
-  return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2002' &&
-    JSON.stringify(error.meta ?? {}).includes('reference')
-  );
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+    return false;
+  }
+  const said = `${error.message} ${JSON.stringify(error.meta ?? {})}`;
+  return TRXID_INDEXES.some((name) => new RegExp(`\\b${name}\\b`).test(said));
 }
 
 export const trxIdUsed = (extra?: Record<string, unknown>) =>
@@ -128,6 +136,7 @@ export class PayrollPayoutsService {
     private readonly db: Db,
     private readonly audit: AuditService,
     private readonly access: PayrollAccess,
+    private readonly fees: FeeTrxIds,
   ) {}
 
   async views(rows: PayoutRow[]): Promise<PayrollPayoutView[]> {
@@ -165,10 +174,14 @@ export class PayrollPayoutsService {
 
   /**
    * A bKash or Nagad TrxID on a live payout or a live repayment (one transfer is one payment,
-   * whichever way it went): 409 with the row's id. The unique indexes settle a race within each.
+   * whichever way it went): 409 with the row's id. Read under the fees module's per-TrxID lock
+   * (FeeTrxIds.lock, held to the end of the transaction), so every payroll writer of a TrxID, a
+   * payout or a repayment, queues there and sees what the one before committed (review round 2 of
+   * #82); the unique indexes still settle a race within each table.
    */
   async checkTrxId(method: PayrollPayoutMethod, reference: string | null): Promise<void> {
     if ((method !== 'BKASH' && method !== 'NAGAD') || reference === null) return;
+    await this.fees.lock(method, reference);
     const used = await this.db.tx.payrollPayout.findFirst({
       where: { method, reference, status: 'ACTIVE' },
       select: { id: true },

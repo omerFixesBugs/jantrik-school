@@ -514,6 +514,12 @@ export type PayrollAdvanceStatus = 'ACTIVE' | 'SETTLED' | 'VOID';
 export type PayrollRecordStatus = 'ACTIVE' | 'VOID';
 /** Pay many at once: one cash, bank or cheque payment a person (wallets go one by one). */
 export const PAYROLL_PAY_MANY_METHODS = ['CASH', 'BANK', 'CHEQUE'] as const;
+/**
+ * Pay many takes at most this many payslips at once (review round 2 of #82): timed at the cap
+ * well inside a request's 15 s (apps/api/test/payroll-payouts-review-2.e2e-spec.ts); the rest are
+ * paid in a second batch.
+ */
+export const PAYROLL_PAY_MANY_MAX = 300;
 /** A repayment of an advance: cash, a bank deposit or a wallet transfer (never a cheque). */
 export const PAYROLL_REPAYMENT_METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD'] as const;
 /** The payout list shows at most this many rows; its totals are always of the whole range. */
@@ -594,8 +600,19 @@ export function recoveryDue(
 const takaCell = (paisa: number) => (paisa / 100).toFixed(2);
 
 /**
+ * As on paper (review round 2 of #82): the rows whose account changed after the approval last,
+ * each order kept, and flagged `yes` in the last column, to be checked before the money moves.
+ */
+const changedLast = <T extends { accountChanged: boolean }>(rows: T[]): T[] => [
+  ...rows.filter((r) => !r.accountChanged),
+  ...rows.filter((r) => r.accountChanged),
+];
+const changedCell = (r: { accountChanged: boolean }) => (r.accountChanged ? 'yes' : '');
+
+/**
  * The bank advice as a generic CSV (PY-19, **verify a bank's format**): one row a person, ASCII
- * digits, taka with two decimals, UTF-8 with a BOM, formula-safe.
+ * digits, taka with two decimals, UTF-8 with a BOM, formula-safe; an account changed after the
+ * approval flagged and listed last.
  */
 export function bankAdviceCsv(
   rows: {
@@ -606,11 +623,21 @@ export function bankAdviceCsv(
     accountNo: string | null;
     routingNo: string | null;
     amountPaisa: number;
+    accountChanged: boolean;
   }[],
 ): string {
   return toCsv([
-    ['employee_code', 'name', 'bank', 'branch', 'account_no', 'routing_no', 'amount'],
-    ...rows.map((r) => [
+    [
+      'employee_code',
+      'name',
+      'bank',
+      'branch',
+      'account_no',
+      'routing_no',
+      'amount',
+      'account_changed',
+    ],
+    ...changedLast(rows).map((r) => [
       r.employeeCode,
       r.name,
       r.bankName ?? '',
@@ -618,6 +645,7 @@ export function bankAdviceCsv(
       r.accountNo ?? '',
       r.routingNo ?? '',
       takaCell(r.amountPaisa),
+      changedCell(r),
     ]),
   ]);
 }
@@ -626,17 +654,27 @@ export function bankAdviceCsv(
 export const localWallet = (walletNo: string | null): string | null =>
   walletNo?.startsWith('+88') ? walletNo.slice(3) : walletNo;
 
-/** The bKash or Nagad list (sent from the institute's own app or portal, never from Jantrik). */
+/**
+ * The bKash or Nagad list (sent from the institute's own app or portal, never from Jantrik); a
+ * wallet number changed after the approval flagged and listed last, as the bank advice.
+ */
 export function walletListCsv(
-  rows: { employeeCode: string; name: string; walletNo: string | null; amountPaisa: number }[],
+  rows: {
+    employeeCode: string;
+    name: string;
+    walletNo: string | null;
+    amountPaisa: number;
+    accountChanged: boolean;
+  }[],
 ): string {
   return toCsv([
-    ['employee_code', 'name', 'wallet_no', 'amount'],
-    ...rows.map((r) => [
+    ['employee_code', 'name', 'wallet_no', 'amount', 'account_changed'],
+    ...changedLast(rows).map((r) => [
       r.employeeCode,
       r.name,
       localWallet(r.walletNo) ?? '',
       takaCell(r.amountPaisa),
+      changedCell(r),
     ]),
   ]);
 }

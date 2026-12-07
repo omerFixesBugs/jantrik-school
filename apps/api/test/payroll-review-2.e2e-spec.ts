@@ -147,6 +147,41 @@ describe('payroll: review round 2', () => {
     expect((await x.owner.approve(again.id)).status).toBe('APPROVED');
   });
 
+  // Review round 2 of #82 (#81's nit): a void during an approval could let that approval pay
+  // arrears for the month being voided; the void waits for the approval (PB-76).
+  it('a payslip’s void waits for an approval in flight (one at a time with approvals)', async () => {
+    const x = await school();
+    const june = await x.owner.approve((await monthly(x, '2026-06')).id);
+    const juneSlip = slipOf(june, x.emp.staff)!;
+    // An approval in flight: its lock held in a transaction of its own.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const taken = new Promise<void>((resolve) => (locked = resolve));
+    const approval = h.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtextextended(${`payroll-approve:${x.s.tenantId}`}, 0))`;
+        locked();
+        await held;
+      },
+      { timeout: 30_000 },
+    );
+    await taken;
+    let answered = false;
+    const voiding = x.owner
+      .post(`/payroll/payslips/${juneSlip.id}/void`, { reason: 'ভুল বেতন' })
+      .then((r) => {
+        answered = true;
+        return r;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(answered).toBe(false);
+    release();
+    await approval;
+    expect((await voiding).status).toBe(200);
+  });
+
   it('a typed reason never mimics the engine’s: 422 RESERVED_REASON; a person’s reason stays when computed again', async () => {
     const x = await school();
     const run = await monthly(x, '2026-05');

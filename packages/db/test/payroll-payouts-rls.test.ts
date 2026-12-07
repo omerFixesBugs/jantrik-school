@@ -143,9 +143,12 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
     await bad((tx) => addAdvance(tx, s, emp, 100_000, { kind: 'LOAN', instalmentPaisa: 200_000 }));
     // What was recovered before Jantrik is only on an opening balance, and less than its amount.
     await bad((tx) => addAdvance(tx, s, emp, 100_000, { openingRecoveredPaisa: 10 }));
-    await bad((tx) =>
-      addAdvance(tx, s, emp, 100_000, { opening: true, openingRecoveredPaisa: 100_000 }),
-    );
+    // (As the owner: an opening balance is a person's, review round 2 of #82.)
+    await expect(
+      asUser(app, s.tenantId, s.owner, (tx) =>
+        addAdvance(tx, s, emp, 100_000, { opening: true, openingRecoveredPaisa: 100_000 }),
+      ),
+    ).rejects.toThrow(/check|violat/i);
     // A recovery line names its advance, and only a recovery line does.
     await bad(async (tx) => {
       const e2 = await addEmployee(tx, s, s.accountant);
@@ -437,7 +440,7 @@ describe('payroll payouts and advances: RLS, grants and the rules of money', () 
     ).rejects.toThrow(/PAYROLL_ADVANCE_STATUS|check|violat/i);
     // An opening balance (given before Jantrik) is never paid out here.
     await expect(
-      as(s)(async (tx) => {
+      asUser(app, s.tenantId, s.owner, async (tx) => {
         const a = await addAdvance(tx, s, emp, 90_000, {
           kind: 'LOAN',
           instalmentPaisa: 30_000,

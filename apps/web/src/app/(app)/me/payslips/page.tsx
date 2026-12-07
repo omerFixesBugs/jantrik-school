@@ -92,12 +92,26 @@ function MyPayslips() {
 function MyAdvances() {
   const t = useTranslations('payroll.my');
   const tAdvances = useTranslations('payroll.advances');
+  const tCommon = useTranslations('payroll.common');
   const locale = useLocale() as Locale;
   const { client, session } = useAuth();
+  const describe = usePayrollError();
   const mine = useQuery({
     queryKey: payrollKeys.myAdvances(session?.tenant?.id),
     queryFn: () => client.api<MyAdvanceSummary[]>('/me/payslips/advances'),
   });
+  // A load that failed says so (review round 2 of #82): never an empty page that looks like none.
+  if (mine.isError) {
+    return (
+      <section className="flex flex-col gap-2" data-testid="my-advances">
+        <h2 className="text-lg font-semibold">{t('advances')}</h2>
+        <LoadError
+          message={`${tCommon('loadFailed')} ${describe(mine.error)}`}
+          onRetry={() => void mine.refetch()}
+        />
+      </section>
+    );
+  }
   if (!mine.data || mine.data.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" data-testid="my-advances">

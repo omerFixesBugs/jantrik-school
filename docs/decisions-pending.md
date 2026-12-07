@@ -4686,7 +4686,10 @@ payroll posted into the books). Docs:
   first, then the month; a supplementary run then pays the month at the structure in force. The
   database refuses, at commit, a month's pay from a structure while that month's arrears stand
   issued on another payslip (`PAYROLL_ARREARS_PAID`). Chosen at the void rather than at computing
-  or approving: the void is where the problem starts, and its message says what to do.
+  or approving: the void is where the problem starts, and its message says what to do. Voiding the
+  arrears payslip also gives back the other arrears months it paid (and, from 4b, its advance
+  recoveries); a supplementary re-issue of its month carries neither: they come back in the next
+  monthly run (arrears within its 12-month lookback), or by hand.
 - **PB-64. The engine's reasons are its own.** A reason typed to leave a payslip out is never
   `NO_STRUCTURE`, `PAID_ALREADY` or `NOTHING_TO_PAY` (any letter case: 422 `RESERVED_REASON`), so
   computing again never lifts a person's choice and the database's own-pay rule never passes one.
@@ -4697,6 +4700,13 @@ payroll posted into the books). Docs:
   crore.
 - **PB-66. The Bangla salary sheet CSV** prints each payslip's status in Bangla (খসড়া, জারি,
   বাতিল); the English one keeps the code (`DRAFT`, `ISSUED`, `VOID`).
+
+### 4a after review round 2 of #82 (#81's nits): decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-76. A payslip's void waits for an approval in flight** (the institute's approval lock,
+  taken first): an approval computing the next month could otherwise pay arrears for the month
+  being voided, and paying that month again would then fail at commit (`PAYROLL_ARREARS_PAID`, a
+  500).
 
 ### 4b: decided alone (7 Dec 2026), for the owner to confirm
 
@@ -4751,9 +4761,12 @@ payroll posted into the books). Docs:
   of its method (a partial unique index, free again after a void), never on a live payout (and a
   payout's never on a live repayment), and never one the fees or the donations module counts:
   asked through their own services (`FeeTrxIds.inUse`, `DonationTrxIds.inUse`) under the fees
-  module's per-TrxID lock (MD-26), never by reading their tables; all 409 `TRXID_USED`. **Not
-  built (a follow-up):** fees and donations do not yet ask payroll about a TrxID; that needs a
-  payroll interface they can call, since neither reads payroll's tables.
+  module's per-TrxID lock (MD-26), never by reading their tables; all 409 `TRXID_USED`. **The
+  gap, not built (a follow-up):** a fee payment or a donation can reuse a TrxID a staff repayment
+  or a salary payout used, since fees and donations do not ask payroll about a TrxID (that needs a
+  payroll interface they can call, as neither reads payroll's tables); and a salary payout's TrxID
+  is checked against payouts and repayments only, not against fees and donations (a repayment's
+  is).
 - **PB-49. A wallet TrxID's form in the database too:** a CHECK on payouts and repayments (8 to 20
   upper-case letters and digits, as the API stores it).
 - **PB-50. Nobody voids their own payout, repayment or advance** (PY-5): the API already refused;
@@ -4792,6 +4805,36 @@ payroll posted into the books). Docs:
 - **PB-62. Not built (S5):** the ACCOUNTANT does not record an advance's payout (an advance is
   given with its payout, by the OWNER or an ADMIN: PY-29, PB-17); and there is no import of a CSV
   of TrxIDs or "mark paid" from a file: payouts are recorded one by one or with pay many.
+
+### 4b review round 2 (#82): decided alone (7 Dec 2026), for the owner to confirm
+
+- **PB-77. One lock for a TrxID across payroll:** a payout's bKash or Nagad TrxID is read under
+  the fees module's per-TrxID lock (`FeeTrxIds.lock`, held to the end of the transaction), as a
+  repayment's already was, so a payout and a repayment of one TrxID at once queue and the second
+  sees the first (409 `TRXID_USED`, with the row's id). A race that still slips past the check (a
+  writer without the lock) is 409 `TRXID_USED` from the table's unique index, matched on the
+  index's name: Prisma 7 with the pg adapter names the index, never its columns, so the earlier
+  match on `reference` never matched and such a race answered 409 `DUPLICATE`.
+- **PB-78. An opening balance is a person's, queued with approvals:** the database refuses one
+  written without a person in the request (a job, the seed: `PAYROLL_OPENING_WHO`); the API and the
+  guard take the approvals' lock in shared mode before reading whether a monthly run is approved,
+  so an approval in flight commits first and an admin's opening balance after it is refused (403
+  `OPENING_OWNER_ONLY`). Shared: opening balances never wait for each other, only for approvals.
+- **PB-79. The CSVs flag a changed account:** the bank advice's and the bKash and Nagad lists' CSVs
+  end with an `account_changed` column (`yes` or empty) and list those rows last, as on paper. An
+  account changed and then changed back still counts (the record was edited after the approval).
+- **PB-80. Pay many takes at most 300 payslips at once:** measured here, 1,000 at once took 6.3 s
+  (and approving 1,000 people 9.5 s), too near half a request's 15 s; 300 is the size the approval
+  is timed at (review round 2 of #81), and paying 300 at once is now timed under half the request's
+  time. The dialog starts with at most 300 of the method and refuses more chosen by hand (the rest
+  in a second batch). Not built: writing a batch's payouts in one statement (each is audited one
+  by one).
+- **PB-81. No repayment before its advance:** dated on or after the day the advance was given (422
+  `REPAID_BEFORE_GIVEN`, with `givenOn`); the API's rule, like a payout's `PAID_BEFORE_APPROVAL`
+  (PB-59).
+
+Also fixed in this round, no choice made: My payslips says when the person's advances fail to
+load, with a retry, rather than showing nothing.
 
 ### 4c: decided alone (7 Dec 2026), for the owner to confirm
 

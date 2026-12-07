@@ -241,4 +241,20 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
     await expect(page.locator('#posting-PAYROLL_PAYABLE')).toBeVisible();
     await expectClean(page, 'payroll maps 390');
   });
+
+  test('my payslips: my advances that fail to load say so, with a retry (review round 2 of #82)', async () => {
+    const mine = '**/me/payslips/advances';
+    await page.route(mine, (route) =>
+      route.fulfill({ status: 500, json: { statusCode: 500, message: 'Internal server error' } }),
+    );
+    try {
+      await page.goto('/me/payslips');
+      const advances = page.getByTestId('my-advances');
+      await expect(advances.getByRole('alert')).toBeVisible();
+      await expect(advances.getByRole('button')).toBeVisible();
+      await expectClean(page, 'my advances load error 390');
+    } finally {
+      await page.unroute(mine);
+    }
+  });
 });

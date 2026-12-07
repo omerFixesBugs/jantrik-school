@@ -6,6 +6,7 @@ import {
   normalizePayoutReference,
   paidOnProblem,
   isPaidState,
+  PAYROLL_PAY_MANY_MAX,
   payState,
   recoveryDue,
   walletListCsv,
@@ -178,6 +179,22 @@ describe('payouts (PY2)', () => {
     ).toBe(false);
   });
 
+  it('pay many takes at most 300 payslips at once (review round 2 of #82: timed at the cap)', () => {
+    expect(PAYROLL_PAY_MANY_MAX).toBe(300);
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        payslipId: `0190a9c4-0000-7000-8000-${String(i).padStart(12, '0')}`,
+        amountPaisa: 1,
+      }));
+    const base = { batchId: '0190a9c4-0000-7000-8000-000000000001', paidOn: '2026-12-07' };
+    expect(payManySchema.safeParse({ ...base, method: 'CASH', payslips: many(300) }).success).toBe(
+      true,
+    );
+    expect(payManySchema.safeParse({ ...base, method: 'CASH', payslips: many(301) }).success).toBe(
+      false,
+    );
+  });
+
   it('a payslip is unpaid, part paid or paid; with a net of 0 nothing is due (counted as paid)', () => {
     expect(payState(1_000, 0)).toBe('UNPAID');
     expect(payState(1_000, 400)).toBe('PART');
@@ -198,16 +215,68 @@ describe('payouts (PY2)', () => {
         accountNo: '0012345678',
         routingNo: '200270522',
         amountPaisa: 1_540_000,
+        accountChanged: false,
       },
     ]);
     expect(csv).toBe(
-      "﻿employee_code,name,bank,branch,account_no,routing_no,amount\r\nT-001,'=Ali,Sonali Bank,Motijheel,0012345678,200270522,15400.00\r\n",
+      "﻿employee_code,name,bank,branch,account_no,routing_no,amount,account_changed\r\nT-001,'=Ali,Sonali Bank,Motijheel,0012345678,200270522,15400.00,\r\n",
     );
     expect(
       walletListCsv([
-        { employeeCode: 'T-002', name: 'Karim', walletNo: '01712345678', amountPaisa: 50 },
+        {
+          employeeCode: 'T-002',
+          name: 'Karim',
+          walletNo: '01712345678',
+          amountPaisa: 50,
+          accountChanged: false,
+        },
       ]),
-    ).toBe('﻿employee_code,name,wallet_no,amount\r\nT-002,Karim,01712345678,0.50\r\n');
+    ).toBe(
+      '﻿employee_code,name,wallet_no,amount,account_changed\r\nT-002,Karim,01712345678,0.50,\r\n',
+    );
+  });
+
+  it('the CSVs flag an account changed after the approval and list those rows last, as on paper (review round 2 of #82)', () => {
+    const row = (employeeCode: string, accountNo: string, accountChanged: boolean) => ({
+      employeeCode,
+      name: employeeCode,
+      bankName: 'Sonali Bank',
+      bankBranch: 'Motijheel',
+      accountNo,
+      routingNo: '200270522',
+      amountPaisa: 100,
+      accountChanged,
+    });
+    const advice = bankAdviceCsv([
+      row('A-001', '0011', true),
+      row('B-001', '0022', false),
+      row('C-001', '0033', true),
+    ]);
+    expect(advice.split('\r\n').slice(1, 4)).toEqual([
+      'B-001,B-001,Sonali Bank,Motijheel,0022,200270522,1.00,',
+      'A-001,A-001,Sonali Bank,Motijheel,0011,200270522,1.00,yes',
+      'C-001,C-001,Sonali Bank,Motijheel,0033,200270522,1.00,yes',
+    ]);
+    const wallets = walletListCsv([
+      {
+        employeeCode: 'A-001',
+        name: 'A',
+        walletNo: '01711111111',
+        amountPaisa: 1,
+        accountChanged: true,
+      },
+      {
+        employeeCode: 'B-001',
+        name: 'B',
+        walletNo: '01722222222',
+        amountPaisa: 1,
+        accountChanged: false,
+      },
+    ]);
+    expect(wallets.split('\r\n').slice(1, 3)).toEqual([
+      'B-001,B,01722222222,0.01,',
+      'A-001,A,01711111111,0.01,yes',
+    ]);
   });
 });
 

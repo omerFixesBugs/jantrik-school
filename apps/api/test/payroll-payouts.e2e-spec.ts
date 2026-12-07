@@ -348,13 +348,14 @@ describe('payroll payouts, advances and loans', () => {
     expect(changed.rows[0]).toMatchObject({ accountNo: '0099887766', accountChanged: true });
     // Listed apart on paper with its own subtotal, still in the total (review round 1 of #82).
     expect(changed).toMatchObject({ totalPaisa: 600_000, changedPaisa: 600_000 });
+    // Changed back, still changed after the approval: flagged in the CSV as on paper.
     await account('0012345678');
     const csv = await accountant.get(`/payroll/runs/${run1.id}/bank-advice/csv`).expect(200);
     expect(csv.headers['content-type']).toMatch(/text\/csv/);
     expect(csv.headers['cache-control']).toBe('no-store');
     expect(csv.headers['content-disposition']).toContain(`bank-advice-${s.prev}.csv`);
     expect(csv.text).toBe(
-      '﻿employee_code,name,bank,branch,account_no,routing_no,amount\r\nT-001,Teacher Ali,Sonali Bank,Motijheel,0012345678,200270522,6000.00\r\n',
+      '﻿employee_code,name,bank,branch,account_no,routing_no,amount,account_changed\r\nT-001,Teacher Ali,Sonali Bank,Motijheel,0012345678,200270522,6000.00,yes\r\n',
     );
     const bkash = (
       await accountant.get(`/payroll/runs/${run1.id}/wallet-list?method=BKASH`).expect(200)
@@ -366,7 +367,7 @@ describe('payroll payouts, advances and loans', () => {
       .get(`/payroll/runs/${run1.id}/wallet-list/csv?method=NAGAD`)
       .expect(200);
     expect(nagad.text).toBe(
-      '﻿employee_code,name,wallet_no,amount\r\nD-001,Admin Karim,01812345678,9000.00\r\n',
+      '﻿employee_code,name,wallet_no,amount,account_changed\r\nD-001,Admin Karim,01812345678,9000.00,\r\n',
     );
     await accountant.get(`/payroll/runs/${run1.id}/wallet-list?method=CASH`).expect(400);
     // A draft has no payouts and no advice.
