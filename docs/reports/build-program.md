@@ -348,7 +348,7 @@ One entry per item, added when the item is done.
   or withdrawal only before the last day). A local reseed is needed to see the demo leave.
   Not done: half days, carry-forward, encashment, pay, substitutions, SMS.
 
-## Item 10b: homework and the class diary, HW0 and HW1 (done, draft PR)
+## Item 10b: homework and the class diary, HW0 and HW1 (done, draft PR #96)
 
 - **Done:** the module DIARY (ডায়েরি / Diary, free, the platform's switch) and the class diary:
   a section's entries per day, subject (or the general note) and kind (homework or class notes,
@@ -369,8 +369,9 @@ One entry per item, added when the item is done.
   [platform.md](../platform.md), [exit.md](../exit.md), [demo-accounts.md](../demo-accounts.md);
   plans [plans/homework-diary.md](../plans/homework-diary.md) and
   [plans/homework-diary-hw1.md](../plans/homework-diary-hw1.md).
-- **PR:** draft, Tier C (it redefines the SECURITY DEFINER `platform_set_module` to list DIARY),
-  stacked last on the chain: merge order #78 → #80 → #81 → #82 → #84 → #88 → this PR.
+- **PR:** [#96](https://github.com/omerFixesBugs/jantrik-school/pull/96) (Tier C, draft: it
+  redefines the SECURITY DEFINER `platform_set_module` to list DIARY), stacked last on the chain:
+  merge order #78 → #80 → #81 → #82 → #84 → #88 → #96.
 - **Waits for the owner:** decisions HW-1 to HW-34 ([decisions-pending.md](../decisions-pending.md)
   → Build program item 10b), above all the departures: every section teacher posts, not only the
   class teacher (HW-3); a guardian sees the child's current section for the whole year, since no
