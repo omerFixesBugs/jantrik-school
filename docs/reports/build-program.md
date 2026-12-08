@@ -380,5 +380,5 @@ One entry per item, added when the item is done.
 - **Next steps (not in this PR):** **HW2** photos on entries (a stored-file kind, the storage
   share, retention); **HW3** the evening SMS (it spends the institute's SMS money: the owner's
   choice) and the unread count, with `diary_reads` and `diary_settings`; **HW4** checking homework,
-  only if the owner wants it. The class routine (item 9, on `main`) could suggest the day's
-  subjects on the teacher's list and the overview once this branch meets `main`.
+  only if the owner wants it. The class routine (item 9) is not used yet: it could suggest the day's
+  subjects on the teacher's list and the overview (a follow-up).

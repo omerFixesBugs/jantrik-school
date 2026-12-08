@@ -36,7 +36,8 @@ The sprint plan's file:line references moved since 29 Nov; the ones this PR reli
   `/dashboard` budget is 313 KB (`apps/web/perf/budget.json`); a dashboard piece loads with
   `next/dynamic` as `components/devices/dashboard-alerts.tsx` does.
 - `LABEL_KEYS` `packages/shared/src/setup-values.ts:39-65`, `LABEL_KEY_MODULES` `:72`.
-- The class routine (item 9) is on `main` (#92), not on this base: the diary does not use it.
+- The class routine (item 9) was on `main` (#92), not on this base: the diary does not use it.
+  (It came down the chain with `main` later on 8 Dec 2026, merged into this branch; still unused.)
 
 ## HW0: the module key
 
@@ -222,5 +223,5 @@ UPDATE`; a retry with its `submissionId` is answered from the row (`replayed: tr
   count, with `diary_reads` and `diary_settings` (moved here from HW1: they have no reader before
   the count and the SMS).
 - **HW4** checking homework (only if the owner wants it).
-- The class routine (item 9, #92) could suggest the day's subjects on the teacher's list and the
-  overview's expected subjects; a follow-up once this branch meets `main`.
+- The class routine (item 9, #92, now in this branch's base) could suggest the day's subjects on
+  the teacher's list and the overview's expected subjects: a follow-up.

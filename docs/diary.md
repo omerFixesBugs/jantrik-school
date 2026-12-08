@@ -119,6 +119,7 @@ the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past
 
 - **HW2** photos on entries; **HW3** the evening SMS and the unread count (`diary_reads`,
   `diary_settings`); **HW4** checking homework.
-- **The class routine** (build program item 9) is not used: once this branch meets `main`, the
-  routine could suggest the day's subjects on the teacher's list and the overview's expected
-  subjects.
+- **The class routine** (build program item 9, `/routine`) is not used: the diary was built
+  without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A
+  follow-up could take the day's subjects from it for the teacher's list and the overview's
+  expected subjects.
