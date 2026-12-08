@@ -3,6 +3,7 @@ import {
   diaryDateAccess,
   diaryDueProblem,
   diaryDueRange,
+  diaryLength,
   diaryVisibleTo,
   diaryWritableRange,
   nextWorkingDay,
@@ -155,5 +156,11 @@ describe('the request schemas', () => {
     expect(diaryWithdrawSchema.safeParse({ reason: ' ক ' }).success).toBe(false);
     expect(diaryWithdrawSchema.safeParse({ reason: 'ভুল শাখা' }).success).toBe(true);
     expect(diaryWithdrawSchema.safeParse({ reason: 'ক'.repeat(301) }).success).toBe(false);
+    // Code points, as Postgres's char_length counts: an emoji is one, a conjunct its parts.
+    expect(diaryWithdrawSchema.safeParse({ reason: '😀😀' }).success).toBe(false);
+    expect(diaryWithdrawSchema.safeParse({ reason: '😀😀😀' }).success).toBe(true);
+    expect(diaryWithdrawSchema.safeParse({ reason: '😀'.repeat(300) }).success).toBe(true);
+    expect(diaryLength('😀😀')).toBe(2);
+    expect(diaryLength('ক্ষ')).toBe(3);
   });
 });

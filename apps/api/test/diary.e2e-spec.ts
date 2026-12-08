@@ -668,6 +668,259 @@ describe('class diary', () => {
     });
   });
 
+  describe('races, rights and what each person sees (review round 1)', () => {
+    let r: DiarySchool;
+    const rEntry = (over: Partial<DiaryEntryInput> = {}) =>
+      entry({ sectionId: r.sectionA, subjectId: r.math, ...over });
+    const rRows = (where: { sectionId: string; subjectId: string | null; date: string }) =>
+      withTenant(h.prisma, r.tenantId, (tx) =>
+        tx.diaryEntry.findMany({
+          where: {
+            sectionId: where.sectionId,
+            subjectId: where.subjectId,
+            entryDate: dateToDb(where.date),
+          },
+        }),
+      );
+    const rChild = async (child: string) =>
+      (await get(r.guardian, `/me/children/${child}/diary`).expect(200)).body as ChildDiary;
+    const del = (token: string, path: string) => http(h).delete(path).set(bearer(token));
+
+    beforeAll(async () => {
+      r = await diarySchool(h);
+    });
+
+    it('two edits of one version sent together: one is saved, the other 409 with it', async () => {
+      const first = await saved(r.classTeacher, rEntry({ body: 'প্রথম লেখা' }));
+      const both = await Promise.all([
+        put(r.classTeacher, rEntry({ body: 'শ্রেণি শিক্ষকের বদল', baseVersion: 1 })),
+        put(r.mathTeacher, rEntry({ body: 'গণিত শিক্ষকের বদল', baseVersion: 1 })),
+      ]);
+      expect(both.map((x) => x.status).sort()).toEqual([200, 409]);
+      const won = (both.find((x) => x.status === 200)!.body as DiaryEntryResponse).entry;
+      expect(won).toMatchObject({ id: first.entry.id, version: 2 });
+      expect(both.find((x) => x.status === 409)!.body).toMatchObject({
+        code: 'VERSION_CONFLICT',
+        entry: { id: first.entry.id, version: 2, body: won.body },
+      });
+    });
+
+    it('one first post sent twice together (one submission id): one entry, both answered from it', async () => {
+      const once = rEntry({ kind: 'CLASSWORK', body: 'একবারই লেখা' });
+      const both = await Promise.all([put(r.classTeacher, once), put(r.classTeacher, once)]);
+      expect(both.map((x) => x.status)).toEqual([200, 200]);
+      const answers = both.map((x) => x.body as DiaryEntryResponse);
+      expect(answers.map((a) => a.replayed).sort()).toEqual([false, true]);
+      expect(new Set(answers.map((a) => a.entry.id)).size).toBe(1);
+      const live = (await rRows({ sectionId: r.sectionA, subjectId: r.math, date: today })).filter(
+        (x) => x.kind === 'CLASSWORK',
+      );
+      expect(live.map((x) => x.id)).toEqual([answers[0]!.entry.id]);
+    });
+
+    it("a subject teacher edits and withdraws the section teacher's entry of their subject, never the general note (HW-28)", async () => {
+      const date = addDays(today, -1);
+      const theirs = await saved(r.classTeacher, rEntry({ date, body: 'শ্রেণি শিক্ষকের কাজ' }));
+      const edited = await saved(
+        r.mathTeacher,
+        rEntry({ date, body: 'গণিত শিক্ষকের সংশোধন', baseVersion: 1 }),
+      );
+      expect(edited.entry).toMatchObject({
+        id: theirs.entry.id,
+        version: 2,
+        author: { name: 'Class Teacher' },
+        savedBy: { name: 'Math Teacher' },
+      });
+      const general = await saved(r.classTeacher, rEntry({ date, subjectId: null, body: 'নোট' }));
+      expect(
+        code(await put(r.mathTeacher, rEntry({ date, subjectId: null, body: 'x', baseVersion: 1 }))),
+      ).toEqual([403, 'NOT_ASSIGNED']);
+      expect(code(await withdraw(r.mathTeacher, general.entry.id))).toEqual([403, 'NOT_ASSIGNED']);
+
+      // The guardian sees who wrote it and who changed it since (HW-35); the author's own edit
+      // names nobody else.
+      await saved(
+        r.classTeacher,
+        rEntry({ date, subjectId: null, body: 'নোট, বদলানো', baseVersion: 1 }),
+      );
+      const seen = (await rChild(r.child)).days.flatMap((d) => d.entries);
+      const math = seen.find((e) => e.id === theirs.entry.id)!;
+      expect(math).toMatchObject({
+        body: 'গণিত শিক্ষকের সংশোধন',
+        teacher: { name: 'Class Teacher' },
+        editedBy: { name: 'Math Teacher', nameBn: null },
+      });
+      expect(Object.keys(math.editedBy!).sort()).toEqual(['name', 'nameBn']);
+      const note = seen.find((e) => e.id === general.entry.id)!;
+      expect(note.editedAt).not.toBeNull();
+      expect(note.editedBy).toBeNull();
+
+      const off = (await withdraw(r.mathTeacher, theirs.entry.id).expect(200))
+        .body as DiaryEntryResponse;
+      expect(off.entry).toMatchObject({
+        status: 'WITHDRAWN',
+        author: { name: 'Class Teacher' },
+        withdrawn: { by: { name: 'Math Teacher' } },
+      });
+    });
+
+    it('"also post to" carries each other section\'s live entries this person writes, with their versions', async () => {
+      const b = (over: Partial<DiaryEntryInput> = {}) => rEntry({ sectionId: r.sectionB, ...over });
+      const hw = await saved(r.otherTeacher, b({ body: 'খ-এর বাড়ির কাজ' }));
+      await saved(r.otherTeacher, b({ body: 'খ-এর বাড়ির কাজ, বদলানো', baseVersion: 1 }));
+      await saved(r.otherTeacher, b({ subjectId: null, body: 'খ-এর নোট' }));
+      await saved(r.otherTeacher, b({ subjectId: r.eng, body: 'Page 3' }));
+      const gone = await saved(r.otherTeacher, b({ kind: 'CLASSWORK', body: 'তুলে নেওয়া হবে' }));
+      await withdraw(r.otherTeacher, gone.entry.id).expect(200);
+      await saved(r.otherTeacher, b({ date: addDays(today, -1), body: 'গতকালের' }));
+
+      const mt = await day(r.mathTeacher, { sectionId: r.sectionA });
+      expect(
+        mt.siblings.map((x) => [
+          x.section.id,
+          x.entries.map((e) => [e.id, e.subject?.id ?? null, e.kind, e.version]),
+        ]),
+      ).toEqual([[r.sectionB, [[hw.entry.id, r.math, 'HOMEWORK', 2]]]]);
+      // An admin writes everything there: every live entry of the day.
+      const admin = await day(r.admin, { sectionId: r.sectionA });
+      expect(
+        admin.siblings
+          .find((x) => x.section.id === r.sectionB)!
+          .entries.map((e) => e.subject?.id ?? null)
+          .sort(),
+      ).toEqual([r.math, r.eng, null].sort());
+      // The copy goes on from that version.
+      const copy = await saved(r.mathTeacher, b({ body: 'দুই শাখায় এক কাজ', baseVersion: 2 }));
+      expect(copy.entry).toMatchObject({ id: hw.entry.id, version: 3 });
+    });
+
+    it("a guardian's two children in two sections: each sees only their own section's diary", async () => {
+      const six = await withTenant(h.prisma, r.tenantId, async (tx) => {
+        const link = await tx.studentGuardian.findFirstOrThrow({ where: { studentId: r.child } });
+        const section = await tx.section.findUniqueOrThrow({ where: { id: r.class6 } });
+        const st = await tx.student.create({
+          data: {
+            tenantId: r.tenantId,
+            studentCode: `D-${randomUUID().slice(0, 8)}`,
+            nameBn: 'ছোট ভাই',
+            nameEn: 'Younger brother',
+          },
+        });
+        await tx.enrolment.create({
+          data: {
+            tenantId: r.tenantId,
+            studentId: st.id,
+            academicYearId: r.yearId,
+            classLevelId: section.classLevelId,
+            sectionId: r.class6,
+            roll: 1,
+          },
+        });
+        await tx.studentGuardian.create({
+          data: {
+            tenantId: r.tenantId,
+            studentId: st.id,
+            guardianId: link.guardianId,
+            relation: 'MOTHER',
+            isPrimary: true,
+          },
+        });
+        return st.id;
+      });
+      await saved(r.classTeacher, rEntry({ subjectId: null, kind: 'CLASSWORK', body: 'নবম ক-এর নোট' }));
+      await saved(
+        r.admin,
+        rEntry({ sectionId: r.class6, subjectId: null, kind: 'CLASSWORK', body: 'ষষ্ঠ-এর নোট' }),
+      );
+      await saved(
+        r.admin,
+        rEntry({ sectionId: r.class6, subjectId: r.class6Subject, body: 'ষষ্ঠ-এর বাড়ির কাজ' }),
+      );
+
+      const nine = await rChild(r.child);
+      const nineBodies = nine.days.flatMap((d) => d.entries).map((e) => e.body);
+      expect(nine.section?.id).toBe(r.sectionA);
+      expect(nineBodies).toContain('নবম ক-এর নোট');
+      expect(nineBodies.filter((x) => x.startsWith('ষষ্ঠ'))).toEqual([]);
+
+      const younger = await rChild(six);
+      expect(younger.section?.id).toBe(r.class6);
+      expect(
+        younger.days
+          .flatMap((d) => d.entries)
+          .map((e) => e.body)
+          .sort(),
+      ).toEqual(['ষষ্ঠ-এর নোট', 'ষষ্ঠ-এর বাড়ির কাজ'].sort());
+      expect(
+        (await get(r.guardian, `/me/children/${six}/diary/today`).expect(200)).body,
+      ).toEqual({ today, homework: 1, classwork: 1 });
+    });
+
+    it('a withdrawal reason counts code points, as the database does: two emoji are too short (400), three will do', async () => {
+      const e = await saved(r.classTeacher, rEntry({ subjectId: r.phy, body: 'ভুল কাজ' }));
+      await withdraw(r.classTeacher, e.entry.id, '😀😀').expect(400);
+      await withdraw(r.classTeacher, e.entry.id, ' 😀😀 ').expect(400);
+      const ok = (await withdraw(r.classTeacher, e.entry.id, '😀😀😀').expect(200))
+        .body as DiaryEntryResponse;
+      expect(ok.entry.withdrawn).toMatchObject({ reason: '😀😀😀' });
+    });
+
+    it('setup deletes: a section or a subject the diary keeps (withdrawn entries too) is 409 IN_USE with its count', async () => {
+      const sixB = await withTenant(h.prisma, r.tenantId, async (tx) => {
+        const six = await tx.section.findUniqueOrThrow({ where: { id: r.class6 } });
+        return tx.section.create({
+          data: {
+            tenantId: r.tenantId,
+            academicYearId: r.yearId,
+            classLevelId: six.classLevelId,
+            name: 'খ',
+          },
+        });
+      });
+      const subject = await withTenant(h.prisma, r.tenantId, (tx) =>
+        tx.subject.create({
+          data: {
+            tenantId: r.tenantId,
+            classLevelId: sixB.classLevelId,
+            code: 'DRAW',
+            nameBn: 'চিত্রাঙ্কন',
+            nameEn: 'Drawing',
+          },
+        }),
+      );
+      const posted = await saved(
+        r.admin,
+        rEntry({ sectionId: sixB.id, subjectId: subject.id, body: 'একটি ফুল আঁকো' }),
+      );
+      await withdraw(r.admin, posted.entry.id).expect(200);
+
+      const section = await del(r.admin, `/setup/sections/${sixB.id}`).expect(409);
+      expect(section.body).toMatchObject({
+        code: 'IN_USE',
+        usage: {
+          enrolments: 0,
+          attendance: 0,
+          teachers: 0,
+          subjectTeachers: 0,
+          routine: 0,
+          diary: 1,
+        },
+      });
+      const sections = (await get(r.admin, '/setup/sections', { academicYearId: r.yearId })
+        .expect(200)).body as { id: string; usage: { diary: number } }[];
+      expect(sections.find((x) => x.id === sixB.id)!.usage.diary).toBe(1);
+
+      const gone = await del(r.admin, `/setup/subjects/${subject.id}`).expect(409);
+      expect(gone.body).toMatchObject({
+        code: 'IN_USE',
+        usage: { attendance: 0, subjectTeachers: 0, choices: 0, routine: 0, diary: 1 },
+      });
+      const subjects = (await get(r.admin, '/setup/subjects', { classLevelId: sixB.classLevelId })
+        .expect(200)).body as { id: string; usage: { diary: number } }[];
+      expect(subjects.find((x) => x.id === subject.id)!.usage.diary).toBe(1);
+    });
+  });
+
   describe('the DIARY module', () => {
     it('an institute without it gets 403 on every route', async () => {
       const off = await diarySchool(h, { modules: [] });
