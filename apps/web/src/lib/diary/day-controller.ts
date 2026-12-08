@@ -215,8 +215,13 @@ export class DiaryDayController {
     return this.entries.get(key)!;
   }
 
-  /** Listen for the connection coming back and send what was pending when the page opened. */
+  /**
+   * Listen for the connection coming back and send what was pending when the page opened. Also
+   * after destroy() on the same controller: React's StrictMode runs the effect's cleanup and the
+   * effect again in development, before anything is typed or sent.
+   */
   start(): void {
+    this.destroyed = false;
     if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline);
     const pending = this.pendingOnOpen.splice(0);
     if (pending.length > 0) {

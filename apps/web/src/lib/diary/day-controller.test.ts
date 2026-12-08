@@ -479,6 +479,19 @@ describe('the diary day', () => {
       }
     });
 
+    it('started again after its cleanup (React’s StrictMode in development): it works as before', async () => {
+      const send = vi.fn(ok);
+      const c = make(day(), send);
+      c.destroy();
+      c.start();
+      c.edit(A, MATH, 'HOMEWORK', { body: 'অনুশীলনী ৫' });
+      expect(readDiaryDraft(draftKey())).toMatchObject({ body: 'অনুশীলনী ৫', state: 'draft' });
+      await c.save(pair, 'HOMEWORK');
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(c.entry(A, MATH, 'HOMEWORK').status.kind).toBe('idle');
+      c.destroy();
+    });
+
     it('a change typed after Save stays a draft when that send fails: never sent by itself on reopening', async () => {
       let fail: (e: unknown) => void = () => {};
       const send = vi.fn(
