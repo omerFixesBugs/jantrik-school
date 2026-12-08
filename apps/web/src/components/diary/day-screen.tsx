@@ -366,18 +366,24 @@ function PairCard({
         aria-controls={panelId}
         onClick={() => setOpen((o) => !o)}
       >
-        <span className="min-w-0 flex-1 font-semibold">{name}</span>
-        <span className="flex flex-wrap justify-end gap-1">
-          {states.map((s) =>
-            s.saved ? (
-              <Pill key={s.kind} tone="success">
-                <CheckIcon aria-hidden className="size-3" />
-                {kindWord(s.kind)}
-              </Pill>
-            ) : null,
-          )}
-          {pending && pending.status.kind !== 'sending' && (
-            <Pill tone="warning">{t(`status.${statusKey(pending)}`)}</Pill>
+        {/* The name on its own line, what was posted and what waits below it: a long status never
+            squeezes the name on a phone. */}
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="font-semibold">{name}</span>
+          {(states.some((s) => s.saved) || (pending && pending.status.kind !== 'sending')) && (
+            <span className="flex flex-wrap gap-1">
+              {states.map((s) =>
+                s.saved ? (
+                  <Pill key={s.kind} tone="success">
+                    <CheckIcon aria-hidden className="size-3" />
+                    {kindWord(s.kind)}
+                  </Pill>
+                ) : null,
+              )}
+              {pending && pending.status.kind !== 'sending' && (
+                <Pill tone="warning">{t(`status.${statusKey(pending)}`)}</Pill>
+              )}
+            </span>
           )}
         </span>
         <ChevronDownIcon
