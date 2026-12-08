@@ -1,11 +1,10 @@
 'use client';
 
-import dynamic from 'next/dynamic';
+import ChildDiaryLineCard from './child-line-card';
 import { useChildDiaryToday, useGuardianDiaryOn } from './queries';
 
-// Apart from the child's page (child-view.tsx): the dashboard loads only this, and the line's
-// own code only when there is something to show.
-const ChildDiaryLineCard = dynamic(() => import('./child-line-card'));
+// Apart from the child's page (child-view.tsx): the dashboard loads only this, with next/dynamic,
+// and only where DIARY is on.
 
 /**
  * The child card's diary line (HW-31): only when the child has entries today. Nothing while

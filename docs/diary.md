@@ -112,8 +112,8 @@ the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past
   due day, the teacher's name and "edited"; a week back and forward.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
   ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
-  error or when empty (no skeleton, no space). Its card loads with `next/dynamic` after the child
-  card renders.
+  error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where
+  DIARY is on, after the child card renders.
 
 ## Not built yet
 

@@ -60,7 +60,6 @@ import { ChildResultsSummary } from '@/components/exams/child-results-summary';
 import { ChildHifzLine } from '@/components/hifz/guardian';
 import { HifzTile } from '@/components/hifz/hifz-tile';
 import { ChildLessonEvalLine } from '@/components/lesson-eval/child-line';
-import { ChildDiaryLine } from '@/components/diary/child-line';
 import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
 import { BillingNoticeBanner } from '@/components/billing-notice';
 import { ExitNoticeBanner } from '@/components/exit-notice';
@@ -141,6 +140,10 @@ const ChildRoutineLine = dynamic(() =>
 // Staff leave's card (build program item 10a): staff only, so guardians' dashboard carries none of it.
 const LeaveCard = dynamic(() =>
   import('@/components/staff-leave/leave-card').then((m) => m.LeaveCard),
+);
+// The class diary's line on a child's card (build program item 10b): only where DIARY is on.
+const ChildDiaryLine = dynamic(() =>
+  import('@/components/diary/child-line').then((m) => m.ChildDiaryLine),
 );
 
 const GREETING = {
