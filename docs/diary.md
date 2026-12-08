@@ -8,7 +8,7 @@ Module `DIARY` (ডায়েরি / Diary; free, switched on per institute b
 [`apps/web/src/components/diary`](../apps/web/src/components/diary) and
 [`apps/web/src/lib/diary`](../apps/web/src/lib/diary). Rules:
 [`packages/shared/src/diary.ts`](../packages/shared/src/diary.ts). Table and RLS:
-[database.md](database.md) → "The class diary". Decisions HW-1 to HW-34 in
+[database.md](database.md) → "The class diary". Decisions HW-1 to HW-37 in
 [decisions-pending.md](decisions-pending.md) → "Build program item 10b", decided alone (8 Dec 2026),
 for the owner to confirm.
 
@@ -77,7 +77,10 @@ the row (`replayed: true`), also after a withdrawal. A stale `baseVersion`, a `b
 key with no live entry, or a first save meeting an entry saved meanwhile: 409 `VERSION_CONFLICT`
 with the current entry (or `entry: null`). The same text and due day again changes only the
 submission id. **Audit** `diary_entry`: CREATE, UPDATE and the withdrawal (with its reason), with
-the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past day.
+the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past day. Lengths
+(the text's 2000, the reason's 3–300) count code points in the schema, the CHECKs and the screens
+(`diaryLength`): an emoji is one character. **Setup:** a section or a subject with diary entries
+(withdrawn ones too) is 409 `IN_USE` with `usage.diary` on delete (HW-37).
 
 ## Screens
 
@@ -88,17 +91,22 @@ the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past
   where the institute shows it), the notices (read only, a late edit, entries not sent yet), a card
   per subject the caller writes (and the general note): the kind, the text with a character count,
   the due-day chips, **also post to** (the caller's other sections of the class where they write
-  that subject), the status always shown (kept on this phone / sending / couldn't send, trying
-  again / saved at 10:42), Save and Withdraw. Other people's entries of the day and the withdrawn
-  ones are listed below, read only.
+  that subject; a section that already has the entry gets it as an edit from its version, HW-36),
+  the status always shown (kept on this phone / sending / couldn't send, trying again / saved at
+  10:42), Save (that kind only) and Withdraw. Other people's entries of the day and the withdrawn
+  ones are listed below, read only, each with its author and who changed it last (HW-35).
 - **Drafts on the phone** (`lib/diary/drafts.ts`, `lib/diary/day-controller.ts`, the Hifz pattern):
   every keystroke is kept in `localStorage` under
   `jantrik.diary:<user>:<tenant>:<section>:<subject|general>:<date>:<kind>` (the text, the due day,
   the base version and the submission id), removed when the server confirms that exact submission
-  or after 7 days. A pending draft is sent when its day opens; a failed send is retried every 15 s
-  and when the phone is back online; a conflict offers keep mine / keep theirs (settled silently
-  when both say the same, or when the answer to the phone's own earlier save was lost). The page
-  warns before closing with work not sent; the "can't reach the server" screen counts diary drafts.
+  or after 7 days. Only a saved entry is sent by itself: one whose answer was lost is sent when its
+  day opens, a failed send every 15 s, when the phone is back online and on "Send now"; a text
+  never saved (or changed after Save) waits for its Save, and the notice says so. A day left while
+  a send is on its way neither retries nor touches the drafts again (the day opened again may hold
+  newer text). A conflict offers keep mine / keep theirs (settled silently when both say the same,
+  or when the answer to the phone's own earlier save was lost). The page warns before closing with
+  work not sent; the list shows each day with entries on the phone (section and date), and the
+  "can't reach the server" screen counts diary drafts.
 - **`/diary/week?section=&from=`**: the section's seven days by day and subject, withdrawn entries
   struck through with the reason; Print gives A4 portrait (`@page diary-a4-p`) with the institute,
   the section and the week, without the withdrawn ones.
@@ -109,7 +117,8 @@ the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past
   off day or a holiday says so.
 - **`/children/[id]/diary?to=`** (guardian): "due soon" on top, then the week to that day, today
   first; each entry with its subject (the Arabic name beside it when set), its kind, the text, the
-  due day, the teacher's name and "edited"; a week back and forward.
+  due day, the teacher's name and "edited", or who changed it when not the author (HW-35); a week
+  back and forward.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
   ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
   error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where

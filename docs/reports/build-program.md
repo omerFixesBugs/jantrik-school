@@ -371,8 +371,15 @@ One entry per item, added when the item is done.
   [plans/homework-diary-hw1.md](../plans/homework-diary-hw1.md).
 - **PR:** [#96](https://github.com/omerFixesBugs/jantrik-school/pull/96) (Tier C, draft: it
   redefines the SECURITY DEFINER `platform_set_module` to list DIARY), stacked last on the chain:
-  merge order #78 → #80 → #81 → #82 → #84 → #88 → #96.
-- **Waits for the owner:** decisions HW-1 to HW-34 ([decisions-pending.md](../decisions-pending.md)
+  merge order #78 → #80 → #81 → #82 → #84 → #88 → #96. Review round 1: no must-fix; the three
+  should-fix and the nits applied, test-first (a day left while sending never retries nor writes
+  over newer drafts, Save sends only its own kind, a change typed after Save stays a draft; a copy
+  to a section that has the entry goes on from its version (HW-36); guardians see who changed an
+  entry when not its author (HW-35); the setup deletes answer `IN_USE` with the diary's count
+  (HW-37); "Send now" only for saved entries, the drafts' copy and dates, the section and subject
+  labels in the texts, lengths in code points; tests for two edits of one version, one post sent
+  twice, a subject teacher's edit and withdrawal, a guardian's two children in two sections).
+- **Waits for the owner:** decisions HW-1 to HW-37 ([decisions-pending.md](../decisions-pending.md)
   → Build program item 10b), above all the departures: every section teacher posts, not only the
   class teacher (HW-3); a guardian sees the child's current section for the whole year, since no
   date of joining a section exists (HW-11, HW-23); `diary_reads` and `diary_settings` moved to HW3

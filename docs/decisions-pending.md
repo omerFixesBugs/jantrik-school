@@ -6016,3 +6016,20 @@ Added while building HW1, **decided alone (8 Dec 2026), for the owner to confirm
   guardian there; it posts its own entries. A local database gets it only from a fresh seed (the
   seed skips an institute that exists); until then the platform's switch turns DIARY on (decided
   alone, 8 Dec 2026, for the owner to confirm).
+
+Added in review round 1 of #96, **decided alone (8 Dec 2026), for the owner to confirm**:
+
+- **HW-35. "Changed by" for guardians:** an entry shows its author ("লিখেছেন …") and, when
+  another writer of the pair (HW-28: a subject teacher, the section teacher or an admin) changed
+  the text last, "বদলেছেন …" with that person's name instead of a bare "edited"; an edit by the
+  author shows "edited" only. Staff views say the same. The guardian gets names only, never ids.
+  So the words are never shown as the author's when someone else wrote them.
+- **HW-36. "Also post to" goes on from the other section's entry:** the day carries, for each
+  other section, its live entries of that day that the caller writes (with their versions), and a
+  copy to a section that already has one is sent from that version (an edit there, not a 409); a
+  copy still meets a 409 when someone changes that entry in between. Save sends only the kind of
+  the composer pressed: the other kind's text stays on the phone until its own Save (HW-29).
+- **HW-37. Setup deletes and the diary:** a section or a subject with diary entries (withdrawn
+  ones too, as they stay on record) is not deleted: 409 `IN_USE` with `usage.diary`, the lists
+  carry the count (Delete disabled), and the screen says the diary keeps it and to deactivate it,
+  as item 9 did for the routine.
