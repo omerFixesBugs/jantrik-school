@@ -3,7 +3,9 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   addDays,
+  dateToDb,
   formatCount,
+  formatDate,
   formatWallClock,
   type IsoDate,
   type StaffDayPerson,
@@ -223,13 +225,18 @@ export function StaffDayView({
 const noDeviceData = (r: StaffDayReport) =>
   r.people.every((p) => p.punches.length === 0 && p.day?.source !== 'DEVICE');
 
-/** Counts of the day among the people whose attendance is kept. */
+/**
+ * Counts of the day: present, late and absent among the people whose attendance is kept; leave
+ * for anyone on an approved leave that day, whether their attendance is kept or not (SL-20).
+ */
 function DaySummary({ report }: { report: StaffDayReport }) {
   const t = useTranslations('staffAttendance.day');
   const locale = useLocale() as Locale;
   const c = { present: 0, late: 0, absent: 0, leave: 0, notYet: 0 };
   for (const p of report.people) {
-    if (p.day?.status === 'PRESENT') {
+    // An approved leave counts as leave, over a device's day too (staff leave, SL-12).
+    if (p.state === 'LEAVE') c.leave += 1;
+    else if (p.day?.status === 'PRESENT') {
       c.present += 1;
       if (p.day.lateMinutes > 0) c.late += 1;
     } else if (p.day?.status === 'LEAVE') c.leave += 1;
@@ -263,7 +270,9 @@ function PersonRow({ person: p, onEnter }: { person: StaffDayPerson; onEnter: ()
   const locale = useLocale() as Locale;
   const [open, setOpen] = useState(false);
   const name = staffName(p, locale);
-  const day = p.day;
+  // A device's day inside an approved leave stays stored, but the leave is what the day is.
+  const onLeave = p.state === 'LEAVE';
+  const day = onLeave ? null : p.day;
   const present = day?.status === 'PRESENT';
   const isStaff = p.roles.length > 0;
   const ownerOnly = p.roles.length > 0 && p.roles.every((r) => r === 'OWNER');
@@ -343,8 +352,9 @@ function PersonRow({ person: p, onEnter }: { person: StaffDayPerson; onEnter: ()
         )}
       </div>
 
-      {(day?.source === 'MANUAL' || p.punches.length > 0) && (
+      {(day?.source === 'MANUAL' || p.punches.length > 0 || p.leave) && (
         <div className="col-span-full flex flex-col gap-1.5 text-sm md:ps-11">
+          {p.leave && <LeaveLine person={p} />}
           {day?.source === 'MANUAL' && (
             <p className="text-muted-foreground break-words">
               {day.reason && t('common.reason', { reason: day.reason })}
@@ -401,6 +411,37 @@ function PersonRow({ person: p, onEnter }: { person: StaffDayPerson; onEnter: ()
 }
 
 const Dash = () => <span className="text-muted-foreground">—</span>;
+
+/**
+ * The approved leave the day falls in (staff leave): its type and days, a link to it for those
+ * who decide, and a word when a device recorded the person anyway (the leave counts, SL-12).
+ */
+function LeaveLine({ person: p }: { person: StaffDayPerson }) {
+  const t = useTranslations('staffAttendance.day');
+  const locale = useLocale() as Locale;
+  const l = p.leave!;
+  const day = (d: IsoDate) => formatDate(dateToDb(d), locale, 'medium');
+  const type = locale === 'bn' ? l.type.nameBn : (l.type.nameEn ?? l.type.nameBn);
+  return (
+    <p
+      className="text-muted-foreground flex flex-wrap gap-x-1 break-words"
+      data-testid="staff-leave-line"
+    >
+      <Link
+        href={`/leave/register/${p.userId}`}
+        className="text-link font-medium underline-offset-4 hover:underline"
+      >
+        {t('onLeave', {
+          type,
+          dates:
+            l.from === l.to ? day(l.from) : t('leaveRange', { from: day(l.from), to: day(l.to) }),
+        })}
+      </Link>
+      {p.day?.source === 'DEVICE' && <span>· {t('leaveOverDevice')}</span>}
+      {p.day?.source === 'MANUAL' && p.state === null && <span>· {t('leaveUnderManual')}</span>}
+    </p>
+  );
+}
 
 /** Keep this person's attendance: on, off, or the default rule (owners alone are not kept). */
 function TrackedMenu({ person: p, name }: { person: StaffDayPerson; name: string }) {

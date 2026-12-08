@@ -50,6 +50,7 @@ import {
   UserXIcon,
   WalletIcon,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState, type ReactNode } from 'react';
@@ -122,11 +123,25 @@ export default function DashboardPage() {
       ) : (
         <Greeting subtitle={null} today={context.today} />
       )}
+      {context.modules.includes('CORE') && isStaff(context.roles) && <LeaveCard />}
       {context.modules.includes('CORE') &&
         (isStaff(context.roles) || context.roles.includes('GUARDIAN')) && <NoticesCard />}
     </>
   );
 }
+
+// The class routine's card (a teacher's classes today) and a child's routine line load only where
+// they are shown, so the other roles' dashboard carries none of the routine's code.
+const RoutineTodayCard = dynamic(() =>
+  import('@/components/routine/today-card').then((m) => m.RoutineTodayCard),
+);
+const ChildRoutineLine = dynamic(() =>
+  import('@/components/routine/child-line').then((m) => m.ChildRoutineLine),
+);
+// Staff leave's card (build program item 10a): staff only, so guardians' dashboard carries none of it.
+const LeaveCard = dynamic(() =>
+  import('@/components/staff-leave/leave-card').then((m) => m.LeaveCard),
+);
 
 const GREETING = {
   morning: 'greetingMorning',
@@ -364,6 +379,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
           {/* Money needs the room of two tiles: a lakh in Bangla digits is wide. */}
           {canSeeFees && <FeesTile className="col-span-2" />}
         </ul>
+        {context.roles.includes('TEACHER') && <RoutineTodayCard />}
         {isAdmin && <GettingStarted context={context} />}
         <ExamsCard context={context} />
       </>
@@ -1338,6 +1354,7 @@ function ChildCard({
       </dl>
       {showFees && <ChildFeesSummary childId={child.id} />}
       {showExams && <ChildResultsSummary childId={child.id} />}
+      <ChildRoutineLine childId={child.id} />
       {showHifz && <ChildHifzLine childId={child.id} />}
       {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
       {showDiary && <ChildDiaryLine childId={child.id} />}

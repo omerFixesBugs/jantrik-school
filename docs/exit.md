@@ -244,6 +244,13 @@ number).
 `bazar_entries` (the kitchen's expenses, voids kept) and `bazar_entry_photos` (each binds a memo
 photo, a stored file of kind `BAZAR_MEMO`, which the export writes under `files/bazar-memo/`).
 
+**Classified with build program item 9** (8 Dec 2026, the class routine): `INSTITUTE`:
+`class_rooms`, `routine_versions`, `routine_periods` (the bell) and `routine_entries` (the cells).
+
+**Classified with build program item 10a** (8 Dec 2026, staff leave): `INSTITUTE`:
+`staff_leave_types` (the institute's types and allowances) and `staff_leave_applications` (every
+application with its decision, cancel request and end, refused and cancelled ones too).
+
 **Classified with build program item 10b** (8 Dec 2026, the class diary): `INSTITUTE`:
 `diary_entries` (withdrawn entries with their reasons too).
 
@@ -554,6 +561,12 @@ owner's rule: **nothing is removed before its period ends.**
   and the board's paperwork; the board's fees are information, not money, so not `MONEY_MARKS`).
   Build program item 8 added `bazar_entry` (an entry, its void and its memo photos) as
   `MONEY_MARKS`: it is money spent, kept 7 years like the fee and donation logs.
+  Build program item 9 added four as `NOT_YET_LISTED`, like item 7 (RT-12): `class_room`,
+  `routine_version`, `routine_bell` (a version's periods) and `routine_week` (a section's week):
+  the class routine, setup.
+  Build program item 10a added two as `NOT_YET_LISTED` (SL-14): `staff_leave_type` and
+  `staff_leave_application` (staff leave: leave may count for pay, so 7 years until the owner
+  lists them).
   Build program item 10b added `diary_entry` (a class diary entry, its edits and its withdrawal;
   never its text) as not yet listed (HW-32).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka

@@ -5,6 +5,7 @@ import {
   BookMarkedIcon,
   BookOpenCheckIcon,
   CalculatorIcon,
+  CalendarClockIcon,
   ClipboardCheckIcon,
   ClipboardPenLineIcon,
   ReceiptTextIcon,
@@ -16,6 +17,7 @@ import {
   MessageSquareTextIcon,
   NotebookPenIcon,
   Settings2Icon,
+  TreePalmIcon,
   UserCogIcon,
   UsersIcon,
   WalletIcon,
@@ -25,6 +27,7 @@ import {
 export type NavKey =
   | 'dashboard'
   | 'notices'
+  | 'leave'
   | 'broadcasts'
   | 'students'
   | 'admission'
@@ -38,6 +41,7 @@ export type NavKey =
   | 'exams'
   | 'hifz'
   | 'lessonEval'
+  | 'routine'
   | 'diary'
   | 'documents'
   | 'setup'
@@ -95,6 +99,16 @@ export const NAV_ITEMS: NavItem[] = [
     roles: [...STAFF_ROLES, 'GUARDIAN'],
   },
   {
+    // Staff leave (build program item 10a): everyone who works here applies and sees their own;
+    // OWNER/ADMIN decide, keep the types and read the register (the pages narrow, the API refuses).
+    key: 'leave',
+    href: '/leave',
+    icon: TreePalmIcon,
+    group: 'overview',
+    module: 'CORE',
+    roles: STAFF_ROLES,
+  },
+  {
     key: 'broadcasts',
     href: '/broadcasts',
     icon: MessageSquareTextIcon,
@@ -125,6 +139,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'academic',
     module: 'ATTENDANCE',
     roles: STAFF,
+  },
+  {
+    // The class routine (build program item 9): CORE; OWNER/ADMIN edit, teachers read their own
+    // week and their sections', the accountant reads (guardians see their child's on the dashboard).
+    key: 'routine',
+    href: '/routine',
+    icon: CalendarClockIcon,
+    group: 'academic',
+    module: 'CORE',
+    roles: ['OWNER', 'ADMIN', 'TEACHER', 'ACCOUNTANT'],
   },
   {
     key: 'fees',

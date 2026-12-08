@@ -188,8 +188,8 @@ Rules today: [devices.md](devices.md).
   gone from our side (the device still has them).
 - **Entry and exit SMS:** editable texts (fixed Bangla today), and entry/exit notifications in the
   guardian app.
-- **Staff:** per-person or per-shift office hours, half days, a leave register, staff seeing their
-  own attendance. Switching someone's tracking on should re-apply the punches already ignored for
+- **Staff:** per-person or per-shift office hours, half days, staff seeing their own
+  attendance. (The leave register is built: build program item 10a, [staff-leave.md](staff-leave.md).) Switching someone's tracking on should re-apply the punches already ignored for
   them (it does not today).
 - **Staff roles in the live feed:** staff punches show as "staff" (the feed API has no roles).
 - **Devices switched off and on again:** the "still on a device" rule counts active devices only,
@@ -346,3 +346,14 @@ fewer sequential calls (section 1) matter more than faster queries.
 - The user menu (Base UI Menu) and the phone drawer (Sheet) could load on first use.
 - next-intl parses ICU messages in the browser (about 9 KB of parser); precompiled messages would
   drop it.
+
+## Staff leave: later work (build program item 10a, 8 Dec 2026)
+
+Out of the first build (docs/staff-leave.md, decisions SL-1 to SL-21):
+
+- Half days, carry-forward of unused days, encashment, and leave counting toward pay (with
+  payroll; the `paid` flag is information only today, SL-16).
+- Substitutions for a teacher on leave (with the class routine's cells).
+- SMS or push notices of a decision (in the app only today, SL-13).
+- Audit retention: list `staff_leave_type` and `staff_leave_application` (SL-14).
+- A guardian- or student-facing "teacher on leave today" (none today).

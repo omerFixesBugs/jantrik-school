@@ -15,6 +15,7 @@
       "ABSENT": "Absent",
       "NOT_YET": "Not yet",
       "OFF": "Day off",
+      "LEAVE": "Leave",
       "NONE": "Not counted"
     },
     "late": "Late {minutes} min",

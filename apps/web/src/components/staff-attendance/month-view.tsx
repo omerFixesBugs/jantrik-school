@@ -34,6 +34,7 @@ import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useMeContext } from '@/lib/hooks';
 import { useMediaQuery } from '@/lib/media';
+import { leavePeriods } from '@/lib/staff-leave';
 import { cn } from '@/lib/utils';
 import { DayStatusPill, MinutesPills, RoleBadges, staffKeys, staffName, timeText } from './kit';
 
@@ -413,11 +414,42 @@ function PersonMonth({ person: p }: { person: StaffMonthPerson }) {
   const t = useTranslations('staffAttendance');
   const locale = useLocale() as Locale;
   const f = (n: number) => formatCount(n, locale);
+  const day = (d: string) => formatDate(dateToDb(d), locale, 'medium');
+  const periods = leavePeriods(p.leaveDays);
+  // A device's day inside an approved leave is kept, but the leave is what the day is (SL-12).
+  const leaveDates = new Set(p.leaveDays.map((d) => d.date));
+  const leaveOver = (d: { date: string; source: string }) =>
+    d.source === 'DEVICE' && leaveDates.has(d.date);
   return (
     <div className="flex flex-col gap-4 text-sm">
       <span className="flex flex-wrap gap-1">
         <RoleBadges roles={p.roles} />
       </span>
+      {periods.length > 0 && (
+        <section className="flex flex-col gap-2" aria-labelledby={`peek-leave-${p.userId}`}>
+          <h3 id={`peek-leave-${p.userId}`} className="font-semibold">
+            {t('month.peekLeave')}
+          </h3>
+          <ul className="flex flex-col divide-y rounded-lg border" data-testid="staff-peek-leave">
+            {periods.map((l) => (
+              <li key={l.applicationId} className="flex flex-col gap-0.5 px-3 py-2">
+                <span className="font-medium">
+                  {locale === 'bn' ? l.type.nameBn : (l.type.nameEn ?? l.type.nameBn)}
+                </span>
+                <span className="text-muted-foreground font-numeric">
+                  {t('month.peekLeaveDays', {
+                    dates:
+                      l.from === l.to
+                        ? day(l.from)
+                        : t('day.leaveRange', { from: day(l.from), to: day(l.to) }),
+                    count: f(l.days),
+                  })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="font-numeric flex flex-col gap-1">
         <p>
           {t('month.peekTotals', {
@@ -449,7 +481,10 @@ function PersonMonth({ person: p }: { person: StaffMonthPerson }) {
                   <span className="font-medium">
                     {formatDate(dateToDb(d.date), locale, 'medium')}
                   </span>
-                  <DayStatusPill status={d.status} state={null} />
+                  <DayStatusPill
+                    status={leaveOver(d) ? null : d.status}
+                    state={leaveOver(d) ? 'LEAVE' : null}
+                  />
                 </span>
                 <span className="flex flex-wrap items-center gap-1.5">
                   {d.inAt && (
@@ -467,6 +502,9 @@ function PersonMonth({ person: p }: { person: StaffMonthPerson }) {
                   <span className="text-muted-foreground break-words">
                     {t('common.reason', { reason: d.reason })}
                   </span>
+                )}
+                {leaveOver(d) && (
+                  <span className="text-muted-foreground">{t('day.leaveOverDevice')}</span>
                 )}
               </li>
             ))}

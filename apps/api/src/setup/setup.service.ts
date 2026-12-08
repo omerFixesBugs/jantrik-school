@@ -120,7 +120,7 @@ export class SetupService {
   async listYears(): Promise<SetupAcademicYear[]> {
     const rows = await this.db.tx.academicYear.findMany({
       orderBy: { startDate: 'desc' },
-      include: { _count: { select: { sections: true, enrolments: true } } },
+      include: { _count: { select: { sections: true, enrolments: true, routineVersions: true } } },
     });
     return rows.map(toYear);
   }
@@ -359,7 +359,12 @@ export class SetupService {
 
   async deleteYear(id: string): Promise<void> {
     const year = await this.year(id);
-    const usage = { sections: year.sectionCount, enrolments: year.enrolmentCount };
+    const usage = {
+      sections: year.sectionCount,
+      enrolments: year.enrolmentCount,
+      // A routine version of the year (build program item 9), past ones too.
+      routineVersions: year.routineVersionCount,
+    };
     if (used(usage) || year.isCurrent) throw inUse({ ...usage, current: year.isCurrent ? 1 : 0 });
     await this.db.tx.academicYear.delete({ where: { id } });
     await this.audit.record({
@@ -373,7 +378,7 @@ export class SetupService {
   private async year(id: string): Promise<SetupAcademicYear> {
     const row = await this.db.tx.academicYear.findUnique({
       where: { id },
-      include: { _count: { select: { sections: true, enrolments: true } } },
+      include: { _count: { select: { sections: true, enrolments: true, routineVersions: true } } },
     });
     if (!row) throw new NotFoundException('Academic year not found');
     return toYear(row);
@@ -623,7 +628,7 @@ export class SetupService {
   async listShifts(): Promise<SetupShift[]> {
     const rows = await this.db.tx.shift.findMany({
       orderBy: [{ sortOrder: 'asc' }, { startTime: 'asc' }],
-      include: { _count: { select: { sections: true } } },
+      include: { _count: { select: { sections: true, routinePeriods: true } } },
     });
     return rows.map(toShift);
   }
@@ -703,7 +708,7 @@ export class SetupService {
   private async shift(id: string): Promise<SetupShift> {
     const row = await this.db.tx.shift.findUnique({
       where: { id },
-      include: { _count: { select: { sections: true } } },
+      include: { _count: { select: { sections: true, routinePeriods: true } } },
     });
     if (!row) throw new NotFoundException('Shift not found');
     return toShift(row);
@@ -1002,12 +1007,25 @@ export class SetupService {
 
 const sectionCounts = {
   _count: {
-    select: { enrolments: true, attendanceSessions: true, teachers: true, subjectTeachers: true },
+    select: {
+      enrolments: true,
+      attendanceSessions: true,
+      teachers: true,
+      subjectTeachers: true,
+      routineEntries: true,
+    },
   },
 } as const;
 
 const subjectCounts = {
-  _count: { select: { attendanceSessions: true, subjectTeachers: true, choices: true } },
+  _count: {
+    select: {
+      attendanceSessions: true,
+      subjectTeachers: true,
+      choices: true,
+      routineEntries: true,
+    },
+  },
 } as const;
 
 type Counted<T, C> = T & { _count: C };
@@ -1015,7 +1033,7 @@ type Counted<T, C> = T & { _count: C };
 function toYear(
   y: Counted<
     { id: string; name: string; startDate: Date; endDate: Date; isCurrent: boolean },
-    { sections: number; enrolments: number }
+    { sections: number; enrolments: number; routineVersions: number }
   >,
 ): SetupAcademicYear {
   return {
@@ -1026,6 +1044,7 @@ function toYear(
     isCurrent: y.isCurrent,
     sectionCount: y._count.sections,
     enrolmentCount: y._count.enrolments,
+    routineVersionCount: y._count.routineVersions,
   };
 }
 
@@ -1121,7 +1140,7 @@ function toShift(
       sortOrder: number;
       isActive: boolean;
     },
-    { sections: number }
+    { sections: number; routinePeriods: number }
   >,
 ): SetupShift {
   return {
@@ -1148,7 +1167,13 @@ function toSection(
       sortOrder: number;
       isActive: boolean;
     },
-    { enrolments: number; attendanceSessions: number; teachers: number; subjectTeachers: number }
+    {
+      enrolments: number;
+      attendanceSessions: number;
+      teachers: number;
+      subjectTeachers: number;
+      routineEntries: number;
+    }
   >,
 ): SetupSection {
   return {
@@ -1165,6 +1190,7 @@ function toSection(
       attendance: s._count.attendanceSessions,
       teachers: s._count.teachers,
       subjectTeachers: s._count.subjectTeachers,
+      routine: s._count.routineEntries,
     },
   };
 }
@@ -1183,7 +1209,7 @@ function toSubject(
       sortOrder: number;
       isActive: boolean;
     },
-    { attendanceSessions: number; subjectTeachers: number; choices: number }
+    { attendanceSessions: number; subjectTeachers: number; choices: number; routineEntries: number }
   >,
 ): SetupSubject {
   return {
@@ -1201,6 +1227,7 @@ function toSubject(
       attendance: s._count.attendanceSessions,
       subjectTeachers: s._count.subjectTeachers,
       choices: s._count.choices,
+      routine: s._count.routineEntries,
     },
   };
 }
