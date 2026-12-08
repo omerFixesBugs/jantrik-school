@@ -733,7 +733,9 @@ describe('class diary', () => {
       });
       const general = await saved(r.classTeacher, rEntry({ date, subjectId: null, body: 'নোট' }));
       expect(
-        code(await put(r.mathTeacher, rEntry({ date, subjectId: null, body: 'x', baseVersion: 1 }))),
+        code(
+          await put(r.mathTeacher, rEntry({ date, subjectId: null, body: 'x', baseVersion: 1 })),
+        ),
       ).toEqual([403, 'NOT_ASSIGNED']);
       expect(code(await withdraw(r.mathTeacher, general.entry.id))).toEqual([403, 'NOT_ASSIGNED']);
 
@@ -827,7 +829,10 @@ describe('class diary', () => {
         });
         return st.id;
       });
-      await saved(r.classTeacher, rEntry({ subjectId: null, kind: 'CLASSWORK', body: 'নবম ক-এর নোট' }));
+      await saved(
+        r.classTeacher,
+        rEntry({ subjectId: null, kind: 'CLASSWORK', body: 'নবম ক-এর নোট' }),
+      );
       await saved(
         r.admin,
         rEntry({ sectionId: r.class6, subjectId: null, kind: 'CLASSWORK', body: 'ষষ্ঠ-এর নোট' }),
@@ -851,9 +856,11 @@ describe('class diary', () => {
           .map((e) => e.body)
           .sort(),
       ).toEqual(['ষষ্ঠ-এর নোট', 'ষষ্ঠ-এর বাড়ির কাজ'].sort());
-      expect(
-        (await get(r.guardian, `/me/children/${six}/diary/today`).expect(200)).body,
-      ).toEqual({ today, homework: 1, classwork: 1 });
+      expect((await get(r.guardian, `/me/children/${six}/diary/today`).expect(200)).body).toEqual({
+        today,
+        homework: 1,
+        classwork: 1,
+      });
     });
 
     it('a withdrawal reason counts code points, as the database does: two emoji are too short (400), three will do', async () => {
@@ -906,8 +913,9 @@ describe('class diary', () => {
           diary: 1,
         },
       });
-      const sections = (await get(r.admin, '/setup/sections', { academicYearId: r.yearId })
-        .expect(200)).body as { id: string; usage: { diary: number } }[];
+      const sections = (
+        await get(r.admin, '/setup/sections', { academicYearId: r.yearId }).expect(200)
+      ).body as { id: string; usage: { diary: number } }[];
       expect(sections.find((x) => x.id === sixB.id)!.usage.diary).toBe(1);
 
       const gone = await del(r.admin, `/setup/subjects/${subject.id}`).expect(409);
@@ -915,8 +923,9 @@ describe('class diary', () => {
         code: 'IN_USE',
         usage: { attendance: 0, subjectTeachers: 0, choices: 0, routine: 0, diary: 1 },
       });
-      const subjects = (await get(r.admin, '/setup/subjects', { classLevelId: sixB.classLevelId })
-        .expect(200)).body as { id: string; usage: { diary: number } }[];
+      const subjects = (
+        await get(r.admin, '/setup/subjects', { classLevelId: sixB.classLevelId }).expect(200)
+      ).body as { id: string; usage: { diary: number } }[];
       expect(subjects.find((x) => x.id === subject.id)!.usage.diary).toBe(1);
     });
   });

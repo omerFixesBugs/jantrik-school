@@ -65,6 +65,8 @@ test.describe.serial('the class diary: a teacher on a phone, then a guardian', (
     await general.getByTestId('diary-body').fill(homework(test.info().retry));
     await expect(status).toHaveAttribute('data-status', 'draft');
     await expect(page.getByTestId('diary-unsent')).toBeVisible();
+    // Nothing to send now: a draft goes only on its Save.
+    await expect(page.getByTestId('diary-send-now')).toHaveCount(0);
     await general.getByRole('button', { name: /^পরের কর্মদিবস/ }).click();
     await expect(general.getByRole('button', { name: /^পরের কর্মদিবস/ })).toHaveAttribute(
       'aria-pressed',
@@ -77,6 +79,7 @@ test.describe.serial('the class diary: a teacher on a phone, then a guardian', (
     await general.getByTestId('diary-save').click();
     await expect(status).toHaveAttribute('data-status', 'retrying');
     await expect(page.getByTestId('diary-unsent')).toBeVisible();
+    await expect(page.getByTestId('diary-send-now')).toBeVisible();
     await context.setOffline(false);
     await expect(page.getByTestId('diary-unsent')).toHaveCount(0, { timeout: 30_000 });
     await expect(status).toHaveAttribute('data-status', 'idle');

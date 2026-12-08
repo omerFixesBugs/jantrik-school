@@ -1013,6 +1013,7 @@ const sectionCounts = {
       teachers: true,
       subjectTeachers: true,
       routineEntries: true,
+      diaryEntries: true,
     },
   },
 } as const;
@@ -1024,6 +1025,7 @@ const subjectCounts = {
       subjectTeachers: true,
       choices: true,
       routineEntries: true,
+      diaryEntries: true,
     },
   },
 } as const;
@@ -1173,6 +1175,7 @@ function toSection(
       teachers: number;
       subjectTeachers: number;
       routineEntries: number;
+      diaryEntries: number;
     }
   >,
 ): SetupSection {
@@ -1191,6 +1194,7 @@ function toSection(
       teachers: s._count.teachers,
       subjectTeachers: s._count.subjectTeachers,
       routine: s._count.routineEntries,
+      diary: s._count.diaryEntries,
     },
   };
 }
@@ -1209,7 +1213,13 @@ function toSubject(
       sortOrder: number;
       isActive: boolean;
     },
-    { attendanceSessions: number; subjectTeachers: number; choices: number; routineEntries: number }
+    {
+      attendanceSessions: number;
+      subjectTeachers: number;
+      choices: number;
+      routineEntries: number;
+      diaryEntries: number;
+    }
   >,
 ): SetupSubject {
   return {
@@ -1228,6 +1238,7 @@ function toSubject(
       subjectTeachers: s._count.subjectTeachers,
       choices: s._count.choices,
       routine: s._count.routineEntries,
+      diary: s._count.diaryEntries,
     },
   };
 }

@@ -7,6 +7,7 @@ import {
   DIARY_REASON_MIN,
   addDays,
   diaryDueRange,
+  diaryLength,
   formatCount,
   formatDate,
   formatTime,
@@ -51,7 +52,9 @@ import { useDiaryDay } from './queries';
 import {
   DiaryLoadError,
   EntryText,
+  editorOf,
   sectionText,
+  useByline,
   useDueText,
   useKindWord,
   useNonWorkingText,
@@ -79,6 +82,16 @@ const errorCode = (error: unknown): ErrorCode => {
   return (ERROR_CODES as readonly string[]).includes(code ?? '') ? (code as ErrorCode) : 'other';
 };
 
+/** A refusal's words, with this institute's words for a section and a subject (labels). */
+function useErrorText() {
+  const t = useTranslations('diary.day');
+  const tCommon = useTranslations('diary.common');
+  const label = useLabel();
+  const section = label('section', 'Section', { inText: true });
+  const subject = label('subject', tCommon('subject'), { inText: true });
+  return (error: unknown) => t(`errors.${errorCode(error)}`, { section, subject });
+}
+
 /** `/diary?section=&date=`: one section's day, loaded fresh each time it opens. */
 export function DiaryDayScreen({
   sectionId,
@@ -95,7 +108,7 @@ export function DiaryDayScreen({
   const back = (
     <ButtonLink href="/diary" variant="ghost" size="sm" className="min-h-11 w-fit">
       <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
-      {t('allSections')}
+      {t('allSections', { section: label('section', 'Section', { inText: true }) })}
     </ButtonLink>
   );
   if (q.isError) {
@@ -222,18 +235,26 @@ function DayBody({
           role="status"
         >
           <CloudOffIcon aria-hidden className="text-warning size-5 shrink-0" />
-          <span className="min-w-0 flex-1 font-medium">
-            {t('unsent', { count: formatCount(unsent, locale) })}
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="font-medium">
+              {t('unsent', { count: formatCount(unsent, locale) })}
+            </span>
+            {/* Never sent by itself: a half-typed sentence waits for its Save (HW-29). */}
+            {controller.statusCount('draft') > 0 && <span>{t('unsentDrafts')}</span>}
           </span>
-          <Button
-            size="sm"
-            variant="outline"
-            className="min-h-11"
-            onClick={() => void controller.retryAll()}
-          >
-            <SendIcon aria-hidden />
-            {t('sendNow')}
-          </Button>
+          {/* Sends again what was saved and could not be sent; never a draft. */}
+          {controller.statusCount('retrying') > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="min-h-11"
+              onClick={() => void controller.retryAll()}
+              data-testid="diary-send-now"
+            >
+              <SendIcon aria-hidden />
+              {t('sendNow')}
+            </Button>
+          )}
         </div>
       )}
       <Problems controller={controller} />
@@ -302,6 +323,8 @@ function ReadOnlyEntry({ entry, heading }: { entry: DiaryEntryView; heading: str
   const locale = useLocale() as Locale;
   const kindWord = useKindWord();
   const dueText = useDueText();
+  const byline = useByline();
+  const editor = editorOf(entry);
   const out = entry.status === 'WITHDRAWN';
   return (
     <li className="flex flex-col gap-1 px-4 py-3" data-testid="diary-read-entry">
@@ -313,8 +336,11 @@ function ReadOnlyEntry({ entry, heading }: { entry: DiaryEntryView; heading: str
       <EntryText body={entry.body} className={cn(out && 'text-muted-foreground line-through')} />
       {entry.dueOn && !out && <p className="text-sm font-medium">{dueText(entry.dueOn)}</p>}
       <p className="text-muted-foreground text-xs">
-        {tCommon('by', { name: displayUserName(entry.author, locale) })}
-        {entry.editedAt ? ` · ${tCommon('edited')}` : ''}
+        {byline(
+          displayUserName(entry.author, locale),
+          entry.editedAt,
+          editor && displayUserName(editor, locale),
+        )}
       </p>
       {entry.withdrawn && (
         <p className="text-muted-foreground text-xs" data-testid="diary-withdrawn-reason">
@@ -434,8 +460,9 @@ function Composer({
   locale: Locale;
 }) {
   const t = useTranslations('diary.day');
-  const tCommon = useTranslations('diary.common');
-  const sectionWord = useLabel()('section', 'Section');
+  const errorText = useErrorText();
+  const byline = useByline();
+  const sectionWord = useLabel()('section', 'Section', { inText: true });
   const day = controller.day;
   const sectionId = day.section.id;
   const e = controller.entry(sectionId, subjectId, kind);
@@ -449,7 +476,8 @@ function Composer({
     controller.edit(sectionId, subjectId, kind, patch);
   const range = diaryDueRange(day.date);
   const tomorrow = addDays(day.date, 1);
-  const length = e.form.body.trim().length;
+  // Characters as the server counts them (an emoji is one).
+  const length = diaryLength(e.form.body.trim());
   const status = e.status;
   return (
     <div className="flex flex-col gap-3" data-testid="diary-composer" data-kind={kind}>
@@ -543,7 +571,7 @@ function Composer({
       {siblings.length > 0 && (
         <fieldset className="flex flex-col gap-1" data-testid="diary-also">
           <legend className="text-muted-foreground mb-1 text-sm">
-            {t('alsoPostTo')} ({sectionWord})
+            {t('alsoPostTo', { section: sectionWord })}
           </legend>
           {siblings.map((s) => {
             const posted = (s.posted[subjectId ?? 'general'] ?? []).includes(kind);
@@ -582,7 +610,7 @@ function Composer({
                 : t('posted')
               : t('notPosted')
             : status.kind === 'error'
-              ? t(`errors.${errorCode(status.error)}`)
+              ? errorText(status.error)
               : t(`status.${status.kind}`)}
         </p>
         {e.saved && (
@@ -602,7 +630,7 @@ function Composer({
           type="button"
           className="min-h-11"
           disabled={status.kind === 'sending' || status.kind === 'idle'}
-          onClick={() => void controller.save({ sectionId, subjectId }, alsoTo)}
+          onClick={() => void controller.save({ sectionId, subjectId }, kind, alsoTo)}
           data-testid="diary-save"
         >
           <SendIcon aria-hidden />
@@ -611,7 +639,11 @@ function Composer({
       </div>
       {e.saved?.editedAt && (
         <p className="text-muted-foreground text-xs">
-          {tCommon('by', { name: displayUserName(e.saved.author, locale) })} · {tCommon('edited')}
+          {byline(
+            displayUserName(e.saved.author, locale),
+            e.saved.editedAt,
+            editorOf(e.saved) && displayUserName(editorOf(e.saved)!, locale),
+          )}
         </p>
       )}
     </div>
@@ -621,6 +653,7 @@ function Composer({
 /** Conflicts and refusals (any section of the day): each kept until settled or dropped. */
 function Problems({ controller }: { controller: DiaryDayController }) {
   const t = useTranslations('diary.day');
+  const errorText = useErrorText();
   const locale = useLocale() as Locale;
   const kindWord = useKindWord();
   const subjectText = useSubjectText();
@@ -693,7 +726,7 @@ function Problems({ controller }: { controller: DiaryDayController }) {
               ) : (
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="min-w-0 flex-1">
-                    {t(`errors.${errorCode(e.status.kind === 'error' ? e.status.error : null)}`)}
+                    {errorText(e.status.kind === 'error' ? e.status.error : null)}
                   </span>
                   <Button
                     size="sm"
@@ -723,11 +756,13 @@ function WithdrawDialog({
   onClose: () => void;
 }) {
   const t = useTranslations('diary.day');
+  const errorText = useErrorText();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmed = reason.trim();
-  const ok = trimmed.length >= DIARY_REASON_MIN && trimmed.length <= DIARY_REASON_MAX;
+  // Characters as the server counts them: two emoji are two, too short.
+  const ok = diaryLength(trimmed) >= DIARY_REASON_MIN && diaryLength(trimmed) <= DIARY_REASON_MAX;
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -735,7 +770,7 @@ function WithdrawDialog({
       await controller.withdraw(entry, trimmed);
       onClose();
     } catch (e) {
-      setError(t('withdrawFailed', { reason: t(`errors.${errorCode(e)}`) }));
+      setError(t('withdrawFailed', { reason: errorText(e) }));
     } finally {
       setBusy(false);
     }

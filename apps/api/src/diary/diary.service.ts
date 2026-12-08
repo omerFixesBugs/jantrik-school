@@ -233,7 +233,8 @@ export class DiaryService {
 
   /**
    * "Also post to" (HW-6): this person's other current-year active sections of the same class,
-   * with the subjects they write there (active ones) and that day's posts.
+   * with the subjects they write there (active ones), that day's posts, and the live entries there
+   * of what they write: a copy to a section that has one goes on from its version.
    */
   private async siblings(
     section: SectionRow,
@@ -265,10 +266,15 @@ export class DiaryService {
       orderBy: [...subjectOrder],
       select: { id: true },
     });
-    const posted = await this.posted(
-      others.map((x) => x.id),
-      date,
-    );
+    const live = await tx.diaryEntry.findMany({
+      where: {
+        sectionId: { in: others.map((x) => x.id) },
+        entryDate: dateToDb(date),
+        status: 'LIVE',
+      },
+    });
+    const posted = postedOf(live);
+    const views = await this.views(live);
     return others.map((x) => {
       const who: Who = {
         all: caller.isAdmin || x.teachers.length > 0,
@@ -279,6 +285,7 @@ export class DiaryService {
         subjectIds: active.filter((sub) => canWrite(who, sub.id)).map((sub) => sub.id),
         general: who.all,
         posted: posted.get(x.id) ?? {},
+        entries: views.filter((e) => e.sectionId === x.id && canWrite(who, e.subject?.id ?? null)),
       };
     });
   }
@@ -736,14 +743,7 @@ export class DiaryService {
       where: { sectionId: { in: sectionIds }, entryDate: dateToDb(date), status: 'LIVE' },
       select: { sectionId: true, subjectId: true, kind: true },
     });
-    const out = new Map<string, DiaryPosted>();
-    for (const r of rows) {
-      const posted = out.get(r.sectionId) ?? {};
-      const key = r.subjectId ?? DIARY_GENERAL;
-      posted[key] = sortKinds([...(posted[key] ?? []), r.kind]);
-      out.set(r.sectionId, posted);
-    }
-    return out;
+    return postedOf(rows);
   }
 
   // ─────────────────────────── Views ───────────────────────────
@@ -795,10 +795,21 @@ export class DiaryService {
     }));
   }
 
-  /** A guardian's views: no staff ids, versions or submission ids (HW-20). */
+  /**
+   * A guardian's views: no staff ids, versions or submission ids (HW-20); the author, and who
+   * changed the text last when not the author (HW-35).
+   */
   private async childViews(rows: DiaryEntry[]): Promise<ChildDiaryEntry[]> {
     const subjects = await this.subjectsOf(rows);
-    const names = await staffNames(this.db.tx, [...new Set(rows.map((r) => r.createdById))]);
+    const editor = (r: DiaryEntry) =>
+      r.editedAt && r.updatedById !== r.createdById ? r.updatedById : null;
+    const names = await staffNames(this.db.tx, [
+      ...new Set(rows.flatMap((r) => [r.createdById, ...(editor(r) ? [r.updatedById] : [])])),
+    ]);
+    const person = (id: string | null) => {
+      const n = id ? names.get(id) : undefined;
+      return n ? { name: n.name, nameBn: n.nameBn } : null;
+    };
     return sortRows(rows, subjects).map((r) => {
       const teacher = names.get(r.createdById);
       return {
@@ -810,6 +821,7 @@ export class DiaryService {
         dueOn: r.dueOn ? dateFromDb(r.dueOn) : null,
         teacher: teacher ? { name: teacher.name, nameBn: teacher.nameBn } : null,
         editedAt: r.editedAt?.toISOString() ?? null,
+        editedBy: person(editor(r)),
       };
     });
   }
@@ -843,6 +855,20 @@ function dateRefusal(reason: DiaryDateRefusal, today: IsoDate) {
 }
 
 const sortKinds = (kinds: DiaryKind[]): DiaryKind[] => DIARY_KINDS.filter((k) => kinds.includes(k));
+
+/** Each section's posted kinds by subject id (or "general"). */
+function postedOf(
+  rows: { sectionId: string; subjectId: string | null; kind: DiaryKind }[],
+): Map<string, DiaryPosted> {
+  const out = new Map<string, DiaryPosted>();
+  for (const r of rows) {
+    const posted = out.get(r.sectionId) ?? {};
+    const key = r.subjectId ?? DIARY_GENERAL;
+    posted[key] = sortKinds([...(posted[key] ?? []), r.kind]);
+    out.set(r.sectionId, posted);
+  }
+  return out;
+}
 
 /** Newest day first is the caller's business; within a day: general notes, subjects, kinds. */
 function sortRows(rows: DiaryEntry[], subjects: Map<string, SubjectRow>): DiaryEntry[] {

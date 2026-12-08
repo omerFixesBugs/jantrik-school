@@ -15,13 +15,16 @@ import { Pill } from '@/components/kit/pill';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { useLabel } from '@/lib/hooks';
 import { displayUserName } from '@/lib/names';
 import { useDiaryWeek } from './queries';
 import {
   DiaryLoadError,
   EntryText,
   SubjectName,
+  editorOf,
   sectionText,
+  useByline,
   useDueText,
   useKindWord,
   useNonWorkingText,
@@ -36,6 +39,7 @@ export function DiaryWeekView() {
   const tCommon = useTranslations('diary.common');
   const tDay = useTranslations('diary.day');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -51,7 +55,7 @@ export function DiaryWeekView() {
   const back = (
     <ButtonLink href="/diary" variant="ghost" size="sm" className="min-h-11 w-fit print:hidden">
       <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
-      {tDay('allSections')}
+      {tDay('allSections', { section: label('section', 'Section', { inText: true }) })}
     </ButtonLink>
   );
   if (!sectionId) return back;
@@ -138,6 +142,7 @@ export function DiaryWeekView() {
 function WeekSheet({ week, locale }: { week: DiaryWeek; locale: Locale }) {
   const t = useTranslations('diary.week');
   const tCommon = useTranslations('diary.common');
+  const byline = useByline();
   const kindWord = useKindWord();
   const dueText = useDueText();
   const nonWorking = useNonWorkingText();
@@ -188,8 +193,11 @@ function WeekSheet({ week, locale }: { week: DiaryWeek; locale: Locale }) {
                       <EntryText body={e.body} className={out ? 'line-through' : undefined} />
                       {e.dueOn && !out && <p className="text-sm font-medium">{dueText(e.dueOn)}</p>}
                       <p className="text-muted-foreground text-xs print:text-black">
-                        {tCommon('by', { name: displayUserName(e.author, locale) })}
-                        {e.editedAt ? ` · ${tCommon('edited')}` : ''}
+                        {byline(
+                          displayUserName(e.author, locale),
+                          e.editedAt,
+                          editorOf(e) && displayUserName(editorOf(e)!, locale),
+                        )}
                       </p>
                       {e.withdrawn && (
                         <p className="text-xs">

@@ -505,6 +505,25 @@ describe('the diary day', () => {
       expect(reopened).not.toHaveBeenCalled();
     });
 
+    it('Send now sends what was saved and not sent, never a draft; the banner counts each', async () => {
+      let down = true;
+      const send = vi.fn((i: DiaryEntryInput) =>
+        down ? Promise.reject(new NetworkError()) : ok(i),
+      );
+      const c = make(day(), send);
+      c.edit(A, MATH, 'HOMEWORK', { body: 'সংরক্ষিত' });
+      await c.save(pair, 'HOMEWORK');
+      c.edit(A, MATH, 'CLASSWORK', { body: 'আধখানা' });
+      expect([c.statusCount('retrying'), c.statusCount('draft'), c.unsentCount()]).toEqual([
+        1, 1, 2,
+      ]);
+      down = false;
+      await c.retryAll();
+      expect(send.mock.calls.map((x) => x[0].kind)).toEqual(['HOMEWORK', 'HOMEWORK']);
+      expect([c.statusCount('retrying'), c.statusCount('draft')]).toEqual([0, 1]);
+      c.destroy();
+    });
+
     it('a copy to a section that already has the entry goes on from its version', async () => {
       const there = view(
         {

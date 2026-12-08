@@ -21,6 +21,14 @@ export const DIARY_DUE_MAX_DAYS = 30;
 /** A withdrawal's reason, after trimming (HW-28; a CHECK too). */
 export const DIARY_REASON_MIN = 3;
 export const DIARY_REASON_MAX = 300;
+
+/**
+ * A text's length as the limits count it: code points, as the API's schema (zod) and the CHECKs
+ * (char_length) do, so an emoji is one, never the two of a string's `length`.
+ */
+export function diaryLength(text: string): number {
+  return [...text].length;
+}
 /** The guardian's page shows this many days ending on a day (HW-30). */
 export const DIARY_GUARDIAN_DAYS = 7;
 /** "Due soon": homework due within this many days from today (HW-30). */
@@ -243,6 +251,11 @@ export interface DiaryDay {
     general: boolean;
     /** That day's live entries by subject id (or "general"). */
     posted: DiaryPosted;
+    /**
+     * That day's live entries there of what this person writes there: a copy goes on from one
+     * (its version) instead of meeting it as a conflict.
+     */
+    entries: DiaryEntryView[];
   }[];
 }
 
@@ -283,6 +296,11 @@ export interface ChildDiaryEntry {
   /** The author's name as the institute typed it (HW-20). */
   teacher: { name: string; nameBn: string | null } | null;
   editedAt: string | null;
+  /**
+   * Who changed the text last, when not its author (another writer of the pair, HW-28): the
+   * guardian reads the words as theirs (HW-35). Null when unchanged or changed by the author.
+   */
+  editedBy: { name: string; nameBn: string | null } | null;
 }
 
 /** GET /me/children/:id/diary: seven days to `to`, today first, and homework due soon. */

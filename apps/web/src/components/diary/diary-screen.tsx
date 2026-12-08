@@ -4,6 +4,7 @@ import {
   DIARY_GENERAL,
   DIARY_KINDS,
   formatCount,
+  formatDate,
   isIsoDate,
   type DiarySectionsResponse,
 } from '@jantrik/shared';
@@ -173,7 +174,10 @@ function SectionCard({
   );
 }
 
-/** Days with entries still on this phone (a day sends them when it opens): a link to each. */
+/**
+ * Days with entries still on this phone, a link to each: a day sends the saved ones (their answer
+ * lost) when it opens; the others wait for their Save.
+ */
 function Drafts({ data }: { data: DiarySectionsResponse }) {
   const t = useTranslations('diary.list');
   const locale = useLocale() as Locale;
@@ -199,8 +203,11 @@ function Drafts({ data }: { data: DiarySectionsResponse }) {
             >
               <CloudOffIcon aria-hidden className="text-warning size-5 shrink-0" />
               <span className="min-w-0 flex-1">
-                {section ? `${sectionText(section, locale)} · ` : ''}
-                {t('drafts', { count: formatCount(count, locale) })}
+                <span className="font-medium">
+                  {section ? `${sectionText(section, locale)} · ` : ''}
+                  {formatDate(date, locale)}
+                </span>
+                <span className="block">{t('drafts', { count: formatCount(count, locale) })}</span>
               </span>
               <ChevronRightIcon aria-hidden className="size-4 rtl:rotate-180" />
             </Link>

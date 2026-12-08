@@ -33,6 +33,7 @@ import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
+import { usedByDiaryOnly } from '@/lib/diary/usage';
 import { usedByRoutineOnly } from '@/lib/routine/usage';
 import { cn } from '@/lib/utils';
 
@@ -191,7 +192,13 @@ export function useSetupErrorMessage() {
   return (error: unknown): string => {
     if (error instanceof ApiError) {
       if (error.code === 'IN_USE')
-        return t(usedByRoutineOnly(error.body) ? 'errorInUseRoutine' : 'errorInUse');
+        return t(
+          usedByRoutineOnly(error.body)
+            ? 'errorInUseRoutine'
+            : usedByDiaryOnly(error.body)
+              ? 'errorInUseDiary'
+              : 'errorInUse',
+        );
       if (error.code === 'INACTIVE') return t('errorInactive');
       if (error.code === 'CAPACITY_TOO_LOW') return t('errorCapacity');
       if (error.code === 'DUPLICATE') return t('errorDuplicate');

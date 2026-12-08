@@ -4,9 +4,11 @@ import {
   DIARY_KIND_LABELS,
   diaryKindLabelKey,
   formatDate,
+  type DiaryEntryView,
   type DiaryKind,
   type DiarySubjectRef,
   type NonWorkingDay,
+  type PersonRef,
   type SectionRef,
 } from '@jantrik/shared';
 import { RotateCcwIcon } from 'lucide-react';
@@ -89,6 +91,28 @@ export function useDueText() {
   const locale = useLocale() as Locale;
   return (date: string) => t('dueOn', { date: formatDate(date, locale, 'full') });
 }
+
+/**
+ * "লিখেছেন X · সম্পাদিত", or "লিখেছেন X · বদলেছেন Y" when another writer of the pair changed the
+ * text last (HW-35): whose words these are now.
+ */
+export function useByline() {
+  const t = useTranslations('diary.common');
+  return useCallback(
+    (author: string | null, editedAt: string | null, editor: string | null): string =>
+      [
+        author ? t('by', { name: author }) : null,
+        editedAt ? (editor ? t('editedBy', { name: editor }) : t('edited')) : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    [t],
+  );
+}
+
+/** Who changed a live entry's text last, when not its author (staff views; HW-35). */
+export const editorOf = (e: DiaryEntryView): PersonRef | null =>
+  e.status === 'LIVE' && e.editedAt && e.savedBy.id !== e.author.id ? e.savedBy : null;
 
 export function DiaryLoadError({ onRetry }: { onRetry: () => void }) {
   const t = useTranslations('diary.common');

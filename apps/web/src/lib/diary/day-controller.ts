@@ -108,6 +108,11 @@ export class DiaryDayController {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** No change is announced while the constructor runs (React is rendering then). */
   private ready = false;
+  /**
+   * Set when the day's screen goes: a send still on its way then neither retries nor touches the
+   * phone's drafts, which the day opened again (or another tab) may hold newer by now.
+   */
+  private destroyed = false;
   private readonly onOnline = () => void this.retryAll();
   private readonly pendingOnOpen: string[] = [];
 
@@ -174,12 +179,14 @@ export class DiaryDayController {
     const key = entryKey(sectionId, subjectId, kind);
     const existing = this.entries.get(key);
     if (existing) return existing;
-    const saved =
+    const entries =
       sectionId === this.day.section.id
-        ? (this.day.entries.find(
-            (e) => e.status === 'LIVE' && (e.subject?.id ?? null) === subjectId && e.kind === kind,
-          ) ?? null)
-        : null;
+        ? this.day.entries
+        : (this.day.siblings.find((s) => s.section.id === sectionId)?.entries ?? []);
+    const saved =
+      entries.find(
+        (e) => e.status === 'LIVE' && (e.subject?.id ?? null) === subjectId && e.kind === kind,
+      ) ?? null;
     const kept = readDiaryDraft(this.draftKey(sectionId, subjectId, kind));
     const state: DiaryEntryState = {
       sectionId,
@@ -229,6 +236,7 @@ export class DiaryDayController {
   }
 
   private set(key: string, next: Partial<DiaryEntryState>): void {
+    if (this.destroyed) return;
     this.entries.set(key, { ...this.entries.get(key)!, ...next });
     if (this.ready) this.opts.onChange();
   }
@@ -245,6 +253,14 @@ export class DiaryDayController {
   /** Every entry kept on the phone and not confirmed (any section of the day). */
   unsentCount(): number {
     return [...this.entries.values()].filter((e) => UNSENT.includes(e.status.kind)).length;
+  }
+
+  /**
+   * How many entries are in one state: 'retrying' ones are what "Send now" sends (saved, the
+   * server not reached); 'draft' ones wait for their own Save.
+   */
+  statusCount(kind: DiaryEntryStatus['kind']): number {
+    return [...this.entries.values()].filter((e) => e.status.kind === kind).length;
   }
 
   /** Entries someone else changed meanwhile, or the server refused: each kept until dropped. */
@@ -275,6 +291,7 @@ export class DiaryDayController {
   }
 
   private keep(e: DiaryEntryState, state: 'draft' | 'pending'): void {
+    if (this.destroyed) return;
     writeDiaryDraft(this.draftKey(e.sectionId, e.subjectId, e.kind), {
       body: e.form.body,
       dueOn: e.form.dueOn,
@@ -287,6 +304,7 @@ export class DiaryDayController {
 
   /** As the server holds it: nothing left on the phone. */
   private settle(key: string, saved: DiaryEntryView | null): void {
+    if (this.destroyed) return;
     const e = this.entries.get(key)!;
     removeDiaryDraft(this.draftKey(e.sectionId, e.subjectId, e.kind));
     this.set(key, {
@@ -300,31 +318,32 @@ export class DiaryDayController {
   }
 
   /**
-   * Save a pair's changed entries (each kind on its own request), and copy each to the ticked
-   * sections of "also post to" (HW-6): each copy is its own entry, draft and request there.
+   * Save one entry of a pair, the kind of the composer whose Save was pressed (the other kind's
+   * text stays on the phone until its own Save: never a half-typed sentence, HW-29), and copy it
+   * to the ticked sections of "also post to" (HW-6): each copy is its own entry, draft and request
+   * there, sent from that section's entry (its version) when it has one.
    */
-  async save(pair: DiaryPair, alsoTo: string[] = []): Promise<void> {
-    for (const kind of DIARY_KINDS) {
-      const e = this.entry(pair.sectionId, pair.subjectId, kind);
-      if (!['draft', 'retrying', 'error'].includes(e.status.kind)) continue;
-      const copies = alsoTo.filter(
-        (id) => id !== pair.sectionId && this.writable(id, pair.subjectId),
-      );
-      for (const sectionId of copies) {
-        const copy = this.entry(sectionId, pair.subjectId, kind);
-        if (!(copy.status.kind === 'idle' && sameAsSaved(e.form, copy.saved))) {
-          this.edit(sectionId, pair.subjectId, kind, { ...e.form });
-        }
+  async save(pair: DiaryPair, kind: DiaryKind, alsoTo: string[] = []): Promise<void> {
+    const e = this.entry(pair.sectionId, pair.subjectId, kind);
+    if (!['draft', 'retrying', 'error'].includes(e.status.kind)) return;
+    const copies = alsoTo.filter(
+      (id) => id !== pair.sectionId && this.writable(id, pair.subjectId),
+    );
+    for (const sectionId of copies) {
+      const copy = this.entry(sectionId, pair.subjectId, kind);
+      if (!(copy.status.kind === 'idle' && sameAsSaved(e.form, copy.saved))) {
+        this.edit(sectionId, pair.subjectId, kind, { ...e.form });
       }
-      await this.send(entryKey(pair.sectionId, pair.subjectId, kind));
-      for (const sectionId of copies) {
-        const key = entryKey(sectionId, pair.subjectId, kind);
-        if (this.entries.get(key)!.status.kind === 'draft') await this.send(key);
-      }
+    }
+    await this.send(entryKey(pair.sectionId, pair.subjectId, kind));
+    for (const sectionId of copies) {
+      const key = entryKey(sectionId, pair.subjectId, kind);
+      if (this.entries.get(key)!.status.kind === 'draft') await this.send(key);
     }
   }
 
   private async send(key: string): Promise<void> {
+    if (this.destroyed) return;
     const e = this.entries.get(key)!;
     if (!this.writable(e.sectionId, e.subjectId)) {
       this.set(key, { status: { kind: 'error', error: 'READ_ONLY' } });
@@ -367,6 +386,7 @@ export class DiaryDayController {
         });
         return;
       }
+      if (this.destroyed) return;
       if (now.submissionId === sent) {
         removeDiaryDraft(this.draftKey(e.sectionId, e.subjectId, e.kind), sent);
         this.set(key, {
@@ -417,7 +437,9 @@ export class DiaryDayController {
         const unanswered = busy
           ? now.unanswered
           : [...now.unanswered.filter((x) => x !== sent), sent].slice(-UNANSWERED_KEPT);
-        this.keep({ ...now, unanswered }, 'pending');
+        // Only the text that was sent is pending: a change typed after Save stays a draft (never
+        // sent by itself when the day opens again).
+        this.keep({ ...now, unanswered }, now.submissionId === sent ? 'pending' : 'draft');
         this.set(key, {
           status: now.submissionId === sent ? { kind: 'retrying' } : { kind: 'draft' },
           unanswered,
@@ -473,7 +495,7 @@ export class DiaryDayController {
   }
 
   private scheduleRetry(): void {
-    if (this.timer) return;
+    if (this.timer || this.destroyed) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.retryAll();
@@ -481,13 +503,16 @@ export class DiaryDayController {
   }
 
   async retryAll(): Promise<void> {
+    if (this.destroyed) return;
     for (const [key, e] of [...this.entries]) {
       if (e.status.kind === 'retrying') await this.send(key);
     }
   }
 
   destroy(): void {
+    this.destroyed = true;
     if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     if (typeof window !== 'undefined') window.removeEventListener('online', this.onOnline);
   }
 }

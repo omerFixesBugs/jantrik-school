@@ -9,6 +9,7 @@
     "general": "General note",
     "today": "Today",
     "edited": "edited",
+    "editedBy": "changed by {name}",
     "dueOn": "Due {date}",
     "by": "By {name}",
     "withdrawn": "Withdrawn",
@@ -30,7 +31,7 @@
     "write": "Write",
     "week": "Week",
     "overview": "Which classes got nothing today",
-    "drafts": "{count} entries on this phone wait to be sent: open the day to send them.",
+    "drafts": "{count} not sent yet: saved ones go when the day opens, the rest when you press Save.",
     "nothingToWrite": "Read only"
   },
   "day": {
@@ -50,7 +51,7 @@
     "dueTomorrow": "Tomorrow",
     "duePick": "Another day",
     "dueDate": "Due day",
-    "alsoPostTo": "Also post to",
+    "alsoPostTo": "Also post to another {section}",
     "alreadyPosted": "already posted",
     "save": "Save",
     "posted": "Posted",
@@ -77,10 +78,10 @@
       "FUTURE_DATE": "Not for a day ahead.",
       "OUTSIDE_YEAR": "This day is outside the academic year.",
       "EDIT_WINDOW_CLOSED": "Only an admin can change this day now.",
-      "NOT_ASSIGNED": "You do not write this in this section.",
-      "SECTION_INACTIVE": "This section is turned off.",
-      "SUBJECT_INACTIVE": "This subject is turned off.",
-      "SECTION_NOT_CURRENT": "This section is not in the current year.",
+      "NOT_ASSIGNED": "You do not write this in this {section}.",
+      "SECTION_INACTIVE": "This {section} is turned off.",
+      "SUBJECT_INACTIVE": "This {subject} is turned off.",
+      "SECTION_NOT_CURRENT": "This {section} is not in the current year.",
       "other": "The server refused it. Try again."
     },
     "withdraw": "Withdraw",
@@ -92,10 +93,11 @@
     "cancel": "Cancel",
     "withdrawFailed": "Not withdrawn: {reason}",
     "unsent": "{count} entries on this phone not sent yet",
+    "unsentDrafts": "Entries not saved yet go only when you press Save.",
     "sendNow": "Send now",
     "problems": "Needs your attention",
     "week": "See the week",
-    "allSections": "All sections"
+    "allSections": "All {section}s"
   },
   "week": {
     "title": "Diary of the week",
@@ -110,9 +112,9 @@
     "nothing": "Nothing posted",
     "missing": "Nothing yet",
     "summary": "{missing} of {total} got nothing",
-    "noSubjectTeachers": "No {subject} teachers set: only its section teachers post.",
-    "setupLink": "Set subject teachers",
-    "unassigned": "no subject teacher",
+    "noSubjectTeachers": "No {subject} teachers set: only its {section} teachers post.",
+    "setupLink": "Set {subject} teachers",
+    "unassigned": "no {subject} teacher",
     "noSections": "No active {section} this year.",
     "offDay": "A weekly off day: nothing is expected."
   },

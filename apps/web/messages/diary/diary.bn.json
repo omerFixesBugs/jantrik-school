@@ -9,6 +9,7 @@
     "general": "সাধারণ নোট",
     "today": "আজ",
     "edited": "সম্পাদিত",
+    "editedBy": "বদলেছেন {name}",
     "dueOn": "জমা {date}",
     "by": "লিখেছেন {name}",
     "withdrawn": "তুলে নেওয়া হয়েছে",
@@ -24,13 +25,13 @@
   },
   "list": {
     "noSections": "লেখার মতো কোনো {section} আপনার নেই।",
-    "noSectionsHint": "প্রশাসক আপনাকে কোনো {section}ের শিক্ষক, বা তাতে কোনো {subject}ের শিক্ষক করলে এখানে দেখা যাবে।",
+    "noSectionsHint": "প্রশাসক আপনাকে কোনো {section}-এর শিক্ষক, বা তাতে কোনো {subject}-এর শিক্ষক করলে এখানে দেখা যাবে।",
     "postedToday": "আজ দেওয়া হয়েছে",
     "nothingToday": "আজ এখনো কিছু দেওয়া হয়নি",
     "write": "লিখুন",
     "week": "সপ্তাহ",
     "overview": "আজ কোন ক্লাস কিছু পায়নি",
-    "drafts": "এই ফোনে {count}টি লেখা পাঠানোর অপেক্ষায় আছে: দিনটি খুললেই চলে যাবে।",
+    "drafts": "{count}টি লেখা এখনো পাঠানো হয়নি: সংরক্ষণ করা লেখা দিনটি খুললেই যাবে, বাকিগুলো সংরক্ষণ চাপলে।",
     "nothingToWrite": "শুধু পড়া যাবে"
   },
   "day": {
@@ -50,7 +51,7 @@
     "dueTomorrow": "কাল",
     "duePick": "অন্য দিন",
     "dueDate": "জমার তারিখ",
-    "alsoPostTo": "অন্য শাখাতেও দিন",
+    "alsoPostTo": "অন্য {section}-এও দিন",
     "alreadyPosted": "আগেই দেওয়া আছে",
     "save": "সংরক্ষণ করুন",
     "posted": "দেওয়া হয়েছে",
@@ -77,10 +78,10 @@
       "FUTURE_DATE": "সামনের দিনের জন্য নয়।",
       "OUTSIDE_YEAR": "দিনটি শিক্ষাবর্ষের বাইরে।",
       "EDIT_WINDOW_CLOSED": "এই দিন এখন শুধু প্রশাসক বদলাতে পারেন।",
-      "NOT_ASSIGNED": "এই শাখায় এটি আপনার লেখার নয়।",
-      "SECTION_INACTIVE": "এই শাখা বন্ধ।",
-      "SUBJECT_INACTIVE": "এই বিষয় বন্ধ।",
-      "SECTION_NOT_CURRENT": "এই শাখা চলতি বছরের নয়।",
+      "NOT_ASSIGNED": "এই {section}-এ এটি আপনার লেখার নয়।",
+      "SECTION_INACTIVE": "এই {section} বন্ধ।",
+      "SUBJECT_INACTIVE": "এই {subject} বন্ধ।",
+      "SECTION_NOT_CURRENT": "এই {section} চলতি বছরের নয়।",
       "other": "সার্ভার নেয়নি। আবার চেষ্টা করুন।"
     },
     "withdraw": "তুলে নিন",
@@ -92,10 +93,11 @@
     "cancel": "বাতিল",
     "withdrawFailed": "তুলে নেওয়া গেল না: {reason}",
     "unsent": "এই ফোনে {count}টি লেখা এখনো পাঠানো হয়নি",
+    "unsentDrafts": "সংরক্ষণ না করা লেখা সংরক্ষণ চাপলে তবেই যাবে।",
     "sendNow": "এখনই পাঠান",
     "problems": "দেখে নিন",
     "week": "সপ্তাহ দেখুন",
-    "allSections": "সব শাখা"
+    "allSections": "সব {section}"
   },
   "week": {
     "title": "সপ্তাহের ডায়েরি",
@@ -110,9 +112,9 @@
     "nothing": "কিছুই দেওয়া হয়নি",
     "missing": "এখনো কিছু নেই",
     "summary": "{total}টির মধ্যে {missing}টি কিছু পায়নি",
-    "noSubjectTeachers": "কোনো {subject} শিক্ষক ঠিক করা নেই: শুধু শাখার শিক্ষকেরা লেখেন।",
-    "setupLink": "বিষয় শিক্ষক ঠিক করুন",
-    "unassigned": "বিষয় শিক্ষক নেই",
+    "noSubjectTeachers": "কোনো {subject} শিক্ষক ঠিক করা নেই: শুধু {section}-এর শিক্ষকেরা লেখেন।",
+    "setupLink": "{subject} শিক্ষক ঠিক করুন",
+    "unassigned": "{subject} শিক্ষক নেই",
     "noSections": "এ বছর কোনো চালু {section} নেই।",
     "offDay": "সাপ্তাহিক ছুটির দিন: কিছু দেওয়ার কথা নয়।"
   },
@@ -120,7 +122,7 @@
     "title": "ডায়েরি",
     "dueSoon": "শিগগির জমা",
     "nothing": "এই সপ্তাহে ডায়েরিতে কিছু নেই।",
-    "noSection": "এ বছর কোনো {section}ে নেই।",
+    "noSection": "এ বছর কোনো {section}-এ নেই।",
     "week": "{from} থেকে {to}"
   },
   "line": {

@@ -23,6 +23,7 @@ import {
   EntryText,
   SubjectName,
   sectionText,
+  useByline,
   useDueText,
   useKindWord,
 } from './text';
@@ -168,14 +169,12 @@ function Entry({
   locale: Locale;
   compact?: boolean;
 }) {
-  const tCommon = useTranslations('diary.common');
   const kindWord = useKindWord();
   const dueText = useDueText();
-  const teacher = entry.teacher
-    ? locale === 'bn'
-      ? (entry.teacher.nameBn ?? entry.teacher.name)
-      : entry.teacher.name
-    : null;
+  const byline = useByline();
+  const nameOf = (p: { name: string; nameBn: string | null } | null) =>
+    p ? (locale === 'bn' ? (p.nameBn ?? p.name) : p.name) : null;
+  const teacher = nameOf(entry.teacher);
   return (
     <li className="flex flex-col gap-1 px-4 py-3" data-testid="child-diary-entry">
       <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -185,10 +184,8 @@ function Entry({
       <EntryText body={entry.body} className={compact ? 'line-clamp-3' : undefined} />
       {entry.dueOn && <p className="text-sm font-medium">{dueText(entry.dueOn)}</p>}
       {(teacher || entry.editedAt) && (
-        <p className="text-muted-foreground text-xs">
-          {teacher ? tCommon('by', { name: teacher }) : ''}
-          {teacher && entry.editedAt ? ' · ' : ''}
-          {entry.editedAt ? tCommon('edited') : ''}
+        <p className="text-muted-foreground text-xs" data-testid="child-diary-byline">
+          {byline(teacher, entry.editedAt, nameOf(entry.editedBy))}
         </p>
       )}
     </li>

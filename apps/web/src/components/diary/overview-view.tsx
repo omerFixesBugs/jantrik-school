@@ -48,7 +48,7 @@ export function DiaryOverviewView() {
   const back = (
     <ButtonLink href="/diary" variant="ghost" size="sm" className="min-h-11 w-fit">
       <ChevronLeftIcon aria-hidden className="rtl:rotate-180" />
-      {tDay('allSections')}
+      {tDay('allSections', { section: sectionWord })}
     </ButtonLink>
   );
   if (q.isPending) {
@@ -149,7 +149,7 @@ export function DiaryOverviewView() {
                   <Row
                     key={x.subject.id}
                     name={subjectText(x.subject)}
-                    note={x.assigned ? null : t('unassigned')}
+                    note={x.assigned ? null : t('unassigned', { subject: subjectWord })}
                     kinds={x.posted.map(kindWord)}
                     missing={t('missing')}
                   />
@@ -157,13 +157,13 @@ export function DiaryOverviewView() {
               </ul>
               {!s.hasSubjectTeachers && (
                 <p className="text-muted-foreground flex flex-wrap items-center gap-2 border-t px-4 py-3 text-xs">
-                  {t('noSubjectTeachers', { subject: subjectWord })}
+                  {t('noSubjectTeachers', { subject: subjectWord, section: sectionWord })}
                   {exams && (
                     <Link
                       href="/exams/setup?tab=teachers"
                       className="text-link underline-offset-4 hover:underline"
                     >
-                      {t('setupLink')}
+                      {t('setupLink', { subject: subjectWord })}
                     </Link>
                   )}
                 </p>
