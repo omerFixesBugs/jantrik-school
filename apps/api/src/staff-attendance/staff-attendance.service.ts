@@ -17,6 +17,7 @@ import {
   type StaffDayPunch,
   type StaffDayRecord,
   type StaffDayReport,
+  type StaffLeaveOnDay,
   type StaffRole,
   type StaffTrackedResult,
 } from '@jantrik/shared';
@@ -33,6 +34,7 @@ import { RequestContext } from '../common/request-context.js';
 import { DeviceAttendanceService } from '../devices/device-attendance.service.js';
 import { DevicePeopleRoster } from '../devices/device-people-roster.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
+import { StaffLeaveCalendar } from '../staff-leave/staff-leave-calendar.js';
 import { Db } from '../tenancy/db.service.js';
 
 /** Someone on the staff attendance screens. */
@@ -95,6 +97,7 @@ export class StaffAttendanceService {
     private readonly settings: AttendanceSettingsService,
     private readonly roster: DevicePeopleRoster,
     private readonly deviceAttendance: DeviceAttendanceService,
+    private readonly leaves: StaffLeaveCalendar,
   ) {}
 
   /**
@@ -133,7 +136,11 @@ export class StaffAttendanceService {
     return localTimeOf(this.clock.now(), t.timezone) >= `${t.settings.staffOfficeEnd}:00`;
   }
 
-  /** Everyone's day: the stored row, or what the day is without one; never a future date. */
+  /**
+   * Everyone's day: the stored row, or what the day is without one; never a future date. An
+   * approved leave's working day is LEAVE (SL-12): over a day the device wrote too (the row is
+   * kept, a clash the admin sees), never over a day set by hand.
+   */
   async day(date?: IsoDate): Promise<StaffDayReport> {
     const tx = this.db.tx;
     const t = await this.settings.load();
@@ -143,7 +150,18 @@ export class StaffAttendanceService {
     const nonWorkingDay = await this.settings.nonWorkingDay(d, s);
     const rows = await tx.staffAttendanceDay.findMany({ where: { date: dateToDb(d) } });
     const byUser = new Map(rows.map((r) => [r.userId, r]));
-    const people = await this.people(t.timezone, [...byUser.keys()]);
+    const leaves = new Map<string, StaffLeaveOnDay>();
+    if (nonWorkingDay === null) {
+      for (const l of await this.leaves.approved(d, d)) {
+        leaves.set(l.userId, {
+          applicationId: l.applicationId,
+          type: l.type,
+          from: l.from,
+          to: l.to,
+        });
+      }
+    }
+    const people = await this.people(t.timezone, [...byUser.keys(), ...leaves.keys()]);
     const names = await staffNames(tx, [
       ...new Set(rows.flatMap((r) => (r.updatedById ? [r.updatedById] : []))),
     ]);
@@ -164,6 +182,9 @@ export class StaffAttendanceService {
       },
       people: people.map((p) => {
         const row = byUser.get(p.userId);
+        const leave = leaves.get(p.userId) ?? null;
+        // A day set by hand stands; a device's day gives way to an approved leave.
+        const stands = row !== undefined && (row.source === 'MANUAL' || leave === null);
         return {
           userId: p.userId,
           name: p.name,
@@ -172,7 +193,7 @@ export class StaffAttendanceService {
           tracked: p.tracked,
           trackedSetting: p.trackedSetting,
           day: row ? staffDayRecord(row, names) : null,
-          state: row
+          state: stands
             ? null
             : staffDayState({
                 date: d,
@@ -181,8 +202,10 @@ export class StaffAttendanceService {
                 off: nonWorkingDay !== null,
                 tracked: p.tracked,
                 officeEndPassedToday,
+                onLeave: leave !== null,
               }),
           punches: punches.get(p.userId) ?? [],
+          leave,
         };
       }),
     };

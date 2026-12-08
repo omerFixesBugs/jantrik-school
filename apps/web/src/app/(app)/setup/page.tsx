@@ -118,7 +118,12 @@ export default function AcademicYearsPage() {
                 <RowActions
                   name={y.name}
                   active
-                  inUse={y.isCurrent || y.sectionCount > 0 || y.enrolmentCount > 0}
+                  inUse={
+                    y.isCurrent ||
+                    y.sectionCount > 0 ||
+                    y.enrolmentCount > 0 ||
+                    y.routineVersionCount > 0
+                  }
                   onEdit={() => setEditing(y)}
                   onDelete={() => setDeleting(y)}
                 />

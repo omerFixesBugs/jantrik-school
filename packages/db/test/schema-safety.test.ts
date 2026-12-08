@@ -138,6 +138,14 @@ describe('schema safety net', () => {
         // Build program item 8 (docs/plans/bazar-ledger.md).
         'bazar_entries',
         'bazar_entry_photos',
+        // Build program item 9 (docs/plans/class-routine.md).
+        'class_rooms',
+        'routine_versions',
+        'routine_periods',
+        'routine_entries',
+        // Build program item 10a (docs/plans/staff-leave.md).
+        'staff_leave_types',
+        'staff_leave_applications',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',
