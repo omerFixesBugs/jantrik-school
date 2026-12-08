@@ -80,6 +80,7 @@ const day = (entries: DiaryEntryView[] = [], over: Partial<DiaryDay> = {}): Diar
       subjectIds: [MATH],
       general: false,
       posted: {},
+      entries: [],
     },
   ],
   ...over,
@@ -132,7 +133,7 @@ describe('the diary day', () => {
       baseVersion: null,
     });
     expect(c.unsentCount()).toBe(1);
-    await c.save(pair);
+    await c.save(pair, 'HOMEWORK');
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -159,11 +160,13 @@ describe('the diary day', () => {
   it('an untouched kind is never sent; an empty text or a due day on class notes is refused before sending', async () => {
     const send = vi.fn(ok);
     const c = make(day(), send);
-    await c.save(pair);
+    await c.save(pair, 'HOMEWORK');
+    await c.save(pair, 'CLASSWORK');
     expect(send).not.toHaveBeenCalled();
     c.edit(A, MATH, 'HOMEWORK', { body: '   ' });
     c.edit(A, MATH, 'CLASSWORK', { body: 'বীজগণিত', dueOn: '2026-12-09' });
-    await c.save(pair);
+    await c.save(pair, 'HOMEWORK');
+    await c.save(pair, 'CLASSWORK');
     expect(send).not.toHaveBeenCalled();
     expect(c.entry(A, MATH, 'HOMEWORK').status).toEqual({ kind: 'error', error: 'EMPTY' });
     expect(c.entry(A, MATH, 'CLASSWORK').status).toEqual({
@@ -180,7 +183,7 @@ describe('the diary day', () => {
     );
     const c = make(day(), send);
     c.edit(A, MATH, 'HOMEWORK', { body: 'পৃষ্ঠা ১২' });
-    await c.save(pair);
+    await c.save(pair, 'HOMEWORK');
     expect(c.entry(A, MATH, 'HOMEWORK').status.kind).toBe('retrying');
     expect(readDiaryDraft(draftKey())).toMatchObject({ state: 'pending' });
     expect(countAllDiaryDrafts()).toBe(1);
@@ -203,7 +206,7 @@ describe('the diary day', () => {
     );
     const c = make(day(), send);
     c.edit(A, MATH, 'HOMEWORK', { body: 'এক' });
-    const saving = c.save(pair);
+    const saving = c.save(pair, 'HOMEWORK');
     // Typed again while the first save is on its way: the newer text stays on the phone.
     c.edit(A, MATH, 'HOMEWORK', { body: 'এক, দুই' });
     answer({} as DiaryEntryResponse);
@@ -269,7 +272,7 @@ describe('the diary day', () => {
       const send = vi.fn(() => Promise.reject(conflict(theirs('একই'))));
       const c = make(day(), send);
       c.edit(A, MATH, 'HOMEWORK', { body: 'একই ' });
-      await c.save(pair);
+      await c.save(pair, 'HOMEWORK');
       expect(c.entry(A, MATH, 'HOMEWORK')).toMatchObject({
         status: { kind: 'idle' },
         baseVersion: 2,
@@ -288,9 +291,9 @@ describe('the diary day', () => {
       });
       const c = make(day(), send);
       c.edit(A, MATH, 'HOMEWORK', { body: 'পুরোনো' });
-      await c.save(pair);
+      await c.save(pair, 'HOMEWORK');
       c.edit(A, MATH, 'HOMEWORK', { body: 'নতুন' });
-      await c.save(pair);
+      await c.save(pair, 'HOMEWORK');
       expect(send).toHaveBeenCalledTimes(3);
       expect(send.mock.calls[2]![0]).toMatchObject({ body: 'নতুন', baseVersion: 1 });
       expect(c.entry(A, MATH, 'HOMEWORK')).toMatchObject({
@@ -306,7 +309,7 @@ describe('the diary day', () => {
       );
       const c = make(day(), send);
       c.edit(A, MATH, 'HOMEWORK', { body: 'আমার' });
-      await c.save(pair);
+      await c.save(pair, 'HOMEWORK');
       expect(c.entry(A, MATH, 'HOMEWORK').status).toMatchObject({
         kind: 'conflict',
         theirs: { body: 'অন্য কেউ' },
@@ -321,7 +324,7 @@ describe('the diary day', () => {
 
       c.edit(A, MATH, 'HOMEWORK', { body: 'আবার আমার' });
       send.mockImplementationOnce(() => Promise.reject(conflict(theirs('তাদের', 'x', 4))));
-      await c.save(pair);
+      await c.save(pair, 'HOMEWORK');
       c.keepTheirs(A, MATH, 'HOMEWORK');
       expect(c.entry(A, MATH, 'HOMEWORK')).toMatchObject({
         status: { kind: 'idle' },
@@ -345,7 +348,7 @@ describe('the diary day', () => {
     );
     const c = make(day(), send);
     c.edit(A, MATH, 'HOMEWORK', { body: 'ভুল কাজ' });
-    await c.save(pair);
+    await c.save(pair, 'HOMEWORK');
     expect(c.entry(A, MATH, 'HOMEWORK')).toMatchObject({
       status: { kind: 'idle' },
       saved: null,
@@ -391,7 +394,7 @@ describe('the diary day', () => {
     const send = vi.fn(ok);
     const c = make(day(), send);
     c.edit(A, MATH, 'HOMEWORK', { body: 'দুই শাখায়', dueOn: '2026-12-10' });
-    await c.save(pair, [B]);
+    await c.save(pair, 'HOMEWORK', [B]);
     expect(send.mock.calls.map((x) => [x[0].sectionId, x[0].body, x[0].dueOn])).toEqual([
       [A, 'দুই শাখায়', '2026-12-10'],
       [B, 'দুই শাখায়', '2026-12-10'],
@@ -404,7 +407,7 @@ describe('the diary day', () => {
     expect(countAllDiaryDrafts()).toBe(0);
     // A section this person does not write there is never sent.
     c.edit(A, MATH, 'CLASSWORK', { body: 'শুধু ক' });
-    await c.save(pair, ['sec-other']);
+    await c.save(pair, 'CLASSWORK', ['sec-other']);
     expect(send.mock.calls.at(-1)![0]).toMatchObject({ sectionId: A, kind: 'CLASSWORK' });
     expect(send).toHaveBeenCalledTimes(3);
   });
@@ -421,5 +424,110 @@ describe('the diary day', () => {
     c.keepTheirs(A, 'old-subject', 'HOMEWORK');
     expect(c.problems()).toEqual([]);
     expect(countAllDiaryDrafts()).toBe(0);
+  });
+  describe('drafts are never lost, sent half-typed or sent twice', () => {
+    it('Save sends only the kind of its composer: the other kind’s half-typed text stays here, uncopied', async () => {
+      const send = vi.fn(ok);
+      const c = make(day(), send);
+      c.edit(A, MATH, 'CLASSWORK', { body: 'অর্ধেক লেখা' });
+      c.edit(A, MATH, 'HOMEWORK', { body: 'অনুশীলনী ৪' });
+      await c.save(pair, 'HOMEWORK', [B]);
+      expect(send.mock.calls.map((x) => [x[0].sectionId, x[0].kind])).toEqual([
+        [A, 'HOMEWORK'],
+        [B, 'HOMEWORK'],
+      ]);
+      expect(c.entry(A, MATH, 'CLASSWORK').status.kind).toBe('draft');
+      expect(c.entry(B, MATH, 'CLASSWORK').status.kind).toBe('idle');
+      expect(readDiaryDraft(draftKey(A, 'CLASSWORK'))).toMatchObject({
+        body: 'অর্ধেক লেখা',
+        state: 'draft',
+      });
+      expect(readDiaryDraft(draftKey(B, 'CLASSWORK'))).toBeNull();
+    });
+
+    it('a day left with a send on its way never retries, nor writes over the day opened again', async () => {
+      vi.useFakeTimers();
+      try {
+        let fail: (e: unknown) => void = () => {};
+        const send = vi.fn(
+          (_i: DiaryEntryInput) =>
+            new Promise<DiaryEntryResponse>((_r, reject) => {
+              fail = reject;
+            }),
+        );
+        const old = make(day(), send);
+        old.edit(A, MATH, 'HOMEWORK', { body: 'A' });
+        const saving = old.save(pair, 'HOMEWORK');
+        // Back to the list while it is sending, then the day again: "AB" typed there.
+        old.destroy();
+        // (Its own sends never answer here: only the old day's writes are looked at.)
+        const again = make(
+          day(),
+          vi.fn(() => new Promise<DiaryEntryResponse>(() => {})),
+        );
+        expect(again.entry(A, MATH, 'HOMEWORK').form.body).toBe('A');
+        again.edit(A, MATH, 'HOMEWORK', { body: 'AB' });
+        fail(new NetworkError());
+        await saving;
+        expect(readDiaryDraft(draftKey())).toMatchObject({ body: 'AB', state: 'draft' });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(readDiaryDraft(draftKey())).toMatchObject({ body: 'AB' });
+        again.destroy();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a change typed after Save stays a draft when that send fails: never sent by itself on reopening', async () => {
+      let fail: (e: unknown) => void = () => {};
+      const send = vi.fn(
+        (_i: DiaryEntryInput) =>
+          new Promise<DiaryEntryResponse>((_r, reject) => {
+            fail = reject;
+          }),
+      );
+      const c = make(day(), send);
+      c.edit(A, MATH, 'HOMEWORK', { body: 'সংরক্ষিত' });
+      const saving = c.save(pair, 'HOMEWORK');
+      c.edit(A, MATH, 'HOMEWORK', { body: 'সংরক্ষিত, আর আধখানা' });
+      fail(new NetworkError());
+      await saving;
+      expect(c.entry(A, MATH, 'HOMEWORK').status.kind).toBe('draft');
+      expect(readDiaryDraft(draftKey())).toMatchObject({
+        body: 'সংরক্ষিত, আর আধখানা',
+        state: 'draft',
+      });
+      c.destroy();
+      const reopened = vi.fn(ok);
+      make(day(), reopened);
+      await flush();
+      expect(reopened).not.toHaveBeenCalled();
+    });
+
+    it('a copy to a section that already has the entry goes on from its version', async () => {
+      const there = view(
+        {
+          sectionId: B,
+          subjectId: MATH,
+          kind: 'HOMEWORK',
+          body: 'খ-এর পুরোনো',
+          dueOn: null,
+          submissionId: 'b-1',
+        },
+        3,
+      );
+      const d = day();
+      const send = vi.fn((i: DiaryEntryInput) => ok(i, (i.baseVersion ?? 0) + 1));
+      const c = make({ ...d, siblings: [{ ...d.siblings[0]!, entries: [there] }] }, send);
+      expect(c.entry(B, MATH, 'HOMEWORK').saved).toMatchObject({ version: 3 });
+      c.edit(A, MATH, 'HOMEWORK', { body: 'দুই শাখায় নতুন' });
+      await c.save(pair, 'HOMEWORK', [B]);
+      expect(send.mock.calls[1]![0]).toMatchObject({ sectionId: B, baseVersion: 3 });
+      expect(c.entry(B, MATH, 'HOMEWORK')).toMatchObject({
+        status: { kind: 'idle' },
+        baseVersion: 4,
+      });
+    });
   });
 });
