@@ -30,6 +30,7 @@ import { PayrollModule } from './payroll/payroll.module.js';
 import { DiaryModule } from './diary/diary.module.js';
 import { DonationsModule } from './donations/donations.module.js';
 import { ExitsModule } from './exits/exits.module.js';
+import { DemoLockGuard, DemoModule } from './demo/demo.module.js';
 import { HealthModule } from './health/health.module.js';
 import { HifzModule } from './hifz/hifz.module.js';
 import { LessonEvalModule } from './lesson-eval/lesson-eval.module.js';
@@ -84,6 +85,7 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     SmsModule,
     AuthModule,
     HealthModule,
+    DemoModule,
     MeModule,
     AppearanceModule,
     InstituteProfileModule,
@@ -127,6 +129,8 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: ModuleGuard },
+    // The demo server's locks (JANTRIK_DEMO only): after authentication, roles and module.
+    { provide: APP_GUARD, useClass: DemoLockGuard },
     { provide: APP_INTERCEPTOR, useClass: TenantContextInterceptor },
     { provide: APP_INTERCEPTOR, useClass: PlatformContextInterceptor },
     { provide: APP_FILTER, useClass: PrismaErrorFilter },

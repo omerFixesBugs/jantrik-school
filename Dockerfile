@@ -56,7 +56,11 @@ RUN rm -rf /out/db/prisma /out/db/prisma.config.ts \
 FROM source AS build-web
 # The public admission form's Turnstile site key (empty: a stand-in only the tests' fake verifier accepts).
 ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY=
+# The demo server's build only (docs/deploy-demo.md): 1 adds the "Demo" strip, the try page and the
+# demo inbox. Empty everywhere else.
+ARG NEXT_PUBLIC_JANTRIK_DEMO=
 ENV NEXT_PUBLIC_TURNSTILE_SITE_KEY=$NEXT_PUBLIC_TURNSTILE_SITE_KEY \
+    NEXT_PUBLIC_JANTRIK_DEMO=$NEXT_PUBLIC_JANTRIK_DEMO \
     NEXT_OUTPUT=standalone
 RUN pnpm --filter "@jantrik/web..." run build
 

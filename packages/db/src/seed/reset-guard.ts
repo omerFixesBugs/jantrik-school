@@ -88,3 +88,30 @@ export function assertLocalDevDatabase(env: Record<string, string | undefined>):
   }
   return migration;
 }
+
+/**
+ * The demo server's nightly reset seeds a fresh database (docs/deploy-demo.md). With
+ * `JANTRIK_DEMO` set, the seed runs only when both connection URLs name the same database and its
+ * name ends in `_demo`, so a demo reset pointed at the wrong settings can never write the demo
+ * institutes and their public password into a real database. Without it, nothing changes.
+ */
+export function assertDemoSeedTarget(env: Record<string, string | undefined>): void {
+  const flag = (env['JANTRIK_DEMO'] ?? '').toLowerCase();
+  if (flag === '' || flag === 'false' || flag === '0') return;
+  const migration = parse('DATABASE_MIGRATION_URL', env['DATABASE_MIGRATION_URL']);
+  const app = parse('DATABASE_URL', env['DATABASE_URL']);
+  if (
+    migration.host !== app.host ||
+    migration.port !== app.port ||
+    migration.database !== app.database
+  ) {
+    throw new Error(
+      'Refusing to seed the demo: DATABASE_MIGRATION_URL and DATABASE_URL point at different databases.',
+    );
+  }
+  if (!/^[a-z0-9_]+_demo$/.test(migration.database)) {
+    throw new Error(
+      `Refusing to seed the demo: the database "${migration.database}" does not end in _demo.`,
+    );
+  }
+}

@@ -1,0 +1,25 @@
+# The public demo server only (docs/deploy-demo.md). On that server, and nowhere else:
+#   cp deploy/demo/compose.demo.yml deploy/docker-compose.override.yml
+# deploy/compose.sh adds the override to every command. With deploy/.env.prod's
+# POSTGRES_DB_NAME=jantrik_demo, the API and the worker start only on that database
+# (JANTRIK_DEMO), send nothing (the demo inbox), and the web app shows the "Demo" strip.
+
+services:
+  api:
+    environment: &demo-env
+      JANTRIK_DEMO: 'true'
+      # Nothing leaves the server: messages to the seed's phones go to the demo inbox page.
+      SMS_PROVIDER: demo-inbox
+  worker:
+    environment: *demo-env
+  # No attendance devices on the demo: the receiver never starts.
+  receiver:
+    profiles: [off]
+  web:
+    build:
+      args:
+        NEXT_PUBLIC_JANTRIK_DEMO: '1'
+  caddy:
+    volumes:
+      # The demo's own Caddyfile (the app host only; no platform host, decision SS-4).
+      - ./demo/Caddyfile:/etc/caddy/Caddyfile:ro
