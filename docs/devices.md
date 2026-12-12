@@ -685,7 +685,9 @@ of the institute can take a file, ADMS or not.
   422 `TOO_MANY_ROWS`, and one of more than 200,001 × 16 cells (its rows × its widest row) 422
   `FILE_INVALID`. The measure is strict, so it cannot read a number differently from the reader:
   a row or cell number not written as Excel writes it (`A1`, `200001`: no lowercase, `$`,
-  entity or leading zero), a cell without one, odd attributes or a document type is 422
+  entity or leading zero), a cell without one, a row or cell tag with odd attributes (not plain
+  `name="value"` pairs, a name twice, or `<`, `>`, a quote or `&` in a value) or not read whole
+  (every row and cell tag start is counted on its own), or a document type is 422
   `FILE_INVALID`.
 - The file name is read as UTF-8 (a Bangla name stays as it is) and kept without its folder and
   control characters, at most 200 characters.

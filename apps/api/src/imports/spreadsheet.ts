@@ -142,13 +142,15 @@ export interface SheetShape {
   cells: number;
 }
 
+/** Every row or cell tag start (any prefix), counted apart from what SHEET_TAG takes. */
+const SHEET_TAG_START = /<(?:[A-Za-z_][\w.-]*:)?(?:row|c)[\s/>]/g;
 /**
- * A row or cell start tag (any prefix). Its attributes never hold a "<" (XML forbids it), so a
- * match never runs over the next tag, even from inside a comment.
+ * A row or cell start tag (any prefix), up to the first ">" and holding no "<". Its values
+ * may hold no ">" either (ATTRIBUTE), so where the tag ends is the same for any parser.
  */
-const SHEET_TAG = /<(?:[A-Za-z_][\w.-]*:)?(row|c)(?=[\s/>])((?:[^<>"']|"[^<"]*"|'[^<']*')*)>/g;
-/** One `name="value"` attribute after whitespace. */
-const ATTRIBUTE = /\s+([^\s=/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+const SHEET_TAG = /<(?:[A-Za-z_][\w.-]*:)?(row|c)(?=[\s/>])([^<>]*)>/g;
+/** One `name="value"` attribute after whitespace, the value without < > " ' or &. */
+const ATTRIBUTE = /\s+([^\s=/>"'<&]+)\s*=\s*(?:"([^<>"'&]*)"|'([^<>"'&]*)')/y;
 /** Row and cell numbers only as Excel writes them: no "$", no lowercase, no entity, no leading 0. */
 const ROW_REF = /^[1-9]\d{0,6}$/;
 const CELL_REF = /^([A-Z]{1,3})([1-9]\d{0,6})$/;
@@ -184,8 +186,9 @@ function attributesOf(text: string): Map<string, string> | null {
  * a tag inside a comment or CDATA can only make the shape larger. Anything the library could
  * read differently is refused (422 FILE_INVALID), never guessed: a row or cell number not
  * written as Excel writes it (lowercase, "$", an entity such as `&#49;`, a leading zero, too
- * long), a cell without one, attributes that are not plain `name="value"` pairs (or name one
- * twice), and a document type. Run assertInflatedSize first.
+ * long), a cell without one, a row or cell tag whose attributes are not plain `name="value"`
+ * pairs (each name once, no < > quote or & in a value) or that is not read whole (every tag
+ * start must be one), and a document type. Run assertInflatedSize first.
  */
 export function sheetShape(buf: Buffer): SheetShape {
   const shape: SheetShape = { rows: 0, cells: 0 };
@@ -201,7 +204,9 @@ export function sheetShape(buf: Buffer): SheetShape {
     /** False when the part holds anything the library could read differently. */
     const measure = (text: string): boolean => {
       if (DOCTYPE.test(text)) return false;
+      let tags = 0;
       for (const [, tag, raw = ''] of text.matchAll(SHEET_TAG)) {
+        tags += 1;
         const attributes = attributesOf(raw);
         if (!attributes) return false;
         const ref = attributes.get('r');
@@ -218,7 +223,8 @@ export function sheetShape(buf: Buffer): SheetShape {
         // A self-closing cell has no value, and only cells with one widen the grid.
         if (!raw.endsWith('/')) width = Math.max(width, columnNumber(cell[1]!));
       }
-      return true;
+      // A tag start the pattern did not take whole (a "<" inside it) would go unmeasured.
+      return tags === (text.match(SHEET_TAG_START)?.length ?? 0);
     };
     file.ondata = (err, data, final) => {
       if (failed) return;
@@ -227,9 +233,9 @@ export function sheetShape(buf: Buffer): SheetShape {
         return;
       }
       const text = carry + decoder.decode(data, { stream: !final });
-      // A tag never holds a "<" (attribute values escape it), so everything before the last "<"
-      // is whole tags (a "<" in a comment or CDATA only holds back more); the rest waits for the
-      // next chunk.
+      // Cut at the last "<": a tag start is never split, so every one is counted. A tag taken
+      // holds no "<", so it is never split either; one that does (or is cut off) is a tag start
+      // SHEET_TAG did not take, and refused. The rest waits for the next chunk.
       const last = text.lastIndexOf('<');
       const cut = final || last < 0 ? text.length : last;
       const readable = measure(text.slice(0, cut));

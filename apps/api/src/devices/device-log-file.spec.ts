@@ -113,6 +113,14 @@ describe('device log file: an .xlsx is measured before it is read', () => {
     ['a cell without its number', (x) => x.replace('<c r="A2" ', () => '<c ')],
     ['an attribute twice', (x) => x.replace('<c r="A2"', () => '<c r="A2" r="XFD2"')],
     ['attributes run together', (x) => x.replace('<c r="A2" t="s"', () => '<c r="A2"t="s"')],
+    // XML forbids a "<" in a value, but a lenient parser may read past it: never measure around it.
+    ['a "<" in a cell attribute', (x) => x.replace('<c r="A2"', () => '<c x="<" r="A2"')],
+    [
+      'a "<" in a row attribute',
+      (x) => x.replace('<row r="2"', () => `<row x="<c r='XFD2'>" r="2"`),
+    ],
+    ['a ">" in a cell attribute', (x) => x.replace('<c r="A2"', () => '<c x=">" r="A2"')],
+    ['a quote in a cell attribute', (x) => x.replace('<c r="A2"', () => `<c x='"' r="A2"`)],
     [
       'a document type',
       (x) => x.replace('<worksheet', () => '<!DOCTYPE worksheet [<!ENTITY e "1">]><worksheet'),
@@ -131,8 +139,8 @@ describe('device log file: an .xlsx is measured before it is read', () => {
       status: 422,
       code: 'TOO_MANY_ROWS',
     });
-    // A ">" inside a quoted attribute does not hide the row number.
-    const quoted = `<row x=">" r='${MAX + 2}'/>`;
+    // In single quotes too.
+    const quoted = `<row r='${MAX + 2}'/>`;
     expect((await refusal(await xlsx(beforeEnd(quoted)), 'log.xlsx')).code).toBe('TOO_MANY_ROWS');
   });
 
