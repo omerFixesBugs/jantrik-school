@@ -178,7 +178,8 @@ describe('import_store_punches', () => {
 
   it('refuses rows outside the window, in the future, with other flags, repeated or not an ID', async () => {
     const bad: Row[][] = [
-      [{ u: '401', t: at(32), d: 'IN' }],
+      // The window is the last 30 days, today included: from today − 29.
+      [{ u: '401', t: at(30, '23:59:59'), d: 'IN' }],
       [{ u: '401', t: `${dhakaDay(-1)} 08:00:00`, d: 'IN' }],
       [{ u: '401', t: at(1), d: 'IN', f: ['STALE'] }],
       [{ u: '401', t: at(1), d: 'IN', f: ['BURST'] }],
@@ -194,9 +195,85 @@ describe('import_store_punches', () => {
     }
     // The window's first day is fine.
     const [ok] = await as(a, (tx) =>
-      store(tx, a.deviceId, [{ u: '401', t: at(31, '00:00:00'), d: 'IN' }]),
+      store(tx, a.deviceId, [{ u: '401', t: at(29, '00:00:00'), d: 'IN' }]),
     );
     expect(ok).toMatchObject({ stored: 1 });
+  });
+
+  it('refuses a "now" ahead of the database clock (it would move the window)', async () => {
+    const ahead = new Date(Date.now() + 5 * 60_000);
+    await expect(
+      as(a, (tx) => store(tx, a.deviceId, [{ u: '402', t: at(1), d: 'IN' }], { now: ahead })),
+    ).rejects.toThrow(/IMPORT_BAD_NOW/);
+  });
+
+  it('two imports of one device at once: one stores, the other finds them stored, no error', async () => {
+    for (let round = 0; round < 5; round++) {
+      const rows: Row[] = ['811', '812', '813'].map((u) => ({
+        u,
+        t: at(4, `07:${String(10 + round).padStart(2, '0')}:00`),
+        d: 'IN',
+      }));
+      const results = await Promise.all([
+        as(a, (tx) => store(tx, a.deviceId, rows)),
+        as(a, (tx) => store(tx, a.deviceId, rows)),
+      ]);
+      const counts = results.map(([r]) => [r!.stored, r!.duplicates]).sort();
+      expect(counts).toEqual([
+        [0, 3],
+        [3, 0],
+      ]);
+    }
+  });
+
+  it('an import racing the receiver on one device: both succeed, nothing twice, counts exact', async () => {
+    const tenantId = (await createTenant(app, { status: 'ACTIVE', modules: ['ATTENDANCE'] })).id;
+    const r = await withTenant(app, tenantId, async (tx) => {
+      const userId = await findOrCreateUser(tx, randomPhone(), 'Admin');
+      await tx.membership.create({ data: { tenantId, userId, role: 'ADMIN' } });
+      const device = await tx.attendanceDevice.create({
+        data: { tenantId, serialNo: newSerial(), name: 'Gate', direction: 'BOTH' },
+      });
+      return { tenantId, userId, deviceId: device.id, serialNo: device.serialNo!, inactiveId: '' };
+    });
+    const received = (pin: string, time: string) => ({
+      device_user_id: pin,
+      device_time: time,
+      punched_at: `${time.replace(' ', 'T')}+06:00`,
+      local_date: time.slice(0, 10),
+      verify_type: 1,
+      state: 0,
+      direction: 'IN',
+      flags: [],
+    });
+    for (let round = 0; round < 5; round++) {
+      const t = (m: number) => at(5, `08:${String(m + round * 6).padStart(2, '0')}:00`);
+      // The file: 901–904; the device sends 903–906 at the same moment (903 and 904 overlap).
+      const file: Row[] = ['901', '902', '903', '904'].map((u, i) => ({ u, t: t(i), d: 'IN' }));
+      const sent = ['903', '904', '905', '906'].map((u, i) => received(u, t(i + 2)));
+      const [[imported]] = await Promise.all([
+        as(r, (tx) => store(tx, r.deviceId, file)),
+        ingest.$queryRaw<{ inserted: number; duplicates: number }[]>`
+          SELECT * FROM ingest_store_punches(${r.serialNo}::text, '127.0.0.1'::inet,
+            ${NOW}::timestamptz, ${JSON.stringify(sent)}::jsonb, NULL::text, '{}'::int[],
+            NULL::int)`,
+      ]);
+      const punches = await withTenant(app, tenantId, (tx) =>
+        tx.devicePunch.findMany({
+          where: { deviceTime: { gte: new Date(`${t(0).replace(' ', 'T')}Z`) } },
+          select: { deviceUserId: true, deviceTime: true, importId: true },
+        }),
+      );
+      const ofRound = punches.filter(
+        (p) => p.deviceTime.getTime() <= new Date(`${t(5).replace(' ', 'T')}Z`).getTime(),
+      );
+      // 901–906 once each; the batch's counts are what it stored and what it found.
+      expect(new Set(ofRound.map((p) => p.deviceUserId)).size).toBe(6);
+      expect(ofRound.length).toBe(6);
+      const mine = ofRound.filter((p) => p.importId === imported!.import_id).length;
+      expect(imported!.stored).toBe(mine);
+      expect(imported!.stored + imported!.duplicates).toBe(4);
+    }
   });
 
   it('refuses counts that do not add up', async () => {

@@ -7,20 +7,23 @@
 --   raises 42501. No tenant or user id is a parameter.
 -- * p_device_id names a device, checked here: an active device of the context's institute,
 --   locked as the receiver locks it (FOR NO KEY UPDATE), so imports and uploads of one device run
---   one at a time and the counts below are exact. Another institute's device is refused like a
---   missing one (P0002 IMPORT_DEVICE_NOT_FOUND).
+--   one at a time and the counts below are exact (IMPORT_CHANGED below is only a guard).
+--   Another institute's device is refused like a missing one (P0002 IMPORT_DEVICE_NOT_FOUND).
 -- * p_rows: [{u, t, s, v, d, f}] = device ID (3–9 digits: only IDs mapped to a person are
 --   imported), the device's wall-clock time, state, verify code, direction (IN | OUT) and flags
 --   (OUTSIDE_HOURS at most). punched_at and local_date are computed here from t and the
---   institute's time zone. Every row must lie in the import window, from 31 days before p_now's
---   day to 5 minutes after p_now, and no (u, t) may repeat; any other row refuses the whole call
---   (22023 IMPORT_BAD_ROW). At most 30 000 rows.
+--   institute's time zone. Every row must lie in the import window, the last 30 days (p_now's
+--   day and the 29 before it, inside the shortest punch retention) to 5 minutes after p_now, and
+--   no (u, t) may repeat; any other row refuses the whole call (22023 IMPORT_BAD_ROW). At most
+--   30 000 rows.
 -- * The batch row is written first, with the counts computed here (stored = rows the device did
 --   not have, duplicates = rows it had: the dedupe key of received punches), then the punches,
 --   each with import_id = the batch, ON CONFLICT on that same key.
 -- * p_rows_total and p_skipped are the caller's: the file's data rows and those it did not pass
 --   (unknown ID, outside the window, bad); p_rows_total must equal the rows passed + p_skipped.
--- * Times come from the caller (p_now, the API's clock), as for the ingest functions.
+-- * Times come from the caller (p_now, the API's clock, which tests move), as for the ingest
+--   functions; but never ahead of the database's clock by more than a minute (22023
+--   IMPORT_BAD_NOW), so a caller cannot move the window or the batch into the future.
 CREATE FUNCTION import_store_punches(p_device_id uuid, p_file_name text, p_file_sha256 text,
                                      p_now timestamptz, p_rows jsonb, p_rows_total int,
                                      p_skipped int)
@@ -47,6 +50,9 @@ BEGIN
   IF p_now IS NULL OR jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN
     RAISE EXCEPTION 'IMPORT_BAD_ROWS' USING ERRCODE = 'invalid_parameter_value';
   END IF;
+  IF p_now > now() + interval '1 minute' THEN
+    RAISE EXCEPTION 'IMPORT_BAD_NOW' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
   v_rows := jsonb_array_length(p_rows);
   IF v_rows > 30000 THEN
     RAISE EXCEPTION 'IMPORT_TOO_MANY_ROWS' USING ERRCODE = 'invalid_parameter_value';
@@ -63,7 +69,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'IMPORT_DEVICE_NOT_FOUND' USING ERRCODE = 'no_data_found';
   END IF;
-  v_from := (p_now AT TIME ZONE v_zone)::date - 31;
+  v_from := (p_now AT TIME ZONE v_zone)::date - 29;
 
   SELECT count(*) FILTER (
            WHERE x.u IS NULL OR x.u !~ '^[1-9][0-9]{2,8}$' OR x.t IS NULL OR x.d IS NULL
@@ -105,7 +111,8 @@ BEGIN
   ORDER BY x.t, x.u
   ON CONFLICT (tenant_id, device_id, device_user_id, device_time) DO NOTHING;
   GET DIAGNOSTICS v_inserted = ROW_COUNT;
-  -- The device lock keeps the receiver and other imports of this device out, so this holds.
+  -- The device lock keeps the receiver and other imports of this device out, so this holds; a
+  -- guard all the same (device-log-import.test.ts races both).
   IF v_inserted <> v_new THEN
     RAISE EXCEPTION 'IMPORT_CHANGED' USING ERRCODE = 'serialization_failure';
   END IF;

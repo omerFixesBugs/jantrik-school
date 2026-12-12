@@ -550,8 +550,15 @@ export interface DeviceLogPreview {
   /** The days of the NEW rows. */
   firstDate: IsoDate | null;
   lastDate: IsoDate | null;
-  /** The import window: from this day (31 days back) to now. */
+  /** The import window: from this day (the last 30 days, today included) to now. */
   windowFrom: IsoDate;
+  /**
+   * The current academic year's first day: a student's day before it gets no register from the
+   * file (its sections are the year before's); staff days still do. Null without a current year.
+   */
+  yearStart: IsoDate | null;
+  /** The latest import of this very file (same SHA-256) for another device of the institute. */
+  sameFileElsewhere: { device: { id: string; name: string }; createdAt: string } | null;
 }
 
 /** A stored import (GET /attendance/device-imports, POST /attendance/device-imports). */
@@ -575,5 +582,7 @@ export type DeviceLogErrorCode =
   | 'MAPPING_NEEDED'
   /** 422: more rows in the window than one import may store (`max`). */
   | 'TOO_MANY_ROWS'
-  /** 409: the device or the file changed meanwhile; try again. */
-  | 'IMPORT_CHANGED';
+  /** 409: a defensive guard (the device lock keeps the counts exact); try again. */
+  | 'IMPORT_CHANGED'
+  /** 422: the database refused the rows (a guard: the API checks them first). */
+  | 'IMPORT_INVALID';

@@ -175,12 +175,24 @@ export class DevicesService {
       if (isSerialTaken(error)) throw serialTaken();
       throw error;
     }
+    // Now a file-import device: nothing will ever take its waiting commands (they would hold
+    // everyone's sync state at "waiting").
+    let cancelledCommands = 0;
+    if (before.serialNo !== null && next.serialNo === null) {
+      ({ count: cancelledCommands } = await this.db.tx.deviceCommand.updateMany({
+        where: { deviceId: id, status: { in: ['PENDING', 'SENT'] } },
+        data: { status: 'CANCELLED' },
+      }));
+    }
     await this.audit.record({
       entity: 'attendance_device',
       entityId: id,
       action: 'UPDATE',
       oldValues: Object.fromEntries(changed.map((k) => [k, before[k]])),
-      newValues: Object.fromEntries(changed.map((k) => [k, next[k]])),
+      newValues: {
+        ...Object.fromEntries(changed.map((k) => [k, next[k]])),
+        ...(cancelledCommands > 0 ? { cancelledCommands } : {}),
+      },
     });
     return this.view(row);
   }

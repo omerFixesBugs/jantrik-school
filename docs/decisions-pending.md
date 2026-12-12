@@ -6054,9 +6054,14 @@ to confirm**:
   never "sent". Such a device gets no commands (409 `NO_ADMS`), no alerts, and does not count in
   the sync states. Its brand stays ZKTeco (the only one); devices from other makers can use it
   as long as their software exports a table. A device that has not connected may switch between
-  the two; one that has connected keeps its serial number.
-- **DI-3. The window:** 31 days back (the day in the institute's zone, by the clock) to now + 5
-  minutes (as received punches). Older rows are skipped ("mark those days by hand").
+  the two; one that has connected keeps its serial number. Switching to file import cancels the
+  device's commands still waiting (PENDING or SENT): it could never fetch them.
+- **DI-3. The window:** the last 30 days, today included (the day in the institute's zone, by the
+  clock), to now + 5 minutes (as received punches). Older rows are skipped ("mark those days by
+  hand"). 30 days is the shortest punch retention, so the next night's retention job never deletes
+  an imported punch (it was 31 days before review round 1). The function also refuses a "now" more
+  than a minute ahead of the database clock (`IMPORT_BAD_NOW`); not one behind it, because the
+  API's tests run on a fixed clock, as the other definer functions take their time from the API.
 - **DI-4. Unknown IDs are skipped, not stored:** the preview names them and says to give the
   people their IDs and upload the file again (the dedupe keeps the rest from doubling). Storing
   them (as received punches do) would leave punches nobody can see the reason for.
@@ -6066,12 +6071,14 @@ to confirm**:
   clock correction; the dedupe key is the device's own time, so the same punch sent later is
   never stored twice); and the "nothing before the device was added" rule of the receiver does
   not apply (the admin chose the file).
-- **DI-6. Past days:** staff days are rebuilt up to 31 days back; a student's record on a past
-  day's DEVICE register is recomputed; a section with no register that day (DAILY mode, auto-mark
+- **DI-6. Past days:** staff days are rebuilt within the window (the last 30 days); a student's
+  record on a past day's DEVICE register is recomputed; a section with no register that day (DAILY mode, auto-mark
   on, a working day) gets its DEVICE register from the punches, unless more than half of its
   active students have no arrival (the file probably does not cover the section: a person takes
-  it). Anything set by hand (MANUAL records and staff days) wins, as for received punches.
-- **DI-7. Limits:** 8 MB, 200,000 lines read, 30,000 punches stored by one import (the function
+  it). Anything set by hand (MANUAL records and staff days) wins, as for received punches. A
+  student's past day before the current academic year's first day is skipped (registers and
+  enrolments are this year's; the preview says so); staff days before it still apply.
+- **DI-7. Limits:** 8 MB, 200,000 lines read (blank lines not counted), 30,000 punches stored by one import (the function
   refuses more); `.xls` is refused ("save as .xlsx"); a table's first sheet only.
 - **DI-8. The batch record** (`device_log_imports`: who, when, file name and hash, device,
   counts, first and last day) is institute data in the exit export, kept for the institute's life
@@ -6081,8 +6088,11 @@ to confirm**:
 - **DI-9. The preview is not kept:** confirm sends the file again and the server reads and checks
   it again (nothing half-stored, no upload store to clean). A confirm with nothing new still
   records a batch with 0 stored (the screen disables the button when nothing is new). A device
-  punch that arrives between the preview and the confirm makes the confirm 409 `IMPORT_CHANGED`
-  ("check again"), never a wrong count.
+  punch that arrives between the preview and the confirm is counted as already there: the
+  function counts under the device's lock, which the receiver takes too. `IMPORT_CHANGED` (409,
+  "check again") is only a defensive guard for a count that does not add up. The preview warns
+  when the same file (its SHA-256) was already imported for another device: it would store every
+  punch again under this one.
 - **DI-10. Dates:** day-first slash dates (`11/12/2026` is 11 December, as Bangladesh writes them)
   unless the file shows month-first (a second part over 12 and never a first); times in the
   institute's zone (Asia/Dhaka), as the device's own clock.

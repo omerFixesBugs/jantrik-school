@@ -26,7 +26,7 @@
     "timeTwo": "In two columns",
     "colDateTime": "Date and time column",
     "colDate": "Date column",
-    "colTime": "Time column",
+    "colTime": "Time",
     "colState": "In or out (optional)",
     "none": "None",
     "pick": "Choose",
@@ -39,11 +39,12 @@
     "countSkipped": "{count} skipped",
     "days": "New punches from {from} to {to}",
     "window": "Punches from {from} until now are taken; older ones are skipped.",
+    "beforeYear": "Days before {date}, when this academic year began, update staff days only; students’ registers for them are not made from the file.",
+    "sameFile": "This same file was imported for {device} on {date}. If it came from that device, importing it here stores its punches a second time.",
     "rowsRead": "{count} rows read",
     "sampleCaption": "Examples: {group}",
     "colLine": "Line",
     "colId": "ID",
-    "colTime": "Time",
     "colPerson": "Person",
     "staff": "Staff",
     "moreInGroup": "and {count} more",
@@ -62,7 +63,7 @@
       "UNKNOWN_ID": "Nobody here has these IDs, so they are skipped. Give the people their IDs on the People and device IDs page, then upload the file again.",
       "DUPLICATE_FILE": "The same ID and time appear on an earlier line; that line counts.",
       "FUTURE": "Later than now: the device’s clock may be wrong. They are skipped.",
-      "OUTSIDE_WINDOW": "Older than {days} days, so they are skipped. Mark those days by hand if they are needed.",
+      "OUTSIDE_WINDOW": "From before the last {days} days, so they are skipped. Mark those days by hand if they are needed.",
       "INVALID": "No ID or time could be read on these lines. They are skipped."
     },
     "confirm": "Store {count} new punches",
@@ -90,7 +91,8 @@
       "FILE_TOO_LARGE": "The file is larger than 8 MB. Export a shorter period and try again.",
       "TOO_MANY_ROWS": "Too many rows for one import (at most {max}). Export a shorter period and try again.",
       "IMPORT_CHANGED": "The device received punches meanwhile. Check the file again, then confirm.",
-      "notFound": "This device is not active here any more. Choose another one."
+      "notFound": "This device is not active here any more. Choose another one.",
+      "IMPORT_INVALID": "The file’s rows could not be stored. Check the file again, then confirm."
     }
   }
 }

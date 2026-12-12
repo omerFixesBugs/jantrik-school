@@ -706,11 +706,13 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
     → `import_id, stored, duplicates`: `SECURITY DEFINER`, owned by `jantrik_ingest`, pinned,
     EXECUTE for `jantrik_app` only. The institute and the user only from the signed context
     (`IMPORT_NO_CONTEXT` without both); the device an active one of that institute, locked
-    (`IMPORT_DEVICE_NOT_FOUND`); at most 30 000 rows, each checked again (ID format, the 31-day
-    window and now + 5 minutes, direction, only `OUTSIDE_HOURS`, no repeat;
-    `IMPORT_BAD_ROW`) and the counts adding up (`IMPORT_BAD_COUNTS`). It writes the batch row and
-    the punches with `ON CONFLICT DO NOTHING` on the dedupe key, and raises `IMPORT_CHANGED`
-    (40001) when fewer were new than it counted (the device sent one meanwhile), undoing all.
+    (`IMPORT_DEVICE_NOT_FOUND`); "now" not more than a minute ahead of `now()` (`IMPORT_BAD_NOW`);
+    at most 30 000 rows, each checked again (ID format, the window of the last 30 days with today
+    and now + 5 minutes, direction, only `OUTSIDE_HOURS`, no repeat; `IMPORT_BAD_ROW`) and the
+    counts adding up (`IMPORT_BAD_COUNTS`). It writes the batch row and the punches with
+    `ON CONFLICT DO NOTHING` on the dedupe key, counting under the device's lock (which the
+    receiver takes too); `IMPORT_CHANGED` (40001, undoing all) is only a defensive guard for a
+    count that does not add up.
     So `jantrik_app` still has no INSERT on `device_punches`.
 - Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`,
   `device-log-import.test.ts`; the table list and the ingest checks in `schema-safety.test.ts`.

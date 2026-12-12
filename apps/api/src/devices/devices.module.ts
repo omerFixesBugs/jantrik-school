@@ -87,9 +87,15 @@ export class RemoveFromDevicesDto extends zodDto(removeFromDevicesSchema) {}
 export class StaffRangeCheckQueryDto extends zodDto(staffRangeCheckQuerySchema) {}
 export class DeviceLogQueryDto extends zodDto(deviceLogQuerySchema) {}
 
-/** One file, no other fields; the device and the mapping travel in the query. */
+/**
+ * One file, no other fields; the device and the mapping travel in the query. Browsers send the
+ * file name as UTF-8 without saying so; multer would read it as latin1 ("হাজিরা.xlsx" garbled).
+ */
 const logUpload = () =>
-  FileInterceptor('file', { limits: { fileSize: DEVICE_LOG_MAX_BYTES, files: 1, fields: 0 } });
+  FileInterceptor('file', {
+    defParamCharset: 'utf8',
+    limits: { fileSize: DEVICE_LOG_MAX_BYTES, files: 1, fields: 0 },
+  });
 
 /** Attendance devices: OWNER/ADMIN, module ATTENDANCE. */
 @Controller('attendance/devices')

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyDeviceLog,
+  deviceLogWindowFrom,
   guessDeviceLogMapping,
   isAttlog,
   normalizeLogId,
@@ -228,8 +229,8 @@ describe('classifyDeviceLog', () => {
         row(4, '102', '2026-12-10 08:00:00'),
         row(5, '102', '2026-12-12 10:04:59'),
         row(6, '102', '2026-12-12 10:05:01'),
-        row(7, '102', '2026-11-11 08:00:00'),
-        row(8, '102', '2026-11-10 23:59:59'),
+        row(7, '102', '2026-11-13 08:00:00'),
+        row(8, '102', '2026-11-12 23:59:59'),
         row(9, null, '2026-12-11 08:00:00'),
         row(10, '101', null),
       ],
@@ -253,7 +254,12 @@ describe('classifyDeviceLog', () => {
       [10, 'INVALID'],
     ]);
     expect(out[0]).toMatchObject({ person: 'Rahim', localDate: '2026-12-11' });
-    expect(out[6]).toMatchObject({ localDate: '2026-11-11' });
+    expect(out[6]).toMatchObject({ localDate: '2026-11-13' });
+  });
+
+  it('takes the last 30 days, today included (inside the shortest punch retention)', () => {
+    expect(deviceLogWindowFrom('2026-12-12')).toBe('2026-11-13');
+    expect(deviceLogWindowFrom('2026-03-01')).toBe('2026-01-31');
   });
 });
 

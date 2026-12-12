@@ -26,7 +26,7 @@ p_skipped)`**, owned by `jantrik_ingest` (the role that already owns the punch i
   SELECT only), then the punches, each with `import_id` = that batch, through the same dedupe key
   as received punches (`ON CONFLICT (tenant_id, device_id, device_user_id, device_time) DO
 NOTHING`). Each row's `punched_at` and `local_date` are computed in SQL from the device time and
-  the institute's time zone; rows outside the import window (31 days back, 5 minutes ahead), flags
+  the institute's time zone; rows outside the import window (the last 30 days with today, 5 minutes ahead), flags
   other than `OUTSIDE_HOURS`, IDs not in the device-ID format and repeated rows are refused.
 - **Nothing else changes for the roles:** no new role, no new `.env` line, no new grant to
   `jantrik_app` on `device_punches` (its column UPDATE list stays; `import_id` is not in it), the
@@ -62,7 +62,7 @@ NOTHING`). Each row's `punched_at` and `local_date` are computed in SQL from the
 Imported punches go through the normal `process-punches` job. Differences, by `import_id`:
 
 - never an entry or exit SMS, never an absent SMS for a past day;
-- staff days rebuilt up to 31 days back (not 7); a MANUAL day is never changed;
+- staff days rebuilt within the last 30 days (not 7); a MANUAL day is never changed;
 - students (DAILY mode with auto-mark on): today as for received punches; a past working day's
   DEVICE register is updated (DEVICE records only), and a past working day with no register gets
   a DEVICE register unless more than half of the section's active students have no arrival. A

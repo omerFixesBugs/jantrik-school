@@ -17,7 +17,7 @@ import {
   type DeviceLogPreview,
   type DeviceLogSampleRow,
 } from '@jantrik/shared';
-import { ArrowLeftIcon, FileUpIcon, UploadIcon } from 'lucide-react';
+import { ArrowLeftIcon, FileUpIcon, TriangleAlertIcon, UploadIcon } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
@@ -76,6 +76,7 @@ function useImportError() {
           case 'FILE_INVALID':
           case 'FILE_EMPTY':
           case 'IMPORT_CHANGED':
+          case 'IMPORT_INVALID':
             return t(error.code);
           case 'TOO_MANY_ROWS': {
             const max = (error.body as { max?: number } | undefined)?.max ?? DEVICE_LOG_MAX_STORE;
@@ -309,7 +310,27 @@ export function LogImportScreen() {
                 </p>
               )}
               <p>{t('window', { from: formatDate(preview.windowFrom, locale) })}</p>
+              {preview.yearStart && preview.firstDate && preview.firstDate < preview.yearStart && (
+                <p data-testid="import-before-year">
+                  {t('beforeYear', { date: formatDate(preview.yearStart, locale) })}
+                </p>
+              )}
             </div>
+            {preview.sameFileElsewhere && (
+              <div
+                role="status"
+                className="border-warning/40 bg-warning-soft flex items-start gap-3 rounded-lg border px-4 py-3 text-sm"
+                data-testid="import-same-file"
+              >
+                <TriangleAlertIcon aria-hidden className="text-warning mt-0.5 size-4 shrink-0" />
+                <span>
+                  {t('sameFile', {
+                    device: preview.sameFileElsewhere.device.name,
+                    date: formatDate(preview.sameFileElsewhere.createdAt, locale),
+                  })}
+                </span>
+              </div>
+            )}
             {GROUP_ORDER.filter((g) => preview.totals[g] > 0).map((g) => (
               <GroupSamples key={g} group={g} total={preview.totals[g]} rows={preview.samples[g]} />
             ))}

@@ -1,4 +1,11 @@
-import { dateFromDb, type DeviceLogImportView, type DeviceLogPreview } from '@jantrik/shared';
+import { randomUUID } from 'node:crypto';
+import {
+  dateFromDb,
+  dateToDb,
+  type DeviceLogImportView,
+  type DeviceLogPreview,
+  type DevicePeopleList,
+} from '@jantrik/shared';
 import { FakeClock } from './support/clock.js';
 import {
   addMember,
@@ -21,6 +28,9 @@ import { school, type School } from './support/school.js';
 const DAY = '2026-10-21';
 const YESTERDAY = '2026-10-20';
 const BEFORE = '2026-10-19';
+
+/** A serial number no earlier run has used: serials are unique across institutes. */
+const newSerial = () => `T${randomUUID().replace(/-/g, '').slice(0, 15).toUpperCase()}`;
 
 const attlog = (lines: [string, string][]) =>
   lines.map(([id, time]) => `${id.padStart(9, ' ')}\t${time}\t0\t1\t0\t0`).join('\r\n');
@@ -127,7 +137,10 @@ describe('device log import', () => {
       rows: 9,
       firstDate: YESTERDAY,
       lastDate: YESTERDAY,
-      windowFrom: '2026-09-20',
+      // The last 30 days, today included.
+      windowFrom: '2026-09-22',
+      yearStart: expect.any(String),
+      sameFileElsewhere: null,
     });
     expect(p.totals).toEqual({
       NEW: 4,
@@ -332,5 +345,149 @@ describe('device log import', () => {
     const admin = (await otpLogin(h, phone)).accessToken;
     await get(admin, '/attendance/device-imports').expect(403);
     await preview(admin, s.deviceId, FILE).expect(403);
+  });
+  it('keeps a Bangla file name, and drops control characters from it', async () => {
+    const s = await fixture();
+    const csv = `No.,Date/Time\r\n101,20/10/2026 07:50:00\r\n`;
+    const p = (await preview(s.admin, s.deviceId, csv, 'হাজিরা অক্টোবর.csv').expect(200))
+      .body as DeviceLogPreview;
+    expect(p.fileName).toBe('হাজিরা অক্টোবর.csv');
+    const done = (await confirm(s.admin, s.deviceId, csv, 'হাজিরা অক্টোবর.csv').expect(201))
+      .body as DeviceLogImportView;
+    expect(done).toMatchObject({ fileName: 'হাজিরা অক্টোবর.csv', stored: 1 });
+    const row = await f.inTenant(s.tenantId, (tx) =>
+      tx.deviceLogImport.findUniqueOrThrow({ where: { id: done.id }, select: { fileName: true } }),
+    );
+    expect(row.fileName).toBe('হাজিরা অক্টোবর.csv');
+    // A C1 control character (U+009C) in the name is dropped, not refused by the database.
+    const odd = `a${String.fromCharCode(0x9c)}b.csv`;
+    const again = (await confirm(s.admin, s.deviceId, csv, odd).expect(201))
+      .body as DeviceLogImportView;
+    expect(again.fileName).toBe('ab.csv');
+  });
+
+  it('switching a device to No ADMS cancels its waiting commands; its commands never hold a sync state', async () => {
+    const s = await fixture();
+    const adms = (
+      await http(h)
+        .post('/attendance/devices')
+        .set(bearer(s.admin))
+        .send({ serialNo: newSerial(), name: 'Gate', direction: 'BOTH' })
+        .expect(201)
+    ).body as { id: string };
+    await http(h).post(`/attendance/devices/${adms.id}/sync`).set(bearer(s.admin)).expect(200);
+    const states = async () =>
+      new Map(
+        (
+          (await get(s.admin, '/attendance/device-people').expect(200)).body as DevicePeopleList
+        ).people
+          .filter((p) => p.deviceUserId)
+          .map((p) => [p.deviceUserId!, p.sync]),
+      );
+    expect((await states()).get('101')).toBe('PENDING');
+
+    await http(h)
+      .patch(`/attendance/devices/${adms.id}`)
+      .set(bearer(s.admin))
+      .send({ serialNo: null })
+      .expect(200);
+    const commands = await f.inTenant(s.tenantId, (tx) =>
+      tx.deviceCommand.findMany({ where: { deviceId: adms.id }, select: { status: true } }),
+    );
+    expect(commands.length).toBeGreaterThan(0);
+    expect(commands.every((c) => c.status === 'CANCELLED')).toBe(true);
+    expect([...(await states()).values()].every((v) => v !== 'PENDING')).toBe(true);
+
+    // With an ADMS device on, a command left on a file-import device still holds nobody back.
+    await http(h)
+      .post('/attendance/devices')
+      .set(bearer(s.admin))
+      .send({ serialNo: newSerial(), name: 'Gate 2', direction: 'BOTH' })
+      .expect(201);
+    await f.inTenant(s.tenantId, (tx) =>
+      tx.deviceCommand.create({
+        data: {
+          tenantId: s.tenantId,
+          deviceId: s.deviceId,
+          kind: 'USER_UPSERT',
+          deviceUserId: '102',
+          payload: 'DATA UPDATE USERINFO PIN=102\tName=X',
+        },
+      }),
+    );
+    expect((await states()).get('102')).toBe('NONE');
+  });
+
+  it('makes no student register for a day before the academic year started (staff days still)', async () => {
+    const s = await fixture();
+    await f.inTenant(s.tenantId, (tx) =>
+      tx.academicYear.updateMany({
+        where: { isCurrent: true },
+        data: { startDate: dateToDb(DAY) },
+      }),
+    );
+    const p = (await preview(s.admin, s.deviceId, FILE).expect(200)).body as DeviceLogPreview;
+    expect(p.yearStart).toBe(DAY);
+    await confirm(s.admin, s.deviceId, FILE).expect(201);
+    await processed(s.tenantId);
+    await vi.waitFor(async () => {
+      const day = (await f.staffDays(s.tenantId)).find((d) => d.userId === s.staffId);
+      expect(day && dateFromDb(day.date)).toBe(YESTERDAY);
+    });
+    expect(
+      await f.inTenant(s.tenantId, (tx) => tx.attendanceSession.count({ where: { periodNo: 0 } })),
+    ).toBe(0);
+  });
+
+  it('holds a past register back when more than half of the section has no arrival', async () => {
+    const s = await fixture();
+    // One of section A's three students punched: the file probably does not cover the section.
+    await confirm(s.admin, s.deviceId, attlog([['101', `${YESTERDAY} 07:50:00`]])).expect(201);
+    await processed(s.tenantId);
+    expect(
+      await f.inTenant(s.tenantId, (tx) =>
+        tx.attendanceSession.count({ where: { sectionId: s.sectionA } }),
+      ),
+    ).toBe(0);
+  });
+
+  it('sends no entry SMS for an imported punch, even one minutes old', async () => {
+    const s = await fixture();
+    await f.putSettings(s.admin, { entrySmsEnabled: true });
+    await confirm(s.admin, s.deviceId, attlog([['101', `${DAY} 09:55:00`]])).expect(201);
+    await processed(s.tenantId);
+    const [punch] = await f.inTenant(s.tenantId, (tx) =>
+      tx.devicePunch.findMany({ select: { outcome: true } }),
+    );
+    expect(punch?.outcome).toBe('APPLIED');
+    expect(await f.smsLogs(s.tenantId)).toEqual([]);
+  });
+
+  it('reads a CSV past any number of blank lines', async () => {
+    const s = await fixture();
+    const csv = `No.,Date/Time\r\n${'\r\n'.repeat(200_001)}101,20/10/2026 07:50:00\r\n`;
+    const p = (await preview(s.admin, s.deviceId, csv, 'log.csv').expect(200))
+      .body as DeviceLogPreview;
+    expect(p.totals.NEW).toBe(1);
+  });
+
+  it('warns when the same file was imported for another device', async () => {
+    const s = await fixture();
+    const second = (
+      await http(h)
+        .post('/attendance/devices')
+        .set(bearer(s.admin))
+        .send({ serialNo: null, name: 'Staff room', direction: 'BOTH' })
+        .expect(201)
+    ).body as { id: string };
+    await confirm(s.admin, s.deviceId, FILE).expect(201);
+    const same = (await preview(s.admin, s.deviceId, FILE).expect(200)).body as DeviceLogPreview;
+    expect(same.sameFileElsewhere).toBeNull();
+    const elsewhere = (await preview(s.admin, second.id, FILE).expect(200))
+      .body as DeviceLogPreview;
+    expect(elsewhere.sameFileElsewhere).toMatchObject({
+      device: { id: s.deviceId, name: 'Office (no ADMS)' },
+    });
+    expect(elsewhere.totals.NEW).toBe(4);
   });
 });

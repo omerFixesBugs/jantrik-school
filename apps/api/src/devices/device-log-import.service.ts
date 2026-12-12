@@ -6,11 +6,10 @@ import {
   DEVICE_LOG_GROUPS,
   DEVICE_LOG_MAX_STORE,
   DEVICE_LOG_SAMPLE,
-  DEVICE_LOG_WINDOW_DAYS,
-  addDays,
   classifyDeviceLog,
   dateFromDb,
   deviceLogKey,
+  deviceLogWindowFrom,
   guessDeviceLogMapping,
   localDateOf,
   localTimeOf,
@@ -91,7 +90,8 @@ export class DeviceLogImportService {
   ) {}
 
   async preview(file: UploadedLog | undefined, query: DeviceLogQuery): Promise<DeviceLogPreview> {
-    const log = await this.read(file, query);
+    const now = this.clock.now();
+    const log = await this.read(file, query, now);
     const totals = Object.fromEntries(DEVICE_LOG_GROUPS.map((g) => [g, 0])) as Record<
       DeviceLogGroup,
       number
@@ -122,7 +122,9 @@ export class DeviceLogImportService {
       samples,
       firstDate: days.length ? days.reduce((a, b) => (a < b ? a : b)) : null,
       lastDate: days.length ? days.reduce((a, b) => (a > b ? a : b)) : null,
-      windowFrom: windowFrom(this.clock.now(), log.tenant.timezone),
+      windowFrom: windowFrom(now, log.tenant.timezone),
+      yearStart: await this.yearStart(),
+      sameFileElsewhere: await this.sameFileElsewhere(log),
     };
   }
 
@@ -135,7 +137,10 @@ export class DeviceLogImportService {
     file: UploadedLog | undefined,
     query: DeviceLogQuery,
   ): Promise<DeviceLogImportView> {
-    const log = await this.read(file, query);
+    // One clock reading for the grouping and the database's window (a midnight between two would
+    // let the function refuse a row the grouping passed).
+    const now = this.clock.now();
+    const log = await this.read(file, query, now);
     const { tenant, device } = log;
     const pass = log.rows.filter((r) => r.group === 'NEW' || r.group === 'DUPLICATE_STORED');
     if (pass.length > DEVICE_LOG_MAX_STORE) {
@@ -156,7 +161,6 @@ export class DeviceLogImportService {
         f: outsideHours(localTimeOf(at, tenant.timezone), hours) ? ['OUTSIDE_HOURS'] : [],
       };
     });
-    const now = this.clock.now();
     let stored: { import_id: string; stored: number; duplicates: number };
     try {
       [stored] = (await this.db.tx.$queryRaw<
@@ -170,6 +174,17 @@ export class DeviceLogImportService {
       if (raised(error, 'IMPORT_DEVICE_NOT_FOUND')) throw new NotFoundException('Device not found');
       if (raised(error, 'IMPORT_CHANGED')) {
         throw apiError(409, 'IMPORT_CHANGED', 'The device received punches meanwhile; try again');
+      }
+      if (raised(error, 'IMPORT_TOO_MANY_ROWS')) {
+        throw apiError(422, 'TOO_MANY_ROWS', `At most ${DEVICE_LOG_MAX_STORE} punches per import`, {
+          max: DEVICE_LOG_MAX_STORE,
+        });
+      }
+      // Guards: the rows were checked above by the same rules.
+      if (
+        ['IMPORT_BAD_ROW', 'IMPORT_BAD_ROWS', 'IMPORT_BAD_COUNTS'].some((m) => raised(error, m))
+      ) {
+        throw apiError(422, 'IMPORT_INVALID', 'The rows could not be stored; check the file again');
       }
       throw error;
     }
@@ -198,13 +213,36 @@ export class DeviceLogImportService {
     return view!;
   }
 
+  /** The current academic year's first day (a student's earlier day gets no register). */
+  private async yearStart(): Promise<IsoDate | null> {
+    const year = await this.db.tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { startDate: true },
+    });
+    return year ? dateFromDb(year.startDate) : null;
+  }
+
+  /** The latest import of the same file (SHA-256) for another device: storing it again doubles. */
+  private async sameFileElsewhere(log: ReadLog): Promise<DeviceLogPreview['sameFileElsewhere']> {
+    const other = await this.db.tx.deviceLogImport.findFirst({
+      where: { fileSha256: log.sha256, deviceId: { not: log.device.id } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { createdAt: true, device: { select: { id: true, name: true } } },
+    });
+    return other ? { device: other.device, createdAt: other.createdAt.toISOString() } : null;
+  }
+
   /** The latest imports, newest first. */
   list(): Promise<DeviceLogImportView[]> {
     return this.views({});
   }
 
   /** The file read and every row grouped against the device's stored punches and the IDs. */
-  private async read(file: UploadedLog | undefined, query: DeviceLogQuery): Promise<ReadLog> {
+  private async read(
+    file: UploadedLog | undefined,
+    query: DeviceLogQuery,
+    now: Date,
+  ): Promise<ReadLog> {
     if (!file) throw apiError(422, 'FILE_MISSING', 'Choose a file');
     const device = await this.db.tx.attendanceDevice.findFirst({
       where: { id: query.deviceId, isActive: true },
@@ -240,7 +278,7 @@ export class DeviceLogImportService {
       head,
       mapping,
       mappingSure,
-      rows: await this.classify(rows, device, tenant),
+      rows: await this.classify(rows, device, tenant, now),
       tenant,
       device,
     };
@@ -250,8 +288,8 @@ export class DeviceLogImportService {
     rows: DeviceLogRow[],
     device: AttendanceDevice,
     tenant: AttendanceTenant,
+    now: Date,
   ): Promise<ClassifiedLogRow<DeviceLogPerson>[]> {
-    const now = this.clock.now();
     const from = windowFrom(now, tenant.timezone);
     // Only rows that could be stored are looked up.
     const inWindow = rows.filter(
@@ -348,14 +386,11 @@ export class DeviceLogImportService {
 /** A `timestamp(0)` value as Prisma reads and writes it: the wall clock as UTC. */
 const wallClock = (t: string) => new Date(`${t.replace(' ', 'T')}Z`);
 
-/** The name as uploaded, without a path or control characters, at most 200 characters. */
+/** The name as uploaded, without a path or control characters (C0 and C1), at most 200. */
 function cleanFileName(name: string): string {
-  const base = (name.split(/[\\/]/).pop() ?? '')
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .trim()
-    .slice(0, 200);
-  return base || 'file';
+  const base = (name.split(/[\\/]/).pop() ?? '').replace(/\p{Cc}/gu, '').trim();
+  // By code point, so a character outside the BMP is never cut in half.
+  return Array.from(base).slice(0, 200).join('') || 'file';
 }
 
 /** Whether the database function raised this marker (its message). */
@@ -370,9 +405,9 @@ function raised(error: unknown, marker: string): boolean {
 }
 
 /**
- * The first day of the import window: 31 days before the clock's date there, as the database
+ * The first day of the import window: the last 30 days there, today included, as the database
  * function counts it (never a fixed test date, which only the attendance screens use).
  */
 function windowFrom(now: Date, timeZone: string): IsoDate {
-  return addDays(localDateOf(now, timeZone), -DEVICE_LOG_WINDOW_DAYS);
+  return deviceLogWindowFrom(localDateOf(now, timeZone));
 }

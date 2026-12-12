@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
-  DEVICE_LOG_WINDOW_DAYS,
-  addDays,
   autoCloseEnd,
   closeDecision,
   cutoffTime,
   dateToDb,
+  deviceLogWindowFrom,
   type AttendanceCounts,
   type CloseFromDeviceResult,
   type IsoDate,
@@ -170,16 +169,16 @@ export class DeviceRegistersService {
   /**
    * A log file's past day (docs/devices.md → Importing a log file), under the punch lock the
    * processing holds: in DAILY mode with auto-mark on, on a working day before today within the
-   * import window, each current-year section of these students with no register that day gets the
-   * register from its punches, unless more than half of its active students have no arrival (the
-   * file likely does not cover it: a person takes it by hand). A register that exists (a person's,
-   * or the device's) is left to `recomputeStudentDay`. No absent SMS for a past day. Returns how
-   * many were written.
+   * import window (and, the caller sees to it, in the current academic year), each current-year
+   * section of these students with no register that day gets the register from its punches,
+   * unless more than half of its active students have no arrival (the file likely does not cover
+   * it: a person takes it by hand). A register that exists (a person's, or the device's) is left
+   * to `recomputeStudentDay`. No absent SMS for a past day. Returns how many were written.
    */
   async writePast(tenant: AttendanceTenant, date: IsoDate, studentIds: string[]): Promise<number> {
     const s = tenant.settings;
     if (s.mode !== 'DAILY' || !s.deviceAutoMark) return 0;
-    if (date >= tenant.today || date < addDays(tenant.today, -DEVICE_LOG_WINDOW_DAYS)) return 0;
+    if (date >= tenant.today || date < deviceLogWindowFrom(tenant.today)) return 0;
     if (await this.settings.nonWorkingDay(date, s)) return 0;
     const tx = this.db.tx;
     const enrolments = await tx.enrolment.findMany({

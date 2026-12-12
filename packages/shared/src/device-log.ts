@@ -11,8 +11,12 @@ export const DEVICE_LOG_MAX_BYTES = 8 * 1024 * 1024;
 export const DEVICE_LOG_MAX_LINES = 200_000;
 /** Rows one import may store (the database function refuses more). */
 export const DEVICE_LOG_MAX_STORE = 30_000;
-/** How far back an import reaches, in the institute's days (DI-3). */
-export const DEVICE_LOG_WINDOW_DAYS = 31;
+/**
+ * How far back an import reaches (DI-3): the last 30 days in the institute's zone, today
+ * included. Inside the shortest punch retention (30 days, and the database's own 30-day floor), so
+ * an imported punch is never already due for deletion the next night.
+ */
+export const DEVICE_LOG_WINDOW_DAYS = 30;
 /** A punch more than this after the upload is "in the future" (as for received punches). */
 export const DEVICE_LOG_FUTURE_MS = 5 * 60_000;
 /** Sample rows per group in the preview. */
@@ -363,12 +367,16 @@ export function readDeviceLogTable(grid: string[][], mapping: DeviceLogMapping):
   return rows;
 }
 
+/** The import window's first day for `today` (the institute's date): today − 29. */
+export const deviceLogWindowFrom = (today: IsoDate): IsoDate =>
+  addDays(today, -(DEVICE_LOG_WINDOW_DAYS - 1));
+
 /** A stored or seen punch's key: the dedupe key without the device. */
 export const deviceLogKey = (id: string, deviceTime: string): string => `${id}|${deviceTime}`;
 
 /**
  * Each row's group, checked in this order: INVALID (no ID or time), FUTURE (more than 5 minutes
- * after `now`), OUTSIDE_WINDOW (its day before today − 31 in the institute's zone),
+ * after `now`), OUTSIDE_WINDOW (its day before the window: `deviceLogWindowFrom`),
  * DUPLICATE_FILE (the same ID and time earlier in the file), UNKNOWN_ID (nobody has the ID),
  * DUPLICATE_STORED (the device has that punch already), else NEW.
  */
@@ -381,7 +389,7 @@ export function classifyDeviceLog<P>(
     stored: ReadonlySet<string>;
   },
 ): ClassifiedLogRow<P>[] {
-  const from = addDays(localDateOf(ctx.now, ctx.timeZone), -DEVICE_LOG_WINDOW_DAYS);
+  const from = deviceLogWindowFrom(localDateOf(ctx.now, ctx.timeZone));
   const latest = ctx.now.getTime() + DEVICE_LOG_FUTURE_MS;
   const seen = new Set<string>();
   return rows.map((r) => {

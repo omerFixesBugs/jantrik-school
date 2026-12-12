@@ -664,8 +664,9 @@ ATTENDANCE, like the other devices screens). Decisions DI-1 to DI-10 in
 **A device without ADMS.** The device form's "How it connects" offers **No ADMS (file import
 only)**: the device has no serial number (`serial_no` NULL). The receiver finds devices only by
 serial number, so it can never reach one; it gets no commands (sync is 409 `NO_ADMS`), no alerts
-(it would always look offline), and is not counted in the people's sync states. Its row says
-"file import only" and links to the import. A device that has not connected yet may switch between
+(it would always look offline), and is not counted in the people's sync states. Switching a
+device to file import cancels its commands still waiting (PENDING or SENT), and the sync states
+count only ADMS devices. Its row says "file import only" and links to the import. A device that has not connected yet may switch between
 ADMS and file import; one that has connected keeps its serial number, as before. Any active device
 of the institute can take a file, ADMS or not.
 
@@ -674,8 +675,10 @@ of the institute can take a file, ADMS or not.
 - ZKTeco's USB export `attlog.dat` (tab-separated: ID, date-time, verify, state, …), found by its
   shape.
 - Otherwise a table: CSV (comma, semicolon or tab) or `.xlsx` (first sheet). `.xls` is refused
-  ("save as .xlsx"). Text is UTF-8 (a BOM is dropped) or UTF-16. At most 8 MB, 200,000 lines, and
-  30,000 punches stored by one import.
+  ("save as .xlsx"). Text is UTF-8 (a BOM is dropped) or UTF-16. At most 8 MB, 200,000 lines
+  (blank lines not counted; more is 422 `TOO_MANY_ROWS`), and 30,000 punches stored by one import.
+- The file name is read as UTF-8 (a Bangla name stays as it is) and kept without its folder and
+  control characters, at most 200 characters.
 - The columns: the ID, and the date and time in one column or two, and an optional in/out state.
   They are found by their headers (English and Bangla names, e.g. "AC-No.", "User ID", "Time",
   "তারিখ") and then by their values. Found by headers with 80 % of the rows readable is "sure";
@@ -698,12 +701,15 @@ of the institute can take a file, ADMS or not.
 | `UNKNOWN_ID`       | Nobody here has this ID: skipped (give them the ID, upload the file again)       |
 | `DUPLICATE_FILE`   | The same ID and time on an earlier line: skipped                                 |
 | `FUTURE`           | Later than now + 5 minutes: skipped                                              |
-| `OUTSIDE_WINDOW`   | Its day is before today − 31 (the clock's date in the institute's zone): skipped |
+| `OUTSIDE_WINDOW`   | Before the last 30 days (today − 29, the institute's date by the clock): skipped |
 | `INVALID`          | No ID or time could be read: skipped                                             |
 
 A row gets the first group that applies, in the order `INVALID`, `FUTURE`, `OUTSIDE_WINDOW`,
-`DUPLICATE_FILE`, `UNKNOWN_ID`, `DUPLICATE_STORED`, `NEW`. The preview is not kept: confirm sends the same file again, and the server reads and groups
-it again.
+`DUPLICATE_FILE`, `UNKNOWN_ID`, `DUPLICATE_STORED`, `NEW`. The preview is not kept: confirm sends
+the same file again, and the server reads and groups it again. The preview also says when the
+file's first day is before the academic year's first day (`yearStart`: those student days are
+skipped), and warns when the same file (its SHA-256) was already imported for another device
+(`sameFileElsewhere`): it would store every punch again under this one.
 
 **Confirm: the one write path.** `POST /attendance/device-imports` calls
 `import_store_punches(device, file name, sha256, now, rows, rows total, skipped)`, a `SECURITY
@@ -714,15 +720,19 @@ DEFINER` function owned by `jantrik_ingest` with a pinned `search_path`, EXECUTE
   (`app_current_tenant_id()`, `app_current_user_id()`); without both it refuses (42501).
 - The device must be an active device of that institute (locked for the import), else
   `IMPORT_DEVICE_NOT_FOUND` (a 404, as for any other institute's id).
+- "Now" may not be more than a minute ahead of the database clock (`IMPORT_BAD_NOW`; not bounded
+  below, as the API's tests run on a fixed clock).
 - Every row is checked again: an ID the device could hold (`^[1-9][0-9]{2,8}$`), its day in the
   window and not after now + 5 minutes, a direction, only the `OUTSIDE_HOURS` flag, no ID and time
-  twice; the counts must add up.
+  twice; the counts must add up. A row or count it refuses is 422 `IMPORT_INVALID` (the API
+  checked the same, so it means a fault), more than 30,000 rows 422 `TOO_MANY_ROWS`.
 - It writes the batch row (`device_log_imports`: who, when, file name and hash, device, the rows,
   stored, already there and skipped, the first and last day) and the punches with `import_id`,
   `received_at` = now, `ON CONFLICT DO NOTHING` on the same dedupe key as received punches
-  (`tenant_id, device_id, device_user_id, device_time`). If a punch it counted as new is there
-  after all (the device sent it meanwhile) the whole import is undone: 409 `IMPORT_CHANGED`,
-  check again.
+  (`tenant_id, device_id, device_user_id, device_time`). It counts under the device's lock, which
+  the receiver takes too, so a punch the device sends meanwhile is counted as already there. If the
+  stored count still does not add up, the whole import is undone (409 `IMPORT_CHANGED`, check
+  again): a defensive guard, not an expected outcome.
 - `jantrik_app` still has no INSERT on `device_punches`, and none on `device_log_imports` (only
   SELECT); `import_id` is not in its column UPDATE grant. So a batch's who and counts are the
   function's, never the app's.
@@ -738,11 +748,13 @@ on that day), except:
   "nothing before the device was added" rule (the admin chose the file); the dedupe key is the
   device's own time, so a punch it also sends later is never stored twice.
 - No entry or exit SMS, and no absent SMS for a past day: it did not happen now.
-- Staff days are rebuilt up to 31 days back (7 for received punches).
+- Staff days are rebuilt within the window, the last 30 days (7 for received punches).
 - Students (DAILY mode with auto-mark on): today as for received punches; a past day in the window
   updates the student's record on that day's DEVICE register, and a section with no register that
   day (a working day) gets its DEVICE register from its punches, unless more than half of its
-  active students have no arrival (the file probably does not cover it: a person takes it).
+  active students have no arrival (the file probably does not cover it: a person takes it). A
+  past day before the current academic year's first day is skipped (registers and enrolments are
+  this year's).
 - A day or record set by hand (MANUAL) is never changed, as for received punches.
 
 **The batch list.** The screen lists the latest 50 imports (when, device, file, who, days, stored,

@@ -27,7 +27,7 @@ import only)**; the office exports its attendance log to a USB stick and uploads
 **Devices → Import a log file**. Jantrik reads ZKTeco's `attlog.dat`, or a CSV or Excel (`.xlsx`)
 file with a user ID column and the date and time, from any maker's software. It shows what the
 file holds before storing anything (new punches, ones it has already, IDs nobody has), never
-stores a punch twice, and works out attendance from the last 31 days as for live punches; a day
+stores a punch twice, and works out attendance from the last 30 days as for live punches; a day
 marked by hand stays as it is. What needs ADMS: punches as they happen, the entry, exit and
 absence SMS, and sending people's names to the device. (Draft for the owner, follow-up 3:
 [devices.md → Importing a log file](devices.md#importing-a-log-file).)

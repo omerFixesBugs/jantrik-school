@@ -58,8 +58,9 @@ export async function readDeviceLogFile(buffer: Buffer, fileName: string): Promi
       delimiter: [',', ';', '\t'],
       relax_column_count: true,
       relax_quotes: true,
+      // No to_line: it counts blank lines too and would cut a file off silently. The 8 MB cap
+      // bounds the work; tooMany() refuses more rows than allowed.
       skip_empty_lines: true,
-      to_line: DEVICE_LOG_MAX_LINES + 2,
       max_record_size: DEVICE_LOG_MAX_COLUMNS * MAX_CELL_CHARS * 4,
     }) as string[][];
   } catch {

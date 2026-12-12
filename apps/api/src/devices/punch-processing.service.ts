@@ -1,10 +1,10 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
-  DEVICE_LOG_WINDOW_DAYS,
   addDays,
   dateFromDb,
   dateToDb,
+  deviceLogWindowFrom,
   entrySmsText,
   exitSmsText,
   movementOf,
@@ -142,14 +142,21 @@ export class PunchProcessingService implements OnModuleInit {
         imported: (days.get(key)?.imported ?? false) || punch.importId !== null,
       });
     }
+    // A log file's past student days need the current academic year's start (read once).
+    const yearStart = [...days.values()].some(
+      (d) => d.imported && d.person.kind === 'STUDENT' && d.date < tenant.today,
+    )
+      ? await this.yearStart()
+      : null;
     for (const { person, date, imported } of days.values()) {
-      await this.applyDay(tenant, person, date, imported);
+      await this.applyDay(tenant, person, date, imported, yearStart);
     }
     // A log file's past days: the registers they complete (students already on one were rebuilt
-    // above).
+    // above), never before the current academic year (its sections are that year's).
     const pastDays = new Map<IsoDate, string[]>();
     for (const { person, date, imported } of days.values()) {
       if (!imported || person.kind !== 'STUDENT' || date >= tenant.today) continue;
+      if (yearStart === null || date < yearStart) continue;
       pastDays.set(date, [...(pastDays.get(date) ?? []), person.id]);
     }
     for (const [date, studentIds] of pastDays) {
@@ -182,37 +189,54 @@ export class PunchProcessingService implements OnModuleInit {
       await tx.devicePunch.update({ where: { id: punchId }, data: { outcome } });
     }
     if (outcome === 'STALE' || !person?.active) return;
+    const imported = punch.importId !== null;
     await this.applyDay(
       await this.settings.load(),
       person,
       punch.localDate,
-      punch.importId !== null,
+      imported,
+      imported && person.kind === 'STUDENT' ? await this.yearStart() : null,
     );
+  }
+
+  /** The current academic year's first day, or null without one. */
+  private async yearStart(): Promise<IsoDate | null> {
+    const year = await this.db.tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { startDate: true },
+    });
+    return year ? dateFromDb(year.startDate) : null;
   }
 
   /**
    * A person-day's attendance from its punches: a student's record on an existing register only in
    * DAILY mode with auto-mark, and only today; a staff day up to 7 days back. A day with an
    * imported punch (a log file) reaches back over the import window instead: a student's record on
-   * a past day's existing DEVICE register too, and staff days up to 31 days back. MANUAL records
-   * and days are never changed (DeviceAttendanceService).
+   * a past day's existing DEVICE register too (within the window and not before `yearStart`, the
+   * current academic year's start: the enrolments read are that year's), and staff days over the
+   * window. MANUAL records and days are never changed (DeviceAttendanceService).
    */
   private async applyDay(
     tenant: AttendanceTenant,
     person: Person,
     date: IsoDate,
     imported: boolean,
+    yearStart: IsoDate | null,
   ): Promise<void> {
-    const back = imported ? DEVICE_LOG_WINDOW_DAYS : STAFF_DAYS_BACK;
+    const from = imported
+      ? deviceLogWindowFrom(tenant.today)
+      : addDays(tenant.today, -STAFF_DAYS_BACK);
     if (date > tenant.today) return;
     if (person.kind === 'STUDENT') {
       const s = tenant.settings;
       if (s.mode !== 'DAILY' || !s.deviceAutoMark) return;
-      if (date !== tenant.today && !(imported && date >= addDays(tenant.today, -back))) return;
+      if (date !== tenant.today) {
+        if (!imported || date < from || yearStart === null || date < yearStart) return;
+      }
       await this.deviceAttendance.recomputeStudentDay(person.id, date, tenant);
       return;
     }
-    if (date < addDays(tenant.today, -back)) return;
+    if (date < from) return;
     await this.deviceAttendance.recomputeStaffDay(person.id, date, tenant);
   }
 

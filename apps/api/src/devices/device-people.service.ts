@@ -414,7 +414,7 @@ export class DevicePeopleService {
                bool_or(c.status IN ('PENDING', 'SENT')) AS pending
         FROM device_commands c
         JOIN attendance_devices d ON d.tenant_id = c.tenant_id AND d.id = c.device_id
-        WHERE d.is_active AND c.kind = 'USER_UPSERT'
+        WHERE d.is_active AND d.serial_no IS NOT NULL AND c.kind = 'USER_UPSERT'
         GROUP BY c.device_id, c.device_user_id
       ) l
       GROUP BY l.device_user_id`;
