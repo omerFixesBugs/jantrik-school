@@ -37,8 +37,8 @@ function setup(h: () => IngestHarness, now: () => Date) {
     tenantId: string,
     opts: { isActive?: boolean; registeredAgoMs?: number } = {},
   ) =>
-    withTenant(h().prisma, tenantId, (tx) =>
-      tx.attendanceDevice.create({
+    withTenant(h().prisma, tenantId, async (tx) => {
+      const row = await tx.attendanceDevice.create({
         data: {
           tenantId,
           serialNo: newSerial(),
@@ -47,8 +47,9 @@ function setup(h: () => IngestHarness, now: () => Date) {
           isActive: opts.isActive ?? true,
           createdAt: new Date(now().getTime() - (opts.registeredAgoMs ?? 3600_000)),
         },
-      }),
-    );
+      });
+      return { ...row, serialNo: row.serialNo! };
+    });
   /** An admin trusting an address the device called from, as the app role does it. */
   const trustAddress = (tenantId: string, deviceId: string, ip: string) =>
     withTenant(h().prisma, tenantId, (tx) =>

@@ -99,6 +99,7 @@ export const ROUTE_MESSAGES = {
   ],
   devices: ['devices.devices', 'fees.common.period', 'fees.common.status', 'fees.reports', 'setup'],
   devicePeople: ['devices.people'],
+  deviceImport: ['devices.import'],
 
   fees: ['fees.common', 'fees.counter', 'setup'],
   feeLedger: ['dashboard'],

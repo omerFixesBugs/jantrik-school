@@ -94,10 +94,13 @@ export async function queueUpserts(
   return { queued: queue.length, skipped };
 }
 
-/** The institute's active devices, oldest first. */
+/**
+ * The institute's active devices that connect (with a serial number), oldest first. A file-import
+ * device (no serial number) never calls, so nothing is queued for it.
+ */
 export async function activeDeviceIds(tx: TenantTx): Promise<string[]> {
   const rows = await tx.attendanceDevice.findMany({
-    where: { isActive: true },
+    where: { isActive: true, serialNo: { not: null } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true },
   });

@@ -10,7 +10,7 @@ const FEE_AREAS = ['common', 'counter', 'setup', 'reports', 'guardian', 'online'
 const EXAM_AREAS = ['common', 'marks', 'setup', 'results', 'guardian', 'boards'] as const;
 
 /** Attendance devices likewise: messages/devices/<area>.<locale>.json, merged into `devices`. */
-const DEVICE_AREAS = ['devices', 'people'] as const;
+const DEVICE_AREAS = ['devices', 'people', 'import'] as const;
 
 /** Staff attendance likewise: messages/staff-attendance/<area>.<locale>.json, into `staffAttendance`. */
 const STAFF_ATTENDANCE_AREAS = ['common', 'day', 'month'] as const;

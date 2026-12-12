@@ -136,6 +136,134 @@ export function assertZipSize(buf: Buffer): void {
   }
 }
 
+/** The grid read-excel-file would build for a sheet: rows, and rows × the widest row. */
+export interface SheetShape {
+  rows: number;
+  cells: number;
+}
+
+/** Every row or cell tag start (any prefix), counted apart from what SHEET_TAG takes. */
+const SHEET_TAG_START = /<(?:[A-Za-z_][\w.-]*:)?(?:row|c)[\s/>]/g;
+/**
+ * A row or cell start tag (any prefix), up to the first ">" and holding no "<". Its values
+ * may hold no ">" either (ATTRIBUTE), so where the tag ends is the same for any parser.
+ */
+const SHEET_TAG = /<(?:[A-Za-z_][\w.-]*:)?(row|c)(?=[\s/>])([^<>]*)>/g;
+/** One `name="value"` attribute after whitespace, the value without < > " ' or &. */
+const ATTRIBUTE = /\s+([^\s=/>"'<&]+)\s*=\s*(?:"([^<>"'&]*)"|'([^<>"'&]*)')/y;
+/** Row and cell numbers only as Excel writes them: no "$", no lowercase, no entity, no leading 0. */
+const ROW_REF = /^[1-9]\d{0,6}$/;
+const CELL_REF = /^([A-Z]{1,3})([1-9]\d{0,6})$/;
+/** A document type could define entities; a workbook never has one. */
+const DOCTYPE = /<!(?:DOCTYPE|ENTITY)/i;
+/** Text kept from one unpacked chunk to the next (an unfinished tag, or a cell's text). */
+const MAX_CARRY_CHARS = 1024 * 1024;
+
+const columnNumber = (letters: string): number =>
+  [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+
+/** A tag's attributes, or null unless they are plain `name="value"` pairs, each name once. */
+function attributesOf(text: string): Map<string, string> | null {
+  const found = new Map<string, string>();
+  let at = 0;
+  for (;;) {
+    ATTRIBUTE.lastIndex = at;
+    const m = ATTRIBUTE.exec(text);
+    if (!m) break;
+    if (found.has(m[1]!)) return null;
+    found.set(m[1]!, m[2] ?? m[3] ?? '');
+    at = ATTRIBUTE.lastIndex;
+  }
+  return /^\s*\/?$/.test(text.slice(at)) ? found : null;
+}
+
+/**
+ * Measure every part of the archive by its `<row>` and `<c>` tags while unpacking it, keeping
+ * nothing; the largest part wins. read-excel-file builds a sheet's whole grid: a row for every
+ * row number up to the last one (gaps filled), each padded to the rightmost cell with a value.
+ * So a small file naming row 9,999,999 or column XFD could take gigabytes, and a caller bounds
+ * the shape before reading. Every part is measured, because the workbook names the sheet's path;
+ * a tag inside a comment or CDATA can only make the shape larger. Anything the library could
+ * read differently is refused (422 FILE_INVALID), never guessed: a row or cell number not
+ * written as Excel writes it (lowercase, "$", an entity such as `&#49;`, a leading zero, too
+ * long), a cell without one, a row or cell tag whose attributes are not plain `name="value"`
+ * pairs (each name once, no < > quote or & in a value) or that is not read whole (every tag
+ * start must be one), and a document type. Run assertInflatedSize first.
+ */
+export function sheetShape(buf: Buffer): SheetShape {
+  const shape: SheetShape = { rows: 0, cells: 0 };
+  let failed = false;
+  const unzip = new Unzip();
+  unzip.register(UnzipInflate);
+  unzip.onfile = (file) => {
+    const decoder = new TextDecoder();
+    let carry = '';
+    let rows = 0;
+    let lastRow = 0;
+    let width = 0;
+    /** False when the part holds anything the library could read differently. */
+    const measure = (text: string): boolean => {
+      if (DOCTYPE.test(text)) return false;
+      let tags = 0;
+      for (const [, tag, raw = ''] of text.matchAll(SHEET_TAG)) {
+        tags += 1;
+        const attributes = attributesOf(raw);
+        if (!attributes) return false;
+        const ref = attributes.get('r');
+        if (tag === 'row') {
+          rows += 1;
+          if (ref === undefined) continue;
+          if (!ROW_REF.test(ref)) return false;
+          lastRow = Math.max(lastRow, Number(ref));
+          continue;
+        }
+        const cell = CELL_REF.exec(ref ?? '');
+        if (!cell) return false;
+        lastRow = Math.max(lastRow, Number(cell[2]));
+        // A self-closing cell has no value, and only cells with one widen the grid.
+        if (!raw.endsWith('/')) width = Math.max(width, columnNumber(cell[1]!));
+      }
+      // A tag start the pattern did not take whole (a "<" inside it) would go unmeasured.
+      return tags === (text.match(SHEET_TAG_START)?.length ?? 0);
+    };
+    file.ondata = (err, data, final) => {
+      if (failed) return;
+      if (err) {
+        failed = true;
+        return;
+      }
+      const text = carry + decoder.decode(data, { stream: !final });
+      // Cut at the last "<": a tag start is never split, so every one is counted. A tag taken
+      // holds no "<", so it is never split either; one that does (or is cut off) is a tag start
+      // SHEET_TAG did not take, and refused. The rest waits for the next chunk.
+      const last = text.lastIndexOf('<');
+      const cut = final || last < 0 ? text.length : last;
+      const readable = measure(text.slice(0, cut));
+      carry = text.slice(cut);
+      if (!readable || carry.length > MAX_CARRY_CHARS) {
+        failed = true;
+        file.terminate();
+        return;
+      }
+      if (final) {
+        const height = Math.max(rows, lastRow);
+        shape.rows = Math.max(shape.rows, height);
+        shape.cells = Math.max(shape.cells, height * width);
+      }
+    };
+    file.start();
+  };
+  try {
+    for (let i = 0; i < buf.length && !failed; i += INFLATE_SLICE) {
+      unzip.push(buf.subarray(i, i + INFLATE_SLICE), i + INFLATE_SLICE >= buf.length);
+    }
+  } catch {
+    failed = true;
+  }
+  if (failed) throw apiError(422, 'FILE_INVALID', 'Not a valid .xlsx file');
+  return shape;
+}
+
 /**
  * Inflate the archive the way the parser will (local headers in order, ignoring the central
  * directory), counting the bytes that really come out, and stop past MAX_UNZIPPED_BYTES. The

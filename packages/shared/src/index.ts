@@ -42,6 +42,8 @@ export * from './devices.js';
 export * from './devices-schema.js';
 export * from './devices-api.js';
 export * from './device-people.js';
+export * from './device-log.js';
+export * from './device-log-schema.js';
 export * from './staff-attendance.js';
 export * from './staff-attendance-api.js';
 export * from './staff-attendance-schema.js';

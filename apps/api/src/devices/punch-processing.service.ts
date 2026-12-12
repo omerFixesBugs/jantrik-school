@@ -4,6 +4,7 @@ import {
   addDays,
   dateFromDb,
   dateToDb,
+  deviceLogWindowFrom,
   entrySmsText,
   exitSmsText,
   movementOf,
@@ -26,6 +27,7 @@ import { TenantSmsService } from '../sms/tenant-sms.service.js';
 import { Db } from '../tenancy/db.service.js';
 import { DeviceAttendanceService } from './device-attendance.service.js';
 import { DevicePeopleRoster } from './device-people-roster.js';
+import { DeviceRegistersService } from './device-registers.service.js';
 
 /** Staff days are rebuilt for punches up to this many days old (older ones are STALE). */
 const STAFF_DAYS_BACK = 7;
@@ -42,6 +44,7 @@ const PUNCH_SELECT = {
   direction: true,
   flags: true,
   review: true,
+  importId: true,
 } satisfies Prisma.DevicePunchSelect;
 type PunchRow = Prisma.DevicePunchGetPayload<{ select: typeof PUNCH_SELECT }>;
 
@@ -49,6 +52,8 @@ interface Punch extends DayPunch {
   deviceUserId: string;
   receivedAt: Date;
   localDate: IsoDate;
+  /** The log file import that stored it; null for a received punch. */
+  importId: string | null;
 }
 
 const toPunch = (r: PunchRow): Punch => ({
@@ -81,6 +86,7 @@ export class PunchProcessingService implements OnModuleInit {
     private readonly absentSms: AbsentSmsService,
     private readonly deviceAttendance: DeviceAttendanceService,
     private readonly roster: DevicePeopleRoster,
+    private readonly registers: DeviceRegistersService,
   ) {}
 
   /** An entry or exit SMS stays wanted once queued: the punch happened. */
@@ -127,14 +133,39 @@ export class PunchProcessingService implements OnModuleInit {
         data: { processedAt: now, outcome },
       });
     }
-    const days = new Map<string, { person: Person; date: IsoDate }>();
+    const days = new Map<string, { person: Person; date: IsoDate; imported: boolean }>();
     for (const { punch, person } of applied) {
-      days.set(`${person.kind}:${person.id}:${punch.localDate}`, { person, date: punch.localDate });
+      const key = `${person.kind}:${person.id}:${punch.localDate}`;
+      days.set(key, {
+        person,
+        date: punch.localDate,
+        imported: (days.get(key)?.imported ?? false) || punch.importId !== null,
+      });
     }
-    for (const { person, date } of days.values()) await this.applyDay(tenant, person, date);
+    // A log file's past student days need the current academic year's start (read once).
+    const yearStart = [...days.values()].some(
+      (d) => d.imported && d.person.kind === 'STUDENT' && d.date < tenant.today,
+    )
+      ? await this.yearStart()
+      : null;
+    for (const { person, date, imported } of days.values()) {
+      await this.applyDay(tenant, person, date, imported, yearStart);
+    }
+    // A log file's past days: the registers they complete (students already on one were rebuilt
+    // above), never before the current academic year (its sections are that year's).
+    const pastDays = new Map<IsoDate, string[]>();
+    for (const { person, date, imported } of days.values()) {
+      if (!imported || person.kind !== 'STUDENT' || date >= tenant.today) continue;
+      if (yearStart === null || date < yearStart) continue;
+      pastDays.set(date, [...(pastDays.get(date) ?? []), person.id]);
+    }
+    for (const [date, studentIds] of pastDays) {
+      await this.registers.writePast(tenant, date, studentIds);
+    }
+    // Never an entry or exit SMS for an imported punch: it was not seen as it happened.
     await this.movementSms(
       tenant,
-      applied.filter((a) => a.person.kind === 'STUDENT'),
+      applied.filter((a) => a.person.kind === 'STUDENT' && a.punch.importId === null),
     );
     return punches.length;
   }
@@ -158,21 +189,54 @@ export class PunchProcessingService implements OnModuleInit {
       await tx.devicePunch.update({ where: { id: punchId }, data: { outcome } });
     }
     if (outcome === 'STALE' || !person?.active) return;
-    await this.applyDay(await this.settings.load(), person, punch.localDate);
+    const imported = punch.importId !== null;
+    await this.applyDay(
+      await this.settings.load(),
+      person,
+      punch.localDate,
+      imported,
+      imported && person.kind === 'STUDENT' ? await this.yearStart() : null,
+    );
+  }
+
+  /** The current academic year's first day, or null without one. */
+  private async yearStart(): Promise<IsoDate | null> {
+    const year = await this.db.tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { startDate: true },
+    });
+    return year ? dateFromDb(year.startDate) : null;
   }
 
   /**
    * A person-day's attendance from its punches: a student's record on an existing register only in
-   * DAILY mode with auto-mark, and only today; a staff day up to 7 days back.
+   * DAILY mode with auto-mark, and only today; a staff day up to 7 days back. A day with an
+   * imported punch (a log file) reaches back over the import window instead: a student's record on
+   * a past day's existing DEVICE register too (within the window and not before `yearStart`, the
+   * current academic year's start: the enrolments read are that year's), and staff days over the
+   * window. MANUAL records and days are never changed (DeviceAttendanceService).
    */
-  private async applyDay(tenant: AttendanceTenant, person: Person, date: IsoDate): Promise<void> {
+  private async applyDay(
+    tenant: AttendanceTenant,
+    person: Person,
+    date: IsoDate,
+    imported: boolean,
+    yearStart: IsoDate | null,
+  ): Promise<void> {
+    const from = imported
+      ? deviceLogWindowFrom(tenant.today)
+      : addDays(tenant.today, -STAFF_DAYS_BACK);
+    if (date > tenant.today) return;
     if (person.kind === 'STUDENT') {
       const s = tenant.settings;
-      if (s.mode !== 'DAILY' || !s.deviceAutoMark || date !== tenant.today) return;
+      if (s.mode !== 'DAILY' || !s.deviceAutoMark) return;
+      if (date !== tenant.today) {
+        if (!imported || date < from || yearStart === null || date < yearStart) return;
+      }
       await this.deviceAttendance.recomputeStudentDay(person.id, date, tenant);
       return;
     }
-    if (date < addDays(tenant.today, -STAFF_DAYS_BACK) || date > tenant.today) return;
+    if (date < from) return;
     await this.deviceAttendance.recomputeStaffDay(person.id, date, tenant);
   }
 

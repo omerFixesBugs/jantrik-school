@@ -172,6 +172,9 @@ export const AUDIT_ENTITIES = {
   // Build program item 10b: the class diary's entries (a notice-like record, so 2 years once
   // listed; HW-32).
   diary_entry: 'NOT_YET_LISTED',
+  // Device log import (12 Dec 2026): who imported which file (2 years once listed, like the
+  // device's own entries; DI-8).
+  device_log_import: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

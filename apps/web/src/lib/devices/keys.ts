@@ -7,6 +7,7 @@ export const deviceKeys = {
   ips: (tenantId: string | undefined, deviceId: string) =>
     ['attendance-device-ips', tenantId, deviceId] as const,
   people: (tenantId?: string) => ['attendance-device-people', tenantId] as const,
+  imports: (tenantId?: string) => ['attendance-device-imports', tenantId] as const,
   collisions: (tenantId?: string) => ['attendance-device-collisions', tenantId] as const,
   stale: (tenantId?: string) => ['attendance-device-stale', tenantId] as const,
 };

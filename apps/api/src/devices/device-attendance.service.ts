@@ -60,7 +60,7 @@ export class DeviceAttendanceService {
    * register or when the record is not DEVICE. A change bumps the version, keeps the register's
    * updater (a person who edited it stays named) and marks the device as its last change
    * (`DEVICE_SUBMISSION_ID`), is audited, and an ABSENT today queues the absent SMS (once per day,
-   * by its dedupe key).
+   * by its dedupe key); never for a past day (a log file's).
    */
   async recomputeStudentDay(
     studentId: string,
@@ -129,7 +129,7 @@ export class DeviceAttendanceService {
       oldValues: { [studentId]: record.status },
       newValues: { [studentId]: status, source: 'DEVICE' },
     });
-    if (status === 'ABSENT') await this.absentSms.queue(t, date, [studentId]);
+    if (status === 'ABSENT' && date === t.today) await this.absentSms.queue(t, date, [studentId]);
   }
 
   /**
