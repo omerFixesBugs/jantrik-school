@@ -23,17 +23,29 @@ test('a scanned ID card opens the ledger; a cancelled or unknown card says so', 
   test.slow();
   const owner = await apiLogin(DEMO.shaplaOwner);
   const [student] = await api<FeeStudentHit[]>(owner, `/fees/students?q=${STUDENT_CODE}`);
-  const template = await api<DocumentTemplateDetail>(owner, '/documents/templates', {
-    method: 'POST',
-    json: { presetKey: 'id-card-landscape-bn' },
-  });
-  const liveCard = async () =>
+  expect(student, `${STUDENT_CODE} is in the seed`).toBeDefined();
+  const liveCards = async () =>
     (
       await api<IssuedDocumentPage>(
         owner,
         `/documents/issued?studentId=${student!.id}&kind=ID_CARD&state=VALID`,
       )
-    ).items[0]!;
+    ).items;
+  const revokeAll = async () => {
+    for (const d of await liveCards()) {
+      await api(owner, `/documents/issued/${d.id}/revoke`, {
+        method: 'POST',
+        json: { reason: 'CANCELLED' },
+      });
+    }
+  };
+  // A run of its own: no live card left from an earlier attempt (a retry).
+  await revokeAll();
+  const template = await api<DocumentTemplateDetail>(owner, '/documents/templates', {
+    method: 'POST',
+    json: { presetKey: 'id-card-landscape-bn' },
+  });
+  const liveCard = async () => (await liveCards())[0]!;
   const urlOf = async (id: string) =>
     (await api<IssuedDocumentPrint>(owner, `/documents/issued/${id}/print`, { method: 'POST' }))
       .verifyUrl;
@@ -63,12 +75,16 @@ test('a scanned ID card opens the ledger; a cancelled or unknown card says so', 
     await expect(page).toHaveURL(new RegExp(`/fees/students/${student!.id}$`));
     await expect(page.getByTestId('fees-ledger')).toBeVisible();
 
-    // The cancelled card, and a code no card has; the code is never put in the address.
+    // The cancelled card, and a code no card has. The code never goes into the address: a name
+    // is there first, and the debounced update after the scan clears it.
+    const q = () => new URL(page.url()).searchParams.get('q');
     await page.goto('/fees');
+    await search.fill(STUDENT_CODE);
+    await expect.poll(q).toBe(STUDENT_CODE);
     await search.fill(oldUrl);
     await expect(page.getByTestId('fees-card-revoked')).toBeVisible();
+    await expect.poll(q).toBeNull();
     expect(page.url()).not.toContain('/v/');
-    expect(new URL(page.url()).searchParams.get('q')).toBeNull();
     expect(await findLayoutProblems(page)).toEqual([]);
     await page.screenshot({ path: test.info().outputPath('card-revoked-bn-1366.png') });
     await search.fill(oldUrl.replace(/\/v\/.*$/, `/v/${'0'.repeat(26)}`));
@@ -114,16 +130,7 @@ test('a scanned ID card opens the ledger; a cancelled or unknown card says so', 
     await expect(page).toHaveURL(new RegExp(`/fees/students/${student!.id}$`));
     await expect(page.getByTestId('fees-ledger')).toBeVisible();
   } finally {
-    const live = await api<IssuedDocumentPage>(
-      owner,
-      `/documents/issued?studentId=${student!.id}&kind=ID_CARD&state=VALID`,
-    );
-    for (const d of live.items) {
-      await api(owner, `/documents/issued/${d.id}/revoke`, {
-        method: 'POST',
-        json: { reason: 'CANCELLED' },
-      });
-    }
+    await revokeAll();
     await api(owner, `/documents/templates/${template.id}/archive`, { method: 'POST' });
   }
 });

@@ -17,11 +17,12 @@ import {
   UserSearchIcon,
   XIcon,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { CardScannerDialog, useCanScanCards } from '@/components/fees/counter/card-scanner';
+import { useCanScanCards } from '@/components/fees/counter/card-scan-support';
 import {
   EmptyState,
   feeKeys,
@@ -44,6 +45,25 @@ import { pick, useFeeRoles } from '@/lib/fees';
 import { useDebounced, useErrorMessage } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { useUrlParams } from '@/lib/view-state';
+
+// The camera dialog loads only when it is opened (Chrome on Android, macOS, ChromeOS).
+const CardScannerDialog = dynamic(
+  () => import('@/components/fees/counter/card-scanner').then((m) => m.CardScannerDialog),
+  { loading: () => null },
+);
+
+/**
+ * A card's code in what was typed or scanned: a verification URL (`…/v/…`, any case) or a bare
+ * code, which always starts with a digit (0–7). A name read as a code (`O`, `I`, `L` stand for
+ * digits in a typed code) is searched as a name instead.
+ */
+function scannedCardCode(text: string): string | null {
+  if (!/\/v\//i.test(text) && !/^[0-7]/.test(text)) return null;
+  return verifyCodeFromScan(text);
+}
+
+/** Text never written into the address: a card's URL or code, or most of one (its secret). */
+const keepOutOfAddress = (text: string) => /\/v\//i.test(text) || /^[0-7][0-9A-Z]{19,}/i.test(text);
 
 /** The API returns at most this many hits (fee-students.service.ts). */
 const HIT_LIMIT = 20;
@@ -85,14 +105,14 @@ function CounterSearch() {
   const term = toAsciiDigits(settled).slice(0, TERM_MAX);
   const input = useRef<HTMLInputElement>(null);
   // A scanned card's code: looked up at once (a scanner types fast), never searched as a name.
-  const cardCode = verifyCodeFromScan(typed);
+  const cardCode = scannedCardCode(typed);
   const canScan = useCanScanCards();
   const [scanning, setScanning] = useState(false);
 
   // The settled search goes into the address (replace, not a new history entry); a card's code
   // never does (it is the card's secret, and Back must not open the student again).
   useEffect(() => {
-    set({ q: settled && verifyCodeFromScan(settled) === null ? settled : null });
+    set({ q: settled && !keepOutOfAddress(settled) ? settled : null });
   }, [settled, set]);
 
   // A desk keyboard starts typing at once; a phone keeps its keyboard down until tapped.
@@ -126,9 +146,10 @@ function CounterSearch() {
     if (card.data) router.push(`/fees/students/${card.data.id}`);
   }, [card.data, router]);
 
-  // A card that was not found: its text is selected, so the next scan replaces it.
+  // A card that was not found: at a desk (the field still focused, a USB scanner) its text is
+  // selected, so the next scan replaces it; a phone keeps its keyboard down.
   useEffect(() => {
-    if (cardError) input.current?.select();
+    if (cardError && document.activeElement === input.current) input.current?.select();
   }, [cardError]);
 
   const clear = () => {
@@ -136,7 +157,6 @@ function CounterSearch() {
     input.current?.focus();
   };
 
-  // Stable across renders (the React compiler memoizes it), so the camera is not restarted.
   const scanned = (raw: string) => {
     setScanning(false);
     setText(raw.trim());

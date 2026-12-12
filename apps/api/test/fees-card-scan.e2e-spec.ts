@@ -106,6 +106,46 @@ describe('fee counter: scan an ID card', () => {
     expect(res.text).not.toContain(s.students[0]!.id);
   });
 
+  it('only ID cards count: a testimonial’s QR is 404, as is a deleted student’s card', async () => {
+    const template = (
+      await http(h)
+        .post('/documents/templates')
+        .set(bearer(s.tokens.owner))
+        .send({ presetKey: 'testimonial-bn' })
+        .expect(201)
+    ).body as DocumentTemplateDetail;
+    const paper = (
+      await http(h)
+        .post('/documents/testimonials')
+        .set(bearer(s.tokens.owner))
+        .send({
+          studentId: s.students[1]!.id,
+          templateId: template.id,
+          board: {
+            exam: 'SSC',
+            board: 'Dhaka',
+            roll: '123456',
+            registrationNo: '1234567890',
+            session: '2024-2025',
+            year: 2026,
+            gpa: '5.00',
+          },
+          conduct: 'Good',
+        })
+        .expect(201)
+    ).body as IssuedDocumentPrint;
+    let res = await scan(s.tokens.accountant, paper.verifyUrl).expect(404);
+    expect(res.body.code).toBe('CARD_NOT_FOUND');
+
+    const cardUrl = await issueCard(s, s.students[2]!.id);
+    await scan(s.tokens.accountant, cardUrl).expect(200);
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.student.update({ where: { id: s.students[2]!.id }, data: { deletedAt: new Date() } }),
+    );
+    res = await scan(s.tokens.accountant, cardUrl).expect(404);
+    expect(res.body.code).toBe('CARD_NOT_FOUND');
+  });
+
   it('an empty or over-long code is a 400', async () => {
     await scan(s.tokens.accountant, '').expect(400);
     await scan(s.tokens.accountant, 'x'.repeat(257)).expect(400);

@@ -2,7 +2,7 @@
 
 import { verifyCodeFromScan } from '@jantrik/shared';
 import { useTranslations } from 'next-intl';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -10,47 +10,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-
-// The browser's own QR reader (the Barcode Detection API: Chrome on Android, not iOS Safari), so
-// the counter needs no scanning library. TypeScript's DOM types do not have it yet.
-interface DetectedBarcode {
-  rawValue: string;
-}
-interface BarcodeReader {
-  detect(source: HTMLVideoElement): Promise<DetectedBarcode[]>;
-}
-interface BarcodeReaderClass {
-  new (options: { formats: string[] }): BarcodeReader;
-  getSupportedFormats?: () => Promise<string[]>;
-}
-
-const readerClass = (): BarcodeReaderClass | null =>
-  typeof window !== 'undefined' && 'BarcodeDetector' in window
-    ? (window as unknown as { BarcodeDetector: BarcodeReaderClass }).BarcodeDetector
-    : null;
+import { readerClass } from './card-scan-support';
 
 /** How often a video frame is read while the camera is open. */
 const READ_EVERY_MS = 200;
-
-/**
- * Whether this browser can read an ID card's QR with the camera. False on the server and at
- * first, so the button appears only after hydration, and never where it could not work.
- */
-export function useCanScanCards(): boolean {
-  const [can, setCan] = useState(false);
-  useEffect(() => {
-    const Reader = readerClass();
-    if (!Reader || !navigator.mediaDevices?.getUserMedia) return;
-    let live = true;
-    void (Reader.getSupportedFormats?.() ?? Promise.resolve(['qr_code']))
-      .then((formats) => live && setCan(formats.includes('qr_code')))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
-  return can;
-}
 
 /**
  * The camera, reading frames until one holds an ID card's QR (a verification URL); then it hands
@@ -67,7 +30,10 @@ export function CardScannerDialog({
   const t = useTranslations('fees.counter.scan');
   const video = useRef<HTMLVideoElement>(null);
   const [problem, setProblem] = useState<'denied' | 'failed' | null>(null);
+  // The latest onScan without restarting the camera when the page re-renders (review of #104).
+  const handOver = useEffectEvent((text: string) => onScan(text));
 
+  // Started once per opening: the stream lives as long as the dialog.
   useEffect(() => {
     const Reader = readerClass();
     if (!Reader) return;
@@ -84,7 +50,7 @@ export function CardScannerDialog({
           const found = (await reader.detect(v)).find((b) => verifyCodeFromScan(b.rawValue));
           if (found && !done) {
             done = true;
-            onScan(found.rawValue);
+            handOver(found.rawValue);
             return;
           }
         } catch {
@@ -122,7 +88,7 @@ export function CardScannerDialog({
       window.clearTimeout(timer);
       stream?.getTracks().forEach((track) => track.stop());
     };
-  }, [onScan]);
+  }, []);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>

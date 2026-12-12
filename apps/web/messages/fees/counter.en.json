@@ -25,7 +25,7 @@
       "cardNotFoundTitle": "This ID card was not recognised",
       "cardNotFoundText": "Check the card was printed by this institute, or search by name or ID.",
       "cardRevokedTitle": "This ID card was cancelled",
-      "cardRevokedText": "A new card replaced it. Scan the new card, or search by name or ID."
+      "cardRevokedText": "Ask for the student's current card, or search by name or ID."
     },
     "ledger": {
       "back": "Another student",

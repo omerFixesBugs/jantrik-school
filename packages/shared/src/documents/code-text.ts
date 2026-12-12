@@ -72,7 +72,8 @@ const MAX_SCANNED = 256;
 export function verifyCodeFromScan(input: string): string | null {
   if (typeof input !== 'string' || input.length > MAX_SCANNED) return null;
   const text = input.trim();
-  const at = text.lastIndexOf('/v/');
+  // Any case: a USB scanner with Caps Lock on types `…/V/…` (the code itself is read in any case).
+  const at = text.toLowerCase().lastIndexOf('/v/');
   const tail = at >= 0 ? text.slice(at + 3).split(/[?#/]/, 1)[0]! : text;
   return normaliseVerifyCode(tail);
 }

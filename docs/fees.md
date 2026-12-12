@@ -138,19 +138,26 @@ what they owe (partial payments allowed). Principal is paid oldest due first, th
 
 The QR on a student's ID card (its verification URL, docs/documents.md) opens their ledger at the
 counter. A USB scanner types the URL and Enter into the counter's search; a phone reads the QR
-with the camera (the browser's own Barcode Detection API: Chrome on Android; the button is shown
-only where it works, so desktops and iPhones type or use a USB scanner). Nothing new to install.
+with the camera (the browser's own Barcode Detection API: Chrome on Android, macOS and ChromeOS;
+the button is shown only where it works, so Windows desktops and iPhones use a USB scanner or
+type). Nothing new to install. A USB scanner types through the computer's keyboard layout: keep it
+on English (Avro or Bijoy in Bangla mode mangles the URL; Caps Lock does not matter).
 
 - `GET /fees/students/by-card?code=…` (OWNER/ADMIN/ACCOUNTANT, FEES): the URL or the bare code
   (any case, grouped or not; any origin, since only the code's hash finds the card). The answer
   is the counter's usual student hit.
 - Only this institute's ID cards count (a TC or marksheet QR is not a card): 404
   `CARD_NOT_FOUND` otherwise, also for a deleted student. A cancelled card (lost and reissued):
-  409 `CARD_REVOKED`, so the office asks for the new card.
+  409 `CARD_REVOKED` (lost and reissued, or cancelled in the register), so the office asks for
+  the current card.
+- A leaver's live card (transferred, graduated) still opens their ledger: dues may be left to
+  collect, though the register shows the card as no longer valid.
 - The fees module asks the documents module's `IdCardLookup` (its own small Nest module, like
   `DonationTrxIdsModule`), never the `issued_documents` table itself.
 - A card's code never goes into the page address (it is the card's secret, and Back must not
-  open the student again). After a failed scan the text is selected, so the next scan replaces it.
+  open the student again). After a failed scan at a desk the text is selected, so the next scan
+  replaces it. A bare code is taken as a card only when it starts with a digit (as every code
+  does), so a long name is still searched as a name.
 
 ## Receipts
 

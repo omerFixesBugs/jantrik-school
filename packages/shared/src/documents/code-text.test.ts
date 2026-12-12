@@ -69,6 +69,8 @@ describe('verifyCodeFromScan', () => {
     expect(verifyCodeFromScan(`http://localhost:3000/v/${code}`)).toBe(code);
     expect(verifyCodeFromScan(`  https://x.test/v/${code}/?utm=1#top \n`)).toBe(code);
     expect(verifyCodeFromScan(`https://x.test/v/${code.toLowerCase()}`)).toBe(code);
+    // A USB scanner with Caps Lock on.
+    expect(verifyCodeFromScan(`HTTPS://X.TEST/V/${code}`)).toBe(code);
   });
 
   it('takes a bare or grouped code', () => {

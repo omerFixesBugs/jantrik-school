@@ -43,12 +43,13 @@ export class FeeStudentsService {
   /**
    * The student whose ID card QR was scanned (workload item 1): the counter opens their ledger.
    * 404 CARD_NOT_FOUND for no card of this institute (or its student deleted); 409 CARD_REVOKED
-   * for a card that was cancelled (lost and reissued), so the office asks for the new one.
+   * for a card that was cancelled (lost and reissued, or cancelled in the register), so the office
+   * asks for the current one. A leaver's live card opens their ledger too (dues left to collect).
    */
   async byCard(scanned: string): Promise<FeeStudentHit> {
     const card = await this.cards.byScan(scanned);
     if (card.status === 'REVOKED') {
-      throw apiError(409, 'CARD_REVOKED', 'This ID card was cancelled; a newer card replaced it');
+      throw apiError(409, 'CARD_REVOKED', 'This ID card was cancelled; ask for the current card');
     }
     const hit = card.status === 'FOUND' ? await this.hit(card.studentId) : null;
     if (hit === null)
