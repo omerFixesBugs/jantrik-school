@@ -62,8 +62,14 @@ function scannedCardCode(text: string): string | null {
   return verifyCodeFromScan(text);
 }
 
-/** Text never written into the address: a card's URL or code, or most of one (its secret). */
-const keepOutOfAddress = (text: string) => /\/v\//i.test(text) || /^[0-7][0-9A-Z]{19,}/i.test(text);
+/**
+ * Text never written into the address: a card's URL or code in any form (grouped, any case, `O`
+ * for `0`), or most of one typed so far (its secret). A long name never starts with a digit.
+ */
+const keepOutOfAddress = (text: string) =>
+  verifyCodeFromScan(text) !== null ||
+  /\/v\//i.test(text) ||
+  /^\s*[0-7][0-9A-Z\s-]{19,}/i.test(text);
 
 /** The API returns at most this many hits (fee-students.service.ts). */
 const HIT_LIMIT = 20;
