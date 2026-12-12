@@ -6,12 +6,13 @@ import { describe, expect, it } from 'vitest';
 // The demo server's inbox shows messages to the seed's phone range only (isDemoSeedPhone,
 // docs/deploy-demo.md). Every person the seed creates must be in it, or a demo guardian could not
 // read their sign-in code. Admission applicants (demo-admission.ts, 01555000…) are not people
-// of an institute: their form codes are not part of the demo.
+// of an institute: their form codes are not part of the demo. The development platform admin
+// (platform.ts) is never seeded on a demo server (decision SS-4).
 const SEED_DIR = path.resolve(import.meta.dirname, '../src/seed');
 
 function seedSources(): { file: string; text: string }[] {
   return readdirSync(SEED_DIR)
-    .filter((f) => f.endsWith('.ts') && f !== 'demo-admission.ts')
+    .filter((f) => f.endsWith('.ts') && !['demo-admission.ts', 'platform.ts'].includes(f))
     .map((file) => ({ file, text: readFileSync(path.join(SEED_DIR, file), 'utf8') }));
 }
 
@@ -19,7 +20,8 @@ describe('the demo seed and the demo inbox', () => {
   it("every phone written in the seed is in the demo inbox's range", () => {
     const outside: string[] = [];
     for (const { file, text } of seedSources()) {
-      for (const [raw] of text.matchAll(/(?<![\d])01\d{9}(?!\d)/g)) {
+      // Local (01…) and E.164 (+8801…) literals.
+      for (const [raw] of text.matchAll(/(?<![\d+])(?:\+880)?01\d{9}(?!\d)/g)) {
         const e164 = normalizeBdPhone(raw);
         if (!e164 || !isDemoSeedPhone(e164)) outside.push(`${file}: ${raw}`);
       }

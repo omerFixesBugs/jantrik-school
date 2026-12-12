@@ -51,8 +51,10 @@ at 3:00 Dhaka the data goes back to a fresh seed. Nothing real leaves the server
 - **The reset script** refuses a server whose compose override is not
   `deploy/demo/compose.demo.yml`, or whose `POSTGRES_DB_NAME` does not end in `_demo`.
 - **The web build** has the strip and the pages only with `NEXT_PUBLIC_JANTRIK_DEMO=1` (the
-  override's build argument). Elsewhere `/demo` finds no demo API (404) and shows "This is not
-  the demo server".
+  override's build argument). Elsewhere `/demo` and `/demo/inbox` are 404.
+- **Shared accounts stay usable:** the override widens the per-phone code limits and the
+  wrong-password limit (nothing is sent, and the password is public), so one visitor cannot use up
+  a guardian's codes or lock a staff account for the others.
 
 ## Setting it up (the owner)
 
@@ -68,14 +70,15 @@ a server of its own (decision SS-1), with these differences:
    - `PLATFORM_DOMAIN` and `DEVICE_HOST` are still required by the compose file: give them
      names that are not served, e.g. `platform.demo.<domain>`.
    - Every secret is new: never reuse production's or staging's.
-4. **The demo override:**
-   `cp deploy/demo/compose.demo.yml deploy/docker-compose.override.yml`. Then
+4. **The demo override, as a link** (an upgrade that changes it then needs nothing):
+   `ln -s demo/compose.demo.yml deploy/docker-compose.override.yml`. Then
    `deploy/compose.sh up -d --build` as in deploy.md § 7.
 5. **The first demo data:** run `deploy/demo/reset.sh` once by hand (it seeds a fresh database
    and swaps it in), then open `https://demo.<domain>/demo`.
 6. **The nightly reset:** in the deploy user's crontab (the server's clock is UTC):
-   `0 21 * * * /srv/jantrik/deploy/demo/reset.sh >> /srv/jantrik/demo-reset.log 2>&1`.
-   Watch the log after the first night.
+   `0 21 * * * DEMO_RESET_PING_URL=https://hc-ping.com/<uuid> /srv/jantrik/deploy/demo/reset.sh >> /srv/jantrik/demo-reset.log 2>&1`.
+   The optional ping is a free healthchecks.io check (daily, a few hours' grace) that emails when a
+   night is missed or fails: the log alone tells no one. Watch the log after the first night.
 7. **Backups:** none needed (nothing to keep). Lightsail's snapshots can stay off.
 
 ## The reset ([deploy/demo/reset.sh](../deploy/demo/reset.sh))
@@ -84,23 +87,33 @@ a server of its own (decision SS-1), with these differences:
    (create-roles.sh with database-setup.sql).
 2. The migrations and templates, by the `migrate` image.
 3. The demo seed, run from the build stage's image (the production images do not carry it), as
-   in staging Step 9. Its dates follow today, so "today's" attendance and dues are always current.
+   in staging Step 9. Its dates follow today within the seed's academic year, so "today's"
+   attendance and dues are current. **Until 31 Dec 2026 only:** the seed's year is 2026, and from
+   1 Jan 2027 every reset would build a year that has ended, with "today" held at 31 Dec. Making the
+   demo seed follow the current year is a follow-up before the demo goes live (Not built here).
 4. The API and the worker stop. The live database is renamed `jantrik_old_demo`, the new one takes
-   its name, and no connection is allowed while the names change.
+   its name, and no connection is allowed while the names change. From here, any failure puts the
+   old database back under the live name and starts the API and the worker again.
 5. Redis is emptied: sessions, codes, queues and limits. Visitors signed in before 3:00 sign in
    again.
 6. The API and the worker start again.
    - If the API is not healthy within two minutes, the old database goes back.
-   - The new one is kept as `jantrik_failed_demo` for a look, and the script exits with an
-     error (cron mails it, or the log shows it).
+   - The new one is kept as `jantrik_failed_demo` for a look (connections off: run
+     `ALTER DATABASE jantrik_failed_demo WITH ALLOW_CONNECTIONS true` first), and the script exits
+     with an error: the log shows it, and no ping is sent, so the heartbeat alerts.
    - Otherwise the old database is dropped.
 
 The API is down for a few seconds to a minute; the web app stays up.
 
 **Upgrades:** as deploy.md § 11 (`git pull`, then `deploy/compose.sh up -d --build`). The reset
-builds its seed image from the same checkout, so keep the checkout at the version that runs.
+builds its seed image from the same checkout, so keep the checkout at the version that runs. The
+override is a link, so a changed `compose.demo.yml` comes with the pull.
 
 ## Not built here
 
+- **The demo seed following the current year** (today it builds the 2026 academic year: needed
+  before the demo runs in 2027; it touches the development and end-to-end seed too).
 - Separate copies of the institutes per visitor (today everyone shares them until 3:00).
+- More locks: making another year current or applying a promotion run is allowed and changes the
+  demo for everyone until 3:00 (a product choice; easy to add with `@DemoLocked()`).
 - Sign-up on the demo: self-serve sign-up (plan step 6) lives on production.

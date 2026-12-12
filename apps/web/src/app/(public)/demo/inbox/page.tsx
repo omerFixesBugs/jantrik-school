@@ -74,7 +74,10 @@ export default function DemoInboxPage() {
         {inbox.data && inbox.data.length > 0 && (
           <ul className="flex flex-col gap-2" aria-live="polite">
             {inbox.data.map((m) => (
-              <li key={`${m.at}-${m.to}-${m.text}`} className="bg-card rounded-xl border p-3 sm:p-4">
+              <li
+                key={`${m.at}-${m.to}-${m.text}`}
+                className="bg-card rounded-xl border p-3 sm:p-4"
+              >
                 <div className="text-muted-foreground mb-1 flex justify-between gap-3 text-xs">
                   <span className="font-mono" dir="ltr">
                     {formatBdPhone(m.to)}

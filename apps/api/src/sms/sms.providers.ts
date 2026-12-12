@@ -138,6 +138,8 @@ export async function readDemoInbox(
       continue;
     if (!(Date.parse(m.at) >= since)) continue;
     if (phone !== undefined && m.to !== phone) continue;
+    // Only the seed's phones are ever written; checked again on the way out.
+    if (!isDemoSeedPhone(m.to)) continue;
     out.push({ to: m.to, text: m.text, at: m.at });
   }
   return out;

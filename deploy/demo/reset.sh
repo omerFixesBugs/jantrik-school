@@ -62,9 +62,28 @@ api_healthy() {
   return 1
 }
 
+# Once the API is stopped, any failure (the swap, Redis, the start) must not leave the demo down:
+# put the old database back if the live name is missing, open it, start the API and the worker.
+stopped=0
+recover() {
+  log "recovering: the live database back and open, the API and the worker started"
+  admin_sql <<SQL || true
+SELECT format('ALTER DATABASE %I RENAME TO %I', '$old', '$live')
+ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$live')
+   AND EXISTS (SELECT FROM pg_database WHERE datname = '$old') \gexec
+ALTER DATABASE "$live" WITH ALLOW_CONNECTIONS true;
+SQL
+  "$compose" up -d api worker || true
+}
 seed_env=$(mktemp)
 chmod 600 "$seed_env"
-trap 'rm -f "$seed_env"' EXIT INT TERM
+on_exit() {
+  status=$?
+  rm -f "$seed_env"
+  if [ "$status" -ne 0 ] && [ "$stopped" -eq 1 ]; then recover; fi
+}
+trap on_exit EXIT
+trap 'exit 1' INT TERM
 
 log "1/6 a new database, $next"
 admin_sql -c "DROP DATABASE IF EXISTS \"$next\" WITH (FORCE)"
@@ -89,6 +108,7 @@ docker run --rm --network "$network" --env-file "$seed_env" jantrik-demo-seed \
   pnpm --filter @jantrik/db db:seed
 
 log "4/6 the swap (the API and the worker stop for a few seconds)"
+stopped=1
 "$compose" stop api worker
 admin_sql <<SQL
 DROP DATABASE IF EXISTS "$old" WITH (FORCE);
@@ -106,10 +126,14 @@ log "5/6 Redis emptied (sessions, codes, queues, limits)"
 "$compose" exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli FLUSHALL' >/dev/null
 
 log "6/6 starting the API and the worker"
-"$compose" up -d api worker
-if api_healthy; then
+if "$compose" up -d api worker && api_healthy; then
+  stopped=0
   admin_sql -c "DROP DATABASE IF EXISTS \"$old\" WITH (FORCE)"
   log "done: $live holds fresh demo institutes"
+  # An optional heartbeat (e.g. a healthchecks.io check that alerts when a night is missed).
+  if [ -n "${DEMO_RESET_PING_URL:-}" ]; then
+    curl -fsS -m 10 "$DEMO_RESET_PING_URL" >/dev/null || log "the heartbeat ping failed"
+  fi
   exit 0
 fi
 
@@ -126,4 +150,5 @@ ALTER DATABASE "$live" WITH ALLOW_CONNECTIONS true;
 SQL
 "$compose" exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli FLUSHALL' >/dev/null
 "$compose" up -d api worker
-die "reset failed: yesterday's demo is back; the new database is kept as $failed for a look"
+stopped=0
+die "reset failed: yesterday's demo is back; the new database is kept as $failed (connections off: ALTER DATABASE $failed WITH ALLOW_CONNECTIONS true to look)"

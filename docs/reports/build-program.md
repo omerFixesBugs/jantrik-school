@@ -408,5 +408,8 @@ for the owner), then the workload items.
 - **Self-serve step 1, the demo server (draft PR, Tier C):** `JANTRIK_DEMO` (a `*_demo` database,
   nothing sent), the "Demo" strip, `/demo` one-tap sign-ins, the demo inbox for the seed's phones,
   locks on passwords, roles and the gateway, the nightly 3:00 reset script
-  ([deploy-demo.md](../deploy-demo.md)). Not run on a server yet: the first `reset.sh` run is the
-  owner's check.
+  ([deploy-demo.md](../deploy-demo.md)). One review round: no security must-fix; fixed the reset's
+  recovery after a failure, the shared accounts' code and password limits, the guardian code read
+  (no clock), the override as a link with a heartbeat, the guard's registration test. Not run on a
+  server yet (the first `reset.sh` is the owner's check). **Follow-up before the demo runs in
+  2027:** the demo seed builds the 2026 year (34 dates) and must follow the current year.

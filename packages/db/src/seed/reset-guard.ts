@@ -96,8 +96,9 @@ export function assertLocalDevDatabase(env: Record<string, string | undefined>):
  * institutes and their public password into a real database. Without it, nothing changes.
  */
 export function assertDemoSeedTarget(env: Record<string, string | undefined>): void {
-  const flag = (env['JANTRIK_DEMO'] ?? '').toLowerCase();
-  if (flag === '' || flag === 'false' || flag === '0') return;
+  // The API's reading (z.stringbool): these mean off; anything else counts as on (fails safe).
+  const flag = (env['JANTRIK_DEMO'] ?? '').trim().toLowerCase();
+  if (['', 'false', '0', 'no', 'off', 'n', 'disabled'].includes(flag)) return;
   const migration = parse('DATABASE_MIGRATION_URL', env['DATABASE_MIGRATION_URL']);
   const app = parse('DATABASE_URL', env['DATABASE_URL']);
   if (

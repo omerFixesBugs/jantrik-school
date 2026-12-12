@@ -126,9 +126,21 @@ describe('the demo seed guard (JANTRIK_DEMO)', () => {
     expect(() => assertDemoSeedTarget({ JANTRIK_DEMO: '1' })).toThrow('DATABASE_MIGRATION_URL');
   });
 
-  it('a platform admin is never seeded on a demo server', () => {
-    expect(maySeedPlatformAdmin({ NODE_ENV: 'development', ...demo('jantrik_next_demo') })).toBe(
-      false,
-    );
+  it('a platform admin is never seeded on a demo database, even on this machine', () => {
+    expect(
+      maySeedPlatformAdmin({
+        NODE_ENV: 'development',
+        JANTRIK_DEMO: 'true',
+        DATABASE_MIGRATION_URL: url('jantrik_owner', 'localhost', 'jantrik_next_demo'),
+        DATABASE_URL: url('jantrik_app', 'localhost', 'jantrik_next_demo'),
+      }),
+    ).toBe(false);
+  });
+
+  it('reads the flag as the API does: off words are off, anything else is on', () => {
+    for (const off of ['no', 'off', 'N', ' false ']) {
+      expect(() => assertDemoSeedTarget({ ...env(), JANTRIK_DEMO: off })).not.toThrow();
+    }
+    expect(() => assertDemoSeedTarget({ ...env(), JANTRIK_DEMO: 'maybe' })).toThrow('_demo');
   });
 });

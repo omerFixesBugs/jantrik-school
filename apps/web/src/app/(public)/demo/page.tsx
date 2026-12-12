@@ -40,11 +40,20 @@ function saveLocale(locale: string): void {
   document.cookie = `${LOCALE_COOKIE}=${locale}; Path=/; Max-Age=31536000; SameSite=Lax`;
 }
 
+/** A sign-in code in an SMS text: "…code is 123456…" or "…কোড: 123456…" (auth's OTP texts). */
+const CODE_IN_TEXT = /(?:code|কোড)\D{0,4}(\d{6})(?!\d)/i;
+
+const inboxOf = (phone: string) =>
+  getJson<DemoInboxMessage[]>(`/public/demo/inbox?phone=${encodeURIComponent(phone)}`);
+const messageKey = (m: DemoInboxMessage) => `${m.at}|${m.text}`;
+
 /**
  * Ask for a sign-in code, then read it from the demo inbox (the code goes through the queue, so it
- * takes a moment). Null when it has not arrived within 20 seconds.
+ * takes a moment): the first new message carrying a code. What the inbox held before the request is
+ * ignored, so neither the browser's clock nor an older code matters. Null after 20 seconds.
  */
 async function waitForCode(phone: string, onAsked: () => void): Promise<string | null> {
+  const before = new Set((await inboxOf(phone)).map(messageKey));
   const askedAt = Date.now();
   const res = await fetch(`${API_URL}/auth/otp/request`, {
     method: 'POST',
@@ -57,13 +66,11 @@ async function waitForCode(phone: string, onAsked: () => void): Promise<string |
   onAsked();
   while (Date.now() - askedAt < CODE_WAIT_MS) {
     await new Promise((r) => setTimeout(r, 1000));
-    const messages = await getJson<DemoInboxMessage[]>(
-      `/public/demo/inbox?phone=${encodeURIComponent(phone)}`,
-    );
-    for (const m of messages) {
-      const code = /\b(\d{6})\b/.exec(m.text)?.[1];
-      // A code sent after this request (a second's slack for the clocks).
-      if (code && Date.parse(m.at) >= askedAt - 1000) return code;
+    // Newest first: the first new message with a code is the one just asked for.
+    for (const m of await inboxOf(phone)) {
+      if (before.has(messageKey(m))) continue;
+      const code = CODE_IN_TEXT.exec(m.text)?.[1];
+      if (code) return code;
     }
   }
   return null;

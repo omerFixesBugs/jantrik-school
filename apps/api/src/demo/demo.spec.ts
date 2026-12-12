@@ -1,9 +1,10 @@
 import { HttpException, NotFoundException, type ExecutionContext } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import { Reflector } from '@nestjs/core';
+import { APP_GUARD, Reflector } from '@nestjs/core';
 import { DEMO_ACCOUNTS, DEMO_LOCKED, DEMO_STAFF_PASSWORD } from '@jantrik/shared';
 import type { Response } from 'express';
 import type { Redis } from 'ioredis';
+import { AppModule } from '../app.module.js';
 import { PasswordController } from '../auth/password.controller.js';
 import { DEMO_LOCKED_ROUTE } from '../common/decorators.js';
 import type { Env } from '../config/env.js';
@@ -81,6 +82,17 @@ describe('the demo inbox (SMS_PROVIDER=demo-inbox)', () => {
     expect(later.map((m) => m.text)).toEqual(['code 222222']);
   });
 
+  it("shows only the seed's phones, even if something else got into the list", async () => {
+    const redis = fakeRedis();
+    const now = new Date('2026-12-13T03:00:00Z');
+    redis.lists.set(DEMO_INBOX_KEY, [
+      JSON.stringify({ to: '+8801712345678', text: 'not a demo phone', at: now.toISOString() }),
+      JSON.stringify({ to: '+8801711000001', text: 'a demo phone', at: now.toISOString() }),
+    ]);
+    const all = await readDemoInbox(redis as unknown as Redis, now);
+    expect(all.map((m) => m.text)).toEqual(['a demo phone']);
+  });
+
   it('keeps at most the newest 200 and skips anything unreadable', async () => {
     const redis = fakeRedis();
     const now = new Date('2026-12-13T03:00:00Z');
@@ -138,6 +150,11 @@ describe('the demo locks', () => {
       new DemoLockGuard(new Reflector(), config(false)).canActivate(ctx(route, PasswordController)),
     ).toBe(true);
     expect(on.canActivate(ctx(PasswordController.prototype.status, PasswordController))).toBe(true);
+  });
+
+  it('run on every route: the guard is one of the app-wide guards', () => {
+    const providers = Reflect.getMetadata('providers', AppModule) as unknown[];
+    expect(providers).toContainEqual({ provide: APP_GUARD, useClass: DemoLockGuard });
   });
 
   it('lock passwords, roles, deactivation and the payment gateway, and nothing else there', () => {

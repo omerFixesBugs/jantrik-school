@@ -1,5 +1,6 @@
-# The public demo server only (docs/deploy-demo.md). On that server, and nowhere else:
-#   cp deploy/demo/compose.demo.yml deploy/docker-compose.override.yml
+# The public demo server only (docs/deploy-demo.md). On that server, and nowhere else, as a link
+# (so an upgrade that changes this file needs no copy):
+#   ln -s demo/compose.demo.yml deploy/docker-compose.override.yml
 # deploy/compose.sh adds the override to every command. With deploy/.env.prod's
 # POSTGRES_DB_NAME=jantrik_demo, the API and the worker start only on that database
 # (JANTRIK_DEMO), send nothing (the demo inbox), and the web app shows the "Demo" strip.
@@ -10,11 +11,18 @@ services:
       JANTRIK_DEMO: 'true'
       # Nothing leaves the server: messages to the seed's phones go to the demo inbox page.
       SMS_PROVIDER: demo-inbox
+      # Every visitor shares the same few demo people, and nothing is sent: codes cost nothing, so
+      # the per-phone code limits are wide. The password limit too: the demo password is public,
+      # and 5 wrong tries would otherwise lock a one-tap account for everyone.
+      OTP_PER_PHONE_COOLDOWN_SEC: '5'
+      OTP_PER_PHONE_PER_15MIN: '300'
+      OTP_PER_PHONE_PER_DAY: '5000'
+      LOGIN_PER_IDENTIFIER_PER_15MIN: '1000'
   worker:
     environment: *demo-env
   # No attendance devices on the demo: the receiver never starts.
   receiver:
-    profiles: [off]
+    profiles: ['off']
   web:
     build:
       args:
