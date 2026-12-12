@@ -405,3 +405,7 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Flexible assessment plan (waits for the owner):**
+  [plans/flexible-assessment.md](../plans/flexible-assessment.md): schemes of components and
+  terms, the phone grid, publish with the breakdown, the madrasa feeds, and the student ID's gaps
+  (`{CLASS}`, imported IDs, retired codes); decisions FA-1 to FA-10, SID-1, SID-2.
