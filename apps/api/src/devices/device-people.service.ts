@@ -397,7 +397,10 @@ export class DevicePeopleService {
   /** Each ID's state across the active devices (IDs never sent anywhere are absent: NONE). */
   private async syncStates(): Promise<Map<string, DeviceSyncState>> {
     const tx = this.db.tx;
-    const devices = await tx.attendanceDevice.count({ where: { isActive: true } });
+    // File-import devices (no serial number) get no commands, so they never confirm anyone.
+    const devices = await tx.attendanceDevice.count({
+      where: { isActive: true, serialNo: { not: null } },
+    });
     if (devices === 0) return new Map();
     const rows = await tx.$queryRaw<
       { device_user_id: string; pending: boolean; failed: boolean; done: number }[]

@@ -177,7 +177,7 @@ describe('device people API', () => {
   const sim = (device: DeviceView) =>
     new ZkDeviceSimulator({
       baseUrl: ingest.baseUrl,
-      sn: device.serialNo,
+      sn: device.serialNo!,
       forwardedFor: randomIp(),
     });
   const commands = (tenantId: string, deviceId: string) =>

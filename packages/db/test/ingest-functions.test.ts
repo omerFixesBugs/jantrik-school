@@ -90,11 +90,12 @@ describe('ingest functions', () => {
   });
 
   const addDevice = (tenantId: string, isActive = true) =>
-    withTenant(app, tenantId, (tx) =>
-      tx.attendanceDevice.create({
+    withTenant(app, tenantId, async (tx) => {
+      const row = await tx.attendanceDevice.create({
         data: { tenantId, serialNo: newSerial(), name: 'Main gate', direction: 'BOTH', isActive },
-      }),
-    );
+      });
+      return { ...row, serialNo: row.serialNo! };
+    });
   const deviceRow = (tenantId: string, id: string) =>
     withTenant(app, tenantId, (tx) => tx.attendanceDevice.findUniqueOrThrow({ where: { id } }));
   const punchesOf = (tenantId: string, deviceId: string) =>
@@ -376,14 +377,14 @@ describe('ingest functions', () => {
         data: { tenantId: id, serialNo: newSerial(), name: 'Gate', direction: 'IN' },
       });
     });
-    expect(await resolve(dev.serialNo)).toMatchObject({
+    expect(await resolve(dev.serialNo!)).toMatchObject({
       accepted: true,
       direction: 'IN',
       hours_start: '05:00:00',
       hours_end: '20:00:00',
       max_per_minute: 60,
     });
-    expect(await store(dev.serialNo, [punch('101', '2026-10-20 08:00:00')])).toEqual([
+    expect(await store(dev.serialNo!, [punch('101', '2026-10-20 08:00:00')])).toEqual([
       { tenant_id: id, inserted: 1, duplicates: 0, held: 0, dropped: 0 },
     ]);
   });

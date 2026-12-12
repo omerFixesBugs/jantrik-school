@@ -152,7 +152,7 @@ export class DevicesService {
       gate: patch.gate === undefined ? before.gate : patch.gate,
       direction: patch.direction ?? before.direction,
       isActive: patch.isActive ?? before.isActive,
-      serialNo: patch.serialNo ?? before.serialNo,
+      serialNo: patch.serialNo === undefined ? before.serialNo : patch.serialNo,
     };
     if (next.serialNo !== before.serialNo && before.lastSeenAt !== null) {
       throw apiError(
@@ -193,6 +193,9 @@ export class DevicesService {
     const tx = this.db.tx;
     const device = await this.lockDevice(id);
     if (!device.isActive) throw apiError(409, 'DEVICE_INACTIVE', 'This device is switched off');
+    if (device.serialNo === null) {
+      throw apiError(409, 'NO_ADMS', 'A file-import device gets no commands');
+    }
     await this.listInstitute();
     const { queued, skipped } = await queueUpserts(tx, {
       tenantId: device.tenantId,

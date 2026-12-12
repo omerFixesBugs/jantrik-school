@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
+import type { DeviceLogFormat, DeviceLogGroup, DeviceLogMapping } from './device-log.js';
 import type {
   DefaultIdConflictReason,
   DeviceImportError,
@@ -53,10 +54,13 @@ const gateSchema = z
   .nullable()
   .transform((v) => v || null);
 
-/** POST /attendance/devices */
+/**
+ * POST /attendance/devices. `serialNo` null: a device without ADMS, whose punches come from log
+ * files (docs/devices.md → Importing a log file); the receiver can never reach it.
+ */
 export const createDeviceSchema = z.object({
   brand: z.enum(DEVICE_BRANDS).default('ZKTECO'),
-  serialNo: deviceSerialSchema,
+  serialNo: deviceSerialSchema.nullable(),
   name: deviceNameSchema,
   gate: gateSchema.optional().transform((v) => v ?? null),
   direction: z.enum(DEVICE_DIRECTIONS),
@@ -71,7 +75,8 @@ export const updateDeviceSchema = z.object({
   gate: gateSchema.optional(),
   direction: z.enum(DEVICE_DIRECTIONS).optional(),
   isActive: z.boolean().optional(),
-  serialNo: deviceSerialSchema.optional(),
+  /** null: no ADMS (file import only); allowed while the device has never connected. */
+  serialNo: deviceSerialSchema.nullable().optional(),
 });
 export type UpdateDeviceInput = z.input<typeof updateDeviceSchema>;
 /** The changes, as validated (absent = unchanged). */
@@ -185,7 +190,8 @@ export const staffRangeCheckQuerySchema = z.object({
 export interface DeviceView {
   id: string;
   brand: DeviceBrand;
-  serialNo: string;
+  /** null: a file-import device (no ADMS): no commands, no OFFLINE alert, no setup guide. */
+  serialNo: string | null;
   name: string;
   gate: string | null;
   direction: DeviceDirection;
@@ -482,6 +488,8 @@ export type DevicesErrorCode =
   /** 409: a device that has connected keeps its serial number. */
   | 'SERIAL_LOCKED'
   | 'DEVICE_INACTIVE'
+  /** 409: a file-import device (no serial number) gets no commands. */
+  | 'NO_ADMS'
   /** 422: only a held (BURST) punch can be accepted. */
   | 'NOT_HELD'
   /** 409: someone else here has this device ID (`holder: DevicePersonRef | null`). */
@@ -503,3 +511,69 @@ export type DevicesErrorCode =
   | 'MISSING_COLUMNS'
   | 'NO_DATA_ROWS'
   | 'TOO_MANY_ROWS';
+
+// ─────────────────────────── Device log import ───────────────────────────
+
+/** One row of the preview's samples. */
+export interface DeviceLogSampleRow {
+  line: number;
+  /** As read from the file (the ID normalised when it could be read). */
+  id: string;
+  /** `YYYY-MM-DD HH:MM:SS`, or the raw text when it could not be read. */
+  time: string;
+  /** NEW and DUPLICATE_STORED: who the ID belongs to. */
+  person: DeviceLogPerson | null;
+}
+
+export interface DeviceLogPerson {
+  kind: 'STUDENT' | 'STAFF';
+  name: string;
+  /** A student's code. */
+  code: string | null;
+}
+
+/** POST /attendance/device-imports/preview: nothing is stored. */
+export interface DeviceLogPreview {
+  format: DeviceLogFormat;
+  fileName: string;
+  /** A table's first rows as read (at most 5), for the mapping step; empty for attlog.dat. */
+  head: string[][];
+  /** The mapping used (detected or given); null for attlog.dat, or when nothing was found. */
+  mapping: DeviceLogMapping | null;
+  /** Whether the detected mapping is certain (headers named the columns); true when given. */
+  mappingSure: boolean;
+  /** The file's data rows. */
+  rows: number;
+  totals: Record<DeviceLogGroup, number>;
+  /** Up to 5 rows of each group. */
+  samples: Record<DeviceLogGroup, DeviceLogSampleRow[]>;
+  /** The days of the NEW rows. */
+  firstDate: IsoDate | null;
+  lastDate: IsoDate | null;
+  /** The import window: from this day (31 days back) to now. */
+  windowFrom: IsoDate;
+}
+
+/** A stored import (GET /attendance/device-imports, POST /attendance/device-imports). */
+export interface DeviceLogImportView {
+  id: string;
+  device: { id: string; name: string };
+  createdBy: { id: string; name: string };
+  createdAt: string;
+  fileName: string;
+  rowsTotal: number;
+  stored: number;
+  duplicates: number;
+  skipped: number;
+  firstDate: IsoDate | null;
+  lastDate: IsoDate | null;
+}
+
+/** Error codes of the device log import (besides FILE_* above). */
+export type DeviceLogErrorCode =
+  /** 422: no ID and time columns found; send a mapping. */
+  | 'MAPPING_NEEDED'
+  /** 422: more rows in the window than one import may store (`max`). */
+  | 'TOO_MANY_ROWS'
+  /** 409: the device or the file changed meanwhile; try again. */
+  | 'IMPORT_CHANGED';
