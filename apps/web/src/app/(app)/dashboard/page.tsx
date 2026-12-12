@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   addDays,
   ATTENDANCE_TARGET,
@@ -12,7 +12,6 @@ import {
   formatBanglaCalendarDate,
   formatCount,
   formatDate,
-  formatIdentifier,
   formatTaka,
   LONG_ABSENCE_DAYS,
   periodPercent,
@@ -21,9 +20,7 @@ import {
   type AttendanceTodayReport,
   type AttendanceTodaySummary,
   type AttendanceTrendReport,
-  type ExamsSummary,
   type FeeSummary,
-  type SendHeldSmsResult,
   type SmsDailyStatus,
   type GuardianChild,
   type IsoDate,
@@ -32,18 +29,13 @@ import {
   type StudentsSummary,
 } from '@jantrik/shared';
 import {
+  BookMarkedIcon,
   BookOpenCheckIcon,
   CalendarCheckIcon,
   CalendarDaysIcon,
-  CheckIcon,
-  ChevronRightIcon,
   ClipboardCheckIcon,
-  ClockIcon,
   CloudOffIcon,
-  HeartHandshakeIcon,
   MessageSquareTextIcon,
-  MessageSquareWarningIcon,
-  SmartphoneIcon,
   UserCheckIcon,
   UserPlusIcon,
   UsersIcon,
@@ -51,59 +43,30 @@ import {
   WalletIcon,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { useCallback, useState, type ReactNode } from 'react';
-import { toast } from 'sonner';
-import { ChildCalendar } from '@/components/attendance/child-calendar';
-import { ChildResultsSummary } from '@/components/exams/child-results-summary';
-import { ChildHifzLine } from '@/components/hifz/guardian';
-import { HifzTile } from '@/components/hifz/hifz-tile';
-import { ChildLessonEvalLine } from '@/components/lesson-eval/child-line';
-import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
-import { BillingNoticeBanner } from '@/components/billing-notice';
-import { ExitNoticeBanner } from '@/components/exit-notice';
-import {
-  AttendanceTrend,
-  TodayAbsentees,
-  TodayBoard,
-  type BoardPeriod,
-} from '@/components/dashboard/attendance-overview';
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import type { BoardPeriod } from '@/components/dashboard/attendance-overview';
+import { Deferred } from '@/components/dashboard/deferred';
+import { DashboardHero } from '@/components/dashboard/hero';
 import { KpiTile } from '@/components/dashboard/kpi';
-import { DeviceAlertsBanner } from '@/components/devices/dashboard-alerts';
 import {
-  AttentionCard,
-  DashboardHero,
-  Deferred,
-  StudentsByClass,
-  TermTimeline,
-  useInsightText,
-} from '@/components/dashboard/principal';
+  KPI_COLUMNS_CLASS,
+  KPI_COLUMNS_HEIGHT,
+  KPI_GAUGE_SIZE,
+  KpiColumnsBox,
+  KpiGaugeBox,
+} from '@/components/dashboard/kpi-chart-boxes';
 import { DeltaPill, Pill } from '@/components/kit/pill';
-import { HalfGauge, HatchedColumns } from '@/components/story-charts';
-import { InvitationsBanner } from '@/components/invitations-banner';
-import { StudentAvatar } from '@/components/student-photo';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { listDrafts } from '@/lib/attendance/drafts';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useHijri, useLabel, useMeContext } from '@/lib/hooks';
-import { bnGenitive, classLevelName, displayName, displayUserName } from '@/lib/names';
+import { bnGenitive, displayName, displayUserName } from '@/lib/names';
 import { canSee, isStaff, navItem } from '@/lib/navigation';
-import { BroadcastAlerts } from '@/components/notices/broadcast-alerts';
-import { NoticesCard } from '@/components/notices/notices-card';
-import { useSetupChecklist, wizardHref } from '@/lib/setup-checklist';
-import { cn } from '@/lib/utils';
+import { useSetupChecklist } from '@/lib/setup-checklist';
 
 export default function DashboardPage() {
   const { data: context } = useMeContext();
@@ -129,22 +92,105 @@ export default function DashboardPage() {
   );
 }
 
-// The class routine's card (a teacher's classes today) and a child's routine line load only where
-// they are shown, so the other roles' dashboard carries none of the routine's code.
+// The class routine's card (a teacher's classes today) loads only where it is shown, so the other
+// roles' dashboard carries none of the routine's code.
 const RoutineTodayCard = dynamic(() =>
   import('@/components/routine/today-card').then((m) => m.RoutineTodayCard),
-);
-const ChildRoutineLine = dynamic(() =>
-  import('@/components/routine/child-line').then((m) => m.ChildRoutineLine),
 );
 // Staff leave's card (build program item 10a): staff only, so guardians' dashboard carries none of it.
 const LeaveCard = dynamic(() =>
   import('@/components/staff-leave/leave-card').then((m) => m.LeaveCard),
 );
-// The class diary's line on a child's card (build program item 10b): only where DIARY is on.
-const ChildDiaryLine = dynamic(() =>
-  import('@/components/diary/child-line').then((m) => m.ChildDiaryLine),
+
+// The notices and banners show nothing until their own data is in (most days none has any): each
+// loads on its own, in its own boundary, with nothing in its place meanwhile.
+const InvitationsBanner = dynamic(
+  () => import('@/components/invitations-banner').then((m) => m.InvitationsBanner),
+  { loading: () => null },
 );
+const ExitNoticeBanner = dynamic(
+  () => import('@/components/exit-notice').then((m) => m.ExitNoticeBanner),
+  { loading: () => null },
+);
+const BillingNoticeBanner = dynamic(
+  () => import('@/components/billing-notice').then((m) => m.BillingNoticeBanner),
+  { loading: () => null },
+);
+const BroadcastAlerts = dynamic(
+  () => import('@/components/notices/broadcast-alerts').then((m) => m.BroadcastAlerts),
+  { loading: () => null },
+);
+const NoticesCard = dynamic(
+  () => import('@/components/notices/notices-card').then((m) => m.NoticesCard),
+  { loading: () => null },
+);
+
+/*
+ * Each role's own parts load on their own (the dashboard's size budget, docs/design.md →
+ * Performance budget), each started beside its role's first data requests so it is in by the time
+ * that data is: the owner's and admin's overview (today's line, the KPI tiles' mini charts, the
+ * panels under the figures), a guardian's child cards. Until then each shows what it showed while
+ * its data loaded: a skeleton, an empty box of the chart's size, the subtitle.
+ */
+const loadOverview = () => import('@/components/dashboard/overview-parts');
+const loadChildCards = () => import('@/components/dashboard/child-cards');
+// In a Suspense whose fallback is the hero's subtitle (shown until today's report is in anyway).
+const InsightText = lazy(() => loadOverview().then((m) => ({ default: m.InsightText })));
+// The mini charts beside the KPI figures: an empty box of their size until their code is in.
+const HatchedColumns = dynamic(() => loadOverview().then((m) => m.HatchedColumns), {
+  loading: KpiColumnsBox,
+});
+const HalfGauge = dynamic(() => loadOverview().then((m) => m.HalfGauge), { loading: KpiGaugeBox });
+const TodayBoard = dynamic(() => loadOverview().then((m) => m.TodayBoard), {
+  loading: () => <Skeleton className="rounded-card h-64" />,
+});
+const AttendanceTrend = dynamic(() => loadOverview().then((m) => m.AttendanceTrend), {
+  loading: () => <Skeleton className="rounded-card h-72" />,
+});
+const TodayAbsentees = dynamic(() => loadOverview().then((m) => m.TodayAbsentees), {
+  loading: () => <Skeleton className="rounded-card h-48" />,
+});
+const AttentionCard = dynamic(() => loadOverview().then((m) => m.AttentionCard), {
+  loading: () => <Skeleton className="rounded-card h-40" />,
+});
+const StudentsByClass = dynamic(() => loadOverview().then((m) => m.StudentsByClass), {
+  loading: () => <Skeleton className="rounded-card h-56" />,
+});
+// Below the first screen, in Deferred: its skeleton until the code is in.
+const TermTimeline = dynamic(() => loadOverview().then((m) => m.TermTimeline), {
+  loading: () => <Skeleton className="rounded-card w-full" style={{ height: 200 }} />,
+});
+const ChildCards = dynamic(() => loadChildCards().then((m) => m.ChildCards), {
+  loading: () => <ChildCardsLoading />,
+});
+// Only when SMS are held back today (it may never show): its code, the dialog's included, loads
+// then; nothing in its place meanwhile (its own boundary, so nothing else waits for it).
+const HeldSmsBanner = dynamic(
+  () => import('@/components/dashboard/held-sms-banner').then((m) => m.HeldSmsBanner),
+  { loading: () => null },
+);
+// Shown only with something to check (fee transfers, online payments).
+const PendingFeesCard = dynamic(
+  () => import('@/components/dashboard/pending-fees').then((m) => m.PendingFeesCard),
+  { loading: () => null },
+);
+// Device alerts (after today's report) and the setup list: nothing when all is well.
+const DeviceAlertsBanner = dynamic(
+  () => import('@/components/devices/dashboard-alerts').then((m) => m.DeviceAlertsBanner),
+  { loading: () => null },
+);
+const GettingStarted = dynamic(
+  () => import('@/components/dashboard/getting-started').then((m) => m.GettingStarted),
+  { loading: () => null },
+);
+// The exams and Hifz tiles, at the end of the page: each as it looks while its figures load.
+const ExamsTile = dynamic(
+  () => import('@/components/dashboard/exams-tile').then((m) => m.ExamsTile),
+  { loading: () => <ExamsTileLoading /> },
+);
+const HifzTile = dynamic(() => import('@/components/hifz/hifz-tile').then((m) => m.HifzTile), {
+  loading: () => <HifzTileLoading />,
+});
 
 const GREETING = {
   morning: 'greetingMorning',
@@ -223,6 +269,10 @@ function StaffDashboard({ context }: { context: MeContext }) {
   const canSeeFees = canSee(navItem('fees'), context);
   // Owners and admins get the whole picture; everyone else their figures (teachers: part 5).
   const overview = isAdmin && canSeeAttendance;
+  // The overview's own code comes in beside today's report, not after it.
+  useEffect(() => {
+    if (overview) void loadOverview();
+  }, [overview]);
   const f = (n: number) => formatCount(n, locale);
   const pct = (n: number) => `${f(Math.round(n))}%`;
 
@@ -270,7 +320,6 @@ function StaffDashboard({ context }: { context: MeContext }) {
   // The next setup step (the attention list): owners' and admins' overview only, and after the
   // first screen's own data (five requests that would otherwise queue ahead of it on a phone).
   const checklist = useSetupChecklist(context, overview && Boolean(report.data));
-  const insightText = useInsightText();
   const [classId, setClassId] = useState<string | null>(null);
   const [boardPeriod, setBoardPeriod] = useState<BoardPeriod>('today');
   const [trendPeriod, setTrendPeriod] = useState<'week' | 'month'>('month');
@@ -504,9 +553,13 @@ function StaffDashboard({ context }: { context: MeContext }) {
           name: displayUserName(session?.user, locale),
         })}
         insight={
-          facts
-            ? insightText(facts, { callHref })
-            : t('subtitle', { institute: context.tenant.name })
+          facts ? (
+            <Suspense fallback={t('subtitle', { institute: context.tenant.name })}>
+              <InsightText facts={facts} callHref={callHref} />
+            </Suspense>
+          ) : (
+            t('subtitle', { institute: context.tenant.name })
+          )
         }
         week={{
           percent: weekNow,
@@ -517,7 +570,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
       />
 
       <UnsentBanner count={unsent} />
-      <HeldSmsBanner />
+      {(sms.data?.held ?? 0) > 0 && <HeldSmsBanner />}
       <DeviceAlertsBanner ready={Boolean(report.data)} />
       {canSeeFees && <PendingFeeSubmissions />}
 
@@ -555,7 +608,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
               <HatchedColumns
                 decorative
                 min={weekFloor}
-                height={40}
+                height={KPI_COLUMNS_HEIGHT}
                 title={t('presentToday')}
                 highlight={r?.today}
                 items={schoolDays.map((d) => ({
@@ -564,8 +617,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
                   value: d.percent,
                   display: d.percent === null ? '' : pct(d.percent),
                 }))}
-                // 80 px fits beside a two-digit figure in a five-tile row at 1280.
-                className="w-20 2xl:w-24"
+                className={KPI_COLUMNS_CLASS}
               />
             )
           }
@@ -613,7 +665,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
             day &&
             day.sectionsTotal > 0 && (
               <HalfGauge
-                size={72}
+                size={KPI_GAUGE_SIZE}
                 value={day.sectionsTaken}
                 max={day.sectionsTotal}
                 display={pct((day.sectionsTaken / day.sectionsTotal) * 100)}
@@ -655,7 +707,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
             !smsOff &&
             sms.data.cap > 0 && (
               <HalfGauge
-                size={72}
+                size={KPI_GAUGE_SIZE}
                 value={sms.data.used}
                 max={sms.data.cap}
                 tone={sms.data.held > 0 || sms.data.used >= sms.data.cap ? 'warning' : 'accent'}
@@ -795,51 +847,32 @@ function ExamsCard({ context }: { context: MeContext }) {
   );
 }
 
-function ExamsTile() {
+/** The exams tile (exams-tile.tsx) as it is while its figures load. */
+function ExamsTileLoading() {
   const t = useTranslations('dashboard');
-  const locale = useLocale() as Locale;
-  const { client, session } = useAuth();
-  const summary = useQuery({
-    queryKey: ['exams', session?.tenant?.id, '/exams/summary'],
-    queryFn: () => client.api<ExamsSummary>('/exams/summary'),
-  });
-  const s = summary.data;
-  const f = (n: number) => formatCount(n, locale);
-  const examName = (e: { nameBn: string; nameEn: string }) =>
-    locale === 'bn' ? e.nameBn : e.nameEn;
-  const current = s?.current;
-  const next = s?.upcoming[0];
   return (
     <KpiTile
       testId="module-card-exams"
-      label={current ? t('examsMarks') : t('upcomingExam')}
+      label={t('upcomingExam')}
       icon={BookOpenCheckIcon}
-      href={current ? `/exams/${current.id}` : '/exams'}
-      loading={summary.isPending}
-      failed={summary.isError && !summary.data}
-      value={
-        current ? (
-          f(current.sheets.locked)
-        ) : next ? (
-          <span className="text-2xl">{examName(next)}</span>
-        ) : null
-      }
-      suffix={current && current.sheets.total > 0 ? `/ ${f(current.sheets.total)}` : undefined}
-      hint={
-        s &&
-        (current
-          ? [
-              t('examsLocked', { exam: examName(current) }),
-              current.sheets.submitted > 0 &&
-                t('examsWaiting', { count: f(current.sheets.submitted) }),
-              s.myPendingSheets > 0 && t('examsMine', { count: f(s.myPendingSheets) }),
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          : next
-            ? t('examsStarts', { date: formatDate(next.startsOn, locale) })
-            : t('upcomingExamHint'))
-      }
+      href="/exams"
+      loading
+      value={null}
+    />
+  );
+}
+
+/** The Hifz tile (hifz-tile.tsx) as it is while its figures load. */
+function HifzTileLoading() {
+  const t = useTranslations('hifz.dashboard');
+  return (
+    <KpiTile
+      testId="module-card-hifz"
+      label={t('tileLabel')}
+      icon={BookMarkedIcon}
+      href="/hifz"
+      loading
+      value={null}
     />
   );
 }
@@ -916,57 +949,15 @@ function FeesTile({ className }: { className?: string }) {
 }
 
 /**
- * Payments waiting for a person ("to check"): bKash/Nagad transfers to verify and online payments
- * in review (P7b-M); the guardians are waiting for their receipts. One tile for both, linking to
- * the larger part.
+ * Payments waiting for a person ("to check"), from the fee card's figures: the card (pending-fees.tsx)
+ * loads only when there are any.
  */
 function PendingFeeSubmissions() {
-  const t = useTranslations('dashboard');
-  const locale = useLocale() as Locale;
   const summary = useFeeSummary();
   const pending = summary.data?.pendingSubmissions ?? 0;
   const online = summary.data?.onlineToReview ?? 0;
-  const total = pending + online;
-  if (total === 0) return null;
-  const onlineFirst = online > pending;
-  const title =
-    online === 0
-      ? t('feesPendingTitle', { count: formatCount(pending, locale), n: pending })
-      : pending === 0
-        ? t('feesOnlineTitle', { count: formatCount(online, locale), n: online })
-        : t('feesCheckTitle', { count: formatCount(total, locale), n: total });
-  const text =
-    online === 0
-      ? t('feesPendingText')
-      : pending === 0
-        ? t('feesOnlineText')
-        : t('feesCheckText', {
-            transfers: formatCount(pending, locale),
-            online: formatCount(online, locale),
-          });
-  return (
-    <Link
-      href={onlineFirst ? '/fees/online-payments/review' : '/fees/submissions'}
-      data-slot="card"
-      data-testid="attention-fee-submissions"
-      className="bg-card rounded-card shadow-card lift focus-visible:ring-ring flex min-h-(--control-h) items-center gap-3 border px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-    >
-      <span className="bg-warning-soft text-warning flex size-9 shrink-0 items-center justify-center rounded-xl">
-        <SmartphoneIcon aria-hidden className="size-4.5" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-medium">{title}</span>
-        <span className="text-muted-foreground text-sm">{text}</span>
-      </span>
-      <span className="text-link hidden shrink-0 text-sm font-medium sm:inline">
-        {t('feesPendingOpen')}
-      </span>
-      <ChevronRightIcon
-        aria-hidden
-        className="text-muted-foreground size-4 shrink-0 rtl:rotate-180"
-      />
-    </Link>
-  );
+  if (pending + online === 0) return null;
+  return <PendingFeesCard pending={pending} online={online} />;
 }
 
 /** A part of the dashboard that could not be loaded: why, and a way to try again. */
@@ -1026,198 +1017,6 @@ function QuickActions({ context, onHero = false }: { context: MeContext; onHero?
   );
 }
 
-/**
- * The real setup sequence for a new institute, ticked from data the institute already has.
- * `after`: wait for it (the overview loads its own first screen first).
- */
-function GettingStarted({ context, after = true }: { context: MeContext; after?: boolean }) {
-  const t = useTranslations('dashboard');
-  const locale = useLocale() as Locale;
-  const { steps, done, wizard, loading } = useSetupChecklist(context, after);
-  if (!after || (!loading && done === steps.length && !wizard)) return null;
-  const nextKey = steps.find((s) => !s.done)?.key;
-
-  return (
-    <section
-      className="bg-card flex flex-col gap-3 rounded-lg border p-(--panel-p)"
-      aria-labelledby="getting-started"
-      data-testid="getting-started"
-    >
-      <div className="flex flex-col gap-1">
-        <SectionTitle
-          aside={
-            <span className="text-muted-foreground shrink-0 text-sm">
-              {t('checklistProgress', {
-                done: formatCount(done, locale),
-                total: formatCount(steps.length, locale),
-              })}
-            </span>
-          }
-        >
-          <span id="getting-started">{t('checklistTitle')}</span>
-        </SectionTitle>
-        <p className="text-muted-foreground text-sm">{t('checklistText')}</p>
-        {wizard && (
-          <ButtonLink
-            href={wizardHref(wizard)}
-            className="mt-2 self-start"
-            data-testid="continue-setup"
-          >
-            {t('continueSetup')}
-            <ChevronRightIcon aria-hidden />
-          </ButtonLink>
-        )}
-        <div
-          className="bg-muted mt-2 h-2 overflow-hidden rounded-full"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={steps.length}
-          aria-valuenow={done}
-          aria-labelledby="getting-started"
-        >
-          <div
-            className="bg-primary h-full rounded-full transition-[width] duration-500"
-            style={{ width: `${(done / steps.length) * 100}%` }}
-          />
-        </div>
-      </div>
-      {/* Compact: what is done is one line of ticks; only what is left gets a row. */}
-      {done > 0 && (
-        <ul className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          {steps
-            .filter((s) => s.done)
-            .map((s) => (
-              <li key={s.key} className="inline-flex items-center gap-1.5">
-                <CheckIcon aria-hidden className="text-success size-4 shrink-0" />
-                {s.title}
-                <span className="sr-only"> ({t('done')})</span>
-              </li>
-            ))}
-        </ul>
-      )}
-      <ol className="flex flex-col">
-        {steps.map((s, i) =>
-          s.done ? null : (
-            <li key={s.key} className="flex items-start gap-3 border-t py-2.5 last:pb-0">
-              <span
-                className={cn(
-                  'font-numeric flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold',
-                  s.key === nextKey
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground border',
-                )}
-              >
-                {formatCount(i + 1, locale)}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="font-medium">{s.title}</span>
-                <span className="text-muted-foreground text-sm">{s.text}</span>
-              </span>
-              {s.href && s.key === nextKey && (
-                <ButtonLink size="sm" variant="outline" href={s.href} className="shrink-0">
-                  {t('open')}
-                </ButtonLink>
-              )}
-            </li>
-          ),
-        )}
-      </ol>
-    </section>
-  );
-}
-
-/**
- * SMS held back today by the daily cap: the admin can send them anyway (after confirming).
- * The API re-checks each student is still absent; anything not sent today expires at midnight.
- */
-function HeldSmsBanner() {
-  const t = useTranslations('dashboard');
-  const locale = useLocale() as Locale;
-  const describe = useErrorMessage();
-  const { client, session } = useAuth();
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const key = ['sms-today', session?.tenant?.id];
-  const status = useQuery({
-    queryKey: key,
-    queryFn: () => client.api<SmsDailyStatus>('/attendance/sms/today'),
-  });
-  const send = useMutation({
-    mutationFn: () =>
-      client.api<SendHeldSmsResult>('/attendance/sms/held/send', { method: 'POST' }),
-    onSuccess: (r) => {
-      setOpen(false);
-      const n = {
-        queued: formatCount(r.queued, locale),
-        cancelled: formatCount(r.cancelled, locale),
-      };
-      toast.success(r.cancelled > 0 ? t('heldDoneCancelled', n) : t('heldDone', n));
-      if (r.stillHeld > 0 && r.platformLimit !== null) {
-        toast.warning(
-          t('heldPlatformLimit', {
-            held: formatCount(r.stillHeld, locale),
-            limit: formatCount(r.platformLimit, locale),
-          }),
-        );
-      }
-      void queryClient.invalidateQueries({ queryKey: key });
-    },
-    onError: (e) => toast.error(`${t('heldFailed')} ${describe(e)}`),
-  });
-  const held = status.data?.held ?? 0;
-  if (held === 0) return null;
-  const count = formatCount(held, locale);
-  return (
-    <div
-      className="border-warning/40 bg-warning-soft flex flex-col gap-3 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-      id="held-sms"
-      data-testid="held-sms"
-    >
-      <div className="flex min-w-0 gap-3">
-        <MessageSquareWarningIcon aria-hidden className="text-warning mt-0.5 size-5 shrink-0" />
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="font-medium">{t('heldTitle', { count })}</span>
-          <span className="text-muted-foreground text-sm">
-            {t('heldText', { cap: formatCount(status.data!.cap, locale) })}
-          </span>
-        </div>
-      </div>
-      <Button variant="outline" className="shrink-0" onClick={() => setOpen(true)}>
-        {t('heldSend')}
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent data-testid="held-confirm">
-          <DialogHeader>
-            <DialogTitle>{t('heldConfirmTitle', { count, n: held })}</DialogTitle>
-            <DialogDescription>{t('heldConfirmBody')}</DialogDescription>
-          </DialogHeader>
-          <dl className="bg-muted/50 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 rounded-lg px-3 py-2 text-sm">
-            <dt className="text-muted-foreground">{t('heldConfirmMessages')}</dt>
-            <dd className="font-numeric text-end font-medium" data-testid="held-confirm-count">
-              {t('heldConfirmMessagesValue', { count })}
-            </dd>
-            <dt className="text-muted-foreground">{t('heldConfirmSegments')}</dt>
-            <dd className="font-numeric text-end font-medium" data-testid="held-confirm-segments">
-              {t('heldConfirmSegmentsValue', {
-                segments: formatCount(status.data!.heldSegments, locale),
-                n: status.data!.heldSegments,
-              })}
-            </dd>
-          </dl>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
-              {t('heldConfirmNo')}
-            </Button>
-            <Button onClick={() => send.mutate()} disabled={send.isPending}>
-              {t('heldConfirmYes')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
-}
-
 // ───────────────────────────── Guardian ─────────────────────────────
 
 function GuardianDashboard({ context }: { context: MeContext }) {
@@ -1229,6 +1028,10 @@ function GuardianDashboard({ context }: { context: MeContext }) {
     queryKey: ['my-children', session?.tenant?.id],
     queryFn: () => client.api<GuardianChild[]>('/me/children'),
   });
+  // The cards' code comes in beside the children's list, not after it.
+  useEffect(() => {
+    void loadChildCards();
+  }, []);
 
   return (
     <>
@@ -1241,14 +1044,7 @@ function GuardianDashboard({ context }: { context: MeContext }) {
           <span id="my-children">{t('childrenTitle')}</span>
         </SectionTitle>
         {children.isPending ? (
-          <div
-            className="grid gap-4 md:grid-cols-2"
-            aria-busy="true"
-            aria-label={tCommon('loading')}
-          >
-            <Skeleton className="h-48" />
-            <Skeleton className="h-48" />
-          </div>
+          <ChildCardsLoading />
         ) : children.isError ? (
           <Alert variant="destructive">
             <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
@@ -1258,116 +1054,21 @@ function GuardianDashboard({ context }: { context: MeContext }) {
               </Button>
             </AlertDescription>
           </Alert>
-        ) : children.data.length === 0 ? (
-          <div
-            className="bg-card flex flex-col items-center gap-3 rounded-xl border px-6 py-12 text-center"
-            data-testid="children-empty"
-          >
-            <span className="bg-primary-soft text-primary-ink flex size-14 items-center justify-center rounded-2xl">
-              <HeartHandshakeIcon aria-hidden className="size-7" />
-            </span>
-            <p className="font-medium">{t('none')}</p>
-            <p className="text-muted-foreground max-w-md text-sm">{t('noneHint')}</p>
-          </div>
         ) : (
-          <ul className="grid gap-4 md:grid-cols-2" data-testid="children">
-            {children.data.map((c) => (
-              <ChildCard
-                key={c.id}
-                child={c}
-                showAttendance={context.modules.includes('ATTENDANCE')}
-                showFees={context.modules.includes('FEES')}
-                showExams={context.modules.includes('EXAMS')}
-                showHifz={context.modules.includes('HIFZ')}
-                showLessonEval={context.modules.includes('LESSON_EVAL')}
-                showDiary={context.modules.includes('DIARY')}
-              />
-            ))}
-          </ul>
+          <ChildCards items={children.data} modules={context.modules} />
         )}
       </section>
     </>
   );
 }
 
-function ChildCard({
-  child,
-  showAttendance,
-  showFees,
-  showExams,
-  showHifz,
-  showLessonEval,
-  showDiary,
-}: {
-  child: GuardianChild;
-  showAttendance: boolean;
-  showFees: boolean;
-  showExams: boolean;
-  showHifz: boolean;
-  showLessonEval: boolean;
-  showDiary: boolean;
-}) {
-  const t = useTranslations('guardian');
-  const tStudents = useTranslations('students');
-  const locale = useLocale() as Locale;
-  const label = useLabel();
-  const name = displayName(child.nameBn, child.nameEn, locale);
-  const e = child.enrolment;
-  const facts = [
-    {
-      term: label('class_level', 'Class'),
-      value: e ? classLevelName(e, locale) : tStudents('notEnrolled'),
-    },
-    { term: label('section', 'Section'), value: e?.section?.name ?? '—' },
-    { term: t('roll'), value: e?.roll != null ? formatIdentifier(e.roll) : '—', id: true },
-  ];
+/** The children's cards while they load: their list's data, then their code (ChildCards). */
+function ChildCardsLoading() {
+  const tCommon = useTranslations('common');
   return (
-    <li
-      data-slot="card"
-      className="bg-card rounded-card shadow-card flex flex-col overflow-hidden border"
-    >
-      <div className="flex items-center gap-4 p-4 sm:p-5">
-        <StudentAvatar
-          studentId={child.id}
-          photoId={child.photoId}
-          name={name}
-          as="guardian"
-          size="xl"
-        />
-        <div className="flex min-w-0 flex-col">
-          <h3 className="truncate text-xl font-semibold">{name}</h3>
-          <span className="text-muted-foreground text-sm">
-            {t('studentId')}{' '}
-            <span className="text-foreground tabular-nums" dir="ltr">
-              {formatIdentifier(child.studentCode)}
-            </span>
-          </span>
-        </div>
-      </div>
-      <dl className="grid grid-cols-3 border-t">
-        {facts.map((f) => (
-          <div
-            key={f.term}
-            className="flex min-w-0 flex-col gap-0.5 border-l px-4 py-3 first:border-l-0 sm:px-5"
-          >
-            <dt className="text-muted-foreground text-xs">{f.term}</dt>
-            <dd className={cn('truncate font-medium', f.id && 'tabular-nums')}>{f.value}</dd>
-          </div>
-        ))}
-      </dl>
-      {showFees && <ChildFeesSummary childId={child.id} />}
-      {showExams && <ChildResultsSummary childId={child.id} />}
-      <ChildRoutineLine childId={child.id} />
-      {showHifz && <ChildHifzLine childId={child.id} />}
-      {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
-      {showDiary && <ChildDiaryLine childId={child.id} />}
-      {showAttendance && <ChildCalendar studentId={child.id} />}
-      {!showExams && (
-        <p className="bg-canvas text-muted-foreground flex items-center gap-2 border-t px-4 py-3 text-sm sm:px-5">
-          <ClockIcon aria-hidden className="size-4 shrink-0" />
-          {showFees ? t('examsSoon') : t('comingSoon')}
-        </p>
-      )}
-    </li>
+    <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label={tCommon('loading')}>
+      <Skeleton className="h-48" />
+      <Skeleton className="h-48" />
+    </div>
   );
 }
