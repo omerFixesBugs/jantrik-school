@@ -405,3 +405,6 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Workload item 4, Excel lists for government forms:** board registration (SSC/HSC), stipend and
+  BANBEIS counts from existing fields, each file marked a draft to verify against a real sample
+  ([students.md](../students.md)).

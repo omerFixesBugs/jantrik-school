@@ -97,3 +97,4 @@ export * from './board-registration.js';
 export * from './board-registration-schema.js';
 export * from './routine.js';
 export * from './routine-schema.js';
+export * from './roster-exports.js';
