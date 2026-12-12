@@ -87,6 +87,14 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
       path: test.info().outputPath('batch-grid-bn-1366.png'),
       fullPage: true,
     });
+    // At 390 px the grid's rows stack.
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await findLayoutProblems(page)).toEqual([]);
+    await page.screenshot({
+      path: test.info().outputPath('batch-grid-bn-390.png'),
+      fullPage: true,
+    });
+    await page.setViewportSize({ width: 1366, height: 900 });
 
     const [response] = await Promise.all([
       page.waitForResponse(
@@ -105,9 +113,9 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
     await expect(cards.first()).toHaveAttribute('data-serial', /^TM-\d{4}-\d{4}$/);
     await expect(page.getByTestId('print')).toBeEnabled({ timeout: 30_000 });
 
-    // At 390 px the grid's rows stack; the issued view prints the same.
+    // The papers are previews at their printed size, so a phone shows them scaled, not checked
+    // (as documents-leaving.spec.ts does for one testimonial).
     await page.setViewportSize({ width: 390, height: 844 });
-    expect(await findLayoutProblems(page)).toEqual([]);
     await page.screenshot({ path: test.info().outputPath('batch-issued-bn-390.png') });
   } finally {
     // Leave none of this run's testimonials live for the other specs.
