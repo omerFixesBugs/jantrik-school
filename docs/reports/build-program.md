@@ -390,3 +390,7 @@ One entry per item, added when the item is done.
   choice) and the unread count, with `diary_reads` and `diary_settings`; **HW4** checking homework,
   only if the owner wants it. The class routine (item 9) is not used yet: it could suggest the day's
   subjects on the teacher's list and the overview (a follow-up).
+
+## Follow-ups (from 12 Dec 2026)
+
+- **Lesson evaluation under `pnpm dev`:** the sheet ignored every tap in development (React's StrictMode runs start, destroy, start; the controller stayed stopped); `start()` now resets it, with a test. Production was not affected.

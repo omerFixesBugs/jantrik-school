@@ -129,6 +129,9 @@ export class LessonSheetController {
 
   /** Listen for the connection coming back and send what the phone kept. */
   start(): void {
+    // React's development StrictMode runs the effect as start, destroy, start on the same
+    // controller; without this the sheet ignored every tap under `pnpm dev`.
+    this.destroyed = false;
     if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline);
     const pending = this.pendingOnOpen.splice(0);
     if (pending.length > 0) {
