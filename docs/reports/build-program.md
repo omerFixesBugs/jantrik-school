@@ -405,3 +405,6 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Workload item 5, notice and SMS templates:** a holiday, an exam's start, the month's fees and a
+  guardians' meeting fill a new notice or SMS, still editable; the SMS keeps the preview, cost and
+  cap ([notices.md](../notices.md)).
