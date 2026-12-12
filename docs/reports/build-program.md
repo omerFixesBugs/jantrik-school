@@ -405,3 +405,8 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Self-serve step 1, the demo server (draft PR, Tier C):** `JANTRIK_DEMO` (a `*_demo` database,
+  nothing sent), the "Demo" strip, `/demo` one-tap sign-ins, the demo inbox for the seed's phones,
+  locks on passwords, roles and the gateway, the nightly 3:00 reset script
+  ([deploy-demo.md](../deploy-demo.md)). Not run on a server yet: the first `reset.sh` run is the
+  owner's check.

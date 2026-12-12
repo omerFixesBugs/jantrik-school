@@ -56,6 +56,8 @@ admin.
 
 ## Part 1. The demo server
 
+**Built (draft PR, 13 Dec 2026): [deploy-demo.md](../deploy-demo.md).**
+
 **Who it is for:** Jantrik's team and prospects, at `demo.<domain>`. It holds only the four seeded
 institutes: Shapla (NCTB school), Alo (coaching), Nurul Uloom (Qawmi) and Darul Huda (Aliya). Staff
 sign in with passwords, and nothing real leaves the server.
