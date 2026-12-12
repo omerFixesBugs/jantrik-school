@@ -1851,10 +1851,10 @@
       "shaplaKind": "School (NCTB)",
       "alo": "Alo Coaching Centre",
       "aloKind": "Coaching centre",
-      "qawmi": "Nurul Uloom Qawmi Madrasa",
-      "qawmiKind": "Qawmi madrasa",
-      "aliya": "Darul Huda Aliya Madrasa",
-      "aliyaKind": "Aliya madrasa"
+      "nur": "Nurul Uloom Qawmi Madrasa",
+      "nurKind": "Qawmi madrasa",
+      "huda": "Darul Huda Aliya Madrasa",
+      "hudaKind": "Aliya madrasa"
     },
     "byCode": "with a code",
     "signingIn": "Signing in…",

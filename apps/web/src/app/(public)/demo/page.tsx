@@ -24,7 +24,7 @@ import { API_URL, type Session } from '@/lib/auth/auth-client';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage } from '@/lib/hooks';
 
-const INSTITUTES: DemoInstituteKey[] = ['shapla', 'alo', 'qawmi', 'aliya'];
+const INSTITUTES: DemoInstituteKey[] = ['shapla', 'alo', 'nur', 'huda'];
 const CODE_WAIT_MS = 20_000;
 
 async function getJson<T>(path: string): Promise<T> {

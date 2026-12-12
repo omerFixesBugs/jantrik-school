@@ -29,7 +29,7 @@ export function isDemoSeedPhone(e164: string): boolean {
   return /^\+8801[3-9]\d1000\d{3}$/.test(e164);
 }
 
-export type DemoInstituteKey = 'shapla' | 'alo' | 'qawmi' | 'aliya';
+export type DemoInstituteKey = 'shapla' | 'alo' | 'nur' | 'huda';
 export type DemoRoleKey = 'owner' | 'admin' | 'teacher' | 'accountant' | 'guardian';
 
 export interface DemoAccount {
@@ -51,13 +51,13 @@ export const DEMO_ACCOUNTS: readonly DemoAccount[] = [
   { institute: 'alo', role: 'owner', phone: '01511000001', method: 'password' },
   { institute: 'alo', role: 'teacher', phone: '01511000002', method: 'password' },
   { institute: 'alo', role: 'guardian', phone: '01711000401', method: 'code' },
-  { institute: 'qawmi', role: 'owner', phone: '01331000001', method: 'password' },
-  { institute: 'qawmi', role: 'teacher', phone: '01331000002', method: 'password' },
-  { institute: 'qawmi', role: 'accountant', phone: '01331000003', method: 'password' },
-  { institute: 'qawmi', role: 'guardian', phone: '01831000111', method: 'code' },
-  { institute: 'aliya', role: 'owner', phone: '01341000001', method: 'password' },
-  { institute: 'aliya', role: 'teacher', phone: '01341000002', method: 'password' },
-  { institute: 'aliya', role: 'guardian', phone: '01841000101', method: 'code' },
+  { institute: 'nur', role: 'owner', phone: '01331000001', method: 'password' },
+  { institute: 'nur', role: 'teacher', phone: '01331000002', method: 'password' },
+  { institute: 'nur', role: 'accountant', phone: '01331000003', method: 'password' },
+  { institute: 'nur', role: 'guardian', phone: '01831000111', method: 'code' },
+  { institute: 'huda', role: 'owner', phone: '01341000001', method: 'password' },
+  { institute: 'huda', role: 'teacher', phone: '01341000002', method: 'password' },
+  { institute: 'huda', role: 'guardian', phone: '01841000101', method: 'code' },
 ];
 
 /** `GET /public/demo` (demo server only). */
