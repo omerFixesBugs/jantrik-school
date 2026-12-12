@@ -63,13 +63,20 @@ function scannedCardCode(text: string): string | null {
 }
 
 /**
- * Text never written into the address: a card's URL or code in any form (grouped, any case, `O`
- * for `0`), or most of one typed so far (its secret). A long name never starts with a digit.
+ * Text never written into the address: a card's URL, or 20 or more characters that read as a code
+ * the way the code reader reads them (any case, spaces and dashes dropped, `O` as `0`, `I` and
+ * `L` as `1`): a whole code or most of one, its secret. The price: a long Latin name starting with
+ * O, I or L is searched as usual but not kept in the address.
  */
-const keepOutOfAddress = (text: string) =>
-  verifyCodeFromScan(text) !== null ||
-  /\/v\//i.test(text) ||
-  /^\s*[0-7][0-9A-Z\s-]{19,}/i.test(text);
+function keepOutOfAddress(text: string): boolean {
+  if (/\/v\//i.test(text)) return true;
+  const read = text
+    .toUpperCase()
+    .replace(/[\s-]+/g, '')
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1');
+  return /^[0-7][0-9A-Z]{19,}$/.test(read);
+}
 
 /** The API returns at most this many hits (fee-students.service.ts). */
 const HIT_LIMIT = 20;
