@@ -487,10 +487,15 @@ before, where the year stands. Everyone else gets the greeting, their figures an
   The attention list leaves out the setup step because "getting started" on the same page says
   it, and the students list has no chip repeating its result count.
 - **Choosing a class** on the board narrows the absentees and the trend to that class.
-- **Deferred below the fold** (`Deferred` in `principal.tsx`): the trend, students by class and
+- **Deferred below the fold** (`Deferred` in `deferred.tsx`): the trend, students by class and
   the term timeline render when they come within 400 px of the viewport, a sized skeleton until
   then (nothing jumps). The 60-day history by section is fetched only then, or when the board's
   week or month is chosen; the setup checklist waits for today's report.
+- **Each role's own code loads on its own** (the size budget): the page carries the hero, the
+  greeting and the KPI tiles; the overview's line, mini charts and panels (`overview-parts.ts`)
+  and a guardian's child cards (`child-cards.tsx`) are asked for with the role's first requests,
+  showing the skeleton (or an empty box of the chart's size) they showed while their data loaded;
+  banners and cards that may be empty show nothing until they are in (`first-load.test.ts`).
 
 ## Motion
 

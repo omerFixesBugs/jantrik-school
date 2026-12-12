@@ -6033,3 +6033,27 @@ Added in review round 1 of #96, **decided alone (8 Dec 2026), for the owner to c
   ones too, as they stay on record) is not deleted: 409 `IN_USE` with `usage.diary`, the lists
   carry the count (Delete disabled), and the screen says the diary keeps it and to deactivate it,
   as item 9 did for the routine.
+
+## Dashboard size budget: lazy loading (12 Dec 2026)
+
+The owner's words (12 Dec 2026): "Dashboard size budget: move heavy parts out (lazy load) rather
+than raising the budget." /dashboard's first-load JavaScript was 311.3 of its 313 KB (gzip).
+Decided alone (12 Dec 2026), for the owner to confirm:
+
+- **DL-1. What stays in the first load:** what each role sees first without waiting for data: the
+  hero (date, greeting, quick actions), the greeting of the other roles and the KPI tiles with
+  their figures. The overview's line of the day, the tiles' mini charts and the panels under them
+  (one chunk, `overview-parts.ts`), and a guardian's child cards are asked for with the role's
+  first data requests; until they are in, each shows what it showed while its data loaded (the
+  same skeleton, an empty box of the chart's size, the institute subtitle). Banners and cards that
+  may be empty (invitations, exit and billing notices, broadcasts, notices, held SMS, fees to
+  check, device alerts, getting started) show nothing until their code is in; the exams and Hifz
+  tiles at the end show their loading tile. First load 311.3 → 287.7 KB.
+- **DL-2. The limit kept low:** /dashboard's limit in `perf/budget.json` 313 → 303 KB (the new size
+  plus the usual 5 %, as `--update` computes it), so the gain is kept.
+- **DL-3. Route messages not trimmed:** every namespace the dashboard sends is asked for by a
+  component it can show (checked by following its imports); the layout sends them before the
+  browser knows the role (the session lives in the browser), and they travel in the HTML, not in
+  the JavaScript this budget counts. Narrowing them further means splitting flat namespaces that
+  the attendance and exams screens share (`reports`, `attendance`, `exams.common`): a change of
+  its own, if the HTML size calls for it.
