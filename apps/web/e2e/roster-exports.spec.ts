@@ -32,9 +32,10 @@ test('the owner downloads the board registration list and the BANBEIS counts', a
 
   // The stipend list takes one class at a time; a class narrows the board's list too.
   await expect(page.getByTestId('roster-download-stipend')).toBeDisabled();
-  const classes = page.locator('#roster-class option');
-  await expect(classes.nth(1)).toBeAttached();
-  await page.locator('#roster-class').selectOption({ index: 1 });
+  // Shapla's students are in class six (sections ক and খ) and class nine.
+  await expect(page.locator('#roster-class option', { hasText: 'ষষ্ঠ শ্রেণি' })).toBeAttached();
+  await page.locator('#roster-class').selectOption({ label: 'ষষ্ঠ শ্রেণি' });
+  await expect(page.locator('#roster-section option', { hasText: 'ক' })).toHaveCount(1);
   await expect(page.getByTestId('roster-download-stipend')).toBeEnabled();
   await expect(page.locator('#roster-section')).toBeEnabled();
   await expectClean(page, 'exports bn 1366');

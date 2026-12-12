@@ -89,7 +89,10 @@ function RosterExports() {
     const className = byClass
       ? classOptions.find((c) => c.value === classLevelId)?.label
       : undefined;
-    const fileName = [kind, yearName, className]
+    const sectionName = byClass
+      ? sectionOptions.find((s) => s.value === sectionId)?.label
+      : undefined;
+    const fileName = [kind, yearName, className, sectionName]
       .filter(Boolean)
       .join('-')
       .replace(/[\\/:*?"<>|\s]+/g, '-');

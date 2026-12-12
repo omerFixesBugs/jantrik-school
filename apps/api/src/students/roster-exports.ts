@@ -15,6 +15,7 @@ import {
   ROSTER_HEADERS,
   ROSTER_README_LINES,
   dateFromDb,
+  dateToDb,
   isGeneratedGuardianName,
   rosterExportQuerySchema,
   todayIn,
@@ -89,15 +90,24 @@ export class RosterExportsService {
     return year;
   }
 
-  /** The year's last day so far: today, or its end once it is over (its start when ahead). */
-  private async lastDay(year: { startDate: Date; endDate: Date }): Promise<IsoDate> {
+  /**
+   * The year's days that matter: `asOf`, the day the list stands on (today within the year, its
+   * end once it is over, its start while it is ahead); `to`, the last day of attendance so far
+   * (today or the end, before the start for a year ahead).
+   */
+  private async days(year: {
+    startDate: Date;
+    endDate: Date;
+  }): Promise<{ from: IsoDate; to: IsoDate; asOf: IsoDate }> {
     const tenant = await this.db.tx.tenant.findFirstOrThrow({
       where: { id: this.context.requireTenantId() },
       select: { timezone: true },
     });
     const today = todayIn(tenant.timezone, this.clock.now());
+    const from = dateFromDb(year.startDate);
     const end = dateFromDb(year.endDate);
-    return today < end ? today : end;
+    const to = today < end ? today : end;
+    return { from, to, asOf: to < from ? from : to };
   }
 
   /**
@@ -105,20 +115,23 @@ export class RosterExportsService {
    * (a student who left — dropped out, transferred — is not; a past year keeps its graduates,
    * who left on its last day), by class, section and roll.
    */
-  async rows(kind: RosterExportKind, query: RosterExportQuery): Promise<RosterRow[]> {
+  async rows(
+    kind: RosterExportKind,
+    query: RosterExportQuery,
+  ): Promise<{ rows: RosterRow[]; yearId: string; asOf: IsoDate }> {
     const tx = this.db.tx;
     const year = await this.year(query);
     // The stipend list reads a whole year's attendance per student: one class at a time.
     if (kind === 'stipend' && !query.classLevelId) {
       throw apiError(400, 'CLASS_REQUIRED', 'Pick a class for the stipend list');
     }
-    const lastDay = await this.lastDay(year);
+    const days = await this.days(year);
     const enrolments = await tx.enrolment.findMany({
       where: {
         academicYearId: year.id,
         ...(query.classLevelId ? { classLevelId: query.classLevelId } : {}),
         ...(query.sectionId ? { sectionId: query.sectionId } : {}),
-        student: onRegisterOn(lastDay),
+        student: onRegisterOn(days.asOf),
       },
       select: {
         roll: true,
@@ -164,11 +177,11 @@ export class RosterExportsService {
       kind === 'stipend'
         ? await this.attendanceOf(
             enrolments.map((e) => e.student.id),
-            dateFromDb(year.startDate),
-            lastDay,
+            days.from,
+            days.to,
           )
         : null;
-    return enrolments.map((e) => {
+    const rows = enrolments.map((e) => {
       const s = e.student;
       const g = s.guardians[0]?.guardian;
       return {
@@ -196,6 +209,7 @@ export class RosterExportsService {
         permanentAddress: s.permanentAddress,
       };
     });
+    return { rows, yearId: year.id, asOf: days.asOf };
   }
 
   /**
@@ -216,16 +230,19 @@ export class RosterExportsService {
 
   /** One sheet per file: README first (the draft warning), then the list. */
   async file(kind: RosterExportKind, query: RosterExportQuery): Promise<Buffer> {
-    const readme = ROSTER_README_LINES.map((line) => [{ value: line, type: String }]);
     const header = (titles: readonly string[]) =>
       titles.map((value) => ({ value, fontWeight: 'bold' as const, type: String }));
-    const rows = await this.rows(kind, query);
+    const { rows, yearId, asOf } = await this.rows(kind, query);
+    // The day the list stands on: who was still on the register then (a leaver before it is not).
+    const readme = [
+      ...ROSTER_README_LINES,
+      `তালিকার তারিখ / As of: ${formDate(dateToDb(asOf))}`,
+    ].map((line) => [{ value: line, type: String }]);
     let data;
     let widths: number[];
     if (kind === 'banbeis') {
-      const year = await this.year(query);
       const sections = await this.db.tx.section.findMany({
-        where: { academicYearId: year.id, isActive: true },
+        where: { academicYearId: yearId, isActive: true },
         select: { classLevelId: true },
       });
       data = [header(BANBEIS_HEADERS), ...banbeisCounts(rows, sections)];
