@@ -108,6 +108,18 @@ describe('the lesson sheet', () => {
     expect(c.unsentCount()).toBe(0);
   });
 
+  it("still takes taps after React's development double run (start, destroy, start again)", async () => {
+    const send = vi.fn(ok);
+    const c = make(sheet(), send);
+    c.destroy();
+    c.start();
+    c.set('a', TODAY, 'GOOD');
+    expect(c.cell('a', TODAY).mark).toBe('GOOD');
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(c.cell('a', TODAY)).toMatchObject({ mark: 'GOOD', baseVersion: 1 });
+  });
+
   it('never a day outside the writable range (a future day, past the window)', () => {
     const send = vi.fn(ok);
     const c = make(sheet(), send);
