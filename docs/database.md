@@ -1689,6 +1689,56 @@ FROM PUBLIC`.
 - Tests: `packages/db/test/payroll-rls.test.ts` and `payroll-guards-rls.test.ts` (as
   `jantrik_app`); `schema-safety.test.ts`,
   `provision.test.ts`, `platform-billing.test.ts` and `platform-institutes.test.ts` know PAYROLL.
+- `20261207100300_payroll_payouts` (4b): enums `payroll_advance_kind` (ADVANCE, LOAN),
+  `payroll_advance_status` (ACTIVE, SETTLED, VOID), `payroll_record_status` (ACTIVE, VOID).
+  - **`payroll_advances`**: employee, kind, `amount_paisa`, `instalment_paisa` (an ADVANCE's is its
+    amount), `first_period` (the 1st of the first month recovered), `given_on`, reason, `opening`
+    and `opening_recovered_paisa` (below the amount), `year` + `number` (`ADV-YYYY-NNNN`, unique),
+    status, `settled_at`, void fields. `payroll_advances_guard`: own pay; the number from the
+    ADVANCE counter in the same transaction; only ACTIVE ↔ SETTLED and ACTIVE → VOID.
+  - **`payroll_payouts`**: a payslip **or** an advance (exactly one), the employee, amount, method,
+    `reference` (upper case; required unless CASH), `account_masked`, `paid_on`, who recorded it,
+    `client_request_id` (unique) and `batch_id`, status and void fields. Unique
+    `payroll_payouts_trxid` on (tenant, method, reference) for live BKASH and NAGAD payouts.
+    `payroll_payouts_guard`: void only, once; the payslip ISSUED and the same person's; the advance
+    ACTIVE and not an opening balance; own pay. Deferred `payroll_payouts_checked`: the payslip
+    (`FOR NO KEY UPDATE`) is ISSUED and its live payouts are at most its net.
+  - **`payroll_advance_repayments`**: advance, amount, method (CASH, BANK, BKASH, NAGAD; a reference
+    for the wallets), `paid_on`, who, `client_request_id`, status and void fields; the same guard
+    shape.
+  - `payroll_payslip_lines.advance_id`: set exactly on ADVANCE_RECOVERY lines.
+  - Deferred `payroll_advance_check(tenant, advance)` (from the advance, repayment and payout
+    triggers, and on a payslip's status change): with the advance `FOR NO KEY UPDATE`, recovered =
+    opening part + recovery lines on ISSUED payslips + live repayments; never above the amount
+    (`PAYROLL_ADVANCE_OVER`), payouts never above it and none on an opening balance
+    (`PAYROLL_OVERPAID`), SETTLED exactly when all is recovered (`PAYROLL_ADVANCE_STATUS`), VOID
+    only with nothing recovered or paid (`PAYROLL_ADVANCE_RECOVERED`).
+  - Redefined: `payroll_payslips_guard` (a payslip with a live payout is not voided:
+    `PAYROLL_PAYSLIP_PAID`), `payroll_payslip_lines_guard` (`PAYROLL_RECOVERY_ADVANCE`),
+    `payroll_number_counters_used` (counts ADVANCE numbers too).
+  - Exit: the three tables INSTITUTE; audit entities `payroll_payout`, `payroll_advance`,
+    `payroll_advance_repayment`: `MONEY_MARKS`. Tests: `packages/db/test/payroll-payouts-rls.test.ts`.
+- `20261207100310_payroll_review_lines` (4b after review round 1 of #81): the lines guard once
+  more, with both 4b's recovery rule and 4a's review exemption (a draft payslip of a person not
+  employed in its month goes with its manual lines, whoever computes), since 4b's `100300`,
+  applied after `100250`, had left the exemption out. No table, column or backfill.
+- `20261207100320_payroll_payouts_review` (4b after review round 1 of #82, PB-46 to PB-52):
+  `payroll_advances.client_request_id` (UUID, `UNIQUE (tenant_id, client_request_id)`; rows from
+  before get a fresh one); the partial unique index `payroll_advance_repayments_trxid` (one live
+  bKash or Nagad TrxID a method); CHECKs `payroll_payouts_wallet_trxid` and
+  `payroll_advance_repayments_wallet_trxid` (`^[A-Z0-9]{8,20}$` for BKASH and NAGAD). Redefines
+  `payroll_advance_check` (`PAYROLL_ADVANCE_UNPAID`: a live advance that is not an opening balance
+  has live payouts of exactly its amount), `payroll_advances_guard` (`PAYROLL_OPENING_WHO`: an
+  opening balance by an active OWNER, or an active ADMIN while no MONTHLY run is approved; own pay
+  on a void), `payroll_payouts_guard` and `payroll_advance_repayments_guard` (own pay on a void)
+  and the lines guard (`PAYROLL_RECOVERY_MONTHLY`). Tests:
+  `packages/db/test/payroll-payouts-review.test.ts`.
+- `20261207100330_payroll_payouts_review_2` (4b after review round 2 of #82, PB-78): redefines
+  `payroll_advances_guard` only: an opening balance needs a person in the request
+  (`PAYROLL_OPENING_WHO` when `app_current_user_id()` is null), and takes
+  `pg_advisory_xact_lock_shared(hashtextextended('payroll-approve:' || tenant_id, 0))` (the lock
+  approvals take exclusive) before it reads whether a MONTHLY run is approved. No table, column or
+  backfill. Tests: `packages/db/test/payroll-payouts-review.test.ts`.
 
 ### The Hifz register (build program item 5, docs/hifz.md)
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   findOrCreateUser,
   withContext,
@@ -217,4 +218,127 @@ export async function approve(
     data: { status: 'APPROVED', approvedById: by, approvedAt: new Date() },
   });
   return numbers;
+}
+
+/** 4b: an advance (or a loan in instalments) numbered from the ADVANCE counter, as the API does. */
+export async function addAdvance(
+  tx: TenantTx,
+  s: PayrollInstitute,
+  employeeId: string,
+  amountPaisa: number,
+  opts: {
+    kind?: 'ADVANCE' | 'LOAN';
+    instalmentPaisa?: number;
+    opening?: boolean;
+    openingRecoveredPaisa?: number;
+    by?: string;
+    clientRequestId?: string;
+    /** Given out with its payout of the whole amount, as the API does (default; never an opening one). */
+    payout?: boolean;
+  } = {},
+): Promise<string> {
+  const number = await nextNumber(tx, 'ADVANCE', 2026);
+  const a = await tx.payrollAdvance.create({
+    data: {
+      tenantId: s.tenantId,
+      employeeId,
+      clientRequestId: opts.clientRequestId ?? randomUUID(),
+      kind: opts.kind ?? 'ADVANCE',
+      year: 2026,
+      number,
+      amountPaisa,
+      instalmentPaisa: opts.instalmentPaisa ?? amountPaisa,
+      firstPeriod: new Date(DEC),
+      givenOn: new Date('2026-11-20'),
+      opening: opts.opening ?? false,
+      openingRecoveredPaisa: opts.openingRecoveredPaisa ?? 0,
+      reason: 'চিকিৎসা',
+      createdById: opts.by ?? s.owner,
+    },
+  });
+  if (!opts.opening && opts.payout !== false) {
+    await addPayout(tx, s, employeeId, { advanceId: a.id }, amountPaisa);
+  }
+  return a.id;
+}
+
+/** 4b: a payout recorded (nothing is sent anywhere) to a payslip or an advance. */
+export async function addPayout(
+  tx: TenantTx,
+  s: PayrollInstitute,
+  employeeId: string,
+  target: { payslipId: string } | { advanceId: string },
+  amountPaisa: number,
+  opts: { method?: 'CASH' | 'BANK' | 'BKASH' | 'NAGAD' | 'CHEQUE'; reference?: string } = {},
+): Promise<string> {
+  const o = await tx.payrollPayout.create({
+    data: {
+      tenantId: s.tenantId,
+      employeeId,
+      ...target,
+      amountPaisa,
+      method: opts.method ?? 'CASH',
+      reference: opts.reference ?? null,
+      paidOn: new Date('2026-12-02'),
+      clientRequestId: randomUUID(),
+      recordedById: s.accountant,
+    },
+  });
+  return o.id;
+}
+
+/** 4b: a cash (or wallet) repayment of an advance. */
+export async function addRepayment(
+  tx: TenantTx,
+  s: PayrollInstitute,
+  employeeId: string,
+  advanceId: string,
+  amountPaisa: number,
+  opts: { method?: 'CASH' | 'BANK' | 'BKASH' | 'NAGAD'; reference?: string } = {},
+): Promise<string> {
+  const r = await tx.payrollAdvanceRepayment.create({
+    data: {
+      tenantId: s.tenantId,
+      employeeId,
+      advanceId,
+      amountPaisa,
+      method: opts.method ?? 'CASH',
+      reference: opts.reference ?? null,
+      paidOn: new Date('2026-12-03'),
+      clientRequestId: randomUUID(),
+      recordedById: s.accountant,
+    },
+  });
+  return r.id;
+}
+
+/** 4b: a recovery line on a draft payslip (the net goes down by it). */
+export async function addRecovery(
+  tx: TenantTx,
+  s: PayrollInstitute,
+  payslipId: string,
+  advanceId: string,
+  amountPaisa: number,
+): Promise<void> {
+  await tx.payrollPayslipLine.create({
+    data: {
+      tenantId: s.tenantId,
+      payslipId,
+      lineNo: 50,
+      kind: 'DEDUCTION',
+      source: 'ADVANCE_RECOVERY',
+      advanceId,
+      labelBn: 'অগ্রিম কর্তন',
+      amountPaisa,
+      wantedPaisa: amountPaisa,
+    },
+  });
+  const p = await tx.payrollPayslip.findUniqueOrThrow({ where: { id: payslipId } });
+  await tx.payrollPayslip.update({
+    where: { id: payslipId },
+    data: {
+      deductionsPaisa: p.deductionsPaisa + amountPaisa,
+      netPaisa: p.netPaisa - amountPaisa,
+    },
+  });
 }

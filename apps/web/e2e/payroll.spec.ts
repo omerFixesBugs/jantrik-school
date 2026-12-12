@@ -7,7 +7,8 @@ import { findLayoutProblems } from './layout-check';
 // ustad and the kitab teacher on payroll with structures from two months back, last month's run.
 // Then the owner, at 390 px in Bangla: checks the run, adds a line by hand with a reason,
 // approves it with the token the screen showed, and sees numbered payslips, the salary sheet and
-// a printable payslip (one with a deduction the pay did not cover).
+// a printable payslip (one with a deduction the pay did not cover); from 4b records a payout
+// (recorded only) and sees it paid.
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -32,9 +33,10 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
   test.describe.configure({ timeout: 120_000 });
   let page: Page;
   let runId: string;
+  let token: string;
 
   test.beforeAll(async ({ browser, baseURL }) => {
-    const token = await apiLogin(DEMO.madrasaOwner);
+    token = await apiLogin(DEMO.madrasaOwner);
     const setup = await api<{
       today: string;
       components: { id: string; systemKey: string | null; nameEn: string | null }[];
@@ -190,5 +192,60 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
     await expect(page.getByTestId('payslip-line-cut')).toContainText('কাটা যায়নি');
     await expect(page.getByTestId('payslip-shortfall')).toBeVisible();
     await expectClean(page, 'payslip 390');
+  });
+
+  // 4b: a payout recorded after the money was paid (Jantrik sends nothing anywhere).
+  test('a payout recorded: the payslip is paid; the advances and payouts pages', async () => {
+    // Every try pays through the screen (review round 1 of #82): a payout an earlier try (a
+    // retried worker) recorded is voided first, so E2E-2 always starts unpaid.
+    const before = await api<{ payouts: { id: string; employeeCode: string; status: string }[] }>(
+      token,
+      `/payroll/runs/${runId}/payments`,
+    );
+    for (const x of before.payouts) {
+      if (x.employeeCode === 'E2E-2' && x.status === 'ACTIVE') {
+        await api(token, `/payroll/payouts/${x.id}/void`, {
+          method: 'POST',
+          json: { reason: 'আগের চেষ্টার পরিশোধ' },
+        });
+      }
+    }
+    await page.goto(`/payroll/runs/${runId}`);
+    const row = page.getByTestId('payroll-pay-row-E2E-2');
+    await expect(row).toHaveAttribute('data-state', 'UNPAID');
+    await page.getByTestId('payroll-pay-E2E-2').click();
+    await expect(page.getByTestId('payroll-payout-dialog')).toBeVisible();
+    await expectClean(page, 'payout dialog 390');
+    await page.getByTestId('payroll-payout-confirm').click();
+    await expect(row).toHaveAttribute('data-state', 'PAID');
+    // E2E-1's deductions took the whole month (net 0): nothing to pay, counted as paid.
+    const first = page.getByTestId('payroll-pay-row-E2E-1');
+    await expect(first).toHaveAttribute('data-state', 'NOTHING_DUE');
+    await expect(first).toContainText('দেওয়ার কিছু নেই');
+    await expect(page.getByTestId('payroll-payments-totals')).toContainText('২ জনের ২ জন');
+    await expect(page.getByTestId('payroll-payout-list')).toContainText('E2E-2');
+    await expectClean(page, 'payments 390');
+    await page.goto('/payroll/payouts');
+    await expect(page.getByTestId('payroll-payouts')).toBeVisible();
+    await expectClean(page, 'payouts 390');
+    await page.goto('/payroll/advances');
+    await expect(page.getByTestId('payroll-advances')).toBeVisible();
+    await expectClean(page, 'advances 390');
+  });
+
+  test('my payslips: my advances that fail to load say so, with a retry (review round 2 of #82)', async () => {
+    const mine = '**/me/payslips/advances';
+    await page.route(mine, (route) =>
+      route.fulfill({ status: 500, json: { statusCode: 500, message: 'Internal server error' } }),
+    );
+    try {
+      await page.goto('/me/payslips');
+      const advances = page.getByTestId('my-advances');
+      await expect(advances.getByRole('alert')).toBeVisible();
+      await expect(advances.getByRole('button')).toBeVisible();
+      await expectClean(page, 'my advances load error 390');
+    } finally {
+      await page.unroute(mine);
+    }
   });
 });

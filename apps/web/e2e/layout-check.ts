@@ -28,6 +28,12 @@ export function layoutProblemsInPage(): LayoutProblem[] {
       if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0)
         return true;
       if (e.getAttribute('aria-hidden') === 'true') return true; // decoration (alphabet chart)
+      // The content of a closed <details> (all but its summary) is not shown. Chromium may still
+      // give its text boxes where it never paints them, over the rows that follow.
+      const parent = e.parentElement;
+      if (parent?.tagName === 'DETAILS' && !(parent as HTMLDetailsElement).open) {
+        if (e.tagName !== 'SUMMARY') return true;
+      }
       const r = e.getBoundingClientRect();
       if (r.width <= 1 && r.height <= 1) return true; // sr-only
       if (cs.clip === 'rect(0px, 0px, 0px, 0px)' || cs.clipPath === 'inset(50%)') return true;

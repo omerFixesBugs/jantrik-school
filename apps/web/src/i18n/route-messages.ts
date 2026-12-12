@@ -217,9 +217,11 @@ export const ROUTE_MESSAGES = {
   myPayslips: [
     'fees.common.period',
     'fees.counter.search',
+    'payroll.advances',
     'payroll.common',
     'payroll.errors',
     'payroll.my',
+    'payroll.payments.state',
     'payroll.payslip',
     'payroll.tabs',
   ],

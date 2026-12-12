@@ -120,12 +120,29 @@ One entry per item, added when the item is done.
   [database.md](../database.md) → Payroll, [exit.md](../exit.md),
   [demo-accounts.md](../demo-accounts.md); plans [plans/payroll.md](../plans/payroll.md) and
   [plans/payroll-build.md](../plans/payroll-build.md).
+- **Done (4b):** payouts recorded only (cash, bank, bKash, Nagad, cheque; Jantrik sends no money
+  anywhere): partial payouts, never more than the net (a deferred check in the database, locked
+  against two at once), TrxIDs checked and never on two live payouts, retries safe, pay many at
+  once, voids with a reason, a paid payslip never voided; the bank advice letter (A4) with a
+  generic CSV and the bKash/Nagad lists, marking an account changed after approval; the payout
+  list by day, method and recorder; advances and interest-free loans with their payout, recovered
+  from monthly pay by instalments capped by the net, repaid in cash, opening balances, settled by
+  themselves, voided only while nothing is recovered; each person's own advances on My payslips.
+  Review round 1 of #82: every advance retried safely by its request id, opening balances the
+  owner's after go-live, a repayment's TrxID once (across payouts, fees and donations), own pay
+  and recovery rules in the database, a net of 0 shown as nothing due, the bank advice's changed
+  accounts printed apart, the payout list's totals over the whole range, pay many with the
+  confirmed amounts. Docs as 4a, plus decisions PB-15 to PB-25 and PB-46 to PB-62.
+- **Not built in 4b:** the ACCOUNTANT recording an advance's payout (an advance is given with its
+  payout by the OWNER or an ADMIN); importing a CSV of TrxIDs or marking payouts paid from a
+  file; fees and donations asking payroll about a TrxID (payroll asks them). PB-48, PB-62.
 - **PRs:** [#81](https://github.com/omerFixesBugs/jantrik-school/pull/81) (4a, Tier C, draft,
-  stacked on #80).
-- **Waits for the owner:** decisions PB-1 to PB-14, PB-35 to PB-45 and PB-63 to PB-66
+  stacked on #80); 4b (Tier C, draft, stacked on #81).
+- **Waits for the owner:** decisions PB-1 to PB-25 and PB-35 to PB-66
   ([decisions-pending.md](../decisions-pending.md)),
   above all the usual components' amounts (PB-2), the institute's name as the payslip header
-  (PB-6) and the numbers' year (PB-8). A local reseed is needed to switch PAYROLL on in the demo
+  (PB-6), the numbers' year (PB-8), who voids payouts (PB-17) and a bank's own advice format
+  (PY-19, PB-18). A local reseed is needed to switch PAYROLL on in the demo
   madrasa. Not in item 4: deductions from attendance (PY-22) and PY4 (provident fund, tax
   certificates, bonus runs).
 

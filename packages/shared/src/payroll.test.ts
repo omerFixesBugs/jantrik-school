@@ -529,13 +529,14 @@ describe('numbers, masks and the preview string', () => {
     ).not.toBe(flagged);
   });
 
-  it('the usual components (PY-7): basic, house rent, medical, conveyance, arrears', () => {
+  it('the usual components (PY-7): basic, house rent, medical, conveyance, arrears; from 4b the advance recovery', () => {
     expect(DEFAULT_PAYROLL_COMPONENTS.map((c) => [c.nameBn, c.kind, c.systemKey])).toEqual([
       ['মূল বেতন', 'EARNING', 'BASIC'],
       ['বাড়ি ভাড়া', 'EARNING', null],
       ['চিকিৎসা ভাতা', 'EARNING', null],
       ['যাতায়াত ভাতা', 'EARNING', null],
       ['বকেয়া', 'EARNING', 'ARREARS'],
+      ['অগ্রিম কর্তন', 'DEDUCTION', 'ADVANCE_RECOVERY'],
     ]);
   });
 });

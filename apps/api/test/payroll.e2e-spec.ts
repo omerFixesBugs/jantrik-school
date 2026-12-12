@@ -84,7 +84,7 @@ describe('payroll', () => {
 
   it('the usual components once (PY-7)', async () => {
     expect((await owner.post('/payroll/components/defaults').expect(201)).body).toEqual({
-      created: 5,
+      created: 6,
     });
     expect((await admin.post('/payroll/components/defaults').expect(201)).body).toEqual({
       created: 0,

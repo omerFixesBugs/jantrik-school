@@ -401,6 +401,12 @@ ACCOUNTANT; "আমার বেতন স্লিপ" for a staff person when 
 
 ### Migration `20261207100300_payroll_payouts`
 
+(After review round 1 of #81, `20261207100310_payroll_review_lines` redefines the lines guard with
+this migration's recovery rule and 4a's review exemption for a leaver's draft payslip. After review
+round 1 of #82, `20261207100320_payroll_payouts_review` adds the advance's request id, the
+repayments' TrxID index, the wallet TrxID CHECKs, and redefines the advance check and the guards of
+advances, payouts, repayments and lines: decisions PB-46 to PB-62.)
+
 **`payroll_advances`**: `employee_id`; `kind` (`payroll_advance_kind`: ADVANCE, LOAN);
 `year`, `number` (`ADV-2026-0001`, the ADVANCE counter, `UNIQUE (tenant_id, year, number)`);
 `amount_paisa` (1 to ৳1 crore); `instalment_paisa` (1 to amount; an ADVANCE's instalment is its

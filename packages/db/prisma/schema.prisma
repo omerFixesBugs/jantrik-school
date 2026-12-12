@@ -914,6 +914,9 @@ model Tenant {
   payrollPayslips       PayrollPayslip[]
   payrollPayslipLines   PayrollPayslipLine[]
   payrollNumberCounters PayrollNumberCounter[]
+  payrollAdvances       PayrollAdvance[]
+  payrollPayouts        PayrollPayout[]
+  payrollRepayments     PayrollAdvanceRepayment[]
   // Build program item 5 (docs/hifz.md → The register).
   hifzLessonPrompts     HifzLessonPrompt[]
   hifzTilawatRecords    HifzTilawatRecord[]
@@ -6224,10 +6227,13 @@ model PayrollEmployee {
   createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  profile    StaffProfile       @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  tenant     Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  profile    StaffProfile              @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
   structures PayrollStructure[]
   payslips   PayrollPayslip[]
+  advances   PayrollAdvance[]
+  payouts    PayrollPayout[]
+  repayments PayrollAdvanceRepayment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -6347,6 +6353,7 @@ model PayrollPayslip {
   employee  PayrollEmployee      @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   structure PayrollStructure?    @relation(fields: [tenantId, structureId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   lines     PayrollPayslipLine[]
+  payouts   PayrollPayout[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, runId, employeeId])
@@ -6375,6 +6382,8 @@ model PayrollPayslipLine {
   reason        String?
   /// ARREARS: the month it pays.
   arrearsPeriod DateTime?            @map("arrears_period") @db.Date
+  /// ADVANCE_RECOVERY: the advance or loan it recovers (4b).
+  advanceId     String?              @map("advance_id") @db.Uuid
   createdById   String?              @map("created_by_id") @db.Uuid
   createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -6382,10 +6391,12 @@ model PayrollPayslipLine {
   tenant    Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   payslip   PayrollPayslip    @relation(fields: [tenantId, payslipId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   component PayrollComponent? @relation(fields: [tenantId, componentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  advance   PayrollAdvance?   @relation(fields: [tenantId, advanceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
   @@unique([tenantId, payslipId, lineNo])
   @@index([tenantId, componentId])
+  @@index([tenantId, advanceId])
   @@map("payroll_payslip_lines")
 }
 
@@ -6406,6 +6417,141 @@ model PayrollNumberCounter {
   @@unique([tenantId, id])
   @@unique([tenantId, series, year])
   @@map("payroll_number_counters")
+}
+
+// ─────────────────────────── Payroll 4b: payouts, advances and loans (docs/payroll.md) ───────────────────────────
+
+enum PayrollAdvanceKind {
+  ADVANCE
+  LOAN
+
+  @@map("payroll_advance_kind")
+}
+
+enum PayrollAdvanceStatus {
+  ACTIVE
+  SETTLED
+  VOID
+
+  @@map("payroll_advance_status")
+}
+
+enum PayrollRecordStatus {
+  ACTIVE
+  VOID
+
+  @@map("payroll_record_status")
+}
+
+/// An advance or an interest-free loan to an employee (PY-20), recovered by fixed instalments on
+/// monthly payslips and by cash repayments; numbered ADV-YYYY-NNNN (gap-free).
+model PayrollAdvance {
+  id                    String               @id @default(uuid(7)) @db.Uuid
+  tenantId              String               @map("tenant_id") @db.Uuid
+  employeeId            String               @map("employee_id") @db.Uuid
+  kind                  PayrollAdvanceKind
+  year                  Int
+  number                Int
+  amountPaisa           Int                  @map("amount_paisa")
+  instalmentPaisa       Int                  @map("instalment_paisa")
+  /// The first month a payslip recovers it (the 1st).
+  firstPeriod           DateTime             @map("first_period") @db.Date
+  givenOn               DateTime             @map("given_on") @db.Date
+  /// Given before Jantrik (an opening balance): no payout; what was recovered before.
+  opening               Boolean              @default(false)
+  openingRecoveredPaisa Int                  @default(0) @map("opening_recovered_paisa")
+  reason                String
+  /// The giving request's id: a retry, opening balance or not, returns the advance given.
+  clientRequestId       String               @map("client_request_id") @db.Uuid
+  status                PayrollAdvanceStatus @default(ACTIVE)
+  settledAt             DateTime?            @map("settled_at") @db.Timestamptz(3)
+  voidedAt              DateTime?            @map("voided_at") @db.Timestamptz(3)
+  voidedById            String?              @map("voided_by_id") @db.Uuid
+  voidReason            String?              @map("void_reason")
+  createdById           String               @map("created_by_id") @db.Uuid
+  createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  employee   PayrollEmployee           @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  lines      PayrollPayslipLine[]
+  payouts    PayrollPayout[]
+  repayments PayrollAdvanceRepayment[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
+  @@unique([tenantId, year, number])
+  @@index([tenantId, employeeId])
+  @@map("payroll_advances")
+}
+
+/// Money paid out (recorded only: nothing is sent anywhere), to a payslip or for an advance.
+model PayrollPayout {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  employeeId      String              @map("employee_id") @db.Uuid
+  payslipId       String?             @map("payslip_id") @db.Uuid
+  advanceId       String?             @map("advance_id") @db.Uuid
+  amountPaisa     Int                 @map("amount_paisa")
+  method          PayrollPayoutMethod
+  /// TrxID, bank reference or cheque number (ASCII, upper case).
+  reference       String?
+  paidOn          DateTime            @map("paid_on") @db.Date
+  accountMasked   String?             @map("account_masked")
+  clientRequestId String              @map("client_request_id") @db.Uuid
+  batchId         String?             @map("batch_id") @db.Uuid
+  recordedById    String              @map("recorded_by_id") @db.Uuid
+  status          PayrollRecordStatus @default(ACTIVE)
+  voidedAt        DateTime?           @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?             @map("voided_by_id") @db.Uuid
+  voidReason      String?             @map("void_reason")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  employee PayrollEmployee @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  payslip  PayrollPayslip? @relation(fields: [tenantId, payslipId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  advance  PayrollAdvance? @relation(fields: [tenantId, advanceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
+  @@unique([tenantId, method, reference], map: "payroll_payouts_trxid", where: raw("((status = 'ACTIVE'::payroll_record_status) AND (method = ANY (ARRAY['BKASH'::payroll_payout_method, 'NAGAD'::payroll_payout_method])))"))
+  @@index([tenantId, payslipId])
+  @@index([tenantId, advanceId])
+  @@index([tenantId, employeeId])
+  @@index([tenantId, paidOn])
+  @@map("payroll_payouts")
+}
+
+/// Money an employee paid back on an advance or loan (cash, bank, bKash, Nagad).
+model PayrollAdvanceRepayment {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  advanceId       String              @map("advance_id") @db.Uuid
+  employeeId      String              @map("employee_id") @db.Uuid
+  amountPaisa     Int                 @map("amount_paisa")
+  method          PayrollPayoutMethod
+  reference       String?
+  paidOn          DateTime            @map("paid_on") @db.Date
+  clientRequestId String              @map("client_request_id") @db.Uuid
+  recordedById    String              @map("recorded_by_id") @db.Uuid
+  status          PayrollRecordStatus @default(ACTIVE)
+  voidedAt        DateTime?           @map("voided_at") @db.Timestamptz(3)
+  voidedById      String?             @map("voided_by_id") @db.Uuid
+  voidReason      String?             @map("void_reason")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  advance  PayrollAdvance  @relation(fields: [tenantId, advanceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  employee PayrollEmployee @relation(fields: [tenantId, employeeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientRequestId])
+  @@unique([tenantId, method, reference], map: "payroll_advance_repayments_trxid", where: raw("((status = 'ACTIVE'::payroll_record_status) AND (method = ANY (ARRAY['BKASH'::payroll_payout_method, 'NAGAD'::payroll_payout_method])))"))
+  @@index([tenantId, advanceId])
+  @@index([tenantId, employeeId])
+  @@map("payroll_advance_repayments")
 }
 
 // ───────────────────── Board registration (build program item 7) ─────────────────────

@@ -119,6 +119,9 @@ describe('schema safety net', () => {
         'payroll_payslips',
         'payroll_payslip_lines',
         'payroll_number_counters',
+        'payroll_advances',
+        'payroll_payouts',
+        'payroll_advance_repayments',
         'accounts_postings',
         'accounts_posting_maps',
         // Build program item 5 (docs/plans/hifz-register.md).
