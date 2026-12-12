@@ -113,7 +113,7 @@ export class StudentsService {
     const tx = this.db.tx;
     const scope = await this.access.scope();
     const year = await tx.academicYear.findFirst({
-      where: { isCurrent: true },
+      where: query.academicYearId ? { id: query.academicYearId } : { isCurrent: true },
       select: { id: true },
     });
     const yearId = year?.id ?? NIL_UUID;

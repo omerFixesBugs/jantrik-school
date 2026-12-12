@@ -351,6 +351,24 @@ changes it.
   digits), `board.gpa` (`৫.০০` / `5.00`), `board.result` ("জিপিএ ৫.০০" / "GPA 5.00", else the result
   in words), `testimonial.conduct`, `testimonial.remarks`. The audit adds the exam and its year.
 - **Validity:** VALID until revoked, or until the student is deactivated.
+- **A whole batch (workload item 3, 13 Dec 2026):** `POST /documents/testimonials/batch`
+  (OWNER/ADMIN) takes a template, the shared conduct and remarks, and up to 100 rows (each a
+  student and their full board details). One transaction:
+  - It locks the students in id order (`FOR NO KEY UPDATE`, as one testimonial does).
+  - It leaves out anyone already holding a live testimonial for that exam and year, listed in
+    `alreadyIssued` with the serial.
+  - It leaves out a deactivated student or one of another institute, listed in `skipped`.
+  - It issues the rest with consecutive serials, one audit row each (`batch: true`).
+  - It answers with the papers to print, in the order asked.
+
+  A student appears once; one bad row is a 400 for the whole batch.
+
+  **The page** (`/documents/testimonials/batch`, from the Documents page): pick a year and a
+  section (last year's class ten for the SSC passers). The student list's `academicYearId`
+  filter makes the class, section and roll speak of that year. Type the exam once. The grid
+  takes a paste from the board's spreadsheet: several cells pasted into one cell fill down and
+  across (roll, registration, GPA, result). Untick who needs none, issue, then print every paper
+  with one button.
 
 ### The presets stay drafts (P8-P)
 

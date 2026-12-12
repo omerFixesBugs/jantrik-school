@@ -145,3 +145,28 @@ export type TestimonialReissueInput = z.output<typeof testimonialReissueSchema>;
 
 /** GET /documents/tc/check?studentId */
 export const tcCheckQuerySchema = z.strictObject({ studentId: z.uuid() });
+
+/** At most this many students in one batch of testimonials. */
+export const TESTIMONIAL_BATCH_MAX = 100;
+
+/**
+ * POST /documents/testimonials/batch (workload item 3): one testimonial each for many students
+ * (all the SSC passers), the conduct and remarks shared, each row's own board details (roll,
+ * registration number, GPA; the exam, board, session and year are usually alike). A student
+ * appears once.
+ */
+export const testimonialBatchSchema = z
+  .strictObject({
+    templateId: z.uuid(),
+    conduct: text(120),
+    remarks: optionalText(500),
+    rows: z
+      .array(z.strictObject({ studentId: z.uuid(), board: boardDetailsSchema }))
+      .min(1)
+      .max(TESTIMONIAL_BATCH_MAX),
+  })
+  .refine((b) => new Set(b.rows.map((r) => r.studentId)).size === b.rows.length, {
+    message: 'Each student once',
+    path: ['rows'],
+  });
+export type TestimonialBatchInput = z.output<typeof testimonialBatchSchema>;

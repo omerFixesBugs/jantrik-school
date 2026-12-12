@@ -405,3 +405,6 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Workload 3, testimonials for a batch:** a section's testimonials in one go, with the results
+  pasted from the board's spreadsheet and one print for all
+  ([documents.md](../documents.md#testimonials-sprint-1-p9b)).

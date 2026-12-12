@@ -77,6 +77,31 @@
       "remarks": "Remarks (optional)",
       "issue": "Issue the testimonial",
       "reissue": "Issue the corrected testimonial"
+    },
+    "batch": {
+      "title": "Testimonials for a batch",
+      "hint": "For everyone in a section, such as all the SSC passers. The exam's details once; each student's roll, registration and result in the list below.",
+      "whoTitle": "For whom",
+      "whoHint": "For the SSC passers, pick last year's class ten section.",
+      "year": "Academic year",
+      "section": "Class and section",
+      "sectionPick": "Pick a section",
+      "examHint": "The same for everyone: exam, board, session, year, conduct.",
+      "gridTitle": "Each student's roll and result",
+      "gridHint": "Copy several cells from the board's spreadsheet and paste into the first cell: they fill down and across. Untick anyone who needs no testimonial.",
+      "classRoll": "Class roll",
+      "none": "Nobody is in this section that year.",
+      "tooMany": "At most {max} at a time: the first {max} are shown.",
+      "problems": "{n, plural, one {{count} student lacks} other {{count} students lack}} a roll, registration or result",
+      "issue": "{n, plural, one {Issue {count} testimonial} other {Issue {count} testimonials}}",
+      "resultTitle": "Issued",
+      "issuedCount": "{n, plural, one {{count} testimonial issued} other {{count} testimonials issued}}. Print them all below.",
+      "alreadyTitle": "Already holding a testimonial for this exam (not issued again):",
+      "skippedTitle": "Not issued:",
+      "why": {
+        "DEACTIVATED": "deactivated",
+        "NOT_FOUND": "not found"
+      }
     }
   }
 }
