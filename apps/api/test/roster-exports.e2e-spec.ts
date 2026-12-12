@@ -86,12 +86,18 @@ describe('roster exports', () => {
   });
 
   it('the stipend list carries the guardian’s mobile and the year’s attendance column', async () => {
-    const res = await download(s.tokens.admin, 'stipend', { sectionId: s.sectionId }).expect(200);
+    const res = await download(s.tokens.admin, 'stipend', {
+      classLevelId: s.class6,
+      sectionId: s.sectionId,
+    }).expect(200);
     const rows = await sheet(res.body as Buffer, 'Students');
     expect(rows[0]).toEqual(ROSTER_COLUMNS.stipend.map((f) => ROSTER_HEADERS[f]));
     expect(rows).toHaveLength(1 + 3);
     const phone = ROSTER_COLUMNS.stipend.indexOf('guardianPhone');
     for (const r of rows.slice(1)) expect(r[phone]).toMatch(/^01\d{9}$/);
+    // A year's attendance per student: one class at a time.
+    const whole = await download(s.tokens.admin, 'stipend').expect(400);
+    expect(whole.body.toString()).toContain('CLASS_REQUIRED');
   });
 
   it('BANBEIS: counts per class by gender and religion, with a total row', async () => {
@@ -109,9 +115,9 @@ describe('roster exports', () => {
   });
 
   it('OWNER and ADMIN only; an unknown list or another institute’s year is 404', async () => {
-    await download(s.tokens.teacher, 'stipend').expect(403);
-    await download(s.tokens.accountant, 'stipend').expect(403);
-    await download(s.tokens.guardian, 'stipend').expect(403);
+    await download(s.tokens.teacher, 'board-registration').expect(403);
+    await download(s.tokens.accountant, 'board-registration').expect(403);
+    await download(s.tokens.guardian, 'banbeis').expect(403);
     await download(s.tokens.owner, 'admit-list').expect(404);
     const otherYear = await withTenant(h.prisma, other.tenantId, (tx) =>
       tx.academicYear.findFirstOrThrow({ where: { isCurrent: true }, select: { id: true } }),
@@ -125,5 +131,25 @@ describe('roster exports', () => {
       200,
     );
     expect(await sheet(empty.body as Buffer, 'Students')).toHaveLength(1);
+  });
+
+  it('a student who left is on no list, nor in the counts', async () => {
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.student.update({
+        where: { id: s.students[2]!.id },
+        data: { status: 'DROPPED_OUT', leftOn: new Date('2000-01-01') },
+      }),
+    );
+    const res = await download(s.tokens.owner, 'board-registration', {
+      classLevelId: s.class6,
+    }).expect(200);
+    const rows = await sheet(res.body as Buffer, 'Students');
+    const code = ROSTER_COLUMNS['board-registration'].indexOf('studentCode');
+    expect(rows.slice(1).map((r) => r[code])).toEqual([s.students[0]!.code, s.students[1]!.code]);
+    const counts = await sheet(
+      (await download(s.tokens.owner, 'banbeis').expect(200)).body as Buffer,
+      'Counts',
+    );
+    expect(Number(counts[counts.length - 1]![2])).toBe(3);
   });
 });

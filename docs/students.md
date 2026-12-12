@@ -8,7 +8,8 @@ This page holds what belongs to the student list itself.
 
 **সরকারি তালিকা** on the student list opens `/students/exports` (OWNER and ADMIN; gated by CORE,
 like the list). Pick a year (the current one by default), and for the student lists a class and
-section (none: everyone). Each list downloads as an `.xlsx` from
+section (none: everyone; the stipend list takes one class at a time, 400 `CLASS_REQUIRED`
+otherwise, since it reads a year's attendance per student). Each list downloads as an `.xlsx` from
 `GET /roster-exports/:kind?academicYearId&classLevelId&sectionId` (`Cache-Control: no-store`):
 
 | Kind                 | One row per                 | Columns (draft)                                                                                                                                                        |
@@ -20,8 +21,13 @@ section (none: everyone). Each list downloads as an `.xlsx` from
 - **Only what Jantrik already holds.** No new fields and no new tables: names, parents, birth
   details and addresses from the student; the group from the enrolment's study group; the mobile
   from the primary guardian (local `01…` form). Values are as the forms are filled in: dates
-  DD/MM/YYYY, gender and religion in English, IDs in ASCII digits, all cells as text so Excel
-  keeps leading zeros.
+  DD/MM/YYYY, gender and religion in English, IDs in ASCII digits, every cell but the attendance
+  % as text so Excel keeps leading zeros. A guardian a list did not name (the generated
+  "…-এর অভিভাবক") leaves the name blank.
+- **Who is listed:** the year's enrolments of students still on the register on the year's last
+  day so far (today, or its end once over): a student who dropped out or transferred is on no
+  list and in no count; a past year keeps its graduates (they left on its last day). Order: class,
+  section, roll. BANBEIS counts each class by its id, with the year's active sections of it.
 - **Attendance** is the year's so far (its start to today, or to its end once it is over),
   through the attendance module's own service, and only when the institute has ATTENDANCE on;
   otherwise the column is empty. That is why the lists are their own module

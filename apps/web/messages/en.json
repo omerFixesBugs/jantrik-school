@@ -1862,6 +1862,7 @@
         "title": "BANBEIS counts",
         "text": "Sections and students per class, by gender and by religion."
       }
-    }
+    },
+    "oneClass": "One {classLevel} at a time (and a {section} if you like): pick the {classLevel} first."
   }
 }

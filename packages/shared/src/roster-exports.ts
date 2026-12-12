@@ -1,4 +1,4 @@
-import { z } from 'zod';
+// No zod here: the web imports these; the query schema is in roster-exports-schema.ts.
 
 // Ready Excel lists for the government's forms (workload item 4, 13 Dec 2026): the education
 // board's registration data (SSC/HSC), the stipend (upobritti) list and the BANBEIS survey's
@@ -9,15 +9,6 @@ import { z } from 'zod';
 
 export const ROSTER_EXPORT_KINDS = ['board-registration', 'stipend', 'banbeis'] as const;
 export type RosterExportKind = (typeof ROSTER_EXPORT_KINDS)[number];
-
-/** GET /roster-exports/:kind: a class (and section) of a year, or the whole institute. */
-export const rosterExportQuerySchema = z.strictObject({
-  /** The year whose enrolment is listed; the current year when not given. */
-  academicYearId: z.uuid().optional(),
-  classLevelId: z.uuid().optional(),
-  sectionId: z.uuid().optional(),
-});
-export type RosterExportQuery = z.output<typeof rosterExportQuerySchema>;
 
 /** The fields one student's row may carry, in the order a list may use them. */
 export const ROSTER_FIELDS = [

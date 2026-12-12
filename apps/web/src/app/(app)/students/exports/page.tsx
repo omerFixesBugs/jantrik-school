@@ -25,9 +25,11 @@ import { displayName } from '@/lib/names';
 // registration data, the stipend list and the BANBEIS counts. OWNER and ADMIN. Every layout is a
 // draft until checked against a real sample; the page and each file say so.
 
-const LISTS: { kind: RosterExportKind; scope: 'class' | 'institute' }[] = [
+/** class: the chosen class and section (none: everyone); needsClass: one class at a time. */
+const LISTS: { kind: RosterExportKind; scope: 'class' | 'needsClass' | 'institute' }[] = [
   { kind: 'board-registration', scope: 'class' },
-  { kind: 'stipend', scope: 'class' },
+  // A year's attendance per student: the API takes one class at a time (CLASS_REQUIRED).
+  { kind: 'stipend', scope: 'needsClass' },
   { kind: 'banbeis', scope: 'institute' },
 ];
 
@@ -78,17 +80,26 @@ function RosterExports() {
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((s) => ({ value: s.id, label: s.name }));
 
-  const download = async (kind: RosterExportKind, scope: 'class' | 'institute') => {
+  const download = async (kind: RosterExportKind, scope: (typeof LISTS)[number]['scope']) => {
     const query = new URLSearchParams({ academicYearId: yearId });
-    if (scope === 'class' && classLevelId) query.set('classLevelId', classLevelId);
-    if (scope === 'class' && sectionId) query.set('sectionId', sectionId);
+    const byClass = scope !== 'institute';
+    if (byClass && classLevelId) query.set('classLevelId', classLevelId);
+    if (byClass && sectionId) query.set('sectionId', sectionId);
+    const yearName = years.data?.find((y) => y.id === yearId)?.name ?? '';
+    const className = byClass
+      ? classOptions.find((c) => c.value === classLevelId)?.label
+      : undefined;
+    const fileName = [kind, yearName, className]
+      .filter(Boolean)
+      .join('-')
+      .replace(/[\\/:*?"<>|\s]+/g, '-');
     setBusy(kind);
     try {
       const blob = await client.download(`/roster-exports/${kind}?${query}`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${kind}.xlsx`;
+      a.download = `${fileName}.xlsx`;
       document.body.append(a);
       a.click();
       a.remove();
@@ -143,7 +154,7 @@ function RosterExports() {
               setClassLevelId(v);
               setSectionId('');
             }}
-            options={[{ value: '', label: t('allClasses', { classLevel }) }, ...classOptions]}
+            options={classOptions}
           />
           <SelectField
             id="roster-section"
@@ -151,7 +162,7 @@ function RosterExports() {
             value={sectionId}
             placeholder={t('allSections', { section })}
             onChange={setSectionId}
-            options={[{ value: '', label: t('allSections', { section }) }, ...sectionOptions]}
+            options={sectionOptions}
             disabled={!classLevelId}
           />
         </div>
@@ -170,12 +181,14 @@ function RosterExports() {
             <p className="text-muted-foreground text-xs">
               {scope === 'institute'
                 ? t('wholeInstitute', { classLevel })
-                : t('chosenClass', { classLevel, section })}
+                : scope === 'needsClass'
+                  ? t('oneClass', { classLevel, section })
+                  : t('chosenClass', { classLevel, section })}
             </p>
             <Button
               variant="outline"
               onClick={() => void download(kind, scope)}
-              disabled={!yearId || busy !== null}
+              disabled={!yearId || busy !== null || (scope === 'needsClass' && !classLevelId)}
               data-testid={`roster-download-${kind}`}
               className="self-start"
             >

@@ -30,10 +30,12 @@ test('the owner downloads the board registration list and the BANBEIS counts', a
   await expect(page).toHaveURL(/\/students\/exports$/);
   await expect(page.getByTestId('roster-draft')).toBeVisible();
 
-  // A class narrows the student lists; its first section narrows them further.
+  // The stipend list takes one class at a time; a class narrows the board's list too.
+  await expect(page.getByTestId('roster-download-stipend')).toBeDisabled();
   const classes = page.locator('#roster-class option');
   await expect(classes.nth(1)).toBeAttached();
   await page.locator('#roster-class').selectOption({ index: 1 });
+  await expect(page.getByTestId('roster-download-stipend')).toBeEnabled();
   await expect(page.locator('#roster-section')).toBeEnabled();
   await expectClean(page, 'exports bn 1366');
   await page.screenshot({ path: test.info().outputPath('roster-exports-bn-1366.png') });
@@ -41,13 +43,13 @@ test('the owner downloads the board registration list and the BANBEIS counts', a
   const board = page.waitForEvent('download');
   await page.getByTestId('roster-download-board-registration').click();
   const boardFile = await board;
-  expect(boardFile.suggestedFilename()).toBe('board-registration.xlsx');
+  expect(boardFile.suggestedFilename()).toMatch(/^board-registration-.+\.xlsx$/);
   expect(await isXlsx(await boardFile.path())).toBe(true);
 
   const banbeis = page.waitForEvent('download');
   await page.getByTestId('roster-download-banbeis').click();
   const banbeisFile = await banbeis;
-  expect(banbeisFile.suggestedFilename()).toBe('banbeis.xlsx');
+  expect(banbeisFile.suggestedFilename()).toMatch(/^banbeis-.+\.xlsx$/);
   expect(await isXlsx(await banbeisFile.path())).toBe(true);
 
   // On a phone the three lists stack.

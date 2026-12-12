@@ -15,6 +15,7 @@ import {
   ROSTER_HEADERS,
   ROSTER_README_LINES,
   dateFromDb,
+  isGeneratedGuardianName,
   rosterExportQuerySchema,
   todayIn,
   type IsoDate,
@@ -26,6 +27,7 @@ import type { Response } from 'express';
 import writeXlsxFile from 'write-excel-file/node';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { AttendanceStatsService } from '../attendance/attendance-stats.service.js';
+import { onRegisterOn } from '../attendance/on-register.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { RequireModule, Roles } from '../common/decorators.js';
@@ -43,7 +45,10 @@ import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 class RosterExportQueryDto extends zodDto(rosterExportQuerySchema) {}
 
 /** One student's row: every field a list may use, as the forms are filled in. */
-type RosterRow = Record<RosterField, string | number | null>;
+type RosterRow = Record<RosterField, string | number | null> & {
+  /** For the counts: a class is one by its id (two may share an English name). */
+  classLevelId: string;
+};
 
 const GENDER_EN = { MALE: 'Male', FEMALE: 'Female', OTHER: 'Other' } as const;
 const RELIGION_EN = {
@@ -84,19 +89,40 @@ export class RosterExportsService {
     return year;
   }
 
-  /** The year's enrolled students of the class (and section), by class, section and roll. */
+  /** The year's last day so far: today, or its end once it is over (its start when ahead). */
+  private async lastDay(year: { startDate: Date; endDate: Date }): Promise<IsoDate> {
+    const tenant = await this.db.tx.tenant.findFirstOrThrow({
+      where: { id: this.context.requireTenantId() },
+      select: { timezone: true },
+    });
+    const today = todayIn(tenant.timezone, this.clock.now());
+    const end = dateFromDb(year.endDate);
+    return today < end ? today : end;
+  }
+
+  /**
+   * The year's students of the class (and section) still on its register on its last day so far
+   * (a student who left — dropped out, transferred — is not; a past year keeps its graduates,
+   * who left on its last day), by class, section and roll.
+   */
   async rows(kind: RosterExportKind, query: RosterExportQuery): Promise<RosterRow[]> {
     const tx = this.db.tx;
     const year = await this.year(query);
+    // The stipend list reads a whole year's attendance per student: one class at a time.
+    if (kind === 'stipend' && !query.classLevelId) {
+      throw apiError(400, 'CLASS_REQUIRED', 'Pick a class for the stipend list');
+    }
+    const lastDay = await this.lastDay(year);
     const enrolments = await tx.enrolment.findMany({
       where: {
         academicYearId: year.id,
         ...(query.classLevelId ? { classLevelId: query.classLevelId } : {}),
         ...(query.sectionId ? { sectionId: query.sectionId } : {}),
-        student: { deletedAt: null },
+        student: onRegisterOn(lastDay),
       },
       select: {
         roll: true,
+        classLevelId: true,
         classLevel: { select: { nameEn: true, sortOrder: true } },
         section: { select: { name: true, sortOrder: true } },
         studyGroup: { select: { nameEn: true } },
@@ -129,6 +155,7 @@ export class RosterExportsService {
       (a, b) =>
         a.classLevel.sortOrder - b.classLevel.sortOrder ||
         (a.section?.sortOrder ?? 0) - (b.section?.sortOrder ?? 0) ||
+        (a.section?.name ?? '').localeCompare(b.section?.name ?? '') ||
         (a.roll ?? Number.MAX_SAFE_INTEGER) - (b.roll ?? Number.MAX_SAFE_INTEGER) ||
         a.student.studentCode.localeCompare(b.student.studentCode),
     );
@@ -137,13 +164,15 @@ export class RosterExportsService {
       kind === 'stipend'
         ? await this.attendanceOf(
             enrolments.map((e) => e.student.id),
-            year,
+            dateFromDb(year.startDate),
+            lastDay,
           )
         : null;
     return enrolments.map((e) => {
       const s = e.student;
       const g = s.guardians[0]?.guardian;
       return {
+        classLevelId: e.classLevelId,
         studentCode: s.studentCode,
         className: e.classLevel.nameEn,
         section: e.section?.name ?? null,
@@ -159,7 +188,8 @@ export class RosterExportsService {
         gender: s.gender ? GENDER_EN[s.gender] : null,
         religion: s.religion ? RELIGION_EN[s.religion] : null,
         birthRegistrationNo: s.birthRegistrationNo,
-        guardianName: g ? (g.nameBn ?? g.nameEn) : null,
+        // "<student>-এর অভিভাবক" (a list that named no guardian) is no name for a form.
+        guardianName: g && !isGeneratedGuardianName(g) ? (g.nameBn ?? g.nameEn) : null,
         guardianPhone: localPhone(g?.phone),
         attendancePercent: percent?.get(s.id) ?? null,
         presentAddress: s.presentAddress,
@@ -174,20 +204,12 @@ export class RosterExportsService {
    */
   private async attendanceOf(
     studentIds: string[],
-    year: { startDate: Date; endDate: Date },
+    from: IsoDate,
+    to: IsoDate,
   ): Promise<Map<string, number | null> | null> {
-    const tenantId = this.context.requireTenantId();
-    const modules = await this.access.getEnabledModules(tenantId);
+    const modules = await this.access.getEnabledModules(this.context.requireTenantId());
     if (!modules.includes('ATTENDANCE')) return null;
-    const tenant = await this.db.tx.tenant.findFirstOrThrow({
-      where: { id: tenantId },
-      select: { timezone: true },
-    });
-    const today = todayIn(tenant.timezone, this.clock.now());
-    const from = dateFromDb(year.startDate);
-    const end = dateFromDb(year.endDate);
-    const to: IsoDate = today < end ? today : end;
-    if (to < from) return null;
+    if (to < from || studentIds.length === 0) return null;
     const stats = await this.attendance.percentByStudent(studentIds, from, to);
     return new Map([...stats].map(([id, s]) => [id, s.percent]));
   }
@@ -201,7 +223,12 @@ export class RosterExportsService {
     let data;
     let widths: number[];
     if (kind === 'banbeis') {
-      data = [header(BANBEIS_HEADERS), ...banbeisCounts(rows)];
+      const year = await this.year(query);
+      const sections = await this.db.tx.section.findMany({
+        where: { academicYearId: year.id, isActive: true },
+        select: { classLevelId: true },
+      });
+      data = [header(BANBEIS_HEADERS), ...banbeisCounts(rows, sections)];
       widths = BANBEIS_HEADERS.map((h) => Math.max(10, Math.min(24, h.length)));
     } else {
       const fields = ROSTER_COLUMNS[kind];
@@ -232,9 +259,18 @@ export class RosterExportsService {
   }
 }
 
-/** The BANBEIS counts: one row per class, in class order, with a total row last. */
-export function banbeisCounts(rows: RosterRow[]): (string | number)[][] {
-  const byClass = new Map<string, { sections: Set<string>; n: number[] }>();
+/**
+ * The BANBEIS counts: one row per class with students, in class order, with a total row last. The
+ * sections are the year's active sections of that class (an empty one still counts).
+ */
+export function banbeisCounts(
+  rows: RosterRow[],
+  sections: { classLevelId: string }[],
+): (string | number)[][] {
+  const sectionsOf = new Map<string, number>();
+  for (const s of sections)
+    sectionsOf.set(s.classLevelId, (sectionsOf.get(s.classLevelId) ?? 0) + 1);
+  const byClass = new Map<string, { name: string; n: number[] }>();
   const zero = () => Array.from({ length: 11 }, () => 0);
   const bump = (n: number[], r: RosterRow) => {
     n[0]! += 1;
@@ -246,22 +282,15 @@ export function banbeisCounts(rows: RosterRow[]): (string | number)[][] {
     n[rel >= 0 ? 5 + rel : 10]! += 1;
   };
   const total = zero();
-  const allSections = new Set<string>();
   for (const r of rows) {
-    const key = String(r.className);
-    const entry = byClass.get(key) ?? { sections: new Set<string>(), n: zero() };
-    if (r.section) {
-      entry.sections.add(String(r.section));
-      allSections.add(`${key}:${r.section}`);
-    }
+    const entry = byClass.get(r.classLevelId) ?? { name: String(r.className), n: zero() };
     bump(entry.n, r);
     bump(total, r);
-    byClass.set(key, entry);
+    byClass.set(r.classLevelId, entry);
   }
-  return [
-    ...[...byClass].map(([name, e]) => [name, e.sections.size, ...e.n]),
-    ['Total / মোট', allSections.size, ...total],
-  ];
+  const counted = [...byClass].map(([id, e]) => [e.name, sectionsOf.get(id) ?? 0, ...e.n]);
+  const allSections = [...byClass.keys()].reduce((sum, id) => sum + (sectionsOf.get(id) ?? 0), 0);
+  return [...counted, ['Total / মোট', allSections, ...total]];
 }
 
 @Controller('roster-exports')
