@@ -397,3 +397,11 @@ One entry per item, added when the item is done.
 - **Leave allowances per institute (checked, nothing to build):** each institute's leave types are its own (a tenant table); the owner or an admin changes a type's yearly allowance, adds or retires types on the leave area's "types" tab (`/leave/types`), covered by the staff leave API tests. The usual three (casual 10, sick 14, unpaid without limit) are confirmed as defaults.
 - **Devices for sales:** [devices-supported.md](../devices-supported.md), a plain list (ZKTeco with ADMS / push 2.x, e.g. MB360; what is not supported; what to ask before promising a model).
 - **Dashboard size budget:** first-load JavaScript 311.3 → 287.7 KB (gzip; limit 313 → 303 KB), with each role's own parts and what may be empty loaded on their own (next/dynamic), the first screens unchanged.
+
+## Second program (from 13 Dec 2026): self-serve, flexible assessment, workload
+
+One line per item. Order: self-serve step 1 (the demo server), the flexible assessment plan (waits
+for the owner), then the workload items.
+
+- **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
+  ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
