@@ -87,6 +87,8 @@ export * from './exports.js';
 export * from './exports-schema.js';
 export * from './exits.js';
 export * from './exits-schema.js';
+export * from './payroll.js';
+export * from './payroll-api.js';
 export * from './board-registration.js';
 export * from './board-registration-schema.js';
 export * from './routine.js';

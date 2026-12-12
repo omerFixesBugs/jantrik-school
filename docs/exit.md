@@ -211,6 +211,13 @@ default chart's `system_key` and 3b's `source_key` are reviewed identifiers, not
 which voucher) and `accounts_posting_maps` (where each method's, fee head's and donation fund's
 money goes).
 
+**Classified with build program item 4a** (7 Dec 2026, payroll): `INSTITUTE`: `payroll_settings`,
+`payroll_components` (`system_key` a reviewed identifier), `payroll_employees` (payout account
+numbers are the institute's own records: exported in full, as the staff profiles' phones),
+`payroll_structures` (without `created_xact`), `payroll_structure_lines`, `payroll_runs`,
+`payroll_payslips` and `payroll_payslip_lines`; `WORKING`: `payroll_number_counters` (without
+`issued_xact`).
+
 **Classified with build program item 5** (7 Dec 2026, the Hifz register): `INSTITUTE`:
 `hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and
 `hifz_settings`.
@@ -523,6 +530,10 @@ owner's rule: **nothing is removed before its period ends.**
   Build program item 3 (the books) added `voucher`, `account`, `account_group`, `account_fund`
   and `accounts_settings`, all `MONEY_MARKS` (7 years: books of account, AC-14), and in 3b
   `accounts_posting_map` (where the fees' and donations' money goes), `MONEY_MARKS` too.
+  Build program item 4a (payroll) added `payroll_settings`, `payroll_component`,
+  `payroll_employee` (account numbers masked to their last 4 in the rows), `payroll_structure`,
+  `payroll_run`, `payroll_payslip` and `payroll_payslip_line`, all `MONEY_MARKS` (7 years: pay
+  records).
   Build program item 5 added `hifz_settings` (the guardian view, setup) as not yet listed
   (HR-11); its `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly
   shabina) are `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).

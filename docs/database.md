@@ -1605,6 +1605,91 @@ an earlier version must be recreated.
   identifier); audit entity `accounts_posting_map`: `MONEY_MARKS`.
 - Tests: `packages/db/test/accounts-posting-rls.test.ts`; `schema-safety.test.ts` lists both.
 
+### Payroll (build program item 4a, docs/payroll.md)
+
+Four migrations (band `20261207100000`–`…109999`), stacked on #80 (3b). Nine new tenant
+tables; no policy or grant on an existing table changes.
+
+- `20261207100000_module_key_payroll`: `module_key` + `PAYROLL`, alone. No backfill; never
+  invoiced (`UNPRICED_MODULES`).
+- `20261207100100_payroll`: enums `payroll_component_kind` (EARNING, DEDUCTION, EMPLOYER),
+  `payroll_calc` (FIXED, PERCENT_OF_BASIC), `payroll_payout_method` (CASH, BANK, BKASH, NAGAD,
+  CHEQUE), `payroll_employee_status`, `payroll_run_kind` (MONTHLY, BONUS, SUPPLEMENTARY; BONUS is
+  PY4's), `payroll_run_status` (DRAFT, APPROVED, CANCELLED), `payroll_payslip_status` (DRAFT,
+  EXCLUDED, ISSUED, VOID), `payroll_line_source` (STRUCTURE, MANUAL, ARREARS, ADVANCE_RECOVERY)
+  and:
+  - **`payroll_settings`** (one per institute): `admins_approve`, `rounding` (TAKA, PAISA),
+    `payslip_note`. Grants `SELECT, INSERT, UPDATE` (its columns).
+  - **`payroll_components`**: names (Bangla unique), kind, calc, default amount or basis points,
+    `system_key` (BASIC, ARREARS; 4b's ADVANCE_RECOVERY), `taxable`, `sort_order`, `is_active`.
+    CHECKs: a calc's default only; BASIC a fixed earning, ARREARS an earning. No DELETE.
+  - **`payroll_employees`** (one per staff profile on payroll): composite FK → `staff_profiles
+(tenant_id, user_id)`, `employee_code` (`^[A-Z0-9][A-Z0-9-]{0,19}$`, unique), designation,
+    `joined_on`, `left_on` (with `status` LEFT), `tin` (12 digits), the payout (`payout_method`
+    and only its fields: bank, branch, account, 9-digit routing; a `+8801…` wallet),
+    `account_changed_at`/`_by_id`. `UPDATE` on everything but the keys, the user and the creator.
+    Trigger `payroll_employees_own_pay` (PY-5).
+  - **`payroll_structures`** (a version from `effective_from`, the 1st of a month) and
+    **`payroll_structure_lines`** (a component, an amount or basis points, exactly one):
+    `SELECT, INSERT` only; lines only in the version's own transaction (`created_xact`,
+    `PAYROLL_STRUCTURE_FROZEN`), the basic an amount (`PAYROLL_BASIC_AMOUNT`); own pay checked.
+  - **`payroll_runs`**: kind, `period` (the 1st), title, status, computed, approved and cancelled
+    stamps (CHECKed shapes). One live MONTHLY run a month: the partial unique
+    `payroll_runs_one_monthly`. `payroll_runs_guard`: only a DRAFT changes, only to APPROVED or
+    CANCELLED (`PAYROLL_RUN_FINAL`), approval by an OWNER or (with the setting) an ADMIN
+    (`PAYROLL_APPROVER`) never holding their own payslip (`OWN_PAY`); deferred
+    `payroll_runs_approved_check`: an approved run has no draft payslip left
+    (`PAYROLL_RUN_NOT_ISSUED`).
+  - **`payroll_payslips`** (one a run and employee): the totals (`net = gross - deductions`,
+    none below 0), the shortfall, days paid of days in the month, the snapshots (code, names,
+    designation, payout method, the account masked), `year`/`number` (only on ISSUED or VOID;
+    unique a year), exclusion reason (only when EXCLUDED), issue and void stamps.
+    `payroll_payslips_guard`: inserted or deleted only in a DRAFT run (the run read `FOR SHARE`);
+    an ISSUED payslip takes a number below its counter's next value, moved in the same
+    transaction (`PAYROLL_NUMBER_NOT_FROM_COUNTER`); an ISSUED or VOID one never changes
+    (`PAYROLL_PAYSLIP_FROZEN`) except ISSUED → VOID, which touches only the void's columns.
+  - **`payroll_payslip_lines`**: kind, source, component, labels, `amount_paisa` (what counts)
+    and `wanted_paisa` (before the net-at-zero cut), basis points, `reason` (only and always on
+    MANUAL, with its author), `arrears_period` (only on ARREARS, an earning); an
+    ADVANCE_RECOVERY line is a deduction (4b adds its advance).
+    Frozen with the payslip; own pay checked on a MANUAL insert and delete; from
+    `20261207100250` only `amount_paisa` moves, in place, on a draft (the net-at-zero cut).
+  - **`payroll_number_counters`** (series PAYSLIP, 4b's ADVANCE; a year): `next_value` (step
+    trigger: starts at 2, +1, stamps `issued_xact`); deferred `payroll_number_counters_used`: the
+    PAYSLIP numbers of the year are exactly 1 … next − 1, none skipped.
+  - `payroll_own_pay_check(user)`: raises `OWN_PAY` when the request's user (P1-J8) is that user
+    and not an ACTIVE OWNER of the institute. Invoker functions, pinned `search_path`, `REVOKE ALL
+FROM PUBLIC`.
+- `20261207100200_platform_module_payroll`: `platform_set_module` redefined (as
+  `jantrik_platform`) with PAYROLL added to the list (ATTENDANCE, FEES, EXAMS, HIFZ, DONATIONS,
+  BOARDING, LESSON_EVAL, ACCOUNTS, PAYROLL). Any other open branch that redefines it must be
+  stacked on this one.
+- `20261207100250_payroll_review` (review round 1 of #81; no table, column or backfill):
+  `payroll_settings_guard` (only an ACTIVE OWNER changes `admins_approve`, `PAYROLL_OWNER_ONLY`);
+  `payroll_runs_guard` again (the approver named is the person approving, an ACTIVE OWNER or,
+  with the setting, an ACTIVE ADMIN: `PAYROLL_APPROVER`); `payroll_runs_approved_check` again (a
+  CANCELLED run holds no ISSUED or VOID payslip, `PAYROLL_PAYSLIP_UNAPPROVED`); deferred
+  `payroll_payslips_issued_check` (an ISSUED payslip's run is APPROVED; the employee row locked
+  `FOR NO KEY UPDATE`, then one ISSUED payslip with a structure a person and month,
+  `PAYROLL_PAID_TWICE`, and one ARREARS line on an ISSUED payslip a person and arrears month,
+  `PAYROLL_ARREARS_TWICE`); `payroll_payslips_own_pay` (leaving out or putting back for a
+  person's reason); `GRANT UPDATE (amount_paisa, updated_at)` on lines with
+  `payroll_payslip_lines_amount` (nothing else moves, `PAYROLL_LINE_FIXED`; a draft only) and the
+  deferred `payroll_payslip_lines_cut` (below what was wanted only at net 0, `PAYROLL_LINE_CUT`);
+  `payroll_payslip_lines_guard` again (a draft payslip of a person not employed in its month goes
+  with its manual lines, whoever computes). 4a's `payroll_number_counters_used` knows PAYSLIP
+  numbers only (4b's `20261207100300` redefines it for ADVANCE).
+- `20261207100260_payroll_review_arrears` (review round 2 of #81, PB-63; no table, column or
+  backfill): `payroll_payslips_issued_check` again, with one rule more, `PAYROLL_ARREARS_PAID`: a
+  month's pay from a structure is never issued while that month's arrears stand issued on another
+  payslip of the person (a month voided and paid again would pay them twice).
+- Exit: all nine INSTITUTE but the counter (WORKING); audit entities `payroll_settings`,
+  `payroll_component`, `payroll_employee`, `payroll_structure`, `payroll_run`,
+  `payroll_payslip`, `payroll_payslip_line`: `MONEY_MARKS`.
+- Tests: `packages/db/test/payroll-rls.test.ts` and `payroll-guards-rls.test.ts` (as
+  `jantrik_app`); `schema-safety.test.ts`,
+  `provision.test.ts`, `platform-billing.test.ts` and `platform-institutes.test.ts` know PAYROLL.
+
 ### The Hifz register (build program item 5, docs/hifz.md)
 
 One migration, `20261207300000_hifz_register` (band `20261207300000`–`…309999`). Four new tenant

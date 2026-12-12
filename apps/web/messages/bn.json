@@ -118,6 +118,8 @@
     "leave": "ছুটি",
     "donations": "দান ও তহবিল",
     "accounts": "হিসাবের খাতা",
+    "payroll": "বেতন",
+    "myPayslips": "আমার বেতন স্লিপ",
     "boarding": "বোর্ডিং ও খাবার"
   },
   "dashboard": {
@@ -1329,7 +1331,8 @@
       "DONATIONS": "দান ও তহবিল",
       "BOARDING": "বোর্ডিং ও খাবার",
       "LESSON_EVAL": "পাঠ মূল্যায়ন",
-      "ACCOUNTS": "হিসাব (অ্যাকাউন্টস)"
+      "ACCOUNTS": "হিসাব (অ্যাকাউন্টস)",
+      "PAYROLL": "বেতন"
     },
     "alwaysOn": "সবসময় চালু",
     "ownerTitle": "প্রতিষ্ঠান প্রধান",

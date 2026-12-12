@@ -59,6 +59,9 @@ const LESSON_EVAL_AREAS = ['lesson-eval'] as const;
 /** The books (build program item 3) likewise: messages/accounts/<area>.<locale>.json, into `accounts`. */
 const ACCOUNTS_AREAS = ['accounts'] as const;
 
+/** Payroll (build program item 4) likewise: messages/payroll/<area>.<locale>.json, into `payroll`. */
+const PAYROLL_AREAS = ['payroll'] as const;
+
 /**
  * The class routine (build program item 9) likewise: messages/routine/<area>.<locale>.json, into
  * `routine`.
@@ -145,6 +148,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/accounts/${area}.${locale}.json`)).default,
     ),
   );
+  const payroll = await Promise.all(
+    PAYROLL_AREAS.map(
+      async (area) => (await import(`../../messages/payroll/${area}.${locale}.json`)).default,
+    ),
+  );
   const routine = await Promise.all(
     ROUTINE_AREAS.map(
       async (area) => (await import(`../../messages/routine/${area}.${locale}.json`)).default,
@@ -171,6 +179,7 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     boarding: Object.assign({}, ...boarding),
     lessonEval: Object.assign({}, ...lessonEval),
     accounts: Object.assign({}, ...accounts),
+    payroll: Object.assign({}, ...payroll),
     routine: Object.assign({}, ...routine),
     staffLeave: Object.assign({}, ...staffLeave),
   };

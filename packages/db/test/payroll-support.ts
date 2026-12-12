@@ -1,0 +1,220 @@
+import {
+  findOrCreateUser,
+  withContext,
+  withTenant,
+  type PrismaClient,
+  type TenantTx,
+} from '../src/index.js';
+import { createTenant, randomPhone } from './helpers.js';
+
+/**
+ * Payroll test support (build program item 4, docs/payroll.md): rows written as the API writes
+ * them, so the tests exercise the database's own rules (grants, CHECKs, triggers, the commit-time
+ * checks) without the service in front of them. Months are fixed: the database never knows "today".
+ */
+export const NOV = '2026-11-01';
+export const DEC = '2026-12-01';
+
+export interface PayrollInstitute {
+  tenantId: string;
+  /** User ids by role. */
+  owner: string;
+  admin: string;
+  accountant: string;
+  teacher: string;
+  basic: string;
+  houseRent: string;
+}
+
+async function member(
+  tx: TenantTx,
+  tenantId: string,
+  role: 'OWNER' | 'ADMIN' | 'ACCOUNTANT' | 'TEACHER',
+  name: string,
+) {
+  const phone = randomPhone();
+  const userId = await findOrCreateUser(tx, phone, name);
+  await tx.membership.create({ data: { tenantId, userId, role } });
+  await tx.staffProfile.create({ data: { tenantId, userId, name, phone } });
+  return userId;
+}
+
+/** An institute with PAYROLL on, a person of each staff role (each with a profile), basic and house rent. */
+export async function payrollInstitute(app: PrismaClient): Promise<PayrollInstitute> {
+  const tenantId = (await createTenant(app, { modules: ['PAYROLL'] })).id;
+  return withTenant(app, tenantId, async (tx) => {
+    const owner = await member(tx, tenantId, 'OWNER', 'Owner');
+    const admin = await member(tx, tenantId, 'ADMIN', 'Admin');
+    const accountant = await member(tx, tenantId, 'ACCOUNTANT', 'Accountant');
+    const teacher = await member(tx, tenantId, 'TEACHER', 'Teacher');
+    const basic = await tx.payrollComponent.create({
+      data: { tenantId, nameBn: 'মূল বেতন', kind: 'EARNING', calc: 'FIXED', systemKey: 'BASIC' },
+    });
+    const houseRent = await tx.payrollComponent.create({
+      data: {
+        tenantId,
+        nameBn: 'বাড়ি ভাড়া',
+        kind: 'EARNING',
+        calc: 'PERCENT_OF_BASIC',
+        defaultBasisPoints: 5000,
+      },
+    });
+    return {
+      tenantId,
+      owner,
+      admin,
+      accountant,
+      teacher,
+      basic: basic.id,
+      houseRent: houseRent.id,
+    };
+  });
+}
+
+/** A transaction as a signed-in person of the institute (the own-pay triggers read this person). */
+export const asUser = <T>(
+  app: PrismaClient,
+  tenantId: string,
+  userId: string,
+  fn: (tx: TenantTx) => Promise<T>,
+): Promise<T> => withContext(app, { tenantId, userId }, fn);
+
+let codes = 0;
+
+export async function addEmployee(tx: TenantTx, s: PayrollInstitute, userId: string, by = s.owner) {
+  codes += 1;
+  const e = await tx.payrollEmployee.create({
+    data: {
+      tenantId: s.tenantId,
+      userId,
+      employeeCode: `E-${codes}`,
+      designationBn: 'শিক্ষক',
+      joinedOn: new Date('2026-01-01'),
+      createdById: by,
+    },
+  });
+  return e.id;
+}
+
+/** A structure version: basic and, optionally, house rent as a percent. */
+export async function addStructure(
+  tx: TenantTx,
+  s: PayrollInstitute,
+  employeeId: string,
+  basicPaisa: number,
+  from = NOV,
+  by = s.owner,
+): Promise<string> {
+  const st = await tx.payrollStructure.create({
+    data: {
+      tenantId: s.tenantId,
+      employeeId,
+      effectiveFrom: new Date(from),
+      createdById: by,
+    },
+  });
+  await tx.payrollStructureLine.create({
+    data: {
+      tenantId: s.tenantId,
+      structureId: st.id,
+      componentId: s.basic,
+      amountPaisa: basicPaisa,
+    },
+  });
+  return st.id;
+}
+
+export async function addRun(
+  tx: TenantTx,
+  s: PayrollInstitute,
+  period = NOV,
+  kind: 'MONTHLY' | 'SUPPLEMENTARY' = 'MONTHLY',
+) {
+  const r = await tx.payrollRun.create({
+    data: { tenantId: s.tenantId, kind, period: new Date(period), createdById: s.accountant },
+  });
+  return r.id;
+}
+
+/** A draft payslip of `grossPaisa` (one basic line) for an employee in a run. */
+export async function addPayslip(
+  tx: TenantTx,
+  s: PayrollInstitute,
+  runId: string,
+  employeeId: string,
+  grossPaisa: number,
+  period = NOV,
+): Promise<string> {
+  const p = await tx.payrollPayslip.create({
+    data: {
+      tenantId: s.tenantId,
+      runId,
+      employeeId,
+      period: new Date(period),
+      grossPaisa,
+      netPaisa: grossPaisa,
+      daysInMonth: 30,
+      daysPaid: 30,
+      employeeCode: 'E',
+      name: 'Teacher',
+      designationBn: 'শিক্ষক',
+      payoutMethod: 'CASH',
+    },
+  });
+  await tx.payrollPayslipLine.create({
+    data: {
+      tenantId: s.tenantId,
+      payslipId: p.id,
+      lineNo: 1,
+      kind: 'EARNING',
+      source: 'STRUCTURE',
+      componentId: s.basic,
+      labelBn: 'মূল বেতন',
+      amountPaisa: grossPaisa,
+      wantedPaisa: grossPaisa,
+    },
+  });
+  return p.id;
+}
+
+/** The API's counter upsert: rolls back with the payslip (no gaps). */
+export async function nextNumber(
+  tx: TenantTx,
+  series: 'PAYSLIP' | 'ADVANCE',
+  year: number,
+): Promise<number> {
+  const [row] = await tx.$queryRaw<{ seq: number }[]>`
+    INSERT INTO payroll_number_counters (id, tenant_id, series, year, next_value, updated_at)
+    VALUES (gen_random_uuid(), (SELECT app_current_tenant_id()), ${series}, ${year}, 2, now())
+    ON CONFLICT (tenant_id, series, year)
+      DO UPDATE SET next_value = payroll_number_counters.next_value + 1, updated_at = now()
+    RETURNING next_value - 1 AS seq`;
+  return row!.seq;
+}
+
+/** Approve a run as the API does: number every DRAFT payslip, then the run. */
+export async function approve(
+  tx: TenantTx,
+  runId: string,
+  by: string,
+  year = 2026,
+): Promise<number[]> {
+  const slips = await tx.payrollPayslip.findMany({
+    where: { runId, status: 'DRAFT' },
+    orderBy: { id: 'asc' },
+  });
+  const numbers: number[] = [];
+  for (const p of slips) {
+    const n = await nextNumber(tx, 'PAYSLIP', year);
+    numbers.push(n);
+    await tx.payrollPayslip.update({
+      where: { id: p.id },
+      data: { status: 'ISSUED', year, number: n, issuedAt: new Date() },
+    });
+  }
+  await tx.payrollRun.update({
+    where: { id: runId },
+    data: { status: 'APPROVED', approvedById: by, approvedAt: new Date() },
+  });
+  return numbers;
+}

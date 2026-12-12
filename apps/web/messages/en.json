@@ -118,6 +118,8 @@
     "leave": "Leave",
     "donations": "Donations",
     "accounts": "Books of account",
+    "payroll": "Payroll",
+    "myPayslips": "My payslips",
     "boarding": "Boarding and food"
   },
   "dashboard": {
@@ -1329,7 +1331,8 @@
       "DONATIONS": "Donations",
       "BOARDING": "Boarding and food",
       "LESSON_EVAL": "Lesson evaluation",
-      "ACCOUNTS": "Accounts"
+      "ACCOUNTS": "Accounts",
+      "PAYROLL": "Payroll"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",

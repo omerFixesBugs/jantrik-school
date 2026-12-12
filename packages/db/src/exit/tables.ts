@@ -350,6 +350,27 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     },
   },
   voucher_lines: institute,
+  // ── Build program item 4 (payroll, docs/payroll.md) ──
+  // Salaries are the institute's own records: settings, components, who is on payroll and their
+  // payout accounts, structures, runs, payslips and their lines. Exported, and deleted at exit.
+  payroll_settings: institute,
+  payroll_components: {
+    class: 'INSTITUTE',
+    reviewed: {
+      system_key: 'which component the pay engine knows (e.g. BASIC): a fixed name, no secret',
+    },
+  },
+  payroll_employees: institute,
+  payroll_structures: {
+    class: 'INSTITUTE',
+    exclude: {
+      created_xact: 'the database transaction that wrote the version (an internal guard, xid8)',
+    },
+  },
+  payroll_structure_lines: institute,
+  payroll_runs: institute,
+  payroll_payslips: institute,
+  payroll_payslip_lines: institute,
   // 3b: what became of each fees or donations money event in the books, and where the money goes.
   accounts_postings: {
     class: 'INSTITUTE',
@@ -444,6 +465,13 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   document_serial_counters: working,
   // The next voucher number per type and year (build program item 3): a counter.
   voucher_counters: {
+    class: 'WORKING',
+    exclude: {
+      issued_xact: 'the database transaction that last moved the counter (an internal guard, xid8)',
+    },
+  },
+  // The next payslip and advance number per year (build program item 4): a counter.
+  payroll_number_counters: {
     class: 'WORKING',
     exclude: {
       issued_xact: 'the database transaction that last moved the counter (an internal guard, xid8)',

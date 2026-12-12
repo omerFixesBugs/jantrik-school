@@ -177,7 +177,9 @@ export async function createTenant(
   h: Pick<Harness, 'prisma'> & Partial<Pick<Harness, 'clock'>>,
   opts: {
     status?: TenantStatus;
-    modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'HIFZ' | 'DONATIONS' | 'BOARDING' | 'ACCOUNTS')[];
+    modules?: (
+      'ATTENDANCE' | 'FEES' | 'EXAMS' | 'HIFZ' | 'DONATIONS' | 'BOARDING' | 'ACCOUNTS' | 'PAYROLL'
+    )[];
     /** An `institute_types.key` (template data); NCTB_SCHOOL_BN by default. */
     instituteTypeKey?: string;
   } = {},
