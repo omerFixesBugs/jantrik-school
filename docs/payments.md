@@ -318,7 +318,8 @@ more.
   amount is a 409 `DUES_CHANGED`.
 - The fee module reads nothing of the payments tables: the payments module registers
   `FeeOnlineHooks` at start (the pending dues, the guardian's `online`, the receipt's online part,
-  the void, the nightly re-queue and the dashboard's count, P7b).
+  the void, the nightly re-queue and the dashboard's count, P7b; and the validated and store
+  amounts the books' posting reads for the gateway's charge, `chargesOf`, build program item 3b).
 
 ## Reconciliation (P7b)
 

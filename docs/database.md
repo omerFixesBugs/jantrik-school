@@ -1541,7 +1541,9 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
     locks are taken on it, so its place does not matter. A fund or account the write lowers is
     written (`updated_at = updated_at`, so a REPEATABLE READ writer fails to serialize instead of
     reading an old balance); the others are read `FOR SHARE`. The API takes
-    the fund and account locks before the counter, so the trigger's locks are already held.
+    the fund and account locks before the counter, so the trigger's locks are already held; two
+    vouchers written together (3b's posting: a payment and its gateway charge) take every lock of
+    both before the first counter, then each one's counter and row in type order (AC-40).
   - `account_fund_money(uuid)`: a fund's money (cash and bank lines of live vouchers), the one
     definition the API and the trigger share; `account_fund_low(uuid, date)` and
     `account_book_low(uuid, date)`: the lowest running balance (and its day) of a fund's money or a
@@ -1556,6 +1558,52 @@ updated_by_id, updated_at)`. The start moves only while no voucher is live
   `account_group`, `account_fund`, `accounts_settings`: `MONEY_MARKS` (7 years).
 - Tests: `packages/db/test/accounts-rls.test.ts`, `accounts-rules.test.ts`; `schema-safety.test.ts`
   lists the seven tables.
+
+### Posting from fees and donations (build program item 3b, docs/accounts.md → Posting)
+
+One migration, `20261206220300_accounts_posting`. Two new tenant tables; the books' own
+`accounts_settings_guard` is replaced (`CREATE OR REPLACE`); no fees or donations table, policy or
+grant changes. (Before review round 1 it also replaced `vouchers_check`; the reversal rule is 3a's
+now, AC-31.) Edited in place in review round 2 of #80 (the held reasons): a database that applied
+an earlier version must be recreated.
+
+- Enums `posting_status` (POSTED, SKIPPED, HELD) and `posting_map_kind` (FEE_HEAD, FEE_FINES,
+  METHOD, DONATION_FUND).
+- **`accounts_postings`**: one row per money event, `source_key` unique per institute (CHECK
+  `<source>:<uuid>`, e.g. `fee-payment:…`, `donation-transfer-void:…`), `event_day`,
+  `amount_paisa` (> 0), `status`, `voucher_id` (unique; set exactly when POSTED), `reason` (NULL
+  when POSTED; VOIDED or BEFORE_START when SKIPPED; LOCKED, FUND_BALANCE_LOW, BOOK_LOW (a cash or
+  bank account below zero, 3a's AC-27), RESTRICTED (money out of a restricted fund), MAPPING or
+  ERROR when HELD; a held row's `updated_at` is stamped at every failed try, and held ones are
+  tried again least recently tried first, AC-39). Grants `SELECT, INSERT`,
+  `UPDATE (status, voucher_id, reason, updated_at)`. Trigger
+  `accounts_postings_guard`: a POSTED or SKIPPED row never changes (`POSTING_FINAL`); the source,
+  day and amount never change (`POSTING_FIXED`); the voucher carries the row's own `source_key`
+  (`POSTING_VOUCHER`).
+- **`accounts_posting_maps`**: `kind`, `fee_head_id` / `donation_fund_id` / `method` (by kind;
+  CHECK `accounts_posting_maps_shape`, the method one of the eight payment methods or `GATEWAY`, an
+  online fee payment's), `account_id`,
+  `fund_id`, `payout_account_id` (DONATION_FUND only). Partial unique indexes: one map per fee
+  head, method and donation fund, one fines map, and a books fund linked to at most one donation
+  fund. Grants `SELECT, INSERT`, `UPDATE (account_id, fund_id, payout_account_id, updated_at)`.
+  Trigger `accounts_posting_maps_guard`: a map's source never changes, nor a donation fund's
+  books fund (`POSTING_MAP_FIXED`).
+- `accounts_settings.posting_cursor` (`timestamptz`, NULL until the first run; `UPDATE
+(posting_cursor)` granted): events written before it have their rows; it stays at least 5 minutes
+  behind the database's clock, and a run that stops early moves it up to the first event it left
+  (the sources are read a page at a time by time, stream and row id; review round 2 of #80).
+  `accounts_settings_guard` clears it when the books' start moves.
+- The default chart (`accounts-chart.ts`, code data) gains 5205 payment gateway charges (an
+  expense; 24 accounts). Books started before have none: the charge goes to other expenses.
+- Vouchers keyed `fee-payment-charge:<payment id>` (an online payment's gateway charge) and
+  `fee-payment-charge-void:<payment id>` have no posting row of their own: they are written and
+  reversed in their payment's posting transaction, together with it (every fund and account lock
+  of both before either's counter, then each one's counter and row in type order: the lock order
+  of 3a's AC-32, as AC-40 extends it). The gateway's amounts are read through the payments module
+  (`FeeOnlineHooks.chargesOf`), not from `payment_intents` by the fees reader.
+- RLS forced on both (`tenant_isolation`); exit: both INSTITUTE (`source_key` a reviewed
+  identifier); audit entity `accounts_posting_map`: `MONEY_MARKS`.
+- Tests: `packages/db/test/accounts-posting-rls.test.ts`; `schema-safety.test.ts` lists both.
 
 ### The Hifz register (build program item 5, docs/hifz.md)
 

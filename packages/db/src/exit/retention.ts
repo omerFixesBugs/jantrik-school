@@ -79,6 +79,7 @@ export const AUDIT_ENTITIES = {
   account_group: 'MONEY_MARKS',
   accounts_settings: 'MONEY_MARKS',
   voucher: 'MONEY_MARKS',
+  accounts_posting_map: 'MONEY_MARKS',
   // ── Money: boarding and meal charges (a seat or a meal plan's membership makes the dues) ──
   boarding_allotment: 'MONEY_MARKS',
   meal_plan_member: 'MONEY_MARKS',

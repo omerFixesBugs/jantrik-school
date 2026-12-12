@@ -35,7 +35,7 @@ export interface DonationsSchool {
 
 export async function donationsSchool(
   h: Harness,
-  opts: { modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'DONATIONS')[] } = {},
+  opts: { modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'DONATIONS' | 'ACCOUNTS')[] } = {},
 ): Promise<DonationsSchool> {
   const tenantId = (await createTenant(h, { modules: opts.modules ?? ['DONATIONS'] })).id;
   const studentIds = await withTenant(h.prisma, tenantId, async (tx) => {

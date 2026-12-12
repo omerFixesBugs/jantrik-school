@@ -206,7 +206,10 @@ and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact
 **Classified with build program item 3** (6 Dec 2026, the books): `INSTITUTE`:
 `accounts_settings`, `account_groups`, `accounts`, `account_funds`, `vouchers` (without
 `created_xact`) and `voucher_lines`; `WORKING`: `voucher_counters` (without `issued_xact`). The
-default chart's `system_key` and 3b's `source_key` are reviewed identifiers, not secrets.
+default chart's `system_key` and 3b's `source_key` are reviewed identifiers, not secrets. Item 3b
+(posting from fees and donations): `INSTITUTE`: `accounts_postings` (which money event became
+which voucher) and `accounts_posting_maps` (where each method's, fee head's and donation fund's
+money goes).
 
 **Classified with build program item 5** (7 Dec 2026, the Hifz register): `INSTITUTE`:
 `hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and
@@ -414,8 +417,9 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   the log retention of X3).
   Every worker goes through it, so the SMS, imports, fees (dues, reminders), exams, devices
   (punches, cutoffs, retention), notices, payments (confirm, reconcile), promotions and admission
-  queues all skip the institute; the per-minute device tick skips it without a log line. At the
-  move the institute's waiting and delayed jobs in those eleven queues (`DROPPED_QUEUES` in
+  queues all skip the institute, and so does the books' posting (build program item 3b); the
+  per-minute device tick skips it without a log line. At the move the institute's waiting and
+  delayed jobs in those twelve queues (`DROPPED_QUEUES` in
   `apps/api/src/exits/exit-queues.ts`; `exit-queues.spec.ts` fails on a queue in neither list)
   are removed; one a worker already took is refused. Payment steps and broadcasts listed in Redis
   stay listed: their re-queued jobs are refused; if the exit is cancelled, steps listed less than
@@ -517,7 +521,8 @@ owner's rule: **nothing is removed before its period ends.**
   Build program item 2 added `subject_book` (a subject's books, setup) the same way (DL-10); its
   `lesson_evaluation` (the daily lesson marks) is `MONEY_MARKS`, 7 years like every mark.
   Build program item 3 (the books) added `voucher`, `account`, `account_group`, `account_fund`
-  and `accounts_settings`, all `MONEY_MARKS` (7 years: books of account, AC-14).
+  and `accounts_settings`, all `MONEY_MARKS` (7 years: books of account, AC-14), and in 3b
+  `accounts_posting_map` (where the fees' and donations' money goes), `MONEY_MARKS` too.
   Build program item 5 added `hifz_settings` (the guardian view, setup) as not yet listed
   (HR-11); its `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly
   shabina) are `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).

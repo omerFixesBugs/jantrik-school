@@ -109,6 +109,8 @@ describe('schema safety net', () => {
         'voucher_counters',
         'vouchers',
         'voucher_lines',
+        'accounts_postings',
+        'accounts_posting_maps',
         // Build program item 5 (docs/plans/hifz-register.md).
         'hifz_lesson_prompts',
         'hifz_tilawat_records',

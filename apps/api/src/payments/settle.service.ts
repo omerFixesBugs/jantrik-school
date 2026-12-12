@@ -10,7 +10,7 @@ import { AuditService } from '../audit/audit.module.js';
 import { Clock } from '../common/clock.js';
 import { FeeCollectionService } from '../fees/collection/fee-collection.service.js';
 import { lockPaymentIntent, lockStudentFees, lockTenantFees } from '../fees/fee-locks.js';
-import type { GatewayVoid } from '../fees/fee-online-hooks.js';
+import type { GatewayAmounts, GatewayVoid } from '../fees/fee-online-hooks.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { PaymentEventsService } from './payment-events.service.js';
@@ -366,6 +366,24 @@ export class SettleService {
       oldValues: { status: 'PAID', paymentId: payment.paymentId },
       newValues: { status: 'NEEDS_REVIEW', reasons },
     });
+  }
+
+  /**
+   * The validated and store amounts of these intents (FeeOnlineHooks.chargesOf: the books' gateway
+   * charge, build program item 3b). Read only, in the caller's transaction.
+   */
+  async chargesOf(intentIds: readonly string[]): Promise<Map<string, GatewayAmounts>> {
+    if (!intentIds.length) return new Map();
+    const rows = await this.db.tx.paymentIntent.findMany({
+      where: { id: { in: [...intentIds] } },
+      select: { id: true, validatedAmountPaisa: true, storeAmountPaisa: true },
+    });
+    return new Map(
+      rows.map((r) => [
+        r.id,
+        { validatedPaisa: r.validatedAmountPaisa, storePaisa: r.storeAmountPaisa },
+      ]),
+    );
   }
 
   /** The receipt's online part (FeeOnlineHooks.receiptOnline). */

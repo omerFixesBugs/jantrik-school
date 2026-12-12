@@ -266,6 +266,15 @@ export const DEFAULT_ACCOUNTS: readonly DefaultAccount[] = [
     group: 'RUNNING',
   },
   {
+    // 3b: SSLCommerz's charge on an online fee payment (the validated amount less the store amount).
+    systemKey: 'GATEWAY_CHARGES',
+    code: '5205',
+    nameBn: 'পেমেন্ট গেটওয়ে চার্জ',
+    nameEn: 'Payment gateway charges',
+    kind: 'EXPENSE',
+    group: 'RUNNING',
+  },
+  {
     systemKey: 'EVENT_EXPENSE',
     code: '5301',
     nameBn: 'মাহফিল ও অনুষ্ঠান ব্যয়',

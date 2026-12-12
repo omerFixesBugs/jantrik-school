@@ -78,8 +78,12 @@ export async function enableAccount(
   return store;
 }
 
-export async function onlineSchool(h: Harness, fake: FakeSslcommerz): Promise<OnlineSchool> {
-  const s = await feesSchool(h);
+export async function onlineSchool(
+  h: Harness,
+  fake: FakeSslcommerz,
+  opts: Parameters<typeof feesSchool>[1] = {},
+): Promise<OnlineSchool> {
+  const s = await feesSchool(h, opts);
   const admin = api(h, s.tokens.admin);
   const tuition = (
     await admin

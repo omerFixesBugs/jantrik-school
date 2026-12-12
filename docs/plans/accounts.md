@@ -196,6 +196,27 @@ Without touching the fees and donations write paths (CLAUDE.md rule 4):
   (lock date moved, money moved in), the waiting count, mappings, roles; the fees and donations
   e2e suites unchanged and green.
 
+**As built (departures from this plan):** the read interface is one `list({ since, fromDay,
+timezone, ids? })` per module (events written or voided since a cursor, or those sources' events
+for the held ones) instead of `count` / `list` / `get`; the void keys are `<source>-void:<id>`
+(`fee-payment-void:…`); SKIPPED is BEFORE_START or VOIDED (an event voided before it was posted:
+neither it nor its void enters the books; a transfer inside one books fund cannot happen, the
+link being one to one); HELD adds ERROR; "waiting" is the events since the cursor without a row,
+the held ones counted apart; a donation fund links at its first posting to an open books fund of
+the same name and restriction (or a new one). Review round 1 (AC-33…AC-38): voids of money from
+before the start are listed by their own day and posted; held ones are tried apart after the new
+ones; the nightly run sweeps a week behind the cursor; the run before a report is a guard before
+its transaction; online payments map by channel with the gateway's charge as an expense; HELD
+adds CASH_LOW. Review round 2 (AC-39…AC-41): the read interface became `page({ since, fromDay,
+timezone, after, limit })` (by time, stream and row id) and `list({ ids, timezone })`; the
+charge comes through `FeeOnlineHooks.chargesOf`; an event's two vouchers are written together
+(`writeVouchers`); held events are tried again only nightly, on "Post now" (a guard before its
+transaction, as no one) and after a hand-made change; CASH_LOW became BOOK_LOW and RESTRICTED was
+added; the waiting count stops at 1 000. Its verification: held ones are tried least recently
+tried first (a failed try stamps the row), two vouchers of one type written together are each
+numbered in turn, and the RESTRICTED text no longer promises a fix (a way for the owner to dismiss
+such an event is open). Docs: [accounts.md](../accounts.md) → Posting, AC-18…AC-26, AC-33…AC-41.
+
 ## Not in this item
 
 Balance sheet, fixed assets and depreciation, year closing, loans and shop credit (the matrix's

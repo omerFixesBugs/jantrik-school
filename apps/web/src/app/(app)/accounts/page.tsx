@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDate, type AccountsOverview } from '@jantrik/shared';
 import {
   ArrowDownToLineIcon,
@@ -17,10 +17,12 @@ import {
   Money,
   NotStarted,
   accountKeys,
+  keepPostingStatus,
   useAccountLabel,
   useAccountsError,
   useName,
 } from '@/components/accounts/kit';
+import { PostingBanner } from '@/components/accounts/posting';
 import { LoadError } from '@/components/fees/counter/kit';
 import { PageGate } from '@/components/page-gate';
 import { ButtonLink } from '@/components/ui/button';
@@ -48,9 +50,15 @@ function Overview() {
   const describe = useAccountsError();
   const name = useName();
   const label = useAccountLabel();
+  const queryClient = useQueryClient();
   const overview = useQuery({
     queryKey: accountKeys.overview(session?.tenant?.id),
-    queryFn: () => client.api<AccountsOverview>('/accounts/overview'),
+    queryFn: async () =>
+      keepPostingStatus(
+        queryClient,
+        session?.tenant?.id,
+        await client.api<AccountsOverview>('/accounts/overview'),
+      ),
   });
 
   if (overview.isPending) return <Skeleton className="h-96 w-full" aria-busy="true" />;
@@ -82,6 +90,7 @@ function Overview() {
         </p>
         <LockNote settings={o.settings} />
       </div>
+      <PostingBanner fromReport />
 
       <div className="flex flex-wrap gap-2">
         {actions.map((a) => (

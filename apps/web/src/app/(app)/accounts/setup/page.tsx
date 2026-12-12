@@ -20,6 +20,7 @@ import {
   useName,
   useSetup,
 } from '@/components/accounts/kit';
+import { PostingMaps } from '@/components/accounts/posting';
 import { LoadError } from '@/components/fees/counter/kit';
 import { SectionCard, SelectField, TextField, ToggleField } from '@/components/form-kit';
 import { ContextGate } from '@/components/page-gate';
@@ -88,6 +89,7 @@ function SetupScreen() {
       {s.settings ? <Settings setup={s} /> : <Start setup={s} />}
       {s.settings && <Opening setup={s} />}
       <Funds setup={s} />
+      {s.settings && <PostingMaps setup={s} />}
       <Chart setup={s} />
     </div>
   );

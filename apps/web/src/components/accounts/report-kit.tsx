@@ -1,6 +1,7 @@
 'use client';
 
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { PostingStatusView } from '@jantrik/shared';
 import { formatTaka } from '@jantrik/shared';
 import { DownloadIcon, PrinterIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
@@ -11,20 +12,27 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { accountKeys, downloadCsv, useAccountsError } from './kit';
+import { accountKeys, downloadCsv, keepPostingStatus, useAccountsError } from './kit';
+import { PostingBanner } from './posting';
 
-/** A report from the API, kept on screen while the next period loads. */
-export function useReport<T>(name: string, path: string, enabled: boolean) {
+/** A report from the API, kept on screen while the next period loads (its posting status kept). */
+export function useReport<T extends { posting?: PostingStatusView }>(
+  name: string,
+  path: string,
+  enabled: boolean,
+) {
   const { client, session } = useAuth();
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: accountKeys.report(session?.tenant?.id, name, path),
-    queryFn: () => client.api<T>(path),
+    queryFn: async () =>
+      keepPostingStatus(queryClient, session?.tenant?.id, await client.api<T>(path)),
     enabled,
     placeholderData: keepPreviousData,
   });
 }
 
-/** A report's title row with its CSV and print buttons (never printed). */
+/** A report's title row with its CSV and print buttons (never printed), then what waits to be posted. */
 export function ReportHeader({
   title,
   intro,
@@ -60,37 +68,41 @@ export function ReportHeader({
     }
   };
   return (
-    <div className="flex flex-col gap-3 print:hidden">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-xl font-semibold">{title}</h2>
-          {intro && <p className="text-muted-foreground max-w-prose text-sm">{intro}</p>}
+    <>
+      <div className="flex flex-col gap-3 print:hidden">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h2 className="text-xl font-semibold">{title}</h2>
+            {intro && <p className="text-muted-foreground max-w-prose text-sm">{intro}</p>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void csv()}
+              disabled={!ready || downloading}
+              data-testid="report-csv"
+            >
+              <DownloadIcon aria-hidden />
+              {tCommon('csv')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.print()}
+              disabled={!ready}
+              data-testid="report-print"
+            >
+              <PrinterIcon aria-hidden />
+              {tCommon('print')}
+            </Button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void csv()}
-            disabled={!ready || downloading}
-            data-testid="report-csv"
-          >
-            <DownloadIcon aria-hidden />
-            {tCommon('csv')}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => window.print()}
-            disabled={!ready}
-            data-testid="report-print"
-          >
-            <PrinterIcon aria-hidden />
-            {tCommon('print')}
-          </Button>
-        </div>
+        {children}
       </div>
-      {children}
-    </div>
+      {/* 3b: the fees' and donations' money not in the books yet (on paper too). */}
+      <PostingBanner fromReport />
+    </>
   );
 }
 

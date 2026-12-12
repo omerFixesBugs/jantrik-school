@@ -118,15 +118,31 @@ function effectsOf(
   return { funds, accounts };
 }
 
-/** Two writes in one transaction (the opening journal's replacement): their changes added. */
-function combined(a: Effects, b: Effects): Effects {
-  const add = (x: Map<string, number>, y: Map<string, number>) => {
-    const out = new Map(x);
-    for (const [id, change] of y) out.set(id, (out.get(id) ?? 0) + change);
+/**
+ * Writes in one transaction (the opening journal's replacement, a posting's two vouchers): their
+ * changes added.
+ */
+function combined(...writes: Effects[]): Effects {
+  const add = (pick: (e: Effects) => Map<string, number>) => {
+    const out = new Map<string, number>();
+    for (const e of writes) {
+      for (const [id, change] of pick(e)) out.set(id, (out.get(id) ?? 0) + change);
+    }
     return out;
   };
-  return { funds: add(a.funds, b.funds), accounts: add(a.accounts, b.accounts) };
+  return { funds: add((e) => e.funds), accounts: add((e) => e.accounts) };
 }
+
+/**
+ * The counters' order when one transaction takes more than one (a posting's payment and its
+ * gateway charge, review round 2 of #80): one order everywhere, so two never wait on each other.
+ */
+const COUNTER_ORDER: Record<VoucherType, number> = {
+  CONTRA: 0,
+  JOURNAL: 1,
+  PAYMENT: 2,
+  RECEIPT: 3,
+};
 
 const mismatch = () =>
   apiError(422, 'IDEMPOTENCY_MISMATCH', 'This request id was used for another voucher');
@@ -146,9 +162,12 @@ const mismatch = () =>
  * account it touches in ascending id order, written (`updated_at = updated_at`) where the write
  * lowers the fund's money or a cash or bank account's balance and FOR SHARE otherwise (the line
  * and void guards take the same share locks, the commit-time check the same write locks: already
- * held); then the voucher counter row (the upsert); then the voucher's row (inserted, or updated
- * by a void); last the settings row FOR SHARE (the voucher's insert and void guards: the lock
- * date and the start).
+ * held); then the voucher counter row (the upsert) and the voucher's row (inserted, or updated
+ * by a void); vouchers written together (`writeVouchers`, a posting's payment and its charge,
+ * review round 2 of #80) take every row lock of all of them before any counter, then each one's
+ * counter and row in type order (CONTRA, JOURNAL, PAYMENT, RECEIPT). The settings row is read
+ * FOR SHARE wherever a guard reads it (the insert and void guards: the lock date and the start):
+ * only share locks, so its place does not matter.
  */
 @Injectable()
 export class AccountsService {
@@ -746,7 +765,7 @@ export class AccountsService {
   }
 
   /** The date rules: not after today, not before the books' start, after the lock date. */
-  private async checkDate(date: IsoDate, settings: AccountsSettingsView): Promise<void> {
+  async checkDate(date: IsoDate, settings: AccountsSettingsView): Promise<void> {
     const { today } = await this.today();
     if (date > today) throw apiError(422, 'FUTURE_DATE', 'A voucher is never dated after today');
     if (date < settings.booksStartDate) {
@@ -783,43 +802,98 @@ export class AccountsService {
     v: VoucherToWrite,
     opts: { moneyChecked?: boolean } = {},
   ): Promise<{ id: string; number: string }> {
+    const [written] = await this.writeVouchers([v], opts);
+    return written!;
+  }
+
+  /**
+   * Check and write vouchers of one day together (3b: an online payment and its gateway charge,
+   * or their reversals; review round 2 of #80): every row any of them touches is locked first, in
+   * the one order (so no voucher's row locks come after another's counter), then each one's shape
+   * and funds, the money of all of them together, then in type order each one's counter and at
+   * once its row (two of one type each numbered in turn). `lockFunds`: funds the caller changes
+   * under these locks (written, in the same order); `underLocks` changes them once every lock is
+   * held, before the checks.
+   */
+  async writeVouchers(
+    vs: readonly VoucherToWrite[],
+    opts: {
+      moneyChecked?: boolean;
+      lockFunds?: readonly string[];
+      underLocks?: () => Promise<void>;
+    } = {},
+  ): Promise<{ id: string; number: string }[]> {
     const tx = this.db.tx;
+    const date = vs[0]!.date;
+    if (vs.some((v) => v.date !== date)) throw new Error('Vouchers written together share a day');
     // The locks first (an account's book never changes), then what the commit will see.
-    const ids = v.lines.map((l) => l.accountId);
-    const effects = effectsOf(v.lines, await this.accountRules(ids), 1);
-    await this.lockRows(effects);
+    const ids = vs.flatMap((v) => v.lines.map((l) => l.accountId));
+    const books = await this.accountRules(ids);
+    const effects = vs.map((v) => effectsOf(v.lines, books, 1));
+    const changed: Effects = {
+      funds: new Map((opts.lockFunds ?? []).map((id) => [id, -1])),
+      accounts: new Map(),
+    };
+    await this.lockRows(...effects, changed);
+    if (opts.underLocks) await opts.underLocks();
     const accounts = await this.accountRules(ids);
-    const check = checkVoucher({
-      type: v.type,
-      purpose: v.purpose,
-      lines: v.lines,
-      accounts,
-      maxLines: v.purpose === 'OPENING' || v.sourceKey ? 200 : undefined,
-    });
-    if (!check.ok) {
-      throw apiError(422, check.problem, 'The voucher does not fit the rules of the books', {
-        fundId: check.fundId,
-      });
-    }
-    const fundIds = [...new Set(v.lines.map((l) => l.fundId))];
+    const fundIds = [...new Set(vs.flatMap((v) => v.lines.map((l) => l.fundId)))];
     const funds = new Map(
       (await tx.accountFund.findMany({ where: { id: { in: fundIds } } })).map((f) => [f.id, f]),
     );
-    for (const id of fundIds) {
-      const fund = funds.get(id);
-      if (!fund) throw apiError(422, 'FUND_UNKNOWN', 'Fund not found');
-      if (!fund.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
-    }
-    if (v.purpose === 'FUND_TRANSFER' && !v.reversesId) {
-      for (const [id, change] of effects.funds) {
-        if (change < 0 && funds.get(id)!.restricted) {
-          throw apiError(409, 'FUND_RESTRICTED', 'Nothing is transferred out of a restricted fund');
+    vs.forEach((v, i) => {
+      const check = checkVoucher({
+        type: v.type,
+        purpose: v.purpose,
+        lines: v.lines,
+        accounts,
+        maxLines: v.purpose === 'OPENING' || v.sourceKey ? 200 : undefined,
+      });
+      if (!check.ok) {
+        throw apiError(422, check.problem, 'The voucher does not fit the rules of the books', {
+          fundId: check.fundId,
+        });
+      }
+      for (const id of new Set(v.lines.map((l) => l.fundId))) {
+        const fund = funds.get(id);
+        if (!fund) throw apiError(422, 'FUND_UNKNOWN', 'Fund not found');
+        if (!fund.isActive) throw apiError(422, 'FUND_INACTIVE', 'This fund is closed');
+      }
+      if (v.purpose === 'FUND_TRANSFER' && !v.reversesId) {
+        for (const [id, change] of effects[i]!.funds) {
+          if (change < 0 && funds.get(id)!.restricted) {
+            throw apiError(
+              409,
+              'FUND_RESTRICTED',
+              'Nothing is transferred out of a restricted fund',
+            );
+          }
         }
       }
+    });
+    if (!opts.moneyChecked) await this.requireLow(combined(...effects), date);
+    // In type order, each voucher's number and at once its row: the database takes a number only
+    // from its counter's last step, so two of one type each go in before the next step
+    // (verification of round 2 of #80). The answer keeps the order given.
+    const year = Number(date.slice(0, 4));
+    const written: { id: string; number: string }[] = [];
+    const inOrder = vs
+      .map((_, i) => i)
+      .sort((a, b) => COUNTER_ORDER[vs[a]!.type] - COUNTER_ORDER[vs[b]!.type]);
+    for (const i of inOrder) {
+      const v = vs[i]!;
+      written[i] = await this.insertVoucher(v, year, await this.nextNumber(v.type, year));
     }
-    if (!opts.moneyChecked) await this.requireLow(effects, v.date);
-    const year = Number(v.date.slice(0, 4));
-    const number = await this.nextNumber(v.type, year);
+    return written;
+  }
+
+  /** The voucher's row, its lines and its audit entry (checked, locked and numbered). */
+  private async insertVoucher(
+    v: VoucherToWrite,
+    year: number,
+    number: number,
+  ): Promise<{ id: string; number: string }> {
+    const tx = this.db.tx;
     const row = await tx.voucher.create({
       data: {
         tenantId: this.context.requireTenantId(),
@@ -1143,6 +1217,8 @@ export class AccountsService {
       createdBy: v.createdById ? staffRef(names, v.createdById) : null,
       createdAt: v.createdAt.toISOString(),
       posted: v.sourceKey !== null,
+      sourceKey: v.sourceKey,
+      reversesId: v.reversesId,
       institute: { name: tenant.name },
     }));
   }

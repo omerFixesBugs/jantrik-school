@@ -1,4 +1,6 @@
+import { BullModule } from '@nestjs/bullmq';
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -12,9 +14,12 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import type { z } from 'zod';
 import {
   createAccountFundSchema,
   createAccountGroupSchema,
@@ -26,6 +31,7 @@ import {
   incomeExpenseQuerySchema,
   ledgerQuerySchema,
   openingBalancesSchema,
+  postingMapSchema,
   startBooksSchema,
   trialBalanceQuerySchema,
   updateAccountFundSchema,
@@ -41,12 +47,21 @@ import {
   type FundsReport,
   type IncomeExpenseReport,
   type LedgerReport,
+  type PostingMapsView,
+  type PostingRunView,
+  type PostingStatusView,
   type TrialBalanceReport,
   type VoucherView,
   type VouchersPage,
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { DonationMoneyEventsModule } from '../donations/donation-money-events.js';
+import { FeeMoneyEventsModule } from '../fees/fee-money-events.js';
+import { PostFirstGuard, PostNowGuard, type WithPostNow } from './accounts-posting-first.guard.js';
+import { AccountsPostingMaps } from './accounts-posting-maps.service.js';
+import { ACCOUNTS_POSTING_QUEUE, AccountsPostingProcessor } from './accounts-posting.processor.js';
+import { AccountsPostingService } from './accounts-posting.service.js';
 import { AccountsReportsService } from './accounts-reports.service.js';
 import { AccountsService } from './accounts.service.js';
 
@@ -68,6 +83,22 @@ class DayBookQueryDto extends zodDto(dayBookQuerySchema) {}
 class TrialBalanceQueryDto extends zodDto(trialBalanceQuerySchema) {}
 class IncomeExpenseQueryDto extends zodDto(incomeExpenseQuerySchema) {}
 class FundsReportQueryDto extends zodDto(fundsReportQuerySchema) {}
+type PostingMapBody = z.output<typeof postingMapSchema>;
+
+/** A posting map's body: a union by kind, so a pipe of its own (zodDto takes an object schema). */
+const postingMapBody: PipeTransform<unknown, PostingMapBody> = {
+  transform(value: unknown) {
+    const result = postingMapSchema.safeParse(value ?? {});
+    if (!result.success) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Validation failed',
+        errors: result.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+    return result.data;
+  },
+};
 
 /** A route id, checked and in lower case as the database returns it (donations' pattern). */
 const lowerCase: PipeTransform<string, string> = {
@@ -95,11 +126,42 @@ export class AccountsController {
   constructor(
     private readonly books: AccountsService,
     private readonly reports: AccountsReportsService,
+    private readonly posting: AccountsPostingService,
+    private readonly maps: AccountsPostingMaps,
   ) {}
 
+  /** A report's answer with what still waits to be posted, as of it (3b: the banner on paper). */
+  private async withStatus<T extends object>(
+    report: Promise<T>,
+  ): Promise<T & { posting: PostingStatusView }> {
+    const value = await report;
+    return { ...value, posting: await this.posting.status() };
+  }
+
+  // The overview and every report first post what waits (PostFirstGuard, before the transaction).
+
   @Get('overview')
+  @UseGuards(PostFirstGuard)
   overview(): Promise<AccountsOverview> {
-    return this.reports.overview();
+    return this.withStatus(this.reports.overview());
+  }
+
+  @Get('postings')
+  postings(): Promise<PostingStatusView> {
+    return this.posting.status();
+  }
+
+  // "Post now": the run first (PostNowGuard, before the transaction, as no one), then the status.
+  @Post('postings/sync')
+  @HttpCode(200)
+  @UseGuards(PostNowGuard)
+  sync(@Req() req: WithPostNow): Promise<PostingRunView> {
+    return this.posting.runView(req.postNow ?? { posted: 0, skipped: 0, held: 0 });
+  }
+
+  @Get('postings/maps')
+  postingMaps(): Promise<PostingMapsView> {
+    return this.maps.view();
   }
 
   @Get('setup')
@@ -133,11 +195,13 @@ export class AccountsController {
   }
 
   @Get('reports/ledger')
+  @UseGuards(PostFirstGuard)
   ledger(@Query() q: LedgerQueryDto): Promise<LedgerReport> {
-    return this.reports.ledger(q);
+    return this.withStatus(this.reports.ledger(q));
   }
 
   @Get('reports/ledger/csv')
+  @UseGuards(PostFirstGuard)
   async ledgerCsv(
     @Query() q: LedgerQueryDto,
     @Res({ passthrough: true }) res: Response,
@@ -146,11 +210,13 @@ export class AccountsController {
   }
 
   @Get('reports/day-book')
+  @UseGuards(PostFirstGuard)
   dayBook(@Query() q: DayBookQueryDto): Promise<DayBook> {
-    return this.reports.dayBook(q.date);
+    return this.withStatus(this.reports.dayBook(q.date));
   }
 
   @Get('reports/day-book/csv')
+  @UseGuards(PostFirstGuard)
   async dayBookCsv(
     @Query() q: DayBookQueryDto,
     @Res({ passthrough: true }) res: Response,
@@ -159,11 +225,13 @@ export class AccountsController {
   }
 
   @Get('reports/trial-balance')
+  @UseGuards(PostFirstGuard)
   trialBalance(@Query() q: TrialBalanceQueryDto): Promise<TrialBalanceReport> {
-    return this.reports.trialBalance(q);
+    return this.withStatus(this.reports.trialBalance(q));
   }
 
   @Get('reports/trial-balance/csv')
+  @UseGuards(PostFirstGuard)
   async trialBalanceCsv(
     @Query() q: TrialBalanceQueryDto,
     @Res({ passthrough: true }) res: Response,
@@ -172,11 +240,13 @@ export class AccountsController {
   }
 
   @Get('reports/income-expense')
+  @UseGuards(PostFirstGuard)
   incomeExpense(@Query() q: IncomeExpenseQueryDto): Promise<IncomeExpenseReport> {
-    return this.reports.incomeExpense(q);
+    return this.withStatus(this.reports.incomeExpense(q));
   }
 
   @Get('reports/income-expense/csv')
+  @UseGuards(PostFirstGuard)
   async incomeExpenseCsv(
     @Query() q: IncomeExpenseQueryDto,
     @Res({ passthrough: true }) res: Response,
@@ -185,11 +255,13 @@ export class AccountsController {
   }
 
   @Get('reports/funds')
+  @UseGuards(PostFirstGuard)
   fundsReport(@Query() q: FundsReportQueryDto): Promise<FundsReport> {
-    return this.reports.fundsReport(q);
+    return this.withStatus(this.reports.fundsReport(q));
   }
 
   @Get('reports/funds/csv')
+  @UseGuards(PostFirstGuard)
   async fundsReportCsv(
     @Query() q: FundsReportQueryDto,
     @Res({ passthrough: true }) res: Response,
@@ -207,7 +279,10 @@ export class AccountsController {
 @RequireModule('ACCOUNTS')
 @Roles('OWNER', 'ADMIN')
 export class AccountsAdminController {
-  constructor(private readonly books: AccountsService) {}
+  constructor(
+    private readonly books: AccountsService,
+    private readonly maps: AccountsPostingMaps,
+  ) {}
 
   @Post('setup/start')
   start(@Body() dto: StartBooksDto): Promise<AccountsSetup> {
@@ -259,6 +334,11 @@ export class AccountsAdminController {
     return this.books.updateFund(id, dto);
   }
 
+  @Put('postings/maps')
+  putPostingMap(@Body(postingMapBody) dto: PostingMapBody): Promise<PostingMapsView> {
+    return this.maps.put(dto);
+  }
+
   @Put('opening')
   setOpening(@Body() dto: OpeningDto): Promise<VoucherView> {
     return this.books.setOpening(dto);
@@ -272,8 +352,22 @@ export class AccountsAdminController {
 }
 
 @Module({
+  // 3b: the fees' and the donations' money events (their own read-only modules) and posting's queue.
+  imports: [
+    BullModule.registerQueue({ name: ACCOUNTS_POSTING_QUEUE }),
+    FeeMoneyEventsModule,
+    DonationMoneyEventsModule,
+  ],
   controllers: [AccountsController, AccountsAdminController],
-  providers: [AccountsService, AccountsReportsService],
+  providers: [
+    AccountsService,
+    AccountsReportsService,
+    AccountsPostingMaps,
+    AccountsPostingService,
+    AccountsPostingProcessor,
+    PostFirstGuard,
+    PostNowGuard,
+  ],
   exports: [AccountsService],
 })
 export class AccountsModule {}

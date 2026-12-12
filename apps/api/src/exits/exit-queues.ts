@@ -28,6 +28,9 @@ export const DROPPED_QUEUES = [
   'admission',
   'admission-sms',
   'admission-results',
+  // Build program item 3b: posting the fees' and donations' money into the books (its nightly
+  // job carries no institute and stays).
+  'accounts-posting',
 ] as const;
 
 /**

@@ -58,10 +58,17 @@
     "UNBALANCED": "Debits and credits must be equal in each fund.",
     "TYPE_RULE": "This does not fit the voucher type: a receipt brings money into cash or bank, a payment takes it out, a contra moves it between them, a journal does not touch them.",
     "BOOK_BELOW_ZERO": "“{account}” holds {balance} on {date}; this would take it below zero. Cash in hand never goes below zero; for a bank account with an overdraft, the owner or an admin allows it on that account in setup.",
+    "MAP_ACCOUNT": "Choose an open account of the right kind.",
+    "MAP_FUND": "Choose an open fund.",
+    "LINK_FIXED": "A donation fund's fund in the books never changes.",
+    "FUND_LINKED": "Another donation fund already uses this fund.",
+    "FUND_RESTRICTION": "A restricted donation fund's money stays in a restricted fund.",
     "VOID_CLOSED": "This voucher uses a closed fund or account; open it first, then void.",
     "ACCOUNT_NOT_EMPTY": "The account holds {balance}; an asset, liability or equity account closes only at zero.",
     "ACCOUNT_OVERDRAWN": "The account is at {balance} on {date}, below zero; the overdraft is turned off only once it is at zero or more on every day.",
-    "OVERDRAFT_BANK_ONLY": "Only a bank account may have an overdraft; cash in hand and mobile money never go below zero."
+    "OVERDRAFT_BANK_ONLY": "Only a bank account may have an overdraft; cash in hand and mobile money never go below zero.",
+    "MAP_GENERAL": "A donation fund has a fund of its own in the books, never the General fund.",
+    "FUND_MIXED": "A fund in the books holds either a donation fund's money or fees, never both."
   },
   "tabs": {
     "label": "Accounts sections",
@@ -343,5 +350,61 @@
     "saved": "Opening balances saved",
     "replace": "Save new opening balances (the old ones are voided)",
     "submit": "Save the opening balances"
+  },
+  "posting": {
+    "waiting": "{count, plural, one {# money event} other {# money events}} from fees and donations not in the books yet.",
+    "waitingMore": "More than {count, number} money events from fees and donations are not in the books yet.",
+    "held": "{count, plural, one {# event is} other {# events are}} held:",
+    "postNow": "Post now",
+    "posting": "Posting…",
+    "ran": "Posted: {posted}. Held: {held}.",
+    "toMaps": "Check where the money goes",
+    "sources": {
+      "fee-payment": "Fee payment",
+      "fee-payment-void": "Fee payment voided",
+      "donation": "Donation",
+      "donation-void": "Donation voided",
+      "donation-disbursement": "Payment from a donation fund",
+      "donation-disbursement-void": "Fund payment voided",
+      "donation-transfer": "Transfer between donation funds",
+      "donation-transfer-void": "Transfer voided",
+      "fee-payment-charge": "Online payment's gateway charge",
+      "fee-payment-charge-void": "Gateway charge undone"
+    },
+    "reasons": {
+      "LOCKED": "its day is on or before the lock date (the owner can move the lock back)",
+      "FUND_BALANCE_LOW": "the fund's money in the books would go below zero",
+      "BOOK_LOW": "a cash or bank account would go below zero on some day",
+      "RESTRICTED": "it would take money out of a restricted fund, which the books never do by themselves (a transfer into it from before the books' start, voided since, or a transfer out of a fund restricted after it was made). It stays listed; for the books to show it, enter the amount by hand as the committee decides",
+      "MAPPING": "the account or fund it goes to is closed or does not fit",
+      "ERROR": "could not be posted; it is tried again"
+    },
+    "mapsTitle": "Posting from fees and donations",
+    "mapsHint": "Where the fees' and the donations' money goes in the books. A change applies to money posted from then on; a posted voucher never changes.",
+    "methods": "The cash or bank account of each way of paying",
+    "methodNames": {
+      "CASH": "Cash",
+      "BKASH": "bKash",
+      "NAGAD": "Nagad",
+      "ROCKET": "Rocket",
+      "CARD": "Card",
+      "OTHER_ONLINE": "Other online",
+      "BANK": "Bank",
+      "OTHER": "Other",
+      "GATEWAY": "Paid online (gateway)"
+    },
+    "fines": "Late fines",
+    "feeHeads": "Fee heads",
+    "donationFunds": "Donation funds",
+    "incomeAccount": "Income account",
+    "fund": "Fund",
+    "payoutAccount": "Account for its payments",
+    "linked": "Its fund in the books: {fund} (never changes).",
+    "notLinked": "Not linked yet: at its first posting it gets a fund of its own name, or choose one now (a restricted fund for a restricted one).",
+    "chooseFund": "Choose a fund",
+    "link": "Link",
+    "saved": "Saved",
+    "preStartVoids": "Voids of money from before the books' start, posted from today's maps:",
+    "preStartVoid": "{source} of {original} · voided {day} · {amount}"
   }
 }

@@ -1,12 +1,13 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import {
   formatDate,
   formatTaka,
   type AccountRef,
   type AccountsSetup,
   type AccountsSettingsView,
+  type PostingStatusView,
 } from '@jantrik/shared';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -30,7 +31,21 @@ export const accountKeys = {
     ['accounts', 'vouchers', tenant, query] as const,
   report: (tenant: string | undefined, name: string, query: string) =>
     ['accounts', 'report', tenant, name, query] as const,
+  postings: (tenant: string | undefined) => ['accounts', 'postings', tenant] as const,
 };
+
+/**
+ * The overview's and every report's answer carries what still waits to be posted, as of it (3b):
+ * the banner shows that one, so the page (and its print) never shows an older read.
+ */
+export function keepPostingStatus<T extends { posting?: PostingStatusView }>(
+  queryClient: QueryClient,
+  tenant: string | undefined,
+  answer: T,
+): T {
+  if (answer.posting) queryClient.setQueryData(accountKeys.postings(tenant), answer.posting);
+  return answer;
+}
 
 /** OWNER/ADMIN set up and void (AC-9); the lock date is the OWNER's (AC-7). The API checks too. */
 export function useAccountsRoles(): { manages: boolean; owns: boolean } {
