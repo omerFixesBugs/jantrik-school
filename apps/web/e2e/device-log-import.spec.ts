@@ -30,10 +30,12 @@ const RAKIB = 'রাকিব হাসান';
 /** A device ID nobody has. */
 const UNKNOWN_ID = '987655';
 
-async function expectClean(page: Page, where: string) {
+/** Text that fits everywhere; on a phone also 44 px targets (the desk sidebar is denser). */
+async function expectClean(page: Page, where: string, phone: boolean) {
   await page.waitForLoadState('networkidle');
   const problems = await findLayoutProblems(page);
   expect(problems, `${where}: ${JSON.stringify(problems, null, 1)}`).toEqual([]);
+  if (!phone) return;
   const small = await findSmallTargets(page);
   expect(small, `${where}: targets under 44 px: ${JSON.stringify(small, null, 1)}`).toEqual([]);
 }
@@ -52,6 +54,8 @@ test.afterAll(async () => {
 
 test('a device without ADMS: its log file checked, stored once, listed; the screen on a phone', async ({
   page,
+  browser,
+  baseURL,
 }) => {
   test.slow();
   const owner = await apiLogin(DEMO.shaplaOwner);
@@ -131,10 +135,27 @@ test('a device without ADMS: its log file checked, stored once, listed; the scre
   await expect(preview).toContainText('নতুন ০টি');
   await expect(preview).toContainText('আগেই জমা ১টি');
   await expect(preview.getByTestId('import-confirm')).toBeDisabled();
-  await expectClean(page, 'device log import');
+  await expectClean(page, 'device log import', false);
 
-  // On a phone: the preview and the imported files fit 390 px, with 44 px targets.
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(screen.getByTestId('import-history-cards')).toBeVisible();
-  await expectClean(page, 'device log import 390');
+  // On a phone (touch: 44 px controls), signed in as above: the preview and the imported files
+  // fit 390 px, with 44 px targets.
+  const phone = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    baseURL,
+    locale: 'bn-BD',
+    timezoneId: 'Asia/Dhaka',
+    storageState: await page.context().storageState(),
+  });
+  const small = await phone.newPage();
+  await small.goto('/attendance/devices/import');
+  const narrow = small.getByTestId('device-import-page');
+  await expect(narrow.getByTestId('import-history-cards')).toContainText(FILE_NAME);
+  await narrow.locator('#import-device').selectOption({ label: DEVICE_NAME });
+  await narrow.getByTestId('import-file').setInputFiles(file);
+  await narrow.getByTestId('import-check').tap();
+  await expect(narrow.getByTestId('import-preview')).toContainText('আগেই জমা ১টি');
+  await expectClean(small, 'device log import 390', true);
+  await phone.close();
 });
