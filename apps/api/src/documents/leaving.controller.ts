@@ -3,10 +3,12 @@ import {
   tcCheckQuerySchema,
   tcIssueSchema,
   tcReissueSchema,
+  testimonialBatchSchema,
   testimonialIssueSchema,
   testimonialReissueSchema,
   type IssuedDocumentPrint,
   type TcCheck,
+  type TestimonialBatchResult,
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
@@ -19,6 +21,7 @@ class TcIssueDto extends zodDto(tcIssueSchema) {}
 class TcReissueDto extends zodDto(tcReissueSchema) {}
 class TestimonialIssueDto extends zodDto(testimonialIssueSchema) {}
 class TestimonialReissueDto extends zodDto(testimonialReissueSchema) {}
+class TestimonialBatchDto extends zodDto(testimonialBatchSchema) {}
 
 const Id = () => Param('id', ParseUUIDPipe);
 
@@ -55,6 +58,13 @@ export class LeavingPapersController {
   @Post('testimonials')
   issueTestimonial(@Body() body: TestimonialIssueDto): Promise<IssuedDocumentPrint> {
     return this.testimonials.issue(body);
+  }
+
+  /** Many students at once (workload item 3): the issued papers, the ones left out and why. */
+  @Post('testimonials/batch')
+  @HttpCode(200)
+  issueTestimonials(@Body() body: TestimonialBatchDto): Promise<TestimonialBatchResult> {
+    return this.testimonials.issueBatch(body);
   }
 
   @Post('testimonials/:id/reissue')
