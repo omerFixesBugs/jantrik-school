@@ -37,9 +37,14 @@ export const studentsQuerySchema = z.object({
     .max(100)
     .transform((v) => toAsciiDigits(v))
     .optional(),
+  /**
+   * The year whose enrolment the class, section and department filters and each row's class and
+   * roll speak of; the current year when not given (workload item 3: last year's SSC batch).
+   */
+  academicYearId: z.uuid().optional(),
   classLevelId: z.uuid().optional(),
   sectionId: z.uuid().optional(),
-  /** This year's class is in this department (build program item 1). */
+  /** The year's class is in this department (build program item 1). */
   departmentId: z.uuid().optional(),
   status: z.enum(STUDENT_STATUSES).optional(),
   sort: z.enum(STUDENT_SORTS).default('code'),
