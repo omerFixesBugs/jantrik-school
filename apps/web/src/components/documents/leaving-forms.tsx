@@ -47,9 +47,12 @@ import { PaperPrint } from './paper-print';
 // preview, issue, print) and printing an issued paper again. OWNER and ADMIN only. The wording of
 // both papers is a draft (P8-P): the pages say so.
 
-const registerKey = (tenantId: string | undefined) => [...documentKeys.all(tenantId), 'register'];
+export const registerKey = (tenantId: string | undefined) => [
+  ...documentKeys.all(tenantId),
+  'register',
+];
 
-function BackLink({ label }: { label: string }) {
+export function BackLink({ label }: { label: string }) {
   const router = useRouter();
   return (
     <button
@@ -63,7 +66,7 @@ function BackLink({ label }: { label: string }) {
   );
 }
 
-function DraftNote() {
+export function DraftNote() {
   const t = useTranslations('documents.leaving');
   return (
     <p className="text-muted-foreground text-sm" data-testid="leaving-draft">
@@ -73,7 +76,7 @@ function DraftNote() {
 }
 
 /** The kind's templates (live ones), the default first, and the chosen one's layout. */
-function useLeavingTemplate(kind: 'TC' | 'TESTIMONIAL', wanted: string | null) {
+export function useLeavingTemplate(kind: 'TC' | 'TESTIMONIAL', wanted: string | null) {
   const { client, session } = useAuth();
   const tenantId = session?.tenant?.id;
   const list = useQuery({
@@ -109,7 +112,7 @@ function asPrintTemplate(t: DocumentTemplateDetail): PrintTemplate {
   };
 }
 
-function NoTemplate({ kind }: { kind: 'TC' | 'TESTIMONIAL' }) {
+export function NoTemplate({ kind }: { kind: 'TC' | 'TESTIMONIAL' }) {
   const t = useTranslations('documents.leaving');
   return (
     <Alert data-testid="leaving-no-template">
@@ -123,7 +126,7 @@ function NoTemplate({ kind }: { kind: 'TC' | 'TESTIMONIAL' }) {
   );
 }
 
-function TemplatePicker({
+export function TemplatePicker({
   items,
   value,
   onChange,
