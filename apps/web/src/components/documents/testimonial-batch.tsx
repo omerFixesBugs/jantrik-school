@@ -6,7 +6,9 @@ import {
   BOARD_ROLL_MAX,
   TESTIMONIAL_BATCH_MAX,
   boardIdentifier,
+  foldText,
   formatCount,
+  isPlainText,
   formatIdentifier,
   parseGpa,
   toAsciiDigits,
@@ -49,6 +51,8 @@ const COLUMNS = ['roll', 'registrationNo', 'gpa', 'resultText'] as const;
 type Column = (typeof COLUMNS)[number];
 type Row = Record<Column, string> & { include: boolean };
 const EMPTY_ROW: Row = { include: true, roll: '', registrationNo: '', gpa: '', resultText: '' };
+/** The result's longest form (boardDetailsSchema's resultText). */
+const RESULT_TEXT_MAX = 120;
 
 /** A row's board roll and registration number as the API keeps them, keyed for the repeat check. */
 function keysOf(row: Row): string[] {
@@ -68,6 +72,9 @@ function rowProblem(row: Row, repeated: Set<string>): Column | null {
   if (!roll || repeated.has(roll)) return 'roll';
   if (!reg || repeated.has(reg)) return 'registrationNo';
   if (row.gpa.trim() ? parseGpa(row.gpa) === null : !row.resultText.trim()) return 'gpa';
+  // A paste skips the input's maxLength; the API refuses a longer or control-character result.
+  const result = row.resultText;
+  if (foldText(result).length > RESULT_TEXT_MAX || !isPlainText(result, true)) return 'resultText';
   return null;
 }
 
@@ -436,7 +443,7 @@ export function TestimonialBatch() {
               )}
               <div
                 aria-hidden
-                className="text-muted-foreground hidden gap-2 px-3 text-xs font-medium md:grid md:grid-cols-[minmax(10rem,1.4fr)_repeat(4,minmax(0,1fr))]"
+                className="text-muted-foreground hidden gap-2 px-[calc(0.75rem+1px)] text-xs font-medium md:grid md:grid-cols-[minmax(10rem,1.4fr)_repeat(4,minmax(0,1fr))]"
               >
                 <span>{label('student', 'Student')}</span>
                 <span>{t('testimonial.roll')}</span>
@@ -451,11 +458,11 @@ export function TestimonialBatch() {
                   const twice = row.include && keysOf(row).some((k) => repeated.has(k));
                   const cell = (
                     column: Column,
-                    label: string,
+                    name: string,
                     mode: 'numeric' | 'decimal' | 'text',
                   ) => (
                     <label className="flex min-w-0 flex-col gap-1 text-sm">
-                      <span className="text-muted-foreground md:sr-only">{label}</span>
+                      <span className="text-muted-foreground md:sr-only">{name}</span>
                       <Input
                         value={row[column]}
                         onChange={(e) => setCell(s.id, { [column]: e.target.value })}
@@ -463,7 +470,7 @@ export function TestimonialBatch() {
                         inputMode={mode}
                         maxLength={
                           column === 'resultText'
-                            ? 120
+                            ? RESULT_TEXT_MAX
                             : column === 'roll'
                               ? BOARD_ROLL_MAX
                               : BOARD_REGISTRATION_MAX

@@ -78,6 +78,7 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
       }, sheet);
     await expect(rows.last().getByTestId('batch-roll')).toHaveValue(String(700100 + issued - 1));
     await expect(rows.nth(1).getByTestId('batch-roll')).toHaveValue('');
+    await expect(rows.nth(2).getByTestId('batch-roll')).toHaveValue('700101');
     await expect(rows.nth(2).getByTestId('batch-gpa')).toHaveValue('৫.০০');
     await expect(page.getByTestId('batch-paste-left')).toHaveCount(0);
     await expect(page.getByTestId('batch-problems')).toHaveCount(0);
@@ -87,11 +88,12 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
       fullPage: true,
     });
 
-    const answer = page.waitForResponse(
-      (r) => r.url().endsWith('/documents/testimonials/batch') && r.request().method() === 'POST',
-    );
-    await page.getByTestId('batch-issue').click();
-    const response = await answer;
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith('/documents/testimonials/batch') && r.request().method() === 'POST',
+      ),
+      page.getByTestId('batch-issue').click(),
+    ]);
     if (response.ok()) {
       issuedIds = ((await response.json()) as TestimonialBatchResult).issued.map((d) => d.id);
     }
