@@ -116,6 +116,7 @@
     "lessonEval": "Lesson evaluation",
     "routine": "Class routine",
     "leave": "Leave",
+    "diary": "Diary",
     "donations": "Donations",
     "accounts": "Books of account",
     "payroll": "Payroll",
@@ -446,7 +447,8 @@
     "login": "Go to sign in",
     "markDrafts": "{count} mark sheets on this phone are waiting to be sent. They will go as soon as the connection is back.",
     "hifzDrafts": "{count} Hifz lessons on this phone are waiting to be sent. They go as soon as the connection is back.",
-    "lessonEvalDrafts": "{count} lesson marks on this phone are waiting to be sent. They go once the connection is back and the lesson evaluation page is open."
+    "lessonEvalDrafts": "{count} lesson marks on this phone are waiting to be sent. They go once the connection is back and the lesson evaluation page is open.",
+    "diaryDrafts": "{count} diary entries on this phone are not sent yet. Once the connection is back, open their day of the diary: saved ones go by themselves, the rest when you press Save."
   },
   "errorPage": {
     "title": "Something went wrong",
@@ -736,6 +738,8 @@
     "labelKey_lesson_mark_average_short": "Lesson evaluation: Average, short",
     "labelKey_lesson_mark_weak_short": "Lesson evaluation: Weak, short",
     "labelKey_lesson_mark_absent_short": "Lesson evaluation: Absent, short",
+    "labelKey_diary_homework": "Diary: Homework",
+    "labelKey_diary_classwork": "Diary: Class notes",
     "labelShortHint": "At most 4 letters: the month grid and the print show this.",
     "labelsShortTooLong": "A short form cannot be longer than 4 letters.",
     "labelsMarksClash": "Each mark needs its own word and short form: two marks may not look the same.",
@@ -747,6 +751,7 @@
     "labelsRequired": "Write every name in both Bangla and English.",
     "errorInUse": "It is in use, so it can't be deleted. Deactivate it instead.",
     "errorInUseRoutine": "It is in the class routine (an earlier one counts too), so it can't be deleted.",
+    "errorInUseDiary": "It is in the class diary (withdrawn entries count too), so it can't be deleted. Deactivate it instead.",
     "errorInactive": "It is deactivated; activate it first.",
     "errorCapacity": "More students than that are already enrolled.",
     "errorDuplicate": "This name or code already exists.",
@@ -1332,7 +1337,8 @@
       "BOARDING": "Boarding and food",
       "LESSON_EVAL": "Lesson evaluation",
       "ACCOUNTS": "Accounts",
-      "PAYROLL": "Payroll"
+      "PAYROLL": "Payroll",
+      "DIARY": "Diary"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",

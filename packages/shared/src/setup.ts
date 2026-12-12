@@ -306,13 +306,17 @@ export interface SetupSection {
   capacity: number | null;
   sortOrder: number;
   isActive: boolean;
-  /** routine: the class routine's cells of the section (every version). */
+  /**
+   * routine: the class routine's cells of the section (every version); diary: its class diary
+   * entries (withdrawn ones too).
+   */
   usage: {
     enrolments: number;
     attendance: number;
     teachers: number;
     subjectTeachers: number;
     routine: number;
+    diary: number;
   };
 }
 
@@ -330,9 +334,15 @@ export interface SetupSubject {
   isActive: boolean;
   /**
    * subjectTeachers / choices: exams (who enters marks, students' elective choices); routine: the
-   * class routine's cells (every version).
+   * class routine's cells (every version); diary: the class diary's entries (withdrawn ones too).
    */
-  usage: { attendance: number; subjectTeachers: number; choices: number; routine: number };
+  usage: {
+    attendance: number;
+    subjectTeachers: number;
+    choices: number;
+    routine: number;
+    diary: number;
+  };
 }
 
 export interface SetupLabel {

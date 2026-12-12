@@ -74,6 +74,9 @@ const ROUTINE_AREAS = ['routine'] as const;
  */
 const STAFF_LEAVE_AREAS = ['leave'] as const;
 
+/** The class diary (build program item 10b) likewise: messages/diary/<area>.<locale>.json, into `diary`. */
+const DIARY_AREAS = ['diary'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -163,6 +166,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/staff-leave/${area}.${locale}.json`)).default,
     ),
   );
+  const diary = await Promise.all(
+    DIARY_AREAS.map(
+      async (area) => (await import(`../../messages/diary/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -182,5 +190,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     payroll: Object.assign({}, ...payroll),
     routine: Object.assign({}, ...routine),
     staffLeave: Object.assign({}, ...staffLeave),
+    diary: Object.assign({}, ...diary),
   };
 }

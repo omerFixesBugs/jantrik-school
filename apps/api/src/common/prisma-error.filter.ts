@@ -8,8 +8,9 @@ import { apiError } from './api-error.js';
 export const BUSY_RETRY_AFTER_SEC = 2;
 
 /**
- * A lock wait that ran out: Postgres `55P03` ("canceling statement due to lock timeout"). Only the
- * device punch lock sets a lock_timeout (5 s, for the rest of its transaction). A transaction
+ * A lock wait that ran out: Postgres `55P03` ("canceling statement due to lock timeout"). The
+ * device punch lock and the class diary's saves set a lock_timeout (5 s, for the rest of their
+ * transaction). A transaction
  * that ran past its own time limit (P2028) is not this: it stays an error and is logged.
  */
 export function isLockTimeout(

@@ -20,7 +20,9 @@ export type ModuleKey =
   /** The books (build program item 3): chart of accounts, vouchers, funds, reports; free. */
   | 'ACCOUNTS'
   /** Staff salaries (build program item 4): structures, runs, payslips; free (PY-1). */
-  | 'PAYROLL';
+  | 'PAYROLL'
+  /** Homework and the class diary (build program item 10b): free (HW-1). */
+  | 'DIARY';
 
 /** GET /me/context — everything the web shell needs after login or switch. */
 export interface MeContext {

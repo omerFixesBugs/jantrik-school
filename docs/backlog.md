@@ -105,6 +105,9 @@ Adding a key touches:
 free until this change: it needs its price column, `InvoiceLineKind` value and billing SQL here
 (`UNPRICED_MODULES` in `packages/shared/src/platform.ts` then loses it).
 
+**DIARY** (the class diary, build program item 10b, decision HW-1) is the same: a key with its
+platform switch and guards, free (`UNPRICED_MODULES`) until the owner prices it here.
+
 ## Audit retention: list the setup entities of build program item 1 as two-year (QS-12, 6 Dec 2026)
 
 `department` and `academic_year_settings` audit entries are kept 7 years (`NOT_YET_LISTED` in

@@ -141,6 +141,10 @@ const ChildRoutineLine = dynamic(() =>
 const LeaveCard = dynamic(() =>
   import('@/components/staff-leave/leave-card').then((m) => m.LeaveCard),
 );
+// The class diary's line on a child's card (build program item 10b): only where DIARY is on.
+const ChildDiaryLine = dynamic(() =>
+  import('@/components/diary/child-line').then((m) => m.ChildDiaryLine),
+);
 
 const GREETING = {
   morning: 'greetingMorning',
@@ -1276,6 +1280,7 @@ function GuardianDashboard({ context }: { context: MeContext }) {
                 showExams={context.modules.includes('EXAMS')}
                 showHifz={context.modules.includes('HIFZ')}
                 showLessonEval={context.modules.includes('LESSON_EVAL')}
+                showDiary={context.modules.includes('DIARY')}
               />
             ))}
           </ul>
@@ -1292,6 +1297,7 @@ function ChildCard({
   showExams,
   showHifz,
   showLessonEval,
+  showDiary,
 }: {
   child: GuardianChild;
   showAttendance: boolean;
@@ -1299,6 +1305,7 @@ function ChildCard({
   showExams: boolean;
   showHifz: boolean;
   showLessonEval: boolean;
+  showDiary: boolean;
 }) {
   const t = useTranslations('guardian');
   const tStudents = useTranslations('students');
@@ -1353,6 +1360,7 @@ function ChildCard({
       <ChildRoutineLine childId={child.id} />
       {showHifz && <ChildHifzLine childId={child.id} />}
       {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
+      {showDiary && <ChildDiaryLine childId={child.id} />}
       {showAttendance && <ChildCalendar studentId={child.id} />}
       {!showExams && (
         <p className="bg-canvas text-muted-foreground flex items-center gap-2 border-t px-4 py-3 text-sm sm:px-5">

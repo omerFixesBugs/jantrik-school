@@ -49,6 +49,7 @@ describe('provisionTenant copies the institute type template', () => {
       'ATTENDANCE',
       'BOARDING',
       'CORE',
+      'DIARY',
       'DONATIONS',
       'EXAMS',
       'FEES',

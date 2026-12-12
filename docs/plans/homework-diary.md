@@ -1,6 +1,11 @@
 # Homework and the class diary (a plan for the owner's review)
 
-**Status: plan only (night run 29 Nov 2026), not approved, no code.** The owner's task (night run,
+**Status: HW0 and HW1 built (8 Dec 2026, build program item 10b, one Tier C draft PR stacked on
+#88); detailed plan [homework-diary-hw1.md](homework-diary-hw1.md), decisions in
+[decisions-pending.md](../decisions-pending.md) → "Build program item 10b" (decided alone, for the
+owner to confirm). Next: HW2 photos, HW3 the evening SMS and the unread count (it spends the
+institute's SMS money: the owner's choice), HW4 checking homework (only if the owner wants it).**
+Written as a plan only (night run 29 Nov 2026). The owner's task (night run,
 priority 7): "If time remains, plans only: payroll, homework/diary." Written at the sprint level,
 like [sprint-2-madrasa-pack.md](sprint-2-madrasa-pack.md). Each phase gets its own detailed plan
 (exact columns, migrations, TDD tasks) at its start, approved before any code (as Sprint 1's S1).

@@ -718,6 +718,43 @@
   .hifz-sheet .hs-small {
     font-size: 6pt;
   }
+  /* The class diary's week (components/diary/week-view.tsx, build program item 10b, HW-19): A4
+     portrait, in the flow (several pages) with the receipt's isolation; an entry is never split
+     across pages. Withdrawn entries are left out (print:hidden). */
+  @page diary-a4-p {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body:has(.diary-print.print-area) :not(:has(.diary-print)):not(.diary-print):not(.diary-print *) {
+    display: none !important;
+  }
+  body:has(.diary-print.print-area) :has(.diary-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.diary-print.print-area) .diary-print.print-area {
+    position: static;
+    display: flex;
+    page: diary-a4-p;
+    font-size: 10pt;
+    gap: 8pt;
+  }
+  .diary-print li,
+  .diary-print h3 {
+    break-inside: avoid;
+  }
+  .diary-print h3 {
+    break-after: avoid;
+  }
   /* Board registration's prints (components/exam-boards/print-screen.tsx, build program item 7):
      the registration forms one A4 portrait page each, the candidate list on A4 landscape, in the
      flow with the receipt's isolation. Rows are not split across pages; the list's head repeats.

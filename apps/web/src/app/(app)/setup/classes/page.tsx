@@ -274,7 +274,8 @@ export default function ClassesPage() {
                                         s.usage.attendance +
                                         s.usage.teachers +
                                         s.usage.subjectTeachers +
-                                        s.usage.routine >
+                                        s.usage.routine +
+                                        s.usage.diary >
                                       0
                                     }
                                     onEdit={() =>

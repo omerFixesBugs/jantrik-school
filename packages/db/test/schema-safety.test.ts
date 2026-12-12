@@ -146,6 +146,8 @@ describe('schema safety net', () => {
         // Build program item 10a (docs/plans/staff-leave.md).
         'staff_leave_types',
         'staff_leave_applications',
+        // Build program item 10b (docs/plans/homework-diary-hw1.md).
+        'diary_entries',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

@@ -440,6 +440,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // requests and ends: the institute's own staff records.
   staff_leave_types: institute,
   staff_leave_applications: institute,
+  // ── Build program item 10b (the class diary, docs/diary.md) ──
+  // The sections' homework and class notes, withdrawn ones too: the institute's own records.
+  diary_entries: institute,
 
   // ── Files (P2) ──
   stored_files: {

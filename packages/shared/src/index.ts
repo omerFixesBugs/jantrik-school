@@ -67,6 +67,8 @@ export * from './hifz-register.js';
 export * from './hifz-register-schema.js';
 export * from './lesson-eval.js';
 export * from './lesson-eval-schema.js';
+export * from './diary.js';
+export * from './diary-schema.js';
 export * from './hijri.js';
 export * from './hijri-year.js';
 export * from './calendar-schema.js';

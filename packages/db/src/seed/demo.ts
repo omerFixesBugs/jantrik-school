@@ -630,10 +630,12 @@ const DEMO_TENANTS: DemoTenant[] = [
     // Aliya madrasa support (AL-15): an Aliya madrasa from the ALIYA template (Ibtedayi, Dakhil and
     // Alim classes, the Islamic subjects with Arabic names, NCTB's GPA), with a published
     // half-yearly in GPA mode for দশম শ্রেণি. A made-up name; no fees demo.
+    // DIARY since build program item 10b (the class diary; free): no entries are seeded, the
+    // diary spec posts its own.
     slug: 'aliya-madrasa',
     name: 'দারুল হুদা আলিয়া মাদ্রাসা',
     instituteTypeKey: 'ALIYA',
-    modules: ['ATTENDANCE', 'EXAMS'],
+    modules: ['ATTENDANCE', 'EXAMS', 'DIARY'],
     exams: seedAliyaExams,
     staffLeave: seedStaffLeaveTypes,
     studentCode: { prefix: 'DHA', pattern: '{PREFIX}-{YEAR}-{NNNN}' },

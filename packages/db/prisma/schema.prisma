@@ -65,6 +65,9 @@ enum ModuleKey {
   ACCOUNTS
   /// Staff salaries (build program item 4, docs/payroll.md): free until the S3 billing change (PY-1).
   PAYROLL
+  /// Homework and the class diary (build program item 10b, docs/diary.md): free until the S3
+  /// billing change (HW-1).
+  DIARY
 
   @@map("module_key")
 }
@@ -707,6 +710,10 @@ model User {
   hifzParasUpdated            HifzParaStatus[]        @relation("HifzParaUpdatedBy")
   // Build program item 2 (docs/lesson-evaluation.md).
   lessonEvaluationsUpdated    LessonEvaluation[]      @relation("LessonEvaluationUpdatedBy")
+  // Build program item 10b (docs/diary.md).
+  diaryEntriesCreated         DiaryEntry[]            @relation("DiaryEntryCreatedBy")
+  diaryEntriesUpdated         DiaryEntry[]            @relation("DiaryEntryUpdatedBy")
+  diaryEntriesWithdrawn       DiaryEntry[]            @relation("DiaryEntryWithdrawnBy")
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated     CalendarSettings[]      @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
@@ -899,6 +906,8 @@ model Tenant {
   // Build program item 2 (docs/lesson-evaluation.md).
   subjectBooks          SubjectBook[]
   lessonEvaluations     LessonEvaluation[]
+  // Build program item 10b (docs/diary.md).
+  diaryEntries          DiaryEntry[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings      CalendarSettings?
   // Build program item 1 (docs/calendar.md).
@@ -1280,6 +1289,7 @@ model Subject {
   books              SubjectBook[]
   lessonEvaluations  LessonEvaluation[]
   routineEntries     RoutineEntry[]
+  diaryEntries       DiaryEntry[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a section's class.
@@ -1327,6 +1337,7 @@ model Section {
   hifzShabinaWeeks     HifzShabinaWeek[]
   lessonEvaluations    LessonEvaluation[]
   routineEntries       RoutineEntry[]
+  diaryEntries         DiaryEntry[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -7244,4 +7255,69 @@ model StaffLeaveApplication {
   @@index([tenantId, fromDate])
   @@index([tenantId, status])
   @@map("staff_leave_applications")
+}
+
+// ─────────────────────────── The class diary (build program item 10b, docs/diary.md) ───────────────────────────
+
+/// What a diary entry is: the day's homework, or what the class did (class notes).
+enum DiaryEntryKind {
+  HOMEWORK
+  CLASSWORK
+
+  @@map("diary_entry_kind")
+}
+
+/// A diary entry is live (on the guardians' pages) or withdrawn with a reason (kept, never deleted).
+enum DiaryEntryStatus {
+  LIVE
+  WITHDRAWN
+
+  @@map("diary_entry_status")
+}
+
+/// One entry of a section's diary: a subject's (or a general note's) homework or class notes for a
+/// day. One live entry per section, subject (or none), day and kind; withdrawn, never deleted.
+model DiaryEntry {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  tenantId         String           @map("tenant_id") @db.Uuid
+  sectionId        String           @map("section_id") @db.Uuid
+  /// The section's and the subject's class: the keys below make them the same.
+  classLevelId     String           @map("class_level_id") @db.Uuid
+  /// NULL: a general note of the section.
+  subjectId        String?          @map("subject_id") @db.Uuid
+  entryDate        DateTime         @map("entry_date") @db.Date
+  kind             DiaryEntryKind
+  /// Plain text as typed (1–2000 characters).
+  body             String
+  /// HOMEWORK only: the day after entry_date to 30 days after.
+  dueOn            DateTime?        @map("due_on") @db.Date
+  status           DiaryEntryStatus @default(LIVE)
+  withdrawnAt      DateTime?        @map("withdrawn_at") @db.Timestamptz(3)
+  withdrawnById    String?          @map("withdrawn_by_id") @db.Uuid
+  withdrawnReason  String?          @map("withdrawn_reason")
+  /// The author (global users: the service checks the role and the assignment).
+  createdById      String           @map("created_by_id") @db.Uuid
+  /// Who saved it last.
+  updatedById      String           @map("updated_by_id") @db.Uuid
+  /// The last change of the text or the due day after the first save ("edited").
+  editedAt         DateTime?        @map("edited_at") @db.Timestamptz(3)
+  /// Optimistic concurrency: a write names the version it was based on.
+  version          Int              @default(1)
+  /// The client's id for the last accepted write, so a retried request is answered, not re-applied.
+  lastSubmissionId String           @map("last_submission_id") @db.Uuid
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  section     Section  @relation(fields: [tenantId, sectionId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  subject     Subject? @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy   User     @relation("DiaryEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy   User     @relation("DiaryEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  withdrawnBy User?    @relation("DiaryEntryWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sectionId, subjectId, entryDate, kind], map: "diary_entries_one_live_subject", where: raw("status = 'LIVE'::diary_entry_status AND subject_id IS NOT NULL"))
+  @@unique([tenantId, sectionId, entryDate, kind], map: "diary_entries_one_live_general", where: raw("status = 'LIVE'::diary_entry_status AND subject_id IS NULL"))
+  @@index([tenantId, sectionId, entryDate])
+  @@map("diary_entries")
 }

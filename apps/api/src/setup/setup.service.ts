@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   LABEL_KEYS,
+  DIARY_KIND_LABELS,
   LESSON_MARK_LABELS,
   dateFromDb,
   dateToDb,
@@ -948,10 +949,12 @@ export class SetupService {
       const d = defaults.find((x) => x.key === key);
       const o = own.find((x) => x.key === key);
       // A key the type's template does not have yet (before the deploy's template seed): the
-      // code's default word when there is one (the lesson marks), else the key.
-      const code = (LESSON_MARK_LABELS as Partial<Record<LabelKey, readonly [string, string]>>)[
-        key
-      ];
+      // code's default word when there is one (the lesson marks, the diary's kinds), else the key.
+      const code = (
+        { ...LESSON_MARK_LABELS, ...DIARY_KIND_LABELS } as Partial<
+          Record<LabelKey, readonly [string, string]>
+        >
+      )[key];
       const defaultBn = d?.valueBn ?? code?.[0] ?? key;
       const defaultEn = d?.valueEn ?? code?.[1] ?? key;
       return {
@@ -1010,6 +1013,7 @@ const sectionCounts = {
       teachers: true,
       subjectTeachers: true,
       routineEntries: true,
+      diaryEntries: true,
     },
   },
 } as const;
@@ -1021,6 +1025,7 @@ const subjectCounts = {
       subjectTeachers: true,
       choices: true,
       routineEntries: true,
+      diaryEntries: true,
     },
   },
 } as const;
@@ -1170,6 +1175,7 @@ function toSection(
       teachers: number;
       subjectTeachers: number;
       routineEntries: number;
+      diaryEntries: number;
     }
   >,
 ): SetupSection {
@@ -1188,6 +1194,7 @@ function toSection(
       teachers: s._count.teachers,
       subjectTeachers: s._count.subjectTeachers,
       routine: s._count.routineEntries,
+      diary: s._count.diaryEntries,
     },
   };
 }
@@ -1206,7 +1213,13 @@ function toSubject(
       sortOrder: number;
       isActive: boolean;
     },
-    { attendanceSessions: number; subjectTeachers: number; choices: number; routineEntries: number }
+    {
+      attendanceSessions: number;
+      subjectTeachers: number;
+      choices: number;
+      routineEntries: number;
+      diaryEntries: number;
+    }
   >,
 ): SetupSubject {
   return {
@@ -1225,6 +1238,7 @@ function toSubject(
       subjectTeachers: s._count.subjectTeachers,
       choices: s._count.choices,
       routine: s._count.routineEntries,
+      diary: s._count.diaryEntries,
     },
   };
 }

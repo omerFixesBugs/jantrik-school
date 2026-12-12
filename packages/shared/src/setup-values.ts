@@ -62,6 +62,10 @@ export const LABEL_KEYS = [
   'lesson_mark_average_short',
   'lesson_mark_weak_short',
   'lesson_mark_absent_short',
+  // Build program item 10b (the class diary, module DIARY): the two kinds' words (diary.ts has the
+  // defaults; the same fallback, no backfill).
+  'diary_homework',
+  'diary_classwork',
 ] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];
 
@@ -69,7 +73,7 @@ export type LabelKey = (typeof LABEL_KEYS)[number];
 export const LABEL_SHORT_MAX = 4;
 
 /** Keys only an institute with this module uses: the labels screen lists them while it is on. */
-export const LABEL_KEY_MODULES: Partial<Record<LabelKey, 'LESSON_EVAL'>> = {
+export const LABEL_KEY_MODULES: Partial<Record<LabelKey, 'LESSON_EVAL' | 'DIARY'>> = {
   book: 'LESSON_EVAL',
   lesson_mark_good: 'LESSON_EVAL',
   lesson_mark_average: 'LESSON_EVAL',
@@ -79,6 +83,8 @@ export const LABEL_KEY_MODULES: Partial<Record<LabelKey, 'LESSON_EVAL'>> = {
   lesson_mark_average_short: 'LESSON_EVAL',
   lesson_mark_weak_short: 'LESSON_EVAL',
   lesson_mark_absent_short: 'LESSON_EVAL',
+  diary_homework: 'DIARY',
+  diary_classwork: 'DIARY',
 };
 
 /** What is wrong with a label's word beyond the usual 1–40 characters (a short form's length). */

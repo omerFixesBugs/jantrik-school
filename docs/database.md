@@ -2068,6 +2068,60 @@ hidden-character CHECKs of the shared rules.
   the composite keys across institutes, the CHECKs, the triggers, two concurrent overlapping
   approvals: one wins); `schema-safety.test.ts` lists both tables.
 
+### The class diary (build program item 10b, docs/diary.md)
+
+Rules: [diary.md](diary.md); the plan [plans/homework-diary-hw1.md](plans/homework-diary-hw1.md).
+Three migrations (band `20261207900000`–`…909999`); the third is Tier C. One new tenant table; no
+policy, grant, column or function of an existing table changes.
+
+- `20261207900000_module_key_diary`: `module_key` + `DIARY`, alone (a new enum value cannot be used
+  in the transaction that adds it). No backfill: a missing `tenant_modules` row is "off". Never
+  invoiced (`UNPRICED_MODULES`).
+- `20261207900200_platform_module_diary` (Tier C): `platform_set_module` from its latest definition
+  (payroll's, `20261207100200`) with DIARY added to the list, its body otherwise word for word
+  (CREATE OR REPLACE as `jantrik_platform` keeps its owner and grants). The rule of the lesson
+  evaluation's switch holds: every module of the latest definition is carried, and this PR is
+  stacked on the open PRs that redefine it. `platform-institutes.test.ts` checks the list against
+  `PLATFORM_MODULES`.
+- `20261207900100_diary_entries`: enums `diary_entry_kind` (HOMEWORK, CLASSWORK) and
+  `diary_entry_status` (LIVE, WITHDRAWN), and **`diary_entries`**: one entry of a section's diary.
+  `section_id` and `class_level_id` → `sections (tenant_id, id, class_level_id)`; `subject_id`
+  (NULL: the general note) → `subjects (tenant_id, id, class_level_id)`, so a subject is of the
+  section's class (not checked when NULL); `created_by_id`, `updated_by_id`, `withdrawn_by_id` →
+  users; all `ON DELETE RESTRICT ON UPDATE RESTRICT`. `entry_date`, `kind`, `body`, `due_on`,
+  `status`, `withdrawn_at`, `withdrawn_reason`, `edited_at`, `version`, `last_submission_id`,
+  timestamps. `UNIQUE (tenant_id, id)`.
+  - **One live entry per section, subject, day and kind:** partial unique indexes
+    `diary_entries_one_live_subject` `(tenant_id, section_id, subject_id, entry_date, kind) WHERE
+status = 'LIVE' AND subject_id IS NOT NULL` and `diary_entries_one_live_general` `(tenant_id,
+section_id, entry_date, kind) WHERE status = 'LIVE' AND subject_id IS NULL` (two indexes, as
+    `lesson_evaluations`: Prisma's schema cannot state `NULLS NOT DISTINCT`). A withdrawn entry frees
+    its key. Index `(tenant_id, section_id, entry_date)` for the day, the week, the guardian and the
+    overview.
+  - **CHECKs:** `diary_entries_body` (1–2000 characters with a non-space one),
+    `diary_entries_due` (NULL, or HOMEWORK with `entry_date < due_on <= entry_date + 30`),
+    `diary_entries_withdrawn` (WITHDRAWN exactly when the time, the person and a reason of 3–300
+    characters after trimming are set), `diary_entries_version` (≥ 1).
+  - **Triggers** (plain plpgsql, pinned `search_path`, EXECUTE revoked from PUBLIC):
+    `diary_entries_insert_guard` (created LIVE at version 1, `DIARY_ENTRY_CREATED_LIVE`; never dated
+    after the institute's today by the database's clock and the tenant's timezone,
+    `DIARY_ENTRY_FUTURE_DATE`) and `diary_entries_update_guard` (a withdrawn entry never changes,
+    `DIARY_ENTRY_WITHDRAWN`; its section, class, subject, day, kind, author and creation time never
+    change, `DIARY_ENTRY_FIXED`; for every role, raw SQL too).
+  - Forced RLS with the wrapped `tenant_isolation` policy. Grants `SELECT, INSERT` and `UPDATE
+(body, due_on, status, withdrawn_at, withdrawn_by_id, withdrawn_reason, updated_by_id, edited_at,
+version, last_submission_id, updated_at)`; **no DELETE** (withdrawn, never deleted). The API
+    locks the key's live entry `FOR NO KEY UPDATE` (with a 5 s `lock_timeout`) before a change.
+- Label keys `diary_homework` and `diary_classwork`: template labels for every institute type
+  (upserted on deploy, copied by `provisionTenant()`), no backfill (the code's default is the
+  fallback).
+- Exit: INSTITUTE (`src/exit/tables.ts`). Audit entity `diary_entry`, `NOT_YET_LISTED` (7 years
+  until the database's two-year list names it); the body is never in the audit, only its length.
+- Tests: `packages/db/test/diary-rls.test.ts` (two institutes, no context, every grant, no DELETE,
+  one live entry per key with and without a subject, the composite keys across institutes and
+  classes, the CHECKs, the triggers); `platform-institutes.test.ts` and `platform-billing.test.ts`
+  (the switch, no invoice line); `schema-safety.test.ts` lists the table.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

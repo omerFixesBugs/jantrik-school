@@ -251,6 +251,9 @@ photo, a stored file of kind `BAZAR_MEMO`, which the export writes under `files/
 `staff_leave_types` (the institute's types and allowances) and `staff_leave_applications` (every
 application with its decision, cancel request and end, refused and cancelled ones too).
 
+**Classified with build program item 10b** (8 Dec 2026, the class diary): `INSTITUTE`:
+`diary_entries` (withdrawn entries with their reasons too).
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -564,6 +567,8 @@ owner's rule: **nothing is removed before its period ends.**
   Build program item 10a added two as `NOT_YET_LISTED` (SL-14): `staff_leave_type` and
   `staff_leave_application` (staff leave: leave may count for pay, so 7 years until the owner
   lists them).
+  Build program item 10b added `diary_entry` (a class diary entry, its edits and its withdrawal;
+  never its text) as not yet listed (HW-32).
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

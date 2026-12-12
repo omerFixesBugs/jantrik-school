@@ -5903,3 +5903,133 @@ the owner to confirm**; the owner decided only what the quoted request says.
   leave day even when their attendance is not kept.
 - **SL-21. Demo data:** the demo institutes get the usual types and a few applications (one
   approved this month, one waiting) for their teachers.
+
+## Build program item 10b: homework and the class diary (8 Dec 2026)
+
+The owner's request (build program item 10): "Homework/diary and staff leave" (staff leave is its
+own PR). Plan: [plans/homework-diary.md](plans/homework-diary.md) (29 Nov 2026, its HW-1 to HW-26)
+and the detailed plan for this PR, [plans/homework-diary-hw1.md](plans/homework-diary-hw1.md): HW0
+(the module key) and HW1 (entries, the teacher's phone screen, drafts, the guardian view), one PR,
+Tier C (it redefines `platform_set_module`), stacked last on the chain #78 → #80 → #81 → #82 →
+#84 → #88. Built in `20261207900000_module_key_diary`, `20261207900100_diary_entries` and
+`20261207900200_platform_module_diary` ([diary.md](diary.md), [database.md](database.md) → The
+class diary, [exit.md](exit.md)). **Every choice below was decided alone (8 Dec 2026), for the
+owner to confirm**; the owner decided only what the quoted request says. Where the plan's
+recommendation was kept, it says so; departures say why.
+
+- **HW-1. Module `DIARY`,** shown as ডায়েরি / Diary, free until the S3 billing change
+  (`UNPRICED_MODULES`; never on an invoice, a billing test pins it). The plan's recommendation.
+- **HW-2. Its own tables,** not notices'. The plan's recommendation.
+- **HW-3. Who may post: the section's teachers, not only its class teacher (a departure).** Any
+  `section_teachers` row of the section writes every subject and general notes; a subject's
+  teachers of that section (`section_subject_teachers`) write that subject; OWNER/ADMIN any; anyone
+  else 403 `NOT_ASSIGNED`. The plan said "its class teacher" for any subject and general notes.
+  Changed so one rule holds across the teacher screens (lesson evaluation DL-4, attendance and
+  Hifz all treat the section's teachers alike), and because many institutes set no subject
+  teachers (the plan's own risk), where a class-teacher-only rule would leave the other section
+  teachers unable to post at all. A subject teacher writes no general note.
+- **HW-4. Kinds HOMEWORK and CLASSWORK; one live entry per section, subject (or general), day and
+  kind;** a re-post edits it. The plan's recommendation.
+- **HW-5. Days:** today, or back within the attendance settings' edit window for teachers;
+  OWNER/ADMIN any earlier day of the section's year, audited as `lateEdit`; never ahead; never
+  outside the section's academic year; current-year sections only; weekly off days and holidays
+  allowed. The plan's recommendation (the year bound added, as lesson evaluation's).
+- **HW-6. "Also post to":** the caller's other current-year sections of the same class where they
+  write that subject (or general notes), ticked in the composer; each becomes its own entry with
+  its own request, draft and conflict. The plan's recommendation.
+- **HW-7. Text:** plain text, 1–2000 characters after trimming, not only spaces; links and markup
+  shown as text; line breaks kept; any script and digits as typed (`dir="auto"`). The plan's
+  recommendation.
+- **HW-8, HW-9, HW-10, HW-17 (photos, retention, storage, photos offline): HW2, not this PR.**
+- **HW-11. What a guardian sees: the child's current-year section's live entries, the whole year
+  (a departure).** Compulsory subjects and general notes always; an optional subject only when the
+  child chose it; a study group's subject only for that group (added, as lesson evaluation's
+  roster); ACTIVE, not deleted children only. One pure function (`diaryVisibleTo`), applied in SQL.
+  The plan said "dated from the child's enrolment in it", but **no such date exists**: an
+  enrolment has one row per student and year and a move overwrites its section, with no history
+  table. So a child moved into a section sees that section's entries from the year's start (never
+  the old section's). Homework of a class is not private, so the wider window was chosen over
+  adding a section-history table here; a history table could narrow it later.
+- **HW-12. Guardians only,** no student logins. The plan's recommendation.
+- **HW-13, HW-14, HW-15 (the evening SMS, SMS for one entry, push): HW3, not this PR.** The SMS
+  spends the institute's money: the owner's choice.
+- **HW-16 (submissions and checking): HW4,** only if the owner wants it.
+- **HW-18. The head's overview: yes,** OWNER/ADMIN, `/diary/overview`: per current-year section,
+  the subjects with a subject teacher and whether each got homework or class notes that day, the
+  general note, subjects posted without a subject teacher, sections with nothing, and sections with
+  no subject teacher at all (then only their section teachers can post). The plan's
+  recommendation; which subjects a section has on a weekday will come from the class routine
+  (item 9) in a follow-up.
+- **HW-19. Printing:** a section's week (`/diary/week`, the browser's print on A4 portrait, the
+  institute's name, the section and the week; withdrawn entries left out of the print). The plan's
+  recommendation, kept simple (no signature lines: it is a notice, not a register).
+- **HW-20. The teacher's name** shown to guardians as the institute typed it (`staff_profiles`):
+  the entry's author, with an "edited" mark and time when it was changed after the first save. The
+  plan's recommendation.
+- **HW-21. The kinds' words are labels** `diary_homework` (বাড়ির কাজ / Homework) and
+  `diary_classwork` (ক্লাসের পড়া / Class notes), the same default for every institute type,
+  renamed on setup → labels (listed while DIARY is on). A madrasa's own word (e.g. "আজকের সবক") is
+  **not** set in its template: it could not be verified **(verify the usual words in schools and
+  madrasas)**.
+- **HW-22. Hifz halaqas: no special case.** The plan's recommendation.
+- **HW-23. A child who changes section** sees the new section's entries (from the year's start,
+  HW-11), never the old section's.
+- **HW-24. Due day:** optional, HOMEWORK only, from the day after the entry's day to 30 days after
+  (a CHECK too); "next working day" offered from the weekly off days and holidays. The plan's
+  recommendation.
+- **HW-25. Who reads a section's diary among staff:** its section teachers and every subject
+  teacher of the section (each sees every subject), OWNER/ADMIN; not accountants or other staff.
+  The plan's recommendation.
+- **HW-26. Split:** HW0 and HW1 in this PR; HW2 and HW3 next, in parallel; HW4 after the owner's
+  yes. The plan's recommendation.
+
+Added while building HW1, **decided alone (8 Dec 2026), for the owner to confirm**:
+
+- **HW-27. `diary_reads` and `diary_settings` move to HW3 (a departure from the plan's HW1
+  table list).** Nothing in HW1 reads them: the read state feeds the unread count and the settings
+  hold the evening SMS, both HW3. HW1 has one table, `diary_entries`.
+- **HW-28. Edit and withdraw:** the same people who may write the pair, within the same day rules
+  (teachers inside the edit window, OWNER/ADMIN any day, audited as `lateEdit`); a withdrawal needs
+  a reason (3–300 characters), takes the entry off every guardian's page at once, is final (the
+  database refuses any later change) and frees the key, so a new entry can be posted for that
+  day. A deactivated section or subject refuses new text but still allows a withdrawal.
+- **HW-29. Drafts as the Hifz day:** every keystroke kept on the phone, sent on Save (not on every
+  keystroke: a half-typed sentence never reaches guardians), retried every 15 s and when back
+  online (the newer screens' interval, not attendance's 2–60 s backoff).
+- **HW-30. The guardian's page:** seven days ending on a day (today by default), today first, a
+  week back or forward; "due soon" on top: homework due in the next 7 days, whenever it was set.
+- **HW-31. The child card's line:** only when the child has entries dated today ("আজকের ডায়েরি:
+  বাড়ির কাজ ৩টি, ক্লাসের পড়া ২টি", a count of entries); nothing while loading, on an error or when
+  empty (no skeleton, no space: the item 9 review found a layout jump from exactly that); its own
+  small request (`/me/children/:id/diary/today`) after the card renders, the card's code loaded
+  with `next/dynamic`.
+- **HW-32. Audit:** entity `diary_entry` (create, edit, withdrawal), never the body (its length
+  only), the withdrawal's reason kept; retention `NOT_YET_LISTED` (7 years until the database's
+  two-year list names it, as the other new entities).
+- **HW-33. The database's own rules:** an entry is created live at version 1 and never dated after
+  the institute's today (its clock and timezone); a withdrawn entry never changes again; the
+  section, class, subject, day, kind and author never change (triggers, also for raw SQL and the
+  owner); one live entry per key (two partial unique indexes).
+- **HW-34. No demo entries in this PR** (a teacher's posts would need a deterministic week per demo
+  section; left for a later seed change). The one seed change: DIARY is on for the demo Aliya
+  madrasa (`aliya-madrasa`), so the Playwright spec can post as its class teacher and read as a
+  guardian there; it posts its own entries. A local database gets it only from a fresh seed (the
+  seed skips an institute that exists); until then the platform's switch turns DIARY on (decided
+  alone, 8 Dec 2026, for the owner to confirm).
+
+Added in review round 1 of #96, **decided alone (8 Dec 2026), for the owner to confirm**:
+
+- **HW-35. "Changed by" for guardians:** an entry shows its author ("লিখেছেন …") and, when
+  another writer of the pair (HW-28: a subject teacher, the section teacher or an admin) changed
+  the text last, "বদলেছেন …" with that person's name instead of a bare "edited"; an edit by the
+  author shows "edited" only. Staff views say the same. The guardian gets names only, never ids.
+  So the words are never shown as the author's when someone else wrote them.
+- **HW-36. "Also post to" goes on from the other section's entry:** the day carries, for each
+  other section, its live entries of that day that the caller writes (with their versions), and a
+  copy to a section that already has one is sent from that version (an edit there, not a 409); a
+  copy still meets a 409 when someone changes that entry in between. Save sends only the kind of
+  the composer pressed: the other kind's text stays on the phone until its own Save (HW-29).
+- **HW-37. Setup deletes and the diary:** a section or a subject with diary entries (withdrawn
+  ones too, as they stay on record) is not deleted: 409 `IN_USE` with `usage.diary`, the lists
+  carry the count (Delete disabled), and the screen says the diary keeps it and to deactivate it,
+  as item 9 did for the routine.
