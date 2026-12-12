@@ -291,6 +291,10 @@ function Funds({ setup }: { setup: AccountsSetup }) {
                 {name(f)}
                 {f.isGeneral ? ` · ${t('general')}` : ''}
                 {f.restricted ? ` · ${tCommon('restricted')}` : ''}
+                {f.donationLinked ? ` · ${t('donationLinked')}` : ''}
+                {(f.restricted || f.donationLinked) && f.paysSalaries
+                  ? ` · ${t('paysSalaries')}`
+                  : ''}
               </span>
               <span className="flex flex-wrap items-center gap-1">
                 <Money paisa={f.moneyPaisa} className="me-2 font-semibold" />
@@ -306,6 +310,21 @@ function Funds({ setup }: { setup: AccountsSetup }) {
                     }
                   >
                     {t('restrict')}
+                  </Button>
+                )}
+                {(f.restricted || f.donationLinked) && f.isActive && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    data-testid={`fund-pays-salaries-${f.id}`}
+                    aria-pressed={f.paysSalaries}
+                    onClick={() =>
+                      void write(`/accounts/funds/${f.id}`, 'PATCH', {
+                        paysSalaries: !f.paysSalaries,
+                      })
+                    }
+                  >
+                    {f.paysSalaries ? t('stopSalaries') : t('paySalaries')}
                   </Button>
                 )}
                 {!f.isGeneral && (

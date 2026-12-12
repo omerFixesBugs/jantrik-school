@@ -7,6 +7,7 @@ import {
   formatTaka,
   fundNets,
   type AccountsSetup,
+  type OpeningPayrollView,
   type VoucherSide,
   type VoucherView,
 } from '@jantrik/shared';
@@ -78,7 +79,114 @@ function OpeningScreen() {
     );
   }
   if (!setup.data?.settings) return <NotStarted />;
-  return <OpeningForm setup={setup.data} live={openingId ? (live.data ?? null) : null} />;
+  return (
+    <>
+      <OpeningPayroll setup={setup.data} />
+      <OpeningForm setup={setup.data} live={openingId ? (live.data ?? null) : null} />
+    </>
+  );
+}
+
+/**
+ * Payroll's part of the opening balances (review rounds 1 and 2 of #84, PB-69, PB-82, PB-83):
+ * staff advances and salaries payable outstanding at the books' start, per fund, with the
+ * account each goes on, to enter below; and the opening advances a voucher by hand settles.
+ * Nothing when there is none.
+ */
+function OpeningPayroll({ setup }: { setup: AccountsSetup }) {
+  const t = useTranslations('accounts.opening');
+  const locale = useLocale() as Locale;
+  const name = useName();
+  const label = useAccountLabel();
+  const { client, session } = useAuth();
+  const q = useQuery({
+    queryKey: ['accounts', 'opening-payroll', session?.tenant?.id],
+    queryFn: () => client.api<OpeningPayrollView>('/accounts/postings/opening-payroll'),
+  });
+  const v = q.data;
+  if (!v || (!v.advances.funds.length && !v.payable.funds.length && !v.byHand.length)) {
+    return null;
+  }
+  const account = (id: string | null) => {
+    const a = id ? setup.accounts.find((x) => x.id === id) : undefined;
+    return a ? label(a) : t('payrollNoAccount');
+  };
+  const taka = (paisa: number) => formatTaka(paisa, locale);
+  const day = (d: string) => formatDate(d, locale, 'long');
+  return (
+    <aside
+      className="bg-muted/40 flex max-w-3xl flex-col gap-3 rounded-md border p-4 text-sm"
+      data-testid="opening-payroll"
+    >
+      <h3 className="font-medium">{t('payrollTitle')}</h3>
+      <p className="text-muted-foreground">{t('payrollHint')}</p>
+      {v.advances.funds.length > 0 && (
+        <section className="flex flex-col gap-1" data-testid="opening-payroll-advances">
+          <h4 className="font-medium">
+            {t('payrollAdvances', { account: account(v.advances.accountId) })}
+          </h4>
+          <ul className="flex flex-col gap-1">
+            {v.advances.funds.map((f) => (
+              <li key={f.fund.id}>
+                {t('payrollAdvancesFund', {
+                  fund: name(f.fund),
+                  amount: taka(f.outstandingPaisa),
+                  count: f.advances,
+                })}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {v.payable.funds.length > 0 && (
+        <section className="flex flex-col gap-1" data-testid="opening-payroll-payable">
+          <h4 className="font-medium">
+            {t('payrollPayable', { account: account(v.payable.accountId) })}
+          </h4>
+          <ul className="flex flex-col gap-1">
+            {v.payable.funds.map((f) => (
+              <li key={f.fund.id}>
+                {t('payrollPayableFund', {
+                  fund: name(f.fund),
+                  amount: taka(f.payablePaisa),
+                  count: f.payslips,
+                })}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {v.byHand.length > 0 && (
+        <section className="flex flex-col gap-1" data-testid="opening-payroll-by-hand">
+          <h4 className="font-medium">{t('payrollByHand')}</h4>
+          <ul className="flex list-disc flex-col gap-1 ps-5">
+            {v.byHand.map((a) => {
+              const values = {
+                number: a.number,
+                code: a.employeeCode,
+                fund: name(a.fund),
+                amount: taka(a.amountPaisa),
+              };
+              return (
+                <li key={a.advanceId}>
+                  {a.reason === 'GIVEN_AFTER_START' ? (
+                    <>
+                      {t('payrollGivenAfterStart', { ...values, date: day(a.givenOn) })}
+                      {a.recoveredBeforePaisa > 0 &&
+                        ` ${t('payrollRecoveredBefore', { amount: taka(a.recoveredBeforePaisa) })}`}
+                      {a.voidedOn && ` ${t('payrollGivenVoided', { date: day(a.voidedOn) })}`}
+                    </>
+                  ) : (
+                    t('payrollVoidedAfterStart', { ...values, date: day(a.voidedOn ?? a.givenOn) })
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+    </aside>
+  );
 }
 
 interface Row {

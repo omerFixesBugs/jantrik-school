@@ -32,6 +32,7 @@ import {
   useMonth,
   usePayrollError,
   usePayrollRoles,
+  usePayrollSetup,
   usePersonName,
 } from '@/components/payroll/kit';
 import { RunPayments } from '@/components/payroll/payouts';
@@ -48,6 +49,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { fundById, payslipFundChoices, type FundChoice } from '@/lib/payroll/funds';
 
 export default function PayrollRunPage() {
   return (
@@ -574,6 +576,7 @@ function PayslipRow({
             </p>
           )}
           {p.voidReason && <p className="text-sm">{p.voidReason}</p>}
+          <PayslipFund run={run} payslip={p} act={act} />
           <div className="flex flex-wrap gap-2">
             {draft && p.status === 'DRAFT' && (
               <>
@@ -683,6 +686,70 @@ function PayslipRow({
         />
       )}
     </li>
+  );
+}
+
+/**
+ * Which fund pays a payslip (4c, docs/accounts.md → Posting): the person's own fund unless one is
+ * chosen here on the draft (flagged for the approver); once issued, the fund it was paid from.
+ * Every fund that may pay salaries is offered but the person's own (so General whenever theirs is
+ * another); a fund that can no longer pay shows as itself, marked (review round 1 of #84). Shown
+ * when the books have a fund other than General that may pay salaries, or the payslip's is another.
+ */
+function PayslipFund({
+  run,
+  payslip: p,
+  act,
+}: {
+  run: PayrollRunView;
+  payslip: PayrollPayslipView;
+  act: Act;
+}) {
+  const t = useTranslations('payroll.run');
+  const describe = usePayrollError();
+  const label = useLabel();
+  const setup = usePayrollSetup();
+  const [busy, setBusy] = useState(false);
+  const all = setup.data?.funds ?? [];
+  const named = (f: FundChoice) =>
+    f.mark === 'CLOSED'
+      ? t('fundMarkedClosed', { fund: label(f.nameBn, f.nameEn) })
+      : f.mark === 'NOT_PAYING'
+        ? t('fundMarkedNotPaying', { fund: label(f.nameBn, f.nameEn) })
+        : label(f.nameBn, f.nameEn);
+  if (run.status !== 'DRAFT' || p.status !== 'DRAFT') {
+    if (p.status !== 'ISSUED' && p.status !== 'VOID') return null;
+    const f = fundById(all, p.fundId);
+    // Paid from General while no other fund may pay salaries: nothing to say.
+    if (!f || (f.isGeneral && !all.some((x) => x.canPaySalaries && !x.isGeneral))) return null;
+    return (
+      <p className="text-muted-foreground text-sm" data-testid={`payroll-fund-${p.employeeCode}`}>
+        {t('fundPaidFrom', { fund: label(f.nameBn, f.nameEn) })}
+      </p>
+    );
+  }
+  const choices = payslipFundChoices(all, p);
+  if (!choices) return null;
+  return (
+    <SelectField
+      id={`payroll-fund-${p.id}`}
+      label={t('fund')}
+      hint={p.fundChosen ? t('fundChosenHint') : t('fundOwnHint')}
+      value={p.fundChosen ? (p.fundId ?? '') : ''}
+      disabled={busy}
+      placeholder={choices.own ? t('fundOwn', { fund: named(choices.own) }) : t('fundOwnPlain')}
+      options={choices.options.map((f) => ({ value: f.id, label: named(f) }))}
+      className="max-w-sm"
+      onChange={(v) => {
+        setBusy(true);
+        act(`/payroll/payslips/${p.id}/fund`, {
+          method: 'PUT',
+          json: { fundId: v === '' ? null : v },
+        })
+          .catch((err: unknown) => toast.error(describe(err)))
+          .finally(() => setBusy(false));
+      }}
+    />
   );
 }
 

@@ -10,7 +10,8 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { SelectField, TextField, useFieldErrors } from '@/components/form-kit';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api/errors';
-import { usePayrollError } from './kit';
+import { employeeFundChoices } from '@/lib/payroll/funds';
+import { useLabel, usePayrollError, usePayrollSetup } from './kit';
 
 export interface EmployeeFields {
   employeeCode: string;
@@ -25,12 +26,16 @@ export interface EmployeeFields {
   bankAccountNo: string | null;
   bankRoutingNo: string | null;
   walletNo: string | null;
+  /** 4c: the fund that pays this person (null: the General fund). */
+  payingFundId: string | null;
 }
 
 /**
  * An employee's record and payout account (PY-2, PY-6): the add form and the edit form. The
  * payout fields shown follow the method (bank: bank, branch, account, routing; bKash or Nagad: the
- * wallet). Numbers are typed as people have them (Bangla digits too); the API keeps ASCII.
+ * wallet). Numbers are typed as people have them (Bangla digits too); the API keeps ASCII. When the
+ * books have funds other than General that may pay salaries (4c), the fund that pays the person;
+ * their fund shows as itself, marked, when it can no longer pay (review round 1 of #84).
  */
 export function EmployeeForm({
   employee,
@@ -53,6 +58,10 @@ export function EmployeeForm({
   const tMethod = useTranslations('payroll.common.method');
   const describe = usePayrollError();
   const fieldErrors = useFieldErrors();
+  const label = useLabel();
+  const setup = usePayrollSetup();
+  const general = setup.data?.funds.find((f) => f.isGeneral)?.id;
+  const funds = employeeFundChoices(setup.data?.funds ?? [], employee?.payingFundId ?? null);
   const [code, setCode] = useState(employee?.employeeCode ?? '');
   const [designationBn, setDesignationBn] = useState(employee?.designationBn ?? '');
   const [designationEn, setDesignationEn] = useState(employee?.designationEn ?? '');
@@ -65,6 +74,7 @@ export function EmployeeForm({
   const [account, setAccount] = useState(employee?.bankAccountNo ?? '');
   const [routing, setRouting] = useState(employee?.bankRoutingNo ?? '');
   const [wallet, setWallet] = useState(employee?.walletNo ?? '');
+  const [fund, setFund] = useState(employee?.payingFundId ?? '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -94,6 +104,7 @@ export function EmployeeForm({
         bankAccountNo: method === 'BANK' ? orNull(account) : null,
         bankRoutingNo: method === 'BANK' ? orNull(routing) : null,
         walletNo: method === 'BKASH' || method === 'NAGAD' ? orNull(wallet) : null,
+        payingFundId: fund === '' || fund === general ? null : fund,
       });
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
@@ -221,6 +232,28 @@ export function EmployeeForm({
             autoComplete="off"
             error={errors.walletNo}
             required
+          />
+        )}
+        {funds && (
+          <SelectField
+            id="employee-fund"
+            label={t('payingFund')}
+            hint={t('payingFundHint')}
+            value={fund === general ? '' : fund}
+            onChange={setFund}
+            placeholder={t('generalFund')}
+            options={funds.map((f) => ({
+              value: f.id,
+              label:
+                f.mark === 'CLOSED'
+                  ? `${label(f.nameBn, f.nameEn)} (${t('fundClosed')})`
+                  : f.mark === 'NOT_PAYING'
+                    ? `${label(f.nameBn, f.nameEn)} (${t('fundNotPaying')})`
+                    : f.restricted
+                      ? `${label(f.nameBn, f.nameEn)} (${t('restrictedFund')})`
+                      : label(f.nameBn, f.nameEn),
+            }))}
+            error={errors.payingFundId}
           />
         )}
       </div>

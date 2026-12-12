@@ -1739,6 +1739,41 @@ FROM PUBLIC`.
   `pg_advisory_xact_lock_shared(hashtextextended('payroll-approve:' || tenant_id, 0))` (the lock
   approvals take exclusive) before it reads whether a MONTHLY run is approved. No table, column or
   backfill. Tests: `packages/db/test/payroll-payouts-review.test.ts`.
+- `20261207100400_posting_map_kind_payroll` (4c): `posting_map_kind` + `PAYROLL_COMPONENT`,
+  `PAYROLL_PAYABLE`, `PAYROLL_ADVANCES`, `PAYROLL_DEDUCTIONS`, alone (a new enum value cannot be
+  used in the transaction that adds it).
+- `20261207100500_payroll_posting` (4c, which fund pays it; docs/accounts.md → Posting from
+  payroll):
+  - `account_funds.pays_salaries` (boolean, default false; grant `UPDATE (pays_salaries)`): a
+    restricted fund pays salaries only when it is on.
+  - `payroll_employees.paying_fund_id` (NULL: the General fund; grant `UPDATE (paying_fund_id)`),
+    `payroll_payslips.fund_id` and `fund_chosen` (grant `UPDATE (fund_id, fund_chosen)`; CHECK
+    `payroll_payslips_fund_chosen`: chosen only with a fund) and `payroll_advances.fund_id` (the
+    person's fund when given, kept): composite FKs → `account_funds (tenant_id, id)`, indexed. A
+    payslip's fund is frozen with the payslip (the existing guard).
+  - `payroll_fund_check(tenant, fund)` (invoker, pinned `search_path`, `REVOKE ALL FROM PUBLIC`):
+    `PAYROLL_FUND_CLOSED`, `PAYROLL_FUND_RESTRICTED` (restricted without `pays_salaries`).
+    Triggers `payroll_employees_fund` (insert, or a changed `paying_fund_id`) and
+    `payroll_payslips_fund` (a chosen fund, when it is set or changed).
+  - `accounts_posting_maps.payroll_component_id` (composite FK → `payroll_components`); the
+    shape CHECK `accounts_posting_maps_shape` replaced (a component's map names only its component
+    and account; each other payroll map only its account); partial uniques
+    `accounts_posting_maps_payroll_component` (one a component) and
+    `accounts_posting_maps_payroll_account` (one per other payroll kind); the guard
+    `accounts_posting_maps_guard` replaced (the component never changes: `POSTING_MAP_FIXED`).
+  - The default chart (data, `accounts-chart.ts`) gains 2002 salaries payable
+    (`SALARIES_PAYABLE`) and 4302 salary deductions (`SALARY_DEDUCTIONS`): copied at provisioning
+    and at a books start; no backfill of any institute's chart.
+  - Exit: no new table; the new columns are exported with their tables. Tests:
+    `packages/db/test/payroll-posting-rls.test.ts` (as `jantrik_app`).
+- `20261207100510_payroll_posting_review` (4c, review round 1 of #84; no table changes):
+  - `payroll_fund_check` replaced: a fund a DONATION_FUND posting map points at (holding a
+    donation fund's money) pays salaries only with `pays_salaries` on, as a restricted one
+    (`PAYROLL_FUND_DONATION`).
+  - Trigger `payroll_advances_fund` (before insert; `payroll_advances_fund()`, invoker, pinned
+    `search_path`, `REVOKE ALL FROM PUBLIC`): an advance's fund passes `payroll_fund_check` when it
+    is given (its `fund_id` is never updated: no grant). Tests:
+    `packages/db/test/payroll-posting-rls.test.ts`.
 
 ### The Hifz register (build program item 5, docs/hifz.md)
 

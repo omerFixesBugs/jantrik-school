@@ -8,7 +8,7 @@ import { findLayoutProblems } from './layout-check';
 // Then the owner, at 390 px in Bangla: checks the run, adds a line by hand with a reason,
 // approves it with the token the screen showed, and sees numbered payslips, the salary sheet and
 // a printable payslip (one with a deduction the pay did not cover); from 4b records a payout
-// (recorded only) and sees it paid.
+// (recorded only) and sees it paid; from 4c sees payroll's accounts in the books' posting maps.
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -231,6 +231,15 @@ test.describe.serial('payroll: a month prepared, checked and approved', () => {
     await page.goto('/payroll/advances');
     await expect(page.getByTestId('payroll-advances')).toBeVisible();
     await expectClean(page, 'advances 390');
+  });
+
+  // 4c: payroll posts into the books; its accounts are in the books' posting maps.
+  test('the books: payroll’s accounts and each earning’s expense in the posting maps', async () => {
+    await page.goto('/accounts/setup');
+    const payroll = page.getByTestId('posting-payroll');
+    await expect(payroll).toBeVisible();
+    await expect(page.locator('#posting-PAYROLL_PAYABLE')).toBeVisible();
+    await expectClean(page, 'payroll maps 390');
   });
 
   test('my payslips: my advances that fail to load say so, with a retry (review round 2 of #82)', async () => {

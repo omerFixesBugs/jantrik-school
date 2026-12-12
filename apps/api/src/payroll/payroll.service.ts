@@ -22,6 +22,7 @@ import {
   type structureSchema,
 } from '@jantrik/shared';
 import type { z } from 'zod';
+import { AccountsFundsReader } from '../accounts/accounts-funds-reader.js';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { staffNames } from '../staff/staff.module.js';
@@ -127,6 +128,7 @@ export class PayrollService {
     private readonly db: Db,
     private readonly audit: AuditService,
     private readonly access: PayrollAccess,
+    private readonly funds: AccountsFundsReader,
   ) {}
 
   async setup(): Promise<PayrollSetupView> {
@@ -141,6 +143,7 @@ export class PayrollService {
       canManage: await this.access.manages(),
       canApprove: await this.access.mayApprove(settings),
       canVoid: await this.access.isOwner(),
+      funds: await this.funds.salaryFunds(),
       canSetApprovers: await this.access.isOwner(),
       // 4b: after the first approved monthly run an opening balance is the owner's alone.
       openingOwnerOnly:
@@ -312,6 +315,7 @@ export class PayrollService {
         walletNo: e.walletNo,
         tin: e.tin,
         accountChangedAt: e.accountChangedAt?.toISOString() ?? null,
+        payingFundId: e.payingFundId,
         basicPaisa: basic?.amountPaisa ?? null,
       };
     });
@@ -359,11 +363,13 @@ export class PayrollService {
     ) {
       throw apiError(409, 'CODE_TAKEN', 'This employee code is used');
     }
+    if (input.payingFundId) await this.funds.requireSalaryFund(input.payingFundId);
     const row = await this.db.tx.payrollEmployee.create({
       data: {
         tenantId,
         userId: input.userId,
         ...this.fields(input),
+        payingFundId: input.payingFundId ?? null,
         createdById: this.access.me(),
       },
     });
@@ -376,6 +382,7 @@ export class PayrollService {
         employeeCode: row.employeeCode,
         designationBn: row.designationBn,
         joinedOn: dateFromDb(row.joinedOn),
+        payingFundId: row.payingFundId,
         ...auditable(row),
       },
     });
@@ -421,10 +428,16 @@ export class PayrollService {
     const accountChanged = ACCOUNT_FIELDS.some(
       (k) => (data[k] ?? null) !== ((old as Record<string, unknown>)[k] ?? null),
     );
+    // 4c: the paying fund (absent: unchanged; null: the General fund).
+    const payingFundId = input.payingFundId === undefined ? old.payingFundId : input.payingFundId;
+    if (payingFundId && payingFundId !== old.payingFundId) {
+      await this.funds.requireSalaryFund(payingFundId);
+    }
     const row = await this.db.tx.payrollEmployee.update({
       where: { id },
       data: {
         ...data,
+        payingFundId,
         ...(accountChanged
           ? { accountChangedAt: this.access.now(), accountChangedById: this.access.me() }
           : {}),
@@ -439,6 +452,7 @@ export class PayrollService {
         designationBn: old.designationBn,
         joinedOn: dateFromDb(old.joinedOn),
         leftOn: old.leftOn ? dateFromDb(old.leftOn) : null,
+        payingFundId: old.payingFundId,
         ...auditable(old),
       },
       newValues: {
@@ -446,6 +460,7 @@ export class PayrollService {
         designationBn: row.designationBn,
         joinedOn: dateFromDb(row.joinedOn),
         leftOn: row.leftOn ? dateFromDb(row.leftOn) : null,
+        payingFundId: row.payingFundId,
         ...auditable(row),
         accountChanged,
       },

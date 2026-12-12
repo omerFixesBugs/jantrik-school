@@ -145,6 +145,16 @@ export const DEFAULT_ACCOUNTS: readonly DefaultAccount[] = [
     kind: 'LIABILITY',
     group: 'PAYABLES',
   },
+  // Payroll (build program item 4c): what the payslips owe until paid. Books started before 4c
+  // have none (no backfill): the posting maps screen creates or picks one.
+  {
+    systemKey: 'SALARIES_PAYABLE',
+    code: '2002',
+    nameBn: 'প্রদেয় বেতন',
+    nameEn: 'Salaries payable',
+    kind: 'LIABILITY',
+    group: 'PAYABLES',
+  },
   {
     systemKey: 'OPENING_BALANCE',
     code: '3001',
@@ -214,6 +224,15 @@ export const DEFAULT_ACCOUNTS: readonly DefaultAccount[] = [
     code: '4301',
     nameBn: 'অন্যান্য আয়',
     nameEn: 'Other income',
+    kind: 'INCOME',
+    group: 'OTHER_INCOME',
+  },
+  // Payroll (4c): deductions from pay other than advance recoveries.
+  {
+    systemKey: 'SALARY_DEDUCTIONS',
+    code: '4302',
+    nameBn: 'বেতন থেকে কর্তন ও জরিমানা',
+    nameEn: 'Salary deductions and fines',
     kind: 'INCOME',
     group: 'OTHER_INCOME',
   },

@@ -290,6 +290,12 @@ function GiveDialog({ onClose }: { onClose: () => void }) {
               onChange={setRecovered}
             />
           )}
+          {opening && (
+            // 4c (review round 1 of #84): the books never record its giving.
+            <p className="text-muted-foreground text-sm" data-testid="payroll-give-opening-books">
+              {t('openingBooks')}
+            </p>
+          )}
           <TextField
             id="payroll-give-day"
             type="date"

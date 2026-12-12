@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { HELD_REASONS, SKIPPED_REASONS } from '@jantrik/shared';
+import { createTranslator } from 'next-intl';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadMessages } from './load-messages';
 
@@ -87,5 +88,16 @@ describe('every literal message key the screens use is a text', () => {
     expect(HELD_REASONS).toContain('RESTRICTED');
     expect(HELD_REASONS).not.toContain('CASH_LOW');
     expect(SKIPPED_REASONS).toEqual(['VOIDED', 'BEFORE_START']);
+  });
+
+  it('payroll’s part of the opening balances counts in Bangla digits: a plural’s #, never a bare {count} (review round 2 of #84)', () => {
+    const t = createTranslator({
+      locale: 'bn',
+      messages: messages['bn'] as never,
+      namespace: 'accounts.opening' as never,
+    }) as unknown as (key: string, values: Record<string, unknown>) => string;
+    const values = { fund: 'সাধারণ তহবিল', amount: '৳২,০০০', count: 3 };
+    expect(t('payrollAdvancesFund', values)).toBe('সাধারণ তহবিল: ৳২,০০০ (৩টি অগ্রিম)');
+    expect(t('payrollPayableFund', values)).toBe('সাধারণ তহবিল: ৳২,০০০ (৩টি বেতন স্লিপ)');
   });
 });

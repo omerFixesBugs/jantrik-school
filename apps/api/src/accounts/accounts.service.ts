@@ -215,20 +215,27 @@ export class AccountsService {
 
   private async fundViews(): Promise<AccountFundView[]> {
     const tx = this.db.tx;
-    const [funds, money] = await Promise.all([
+    const [funds, money, links] = await Promise.all([
       tx.accountFund.findMany({
         orderBy: [{ isGeneral: 'desc' }, { sortOrder: 'asc' }, { nameBn: 'asc' }],
       }),
       tx.$queryRaw<{ id: string; money: bigint }[]>`
         SELECT f.id::text AS id, public.account_fund_money(f.id) AS money FROM public.account_funds f`,
+      tx.accountsPostingMap.findMany({
+        where: { kind: 'DONATION_FUND' },
+        select: { fundId: true },
+      }),
     ]);
     const byId = new Map(money.map((m) => [m.id, Number(m.money)]));
+    const linked = new Set(links.map((l) => l.fundId));
     return funds.map((f) => ({
       ...fundRef(f),
       isGeneral: f.isGeneral,
       restricted: f.restricted,
       isActive: f.isActive,
       sortOrder: f.sortOrder,
+      paysSalaries: f.paysSalaries,
+      donationLinked: linked.has(f.id),
       moneyPaisa: byId.get(f.id) ?? 0,
     }));
   }
@@ -614,6 +621,9 @@ export class AccountsService {
       restricted: fund.restricted || input.restricted === true,
       isActive,
       sortOrder: input.sortOrder ?? fund.sortOrder,
+      // Payroll 4c: whether a restricted fund, or one holding a donation fund's money, pays
+      // salaries (any other open fund always may; review round 1 of #84).
+      paysSalaries: input.paysSalaries ?? fund.paysSalaries,
     };
     await tx.accountFund.update({ where: { id }, data });
     await this.audit.record({
@@ -626,6 +636,7 @@ export class AccountsService {
         restricted: fund.restricted,
         isActive: fund.isActive,
         sortOrder: fund.sortOrder,
+        paysSalaries: fund.paysSalaries,
       },
       newValues: data,
     });

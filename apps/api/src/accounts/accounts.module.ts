@@ -31,6 +31,7 @@ import {
   incomeExpenseQuerySchema,
   ledgerQuerySchema,
   openingBalancesSchema,
+  payrollAccountSchema,
   postingMapSchema,
   startBooksSchema,
   trialBalanceQuerySchema,
@@ -47,6 +48,7 @@ import {
   type FundsReport,
   type IncomeExpenseReport,
   type LedgerReport,
+  type OpeningPayrollView,
   type PostingMapsView,
   type PostingRunView,
   type PostingStatusView,
@@ -57,6 +59,7 @@ import {
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { DonationMoneyEventsModule } from '../donations/donation-money-events.js';
+import { PayrollMoneyEventsModule } from '../payroll/payroll-money-events.js';
 import { FeeMoneyEventsModule } from '../fees/fee-money-events.js';
 import { PostFirstGuard, PostNowGuard, type WithPostNow } from './accounts-posting-first.guard.js';
 import { AccountsPostingMaps } from './accounts-posting-maps.service.js';
@@ -83,6 +86,7 @@ class DayBookQueryDto extends zodDto(dayBookQuerySchema) {}
 class TrialBalanceQueryDto extends zodDto(trialBalanceQuerySchema) {}
 class IncomeExpenseQueryDto extends zodDto(incomeExpenseQuerySchema) {}
 class FundsReportQueryDto extends zodDto(fundsReportQuerySchema) {}
+class PayrollAccountDto extends zodDto(payrollAccountSchema) {}
 type PostingMapBody = z.output<typeof postingMapSchema>;
 
 /** A posting map's body: a union by kind, so a pipe of its own (zodDto takes an object schema). */
@@ -282,6 +286,7 @@ export class AccountsAdminController {
   constructor(
     private readonly books: AccountsService,
     private readonly maps: AccountsPostingMaps,
+    private readonly posting: AccountsPostingService,
   ) {}
 
   @Post('setup/start')
@@ -339,6 +344,21 @@ export class AccountsAdminController {
     return this.maps.put(dto);
   }
 
+  /** Payroll's payable or deductions account made (or picked) and mapped (review round 1 of #84). */
+  @Post('postings/maps/payroll-account')
+  payrollAccount(@Body() dto: PayrollAccountDto): Promise<PostingMapsView> {
+    return this.maps.createPayrollAccount(dto.kind);
+  }
+
+  /**
+   * Payroll's part of the opening balances: staff advances and salaries payable at the books'
+   * start per fund, and the opening advances a voucher by hand settles (PB-69, PB-82, PB-83).
+   */
+  @Get('postings/opening-payroll')
+  openingPayroll(): Promise<OpeningPayrollView> {
+    return this.posting.openingPayroll();
+  }
+
   @Put('opening')
   setOpening(@Body() dto: OpeningDto): Promise<VoucherView> {
     return this.books.setOpening(dto);
@@ -352,11 +372,13 @@ export class AccountsAdminController {
 }
 
 @Module({
-  // 3b: the fees' and the donations' money events (their own read-only modules) and posting's queue.
+  // 3b: the fees' and the donations' money events (their own read-only modules) and posting's
+  // queue; 4c: payroll's money events.
   imports: [
     BullModule.registerQueue({ name: ACCOUNTS_POSTING_QUEUE }),
     FeeMoneyEventsModule,
     DonationMoneyEventsModule,
+    PayrollMoneyEventsModule,
   ],
   controllers: [AccountsController, AccountsAdminController],
   providers: [

@@ -122,8 +122,70 @@ export interface AccountFundRef {
 
 export interface AccountFundView extends AccountFundRef {
   sortOrder: number;
+  /**
+   * A restricted fund, or one holding a donation fund's money, pays salaries only when this is on
+   * (payroll 4c; off by default; review round 1 of #84).
+   */
+  paysSalaries: boolean;
+  /** A donation fund's money goes into it (a DONATION_FUND posting map points at it). */
+  donationLinked: boolean;
   /** The fund's money: its cash and bank lines of live vouchers (account_fund_money). */
   moneyPaisa: number;
+}
+
+/**
+ * `GET /accounts/postings/opening-payroll` (OWNER/ADMIN; review rounds 1 and 2 of #84, PB-69,
+ * PB-82, PB-83): payroll's part of the opening balances. What payroll recorded before the books'
+ * start is the books' past (never posted), while what follows it posts: staff advances and
+ * salaries payable outstanding at the start belong in the opening balances, each in its fund
+ * (General first). What was so at the start never moves with what came after it.
+ */
+export interface OpeningPayrollView {
+  /**
+   * Staff advances at the start: every advance given before it and live then (an opening one, or
+   * one given in Jantrik: its payout is before the start), less what was recovered or repaid
+   * before it (and, for an opening one, before Jantrik). A debit on `accountId` (payroll's staff
+   * advances map; null: none in the chart) in each fund.
+   */
+  advances: {
+    accountId: string | null;
+    funds: { fund: AccountFundRef; outstandingPaisa: number; advances: number }[];
+  };
+  /**
+   * Salaries payable at the start: each payslip issued before it and live then, its net less what
+   * was paid before it. A credit on `accountId` (payroll's salaries payable map) in each fund.
+   */
+  payable: {
+    accountId: string | null;
+    funds: { fund: AccountFundRef; payablePaisa: number; payslips: number }[];
+  };
+  /** Opening advances the opening balances cannot settle: a voucher by hand each (oldest first). */
+  byHand: OpeningPayrollByHand[];
+}
+
+/**
+ * GIVEN_AFTER_START: an opening advance (given before Jantrik) given on or after the books' start:
+ * a payment by hand, Dr staff advances, Cr where it was paid from, `amountPaisa` (the amount); what
+ * was recovered before Jantrik is a credit to staff advances with those months' salaries.
+ * VOIDED_AFTER_START: an opening advance live at the start (so counted in it), voided after it:
+ * the books hold `amountPaisa` for it (its amount less what was recovered before Jantrik); take it
+ * out of staff advances by hand.
+ */
+export type OpeningPayrollByHandReason = 'GIVEN_AFTER_START' | 'VOIDED_AFTER_START';
+
+export interface OpeningPayrollByHand {
+  advanceId: string;
+  /** The advance's number (ADV-…). */
+  number: string;
+  employeeCode: string;
+  fund: AccountFundRef;
+  reason: OpeningPayrollByHandReason;
+  givenOn: IsoDate;
+  /** Its void's day (the institute's), when void. */
+  voidedOn: IsoDate | null;
+  amountPaisa: number;
+  /** What was recovered before Jantrik. */
+  recoveredBeforePaisa: number;
 }
 
 export interface AccountsSettingsView {
@@ -216,6 +278,8 @@ export const updateAccountFundSchema = z.object({
   restricted: z.literal(true).optional(),
   isActive: z.boolean().optional(),
   sortOrder: sortOrderSchema.optional(),
+  /** Payroll 4c: a restricted fund pays salaries only when this is on. */
+  paysSalaries: z.boolean().optional(),
 });
 
 const lineSchema = z.object({

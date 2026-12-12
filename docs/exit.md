@@ -218,6 +218,10 @@ numbers are the institute's own records: exported in full, as the staff profiles
 `payroll_payslips` and `payroll_payslip_lines`; `WORKING`: `payroll_number_counters` (without
 `issued_xact`). **With 4b** (payouts and advances): `INSTITUTE`: `payroll_payouts` (the account
 paid to is kept masked to its last 4), `payroll_advances` and `payroll_advance_repayments`.
+**With 4c** (which fund pays it): no new table; the new columns (`account_funds.pays_salaries`,
+`payroll_employees.paying_fund_id`, `payroll_payslips.fund_id` and `fund_chosen`,
+`payroll_advances.fund_id`, `accounts_posting_maps.payroll_component_id`) are exported with their
+tables.
 
 **Classified with build program item 5** (7 Dec 2026, the Hifz register): `INSTITUTE`:
 `hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and

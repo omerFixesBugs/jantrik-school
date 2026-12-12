@@ -18,6 +18,7 @@ import {
   type repaymentSchema,
 } from '@jantrik/shared';
 import type { z } from 'zod';
+import { AccountsFundsReader } from '../accounts/accounts-funds-reader.js';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { DonationTrxIds } from '../donations/donation-trx-ids.js';
@@ -83,6 +84,7 @@ export class PayrollAdvancesService {
     private readonly payouts: PayrollPayoutsService,
     private readonly fees: FeeTrxIds,
     private readonly donations: DonationTrxIds,
+    private readonly funds: AccountsFundsReader,
   ) {}
 
   private async lock(id: string): Promise<AdvanceRow> {
@@ -263,6 +265,18 @@ export class PayrollAdvancesService {
     if (employee.leftOn !== null) {
       throw apiError(409, 'EMPLOYEE_LEFT', 'This person has a leaving date; nothing is given');
     }
+    // 4c: given from the person's fund, which must pay salaries now (review round 1 of #84).
+    if (employee.payingFundId) {
+      const because = await this.funds.salaryFundProblem(employee.payingFundId);
+      if (because) {
+        throw apiError(
+          409,
+          'ADVANCE_FUND_CANNOT_PAY',
+          'This person’s fund cannot pay salaries now; change their fund first (or let the fund pay salaries)',
+          { fundId: employee.payingFundId, because },
+        );
+      }
+    }
     // An opening balance queues with approvals (the approvals' lock, shared: an approval in flight
     // commits first and the read below sees it; the database's guard does the same; review round
     // 2 of #82).
@@ -317,6 +331,8 @@ export class PayrollAdvancesService {
         openingRecoveredPaisa: input.openingRecoveredPaisa,
         reason: input.reason,
         clientRequestId: input.clientRequestId,
+        // 4c: given from the person's paying fund (its payout and repayments post there).
+        fundId: employee.payingFundId,
         createdById: this.access.me(),
       },
     });

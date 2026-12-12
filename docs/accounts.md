@@ -31,7 +31,8 @@ opening balances" — income, expense), an optional group of the same kind, and 
 optional book (`CASH` or `BANK`): the cash and bank accounts are the "money" of the books.
 Mobile money (bKash, Nagad) is a bank-book account.
 
-Every institute gets the default chart (11 groups, 24 accounts with 3b's gateway charges 5205, the General fund) when it is
+Every institute gets the default chart (11 groups, 26 accounts with 3b's gateway charges 5205
+and 4c's salaries payable 2002 and salary deductions 4302, the General fund) when it is
 provisioned, and an institute made before item 3 when its books are started
 (`copyDefaultChart`, `packages/db/src/reference-data/accounts-chart.ts`, AC-1). The copies are
 the institute's own rows: renamed, extended, deactivated. Two accounts belong to the books
@@ -47,7 +48,9 @@ its balance (AC-29).
 
 Every line of every voucher names a fund. The **General fund** always exists, stays open and is
 never restricted. A fund may be **restricted** (zakat, lillah): nothing is transferred out of it
-to another fund; a restriction is never lifted. A fund closes only when its money is 0.
+to another fund; a restriction is never lifted. A fund closes only when its money is 0. A
+restricted fund **pays salaries** only when setup says so (`pays_salaries`, OWNER/ADMIN, audited;
+off by default, so zakat stays safe; 4c): an unrestricted fund always may.
 
 Each fund balances on its own (debits = credits per fund in every voucher), so each fund's
 statement stands alone. A fund's **money** is its cash and bank lines (debits less credits) of
@@ -239,6 +242,105 @@ after their commit, in other transactions.
   donations module records no method for them).
 - A change applies to money posted from then on; a posted voucher never changes.
 
+## Posting from payroll (4c)
+
+Payroll's money enters the books through the same posting, unchanged: the books read payroll's
+money events (`PayrollMoneyEvents`, `apps/api/src/payroll/payroll-money-events.ts`, read only,
+in the books' transaction, a page at a time) and write vouchers of their own; payroll reads no
+table of the books and the books none of payroll's. A payroll write never waits for a posting
+and never fails because of one (the queueing after commit is the fees' and donations').
+
+| Event (source key)                        | Voucher, dated                         | Lines (in the fund that pays it)                                                                                                                                                                                                                            |
+| ----------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Payslip issued (`payroll-payslip`)        | journal, the approval day              | Dr each earning's expense account (one line an account); Cr salaries payable (the net), staff advances (advance recoveries) and salary deductions (every other deduction); no zero line; a recovery of an advance from another fund is in that fund (below) |
+| Salary payout (`payroll-payout`)          | payment, its paid day                  | Dr salaries payable; Cr the method's money account (3b's method maps; a cheque is the bank's)                                                                                                                                                               |
+| Advance or loan payout (`payroll-payout`) | payment, its paid day                  | Dr staff advances; Cr the method's money account                                                                                                                                                                                                            |
+| Advance repaid (`payroll-repayment`)      | receipt, its paid day                  | Dr the method's money account; Cr staff advances                                                                                                                                                                                                            |
+| A void of any of them (`…-void`)          | the reversal, dated **the void's day** | the posted voucher's lines with every side swapped                                                                                                                                                                                                          |
+
+- **Per payslip, not per run (PB-9):** a payslip is voided alone, and a reversal must mirror one
+  posted voucher. **Employer lines (EMPLOYER components) are not posted** (PY4 decides where they
+  go; the maps' payroll section says so); a payslip with nothing to pay is never issued, so it has
+  no event.
+- **A recovery of an advance from another fund (PB-67, review round 1 of #84).** An advance keeps
+  the fund it was given from (PB-29), so its recovery on a payslip paid from another fund is
+  posted in the advance's fund: there, Dr expense and Cr staff advances with the recovered amount
+  (that fund bears that part of the salary: its money paid it when the advance was given); in the
+  payslip's fund, Dr expense with the rest of the gross, Cr salaries payable (the net), staff
+  advances (the recoveries of advances from that fund) and salary deductions. The expense taken
+  into another fund comes from the earnings' accounts in the payslip's order (the basic's first;
+  a second earning's account only when the first is used up). Every fund balances (AC-3) and the
+  void is the exact mirror. No restriction holds the other fund's part (its money left with the
+  advance, checked then). E.g. ৳2 000 from General recovered on an ৳8 000 payslip paid from zakat:
+  zakat Dr salaries ৳6 000, Cr payable ৳6 000; General Dr salaries ৳2 000, Cr staff advances
+  ৳2 000.
+- **Which fund pays it.** Each person has a paying fund (`payroll_employees.paying_fund_id`; none:
+  the General fund), set on the employee by the OWNER or an ADMIN. A draft payslip takes it when
+  computed; the preparer may choose another fund for that month only (`PUT
+/payroll/payslips/:id/fund`, audited, flagged `FUND_CHOSEN` on the approval screen; computing the
+  draft again keeps the choice), and it is frozen with the payslip. Its payouts are in the
+  payslip's fund. An advance keeps the person's fund of the day it was given; its payout and
+  repayments are in that fund. Only an open fund may be chosen, and a restricted one, or one
+  holding a donation fund's money (a DONATION_FUND map points at it; review round 1 of #84,
+  PB-68), only with "pays salaries" on (422 `FUND_CLOSED`, `FUND_RESTRICTED`, `FUND_DONATION`;
+  the database checks the same, `PAYROLL_FUND_*`, for a person's fund, a chosen payslip fund and
+  an advance's fund). An advance is refused while the person's fund cannot pay (409
+  `ADVANCE_FUND_CANNOT_PAY`, with `fundId` and `because`; PB-72). Choosing the person's own fund
+  on a payslip is "the person's own" (never flagged). Payroll reads the funds through
+  `AccountsFundsReader` (`apps/api/src/accounts/accounts-funds-reader.ts`), never `account_funds`
+  itself: every fund, each with `canPaySalaries`, so a payslip's or a person's fund always shows
+  by its own name (marked when it can no longer pay).
+- **Held, as 3b:** FUND_BALANCE_LOW (a payout from a fund whose money in the books is lower: it
+  posts once money is moved in, e.g. a fund transfer), BOOK_LOW, LOCKED, RESTRICTED (a payslip or a
+  payout in a restricted fund, or one holding a donation fund's money, whose "pays salaries" is
+  off now; a repayment, money coming in, never waits for it), MAPPING (an account missing or
+  closed; below), ERROR. The banner says so, with the maps' link for MAPPING.
+- **A void of money from before the books' start** (3b's rule: a reversal built from today's maps;
+  PB-71): its restriction follows the void's own direction: a payout's or a payslip's void (money
+  or the expense coming back) is never held for it; a repayment's void (money going out for an
+  advance) waits (RESTRICTED) as an advance's payout would.
+- **ACCOUNTS off:** payroll works and nothing is queued or posted; switched on, the next run posts
+  everything from the books' start (what is before it is skipped, BEFORE_START, as 3b).
+- **Payroll's part of the opening balances (PB-69; review round 2 of #84, PB-82, PB-83).** What
+  payroll recorded before the books' start is never posted, while what follows it is: a recovery
+  or a repayment credits staff advances (1301), a payout debits salaries payable (2002). What was
+  outstanding at the start belongs in the **opening balances**, each in its fund: `GET
+/accounts/postings/opening-payroll` (OWNER/ADMIN) and the opening balances screen show it as
+  Jantrik recorded it then (an entry counts when it was live at the start: not void, or voided on
+  or after it, a void that posts its reversal; nothing after the start moves it), with payroll's
+  account for each. Until entered, 1301 or 2002 may be off; not automatic (an automatic way is
+  proposed in #84 for the owner to decide):
+  - **staff advances** (a debit): every advance given before the start, an opening one (given
+    before Jantrik, no payout) or one given in Jantrik (its payout before the start), less what was
+    recovered before Jantrik and what Jantrik recorded before the start (a recovery on a payslip
+    issued, a repayment paid, before it);
+  - **salaries payable** (a credit): each payslip issued before the start, its net less its payouts
+    paid before it (a payout is never before its approval);
+  - **a voucher by hand** for each opening advance the opening balances cannot settle (listed
+    there): one given on or after the start (a payment: Dr 1301, Cr where it was paid from; what
+    was recovered before Jantrik is credited to 1301 with those months' salaries); one live at the
+    start but voided after it (counted at the start; the books hold its amount less what was
+    recovered before Jantrik: set the opening balances again that much lower while the start is
+    not locked, or a journal crediting 1301).
+- **Only payroll's money writes queue a run (PB-73):** an approval, a payslip's void, a payout or
+  its void and a repayment or its void (`isPayrollMoneyWrite`); a draft's changes never do (the
+  nightly run catches anything missed).
+
+**Where payroll's money goes** (`accounts_posting_maps`, OWNER/ADMIN in setup; defaults until
+set):
+
+- Each earning component: an expense account (salaries 5001 by default).
+- Salaries payable: a liability account (2002 by default). Staff advances: an asset account
+  without a book (1301). Salary deductions: an income or a liability account (4302 by default;
+  a liability when the deductions are owed to someone else).
+- Books started before 4c have no 2002 or 4302 (their chart was copied before): setup offers
+  "create 2002 …" or "create 4302 …" or a pick; until then a payslip waits (MAPPING) with that
+  reason. "Create" is one request (`POST /accounts/postings/maps/payroll-account`, PB-74): the
+  open account of that code when the books have one (picked), else the default's (the chart's own
+  add, with its code, names and group), mapped in the same transaction; a closed account of that
+  code is refused (409 `CODE_TAKEN`: reopen it in the chart, or pick another).
+- A change applies to money posted from then on; a posted voucher never changes.
+
 ## API
 
 `/accounts` (module ACCOUNTS): `GET overview`, `GET setup` (chart, groups, funds, settings,
@@ -246,9 +348,12 @@ today), `GET funds`, `GET vouchers?from&to[&type]&page&pageSize`, `GET vouchers/
 `POST vouchers`, `POST fund-transfers`, `GET reports/{ledger,day-book,trial-balance,
 income-expense,funds}[/csv]`; OWNER/ADMIN: `POST setup/start`, `PATCH setup` (start date while
 nothing is live; lock date OWNER only), `POST|PATCH|DELETE chart/:id`, `POST|PATCH|DELETE
-groups/:id`, `POST|PATCH funds/:id`, `PUT opening`, `POST vouchers/:id/void`. Posting (3b):
+groups/:id`, `POST|PATCH funds/:id` (4c: `paysSalaries`), `PUT opening`, `POST vouchers/:id/void`. Posting (3b):
 `GET postings` (what waits, the held ones), `POST postings/sync`, `GET postings/maps`; OWNER/ADMIN
-`PUT postings/maps` (one map: a method, a fee head, the fines or a donation fund).
+`PUT postings/maps` (one map: a method, a fee head, the fines or a donation fund; 4c: a payroll
+component, salaries payable, staff advances or salary deductions), `POST
+postings/maps/payroll-account` (4c, review round 1 of #84) and `GET postings/opening-payroll` (4c,
+review rounds 1 and 2 of #84).
 
 ## Screens
 
@@ -256,7 +361,9 @@ groups/:id`, `POST|PATCH funds/:id`, `PUT opening`, `POST vouchers/:id/void`. Po
 (a simple two-field form for a receipt, payment or contra; "several lines" and every journal show
 each line), `/accounts/vouchers/:id` (print with signature lines, void), `/accounts/transfer`,
 `/accounts/reports/…`, `/accounts/setup` (start, lock date, funds, chart, and in 3b the posting
-maps) and `/accounts/setup/opening`. The posting banner (3b) shows above the overview and every
+maps; 4c: payroll's maps and the "pays salaries" of a restricted fund or one holding a donation
+fund's money) and `/accounts/setup/opening` (4c: payroll's part, staff advances and salaries payable at the
+books' start per fund, and the opening advances for a voucher by hand). The posting banner (3b) shows above the overview and every
 report while money waits or is held.
 
 ## Tests
@@ -297,3 +404,14 @@ CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of
   (an online payment and its charge, settled or applied from review, voided; round 2: the two
   vouchers written together against a hand-made write, the charge read through the payments
   module's hook).
+- 4c: `packages/shared/src/payroll-posting.test.ts` (keys, defaults, the maps' and funds'
+  schemas, a payslip's journal: balanced, no zero line, a property test);
+  `packages/db/test/payroll-posting-rls.test.ts` (a person's and a payslip's fund: closed,
+  restricted, another institute's, frozen once issued; payroll's maps' shapes, one each, the
+  component fixed); `apps/api/test/payroll-posting.e2e-spec.ts` (a month approved and paid on
+  known numbers: every voucher's lines and the trial balance typed in the test; once only; voids
+  reversed; a repayment; which fund pays it, a short fund held then released; a missing payable
+  account held then mapped; ACCOUNTS off, then on; the queueing down; review round 2 of #84:
+  payroll's part of the opening balances on hand-computed numbers, entered so the books agree
+  with payroll; a payslip from before the start voided after it; two "create 2002" at once);
+  `apps/web/e2e/payroll.spec.ts` (CI: payroll's maps in setup at 390 px).

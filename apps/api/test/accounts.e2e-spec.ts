@@ -101,7 +101,7 @@ describe('accounts', () => {
     it('the chart and the General fund are there before the books start', async () => {
       const setup = await accountant.setup();
       expect(setup.settings).toBeNull();
-      expect(setup.accounts).toHaveLength(24);
+      expect(setup.accounts).toHaveLength(26);
       expect(setup.groups).toHaveLength(11);
       expect(setup.funds.map((f) => [f.nameBn, f.isGeneral, f.moneyPaisa])).toEqual([
         ['সাধারণ তহবিল', true, 0],

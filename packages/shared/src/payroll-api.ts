@@ -133,6 +133,8 @@ const employeeFields = {
   joinedOn: isoDateSchema,
   leftOn: isoDateSchema.nullable().optional(),
   tin: optional(identifier(/^[0-9]{12}$/, 'A TIN is 12 digits')),
+  /** 4c: the fund in the books that pays this person (null: the General fund; absent: unchanged). */
+  payingFundId: uuidSchema.nullable().optional(),
   ...payoutFields,
 };
 const payoutShape = (
@@ -374,6 +376,11 @@ export interface PayrollSetupView {
   canApprove: boolean;
   /** May void payslips (the OWNER). */
   canVoid: boolean;
+  /**
+   * 4c: the funds in the books that may pay salaries (open; unrestricted, or restricted with
+   * "pays salaries" on); empty while the books are not set up (everything is the General fund's).
+   */
+  funds: PayrollFundOption[];
   /** May let admins approve, or stop them (the OWNER, PB-38). */
   canSetApprovers: boolean;
   /**
@@ -382,6 +389,24 @@ export interface PayrollSetupView {
    */
   openingOwnerOnly: boolean;
 }
+
+/**
+ * A fund in the books, for payroll (4c): every fund is listed (a payslip's or a person's fund
+ * always shows by its own name), with whether it may pay salaries now (review round 1 of #84).
+ */
+export interface PayrollFundOption {
+  id: string;
+  nameBn: string;
+  nameEn: string | null;
+  isGeneral: boolean;
+  restricted: boolean;
+  isActive: boolean;
+  /** Open, and "pays salaries" on, or unrestricted and not a donation fund's (PB-27, PB-68). */
+  canPaySalaries: boolean;
+}
+
+/** `PUT /payroll/payslips/:id/fund` (4c): a draft payslip's fund (null: the person's own). */
+export const payslipFundSchema = z.object({ fundId: uuidSchema.nullable() });
 
 export interface PayrollStructureView {
   id: string;
@@ -417,6 +442,8 @@ export interface PayrollEmployeeView {
   walletNo: string | null;
   tin: string | null;
   accountChangedAt: string | null;
+  /** 4c: the fund in the books that pays this person (null: the General fund). */
+  payingFundId: string | null;
   /** The basic of the structure in force this month (null: none yet). */
   basicPaisa: number | null;
 }
@@ -488,6 +515,10 @@ export interface PayrollPayslipView {
   issuedAt: string | null;
   voidedAt: string | null;
   voidReason: string | null;
+  /** 4c: the fund in the books that pays it (null: the General fund). */
+  fundId: string | null;
+  /** 4c: chosen on this payslip, not the person's own fund (audited, flagged). */
+  fundChosen: boolean;
   lines: PayrollPayslipLineView[];
 }
 
@@ -501,6 +532,7 @@ export const PAYROLL_FLAG_KINDS = [
   'ARREARS_PENDING',
   'SHORTFALL',
   'OWN_PAYSLIP',
+  'FUND_CHOSEN',
 ] as const;
 export type PayrollFlagKind = (typeof PAYROLL_FLAG_KINDS)[number];
 

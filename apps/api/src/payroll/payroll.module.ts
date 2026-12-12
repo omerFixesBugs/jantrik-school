@@ -36,6 +36,7 @@ import {
   payoutListQuerySchema,
   payoutSchema,
   payrollSettingsSchema,
+  payslipFundSchema,
   reasonSchema,
   repaymentSchema,
   structureSchema,
@@ -63,6 +64,7 @@ import {
   type PayrollStaffCandidate,
   type PayrollStructureView,
 } from '@jantrik/shared';
+import { AccountsFundsReaderModule } from '../accounts/accounts-funds-reader.js';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { DonationTrxIdsModule } from '../donations/donation-trx-ids.js';
 import { FeesModule } from '../fees/fees.module.js';
@@ -91,6 +93,7 @@ class AdvanceDto extends zodDto(advanceSchema) {}
 class RepaymentDto extends zodDto(repaymentSchema) {}
 class PayoutListDto extends zodDto(payoutListQuerySchema) {}
 class WalletDto extends zodDto(walletQuerySchema) {}
+class PayslipFundDto extends zodDto(payslipFundSchema) {}
 
 function sendCsv(res: Response, file: { filename: string; csv: string }): string {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -214,6 +217,12 @@ export class PayrollController {
   @HttpCode(200)
   arrears(@Id() id: string, @Body() dto: AcceptArrearsDto): Promise<PayrollRunView> {
     return this.runs.acceptArrears(id, dto.month);
+  }
+
+  /** 4c: the fund that pays a draft payslip (null: the person's own); audited and flagged. */
+  @Put('payslips/:id/fund')
+  fund(@Id() id: string, @Body() dto: PayslipFundDto): Promise<PayrollRunView> {
+    return this.runs.setFund(id, dto.fundId);
   }
 
   @Post('payslips/:id/exclude')
@@ -414,9 +423,10 @@ export class MyPayslipsController {
 }
 
 @Module({
-  // A repayment's bKash or Nagad TrxID is checked against fees and donations through their own
+  // 4c: the books' funds (which may pay salaries), read through accounts' own reader. A
+  // repayment's bKash or Nagad TrxID is checked against fees and donations through their own
   // services (FeeTrxIds, DonationTrxIds: MD-26), never their tables (review round 1 of #82).
-  imports: [FeesModule, DonationTrxIdsModule],
+  imports: [AccountsFundsReaderModule, FeesModule, DonationTrxIdsModule],
   controllers: [PayrollController, PayrollAdminController, MyPayslipsController],
   providers: [
     PayrollAccess,

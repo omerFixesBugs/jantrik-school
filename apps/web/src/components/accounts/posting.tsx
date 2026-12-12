@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  DEFAULT_PAYROLL_ACCOUNTS,
   POSTING_METHODS,
   formatDate,
   originalSource as originalSourceOf,
@@ -10,6 +11,7 @@ import {
   type AccountsSetup,
   type DonationFundMapView,
   type FeeHeadMapView,
+  type PayrollMapKind,
   type PostingMapInput,
   type PostingMapsView,
   type PostingRunView,
@@ -251,9 +253,131 @@ export function PostingMaps({ setup }: { setup: AccountsSetup }) {
               ))}
             </div>
           )}
+
+          {maps.data.payroll.components.length > 0 && (
+            <PayrollMaps
+              map={maps.data.payroll}
+              setup={setup}
+              disabled={saving !== null}
+              onSave={save}
+            />
+          )}
         </div>
       )}
     </SectionCard>
+  );
+}
+
+/** The two accounts 4c added to the default chart: missing from books started before (create or pick). */
+const CREATABLE: Partial<Record<PayrollMapKind, keyof typeof DEFAULT_PAYROLL_ACCOUNTS>> = {
+  PAYROLL_PAYABLE: 'SALARIES_PAYABLE',
+  PAYROLL_DEDUCTIONS: 'SALARY_DEDUCTIONS',
+};
+
+/**
+ * Payroll's maps (4c): its payable, staff advances and deductions accounts (each created from the
+ * default chart when the books have none, or picked), and each earning's expense account.
+ */
+function PayrollMaps(props: {
+  map: PostingMapsView['payroll'];
+  setup: AccountsSetup;
+  disabled: boolean;
+  onSave: (key: string, json: PostingMapInput) => Promise<void>;
+}) {
+  const t = useTranslations('accounts.posting');
+  const name = useName();
+  const label = useAccountLabel();
+  const describe = useAccountsError();
+  const { client } = useAuth();
+  const queryClient = useQueryClient();
+  const [creating, setCreating] = useState(false);
+  const open = (pred: (a: AccountView) => boolean) =>
+    props.setup.accounts
+      .filter((a) => a.isActive && pred(a))
+      .map((a) => ({ value: a.id, label: label(a) }));
+  const fits: Record<PayrollMapKind, Options> = {
+    PAYROLL_PAYABLE: open((a) => a.kind === 'LIABILITY'),
+    PAYROLL_ADVANCES: open((a) => a.kind === 'ASSET' && a.book === null),
+    PAYROLL_DEDUCTIONS: open((a) => a.kind === 'INCOME' || a.kind === 'LIABILITY'),
+  };
+  const expense = open((a) => a.kind === 'EXPENSE');
+  const disabled = props.disabled || creating;
+  // One request (review round 1 of #84): the account made (or the open one of its code picked)
+  // and mapped together; a closed one of that code is refused (reopen it in the chart).
+  const create = async (kind: PayrollMapKind) => {
+    setCreating(true);
+    try {
+      await client.api<PostingMapsView>('/accounts/postings/maps/payroll-account', {
+        method: 'POST',
+        json: { kind },
+      });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success(t('saved'));
+    } catch (error) {
+      toast.error(describe(error));
+    } finally {
+      setCreating(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3" data-testid="posting-payroll">
+      <h4 className="font-medium">{t('payroll')}</h4>
+      <p className="text-muted-foreground text-sm">{t('payrollHint')}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {props.map.accounts.map((a) => (
+          <div key={a.kind} className="flex flex-col gap-2">
+            <SelectField
+              id={`posting-${a.kind}`}
+              label={t(`payrollKinds.${a.kind}`)}
+              value={a.accountId ?? ''}
+              placeholder={t('chooseAccount')}
+              disabled={disabled}
+              options={fits[a.kind]}
+              onChange={(accountId) =>
+                accountId !== '' && void props.onSave(a.kind, { kind: a.kind, accountId })
+              }
+            />
+            {a.accountId === null && CREATABLE[a.kind] && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="w-fit"
+                disabled={disabled}
+                data-testid={`posting-create-${a.kind}`}
+                onClick={() => void create(a.kind)}
+              >
+                {t('createAccount', {
+                  code: DEFAULT_PAYROLL_ACCOUNTS[CREATABLE[a.kind]!].code,
+                  name: name(DEFAULT_PAYROLL_ACCOUNTS[CREATABLE[a.kind]!]),
+                })}
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+      <h5 className="text-sm font-medium">{t('payrollComponents')}</h5>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {props.map.components.map((c) => (
+          <SelectField
+            key={c.componentId}
+            id={`posting-component-${c.componentId}`}
+            label={name(c)}
+            value={c.accountId ?? ''}
+            placeholder={t('chooseAccount')}
+            disabled={disabled}
+            options={expense}
+            onChange={(accountId) =>
+              accountId !== '' &&
+              void props.onSave(c.componentId, {
+                kind: 'PAYROLL_COMPONENT',
+                componentId: c.componentId,
+                accountId,
+              })
+            }
+          />
+        ))}
+      </div>
+    </div>
   );
 }
 
