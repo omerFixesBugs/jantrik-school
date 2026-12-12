@@ -328,7 +328,8 @@
     "peekAbsentDays": "{n, plural, one {absent {count} day} other {absent {count} days}}",
     "peekStreak": "{n, plural, one {absent {count} day running} other {absent {count} days running}}",
     "primaryGuardian": "main",
-    "peekAdded": "Added on {date}"
+    "peekAdded": "Added on {date}",
+    "governmentLists": "Government lists"
   },
   "comingSoon": {
     "text": "This section is being built. You'll be able to work here soon.",
@@ -1838,6 +1839,33 @@
     "lastDownload": "Last downloaded by {name}, {when}",
     "failedFree": "The export was interrupted or can no longer be opened. You can start a new one today.",
     "downloading": "Downloading…"
+  },
+  "rosterExports": {
+    "title": "Excel lists for government forms",
+    "hint": "Ready lists for the board's registration, the stipend and BANBEIS, from what Jantrik holds.",
+    "draft": "These lists' columns are a draft. Before you submit one, check it against a real sample of the board's, the stipend office's or BANBEIS's own sheet.",
+    "adminOnly": "Only the head of the institute and admins can download these lists.",
+    "allClasses": "Every {classLevel}",
+    "allSections": "Every {section}",
+    "wholeInstitute": "Counts for the whole institute (no {classLevel} needed).",
+    "chosenClass": "The students of the chosen {classLevel} and {section} (everyone when none is chosen).",
+    "download": "Download Excel",
+    "preparing": "Preparing…",
+    "lists": {
+      "board-registration": {
+        "title": "Board registration (SSC/HSC)",
+        "text": "Names, parents' names, date of birth, gender, religion, birth registration number, group, mobile and addresses."
+      },
+      "stipend": {
+        "title": "Stipend list",
+        "text": "The student's details, the guardian's name and mobile (the stipend is paid to it) and this year's attendance."
+      },
+      "banbeis": {
+        "title": "BANBEIS counts",
+        "text": "Sections and students per class, by gender and by religion."
+      }
+    },
+    "oneClass": "One {classLevel} at a time (and a {section} if you like): pick the {classLevel} first."
   },
   "demo": {
     "strip": "Demo: changes are erased every night at 3:00. Nothing is sent or charged.",

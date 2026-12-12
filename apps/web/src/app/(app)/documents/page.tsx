@@ -16,6 +16,7 @@ import {
   PrinterIcon,
   StarIcon,
   BookCheckIcon,
+  FilesIcon,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
@@ -130,6 +131,14 @@ export default function DocumentsPage() {
               >
                 <BookCheckIcon aria-hidden />
                 {t('register')}
+              </ButtonLink>
+              <ButtonLink
+                href="/documents/testimonials/batch"
+                variant="outline"
+                data-testid="documents-batch-testimonials"
+              >
+                <FilesIcon aria-hidden />
+                {t('batchTestimonials')}
               </ButtonLink>
               <Button
                 variant="outline"

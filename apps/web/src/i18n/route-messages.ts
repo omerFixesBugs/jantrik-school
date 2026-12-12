@@ -85,6 +85,8 @@ export const ROUTE_MESSAGES = {
     'setup',
   ],
   studentImport: ['import', 'setup'],
+  /** The government lists (workload item 4). */
+  rosterExports: ['rosterExports', 'setup'],
 
   attendance: ['attendance', 'reports'],
   attendanceToday: ['setup'],
