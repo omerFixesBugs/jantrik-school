@@ -395,3 +395,4 @@ One entry per item, added when the item is done.
 
 - **Lesson evaluation under `pnpm dev`:** the sheet ignored every tap in development (React's StrictMode runs start, destroy, start; the controller stayed stopped); `start()` now resets it, with a test. Production was not affected.
 - **Leave allowances per institute (checked, nothing to build):** each institute's leave types are its own (a tenant table); the owner or an admin changes a type's yearly allowance, adds or retires types on the leave area's "types" tab (`/leave/types`), covered by the staff leave API tests. The usual three (casual 10, sick 14, unpaid without limit) are confirmed as defaults.
+- **Devices for sales:** [devices-supported.md](../devices-supported.md), a plain list (ZKTeco with ADMS / push 2.x, e.g. MB360; what is not supported; what to ask before promising a model).
