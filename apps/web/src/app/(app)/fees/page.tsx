@@ -69,13 +69,13 @@ function scannedCardCode(text: string): string | null {
  * O, I or L is searched as usual but not kept in the address.
  */
 function keepOutOfAddress(text: string): boolean {
-  if (/\/v\//i.test(text)) return true;
+  if (/\/v\//i.test(text) || verifyCodeFromScan(text) !== null) return true;
   const read = text
     .toUpperCase()
     .replace(/[\s-]+/g, '')
     .replace(/O/g, '0')
     .replace(/[IL]/g, '1');
-  return /^[0-7][0-9A-Z]{19,}$/.test(read);
+  return /^[0-7][0-9A-Z]{19,}/.test(read);
 }
 
 /** The API returns at most this many hits (fee-students.service.ts). */
