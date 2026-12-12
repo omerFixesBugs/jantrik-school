@@ -405,3 +405,6 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Workload item 7, a teacher's day:** today's classes on the dashboard lead to the register and
+  today's diary, with the class now or next marked
+  ([plans/class-routine.md](../plans/class-routine.md) → RT-10).
