@@ -405,3 +405,5 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Workload plans (items 2, 8, 9, 10a):** they add tables (item 2 also money), so they wait for
+  the owner ([plans/workload-items.md](../plans/workload-items.md)); item 6 already exists (PY-19).
