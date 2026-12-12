@@ -1,16 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import {
   documentDataFor,
+  formatDocumentSerial,
   sameBoardExam,
   type DocumentData,
   type IssuedDocumentPrint,
+  type TestimonialBatchInput,
+  type TestimonialBatchResult,
   type TestimonialIssueInput,
   type TestimonialReissueInput,
 } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
 import { Db } from '../tenancy/db.service.js';
 import { DocumentDataService } from './document-data.service.js';
-import { IssuedDocumentsService } from './issued-documents.service.js';
+import { IssuedDocumentsService, type IssueItem } from './issued-documents.service.js';
 import { lastEnrolment, liveDocuments, lockStudent } from './leaving-common.js';
 import { TemplatesService } from './templates.service.js';
 
@@ -34,6 +37,95 @@ export class TestimonialService {
 
   async issue(input: TestimonialIssueInput): Promise<IssuedDocumentPrint> {
     return this.issueFor(input.studentId, input, null);
+  }
+
+  /**
+   * A batch (workload item 3): one testimonial each for up to 100 students, in one transaction.
+   * The students' rows are locked in id order (FOR NO KEY UPDATE, as one testimonial locks, so a
+   * fee payment never deadlocks with it). A student who already holds a live testimonial for
+   * that exam and year is left out and named, as is a deactivated or unknown one; the rest are
+   * issued together and returned as their first prints, in the order asked.
+   */
+  async issueBatch(input: TestimonialBatchInput): Promise<TestimonialBatchResult> {
+    const tx = this.db.tx;
+    const template = await this.templates.forPrint(input.templateId, 'TESTIMONIAL');
+    const ids = input.rows.map((r) => r.studentId);
+    const locked = await tx.$queryRaw<{ id: string; deleted: boolean }[]>`
+      SELECT id, deleted_at IS NOT NULL AS deleted
+        FROM public.students WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR NO KEY UPDATE`;
+    const lockedOf = new Map(locked.map((r) => [r.id, r]));
+    const live = await tx.issuedDocument.findMany({
+      where: { studentId: { in: ids }, kind: 'TESTIMONIAL', revokedAt: null },
+      select: { id: true, studentId: true, serialYear: true, serialNo: true, data: true },
+    });
+
+    const skipped: TestimonialBatchResult['skipped'] = [];
+    const alreadyIssued: TestimonialBatchResult['alreadyIssued'] = [];
+    const toIssue: TestimonialBatchInput['rows'] = [];
+    for (const row of input.rows) {
+      const student = lockedOf.get(row.studentId);
+      if (!student) {
+        skipped.push({ studentId: row.studentId, why: 'NOT_FOUND' });
+        continue;
+      }
+      if (student.deleted) {
+        skipped.push({ studentId: row.studentId, why: 'DEACTIVATED' });
+        continue;
+      }
+      const clash = live.find((l) => {
+        if (l.studentId !== row.studentId) return false;
+        const board = (l.data as unknown as DocumentData).testimonial?.board;
+        return !!board && sameBoardExam(board, row.board);
+      });
+      if (clash) {
+        alreadyIssued.push({
+          studentId: row.studentId,
+          documentId: clash.id,
+          serial: formatDocumentSerial('TESTIMONIAL', clash.serialYear, clash.serialNo),
+        });
+        continue;
+      }
+      toIssue.push(row);
+    }
+    if (toIssue.length === 0) return { issued: [], alreadyIssued, skipped };
+
+    const people = new Map(
+      (
+        await this.data.people(
+          'TESTIMONIAL',
+          toIssue.map((r) => r.studentId),
+        )
+      ).map((p) => [p.student.id, p]),
+    );
+    const common = await this.data.common();
+    const today = await this.issued.today();
+    const items: IssueItem[] = [];
+    for (const row of toIssue) {
+      const person = people.get(row.studentId);
+      if (!person) {
+        skipped.push({ studentId: row.studentId, why: 'DEACTIVATED' });
+        continue;
+      }
+      const enrolment = await lastEnrolment(tx, row.studentId, today);
+      items.push({
+        studentId: row.studentId,
+        data: {
+          ...documentDataFor(common, person),
+          enrolment: enrolment?.data ?? person.enrolment,
+          testimonial: { board: row.board, conduct: input.conduct, remarks: input.remarks },
+        },
+        audit: { exam: row.board.exam, examYear: row.board.year, batch: true },
+      });
+    }
+    const rows = await this.issued.issue({
+      kind: 'TESTIMONIAL',
+      template: { id: template.id, version: template.version },
+      items,
+      issuedOn: common.document.issueDate,
+    });
+    const issued: IssuedDocumentPrint[] = [];
+    for (const row of rows) issued.push(await this.issued.firstPrint('TESTIMONIAL', row, template));
+    return { issued, alreadyIssued, skipped };
   }
 
   /** Revoke the live testimonial with the reason given and issue the corrected one. */
