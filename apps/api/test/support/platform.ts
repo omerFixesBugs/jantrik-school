@@ -46,7 +46,8 @@ export const TEST_PLATFORM_HOST = 'localhost:3000';
 
 /**
  * Request helpers that send what the platform web app sends: its origin and client header, on
- * the platform's host (and a cookie, if given).
+ * the platform's host (and a cookie, if given); and every write as JSON, a body-less one too
+ * (/platform/* accepts only JSON: docs/auth.md → Requests from other sites).
  */
 export const platform = (h: Harness, cookie?: string) => {
   const ip = randomIp();
@@ -59,8 +60,8 @@ export const platform = (h: Harness, cookie?: string) => {
   };
   return {
     get: (path: string) => withHeaders(http(h).get(path)),
-    post: (path: string) => withHeaders(http(h).post(path)),
-    put: (path: string) => withHeaders(http(h).put(path)),
+    post: (path: string) => withHeaders(http(h).post(path)).type('json'),
+    put: (path: string) => withHeaders(http(h).put(path)).type('json'),
   };
 };
 

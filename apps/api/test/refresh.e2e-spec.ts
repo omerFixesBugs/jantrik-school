@@ -112,7 +112,7 @@ describe('refresh tokens: rotation, grace window, reuse detection', () => {
 
   it('logout revokes the session and its access token immediately', async () => {
     const first = await login();
-    await http(h).post('/auth/logout').set(bearer(first.accessToken)).expect(204);
+    await http(h).post('/auth/logout').type('json').set(bearer(first.accessToken)).expect(204);
     await http(h).get('/auth/me').set(bearer(first.accessToken)).expect(401);
     await refresh(first.refreshToken!).expect(401);
   });
@@ -157,6 +157,7 @@ describe('refresh tokens: rotation, grace window, reuse detection', () => {
     // Logout clears it on the same path (a cookie is cleared only on its own path).
     const out = await http(h)
       .post('/auth/logout')
+      .type('json')
       .set(bearer(ok.body.accessToken as string))
       .expect(204);
     const cleared = ([] as string[]).concat(out.headers['set-cookie'] ?? [])[0]!;
@@ -347,7 +348,7 @@ describe('refresh tokens: rotation, grace window, reuse detection', () => {
     it('a session revoked while the answer is built (a logout) gets 401 and no new pair', async () => {
       const first = await login();
       duringBuild(async () => {
-        await http(h).post('/auth/logout').set(bearer(first.accessToken)).expect(204);
+        await http(h).post('/auth/logout').type('json').set(bearer(first.accessToken)).expect(204);
       });
       const res = await refresh(first.refreshToken!).expect(401);
       expect(res.body.refreshToken).toBeUndefined();

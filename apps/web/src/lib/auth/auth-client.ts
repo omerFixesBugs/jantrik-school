@@ -227,10 +227,12 @@ export class AuthClient {
   async logout(): Promise<void> {
     const token = this.session?.accessToken;
     if (token) {
+      // JSON with no body: the API answers any other write to /auth/* with 415 (login CSRF),
+      // and this call's errors are ignored, so a refusal would leave the session alive.
       await rawFetch(`${API_URL}/auth/logout`, {
         method: 'POST',
         credentials: 'include',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       }).catch(() => undefined);
     }
     this.signOutEverywhere();

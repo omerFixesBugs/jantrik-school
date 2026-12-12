@@ -376,7 +376,7 @@ A sketch. The exact file is proven by the proxy run (Tests) before it is merged:
 | 6   | An API answer runs as a page of the app                        | an answer would run on `api.`, which holds the refresh cookie                                                                                                                | it would run on `app.`. Today's guards hold: JSON with `nosniff` and helmet's CSP on every answer, files as attachments, images only with a token. A new test asserts `nosniff` everywhere and `attachment` on every file route |
 | 7   | `Path` taken for a boundary                                    | `/auth` keeps the token out of other requests' logs, not away from scripts                                                                                                   | the same with `/api/auth`: never sent to pages (Next) or other routes                                                                                                                                                           |
 | 8   | Client addresses forged (rate limits)                          | Caddy replaces `X-Forwarded-For`, `TRUST_PROXY=1`                                                                                                                            | unchanged. `X-Forwarded-Host` is read now too, and Caddy overwrites it as well                                                                                                                                                  |
-| 9   | A page elsewhere posts forms to the auth routes (SMS, login)   | not stopped: a plain form needs no preflight                                                                                                                                 | refused by the Fetch Metadata rule in current browsers (C6)                                                                                                                                                                     |
+| 9   | A page elsewhere posts forms to the auth routes (SMS, login)   | not stopped: a plain form needs no preflight                                                                                                                                 | refused by the Fetch Metadata rule in current browsers (C6); in every browser since the JSON-only rule (415 `JSON_REQUIRED`, `fix/auth-json-only`)                                                                              |
 | 10  | Caddy misconfigured (the platform's API reachable on `app.`)   | n/a                                                                                                                                                                          | the API holds alone: host rule (C5) and host-only cookie. The proxy run probes it                                                                                                                                               |
 
 Institute users on old phones and in-app browsers lose nothing: every new rule passes a request
@@ -549,5 +549,10 @@ names with `Path=/api/auth` and `/api/platform`, host-only (PC-8).
   to the hosted form. If it is ever needed, it gets its own plan.**
 - Login CSRF (C6): the build checks whether a cross-site form's answer can set the refresh cookie
   today. If it can, that is a finding about today's code too, reported on its own. **Owner (7 Dec
-  2026): report any problem found to the owner separately and at once.**
+  2026): report any problem found to the owner separately and at once.** **Closed (7 Dec 2026):**
+  it could (the API parsed urlencoded bodies, `client` defaulted to `web`, and the answer set
+  `jantrik_rt`); C6 closes it in browsers that send Fetch Metadata, and the follow-up PR
+  `fix/auth-json-only` ("JSON-only sign-in routes", the owner's decision) in every browser:
+  `/auth/*` and `/platform/*` accept only `application/json` (415 `JSON_REQUIRED`;
+  [auth.md](../auth.md) → Requests from other sites).
 - The production domain itself is not chosen yet; nothing here depends on it.

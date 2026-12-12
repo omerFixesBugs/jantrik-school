@@ -165,6 +165,7 @@ describe('/me and tenant-switch safety', () => {
         .expect(200);
       await http(h)
         .post('/auth/logout')
+        .type('json')
         .set(bearer(login.accessToken))
         .set('X-Jantrik-Tenant', other)
         .expect(204);
