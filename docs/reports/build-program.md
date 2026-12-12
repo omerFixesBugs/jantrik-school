@@ -405,5 +405,11 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Workload 3, testimonials for a batch:** a section's testimonials in one go, with the results
+  pasted from the board's spreadsheet and one print for all
+  ([documents.md](../documents.md#testimonials-sprint-1-p9b)).
+- **Workload item 4, Excel lists for government forms:** board registration (SSC/HSC), stipend and
+  BANBEIS counts from existing fields, each file marked a draft to verify against a real sample
+  ([students.md](../students.md)).
 - **Workload plans (items 2, 8, 9, 10a):** they add tables (item 2 also money), so they wait for
   the owner ([plans/workload-items.md](../plans/workload-items.md)); item 6 already exists (PY-19).

@@ -205,3 +205,13 @@ export interface PublicInstituteLeftVerification {
 
 /** GET /public/verify/:code (200): a paper's answer, or that its institute left (by `status`). */
 export type PublicVerification = PublicDocumentVerification | PublicInstituteLeftVerification;
+
+/** The answer to a batch of testimonials (workload item 3): the papers to print at once. */
+export interface TestimonialBatchResult {
+  /** Each issued testimonial as its first print, in the order asked. */
+  issued: IssuedDocumentPrint[];
+  /** Already holding a live testimonial for that exam and year: not issued again. */
+  alreadyIssued: { studentId: string; serial: string; documentId: string }[];
+  /** Not issued: deactivated, or not this institute's student. */
+  skipped: { studentId: string; why: 'DEACTIVATED' | 'NOT_FOUND' }[];
+}

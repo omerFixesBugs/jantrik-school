@@ -87,3 +87,20 @@ export function sameBoardExam(a: ExamOfYear, b: ExamOfYear): boolean {
   if (examKey(a.exam) === examKey(b.exam)) return true;
   return !!a.registrationNo && a.registrationNo === b.registrationNo;
 }
+
+/** At most this many students in one batch of testimonials (workload item 3). */
+export const TESTIMONIAL_BATCH_MAX = 100;
+
+/**
+ * A board roll or registration number as the API stores it (ASCII, no spaces, upper case), or
+ * null when it cannot be one: 1 to `max` characters of digits and letters, `/` and `-` inside
+ * (the same rule as the request schema's, for the batch grid's own check).
+ */
+export function boardIdentifier(input: string, max: number): string | null {
+  const v = toAsciiDigits(input).replace(/\s+/g, '').toUpperCase();
+  return v.length >= 1 && v.length <= max && /^[0-9A-Z][0-9A-Z/-]*$/.test(v) ? v : null;
+}
+
+/** The board roll's and registration number's longest form (boardDetailsSchema). */
+export const BOARD_ROLL_MAX = 20;
+export const BOARD_REGISTRATION_MAX = 30;

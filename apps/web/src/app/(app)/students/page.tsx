@@ -26,6 +26,7 @@ import {
   ChevronRightIcon,
   CircleDashedIcon,
   CircleXIcon,
+  DownloadIcon,
   FileSpreadsheetIcon,
   GraduationCapIcon,
   PhoneIcon,
@@ -390,6 +391,15 @@ function Students() {
               >
                 <FileSpreadsheetIcon aria-hidden />
                 {t('import')}
+              </ButtonLink>
+              <ButtonLink
+                href="/students/exports"
+                variant="outline"
+                size="sm"
+                data-testid="government-lists"
+              >
+                <DownloadIcon aria-hidden />
+                {t('governmentLists')}
               </ButtonLink>
               <ButtonLink href="/students/new" size="sm" data-testid="admit-student" data-page-new>
                 <UserPlusIcon aria-hidden />
