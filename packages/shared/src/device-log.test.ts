@@ -49,6 +49,24 @@ describe('attlog.dat (ZKTeco USB export)', () => {
     expect(rows[3]).toMatchObject({ line: 5, id: null, deviceTime: null });
     expect(rows[4]).toMatchObject({ line: 6, id: null });
   });
+
+  it('stops reading one row past a limit (blank lines not counted), keeping line numbers', () => {
+    const many = Array.from({ length: 50 }, (_, i) => `${101 + i}\t2026-12-10 08:00:00\t0\t1`)
+      .join('\n\n\n')
+      .concat('\n');
+    const read = parseAttlogFile(many, 10);
+    expect(read.lines).toBe(11);
+    expect(read.rows).toHaveLength(11);
+    expect(read.rows[10]).toMatchObject({ line: 31, id: '111' });
+    expect(parseAttlogFile(many).lines).toBe(50);
+    expect(parseAttlogFile(many, 50).lines).toBe(50);
+  });
+
+  it('looks at the first lines only to recognise the file', () => {
+    const head = '101\t2026-12-10 08:00:00\t0\t1\n'.repeat(20);
+    expect(isAttlog(head + 'x\n'.repeat(1_000_000))).toBe(true);
+    expect(isAttlog('\n'.repeat(1_000) + 'id,time\n')).toBe(false);
+  });
 });
 
 describe('IDs, times and states', () => {

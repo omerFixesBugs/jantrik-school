@@ -9,10 +9,17 @@ import {
 } from '@jantrik/shared';
 import { readSheet } from 'read-excel-file/node';
 import { apiError } from '../common/api-error.js';
-import { assertInflatedSize, assertZipSize } from '../imports/spreadsheet.js';
+import { assertInflatedSize, assertZipSize, sheetShape } from '../imports/spreadsheet.js';
 
 /** Characters per cell kept (an ID or a date-time is short). */
 const MAX_CELL_CHARS = 100;
+/** Rows read: the data rows allowed and a header. */
+const MAX_ROWS = DEVICE_LOG_MAX_LINES + 1;
+/**
+ * The most cells read-excel-file may build for a sheet (its rows × its widest row): the rows
+ * allowed with 16 columns (ZKTeco's exports have about 10).
+ */
+const MAX_SHEET_CELLS = MAX_ROWS * 16;
 
 export type DeviceLogFile =
   { format: 'ATTLOG'; rows: DeviceLogRow[] } | { format: 'TABLE'; grid: string[][] };
@@ -21,6 +28,8 @@ export type DeviceLogFile =
  * An uploaded device log: ZKTeco's `attlog.dat` (tab-separated, recognised by its lines), or a
  * table (.xlsx, or text with commas, semicolons or tabs). The student import's guards apply to
  * .xlsx (the zip's sizes, checked before and while unpacking); formulas are never evaluated.
+ * The row limit is kept while reading, counting rows that hold something: more is 422
+ * TOO_MANY_ROWS, never a file cut off, and never a whole file of tiny rows held first.
  */
 export async function readDeviceLogFile(buffer: Buffer, fileName: string): Promise<DeviceLogFile> {
   if (buffer.length === 0) throw apiError(422, 'FILE_EMPTY', 'The file is empty');
@@ -36,6 +45,12 @@ export async function readDeviceLogFile(buffer: Buffer, fileName: string): Promi
     if (!isZip) throw apiError(422, 'FILE_INVALID', 'Not an .xlsx file');
     assertZipSize(buffer);
     assertInflatedSize(buffer);
+    // read-excel-file builds the whole grid, gaps and padding included: measure it first.
+    const shape = sheetShape(buffer);
+    if (shape.rows > MAX_ROWS) throw tooManyLines();
+    if (shape.cells > MAX_SHEET_CELLS) {
+      throw apiError(422, 'FILE_INVALID', 'The sheet is too large to read');
+    }
     let data: unknown[][];
     try {
       data = (await readSheet(buffer, { parseNumber: (s: string) => s })) as unknown[][];
@@ -47,23 +62,32 @@ export async function readDeviceLogFile(buffer: Buffer, fileName: string): Promi
 
   const text = decode(buffer);
   if (isAttlog(text)) {
-    const read = parseAttlogFile(text);
-    if (read.lines > DEVICE_LOG_MAX_LINES) throw tooManyLines(read.lines);
+    const read = parseAttlogFile(text, DEVICE_LOG_MAX_LINES);
+    if (read.lines > DEVICE_LOG_MAX_LINES) throw tooManyLines();
     if (read.rows.length === 0) throw apiError(422, 'FILE_EMPTY', 'No rows in the file');
     return { format: 'ATTLOG', rows: read.rows };
   }
   let grid: string[][];
+  let kept = 0;
   try {
     grid = parseCsv(text, {
       delimiter: [',', ';', '\t'],
       relax_column_count: true,
       relax_quotes: true,
-      // No to_line: it counts blank lines too and would cut a file off silently. The 8 MB cap
-      // bounds the work; tooMany() refuses more rows than allowed.
       skip_empty_lines: true,
       max_record_size: DEVICE_LOG_MAX_COLUMNS * MAX_CELL_CHARS * 4,
-    }) as string[][];
+      // Each record is cut to size as it is read and a blank one dropped (spaces or separators
+      // only), and reading stops at the first row over the limit. Not to_line or to: they count
+      // blank records too, and would cut a long file off.
+      on_record: (record: string[]) => {
+        const row = cleanRow(record);
+        if (isBlank(row)) return null;
+        if (++kept > MAX_ROWS) throw tooManyLines();
+        return row;
+      },
+    });
   } catch {
+    if (kept > MAX_ROWS) throw tooManyLines();
     throw apiError(422, 'FILE_INVALID', 'Could not read the file');
   }
   return { format: 'TABLE', grid: tooMany(clean(grid)) };
@@ -94,23 +118,23 @@ function cellText(v: unknown): string {
   return String(v);
 }
 
-function clean(grid: string[][]): string[][] {
-  const rows = grid
-    .map((r) =>
-      r.slice(0, DEVICE_LOG_MAX_COLUMNS).map((c) => (c ?? '').toString().slice(0, MAX_CELL_CHARS)),
-    )
-    .filter((r) => r.some((c) => c.trim() !== ''));
+const cleanRow = (row: unknown[]): string[] =>
+  row.slice(0, DEVICE_LOG_MAX_COLUMNS).map((c) => (c ?? '').toString().slice(0, MAX_CELL_CHARS));
+
+const isBlank = (row: string[]) => row.every((c) => c.trim() === '');
+
+function clean(grid: unknown[][]): string[][] {
+  const rows = grid.map(cleanRow).filter((r) => !isBlank(r));
   if (rows.length === 0) throw apiError(422, 'FILE_EMPTY', 'No rows in the file');
   return rows;
 }
 
 function tooMany(grid: string[][]): string[][] {
-  if (grid.length > DEVICE_LOG_MAX_LINES + 1) throw tooManyLines(grid.length);
+  if (grid.length > MAX_ROWS) throw tooManyLines();
   return grid;
 }
 
-const tooManyLines = (rows: number) =>
+const tooManyLines = () =>
   apiError(422, 'TOO_MANY_ROWS', `At most ${DEVICE_LOG_MAX_LINES} lines`, {
     max: DEVICE_LOG_MAX_LINES,
-    rows,
   });

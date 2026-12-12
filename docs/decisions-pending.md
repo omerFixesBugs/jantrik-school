@@ -6079,7 +6079,10 @@ to confirm**:
   student's past day before the current academic year's first day is skipped (registers and
   enrolments are this year's; the preview says so); staff days before it still apply.
 - **DI-7. Limits:** 8 MB, 200,000 lines read (blank lines not counted), 30,000 punches stored by one import (the function
-  refuses more); `.xls` is refused ("save as .xlsx"); a table's first sheet only.
+  refuses more); `.xls` is refused ("save as .xlsx"); a table's first sheet only. The line limit
+  is kept while reading (more is refused, never cut off); an `.xlsx` sheet may not go past row
+  200,001 or hold more than 200,001 × 16 cells (its rows × its widest row), measured before it is
+  read.
 - **DI-8. The batch record** (`device_log_imports`: who, when, file name and hash, device,
   counts, first and last day) is institute data in the exit export, kept for the institute's life
   (no retention job; the punches' own retention still applies). Its audit entity

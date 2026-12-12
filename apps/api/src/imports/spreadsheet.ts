@@ -136,6 +136,97 @@ export function assertZipSize(buf: Buffer): void {
   }
 }
 
+/** The grid read-excel-file would build for a sheet: rows, and rows × the widest row. */
+export interface SheetShape {
+  rows: number;
+  cells: number;
+}
+
+/** A row or cell start tag, any prefix; a quoted ">" stays inside its attribute. */
+const SHEET_TAG = /<(?:[A-Za-z_][\w.-]*:)?(row|c)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+const REF_ATTR = /\sr\s*=\s*(?:"([^"]*)"|'([^']*)')/;
+const CELL_REF = /^\$?([A-Za-z]+)\$?(\d+)$/;
+/** Text kept from one unpacked chunk to the next (an unfinished tag, or a cell's text). */
+const MAX_CARRY_CHARS = 1024 * 1024;
+
+const columnNumber = (letters: string): number =>
+  [...letters.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+
+/**
+ * Measure every part of the archive by its `<row>` and `<c>` tags while unpacking it, keeping
+ * nothing; the largest part wins. read-excel-file builds a sheet's whole grid: a row for every
+ * row number up to the last one (gaps filled), each padded to the rightmost cell with a value.
+ * So a small file naming row 99,999,999 or column XFD could take gigabytes, and a caller bounds
+ * the shape before reading. Every part is measured, because the workbook names the sheet's path;
+ * a tag inside a comment or CDATA can only make the shape larger. Run assertInflatedSize first.
+ */
+export function sheetShape(buf: Buffer): SheetShape {
+  const shape: SheetShape = { rows: 0, cells: 0 };
+  let failed = false;
+  const unzip = new Unzip();
+  unzip.register(UnzipInflate);
+  unzip.onfile = (file) => {
+    const decoder = new TextDecoder();
+    let carry = '';
+    let rows = 0;
+    let lastRow = 0;
+    let width = 0;
+    let column = 0;
+    const measure = (text: string) => {
+      for (const [, tag, attributes = ''] of text.matchAll(SHEET_TAG)) {
+        const found = REF_ATTR.exec(attributes);
+        const ref = found ? (found[1] ?? found[2] ?? '') : undefined;
+        if (tag === 'row') {
+          rows += 1;
+          column = 0;
+          if (ref !== undefined) lastRow = Math.max(lastRow, Number(ref) || 0);
+          continue;
+        }
+        const cell = ref === undefined ? null : CELL_REF.exec(ref.trim());
+        column = cell ? columnNumber(cell[1]!) : column + 1;
+        if (cell) lastRow = Math.max(lastRow, Number(cell[2]));
+        // A self-closing cell has no value, and only cells with one widen the grid.
+        if (!attributes.trimEnd().endsWith('/')) width = Math.max(width, column);
+      }
+    };
+    file.ondata = (err, data, final) => {
+      if (failed) return;
+      if (err) {
+        failed = true;
+        return;
+      }
+      const text = carry + decoder.decode(data, { stream: !final });
+      // "<" only ever starts markup (text and attribute values escape it), so everything before
+      // the last "<" is whole tags; the rest waits for the next chunk.
+      const last = text.lastIndexOf('<');
+      const cut = final || last < 0 ? text.length : last;
+      measure(text.slice(0, cut));
+      carry = text.slice(cut);
+      if (carry.length > MAX_CARRY_CHARS) {
+        failed = true;
+        file.terminate();
+        return;
+      }
+      if (final) {
+        const height = Math.max(rows, lastRow);
+        const cells = height * width;
+        shape.rows = Math.max(shape.rows, height);
+        shape.cells = Math.max(shape.cells, Number.isNaN(cells) ? Infinity : cells);
+      }
+    };
+    file.start();
+  };
+  try {
+    for (let i = 0; i < buf.length && !failed; i += INFLATE_SLICE) {
+      unzip.push(buf.subarray(i, i + INFLATE_SLICE), i + INFLATE_SLICE >= buf.length);
+    }
+  } catch {
+    failed = true;
+  }
+  if (failed) throw apiError(422, 'FILE_INVALID', 'Not a valid .xlsx file');
+  return shape;
+}
+
 /**
  * Inflate the archive the way the parser will (local headers in order, ignoring the central
  * directory), counting the bytes that really come out, and stop past MAX_UNZIPPED_BYTES. The

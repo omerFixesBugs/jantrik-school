@@ -178,13 +178,32 @@ export function normalizeLogTime(
 const smallInt = (v: string | undefined): number | null =>
   v !== undefined && /^\d{1,3}$/.test(v.trim()) && Number(v) <= 255 ? Number(v) : null;
 
-/** Most non-empty lines are `ID⇥YYYY-MM-DD HH:MM:SS⇥…`. */
+/** The text without a leading byte order mark. */
+const withoutBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+
+/**
+ * The lines of a text, one at a time, as `split(/\r?\n/)` gives them: a long file is never split
+ * whole.
+ */
+function* textLines(text: string): Generator<string> {
+  let start = 0;
+  for (;;) {
+    const end = text.indexOf('\n', start);
+    const line = text.slice(start, end < 0 ? text.length : end);
+    yield line.endsWith('\r') ? line.slice(0, -1) : line;
+    if (end < 0) return;
+    start = end + 1;
+  }
+}
+
+/** Most of the first 20 non-empty lines are `ID⇥YYYY-MM-DD HH:MM:SS⇥…`. */
 export function isAttlog(text: string): boolean {
-  const lines = text
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .filter((l) => l.trim() !== '')
-    .slice(0, 20);
+  const lines: string[] = [];
+  for (const line of textLines(withoutBom(text))) {
+    if (line.trim() === '') continue;
+    lines.push(line);
+    if (lines.length === 20) break;
+  }
   if (lines.length === 0) return false;
   const ok = lines.filter((l) => {
     const [id = '', time = ''] = l.split('\t');
@@ -193,27 +212,34 @@ export function isAttlog(text: string): boolean {
   return ok.length * 2 > lines.length;
 }
 
-/** ZKTeco's `attlog.dat`: `ID⇥time⇥state⇥verify⇥…` (the ID right-aligned with spaces). */
-export function parseAttlogFile(text: string): { rows: DeviceLogRow[]; lines: number } {
+/**
+ * ZKTeco's `attlog.dat`: `ID⇥time⇥state⇥verify⇥…` (the ID right-aligned with spaces). Blank
+ * lines are skipped. Reading stops one row past `limit`, so `lines` over `limit` means "too many"
+ * without reading (or holding) the rest of the file.
+ */
+export function parseAttlogFile(
+  text: string,
+  limit = Number.POSITIVE_INFINITY,
+): { rows: DeviceLogRow[]; lines: number } {
   const rows: DeviceLogRow[] = [];
-  text
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .forEach((line, i) => {
-      if (line.trim() === '') return;
-      const [rawId = '', rawTime = '', state, verify] = line.split('\t').map((f) => f.trim());
-      rows.push({
-        line: i + 1,
-        rawId,
-        id: normalizeLogId(rawId),
-        rawTime,
-        deviceTime: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(rawTime)
-          ? normalizeLogTime(rawTime)
-          : null,
-        state: smallInt(state),
-        verify: smallInt(verify),
-      });
+  let number = 0;
+  for (const line of textLines(withoutBom(text))) {
+    number += 1;
+    if (line.trim() === '') continue;
+    const [rawId = '', rawTime = '', state, verify] = line.split('\t').map((f) => f.trim());
+    rows.push({
+      line: number,
+      rawId,
+      id: normalizeLogId(rawId),
+      rawTime,
+      deviceTime: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(rawTime)
+        ? normalizeLogTime(rawTime)
+        : null,
+      state: smallInt(state),
+      verify: smallInt(verify),
     });
+    if (rows.length > limit) break;
+  }
   return { rows, lines: rows.length };
 }
 

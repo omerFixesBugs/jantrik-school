@@ -677,6 +677,13 @@ of the institute can take a file, ADMS or not.
 - Otherwise a table: CSV (comma, semicolon or tab) or `.xlsx` (first sheet). `.xls` is refused
   ("save as .xlsx"). Text is UTF-8 (a BOM is dropped) or UTF-16. At most 8 MB, 200,000 lines
   (blank lines not counted; more is 422 `TOO_MANY_ROWS`), and 30,000 punches stored by one import.
+- The line limit is kept while reading: rows are counted as they are read (blank ones, or ones of
+  spaces or separators only, not at all) and reading stops at the first row over it, so a file is
+  refused, never cut off, and never held whole first. An `.xlsx` is measured while it is unpacked,
+  before it is read, since the reader builds the sheet's whole grid (a row for every row number up
+  to the last, each as wide as the rightmost cell with a value): a sheet going past row 200,001 is
+  422 `TOO_MANY_ROWS`, and one of more than 200,001 × 16 cells (its rows × its widest row) 422
+  `FILE_INVALID`.
 - The file name is read as UTF-8 (a Bangla name stays as it is) and kept without its folder and
   control characters, at most 200 characters.
 - The columns: the ID, and the date and time in one column or two, and an optional in/out state.
