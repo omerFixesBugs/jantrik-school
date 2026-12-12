@@ -177,7 +177,7 @@ const smallInt = (v: string | undefined): number | null =>
 /** Most non-empty lines are `ID⇥YYYY-MM-DD HH:MM:SS⇥…`. */
 export function isAttlog(text: string): boolean {
   const lines = text
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
     .filter((l) => l.trim() !== '')
     .slice(0, 20);
@@ -193,7 +193,7 @@ export function isAttlog(text: string): boolean {
 export function parseAttlogFile(text: string): { rows: DeviceLogRow[]; lines: number } {
   const rows: DeviceLogRow[] = [];
   text
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
     .forEach((line, i) => {
       if (line.trim() === '') return;

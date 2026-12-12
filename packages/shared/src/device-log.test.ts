@@ -32,7 +32,7 @@ describe('attlog.dat (ZKTeco USB export)', () => {
   });
 
   it('reads the ID (padding trimmed), time, state and verify; bad lines stay as INVALID rows', () => {
-    const { rows, lines } = parseAttlogFile(`﻿${file}`);
+    const { rows, lines } = parseAttlogFile(`\uFEFF${file}`);
     expect(lines).toBe(5);
     expect(rows[0]).toEqual({
       line: 1,
