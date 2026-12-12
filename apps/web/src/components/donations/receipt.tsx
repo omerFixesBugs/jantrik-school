@@ -1,12 +1,86 @@
 'use client';
 
-import { amountInWords, formatDate, formatTaka, type DonationReceipt } from '@jantrik/shared';
+import {
+  amountInWords,
+  formatDate,
+  formatMonth,
+  formatTaka,
+  type DonationReceipt,
+} from '@jantrik/shared';
 import { useLocale, useTranslations } from 'next-intl';
+import { useState } from 'react';
 import type { Locale } from '@/i18n/config';
 import { pick } from '@/lib/fees';
 import { cn } from '@/lib/utils';
 
 export type DonationReceiptPaper = 'a5' | '80';
+
+/** The paper this browser printed on last (shared with the fee receipts' choice). */
+const PAPER_KEY = 'jantrik.receiptPaper';
+const PAPERS: readonly DonationReceiptPaper[] = ['a5', '80'];
+
+function readPaper(): DonationReceiptPaper {
+  try {
+    return window.localStorage.getItem(PAPER_KEY) === '80' ? '80' : 'a5';
+  } catch {
+    return 'a5';
+  }
+}
+
+function savePaper(paper: DonationReceiptPaper) {
+  try {
+    window.localStorage.setItem(PAPER_KEY, paper);
+  } catch {
+    // Private mode or blocked storage: the choice is just not remembered.
+  }
+}
+
+/** The receipt paper, remembered in this browser. */
+export function useReceiptPaper(): [DonationReceiptPaper, (paper: DonationReceiptPaper) => void] {
+  const [paper, setPaper] = useState<DonationReceiptPaper>(readPaper);
+  return [
+    paper,
+    (next) => {
+      setPaper(next);
+      savePaper(next);
+    },
+  ];
+}
+
+/** A5 or 80 mm, as two pressed buttons; never printed. */
+export function PaperChoice({
+  paper,
+  onChange,
+}: {
+  paper: DonationReceiptPaper;
+  onChange: (paper: DonationReceiptPaper) => void;
+}) {
+  const t = useTranslations('donations.receipt');
+  return (
+    <div
+      role="group"
+      aria-label={t('paper')}
+      className="bg-muted inline-flex gap-1 rounded-full p-1 print:hidden"
+    >
+      {PAPERS.map((p) => (
+        <button
+          key={p}
+          type="button"
+          aria-pressed={paper === p}
+          onClick={() => onChange(p)}
+          className={cn(
+            'focus-visible:ring-ring min-h-(--control-h-sm) rounded-full px-3.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2',
+            paper === p
+              ? 'bg-card text-foreground ring-input font-semibold shadow-sm ring-1'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {p === 'a5' ? t('paperA5') : t('paper80')}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /**
  * A donation receipt (docs/donations.md → Receipts), printed alone (`.print-area`) on A5 or
@@ -102,6 +176,35 @@ export function DonationReceiptView({
           <div className="flex flex-wrap gap-x-1">
             <dt className="shrink-0">{t('reference')}:</dt>
             <dd className="font-mono break-all">{receipt.reference}</dd>
+          </div>
+        )}
+        {receipt.chanda && (
+          <div className="flex flex-wrap gap-x-1">
+            <dt className="shrink-0">{t('chandaFor')}:</dt>
+            <dd data-testid="receipt-chanda">
+              {receipt.chanda.months
+                .map(
+                  (m) => `${formatMonth(m.month, locale)} (${formatTaka(m.amountPaisa, locale)})`,
+                )
+                .join(', ')}
+            </dd>
+          </div>
+        )}
+        {receipt.paperLeaf && (
+          <div className="flex flex-wrap gap-x-1">
+            <dt className="shrink-0">{t('paperLeaf')}:</dt>
+            <dd data-testid="receipt-leaf">
+              {/* Book and leaf numbers are identifiers: ASCII. */}
+              <span className="font-mono">
+                {t('leafRef', {
+                  book: receipt.paperLeaf.bookNo,
+                  leaf: String(receipt.paperLeaf.leafNo),
+                })}
+              </span>
+              {receipt.paperLeaf.paperDate && (
+                <> · {formatDate(receipt.paperLeaf.paperDate, locale)}</>
+              )}
+            </dd>
           </div>
         )}
         {receipt.note && (

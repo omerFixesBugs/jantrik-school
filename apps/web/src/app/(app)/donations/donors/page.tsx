@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatCount, formatTaka, type DonorView } from '@jantrik/shared';
+import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
@@ -130,6 +131,30 @@ function DonorRow({
               total: formatTaka(donor.donations.totalPaisa, locale),
             })}
           </span>
+          {(donor.chanda.pledges > 0 ||
+            donor.chanda.duesPaisa > 0 ||
+            donor.chanda.closedDuesPaisa > 0) && (
+            <span className="text-sm" data-testid="donor-chanda">
+              {donor.chanda.duesPaisa > 0
+                ? t('chandaDues', { amount: formatTaka(donor.chanda.duesPaisa, locale) })
+                : donor.chanda.pledges > 0
+                  ? t('chandaRegular')
+                  : null}
+              {donor.chanda.closedDuesPaisa > 0 && (
+                // A closed fund's dues: nobody can collect them (DC-33).
+                <span className="text-muted-foreground" data-testid="donor-chanda-closed">
+                  {donor.chanda.duesPaisa > 0 || donor.chanda.pledges > 0 ? ' · ' : ''}
+                  {t('chandaClosedDues', {
+                    amount: formatTaka(donor.chanda.closedDuesPaisa, locale),
+                  })}
+                </span>
+              )}{' '}
+              ·{' '}
+              <Link href={`/donations/report?donor=${donor.id}`} className="text-link">
+                {t('report')}
+              </Link>
+            </span>
+          )}
         </div>
         {editable && (
           <Button size="sm" variant="ghost" onClick={() => setEditing((v) => !v)}>

@@ -69,8 +69,12 @@ export const AUDIT_ENTITIES = {
   payment_signal_review: 'MONEY_MARKS',
   // ── Money: donations and funds ──
   donation: 'MONEY_MARKS',
+  donation_book_leaf: 'MONEY_MARKS',
+  donation_collector: 'MONEY_MARKS',
   donation_fund: 'MONEY_MARKS',
+  donation_receipt_book: 'MONEY_MARKS',
   donor: 'MONEY_MARKS',
+  donor_pledge: 'MONEY_MARKS',
   fund_disbursement: 'MONEY_MARKS',
   fund_transfer: 'MONEY_MARKS',
   // ── Money: the books (build program item 3): settings, chart, funds, vouchers ──

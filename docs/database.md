@@ -1145,6 +1145,74 @@ DELETE grant**:
   concurrent payments out of one fund), `donations-balance-property.test.ts` (the balance property
   over random operations); `schema-safety.test.ts` lists the six tables.
 
+**Monthly chanda and paper receipt books** (build program item 6, `20261207400000_donor_chanda`;
+rules: [donations.md](donations.md) → Monthly chanda and Paper receipt books). Eight tenant
+tables with forced RLS, the wrapped `tenant_isolation` policy, composite `ON DELETE RESTRICT ON
+UPDATE RESTRICT` keys, a leading `tenant_id` index and **no DELETE grant**; no existing table,
+policy or grant changes. Months are `date` columns holding the 1st (CHECK `extract(day) = 1`).
+
+- **`donation_collectors`**: a staff member (`user_id` → `staff_profiles`) or a typed `name`,
+  exactly one (CHECK), `is_active`; one per staff member and one active per name (partial unique
+  indexes). UPDATE (name, is_active, updated_at). Trigger
+  `donation_collectors_guard`: who a collector is (staff or named, which user) never changes.
+- **`donor_pledges`**: donor, fund, `collector_id` (nullable), `first_month`, `last_month`
+  (nullable; CHECK at least the month before the first), note, `client_request_id`. UPDATE
+  (collector_id, last_month, note, updated_at). Trigger `donor_pledges_guard` (a new pledge needs
+  an open fund, its row FOR SHARE; donor, fund, first month and creator fixed; the last month
+  never before a month live donations paid for; a last month moved later or removed only in an
+  open fund, its row FOR SHARE, DC-30; a collector given to it active); deferred
+  constraint trigger `donor_pledges_has_term` (version 1 at commit).
+- **`donor_pledge_terms`**: pledge, `version` (1, 2, …), `from_month`, `amount_paisa` (NULL:
+  paused), `client_request_id`. SELECT, INSERT only. Trigger `donor_pledge_terms_guard` (writes
+  the pledge's row; versions without a gap; version 1 the first month with an amount; later ones
+  within first … last; never updated) and `donor_pledge_terms_paid_check` (after insert: no month
+  left paid beyond its amount).
+- **`donor_pledge_allocations`**: donation, pledge, month, `amount_paisa`, `collector_id` (the
+  pledge's collector then, set by the trigger whatever is sent: DC-25); unique per donation and
+  month. SELECT, INSERT only. Trigger `donor_pledge_allocations_guard` (writes the pledge's row; a
+  live donation of the pledge's donor and fund, recorded in this transaction; a month that asks
+  something and is not paid beyond it, at most 12 months after the donation's month,
+  `DONATION_CHANDA_AHEAD`, DC-24; never updated); deferred `donor_pledge_allocations_sum`
+  (one pledge per donation, adding up to the donation's amount).
+- **`donation_receipt_books`**: `book_no` (unique per tenant, CHECK `^[A-Z0-9][A-Z0-9-]{0,19}$`),
+  `first_leaf`, `last_leaf` (at most 1 000 leaves), `fund_id` (nullable), note. UPDATE
+  (updated_at) only, the row lock. Trigger `donation_receipt_books_guard`: range, fund and number
+  fixed. Books may share leaf numbers (DC-29: the layout is unverified, DC-12); a leaf is unique
+  within its book (`donation_book_leaves`).
+- **`donation_book_issues`**: book, collector, `issued_on`, `issued_by_id`, `returned_on`,
+  `returned_by_id`, `return_note`; one open issue per book (partial unique index). UPDATE
+  (returned_on, returned_by_id, return_note, updated_at). Trigger `donation_book_issues_guard`
+  (writes the book's row; created open; an active collector; not before the last return; returned
+  once, then fixed).
+- **`donation_book_leaves`**: book, `leaf_no`, `status` (`donation_leaf_status`: USED, CANCELLED),
+  `donation_id` (USED, unique) or `reason` (CANCELLED), `paper_date`, `collector_id` (who held
+  the book, or its last holder, set by the trigger: DC-25), `recorded_by_id`; unique per book and
+  leaf. SELECT, INSERT only. Trigger `donation_book_leaves_guard` (writes the book's row; the leaf
+  in range, the book issued at least once, of its fund, a live donation recorded in this
+  transaction, the paper date not after the donation's day nor more than 365 days before it,
+  `DONATION_LEAF_DATE`, DC-24; never updated).
+- **`donation_chanda_requests`** (DC-23): a request id's record of an end or re-open
+  (`PLEDGE_END`: the pledge and the last month it left), an issue (`BOOK_ISSUE`: the book and its
+  holder) or a return (`BOOK_RETURN`: the book, and `note`, the note sent with it, compared on a
+  retry: DC-32), unique per `client_request_id`; CHECK on each kind's columns. A request id is one
+  request across the donations tables: the API looks in all six under its lock (DC-32). SELECT, INSERT only. Trigger `donation_chanda_requests_guard` (writes the
+  pledge's or book's row; the record names the state the request left: `DONATION_REQUEST_STATE`;
+  never updated).
+- **What only the API checks** (it needs the institute's current month, which the database never
+  assumes: the tests move the API's clock): a change never from a past month (DC-7), a first month
+  within a year (DC-6), an end moved later or removed only while no past month asks again (DC-22),
+  the month's list bounds (DC-21) and a fund never closed while a pledge of it has not ended
+  (DC-27). The 365-day paper date and the 12-month advance are checked by both, against the
+  donation's own day (DC-24).
+- **Functions** (SQL, STABLE, invoker; `jantrik_app` may run them, RLS applies):
+  `donor_pledge_month_amount(uuid, date)` (what a month asks: the latest version from that month
+  on; 0 when paused or outside first … last) and `donor_pledge_month_paid(uuid, date)` (live
+  donations only); `donation_collector_require_active(uuid)`.
+- Tests: `packages/db/test/chanda-rls.test.ts` (two institutes, grants, fixed columns for the app
+  and the owner role, every trigger; two payments of one pledge at once, a change against a payment,
+  a leaf used twice at once, a void freeing its months, the recorded collectors, the series
+  overlap, the request records); `schema-safety.test.ts` lists the eight tables.
+
 ### Boarding (madrasa pack 2b, docs/boarding.md)
 
 Rules: [boarding.md](boarding.md). Module key `BOARDING` (`20261129140000`, alone);

@@ -161,9 +161,29 @@ export interface DonorView {
   note: string | null;
   /** Live donations: how many, and their total. */
   donations: { count: number; totalPaisa: number };
+  /**
+   * Monthly chanda (build program item 6): their pledges that are not ended, and the dues of their
+   * pledges as of the current month (a reminder, DC-10): of open funds, and of closed funds apart
+   * (nobody can collect them: DC-33).
+   */
+  chanda: { pledges: number; duesPaisa: number; closedDuesPaisa: number };
 }
 
 // ─────────────────────────── Donations ───────────────────────────
+
+/** A leaf number of a paper receipt book (build program item 6). */
+export const leafNoSchema = z.number().int().min(1).max(9_999_999);
+
+/**
+ * A donation written from a paper receipt book's leaf (build program item 6, DC-12…DC-15): the
+ * book and the leaf number. Our receipt number stays the official one; the leaf is a reference.
+ */
+export const paperLeafSchema = z.object({
+  bookId: uuidSchema,
+  leafNo: leafNoSchema,
+  /** The leaf's own date, for information only (DC-4): never the donation's date. */
+  paperDate: isoDateSchema.nullable().optional(),
+});
 
 const referenceSchema = z
   .string()
@@ -194,6 +214,30 @@ export const createDonationSchema = z
     newDonor: donorSchema.nullable().optional(),
     note: optionalText(300),
     clientRequestId: uuidSchema,
+    /**
+     * Monthly chanda (build program item 6): the pledge this pays. The donor and the fund are the
+     * pledge's; the months are spread oldest first (DC-9).
+     */
+    pledgeId: uuidSchema.nullable().optional(),
+    /**
+     * The month the chanda pays from, when the donor names one (DC-9): earlier dues stay due. By
+     * default the oldest month with something left.
+     */
+    chandaFrom: z
+      .string()
+      .regex(/^20\d{2}-(0[1-9]|1[0-2])$/, 'A month is YYYY-MM, 2000 to 2099')
+      .nullable()
+      .optional(),
+    /** Written on a paper receipt book's leaf (build program item 6). */
+    paperLeaf: paperLeafSchema.nullable().optional(),
+  })
+  .refine((d) => !(d.pledgeId && d.newDonor), {
+    message: 'Chanda comes from the pledge donor',
+    path: ['newDonor'],
+  })
+  .refine((d) => !d.chandaFrom || !!d.pledgeId, {
+    message: 'A month is named for chanda only',
+    path: ['chandaFrom'],
   })
   .refine((d) => !(d.donorId && d.newDonor), {
     message: 'Choose a donor or add a new one, not both',
@@ -255,6 +299,13 @@ export interface DonationReceipt {
   createdAt: string;
   institute: { name: string };
   collectedBy: PersonRef;
+  /** Monthly chanda (build program item 6): the pledge and the months this pays. */
+  chanda: { pledgeId: string; months: { month: string; amountPaisa: number }[] } | null;
+  /**
+   * The paper receipt book's leaf it was written on (build program item 6): a reference printed
+   * on the receipt (ASCII), never the receipt number.
+   */
+  paperLeaf: { bookId: string; bookNo: string; leafNo: number; paperDate: IsoDate | null } | null;
   /** A retried request answered with the receipt it already made. */
   replayed?: boolean;
 }

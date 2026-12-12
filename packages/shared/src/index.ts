@@ -72,6 +72,8 @@ export * from './hijri-year.js';
 export * from './calendar-schema.js';
 export * from './donations.js';
 export * from './donations-api.js';
+export * from './chanda.js';
+export * from './chanda-api.js';
 export * from './boarding.js';
 export * from './boarding-api.js';
 export * from './accounts.js';

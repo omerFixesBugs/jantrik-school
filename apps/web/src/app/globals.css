@@ -992,6 +992,22 @@
     border: 0;
     padding: 0;
   }
+  /* Donation receipts printed together (donations/receipts/print, build program item 6): on A5
+     one receipt per sheet; on 80 mm one after another with a cut line (a roll has no sheets). */
+  .receipt-batch .receipt[data-paper='a5'] {
+    break-after: page;
+  }
+  .receipt-batch .receipt[data-paper='a5']:last-child {
+    break-after: auto;
+  }
+  .receipt-batch .receipt[data-paper='80'] {
+    break-inside: avoid;
+  }
+  .receipt-batch .receipt[data-paper='80']:not(:last-child) {
+    border-bottom: 1px dashed #000;
+    margin-bottom: 4mm;
+    padding-bottom: 4mm;
+  }
   /* Report cards and admit cards (components/exams): A4 portrait, one sheet of paper per
      `.exam-page`, with the receipt's isolation (only the print area stays in the flow). */
   @page exam-a4 {

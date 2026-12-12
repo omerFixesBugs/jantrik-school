@@ -12,6 +12,7 @@ import {
 import { useLocale, useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
+import { CollectorsSection } from '@/components/donations/collectors-section';
 import {
   DonationsTabs,
   RestrictedBadge,
@@ -113,6 +114,7 @@ function Setup() {
         </ul>
       </SectionCard>
       <NewFund onCreated={refresh} />
+      <CollectorsSection />
     </div>
   );
 }
