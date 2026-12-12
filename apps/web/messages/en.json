@@ -117,6 +117,7 @@
     "routine": "Class routine",
     "leave": "Leave",
     "donations": "Donations",
+    "accounts": "Books of account",
     "boarding": "Boarding and food"
   },
   "dashboard": {
@@ -1327,7 +1328,8 @@
       "HIFZ": "Hifz",
       "DONATIONS": "Donations",
       "BOARDING": "Boarding and food",
-      "LESSON_EVAL": "Lesson evaluation"
+      "LESSON_EVAL": "Lesson evaluation",
+      "ACCOUNTS": "Accounts"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",

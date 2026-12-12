@@ -1,0 +1,586 @@
+'use client';
+
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  ACCOUNT_KINDS,
+  formatDate,
+  type AccountKind,
+  type AccountView,
+  type AccountsSetup,
+} from '@jantrik/shared';
+import Link from 'next/link';
+import { useLocale, useTranslations } from 'next-intl';
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { toast } from 'sonner';
+import {
+  AccountsTabs,
+  Money,
+  useAccountsError,
+  useAccountsRoles,
+  useName,
+  useSetup,
+} from '@/components/accounts/kit';
+import { LoadError } from '@/components/fees/counter/kit';
+import { SectionCard, SelectField, TextField, ToggleField } from '@/components/form-kit';
+import { ContextGate } from '@/components/page-gate';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import type { Locale } from '@/i18n/config';
+import { useAuth } from '@/lib/auth/auth-provider';
+import { canSee, navItem } from '@/lib/navigation';
+
+/** OWNER/ADMIN only (AC-9); the lock date is the owner's (AC-7). The API refuses anyone else. */
+export default function AccountsSetupPage() {
+  return (
+    <ContextGate
+      allow={(ctx) =>
+        canSee(navItem('accounts'), ctx) &&
+        (ctx.roles.includes('OWNER') || ctx.roles.includes('ADMIN'))
+      }
+    >
+      <div className="flex flex-col gap-(--section-gap)">
+        <AccountsTabs />
+        <SetupScreen />
+      </div>
+    </ContextGate>
+  );
+}
+
+/** A write to the books' setup: the API answers with the new setup (or the funds), then refresh. */
+function useWrite() {
+  const { client } = useAuth();
+  const queryClient = useQueryClient();
+  const describe = useAccountsError();
+  const tCommon = useTranslations('accounts.common');
+  return async (
+    path: string,
+    method: 'POST' | 'PATCH' | 'DELETE',
+    json?: object,
+  ): Promise<boolean> => {
+    try {
+      await client.api(path, { method, ...(json ? { json } : {}) });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success(tCommon('saved'));
+      return true;
+    } catch (error) {
+      toast.error(describe(error));
+      return false;
+    }
+  };
+}
+
+function SetupScreen() {
+  const tCommon = useTranslations('accounts.common');
+  const describe = useAccountsError();
+  const setup = useSetup();
+  if (setup.isPending) return <Skeleton className="h-96 w-full" aria-busy="true" />;
+  if (setup.isError) {
+    return (
+      <LoadError
+        message={`${tCommon('loadFailed')} ${describe(setup.error)}`}
+        onRetry={() => void setup.refetch()}
+      />
+    );
+  }
+  const s = setup.data;
+  return (
+    <div className="flex max-w-3xl flex-col gap-(--section-gap)" data-testid="accounts-setup">
+      {s.settings ? <Settings setup={s} /> : <Start setup={s} />}
+      {s.settings && <Opening setup={s} />}
+      <Funds setup={s} />
+      <Chart setup={s} />
+    </div>
+  );
+}
+
+/** Start the books on a day (copies the default chart if missing); once only. */
+function Start({ setup }: { setup: AccountsSetup }) {
+  const t = useTranslations('accounts.setup');
+  const write = useWrite();
+  const [date, setDate] = useState(`${setup.today.slice(0, 4)}-01-01`);
+  const [saving, setSaving] = useState(false);
+  return (
+    <SectionCard id="accounts-start" title={t('startTitle')} hint={t('startHint')}>
+      <TextField
+        id="accounts-start-date"
+        type="date"
+        label={t('startDate')}
+        value={date}
+        max={setup.today}
+        onChange={setDate}
+      />
+      <Button
+        className="w-fit"
+        disabled={saving || !date}
+        data-testid="accounts-start"
+        onClick={async () => {
+          setSaving(true);
+          await write('/accounts/setup/start', 'POST', { booksStartDate: date });
+          setSaving(false);
+        }}
+      >
+        {t('start')}
+      </Button>
+    </SectionCard>
+  );
+}
+
+/** The books' start (while nothing is entered) and the lock date (the owner's). */
+function Settings({ setup }: { setup: AccountsSetup }) {
+  const t = useTranslations('accounts.setup');
+  const locale = useLocale() as Locale;
+  const { owns } = useAccountsRoles();
+  const write = useWrite();
+  const settings = setup.settings!;
+  const [lock, setLock] = useState(settings.lockDate ?? '');
+  return (
+    <SectionCard id="accounts-settings" title={t('settingsTitle')}>
+      <p data-testid="accounts-start-date">
+        {t('startedOn', { date: formatDate(settings.booksStartDate, locale, 'long') })}
+      </p>
+      <p className="text-muted-foreground text-sm">{t('lockHint')}</p>
+      {owns ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <TextField
+            id="accounts-lock-date"
+            type="date"
+            label={t('lockDate')}
+            value={lock}
+            min={settings.booksStartDate}
+            max={setup.today}
+            onChange={setLock}
+          />
+          <Button
+            variant="outline"
+            data-testid="accounts-lock-save"
+            onClick={() => void write('/accounts/setup', 'PATCH', { lockDate: lock || null })}
+          >
+            {t('lockSave')}
+          </Button>
+          {settings.lockDate && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setLock('');
+                void write('/accounts/setup', 'PATCH', { lockDate: null });
+              }}
+            >
+              {t('lockRemove')}
+            </Button>
+          )}
+        </div>
+      ) : (
+        <p className="text-sm">
+          {settings.lockDate
+            ? t('lockedUntil', { date: formatDate(settings.lockDate, locale, 'long') })
+            : t('noLock')}{' '}
+          {t('ownerOnly')}
+        </p>
+      )}
+    </SectionCard>
+  );
+}
+
+function Opening({ setup }: { setup: AccountsSetup }) {
+  const t = useTranslations('accounts.setup');
+  return (
+    <SectionCard id="accounts-opening" title={t('openingTitle')} hint={t('openingHint')}>
+      <p className="text-sm">{setup.openingVoucherId ? t('openingSet') : t('openingNone')}</p>
+      <div className="flex flex-wrap gap-3">
+        <Link
+          href="/accounts/setup/opening"
+          className="text-link text-sm font-medium"
+          data-testid="accounts-opening-link"
+        >
+          {t('openingEdit')}
+        </Link>
+        {setup.openingVoucherId && (
+          <Link
+            href={`/accounts/vouchers/${setup.openingVoucherId}`}
+            className="text-link text-sm font-medium"
+          >
+            {t('openingView')}
+          </Link>
+        )}
+      </div>
+    </SectionCard>
+  );
+}
+
+/** Names, in Bangla and (optionally) English, edited in place. */
+function NamesEditor({
+  idPrefix,
+  initial,
+  extra,
+  onSave,
+  onCancel,
+}: {
+  idPrefix: string;
+  initial: { nameBn: string; nameEn: string | null };
+  extra?: ReactNode;
+  onSave: (names: { nameBn: string; nameEn: string | null }) => Promise<boolean>;
+  onCancel: () => void;
+}) {
+  const t = useTranslations('accounts.setup');
+  const tCommon = useTranslations('accounts.common');
+  const [nameBn, setNameBn] = useState(initial.nameBn);
+  const [nameEn, setNameEn] = useState(initial.nameEn ?? '');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (nameBn.trim() && (await onSave({ nameBn: nameBn.trim(), nameEn: nameEn.trim() || null })))
+      onCancel();
+  };
+  return (
+    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2 py-2" noValidate>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <TextField
+          id={`${idPrefix}-bn`}
+          label={t('nameBn')}
+          value={nameBn}
+          onChange={setNameBn}
+          required
+        />
+        <TextField id={`${idPrefix}-en`} label={t('nameEn')} value={nameEn} onChange={setNameEn} />
+        {extra}
+      </div>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm">
+          {tCommon('save')}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          {tCommon('cancel')}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** The funds: General always; a restricted fund (zakat) never transfers out; close an empty one. */
+function Funds({ setup }: { setup: AccountsSetup }) {
+  const t = useTranslations('accounts.setup');
+  const tCommon = useTranslations('accounts.common');
+  const name = useName();
+  const write = useWrite();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [nameBn, setNameBn] = useState('');
+  const [nameEn, setNameEn] = useState('');
+  const [restricted, setRestricted] = useState(false);
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!nameBn.trim()) return;
+    const ok = await write('/accounts/funds', 'POST', {
+      nameBn: nameBn.trim(),
+      ...(nameEn.trim() ? { nameEn: nameEn.trim() } : {}),
+      restricted,
+    });
+    if (ok) {
+      setNameBn('');
+      setNameEn('');
+      setRestricted(false);
+    }
+  };
+  return (
+    <SectionCard id="accounts-funds" title={t('fundsTitle')} hint={t('fundsHint')}>
+      <ul className="divide-y rounded-md border" data-testid="setup-funds">
+        {setup.funds.map((f) => (
+          <li key={f.id} className="flex flex-col px-3 py-2" data-testid="setup-fund">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className={f.isActive ? '' : 'text-muted-foreground line-through'}>
+                {name(f)}
+                {f.isGeneral ? ` · ${t('general')}` : ''}
+                {f.restricted ? ` · ${tCommon('restricted')}` : ''}
+              </span>
+              <span className="flex flex-wrap items-center gap-1">
+                <Money paisa={f.moneyPaisa} className="me-2 font-semibold" />
+                <Button size="sm" variant="ghost" onClick={() => setEditing(f.id)}>
+                  {t('rename')}
+                </Button>
+                {!f.isGeneral && !f.restricted && f.isActive && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      void write(`/accounts/funds/${f.id}`, 'PATCH', { restricted: true })
+                    }
+                  >
+                    {t('restrict')}
+                  </Button>
+                )}
+                {!f.isGeneral && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      void write(`/accounts/funds/${f.id}`, 'PATCH', { isActive: !f.isActive })
+                    }
+                  >
+                    {f.isActive ? t('close') : t('reopen')}
+                  </Button>
+                )}
+              </span>
+            </div>
+            {editing === f.id && (
+              <NamesEditor
+                idPrefix={`fund-${f.id}`}
+                initial={f}
+                onCancel={() => setEditing(null)}
+                onSave={(names) => write(`/accounts/funds/${f.id}`, 'PATCH', names)}
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+      <form onSubmit={(e) => void add(e)} className="flex flex-col gap-2" noValidate>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <TextField
+            id="fund-new-bn"
+            label={t('nameBn')}
+            value={nameBn}
+            onChange={setNameBn}
+            required
+          />
+          <TextField id="fund-new-en" label={t('nameEn')} value={nameEn} onChange={setNameEn} />
+        </div>
+        <ToggleField
+          id="fund-new-restricted"
+          checked={restricted}
+          onChange={setRestricted}
+          label={t('restricted')}
+          hint={t('restrictedHint')}
+        />
+        <Button type="submit" variant="outline" className="w-fit" data-testid="fund-add">
+          {t('addFund')}
+        </Button>
+      </form>
+    </SectionCard>
+  );
+}
+
+/** The chart: accounts by kind and group; add, rename, deactivate a used one, delete an unused one. */
+function Chart({ setup }: { setup: AccountsSetup }) {
+  const t = useTranslations('accounts.setup');
+  const tKinds = useTranslations('accounts.kinds');
+  const name = useName();
+  const write = useWrite();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [nameBn, setNameBn] = useState('');
+  const [nameEn, setNameEn] = useState('');
+  const [kind, setKind] = useState<AccountKind>('EXPENSE');
+  const [groupId, setGroupId] = useState('');
+  const [book, setBook] = useState('');
+  const [groupName, setGroupName] = useState('');
+  const [groupKind, setGroupKind] = useState<AccountKind>('EXPENSE');
+  const groupsOf = (k: AccountKind) => setup.groups.filter((g) => g.kind === k);
+
+  const addAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!code.trim() || !nameBn.trim()) return;
+    const ok = await write('/accounts/chart', 'POST', {
+      code: code.trim(),
+      nameBn: nameBn.trim(),
+      ...(nameEn.trim() ? { nameEn: nameEn.trim() } : {}),
+      kind,
+      ...(groupId ? { groupId } : {}),
+      ...(kind === 'ASSET' && book ? { book } : {}),
+    });
+    if (ok) {
+      setCode('');
+      setNameBn('');
+      setNameEn('');
+    }
+  };
+  const addGroup = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!groupName.trim()) return;
+    if (await write('/accounts/groups', 'POST', { nameBn: groupName.trim(), kind: groupKind }))
+      setGroupName('');
+  };
+
+  const row = (a: AccountView) => (
+    <li key={a.id} className="flex flex-col px-3 py-2" data-testid="setup-account">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className={a.isActive ? '' : 'text-muted-foreground line-through'}>
+          <span className="font-mono text-sm">{a.code}</span> · {name(a)}
+          {a.book ? ` · ${t(`book.${a.book}`)}` : ''}
+          {a.allowOverdraft ? ` · ${t('overdraft')}` : ''}
+        </span>
+        <span className="flex flex-wrap gap-1">
+          <Button size="sm" variant="ghost" onClick={() => setEditing(a.id)}>
+            {t('rename')}
+          </Button>
+          {a.book === 'BANK' && a.systemKey !== 'MOBILE' && a.isActive && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="account-overdraft"
+              onClick={() =>
+                void write(`/accounts/chart/${a.id}`, 'PATCH', {
+                  allowOverdraft: !a.allowOverdraft,
+                })
+              }
+            >
+              {a.allowOverdraft ? t('stopOverdraft') : t('allowOverdraft')}
+            </Button>
+          )}
+          {a.systemKey !== 'OPENING_BALANCE' && a.systemKey !== 'FUND_TRANSFERS' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                void write(`/accounts/chart/${a.id}`, 'PATCH', { isActive: !a.isActive })
+              }
+            >
+              {a.isActive ? t('deactivate') : t('activate')}
+            </Button>
+          )}
+          {!a.used && !a.systemKey && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void write(`/accounts/chart/${a.id}`, 'DELETE')}
+            >
+              {t('delete')}
+            </Button>
+          )}
+        </span>
+      </div>
+      {editing === a.id && (
+        <NamesEditor
+          idPrefix={`account-${a.id}`}
+          initial={a}
+          onCancel={() => setEditing(null)}
+          onSave={(names) => write(`/accounts/chart/${a.id}`, 'PATCH', names)}
+        />
+      )}
+    </li>
+  );
+
+  return (
+    <SectionCard id="accounts-chart" title={t('chartTitle')} hint={t('chartHint')}>
+      {ACCOUNT_KINDS.map((k) => {
+        const accounts = setup.accounts.filter((a) => a.kind === k);
+        if (accounts.length === 0) return null;
+        const groups = groupsOf(k);
+        const loose = accounts.filter((a) => !a.groupId);
+        return (
+          <section key={k} className="flex flex-col gap-2" aria-labelledby={`chart-${k}`}>
+            <h3 id={`chart-${k}`} className="font-semibold">
+              {tKinds(k)}
+            </h3>
+            {groups.map((g) => {
+              const inGroup = accounts.filter((a) => a.groupId === g.id);
+              return (
+                <div key={g.id} className="flex flex-col gap-1">
+                  <p className="text-muted-foreground flex items-center justify-between gap-2 text-sm font-medium">
+                    {name(g)}
+                    {inGroup.length === 0 && !g.systemKey && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void write(`/accounts/groups/${g.id}`, 'DELETE')}
+                      >
+                        {t('delete')}
+                      </Button>
+                    )}
+                  </p>
+                  {inGroup.length > 0 && (
+                    <ul className="divide-y rounded-md border">{inGroup.map(row)}</ul>
+                  )}
+                </div>
+              );
+            })}
+            {loose.length > 0 && <ul className="divide-y rounded-md border">{loose.map(row)}</ul>}
+          </section>
+        );
+      })}
+
+      <form
+        onSubmit={(e) => void addAccount(e)}
+        className="flex flex-col gap-2 border-t pt-3"
+        noValidate
+      >
+        <p className="font-medium">{t('addAccount')}</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <TextField
+            id="account-new-code"
+            label={t('code')}
+            hint={t('codeHint')}
+            value={code}
+            onChange={setCode}
+            required
+          />
+          <SelectField
+            id="account-new-kind"
+            label={t('kind')}
+            value={kind}
+            onChange={(v) => {
+              setKind(v as AccountKind);
+              setGroupId('');
+            }}
+            options={ACCOUNT_KINDS.map((k) => ({ value: k, label: tKinds(k) }))}
+          />
+          <TextField
+            id="account-new-bn"
+            label={t('nameBn')}
+            value={nameBn}
+            onChange={setNameBn}
+            required
+          />
+          <TextField id="account-new-en" label={t('nameEn')} value={nameEn} onChange={setNameEn} />
+          <SelectField
+            id="account-new-group"
+            label={t('group')}
+            value={groupId}
+            onChange={setGroupId}
+            placeholder={t('noGroup')}
+            options={groupsOf(kind).map((g) => ({ value: g.id, label: name(g) }))}
+          />
+          {kind === 'ASSET' && (
+            <SelectField
+              id="account-new-book"
+              label={t('bookLabel')}
+              value={book}
+              onChange={setBook}
+              placeholder={t('notABook')}
+              options={[
+                { value: 'CASH', label: t('book.CASH') },
+                { value: 'BANK', label: t('book.BANK') },
+              ]}
+            />
+          )}
+        </div>
+        <Button type="submit" variant="outline" className="w-fit" data-testid="account-add">
+          {t('addAccount')}
+        </Button>
+      </form>
+
+      <form
+        onSubmit={(e) => void addGroup(e)}
+        className="flex flex-col gap-2 border-t pt-3"
+        noValidate
+      >
+        <p className="font-medium">{t('addGroup')}</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <TextField
+            id="group-new-bn"
+            label={t('nameBn')}
+            value={groupName}
+            onChange={setGroupName}
+            required
+          />
+          <SelectField
+            id="group-new-kind"
+            label={t('kind')}
+            value={groupKind}
+            onChange={(v) => setGroupKind(v as AccountKind)}
+            options={ACCOUNT_KINDS.map((k) => ({ value: k, label: tKinds(k) }))}
+          />
+        </div>
+        <Button type="submit" variant="outline" className="w-fit">
+          {t('addGroup')}
+        </Button>
+      </form>
+    </SectionCard>
+  );
+}

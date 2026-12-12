@@ -45,6 +45,7 @@ describe('provisionTenant copies the institute type template', () => {
     const modules = await db.tenantModule.findMany();
     // Every module has a row (so none can be inserted later); only the chosen ones are on.
     expect(modules.map((m) => m.moduleKey).sort()).toEqual([
+      'ACCOUNTS',
       'ATTENDANCE',
       'BOARDING',
       'CORE',

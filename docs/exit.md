@@ -203,6 +203,11 @@ and `code_key_fp`); `WORKING`: `donation_receipt_counters` (without `issued_xact
 **Classified with build program item 2** (6 Dec 2026, daily lesson evaluation): `INSTITUTE`:
 `subject_books` and `lesson_evaluations`.
 
+**Classified with build program item 3** (6 Dec 2026, the books): `INSTITUTE`:
+`accounts_settings`, `account_groups`, `accounts`, `account_funds`, `vouchers` (without
+`created_xact`) and `voucher_lines`; `WORKING`: `voucher_counters` (without `issued_xact`). The
+default chart's `system_key` and 3b's `source_key` are reviewed identifiers, not secrets.
+
 **Classified with build program item 5** (7 Dec 2026, the Hifz register): `INSTITUTE`:
 `hifz_lesson_prompts` (each lesson's lokma), `hifz_tilawat_records`, `hifz_shabina_weeks` and
 `hifz_settings`.
@@ -511,9 +516,11 @@ owner's rule: **nothing is removed before its period ends.**
   two-year list is a change to the database function, left to the owner (QS-12).
   Build program item 2 added `subject_book` (a subject's books, setup) the same way (DL-10); its
   `lesson_evaluation` (the daily lesson marks) is `MONEY_MARKS`, 7 years like every mark.
-  Build program item 5 added `hifz_settings` (the guardian view, setup) the same way (HR-11); its
-  `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly shabina) are
-  `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).
+  Build program item 3 (the books) added `voucher`, `account`, `account_group`, `account_fund`
+  and `accounts_settings`, all `MONEY_MARKS` (7 years: books of account, AC-14).
+  Build program item 5 added `hifz_settings` (the guardian view, setup) as not yet listed
+  (HR-11); its `hifz_tilawat` and `hifz_shabina` (the daily tilawat and remark, the weekly
+  shabina) are `MONEY_MARKS`, and a lesson's lokma is audited with its lesson (`hifz_lesson`).
   Build program item 7 added five the same way (BR-13): `exam_board`, `exam_board_marhala`,
   `board_exam_year`, `board_registration_list` and `board_candidate` (board registration: setup
   and the board's paperwork; the board's fees are information, not money, so not `MONEY_MARKS`).

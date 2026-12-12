@@ -4276,6 +4276,137 @@ to confirm**; the owner decided only what the quoted request says.
   without); no `(tenant_id, subject_id)` index, since the subject's key check on deleting an unused
   subject reads the section index's tenant prefix (~25 ms for that year).
 
+## Build program item 3: accounts (6 Dec 2026)
+
+The owner's request (build program item 3): "Accounts (Tier C, money): chart of accounts,
+receipt/payment/journal/contra vouchers, cash book, day book, ledger, trial balance,
+income-expense statement for the committee, funds with transfers; fees and donations post into
+it." The coordinator's brief gave the defaults (chart with codes and kinds, funds with a General
+fund, the four voucher types with balanced lines, gap-free numbers, void never delete, a lock
+date, opening balances, the reports, the roles, posting from fees and donations without touching
+their write paths). Plan: [plans/accounts.md](plans/accounts.md); built in
+`20261206220000_module_key_accounts`, `20261206220100_accounts` and
+`20261206220200_platform_module_accounts` ([accounts.md](accounts.md), [database.md](database.md)
+→ The books, [exit.md](exit.md)). Two stacked draft Tier C PRs: 3a (the books) and 3b (posting).
+**Every choice below was decided alone (6 Dec 2026), for the owner to confirm**; the owner decided
+only what the quoted request says.
+
+### decided alone (6 Dec 2026), for the owner to confirm
+
+- **AC-1. The default chart is code data,** the same for every institute type: 11 groups and 23
+  accounts (cash 1001, bank 1101, mobile money 1201, staff advances 1301, payables 2001, opening
+  balance 3001, fund transfers 3101, fee income 4001, late fines 4002, general donations 4101,
+  zakat 4102, lillah 4103, event income 4201, other income 4301, salaries 5001, food 5101,
+  utilities 5201, rent 5202, repairs 5203, stationery 5204, event expense 5301, help paid out
+  5401, other expenses 5901) and the General fund, copied into the institute's own tables when it
+  is provisioned, and for an institute made earlier when its books are started. The names are
+  defaults to verify with a madrasa accountant.
+- **AC-2. ACCOUNTS is a module, unpriced for now** (never on an invoice, "free for now", like
+  HIFZ, DONATIONS, BOARDING and LESSON_EVAL), and **the platform's switch is built in 3a**
+  (`platform_set_module` redefined with ACCOUNTS added to #77's list): a definer-function change,
+  Tier C. It redefines the function after #77 (merged); any other open branch that redefines it
+  must be stacked on this one.
+- **AC-3. Self-balancing funds.** Every voucher balances in each fund on its own (not only in
+  total), so each fund's books stand alone. A fund's money is its cash and bank lines of live
+  vouchers. **No fund goes below zero on any day** (AC-28), enforced by the database at commit for
+  each fund a write lowers (the fund rows locked in id order, so concurrent writers queue); the API
+  says which fund, its lowest money and the day.
+- **AC-4. Fund transfers and restrictions.** A transfer is a four-line journal through the fund
+  transfers account (cash or bank of one fund to cash or bank of another). Nothing is transferred
+  out of a restricted fund; a restriction is never lifted; the General fund is never restricted
+  or closed; a fund closes only when its money is 0.
+- **AC-5. Numbers per type and calendar year:** `RV`, `PV`, `CV`, `JV` + year + six digits
+  (`RV-2026-000012`), gap-free through a counter row written in the voucher's transaction. A
+  fiscal year (July–June) is later work.
+- **AC-6. Limits:** ৳1 crore a line (as a fee payment or a donation); 50 lines by hand, 200 for
+  the opening journal and postings; a report period at most 366 days.
+- **AC-7. The lock date is the owner's alone** (the brief allowed OWNER/ADMIN; narrowed as the
+  safer choice): from the books' start to yesterday, removable by the owner. On or before it
+  nothing is entered or voided and the opening balances do not change.
+- **AC-8. Voids:** OWNER and ADMIN, once, with a reason; a void voucher stays listed (marked) and
+  counts in no total. A void that would take a fund, or a cash or bank account (AC-27), below
+  zero on any day is refused, and so is a void of a voucher with a line on a closed fund or account (AC-28, AC-29).
+  A voucher posted from fees or donations is never voided in the books (its source's
+  void posts the reversal, 3b).
+- **AC-9. Roles:** OWNER, ADMIN and ACCOUNTANT read everything and enter vouchers and fund
+  transfers; OWNER and ADMIN start the books, keep the chart and funds, set the opening balances
+  and void; TEACHER, STAFF and GUARDIAN have no route.
+- **AC-10. The opening balances** are one live opening journal dated the books' start, typed as
+  asset, liability or equity lines (never income, expense or the books' own accounts), each fund
+  balanced by the API against the opening balance account. Setting them again voids the live one
+  and writes the new one in one transaction (the funds' money checked on the result). Reports
+  fold it into the opening balance.
+- **AC-11. The books' start** is any day up to today and moves only while no voucher is live.
+- **AC-12. The chart's rules:** an unused account or group is deleted; a used account is
+  deactivated, never deleted; a default account is never deleted; the opening balance and fund
+  transfers accounts are never deactivated; an account's kind and book never change; codes are
+  ASCII (Bangla digits typed are converted).
+- **AC-13. Cash and bank books:** an asset account may be a CASH or BANK book account; mobile
+  money (bKash, Nagad) is a bank-book account. Receipts, payments and contras are defined by them.
+- **AC-14. Audit retention:** `voucher`, `account`, `account_group`, `account_fund` and
+  `accounts_settings` are `MONEY_MARKS` (7 years: books of account).
+- **AC-15. Report choices:** live vouchers only; the income and expense statement leaves the
+  opening journal out; the fund statement counts each voucher's net movement in a fund (in when
+  above zero, out when below; a contra inside one fund shows nothing); balances show Dr/Cr, never
+  a bare minus; signature lines (accountant, head/muhtamim, for the committee) on the trial
+  balance, income and expense and fund statement papers.
+- **AC-16. Texts:** a narration follows the donations' visible-name rule (1–500), a line's note the
+  free-text rule (1–200), through the same database functions.
+- **AC-17. The demo:** the madrasa's books start on the year's first day with opening balances and
+  six vouchers (none a fee or a donation), [demo-accounts.md](demo-accounts.md) → Accounts.
+
+#### 3a review round 1 (#78)
+
+The numbers continue after 3b's AC-18..AC-26 (#80, stacked on #78).
+
+- **AC-27. No cash or bank account below zero, unless a bank account is allowed an overdraft**
+  (rewritten in review round 2 of #78; decided alone (6 Dec 2026), for the owner to confirm).
+  Every account with a book (cash, bank, mobile money) is checked on every day from a write's
+  date on, whatever the funds (409 `BOOK_BELOW_ZERO`, naming the account; the database's
+  `ACCOUNT_BOOK_BELOW_ZERO`): a cashbox cannot hold less than nothing, and a bKash number at 0
+  cannot pay 2 000. A per-account flag `allow_overdraft` (default off for every account, the bank
+  included) lets a bank account go below zero: only on a bank account (`accounts_overdraft_bank`:
+  never cash in hand, the mobile money account or an account with no book; the verification of
+  round 2 found the check let a NULL book through, so an income or payable account could get the
+  flag and keep it), set only by the owner or an admin in setup (audited), and taken back only
+  while the account is at zero or more on every day (409 `ACCOUNT_OVERDRAWN`). The safe default:
+  an entry error shows up instead of a negative book; an institute with a real overdraft turns it
+  on for that account. The fund's money never goes below zero either way. (Mobile money is a bank
+  book; only the chart's own mobile money account is told apart, by its system key: one the
+  institute adds itself with a bank book counts as a bank account.)
+- **AC-28. Every day, not only today.** No fund and no cash or bank account (AC-27) is below zero
+  at the end of any day from the write's date on: a back-dated payment and the void of an older
+  receipt are checked against the days between (409 with the lowest money and its day). The same
+  functions (`account_fund_low`, `account_book_low`) in the database's commit check and in the
+  API. The commit check runs them once per voucher (a void's check and its last line's), not once
+  per line: each reads a fund's or an account's whole history (review round 2 of #78).
+- **AC-29. Closing and voiding:** a fund closes only when its money is 0, and an asset, liability or
+  equity account only when its balance is 0 (both in the database; review round 2: a payable
+  holding 5 000 was closable, and its vouchers then could not be voided); income and expense
+  accounts close with a balance (their vouchers wait for a reopen to be voided); a voucher with a line on a closed fund or
+  account is not voided (409 `VOID_CLOSED`: open it first), so a void never brings money back
+  into a closed fund; the line and void checks read the fund and account `FOR SHARE`, so a close
+  and a line wait for each other. The opening journal is dated the books' start (the database).
+  A voucher counter's last number must belong to a voucher at commit (`VOUCHER_COUNTER_GAP`).
+- **AC-30. The database holds the shapes:** the opening journal only of asset, liability and equity
+  accounts; a fund transfer only of cash, bank and the fund transfers account, in two funds or
+  more, the money in total unchanged. A line added after `SET CONSTRAINTS ALL IMMEDIATE` is
+  checked again at commit (a constraint trigger on the lines).
+- **AC-31. A reversal (3b) is an exact mirror, once:** a voucher with `reverses_id` must reverse a
+  live posted voucher that is not a reversal itself, of the same purpose, the type turned round
+  (receipt and payment), every account-and-fund sum of the two zero; a voucher is reversed once at
+  most (a unique key). Only such a reversal may move money out of a restricted fund (the mirror of
+  a transfer into it). Moved into 3a from 3b's migration (#80's round 1).
+- **AC-32. One lock order:** the request's advisory lock, the funds the write touches (id order),
+  the accounts (id order), the voucher counter, the voucher's row (inserted, or updated by a
+  void); a fund or account the write lowers is written, the others read `FOR SHARE`. The settings
+  row is read `FOR SHARE` wherever a guard reads it (the insert and void guards read the start and
+  the lock date; replacing the opening journal takes it at the void, before the counter): only
+  share locks are taken on it, so its place in the order does not matter. The API
+  takes the fund and account locks before the counter, the database's commit check the same, so
+  a void, an opening replaced and a voucher never wait on each other in a circle. A second click
+  on void waits at those locks for the first and is then told `ALREADY_VOID` (review round 2).
+
 ## Plan C build (7 Dec 2026)
 
 The owner approved [plan-c-same-origin.md](plans/plan-c-same-origin.md) on 7 Dec 2026 (every

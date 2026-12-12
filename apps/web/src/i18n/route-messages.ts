@@ -189,6 +189,19 @@ export const ROUTE_MESSAGES = {
   ],
 
   /**
+   * The books (build program item 3): vouchers, fund transfers, the reports, setup; the fee
+   * screens' money field, reason dialog and kit are reused.
+   */
+  accounts: [
+    'accounts',
+    'fees.common.money',
+    'fees.common.period',
+    'fees.counter.actions',
+    'fees.counter.search',
+    'setup',
+  ],
+
+  /**
    * Boarding (madrasa pack 2b): rooms and seats, meals and the kitchen, setup, one boarder (its
    * fee dues with the fee screens' period and status words); the bazar ledger (build program
    * item 8) with the fee screens' money field and reason dialog.

@@ -6,6 +6,7 @@ import {
   type TenantStatus,
 } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../client.js';
+import { copyDefaultChart } from '../reference-data/accounts-chart.js';
 import { withTenant, type TenantTx } from './context.js';
 
 export interface ProvisionTenantInput {
@@ -28,7 +29,8 @@ export interface ProvisionTenantInput {
 
 /**
  * Create a tenant and COPY its institute type's template into it: labels, default grading
- * scheme + bands, study groups, departments, class levels and subjects, plus attendance settings with the
+ * scheme + bands, study groups, departments, class levels and subjects, the default chart of accounts
+ * and the General fund (build program item 3), plus attendance settings with the
  * type's default mode (absent SMS starts off: it costs the institute money). The copies are ordinary tenant rows
  * (with `source_template_id` for traceability), so each institute can customise them freely.
  *
@@ -232,6 +234,10 @@ export async function provisionTenant(
       await tx.attendanceSettings.create({
         data: { tenantId, mode: type.attendanceMode, absentSmsEnabled: false },
       });
+
+      // The default chart of accounts and the General fund (build program item 3, AC-1): data,
+      // the same for every type; the books themselves start when an admin starts them.
+      await copyDefaultChart(tx, tenantId);
 
       if (input.academicYear) {
         await tx.academicYear.create({

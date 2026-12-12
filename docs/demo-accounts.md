@@ -314,6 +314,18 @@ zakat payment to the first student for books, a lillah payment to the boarding a
 lillah transfer. Balances: zakat ৳55,000, lillah ৳8,500, general ৳5,500, hides ৳18,000. Only
 `apps/web/e2e/donations.spec.ts` signs in as the accountant.
 
+## Accounts (build program item 3, the madrasa's owner `01331000001`)
+
+`nur-madrasa` has ACCOUNTS on ([accounts.md](accounts.md)): the default chart, the books started
+on the year's first day, the General fund (সাধারণ তহবিল) and a restricted যাকাত তহবিল. The opening
+journal (the owner's): cash ৳25,000 and bank ৳1,50,000 in the General fund, payables ৳5,000, cash
+৳40,000 in the zakat fund. Then, entered by the accountant `01331000003` (dates before the seed
+day, never before the start): the annual mahfil's income ৳12,500 (receipt), the boarding's bazar
+৳8,600 and an electricity bill ৳3,200 from the bank (payments), help ৳5,000 from zakat to a poor
+student (payment), ৳10,000 cash to the bank (contra) and teachers' salaries owed ৳25,000
+(journal). Money: General ৳1,75,700, zakat ৳35,000. Nothing is a fee or a donation (3b posts
+those). Only `apps/web/e2e/accounts.spec.ts` enters vouchers (a receipt and a payment).
+
 ## Boarding (madrasa pack 2b, the madrasa's owner `01331000001`)
 
 `nur-madrasa` has FEES and BOARDING on ([boarding.md](boarding.md)). Dues start on the 1st of the

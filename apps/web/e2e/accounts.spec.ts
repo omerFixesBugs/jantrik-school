@@ -1,0 +1,104 @@
+import { expect, test, type Page } from '@playwright/test';
+import { DEMO, passwordLogin } from './helpers';
+import { findLayoutProblems } from './layout-check';
+
+// Build program item 3a: the demo madrasa's books (nur-madrasa, docs/demo-accounts.md → Accounts):
+// started on the year's first day, with opening balances and a few vouchers. The owner signs in
+// once for the whole file (a password sign-in; no OTP) at 390 px in Bangla, enters a receipt and a
+// payment, and sees them in the cash book and a balanced trial balance.
+
+const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+
+async function expectClean(page: Page, where: string) {
+  await page.waitForLoadState('networkidle');
+  const problems = await findLayoutProblems(page);
+  expect(problems, `${where}: ${JSON.stringify(problems, null, 1)}`).toEqual([]);
+}
+
+test.describe.serial('accounts: vouchers, the cash book and the trial balance', () => {
+  test.describe.configure({ timeout: 120_000 });
+  let page: Page;
+
+  test.beforeAll(async ({ browser, baseURL }) => {
+    const context = await browser.newContext({
+      ...PHONE,
+      baseURL,
+      locale: 'bn-BD',
+      timezoneId: 'Asia/Dhaka',
+    });
+    page = await context.newPage();
+    // A step that cannot finish says where it stopped (an own context has no action timeout), and
+    // the browser's errors and refused requests are in the job's log even if it is cut short.
+    page.setDefaultTimeout(20_000);
+    page.setDefaultNavigationTimeout(30_000);
+    page.on('pageerror', (e) => console.log(`[accounts.spec] page error: ${e.message}`));
+    page.on('response', (r) => {
+      if (r.status() >= 400)
+        console.log(`[accounts.spec] ${r.status()} ${r.request().method()} ${r.url()}`);
+    });
+    await passwordLogin(page, DEMO.madrasaOwner);
+    await expect(page).toHaveURL(/\/dashboard$/);
+  });
+
+  test.afterAll(async () => {
+    await page.context().close();
+  });
+
+  test('the overview: each fund’s money, cash and bank', async () => {
+    await page.goto('/accounts');
+    const funds = page.getByTestId('accounts-funds');
+    await expect(funds).toContainText('সাধারণ তহবিল');
+    await expect(funds).toContainText('যাকাত তহবিল');
+    // Bangla digits for amounts in the bn UI.
+    await expect(funds).toHaveText(/[০-৯]/);
+    await expect(page.getByTestId('accounts-books')).toContainText('1001 · হাতে নগদ');
+    await expectClean(page, 'overview 390');
+  });
+
+  test('a receipt and a payment', async () => {
+    await page.getByTestId('accounts-new-receipt').click();
+    await expect(page).toHaveURL(/\/accounts\/vouchers\/new\?type=RECEIPT/);
+    await page.getByRole('textbox', { name: 'বিবরণ', exact: true }).fill('পুরনো বই বিক্রি');
+    await page
+      .getByRole('combobox', { name: 'কী বাবদ এল', exact: true })
+      .selectOption({ label: '4301 · অন্যান্য আয়' });
+    await page.getByTestId('voucher-amount').fill('৭৫০');
+    await expectClean(page, 'receipt 390');
+    await page.getByTestId('voucher-submit').click();
+    await expect(page).toHaveURL(/\/accounts\/vouchers\/[0-9a-f-]{36}$/);
+    // The voucher number is an identifier: ASCII.
+    await expect(page.getByTestId('voucher-number')).toHaveText(/^RV-\d{4}-\d{6}$/);
+    await expect(page.getByTestId('voucher-lines')).toContainText('৭৫০');
+
+    await page.goto('/accounts/vouchers/new?type=PAYMENT');
+    await page.getByRole('textbox', { name: 'বিবরণ', exact: true }).fill('খাতা ও কলম কেনা');
+    await page
+      .getByRole('combobox', { name: 'কী বাবদ গেল', exact: true })
+      .selectOption({ label: '5204 · স্টেশনারি ও ছাপা' });
+    await page.getByTestId('voucher-amount').fill('২২০');
+    await page.getByTestId('voucher-submit').click();
+    await expect(page.getByTestId('voucher-number')).toHaveText(/^PV-\d{4}-\d{6}$/);
+  });
+
+  test('the cash book shows both, with a balance after each line', async () => {
+    await page.goto('/accounts/reports');
+    await page.getByTestId('report-link-cashBook').click();
+    const table = page.getByTestId('ledger-table');
+    await expect(table).toContainText('পুরনো বই বিক্রি');
+    await expect(table).toContainText('খাতা ও কলম কেনা');
+    await expect(page.getByTestId('ledger-closing')).toHaveText(/[০-৯]/);
+    await expect(page.getByTestId('ledger-days')).toBeVisible();
+    await expectClean(page, 'cash book 390');
+  });
+
+  test('the trial balance: debits equal credits', async () => {
+    await page.goto('/accounts/reports/trial-balance');
+    const total = page.getByTestId('trial-balance-total');
+    await expect(total).toBeVisible();
+    const cells = await total.locator('td').allInnerTexts();
+    expect(cells).toHaveLength(3);
+    expect(cells[1]!.trim()).toBe(cells[2]!.trim());
+    await expect(page.getByTestId('trial-balance-table')).toContainText('3001 · প্রারম্ভিক স্থিতি');
+    await expectClean(page, 'trial balance 390');
+  });
+});

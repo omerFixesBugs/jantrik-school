@@ -69,6 +69,9 @@ test('admission test: setup → rolls → admit cards → scores → merit list 
   }
 
   await passwordLogin(page, DEMO.shaplaOwner);
+  // The sign-in finishes before the next page (a goto right after the click can cut it off and
+  // land on the login page: this spec ran first before, which hid the race).
+  await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto(`/admission/cycles/${cycle.id}`);
   await page.getByTestId('open-test').first().click();
   await expect(page.getByTestId('admission-test')).toBeVisible();

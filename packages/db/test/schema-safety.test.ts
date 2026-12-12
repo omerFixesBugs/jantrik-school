@@ -101,6 +101,14 @@ describe('schema safety net', () => {
         // Build program item 2 (docs/lesson-evaluation.md).
         'subject_books',
         'lesson_evaluations',
+        // Build program item 3 (docs/accounts.md).
+        'accounts_settings',
+        'account_groups',
+        'accounts',
+        'account_funds',
+        'voucher_counters',
+        'vouchers',
+        'voucher_lines',
         // Build program item 5 (docs/plans/hifz-register.md).
         'hifz_lesson_prompts',
         'hifz_tilawat_records',

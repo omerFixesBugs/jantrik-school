@@ -74,6 +74,8 @@ export * from './donations.js';
 export * from './donations-api.js';
 export * from './boarding.js';
 export * from './boarding-api.js';
+export * from './accounts.js';
+export * from './accounts-api.js';
 export * from './bazar.js';
 export * from './bazar-schema.js';
 export * from './staff-leave.js';
