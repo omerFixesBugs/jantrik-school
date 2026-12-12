@@ -3,7 +3,7 @@
     "search": {
       "label": "Find a student",
       "placeholder": "Name, ID or guardian's phone",
-      "hint": "Type a name, student ID or guardian's phone number. Bangla or English digits both work.",
+      "hint": "Type a name, student ID or guardian's phone number, or scan the QR on the ID card. Bangla or English digits both work.",
       "hintMasked": "To search by phone, type the whole number.",
       "clear": "Clear search",
       "startTitle": "Whose fees are you taking?",
@@ -19,7 +19,13 @@
       "notEnrolled": "Not enrolled in a class this year",
       "roll": "Roll",
       "id": "ID",
-      "guardian": "Guardian"
+      "guardian": "Guardian",
+      "scan": "Scan card",
+      "cardOpening": "Opening the card's student…",
+      "cardNotFoundTitle": "This ID card was not recognised",
+      "cardNotFoundText": "Check the card was printed by this institute, or search by name or ID.",
+      "cardRevokedTitle": "This ID card was cancelled",
+      "cardRevokedText": "A new card replaced it. Scan the new card, or search by name or ID."
     },
     "ledger": {
       "back": "Another student",
@@ -183,6 +189,13 @@
       "emptyText": "Choose another date to look.",
       "loadFailed": "The closing could not be loaded.",
       "ownOnly": "You can see your own closing only."
+    },
+    "scan": {
+      "title": "Scan the QR on an ID card",
+      "hint": "Hold the card's QR code in front of the camera. When it is read, the student's fees open.",
+      "video": "Camera picture",
+      "denied": "The camera was not allowed. Allow it in the browser's settings, or search by name or ID.",
+      "failed": "The camera could not start. Search by name or ID."
     }
   }
 }

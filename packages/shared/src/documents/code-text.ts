@@ -59,3 +59,20 @@ export function decodeVerifyCode(input: string): Uint8Array | null {
 export function groupVerifyCode(text: string): string {
   return text.replace(/(.{4})(?=.)/g, '$1 ');
 }
+
+/** Longer scanned text is refused before it is looked at (a URL with a long origin fits). */
+const MAX_SCANNED = 256;
+
+/**
+ * The code in what a QR scanner (camera or USB, which types the text and Enter) or a person gave:
+ * a verification URL (`…/v/<code>` on any origin; a query, fragment or trailing slash dropped) or
+ * the bare code. The canonical text, or null when it holds none. The origin is not checked: only
+ * the code's hash finds a document, and a code is unguessable (128 bits).
+ */
+export function verifyCodeFromScan(input: string): string | null {
+  if (typeof input !== 'string' || input.length > MAX_SCANNED) return null;
+  const text = input.trim();
+  const at = text.lastIndexOf('/v/');
+  const tail = at >= 0 ? text.slice(at + 3).split(/[?#/]/, 1)[0]! : text;
+  return normaliseVerifyCode(tail);
+}

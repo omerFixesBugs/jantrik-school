@@ -405,3 +405,6 @@ for the owner), then the workload items.
 
 - **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
   ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Workload 1, scan an ID card at the fee counter:** a USB scanner or the phone camera reads the
+  card's QR and the student's ledger opens; cancelled and unknown cards say so
+  ([fees.md](../fees.md#scanning-an-id-card-workload-item-1-13-dec-2026)).

@@ -134,6 +134,24 @@ what they owe (partial payments allowed). Principal is paid oldest due first, th
   A deferred database trigger checks every allocation at commit: never to a void payment or a
   cancelled due, never more than the payment.
 
+### Scanning an ID card (workload item 1, 13 Dec 2026)
+
+The QR on a student's ID card (its verification URL, docs/documents.md) opens their ledger at the
+counter. A USB scanner types the URL and Enter into the counter's search; a phone reads the QR
+with the camera (the browser's own Barcode Detection API: Chrome on Android; the button is shown
+only where it works, so desktops and iPhones type or use a USB scanner). Nothing new to install.
+
+- `GET /fees/students/by-card?code=…` (OWNER/ADMIN/ACCOUNTANT, FEES): the URL or the bare code
+  (any case, grouped or not; any origin, since only the code's hash finds the card). The answer
+  is the counter's usual student hit.
+- Only this institute's ID cards count (a TC or marksheet QR is not a card): 404
+  `CARD_NOT_FOUND` otherwise, also for a deleted student. A cancelled card (lost and reissued):
+  409 `CARD_REVOKED`, so the office asks for the new card.
+- The fees module asks the documents module's `IdCardLookup` (its own small Nest module, like
+  `DonationTrxIdsModule`), never the `issued_documents` table itself.
+- A card's code never goes into the page address (it is the card's secret, and Back must not
+  open the student again). After a failed scan the text is selected, so the next scan replaces it.
+
 ## Receipts
 
 - Numbered per institute and **calendar year** of the day it was recorded: `2026-000123`. The
