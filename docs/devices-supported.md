@@ -13,8 +13,8 @@ ADMS** (also called "push", "iclock" or "cloud server" in the device menu), **pu
 | ZKTeco **MB360** (face, fingerprint, card)                                                      | Works with ADMS                                                                                         |
 | Other ZKTeco attendance terminals with ADMS / push 2.x in their menu (time-attendance firmware) | Expected to work: the same protocol. Check the menu has "Cloud Server Setting" or "ADMS" before selling |
 
-**Not supported:** ZKTeco access-control firmware that speaks push **3.x** only, and devices from
-other makers that have no ADMS.
+**Not supported live:** ZKTeco access-control firmware that speaks push **3.x** only, and devices
+from other makers that have no ADMS. Both can still be used with a file (below).
 
 **Before promising a model we have not seen:** ask for a photo of its menu: **Comm. → Cloud Server
 Setting** (or **ADMS**) must be there. On the first device of a new model, the checks in
@@ -22,9 +22,15 @@ Setting** (or **ADMS**) must be there. On the first device of a new model, the c
 
 ## Without ADMS (file import)
 
-A device with no ADMS can still be used: the office exports its attendance log to a USB stick and
-uploads the file in Jantrik (CSV or Excel). This is being built (follow-up 3, a draft for the
-owner); until it is merged, only ADMS devices are supported.
+A device with no ADMS (or no internet) can still be used: add it in Jantrik as **No ADMS (file
+import only)**; the office exports its attendance log to a USB stick and uploads the file on
+**Devices → Import a log file**. Jantrik reads ZKTeco's `attlog.dat`, or a CSV or Excel (`.xlsx`)
+file with a user ID column and the date and time, from any maker's software. It shows what the
+file holds before storing anything (new punches, ones it has already, IDs nobody has), never
+stores a punch twice, and works out attendance from the last 31 days as for live punches; a day
+marked by hand stays as it is. What needs ADMS: punches as they happen, the entry, exit and
+absence SMS, and sending people's names to the device. (Draft for the owner, follow-up 3:
+[devices.md → Importing a log file](devices.md#importing-a-log-file).)
 
 ## Questions a customer asks
 

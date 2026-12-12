@@ -33,6 +33,9 @@ API devices worker ── TenantJobRunner.run(tenantId) ◀───────
   request.
 - Admins manage devices, device IDs, reviews and staff days through the normal API (OWNER/ADMIN,
   module ATTENDANCE).
+- A device without ADMS (no serial number) never talks to the receiver: its log file is uploaded
+  instead, and stored by one database function under the admin's signed request context (below,
+  "Importing a log file").
 
 ## Where the code lives
 
@@ -50,6 +53,8 @@ API devices worker ── TenantJobRunner.run(tenantId) ◀───────
 - **Pure rules, unit-tested:** [`devices.ts`](../packages/shared/src/devices.ts) (protocol, time,
   flags, IDs, arrival, cutoff, SMS text),
   [`device-people.ts`](../packages/shared/src/device-people.ts) (default IDs, CSV import),
+  [`device-log.ts`](../packages/shared/src/device-log.ts) (reading a device log file, its rows'
+  groups),
   [`staff-attendance.ts`](../packages/shared/src/staff-attendance.ts) (staff day and month).
   Request and response shapes:
   [`devices-api.ts`](../packages/shared/src/devices-api.ts),
@@ -60,7 +65,8 @@ API devices worker ── TenantJobRunner.run(tenantId) ◀───────
   [`packages/db/prisma/migrations`](../packages/db/prisma/migrations); described in
   [database.md](database.md) → Devices and Staff attendance.
 - **Screens:** [`/attendance/devices`](<../apps/web/src/app/(app)/attendance/devices>) (devices,
-  setup guide, live feed, alerts, addresses) and its `people` page (device IDs),
+  setup guide, live feed, alerts, addresses), its `people` page (device IDs) and its `import`
+  page (a device log file),
   [`/attendance/staff`](<../apps/web/src/app/(app)/attendance/staff>), device cards in the
   attendance settings, the today page, the take screen and a dashboard alert. Components:
   [`components/devices`](../apps/web/src/components/devices),
@@ -646,6 +652,104 @@ anyone who knows the serial number. Then give people IDs (People and device IDs)
 devices**, and enrol each person's finger, card or face on the device under their ID. Enrolment
 happens on the device itself; Jantrik never keeps the biometric data (above). Names show in
 English on the device.
+
+## Importing a log file
+
+For a device without ADMS, or the days an ADMS device's punches did not arrive (it was offline
+too long, its stamp was reset): the office exports the attendance log from the device and uploads
+it on **Devices → Import a log file** (`/attendance/devices/import`, OWNER and ADMIN, module
+ATTENDANCE, like the other devices screens). Decisions DI-1 to DI-10 in
+[decisions-pending.md](decisions-pending.md) → Device log import.
+
+**A device without ADMS.** The device form's "How it connects" offers **No ADMS (file import
+only)**: the device has no serial number (`serial_no` NULL). The receiver finds devices only by
+serial number, so it can never reach one; it gets no commands (sync is 409 `NO_ADMS`), no alerts
+(it would always look offline), and is not counted in the people's sync states. Its row says
+"file import only" and links to the import. A device that has not connected yet may switch between
+ADMS and file import; one that has connected keeps its serial number, as before. Any active device
+of the institute can take a file, ADMS or not.
+
+**The file.**
+
+- ZKTeco's USB export `attlog.dat` (tab-separated: ID, date-time, verify, state, …), found by its
+  shape.
+- Otherwise a table: CSV (comma, semicolon or tab) or `.xlsx` (first sheet). `.xls` is refused
+  ("save as .xlsx"). Text is UTF-8 (a BOM is dropped) or UTF-16. At most 8 MB, 200,000 lines, and
+  30,000 punches stored by one import.
+- The columns: the ID, and the date and time in one column or two, and an optional in/out state.
+  They are found by their headers (English and Bangla names, e.g. "AC-No.", "User ID", "Time",
+  "তারিখ") and then by their values. Found by headers with 80 % of the rows readable is "sure";
+  otherwise the preview shows the guess, or (nothing found, 422 `MAPPING_NEEDED`) asks, with a
+  mapping step over the file's first rows.
+- Dates: `YYYY-MM-DD` (or `/`, `.`), and day-first slash dates (`11/12/2026` is 11 December)
+  unless the file shows month-first (a first number over 12 never appears, a second one does).
+  Times with or without seconds, 12-hour with AM/PM. Bangla digits are read. Times are the
+  institute's wall clock (Asia/Dhaka), as the device's own.
+- IDs as the device keeps them: leading zeros dropped. The state: 0–255 as the device writes it,
+  or words ("C/In", "Check Out", "প্রবেশ").
+
+**Preview (nothing stored).** Every row goes into one group, with totals and up to 5 rows of each
+(the person each ID belongs to, from People and device IDs):
+
+| Group              | Meaning                                                                          |
+| ------------------ | -------------------------------------------------------------------------------- |
+| `NEW`              | Stored on confirm                                                                |
+| `DUPLICATE_STORED` | The device's punch with this ID and time is stored already (sent or imported)    |
+| `UNKNOWN_ID`       | Nobody here has this ID: skipped (give them the ID, upload the file again)       |
+| `DUPLICATE_FILE`   | The same ID and time on an earlier line: skipped                                 |
+| `FUTURE`           | Later than now + 5 minutes: skipped                                              |
+| `OUTSIDE_WINDOW`   | Its day is before today − 31 (the clock's date in the institute's zone): skipped |
+| `INVALID`          | No ID or time could be read: skipped                                             |
+
+A row gets the first group that applies, in the order `INVALID`, `FUTURE`, `OUTSIDE_WINDOW`,
+`DUPLICATE_FILE`, `UNKNOWN_ID`, `DUPLICATE_STORED`, `NEW`. The preview is not kept: confirm sends the same file again, and the server reads and groups
+it again.
+
+**Confirm: the one write path.** `POST /attendance/device-imports` calls
+`import_store_punches(device, file name, sha256, now, rows, rows total, skipped)`, a `SECURITY
+DEFINER` function owned by `jantrik_ingest` with a pinned `search_path`, EXECUTE granted to
+`jantrik_app` only:
+
+- The institute and the user come only from the signed request context
+  (`app_current_tenant_id()`, `app_current_user_id()`); without both it refuses (42501).
+- The device must be an active device of that institute (locked for the import), else
+  `IMPORT_DEVICE_NOT_FOUND` (a 404, as for any other institute's id).
+- Every row is checked again: an ID the device could hold (`^[1-9][0-9]{2,8}$`), its day in the
+  window and not after now + 5 minutes, a direction, only the `OUTSIDE_HOURS` flag, no ID and time
+  twice; the counts must add up.
+- It writes the batch row (`device_log_imports`: who, when, file name and hash, device, the rows,
+  stored, already there and skipped, the first and last day) and the punches with `import_id`,
+  `received_at` = now, `ON CONFLICT DO NOTHING` on the same dedupe key as received punches
+  (`tenant_id, device_id, device_user_id, device_time`). If a punch it counted as new is there
+  after all (the device sent it meanwhile) the whole import is undone: 409 `IMPORT_CHANGED`,
+  check again.
+- `jantrik_app` still has no INSERT on `device_punches`, and none on `device_log_imports` (only
+  SELECT); `import_id` is not in its column UPDATE grant. So a batch's who and counts are the
+  function's, never the app's.
+
+The same file again stores nothing (every punch is `DUPLICATE_STORED`); a confirm with nothing new
+still records a batch with 0 stored. The import is audited (`device_log_import`, CREATE, with the
+counts) and, when something was stored, queues the same `process-punches` job.
+
+**Processing an imported punch.** As a received punch (its outcome, the review flags, the person
+on that day), except:
+
+- Its time is taken as written: no clock correction, no `STALE` (the window is the limit), no
+  "nothing before the device was added" rule (the admin chose the file); the dedupe key is the
+  device's own time, so a punch it also sends later is never stored twice.
+- No entry or exit SMS, and no absent SMS for a past day: it did not happen now.
+- Staff days are rebuilt up to 31 days back (7 for received punches).
+- Students (DAILY mode with auto-mark on): today as for received punches; a past day in the window
+  updates the student's record on that day's DEVICE register, and a section with no register that
+  day (a working day) gets its DEVICE register from its punches, unless more than half of its
+  active students have no arrival (the file probably does not cover it: a person takes it).
+- A day or record set by hand (MANUAL) is never changed, as for received punches.
+
+**The batch list.** The screen lists the latest 50 imports (when, device, file, who, days, stored,
+already there, skipped; `GET /attendance/device-imports`). `device_log_imports` is an institute
+table (exit export inventory: [exit.md](exit.md)), kept for the institute's life; deleting the
+punches at retention leaves the batch rows. Its audit entity is not on the two-year list yet
+(`NOT_YET_LISTED`: 7 years).
 
 ## Development
 

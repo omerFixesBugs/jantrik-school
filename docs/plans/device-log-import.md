@@ -13,7 +13,7 @@ write that table. Decisions: [decisions-pending.md](../decisions-pending.md) →
 that. One new definer function:
 
 - **`import_store_punches(p_device_id, p_file_name, p_file_sha256, p_now, p_rows, p_rows_total,
-  p_skipped)`**, owned by `jantrik_ingest` (the role that already owns the punch inserts, with
+p_skipped)`**, owned by `jantrik_ingest` (the role that already owns the punch inserts, with
   INSERT on `device_punches` and no login), pinned `search_path = pg_catalog, public, pg_temp`,
   EXECUTE for `jantrik_app` only (not PUBLIC, not the receiver's login).
 - **The institute and the person come only from the verified request context**
@@ -25,7 +25,7 @@ that. One new definer function:
   the person and the counts come from the function, so the app cannot forge them; the app has
   SELECT only), then the punches, each with `import_id` = that batch, through the same dedupe key
   as received punches (`ON CONFLICT (tenant_id, device_id, device_user_id, device_time) DO
-  NOTHING`). Each row's `punched_at` and `local_date` are computed in SQL from the device time and
+NOTHING`). Each row's `punched_at` and `local_date` are computed in SQL from the device time and
   the institute's time zone; rows outside the import window (31 days back, 5 minutes ahead), flags
   other than `OUTSIDE_HOURS`, IDs not in the device-ID format and repeated rows are refused.
 - **Nothing else changes for the roles:** no new role, no new `.env` line, no new grant to

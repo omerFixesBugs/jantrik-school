@@ -6033,3 +6033,56 @@ Added in review round 1 of #96, **decided alone (8 Dec 2026), for the owner to c
   ones too, as they stay on record) is not deleted: 409 `IN_USE` with `usage.diary`, the lists
   carry the count (Delete disabled), and the screen says the diary keeps it and to deactivate it,
   as item 9 did for the routine.
+
+## Device log import (12 Dec 2026)
+
+Follow-up 3 of 12 Dec 2026: "Device logs import: upload a CSV/Excel attendance file exported
+from any device (fallback for devices without ADMS), with a preview and duplicate check." Built
+as a draft PR, Tier C (a new database write path). How it works:
+[devices.md](devices.md) → Importing a log file. All **decided alone (12 Dec 2026), for the owner
+to confirm**:
+
+- **DI-1. The write path:** one `SECURITY DEFINER` function, `import_store_punches`, owned by the
+  existing `jantrik_ingest` (pinned `search_path`, EXECUTE for `jantrik_app` only). It takes the
+  institute and the user only from the signed request context, stores only for an active device
+  of that institute, checks every row again, uses the received punches' dedupe key, and writes the
+  batch row itself. `jantrik_app` gets no INSERT on `device_punches` (nor on the batch table), so
+  no new role and no new `.env` line were needed.
+- **DI-2. A device without ADMS:** added as "No ADMS (file import only)", with no serial number
+  (`serial_no` NULL). Before this, a device needed a serial number, and a device that never
+  connects then showed as offline forever (an alert), with commands that never went and people
+  never "sent". Such a device gets no commands (409 `NO_ADMS`), no alerts, and does not count in
+  the sync states. Its brand stays ZKTeco (the only one); devices from other makers can use it
+  as long as their software exports a table. A device that has not connected may switch between
+  the two; one that has connected keeps its serial number.
+- **DI-3. The window:** 31 days back (the day in the institute's zone, by the clock) to now + 5
+  minutes (as received punches). Older rows are skipped ("mark those days by hand").
+- **DI-4. Unknown IDs are skipped, not stored:** the preview names them and says to give the
+  people their IDs and upload the file again (the dedupe keeps the rest from doubling). Storing
+  them (as received punches do) would leave punches nobody can see the reason for.
+- **DI-5. An imported punch is processed as a received one, except:** no entry or exit SMS and no
+  absent SMS for a past day (it did not happen now); never `STALE` (the window is the limit); only
+  the `OUTSIDE_HOURS` flag (no `NEW_IP`, `BURST`, clock flags); its time is taken as written (no
+  clock correction; the dedupe key is the device's own time, so the same punch sent later is
+  never stored twice); and the "nothing before the device was added" rule of the receiver does
+  not apply (the admin chose the file).
+- **DI-6. Past days:** staff days are rebuilt up to 31 days back; a student's record on a past
+  day's DEVICE register is recomputed; a section with no register that day (DAILY mode, auto-mark
+  on, a working day) gets its DEVICE register from the punches, unless more than half of its
+  active students have no arrival (the file probably does not cover the section: a person takes
+  it). Anything set by hand (MANUAL records and staff days) wins, as for received punches.
+- **DI-7. Limits:** 8 MB, 200,000 lines read, 30,000 punches stored by one import (the function
+  refuses more); `.xls` is refused ("save as .xlsx"); a table's first sheet only.
+- **DI-8. The batch record** (`device_log_imports`: who, when, file name and hash, device,
+  counts, first and last day) is institute data in the exit export, kept for the institute's life
+  (no retention job; the punches' own retention still applies). Its audit entity
+  `device_log_import` is `NOT_YET_LISTED` (7 years) until the owner moves it to the two-year list
+  (a migration of `audit_two_year_entities()`).
+- **DI-9. The preview is not kept:** confirm sends the file again and the server reads and checks
+  it again (nothing half-stored, no upload store to clean). A confirm with nothing new still
+  records a batch with 0 stored (the screen disables the button when nothing is new). A device
+  punch that arrives between the preview and the confirm makes the confirm 409 `IMPORT_CHANGED`
+  ("check again"), never a wrong count.
+- **DI-10. Dates:** day-first slash dates (`11/12/2026` is 11 December, as Bangladesh writes them)
+  unless the file shows month-first (a second part over 12 and never a first); times in the
+  institute's zone (Asia/Dhaka), as the device's own clock.
