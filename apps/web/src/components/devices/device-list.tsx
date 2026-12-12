@@ -6,6 +6,7 @@ import {
   BookOpenIcon,
   ClockAlertIcon,
   EllipsisVerticalIcon,
+  FileUpIcon,
   GlobeLockIcon,
   NetworkIcon,
   PencilIcon,
@@ -13,13 +14,14 @@ import {
   PowerOffIcon,
   SendIcon,
 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { DataTable, type DataColumn } from '@/components/data-table';
 import { Pill } from '@/components/kit/pill';
 import { ConfirmDialog } from '@/components/setup/setup-kit';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonLink } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -69,7 +71,8 @@ export function useSyncDevice() {
 /**
  * The institute's devices: a table at a desk, cards on a phone. Each row has its state, when it
  * was last heard from, the people on it, its waiting and failed commands and a clock warning, and
- * a menu: setup guide, send people, addresses, edit, switch off or on.
+ * a menu: setup guide, send people, addresses, import a log file, edit, switch off or on. A device
+ * without ADMS (no serial number) has only the file import: no guide, sync or addresses.
  */
 export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] } & DeviceActions) {
   const t = useTranslations('devices.devices.list');
@@ -80,6 +83,7 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
   const invalidate = useInvalidateDevices();
   const sync = useSyncDevice();
   const { client } = useAuth();
+  const router = useRouter();
   const [switchingOff, setSwitchingOff] = useState<DeviceView | null>(null);
   const toggle = useMutation({
     mutationFn: (d: DeviceView) =>
@@ -98,6 +102,7 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
   });
   const f = (n: number) => formatCount(n, locale);
   const where = (d: DeviceView) => [d.gate, tDir(d.direction)].filter(Boolean).join(' · ');
+  const importHref = (d: DeviceView) => `/attendance/devices/import?device=${d.id}`;
 
   const menu = (d: DeviceView) => (
     <DropdownMenu>
@@ -114,24 +119,36 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
         }
       />
       <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuItem onClick={() => actions.onGuide(d)}>
-          <BookOpenIcon aria-hidden />
-          {t('guide')}
-        </DropdownMenuItem>
+        {d.serialNo !== null && (
+          <>
+            <DropdownMenuItem onClick={() => actions.onGuide(d)}>
+              <BookOpenIcon aria-hidden />
+              {t('guide')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => sync.mutate(d)}
+              disabled={!d.isActive || sync.isPending}
+              data-testid="device-sync"
+            >
+              <SendIcon aria-hidden />
+              {t('sync')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => actions.onAddresses(d)}
+              data-testid="device-addresses-open"
+            >
+              <NetworkIcon aria-hidden />
+              {t('addresses')}
+            </DropdownMenuItem>
+          </>
+        )}
         <DropdownMenuItem
-          onClick={() => sync.mutate(d)}
-          disabled={!d.isActive || sync.isPending}
-          data-testid="device-sync"
+          onClick={() => router.push(importHref(d))}
+          disabled={!d.isActive}
+          data-testid="device-import-log"
         >
-          <SendIcon aria-hidden />
-          {t('sync')}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => actions.onAddresses(d)}
-          data-testid="device-addresses-open"
-        >
-          <NetworkIcon aria-hidden />
-          {t('addresses')}
+          <FileUpIcon aria-hidden />
+          {t('importLog')}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => actions.onEdit(d)} data-testid="device-edit">
           <PencilIcon aria-hidden />
@@ -156,7 +173,19 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
   /** The state, and below it what else is off: the clock, addresses nobody trusted. */
   const state = (d: DeviceView) => (
     <div className="flex flex-col items-start gap-1">
-      <DeviceStatePill device={d} />
+      {d.serialNo === null && d.isActive ? (
+        <>
+          <Pill tone="neutral">
+            <FileUpIcon aria-hidden className="size-3.5" />
+            {t('fileOnly')}
+          </Pill>
+          <ButtonLink variant="link" size="sm" className="px-0" href={importHref(d)}>
+            {t('importLog')}
+          </ButtonLink>
+        </>
+      ) : (
+        <DeviceStatePill device={d} />
+      )}
       {d.clockWarning && d.clockOffsetSec !== null && (
         <Pill tone="warning">
           <ClockAlertIcon aria-hidden className="size-3.5" />
@@ -178,7 +207,7 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
           </Pill>
         </button>
       )}
-      {d.state === 'NEVER_CONNECTED' && (
+      {d.state === 'NEVER_CONNECTED' && d.serialNo !== null && (
         <Button variant="link" size="sm" className="px-0" onClick={() => actions.onGuide(d)}>
           {t('openGuide')}
         </Button>
@@ -215,7 +244,12 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
     {
       id: 'serial',
       header: t('colSerial'),
-      cell: (d) => <Ascii value={d.serialNo} mono className="break-all" />,
+      cell: (d) =>
+        d.serialNo === null ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <Ascii value={d.serialNo} mono className="break-all" />
+        ),
     },
     { id: 'state', header: t('colState'), cell: state },
     { id: 'seen', header: t('colLastSeen'), cell: (d) => seen(d.lastSeenAt) },
@@ -252,11 +286,13 @@ export function DeviceListView({ devices, ...actions }: { devices: DeviceView[] 
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="font-semibold break-words">{d.name}</span>
                   <span className="text-muted-foreground text-sm">{where(d)}</span>
-                  <Ascii
-                    value={d.serialNo}
-                    mono
-                    className="text-muted-foreground text-sm break-all"
-                  />
+                  {d.serialNo !== null && (
+                    <Ascii
+                      value={d.serialNo}
+                      mono
+                      className="text-muted-foreground text-sm break-all"
+                    />
+                  )}
                 </div>
                 <div className="-me-2 -mt-1 shrink-0">{menu(d)}</div>
               </div>

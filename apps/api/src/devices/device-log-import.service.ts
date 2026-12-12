@@ -12,6 +12,7 @@ import {
   dateFromDb,
   deviceLogKey,
   guessDeviceLogMapping,
+  localDateOf,
   localTimeOf,
   outsideHours,
   punchDirection,
@@ -27,6 +28,7 @@ import {
   type DeviceLogQuery,
   type DeviceLogRow,
   type DeviceLogSampleRow,
+  type IsoDate,
 } from '@jantrik/shared';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
@@ -120,7 +122,7 @@ export class DeviceLogImportService {
       samples,
       firstDate: days.length ? days.reduce((a, b) => (a < b ? a : b)) : null,
       lastDate: days.length ? days.reduce((a, b) => (a > b ? a : b)) : null,
-      windowFrom: addDays(log.tenant.today, -DEVICE_LOG_WINDOW_DAYS),
+      windowFrom: windowFrom(this.clock.now(), log.tenant.timezone),
     };
   }
 
@@ -250,7 +252,7 @@ export class DeviceLogImportService {
     tenant: AttendanceTenant,
   ): Promise<ClassifiedLogRow<DeviceLogPerson>[]> {
     const now = this.clock.now();
-    const from = addDays(tenant.today, -DEVICE_LOG_WINDOW_DAYS);
+    const from = windowFrom(now, tenant.timezone);
     // Only rows that could be stored are looked up.
     const inWindow = rows.filter(
       (r) => r.id !== null && r.deviceTime !== null && r.deviceTime.slice(0, 10) >= from,
@@ -363,4 +365,12 @@ function raised(error: unknown, marker: string): boolean {
     error.message.includes(marker) ||
     (typeof cause?.originalMessage === 'string' && cause.originalMessage.includes(marker))
   );
+}
+
+/**
+ * The first day of the import window: 31 days before the clock's date there, as the database
+ * function counts it (never a fixed test date, which only the attendance screens use).
+ */
+function windowFrom(now: Date, timeZone: string): IsoDate {
+  return addDays(localDateOf(now, timeZone), -DEVICE_LOG_WINDOW_DAYS);
 }

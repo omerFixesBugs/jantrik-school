@@ -22,10 +22,19 @@ import { useDevicesError, useInvalidateDevices } from './kit';
 const normalSerial = (v: string) => toAsciiDigits(v).trim().toUpperCase();
 const SERIAL_RE = /^[A-Z0-9]{6,32}$/;
 
-type Form = { serialNo: string; name: string; gate: string; direction: DeviceDirection };
+/** ADMS: the device sends its punches (it needs its serial number); FILE: its log is uploaded. */
+type Connection = 'ADMS' | 'FILE';
+type Form = {
+  connection: Connection;
+  serialNo: string;
+  name: string;
+  gate: string;
+  direction: DeviceDirection;
+};
 
 /**
- * Add a device (brand, serial number, name, gate, direction) or edit one. A device that has
+ * Add a device (how it connects, brand, serial number, name, gate, direction) or edit one. A
+ * device without ADMS has no serial number: its log file is uploaded instead. A device that has
  * connected keeps its serial number. Mounted per opening, so it starts from the device as it is.
  */
 export function DeviceFormDialog({
@@ -46,6 +55,7 @@ export function DeviceFormDialog({
   const editing = device === 'new' ? null : device;
   const serialLocked = editing !== null && editing.lastSeenAt !== null;
   const [form, setForm] = useState<Form>(() => ({
+    connection: editing && editing.serialNo === null ? 'FILE' : 'ADMS',
     serialNo: editing?.serialNo ?? '',
     name: editing?.name ?? '',
     gate: editing?.gate ?? '',
@@ -59,7 +69,7 @@ export function DeviceFormDialog({
 
   const save = useMutation({
     mutationFn: async () => {
-      const serialNo = normalSerial(form.serialNo);
+      const serialNo = form.connection === 'FILE' ? null : normalSerial(form.serialNo);
       if (!editing) {
         const body: CreateDeviceInput = {
           brand: 'ZKTECO',
@@ -105,9 +115,10 @@ export function DeviceFormDialog({
     },
   });
 
+  const adms = form.connection === 'ADMS';
   const submit = () => {
     const next: typeof errors = {};
-    if (!serialLocked && !SERIAL_RE.test(normalSerial(form.serialNo)))
+    if (!serialLocked && adms && !SERIAL_RE.test(normalSerial(form.serialNo)))
       next.serialNo = t('serialInvalid');
     if (!form.name.trim()) next.name = t('nameRequired');
     setErrors(next);
@@ -126,7 +137,21 @@ export function DeviceFormDialog({
       testId="device-form"
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        {!editing && (
+        {!serialLocked && (
+          <SelectField
+            id="device-connection"
+            label={t('connection')}
+            value={form.connection}
+            onChange={(v) => set('connection', v as Connection)}
+            options={[
+              { value: 'ADMS', label: t('connectionAdms') },
+              { value: 'FILE', label: t('connectionFile') },
+            ]}
+            hint={adms ? t('connectionAdmsHint') : t('connectionFileHint')}
+            className="sm:col-span-2"
+          />
+        )}
+        {!editing && adms && (
           <SelectField
             id="device-brand"
             label={t('brand')}
@@ -136,22 +161,24 @@ export function DeviceFormDialog({
             hint={t('brandHint')}
           />
         )}
-        <TextField
-          id="device-serial"
-          label={t('serial')}
-          value={form.serialNo}
-          onChange={(v) => set('serialNo', v)}
-          required={!serialLocked}
-          disabled={serialLocked}
-          hint={serialLocked ? t('serialLocked') : t('serialHint')}
-          error={errors.serialNo}
-          autoComplete="off"
-          autoCapitalize="characters"
-          spellCheck={false}
-          maxLength={40}
-          dir="ltr"
-          data-testid="device-serial"
-        />
+        {adms && (
+          <TextField
+            id="device-serial"
+            label={t('serial')}
+            value={form.serialNo}
+            onChange={(v) => set('serialNo', v)}
+            required={!serialLocked}
+            disabled={serialLocked}
+            hint={serialLocked ? t('serialLocked') : t('serialHint')}
+            error={errors.serialNo}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            maxLength={40}
+            dir="ltr"
+            data-testid="device-serial"
+          />
+        )}
         <TextField
           id="device-name"
           label={t('name')}
