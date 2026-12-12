@@ -286,7 +286,7 @@ export function LogImportScreen() {
 
       {preview && counts && (
         <SectionCard id="import-preview" title={t('previewTitle')} hint={t('previewHint')}>
-          <div className="flex flex-col gap-4" data-testid="import-preview">
+          <div className="flex flex-col gap-4">
             <div className="flex flex-wrap gap-2" aria-live="polite">
               <Pill tone="success">{t('countStore', { count: f(counts.store) })}</Pill>
               <Pill tone="neutral">{t('countAlready', { count: f(counts.already) })}</Pill>

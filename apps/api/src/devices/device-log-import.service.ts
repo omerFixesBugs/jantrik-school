@@ -324,22 +324,24 @@ export class DeviceLogImportService {
       include: { device: { select: { id: true, name: true } } },
     });
     const names = await staffNames(tx, [...new Set(rows.map((r) => r.createdById))]);
-    return rows.map((r) => ({
-      id: r.id,
-      device: r.device,
-      createdBy: {
-        id: r.createdById,
-        name: names.get(r.createdById)?.nameBn || names.get(r.createdById)?.name || '',
-      },
-      createdAt: r.createdAt.toISOString(),
-      fileName: r.fileName,
-      rowsTotal: r.rowsTotal,
-      stored: r.stored,
-      duplicates: r.duplicates,
-      skipped: r.skipped,
-      firstDate: r.firstDate ? dateFromDb(r.firstDate) : null,
-      lastDate: r.lastDate ? dateFromDb(r.lastDate) : null,
-    }));
+    return rows.map((r) => {
+      // The institute's own name for who imported it (staff_profiles), never the global one.
+      const staff = names.get(r.createdById);
+      const createdBy = { id: r.createdById, name: staff?.nameBn || staff?.name || '' };
+      return {
+        id: r.id,
+        device: r.device,
+        createdBy,
+        createdAt: r.createdAt.toISOString(),
+        fileName: r.fileName,
+        rowsTotal: r.rowsTotal,
+        stored: r.stored,
+        duplicates: r.duplicates,
+        skipped: r.skipped,
+        firstDate: r.firstDate ? dateFromDb(r.firstDate) : null,
+        lastDate: r.lastDate ? dateFromDb(r.lastDate) : null,
+      };
+    });
   }
 }
 

@@ -169,7 +169,9 @@ describe('device log import', () => {
     const audit = await f.audits(s.tenantId, 'device_log_import', done.id);
     expect(audit).toMatchObject([{ action: 'CREATE', newValues: { stored: 4, skipped: 5 } }]);
 
-    // The same file again: everything is already stored.
+    // The same file again, a minute later (two batches of one instant have no order but their
+    // random ids): everything is already stored.
+    clock.set(dhaka(DAY, '10:01:00'));
     const again = (await confirm(s.admin, s.deviceId, FILE).expect(201))
       .body as DeviceLogImportView;
     expect(again).toMatchObject({ stored: 0, duplicates: 4, skipped: 5 });
