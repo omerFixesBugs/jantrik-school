@@ -408,3 +408,6 @@ for the owner), then the workload items.
 - **Workload 3, testimonials for a batch:** a section's testimonials in one go, with the results
   pasted from the board's spreadsheet and one print for all
   ([documents.md](../documents.md#testimonials-sprint-1-p9b)).
+- **Workload item 4, Excel lists for government forms:** board registration (SSC/HSC), stipend and
+  BANBEIS counts from existing fields, each file marked a draft to verify against a real sample
+  ([students.md](../students.md)).
