@@ -675,6 +675,7 @@ model User {
   deviceCommandsCreated    DeviceCommand[]      @relation("DeviceCommandCreatedBy")
   devicePunchesReviewed    DevicePunch[]        @relation("DevicePunchReviewedBy")
   deviceSourceIpsTrusted   DeviceSourceIp[]     @relation("DeviceSourceIpTrustedBy")
+  deviceLogImportsCreated  DeviceLogImport[]    @relation("DeviceLogImportCreatedBy")
   staffDaysUpdated         StaffAttendanceDay[] @relation("StaffAttendanceDayUpdatedBy")
 
   storedFilesCreated StoredFile[] @relation("StoredFileCreatedBy")
@@ -867,6 +868,7 @@ model Tenant {
   deviceCommands      DeviceCommand[]
   devicePunches       DevicePunch[]
   deviceSourceIps     DeviceSourceIp[]
+  deviceLogImports    DeviceLogImport[]
   staffAttendanceDays StaffAttendanceDay[]
 
   storedFiles StoredFile[]
@@ -3427,13 +3429,14 @@ enum PunchReview {
 }
 
 /// A device of an institute. A serial number is active in one institute at most; a device is
-/// deactivated, never deleted (its punches stay).
+/// deactivated, never deleted (its punches stay). A device without a serial number has no ADMS:
+/// the receiver can never reach it, and its punches come from log files (device_log_imports).
 model AttendanceDevice {
   id               String          @id @default(uuid(7)) @db.Uuid
   tenantId         String          @map("tenant_id") @db.Uuid
   brand            DeviceBrand     @default(ZKTECO)
-  /// Upper case letters and digits, 6–32 (CHECK).
-  serialNo         String          @map("serial_no")
+  /// Upper case letters and digits, 6–32 (CHECK). NULL: a file-import device (no ADMS).
+  serialNo         String?         @map("serial_no")
   name             String
   gate             String?
   direction        DeviceDirection
@@ -3465,6 +3468,7 @@ model AttendanceDevice {
   commands  DeviceCommand[]
   punches   DevicePunch[]
   sourceIps DeviceSourceIp[]
+  imports   DeviceLogImport[]
 
   @@unique([tenantId, id])
   /// Across institutes: an active serial number belongs to one institute.
@@ -3563,12 +3567,15 @@ model DevicePunch {
   review       PunchReview?
   reviewedById String?        @map("reviewed_by_id") @db.Uuid
   reviewedAt   DateTime?      @map("reviewed_at") @db.Timestamptz(3)
+  /// The log file import that stored it (import_store_punches); NULL for a received punch.
+  importId     String?        @map("import_id") @db.Uuid
   createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   device     AttendanceDevice @relation(fields: [tenantId, deviceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   reviewedBy User?            @relation("DevicePunchReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  import     DeviceLogImport? @relation(fields: [tenantId, importId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
   /// The dedupe: a punch the device sends again is not stored twice.
@@ -3581,6 +3588,42 @@ model DevicePunch {
   /// The processing job's queue.
   @@index([tenantId, receivedAt], map: "device_punches_unprocessed", where: raw("processed_at IS NULL"))
   @@map("device_punches")
+}
+
+/// One device log file an admin imported (docs/devices.md → Importing a log file). Written only
+/// by import_store_punches, with the institute and the person from the signed context and the
+/// counts it computed; the app reads it. Kept for the institute's life.
+model DeviceLogImport {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  deviceId    String   @map("device_id") @db.Uuid
+  createdById String   @map("created_by_id") @db.Uuid
+  /// As uploaded, 1–200 characters (CHECK).
+  fileName    String   @map("file_name")
+  /// SHA-256 of the file, lower-case hex (CHECK).
+  fileSha256  String   @map("file_sha256")
+  /// Data rows (lines) in the file.
+  rowsTotal   Int      @map("rows_total")
+  /// Punches this import stored.
+  stored      Int
+  /// Rows the device had stored already (not stored again).
+  duplicates  Int
+  /// Rows not stored for any other reason (unknown ID, outside the window, in the future, bad).
+  skipped     Int
+  /// The first and last day of the stored punches (NULL when none was stored).
+  firstDate   DateTime? @map("first_date") @db.Date
+  lastDate    DateTime? @map("last_date") @db.Date
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  device    AttendanceDevice @relation(fields: [tenantId, deviceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User             @relation("DeviceLogImportCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  punches   DevicePunch[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("device_log_imports")
 }
 
 /// An address a device has uploaded from. The first is trusted automatically (trusted_by_id NULL);

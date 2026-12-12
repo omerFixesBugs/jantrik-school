@@ -187,6 +187,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     },
   },
   device_source_ips: institute,
+  // Device log imports (12 Dec 2026): who imported which file for which device, and the counts.
+  device_log_imports: institute,
 
   // ── Exams and results ──
   exam_rooms: institute,

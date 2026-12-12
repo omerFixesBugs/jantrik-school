@@ -67,6 +67,7 @@ describe('schema safety net', () => {
         'device_commands',
         'device_punches',
         'device_source_ips',
+        'device_log_imports',
         'staff_attendance_days',
         'stored_files',
         'stored_file_usage',
@@ -319,6 +320,10 @@ describe('schema safety net', () => {
   // admission_submit takes a cycle class id: it is checked against the slug's institute inside
   // (another institute's class is CLOSED, admission-functions.test.ts).
   const ADMISSION_UUID_ARGS = ['admission_submit'];
+  // The device log import (Tier C, 12 Dec 2026): it takes a device id, checked inside against the
+  // signed context's institute (another institute's device is refused, device-log-import.test.ts);
+  // the institute and the person come from the context only.
+  const IMPORT_UUID_ARGS = ['import_store_punches'];
 
   it('no SECURITY DEFINER function takes a tenant id parameter', async () => {
     // Parameters it takes: OUT parameters are results (app_verified_context() returns an
@@ -328,7 +333,12 @@ describe('schema safety net', () => {
       FROM pg_proc p
       WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef`;
     const rows = all
-      .filter((r) => !isPlatform(r.fn) && !ADMISSION_UUID_ARGS.includes(r.fn))
+      .filter(
+        (r) =>
+          !isPlatform(r.fn) &&
+          !ADMISSION_UUID_ARGS.includes(r.fn) &&
+          !IMPORT_UUID_ARGS.includes(r.fn),
+      )
       .map((r) => ({
         fn: r.fn,
         args: r.args
@@ -365,6 +375,8 @@ describe('schema safety net', () => {
       'auth_my_institute_exit',
       'auth_my_password_is_set',
       'auth_my_pending_exits',
+      // The device log import: the context's institute and person only.
+      'import_store_punches',
       // Log retention (X3): the context's institute only.
       'retention_audit_delete',
       'retention_sms_delete',
@@ -687,6 +699,9 @@ describe('schema safety net', () => {
     'ingest_store_punches',
     'ingest_take_commands',
   ];
+  // The one jantrik_ingest function the app runs (the device log import, Tier C, 12 Dec 2026):
+  // inside the app's signed context, never by the receiver's login.
+  const APP_INGEST_ENTRY_POINTS = ['import_store_punches'];
 
   // By name and by owner: an ingest_* function owned by someone else would escape the context
   // check above, and a jantrik_ingest function under another name would escape this one.
@@ -705,15 +720,21 @@ describe('schema safety net', () => {
         .filter((r) => r.definer)
         .map((r) => r.fn)
         .sort(),
-    ).toEqual(INGEST_ENTRY_POINTS);
+    ).toEqual([...INGEST_ENTRY_POINTS, ...APP_INGEST_ENTRY_POINTS].sort());
     expect(rows.filter((r) => r.owner !== 'jantrik_ingest')).toEqual([]);
     expect(rows.filter((r) => !r.temp_last)).toEqual([]);
-    expect(rows.filter((r) => /tenant/i.test(r.args) || /\buuid\b/i.test(r.args))).toEqual([]);
+    expect(
+      rows.filter(
+        (r) =>
+          !APP_INGEST_ENTRY_POINTS.includes(r.fn) &&
+          (/tenant/i.test(r.args) || /\buuid\b/i.test(r.args)),
+      ),
+    ).toEqual([]);
   });
 
   // By owner, like the platform check: a migration that copies `GRANT EXECUTE … TO jantrik_app`
   // fails here.
-  it('only jantrik_ingest_app may run the ingest functions, and nobody the helpers', async () => {
+  it('only jantrik_ingest_app may run the ingest functions, jantrik_app only the import, and nobody the helpers', async () => {
     const rows = await app.$queryRaw<
       {
         fn: string;
@@ -737,7 +758,7 @@ describe('schema safety net', () => {
     expect(
       rows.filter(
         (r) =>
-          r.app_exec ||
+          r.app_exec !== APP_INGEST_ENTRY_POINTS.includes(r.fn) ||
           r.platform_exec ||
           r.public_exec ||
           r.ingest_exec !== INGEST_ENTRY_POINTS.includes(r.fn),
