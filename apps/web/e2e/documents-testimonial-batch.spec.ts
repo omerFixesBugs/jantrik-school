@@ -1,17 +1,18 @@
 import { expect, test } from '@playwright/test';
 import type {
   DocumentTemplateDetail,
-  IssuedDocumentPage,
   SetupClassLevel,
   SetupSection,
   StudentsPage,
+  TestimonialBatchResult,
 } from '@jantrik/shared';
 import { DEMO, api, apiLogin, passwordLogin } from './helpers';
 import { findLayoutProblems } from './layout-check';
 
 // Workload item 3 (13 Dec 2026): testimonials for a whole section at once. The owner picks the
 // section, types the exam once, pastes the board's columns (roll, registration, GPA) into the
-// grid from a spreadsheet, unticks one student, issues, and prints every paper with one button.
+// grid from a spreadsheet (skipping a student unticked first), issues, and prints every paper
+// with one button.
 
 const EXAM_YEAR = '2031'; // a year no other spec issues a testimonial for
 
@@ -35,8 +36,8 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
     json: { presetKey: 'testimonial-bn' },
   });
 
-  /** The serials this run issued, revoked at the end. */
-  let serials: string[] = [];
+  /** The documents this run issued, revoked at the end. */
+  let issuedIds: string[] = [];
   try {
     await page.setViewportSize({ width: 1366, height: 900 });
     await passwordLogin(page, DEMO.shaplaOwner);
@@ -45,6 +46,8 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
     await page.getByTestId('documents-batch-testimonials').click();
     await expect(page).toHaveURL(/\/documents\/testimonials\/batch$/);
 
+    // The form is up (templates, years and classes loaded) before the picker is looked for.
+    await expect(page.locator('#batch-section')).toBeVisible();
     if (await page.locator('#leaving-template').count()) {
       await page.locator('#leaving-template').selectOption(template.id);
     }
@@ -57,8 +60,14 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
 
     const rows = page.getByTestId('batch-row');
     await expect(rows).toHaveCount(students.length);
-    // A paste of three columns for every student into the first row's roll.
-    const sheet = students.map((_, i) => `${700100 + i}\t${9100000 + i}\t৫.০০`).join('\r\n');
+    // The second student needs none; the board's sheet has one line fewer, and the paste of its
+    // three columns into the first row's roll skips the unticked row.
+    await rows.nth(1).getByTestId('batch-include').uncheck();
+    const issued = students.length - 1;
+    const sheet = Array.from(
+      { length: issued },
+      (_, i) => `${700100 + i}\t${9100000 + i}\t৫.০০`,
+    ).join('\r\n');
     await rows
       .first()
       .getByTestId('batch-roll')
@@ -67,25 +76,31 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
         data.setData('text/plain', text);
         el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }));
       }, sheet);
-    await expect(rows.last().getByTestId('batch-roll')).toHaveValue(
-      String(700100 + students.length - 1),
-    );
-    await expect(rows.nth(1).getByTestId('batch-gpa')).toHaveValue('৫.০০');
-    // One student needs none.
-    await rows.last().getByTestId('batch-include').uncheck();
+    await expect(rows.last().getByTestId('batch-roll')).toHaveValue(String(700100 + issued - 1));
+    await expect(rows.nth(1).getByTestId('batch-roll')).toHaveValue('');
+    await expect(rows.nth(2).getByTestId('batch-gpa')).toHaveValue('৫.০০');
+    await expect(page.getByTestId('batch-paste-left')).toHaveCount(0);
+    await expect(page.getByTestId('batch-problems')).toHaveCount(0);
     expect(await findLayoutProblems(page)).toEqual([]);
     await page.screenshot({
       path: test.info().outputPath('batch-grid-bn-1366.png'),
       fullPage: true,
     });
 
+    const answer = page.waitForResponse(
+      (r) => r.url().endsWith('/documents/testimonials/batch') && r.request().method() === 'POST',
+    );
     await page.getByTestId('batch-issue').click();
+    const response = await answer;
+    if (response.ok()) {
+      issuedIds = ((await response.json()) as TestimonialBatchResult).issued.map((d) => d.id);
+    }
+    expect(response.status()).toBe(200);
+    expect(issuedIds).toHaveLength(issued);
     await expect(page.getByTestId('batch-issued')).toBeVisible();
-    const issued = students.length - 1;
     const cards = page.locator('[data-testid="doc-card"][data-side="front"]');
     await expect(cards).toHaveCount(issued);
     await expect(cards.first()).toHaveAttribute('data-serial', /^TM-\d{4}-\d{4}$/);
-    serials = await cards.evaluateAll((els) => els.map((el) => el.getAttribute('data-serial')!));
     await expect(page.getByTestId('print')).toBeEnabled({ timeout: 30_000 });
 
     // At 390 px the grid's rows stack; the issued view prints the same.
@@ -94,17 +109,11 @@ test('a section’s testimonials: paste the results, issue all, print all', asyn
     await page.screenshot({ path: test.info().outputPath('batch-issued-bn-390.png') });
   } finally {
     // Leave none of this run's testimonials live for the other specs.
-    for (const serial of serials) {
-      const live = await api<IssuedDocumentPage>(
-        owner,
-        `/documents/issued?kind=TESTIMONIAL&state=VALID&q=${serial}`,
-      );
-      for (const d of live.items) {
-        await api(owner, `/documents/issued/${d.id}/revoke`, {
-          method: 'POST',
-          json: { reason: 'CANCELLED' },
-        });
-      }
+    for (const id of issuedIds) {
+      await api(owner, `/documents/issued/${id}/revoke`, {
+        method: 'POST',
+        json: { reason: 'CANCELLED' },
+      });
     }
     await api(owner, `/documents/templates/${template.id}/archive`, { method: 'POST' });
   }

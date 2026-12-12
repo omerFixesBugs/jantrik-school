@@ -361,14 +361,18 @@ changes it.
   - It issues the rest with consecutive serials, one audit row each (`batch: true`).
   - It answers with the papers to print, in the order asked.
 
-  A student appears once; one bad row is a 400 for the whole batch.
+  A student appears once, and no two rows share a registration number, or a roll in the same
+  exam, of one year (a spreadsheet filled down by mistake); one bad row is a 400 for the whole
+  batch.
 
   **The page** (`/documents/testimonials/batch`, from the Documents page): pick a year and a
   section (last year's class ten for the SSC passers). The student list's `academicYearId`
-  filter makes the class, section and roll speak of that year. Type the exam once. The grid
-  takes a paste from the board's spreadsheet: several cells pasted into one cell fill down and
-  across (roll, registration, GPA, result). Untick who needs none, issue, then print every paper
-  with one button.
+  filter makes the class, section and roll speak of that year (a year not this institute's names
+  nobody). Type the exam once. The grid takes a paste from the board's spreadsheet: several
+  cells pasted into one cell fill down and across (roll, registration, GPA, result), skipping
+  unticked rows, and the page says when lines or cells did not fit. It marks a missing, malformed
+  or repeated board number before the issue. Untick who needs none, issue, then print every
+  paper with one button.
 
 ### The presets stay drafts (P8-P)
 

@@ -44,7 +44,7 @@ export const studentsQuerySchema = z.object({
   academicYearId: z.uuid().optional(),
   classLevelId: z.uuid().optional(),
   sectionId: z.uuid().optional(),
-  /** This year's class is in this department (build program item 1). */
+  /** The year's class is in this department (build program item 1). */
   departmentId: z.uuid().optional(),
   status: z.enum(STUDENT_STATUSES).optional(),
   sort: z.enum(STUDENT_SORTS).default('code'),

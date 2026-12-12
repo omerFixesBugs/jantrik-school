@@ -184,14 +184,26 @@ describe('testimonials for a batch', () => {
     const foreign = (await list({ academicYearId: otherYear.id, sectionId: past.sectionId }))
       .body as StudentsPage;
     expect(foreign.total).toBe(0);
+    // ...even with no other filter (not the whole roll of students).
+    expect(((await list({ academicYearId: otherYear.id })).body as StudentsPage).total).toBe(0);
   });
 
-  it('refuses a teacher, a student twice, too many rows and a bad row as a whole', async () => {
+  it('refuses a teacher, a student twice, a repeated board number, too many rows and a bad row as a whole', async () => {
     const row = { studentId: s.students[1]!.id, board: board('400001') };
     await batch(s.tokens.teacher, [row]).expect(403);
     await batch(s.tokens.accountant, [row]).expect(403);
     await batch(s.tokens.owner, [row, row]).expect(400);
     await batch(s.tokens.owner, []).expect(400);
+    // A sheet filled down by mistake: one registration number, or one roll, for two students.
+    const second = s.students[2]!.id;
+    await batch(s.tokens.owner, [
+      row,
+      { studentId: second, board: board('400009', { registrationNo: '20400001' }) },
+    ]).expect(400);
+    await batch(s.tokens.owner, [
+      row,
+      { studentId: second, board: board('400001', { registrationNo: '20400009' }) },
+    ]).expect(400);
     await batch(
       s.tokens.owner,
       Array.from({ length: 101 }, () => ({ studentId: randomUUID(), board: board('1') })),

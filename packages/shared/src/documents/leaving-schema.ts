@@ -7,7 +7,13 @@ import { leaveSchema } from '../promotion-schema.js';
 import { isPlainText } from './layout.js';
 import { CHOSEN_REVOKE_REASONS } from './register-api.js';
 import { TC_DUES_REASON_MAX, foldText } from './tc.js';
-import { parseGpa } from './testimonial.js';
+import {
+  BOARD_REGISTRATION_MAX,
+  BOARD_ROLL_MAX,
+  TESTIMONIAL_BATCH_MAX,
+  examKey,
+  parseGpa,
+} from './testimonial.js';
 
 /**
  * A typed string with nothing hidden in it, P8's text rule (review round 1 of #57): no C0 or C1
@@ -93,8 +99,8 @@ export const boardDetailsSchema = z
   .strictObject({
     exam: text(120),
     board: text(120),
-    roll: identifier(20),
-    registrationNo: identifier(30),
+    roll: identifier(BOARD_ROLL_MAX),
+    registrationNo: identifier(BOARD_REGISTRATION_MAX),
     session: z
       .string()
       .transform((v) => toAsciiDigits(v).replace(/\s+/g, '').replace(/[–—]/g, '-'))
@@ -146,9 +152,6 @@ export type TestimonialReissueInput = z.output<typeof testimonialReissueSchema>;
 /** GET /documents/tc/check?studentId */
 export const tcCheckQuerySchema = z.strictObject({ studentId: z.uuid() });
 
-/** At most this many students in one batch of testimonials. */
-export const TESTIMONIAL_BATCH_MAX = 100;
-
 /**
  * POST /documents/testimonials/batch (workload item 3): one testimonial each for many students
  * (all the SSC passers), the conduct and remarks shared, each row's own board details (roll,
@@ -168,5 +171,19 @@ export const testimonialBatchSchema = z
   .refine((b) => new Set(b.rows.map((r) => r.studentId)).size === b.rows.length, {
     message: 'Each student once',
     path: ['rows'],
-  });
+  })
+  // A spreadsheet filled down by mistake: two students never share a registration number, or a
+  // roll in the same exam, of one year (review round 1 of #106).
+  .refine((b) => distinct(b.rows.map((r) => `${r.board.year}:${r.board.registrationNo}`)), {
+    message: 'A registration number twice',
+    path: ['rows'],
+  })
+  .refine(
+    (b) => distinct(b.rows.map((r) => `${r.board.year}:${examKey(r.board.exam)}:${r.board.roll}`)),
+    { message: 'A roll twice in one exam', path: ['rows'] },
+  );
+
+function distinct(keys: string[]): boolean {
+  return new Set(keys).size === keys.length;
+}
 export type TestimonialBatchInput = z.output<typeof testimonialBatchSchema>;

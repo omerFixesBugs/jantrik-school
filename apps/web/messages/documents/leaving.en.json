@@ -83,16 +83,15 @@
       "hint": "For everyone in a section, such as all the SSC passers. The exam's details once; each student's roll, registration and result in the list below.",
       "whoTitle": "For whom",
       "whoHint": "For the SSC passers, pick last year's class ten section.",
-      "year": "Academic year",
-      "section": "Class and section",
-      "sectionPick": "Pick a section",
+      "section": "{classLevel} and {section}",
+      "sectionPick": "Pick a {section}",
       "examHint": "The same for everyone: exam, board, session, year, conduct.",
       "gridTitle": "Each student's roll and result",
-      "gridHint": "Copy several cells from the board's spreadsheet and paste into the first cell: they fill down and across. Untick anyone who needs no testimonial.",
+      "gridHint": "Columns in order: board roll, registration number, GPA, result. Copy several cells from the board's spreadsheet and paste into the first cell: they fill down and across, skipping unticked rows. Untick anyone who needs no testimonial first.",
       "classRoll": "Class roll",
-      "none": "Nobody is in this section that year.",
+      "none": "Nobody is enrolled here in this academic year.",
       "tooMany": "At most {max} at a time: the first {max} are shown.",
-      "problems": "{n, plural, one {{count} student lacks} other {{count} students lack}} a roll, registration or result",
+      "problems": "{n, plural, one {{count} student has} other {{count} students have}} a roll, registration or result missing, wrong or the same as another's",
       "issue": "{n, plural, one {Issue {count} testimonial} other {Issue {count} testimonials}}",
       "resultTitle": "Issued",
       "issuedCount": "{n, plural, one {{count} testimonial issued} other {{count} testimonials issued}}. Print them all below.",
@@ -101,7 +100,11 @@
       "why": {
         "DEACTIVATED": "deactivated",
         "NOT_FOUND": "not found"
-      }
+      },
+      "twice": "Another student has this roll or registration number too.",
+      "pasteLines": "{n, plural, one {{count} pasted line} other {{count} pasted lines}} did not fit the list and were left out.",
+      "pasteCells": "Cells past the last column were left out.",
+      "noneIssued": "No new testimonial was issued."
     }
   }
 }

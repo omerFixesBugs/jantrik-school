@@ -2,7 +2,10 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  BOARD_REGISTRATION_MAX,
+  BOARD_ROLL_MAX,
   TESTIMONIAL_BATCH_MAX,
+  boardIdentifier,
   formatCount,
   formatIdentifier,
   parseGpa,
@@ -23,6 +26,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { documentKeys, useDocumentError } from '@/lib/documents/api';
+import { useLabel } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
 import {
@@ -46,11 +50,23 @@ type Column = (typeof COLUMNS)[number];
 type Row = Record<Column, string> & { include: boolean };
 const EMPTY_ROW: Row = { include: true, roll: '', registrationNo: '', gpa: '', resultText: '' };
 
-/** What a row lacks: nothing when it is left out or complete. */
-function rowProblem(row: Row): 'roll' | 'registrationNo' | 'gpa' | null {
+/** A row's board roll and registration number as the API keeps them, keyed for the repeat check. */
+function keysOf(row: Row): string[] {
+  const roll = boardIdentifier(row.roll, BOARD_ROLL_MAX);
+  const reg = boardIdentifier(row.registrationNo, BOARD_REGISTRATION_MAX);
+  return [roll ? `roll:${roll}` : '', reg ? `reg:${reg}` : ''];
+}
+
+/**
+ * The first cell a row must fix: missing, not a board number, or the same as another ticked
+ * row's (a spreadsheet filled down by mistake; the API refuses it too). Nothing when the row is
+ * left out or complete.
+ */
+function rowProblem(row: Row, repeated: Set<string>): Column | null {
   if (!row.include) return null;
-  if (!row.roll.trim()) return 'roll';
-  if (!row.registrationNo.trim()) return 'registrationNo';
+  const [roll, reg] = keysOf(row);
+  if (!roll || repeated.has(roll)) return 'roll';
+  if (!reg || repeated.has(reg)) return 'registrationNo';
   if (row.gpa.trim() ? parseGpa(row.gpa) === null : !row.resultText.trim()) return 'gpa';
   return null;
 }
@@ -70,6 +86,7 @@ export function TestimonialBatch() {
   const t = useTranslations('documents.leaving');
   const tb = useTranslations('documents.leaving.batch');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const { client, session } = useAuth();
   const tenantId = session?.tenant?.id;
   const explain = useDocumentError();
@@ -117,18 +134,27 @@ export function TestimonialBatch() {
   const rowOf = (id: string) => rows[id] ?? EMPTY_ROW;
   const setCell = (id: string, change: Partial<Row>) =>
     setRows((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY_ROW), ...change } }));
+  /** What the last paste could not place: lines past the list, cells past the last column. */
+  const [pasteLeft, setPasteLeft] = useState<{ lines: number; cells: boolean } | null>(null);
 
-  /** A paste of several cells (from a spreadsheet) fills down and across from the cell pasted in. */
+  /**
+   * A paste of several cells (from a spreadsheet) fills down and across from the cell pasted in,
+   * skipping the students left out (the board's list has only those who sat the exam).
+   */
   const paste = (e: ClipboardEvent<HTMLInputElement>, from: number, column: Column) => {
     const text = e.clipboardData.getData('text/plain');
-    if (!/[\t\n]/.test(text.trim())) return;
+    if (!/[\t\r\n]/.test(text.trim())) return;
     e.preventDefault();
-    const lines = text.replace(/\r/g, '').replace(/\n+$/, '').split('\n');
+    const lines = text.replace(/(\r\n|\r|\n)+$/, '').split(/\r\n|\r|\n/);
     const first = COLUMNS.indexOf(column);
+    const targets = list.slice(from).filter((s) => rowOf(s.id).include);
+    const cells = lines.some((line) => first + line.split('\t').length > COLUMNS.length);
+    const extra = Math.max(0, lines.length - targets.length);
+    setPasteLeft(extra > 0 || cells ? { lines: extra, cells } : null);
     setRows((prev) => {
       const next = { ...prev };
       lines.forEach((line, i) => {
-        const student = list[from + i];
+        const student = targets[i];
         if (!student) return;
         const row = { ...(next[student.id] ?? EMPTY_ROW) };
         line.split('\t').forEach((cell, j) => {
@@ -151,7 +177,12 @@ export function TestimonialBatch() {
     yearN <= 2100 &&
     !!conduct.trim();
   const included = list.filter((s) => rowOf(s.id).include);
-  const problems = included.filter((s) => rowProblem(rowOf(s.id)) !== null).length;
+  const seen = new Map<string, number>();
+  for (const key of included.flatMap((s) => keysOf(rowOf(s.id)))) {
+    if (key) seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
+  const repeated = new Set([...seen].filter(([, n]) => n > 1).map(([key]) => key));
+  const problems = included.filter((s) => rowProblem(rowOf(s.id), repeated) !== null).length;
   const ready = !!tpl.id && commonReady && included.length > 0 && problems === 0;
 
   const issue = useMutation({
@@ -230,11 +261,20 @@ export function TestimonialBatch() {
         <BackLink label={t('back')} />
         {header}
         <SectionCard id="batch-result" title={tb('resultTitle')}>
-          <p className="text-success text-sm" role="status" data-testid="batch-issued-count">
-            {tb('issuedCount', {
-              count: formatCount(result.issued.length, locale),
-              n: result.issued.length,
-            })}
+          <p
+            className={cn(
+              'text-sm',
+              result.issued.length > 0 ? 'text-success' : 'text-muted-foreground',
+            )}
+            role="status"
+            data-testid="batch-issued-count"
+          >
+            {result.issued.length > 0
+              ? tb('issuedCount', {
+                  count: formatCount(result.issued.length, locale),
+                  n: result.issued.length,
+                })
+              : tb('noneIssued')}
           </p>
           {result.alreadyIssued.length > 0 && (
             <div className="flex flex-col gap-1 text-sm" data-testid="batch-already">
@@ -277,23 +317,32 @@ export function TestimonialBatch() {
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectField
             id="batch-year"
-            label={tb('year')}
+            label={label('academic_year', 'Academic Year')}
             value={yearId}
             onChange={(v) => {
               setYear(v);
               setSectionId('');
               setRows({});
+              setPasteLeft(null);
+              issue.reset();
             }}
             options={years.data.map((y) => ({ value: y.id, label: y.name }))}
           />
           <SelectField
             id="batch-section"
-            label={tb('section')}
+            label={tb('section', {
+              classLevel: label('class_level', 'Class'),
+              section: label('section', 'Section', { inText: true }),
+            })}
             value={sectionId}
-            placeholder={tb('sectionPick')}
+            placeholder={tb('sectionPick', {
+              section: label('section', 'Section', { inText: true }),
+            })}
             onChange={(v) => {
               setSectionId(v);
               setRows({});
+              setPasteLeft(null);
+              issue.reset();
             }}
             options={sectionOptions}
           />
@@ -375,10 +424,31 @@ export function TestimonialBatch() {
                   {tb('tooMany', { max: formatCount(TESTIMONIAL_BATCH_MAX, locale) })}
                 </p>
               )}
+              {pasteLeft && (
+                <p className="text-warning text-sm" role="status" data-testid="batch-paste-left">
+                  {pasteLeft.lines > 0 &&
+                    tb('pasteLines', {
+                      count: formatCount(pasteLeft.lines, locale),
+                      n: pasteLeft.lines,
+                    })}{' '}
+                  {pasteLeft.cells && tb('pasteCells')}
+                </p>
+              )}
+              <div
+                aria-hidden
+                className="text-muted-foreground hidden gap-2 px-3 text-xs font-medium md:grid md:grid-cols-[minmax(10rem,1.4fr)_repeat(4,minmax(0,1fr))]"
+              >
+                <span>{label('student', 'Student')}</span>
+                <span>{t('testimonial.roll')}</span>
+                <span>{t('testimonial.registrationNo')}</span>
+                <span>{t('testimonial.gpa')}</span>
+                <span>{t('testimonial.resultText')}</span>
+              </div>
               <ul className="flex flex-col gap-2" data-testid="batch-rows">
                 {list.map((s, index) => {
                   const row = rowOf(s.id);
-                  const problem = rowProblem(row);
+                  const problem = rowProblem(row, repeated);
+                  const twice = row.include && keysOf(row).some((k) => repeated.has(k));
                   const cell = (
                     column: Column,
                     label: string,
@@ -391,7 +461,13 @@ export function TestimonialBatch() {
                         onChange={(e) => setCell(s.id, { [column]: e.target.value })}
                         onPaste={(e) => paste(e, index, column)}
                         inputMode={mode}
-                        maxLength={column === 'resultText' ? 120 : 30}
+                        maxLength={
+                          column === 'resultText'
+                            ? 120
+                            : column === 'roll'
+                              ? BOARD_ROLL_MAX
+                              : BOARD_REGISTRATION_MAX
+                        }
                         disabled={!row.include}
                         aria-invalid={problem === column || undefined}
                         data-testid={`batch-${column}`}
@@ -434,6 +510,14 @@ export function TestimonialBatch() {
                         {cell('gpa', t('testimonial.gpa'), 'decimal')}
                         {cell('resultText', t('testimonial.resultText'), 'text')}
                       </div>
+                      {twice && (
+                        <p
+                          className="text-destructive text-xs md:col-span-5"
+                          data-testid="batch-twice"
+                        >
+                          {tb('twice')}
+                        </p>
+                      )}
                     </li>
                   );
                 })}
