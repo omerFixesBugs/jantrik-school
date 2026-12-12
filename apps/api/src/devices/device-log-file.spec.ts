@@ -88,6 +88,43 @@ describe('device log file: an .xlsx is measured before it is read', () => {
     expect(read).toEqual({ format: 'TABLE', grid: [header, data] });
   });
 
+  it('reads a sheet as Excel writes it: more attributes, an empty styled cell, a comment', async () => {
+    const excel = (xml: string) =>
+      xml
+        .replace(
+          '<sheetData>',
+          '<dimension ref="A1:C2"/><sheetFormatPr defaultRowHeight="15" x14ac:dyDescent="0.25"/>' +
+            '<cols><col min="1" max="2" width="12.7" customWidth="1"/></cols><sheetData>',
+        )
+        .replace('<row r="1">', '<row r="1" spans="1:3" x14ac:dyDescent="0.25">')
+        .replace('</row>', '<c r="C1" s="0"/></row>')
+        .replace('<row r="2">', "<!-- exported --><row r='2' spans='1:3' >");
+    const read = await readDeviceLogFile(await xlsx(excel), 'log.xlsx');
+    expect(read).toEqual({ format: 'TABLE', grid: [header, data] });
+  });
+
+  const unreadable: [string, (xml: string) => string][] = [
+    ['a lowercase cell', (x) => x.replace('r="A1"', () => 'r="a1"')],
+    ['an absolute cell', (x) => x.replace('r="A1"', () => 'r="$A$1"')],
+    ['an entity in a cell', (x) => x.replace('r="A2"', () => 'r="A&#50;"')],
+    ['an entity in a row', (x) => x.replace('<row r="2">', () => '<row r="&#50;">')],
+    ['a leading zero', (x) => x.replace('r="A2"', () => 'r="A02"')],
+    ['a row number too long', (x) => x.replace('<row r="2">', () => '<row r="12345678">')],
+    ['a cell without its number', (x) => x.replace('<c r="A2" ', () => '<c ')],
+    ['an attribute twice', (x) => x.replace('<c r="A2"', () => '<c r="A2" r="XFD2"')],
+    ['attributes run together', (x) => x.replace('<c r="A2" t="s"', () => '<c r="A2"t="s"')],
+    [
+      'a document type',
+      (x) => x.replace('<worksheet', () => '<!DOCTYPE worksheet [<!ENTITY e "1">]><worksheet'),
+    ],
+  ];
+  it.each(unreadable)('refuses %s as unreadable, never guessing', async (_, change) => {
+    expect(await refusal(await xlsx(change), 'log.xlsx')).toEqual({
+      status: 422,
+      code: 'FILE_INVALID',
+    });
+  });
+
   it('refuses a row numbered past the limit (the reader would fill every row up to it)', async () => {
     const far = `<row r="${MAX + 2}"><c r="A${MAX + 2}" t="inlineStr"><is><t>x</t></is></c></row>`;
     expect(await refusal(await xlsx(beforeEnd(far)), 'log.xlsx')).toEqual({
@@ -99,8 +136,8 @@ describe('device log file: an .xlsx is measured before it is read', () => {
     expect((await refusal(await xlsx(beforeEnd(quoted)), 'log.xlsx')).code).toBe('TOO_MANY_ROWS');
   });
 
-  it('refuses more row elements than allowed, counted across unpacked chunks', async () => {
-    const many = '<row><c t="inlineStr"><is><t>1</t></is></c></row>'.repeat(MAX + 2);
+  it('refuses more row elements than allowed (rows without numbers), across unpacked chunks', async () => {
+    const many = '<row/>'.repeat(MAX + 2);
     expect((await refusal(await xlsx(beforeEnd(many)), 'log.xlsx')).code).toBe('TOO_MANY_ROWS');
   });
 

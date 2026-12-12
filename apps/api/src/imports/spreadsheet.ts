@@ -142,23 +142,50 @@ export interface SheetShape {
   cells: number;
 }
 
-/** A row or cell start tag, any prefix; a quoted ">" stays inside its attribute. */
-const SHEET_TAG = /<(?:[A-Za-z_][\w.-]*:)?(row|c)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
-const REF_ATTR = /\sr\s*=\s*(?:"([^"]*)"|'([^']*)')/;
-const CELL_REF = /^\$?([A-Za-z]+)\$?(\d+)$/;
+/**
+ * A row or cell start tag (any prefix). Its attributes never hold a "<" (XML forbids it), so a
+ * match never runs over the next tag, even from inside a comment.
+ */
+const SHEET_TAG = /<(?:[A-Za-z_][\w.-]*:)?(row|c)(?=[\s/>])((?:[^<>"']|"[^<"]*"|'[^<']*')*)>/g;
+/** One `name="value"` attribute after whitespace. */
+const ATTRIBUTE = /\s+([^\s=/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+/** Row and cell numbers only as Excel writes them: no "$", no lowercase, no entity, no leading 0. */
+const ROW_REF = /^[1-9]\d{0,6}$/;
+const CELL_REF = /^([A-Z]{1,3})([1-9]\d{0,6})$/;
+/** A document type could define entities; a workbook never has one. */
+const DOCTYPE = /<!(?:DOCTYPE|ENTITY)/i;
 /** Text kept from one unpacked chunk to the next (an unfinished tag, or a cell's text). */
 const MAX_CARRY_CHARS = 1024 * 1024;
 
 const columnNumber = (letters: string): number =>
-  [...letters.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+
+/** A tag's attributes, or null unless they are plain `name="value"` pairs, each name once. */
+function attributesOf(text: string): Map<string, string> | null {
+  const found = new Map<string, string>();
+  let at = 0;
+  for (;;) {
+    ATTRIBUTE.lastIndex = at;
+    const m = ATTRIBUTE.exec(text);
+    if (!m) break;
+    if (found.has(m[1]!)) return null;
+    found.set(m[1]!, m[2] ?? m[3] ?? '');
+    at = ATTRIBUTE.lastIndex;
+  }
+  return /^\s*\/?$/.test(text.slice(at)) ? found : null;
+}
 
 /**
  * Measure every part of the archive by its `<row>` and `<c>` tags while unpacking it, keeping
  * nothing; the largest part wins. read-excel-file builds a sheet's whole grid: a row for every
  * row number up to the last one (gaps filled), each padded to the rightmost cell with a value.
- * So a small file naming row 99,999,999 or column XFD could take gigabytes, and a caller bounds
+ * So a small file naming row 9,999,999 or column XFD could take gigabytes, and a caller bounds
  * the shape before reading. Every part is measured, because the workbook names the sheet's path;
- * a tag inside a comment or CDATA can only make the shape larger. Run assertInflatedSize first.
+ * a tag inside a comment or CDATA can only make the shape larger. Anything the library could
+ * read differently is refused (422 FILE_INVALID), never guessed: a row or cell number not
+ * written as Excel writes it (lowercase, "$", an entity such as `&#49;`, a leading zero, too
+ * long), a cell without one, attributes that are not plain `name="value"` pairs (or name one
+ * twice), and a document type. Run assertInflatedSize first.
  */
 export function sheetShape(buf: Buffer): SheetShape {
   const shape: SheetShape = { rows: 0, cells: 0 };
@@ -171,23 +198,27 @@ export function sheetShape(buf: Buffer): SheetShape {
     let rows = 0;
     let lastRow = 0;
     let width = 0;
-    let column = 0;
-    const measure = (text: string) => {
-      for (const [, tag, attributes = ''] of text.matchAll(SHEET_TAG)) {
-        const found = REF_ATTR.exec(attributes);
-        const ref = found ? (found[1] ?? found[2] ?? '') : undefined;
+    /** False when the part holds anything the library could read differently. */
+    const measure = (text: string): boolean => {
+      if (DOCTYPE.test(text)) return false;
+      for (const [, tag, raw = ''] of text.matchAll(SHEET_TAG)) {
+        const attributes = attributesOf(raw);
+        if (!attributes) return false;
+        const ref = attributes.get('r');
         if (tag === 'row') {
           rows += 1;
-          column = 0;
-          if (ref !== undefined) lastRow = Math.max(lastRow, Number(ref) || 0);
+          if (ref === undefined) continue;
+          if (!ROW_REF.test(ref)) return false;
+          lastRow = Math.max(lastRow, Number(ref));
           continue;
         }
-        const cell = ref === undefined ? null : CELL_REF.exec(ref.trim());
-        column = cell ? columnNumber(cell[1]!) : column + 1;
-        if (cell) lastRow = Math.max(lastRow, Number(cell[2]));
+        const cell = CELL_REF.exec(ref ?? '');
+        if (!cell) return false;
+        lastRow = Math.max(lastRow, Number(cell[2]));
         // A self-closing cell has no value, and only cells with one widen the grid.
-        if (!attributes.trimEnd().endsWith('/')) width = Math.max(width, column);
+        if (!raw.endsWith('/')) width = Math.max(width, columnNumber(cell[1]!));
       }
+      return true;
     };
     file.ondata = (err, data, final) => {
       if (failed) return;
@@ -196,22 +227,22 @@ export function sheetShape(buf: Buffer): SheetShape {
         return;
       }
       const text = carry + decoder.decode(data, { stream: !final });
-      // "<" only ever starts markup (text and attribute values escape it), so everything before
-      // the last "<" is whole tags; the rest waits for the next chunk.
+      // A tag never holds a "<" (attribute values escape it), so everything before the last "<"
+      // is whole tags (a "<" in a comment or CDATA only holds back more); the rest waits for the
+      // next chunk.
       const last = text.lastIndexOf('<');
       const cut = final || last < 0 ? text.length : last;
-      measure(text.slice(0, cut));
+      const readable = measure(text.slice(0, cut));
       carry = text.slice(cut);
-      if (carry.length > MAX_CARRY_CHARS) {
+      if (!readable || carry.length > MAX_CARRY_CHARS) {
         failed = true;
         file.terminate();
         return;
       }
       if (final) {
         const height = Math.max(rows, lastRow);
-        const cells = height * width;
         shape.rows = Math.max(shape.rows, height);
-        shape.cells = Math.max(shape.cells, Number.isNaN(cells) ? Infinity : cells);
+        shape.cells = Math.max(shape.cells, height * width);
       }
     };
     file.start();
