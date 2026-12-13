@@ -194,7 +194,11 @@ export class AssessmentSchemesService {
     ) {
       throw apiError(409, 'IN_USE', 'A class uses this scheme: retire it instead');
     }
-    await tx.assessmentScheme.delete({ where: { id } });
+    // Guarded by the version read: a second removal or an edit in between gets 409 STALE.
+    const removed = await tx.assessmentScheme.deleteMany({
+      where: { id, version: before.version },
+    });
+    if (removed.count !== 1) throw stale();
     await this.audit.record({
       entity: 'assessment_scheme',
       entityId: id,
@@ -224,16 +228,18 @@ export class AssessmentSchemesService {
    */
   async putAssignment(input: PutAssessmentAssignmentInput): Promise<AssessmentAssignmentsResponse> {
     const tx = this.db.tx;
+    // Only a new or changed scheme needs an active class and subject: removing one never does.
+    const active = input.schemeId === null ? {} : { isActive: true };
     const [year, classLevel, subject] = await Promise.all([
       tx.academicYear.findFirst({ where: { id: input.academicYearId }, select: { id: true } }),
       tx.classLevel.findFirst({
-        where: { id: input.classLevelId, isActive: true },
+        where: { id: input.classLevelId, ...active },
         select: { id: true },
       }),
       input.subjectId === null
         ? null
         : tx.subject.findFirst({
-            where: { id: input.subjectId, classLevelId: input.classLevelId, isActive: true },
+            where: { id: input.subjectId, classLevelId: input.classLevelId, ...active },
             select: { id: true },
           }),
     ]);

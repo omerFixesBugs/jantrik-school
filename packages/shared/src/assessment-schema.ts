@@ -12,8 +12,15 @@ import {
   findAssessmentPreset,
   type AssessmentSchemeContent,
 } from './assessment-api.js';
+import { isPlainText } from './documents/layout.js';
 
-const name = z.string().trim().min(1).max(ASSESSMENT_NAME_MAX);
+// Names print on report cards: no control or invisible characters, no broken surrogates.
+const name = z
+  .string()
+  .trim()
+  .min(1)
+  .max(ASSESSMENT_NAME_MAX)
+  .refine((v) => isPlainText(v, false), { message: 'PLAIN_TEXT' });
 const key = z.string().regex(ASSESSMENT_KEY_RE);
 // Numbers are checked by assessmentSchemeProblems (whole, within the limits), with its reasons.
 const count = z.number().finite();

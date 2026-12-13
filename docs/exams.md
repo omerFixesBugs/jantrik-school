@@ -297,12 +297,17 @@ exactly today's.
   `assessment_scheme_assignment`, kept 7 years with marks):
   - `GET/POST /assessment/schemes` (a preset by `presetKey`, or names and content; content the
     calculation cannot use is refused with its reason, e.g. `TERM_WEIGHTS`);
-  - `PATCH /assessment/schemes/:id` names the `version` it edits (409 `STALE` otherwise) and raises
-    it; `retired: true` keeps the scheme where it is used and offers it to no new class;
-  - `DELETE /assessment/schemes/:id` only when no class uses it (409 `IN_USE`);
+  - `PATCH /assessment/schemes/:id` names the `version` it edits (409 `STALE` otherwise); a save
+    that changes something raises it, one that changes nothing keeps it. `retired: true` keeps the
+    scheme where it is used and offers it to no new class. A class assigned at the same moment as
+    the retiring keeps it (the two writes touch different rows): retiring stops new choices, it
+    does not undo one being made;
+  - `DELETE /assessment/schemes/:id` only when no class uses it (409 `IN_USE`); a second delete
+    or an edit in between gets 409 `STALE`;
   - `GET /assessment/assignments?academicYearId=`, `PUT /assessment/assignments` (a class level's
     default with `subjectId: null`, or one of its subjects', which wins; `schemeId: null` removes).
-    Only an active class level or subject. Deleting an unused year, class level or subject takes its
+    A scheme goes only to an active class level or subject; removing one works after it is
+    deactivated. Names refuse control and bidi characters. Deleting an unused year, class level or subject takes its
     assignments with it (no audit row of their own; setup deletes only what nothing uses).
 
 ## Tests

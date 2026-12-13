@@ -1,5 +1,6 @@
 import { withTenant } from '@jantrik/db';
 import {
+  ASSESSMENT_PRESETS,
   findAssessmentPreset,
   presetContent,
   type AssessmentAssignmentsResponse,
@@ -300,6 +301,49 @@ describe('assessment schemes (flexible assessment FA1)', () => {
         .expect(200)
     ).body as AssessmentAssignmentsResponse;
     expect(left.assignments.some((x) => x.subjectId === mishkatSubject)).toBe(false);
+  });
+
+  it('review round 2: a double delete never gives 500; removal works on a deactivated subject; plain names', async () => {
+    const gone = await create(s.admin, { presetKey: 'weekly-tests' });
+    const both = await Promise.all([
+      http(h).delete(`/assessment/schemes/${gone.id}`).set(bearer(s.admin)),
+      http(h).delete(`/assessment/schemes/${gone.id}`).set(bearer(s.owner)),
+    ]);
+    // One deletes (204); the other finds it gone (404) or loses the race (409 STALE).
+    expect(both.map((r) => r.status)).toContain(204);
+    for (const res of both) expect([204, 404, 409]).toContain(res.status);
+    expect((await audits(s.tenantId, 'assessment_scheme', gone.id)).map((l) => l.action)).toEqual([
+      'CREATE',
+      'DELETE',
+    ]);
+
+    const scheme = await create(s.admin, { presetKey: 'befaq' });
+    const key = {
+      academicYearId: yearId,
+      classLevelId: s.mishkatClassId,
+      subjectId: mishkatSubject,
+    };
+    await put(s.admin, { ...key, schemeId: scheme.id }).expect(200);
+    const setActive = (isActive: boolean) =>
+      withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.subject.update({ where: { id: mishkatSubject }, data: { isActive } }),
+      );
+    await setActive(false);
+    try {
+      // A scheme goes only to an active subject; removing one still works.
+      await put(s.admin, { ...key, schemeId: scheme.id }).expect(404);
+      await put(s.admin, { ...key, schemeId: null }).expect(200);
+    } finally {
+      await setActive(true);
+    }
+
+    const bidi = presetContent(ASSESSMENT_PRESETS[0]!);
+    bidi.terms[0]!.components[0]!.nameEn = 'Exam‮';
+    await http(h)
+      .post('/assessment/schemes')
+      .set(bearer(s.admin))
+      .send({ nameBn: 'নতুন', nameEn: 'New', content: bidi })
+      .expect(400);
   });
 
   it("another institute's schemes are not found", async () => {
