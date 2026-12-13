@@ -366,8 +366,8 @@ exactly today's.
 - **The term:** the office sets which term of the class's schemes an exam is (exam setup, under
   the class; `PUT /exams/:id/classes/:examClassId/assessment-term` stores it in
   `exam_classes.assessment_term_key`). One exam per term in a year and class (409 `TERM_TAKEN`);
-  not changed while published (409 `PUBLISHED`). No term: the class is graded exactly as before (the golden
-  files and every earlier result are untouched).
+  not changed while published (409 `PUBLISHED`). No term: the class is graded exactly as before
+  (the golden files and every earlier result are untouched).
 - **The final mark:** each subject with a scheme that year (its own, else the class's) is graded
   by `schemeSubjectResult` over the scheme's terms up to and including the exam's, their weights
   scaled to their sum: the half-yearly's result is its term alone; the annual's counts both.
