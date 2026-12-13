@@ -815,6 +815,9 @@ export function TestimonialForm() {
         old={oldT}
         asked={request.data?.kind === 'TESTIMONIAL' ? request.data.details : null}
         requestId={request.data?.kind === 'TESTIMONIAL' ? request.data.id : null}
+        requestFeeOwed={
+          request.data?.kind === 'TESTIMONIAL' ? (request.data.fee?.owedPaisa ?? 0) : 0
+        }
         onIssued={setPaper}
       />
     </div>
@@ -831,6 +834,7 @@ function TestimonialFields({
   old,
   asked,
   requestId,
+  requestFeeOwed,
   onIssued,
 }: {
   studentId: string;
@@ -843,9 +847,12 @@ function TestimonialFields({
   asked: TestimonialRequestDetails | null;
   /** That request's id: the issue closes exactly it. */
   requestId: string | null;
+  /** That request's fee still unpaid (DR-B): issuing then needs a reason, kept with the request. */
+  requestFeeOwed: number;
   onIssued: (paper: IssuedDocumentPrint) => void;
 }) {
   const t = useTranslations('documents.leaving');
+  const locale = useLocale() as Locale;
   const { client, session } = useAuth();
   const explain = useDocumentError();
   const queryClient = useQueryClient();
@@ -866,6 +873,8 @@ function TestimonialFields({
   const [revokeReason, setRevokeReason] = useState<string>('WRONG_DATA');
   const [revokeNote, setRevokeNote] = useState('');
   const [previewing, setPreviewing] = useState(false);
+  const [feeReason, setFeeReason] = useState('');
+  const feeReasonOk = requestFeeOwed === 0 || foldText(feeReason).length >= 10;
 
   const gpaH = gpa.trim() ? parseGpa(gpa) : null;
   const yearN = Number(toAsciiDigits(year).trim());
@@ -879,7 +888,8 @@ function TestimonialFields({
     yearN >= 2000 &&
     yearN <= 2100 &&
     (gpa.trim() ? gpaH !== null : !!resultText.trim()) &&
-    !!conduct.trim();
+    !!conduct.trim() &&
+    feeReasonOk;
 
   const details: TestimonialDetails = useMemo(
     () => ({
@@ -926,7 +936,12 @@ function TestimonialFields({
           })
         : client.api<IssuedDocumentPrint>('/documents/testimonials', {
             method: 'POST',
-            json: { studentId, ...json, ...(requestId ? { requestId } : {}) },
+            json: {
+              studentId,
+              ...json,
+              ...(requestId ? { requestId } : {}),
+              ...(requestFeeOwed > 0 ? { requestFeeReason: foldText(feeReason) } : {}),
+            },
           });
     },
     onSuccess: async (p) => {
@@ -1036,6 +1051,25 @@ function TestimonialFields({
               maxLength={500}
             />
           </div>
+          {requestFeeOwed > 0 && (
+            <>
+              <Alert className="border-warning/40 bg-warning-soft" data-testid="tm-fee-warning">
+                <TriangleAlertIcon aria-hidden />
+                <AlertDescription>
+                  {t('testimonial.feeWarning', { amount: formatTaka(requestFeeOwed, locale) })}
+                </AlertDescription>
+              </Alert>
+              <TextField
+                id="tm-fee-reason"
+                label={t('testimonial.feeReason')}
+                value={feeReason}
+                onChange={setFeeReason}
+                maxLength={500}
+                required
+                error={feeReason.trim() && !feeReasonOk ? t('tc.duesReasonShort') : null}
+              />
+            </>
+          )}
           <div className="flex justify-end">
             <Button disabled={!ready} onClick={() => setPreviewing(true)} data-testid="tm-next">
               {t('next')}

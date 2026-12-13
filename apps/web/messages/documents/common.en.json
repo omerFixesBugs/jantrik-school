@@ -48,7 +48,12 @@
       "TEMPLATE_PAGE": "Marksheets print on A4 portrait: choose such a design.",
       "OPEN_EXISTS": "A request of this kind is already open.",
       "NOT_OPEN": "This request was already decided. Reload to see it.",
-      "REQUEST_NOT_OPEN": "The guardian's request is no longer open: reload the requests list."
+      "REQUEST_NOT_OPEN": "The guardian's request is no longer open: reload the requests list.",
+      "FEE_PAID": "The fee for this request is already paid, so it can no longer be refused.",
+      "REQUEST_FEE_UNPAID": "The request fee is not paid yet. Give the reason to issue it anyway.",
+      "FEES_OFF": "The fees module is off, so requests are free.",
+      "HEAD_NOT_USABLE": "That fee head cannot be used: pick an active \"Other\" head.",
+      "NO_CURRENT_YEAR": "There is no current academic year to charge the fee in."
     }
   }
 }

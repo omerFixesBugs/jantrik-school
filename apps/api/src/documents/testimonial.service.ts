@@ -18,8 +18,12 @@ import { IssuedDocumentsService, type IssueItem } from './issued-documents.servi
 import { lastEnrolment, liveDocuments, lockStudent } from './leaving-common.js';
 import { TemplatesService } from './templates.service.js';
 
-type TestimonialFields = Omit<TestimonialIssueInput, 'studentId' | 'requestId'> & {
+type TestimonialFields = Omit<
+  TestimonialIssueInput,
+  'studentId' | 'requestId' | 'requestFeeReason'
+> & {
   requestId?: string | null;
+  requestFeeReason?: string | null;
 };
 
 /**
@@ -91,6 +95,12 @@ export class TestimonialService {
       }
       toIssue.push(row);
     }
+    // A family's request for this exam whose fee is unpaid: issued singly, with a reason (DR-5).
+    const unpaid = await this.requests.unpaidFees(
+      toIssue.map((r) => ({ studentId: r.studentId, board: r.board })),
+    );
+    for (const id of unpaid) skipped.push({ studentId: id, why: 'REQUEST_FEE_UNPAID' });
+    toIssue.splice(0, toIssue.length, ...toIssue.filter((r) => !unpaid.has(r.studentId)));
     if (toIssue.length === 0) return { issued: [], alreadyIssued, skipped };
 
     const people = new Map(
@@ -202,6 +212,7 @@ export class TestimonialService {
     await this.requests.closeOnIssue(studentId, 'TESTIMONIAL', row!.id, {
       requestId: input.requestId ?? null,
       board: input.board,
+      feeReason: input.requestFeeReason ?? null,
     });
     return this.issued.firstPrint('TESTIMONIAL', row!, template);
   }

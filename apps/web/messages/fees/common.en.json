@@ -53,7 +53,8 @@
     },
     "period": {
       "ONCE": "One-time",
-      "Y": "Yearly"
+      "Y": "Yearly",
+      "DOC": "Document request"
     },
     "money": {
       "taka": "৳",

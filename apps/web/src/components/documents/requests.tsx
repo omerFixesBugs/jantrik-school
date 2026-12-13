@@ -32,9 +32,10 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDocumentError } from '@/lib/documents/api';
 import { displayName, displayUserName } from '@/lib/names';
+import { RequestFeeLine } from './request-fees';
 
 // TC and testimonial requests (workload item 2, DR-A; docs/documents.md → Requests): the
-// guardian's page and the office's list. No fee yet (DR-B).
+// guardian's page and the office's list. The fee (DR-B) is in request-fees.tsx.
 
 const STATUS_VARIANT: Record<
   DocumentRequestStatus,
@@ -167,6 +168,7 @@ export function ChildDocumentRequests({ childId }: { childId: string }) {
                   <StatusBadge status={r.status} />
                 </div>
                 <Details request={r} />
+                <RequestFeeLine request={r} audience="guardian" />
                 {r.status === 'ISSUED' && (
                   <p className="text-success text-sm font-medium">{t('ready')}</p>
                 )}
@@ -432,6 +434,7 @@ function OfficeRequest({ request: r }: { request: DocumentRequestView }) {
           .join(' · ')}
       </p>
       <Details request={r} />
+      <RequestFeeLine request={r} audience="office" />
       {r.issued && (
         <p className="text-sm">
           {t('field.issued')}{' '}

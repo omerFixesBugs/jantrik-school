@@ -1,8 +1,20 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import {
   createDocumentRequestSchema,
+  documentRequestFeesSchema,
   documentRequestsQuerySchema,
   rejectDocumentRequestSchema,
+  type DocumentRequestFeesView,
   type DocumentRequestsResponse,
   type DocumentRequestView,
 } from '@jantrik/shared';
@@ -14,6 +26,7 @@ import { DOCUMENTS_MODULE } from './documents.constants.js';
 class CreateDocumentRequestDto extends zodDto(createDocumentRequestSchema) {}
 class RejectDocumentRequestDto extends zodDto(rejectDocumentRequestSchema) {}
 class DocumentRequestsQueryDto extends zodDto(documentRequestsQuerySchema) {}
+class DocumentRequestFeesDto extends zodDto(documentRequestFeesSchema) {}
 
 const Id = () => Param('id', ParseUUIDPipe);
 
@@ -27,6 +40,17 @@ export class DocumentRequestsController {
   @Get()
   list(@Query() query: DocumentRequestsQueryDto): Promise<DocumentRequestsResponse> {
     return this.requests.list(query.status);
+  }
+
+  /** Each kind's fee and the heads it may use (DR-B). Before ':id', which would take "fees". */
+  @Get('fees')
+  fees(): Promise<DocumentRequestFeesView> {
+    return this.requests.fees();
+  }
+
+  @Put('fees')
+  setFees(@Body() body: DocumentRequestFeesDto): Promise<DocumentRequestFeesView> {
+    return this.requests.setFees(body);
   }
 
   @Get(':id')

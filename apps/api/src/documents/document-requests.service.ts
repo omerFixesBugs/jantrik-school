@@ -254,15 +254,29 @@ export class DocumentRequestsService {
     );
   }
 
-  /** The students among these whose open request of the kind has an unpaid fee (the batch skips them). */
-  async unpaidFees(studentIds: string[], kind: DocumentRequestKind): Promise<Set<string>> {
-    const rows = await this.db.tx.documentRequest.findMany({
-      where: { studentId: { in: studentIds }, kind, status: { in: OPEN }, feeDueId: { not: null } },
-      select: { studentId: true, feeDueId: true },
+  /**
+   * The testimonial batch's students whose open request for that exam and year has an unpaid fee:
+   * the batch skips them (DR-5; issued singly, with a reason).
+   */
+  async unpaidFees(
+    rows: { studentId: string; board: { exam: string; year: number } }[],
+  ): Promise<Set<string>> {
+    const boardOf = new Map(rows.map((r) => [r.studentId, r.board]));
+    const open = await this.db.tx.documentRequest.findMany({
+      where: {
+        studentId: { in: [...boardOf.keys()] },
+        kind: 'TESTIMONIAL',
+        status: { in: OPEN },
+        feeDueId: { not: null },
+      },
+      select: { studentId: true, feeDueId: true, details: true },
     });
-    const states = await this.charges.states(rows.map((r) => r.feeDueId!));
+    const states = await this.charges.states(open.map((r) => r.feeDueId!));
     return new Set(
-      rows.filter((r) => (states.get(r.feeDueId!)?.owedPaisa ?? 0) > 0).map((r) => r.studentId),
+      open
+        .filter((r) => (states.get(r.feeDueId!)?.owedPaisa ?? 0) > 0)
+        .filter((r) => sameExam(boardOf.get(r.studentId), r.details as TestimonialRequestDetails))
+        .map((r) => r.studentId),
     );
   }
 
@@ -395,7 +409,9 @@ export class DocumentRequestsService {
         ? new Map(
             (await this.charges.feesOn())
               ? (
-                  await tx.documentRequestFee.findMany({ select: { kind: true, amountPaisa: true } })
+                  await tx.documentRequestFee.findMany({
+                    select: { kind: true, amountPaisa: true },
+                  })
                 ).map((f) => [f.kind, f.amountPaisa])
               : [],
           )
