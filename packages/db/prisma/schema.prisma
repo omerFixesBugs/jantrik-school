@@ -859,6 +859,7 @@ model Tenant {
   sectionSubjectTeachers SectionSubjectTeacher[]
   studentSubjectChoices  StudentSubjectChoice[]
   examRooms              ExamRoom[]
+  examRemarkSnippets     ExamRemarkSnippet[]
   exams                  Exam[]
   examClasses            ExamClass[]
   examSubjects           ExamSubject[]
@@ -1935,6 +1936,28 @@ model StudentSubjectChoice {
   @@unique([tenantId, academicYearId, studentId], map: "student_subject_choices_one_optional", where: raw("kind = 'OPTIONAL'::subject_choice_kind"))
   @@index([tenantId, subjectId])
   @@map("student_subject_choices")
+}
+
+/// A report card comment in the institute's bank (workload item 10a, CB-1, CB-2): the class
+/// teacher inserts it into a remark with one tap and may edit the remark after. Ten per language
+/// are added at the bank's first use; OWNER/ADMIN edit them. Never deleted, turned off instead,
+/// so the defaults are added only once.
+model ExamRemarkSnippet {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  /// "bn" or "en": the bank lists each language apart.
+  language  String
+  text      String
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, language, text])
+  @@map("exam_remark_snippets")
 }
 
 /// An exam room (the institute's own list, reused by every exam's seat plan).
