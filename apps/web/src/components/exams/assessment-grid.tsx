@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  aggregateComponent,
   assessmentSource,
   formatCount,
   formatDate,
@@ -204,13 +205,63 @@ export function AssessmentGrid({ sectionId, subjectId }: { sectionId: string; su
   );
 }
 
-/** Every mark so far, a student a row (scrolls sideways on a phone). */
+/**
+ * Every mark so far, a student a row (scrolls sideways on a phone): each part's columns, then the
+ * student's aggregate of that part as it stands (the plan's live aggregate, by the scheme's rule).
+ */
 function MarksTable({ data }: { data: AssessmentGridView }) {
   const t = useTranslations('exams.assessments');
   const tm = useTranslations('exams.marks');
   const locale = useLocale() as Locale;
   const name = useName();
   const by = new Map(data.marks.map((m) => [`${m.assessmentId}:${m.studentId}`, m]));
+  // Later columns have larger orders (the grid lists them by date): LATEST takes the last.
+  const order = new Map(data.assessments.map((a, i) => [a.id, i]));
+  const groups: { key: string; part: Part | null; columns: AssessmentInstanceView[] }[] = [];
+  for (const term of data.scheme?.content.terms ?? []) {
+    for (const part of term.components) {
+      const columns = data.assessments.filter(
+        (a) =>
+          a.schemeId === data.scheme!.id && a.termKey === term.key && a.componentKey === part.key,
+      );
+      if (columns.length > 0) groups.push({ key: `${term.key}:${part.key}`, part, columns });
+    }
+  }
+  const grouped = new Set(groups.flatMap((g) => g.columns.map((c) => c.id)));
+  const rest = data.assessments.filter((a) => !grouped.has(a.id));
+  if (rest.length > 0) groups.push({ key: 'rest', part: null, columns: rest });
+  const cell = (c: AssessmentInstanceView, studentId: string) => {
+    const m = by.get(`${c.id}:${studentId}`);
+    if (!m) return '–';
+    if (m.absent) {
+      return m.madeUpH !== null
+        ? `${tm('absentShort')} → ${formatMarks(m.madeUpH, locale)}`
+        : tm('absentShort');
+    }
+    return m.scoreH !== null ? formatMarks(m.scoreH, locale) : '–';
+  };
+  const aggregate = (part: Part, columns: AssessmentInstanceView[], studentId: string) => {
+    try {
+      const r = aggregateComponent(
+        part,
+        columns.map((c) => {
+          const m = by.get(`${c.id}:${studentId}`);
+          return {
+            order: order.get(c.id)!,
+            fullMarks: c.fullMarks,
+            scoreH: m?.scoreH ?? null,
+            absent: m?.absent ?? false,
+            madeUpH: m?.madeUpH ?? null,
+          };
+        }),
+      );
+      return r.aggregateH === null
+        ? '–'
+        : `${formatMarks(r.aggregateH, locale)}/${formatCount(r.outOf, locale)}`;
+    } catch {
+      return '–';
+    }
+  };
   return (
     <SectionCard id="assessment-marks" title={t('marksTitle')}>
       <div className="-mx-1 overflow-x-auto px-1">
@@ -220,12 +271,23 @@ function MarksTable({ data }: { data: AssessmentGridView }) {
               <th scope="col" className="bg-card sticky start-0 px-2 py-2 text-start font-medium">
                 {t('student')}
               </th>
-              {data.assessments.map((c) => (
-                <th key={c.id} scope="col" className="px-2 py-2 text-end font-medium">
-                  {c.title}
-                  <span className="block font-normal">/{formatCount(c.fullMarks, locale)}</span>
-                </th>
-              ))}
+              {groups.map((g) => [
+                ...g.columns.map((c) => (
+                  <th key={c.id} scope="col" className="px-2 py-2 text-end font-medium">
+                    {c.title}
+                    <span className="block font-normal">/{formatCount(c.fullMarks, locale)}</span>
+                  </th>
+                )),
+                g.part && (
+                  <th
+                    key={`${g.key}:total`}
+                    scope="col"
+                    className="text-foreground px-2 py-2 text-end font-semibold"
+                  >
+                    {t('aggregate', { part: name(g.part) })}
+                  </th>
+                ),
+              ])}
             </tr>
           </thead>
           <tbody>
@@ -237,22 +299,22 @@ function MarksTable({ data }: { data: AssessmentGridView }) {
                   </span>
                   {name(st)}
                 </th>
-                {data.assessments.map((c) => {
-                  const m = by.get(`${c.id}:${st.studentId}`);
-                  return (
+                {groups.map((g) => [
+                  ...g.columns.map((c) => (
                     <td key={c.id} className="font-numeric px-2 py-2 text-end">
-                      {!m
-                        ? '–'
-                        : m.absent
-                          ? m.madeUpH !== null
-                            ? `${tm('absentShort')} → ${formatMarks(m.madeUpH, locale)}`
-                            : tm('absentShort')
-                          : m.scoreH !== null
-                            ? formatMarks(m.scoreH, locale)
-                            : '–'}
+                      {cell(c, st.studentId)}
                     </td>
-                  );
-                })}
+                  )),
+                  g.part && (
+                    <td
+                      key={`${g.key}:total`}
+                      className="font-numeric px-2 py-2 text-end font-semibold"
+                      data-testid="assessment-aggregate"
+                    >
+                      {aggregate(g.part, g.columns, st.studentId)}
+                    </td>
+                  ),
+                ])}
               </tr>
             ))}
           </tbody>

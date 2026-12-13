@@ -45,8 +45,8 @@ export type ColumnSync =
   | { kind: 'conflict'; server: SaveAssessmentMarksResult }
   /** Students joined or left; marks were kept for those still here. */
   | { kind: 'roster-changed'; added: number; removed: number }
-  /** Refused for a reason retrying won't fix. */
-  | { kind: 'error'; code: string | undefined };
+  /** Refused for a reason retrying won't fix (`studentId`: the student it is about). */
+  | { kind: 'error'; code: string | undefined; status?: number; studentId?: string };
 
 export interface ColumnState {
   view: ColumnView | null;
@@ -66,6 +66,8 @@ export interface ColumnOptions {
 }
 
 const RETRY_DELAYS = [2_000, 4_000, 8_000, 15_000, 30_000, 60_000];
+/** States "Save now" (and the pause after typing) may send from. */
+const SENDABLE = new Set<ColumnSync['kind']>(['local', 'roster-changed', 'error']);
 export const AUTOSAVE_MS = 3_000;
 
 const isTransient = (e: unknown) =>
@@ -154,8 +156,8 @@ function sameCells(a: ColumnCells, b: ColumnCells, view: ColumnView, roster: { i
  * goes to the phone at once with a new submissionId; after a short pause the whole column is
  * saved (only when every cell parses); only the server's answer for that exact submissionId
  * removes the phone's copy; network errors retry with backoff; a conflict is settled silently
- * only when the server holds exactly what one of our own unanswered sends carried (the column
- * has no "saved by", so the marks alone decide), otherwise the teacher chooses.
+ * only when this user saved it last and it holds exactly what one of our own unanswered sends
+ * carried, otherwise the teacher chooses.
  */
 export class ColumnController {
   private state: ColumnState = { view: null, draft: null, sync: { kind: 'loading' } };
@@ -207,7 +209,7 @@ export class ColumnController {
   }
 
   private onWake = () => {
-    if (this.state.sync.kind === 'retrying') void this.send();
+    if (this.state.sync.kind === 'retrying') this.retry();
     else if (this.state.sync.kind === 'unavailable' || (!this.state.view && this.state.draft))
       void this.load();
   };
@@ -226,20 +228,20 @@ export class ColumnController {
     try {
       view = columnViewOf(await this.fetchGrid(), this.o.assessmentId);
     } catch (error) {
-      if (this.state.draft) return;
-      const stored = readColumnDraft(this.key);
+      // Offline with marks on the phone: keep them, and load again before anything is sent (the
+      // grid's make-up rule and full marks decide what a send carries; review of #116).
+      const stored = this.state.draft ?? readColumnDraft(this.key);
       if (stored && isTransient(error)) {
-        this.set({
-          draft: stored,
-          sync:
-            stored.state === 'pending' ? { kind: 'retrying', at: Date.now() } : { kind: 'local' },
-        });
-        if (stored.state === 'pending') this.scheduleRetry();
-      } else {
+        const delay = RETRY_DELAYS[Math.min(this.attempt, RETRY_DELAYS.length - 1)]!;
+        this.attempt += 1;
+        this.set({ draft: stored, sync: { kind: 'retrying', at: Date.now() + delay } });
+        this.scheduleRetry();
+      } else if (!this.state.draft) {
         this.set({ sync: { kind: 'unavailable', error } });
       }
       return;
     }
+    this.attempt = 0;
     if (!view) {
       // Deleted meanwhile: nothing left to enter (its draft goes too).
       removeColumnDraft(this.key);
@@ -258,6 +260,7 @@ export class ColumnController {
         removeColumnDraft(this.key);
       } else if (
         !resume &&
+        view.column.updatedById === this.o.userId &&
         (stored.sent ?? []).some((c) => sameCells(c, server, view, merged.roster))
       ) {
         // The server moved on with our own unanswered save: go on from it.
@@ -308,6 +311,8 @@ export class ColumnController {
     const d = this.state.draft;
     if (!d) return;
     this.attempt = 0;
+    // A pending retry would send what was there before this edit.
+    clearTimeout(this.timer);
     const sync =
       this.state.sync.kind === 'conflict' ? this.state.sync : ({ kind: 'local' } as const);
     this.persist(
@@ -319,7 +324,46 @@ export class ColumnController {
 
   setValue(studentId: string, value: string) {
     const d = this.state.draft;
-    if (d) this.edit({ values: { ...d.values, [studentId]: value } });
+    if (!d) return;
+    // No longer absent: its make-up mark goes (it would come back with the next "absent").
+    const absent =
+      this.state.view && parseMarks(value, this.state.view.column.fullMarks).kind === 'absent';
+    this.edit({
+      values: { ...d.values, [studentId]: value },
+      ...(absent ? {} : { madeUp: { ...d.madeUp, [studentId]: '' } }),
+    });
+  }
+
+  /** A student who left before the column's day: their kept mark can only be cleared. */
+  clear(studentId: string) {
+    const d = this.state.draft;
+    if (d)
+      this.edit({
+        values: { ...d.values, [studentId]: '' },
+        madeUp: { ...d.madeUp, [studentId]: '' },
+      });
+  }
+
+  /** Back to the saved mark (a leaver's kept mark the server takes unchanged). */
+  restore(studentId: string) {
+    const { view, draft: d } = this.state;
+    if (!view || !d) return;
+    const saved = cellsOf(view.marks, [{ id: studentId }], this.o.locale);
+    this.edit({
+      values: { ...d.values, [studentId]: saved.values[studentId]! },
+      madeUp: { ...d.madeUp, [studentId]: saved.madeUp[studentId]! },
+    });
+  }
+
+  /** The cell differs from what the server holds. */
+  changed(studentId: string): boolean {
+    const { view, draft: d } = this.state;
+    if (!view || !d) return false;
+    const saved = cellsOf(view.marks, [{ id: studentId }], this.o.locale);
+    return (
+      canonical(d, studentId, view.column.fullMarks, view.makeUp) !==
+      canonical(saved, studentId, view.column.fullMarks, view.makeUp)
+    );
   }
 
   setMadeUp(studentId: string, value: string) {
@@ -377,10 +421,15 @@ export class ColumnController {
     this.autosave = setTimeout(() => this.flush(), AUTOSAVE_MS);
   }
 
+  /** Whether "Save now" has something to send (after a refusal or a roster change, too). */
+  canSave(): boolean {
+    return SENDABLE.has(this.state.sync.kind) && this.invalidCount() === 0;
+  }
+
   /** Save now (if every cell parses and something changed). */
   flush() {
     clearTimeout(this.autosave);
-    if (this.state.sync.kind !== 'local' || this.invalidCount() > 0) return;
+    if (!this.canSave()) return;
     this.attempt = 0;
     void this.send();
   }
@@ -389,7 +438,13 @@ export class ColumnController {
     if (this.state.sync.kind !== 'retrying') return;
     this.attempt = 0;
     clearTimeout(this.timer);
-    void this.send();
+    this.retry();
+  }
+
+  /** Try again: the send, or first the grid when it never loaded. */
+  private retry() {
+    if (this.state.view) void this.send();
+    else void this.load();
   }
 
   // ── sending ──
@@ -398,7 +453,12 @@ export class ColumnController {
     clearTimeout(this.timer);
     const sync = this.state.sync;
     if (sync.kind !== 'retrying') return;
-    this.timer = setTimeout(() => void this.send(), Math.max(0, sync.at - Date.now()));
+    this.timer = setTimeout(
+      () => {
+        if (this.state.sync.kind === 'retrying') this.retry();
+      },
+      Math.max(0, sync.at - Date.now()),
+    );
   }
 
   private entries(d: ColumnDraft) {
@@ -411,13 +471,23 @@ export class ColumnController {
   private async send(): Promise<void> {
     const current = this.state.draft;
     if (!current || this.inflight || this.disposed) return;
+    // Never without the grid: what a send carries depends on it.
+    const view = this.state.view;
+    if (!view) return void this.load();
+    // A cell that does not parse is never sent (the server would refuse the column).
+    if (this.invalidCount() > 0) return this.persist(current, { kind: 'local' });
     this.inflight = true;
     this.sends += 1;
     clearTimeout(this.timer);
+    const last = current.sent?.at(-1);
     const d: ColumnDraft = {
       ...current,
       state: 'pending',
-      sent: [...(current.sent ?? []), { values: current.values, madeUp: current.madeUp }].slice(-5),
+      // A retry of the same cells adds nothing, so an earlier send stays recognisable (round 2).
+      sent:
+        last && sameCells(last, current, view, current.roster)
+          ? current.sent
+          : [...(current.sent ?? []), { values: current.values, madeUp: current.madeUp }].slice(-5),
     };
     this.persist(d, { kind: 'sending' });
     let next: 'resend' | undefined;
@@ -481,6 +551,7 @@ export class ColumnController {
         const now = { ...view, column: server.assessment, marks: server.marks };
         const held = cellsOf(server.marks, latest.roster, this.o.locale);
         const ours =
+          server.assessment.updatedById === this.o.userId &&
           server.assessment.fullMarks === view.column.fullMarks &&
           (latest.sent ?? []).some((c) => sameCells(c, held, now, latest.roster));
         if (ours) {
@@ -498,7 +569,10 @@ export class ColumnController {
         return;
       }
     }
-    if (error instanceof ApiError && error.code === 'ROSTER_CHANGED' && view) {
+    // The students changed, or one left before the column's day (the view is old): load the grid
+    // again, keep what was typed, and let the teacher see it (review of #116).
+    const code = error instanceof ApiError ? error.code : undefined;
+    if ((code === 'ROSTER_CHANGED' || code === 'LEFT_BEFORE') && view) {
       const sends = this.sends;
       let fresh: ColumnView | null;
       try {
@@ -508,8 +582,12 @@ export class ColumnController {
       }
       if (this.sends !== sends || this.disposed) return;
       const now = this.state.draft ?? latest;
-      if (!fresh) {
-        this.persist({ ...now, state: 'draft' }, { kind: 'error', code: 'ROSTER_CHANGED' });
+      const studentId = (error as ApiError).body
+        ? ((error as ApiError).body as { studentId?: string }).studentId
+        : undefined;
+      if (!fresh || code === 'LEFT_BEFORE') {
+        if (fresh) this.state.view = fresh;
+        this.persist({ ...now, state: 'draft' }, { kind: 'error', code, studentId });
         return;
       }
       const merged = mergeRoster(
@@ -523,11 +601,17 @@ export class ColumnController {
         added: merged.added,
         removed: merged.removed,
       });
+      // Newcomers start from what is saved: nothing is lost by sending it (as typing would).
+      this.scheduleAutosave();
       return;
     }
     this.persist(
       { ...latest, state: 'draft' },
-      { kind: 'error', code: error instanceof ApiError ? error.code : undefined },
+      {
+        kind: 'error',
+        code,
+        status: error instanceof ApiError ? error.status : undefined,
+      },
     );
   }
 

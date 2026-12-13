@@ -30,8 +30,11 @@ async function expectClean(page: Page, where: string) {
 test('the Urdu teacher adds a class test and enters its marks on a phone', async ({
   browser,
   baseURL,
-}) => {
+}, testInfo) => {
   test.setTimeout(120_000);
+  // A retry finds the first try's scheme and column: it adds its own (review of #116).
+  const first = testInfo.retry === 0;
+  const title = `শ্রেণি পরীক্ষা ${['১', '২', '৩'][testInfo.retry] ?? '৪'}`;
   const owner = await apiLogin(DEMO.madrasaOwner);
   const years = await api<SetupAcademicYear[]>(owner, '/setup/academic-years');
   const yearId = years.find((y) => y.isCurrent)!.id;
@@ -39,19 +42,25 @@ test('the Urdu teacher adds a class test and enters its marks on a phone', async
   const mizan = classes.find((c) => c.code === 'MIZAN')!;
   const subjects = await api<SetupSubject[]>(owner, `/setup/subjects?classLevelId=${mizan.id}`);
   const urdu = subjects.find((s) => s.code === 'URDU')!;
-  const scheme = await api<AssessmentSchemeView>(owner, '/assessment/schemes', {
-    method: 'POST',
-    json: { presetKey: 'ct20-exam80' },
-  });
-  await api(owner, '/assessment/assignments', {
-    method: 'PUT',
-    json: {
-      academicYearId: yearId,
-      classLevelId: mizan.id,
-      subjectId: urdu.id,
-      schemeId: scheme.id,
-    },
-  });
+  const assigned = await api<{ assignments: { subjectId: string | null }[] }>(
+    owner,
+    `/assessment/assignments?academicYearId=${yearId}`,
+  );
+  if (!assigned.assignments.some((x) => x.subjectId === urdu.id)) {
+    const scheme = await api<AssessmentSchemeView>(owner, '/assessment/schemes', {
+      method: 'POST',
+      json: { presetKey: 'ct20-exam80' },
+    });
+    await api(owner, '/assessment/assignments', {
+      method: 'PUT',
+      json: {
+        academicYearId: yearId,
+        classLevelId: mizan.id,
+        subjectId: urdu.id,
+        schemeId: scheme.id,
+      },
+    });
+  }
 
   const context = await browser.newContext({
     ...PHONE,
@@ -68,7 +77,7 @@ test('the Urdu teacher adds a class test and enters its marks on a phone', async
   const mine = page.getByTestId('my-assessment');
   await expect(mine).toHaveCount(1);
   await expect(mine).toContainText('মীযান ক');
-  await expect(mine).toContainText('০টি মূল্যায়ন');
+  if (first) await expect(mine).toContainText('০টি মূল্যায়ন');
   await expectClean(page, 'the list at 390 px');
   await mine.click();
 
@@ -77,14 +86,14 @@ test('the Urdu teacher adds a class test and enters its marks on a phone', async
   await expect(grid.getByTestId('assessment-part')).toHaveCount(1);
   await grid.getByTestId('assessment-new-column').click();
   const dialog = page.getByTestId('assessment-column-dialog');
-  await dialog.locator('#assessment-title').fill('শ্রেণি পরীক্ষা ১');
+  await dialog.locator('#assessment-title').fill(title);
   await dialog.locator('#assessment-held-on').fill(formatDateInput(E2E_TODAY, 'bn'));
   await expect(dialog.locator('#assessment-full-marks')).toHaveValue('২০');
   await expectClean(page, 'the new column at 390 px');
   await dialog.getByTestId('assessment-column-save').click();
   await expect(dialog).toHaveCount(0);
-  const column = grid.getByTestId('assessment-column');
-  await expect(column).toContainText('শ্রেণি পরীক্ষা ১');
+  const column = grid.getByTestId('assessment-column').filter({ hasText: title });
+  await expect(column).toHaveCount(1);
   await expect(column).toContainText('পূর্ণ ২০');
   await column.click();
 
@@ -112,15 +121,12 @@ test('the Urdu teacher adds a class test and enters its marks on a phone', async
     owner,
     `/assessment/grid?sectionId=${await mineSection(owner, urdu.id)}&subjectId=${urdu.id}`,
   );
-  const ct = saved.assessments[0]!;
-  expect(ct).toMatchObject({
-    title: 'শ্রেণি পরীক্ষা ১',
-    heldOn: E2E_TODAY,
-    fullMarks: 20,
-    version: 1,
-  });
-  const first = saved.students.slice(0, 3).map((s) => s.studentId);
-  expect(first.map((id) => saved.marks.find((m) => m.studentId === id))).toEqual([
+  const ct = saved.assessments.find((a) => a.title === title)!;
+  // Each blur and the pause after typing save the column: its version is how many saves changed it.
+  expect(ct).toMatchObject({ heldOn: E2E_TODAY, fullMarks: 20, version: expect.any(Number) });
+  const three = saved.students.slice(0, 3).map((s) => s.studentId);
+  const marks = saved.marks.filter((m) => m.assessmentId === ct.id);
+  expect(three.map((id) => marks.find((m) => m.studentId === id))).toEqual([
     expect.objectContaining({ scoreH: 1800, absent: false }),
     expect.objectContaining({ scoreH: 1250, absent: false }),
     expect.objectContaining({ scoreH: null, absent: true }),
@@ -133,6 +139,8 @@ test('the Urdu teacher adds a class test and enters its marks on a phone', async
   // Back on the grid: every mark in the table.
   await page.getByTestId('assessments-back').click();
   await expect(page.getByTestId('assessment-marks')).toContainText('১২.৫');
+  // Each student's class tests so far, by the scheme's rule (the average of those taken).
+  await expect(page.getByTestId('assessment-aggregate').first()).toHaveText('১৮/২০');
   await expectClean(page, 'the grid at 390 px');
   await context.close();
 });

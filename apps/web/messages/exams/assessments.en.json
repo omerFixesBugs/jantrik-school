@@ -37,6 +37,12 @@
     "madeUp": "Make-up mark",
     "madeUpLabel": "Roll {roll}, {name}: make-up mark (full {full})",
     "saveNow": "Save now",
-    "conflictBody": "While you were typing, someone else (or you, on another phone) saved this assessment's marks. Which should stay?"
+    "conflictBody": "While you were typing, someone else (or you, on another phone) saved this assessment's marks. Which should stay?",
+    "leftBefore": "{name} left before this assessment’s date; no new mark can be entered for them. Clear the cell, then save.",
+    "clear": "Clear",
+    "clearLabel": "Roll {roll}, {name}: clear the mark",
+    "restore": "Restore",
+    "restoreLabel": "Roll {roll}, {name}: restore the saved mark",
+    "aggregate": "{part}: total"
   }
 }

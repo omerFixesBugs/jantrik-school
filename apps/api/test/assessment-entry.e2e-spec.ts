@@ -150,6 +150,25 @@ describe('assessment entry (FA2)', () => {
     // Class 9 has no scheme: its subjects are not listed.
     expect(office.some((x) => x.section.classLevel.id !== s.class6)).toBe(false);
     await mine(s.tokens.accountant).expect(403);
+    // A subject whose own scheme has nothing entered by hand (the exam at 100) is not listed.
+    const standard = (
+      await http(h)
+        .post('/assessment/schemes')
+        .set(bearer(s.tokens.admin))
+        .send({ presetKey: 'standard' })
+        .expect(201)
+    ).body as AssessmentSchemeView;
+    const assign = (schemeId: string | null) =>
+      http(h)
+        .put('/assessment/assignments')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, classLevelId: s.class6, subjectId: math, schemeId })
+        .expect(200);
+    await assign(standard.id);
+    const without = (await mine(s.tokens.admin).expect(200)).body as AssessmentMineItem[];
+    expect(without.some((x) => x.subject.id === math)).toBe(false);
+    expect(without.some((x) => x.subject.id === bangla)).toBe(true);
+    await assign(null);
   });
 
   it('saves a whole column: Bangla digits, absent, blank; a retry is answered; never overwritten', async () => {
