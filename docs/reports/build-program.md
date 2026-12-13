@@ -443,6 +443,9 @@ for the owner), then the workload items.
   `assessment_marks` tables (RLS, marks never deleted), the grid, columns and whole-column saves
   (version, submission id, audit) for the subject's teachers, and the scheme guards that keep what
   assessments use; two review rounds.
+- **Flexible assessment FA3 detail plan:** which exam feeds a term (a term key on the exam's
+  class), the result so far for an earlier term, the new blockers, the snapshot's breakdown and the
+  locks that keep published results unchanged (`docs/plans/fa3-publish-with-scheme.md`).
 - **Flexible assessment FA2b, class tests on a phone:** Exams › Class tests (the teacher's
   subjects, a subject's columns and marks table, a column's marks a student a line), with drafts on
   the phone, autosave, retries and conflict handling like mark sheets; `GET /assessment/mine`.
