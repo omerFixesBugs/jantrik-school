@@ -485,7 +485,8 @@ are seated (the seat plan), so the papers' times and the seats come first. The p
 - **Generate again (IV-3):** the screen asks first; duties set or changed by hand stay and count
   towards their room, all the others are replaced.
 - **Editing:** add a teacher to a room, give a duty to someone else, make an assistant the chief,
-  or remove a duty. Picking a teacher who is on duty elsewhere at that sitting swaps the two.
+  or remove a duty. Picking a teacher who is on duty in another room of this exam at that sitting
+  swaps the two; one on duty in another exam then is refused.
   Every edit is checked like generation (`TEACHER_AWAY`, `TEACHER_BUSY`, `CHIEF_TAKEN`,
   `ROOM_FULL`, `NOT_A_SITTING`, `ROOM_NOT_IN_SITTING`, `NOT_STAFF`) and marks the duty as set by
   hand. Only an open exam's roster changes (409 `NOT_OPEN`).
@@ -496,7 +497,7 @@ are seated (the seat plan), so the papers' times and the seats come first. The p
 - **Printing:** the roster on A4 portrait, one page per date; or one slip per teacher with their
   dates, times, rooms and roles.
 - **My day:** `GET /exams/invigilation/mine` gives the caller's duties in open exams for the next
-  14 days with the others in the room; the dashboard shows them in an "Exam duty" card.
+  14 days (only those still in a sitting and room) with the others in the room; the dashboard shows them in an "Exam duty" card.
 - Writes take an advisory lock per institute and then the exam's row, so two writes never put
   one teacher in two rooms at once. Every write is audited (`exam_invigilation`).
 

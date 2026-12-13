@@ -65,8 +65,8 @@ export interface InvigilationRoster {
   institute: { name: string };
   sittings: InvigilationSittingView[];
   /**
-   * Duties set by hand whose sitting or room is gone (a paper moved, the seat plan redone): kept
-   * until removed, never printed.
+   * Duties whose sitting or room is gone (a paper moved, the seat plan redone): kept until removed
+   * or, for generated ones, the next generation; never printed nor shown to the teacher.
    */
   stale: InvigilationStaleDuty[];
   /** Staff who can be given a duty (teachers; admins and owners by hand), with their counts. */

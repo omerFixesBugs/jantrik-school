@@ -611,9 +611,19 @@ function GenerateDialog({
   const explain = useExplain();
   const rooms = new Map<string, { id: string; name: string; capacity: number }>();
   for (const s of data.sittings) for (const r of s.rooms) rooms.set(r.room.id, r.room);
+  const hasDuties = data.sittings.some((s) => s.rooms.some((r) => r.duties.length > 0));
+  // Again: each room starts at the most it has now in a sitting, so a number set before stays.
+  const current = new Map<string, number>();
+  for (const s of data.sittings) {
+    for (const r of s.rooms)
+      current.set(r.room.id, Math.max(current.get(r.room.id) ?? 0, r.duties.length));
+  }
   const [counts, setCounts] = useState<Record<string, string>>(() =>
     Object.fromEntries(
-      [...rooms.values()].map((r) => [r.id, formatCount(defaultInvigilators(r.capacity), locale)]),
+      [...rooms.values()].map((r) => [
+        r.id,
+        formatCount(hasDuties ? (current.get(r.id) ?? 0) : defaultInvigilators(r.capacity), locale),
+      ]),
     ),
   );
   const parsed = (id: string) => Number.parseInt(toAsciiDigits(counts[id] ?? ''), 10);
@@ -621,7 +631,6 @@ function GenerateDialog({
     const n = parsed(id);
     return Number.isInteger(n) && n >= 0 && n <= MAX_INVIGILATORS_PER_ROOM;
   });
-  const hasDuties = data.sittings.some((s) => s.rooms.some((r) => r.duties.length > 0));
   const generate = useMutation({
     mutationFn: () =>
       client.api<InvigilationRoster>(`/exams/${examId}/invigilation/generate`, {

@@ -184,7 +184,11 @@ export class ExamInvigilationService {
     };
   }
 
-  /** The caller's own duties from today for MY_DAYS days, in exams that are open. */
+  /**
+   * The caller's own duties from today for MY_DAYS days, in exams that are open: only those still
+   * in a sitting and room of the exam's plan (a duty left behind by a moved paper or redone seats
+   * shows on the roster's stale list, not here).
+   */
   async mine(): Promise<MyInvigilationDuty[]> {
     const tx = this.db.tx;
     const userId = this.context.requirePrincipal().userId;
@@ -205,11 +209,21 @@ export class ExamInvigilationService {
         room: { select: { id: true, name: true } },
       },
     });
-    if (own.length === 0) return [];
+    const standing = new Set<string>();
+    for (const examId of new Set(own.map((o) => o.examId))) {
+      for (const s of (await this.plan(examId)).sittings) {
+        for (const r of s.rooms)
+          standing.add(`${examId}|${sittingKey(s.date, s.startTime)}|${r.id}`);
+      }
+    }
+    const current = own.filter((o) =>
+      standing.has(`${o.examId}|${sittingKey(dateFromDb(o.date), o.startTime)}|${o.roomId}`),
+    );
+    if (current.length === 0) return [];
     const others = await tx.examInvigilation.findMany({
       where: {
-        examId: { in: [...new Set(own.map((o) => o.examId))] },
-        roomId: { in: [...new Set(own.map((o) => o.roomId))] },
+        examId: { in: [...new Set(current.map((o) => o.examId))] },
+        roomId: { in: [...new Set(current.map((o) => o.roomId))] },
         date: span,
         teacherId: { not: userId },
       },
@@ -223,7 +237,7 @@ export class ExamInvigilationService {
       },
     });
     const names = await staffNames(tx, [...new Set(others.map((o) => o.teacherId))]);
-    return own.map((o) => ({
+    return current.map((o) => ({
       id: o.id,
       exam: o.exam,
       date: dateFromDb(o.date),
@@ -515,15 +529,19 @@ export class ExamInvigilationService {
   // ─────────────────────────── Helpers ───────────────────────────
 
   /**
-   * The institute's roster lock (a teacher is checked against every exam's duties), then the
-   * exam's row (the seat plan and the papers' times hold still); only an open exam's roster
-   * changes.
+   * The institute's roster lock (a teacher is checked against every exam's duties; roster writes
+   * take turns on it), then the exam's row FOR SHARE: the seat plan, the papers' times and the
+   * status hold still (their writes lock the row FOR UPDATE) while marks entry, which shares it,
+   * goes on. Only an open exam's roster changes.
    */
   private async lockForWrite(examId: string): Promise<void> {
+    const tx = this.db.tx;
     const tenantId = this.context.requireTenantId();
-    await this.db.tx.$executeRaw`
+    await tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtextextended(${`exam-invigilation:${tenantId}`}, 0))`;
-    const exam = await this.exams.lockExam(examId);
+    await tx.$queryRaw`SELECT id FROM exams WHERE id = ${examId}::uuid FOR SHARE`;
+    const exam = await tx.exam.findUnique({ where: { id: examId }, select: { status: true } });
+    if (!exam) throw new NotFoundException('Exam not found');
     if (exam.status !== 'OPEN') {
       throw apiError(409, 'NOT_OPEN', 'The roster is made while the exam is open');
     }

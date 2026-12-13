@@ -38,7 +38,6 @@ describe('exams: the invigilation roster (workload item 9)', () => {
   let big: ExamRoomView;
   /** Teaches class 6's day-1 paper (IV-2). */
   let ownSubject: string;
-  let spare: string;
   let onLeave: { userId: string; token: string };
 
   const roster = async (id = examId, token = s.tokens.admin) =>
@@ -118,7 +117,8 @@ describe('exams: the invigilation roster (workload item 9)', () => {
     s = await examsSchool(h);
     ownSubject = (await addMember(h, s.tenantId, { roles: ['TEACHER'], name: 'Own Subject' }))
       .userId;
-    spare = (await addMember(h, s.tenantId, { roles: ['TEACHER'], name: 'Spare Teacher' })).userId;
+    // A fourth free teacher on day 1: three duties then, so the own-subject teacher can wait.
+    await addMember(h, s.tenantId, { roles: ['TEACHER'], name: 'Spare Teacher' });
     const m = await addMember(h, s.tenantId, { roles: ['TEACHER'], name: 'On Leave' });
     onLeave = { userId: m.userId, token: (await otpLogin(h, m.phone)).accessToken };
     const room = async (name: string, rows: number, cols: number) =>
@@ -363,6 +363,37 @@ describe('exams: the invigilation roster (workload item 9)', () => {
       expect(m.colleagues.map((c) => c.id)).not.toContain(s.userIds.teacher);
     }
     await http(h).get('/exams/invigilation/mine').set(bearer(s.tokens.guardian)).expect(403);
+  });
+
+  it("a moved paper leaves its duties stale: off the teacher's day, kept for the office", async () => {
+    const mine = async () =>
+      (await http(h).get('/exams/invigilation/mine').set(bearer(s.tokens.owner)).expect(200))
+        .body as MyInvigilationDuty[];
+    // The owner's hand-set duty in the hall on day 1 (from the swap).
+    const owners = duties(await roster()).find(
+      (d) => d.teacher.id === s.userIds.owner && d.date === DAY1,
+    )!;
+    expect((await mine()).map((m) => m.id)).toContain(owners.id);
+    const detail = (await http(h).get(`/exams/${examId}`).set(bearer(s.tokens.admin)).expect(200))
+      .body as ExamDetail;
+    for (const classLevelId of [s.class6, s.class9]) {
+      const sub = detail.classes.find((c) => c.classLevel.id === classLevelId)!.subjects[0]!;
+      await http(h)
+        .put(`/exams/${examId}/subjects/${sub.id}`)
+        .set(bearer(s.tokens.admin))
+        .send({
+          examDate: DAY1,
+          startTime: '14:00',
+          passRule: sub.passRule,
+          components: sub.components,
+          passGroups: sub.passGroups,
+        })
+        .expect(200);
+    }
+    expect((await mine()).map((m) => m.id)).not.toContain(owners.id);
+    const r = await roster();
+    expect(r.stale.map((d) => d.id)).toContain(owners.id);
+    expect(r.sittings.find((x) => x.date === DAY1)!.startTime).toBe('14:00');
   });
 
   it('removes a duty; a closed exam or another institute cannot touch the roster', async () => {
