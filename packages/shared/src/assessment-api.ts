@@ -104,6 +104,10 @@ export interface AssessmentInstanceView {
   fullMarks: number;
   /** For saving its marks (baseVersion) and editing it. */
   version: number;
+  /** Last saved (its marks or itself), ISO time. */
+  updatedAt: string;
+  /** Who last changed its marks or itself (a phone recognises its own lost save by it). */
+  updatedById: string | null;
 }
 
 /** A student's mark in one assessment (hundredths), absent, or a make-up after an absence. */
@@ -153,6 +157,17 @@ export interface AssessmentGridView {
   marks: AssessmentMarkView[];
   /** OWNER or ADMIN, or a teacher of this subject in this section. */
   canEdit: boolean;
+}
+
+/**
+ * GET /assessment/mine: the section's subjects the caller enters small assessments for this year
+ * (a teacher: their own; OWNER and ADMIN: every one), only where a scheme is in use.
+ */
+export interface AssessmentMineItem {
+  section: AssessmentGridView['section'];
+  subject: AssessmentGridView['subject'];
+  /** Columns made so far. */
+  columns: number;
 }
 
 /** PUT /assessment/instances/:id/marks */

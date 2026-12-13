@@ -23,6 +23,7 @@ import {
   updateAssessmentSchemeSchema,
   type AssessmentAssignmentsResponse,
   type AssessmentGridView,
+  type AssessmentMineItem,
   type AssessmentInstanceView,
   type AssessmentSchemeView,
   type AssessmentSchemesResponse,
@@ -99,6 +100,11 @@ export class AssessmentSchemesController {
 @Roles('OWNER', 'ADMIN', 'TEACHER')
 export class AssessmentEntryController {
   constructor(private readonly entry: AssessmentEntryService) {}
+
+  @Get('mine')
+  mine(): Promise<AssessmentMineItem[]> {
+    return this.entry.mine();
+  }
 
   @Get('grid')
   grid(@Query() query: AssessmentGridQueryDto): Promise<AssessmentGridView> {
