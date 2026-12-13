@@ -12,6 +12,7 @@ import {
   PencilLineIcon,
   PrinterIcon,
   Settings2Icon,
+  UserRoundCheckIcon,
 } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -33,6 +34,7 @@ import {
   useValidity,
 } from './text';
 import { PickSelect } from './pick-select';
+import { CoverList } from './cover-list';
 import { MasterView, WeekView } from './week-view';
 
 type View = RoutineWeekKind;
@@ -195,6 +197,16 @@ export function RoutineScreen() {
             {t('setup')}
           </ButtonLink>
         )}
+        {admin && (
+          <ButtonLink
+            variant="outline"
+            href="/routine/substitutes"
+            data-testid="routine-substitutes-link"
+          >
+            <UserRoundCheckIcon aria-hidden />
+            {t('substitutes')}
+          </ButtonLink>
+        )}
       </div>
 
       {noRoutine ? (
@@ -293,6 +305,7 @@ export function RoutineScreen() {
               ) : (
                 <WeekView key={`${view}:${id ?? ''}:${week.version.id}`} week={week} kind={view} />
               )}
+              {(view === 'my' || view === 'teacher') && <CoverList cover={week.cover} />}
               {view === 'my' && week.sections.length > 0 && (
                 <section className="flex flex-col gap-2" aria-labelledby="routine-my-sections">
                   <h2 id="routine-my-sections" className="font-semibold">
