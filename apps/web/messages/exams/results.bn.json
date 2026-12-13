@@ -113,7 +113,14 @@
     "admitPresetDesign": "নকশা: প্রস্তুত নকশা (ডকুমেন্টস পাতা থেকে নিজের নকশা যোগ করা যায়)",
     "admitOverflow": "{count}টি প্রবেশপত্রে লেখা জায়গায় আঁটেনি।",
     "admitImagesFailed": "কিছু ছবি আনা যায়নি; সেগুলো ছাড়াই ছাপা হবে।",
-    "admitNone": "এই শাখায় কোনো পরীক্ষার্থী নেই।"
+    "admitNone": "এই শাখায় কোনো পরীক্ষার্থী নেই।",
+    "schemeTitle": "নম্বর কীভাবে হলো",
+    "schemePart": "অংশ",
+    "schemeAggregate": "প্রাপ্ত",
+    "schemeLine": "যোগ হলো",
+    "schemeCounted": "{count}টি থেকে",
+    "schemeFinal": "মোট",
+    "schemeCsv": "নম্বরের হিসাব (সিএসভি)"
   },
   "remarks": {
     "back": "পরীক্ষায় ফিরুন",

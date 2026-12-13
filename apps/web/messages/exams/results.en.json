@@ -113,7 +113,14 @@
     "admitPresetDesign": "Design: the ready design (add your own on the Documents page)",
     "admitOverflow": "Text does not fit on {count} admit cards.",
     "admitImagesFailed": "Some images could not be loaded; they print without them.",
-    "admitNone": "No candidates in this section."
+    "admitNone": "No candidates in this section.",
+    "schemeTitle": "How the marks were made",
+    "schemePart": "Part",
+    "schemeAggregate": "Got",
+    "schemeLine": "Counts",
+    "schemeCounted": "from {count}",
+    "schemeFinal": "Total",
+    "schemeCsv": "Marks breakdown (CSV)"
   },
   "remarks": {
     "back": "Back to the exam",
