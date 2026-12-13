@@ -688,6 +688,7 @@ model User {
   noticesPublished Notice[]     @relation("NoticePublishedBy")
   noticesWithdrawn Notice[]     @relation("NoticeWithdrawnBy")
   noticeReads      NoticeRead[]
+  diaryReads       DiaryRead[]
 
   smsBroadcastsCreated   SmsBroadcast[] @relation("SmsBroadcastCreatedBy")
   smsBroadcastsScheduled SmsBroadcast[] @relation("SmsBroadcastScheduledBy")
@@ -902,6 +903,7 @@ model Tenant {
   notices       Notice[]
   noticeTargets NoticeTarget[]
   noticeReads   NoticeRead[]
+  diaryReads    DiaryRead[]
 
   smsBroadcasts       SmsBroadcast[]
   smsBroadcastTargets SmsBroadcastTarget[]
@@ -7434,6 +7436,7 @@ model DiaryEntry {
   withdrawnBy User?             @relation("DiaryEntryWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   images      DiaryEntryImage[]
   checkSheets DiaryCheckSheet[]
+  reads       DiaryRead[]
 
   @@unique([tenantId, id])
   // What the check sheets' kind-bound key points at (only homework is checked).
@@ -7802,4 +7805,23 @@ model DiaryDigestRun {
   @@unique([tenantId, runDate])
   @@unique([tenantId, id])
   @@map("diary_digest_runs")
+}
+
+/// A guardian has seen a diary entry (diary item 11, DI-3c): the unread count leaves it out. Only
+/// for oneself (a restrictive policy, as notice_reads); history, never changed or deleted.
+model DiaryRead {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  tenantId String   @map("tenant_id") @db.Uuid
+  entryId  String   @map("entry_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  readAt   DateTime @default(now()) @map("read_at") @db.Timestamptz(3)
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry  DiaryEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  user   User       @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, entryId, userId])
+  @@index([tenantId, userId])
+  @@map("diary_reads")
 }

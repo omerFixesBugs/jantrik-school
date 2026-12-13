@@ -539,3 +539,13 @@ export interface DiaryEveningAlert {
   needed: number;
   capLeft: number;
 }
+
+/**
+ * GET /me/diary/unread-count (DI-3c): live entries of the guardian's window (the last 7 days to
+ * today) that their children see and they have not opened; by child, and in all (an entry two
+ * children see counts once).
+ */
+export interface DiaryUnreadCount {
+  count: number;
+  children: Record<string, number>;
+}

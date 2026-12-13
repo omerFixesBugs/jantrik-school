@@ -481,6 +481,7 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // Diary item 11, DI-3a: the evening SMS switch and time.
   diary_settings: institute,
   diary_digest_runs: institute,
+  diary_reads: institute,
 
   // ── Files (P2) ──
   stored_files: {
