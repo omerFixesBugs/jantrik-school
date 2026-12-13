@@ -254,6 +254,7 @@
     "seatsHint": "Classes alternate column by column, so no one sits beside a classmate.",
     "seated": "{seated} of {total} seated",
     "seatPlan": "Print the seat plan",
+    "invigilation": "Invigilation roster",
     "allocate": "Seat students",
     "allocateTitle": "Seat the students?",
     "allocateHint": "Choose the rooms. Any earlier seat plan is replaced.",

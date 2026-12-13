@@ -2,10 +2,8 @@
  * The exam invigilation roster (workload item 9, decisions IV-1 to IV-3): who sits in each exam
  * room at each sitting (a date and start time of the exam's papers). docs/exams.md → Invigilation.
  */
-import { z } from 'zod';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
-import { isoDateSchema } from './dates-schema.js';
 import type { CodedRef } from './exams-api.js';
 import type { ExamStatus } from './exams.js';
 
@@ -90,45 +88,3 @@ export interface MyInvigilationDuty {
   /** The others in the same room and sitting. */
   colleagues: (PersonRef & { role: InvigilationRole })[];
 }
-
-const timeSchema = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'HH:MM');
-
-/** Generate (or regenerate, IV-3) the roster; `perRoom` overrides IV-1's default per room. */
-export const generateInvigilationSchema = z.strictObject({
-  perRoom: z
-    .array(
-      z.strictObject({
-        roomId: z.uuid(),
-        count: z.int().min(0).max(MAX_INVIGILATORS_PER_ROOM),
-      }),
-    )
-    .max(500)
-    .refine((rs) => new Set(rs.map((r) => r.roomId)).size === rs.length, 'A room is listed twice')
-    .default([]),
-});
-export type GenerateInvigilationInput = z.infer<typeof generateInvigilationSchema>;
-
-/** Add a duty by hand. */
-export const addInvigilationSchema = z.strictObject({
-  date: isoDateSchema,
-  startTime: timeSchema,
-  roomId: z.uuid(),
-  teacherId: z.uuid(),
-  role: z.enum(INVIGILATION_ROLES),
-});
-export type AddInvigilationInput = z.infer<typeof addInvigilationSchema>;
-
-/** Give a duty to another teacher, or change its role (it becomes a hand-set duty). */
-export const updateInvigilationSchema = z
-  .strictObject({
-    teacherId: z.uuid().optional(),
-    role: z.enum(INVIGILATION_ROLES).optional(),
-  })
-  .refine((v) => v.teacherId !== undefined || v.role !== undefined, 'Nothing to change');
-export type UpdateInvigilationInput = z.infer<typeof updateInvigilationSchema>;
-
-/** Swap the teachers of two duties (both become hand-set). */
-export const swapInvigilationSchema = z
-  .strictObject({ a: z.uuid(), b: z.uuid() })
-  .refine((v) => v.a !== v.b, 'Two different duties');
-export type SwapInvigilationInput = z.infer<typeof swapInvigilationSchema>;

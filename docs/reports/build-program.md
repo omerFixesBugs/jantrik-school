@@ -459,3 +459,7 @@ for the owner), then the workload items.
 - **Flexible assessment FA3c, how the marks were made:** the report card (folded for guardians)
   and a CSV show each scheme subject's terms, parts, lines and shares, from the snapshot only
   ([exams.md](../exams.md)).
+- **Workload item 9, the invigilation roster:** sittings from the papers' times and the seat plan,
+  generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
+  hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
+  "Exam duty" card ([exams.md](../exams.md)).
