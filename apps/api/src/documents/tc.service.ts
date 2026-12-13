@@ -19,6 +19,7 @@ import { StudentAdminService } from '../students/student-admin.service.js';
 import { StudentReturnHooks } from '../students/student-return-hooks.js';
 import { Db } from '../tenancy/db.service.js';
 import { DocumentDataService } from './document-data.service.js';
+import { DocumentRequestsService } from './document-requests.service.js';
 import { IssuedDocumentsService } from './issued-documents.service.js';
 import { lastEnrolment, liveDocuments, lockStudent } from './leaving-common.js';
 import { TemplatesService } from './templates.service.js';
@@ -48,6 +49,7 @@ export class TcService implements OnModuleInit {
     private readonly fees: FeeBalanceReader,
     private readonly exams: ExamDocumentsReader,
     private readonly returns: StudentReturnHooks,
+    private readonly requests: DocumentRequestsService,
   ) {}
 
   /**
@@ -259,6 +261,8 @@ export class TcService implements OnModuleInit {
       ],
       issuedOn: common.document.issueDate,
     });
+    // The family's open TC request, if any, is answered by this paper (DR-A).
+    await this.requests.closeOnIssue(studentId, 'TC', row!.id);
     return this.issued.firstPrint('TC', row!, template);
   }
 }

@@ -145,6 +145,9 @@ export const ROUTE_MESSAGES = {
 
   children: [
     'diary.common',
+    // TC and testimonial requests (workload item 2, DR-A).
+    'documents.common.errors',
+    'documents.requests',
     'diary.guardian',
     'exams.common',
     'exams.guardian',

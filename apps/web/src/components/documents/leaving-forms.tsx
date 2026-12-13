@@ -23,6 +23,8 @@ import {
   type TcCheck,
   type TcDetails,
   type TestimonialDetails,
+  type TestimonialRequestDetails,
+  type DocumentRequestView,
 } from '@jantrik/shared';
 import { ChevronLeftIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
@@ -189,6 +191,17 @@ function useReissueOf(id: string | null) {
   return useQuery({
     queryKey: [...registerKey(tenantId), 'detail', id],
     queryFn: () => client.api<IssuedDocumentDetail>(`/documents/issued/${id}`),
+    enabled: !!tenantId && !!id,
+  });
+}
+
+/** A guardian's request the paper answers (DR-A): its details prefill the form. */
+function useRequestOf(id: string | null) {
+  const { client, session } = useAuth();
+  const tenantId = session?.tenant?.id;
+  return useQuery({
+    queryKey: ['documents', tenantId, 'requests', 'one', id],
+    queryFn: () => client.api<DocumentRequestView>(`/documents/requests/${id}`),
     enabled: !!tenantId && !!id,
   });
 }
@@ -724,11 +737,13 @@ export function TestimonialForm() {
   const params = useSearchParams();
   const studentId = params.get('studentId') ?? '';
   const reissueId = params.get('reissue');
+  const requestId = params.get('requestId');
   const explain = useDocumentError();
   const old = useReissueOf(reissueId);
   const oldT = old.data?.data.testimonial ?? null;
   const tpl = useLeavingTemplate('TESTIMONIAL', old.data?.templateId ?? null);
   const preview = usePreviewData('TESTIMONIAL', studentId);
+  const request = useRequestOf(requestId);
 
   const [paper, setPaper] = useState<IssuedDocumentPrint | null>(null);
 
@@ -752,19 +767,19 @@ export function TestimonialForm() {
       </Alert>
     );
   }
-  if (tpl.list.isError || preview.isError || old.isError) {
+  if (tpl.list.isError || preview.isError || old.isError || request.isError) {
     return (
       <div className="flex flex-col gap-(--section-gap)">
         <BackLink label={t('back')} />
         <Alert variant="destructive">
           <AlertDescription>
-            {explain(tpl.list.error ?? preview.error ?? old.error)}
+            {explain(tpl.list.error ?? preview.error ?? old.error ?? request.error)}
           </AlertDescription>
         </Alert>
       </div>
     );
   }
-  if (!tpl.list.data || !preview.data || (reissueId && !old.data)) {
+  if (!tpl.list.data || !preview.data || (reissueId && !old.data) || (requestId && !request.data)) {
     return <Skeleton className="rounded-card h-72" />;
   }
   if (tpl.items.length === 0) {
@@ -798,6 +813,7 @@ export function TestimonialForm() {
         template={tpl.template}
         preview={preview.data}
         old={oldT}
+        asked={request.data?.kind === 'TESTIMONIAL' ? request.data.details : null}
         onIssued={setPaper}
       />
     </div>
@@ -812,6 +828,7 @@ function TestimonialFields({
   template,
   preview,
   old,
+  asked,
   onIssued,
 }: {
   studentId: string;
@@ -820,6 +837,8 @@ function TestimonialFields({
   template: DocumentTemplateDetail;
   preview: DocumentData;
   old: TestimonialDetails | null;
+  /** What the guardian asked for (a request, DR-A): the exam, year, roll and registration. */
+  asked: TestimonialRequestDetails | null;
   onIssued: (paper: IssuedDocumentPrint) => void;
 }) {
   const t = useTranslations('documents.leaving');
@@ -828,12 +847,14 @@ function TestimonialFields({
   const queryClient = useQueryClient();
   const tenantId = session?.tenant?.id;
   const b = old?.board;
-  const [exam, setExam] = useState(b?.exam ?? '');
+  const [exam, setExam] = useState(b?.exam ?? asked?.exam ?? '');
   const [board, setBoard] = useState(b?.board ?? '');
-  const [roll, setRoll] = useState(b?.roll ?? '');
-  const [registrationNo, setRegistrationNo] = useState(b?.registrationNo ?? '');
+  const [roll, setRoll] = useState(b?.roll ?? asked?.roll ?? '');
+  const [registrationNo, setRegistrationNo] = useState(
+    b?.registrationNo ?? asked?.registrationNo ?? '',
+  );
   const [session_, setSession] = useState(b?.session ?? '');
-  const [year, setYear] = useState(b ? String(b.year) : '');
+  const [year, setYear] = useState(b ? String(b.year) : asked ? String(asked.year) : '');
   const [gpa, setGpa] = useState(b && b.gpaH !== null ? (b.gpaH / 100).toFixed(2) : '');
   const [resultText, setResultText] = useState(b?.resultText ?? '');
   const [conduct, setConduct] = useState(old?.conduct ?? '');

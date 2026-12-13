@@ -13,6 +13,7 @@ import {
 import { apiError } from '../common/api-error.js';
 import { Db } from '../tenancy/db.service.js';
 import { DocumentDataService } from './document-data.service.js';
+import { DocumentRequestsService } from './document-requests.service.js';
 import { IssuedDocumentsService, type IssueItem } from './issued-documents.service.js';
 import { lastEnrolment, liveDocuments, lockStudent } from './leaving-common.js';
 import { TemplatesService } from './templates.service.js';
@@ -33,6 +34,7 @@ export class TestimonialService {
     private readonly templates: TemplatesService,
     private readonly data: DocumentDataService,
     private readonly issued: IssuedDocumentsService,
+    private readonly requests: DocumentRequestsService,
   ) {}
 
   async issue(input: TestimonialIssueInput): Promise<IssuedDocumentPrint> {
@@ -124,7 +126,10 @@ export class TestimonialService {
       issuedOn: common.document.issueDate,
     });
     const issued: IssuedDocumentPrint[] = [];
-    for (const row of rows) issued.push(await this.issued.firstPrint('TESTIMONIAL', row, template));
+    for (const row of rows) {
+      await this.requests.closeOnIssue(row.studentId, 'TESTIMONIAL', row.id);
+      issued.push(await this.issued.firstPrint('TESTIMONIAL', row, template));
+    }
     return { issued, alreadyIssued, skipped };
   }
 
@@ -187,6 +192,8 @@ export class TestimonialService {
       ],
       issuedOn: common.document.issueDate,
     });
+    // The family's open testimonial request, if any, is answered by this paper (DR-A).
+    await this.requests.closeOnIssue(studentId, 'TESTIMONIAL', row!.id);
     return this.issued.firstPrint('TESTIMONIAL', row!, template);
   }
 }

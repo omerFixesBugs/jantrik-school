@@ -1038,6 +1038,13 @@ archived_at)`.
   `revoked_at`, `revoke_reason`, `revoke_note`, `revoked_by_id`, `updated_at` only; **no DELETE**.
   The restrictive policy `issued_documents_frozen_when_revoked` (FOR UPDATE USING `revoked_at IS
 NULL` WITH CHECK `true`) lets the revocation be written and nothing after it.
+- **`document_requests`** (workload item 2, DR-A, migration `20261213140000_document_requests`):
+  a guardian's TC or testimonial request: kind, status (`REQUESTED`, `APPROVED`, `ISSUED`,
+  `REJECTED`, `CANCELLED`), the details (a JSON object ≤ 4 KB), the reject reason (REJECTED only,
+  1–300), who asked, who decided and when (null only while REQUESTED), the issued paper (ISSUED
+  only). One open request per student and kind (partial unique `document_requests_one_open`). RLS
+  forced; grants SELECT, INSERT and UPDATE of the decision's columns only; no DELETE. Exit:
+  `institute`.
 - **`document_serial_counters`** (P9a): the next serial per institute, kind (never `ADMIT_CARD`)
   and year (2000–2100), `next_value` ≥ 2; S I and UPDATE of `next_value`, `updated_at`; no DELETE.
   Reserved by `INSERT … ON CONFLICT DO UPDATE … RETURNING` in the issuing transaction.

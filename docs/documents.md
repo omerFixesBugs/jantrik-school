@@ -405,6 +405,32 @@ not print them. Presets are copied on "Add this": a copy made before P9b keeps i
   version's layout and the snapshot, the QR, an image only while it is the same file it was at
   issue; Print waits for the faces and the images.
 
+## Requests from guardians (workload item 2, DR-A)
+
+A guardian asks online for a child's TC or testimonial; the office decides and issues the paper
+as before. The plan and its decisions DR-1 to DR-7: [plans/workload-items.md](plans/workload-items.md)
+→ Item 2. The fee (DR-B) is Tier C and comes later: until then a request costs nothing.
+
+- **Who:** any linked guardian of the child (`/me/children/:id/document-requests`, 404 for anyone
+  else's child); OWNER and ADMIN decide (`/documents/requests`). Staff never ask for a family.
+- **What the guardian types:** a TC: the reason (required) and the new institute; a testimonial:
+  the exam and the year (required), the roll and the registration number. Bangla digits are
+  accepted; identifiers are stored in ASCII. These prefill the testimonial form
+  (`/documents/testimonials/new?studentId=…&requestId=…`).
+- **Statuses:** REQUESTED → APPROVED → ISSUED; REJECTED with a reason (before or after approval,
+  never once issued); CANCELLED by the guardian while REQUESTED. One open request (REQUESTED or
+  APPROVED) per student and kind (409 `OPEN_EXISTS`); no TC request while a live TC exists (409
+  `TC_EXISTS`); a decided request answers 409 `NOT_OPEN`.
+- **Issuing closes it:** the TC wizard, the testimonial form and the batch issue close the
+  student's open request of that kind in the issue's own transaction (ISSUED, with the paper's
+  serial). Issuing without approving first counts as the decision. The paper is printed, signed and
+  collected at the office (DR-2); no SMS (DR-6).
+- **Screens:** the guardian's child card has a "Certificates" line to `/children/:id/documents`
+  (ask, follow, withdraw); Documents → "Guardians' requests" (`/documents/requests`) lists the
+  open ones oldest first and the closed ones newest first, with Approve, Issue and Refuse.
+- **Table:** `document_requests` ([database.md](database.md)). Every step is audited
+  (`document_request`, the details included).
+
 ## Admit cards (sprint 1 P9b, Task 13)
 
 Exam admit cards print through the document designer (P9-V): the institute's default
