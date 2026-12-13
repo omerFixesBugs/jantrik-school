@@ -175,6 +175,11 @@ describe('TC and testimonial requests (DR-A)', () => {
       .body as DocumentRequestView;
     expect(approved.status).toBe('APPROVED');
     expect(approved.decidedBy).not.toBeNull();
+    expect(approved.requestedBy?.phone).toMatch(/^\+880/);
+    // The guardian sees neither the asker's phone (a child's other guardian) nor who decided.
+    const seen = (await mine(child)).find((r) => r.id === tc!.id)!;
+    expect(seen.requestedBy).toEqual({ name: 'Parent', nameBn: null, phone: null });
+    expect(seen.decidedBy).toBeNull();
     expect((await office(`/${tc!.id}/approve`).post().expect(409)).body.code).toBe('NOT_OPEN');
     // Approved: the guardian can no longer cancel; the office may still reject, with a reason.
     await http(h)

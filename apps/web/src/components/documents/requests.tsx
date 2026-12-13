@@ -413,7 +413,7 @@ function OfficeRequest({ request: r }: { request: DocumentRequestView }) {
           where,
           s.roll !== null ? `${t('field.rollNow')} ${formatIdentifier(String(s.roll))}` : null,
           r.requestedBy
-            ? `${t('field.requestedBy')} ${displayUserName(r.requestedBy, locale)} (${r.requestedBy.phone})`
+            ? `${t('field.requestedBy')} ${displayUserName(r.requestedBy, locale)}${r.requestedBy.phone ? ` (${r.requestedBy.phone})` : ''}`
             : null,
         ]
           .filter(Boolean)

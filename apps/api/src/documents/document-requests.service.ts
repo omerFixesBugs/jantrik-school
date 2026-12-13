@@ -38,6 +38,9 @@ const CLOSED_SHOWN = 200;
 /** A guardian sees their child's latest this many. */
 const CHILD_SHOWN = 50;
 
+/** Who reads the view: the office sees the asker's phone and the decider; a guardian neither. */
+type Audience = 'office' | 'guardian';
+
 const notFound = () => apiError(404, 'NOT_FOUND', 'No such request');
 
 /**
@@ -65,7 +68,7 @@ export class DocumentRequestsService {
       take: CHILD_SHOWN,
       select,
     });
-    return { requests: await this.views(rows) };
+    return { requests: await this.views(rows, 'guardian') };
   }
 
   async create(studentId: string, input: CreateDocumentRequestInput): Promise<DocumentRequestView> {
@@ -97,7 +100,7 @@ export class DocumentRequestsService {
       action: 'CREATE',
       newValues: auditValues(row),
     });
-    return (await this.views([row]))[0]!;
+    return (await this.views([row], 'guardian'))[0]!;
   }
 
   /** The guardian withdraws it while the office has not decided (CANCELLED). */
@@ -106,7 +109,7 @@ export class DocumentRequestsService {
     const row = await this.locked(id);
     if (row.studentId !== studentId) throw notFound();
     if (row.status !== 'REQUESTED') throw notOpen(row.status, ['REQUESTED']);
-    return this.change(row, { status: 'CANCELLED', ...this.decided() });
+    return this.change(row, { status: 'CANCELLED', ...this.decided() }, 'guardian');
   }
 
   // ── The office ──
@@ -118,26 +121,30 @@ export class DocumentRequestsService {
       ...(status === 'closed' ? { take: CLOSED_SHOWN } : {}),
       select,
     });
-    return { requests: await this.views(rows) };
+    return { requests: await this.views(rows, 'office') };
   }
 
   async one(id: string): Promise<DocumentRequestView> {
     const row = await this.db.tx.documentRequest.findFirst({ where: { id }, select });
     if (!row) throw notFound();
-    return (await this.views([row]))[0]!;
+    return (await this.views([row], 'office'))[0]!;
   }
 
   async approve(id: string): Promise<DocumentRequestView> {
     const row = await this.locked(id);
     if (row.status !== 'REQUESTED') throw notOpen(row.status, ['REQUESTED']);
-    return this.change(row, { status: 'APPROVED', ...this.decided() });
+    return this.change(row, { status: 'APPROVED', ...this.decided() }, 'office');
   }
 
   /** Refused with a reason, before or after approval (never once issued). */
   async reject(id: string, reason: string): Promise<DocumentRequestView> {
     const row = await this.locked(id);
     if (!isOpen(row.status)) throw notOpen(row.status, OPEN);
-    return this.change(row, { status: 'REJECTED', rejectReason: reason, ...this.decided() });
+    return this.change(
+      row,
+      { status: 'REJECTED', rejectReason: reason, ...this.decided() },
+      'office',
+    );
   }
 
   /**
@@ -157,11 +164,11 @@ export class DocumentRequestsService {
     if (!open) return;
     const row = await this.locked(open.id);
     if (!isOpen(row.status)) return;
-    await this.change(row, {
-      status: 'ISSUED',
-      issuedDocumentId,
-      ...(row.decidedAt ? {} : this.decided()),
-    });
+    await this.change(
+      row,
+      { status: 'ISSUED', issuedDocumentId, ...(row.decidedAt ? {} : this.decided()) },
+      'office',
+    );
   }
 
   // ── Helpers ──
@@ -190,6 +197,7 @@ export class DocumentRequestsService {
   private async change(
     row: Row,
     data: Prisma.DocumentRequestUncheckedUpdateInput,
+    audience: Audience,
   ): Promise<DocumentRequestView> {
     const saved = await this.db.tx.documentRequest.update({ where: { id: row.id }, data, select });
     await this.audit.record({
@@ -199,10 +207,15 @@ export class DocumentRequestsService {
       oldValues: auditValues(row),
       newValues: auditValues(saved),
     });
-    return (await this.views([saved]))[0]!;
+    return (await this.views([saved], audience))[0]!;
   }
 
-  private async views(rows: Row[]): Promise<DocumentRequestView[]> {
+  /**
+   * A guardian sees who asked by name only and never who decided: a child's other guardian's phone
+   * and the office's staff stay with the office (security review of #123).
+   */
+  private async views(rows: Row[], audience: Audience): Promise<DocumentRequestView[]> {
+    const office = audience === 'office';
     if (rows.length === 0) return [];
     const tx = this.db.tx;
     const studentIds = [...new Set(rows.map((r) => r.studentId))];
@@ -264,9 +277,11 @@ export class DocumentRequestsService {
           roll: e?.roll ?? null,
         },
         rejectReason: r.rejectReason,
-        requestedBy: by ? { name: by.name, nameBn: by.nameBn, phone: by.phone } : null,
+        requestedBy: by
+          ? { name: by.name, nameBn: by.nameBn, phone: office ? by.phone : null }
+          : null,
         requestedAt: r.createdAt.toISOString(),
-        decidedBy: decider ? { name: decider.name, nameBn: decider.nameBn } : null,
+        decidedBy: office && decider ? { name: decider.name, nameBn: decider.nameBn } : null,
         decidedAt: r.decidedAt?.toISOString() ?? null,
         issued: paper
           ? {

@@ -37,9 +37,10 @@ export type DocumentRequestView = DocumentRequestDetails & {
     roll: number | null;
   };
   rejectReason: string | null;
-  /** Who asked (a guardian's name and phone; null once the account is gone). */
-  requestedBy: { name: string; nameBn: string | null; phone: string } | null;
+  /** Who asked (null once the account is gone); the phone for the office only. */
+  requestedBy: { name: string; nameBn: string | null; phone: string | null } | null;
   requestedAt: string;
+  /** Who decided: for the office only (null for a guardian). */
   decidedBy: { name: string; nameBn: string | null } | null;
   decidedAt: string | null;
   /** The paper that closed it: its serial, as the register shows it. */
