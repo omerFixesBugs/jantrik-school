@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { DiaryEntryInput, DiaryEntrySmsDraft } from '@jantrik/shared';
+import type {
+  BroadcastPreview,
+  BroadcastView,
+  DiaryEntryInput,
+  DiaryEntrySmsDraft,
+} from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { diarySchool, type DiarySchool } from './support/diary.js';
 import { bearer, createHarness, http, testToday, type Harness } from './support/harness.js';
@@ -8,7 +13,7 @@ import { bearer, createHarness, http, testToday, type Harness } from './support/
  * One diary entry as an SMS (diary item 11, DI-3d, HW-14, docs/diary.md): the owner or an admin
  * reads a live entry's section, subject, kind and text to start a broadcast with; teachers,
  * accountants and guardians never do (teachers never send SMS); a withdrawn entry is refused, and
- * another institute's entry is not found.
+ * another institute's entry is not found. The draft's section is a target the broadcast takes.
  */
 describe('diary: an entry as an SMS (DI-3d)', () => {
   let h: Harness;
@@ -65,6 +70,28 @@ describe('diary: an entry as an SMS (DI-3d)', () => {
       kind: 'CLASSWORK',
       body: 'কাল পিকনিক',
     });
+  });
+
+  it("the draft's section is a broadcast target: its guardians only", async () => {
+    const hw = await post({ subjectId: s.bio, body: 'কোষ বিভাজন পড়ে আসবে' });
+    const d = (await draft(hw.entry.id).expect(200)).body as DiaryEntrySmsDraft;
+    const reach = async (targets: object[]) => {
+      const b = (
+        await http(h)
+          .post('/broadcasts')
+          .set(bearer(s.admin))
+          .send({ body: `স্কুল: ${d.body}`, recipients: 'PRIMARY_GUARDIANS', targets })
+          .expect(201)
+      ).body as BroadcastView;
+      return (
+        (await http(h).post(`/broadcasts/${b.id}/preview`).set(bearer(s.admin)).expect(200))
+          .body as BroadcastPreview
+      ).recipients;
+    };
+    const section = await reach([{ classLevelId: d.classLevelId, sectionId: d.sectionId }]);
+    // A's guardian, not B's.
+    expect(section).toBeGreaterThanOrEqual(1);
+    expect(section).toBeLessThan(await reach([]));
   });
 
   it('teachers, the accountant and guardians: 403; withdrawn: 409; unknown or malformed: 404/400', async () => {

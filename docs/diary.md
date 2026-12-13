@@ -275,7 +275,10 @@ aimed at the entry's section, with the text "<institute>: <class> <section> — 
 <text>" (no subject for the general note), all of which they may change; the composer's own
 preview, segment count, cost, cap check and confirmation apply, and the broadcast is an ordinary
 one (CORE, its own history and audit). The page reads the entry through
-`GET /diary/entries/:id/sms`: a withdrawn entry is refused (409), so it is never sent.
+`GET /diary/entries/:id/sms`, fresh on every visit (never a cached copy): a withdrawn entry is
+refused (409), and an entry that cannot be read says so instead of opening a composer aimed at the
+whole institute. A broadcast is at most 3 SMS (about 200 Bangla characters with the prefix), so a
+long entry opens marked too long until the admin shortens it.
 
 ## Not built yet
 
