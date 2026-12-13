@@ -5,6 +5,7 @@ import {
   type DiaryCheckSheetView,
   type DiaryCheckStatus,
   type DiaryChecksInput,
+  ROUTINE_TEXT_HIDDEN,
 } from '@jantrik/shared';
 
 /**
@@ -56,6 +57,10 @@ export const countMarks = (sheet: DiaryCheckSheetView, marks: CheckMarks): Diary
   return counts;
 };
 
+/** A note as the server keeps it: whitespace runs as one space, hidden marks (an RLM) dropped. */
+const HIDDEN = new RegExp(ROUTINE_TEXT_HIDDEN.source, 'g');
+export const plainNote = (note: string) => note.replace(/\s+/g, ' ').replace(HIDDEN, '').trim();
+
 /** The save request: every student of the roster once, in its order; an empty note is none. */
 export const checkInput = (
   sheet: DiaryCheckSheetView,
@@ -67,7 +72,7 @@ export const checkInput = (
   baseVersion,
   rows: sheet.rows.map((r) => {
     const m = marks[r.student.id] ?? DONE;
-    const note = m.note.trim();
+    const note = plainNote(m.note);
     return { studentId: r.student.id, status: m.status, note: note === '' ? null : note };
   }),
 });
@@ -115,7 +120,27 @@ function storage(): Storage | null {
   }
 }
 
+/** Drops every check draft older than 7 days (or unreadable), on any entry: they hold notes. */
+export function sweepCheckDrafts(now = Date.now()): void {
+  const s = storage();
+  if (!s) return;
+  const keys: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const key = s.key(i);
+    if (key?.startsWith(PREFIX)) keys.push(key);
+  }
+  for (const key of keys) {
+    try {
+      const d = JSON.parse(s.getItem(key) ?? '') as Partial<CheckDraft>;
+      if (typeof d.updatedAt !== 'number' || now - d.updatedAt > MAX_AGE_MS) s.removeItem(key);
+    } catch {
+      s.removeItem(key);
+    }
+  }
+}
+
 export function readCheckDraft(k: CheckDraftKey, now = Date.now()): CheckDraft | null {
+  sweepCheckDrafts(now);
   const s = storage();
   const raw = s?.getItem(keyOf(k));
   if (!raw) return null;
@@ -155,14 +180,15 @@ export function removeCheckDraft(k: CheckDraftKey): void {
 /**
  * Where the screen starts: a kept draft's marks (for the students still on the roster) on its own
  * base version, so a sheet saved elsewhere meanwhile meets the conflict prompt; else, or when the
- * draft holds what the server holds, the server's.
+ * draft holds what the server holds, or the sheet is read-only, the server's.
  */
 export function startCheck(
   sheet: DiaryCheckSheetView,
   kept: CheckDraft | null,
 ): { marks: CheckMarks; baseVersion: number | null; restored: boolean } {
   const server = sheet.saved?.version ?? null;
-  if (kept) {
+  // A sheet this person cannot save shows the server's marks, never a draft it cannot send.
+  if (kept && sheet.canCheck) {
     const marks = onRoster(sheet, { ...marksOf(sheet), ...kept.marks });
     // Marks the server already holds leave nothing to keep.
     if (differsFrom(sheet, marks)) return { marks, baseVersion: kept.baseVersion, restored: true };

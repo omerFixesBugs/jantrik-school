@@ -175,18 +175,30 @@ describe('checking homework (DI-2)', () => {
   });
 
   it('teachers from the homework day to its due day plus the edit window; an admin any time', () => {
-    const entry = { date: '2026-12-05', dueOn: '2026-12-06' } as const;
+    const entry = {
+      date: '2026-12-05',
+      dueOn: '2026-12-06',
+      nextWorkingDay: '2026-12-06',
+    } as const;
     expect(diaryCheckOpen(entry, rule())).toBe(true); // 6 Dec + 2 = 8 Dec
     expect(diaryCheckOpen(entry, rule({ today: '2026-12-09' }))).toBe(false);
     expect(diaryCheckOpen(entry, rule({ today: '2026-12-09', isAdmin: true }))).toBe(true);
-    // Without a due day the window runs from the homework day.
-    expect(diaryCheckOpen({ date: '2026-12-05', dueOn: null }, rule())).toBe(false);
-    expect(diaryCheckOpen({ date: '2026-12-06', dueOn: null }, rule())).toBe(true);
-    // Never before the homework day.
-    expect(diaryCheckOpen({ date: '2026-12-09', dueOn: null }, rule())).toBe(false);
-    expect(diaryCheckOpen({ date: '2026-12-08', dueOn: null }, rule({ editWindowDays: -1 }))).toBe(
+    // Without a due day the window runs from the homework day's next working day.
+    const noDue = (date: string, next: string) => ({ date, dueOn: null, nextWorkingDay: next });
+    expect(diaryCheckOpen(noDue('2026-12-04', '2026-12-05'), rule())).toBe(false); // to 7 Dec
+    expect(diaryCheckOpen(noDue('2026-12-05', '2026-12-06'), rule())).toBe(true); // to 8 Dec
+    // Given yesterday, checked today: open even with no edit window (the default).
+    expect(diaryCheckOpen(noDue('2026-12-07', '2026-12-08'), rule({ editWindowDays: 0 }))).toBe(
       true,
     );
+    expect(diaryCheckOpen(noDue('2026-12-06', '2026-12-07'), rule({ editWindowDays: 0 }))).toBe(
+      false,
+    );
+    expect(diaryCheckOpen(noDue('2026-12-07', '2026-12-08'), rule({ editWindowDays: -1 }))).toBe(
+      true,
+    );
+    // Never before the homework day.
+    expect(diaryCheckOpen(noDue('2026-12-09', '2026-12-10'), rule())).toBe(false);
   });
 
   it('a save: each student once, a known status, a plain note of at most 200 trimmed (empty: none)', () => {

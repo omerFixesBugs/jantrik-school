@@ -813,8 +813,15 @@ export class DiaryService {
     const section = await this.loadSection(entry.sectionId);
     const who = await this.who(section.id, caller);
     if (!canRead(who)) throw notAssigned();
+    const date = dateFromDb(entry.entryDate);
+    const dueOn = entry.dueOn ? dateFromDb(entry.dueOn) : null;
     const open = diaryCheckOpen(
-      { date: dateFromDb(entry.entryDate), dueOn: entry.dueOn ? dateFromDb(entry.dueOn) : null },
+      {
+        date,
+        dueOn,
+        nextWorkingDay:
+          dueOn || caller.isAdmin ? date : await this.nextWorkingDayAfter(date, tenant.settings),
+      },
       {
         today: tenant.today,
         editWindowDays: tenant.settings.editWindowDays,
@@ -829,6 +836,18 @@ export class DiaryService {
           ? 'CHECK_CLOSED'
           : null;
     return { entry, today: tenant.today, why };
+  }
+
+  /** The first working day after `date`: weekly off days and holidays skipped (the due-day rule). */
+  private async nextWorkingDayAfter(
+    date: IsoDate,
+    settings: Parameters<AttendanceSettingsService['nonWorkingDays']>[2],
+  ): Promise<IsoDate> {
+    const off = await this.settings.nonWorkingDays(date, addDays(date, 60), settings);
+    const holidays = new Set(
+      Object.entries(off).flatMap(([day, x]) => (x.reason === 'HOLIDAY' ? [day] : [])),
+    );
+    return nextWorkingDay(date, settings.weeklyOffDays, holidays);
   }
 
   /** Staff views of these entries, with today, as the entry routes answer. */

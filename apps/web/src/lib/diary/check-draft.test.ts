@@ -8,6 +8,7 @@ import {
   marksOf,
   nextCheckStatus,
   onRoster,
+  plainNote,
   readCheckDraft,
   removeCheckDraft,
   startCheck,
@@ -42,6 +43,10 @@ Object.assign(globalThis, {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k),
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
     },
   },
 });
@@ -151,5 +156,32 @@ describe('checking homework on the phone (DI-2)', () => {
     expect(readCheckDraft(key)).toBeNull();
     writeCheckDraft(key, 1, { a: { status: 'LATE' as never, note: '' } });
     expect(readCheckDraft(key)?.marks).toEqual({});
+  });
+
+  it('opening any check sweeps every old draft (they hold notes), not only its own', () => {
+    const day = 24 * 60 * 60 * 1000;
+    store.clear();
+    store.set('other.app', 'x');
+    writeCheckDraft({ ...key, entryId: 'old' }, 1, { a: { status: 'DONE', note: 'n' } }, 1_000);
+    writeCheckDraft({ ...key, entryId: 'new' }, 1, { a: { status: 'DONE', note: 'n' } }, 6 * day);
+    store.set('jantrik.diaryCheck:u:t:bad', 'not json');
+    readCheckDraft({ ...key, entryId: 'e9' }, 8 * day);
+    expect([...store.keys()].sort()).toEqual(['jantrik.diaryCheck:u:t:new', 'other.app']);
+  });
+
+  it('a sheet this person cannot save starts from the server, never a kept draft', () => {
+    const s = { ...sheet([['a', 'DONE', null]], 2), canCheck: false };
+    writeCheckDraft(key, 2, { a: { status: 'NOT_DONE', note: '' } });
+    expect(startCheck(s, readCheckDraft(key))).toEqual({
+      marks: marksOf(s),
+      baseVersion: 2,
+      restored: false,
+    });
+  });
+
+  it('a note goes as the server keeps it: one line, hidden marks dropped', () => {
+    expect(plainNote('  বই\nআনেনি\u200F  ')).toBe('বই আনেনি');
+    expect(plainNote('\u202Eok')).toBe('ok');
+    expect(plainNote(' \n ')).toBe('');
   });
 });

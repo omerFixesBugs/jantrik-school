@@ -103,6 +103,13 @@ export function CheckScreen() {
   );
 }
 
+/** Refusals that make the sheet read-only for this person, with what to tell them. */
+const REFUSED = {
+  CHECK_CLOSED: 'refusedClosed',
+  NOT_ASSIGNED: 'refusedNotAssigned',
+  ENTRY_WITHDRAWN: 'refusedWithdrawn',
+} as const;
+
 type SendState =
   | { kind: 'idle' }
   | { kind: 'sending' }
@@ -137,16 +144,18 @@ function CheckSheet({
 
   const entry = sheet.entry;
   const editable = sheet.canCheck && send.kind !== 'sending';
-  const dirty = differsFrom(sheet, marks) || baseVersion !== (sheet.saved?.version ?? null);
+  // Marks the server does not have yet; a sheet never saved is savable as it is ("all done").
+  const unsent = differsFrom(sheet, marks) || baseVersion !== (sheet.saved?.version ?? null);
+  const canSave = unsent || sheet.saved === null;
   const counts = countMarks(sheet, marks);
 
   // Leaving with marks the server does not have: they stay on the phone, but say so.
   useEffect(() => {
-    if (!dirty) return;
+    if (!unsent || !sheet.canCheck) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [unsent, sheet.canCheck]);
 
   const change = (next: CheckMarks, base = baseVersion) => {
     setMarks(next);
@@ -199,7 +208,17 @@ function CheckSheet({
         return setSend({ kind: 'idle' });
       }
       setSend({ kind: 'idle' });
-      toast.error(describe(error));
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code && code in REFUSED) {
+        // The sheet is no longer this person's to save: show it read-only, marks kept on the phone.
+        toast.error(t(REFUSED[code as keyof typeof REFUSED]));
+        void client
+          .api<DiaryCheckSheetView>(`/diary/entries/${entry.id}/checks`)
+          .then(setSheet)
+          .catch(() => undefined);
+        return;
+      }
+      toast.error(code === 'BUSY' ? t('busy') : describe(error));
     }
   };
 
@@ -238,14 +257,14 @@ function CheckSheet({
         <p
           className={cn(
             'inline-flex w-fit items-center gap-1.5 rounded-2xl px-3 py-1 text-sm font-medium',
-            dirty ? 'bg-warning-soft text-warning' : 'bg-muted text-muted-foreground',
+            unsent ? 'bg-warning-soft text-warning' : 'bg-muted text-muted-foreground',
           )}
           data-testid="diary-check-state"
-          data-dirty={dirty || undefined}
+          data-unsent={unsent || undefined}
           aria-live="polite"
         >
-          {dirty ? <SmartphoneIcon aria-hidden className="size-4" /> : null}
-          {dirty
+          {unsent ? <SmartphoneIcon aria-hidden className="size-4" /> : null}
+          {unsent
             ? t('onPhone')
             : sheet.saved
               ? t('savedBy', {
@@ -407,7 +426,7 @@ function CheckSheet({
             <Button
               size="lg"
               className="min-w-0 flex-[2_1_11rem]"
-              disabled={!editable || !dirty}
+              disabled={!editable || !canSave}
               onClick={() => void submit()}
               data-testid="diary-check-save"
             >

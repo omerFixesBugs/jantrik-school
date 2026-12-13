@@ -56,15 +56,16 @@ export const DIARY_CHECK_NOTE_MAX = 200;
 export type DiaryCheckCounts = Record<DiaryCheckStatus, number>;
 
 /**
- * Until when a homework can be checked by a teacher: its due day (or its own day) plus the
- * institute's edit window; OWNER/ADMIN any time in the year.
+ * Until when a homework can be checked by a teacher: its due day plus the institute's edit window.
+ * Without a due day, its next working day stands in (`nextWorkingDay` of the homework day), so
+ * homework given today is checked tomorrow even with no edit window. OWNER/ADMIN any time.
  */
 export function diaryCheckOpen(
-  entry: { date: IsoDate; dueOn: IsoDate | null },
+  entry: { date: IsoDate; dueOn: IsoDate | null; nextWorkingDay: IsoDate },
   r: { today: IsoDate; editWindowDays: number; isAdmin: boolean },
 ): boolean {
   if (r.isAdmin) return true;
-  const last = addDays(entry.dueOn ?? entry.date, Math.max(0, r.editWindowDays));
+  const last = addDays(entry.dueOn ?? entry.nextWorkingDay, Math.max(0, r.editWindowDays));
   return r.today >= entry.date && r.today <= last;
 }
 

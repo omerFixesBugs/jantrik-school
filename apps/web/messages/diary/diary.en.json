@@ -189,6 +189,10 @@
     "guardianStatus": "Checked: {status}",
     "notDoneTitle": "Homework not done this month",
     "notDoneLine": "{subject}: {count} times",
-    "general": "General"
+    "general": "General",
+    "refusedClosed": "The time to check this homework has passed, so this phone can't save it. Ask the office to save these marks.",
+    "refusedNotAssigned": "Only this subject's teachers can save its check.",
+    "refusedWithdrawn": "This homework was withdrawn, so it isn't checked.",
+    "busy": "Someone else is saving this homework right now. Try again in a moment."
   }
 }

@@ -118,8 +118,11 @@ characters, trimmed; the hidden characters routine text refuses are refused); ev
 until the first save. Only homework has a sheet (422 `NOT_HOMEWORK`). **Who:** the section's
 readers see it; its writers save it (403 `NOT_ASSIGNED` otherwise), only while the entry is live
 (409 `ENTRY_WITHDRAWN`) and **inside the check window** (`diaryCheckOpen`): teachers from the
-homework's day to its due day (or its day) plus the institute's edit window, OWNER/ADMIN any time
-(403 `CHECK_CLOSED`; the view says `canCheck`). **Saving** sends the whole sheet: every student
+homework's day to its due day plus the institute's edit window (without a due day, from its next
+working day: homework given today is checked tomorrow even with the default window 0), OWNER/ADMIN
+any time (403 `CHECK_CLOSED`; the view says `canCheck`; the screen turns read-only and says why).
+A sheet never saved can be saved as it is ("all done"). Unsent marks are kept on the phone for 7
+days; opening any check sweeps older ones (they hold notes about children). **Saving** sends the whole sheet: every student
 once (409 `ROSTER_CHANGED` when the students differ, e.g. one left), on the version it read (409
 `VERSION_CONFLICT` when someone saved meanwhile), each with the sheet as it is now; a retried
 `submissionId` is answered from the sheet, not applied again. A student who left drops off the

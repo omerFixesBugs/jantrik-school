@@ -192,13 +192,14 @@ describe('homework checks', () => {
     const classwork = await post(s.mathTeacher, entry({ kind: 'CLASSWORK', body: 'ক্লাসে' }));
     expect(code(await sheet(s.mathTeacher, classwork.id))).toEqual([422, 'NOT_HOMEWORK']);
 
-    // Three days back without a due day: closed for teachers (read-only), open for an admin.
+    // Six days back without a due day (its next working day + the 2-day window is past): closed
+    // for teachers (read-only), open for an admin.
     const old = (
       (
         await http(h)
           .put('/diary/entries')
           .set(bearer(s.admin))
-          .send(entry({ date: addDays(today, -3), body: 'পুরোনো কাজ' }))
+          .send(entry({ date: addDays(today, -6), body: 'পুরোনো কাজ' }))
           .expect(200)
       ).body as DiaryEntryResponse
     ).entry;
@@ -228,6 +229,19 @@ describe('homework checks', () => {
       baseVersion: null,
       rows: [{ studentId: s.child, status: 'NOT_DONE', note: 'বাড়িতে ভুলে গেছে' }],
     }).expect(200);
+    // Two students marked differently: the guardian sees only their own child's mark and note.
+    const both = await post(
+      s.classTeacher,
+      entry({ subjectId: s.eng, date: addDays(today, -1), body: 'Read page 9' }),
+    );
+    await save(s.classTeacher, both.id, {
+      submissionId: randomUUID(),
+      baseVersion: null,
+      rows: [
+        { studentId: s.child, status: 'DONE', note: 'ভালো হয়েছে' },
+        { studentId: second, status: 'NOT_DONE', note: 'অন্যজনের মন্তব্য' },
+      ],
+    }).expect(200);
 
     const day = (
       await http(h)
@@ -255,6 +269,10 @@ describe('homework checks', () => {
       subject: expect.objectContaining({ id: s.phy }),
       count: 1,
     });
+    const bothShown = child.days.flatMap((d) => d.entries).find((x) => x.id === both.id);
+    expect(bothShown?.check).toEqual({ status: 'DONE', note: 'ভালো হয়েছে' });
+    expect(JSON.stringify(child)).not.toContain('অন্যজনের মন্তব্য');
+    expect(child.notDone.find((x) => x.subject?.id === s.eng)).toBeUndefined();
     // A guardian sees nothing of a sheet through the staff route.
     await sheet(s.guardian, e.id).expect(403);
   });
