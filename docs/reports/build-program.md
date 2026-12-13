@@ -466,3 +466,6 @@ for the owner), then the workload items.
 - **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
   and class, imported codes kept and moving the counter, a changed code retired for good with a
   reason ([admission.md](../admission.md)).
+- **Workload item 10a, the report card comment bank:** ten comments per language at first use,
+  edited by the office in exam setup, one tap on the remarks page adds one to the remark
+  ([exams.md](../exams.md)).

@@ -132,7 +132,12 @@
     "save": "Save",
     "saved": "Remarks saved",
     "unsaved": "Unsaved remarks for {count} students",
-    "allSaved": "All saved"
+    "allSaved": "All saved",
+    "bank": {
+      "quick": "Quick comments",
+      "quickHint": "Tap one to add it to the remark; you can edit it after.",
+      "tooLong": "The remark would be longer than 300 characters."
+    }
   },
   "marksheets": {
     "title": "Issue marksheets",

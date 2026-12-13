@@ -467,6 +467,24 @@ exactly today's.
   classes only (409 `NOT_PUBLISHED`); the print page shows the button when
   `Tabulation.schemeBreakdown` is true.
 
+## The comment bank (workload item 10a, [plan](plans/workload-items.md))
+
+Comments a class teacher adds to a report card remark with one tap (`exam_candidates.remarks`
+stays the place the remark lives; the bank only helps type it).
+
+- **The bank** is the institute's (CB-2: no personal comments), one list per language (bn, en).
+  It starts with ten comments per language, added the first time anyone opens it (the remarks
+  page or the setup tab); from then on they are data. A read-only institute's bank stays empty.
+- **Who:** OWNER/ADMIN add, edit, turn off and reorder comments on Exams → Setup → Comments
+  (CB-1); TEACHER, OWNER and ADMIN read them (`GET /exams/remark-snippets`). A comment is never
+  deleted, only turned off, so the defaults come only once. Up to 100 per language, 1–200 plain
+  characters, no duplicate within a language (409 `DUPLICATE`); a reorder lists every comment of
+  the language once (422 `ORDER_MISMATCH`).
+- **Using it:** on the remarks page the comments that are on show under the remark being written,
+  the UI language's first. A tap adds one after the text there (with a space), and the remark
+  stays editable; one that would pass 300 characters is not added. The field keeps focus.
+- Every write is audited (`exam_remark_snippet`) and takes the institute's bank lock.
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,
