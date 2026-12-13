@@ -258,7 +258,7 @@ describe('schemeSubjectResult', () => {
   });
 
   it('the NCTB standard preset gives exactly the exam marks, for any full marks', () => {
-    const nctb = ASSESSMENT_PRESETS.find((p) => p.key === 'nctb-standard')!;
+    const nctb = ASSESSMENT_PRESETS.find((p) => p.key === 'standard')!;
     for (const full of [25, 30, 50, 75, 100, 150, 200]) {
       for (let h = 0; h <= full * 100; h += full <= 100 ? 1 : 7) {
         const final = [{ order: 1, fullMarks: full, scoreH: h, absent: false, madeUpH: null }];
@@ -362,7 +362,7 @@ describe('review round 1 (#112): exact final marks, checked marks, the full mark
   });
 
   it('exam subjects up to 12 parts × 1000 marks, as the exam setup allows', () => {
-    const nctb = ASSESSMENT_PRESETS.find((p) => p.key === 'nctb-standard')!;
+    const nctb = ASSESSMENT_PRESETS.find((p) => p.key === 'standard')!;
     const final = [{ order: 1, fullMarks: 1200, scoreH: 98_765, absent: false, madeUpH: null }];
     expect(schemeSubjectResult(nctb, 1200, { final }).obtainedH).toBe(98_765);
   });
