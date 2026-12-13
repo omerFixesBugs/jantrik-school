@@ -14,6 +14,7 @@ import {
   Res,
 } from '@nestjs/common';
 import {
+  assignSubstituteSchema,
   childRoutineQuerySchema,
   classRoomSchema,
   createRoutineVersionSchema,
@@ -23,6 +24,7 @@ import {
   routineVersionsQuerySchema,
   routineWeekQuerySchema,
   routineWeekSaveSchema,
+  substitutesQuerySchema,
   updateClassRoomSchema,
   updateRoutineVersionSchema,
   type ClassRoomView,
@@ -32,13 +34,16 @@ import {
   type RoutineVersionView,
   type RoutineVersionsResponse,
   type RoutineWeek,
+  type SubstitutesDay,
 } from '@jantrik/shared';
 import type { Response } from 'express';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { RoutineEditorService } from './routine-editor.service.js';
+import { StaffLeaveModule } from '../staff-leave/staff-leave.module.js';
 import { RoutineSetupService } from './routine-setup.service.js';
+import { RoutineSubstitutesService } from './routine-substitutes.service.js';
 import { RoutineWeeksService } from './routine-weeks.service.js';
 
 export class RoutineVersionsQueryDto extends zodDto(routineVersionsQuerySchema) {}
@@ -52,6 +57,8 @@ export class RoutineWeekSaveDto extends zodDto(routineWeekSaveSchema) {}
 export class RoutineWeekQueryDto extends zodDto(routineWeekQuerySchema) {}
 export class RoutineCsvQueryDto extends zodDto(routineCsvQuerySchema) {}
 export class ChildRoutineQueryDto extends zodDto(childRoutineQuerySchema) {}
+export class SubstitutesQueryDto extends zodDto(substitutesQuerySchema) {}
+export class AssignSubstituteDto extends zodDto(assignSubstituteSchema) {}
 
 const Id = (name = 'id') => Param(name, ParseUUIDPipe);
 
@@ -66,7 +73,29 @@ export class RoutineController {
     private readonly setup: RoutineSetupService,
     private readonly editor: RoutineEditorService,
     private readonly weeks: RoutineWeeksService,
+    private readonly substitutes: RoutineSubstitutesService,
   ) {}
+
+  // ─────────────────────────── Substitutes (workload item 8) ───────────────────────────
+
+  @Get('substitutes')
+  @Roles('OWNER', 'ADMIN')
+  substitutesDay(@Query() query: SubstitutesQueryDto): Promise<SubstitutesDay> {
+    return this.substitutes.day(query.date);
+  }
+
+  @Put('substitutes')
+  @Roles('OWNER', 'ADMIN')
+  assignSubstitute(@Body() body: AssignSubstituteDto): Promise<SubstitutesDay> {
+    return this.substitutes.assign(body);
+  }
+
+  @Delete('substitutes/:id')
+  @HttpCode(204)
+  @Roles('OWNER', 'ADMIN')
+  async removeSubstitute(@Id() id: string): Promise<void> {
+    await this.substitutes.remove(id);
+  }
 
   // ─────────────────────────── Versions and the bell ───────────────────────────
 
@@ -221,9 +250,15 @@ export class ChildRoutineController {
 }
 
 @Module({
-  // AttendanceSettingsService: today, the weekly off days and holidays.
-  imports: [AttendanceModule],
+  // AttendanceSettingsService: today, the weekly off days and holidays. StaffLeaveModule: who is
+  // on leave on a date (StaffLeaveCalendar, SL-12), for the substitutes (workload item 8).
+  imports: [AttendanceModule, StaffLeaveModule],
   controllers: [RoutineController, ChildRoutineController],
-  providers: [RoutineSetupService, RoutineEditorService, RoutineWeeksService],
+  providers: [
+    RoutineSetupService,
+    RoutineEditorService,
+    RoutineWeeksService,
+    RoutineSubstitutesService,
+  ],
 })
 export class RoutineModule {}

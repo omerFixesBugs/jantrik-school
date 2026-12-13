@@ -28,6 +28,7 @@ import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 import { sectionPeriods } from './routine-editor.service.js';
+import { RoutineSubstitutesService } from './routine-substitutes.service.js';
 import {
   OFFICE_ROLES,
   bySection,
@@ -138,6 +139,7 @@ export class RoutineWeeksService {
     private readonly context: RequestContext,
     private readonly access: TenantAccessService,
     private readonly settings: AttendanceSettingsService,
+    private readonly substitutes: RoutineSubstitutesService,
   ) {}
 
   private async caller(): Promise<Caller> {
@@ -435,6 +437,10 @@ export class RoutineWeeksService {
       sections: await this.sections(kind, picked.yearId, cells, scope.me),
       cells,
       print: await routinePrintHeader(tx, kind === 'section' ? (scope.section?.id ?? null) : null),
+      cover:
+        (kind === 'my' || kind === 'teacher') && scope.teacher
+          ? await this.substitutes.cover(scope.teacher.id, today)
+          : [],
     };
   }
 

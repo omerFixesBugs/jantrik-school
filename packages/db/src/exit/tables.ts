@@ -437,6 +437,7 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   routine_versions: institute,
   routine_periods: institute,
   routine_entries: institute,
+  routine_substitutions: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,
