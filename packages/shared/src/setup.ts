@@ -308,7 +308,7 @@ export interface SetupSection {
   isActive: boolean;
   /**
    * routine: the class routine's cells of the section (every version); diary: its class diary
-   * entries (withdrawn ones too).
+   * entries (withdrawn ones too); assessments: its class tests, homework… (flexible assessment).
    */
   usage: {
     enrolments: number;
@@ -317,6 +317,7 @@ export interface SetupSection {
     subjectTeachers: number;
     routine: number;
     diary: number;
+    assessments: number;
   };
 }
 
@@ -334,7 +335,8 @@ export interface SetupSubject {
   isActive: boolean;
   /**
    * subjectTeachers / choices: exams (who enters marks, students' elective choices); routine: the
-   * class routine's cells (every version); diary: the class diary's entries (withdrawn ones too).
+   * class routine's cells (every version); diary: the class diary's entries (withdrawn ones too);
+   * assessments: its class tests, homework… (flexible assessment).
    */
   usage: {
     attendance: number;
@@ -342,6 +344,7 @@ export interface SetupSubject {
     choices: number;
     routine: number;
     diary: number;
+    assessments: number;
   };
 }
 

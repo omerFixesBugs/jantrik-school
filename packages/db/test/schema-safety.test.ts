@@ -148,6 +148,11 @@ describe('schema safety net', () => {
         'staff_leave_applications',
         // Build program item 10b (docs/plans/homework-diary-hw1.md).
         'diary_entries',
+        // Flexible assessment FA1b and FA2a (docs/plans/flexible-assessment.md).
+        'assessment_schemes',
+        'assessment_scheme_assignments',
+        'assessments',
+        'assessment_marks',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

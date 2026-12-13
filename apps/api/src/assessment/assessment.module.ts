@@ -1,0 +1,138 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Module,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
+import {
+  assessmentAssignmentsQuerySchema,
+  assessmentGridQuerySchema,
+  createAssessmentSchema,
+  createAssessmentSchemeSchema,
+  putAssessmentAssignmentSchema,
+  saveAssessmentMarksSchema,
+  updateAssessmentSchema,
+  updateAssessmentSchemeSchema,
+  type AssessmentAssignmentsResponse,
+  type AssessmentGridView,
+  type AssessmentInstanceView,
+  type AssessmentSchemeView,
+  type AssessmentSchemesResponse,
+  type SaveAssessmentMarksResult,
+} from '@jantrik/shared';
+import { RequireModule, Roles } from '../common/decorators.js';
+import { zodDto } from '../common/zod.js';
+import { AssessmentEntryService } from './assessment-entry.service.js';
+import { AssessmentSchemesService } from './assessment-schemes.service.js';
+
+export class CreateAssessmentSchemeDto extends zodDto(createAssessmentSchemeSchema) {}
+export class UpdateAssessmentSchemeDto extends zodDto(updateAssessmentSchemeSchema) {}
+export class AssessmentAssignmentsQueryDto extends zodDto(assessmentAssignmentsQuerySchema) {}
+export class PutAssessmentAssignmentDto extends zodDto(putAssessmentAssignmentSchema) {}
+export class AssessmentGridQueryDto extends zodDto(assessmentGridQuerySchema) {}
+export class CreateAssessmentDto extends zodDto(createAssessmentSchema) {}
+export class UpdateAssessmentDto extends zodDto(updateAssessmentSchema) {}
+export class SaveAssessmentMarksDto extends zodDto(saveAssessmentMarksSchema) {}
+
+const Id = () => Param('id', ParseUUIDPipe);
+
+/** Flexible assessment FA1: the schemes and their assignments (docs/plans/flexible-assessment.md). */
+@Controller('assessment')
+@RequireModule('EXAMS')
+@Roles('OWNER', 'ADMIN')
+export class AssessmentSchemesController {
+  constructor(private readonly schemes: AssessmentSchemesService) {}
+
+  @Get('schemes')
+  list(): Promise<AssessmentSchemesResponse> {
+    return this.schemes.list();
+  }
+
+  @Get('schemes/:id')
+  one(@Id() id: string): Promise<AssessmentSchemeView> {
+    return this.schemes.one(id);
+  }
+
+  @Post('schemes')
+  create(@Body() dto: CreateAssessmentSchemeDto): Promise<AssessmentSchemeView> {
+    return this.schemes.create(dto);
+  }
+
+  @Patch('schemes/:id')
+  update(@Id() id: string, @Body() dto: UpdateAssessmentSchemeDto): Promise<AssessmentSchemeView> {
+    return this.schemes.update(id, dto);
+  }
+
+  @Delete('schemes/:id')
+  @HttpCode(204)
+  remove(@Id() id: string): Promise<void> {
+    return this.schemes.remove(id);
+  }
+
+  @Get('assignments')
+  assignments(
+    @Query() query: AssessmentAssignmentsQueryDto,
+  ): Promise<AssessmentAssignmentsResponse> {
+    return this.schemes.assignments(query.academicYearId);
+  }
+
+  @Put('assignments')
+  putAssignment(@Body() dto: PutAssessmentAssignmentDto): Promise<AssessmentAssignmentsResponse> {
+    return this.schemes.putAssignment(dto);
+  }
+}
+
+/**
+ * Flexible assessment FA2: the small assessments and their marks. Teachers too: the service lets
+ * a teacher reach only a subject they teach in that section.
+ */
+@Controller('assessment')
+@RequireModule('EXAMS')
+@Roles('OWNER', 'ADMIN', 'TEACHER')
+export class AssessmentEntryController {
+  constructor(private readonly entry: AssessmentEntryService) {}
+
+  @Get('grid')
+  grid(@Query() query: AssessmentGridQueryDto): Promise<AssessmentGridView> {
+    return this.entry.grid(query.sectionId, query.subjectId);
+  }
+
+  @Post('instances')
+  create(@Body() dto: CreateAssessmentDto): Promise<AssessmentInstanceView> {
+    return this.entry.create(dto);
+  }
+
+  @Patch('instances/:id')
+  update(@Id() id: string, @Body() dto: UpdateAssessmentDto): Promise<AssessmentInstanceView> {
+    return this.entry.update(id, dto);
+  }
+
+  @Delete('instances/:id')
+  @HttpCode(204)
+  remove(@Id() id: string): Promise<void> {
+    return this.entry.remove(id);
+  }
+
+  @Put('instances/:id/marks')
+  saveMarks(
+    @Id() id: string,
+    @Body() dto: SaveAssessmentMarksDto,
+  ): Promise<SaveAssessmentMarksResult> {
+    return this.entry.saveMarks(id, dto);
+  }
+}
+
+@Module({
+  controllers: [AssessmentSchemesController, AssessmentEntryController],
+  providers: [AssessmentSchemesService, AssessmentEntryService],
+  exports: [AssessmentSchemesService],
+})
+export class AssessmentModule {}

@@ -291,6 +291,86 @@ A manual action after publishing, never automatic.
   Bangla name with the marks and % (without the "প্রাপ্ত নম্বর" label, so the longest name,
   জায়্যিদ জিদ্দান, stays within two SMS parts), and the class place.
 
+## Assessment schemes (flexible assessment, FA1 of [the plan](plans/flexible-assessment.md))
+
+A scheme makes a subject's final mark from small assessments (class tests, homework, classwork…)
+and the term exams, by weights. **FA1 stores schemes and who uses them; no result uses one yet**
+(publishing with a scheme is FA3). Until then, and for every class without a scheme, the result is
+exactly today's.
+
+- **The calculation** (`packages/shared/src/assessment.ts`, pure): 1–4 terms whose weights add up
+  to 100; per term, components with full marks, instances planned, an aggregation (average, best N,
+  sum, latest), a weight out of the term's total and an absent rule (0, left out, or left out until
+  a make-up). Aggregates are cut once; the final mark is the exact weighted sum, cut once (FA-7), so
+  p% everywhere is exactly p% of the subject's full marks. The report card's lines are spread so
+  they add up to the final mark.
+- **Golden results:** `packages/shared/src/__golden__/` holds today's results for five fixed classes
+  (GPA, a GPA variant, a custom merit order, division, marks). Any change to result calculation
+  shows there as a diff; never regenerate them to pass a test without the owner's decision.
+- **Presets** (to verify against real samples): NCTB standard (the exam at 100: today's result),
+  class tests 20 + exam 80 (one term, or half-yearly 40 + annual 60), continuous 30 + exam 70,
+  Befaq, coaching weekly tests (best 8 of 10). An institute copies one and may edit its copy.
+- **The API** (OWNER/ADMIN, module EXAMS; every write audited as `assessment_scheme` or
+  `assessment_scheme_assignment`, kept 7 years with marks):
+  - `GET/POST /assessment/schemes` (a preset by `presetKey`, or names and content; content the
+    calculation cannot use is refused with its reason, e.g. `TERM_WEIGHTS`);
+  - `PATCH /assessment/schemes/:id` names the `version` it edits (409 `STALE` otherwise); a save
+    that changes something raises it, one that changes nothing keeps it. `retired: true` keeps the
+    scheme where it is used and offers it to no new class. A class assigned at the same moment as
+    the retiring keeps it (the two writes touch different rows): retiring stops new choices, it
+    does not undo one being made;
+  - `DELETE /assessment/schemes/:id` only when no class uses it (409 `IN_USE`); a second delete
+    or an edit in between gets 409 `STALE`;
+  - `GET /assessment/assignments?academicYearId=`, `PUT /assessment/assignments` (a class level's
+    default with `subjectId: null`, or one of its subjects', which wins; `schemeId: null` removes).
+    A scheme goes only to an active class level or subject; removing one works after it is
+    deactivated. Names refuse control and bidi characters. Deleting an unused year, class level or subject takes its
+    assignments with it (no audit row of their own; setup deletes only what nothing uses).
+- **The screen** (Exams → Setup → Assessment, `components/exams/assessment-tab.tsx`): copy a
+  preset (the editor opens on the copy), edit names, terms and parts (the save waits while
+  `assessmentSchemeProblems` finds anything, listed in words), retire, restore or delete an unused
+  one; then per year each active class's default and, folded under it, its subjects' own. An exam
+  part shows no full marks or instances (its subject total counts once). Playwright:
+  `e2e/assessment.spec.ts`.
+
+### Entering the small assessments (FA2)
+
+- **Tables:** `assessments` (one column: a section's subject, the scheme in use when it was made,
+  the term's and part's keys, title, date, full marks 1–1000, a version and the last submission
+  id) and `assessment_marks` (hundredths, absent, a make-up mark only for an absence). RLS as every
+  tenant table; marks are never deleted (no DELETE grant; only score, absent and make-up change),
+  and a column is deleted only while it has no mark rows.
+- **Who:** OWNER and ADMIN anywhere; a teacher only for a subject they teach in that section
+  (`section_subject_teachers`, 403 `NOT_ASSIGNED`).
+- **The API** (module EXAMS):
+  - `GET /assessment/grid?sectionId=&subjectId=`: the scheme in use (the subject's own this year,
+    else the class's), the columns, the section's students who take the subject (group and
+    elective choices, as an exam sheet), and the entered marks.
+  - `POST /assessment/instances`: only for a part entered by hand (422 `NOT_ENTERED` for an exam,
+    the lesson evaluation or Hifz), dated within the year (422 `OUTSIDE_YEAR`), with a scheme in
+    use (409 `NO_SCHEME`).
+  - `PATCH /assessment/instances/:id` (title, date, full marks; never below a mark given) and
+    `DELETE` (409 `HAS_MARKS` once a mark was saved).
+  - `PUT /assessment/instances/:id/marks`: the whole column, as an exam sheet: every student once
+    (409 `ROSTER_CHANGED`), typed values (Bangla digits, `a`/`অ` absent, blank), `baseVersion`
+    (409 `VERSION_CONFLICT` with the column as it is) and `submissionId` (a retry is answered with
+    the saved state). A make-up mark only with an absence under the `MAKE_UP` rule
+    (422 `NOT_MAKE_UP`). Audited as `assessment`, each changed mark old → new.
+- **A scheme keeps what its assessments use:** an edit cannot drop or re-kind a part they use
+  (409 `KEYS_IN_USE`); a class's or subject's assignment cannot move a subject off the scheme its
+  columns were made under (409 `ASSESSMENTS_EXIST`; FA3 adds a recalculation preview); a scheme
+  with columns is never deleted (409 `IN_USE`), only retired; a part keeps its `MAKE_UP` rule
+  while make-up marks are stored. Setup counts columns as use of a section or subject.
+- **Lock order** (as exam sheets): a scheme edit takes the scheme FOR NO KEY UPDATE, a delete FOR
+  UPDATE; a new
+  column takes its class FOR SHARE, then the scheme FOR SHARE, and checks the part in the spec read
+  under them; an assignment change takes the class FOR NO KEY UPDATE; a marks save takes the column
+  FOR UPDATE and the scheme FOR SHARE.
+- **Leavers:** a student who left during the year stays on the grid with their marks (`leftOn`), as
+  attendance keeps leavers for the days before they left. A column held after their last day takes
+  no new mark for them (422 `LEFT_BEFORE`; one saved before the leaving was recorded stays and can
+  be cleared), and a column's date never moves past the last day of a student with a mark there.
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,

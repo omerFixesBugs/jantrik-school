@@ -107,6 +107,10 @@ export const AUDIT_ENTITIES = {
   tenant_module: 'MONEY_MARKS',
   tenant_subscription: 'MONEY_MARKS',
   // ── Marks and results: the marks, what turns them into results, publishing them ──
+  /** Flexible assessment: the schemes, who uses which (FA1); an assessment and its marks (FA2). */
+  assessment_scheme: 'MONEY_MARKS',
+  assessment_scheme_assignment: 'MONEY_MARKS',
+  assessment: 'MONEY_MARKS',
   exam_classes: 'MONEY_MARKS',
   exam_mark_sheet: 'MONEY_MARKS',
   exam_remarks: 'MONEY_MARKS',

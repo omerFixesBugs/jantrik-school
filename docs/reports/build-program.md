@@ -433,6 +433,16 @@ for the owner), then the workload items.
   presets and the pure calculation (the final mark cut once from the exact weighted sum; two
   review rounds), plus golden files pinning today's GPA, division and marks results
   (`packages/shared/src/__golden__/`).
+- **Flexible assessment FA1b, schemes stored:** the scheme and assignment tables (RLS, exit
+  classification), the API with versions, retiring and audit ([exams.md](../exams.md)); no result
+  uses a scheme yet.
+- **Flexible assessment FA1c, the setup screen:** Exams → Setup → Assessment: copy a preset, edit
+  terms and parts with the reasons a save waits, retire or delete, and each class's or subject's
+  scheme per year (bn and en, checked at 390 px).
+- **Flexible assessment FA2a, assessments and marks stored:** the `assessments` and
+  `assessment_marks` tables (RLS, marks never deleted), the grid, columns and whole-column saves
+  (version, submission id, audit) for the subject's teachers, and the scheme guards that keep what
+  assessments use; two review rounds.
 - **Flexible assessment FA3 detail plan:** which exam feeds a term (a term key on the exam's
   class), the result so far for an earlier term, the new blockers, the snapshot's breakdown and the
   locks that keep published results unchanged (`docs/plans/fa3-publish-with-scheme.md`).
