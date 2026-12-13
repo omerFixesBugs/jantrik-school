@@ -447,5 +447,5 @@ for the owner), then the workload items.
   class), the result so far for an earlier term, the new blockers, the snapshot's breakdown and the
   locks that keep published results unchanged (`docs/plans/fa3-publish-with-scheme.md`).
 - **Flexible assessment FA3b detail plan:** teacher overrides (the numbers only, approved by
-  OWNER/ADMIN, a publish blocker while proposed or out of date) and the recalculation preview; the
-  office's scheme screens (FA1c) first (`docs/plans/fa3b-overrides-preview.md`).
+  OWNER/ADMIN, a publish blocker while proposed or out of date) and the recalculation preview
+  (`docs/plans/fa3b-overrides-preview.md`).

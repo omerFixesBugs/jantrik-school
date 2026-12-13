@@ -35,13 +35,10 @@ each with two review rounds.
   records it, and the scheme its columns are under, so they lock as before. Lock order unchanged:
   an override change holds the class level FOR NO KEY UPDATE, as an assignment change does, so it
   waits for a publish and the reverse.
-- **The office's scheme screens come first (FA1c):** FA1's setup screens (the schemes, one from a
-  preset, its editor, the assignments) were not built with FA1b; today schemes exist through the
-  API only. FA1c builds them, and the override screens reuse its editor for the numbers.
 - **Screens:** the teacher, on the class tests page of their section and subject: "This section's
-  scheme", the numbers editable, then "Propose". The office: Exams › Assessment schemes ›
-  Overrides, each with the section, subject, teacher, status and the numbers that differ from the
-  scheme, then Approve or Reject.
+  scheme", its numbers editable as in the office's scheme editor (FA1c's assessment tab), then
+  "Propose". The office, in that tab: the overrides, each with the section, subject, teacher,
+  status and the numbers that differ from the scheme, then Approve or Reject.
 
 ## The recalculation preview (FA3b-2)
 
