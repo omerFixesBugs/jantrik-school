@@ -69,6 +69,8 @@ export function useExamError() {
         DUPLICATE: t('duplicate'),
         REFERENCE_CONFLICT: t('inUse'),
         IN_USE: t('inUse'),
+        STALE: t('stale'),
+        RETIRED: t('retired'),
         NO_CHANGE: t('noChange'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
