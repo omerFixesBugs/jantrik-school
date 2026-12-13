@@ -2,13 +2,14 @@
  * Flexible assessment (docs/plans/flexible-assessment.md, FA1): a subject's final mark made from
  * small assessments (class tests, homework…) and the term exams, by an institute's scheme.
  *
- * Pure functions in hundredths of a mark. Every step is cut, never rounded (MP-32, FA-7):
- * - a component's aggregate is cut once (the average, or an instance moved to a common full mark);
- * - its contribution to the final mark is cut once, straight into the subject's own full marks;
- * - a term's mark and the final mark are exact sums of those contributions, so the report card's
- *   lines always add up.
- * A scheme of one exam at 100 (the NCTB standard preset) therefore gives exactly the exam's own
- * marks, for any full marks (75, 50…): the result an institute without a scheme gets today.
+ * Pure functions in hundredths of a mark, cut, never rounded (MP-32, FA-7):
+ * - a component's aggregate is cut once (an average, a sum moved to a common full mark);
+ * - the final mark is the exact weighted sum of the aggregates, cut once: p% in every part gives
+ *   exactly p% of the subject's full marks;
+ * - the report card's lines (terms, then components) are the exact values spread by the largest
+ *   remainder, so they add up to the final mark.
+ * A scheme of one exam at 100 (the NCTB standard preset) gives exactly the exam's own marks, for
+ * any full marks (75, 50…): the result an institute without a scheme gets today.
  */
 
 export const ASSESSMENT_KINDS = [
@@ -64,7 +65,10 @@ export function defaultAbsentRule(kind: AssessmentKind): AbsentRule {
 export const ASSESSMENT_LIMITS = {
   terms: 4,
   componentsPerTerm: 12,
+  /** A component's full marks, as set in a scheme. */
   fullMarks: 1000,
+  /** An instance's or a subject's full marks: an exam subject may total up to 12 parts × 1000. */
+  subjectFullMarks: 12_000,
   instances: 100,
   weight: 1000,
 } as const;
@@ -185,6 +189,20 @@ export function assessmentSchemeProblems(spec: AssessmentSchemeSpec): Assessment
   return problems;
 }
 
+/** An exact non-negative fraction. */
+interface Exact {
+  n: bigint;
+  d: bigint;
+}
+
+const gcd = (a: bigint, b: bigint): bigint => (b === 0n ? a : gcd(b, a % b));
+const exact = (n: bigint, d: bigint): Exact => {
+  const g = gcd(n, d) || 1n;
+  return { n: n / g, d: d / g };
+};
+const plus = (a: Exact, b: Exact): Exact => exact(a.n * b.d + b.n * a.d, a.d * b.d);
+const ZERO_EXACT: Exact = { n: 0n, d: 1n };
+
 // ── One component's aggregate ──
 
 /** One instance's entry for one student (an exam: its subject total). */
@@ -223,8 +241,8 @@ const markOk = (h: number | null, fullMarks: number) =>
  * blank and absent ones too). Instances that share one full mark keep it ("17 of 20"); with mixed
  * full marks each mark is first moved to the component's full marks (cut). BEST_N with fewer
  * counted than N averages those counted (FA-4). LATEST takes the highest order (a tie: the higher
- * mark). SUM adds the marks as entered, out of the full marks × the instances planned, capped
- * there. Marks outside 0 to the full marks are refused (RangeError): the API checks them first.
+ * mark). SUM adds the marks (each moved to the common full mark, the sum cut once), out of that
+ * full mark × the instances planned, capped there. Marks outside 0 to the full marks are refused (RangeError): the API checks them first.
  */
 export function aggregateComponent(
   spec: AssessmentComponentSpec,
@@ -232,7 +250,7 @@ export function aggregateComponent(
 ): ComponentAggregate {
   for (const i of instances) {
     if (
-      !wholeIn(i.fullMarks, 1, ASSESSMENT_LIMITS.fullMarks) ||
+      !wholeIn(i.fullMarks, 1, ASSESSMENT_LIMITS.subjectFullMarks) ||
       !markOk(i.scoreH, i.fullMarks) ||
       !markOk(i.madeUpH, i.fullMarks)
     ) {
@@ -281,12 +299,15 @@ export function aggregateComponent(
         aggregateH = average(best.slice(0, Math.max(1, spec.bestN ?? 1)));
         break;
       }
-      case 'SUM':
-        aggregateH = Math.min(
-          counted.reduce((a, c) => a + c.markH, 0),
-          outOf * 100,
+      case 'SUM': {
+        // Σ markH × base / fullMarks, exact, then cut once.
+        const sum = counted.reduce(
+          (a, c) => plus(a, exact(BigInt(c.markH) * BigInt(base), BigInt(c.fullMarks))),
+          ZERO_EXACT,
         );
+        aggregateH = Math.min(Number(sum.n / sum.d), outOf * 100);
         break;
+      }
       case 'LATEST':
         aggregateH = norm.reduce((a, n) =>
           n.order > a.order || (n.order === a.order && n.h > a.h) ? n : a,
@@ -330,25 +351,12 @@ export interface SchemeSubjectResult {
   noneCounted: string[];
 }
 
-/** An exact non-negative fraction. */
-interface Exact {
-  n: bigint;
-  d: bigint;
-}
-
-const gcd = (a: bigint, b: bigint): bigint => (b === 0n ? a : gcd(b, a % b));
-const exact = (n: bigint, d: bigint): Exact => {
-  const g = gcd(n, d) || 1n;
-  return { n: n / g, d: d / g };
-};
-const plus = (a: Exact, b: Exact): Exact => exact(a.n * b.d + b.n * a.d, a.d * b.d);
-const ZERO_EXACT: Exact = { n: 0n, d: 1n };
-
 /**
  * Whole hundredths for `parts` that add up to `total`: each part cut, then the hundredths left
- * over go one each to the parts with the largest remainders (the earlier first on a tie).
+ * over go one each to the parts with the largest remainders (the earlier first on a tie). With
+ * `caps`, parts that would pass their cap come last, so a line rarely reads above its share.
  */
-function spread(parts: readonly Exact[], total: bigint): number[] {
+function spread(parts: readonly Exact[], total: bigint, caps?: readonly number[]): number[] {
   const lines = parts.map((p) => p.n / p.d);
   const left = Number(total - lines.reduce((a, b) => a + b, 0n));
   if (left < 0 || left > parts.length) throw new RangeError('The lines cannot add up');
@@ -357,6 +365,11 @@ function spread(parts: readonly Exact[], total: bigint): number[] {
     .sort((a, b) => {
       const ra = parts[a]!.n % parts[a]!.d;
       const rb = parts[b]!.n % parts[b]!.d;
+      if (caps) {
+        const overA = Number(lines[a]!) + 1 > caps[a]!;
+        const overB = Number(lines[b]!) + 1 > caps[b]!;
+        if (overA !== overB) return overA ? 1 : -1;
+      }
       const cmp = rb * parts[a]!.d - ra * parts[b]!.d;
       return cmp > 0n ? 1 : cmp < 0n ? -1 : a - b;
     });
@@ -379,7 +392,7 @@ export function schemeSubjectResult(
   subjectFullMarks: number,
   scores: Readonly<Record<string, readonly AssessmentInstanceScore[] | undefined>>,
 ): SchemeSubjectResult {
-  if (!wholeIn(subjectFullMarks, 1, ASSESSMENT_LIMITS.fullMarks)) {
+  if (!wholeIn(subjectFullMarks, 1, ASSESSMENT_LIMITS.subjectFullMarks)) {
     throw new RangeError('A subject needs whole full marks for a scheme');
   }
   const full = BigInt(subjectFullMarks) * 100n;
@@ -419,13 +432,14 @@ export function schemeSubjectResult(
     obtainedH: Number(obtainedH),
     fullMarks: subjectFullMarks,
     terms: terms.map((t, i): TermOutcome => {
-      const lines = spread(
-        t.components.map((c) => c.value),
-        BigInt(termLines[i]!),
-      );
       const shares = spread(
         t.components.map((c) => c.share),
         t.shareH,
+      );
+      const lines = spread(
+        t.components.map((c) => c.value),
+        BigInt(termLines[i]!),
+        shares,
       );
       return {
         key: t.key,

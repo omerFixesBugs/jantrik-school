@@ -137,6 +137,7 @@ function makeClass(
   size: number,
   subjects: ClassSubjectInput[],
   rest: Omit<ClassResultsInput, 'subjects' | 'candidates' | 'marks'>,
+  extra: { nullRollEvery?: number; absentIn?: { studentId: string; subjectId: string } } = {},
 ): ClassResultsInput {
   const next = random(seed);
   const candidates: ClassResultsInput['candidates'] = [];
@@ -144,7 +145,7 @@ function makeClass(
   for (let n = 1; n <= size; n++) {
     const studentId = `s${String(n).padStart(2, '0')}`;
     const section = n % 2 === 0 ? 'B' : 'A';
-    const roll = Math.ceil(n / 2);
+    const roll: number | null = Math.ceil(n / 2);
     // Electives: higher math as the 4th subject and biology compulsory, or the other way round,
     // or (every fifth student) biology alone.
     const hmFourth = next() < 0.5;
@@ -180,18 +181,33 @@ function makeClass(
       marks.set(`${s.examSubjectId}:${studentId}`, entries);
     }
   }
-  // Merit ties (review round 1 of #112): an exact copy of s03 in a third section with the same
-  // roll (equal on every key: one shared place in the class), and a copy of s05 in its own
-  // section under another roll (equal but for the roll).
-  for (const [from, copy] of [
-    ['s03', { sectionId: 'C' }],
-    ['s05', { roll: 98 }],
+  if (extra.nullRollEvery) {
+    for (const [i, c] of candidates.entries()) {
+      if ((i + 1) % extra.nullRollEvery === 0) c.roll = null;
+    }
+  }
+  if (extra.absentIn) {
+    const { studentId, subjectId } = extra.absentIn;
+    const s = subjects.find((x) => x.subjectId === subjectId)!;
+    marks.set(
+      `${s.examSubjectId}:${studentId}`,
+      Object.fromEntries(s.components.map((c) => [c.key, { scoreH: null, absent: true }])),
+    );
+  }
+  // Merit ties (reviews of #112): copies of the first two students who passed. The first copy
+  // goes to a third section under the same roll (equal on every key: one shared place in the
+  // class); the second stays in its section under another roll (equal but for the roll).
+  const base = computeClassResults({ ...rest, subjects, candidates, marks });
+  const passed = base.students.filter((x) => x.result.complete && x.result.passed);
+  for (const [original, copy] of [
+    [passed[0]!, { sectionId: 'C' }],
+    [passed[1]!, { roll: 98 }],
   ] as const) {
-    const original = candidates.find((c) => c.studentId === from)!;
+    const from = original.studentId;
     const studentId = `copy-of-${from}`;
-    candidates.push({ ...original, ...copy, studentId });
-    for (const s of subjects) {
-      marks.set(`${s.examSubjectId}:${studentId}`, marks.get(`${s.examSubjectId}:${from}`)!);
+    candidates.push({ ...candidates.find((c) => c.studentId === from)!, ...copy, studentId });
+    for (const x of subjects) {
+      marks.set(`${x.examSubjectId}:${studentId}`, marks.get(`${x.examSubjectId}:${from}`)!);
     }
   }
   return { ...rest, subjects, candidates, marks };
@@ -261,6 +277,36 @@ describe('golden results: today’s calculation, unchanged', () => {
       failedRanking: 'AFTER_PASSED',
     });
     await expect(golden(input)).toMatchFileSnapshot('./__golden__/results-division.txt');
+  });
+
+  it('GPA with a custom merit order, rolls missing and a subject wholly absent', async () => {
+    const input = makeClass(
+      2027,
+      40,
+      NCTB_SUBJECTS,
+      {
+        mode: 'GPA',
+        bands: GPA5,
+        roundingMode: 'NONE',
+        rules: {
+          gpaMax: 5,
+          optionalBonusAbove: 2,
+          gpaDecimals: 2,
+          gpaRounding: 'TRUNCATE',
+          compulsoryFailZero: true,
+        },
+        meritOrder: [
+          'PERCENT',
+          'FEWER_FAILED_SUBJECTS',
+          'GPA_WITHOUT_OPTIONAL',
+          'SUBJECT:math',
+          'ROLL',
+        ],
+        failedRanking: 'AFTER_PASSED',
+      },
+      { nullRollEvery: 6, absentIn: { studentId: 's07', subjectId: 'english' } },
+    );
+    await expect(golden(input)).toMatchFileSnapshot('./__golden__/results-gpa-custom-order.txt');
   });
 
   it('marks mode (coaching): totals and percentages, pass marks without letters', async () => {
