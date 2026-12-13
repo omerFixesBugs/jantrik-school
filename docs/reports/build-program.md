@@ -421,6 +421,14 @@ for the owner), then the workload items.
 - **Workload item 5, notice and SMS templates:** a holiday, an exam's start, the month's fees and a
   guardians' meeting fill a new notice or SMS, still editable; the SMS keeps the preview, cost and
   cap ([notices.md](../notices.md)).
+- **Workload item 7, a teacher's day:** today's classes on the dashboard lead to the register and
+  today's diary, with the class now or next marked
+  ([plans/class-routine.md](../plans/class-routine.md) → RT-10).
+- **Workload item 10b, marks from Excel:** a blank sheet per section, read back on the device and
+  checked with the rules of typing before it fills the draft ([exams.md](../exams.md)); the
+  comment bank (10a) waits for the plan in #105.
+- **Workload plans (items 2, 8, 9, 10a):** they add tables (item 2 also money), so they wait for
+  the owner ([plans/workload-items.md](../plans/workload-items.md)); item 6 already exists (PY-19).
 - **Flexible assessment FA1a, the scheme functions:** components, terms, absent rules, the six
   presets and the pure calculation (the final mark cut once from the exact weighted sum; two
   review rounds), plus golden files pinning today's GPA, division and marks results
