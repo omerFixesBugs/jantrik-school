@@ -136,7 +136,7 @@ month's NOT_DONE marks per subject.
 
 ## The evening SMS (diary item 11, DI-3)
 
-**Off by default (HW-13).** OWNER/ADMIN switch it on and pick the time on `/diary`; nothing is
+**Off by default (HW-13).** OWNER/ADMIN switch it on and pick the time on `/diary/overview`; nothing is
 sent yet: the run is DI-3b.
 
 - **The setting** (`diary_settings`, one row per institute, made by the first save): the switch
@@ -211,7 +211,7 @@ sent yet: the run is DI-3b.
   again. Read-only (with a line naming the possible reasons) when the caller may not save it.
 - **The guardian's page** shows each checked homework's mark and note, and "এ মাসে না-করা বাড়ির
   কাজ" per subject on top when there is any.
-- **The evening SMS card** (OWNER/ADMIN, at the end of the overview on `/diary`): the switch, the
+- **The evening SMS card** (OWNER/ADMIN, at the end of the overview, `/diary/overview`): the switch, the
   time, the estimate (phones, working days, SMS and taka at 1 and 2 segments, the evening cap) with
   "fits" or "over the cap", and the confirmation dialog when switching on.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া

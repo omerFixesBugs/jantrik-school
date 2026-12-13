@@ -480,6 +480,6 @@ for the owner), then the workload items.
   day shows "করেছে ২৩/২৫", the guardian sees the mark and the month's not-done line
   ([diary.md](../diary.md) → Checking homework).
 - **Diary item 11, DI-3a, the evening SMS setting:** off by default; OWNER/ADMIN switch it on and
-  pick a time outside quiet hours on `/diary`, after a cost preview (phones × working days × 1 or
+  pick a time outside quiet hours on `/diary/overview`, after a cost preview (phones × working days × 1 or
   2 segments at the platform's rate) that says whether it fits the daily cap less a 10 % reserve;
   nothing is sent until DI-3b ([diary.md](../diary.md) → The evening SMS).
