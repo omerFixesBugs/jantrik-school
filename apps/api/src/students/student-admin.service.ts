@@ -46,6 +46,8 @@ export interface StudentFieldsInput {
   presentAddress?: string | null;
   permanentAddress?: string | null;
   studentCode?: string | null;
+  /** Required when the code changes (SID-2). */
+  codeChangeReason?: string;
 }
 
 export interface GuardianInput {
@@ -130,10 +132,12 @@ export class StudentAdminService {
   ): Promise<StudentProfile> {
     const tx = this.db.tx;
     await this.assertStudentLimit();
-    const { year } = await this.checkEnrolment(input.enrolment, null);
+    const { year, classCode } = await this.checkEnrolment(input.enrolment, null);
     await this.checkUnique(input.birthRegistrationNo ?? null, input.studentCode ?? null, null);
-    const studentCode =
-      input.studentCode ?? (await this.codes.next(year.startDate.getUTCFullYear()));
+    const yearNumber = year.startDate.getUTCFullYear();
+    // A typed or imported code is kept as given; one that fits the pattern moves its counter.
+    if (input.studentCode) await this.codes.noteTaken(input.studentCode, yearNumber);
+    const studentCode = input.studentCode ?? (await this.codes.next(yearNumber, classCode));
     // A child admitted into a year that has not started and is not current yet (in December, for
     // January) owes from that year's start (decision P3-K): recorded now, never derived later.
     // A current year that has not started is an institute's first year (existing students typed
@@ -222,7 +226,7 @@ export class StudentAdminService {
     if (!year) throw new NotFoundException('Academic year not found');
     const classLevel = await tx.classLevel.findUnique({
       where: { id: e.classLevelId },
-      select: { isActive: true },
+      select: { isActive: true, code: true },
     });
     if (!classLevel) throw new NotFoundException('Class level not found');
     if (!classLevel.isActive)
@@ -273,7 +277,7 @@ export class StudentAdminService {
           field: 'studyGroupId',
         });
     }
-    return { year };
+    return { year, classCode: classLevel.code };
   }
 
   private async assertRollFree(sectionId: string, roll: number, exceptEnrolmentId: string | null) {
@@ -302,11 +306,8 @@ export class StudentAdminService {
         field: 'birthRegistrationNo',
       });
     }
-    if (
-      code &&
-      (await tx.student.findFirst({ where: { studentCode: code, ...not }, select: { id: true } }))
-    ) {
-      throw apiError(409, 'DUPLICATE', 'Another student has this student code', {
+    if (code && (await this.codes.isTaken(code, exceptStudentId ?? undefined))) {
+      throw apiError(409, 'DUPLICATE', 'Another student has (or had) this student code', {
         field: 'studentCode',
       });
     }
@@ -441,6 +442,25 @@ export class StudentAdminService {
       });
     }
     await this.checkUnique(input.birthRegistrationNo ?? null, input.studentCode ?? null, id);
+    // SID-2: a new code needs a reason; the old one is retired, never given again.
+    const codeChanged = input.studentCode !== undefined && input.studentCode !== before.studentCode;
+    if (codeChanged) {
+      if (!input.codeChangeReason) {
+        throw apiError(422, 'REASON_REQUIRED', 'Say why the student code changes', {
+          field: 'codeChangeReason',
+        });
+      }
+      await this.db.tx.retiredStudentCode.create({
+        data: {
+          tenantId: this.tenantId,
+          code: before.studentCode,
+          studentId: id,
+          reason: input.codeChangeReason,
+          retiredById: this.context.requirePrincipal().userId,
+        },
+      });
+      await this.codes.noteTaken(input.studentCode!, await this.codes.currentYear());
+    }
     const data = {
       ...pickStudent(input),
       ...(input.dateOfBirth !== undefined
@@ -457,9 +477,10 @@ export class StudentAdminService {
       oldValues: Object.fromEntries(
         changed.map((k) => [k, before[k] ?? null]),
       ) as Prisma.InputJsonValue,
-      newValues: Object.fromEntries(
-        changed.map((k) => [k, after[k] ?? null]),
-      ) as Prisma.InputJsonValue,
+      newValues: {
+        ...Object.fromEntries(changed.map((k) => [k, after[k] ?? null])),
+        ...(codeChanged ? { codeChangeReason: input.codeChangeReason } : {}),
+      } as Prisma.InputJsonValue,
     });
     return after;
   }

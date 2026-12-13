@@ -463,3 +463,6 @@ for the owner), then the workload items.
   their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
   the proposed and out-of-date blockers and the locks; the API and its tests
   ([exams.md](../exams.md)).
+- **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
+  and class, imported codes kept and moving the counter, a changed code retired for good with a
+  reason ([admission.md](../admission.md)).

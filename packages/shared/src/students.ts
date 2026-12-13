@@ -52,7 +52,8 @@ export const studentCodeSchema = z
   .string()
   .trim()
   .transform((c) => toAsciiDigits(c).toUpperCase())
-  .pipe(z.string().regex(/^[A-Z0-9][A-Z0-9/_-]{0,29}$/, 'Letters, digits, - / _ only'));
+  // Imported and typed codes are kept as given, up to 40 (SID).
+  .pipe(z.string().regex(/^[A-Z0-9][A-Z0-9/_-]{0,39}$/, 'Letters, digits, - / _ only'));
 
 /** Roll: 1–9999 (Bangla digits accepted when sent as text). */
 export const rollSchema = z.preprocess(
@@ -169,7 +170,12 @@ export type AdmissionInput = z.input<typeof admissionSchema>;
 /** PATCH /students/:id (OWNER/ADMIN): the student's own fields. "Still has a name" is checked
  * by the API against the stored values (a body may clear one of two names). */
 export const updateStudentSchema = z
-  .object({ ...studentFields, studentCode: studentCodeSchema })
+  .object({
+    ...studentFields,
+    studentCode: studentCodeSchema,
+    /** Required when the code changes (SID-2): the old code is retired, never given again. */
+    codeChangeReason: z.string().trim().min(3).max(300),
+  })
   .partial();
 
 /** POST /students/:id/guardians. */

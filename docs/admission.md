@@ -313,3 +313,19 @@ result on the status page behind their status code (S13). Routes under `/admissi
   `result_absent`) and `result_flag`; `sms_purpose` gains `ADMISSION_RESULT`. `jantrik_admission`
   reads `test_roll` and the published snapshot only (pinned in `schema-safety.test.ts`). The lookup
   was replaced as "Changing these functions later" says (CREATE granted back around `SET ROLE`).
+
+## Student IDs (SID, [flexible assessment plan §6](plans/flexible-assessment.md))
+
+- **The pattern** (Setup › Student ID): `{PREFIX}`, `{YEAR}`, `{YY}`, `{CLASS}` and one `{NNNN}`.
+  `{CLASS}` prints the class level's code short (its words before the last cut to their initial:
+  `CLASS_6` → `C6`, `ALIM_2` → `A2`, `HIFZ` → `HIFZ`), and the number then counts per year and
+  class (SID-1: `student_code_counters.scope`, the class token; `''` without `{CLASS}`, one
+  counter a year as before). `SS-26-C6-014`.
+- **Imported and typed codes** are kept as given (letters, digits, `-` `/` `_`, up to 40). One that
+  fits the pattern moves its counter past its number (`StudentCodesService.noteTaken`), so a later
+  generated code never collides; the 200-skip guard stays as a safety net.
+- **Changing a code** (`PATCH /students/:id`, OWNER/ADMIN as before) needs `codeChangeReason`
+  (422 `REASON_REQUIRED`). The old code goes into `retired_student_codes` (with the student, the
+  reason and who) and is never given again: not typed, not imported, not generated (409
+  `DUPLICATE`; generation skips it). The audit row carries the reason. Rolls stay per enrolment;
+  the ID never changes with promotion.

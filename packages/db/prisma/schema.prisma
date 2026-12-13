@@ -776,6 +776,7 @@ model User {
   assessmentsUpdated          Assessment[]               @relation("AssessmentUpdatedBy")
   assessmentOverridesProposed AssessmentSchemeOverride[] @relation("AssessmentOverrideProposedBy")
   assessmentOverridesDecided  AssessmentSchemeOverride[] @relation("AssessmentOverrideDecidedBy")
+  retiredStudentCodes         RetiredStudentCode[]       @relation("RetiredStudentCodeBy")
   assessmentMarksUpdated      AssessmentMark[]           @relation("AssessmentMarkUpdatedBy")
 
   @@map("users")
@@ -824,6 +825,7 @@ model Tenant {
   studentSettings     StudentSettings?
   appearanceSettings  AppearanceSettings?
   studentCodeCounters StudentCodeCounter[]
+  retiredStudentCodes RetiredStudentCode[]
   sectionTeachers     SectionTeacher[]
   attendanceSessions  AttendanceSession[]
   attendanceRecords   AttendanceRecord[]
@@ -1433,11 +1435,12 @@ model Student {
   createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  user       User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
-  photoFile  StoredFile?       @relation("StudentPhoto", fields: [tenantId, photoFileId, photoFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
-  guardians  StudentGuardian[]
-  enrolments Enrolment[]
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  photoFile    StoredFile?          @relation("StudentPhoto", fields: [tenantId, photoFileId, photoFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  guardians    StudentGuardian[]
+  enrolments   Enrolment[]
+  retiredCodes RetiredStudentCode[]
 
   attendanceRecords       AttendanceRecord[]
   feeConcessions          FeeConcession[]
@@ -1599,11 +1602,13 @@ model StudentSettings {
   @@map("student_settings")
 }
 
-/// Next student_code sequence number per tenant and year (atomic upsert ... RETURNING).
+/// Next student_code sequence number per tenant and year (atomic upsert ... RETURNING), and per
+/// class when the pattern has {CLASS} (SID-1: `scope` is the class token, else '').
 model StudentCodeCounter {
   id        String   @id @default(uuid(7)) @db.Uuid
   tenantId  String   @map("tenant_id") @db.Uuid
   year      Int
+  scope     String   @default("")
   nextValue Int      @map("next_value")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1611,8 +1616,30 @@ model StudentCodeCounter {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@unique([tenantId, id])
-  @@unique([tenantId, year])
+  @@unique([tenantId, year, scope])
   @@map("student_code_counters")
+}
+
+/// A student's code given up when it was changed (SID-2): never given to anyone again (the
+/// service checks new codes against these and the live ones). Written once, never changed.
+model RetiredStudentCode {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  code        String
+  /// Whose code it was.
+  studentId   String   @map("student_id") @db.Uuid
+  reason      String
+  retiredById String?  @map("retired_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student   Student @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  retiredBy User?   @relation("RetiredStudentCodeBy", fields: [retiredById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, studentId])
+  @@map("retired_student_codes")
 }
 
 enum StudentImportStatus {

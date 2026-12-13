@@ -25,6 +25,7 @@ describe('schema safety net', () => {
         'audit_logs',
         'student_settings',
         'student_code_counters',
+        'retired_student_codes',
         'student_imports',
         'staff_profiles',
         'tenant_subscriptions',

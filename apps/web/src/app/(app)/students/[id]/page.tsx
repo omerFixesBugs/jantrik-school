@@ -533,6 +533,9 @@ function EditDialog({ profile, onClose }: { profile: StudentProfile; onClose: ()
   const { client } = useAuth();
   const [value, setValue] = useState(() => studentFromProfile(profile));
   const [code, setCode] = useState(profile.studentCode);
+  // SID-2: a new ID needs a reason; the old one is set aside for good.
+  const [reason, setReason] = useState('');
+  const codeChanged = code.trim().toUpperCase() !== profile.studentCode;
   const [touched, setTouched] = useState(false);
   const problems = useStudentProblems();
   const serverErrors = useServerFieldErrors();
@@ -541,7 +544,11 @@ function EditDialog({ profile, onClose }: { profile: StudentProfile; onClose: ()
     () =>
       client.api<StudentProfile>(`/students/${profile.id}`, {
         method: 'PATCH',
-        json: { ...studentPayload(value), studentCode: code },
+        json: {
+          ...studentPayload(value),
+          studentCode: code,
+          ...(codeChanged ? { codeChangeReason: reason } : {}),
+        },
       }),
     onClose,
   );
@@ -567,9 +574,21 @@ function EditDialog({ profile, onClose }: { profile: StudentProfile; onClose: ()
         onChange={setCode}
         required
         dir="ltr"
-        maxLength={30}
+        maxLength={40}
         error={errors['studentCode']}
       />
+      {codeChanged && (
+        <TextField
+          id="edit-code-reason"
+          label={t('codeChangeReason')}
+          hint={t('codeChangeReasonHint')}
+          value={reason}
+          onChange={setReason}
+          required
+          maxLength={300}
+          error={errors['codeChangeReason']}
+        />
+      )}
       <BoardFields value={value} onChange={setValue} errors={errors} idPrefix="edit" />
     </FormDialog>
   );

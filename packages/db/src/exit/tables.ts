@@ -187,6 +187,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── People ──
   students: institute,
+  // A student's code given up when it was changed (SID-2); never given again.
+  retired_student_codes: institute,
   guardians: institute,
   student_guardians: institute,
   enrolments: institute,
