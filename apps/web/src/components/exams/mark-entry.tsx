@@ -455,8 +455,10 @@ function previewFor(view: MarkSheetView, parsed: (key: string) => ParsedMarks) {
   });
 }
 
-/** Saved or not, in words and an icon (never colour alone). */
-/** Where the typed marks are (also the small assessments' column entry). */
+/**
+ * Saved or not, in words and an icon (never colour alone); also the small assessments' column
+ * entry.
+ */
 export function SyncPill({
   sync,
   onRetry,

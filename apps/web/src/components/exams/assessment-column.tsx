@@ -59,7 +59,10 @@ export function AssessmentColumnEntry({
   }
   const { column, grid } = view;
   const full = formatCount(column.fullMarks, locale);
-  const invalid = controller.invalidCount();
+  const leaver =
+    sync.kind === 'error' && sync.studentId
+      ? draft.roster.find((s) => s.id === sync.studentId)
+      : undefined;
   const error = (p: ParsedMarks) =>
     p.kind === 'invalid' ? tm(`invalid${p.reason}`, { full }) : null;
   const focusNext = (studentId: string) => {
@@ -97,7 +100,11 @@ export function AssessmentColumnEntry({
       )}
       {sync.kind === 'error' && (
         <Alert variant="destructive" data-testid="column-error">
-          <AlertDescription>{describe(new ApiError(409, sync.code, ''))}</AlertDescription>
+          <AlertDescription>
+            {sync.code === 'LEFT_BEFORE' && leaver
+              ? t('leftBefore', { name: displayName(leaver.nameBn, leaver.nameEn, locale) })
+              : describe(new ApiError(sync.status ?? 409, sync.code, ''))}
+          </AlertDescription>
         </Alert>
       )}
       <p className="text-muted-foreground text-sm">
@@ -114,7 +121,7 @@ export function AssessmentColumnEntry({
           const absent = parsed.kind === 'absent';
           // Left before this day: nothing new for them (a mark saved before stays, or is cleared).
           const left = controller.leftBefore(st.id);
-          const locked = left && parsed.kind === 'blank';
+          const locked = left;
           const valueError = error(parsed);
           const madeUpParsed = controller.parsedMadeUp(st.id);
           const madeUpError = error(madeUpParsed);
@@ -167,6 +174,18 @@ export function AssessmentColumnEntry({
                     valueError && 'border-destructive',
                   )}
                 />
+                {locked && parsed.kind !== 'blank' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    aria-label={t('clearLabel', { roll, name })}
+                    onClick={() => controller.clear(st.id)}
+                    data-testid="column-clear"
+                  >
+                    {t('clear')}
+                  </Button>
+                )}
                 {!locked && (
                   <Button
                     type="button"
@@ -182,7 +201,7 @@ export function AssessmentColumnEntry({
                   </Button>
                 )}
               </div>
-              {view.makeUp && absent && (
+              {view.makeUp && absent && !locked && (
                 <label className="flex basis-full items-center justify-end gap-2 text-sm">
                   {t('madeUp')}
                   <input
@@ -226,7 +245,7 @@ export function AssessmentColumnEntry({
         <Button
           size="lg"
           className="ms-auto min-w-0 flex-[0_1_12rem]"
-          disabled={invalid > 0 || sync.kind !== 'local'}
+          disabled={!controller.canSave()}
           onClick={() => controller.flush()}
           data-testid="column-save"
         >

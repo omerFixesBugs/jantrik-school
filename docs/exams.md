@@ -349,14 +349,16 @@ exactly today's.
   attendance keeps leavers for the days before they left. A column held after their last day takes
   no new mark for them (422 `LEFT_BEFORE`; one saved before the leaving was recorded stays and can
   be cleared), and a column's date never moves past the last day of a student with a mark there.
-- **The screens** (FA2b, Exams › Class tests, `/exams/assessments`): the teacher's subjects; a
-  subject's parts entered by hand, each with its columns (new, edit, delete) and every mark in one
-  table; a column's marks a student a line on a phone, as a mark sheet: kept on the phone at every
-  keystroke (`jantrik.assessment:` drafts, counted on the "can't reach the server" screen), saved
-  whole 3 s after typing stops, retried when offline, a conflict settled silently only when the
-  server holds exactly what this phone sent (the column has no "saved by"), else the teacher
-  chooses. Under `MAKE_UP` an absent student gets a make-up field; a student who left before the
-  column's day is shown as left, with nothing to enter.
+- **The screens** (FA2b, Exams › Class tests, `/exams/assessments`): the teacher's subjects (only
+  where the scheme has a part entered by hand); a subject's parts entered by hand, each with its
+  columns (new, edit, delete), and one table of every mark with each student's aggregate of each
+  part so far (by the scheme's rule); a column's marks a student a line on a phone, as a mark
+  sheet: kept on the phone at every keystroke (`jantrik.assessment:` drafts, counted on the "can't
+  reach the server" screen), saved whole 3 s after typing stops, retried when offline (never sent
+  before the grid has loaded), a conflict settled silently only when the server holds exactly what
+  this phone sent and this user saved it last (`updatedById`), else the teacher chooses. Under
+  `MAKE_UP` an absent student gets a make-up field; a student who left before the column's day is
+  shown as left, with only "clear" for a mark kept from before.
 
 ## Tests
 

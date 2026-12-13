@@ -50,6 +50,7 @@ function grid(
     students?: string[];
     rule?: 'EXCLUDED' | 'MAKE_UP';
     leftOn?: Record<string, string>;
+    by?: string;
   } = {},
 ): AssessmentGridView {
   const students = opts.students ?? [S1, S2];
@@ -102,6 +103,7 @@ function grid(
         fullMarks: 20,
         version,
         updatedAt: '2026-06-10T08:00:00.000Z',
+        updatedById: opts.by ?? null,
       },
     ],
     students: students.map((id, i) => ({
@@ -163,6 +165,7 @@ function harness(current: AssessmentGridView) {
     state.current = grid(before.assessments[0]!.version + 1, marks, {
       students: before.students.map((s) => s.studentId),
       rule: before.scheme!.content.terms[0]!.components[0]!.absentRule as 'MAKE_UP',
+      by: ME,
     });
     return Promise.resolve(result(state.current));
   };
@@ -336,5 +339,88 @@ describe('a changed roster', () => {
     const s = h.controller.getSnapshot();
     expect(s.sync).toEqual({ kind: 'roster-changed', added: 1, removed: 1 });
     expect(s.draft?.values).toEqual({ [S1]: '15', [S3]: '11' });
+  });
+});
+
+describe('review of #116', () => {
+  it('a sent draft is never sent again before the grid loads (its make-up mark stays)', async () => {
+    writeColumnDraft(
+      draft({
+        baseVersion: 1,
+        state: 'pending',
+        values: { [S1]: 'a', [S2]: '' },
+        madeUp: { [S1]: '12', [S2]: '' },
+      }),
+    );
+    const h = harness(grid(1, {}, { rule: 'MAKE_UP' }));
+    const online = h.api.getMockImplementation()!;
+    h.api.mockImplementation(async () => {
+      throw new NetworkError();
+    });
+    await h.controller.load();
+    expect(h.controller.getSnapshot().sync.kind).toBe('retrying');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.puts).toHaveLength(0);
+    h.api.mockImplementation(online);
+    h.answers.push(h.accept);
+    await vi.advanceTimersByTimeAsync(4_000);
+    await flushPromises();
+    expect(h.puts).toHaveLength(1);
+    expect(h.puts[0]!.entries[0]).toEqual({ studentId: S1, value: 'a', madeUp: '12' });
+    expect(h.controller.getSnapshot().sync.kind).toBe('saved');
+  });
+
+  it("an earlier send's marks restored by someone else are not taken for ours", async () => {
+    const h = harness(grid(1, {}));
+    await h.controller.load();
+    h.controller.setValue(S1, '5');
+    h.answers.push(async (put) => {
+      await h.accept(put);
+      throw new NetworkError();
+    });
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    h.controller.setValue(S1, '7');
+    // The office put back exactly what the first send carried.
+    h.answers.push(() => Promise.reject(conflict(grid(5, { [S1]: 5 }, { by: 'office' }))));
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    await flushPromises();
+    expect(h.controller.getSnapshot().sync.kind).toBe('conflict');
+    expect(h.puts).toHaveLength(2);
+  });
+
+  it('after a roster change the merged column is saved without typing', async () => {
+    const h = harness(grid(1, {}));
+    await h.controller.load();
+    h.controller.setValue(S1, '15');
+    h.state.current = grid(1, {}, { students: [S1, S3] });
+    h.answers.push(() => Promise.reject(new ApiError(409, 'ROSTER_CHANGED', 'Changed')));
+    h.answers.push(h.accept);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    await flushPromises();
+    expect(h.controller.getSnapshot().sync.kind).toBe('roster-changed');
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    await flushPromises();
+    expect(h.puts.at(-1)!.entries.map((e) => e.studentId)).toEqual([S1, S3]);
+    expect(h.controller.getSnapshot().sync.kind).toBe('saved');
+  });
+
+  it('a student found to have left: the grid is loaded again and the student named', async () => {
+    const h = harness(grid(1, {}));
+    await h.controller.load();
+    h.controller.setValue(S2, '9');
+    h.state.current = grid(1, {}, { leftOn: { [S2]: '2026-06-01' } });
+    h.answers.push(() =>
+      Promise.reject(new ApiError(422, 'LEFT_BEFORE', 'Left', undefined, { studentId: S2 })),
+    );
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    await flushPromises();
+    expect(h.controller.getSnapshot().sync).toMatchObject({
+      kind: 'error',
+      code: 'LEFT_BEFORE',
+      studentId: S2,
+    });
+    expect(h.controller.leftBefore(S2)).toBe(true);
+    h.controller.clear(S2);
+    expect(h.controller.getSnapshot().draft?.values[S2]).toBe('');
   });
 });

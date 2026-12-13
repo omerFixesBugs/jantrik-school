@@ -106,6 +106,8 @@ export interface AssessmentInstanceView {
   version: number;
   /** Last saved (its marks or itself), ISO time. */
   updatedAt: string;
+  /** Who last changed its marks or itself (a phone recognises its own lost save by it). */
+  updatedById: string | null;
 }
 
 /** A student's mark in one assessment (hundredths), absent, or a make-up after an absence. */

@@ -34,6 +34,7 @@ const INSTANCE_SELECT = {
   fullMarks: true,
   version: true,
   updatedAt: true,
+  updatedById: true,
 } as const;
 
 type InstanceRow = Prisma.AssessmentGetPayload<{ select: typeof INSTANCE_SELECT }>;
@@ -49,6 +50,7 @@ const instanceView = (r: InstanceRow): AssessmentInstanceView => ({
   fullMarks: r.fullMarks,
   version: r.version,
   updatedAt: r.updatedAt.toISOString(),
+  updatedById: r.updatedById,
 });
 
 interface Cell {
@@ -135,13 +137,20 @@ export class AssessmentEntryService {
     if (!year) return [];
     const uses = await tx.assessmentSchemeAssignment.findMany({
       where: { academicYearId: year.id },
-      select: { classLevelId: true, subjectId: true },
+      select: { classLevelId: true, subjectId: true, scheme: { select: { spec: true } } },
     });
     if (uses.length === 0) return [];
-    const classDefault = new Set(
-      uses.filter((u) => u.subjectId === null).map((u) => u.classLevelId),
+    // Only a scheme with a part entered by hand has anything to enter here (review of #116).
+    const enters = (spec: unknown) =>
+      (spec as AssessmentSchemeContent).terms.some((t) =>
+        t.components.some((c) => assessmentSource(c.kind) === 'ENTRY'),
+      );
+    const classDefault = new Map(
+      uses.filter((u) => u.subjectId === null).map((u) => [u.classLevelId, enters(u.scheme.spec)]),
     );
-    const ownScheme = new Set(uses.flatMap((u) => (u.subjectId ? [u.subjectId] : [])));
+    const ownScheme = new Map(
+      uses.flatMap((u) => (u.subjectId ? [[u.subjectId, enters(u.scheme.spec)] as const] : [])),
+    );
     const sectionSelect = {
       id: true,
       name: true,
@@ -178,18 +187,22 @@ export class AssessmentEntryService {
       );
     } else {
       const own = await tx.sectionSubjectTeacher.findMany({
-        where: { userId: caller.userId, section: { academicYearId: year.id, isActive: true } },
+        where: {
+          userId: caller.userId,
+          section: { academicYearId: year.id, isActive: true },
+          subject: { isActive: true },
+        },
         select: { section: { select: sectionSelect }, subject: { select: subjectSelect } },
       });
       pairs = own;
     }
     pairs = pairs.filter(
-      (p) => ownScheme.has(p.subject.id) || classDefault.has(p.section.classLevel.id),
+      (p) => ownScheme.get(p.subject.id) ?? classDefault.get(p.section.classLevel.id) ?? false,
     );
     if (pairs.length === 0) return [];
     const counts = await tx.assessment.groupBy({
       by: ['sectionId', 'subjectId'],
-      where: { academicYearId: year.id },
+      where: { sectionId: { in: [...new Set(pairs.map((p) => p.section.id))] } },
       _count: { _all: true },
     });
     const count = new Map(counts.map((c) => [`${c.sectionId}:${c.subjectId}`, c._count._all]));
