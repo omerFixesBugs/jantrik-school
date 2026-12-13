@@ -456,3 +456,7 @@ for the owner), then the workload items.
   subjects with a scheme are graded by the final mark (the terms so far, an earlier term's exam as
   published), with new publish blockers, the breakdown in the snapshot, the counted columns locked
   and a test that published results never change ([exams.md](../exams.md)).
+- **Workload item 8, substitute teachers:** the office's day of periods whose teacher is on leave,
+  free teachers ranked by load and subject (one tap assigns), and the substitute's and the absent
+  teacher's day and week showing it; a teacher back or a routine edit leaves it to remove
+  ([routine.md](../routine.md#substitutes-workload-item-8)).
