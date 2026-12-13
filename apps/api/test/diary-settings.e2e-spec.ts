@@ -51,7 +51,7 @@ describe('diary: the evening SMS settings and their cost (DI-3a)', () => {
   });
 
   it('refuses quiet hours (422) and a malformed time (400)', async () => {
-    for (const eveningTime of ['21:00', '23:30', '07:59', '00:00']) {
+    for (const eveningTime of ['20:01', '20:59', '21:00', '23:30', '07:59', '00:00']) {
       const res = await put({ eveningSms: true, eveningTime, baseVersion: 0 }).expect(422);
       expect(res.body.code).toBe('QUIET_HOURS');
     }

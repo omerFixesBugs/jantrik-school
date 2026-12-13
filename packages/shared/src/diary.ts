@@ -420,11 +420,19 @@ export const DIARY_EVENING_DEFAULT = '17:00';
 export const DIARY_EVENING_TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 /**
- * "HH:MM" outside the broadcasts' quiet hours (21:00 to 08:00): 08:00 to 20:59. The database's
+ * The latest evening time: an hour before the broadcasts' quiet hours (21:00), so the run (every
+ * 5 minutes) and the SMS queue finish before them.
+ */
+export const DIARY_EVENING_LATEST = '20:00';
+
+/**
+ * "HH:MM" from the end of quiet hours (08:00) to `DIARY_EVENING_LATEST` (20:00). The database's
  * CHECK says the same (diary_settings_evening_time).
  */
 export function eveningTimeAllowed(hhmm: string): boolean {
-  return DIARY_EVENING_TIME_RE.test(hhmm) && hhmm >= QUIET_HOURS.end && hhmm < QUIET_HOURS.start;
+  return (
+    DIARY_EVENING_TIME_RE.test(hhmm) && hhmm >= QUIET_HOURS.end && hhmm <= DIARY_EVENING_LATEST
+  );
 }
 
 /** GET /diary/settings: the stored row, or the defaults with version 0 (no row yet). */
@@ -532,12 +540,16 @@ export function diaryDigestText(children: readonly DiaryDigestChild[], institute
   return `আজকের বাড়ির কাজ — ${n(children.length)} জনের ${n(subjects)}টি বিষয়। বিস্তারিত অ্যাপে।`;
 }
 
-/** GET /diary/settings/alerts: evening runs that did not fit the cap, in the last 3 days. */
+/**
+ * GET /diary/settings/alerts: evening runs of the last 3 days that sent nothing: over the cap, or
+ * too late (more than 3 hours, or in quiet hours: the job did not run in time).
+ */
 export interface DiaryEveningAlert {
   date: IsoDate;
-  /** The SMS needed, and what the evening had left of the cap less the reserve. */
-  needed: number;
-  capLeft: number;
+  outcome: 'FAILED_OVER_CAP' | 'EXPIRED';
+  /** FAILED_OVER_CAP: the SMS needed, and what the evening had left of the cap less the reserve. */
+  needed: number | null;
+  capLeft: number | null;
 }
 
 /**

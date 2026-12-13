@@ -44,11 +44,12 @@ GRANT UPDATE (evening_sms, evening_time, version, updated_by_id, updated_at)
 
 -- ───────────────────────────── CHECKs ─────────────────────────────
 -- The time as the API leaves it (packages/shared diarySettingsSchema): "HH:MM", outside the
--- broadcasts' quiet hours (21:00 to 08:00, QUIET_HOURS), so 08:00 to 20:59.
+-- broadcasts' quiet hours (21:00 to 08:00, QUIET_HOURS) with an hour to spare for the run (every
+-- 5 minutes) and the SMS queue before 21:00: 08:00 to 20:00.
 ALTER TABLE diary_settings
   ADD CONSTRAINT diary_settings_evening_time CHECK (
     evening_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
     AND evening_time >= '08:00'
-    AND evening_time < '21:00'
+    AND evening_time <= '20:00'
   ),
   ADD CONSTRAINT diary_settings_version CHECK (version >= 1);

@@ -132,7 +132,8 @@
   },
   "eveningAlert": {
     "title": "The diary's evening SMS was not sent",
-    "overCap": "{date}: {needed} SMS were needed, but only {capLeft} were left of the evening's share of the daily SMS limit, so none was sent.",
+    "overCap": "{date}: {needed} {n, plural, one {SMS was} other {SMS were}} needed, but only {capLeft} {left, plural, one {was} other {were}} left of the evening's share of the daily SMS limit, so none was sent.",
+    "expired": "{date}: the evening SMS could not run in time (more than 3 hours late, or in quiet hours), so none was sent.",
     "open": "Evening SMS settings"
   },
   "photos": {
@@ -207,7 +208,7 @@
     "switchLabel": "Send the evening SMS",
     "switchHint": "Each primary guardian gets one SMS listing their children's homework subjects; siblings share one SMS.",
     "timeLabel": "Time",
-    "timeHint": "From 08:00 to 20:59 (no SMS in quiet hours).",
+    "timeHint": "From 08:00 to 20:00 (an hour before quiet hours, so every SMS goes out).",
     "costLabel": "Cost this month",
     "costHint": "Counted as if every section had homework every working day; the SMS text is 1 or 2 parts.",
     "estimatePhones": "{phones} {n, plural, one {phone} other {phones}} × {days} working days",
@@ -218,7 +219,7 @@
     "save": "Save",
     "saved": "Saved.",
     "conflict": "Someone else changed these settings; they are reloaded. Check them and save again.",
-    "quietHours": "Choose a time from 08:00 to 20:59.",
+    "quietHours": "Choose a time from 08:00 to 20:00.",
     "saveError": "Could not save. Try again.",
     "confirmTitle": "Switch on the evening SMS?",
     "confirmBody": "The SMS are paid from the institute's SMS balance. This month it would cost about:",

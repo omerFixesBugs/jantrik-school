@@ -10,11 +10,16 @@ import {
   type DigestStep,
 } from './diary-digest.service.js';
 
+/** What one visit found, by institute: the run's step, or why it did not run. */
+export type EveningVisit = DigestStep['kind'] | 'MODULE_OFF' | 'CLOSED' | 'ERROR';
+
 /**
- * The `diary` queue (diary item 11, DI-3b): `diary-evening` every 5 minutes visits the institutes
- * listed in `diary:evening-tenants`, each in its own transaction (`DiaryDigestService.run`).
- * An institute whose switch is off, whose DIARY module is off, or which is closed leaves the
- * set. No phone in the job data or the logs: ids and outcomes only.
+ * The `diary` queue (diary item 11, DI-3b): `diary-evening` every 5 minutes (on the clock, in
+ * Dhaka time) visits the institutes listed in `diary:evening-tenants`, each in its own
+ * transaction (`DiaryDigestService.run`). Only a closed institute leaves the set here (saving the
+ * switch off removes it; reading it on adds it back); a DIARY module that is off is skipped, so
+ * the evening SMS resumes when the module does. No phone in the job data or the logs: ids and
+ * outcomes only.
  */
 @Processor(DIARY_QUEUE)
 export class DiaryProcessor extends WorkerHost implements OnModuleInit {
@@ -30,10 +35,11 @@ export class DiaryProcessor extends WorkerHost implements OnModuleInit {
   }
 
   async onModuleInit(): Promise<void> {
-    // One scheduler for every API instance; a lost run is caught 5 minutes later (3 hours' grace).
+    // One scheduler for every API instance, on the clock (no run as each instance starts); a lost
+    // run is caught 5 minutes later (3 hours' grace).
     await this.queue.upsertJobScheduler(
       DIARY_EVENING_JOB,
-      { every: 5 * 60_000 },
+      { pattern: '*/5 * * * *', tz: 'Asia/Dhaka' },
       { name: DIARY_EVENING_JOB, opts: { removeOnComplete: true, removeOnFail: 50 } },
     );
   }
@@ -43,17 +49,15 @@ export class DiaryProcessor extends WorkerHost implements OnModuleInit {
   }
 
   /** Visits every listed institute; one failing never stops the others. */
-  async eveningAll(): Promise<Map<string, DigestStep['kind'] | 'ERROR'>> {
-    const done = new Map<string, DigestStep['kind'] | 'ERROR'>();
+  async eveningAll(): Promise<Map<string, EveningVisit>> {
+    const done = new Map<string, EveningVisit>();
     for (const tenantId of await this.digest.eveningTenants()) {
       try {
         if (!(await this.access.getEnabledModules(tenantId)).includes('DIARY')) {
-          await this.digest.listEvening(tenantId, false);
-          done.set(tenantId, 'OFF');
+          done.set(tenantId, 'MODULE_OFF');
           continue;
         }
         const step = await this.jobs.run(tenantId, () => this.digest.run());
-        if (step.kind === 'OFF') await this.digest.listEvening(tenantId, false);
         if (step.kind === 'FAILED_OVER_CAP' || step.kind === 'EXPIRED') {
           this.logger.warn(`Diary evening SMS of institute ${tenantId}: ${step.kind}`);
         }
@@ -61,7 +65,7 @@ export class DiaryProcessor extends WorkerHost implements OnModuleInit {
       } catch (error) {
         if (isInstituteClosed(error)) {
           await this.digest.listEvening(tenantId, false);
-          done.set(tenantId, 'OFF');
+          done.set(tenantId, 'CLOSED');
           continue;
         }
         // The error's name only: a database error's text may quote a row (phones).

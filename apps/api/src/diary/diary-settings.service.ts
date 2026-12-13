@@ -48,11 +48,11 @@ export class DiarySettingsService {
 
   /**
    * Saves the switch and the time from the version read (0: no row yet): 409 `VERSION_CONFLICT`
-   * with the settings as they are now, 422 `QUIET_HOURS` for a time from 21:00 to 07:59.
+   * with the settings as they are now, 422 `QUIET_HOURS` for a time after 20:00 or before 08:00.
    */
   async set(input: DiarySettingsInput): Promise<DiarySettingsView> {
     if (!eveningTimeAllowed(input.eveningTime)) {
-      throw apiError(422, 'QUIET_HOURS', 'The evening SMS is sent from 08:00 to 20:59');
+      throw apiError(422, 'QUIET_HOURS', 'The evening SMS is sent from 08:00 to 20:00');
     }
     const tx = this.db.tx;
     const { tenantId, userId } = this.context.requirePrincipal();

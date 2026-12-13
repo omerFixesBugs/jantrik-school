@@ -9,9 +9,12 @@ import {
   type DiaryEveningAlert,
   type IsoDate,
 } from '@jantrik/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Logger } from '@nestjs/common';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DIARY_EVENING_TENANTS_KEY } from '../src/diary/diary-digest.service.js';
 import { DiaryProcessor } from '../src/diary/diary.processor.js';
+import { TenantSmsService } from '../src/sms/tenant-sms.service.js';
+import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { FakeClock } from './support/clock.js';
 import { diarySchool, type DiarySchool } from './support/diary.js';
 import { bearer, createHarness, http, randomPhone, type Harness } from './support/harness.js';
@@ -21,7 +24,8 @@ import { bearer, createHarness, http, randomPhone, type Harness } from './suppor
  * the time set, one SMS per primary-guardian phone with the subjects its ACTIVE children see
  * (siblings in different sections in one SMS), withdrawn entries and class notes left out; a
  * retried job sends nothing twice; all or nothing within the cap less 10 %; more than 3 hours
- * late: EXPIRED; the switch or the module off: the institute leaves the job's set.
+ * late or in quiet hours: EXPIRED; days off and days without homework: nothing; a queued one is
+ * dropped after its day, at night or once switched off; the set's upkeep.
  */
 
 // The institute's day: today in Dhaka, or Thursday when today is a Friday (the fixture's day
@@ -153,6 +157,22 @@ describe('diary: the evening SMS run (DI-3b)', () => {
     const s = await diarySchool(h);
     // The guardian's second child, in B; a child who left (own phone) in A.
     await enrol(s, s.sectionB, 7, s.guardianPhone);
+    // A second, non-primary guardian of `child`: never sent to.
+    const secondPhone = randomPhone();
+    await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const g = await tx.guardian.create({
+        data: { tenantId: s.tenantId, nameEn: 'Uncle', phone: secondPhone },
+      });
+      await tx.studentGuardian.create({
+        data: {
+          tenantId: s.tenantId,
+          studentId: s.child,
+          guardianId: g.id,
+          relation: 'UNCLE',
+          isPrimary: false,
+        },
+      });
+    });
     const leftPhone = randomPhone();
     await enrol(s, s.sectionA, 9, leftPhone, 'TRANSFERRED');
     await post(s, { subjectId: s.math });
@@ -188,7 +208,8 @@ describe('diary: the evening SMS run (DI-3b)', () => {
     expect(sent.find((x) => x.phone === otherPhone)!.body).toBe(
       'আজকের বাড়ির কাজ — শিক্ষার্থী 1: সাধারণ। বিস্তারিত অ্যাপে। আদর্শ উচ্চ বিদ্যালয়',
     );
-    expect(sent.some((x) => x.phone === leftPhone)).toBe(false);
+    expect(sent.some((x) => x.phone === leftPhone || x.phone === secondPhone)).toBe(false);
+    // `leftChild` (transferred, on the same phone as `child`) is not in the text above.
     expect(await runs(s)).toEqual([
       {
         runDate: dateToDb(DAY),
@@ -211,16 +232,29 @@ describe('diary: the evening SMS run (DI-3b)', () => {
     expect(await listed(s.tenantId)).toBe(true);
   });
 
-  it('all or nothing within the cap less 10 %; the dashboard warning for 3 days', async () => {
+  it('all or nothing within the cap less 10 %; the dashboard warning for 3 days; no phone logged', async () => {
     clock.set(at('17:05'));
+    const logged = [
+      vi.spyOn(Logger.prototype, 'log'),
+      vi.spyOn(Logger.prototype, 'warn'),
+      vi.spyOn(Logger.prototype, 'error'),
+    ];
     const s = await diarySchool(h);
     await post(s, { subjectId: s.math });
     await post(s, { sectionId: s.sectionB, subjectId: s.math });
     await switchOn(s, '17:00');
     // A cap of 2 leaves the evening 1: two phones do not fit, so none is sent.
     await cap(s, 2);
-    expect((await evening()).get(s.tenantId)).toBe('FAILED_OVER_CAP');
+    // A cap of 3 leaves 2: exactly enough.
+    const exact = await diarySchool(h);
+    await post(exact, { subjectId: exact.math });
+    await post(exact, { sectionId: exact.sectionB, subjectId: exact.math });
+    await switchOn(exact, '17:00');
+    await cap(exact, 3);
+    const done = await evening();
+    expect([done.get(s.tenantId), done.get(exact.tenantId)]).toEqual(['FAILED_OVER_CAP', 'SENT']);
     expect(await digests(s)).toEqual([]);
+    expect((await digests(exact)).length).toBe(2);
     expect(await runs(s)).toEqual([
       {
         runDate: dateToDb(DAY),
@@ -231,40 +265,149 @@ describe('diary: the evening SMS run (DI-3b)', () => {
         capLeft: 1,
       },
     ]);
+    // The job's log lines name institutes and outcomes, never a phone.
+    const phones = [s.guardianPhone, await phoneOf(s, s.otherChild)];
+    const lines = logged.flatMap((spy) => spy.mock.calls.map((c) => c.map(String).join(' ')));
+    expect(lines.some((l) => l.includes('FAILED_OVER_CAP'))).toBe(true);
+    expect(lines.filter((l) => phones.some((p) => l.includes(p)))).toEqual([]);
+    for (const spy of logged) spy.mockRestore();
+
     const alerts = (await http(h).get('/diary/settings/alerts').set(bearer(s.admin)).expect(200))
       .body as DiaryEveningAlert[];
-    expect(alerts).toEqual([{ date: DAY, needed: 2, capLeft: 1 }]);
+    expect(alerts).toEqual([{ date: DAY, outcome: 'FAILED_OVER_CAP', needed: 2, capLeft: 1 }]);
     // OWNER/ADMIN only.
     await http(h).get('/diary/settings/alerts').set(bearer(s.classTeacher)).expect(403);
-    // The next day's run is a new one; the warning stays for 3 days.
+    // The warning stays 3 days (today and the 2 before).
+    clock.set(new Date(`${addDays(DAY, 2)}T17:05:00+06:00`));
+    expect(
+      (await http(h).get('/diary/settings/alerts').set(bearer(s.admin)).expect(200)).body,
+    ).toHaveLength(1);
     clock.set(new Date(`${addDays(DAY, 3)}T17:05:00+06:00`));
     expect(
       (await http(h).get('/diary/settings/alerts').set(bearer(s.admin)).expect(200)).body,
     ).toEqual([]);
   });
 
-  it('more than 3 hours late: EXPIRED, nothing sent; no homework: NOTHING_TO_SEND', async () => {
+  it('too late: EXPIRED (over 3 hours, or in quiet hours), with the warning; no homework or a day off: NOTHING_TO_SEND', async () => {
     clock.set(at('17:05'));
     const late = await diarySchool(h);
     await post(late, { subjectId: late.math });
     await switchOn(late, '14:00');
-    const quiet = await diarySchool(h);
-    await post(quiet, { subjectId: quiet.phy, kind: 'CLASSWORK' });
-    await switchOn(quiet, '17:00');
-    const done = await evening();
-    expect([done.get(late.tenantId), done.get(quiet.tenantId)]).toEqual([
+    const none = await diarySchool(h);
+    await post(none, { subjectId: none.phy, kind: 'CLASSWORK' });
+    await switchOn(none, '17:00');
+    let done = await evening();
+    expect([done.get(late.tenantId), done.get(none.tenantId)]).toEqual([
       'EXPIRED',
       'NOTHING_TO_SEND',
     ]);
-    expect([await digests(late), await digests(quiet)]).toEqual([[], []]);
+    expect([await digests(late), await digests(none)]).toEqual([[], []]);
+    expect(
+      (await http(h).get('/diary/settings/alerts').set(bearer(late.admin)).expect(200)).body,
+    ).toEqual([{ date: DAY, outcome: 'EXPIRED', needed: null, capLeft: null }]);
+
+    // Only an hour late, but in quiet hours (21:05): EXPIRED too.
+    const quiet = await diarySchool(h);
+    await post(quiet, { subjectId: quiet.math });
+    await switchOn(quiet, '20:00');
+    clock.set(at('21:05'));
+    done = await evening();
+    expect(done.get(quiet.tenantId)).toBe('EXPIRED');
+    expect(await digests(quiet)).toEqual([]);
+
+    // The last Friday (the fixture's day off), with homework on it: nothing to send.
+    let friday = addDays(DAY, -1);
+    while (isoWeekday(friday) !== 5) friday = addDays(friday, -1);
+    clock.set(at('16:00'));
+    const off = await diarySchool(h);
+    await withTenant(h.prisma, off.tenantId, (tx) =>
+      tx.diaryEntry.create({
+        data: {
+          tenantId: off.tenantId,
+          sectionId: off.sectionA,
+          classLevelId: off.class9Id,
+          subjectId: off.math,
+          entryDate: dateToDb(friday),
+          kind: 'HOMEWORK',
+          body: 'অনুশীলনী ৩.২',
+          createdById: off.adminUserId,
+          updatedById: off.adminUserId,
+          lastSubmissionId: randomUUID(),
+        },
+      }),
+    );
+    await switchOn(off, '17:00');
+    clock.set(new Date(`${friday}T17:05:00+06:00`));
+    expect((await evening()).get(off.tenantId)).toBe('NOTHING_TO_SEND');
+    expect(await digests(off)).toEqual([]);
   });
 
-  it('the module off: the institute leaves the set without a run', async () => {
+  it('a queued evening SMS is dropped once its day is over, in quiet hours, or when switched off', async () => {
+    clock.set(at('17:05'));
+    const s = await diarySchool(h);
+    await switchOn(s, '17:00');
+    const queued = (localDate: IsoDate) =>
+      withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.smsLog.create({
+          data: {
+            tenantId: s.tenantId,
+            phone: randomPhone(),
+            purpose: 'DIARY_DIGEST',
+            status: 'QUEUED',
+            segments: 1,
+            body: 'আজকের বাড়ির কাজ',
+            localDate: dateToDb(localDate),
+            sendAfter: new Date(),
+          },
+          select: { id: true },
+        }),
+      );
+    const prepare = (id: string) =>
+      h.app.get(TenantJobRunner).run(s.tenantId, () => h.app.get(TenantSmsService).prepare(id));
+    const status = (id: string) =>
+      withTenant(
+        h.prisma,
+        s.tenantId,
+        async (tx) =>
+          (await tx.smsLog.findUniqueOrThrow({ where: { id }, select: { status: true } })).status,
+      );
+    // Today, before quiet hours: sent.
+    const ok = await queued(DAY);
+    expect(await prepare(ok.id)).toMatchObject({ body: 'আজকের বাড়ির কাজ' });
+    // Yesterday's: cancelled.
+    const stale = await queued(addDays(DAY, -1));
+    expect(await prepare(stale.id)).toBeNull();
+    expect(await status(stale.id)).toBe('CANCELLED');
+    // Today's, but at 21:05: cancelled, never sent at night.
+    const night = await queued(DAY);
+    clock.set(at('21:05'));
+    expect(await prepare(night.id)).toBeNull();
+    expect(await status(night.id)).toBe('CANCELLED');
+    // Switched off: cancelled.
+    clock.set(at('17:10'));
+    const off = await queued(DAY);
+    await http(h)
+      .put('/diary/settings')
+      .set(bearer(s.admin))
+      .send({ eveningSms: false, eveningTime: '17:00', baseVersion: 1 })
+      .expect(200);
+    expect(await prepare(off.id)).toBeNull();
+    expect(await status(off.id)).toBe('CANCELLED');
+  });
+
+  it('the module off: skipped and kept listed; reading the warning while on lists it again', async () => {
     clock.set(at('17:05'));
     const none = await diarySchool(h, { modules: [] });
     await h.redis.sadd(DIARY_EVENING_TENANTS_KEY, none.tenantId);
-    expect((await evening()).get(none.tenantId)).toBe('OFF');
-    expect(await listed(none.tenantId)).toBe(false);
+    expect((await evening()).get(none.tenantId)).toBe('MODULE_OFF');
+    expect(await listed(none.tenantId)).toBe(true);
     expect(await runs(none)).toEqual([]);
+    await h.redis.srem(DIARY_EVENING_TENANTS_KEY, none.tenantId);
+
+    const s = await diarySchool(h);
+    await switchOn(s, '17:00');
+    await h.redis.srem(DIARY_EVENING_TENANTS_KEY, s.tenantId);
+    await http(h).get('/diary/settings/alerts').set(bearer(s.admin)).expect(200);
+    expect(await listed(s.tenantId)).toBe(true);
   });
 });
