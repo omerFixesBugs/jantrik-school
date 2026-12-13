@@ -326,6 +326,12 @@ exactly today's.
     A scheme goes only to an active class level or subject; removing one works after it is
     deactivated. Names refuse control and bidi characters. Deleting an unused year, class level or subject takes its
     assignments with it (no audit row of their own; setup deletes only what nothing uses).
+- **The screen** (Exams → Setup → Assessment, `components/exams/assessment-tab.tsx`): copy a
+  preset (the editor opens on the copy), edit names, terms and parts (the save waits while
+  `assessmentSchemeProblems` finds anything, listed in words), retire, restore or delete an unused
+  one; then per year each active class's default and, folded under it, its subjects' own. An exam
+  part shows no full marks or instances (its subject total counts once). Playwright:
+  `e2e/assessment.spec.ts`.
 
 ### Entering the small assessments (FA2)
 

@@ -436,6 +436,9 @@ for the owner), then the workload items.
 - **Flexible assessment FA1b, schemes stored:** the scheme and assignment tables (RLS, exit
   classification), the API with versions, retiring and audit ([exams.md](../exams.md)); no result
   uses a scheme yet.
+- **Flexible assessment FA1c, the setup screen:** Exams → Setup → Assessment: copy a preset, edit
+  terms and parts with the reasons a save waits, retire or delete, and each class's or subject's
+  scheme per year (bn and en, checked at 390 px).
 - **Flexible assessment FA2a, assessments and marks stored:** the `assessments` and
   `assessment_marks` tables (RLS, marks never deleted), the grid, columns and whole-column saves
   (version, submission id, audit) for the subject's teachers, and the scheme guards that keep what
