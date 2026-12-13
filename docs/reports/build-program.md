@@ -463,6 +463,9 @@ for the owner), then the workload items.
   their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
   the proposed and out-of-date blockers and the locks; the API and its tests
   ([exams.md](../exams.md)).
+- **The db package build's memory (Tier C, type-only):** `$transaction` callbacks cast their
+  client once (`asTransactionClient`) instead of tsc comparing it with `TransactionClient` model
+  by model: 4.4 million types, over CI's 4 GB heap, down to 61 thousand (1 GB, 6 s).
 - **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
   and class, imported codes kept and moving the counter, a changed code retired for good with a
   reason ([admission.md](../admission.md)).
