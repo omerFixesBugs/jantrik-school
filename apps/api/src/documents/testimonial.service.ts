@@ -18,7 +18,9 @@ import { IssuedDocumentsService, type IssueItem } from './issued-documents.servi
 import { lastEnrolment, liveDocuments, lockStudent } from './leaving-common.js';
 import { TemplatesService } from './templates.service.js';
 
-type TestimonialFields = Omit<TestimonialIssueInput, 'studentId'>;
+type TestimonialFields = Omit<TestimonialIssueInput, 'studentId' | 'requestId'> & {
+  requestId?: string | null;
+};
 
 /**
  * Testimonials (sprint 1 P9b, docs/documents.md → Testimonials; decision P9-P): the board exam
@@ -126,8 +128,12 @@ export class TestimonialService {
       issuedOn: common.document.issueDate,
     });
     const issued: IssuedDocumentPrint[] = [];
+    const boardOf = new Map(toIssue.map((r) => [r.studentId, r.board]));
     for (const row of rows) {
-      await this.requests.closeOnIssue(row.studentId, 'TESTIMONIAL', row.id);
+      // Only a request for this exam and year (review of #123).
+      await this.requests.closeOnIssue(row.studentId, 'TESTIMONIAL', row.id, {
+        board: boardOf.get(row.studentId)!,
+      });
       issued.push(await this.issued.firstPrint('TESTIMONIAL', row, template));
     }
     return { issued, alreadyIssued, skipped };
@@ -193,7 +199,10 @@ export class TestimonialService {
       issuedOn: common.document.issueDate,
     });
     // The family's open testimonial request, if any, is answered by this paper (DR-A).
-    await this.requests.closeOnIssue(studentId, 'TESTIMONIAL', row!.id);
+    await this.requests.closeOnIssue(studentId, 'TESTIMONIAL', row!.id, {
+      requestId: input.requestId ?? null,
+      board: input.board,
+    });
     return this.issued.firstPrint('TESTIMONIAL', row!, template);
   }
 }

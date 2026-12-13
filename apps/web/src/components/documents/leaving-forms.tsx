@@ -814,6 +814,7 @@ export function TestimonialForm() {
         preview={preview.data}
         old={oldT}
         asked={request.data?.kind === 'TESTIMONIAL' ? request.data.details : null}
+        requestId={request.data?.kind === 'TESTIMONIAL' ? request.data.id : null}
         onIssued={setPaper}
       />
     </div>
@@ -829,6 +830,7 @@ function TestimonialFields({
   preview,
   old,
   asked,
+  requestId,
   onIssued,
 }: {
   studentId: string;
@@ -839,6 +841,8 @@ function TestimonialFields({
   old: TestimonialDetails | null;
   /** What the guardian asked for (a request, DR-A): the exam, year, roll and registration. */
   asked: TestimonialRequestDetails | null;
+  /** That request's id: the issue closes exactly it. */
+  requestId: string | null;
   onIssued: (paper: IssuedDocumentPrint) => void;
 }) {
   const t = useTranslations('documents.leaving');
@@ -922,7 +926,7 @@ function TestimonialFields({
           })
         : client.api<IssuedDocumentPrint>('/documents/testimonials', {
             method: 'POST',
-            json: { studentId, ...json },
+            json: { studentId, ...json, ...(requestId ? { requestId } : {}) },
           });
     },
     onSuccess: async (p) => {

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
   formatDocumentSerial,
+  sameBoardExam,
   OPEN_DOCUMENT_REQUEST_STATUSES,
   type CreateDocumentRequestInput,
   type DocumentRequestDetails,
@@ -9,6 +10,7 @@ import {
   type DocumentRequestsResponse,
   type DocumentRequestStatus,
   type DocumentRequestView,
+  type TestimonialRequestDetails,
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
@@ -78,6 +80,18 @@ export class DocumentRequestsService {
     await lockStudent(tx, studentId);
     if (input.kind === 'TC' && (await liveDocuments(tx, studentId, 'TC')).length > 0) {
       throw apiError(409, 'TC_EXISTS', 'The student has a TC already');
+    }
+    // A testimonial of that exam and year is live already: nothing left to issue (review of #123).
+    if (input.kind === 'TESTIMONIAL') {
+      const asked = input.details as TestimonialRequestDetails;
+      const live = await liveDocuments(tx, studentId, 'TESTIMONIAL');
+      if (
+        live.some((l) =>
+          sameExam((l.data as { testimonial?: { board?: unknown } }).testimonial?.board, asked),
+        )
+      ) {
+        throw apiError(409, 'TESTIMONIAL_EXISTS', 'A testimonial of this exam and year is live');
+      }
     }
     const open = await tx.documentRequest.findFirst({
       where: { studentId, kind: input.kind, status: { in: OPEN } },
@@ -150,18 +164,28 @@ export class DocumentRequestsService {
   /**
    * Called by the TC and testimonial issue, in its transaction, after the student's lock: the
    * student's open request of this kind (approved or not: the office issuing is its decision) is
-   * ISSUED with the paper. Nothing open: nothing to do.
+   * ISSUED with the paper. A testimonial closes the request it was issued from (`requestId`: it
+   * must be that student's open one, else 409 REQUEST_NOT_OPEN), or else only one asking for the
+   * same exam and year (review of #123: an SSC request is not answered by a JSC paper). Nothing
+   * open: nothing to do.
    */
   async closeOnIssue(
     studentId: string,
     kind: DocumentRequestKind,
     issuedDocumentId: string,
+    match: { requestId?: string | null; board?: { exam: string; year: number } } = {},
   ): Promise<void> {
     const open = await this.db.tx.documentRequest.findFirst({
       where: { studentId, kind, status: { in: OPEN } },
-      select: { id: true },
+      select: { id: true, details: true },
     });
+    if (match.requestId && open?.id !== match.requestId) {
+      throw apiError(409, 'REQUEST_NOT_OPEN', 'The request is no longer open for this student');
+    }
     if (!open) return;
+    if (!match.requestId && match.board) {
+      if (!sameExam(match.board, open.details as TestimonialRequestDetails)) return;
+    }
     const row = await this.locked(open.id);
     if (!isOpen(row.status)) return;
     await this.change(
@@ -296,6 +320,20 @@ export class DocumentRequestsService {
       };
     });
   }
+}
+
+/** A paper's board exam and a request's: the same exam (aliases folded) and year. */
+function sameExam(board: unknown, asked: TestimonialRequestDetails): boolean {
+  const b = board as { exam?: unknown; year?: unknown; registrationNo?: unknown } | undefined;
+  if (!b || typeof b.exam !== 'string' || typeof b.year !== 'number') return false;
+  return sameBoardExam(
+    {
+      exam: b.exam,
+      year: b.year,
+      registrationNo: typeof b.registrationNo === 'string' ? b.registrationNo : null,
+    },
+    asked,
+  );
 }
 
 function notOpen(status: DocumentRequestStatus, expected: readonly DocumentRequestStatus[]) {

@@ -143,6 +143,11 @@ const testimonialFields = {
 export const testimonialIssueSchema = z.strictObject({
   studentId: z.uuid(),
   ...testimonialFields,
+  /** The guardian's request it answers (DR-A), if issued from the requests list. */
+  requestId: z
+    .uuid()
+    .nullish()
+    .transform((v) => v ?? null),
 });
 export type TestimonialIssueInput = z.output<typeof testimonialIssueSchema>;
 

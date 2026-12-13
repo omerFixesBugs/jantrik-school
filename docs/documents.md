@@ -423,7 +423,12 @@ as before. The plan and its decisions DR-1 to DR-7: [plans/workload-items.md](pl
   `TC_EXISTS`); a decided request answers 409 `NOT_OPEN`.
 - **Issuing closes it:** the TC wizard, the testimonial form and the batch issue close the
   student's open request of that kind in the issue's own transaction (ISSUED, with the paper's
-  serial). Issuing without approving first counts as the decision. The paper is printed, signed and
+  serial). A testimonial closes the request it was opened from (`requestId`; 409
+  `REQUEST_NOT_OPEN` if that request is no longer open), or else only a request for the same exam
+  and year (`sameBoardExam`), so a JSC paper never answers an SSC request. A request for an exam
+  and year the student already holds live is refused (409 `TESTIMONIAL_EXISTS`). Issuing without
+  approving first counts as the decision. A guardian sees neither the asker's phone (a child's
+  other guardian) nor who decided. The paper is printed, signed and
   collected at the office (DR-2); no SMS (DR-6).
 - **Screens:** the guardian's child card has a "Certificates" line to `/children/:id/documents`
   (ask, follow, withdraw); Documents → "Guardians' requests" (`/documents/requests`) lists the

@@ -47,7 +47,8 @@
       "NOT_PUBLISHED": "This class's results are not published. Publish them first.",
       "TEMPLATE_PAGE": "Marksheets print on A4 portrait: choose such a design.",
       "OPEN_EXISTS": "A request of this kind is already open.",
-      "NOT_OPEN": "This request was already decided. Reload to see it."
+      "NOT_OPEN": "This request was already decided. Reload to see it.",
+      "REQUEST_NOT_OPEN": "The guardian's request is no longer open: reload the requests list."
     }
   }
 }
