@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
+  ASSESSMENT_LIMITS,
   addDays,
   assessmentSource,
   assessmentSpecOf,
@@ -51,6 +52,8 @@ export type SchemeBlockerCode =
   | 'MAKE_UP_PENDING'
   | 'TERM_NOT_PUBLISHED'
   | 'FEED_NOT_READY'
+  /** FA4: an earlier term published without this feed part (republish it). */
+  | 'FEED_NOT_PUBLISHED'
   // FA3b: a section's override waiting for approval, or no longer fitting the subject's scheme.
   | 'OVERRIDE_PROPOSED'
   | 'OVERRIDE_OUT_OF_DATE';
@@ -81,8 +84,10 @@ export interface EarlierExam {
   totals: ReadonlyMap<string, ExamTotal>;
   examClassId: string;
   publishedVersion: number;
-  /** The exam's last day: a later term's feed starts the day after (FA4). */
+  /** The exam's last day when it was published: a later term's feed starts the day after (FA4). */
   endsOn: IsoDate;
+  /** `${subjectId}:${studentId}` with a published line, so a missing feed part is told apart. */
+  lines: ReadonlySet<string>;
   /**
    * The term's parts as published, by `${subjectId}:${studentId}:${componentKey}`: a feed of an
    * earlier term counts as published, never read again (FA4).
@@ -138,6 +143,22 @@ export interface SchemeComputeInput {
 /** An override approved, or a scheme with other numbers (its terms and parts as sent). */
 export type SchemeWhatIf =
   { overrideId: string } | { schemeId: string; content: AssessmentSchemeContent };
+
+/** An override's copy with the subject's scheme's feed points tables (its parts sit in the same places). */
+function withBasePoints(
+  base: AssessmentSchemeContent,
+  copy: AssessmentSchemeContent,
+): AssessmentSchemeContent {
+  return {
+    terms: copy.terms.map((term, i) => ({
+      ...term,
+      components: term.components.map((c, j) => {
+        const b = base.terms[i]?.components[j];
+        return b && isFeed(assessmentSource(c.kind)) ? { ...c, points: b.points ?? null } : c;
+      }),
+    })),
+  };
+}
 
 /**
  * A class's subjects graded by their assessment schemes (FA3, docs/exams.md): for the exams
@@ -339,7 +360,9 @@ export class AssessmentResultsService {
         groups.set(scheme.id, group);
       }
       return [...groups.values()].map(({ scheme, sitting: theirs }) => {
-        const content = scheme.spec as unknown as AssessmentSchemeContent;
+        const own = scheme.spec as unknown as AssessmentSchemeContent;
+        // An override keeps the scheme's points tables (FA4, review round 1).
+        const content = scheme.id === base.id ? own : withBasePoints(baseContent, own);
         // An override keeps the scheme's terms and parts: the same terms counted.
         const spec = { terms: assessmentSpecOf(content).terms.slice(0, at + 1) };
         // The columns are made under the subject's scheme, whichever grades them.
@@ -446,13 +469,17 @@ export class AssessmentResultsService {
           to,
         })) {
           const key = `${r.subjectId}:${r.studentId}`;
-          byKey.set(key, [...(byKey.get(key) ?? []), { date: r.date, mark: r.mark }]);
+          const list = byKey.get(key) ?? [];
+          list.push({ date: r.date, mark: r.mark });
+          byKey.set(key, list);
         }
         windows.set(k, byKey);
       }
       return windows.get(k)!;
     };
 
+    // An earlier term published without a feed part: students by `${subjectId}:${termKey}`.
+    const feedUnpublished = new Map<string, number>();
     const fed = new Set<string>();
     for (const p of plans) {
       const { subject, scheme } = p;
@@ -602,12 +629,24 @@ export class AssessmentResultsService {
                       )
                     : [];
               } else {
-                // An earlier term's, as published: its aggregate, one instance.
-                const f = earlier
-                  .get(term.key)
-                  ?.feeds.get(`${subject.subjectId}:${st.studentId}:${c.key}`);
+                // An earlier term's, as published: its aggregate, one instance. A student with a
+                // published line but not this part: that term was published without it (a
+                // blocker); one without a line (joined later) counts nothing, as for the exam.
+                const e = earlier.get(term.key);
+                const line = `${subject.subjectId}:${st.studentId}`;
+                const f = e?.feeds.get(`${line}:${c.key}`);
+                if (!f && e?.lines.has(line)) {
+                  const k = `${subject.subjectId}:${term.key}`;
+                  feedUnpublished.set(k, (feedUnpublished.get(k) ?? 0) + 1);
+                }
                 scores[c.key] =
-                  f && f.aggregateH !== null
+                  f &&
+                  f.aggregateH !== null &&
+                  Number.isInteger(f.outOf) &&
+                  f.outOf >= 1 &&
+                  f.outOf <= ASSESSMENT_LIMITS.subjectFullMarks &&
+                  f.aggregateH >= 0 &&
+                  f.aggregateH <= f.outOf * 100
                     ? [
                         {
                           order: 0,
@@ -657,6 +696,10 @@ export class AssessmentResultsService {
           });
         }
       }
+    }
+    for (const [k, count] of feedUnpublished) {
+      const [subjectId, termKey] = k.split(':') as [string, string];
+      out.blockers.push({ code: 'FEED_NOT_PUBLISHED', subjectId, sectionId: null, termKey, count });
     }
 
     const useOf = (schemeId: string, termKeys: string[], subjectId: string) => {

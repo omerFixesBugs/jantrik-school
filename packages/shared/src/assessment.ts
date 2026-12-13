@@ -257,7 +257,8 @@ export interface FeedDay {
 }
 
 /**
- * A feed's days as a part's instances (FA4): each day one instance out of the highest points,
+ * A feed's days as a part's instances (FA4): each evaluation (a day's kitab) one instance out of
+ * the highest points,
  * worth its mark's points; ABSENT is an absence (the part's absent rule); a mark the table does
  * not name is left out. Ordered by date.
  */

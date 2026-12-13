@@ -28,6 +28,7 @@ import {
   type AssessmentSchemeContent,
   type ReportCardScheme,
   type Tabulation,
+  type IsoDate,
 } from '@jantrik/shared';
 import {
   AssessmentResultsService,
@@ -80,6 +81,8 @@ interface SnapshotSubject {
     /** The earlier terms' exams counted, as they were published. */
     earlier: SchemeFinal['earlier'];
     terms: SchemeSubjectResult['terms'];
+    /** FA4: the exam's last day at publish, where its term's feed ended (later edits aside). */
+    termEndsOn?: IsoDate;
   };
 }
 
@@ -335,6 +338,7 @@ export class ExamResultsService {
                       exam: { scoreH: exam.scoreH, absent: exam.absent },
                       earlier: final.earlier,
                       terms: final.result.terms,
+                      termEndsOn: dateFromDb(ctx.exam.endsOn),
                     },
                   }
                 : {}),
@@ -1228,8 +1232,12 @@ export class ExamResultsService {
     const totals = new Map<string, ExamTotal>();
     // FA4: the term's parts as published (a feed of an earlier term is never read again).
     const feeds = new Map<string, { aggregateH: number | null; outOf: number }>();
+    const lines = new Set<string>();
+    let endsOn: IsoDate | undefined;
     for (const r of rows.filter((x) => x.examClassId === source.examClassId)) {
       for (const x of r.subjects as unknown as SnapshotSubject[]) {
+        lines.add(`${x.subjectId}:${r.studentId}`);
+        endsOn ??= x.scheme?.termEndsOn;
         for (const c of x.scheme?.terms.find((t) => t.key === termKey)?.components ?? []) {
           feeds.set(`${x.subjectId}:${r.studentId}:${c.key}`, {
             aggregateH: c.aggregate.aggregateH,
@@ -1242,7 +1250,14 @@ export class ExamResultsService {
         totals.set(`${x.subjectId}:${r.studentId}`, { ...exam, fullMarks: x.fullMarks });
       }
     }
-    return { totals, feeds, endsOn: dateFromDb(rows[0]!.examClass.exam.endsOn), ...source };
+    // The day stored at publish; an exam published before FA4 has only its live dates.
+    return {
+      totals,
+      feeds,
+      lines,
+      endsOn: endsOn ?? dateFromDb(rows[0]!.examClass.exam.endsOn),
+      ...source,
+    };
   }
 
   private async check(

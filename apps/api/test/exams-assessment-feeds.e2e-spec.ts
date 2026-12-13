@@ -124,7 +124,19 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
         schemeId: scheme.id,
       })
       .expect(200);
+    return scheme;
   };
+  const unassign = (school: ExamsSchool, code: string) =>
+    http(h)
+      .put('/assessment/assignments')
+      .set(as(school))
+      .send({
+        academicYearId: school.yearId,
+        classLevelId: school.class6,
+        subjectId: school.subjects.six[code],
+        schemeId: null,
+      })
+      .expect(200);
   const newExam = async (
     school: ExamsSchool,
     kind: 'HALF_YEARLY' | 'ANNUAL',
@@ -239,6 +251,32 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
         .expect(400);
       expect(JSON.stringify(res.body)).toContain(code);
     }
+  });
+
+  it('with the module on: a Hifz part, and a lesson part saved before FA4 (no table), block', async () => {
+    await assign(s, 'ENG', content('HIFZ'));
+    const old = await assign(s, 'MATH', content());
+    // As stored before FA4: the parts had no points table.
+    const spec = content();
+    for (const t of spec.terms) for (const c of t.components) delete c.points;
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.assessmentScheme.update({
+        where: { id: old.id },
+        data: { spec: spec as unknown as object },
+      }),
+    );
+    const blockers = (await check(half)).blockers.scheme;
+    expect(
+      blockers
+        .filter((b) => b.code === 'FEED_NOT_READY')
+        .map((b) => [b.subject?.code, b.count])
+        .sort(),
+    ).toEqual([
+      ['ENG', 1],
+      ['MATH', 1],
+    ]);
+    await unassign(s, 'ENG');
+    await unassign(s, 'MATH');
   });
 
   it('the half-yearly counts the lesson marks from the year start to its exam’s last day', async () => {

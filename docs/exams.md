@@ -495,15 +495,23 @@ A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
 - **The points table** is in the part (`points`, e.g. good 3, average 2, weak 1): whole numbers 0
   to 10, the highest above 0, exactly the feed's marks. A feed is one planned instance, `AVERAGE`,
   with the absent rule `ZERO` or `EXCLUDED` (`FEED_COMPONENT`), and its term has an exam
-  (`FEED_NEEDS_EXAM`). Any other part refuses a table (`FEED_POINTS`). A teacher's override keeps
-  the scheme's table.
+  (`FEED_NEEDS_EXAM`). Any other part refuses a table (`FEED_POINTS`). A teacher's override is
+  graded with the subject's scheme's current table, whatever its copy holds.
 - **What counts:** the student's evaluations of the subject (every kitab, and those without one),
   each one instance out of the highest points; ABSENT by the absent rule; cleared rows never. The
   term's window runs from the day after the latest earlier term's exam ended (the academic year's
-  first day for the first term) to this exam's last day; a mark after it counts for the next term.
+  first day for the first term) to this exam's last day; a mark dated after it counts for the next
+  term. The earlier exam's last day is the one stored at its publish (`termEndsOn` in the
+  snapshot), so a later date edit moves no window; exams published before FA4 use their live date.
 - **Earlier terms count as published:** the earlier exam's stored breakdown (its aggregate, as one
   instance), like its exam total; a later edit of an old lesson mark changes no published card and
   no later term's line. Lesson marks are not locked at publish: the snapshot keeps what it counted.
+  A mark saved after a publish but dated inside that published window counts in no term (an admin's
+  late entry); the stale flag does not cover lesson marks.
+- **`FEED_NOT_PUBLISHED`** (a blocker): a student has a line in the earlier term's published result
+  but not this feed part (that term was published without a scheme, or before the part was added).
+  Publish that term again first. A student with no line there (joined later) counts nothing, as for
+  the exam.
 - **Read through the service:** `LessonEvalService.marksFor` (read only); the assessment module
   never reads lesson tables.
 - **`FEED_NOT_READY`** stays for the lesson evaluation module off, a part without a valid table (a
@@ -511,7 +519,8 @@ A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
   the owner: the register has no test marks).
 - Tests: `assessment.test.ts` (the checks, days to instances, a published aggregate counted again
   exactly) and `exams-assessment-feeds.e2e-spec.ts` (the windows, publish, a later edit changing
-  nothing, the module off and Hifz blocking). The golden NCTB results are unchanged.
+  nothing, the module off, and with it on a Hifz part and a part saved without a table blocking).
+  The golden NCTB results are unchanged.
 
 ### How the marks were made (FA3c)
 
