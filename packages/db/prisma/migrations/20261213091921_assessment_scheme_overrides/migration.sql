@@ -91,3 +91,7 @@ CREATE POLICY tenant_isolation ON assessment_scheme_overrides
   USING (tenant_id = (SELECT app_current_tenant_id()))
   WITH CHECK (tenant_id = (SELECT app_current_tenant_id()));
 GRANT SELECT, INSERT, UPDATE, DELETE ON assessment_scheme_overrides TO jantrik_app;
+-- A decision note, when given, says something.
+ALTER TABLE assessment_scheme_overrides
+  ADD CONSTRAINT assessment_scheme_overrides_decision_note_present
+  CHECK (decision_note IS NULL OR btrim(decision_note) <> '');

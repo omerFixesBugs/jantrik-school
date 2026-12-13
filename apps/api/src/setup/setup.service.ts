@@ -1015,6 +1015,8 @@ const sectionCounts = {
       routineEntries: true,
       diaryEntries: true,
       assessments: true,
+      // A teacher's scheme override of the section's subject (FA3b) holds it too.
+      assessmentSchemeOverrides: true,
     },
   },
 } as const;
@@ -1028,6 +1030,8 @@ const subjectCounts = {
       routineEntries: true,
       diaryEntries: true,
       assessments: true,
+      // A teacher's scheme override of the section's subject (FA3b) holds it too.
+      assessmentSchemeOverrides: true,
     },
   },
 } as const;
@@ -1179,6 +1183,7 @@ function toSection(
       routineEntries: number;
       diaryEntries: number;
       assessments: number;
+      assessmentSchemeOverrides: number;
     }
   >,
 ): SetupSection {
@@ -1198,7 +1203,7 @@ function toSection(
       subjectTeachers: s._count.subjectTeachers,
       routine: s._count.routineEntries,
       diary: s._count.diaryEntries,
-      assessments: s._count.assessments,
+      assessments: s._count.assessments + s._count.assessmentSchemeOverrides,
     },
   };
 }
@@ -1224,6 +1229,7 @@ function toSubject(
       routineEntries: number;
       diaryEntries: number;
       assessments: number;
+      assessmentSchemeOverrides: number;
     }
   >,
 ): SetupSubject {
@@ -1244,7 +1250,7 @@ function toSubject(
       choices: s._count.choices,
       routine: s._count.routineEntries,
       diary: s._count.diaryEntries,
-      assessments: s._count.assessments,
+      assessments: s._count.assessments + s._count.assessmentSchemeOverrides,
     },
   };
 }

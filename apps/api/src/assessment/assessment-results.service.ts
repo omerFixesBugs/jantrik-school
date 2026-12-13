@@ -200,9 +200,10 @@ export class AssessmentResultsService {
           o.baseSchemeId === base.id &&
           overrideFits(baseContent, o.scheme.spec as unknown as AssessmentSchemeContent);
         if (o.status === 'PROPOSED' || !fits) {
-          // Graded by the subject's scheme meanwhile (the preview), never published so.
+          // Graded by the subject's scheme meanwhile (the preview), never published so. Out of
+          // date first: a proposed one that no longer fits cannot be approved as it is.
           out.blockers.push({
-            code: o.status === 'PROPOSED' ? 'OVERRIDE_PROPOSED' : 'OVERRIDE_OUT_OF_DATE',
+            code: fits ? 'OVERRIDE_PROPOSED' : 'OVERRIDE_OUT_OF_DATE',
             subjectId: subject.subjectId,
             sectionId,
             termKey: null,

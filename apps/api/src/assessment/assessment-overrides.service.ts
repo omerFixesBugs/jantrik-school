@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@jantrik/db';
 import {
@@ -64,7 +65,13 @@ function view(row: OverrideRow, current: string | null): AssessmentOverrideView 
     classLevel: row.classLevel,
     section: row.section,
     subject: row.subject,
-    base: { ...row.baseScheme, content: base },
+    base: {
+      id: row.baseScheme.id,
+      nameBn: row.baseScheme.nameBn,
+      nameEn: row.baseScheme.nameEn,
+      version: row.baseScheme.version,
+      content: base,
+    },
     schemeId: row.schemeId,
     content,
     status: row.status,
@@ -137,7 +144,15 @@ export class AssessmentOverridesService {
       select: OVERRIDE_SELECT,
     });
     return {
-      scheme: scheme ? { ...scheme, content: contentOf(scheme.spec) } : null,
+      scheme: scheme
+        ? {
+            id: scheme.id,
+            nameBn: scheme.nameBn,
+            nameEn: scheme.nameEn,
+            version: scheme.version,
+            content: contentOf(scheme.spec),
+          }
+        : null,
       override: row ? view(row, scheme?.id ?? null) : null,
     };
   }
@@ -184,7 +199,9 @@ export class AssessmentOverridesService {
       id = row.id;
     } catch (error) {
       // Two proposals for one section at once: the unique key keeps one.
-      if (isUniqueViolation(error)) throw stale();
+      if (isUniqueViolation(error)) {
+        throw apiError(409, 'EXISTS', 'This section already has an override: edit it');
+      }
       throw error;
     }
     await this.audit.record({
@@ -210,6 +227,29 @@ export class AssessmentOverridesService {
     const base = await this.copyable(before.ctx, input.content);
     const content = overrideContent(contentOf(base.spec), input.content);
     const row = before.row;
+    const note = input.note === undefined ? row.note : input.note;
+    // The same numbers on the same scheme: nothing to approve again (review round 1). A rejected
+    // one is proposed again, whatever its numbers.
+    if (
+      row.status !== 'REJECTED' &&
+      base.id === row.baseSchemeId &&
+      isDeepStrictEqual(content, contentOf(row.scheme.spec))
+    ) {
+      if (note === row.note) return this.one(id);
+      const kept = await tx.assessmentSchemeOverride.updateMany({
+        where: { id, version: input.version },
+        data: { note, version: { increment: 1 } },
+      });
+      if (kept.count !== 1) throw stale();
+      await this.audit.record({
+        entity: 'assessment_scheme_override',
+        entityId: id,
+        action: 'UPDATE',
+        oldValues: { note: row.note, version: row.version },
+        newValues: { note, version: row.version + 1 },
+      });
+      return this.one(id);
+    }
     await tx.assessmentScheme.update({
       where: { id: row.schemeId },
       data: {
@@ -220,7 +260,6 @@ export class AssessmentOverridesService {
         version: { increment: 1 },
       },
     });
-    const note = input.note === undefined ? row.note : input.note;
     const written = await tx.assessmentSchemeOverride.updateMany({
       where: { id, version: input.version },
       data: {
@@ -281,6 +320,10 @@ export class AssessmentOverridesService {
     }
     const status = input.approve ? 'APPROVED' : 'REJECTED';
     const decisionNote = input.note ?? null;
+    const copy = await tx.assessmentScheme.findFirstOrThrow({
+      where: { id: row.schemeId },
+      select: { version: true },
+    });
     const written = await tx.assessmentSchemeOverride.updateMany({
       where: { id, version: input.version, status: 'PROPOSED' },
       data: {
@@ -297,7 +340,17 @@ export class AssessmentOverridesService {
       entityId: id,
       action: 'UPDATE',
       oldValues: { status: row.status, version: row.version },
-      newValues: { status, decisionNote, version: row.version + 1 },
+      // What was decided, and against which scheme (review round 1).
+      newValues: {
+        status,
+        decisionNote,
+        version: row.version + 1,
+        schemeId: row.schemeId,
+        schemeVersion: copy.version,
+        spec: row.scheme.spec as Prisma.InputJsonValue,
+        baseSchemeId: row.baseSchemeId,
+        baseSchemeVersion: row.baseScheme.version,
+      },
     });
     return this.one(id);
   }
