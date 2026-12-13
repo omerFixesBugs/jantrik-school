@@ -294,6 +294,23 @@ describe('retrying', () => {
   });
 });
 
+describe('marks from an Excel file (workload item 10)', () => {
+  it('fill many cells in one draft, saved by one autosave like typing', async () => {
+    const h = harness(view(1, {}, { by: ME }));
+    await h.controller.load();
+    h.controller.setValue(S2, 'CQ', '12');
+    h.controller.setValues({ [cellKey(S1, 'CQ')]: '30', [cellKey(S2, 'CQ')]: '৪০' });
+    expect(h.controller.getSnapshot().sync.kind).toBe('local');
+    h.answers.push(h.accept);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    await flushPromises();
+    expect(h.puts).toHaveLength(1);
+    expect(h.puts[0]!.values[cellKey(S1, 'CQ')]).toBe('30');
+    expect(h.puts[0]!.values[cellKey(S2, 'CQ')]).toBe('৪০');
+    expect(h.controller.getSnapshot().sync.kind).toBe('saved');
+  });
+});
+
 describe('a changed roster', () => {
   it("keeps a newcomer's marks already on the server", async () => {
     const h = harness(view(1, {}, { by: ME }));

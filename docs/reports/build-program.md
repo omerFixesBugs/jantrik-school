@@ -421,6 +421,14 @@ for the owner), then the workload items.
 - **Workload item 5, notice and SMS templates:** a holiday, an exam's start, the month's fees and a
   guardians' meeting fill a new notice or SMS, still editable; the SMS keeps the preview, cost and
   cap ([notices.md](../notices.md)).
+- **Workload item 7, a teacher's day:** today's classes on the dashboard lead to the register and
+  today's diary, with the class now or next marked
+  ([plans/class-routine.md](../plans/class-routine.md) → RT-10).
+- **Workload item 10b, marks from Excel:** a blank sheet per section, read back on the device and
+  checked with the rules of typing before it fills the draft ([exams.md](../exams.md)); the
+  comment bank (10a) waits for the plan in #105.
+- **Workload plans (items 2, 8, 9, 10a):** they add tables (item 2 also money), so they wait for
+  the owner ([plans/workload-items.md](../plans/workload-items.md)); item 6 already exists (PY-19).
 - **Flexible assessment FA1a, the scheme functions:** components, terms, absent rules, the six
   presets and the pure calculation (the final mark cut once from the exact weighted sum; two
   review rounds), plus golden files pinning today's GPA, division and marks results
@@ -428,10 +436,19 @@ for the owner), then the workload items.
 - **Flexible assessment FA1b, schemes stored:** the scheme and assignment tables (RLS, exit
   classification), the API with versions, retiring and audit ([exams.md](../exams.md)); no result
   uses a scheme yet.
+- **Flexible assessment FA1c, the setup screen:** Exams → Setup → Assessment: copy a preset, edit
+  terms and parts with the reasons a save waits, retire or delete, and each class's or subject's
+  scheme per year (bn and en, checked at 390 px).
 - **Flexible assessment FA2a, assessments and marks stored:** the `assessments` and
   `assessment_marks` tables (RLS, marks never deleted), the grid, columns and whole-column saves
   (version, submission id, audit) for the subject's teachers, and the scheme guards that keep what
   assessments use; two review rounds.
+- **Flexible assessment FA3 detail plan:** which exam feeds a term (a term key on the exam's
+  class), the result so far for an earlier term, the new blockers, the snapshot's breakdown and the
+  locks that keep published results unchanged (`docs/plans/fa3-publish-with-scheme.md`).
+- **Flexible assessment FA3b detail plan:** teacher overrides (the numbers only, approved by
+  OWNER/ADMIN, a publish blocker while proposed or out of date) and the recalculation preview
+  (`docs/plans/fa3b-overrides-preview.md`).
 - **Flexible assessment FA2b, class tests on a phone:** Exams › Class tests (the teacher's
   subjects, a subject's columns and marks table, a column's marks a student a line), with drafts on
   the phone, autosave, retries and conflict handling like mark sheets; `GET /assessment/mine`.

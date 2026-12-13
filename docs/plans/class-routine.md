@@ -198,6 +198,12 @@ by the constraint.
   day without classes, an off day or a holiday, nothing from a version still to come or over).
   The principal's dashboard is not changed (a card there needs a layout change: proposed in the PR
   body).
+  - **A teacher's day (workload item 7, 13 Dec 2026):** each class on the card leads to its
+    section's register (`/attendance?section=…`, only for a section the teacher takes, from the
+    cached `/attendance/my-sections`; "taken" once today's daily register is in) and, with DIARY
+    on, to the diary for today (`/diary?section=…&date=…`). The class going on now, or else the
+    next one, is marked (the device's minute, shown only when the device's day is the routine's
+    today). No new request beyond the cached sections; no API change.
 - **Guardian (`/children/[id]/routine`):** the child's section week, read only (the phone list),
   linked from the child's card in its existing style (a line with today's classes, shown only when
   the child has classes today). A child moved to another section sees that one; a child who has
