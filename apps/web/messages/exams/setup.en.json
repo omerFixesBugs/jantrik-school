@@ -7,7 +7,8 @@
       "choices": "4th subject",
       "rooms": "Rooms",
       "grading": "Grading",
-      "assessment": "Assessment"
+      "assessment": "Assessment",
+      "comments": "Comments"
     },
     "class": "Class",
     "section": "Section",
@@ -183,6 +184,29 @@
         "TWO_EXAMS": "{where}: a term has one exam."
       },
       "deleteSchemeLabel": "Delete {name}"
+    },
+    "comments": {
+      "title": "Comment bank",
+      "hint": "Comments class teachers add to report card remarks with one tap. Only the office edits them; a comment turned off is no longer offered.",
+      "language": "Language",
+      "lang": {
+        "bn": "বাংলা",
+        "en": "English"
+      },
+      "add": "Add a comment",
+      "addTitle": "New comment",
+      "editTitle": "Edit the comment",
+      "text": "Comment",
+      "textHint": "Up to 200 characters.",
+      "off": "Off",
+      "turnOff": "Turn off",
+      "turnOn": "Turn on",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "empty": "No comments in this language yet.",
+      "duplicate": "The bank already has this comment.",
+      "full": "This language has the most comments the bank holds.",
+      "saved": "Saved"
     }
   },
   "setupPanel": {
@@ -254,6 +278,7 @@
     "seatsHint": "Classes alternate column by column, so no one sits beside a classmate.",
     "seated": "{seated} of {total} seated",
     "seatPlan": "Print the seat plan",
+    "invigilation": "Invigilation roster",
     "allocate": "Seat students",
     "allocateTitle": "Seat the students?",
     "allocateHint": "Choose the rooms. Any earlier seat plan is replaced.",
