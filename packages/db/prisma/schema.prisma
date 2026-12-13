@@ -7749,7 +7749,7 @@ model DiarySettings {
   tenantId    String   @unique @map("tenant_id") @db.Uuid
   /// The evening SMS to guardians (HW-13): off by default, switched on only after its cost is shown.
   eveningSms  Boolean  @default(false) @map("evening_sms")
-  /// "HH:MM" in the institute's time zone, outside quiet hours (CHECK: 08:00 to 20:59).
+  /// "HH:MM" in the institute's time zone, an hour before quiet hours (CHECK: 08:00 to 20:00).
   eveningTime String   @default("17:00") @map("evening_time")
   /// Bumped on every change; a save from an older version gets 409 VERSION_CONFLICT.
   version     Int      @default(1)

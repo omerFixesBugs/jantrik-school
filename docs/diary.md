@@ -140,9 +140,10 @@ month's NOT_DONE marks per subject.
 sent yet: the run is DI-3b.
 
 - **The setting** (`diary_settings`, one row per institute, made by the first save): the switch
-  and the time, 08:00 to 20:59 (quiet hours: 422 `QUIET_HOURS`; a badly formed time: 400). Saved
-  from the version read (`baseVersion`, 0 before the first save); a stale one is 409
-  `VERSION_CONFLICT` with the settings as they are now; the same values again change nothing.
+  and the time, 08:00 to 20:00, an hour before quiet hours so the SMS go out (otherwise 422
+  `QUIET_HOURS`; a badly formed time: 400). Saved from the version read (`baseVersion`, 0 before
+  the first save); a stale one is 409 `VERSION_CONFLICT` with the settings as they are now; the
+  same values again change nothing.
   **Audit** `diary_settings`: CREATE and UPDATE with the values before and after.
 - **The estimate** (`GET /diary/settings/estimate`): this month's working days (the attendance
   calendar's non-working days left out), the primary-guardian phones of active students (the
