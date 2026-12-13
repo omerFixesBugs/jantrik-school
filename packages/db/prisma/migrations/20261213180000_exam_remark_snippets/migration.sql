@@ -23,11 +23,11 @@ CREATE UNIQUE INDEX "exam_remark_snippets_tenant_id_language_text_key" ON "exam_
 -- AddForeignKey
 ALTER TABLE "exam_remark_snippets" ADD CONSTRAINT "exam_remark_snippets_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
--- The text as typed (1-200 characters, with the routine's hidden-character rule); a language the
--- UI has; an order that is never negative.
+-- The text trimmed (1-200 characters, no space at either end, with the routine's hidden-character
+-- rule); a language the UI has; an order that is never negative.
 ALTER TABLE exam_remark_snippets
   ADD CONSTRAINT exam_remark_snippets_text
-    CHECK (char_length(btrim(text)) BETWEEN 1 AND 200 AND text !~ '[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]'),
+    CHECK (char_length(text) BETWEEN 1 AND 200 AND text = btrim(text) AND text !~ '[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]'),
   ADD CONSTRAINT exam_remark_snippets_language CHECK (language IN ('bn', 'en')),
   ADD CONSTRAINT exam_remark_snippets_sort_order CHECK (sort_order >= 0);
 

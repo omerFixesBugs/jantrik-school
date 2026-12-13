@@ -1,4 +1,4 @@
-import { withTenant } from '@jantrik/db';
+import { withTenant, type TenantTx } from '@jantrik/db';
 import { DEFAULT_REMARK_SNIPPETS, type RemarkBank } from '@jantrik/shared';
 import { examsSchool, type ExamsSchool } from './support/exams.js';
 import {
@@ -10,6 +10,7 @@ import {
   otpLogin,
   type Harness,
 } from './support/harness.js';
+import { ownerClient } from './support/platform.js';
 
 // Workload item 10a: the report card comment bank. The first read adds the defaults once; the
 // office adds, edits, turns off and reorders (CB-1); teachers only read; another institute has
@@ -120,5 +121,43 @@ describe('exams: the report card comment bank (workload item 10a)', () => {
       .set(bearer(token))
       .send({ isActive: true })
       .expect(404);
+  });
+
+  it('two first reads at once add the defaults once', async () => {
+    const fresh = await createTenant(h, { modules: ['EXAMS'] });
+    const [a, b] = await Promise.all([
+      addMember(h, fresh.id, { roles: ['ADMIN'] }),
+      addMember(h, fresh.id, { roles: ['TEACHER'] }),
+    ]);
+    const tokens = [
+      (await otpLogin(h, a.phone)).accessToken,
+      (await otpLogin(h, b.phone)).accessToken,
+    ];
+    const [first, second] = await Promise.all(tokens.map((t) => bank(t)));
+    expect(first!.snippets).toHaveLength(20);
+    expect(second!.snippets.map((x) => x.id)).toEqual(first!.snippets.map((x) => x.id));
+    const audits = await withTenant(h.prisma, fresh.id, (tx) =>
+      tx.auditLog.count({ where: { entity: 'exam_remark_snippet' } }),
+    );
+    expect(audits).toBe(1);
+  });
+
+  it("a read-only institute's bank stays empty: its owner's read adds nothing", async () => {
+    const gone = await createTenant(h, { modules: ['EXAMS'] });
+    const owner = await addMember(h, gone.id, { roles: ['OWNER'] });
+    const token = (await otpLogin(h, owner.phone)).accessToken;
+    const db = ownerClient();
+    try {
+      await withTenant(db, gone.id, (tx: TenantTx) =>
+        tx.tenant.update({ where: { id: gone.id }, data: { status: 'ARCHIVED' } }),
+      );
+    } finally {
+      await db.$disconnect();
+    }
+    expect((await bank(token)).snippets).toEqual([]);
+    const audits = await withTenant(h.prisma, gone.id, (tx) =>
+      tx.auditLog.count({ where: { entity: 'exam_remark_snippet' } }),
+    );
+    expect(audits).toBe(0);
   });
 });

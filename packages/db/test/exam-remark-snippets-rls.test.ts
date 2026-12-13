@@ -76,6 +76,8 @@ describe('exam remark snippets RLS', () => {
     await add(b, { language: 'en', text: 'Works hard.' });
     for (const over of [
       { text: '   ' },
+      { text: ' padded' },
+      { text: `${'x'.repeat(199)}  ` },
       { text: 'x'.repeat(201) },
       { text: `a${String.fromCharCode(0x202e)}b` },
       { text: `a${String.fromCharCode(7)}b` },

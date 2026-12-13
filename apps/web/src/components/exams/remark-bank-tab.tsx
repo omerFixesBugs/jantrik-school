@@ -39,11 +39,14 @@ export function RemarkBankTab() {
   const [language, setLanguage] = useState<RemarkLanguage>(locale === 'en' ? 'en' : 'bn');
   const [editing, setEditing] = useState<RemarkSnippetView | 'new' | null>(null);
   const list = (bank.data?.snippets ?? []).filter((x) => x.language === language);
-  const write = useExamMutation((req: { path: string; method: 'PATCH' | 'PUT'; json: unknown }) =>
-    client.api<RemarkBank>(`/exams/remark-snippets${req.path}`, {
-      method: req.method,
-      json: req.json,
-    }),
+  const write = useExamMutation(
+    (req: { path: string; method: 'PATCH' | 'PUT'; json: unknown }) =>
+      client.api<RemarkBank>(`/exams/remark-snippets${req.path}`, {
+        method: req.method,
+        json: req.json,
+      }),
+    // A move sent from a list another admin changed is refused: show theirs.
+    { errors: { DUPLICATE: t('duplicate') }, refreshOnError: true },
   );
   const move = (index: number, by: -1 | 1) => {
     const ids = list.map((x) => x.id);
@@ -174,7 +177,12 @@ function CommentDialog({
             method: 'POST',
             json: { language, text },
           }),
-    { success: t('saved'), onSuccess: onClose },
+    {
+      success: t('saved'),
+      onSuccess: onClose,
+      errors: { DUPLICATE: t('duplicate'), BANK_FULL: t('full') },
+      refreshOnError: true,
+    },
   );
   return (
     <ExamDialog
