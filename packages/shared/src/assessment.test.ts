@@ -347,12 +347,52 @@ describe('review round 1 (#112): exact final marks, checked marks, the full mark
     expect([sat.outOf, sat.aggregateH]).toEqual([20, 1400]);
   });
 
-  it('SUM adds the marks as entered, out of the full marks × the instances planned', () => {
+  it('SUM with mixed full marks moves each mark to the common full mark (round 2)', () => {
     const sum = component({ aggregation: 'SUM', fullMarks: 10, instances: 3 });
-    expect(aggregateComponent(sum, [at(10, 10), at(5, 5), at(0, 5)])).toMatchObject({
-      aggregateH: 1500,
+    // 10/10, 5/5, 5/5: every test full → 30 of 30.
+    expect(aggregateComponent(sum, [at(10, 10), at(5, 5), at(5, 5)])).toMatchObject({
+      aggregateH: 3000,
       outOf: 30,
     });
+    // 15/20, 15/20, 0/10 → 7.5 + 7.5 + 0 of 30: 50%, each test counting the same.
+    expect(aggregateComponent(sum, [at(15), at(15), at(0, 10)]).aggregateH).toBe(1500);
+    // Cut once: 1 of 30, 1 of 30 and 1 of 15, moved to 10, are 0.333…, 0.333… and 0.666…:
+    // 1.33 in all (cutting each first would give 1.32).
+    expect(aggregateComponent(sum, [at(1, 30), at(1, 30), at(1, 15)]).aggregateH).toBe(133);
+  });
+
+  it('exam subjects up to 12 parts × 1000 marks, as the exam setup allows', () => {
+    const nctb = ASSESSMENT_PRESETS.find((p) => p.key === 'nctb-standard')!;
+    const final = [{ order: 1, fullMarks: 1200, scoreH: 98_765, absent: false, madeUpH: null }];
+    expect(schemeSubjectResult(nctb, 1200, { final }).obtainedH).toBe(98_765);
+  });
+
+  it('a line reads above its share only when nothing else can take the hundredth', () => {
+    // Round 2's case: CW 20 of 20 read 16.67 of 16.66.
+    const s = scheme([
+      {
+        key: 'hy',
+        weight: 50,
+        components: [
+          component({ key: 'ct', weight: 10 }),
+          component({ key: 'hw', kind: 'HOMEWORK', weight: 10 }),
+          component({ key: 'cw', kind: 'CLASSWORK', weight: 10 }),
+        ],
+      },
+      { key: 'an', weight: 50, components: [exam('final', 100)] },
+    ]);
+    const r = schemeSubjectResult(s, 100, {
+      ct: [at(14.5)],
+      hw: [at(15)],
+      cw: [at(20)],
+      final: [at(50, 100)],
+    });
+    for (const c of r.terms[0]!.components) {
+      expect(c.contributionH, c.key).toBeLessThanOrEqual(c.shareH);
+    }
+    expect(r.terms[0]!.components.reduce((a, c) => a + c.contributionH, 0)).toBe(
+      r.terms[0]!.contributionH,
+    );
   });
 
   it('LATEST on a tie of order takes the higher mark, whatever the order given', () => {
