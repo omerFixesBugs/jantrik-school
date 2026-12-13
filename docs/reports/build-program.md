@@ -433,3 +433,6 @@ for the owner), then the workload items.
   presets and the pure calculation (the final mark cut once from the exact weighted sum; two
   review rounds), plus golden files pinning today's GPA, division and marks results
   (`packages/shared/src/__golden__/`).
+- **Flexible assessment FA3 detail plan:** which exam feeds a term (a term key on the exam's
+  class), the result so far for an earlier term, the new blockers, the snapshot's breakdown and the
+  locks that keep published results unchanged (`docs/plans/fa3-publish-with-scheme.md`).
