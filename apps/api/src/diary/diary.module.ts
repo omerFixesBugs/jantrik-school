@@ -22,6 +22,7 @@ import {
   diaryDayQuerySchema,
   diaryEntrySchema,
   diaryImageCopySchema,
+  diaryImageExpectSchema,
   diaryOverviewQuerySchema,
   diaryWeekQuerySchema,
   diaryWithdrawSchema,
@@ -49,6 +50,7 @@ export class DiaryWeekQueryDto extends zodDto(diaryWeekQuerySchema) {}
 export class DiaryOverviewQueryDto extends zodDto(diaryOverviewQuerySchema) {}
 export class ChildDiaryQueryDto extends zodDto(childDiaryQuerySchema) {}
 export class DiaryImageCopyDto extends zodDto(diaryImageCopySchema) {}
+export class DiaryImageExpectDto extends zodDto(diaryImageExpectSchema) {}
 
 /**
  * The class diary for staff: a section's teachers (any subject, general notes), its subjects'
@@ -98,7 +100,8 @@ export class DiaryController {
   /**
    * A photo at position 1–3 (HW-8), replacing the one there: multipart/form-data with `file`
    * (JPEG, PNG or WebP, at most 5 MB), stored as a JPEG in a 1600 px box, at most 250 KB, its
-   * metadata (EXIF, location) dropped. The same photo again changes nothing.
+   * metadata (EXIF, location) dropped. The same photo again changes nothing. `?expect=empty`:
+   * only into an empty position (409 POSITION_TAKEN otherwise, with the entry as it is now).
    */
   @Put('entries/:id/images/:position')
   @OwnTransaction()
@@ -106,18 +109,23 @@ export class DiaryController {
   putImage(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('position', ParseIntPipe) position: number,
+    @Query() query: DiaryImageExpectDto,
     @UploadedFile() file: UploadedImage | undefined,
   ): Promise<DiaryEntryResponse> {
-    return this.images.put(id, position, file);
+    return this.images.put(id, position, file, query.expect);
   }
 
-  /** Removes a photo and its file (also on a withdrawn entry). A second one changes nothing. */
+  /**
+   * Removes a photo and its file (also on a withdrawn entry). A second one changes nothing.
+   * `?expect=<photo id>`: only that photo (409 POSITION_TAKEN when it changed meanwhile).
+   */
   @Delete('entries/:id/images/:position')
   removeImage(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('position', ParseIntPipe) position: number,
+    @Query() query: DiaryImageExpectDto,
   ): Promise<DiaryEntryResponse> {
-    return this.images.remove(id, position);
+    return this.images.remove(id, position, query.expect);
   }
 
   /** After "also post to": this entry's photos onto its copies in the class's other sections. */

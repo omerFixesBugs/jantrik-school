@@ -762,6 +762,7 @@ export class DiaryService {
       select: { sectionId: true },
     });
     if (!row) throw new NotFoundException('Entry not found');
+    await this.loadSection(row.sectionId); // the current year only, as the day and week screens
     if (!canRead(await this.who(row.sectionId, await this.caller()))) throw notAssigned();
   }
 

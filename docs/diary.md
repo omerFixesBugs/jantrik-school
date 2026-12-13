@@ -93,12 +93,16 @@ most 250 KB, location and camera data dropped. Added, replaced and removed by th
 under the text's day rules (a new photo needs a live entry of an active section and subject: 409
 `ENTRY_WITHDRAWN`, 422); the upload is an `@OwnTransaction()` route that checks the entry before
 decoding anything. Replacing or removing a photo deletes its file in the same transaction; the
-same photo again (its SHA-256) changes nothing (`replayed: true`). A withdrawn entry keeps its
+same photo again (its SHA-256) changes nothing (`replayed: true`). `?expect=empty` (an add) or
+`?expect=<photo id>` (a remove or replace) refuses a position that changed meanwhile: 409
+`POSITION_TAKEN` with the entry as it is now, so two writers never delete each other's photo
+(the web always sends it, and on 409 tries the next free position). A withdrawn entry keeps its
 photos (staff still see them; guardians see nothing of it). **Also post to:** the copies' photos
 come from the server (`/images/copy`): each copy ends with the source's photos at the same
 positions, each its own file, so removing one in a section never touches another; the source and
-the copies must be the same day, subject (or general note) and kind in other sections of the
-class (422 `NOT_A_COPY`). **Storage:** diary photos may use at most half of the institute's file
+the copies must be the same day, subject (or general note), kind and text in other sections of
+the class (422 `NOT_A_COPY`): an entry someone wrote differently there keeps its own photos. The
+audit keeps each copied position's old and new file ids. **Storage:** diary photos may use at most half of the institute's file
 total (HW-10, `DIARY_STORAGE_SHARE`): past it 413 `DIARY_STORAGE_FULL`. The views carry `images`
 (position, the file's id as the cache key, its size). **Audit** `diary_entry` UPDATE with the
 position and the file ids.
@@ -142,10 +146,13 @@ position and the file ids.
   when not the author (HW-35); a week back and forward.
 - **Photos on the day screen:** once an entry is posted, its composer offers "take a photo" (the
   back camera) and "choose a photo" (shrunk in the browser first, `image-shrink.ts`), up to 3, each
-  with a remove button; before that it says to post first. A photo chosen offline waits on the page
-  ("will upload when you're back online") and goes when the connection is back, while the page
-  stays open (HW-17). After each change, and after a save with photos, the photos are copied to
-  the ticked "also post to" sections' entries. Prints leave photos out.
+  with a remove button; before that it says to post first. Every photo goes through the page's
+  queue (`lib/diary/photo-queue.ts`): one chosen offline waits ("will upload when you're back
+  online", a "photos waiting" pill on its card, the leave warning counts it), even when the card
+  is closed or the kind or day changes, and goes when the connection or the tab comes back, or
+  within 30 s, while the page stays open (HW-17). After each change, and after a save with
+  photos, the photos are copied to the ticked "also post to" sections' entries that carry the
+  same text. Prints leave photos out.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
   ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
   error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where

@@ -6,6 +6,8 @@ import {
   DIARY_STORAGE_SHARE,
   type DiaryEntryResponse,
   type DiaryImageCopyResponse,
+  type DiaryImageExpect,
+  type IsoDate,
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
@@ -45,12 +47,14 @@ export class DiaryImagesService {
    * PUT /diary/entries/:id/images/:position, an @OwnTransaction route (docs/files.md): a short
    * transaction refuses a wrong entry or a lost right before anything is decoded; the image is
    * then re-encoded holding no database connection; one short transaction stores it, replacing
-   * the photo at that position. The same photo again (a retry) changes nothing.
+   * the photo at that position. The same photo again (a retry) changes nothing; `expect` refuses
+   * a position that holds something else (409 POSITION_TAKEN).
    */
   async put(
     entryId: string,
     position: number,
     upload: UploadedImage | undefined,
+    expect?: DiaryImageExpect,
   ): Promise<DiaryEntryResponse> {
     assertPosition(position);
     await this.transaction.run(() => this.diary.lockForPhotos([entryId], 'add'), {
@@ -69,6 +73,7 @@ export class DiaryImagesService {
         });
         const old = current ? await this.files.meta(current.fileId) : null;
         if (old && old.sha256 === hash) return this.diary.entryAnswer(entry, today, true);
+        await this.assertExpected(current, expect, entry, today);
         await this.assertShare(image.bytes.length - (old?.sizeBytes ?? 0));
         const stored = await this.uploads.store(image, current?.fileId ?? null);
         if (current) await this.removeRow(current);
@@ -95,8 +100,15 @@ export class DiaryImagesService {
     );
   }
 
-  /** DELETE /diary/entries/:id/images/:position: also on a withdrawn entry. A second one changes nothing. */
-  async remove(entryId: string, position: number): Promise<DiaryEntryResponse> {
+  /**
+   * DELETE /diary/entries/:id/images/:position: also on a withdrawn entry. A second one changes
+   * nothing; `expect` refuses a photo that changed meanwhile (409 POSITION_TAKEN).
+   */
+  async remove(
+    entryId: string,
+    position: number,
+    expect?: DiaryImageExpect,
+  ): Promise<DiaryEntryResponse> {
     assertPosition(position);
     const { entries, today } = await this.diary.lockForPhotos([entryId], 'remove');
     const entry = entries.get(entryId)!;
@@ -106,6 +118,7 @@ export class DiaryImagesService {
       select: { id: true, fileId: true },
     });
     if (!current) return this.diary.entryAnswer(entry, today, true);
+    await this.assertExpected(current, expect, entry, today);
     await this.removeRow(current);
     await this.audit.record({
       entity: 'diary_entry',
@@ -119,7 +132,8 @@ export class DiaryImagesService {
 
   /**
    * POST /diary/entries/:id/images/copy: after "also post to", the entry's photos onto its copies
-   * (the same day, subject and kind in other sections of the class), which the caller writes.
+   * (the same day, subject, kind and text in other sections of the class), which the caller
+   * writes: an entry someone wrote differently there keeps its own photos.
    * Each copy ends with the same photos at the same positions (one it already has is kept); each
    * is its own file, so removing a photo from one section never touches another.
    */
@@ -180,10 +194,17 @@ export class DiaryImagesService {
     await this.assertShare(growth);
 
     const tenantId = this.context.requireTenantId();
-    const changed = new Map<string, number[]>();
+    const changed = new Map<
+      string,
+      { position: number; oldFileId: string | null; newFileId: string | null }[]
+    >();
+    // Each source photo read once, however many sections it goes to.
+    const sources = new Map<string, Awaited<ReturnType<FileStore['get']>>>();
     for (const step of plan) {
+      let newFileId: string | null = null;
       if (step.from) {
-        const file = await this.files.get(step.from);
+        if (!sources.has(step.from)) sources.set(step.from, await this.files.get(step.from));
+        const file = sources.get(step.from);
         if (!file) throw apiError(409, 'BUSY', 'A photo changed meanwhile; try again');
         const stored = await this.files.put(
           {
@@ -195,6 +216,7 @@ export class DiaryImagesService {
           },
           { replaces: step.old?.fileId ?? null },
         );
+        newFileId = stored.id;
         if (step.old) await this.removeRow(step.old);
         await tx.diaryEntryImage.create({
           data: {
@@ -209,14 +231,17 @@ export class DiaryImagesService {
       } else if (step.old) {
         await this.removeRow(step.old);
       }
-      changed.set(step.target.id, [...(changed.get(step.target.id) ?? []), step.position]);
+      changed.set(step.target.id, [
+        ...(changed.get(step.target.id) ?? []),
+        { position: step.position, oldFileId: step.old?.fileId ?? null, newFileId },
+      ]);
     }
-    for (const [entryId, positions] of changed) {
+    for (const [entryId, images] of changed) {
       await this.audit.record({
         entity: 'diary_entry',
         entityId: entryId,
         action: 'UPDATE',
-        newValues: { imagesCopiedFrom: sourceId, positions },
+        newValues: { imagesCopiedFrom: sourceId, images },
       });
     }
     return { today, entries: await this.diary.entryViews(targets) };
@@ -230,6 +255,19 @@ export class DiaryImagesService {
       select: { fileId: true },
     });
     return row?.fileId ?? null;
+  }
+
+  /** `expect` against what the position holds now; 409 with the entry as it is now otherwise. */
+  private async assertExpected(
+    current: { fileId: string } | null,
+    expect: DiaryImageExpect,
+    entry: DiaryEntry,
+    today: IsoDate,
+  ): Promise<void> {
+    if (expect === undefined) return;
+    if (expect === 'empty' ? current === null : current?.fileId === expect) return;
+    const { entry: now } = await this.diary.entryAnswer(entry, today, true);
+    throw apiError(409, 'POSITION_TAKEN', 'These photos changed meanwhile', { entry: now });
   }
 
   /** The row first (nothing may point at a file being deleted), then its file. */
@@ -264,9 +302,13 @@ function assertPosition(position: number): void {
   }
 }
 
-/** The same day's entry of the same subject (or general note) and kind, in another section of the class. */
+/**
+ * The same day's entry of the same subject (or general note), kind and text, in another section of
+ * the class: what "also post to" wrote there.
+ */
 const isCopyOf = (t: DiaryEntry, source: DiaryEntry) =>
   t.sectionId !== source.sectionId &&
+  t.body === source.body &&
   t.classLevelId === source.classLevelId &&
   t.entryDate.getTime() === source.entryDate.getTime() &&
   t.subjectId === source.subjectId &&

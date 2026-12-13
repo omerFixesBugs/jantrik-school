@@ -7,6 +7,7 @@ import {
   type DiaryEntryInput,
   type DiaryEntryResponse,
   type DiaryEntryView,
+  type DiaryImageRef,
   type DiaryKind,
   type IsoDate,
 } from '@jantrik/shared';
@@ -461,6 +462,12 @@ export class DiaryDayController {
    * Photos changed on the server (diary item 11): each entry's photos as answered. Its text,
    * version and draft are untouched (a photo is never part of the text's save).
    */
+  /** A saved entry's photos as this day knows them (none: not one of this day's entries). */
+  imagesOf(entryId: string): readonly DiaryImageRef[] {
+    for (const e of this.entries.values()) if (e.saved?.id === entryId) return e.saved.images;
+    return [];
+  }
+
   photosChanged(entries: DiaryEntryView[]): void {
     for (const view of entries) {
       const key = entryKey(view.sectionId, view.subject?.id ?? null, view.kind);

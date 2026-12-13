@@ -133,7 +133,8 @@ Entity routes only; there is no `/files/:id`.
   `diary_entry_images` binds each to its entry (kind-bound foreign key, at most three, positions
   1–3). Replacing or removing one deletes the row, then the file, in one transaction (DELETE is
   granted). Diary photos may use at most half of the institute's total (`FileStore.kindBytes`, 413
-  `DIARY_STORAGE_FULL`); an "also post to" copy is a new file per entry.
+  `DIARY_STORAGE_FULL`); an "also post to" copy is a new file per entry. `?expect=` makes an add
+  or a remove conditional on what the position holds (409 `POSITION_TAKEN`).
 
 ## Backups and size
 

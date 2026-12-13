@@ -137,10 +137,14 @@
     "alt": "Photo {n}",
     "open": "open full size",
     "remove": "Remove photo {n}",
-    "afterPost": "Post the entry first, then add up to 3 photos.",
+    "afterPost": "Post the entry first, then add up to {max} photos.",
     "waiting": "Will upload when you're back online.",
     "tooLarge": "This photo is too large even after shrinking. Choose another.",
     "full": "The diary's share of the institute's storage is full. Remove old photos, or ask the office.",
-    "failed": "The photo was not saved. {error}"
+    "failed": "The photo was not saved. {error}",
+    "sending": "Uploading the photo…",
+    "noRoom": "This entry already has {max} photos.",
+    "changed": "These photos changed meanwhile; here they are as they are now.",
+    "pending": "Photos waiting: {count}"
   }
 }
