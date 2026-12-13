@@ -483,6 +483,9 @@ for the owner), then the workload items.
   generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
   hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
   "Exam duty" card ([exams.md](../exams.md)).
+- **FA4 plan, the madrasa feeds:** the lesson evaluation feed (a points table in the scheme, each
+  day one instance, the term's window ending with its exam, earlier terms as published); Hifz waits
+  for a decision, since the register has no test marks ([fa4-feeds.md](../plans/fa4-feeds.md)).
 - **FA4a, the lesson evaluation feed:** a `LESSON_EVAL` part counts the term's lesson marks by the
   scheme's points table (each evaluation one instance, averaged; the window ends on the exam's last
   day), earlier terms as published, read through `LessonEvalService`; Hifz still blocks (FA-9)
