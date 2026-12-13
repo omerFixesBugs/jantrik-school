@@ -474,6 +474,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   diary_entries: institute,
   // Diary item 11, DI-1: which photo is on which entry (the files themselves: stored_files).
   diary_entry_images: institute,
+  // Diary item 11, DI-2: homework checked, per student.
+  diary_check_sheets: institute,
+  diary_checks: institute,
 
   // ── Files (P2) ──
   stored_files: {

@@ -716,6 +716,7 @@ model User {
   diaryEntriesWithdrawn       DiaryEntry[]            @relation("DiaryEntryWithdrawnBy")
   // Diary item 11, DI-1 (docs/plans/diary-item-11.md).
   diaryImagesAdded            DiaryEntryImage[]       @relation("DiaryEntryImageAddedBy")
+  diaryChecksSaved            DiaryCheckSheet[]       @relation("DiaryCheckSheetCheckedBy")
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated     CalendarSettings[]      @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
@@ -918,6 +919,8 @@ model Tenant {
   // Build program item 10b (docs/diary.md).
   diaryEntries          DiaryEntry[]
   diaryEntryImages      DiaryEntryImage[]
+  diaryCheckSheets      DiaryCheckSheet[]
+  diaryChecks           DiaryCheck[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings      CalendarSettings?
   // Build program item 1 (docs/calendar.md).
@@ -1475,6 +1478,8 @@ model Student {
   /// Build program item 7: board registrations (the form's copy of the names).
   boardCandidates         BoardCandidate[]
   assessmentMarks         AssessmentMark[]
+  /// Diary item 11, DI-2: homework checked.
+  diaryChecks             DiaryCheck[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -7377,8 +7382,11 @@ model DiaryEntry {
   updatedBy   User              @relation("DiaryEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   withdrawnBy User?             @relation("DiaryEntryWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   images      DiaryEntryImage[]
+  checkSheets DiaryCheckSheet[]
 
   @@unique([tenantId, id])
+  // What the check sheets' kind-bound key points at (only homework is checked).
+  @@unique([tenantId, id, kind])
   @@unique([tenantId, sectionId, subjectId, entryDate, kind], map: "diary_entries_one_live_subject", where: raw("status = 'LIVE'::diary_entry_status AND subject_id IS NOT NULL"))
   @@unique([tenantId, sectionId, entryDate, kind], map: "diary_entries_one_live_general", where: raw("status = 'LIVE'::diary_entry_status AND subject_id IS NULL"))
   @@index([tenantId, sectionId, entryDate])
@@ -7409,6 +7417,65 @@ model DiaryEntryImage {
   @@unique([tenantId, fileId, fileKind])
   @@unique([tenantId, entryId, position])
   @@map("diary_entry_images")
+}
+
+/// How a student did one homework (diary item 11, DI-2, HW4).
+enum DiaryCheckStatus {
+  DONE
+  PARTLY
+  NOT_DONE
+  EXCUSED
+
+  @@map("diary_check_status")
+}
+
+/// One homework entry's check (diary item 11, DI-2): the register's twin, saved whole, idempotent
+/// per submission, `version` for conflicts. At most one per entry.
+model DiaryCheckSheet {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  entryId          String         @map("entry_id") @db.Uuid
+  /// Always HOMEWORK (CHECK): part of the foreign key, so only homework has a sheet.
+  entryKind        DiaryEntryKind @default(HOMEWORK) @map("entry_kind")
+  version          Int            @default(1)
+  lastSubmissionId String         @map("last_submission_id") @db.Uuid
+  /// Who saved it last, and when.
+  checkedById      String         @map("checked_by_id") @db.Uuid
+  checkedAt        DateTime       @map("checked_at") @db.Timestamptz(3)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry     DiaryEntry   @relation(fields: [tenantId, entryId, entryKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  checkedBy User         @relation("DiaryCheckSheetCheckedBy", fields: [checkedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  checks    DiaryCheck[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, entryId])
+  @@map("diary_check_sheets")
+}
+
+/// A student's line on a check sheet; a student who left the section is removed from it.
+model DiaryCheck {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  sheetId   String           @map("sheet_id") @db.Uuid
+  studentId String           @map("student_id") @db.Uuid
+  status    DiaryCheckStatus
+  /// Plain text, 1–200 characters; NULL: none.
+  note      String?
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sheet   DiaryCheckSheet @relation(fields: [tenantId, sheetId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  student Student         @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sheetId, studentId])
+  // The guardian's month line: a student's checks.
+  @@index([tenantId, studentId])
+  @@map("diary_checks")
 }
 
 /// An institute's assessment scheme (flexible assessment FA1, docs/plans/flexible-assessment.md):

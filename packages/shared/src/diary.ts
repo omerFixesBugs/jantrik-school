@@ -46,6 +46,28 @@ export const DIARY_STORAGE_SHARE = 0.5;
 /** The most entries one photo copy reaches (the class's other sections, "also post to"). */
 export const DIARY_COPY_MAX = 20;
 
+/** How a student did one homework (DI-2, HW4); DONE is every student's start. */
+export const DIARY_CHECK_STATUSES = ['DONE', 'PARTLY', 'NOT_DONE', 'EXCUSED'] as const;
+export type DiaryCheckStatus = (typeof DIARY_CHECK_STATUSES)[number];
+/** A note on one student's check. */
+export const DIARY_CHECK_NOTE_MAX = 200;
+
+/** A checked homework's counts on the staff's entry (null: not checked yet). */
+export type DiaryCheckCounts = Record<DiaryCheckStatus, number>;
+
+/**
+ * Until when a homework can be checked by a teacher: its due day (or its own day) plus the
+ * institute's edit window; OWNER/ADMIN any time in the year.
+ */
+export function diaryCheckOpen(
+  entry: { date: IsoDate; dueOn: IsoDate | null },
+  r: { today: IsoDate; editWindowDays: number; isAdmin: boolean },
+): boolean {
+  if (r.isAdmin) return true;
+  const last = addDays(entry.dueOn ?? entry.date, Math.max(0, r.editWindowDays));
+  return r.today >= entry.date && r.today <= last;
+}
+
 /** A photo on an entry. `id` is its file's: the web's cache key (a replaced photo has a new id). */
 export interface DiaryImageRef {
   position: number;
@@ -209,6 +231,8 @@ export interface DiaryEntryView {
   withdrawn: { at: string; by: PersonRef; reason: string } | null;
   /** Its photos by position (a withdrawn entry keeps them; HW-9). */
   images: DiaryImageRef[];
+  /** Homework once checked: how many students got each status (DI-2). */
+  checks: DiaryCheckCounts | null;
   version: number;
   /** The last accepted request's id (the phone's drafts recognise their own save by it). */
   submissionId: string;
@@ -326,6 +350,8 @@ export interface ChildDiaryEntry {
   editedBy: { name: string; nameBn: string | null } | null;
   /** Its photos, read through /me/children/:id/diary/:entryId/images/:position. */
   images: DiaryImageRef[];
+  /** Homework checked: this child's status and the teacher's note (DI-2). */
+  check: { status: DiaryCheckStatus; note: string | null } | null;
 }
 
 /** GET /me/children/:id/diary: seven days to `to`, today first, and homework due soon. */
@@ -339,6 +365,41 @@ export interface ChildDiary {
   days: { date: IsoDate; entries: ChildDiaryEntry[] }[];
   /** Homework due from today to {@link DIARY_DUE_SOON_DAYS} days ahead, soonest first. */
   dueSoon: ChildDiaryEntry[];
+  /** This month (to today): homework checked "not done", by subject, most first (DI-2). */
+  notDone: { subject: DiarySubjectRef | null; count: number }[];
+}
+
+/** One student on a check sheet. */
+export interface DiaryCheckRow {
+  student: {
+    id: string;
+    studentCode: string;
+    nameBn: string;
+    nameEn: string | null;
+    roll: number | null;
+  };
+  status: DiaryCheckStatus;
+  note: string | null;
+}
+
+/**
+ * GET /diary/entries/:id/checks: the homework's students on its day (those who see it: the
+ * subject's group, an elective's choosers), by roll, with the saved check or DONE.
+ */
+export interface DiaryCheckSheetView {
+  today: IsoDate;
+  entry: DiaryEntryView;
+  rows: DiaryCheckRow[];
+  /** Null: never saved. */
+  saved: { version: number; submissionId: string; checkedBy: PersonRef; checkedAt: string } | null;
+  /** This person may save it now (the entry's writers, a live entry, the check window). */
+  canCheck: boolean;
+}
+
+/** PUT /diary/entries/:id/checks. */
+export interface DiaryCheckSaveResponse {
+  sheet: DiaryCheckSheetView;
+  replayed: boolean;
 }
 
 /** GET /me/children/:id/diary/today: the dashboard line's counts (HW-31). */

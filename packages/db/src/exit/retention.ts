@@ -178,6 +178,8 @@ export const AUDIT_ENTITIES = {
   // Build program item 10b: the class diary's entries (a notice-like record, so 2 years once
   // listed; HW-32).
   diary_entry: 'NOT_YET_LISTED',
+  // Diary item 11, DI-2: a homework's check sheet (who did it; 7 years until listed).
+  diary_check: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**
