@@ -330,6 +330,19 @@ export class ExamResultsController {
     );
   }
 
+  @Get(':id/classes/:examClassId/scheme-breakdown/csv')
+  async schemeBreakdownCsv(
+    @Id() id: string,
+    @Id('examClassId') examClassId: string,
+    @Query() query: TabulationQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    return sendCsv(
+      res,
+      await this.results.schemeBreakdownCsv(id, examClassId, query.sectionId, query.locale),
+    );
+  }
+
   @Get(':id/report-cards')
   reportCards(@Id() id: string, @Query() query: ReportCardsQueryDto): Promise<ReportCards> {
     return this.results.reportCards(id, query);

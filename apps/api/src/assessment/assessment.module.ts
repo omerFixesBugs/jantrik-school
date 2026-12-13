@@ -28,10 +28,19 @@ import {
   type AssessmentSchemeView,
   type AssessmentSchemesResponse,
   type SaveAssessmentMarksResult,
+  assessmentOverridesQuerySchema,
+  decideAssessmentOverrideSchema,
+  proposeAssessmentOverrideSchema,
+  updateAssessmentOverrideSchema,
+  withdrawAssessmentOverrideSchema,
+  type AssessmentOverrideView,
+  type AssessmentOverridesResponse,
+  type AssessmentSectionSchemeView,
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { AssessmentEntryService } from './assessment-entry.service.js';
+import { AssessmentOverridesService } from './assessment-overrides.service.js';
 import { AssessmentResultsService } from './assessment-results.service.js';
 import { AssessmentSchemesService } from './assessment-schemes.service.js';
 
@@ -43,6 +52,11 @@ export class AssessmentGridQueryDto extends zodDto(assessmentGridQuerySchema) {}
 export class CreateAssessmentDto extends zodDto(createAssessmentSchema) {}
 export class UpdateAssessmentDto extends zodDto(updateAssessmentSchema) {}
 export class SaveAssessmentMarksDto extends zodDto(saveAssessmentMarksSchema) {}
+export class AssessmentOverridesQueryDto extends zodDto(assessmentOverridesQuerySchema) {}
+export class ProposeAssessmentOverrideDto extends zodDto(proposeAssessmentOverrideSchema) {}
+export class UpdateAssessmentOverrideDto extends zodDto(updateAssessmentOverrideSchema) {}
+export class DecideAssessmentOverrideDto extends zodDto(decideAssessmentOverrideSchema) {}
+export class WithdrawAssessmentOverrideDto extends zodDto(withdrawAssessmentOverrideSchema) {}
 
 const Id = () => Param('id', ParseUUIDPipe);
 
@@ -51,7 +65,10 @@ const Id = () => Param('id', ParseUUIDPipe);
 @RequireModule('EXAMS')
 @Roles('OWNER', 'ADMIN')
 export class AssessmentSchemesController {
-  constructor(private readonly schemes: AssessmentSchemesService) {}
+  constructor(
+    private readonly schemes: AssessmentSchemesService,
+    private readonly overrides: AssessmentOverridesService,
+  ) {}
 
   @Get('schemes')
   list(): Promise<AssessmentSchemesResponse> {
@@ -89,6 +106,56 @@ export class AssessmentSchemesController {
   @Put('assignments')
   putAssignment(@Body() dto: PutAssessmentAssignmentDto): Promise<AssessmentAssignmentsResponse> {
     return this.schemes.putAssignment(dto);
+  }
+
+  /** FA3b: a year's teacher overrides, and the head teacher's decision on one. */
+  @Get('overrides')
+  listOverrides(@Query() query: AssessmentOverridesQueryDto): Promise<AssessmentOverridesResponse> {
+    return this.overrides.list(query.academicYearId);
+  }
+
+  @Post('overrides/:id/decision')
+  @HttpCode(200)
+  decide(
+    @Id() id: string,
+    @Body() dto: DecideAssessmentOverrideDto,
+  ): Promise<AssessmentOverrideView> {
+    return this.overrides.decide(id, dto);
+  }
+}
+
+/**
+ * FA3b: a teacher's override of their subject's scheme for a section (the numbers only). The
+ * service lets a teacher reach only a subject they teach in that section.
+ */
+@Controller('assessment/overrides')
+@RequireModule('EXAMS')
+@Roles('OWNER', 'ADMIN', 'TEACHER')
+export class AssessmentOverridesController {
+  constructor(private readonly overrides: AssessmentOverridesService) {}
+
+  @Get('section')
+  section(@Query() query: AssessmentGridQueryDto): Promise<AssessmentSectionSchemeView> {
+    return this.overrides.section(query.sectionId, query.subjectId);
+  }
+
+  @Post()
+  propose(@Body() dto: ProposeAssessmentOverrideDto): Promise<AssessmentOverrideView> {
+    return this.overrides.propose(dto);
+  }
+
+  @Patch(':id')
+  update(
+    @Id() id: string,
+    @Body() dto: UpdateAssessmentOverrideDto,
+  ): Promise<AssessmentOverrideView> {
+    return this.overrides.update(id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  withdraw(@Id() id: string, @Query() query: WithdrawAssessmentOverrideDto): Promise<void> {
+    return this.overrides.withdraw(id, query.version);
   }
 }
 
@@ -138,8 +205,17 @@ export class AssessmentEntryController {
 }
 
 @Module({
-  controllers: [AssessmentSchemesController, AssessmentEntryController],
-  providers: [AssessmentSchemesService, AssessmentEntryService, AssessmentResultsService],
+  controllers: [
+    AssessmentSchemesController,
+    AssessmentEntryController,
+    AssessmentOverridesController,
+  ],
+  providers: [
+    AssessmentSchemesService,
+    AssessmentEntryService,
+    AssessmentResultsService,
+    AssessmentOverridesService,
+  ],
   // AssessmentResultsService: the exams module grades and publishes with schemes through it.
   exports: [AssessmentSchemesService, AssessmentResultsService],
 })
