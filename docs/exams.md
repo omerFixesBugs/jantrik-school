@@ -462,6 +462,7 @@ exactly today's.
 
   Only an exam class with a term (422 `NO_TERM`) and not published (409 `PUBLISHED`: published
   results never change).
+
 - **What it answers** (`SchemePreview`): the students whose result changes, each with the whole
   result and every subject that changes, before → after (complete, marks in hundredths, full
   marks, pass, letter, GPA); how many stay the same; and what the change brings that is not there
