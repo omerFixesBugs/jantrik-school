@@ -203,7 +203,7 @@ describe('assessment schemes (flexible assessment FA1)', () => {
   });
 
   it("sets a class's default and one subject's own; refuses a retired scheme and another class's subject", async () => {
-    const a = await create(s.admin, { presetKey: 'nctb-standard' });
+    const a = await create(s.admin, { presetKey: 'standard' });
     const b = await create(s.admin, { presetKey: 'ct20-exam80' });
     const base = { academicYearId: yearId, classLevelId: s.dawrahClassId };
     await put(s.admin, { ...base, subjectId: null, schemeId: a.id }).expect(200);
@@ -262,7 +262,7 @@ describe('assessment schemes (flexible assessment FA1)', () => {
   });
 
   it('review round 1: saving a scheme unchanged keeps its version; a double removal gets 409', async () => {
-    for (const presetKey of ['nctb-standard', 'continuous-30-70']) {
+    for (const presetKey of ['standard', 'continuous-30-70']) {
       const scheme = await create(s.admin, { presetKey });
       const got = (
         await http(h).get(`/assessment/schemes/${scheme.id}`).set(bearer(s.admin)).expect(200)

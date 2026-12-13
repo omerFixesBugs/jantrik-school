@@ -524,8 +524,8 @@ const entry = (
 export const ASSESSMENT_PRESETS: readonly AssessmentPreset[] = [
   {
     // Exactly today's result: what an institute without a scheme gets.
-    key: 'nctb-standard',
-    name: { bn: 'এনসিটিবি সাধারণ: বার্ষিক পরীক্ষা ১০০', en: 'NCTB standard: annual exam 100' },
+    key: 'standard',
+    name: { bn: 'সাধারণ: বার্ষিক পরীক্ষা ১০০', en: 'Standard: annual exam 100' },
     terms: [
       {
         key: 'annual',
@@ -610,7 +610,7 @@ export const ASSESSMENT_PRESETS: readonly AssessmentPreset[] = [
     ],
   },
   {
-    key: 'coaching-weekly',
+    key: 'weekly-tests',
     name: { bn: 'সাপ্তাহিক পরীক্ষা: ১০টির সেরা ৮টি', en: 'Weekly tests: best 8 of 10' },
     terms: [
       {

@@ -414,6 +414,13 @@ for the owner), then the workload items.
 - **Workload 1, scan an ID card at the fee counter:** a USB scanner or the phone camera reads the
   card's QR and the student's ledger opens; cancelled and unknown cards say so
   ([fees.md](../fees.md#scanning-an-id-card-workload-item-1-13-dec-2026)).
+- **Flexible assessment plan (approved 13 Dec 2026 with the defaults):**
+  [plans/flexible-assessment.md](../plans/flexible-assessment.md): schemes of components and
+  terms, the phone grid, publish with the breakdown, the madrasa feeds, and the student ID's gaps
+  (`{CLASS}`, imported IDs, retired codes); decisions FA-1 to FA-10, SID-1, SID-2.
+- **Workload item 5, notice and SMS templates:** a holiday, an exam's start, the month's fees and a
+  guardians' meeting fill a new notice or SMS, still editable; the SMS keeps the preview, cost and
+  cap ([notices.md](../notices.md)).
 - **Flexible assessment FA1a, the scheme functions:** components, terms, absent rules, the six
   presets and the pure calculation (the final mark cut once from the exact weighted sum; two
   review rounds), plus golden files pinning today's GPA, division and marks results
