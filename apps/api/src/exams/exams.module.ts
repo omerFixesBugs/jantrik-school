@@ -17,6 +17,7 @@ import {
 import type { Response } from 'express';
 import {
   admitCardsQuerySchema,
+  addRemarkSnippetSchema,
   allocateSeatsSchema,
   correctMarksSchema,
   sendResultSmsSchema,
@@ -52,14 +53,17 @@ import {
   examClassesSchema,
   examSubjectSetupSchema,
   examsQuerySchema,
+  orderRemarkSnippetsSchema,
   syncCandidatesSchema,
   updateExamSchema,
+  updateRemarkSnippetSchema,
   type AdmitCards,
   type CandidateSyncResult,
   type ExamCandidateView,
   type ExamDetail,
   type ExamListItem,
   type ExamSubjectView,
+  type RemarkBank,
   type SeatPlan,
   examRoomSchema,
   examSetupSubjectsQuerySchema,
@@ -93,6 +97,7 @@ import { SubjectChoicesModule } from './setup/subject-choices-copier.js';
 import { ExamSummaryService } from './results/exam-summary.service.js';
 import { ResultSmsProcessor } from './results/result-sms.processor.js';
 import { EXAMS_QUEUE, ResultSmsService } from './results/result-sms.service.js';
+import { RemarkBankService } from './remark-bank/remark-bank.service.js';
 import { SeatPlanService } from './seats/seat-plan.service.js';
 import { ExamSetupService } from './setup/exam-setup.service.js';
 import { ExamStaffService } from './setup/exam-staff.service.js';
@@ -112,6 +117,9 @@ class ExamClassSubjectsDto extends zodDto(examClassSubjectsSchema) {}
 class ExamSubjectSetupDto extends zodDto(examSubjectSetupSchema) {}
 class SyncCandidatesDto extends zodDto(syncCandidatesSchema) {}
 class AllocateSeatsDto extends zodDto(allocateSeatsSchema) {}
+class AddRemarkSnippetDto extends zodDto(addRemarkSnippetSchema) {}
+class UpdateRemarkSnippetDto extends zodDto(updateRemarkSnippetSchema) {}
+class OrderRemarkSnippetsDto extends zodDto(orderRemarkSnippetsSchema) {}
 class AdmitCardsQueryDto extends zodDto(admitCardsQuerySchema) {}
 class ExamCandidatesQueryDto extends zodDto(examCandidatesQuerySchema) {}
 class MarkSheetQueryDto extends zodDto(markSheetQuerySchema) {}
@@ -447,6 +455,38 @@ export class ExamsReadController {
   }
 }
 
+/**
+ * The report card comment bank (workload item 10a): read by everyone who writes remarks, edited by
+ * the office (CB-1). Static routes, so it comes before exams/:id.
+ */
+@Controller('exams/remark-snippets')
+@RequireModule('EXAMS')
+@Roles('OWNER', 'ADMIN')
+export class RemarkBankController {
+  constructor(private readonly bank: RemarkBankService) {}
+
+  @Get()
+  @Roles('OWNER', 'ADMIN', 'TEACHER')
+  list(): Promise<RemarkBank> {
+    return this.bank.list();
+  }
+
+  @Post()
+  add(@Body() dto: AddRemarkSnippetDto): Promise<RemarkBank> {
+    return this.bank.add(dto);
+  }
+
+  @Put('order')
+  order(@Body() dto: OrderRemarkSnippetsDto): Promise<RemarkBank> {
+    return this.bank.order(dto);
+  }
+
+  @Patch(':id')
+  update(@Id() id: string, @Body() dto: UpdateRemarkSnippetDto): Promise<RemarkBank> {
+    return this.bank.update(id, dto);
+  }
+}
+
 /** Exams, write (OWNER/ADMIN): setup, opening, rosters, seats and admit cards. */
 @Controller('exams')
 @RequireModule('EXAMS')
@@ -595,6 +635,7 @@ export class ChildResultsController {
   // exams/:id so they are never taken for an exam id.
   controllers: [
     ExamSetupController,
+    RemarkBankController,
     MarkSheetController,
     MarkSheetAdminController,
     ExamSummaryController,
@@ -610,6 +651,7 @@ export class ChildResultsController {
     ExamAccessService,
     ExamService,
     SeatPlanService,
+    RemarkBankService,
     ExamRosterService,
     MarkSheetService,
     ExamResultsService,
