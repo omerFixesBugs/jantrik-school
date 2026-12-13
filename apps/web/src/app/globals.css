@@ -755,6 +755,45 @@
   .diary-print h3 {
     break-after: avoid;
   }
+  /* The exam invigilation roster (components/exams/invigilation.tsx, workload item 9): A4
+     portrait, in the flow with the receipt's isolation; the roster one page per date, the slips
+     never split across pages. The editing controls are print:hidden. */
+  @page invigilation-a4-p {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body:has(.invigilation-print.print-area)
+    :not(:has(.invigilation-print)):not(.invigilation-print):not(.invigilation-print *) {
+    display: none !important;
+  }
+  body:has(.invigilation-print.print-area) :has(.invigilation-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.invigilation-print.print-area) .invigilation-print.print-area {
+    position: static;
+    page: invigilation-a4-p;
+    font-size: 10pt;
+  }
+  .invigilation-day {
+    break-after: page;
+  }
+  .invigilation-day:last-child {
+    break-after: auto;
+  }
+  .invigilation-print tr,
+  .invigilation-slip {
+    break-inside: avoid;
+  }
   /* Board registration's prints (components/exam-boards/print-screen.tsx, build program item 7):
      the registration forms one A4 portrait page each, the candidate list on A4 landscape, in the
      flow with the receipt's isolation. Rows are not split across pages; the list's head repeats.

@@ -1,12 +1,19 @@
 'use client';
 
-import { formatCount, formatIdentifier, type RemarksView } from '@jantrik/shared';
+import {
+  formatCount,
+  formatIdentifier,
+  insertRemarkSnippet,
+  type RemarksView,
+} from '@jantrik/shared';
 import { ChevronLeftIcon, SaveIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { LoadError, useName } from '@/components/exams/kit';
+import { RemarkChips, useRemarkSnippets } from '@/components/exams/remark-chips';
 import { PageGate } from '@/components/page-gate';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -54,6 +61,14 @@ function RemarksForm({ examId, view }: { examId: string; view: RemarksView }) {
   const { client } = useAuth();
   const initial = Object.fromEntries(view.students.map((s) => [s.studentId, s.remarks ?? '']));
   const [text, setText] = useState<Record<string, string>>(initial);
+  // The comment bank shows under the remark last written in (workload item 10a).
+  const snippets = useRemarkSnippets();
+  const [writing, setWriting] = useState<string | null>(null);
+  const insert = (studentId: string, snippet: string) => {
+    const next = insertRemarkSnippet(text[studentId] ?? '', snippet, 300);
+    if (next === null) toast.error(t('bank.tooLong'));
+    else setText((x) => ({ ...x, [studentId]: next }));
+  };
   const changed = view.students.filter((s) => (text[s.studentId] ?? '') !== (s.remarks ?? ''));
   const save = useExamMutation(
     () =>
@@ -97,7 +112,15 @@ function RemarksForm({ examId, view }: { examId: string; view: RemarksView }) {
               maxLength={300}
               rows={2}
               onChange={(e) => setText((x) => ({ ...x, [s.studentId]: e.target.value }))}
+              onFocus={() => setWriting(s.studentId)}
             />
+            {writing === s.studentId && (
+              <RemarkChips
+                id={`remark-chips-${s.studentId}`}
+                snippets={snippets}
+                onPick={(snippet) => insert(s.studentId, snippet)}
+              />
+            )}
           </li>
         ))}
       </ul>
