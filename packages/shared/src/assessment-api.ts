@@ -177,3 +177,112 @@ export interface SaveAssessmentMarksResult {
   /** The same submission again: answered with the saved state, nothing written. */
   replayed: boolean;
 }
+
+// ── Teacher overrides (FA3b, docs/plans/fa3b-overrides-preview.md) ──
+
+export type AssessmentOverrideStatus = 'PROPOSED' | 'APPROVED' | 'REJECTED';
+
+/**
+ * A teacher's copy keeps the scheme's terms and parts: the same keys in the same order, the same
+ * kinds and absent rules (they decide what is entered). Only the numbers may differ.
+ */
+export function overrideFits(
+  base: AssessmentSchemeContent,
+  copy: AssessmentSchemeContent,
+): boolean {
+  return (
+    base.terms.length === copy.terms.length &&
+    base.terms.every((term, i) => {
+      const other = copy.terms[i]!;
+      return (
+        other.key === term.key &&
+        other.components.length === term.components.length &&
+        term.components.every((c, j) => {
+          const o = other.components[j]!;
+          return o.key === c.key && o.kind === c.kind && o.absentRule === c.absentRule;
+        })
+      );
+    })
+  );
+}
+
+/**
+ * The scheme with the copy's numbers (term weights; a part's weight, full marks, instances,
+ * aggregation and best N); everything else is the scheme's. Only for a copy that fits.
+ */
+export function overrideContent(
+  base: AssessmentSchemeContent,
+  copy: AssessmentSchemeContent,
+): AssessmentSchemeContent {
+  return {
+    terms: base.terms.map((term, i) => {
+      const other = copy.terms[i]!;
+      return {
+        ...term,
+        weight: other.weight,
+        components: term.components.map((c, j) => {
+          const o = other.components[j]!;
+          return {
+            ...c,
+            weight: o.weight,
+            fullMarks: o.fullMarks,
+            instances: o.instances,
+            aggregation: o.aggregation,
+            bestN: o.bestN,
+          };
+        }),
+      };
+    }),
+  };
+}
+
+interface PersonName {
+  name: string;
+  nameBn: string | null;
+}
+
+interface NamedSchemeRef {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  version: number;
+  content: AssessmentSchemeContent;
+}
+
+/** One override, as the teacher and the office see it. */
+export interface AssessmentOverrideView {
+  id: string;
+  academicYearId: string;
+  classLevel: { id: string; code: string; nameBn: string | null; nameEn: string | null };
+  section: { id: string; name: string };
+  subject: { id: string; code: string; nameBn: string | null; nameEn: string | null };
+  /** The scheme it copies, as it is now. */
+  base: NamedSchemeRef;
+  /** The copy (its own scheme). */
+  schemeId: string;
+  content: AssessmentSchemeContent;
+  status: AssessmentOverrideStatus;
+  /** Raised by each change; an edit, decision or withdrawal names the version it acts on. */
+  version: number;
+  note: string | null;
+  decisionNote: string | null;
+  proposedBy: PersonName | null;
+  proposedAt: string;
+  decidedBy: PersonName | null;
+  decidedAt: string | null;
+  /** False: the subject has another scheme now, or its terms or parts changed (blocks publish). */
+  fits: boolean;
+  /** A published result used it: it cannot be withdrawn until that result is unpublished. */
+  inUse: boolean;
+}
+
+export interface AssessmentOverridesResponse {
+  overrides: AssessmentOverrideView[];
+}
+
+/** GET /assessment/overrides/section: a section's subject, its scheme and any override. */
+export interface AssessmentSectionSchemeView {
+  /** The subject's scheme this year (its own, else the class's); null: none. */
+  scheme: NamedSchemeRef | null;
+  override: AssessmentOverrideView | null;
+}

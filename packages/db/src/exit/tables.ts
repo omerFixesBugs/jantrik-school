@@ -157,6 +157,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     class: 'INSTITUTE',
     reviewed: { term_keys: 'the terms of its scheme a published result counted (annual…)' },
   },
+  // A teacher's copy of a scheme for one section, waiting for or given approval (FA3b).
+  assessment_scheme_overrides: institute,
   holidays: institute,
   tenant_labels: {
     class: 'INSTITUTE',
@@ -185,6 +187,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── People ──
   students: institute,
+  // A student's code given up when it was changed (SID-2); never given again.
+  retired_student_codes: institute,
   guardians: institute,
   student_guardians: institute,
   enrolments: institute,
