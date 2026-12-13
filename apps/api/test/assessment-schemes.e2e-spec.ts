@@ -261,6 +261,47 @@ describe('assessment schemes (flexible assessment FA1)', () => {
     ]);
   });
 
+  it('review round 1: saving a scheme unchanged keeps its version; a double removal gets 409', async () => {
+    for (const presetKey of ['nctb-standard', 'continuous-30-70']) {
+      const scheme = await create(s.admin, { presetKey });
+      const got = (
+        await http(h).get(`/assessment/schemes/${scheme.id}`).set(bearer(s.admin)).expect(200)
+      ).body as AssessmentSchemeView;
+      const saved = (
+        await http(h)
+          .patch(`/assessment/schemes/${scheme.id}`)
+          .set(bearer(s.admin))
+          .send({ version: 1, nameBn: got.nameBn, nameEn: got.nameEn, content: got.content })
+          .expect(200)
+      ).body as AssessmentSchemeView;
+      expect(saved.version, presetKey).toBe(1);
+      expect(
+        (await audits(s.tenantId, 'assessment_scheme', scheme.id)).map((l) => l.action),
+      ).toEqual(['CREATE']);
+    }
+    const scheme = await create(s.admin, { presetKey: 'befaq' });
+    const key = {
+      academicYearId: yearId,
+      classLevelId: s.mishkatClassId,
+      subjectId: mishkatSubject,
+    };
+    await put(s.admin, { ...key, schemeId: scheme.id }).expect(200);
+    const [first, second] = await Promise.all([
+      put(s.admin, { ...key, schemeId: null }),
+      put(s.owner, { ...key, schemeId: null }),
+    ]);
+    // Whichever runs second finds it gone (200) or loses the race (409 STALE): never a 500.
+    for (const res of [first, second]) expect([200, 409]).toContain(res.status);
+    expect([first.status, second.status]).toContain(200);
+    const left = (
+      await http(h)
+        .get(`/assessment/assignments?academicYearId=${yearId}`)
+        .set(bearer(s.admin))
+        .expect(200)
+    ).body as AssessmentAssignmentsResponse;
+    expect(left.assignments.some((x) => x.subjectId === mishkatSubject)).toBe(false);
+  });
+
   it("another institute's schemes are not found", async () => {
     const mine = await create(s.admin, { presetKey: 'befaq' });
     await http(h).get(`/assessment/schemes/${mine.id}`).set(bearer(other.admin)).expect(404);

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@jantrik/db';
 import {
@@ -150,7 +151,8 @@ export class AssessmentSchemesService {
     }
     if (
       input.content !== undefined &&
-      JSON.stringify(input.content) !== JSON.stringify(before.spec)
+      // Key order differs between the stored JSONB and a request: compare the values.
+      !isDeepStrictEqual(input.content, before.spec)
     ) {
       data.spec = asJson(input.content);
       oldValues.spec = before.spec as Prisma.InputJsonValue;
@@ -224,11 +226,14 @@ export class AssessmentSchemesService {
     const tx = this.db.tx;
     const [year, classLevel, subject] = await Promise.all([
       tx.academicYear.findFirst({ where: { id: input.academicYearId }, select: { id: true } }),
-      tx.classLevel.findFirst({ where: { id: input.classLevelId }, select: { id: true } }),
+      tx.classLevel.findFirst({
+        where: { id: input.classLevelId, isActive: true },
+        select: { id: true },
+      }),
       input.subjectId === null
         ? null
         : tx.subject.findFirst({
-            where: { id: input.subjectId, classLevelId: input.classLevelId },
+            where: { id: input.subjectId, classLevelId: input.classLevelId, isActive: true },
             select: { id: true },
           }),
     ]);
@@ -245,7 +250,11 @@ export class AssessmentSchemesService {
     const existing = await tx.assessmentSchemeAssignment.findFirst({ where: key });
     if (input.schemeId === null) {
       if (existing) {
-        await tx.assessmentSchemeAssignment.delete({ where: { id: existing.id } });
+        // Guarded by what was read: a second removal or a change in between gets 409 STALE.
+        const removed = await tx.assessmentSchemeAssignment.deleteMany({
+          where: { id: existing.id, schemeId: existing.schemeId },
+        });
+        if (removed.count !== 1) throw stale();
         await this.audit.record({
           entity: 'assessment_scheme_assignment',
           entityId: existing.id,
@@ -264,16 +273,17 @@ export class AssessmentSchemesService {
     if (scheme.retiredAt) throw apiError(409, 'RETIRED', 'This scheme is retired');
     try {
       if (existing) {
-        await tx.assessmentSchemeAssignment.update({
-          where: { id: existing.id },
+        const changed = await tx.assessmentSchemeAssignment.updateMany({
+          where: { id: existing.id, schemeId: existing.schemeId },
           data: { schemeId: input.schemeId },
         });
+        if (changed.count !== 1) throw stale();
         await this.audit.record({
           entity: 'assessment_scheme_assignment',
           entityId: existing.id,
           action: 'UPDATE',
-          oldValues: { schemeId: existing.schemeId },
-          newValues: { schemeId: input.schemeId },
+          oldValues: { ...key, schemeId: existing.schemeId },
+          newValues: { ...key, schemeId: input.schemeId },
         });
       } else {
         const row = await tx.assessmentSchemeAssignment.create({

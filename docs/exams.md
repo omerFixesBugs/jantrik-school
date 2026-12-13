@@ -302,6 +302,8 @@ exactly today's.
   - `DELETE /assessment/schemes/:id` only when no class uses it (409 `IN_USE`);
   - `GET /assessment/assignments?academicYearId=`, `PUT /assessment/assignments` (a class level's
     default with `subjectId: null`, or one of its subjects', which wins; `schemeId: null` removes).
+    Only an active class level or subject. Deleting an unused year, class level or subject takes its
+    assignments with it (no audit row of their own; setup deletes only what nothing uses).
 
 ## Tests
 
