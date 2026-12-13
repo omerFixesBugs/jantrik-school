@@ -1,12 +1,14 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import type {
   ChildDiary,
   ChildDiaryToday,
   DiaryDay,
   DiaryOverview,
   DiarySectionsResponse,
+  DiaryUnreadCount,
   DiaryWeek,
   IsoDate,
 } from '@jantrik/shared';
@@ -26,6 +28,7 @@ export const diaryKeys = {
     ['diary', tenantId, 'child', studentId, to ?? 'today'] as const,
   childToday: (tenantId: string | undefined, studentId: string) =>
     ['diary', tenantId, 'child-today', studentId] as const,
+  unread: (tenantId: string | undefined) => ['diary', tenantId, 'unread'] as const,
   settings: (tenantId: string | undefined) => ['diary', tenantId, 'settings'] as const,
   estimate: (tenantId: string | undefined) => ['diary', tenantId, 'settings', 'estimate'] as const,
 };
@@ -100,6 +103,36 @@ export function useChildDiaryToday(studentId: string, enabled: boolean) {
     enabled: enabled && Boolean(studentId),
     retry: false,
   });
+}
+
+/** GET /me/diary/unread-count: the guardian's unread entries of the last 7 days, by child (DI-3c). */
+export function useDiaryUnread(enabled: boolean) {
+  const { client, session } = useAuth();
+  return useQuery({
+    queryKey: diaryKeys.unread(session?.tenant?.id),
+    queryFn: () => client.api<DiaryUnreadCount>('/me/diary/unread-count'),
+    enabled,
+    retry: false,
+  });
+}
+
+/**
+ * Marks the child's entries of the window read once their diary has shown (DI-3c): once per
+ * page visit, then the unread count is asked again.
+ */
+export function useMarkChildDiaryRead(studentId: string, shown: boolean) {
+  const { client, session } = useAuth();
+  const queryClient = useQueryClient();
+  const tenantId = session?.tenant?.id;
+  const mark = useMutation({
+    mutationFn: () =>
+      client.api<void>(`/me/children/${studentId}/diary/read`, { method: 'POST', json: {} }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: diaryKeys.unread(tenantId) }),
+  });
+  const { mutate, status } = mark;
+  useEffect(() => {
+    if (shown && status === 'idle') mutate();
+  }, [shown, status, mutate]);
 }
 
 /** A guardian whose institute runs DIARY (the API checks too: 404 for another's child). */

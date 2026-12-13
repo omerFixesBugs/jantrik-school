@@ -21,7 +21,7 @@ import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
 import { MarkChip } from './check-marks';
 import { childPhotoPath, DiaryPhotos } from './photos';
-import { useChildDiary, useGuardianDiaryOn } from './queries';
+import { useChildDiary, useGuardianDiaryOn, useMarkChildDiaryRead } from './queries';
 import {
   DiaryLoadError,
   EntryText,
@@ -49,6 +49,8 @@ export function ChildDiaryView({ childId }: { childId: string }) {
   const to = raw && isIsoDate(raw) ? raw : undefined;
   const on = useGuardianDiaryOn();
   const q = useChildDiary(childId, to, on === true);
+  // Seen: the window's entries leave the unread count (DI-3c).
+  useMarkChildDiaryRead(childId, on === true && q.isSuccess);
   if (on === undefined) return null;
   const go = (d: IsoDate | null) =>
     router.replace(d ? `${pathname}?to=${d}` : pathname, { scroll: false });

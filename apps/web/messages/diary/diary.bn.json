@@ -128,7 +128,9 @@
   "line": {
     "title": "আজকের ডায়েরি",
     "kind": "{kind} {count}টি",
-    "open": "ডায়েরি দেখুন"
+    "open": "ডায়েরি দেখুন",
+    "nothingToday": "আজ কিছু নেই",
+    "unread": "নতুন {count}টি"
   },
   "eveningAlert": {
     "title": "ডায়েরির সন্ধ্যার এসএমএস যায়নি",

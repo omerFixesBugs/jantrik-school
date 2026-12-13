@@ -40,6 +40,7 @@ import {
   diarySettingsSchema,
   type DiaryEveningAlert,
   type DiaryEveningEstimate,
+  type DiaryUnreadCount,
   type DiarySettingsView,
 } from '@jantrik/shared';
 import { BullModule } from '@nestjs/bullmq';
@@ -246,6 +247,13 @@ export class ChildDiaryController {
     return this.diary.childDiary(id, query.to);
   }
 
+  /** The guardian has seen the child's diary: its entries of the window are marked read (DI-3c). */
+  @Post(':id/diary/read')
+  @HttpCode(204)
+  async read(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    await this.diary.markRead(id);
+  }
+
   /** The dashboard line's counts for today. */
   @Get(':id/diary/today')
   today(@Param('id', ParseUUIDPipe) id: string): Promise<ChildDiaryToday> {
@@ -266,6 +274,19 @@ export class ChildDiaryController {
   }
 }
 
+/** The guardian's unread diary entries, by child (DI-3c). */
+@Controller('me/diary')
+@RequireModule('DIARY')
+@Roles('GUARDIAN')
+export class GuardianDiaryController {
+  constructor(private readonly diary: DiaryService) {}
+
+  @Get('unread-count')
+  unreadCount(): Promise<DiaryUnreadCount> {
+    return this.diary.unreadCount();
+  }
+}
+
 @Module({
   // AttendanceSettingsService: today, the edit window, weekly off days and holidays.
   // NoticesModule: the broadcasts' audience counts the evening SMS's phones (DI-3a).
@@ -276,6 +297,7 @@ export class ChildDiaryController {
     DiaryOverviewController,
     DiarySettingsController,
     ChildDiaryController,
+    GuardianDiaryController,
   ],
   providers: [
     DiaryService,

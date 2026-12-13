@@ -128,7 +128,9 @@
   "line": {
     "title": "Today's diary",
     "kind": "{kind}: {count}",
-    "open": "Open the diary"
+    "open": "Open the diary",
+    "nothingToday": "nothing today",
+    "unread": "{count} new"
   },
   "eveningAlert": {
     "title": "The diary's evening SMS was not sent",

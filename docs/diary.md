@@ -70,6 +70,8 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 | `GET /diary/overview?date`                             | OWNER/ADMIN                                       | per section: its subject teachers' subjects and what each got, general note |
 | `GET /me/children/:id/diary?to`                        | GUARDIAN of that child (404 otherwise)            | seven days to `to` (default and at most today), homework due in the 7 next  |
 | `GET /me/children/:id/diary/today`                     | GUARDIAN of that child (404 otherwise)            | today's counts of homework and class notes, for the dashboard line          |
+| `POST /me/children/:id/diary/read`                     | GUARDIAN of that child (404 otherwise)            | marks the window's entries the child sees read for the caller (204)         |
+| `GET /me/diary/unread-count`                           | GUARDIAN                                          | unread entries of the last 7 days, by child and in all (cached 2 min)       |
 | `PUT /diary/entries/:id/images/:position`              | the pair's writers, a live entry                  | a photo at 1–3 (multipart `file`), replacing the one there                  |
 | `DELETE /diary/entries/:id/images/:position`           | the pair's writers                                | removes a photo and its file (a withdrawn entry's too)                      |
 | `POST /diary/entries/:id/images/copy`                  | the writers of every entry named                  | `{ entryIds }`: the photos onto its copies in the class's other sections    |
@@ -179,6 +181,19 @@ month's NOT_DONE marks per subject.
     once the switch is off, its day is over, or quiet hours have begun: never sent at night. No
     phone in the job's data or the logs (institute ids and outcomes only).
 
+## Unread entries (diary item 11, DI-3c)
+
+A guardian's **unread** entries are the live entries of the last 7 days (today included) that
+one of their ACTIVE children sees (`diaryVisibleTo`) and that they have not opened: no row in
+`diary_reads` for them. `GET /me/diary/unread-count` gives them by child and in all (an entry two
+children see counts once). Opening a child's diary page marks the window's entries that child
+sees read (`POST /me/children/:id/diary/read`, idempotent). The count is cached per person for
+2 minutes under two versions, as the notices' count (P6-I): the institute's diary version
+(`tenant:<id>:diary:ver`, bumped after commit by every post, edit and withdrawal) and the
+person's read version (bumped after their reads commit), so a post or a read shows at once and a
+count that raced one is cached under versions nobody asks for again. The count is asked after the
+dashboard's first paint; no push notifications yet (HW-15).
+
 ## Screens
 
 - **`/diary`** (nav ডায়েরি, group academic): a card per section the caller writes or reads, with
@@ -243,14 +258,16 @@ month's NOT_DONE marks per subject.
   loading or when none): "ডায়েরির সন্ধ্যার এসএমএস যায়নি" with, for each day, the SMS needed
   and the evening's cap left, or that the run came too late; and a link to the settings.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
-  ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
-  error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where
-  DIARY is on, after the child card renders.
+  ২টি", "নতুন ৩টি" for the child's unread entries, DI-3c, and "ডায়েরি দেখুন"): **only when there
+  is something today or something unread** ("আজ কিছু নেই" then stands for today's part); nothing
+  while loading, on an error or when empty (no skeleton, no space). Opening the child's diary
+  clears the unread ones. Its code loads with `next/dynamic`, only where DIARY is on, after the
+  child card renders.
 
 ## Not built yet
 
 - **DI-1b** the photo retention job (HW-9: photos deleted 60 days after their academic year ends,
-  the text kept); **DI-3c** the unread count and one entry as an SMS.
+  the text kept); **DI-3d** one entry as an SMS (HW-14).
 - No Playwright spec for photos or checking yet (the API e2e covers the rules).
 - **The class routine** (build program item 9, `/routine`) is not used: the diary was built
   without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A

@@ -488,3 +488,7 @@ for the owner), then the workload items.
   at most 2 parts), all or nothing within the cap less 10 %; EXPIRED when over 3 hours late; the
   OWNER/ADMIN dashboard warns for 3 days when it did not fit ([diary.md](../diary.md) → The
   evening SMS).
+- **Diary item 11, DI-3c, the unread count:** a guardian's child card shows "নতুন ৩টি" for the
+  entries of the last 7 days they have not opened (`diary_reads`, only for oneself), cleared when
+  they open the child's diary; a post or a withdrawal shows at once ([diary.md](../diary.md) →
+  Unread entries).

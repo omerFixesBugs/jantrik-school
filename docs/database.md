@@ -2177,6 +2177,12 @@ updated_by_id, updated_at)`, no DELETE. Exit: INSTITUTE; the audit entity `diary
 ≥ 0`), `diary_digest_runs_queued` (nothing queued unless SENT). Forced RLS and the wrapped
   `tenant_isolation` policy; grants `SELECT, INSERT` only (a run is never changed or deleted).
   Exit: INSTITUTE. Tests: `diary-digest-runs-rls.test.ts`, `schema-safety.test.ts` lists it.
+- **Diary reads** (diary item 11, DI-3c): `20261213230000_diary_reads` adds **`diary_reads`**, as
+  `notice_reads`: `entry_id` → `diary_entries (tenant_id, id)`, `user_id` → users, `read_at`;
+  `UNIQUE (tenant_id, entry_id, user_id)`, an index on `(tenant_id, user_id)`. Forced RLS, the
+  wrapped `tenant_isolation` policy and the restrictive `diary_reads_own_insert` (a read only for
+  oneself: `user_id = app_current_user_id()`); grants `SELECT, INSERT` (history). Exit: INSTITUTE.
+  Tests: `diary-reads-rls.test.ts`, `schema-safety.test.ts` lists it.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
