@@ -428,3 +428,6 @@ for the owner), then the workload items.
 - **Flexible assessment FA1b, schemes stored:** the scheme and assignment tables (RLS, exit
   classification), the API with versions, retiring and audit ([exams.md](../exams.md)); no result
   uses a scheme yet.
+- **Flexible assessment FA1c, the setup screen:** Exams → Setup → Assessment: copy a preset, edit
+  terms and parts with the reasons a save waits, retire or delete, and each class's or subject's
+  scheme per year (bn and en, checked at 390 px).

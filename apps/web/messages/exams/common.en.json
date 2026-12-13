@@ -71,7 +71,9 @@
       "noChange": "Nothing changed.",
       "notFound": "Not found. It may have been deleted.",
       "forbidden": "You do not have permission to see or do this.",
-      "checkForm": "Check the fields marked in red."
+      "checkForm": "Check the fields marked in red.",
+      "stale": "Someone else changed this in the meantime. Check the latest and try again.",
+      "retired": "This scheme is retired, so no new class can use it."
     }
   },
   "list": {
