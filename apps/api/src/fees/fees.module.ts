@@ -52,6 +52,7 @@ import {
   feeConcessionsQuerySchema,
   feeLedgerQuerySchema,
   feeSettingsSchema,
+  feeStudentByCardSchema,
   feeStudentSearchSchema,
   feeTermsQuerySchema,
   recalculateFeeDuesSchema,
@@ -74,6 +75,7 @@ import {
 } from '@jantrik/shared';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { DonationTrxIdsModule } from '../donations/donation-trx-ids.js';
+import { IdCardLookupModule } from '../documents/id-card-lookup.js';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { FeeCollectionService } from './collection/fee-collection.service.js';
@@ -111,6 +113,7 @@ class FeeConcessionsQueryDto extends zodDto(feeConcessionsQuerySchema) {}
 class ConfirmSiblingsDto extends zodDto(confirmSiblingsSchema) {}
 class RemoveSiblingDto extends zodDto(removeSiblingSchema) {}
 class FeeStudentSearchDto extends zodDto(feeStudentSearchSchema) {}
+class FeeStudentByCardDto extends zodDto(feeStudentByCardSchema) {}
 class FeeLedgerQueryDto extends zodDto(feeLedgerQuerySchema) {}
 class CancelFeeDueDto extends zodDto(cancelFeeDueSchema) {}
 class WaiveFeeFineDto extends zodDto(waiveFeeFineSchema) {}
@@ -278,6 +281,12 @@ export class FeeStudentsController {
   @Get('students')
   search(@Query() query: FeeStudentSearchDto): Promise<FeeStudentHit[]> {
     return this.students.search(query.q);
+  }
+
+  /** The counter's ID card scan (camera or USB scanner): the card's student, or 404/409. */
+  @Get('students/by-card')
+  byCard(@Query() query: FeeStudentByCardDto): Promise<FeeStudentHit> {
+    return this.students.byCard(query.code);
   }
 
   @Get('students/:id/ledger')
@@ -522,7 +531,13 @@ export class FeeDuesController {
   // AttendanceModule: the shared daily SMS cap (AttendanceSettingsService.smsDailyCap).
   // DonationTrxIdsModule: whether a live donation uses a bKash/Nagad TrxID (MD-26), through the
   // donations module's reader; its own small module, as DonationsModule imports this one.
-  imports: [BullModule.registerQueue({ name: FEES_QUEUE }), AttendanceModule, DonationTrxIdsModule],
+  // IdCardLookupModule: the student named by a scanned ID card's QR (the counter's scan).
+  imports: [
+    BullModule.registerQueue({ name: FEES_QUEUE }),
+    AttendanceModule,
+    DonationTrxIdsModule,
+    IdCardLookupModule,
+  ],
   controllers: [
     FeeSetupController,
     FeeStudentsController,
