@@ -44,7 +44,8 @@
       "TERM_NOT_IN_SCHEME": "{subject}: its scheme has no {term} term, so it is graded from this exam alone",
       "FEED_NOT_READY": "{subject}: {n, plural, one {{count} part comes} other {{count} parts come}} from the lesson evaluation or the Hifz register, not ready yet",
       "NOTHING_COUNTED": "{subject} · {section}: {n, plural, one {{count} student has} other {{count} students have}} a part where nothing counted (it adds 0)",
-      "NOT_ENTERED": "{subject} · {section}: {n, plural, one {{count} cell is} other {{count} cells are}} not entered (not counted)"
+      "NOT_ENTERED": "{subject} · {section}: {n, plural, one {{count} cell is} other {{count} cells are}} not entered (not counted)",
+      "EXAM_NOT_COUNTED": "{subject}: the scheme's {term} term has no exam part, so this exam's marks do not add to the final (they only decide pass or fail)"
     },
     "schemeWarnings": "Assessment schemes, to check (these do not stop publishing):",
     "schemeMore": "{count} more"

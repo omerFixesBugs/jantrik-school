@@ -40,7 +40,8 @@ export type SchemeBlockerCode =
  * (it adds 0: absent from every class test left out, or missing from an earlier exam); cells not
  * entered; a subject whose scheme lacks this exam's term (graded from this exam, as before).
  */
-export type SchemeWarningCode = 'NOTHING_COUNTED' | 'NOT_ENTERED' | 'TERM_NOT_IN_SCHEME';
+export type SchemeWarningCode =
+  'NOTHING_COUNTED' | 'NOT_ENTERED' | 'TERM_NOT_IN_SCHEME' | 'EXAM_NOT_COUNTED';
 
 /** A blocker or a warning, with its count (parts, absences, subjects, students, cells). */
 export interface SchemeIssue<C extends string> {
@@ -54,9 +55,19 @@ export interface SchemeIssue<C extends string> {
 export type SchemeBlocker = SchemeIssue<SchemeBlockerCode>;
 export type SchemeWarning = SchemeIssue<SchemeWarningCode>;
 
+/** An earlier term's exam, from its published result. */
+export interface EarlierExam {
+  /** By `${subjectId}:${studentId}`. */
+  totals: ReadonlyMap<string, ExamTotal>;
+  examClassId: string;
+  publishedVersion: number;
+}
+
 export interface SchemeFinal {
   schemeId: string;
   version: number;
+  /** The earlier terms' exams this result counted (a later card names them, as published). */
+  earlier: { termKey: string; examClassId: string; publishedVersion: number }[];
   result: SchemeSubjectResult;
 }
 
@@ -85,10 +96,10 @@ export interface SchemeComputeInput {
   subjects: readonly SchemeSubjectRef[];
   students: readonly SchemeStudent[];
   /**
-   * An earlier term's exam totals by `${subjectId}:${studentId}`, from that exam's published
-   * result; null when no exam of that term is published. The exams module reads its own tables.
+   * An earlier term's exam, from its published result; null when no exam of that term is
+   * published. The exams module reads its own tables.
    */
-  earlierExam: (termKey: string) => Promise<ReadonlyMap<string, ExamTotal> | null>;
+  earlierExam: (termKey: string) => Promise<EarlierExam | null>;
   /** Publishing: the class's columns are held FOR SHARE, so no save lands meanwhile. */
   lock?: boolean;
 }
@@ -203,7 +214,7 @@ export class AssessmentResultsService {
     const markOf = new Map(marks.map((m) => [`${m.assessmentId}:${m.studentId}`, m]));
 
     // An earlier term's exam, read once.
-    const earlier = new Map<string, ReadonlyMap<string, ExamTotal> | null>();
+    const earlier = new Map<string, EarlierExam | null>();
     const notPublished = new Map<string, number>();
     for (const p of plans) {
       for (const term of p.spec.terms) {
@@ -245,10 +256,13 @@ export class AssessmentResultsService {
           count: feeds.length,
         });
       }
-      // This term's parts entered by hand need a column in every section that sits the subject
-      // (an earlier term's were checked when its exam was published, and are closed since).
+      // A part entered by hand needs a column in every section that sits the subject: this
+      // term's, and an earlier term's without an exam (one with an exam was checked when that
+      // exam was published, and is closed since; review rounds 1 and 2).
+      const hasExam = (t: (typeof p.spec.terms)[number]) =>
+        t.components.some((c) => assessmentSource(c.kind) === 'EXAM');
       const entered = p.spec.terms
-        .filter((t) => t.key === input.termKey)
+        .filter((t) => t.key === input.termKey || !hasExam(t))
         .flatMap((t) =>
           t.components
             .filter((c) => assessmentSource(c.kind) === 'ENTRY')
@@ -275,6 +289,29 @@ export class AssessmentResultsService {
         }
       }
 
+      // This exam's term without an exam part: its marks only pass or fail the subject (FA-6).
+      if (!hasExam(p.spec.terms.at(-1)!)) {
+        out.warnings.push({
+          code: 'EXAM_NOT_COUNTED',
+          subjectId: subject.subjectId,
+          sectionId: null,
+          termKey: input.termKey,
+          count: p.sitting.length,
+        });
+      }
+      // The earlier exams counted, as published.
+      const counted = p.spec.terms.flatMap((t) => {
+        const from = t.key === input.termKey || !hasExam(t) ? null : earlier.get(t.key);
+        return from
+          ? [
+              {
+                termKey: t.key,
+                examClassId: from.examClassId,
+                publishedVersion: from.publishedVersion,
+              },
+            ]
+          : [];
+      });
       const pending = new Map<string, number>();
       const nothing = new Map<string, number>();
       const blanks = new Map<string, number>();
@@ -310,7 +347,7 @@ export class AssessmentResultsService {
               const total =
                 term.key === input.termKey
                   ? st.exam.get(subject.examSubjectId)
-                  : earlier.get(term.key)?.get(`${subject.subjectId}:${st.studentId}`);
+                  : earlier.get(term.key)?.totals.get(`${subject.subjectId}:${st.studentId}`);
               scores[c.key] = total ? [{ order: 0, ...total, madeUpH: null }] : [];
             }
             // LESSON_EVAL and HIFZ: FA4 (a blocker above until then).
@@ -323,6 +360,7 @@ export class AssessmentResultsService {
         out.finals.set(`${subject.examSubjectId}:${st.studentId}`, {
           schemeId: scheme.id,
           version: scheme.version,
+          earlier: counted,
           result,
         });
       }

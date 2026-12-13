@@ -36,17 +36,18 @@
     "smsSend": "{count}টি পাঠান",
     "smsQueued": "{count}টি এসএমএস পাঠানোর সারিতে",
     "issueMarksheets": "নম্বরপত্র ইস্যু",
-    "schemeBlockers": "মূল্যায়ন স্কিমের জন্য এখনো বাকি:",
+    "schemeBlockers": "মূল্যায়ন পদ্ধতির জন্য এখনো বাকি:",
     "scheme": {
       "NO_ASSESSMENTS": "{subject} · {section}: {count}টি অংশে এখনো কোনো মূল্যায়ন নেই",
       "MAKE_UP_PENDING": "{subject} · {section}: {count}টি অনুপস্থিতির মেক-আপ নম্বর বাকি",
       "TERM_NOT_PUBLISHED": "{term}: সেই পরীক্ষার ফল এখনো প্রকাশ হয়নি ({count}টি বিষয়ে লাগে)",
-      "TERM_NOT_IN_SCHEME": "{subject}: এর স্কিমে {term} পর্ব নেই, তাই শুধু এই পরীক্ষার নম্বরে ফল হবে",
+      "TERM_NOT_IN_SCHEME": "{subject}: এর পদ্ধতিতে {term} পর্ব নেই, তাই শুধু এই পরীক্ষার নম্বরে ফল হবে",
       "FEED_NOT_READY": "{subject}: {count}টি অংশ পাঠ মূল্যায়ন বা হিফজ খাতা থেকে আসে, যা এখনো চালু হয়নি",
       "NOTHING_COUNTED": "{subject} · {section}: {count} জনের কোনো অংশে কিছুই গোনা হয়নি (সেই অংশে ০)",
-      "NOT_ENTERED": "{subject} · {section}: {count}টি ঘরে নম্বর দেওয়া হয়নি (গোনা হবে না)"
+      "NOT_ENTERED": "{subject} · {section}: {count}টি ঘরে নম্বর দেওয়া হয়নি (গোনা হবে না)",
+      "EXAM_NOT_COUNTED": "{subject}: পদ্ধতির {term} পর্বে পরীক্ষার অংশ নেই, তাই এই পরীক্ষার নম্বর মোটে যোগ হবে না (শুধু পাস-ফেল ঠিক করবে)"
     },
-    "schemeWarnings": "মূল্যায়ন স্কিম: দেখে নিন (প্রকাশ আটকাবে না):",
+    "schemeWarnings": "মূল্যায়ন পদ্ধতি: দেখে নিন (প্রকাশ আটকাবে না):",
     "schemeMore": "আরও {count}টি"
   },
   "print": {

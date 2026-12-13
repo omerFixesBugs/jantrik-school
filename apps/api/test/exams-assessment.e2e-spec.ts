@@ -387,16 +387,33 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
       tx.assessmentSchemeUse.findMany({ where: { examClassId: ec(annual) } }),
     );
     expect(uses.map((u) => u.termKeys)).toEqual([['half-yearly', 'annual']]);
+    // The card can name the half-yearly as it was published (its second version).
+    const row = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.examResult.findFirstOrThrow({
+        where: { examClassId: ec(annual), studentId: six[1]!.id },
+      }),
+    );
+    const ban = (row.subjects as { subjectId: string; scheme?: { earlier: unknown } }[]).find(
+      (x) => x.subjectId === s.subjects.six['BAN'],
+    );
+    expect(ban?.scheme?.earlier).toEqual([
+      { termKey: 'half-yearly', examClassId: ec(half), publishedVersion: 2 },
+    ]);
   });
 
   it('published results never change, whatever changes after', async () => {
     const snapshot = () =>
-      withTenant(h.prisma, s.tenantId, (tx) =>
-        tx.examResult.findMany({
+      withTenant(h.prisma, s.tenantId, async (tx) => ({
+        results: await tx.examResult.findMany({
           where: { examClassId: { in: [ec(half), ec(annual)] } },
           orderBy: [{ examClassId: 'asc' }, { studentId: 'asc' }],
         }),
-      );
+        classes: await tx.examClass.findMany({
+          where: { id: { in: [ec(half), ec(annual)] } },
+          orderBy: { id: 'asc' },
+          select: { gradingSnapshot: true, subjectStats: true, publishedVersion: true },
+        }),
+      }));
     const before = {
       rows: await snapshot(),
       half: (await tabulation(half)).rows,

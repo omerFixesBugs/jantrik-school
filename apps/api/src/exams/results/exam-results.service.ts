@@ -22,7 +22,9 @@ import {
 } from '@jantrik/shared';
 import {
   AssessmentResultsService,
+  type EarlierExam,
   type ExamTotal,
+  type SchemeFinal,
   type SchemeIssue,
   type SchemeResults,
 } from '../../assessment/assessment-results.service.js';
@@ -65,6 +67,8 @@ interface SnapshotSubject {
     schemeId: string;
     version: number;
     exam: { scoreH: number; absent: boolean };
+    /** The earlier terms' exams counted, as they were published. */
+    earlier: SchemeFinal['earlier'];
     terms: SchemeSubjectResult['terms'];
   };
 }
@@ -209,6 +213,7 @@ export class ExamResultsService {
                       schemeId: final.schemeId,
                       version: final.version,
                       exam: { scoreH: exam.scoreH, absent: exam.absent },
+                      earlier: final.earlier,
                       terms: final.result.terms,
                     },
                   }
@@ -981,28 +986,30 @@ export class ExamResultsService {
    * that term in this class: what its parts added up to, never its own scheme mark. Null when
    * that exam is not published.
    */
-  private async earlierExam(
-    ctx: ClassContext,
-    termKey: string,
-  ): Promise<Map<string, ExamTotal> | null> {
-    const tx = this.db.tx;
-    const other = await tx.examClass.findFirst({
+  private async earlierExam(ctx: ClassContext, termKey: string): Promise<EarlierExam | null> {
+    // One statement: the results and "published" read together (review round 2). Never locked:
+    // two schemes may order the same terms differently.
+    const rows = await this.db.tx.examResult.findMany({
       where: {
-        id: { not: ctx.examClass.id },
-        classLevelId: ctx.examClass.classLevelId,
-        assessmentTermKey: termKey,
-        isPublished: true,
-        exam: { academicYearId: ctx.exam.academicYearId },
+        examClass: {
+          id: { not: ctx.examClass.id },
+          classLevelId: ctx.examClass.classLevelId,
+          assessmentTermKey: termKey,
+          isPublished: true,
+          exam: { academicYearId: ctx.exam.academicYearId },
+        },
       },
-      select: { id: true },
+      orderBy: { examClassId: 'asc' },
+      select: { examClassId: true, publishedVersion: true, studentId: true, subjects: true },
     });
-    if (!other) return null;
-    const rows = await tx.examResult.findMany({
-      where: { examClassId: other.id },
-      select: { studentId: true, subjects: true },
-    });
+    if (rows.length === 0) return null;
+    // One exam per term (TERM_TAKEN): the first, should two ever be found.
+    const source = {
+      examClassId: rows[0]!.examClassId,
+      publishedVersion: rows[0]!.publishedVersion,
+    };
     const totals = new Map<string, ExamTotal>();
-    for (const r of rows) {
+    for (const r of rows.filter((x) => x.examClassId === source.examClassId)) {
       for (const x of r.subjects as unknown as SnapshotSubject[]) {
         if (x.fullMarks <= 0 || x.status === 'INCOMPLETE') continue;
         // Published before FA3 or without a scheme: its marks are the parts' sum.
@@ -1010,7 +1017,7 @@ export class ExamResultsService {
         totals.set(`${x.subjectId}:${r.studentId}`, { ...exam, fullMarks: x.fullMarks });
       }
     }
-    return totals;
+    return { totals, ...source };
   }
 
   private async check(

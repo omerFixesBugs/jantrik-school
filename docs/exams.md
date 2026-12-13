@@ -380,17 +380,18 @@ exactly today's.
   and release the uses, the column check); the exams module passes its subjects, students and
   totals and reads an earlier exam from its own tables. Two passes of `computeClassResults`:
   the first gives the exam totals, the second grades with the scheme's finals.
-- **Blockers** (`PublishCheck.blockers.scheme`, each with its count): `NO_ASSESSMENTS` (a part of
-  this term entered by hand with no column in a section that sits the subject; an earlier term's
-  were checked at its own publish), `MAKE_UP_PENDING`, `TERM_NOT_PUBLISHED` (an earlier term's
+- **Blockers** (`PublishCheck.blockers.scheme`, each with its count): `NO_ASSESSMENTS` (a part
+  entered by hand with no column in a section that sits the subject: this term's, and an earlier
+  term's without an exam; one with an exam was checked at that exam's publish), `MAKE_UP_PENDING`, `TERM_NOT_PUBLISHED` (an earlier term's
   exam), `FEED_NOT_READY` (the lesson evaluation and the Hifz register, until FA4).
 - **Warnings** (`PublishCheck.warnings.scheme`, shown, never blocking): `NOTHING_COUNTED`
   (students with a part where nothing counted, which adds 0: absent from every class test left
   out, or missing from an earlier exam), `NOT_ENTERED` (cells left blank, never counted),
-  `TERM_NOT_IN_SCHEME` (that subject is graded from this exam alone, as before). The preview grades
-  with what is there.
+  `TERM_NOT_IN_SCHEME` (that subject is graded from this exam alone, as before),
+  `EXAM_NOT_COUNTED` (the term has no exam part: this exam's marks only pass or fail the subject).
+  The preview grades with what is there.
 - **The snapshot:** each subject graded by a scheme carries `scheme` (scheme id and version, this
-  exam's own total, the terms and parts with their aggregates, lines and shares); the class's
+  exam's own total, the earlier exams counted with their published versions, the terms and parts with their aggregates, lines and shares); the class's
   `grading_snapshot.assessment` keeps the schemes as they were. Reports, cards, SMS and guardians
   read the snapshot only, so a published result never changes (`exams-assessment.e2e-spec.ts`
   changes every input behind the API and compares the stored rows).

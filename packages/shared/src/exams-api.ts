@@ -760,7 +760,8 @@ export type SaveRemarksInput = z.input<typeof saveRemarksSchema>;
  * (`count`: absences); an earlier term's exam not published (`count`: subjects); a part fed by
  * the lesson evaluation or the Hifz register (FA4, `count`: parts). Warnings: students with a
  * part where nothing counted (it adds 0); cells not entered; a subject whose scheme lacks this
- * term (graded from this exam, as before; `count`: students).
+ * term (graded from this exam, as before; `count`: students); a term without an exam part (this
+ * exam's marks then only pass or fail the subject).
  */
 export interface PublishSchemeIssue<C extends string> {
   code: C;
@@ -773,7 +774,7 @@ export type PublishSchemeBlocker = PublishSchemeIssue<
   'NO_ASSESSMENTS' | 'MAKE_UP_PENDING' | 'TERM_NOT_PUBLISHED' | 'FEED_NOT_READY'
 >;
 export type PublishSchemeWarning = PublishSchemeIssue<
-  'NOTHING_COUNTED' | 'NOT_ENTERED' | 'TERM_NOT_IN_SCHEME'
+  'NOTHING_COUNTED' | 'NOT_ENTERED' | 'TERM_NOT_IN_SCHEME' | 'EXAM_NOT_COUNTED'
 >;
 
 export interface PublishCheck {
