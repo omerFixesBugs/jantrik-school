@@ -105,6 +105,7 @@ export type AssessmentSchemeProblemCode =
   | 'TOO_MANY_COMPONENTS'
   | 'DUPLICATE_KEY'
   | 'BAD_NUMBER'
+  | 'BAD_VALUE'
   | 'BEST_N'
   | 'EXAM_COMPONENT'
   | 'TWO_EXAMS';
@@ -116,8 +117,11 @@ export interface AssessmentSchemeProblem {
   component?: number;
 }
 
-const wholeIn = (n: number, min: number, max: number) =>
+const wholeIn = (n: number, min: number, max: number): boolean =>
   Number.isInteger(n) && n >= min && n <= max;
+
+const known = <T extends string>(list: readonly T[], value: string): boolean =>
+  (list as readonly string[]).includes(value);
 
 /** What is wrong with a scheme; empty when it can be used. */
 export function assessmentSchemeProblems(spec: AssessmentSchemeSpec): AssessmentSchemeProblem[] {
@@ -147,6 +151,14 @@ export function assessmentSchemeProblems(spec: AssessmentSchemeSpec): Assessment
       if (keys.has(c.key) || c.key.trim() === '') problems.push({ code: 'DUPLICATE_KEY', ...at });
       keys.add(c.key);
       if (
+        !known(ASSESSMENT_KINDS, c.kind) ||
+        !known(ASSESSMENT_AGGREGATIONS, c.aggregation) ||
+        !known(ABSENT_RULES, c.absentRule)
+      ) {
+        problems.push({ code: 'BAD_VALUE', ...at });
+        return;
+      }
+      if (
         !wholeIn(c.fullMarks, 1, ASSESSMENT_LIMITS.fullMarks) ||
         !wholeIn(c.instances, 1, ASSESSMENT_LIMITS.instances) ||
         !wholeIn(c.weight, 1, ASSESSMENT_LIMITS.weight)
@@ -162,8 +174,8 @@ export function assessmentSchemeProblems(spec: AssessmentSchemeSpec): Assessment
       }
       if (assessmentSource(c.kind) === 'EXAM') {
         exams += 1;
-        // One exam: its subject total, once.
-        if (c.instances !== 1 || c.aggregation !== 'LATEST') {
+        // One exam: its subject total, once; an absence counts 0, as today (there is no make-up).
+        if (c.instances !== 1 || c.aggregation !== 'LATEST' || c.absentRule !== 'ZERO') {
           problems.push({ code: 'EXAM_COMPONENT', ...at });
         }
       }
@@ -179,11 +191,12 @@ export function assessmentSchemeProblems(spec: AssessmentSchemeSpec): Assessment
 export interface AssessmentInstanceScore {
   /** Later instances have larger values (the date, then the order of creation): LATEST. */
   order: number;
+  /** Whole marks, 1 to 1000. */
   fullMarks: number;
-  /** Null with `absent` false: not entered yet. */
+  /** Null with `absent` false: not entered yet. 0 to the full marks, in hundredths. */
   scoreH: number | null;
   absent: boolean;
-  /** MAKE_UP: the make-up mark, once entered. */
+  /** MAKE_UP: the make-up mark, once entered (0 to the full marks, in hundredths). */
   madeUpH: number | null;
 }
 
@@ -202,16 +215,30 @@ export interface ComponentAggregate {
   outOf: number;
 }
 
+const markOk = (h: number | null, fullMarks: number) =>
+  h === null || (Number.isInteger(h) && h >= 0 && h <= fullMarks * 100);
+
 /**
- * A component's aggregate for one student. Instances with one full mark keep it ("17 of 20");
- * with mixed full marks each is first moved to the component's full marks (cut). BEST_N with
- * fewer counted than N averages those counted (FA-4). SUM is out of the full marks × the
- * instances planned, and capped there.
+ * A component's aggregate for one student, from every instance of the component (the student's
+ * blank and absent ones too). Instances that share one full mark keep it ("17 of 20"); with mixed
+ * full marks each mark is first moved to the component's full marks (cut). BEST_N with fewer
+ * counted than N averages those counted (FA-4). LATEST takes the highest order (a tie: the higher
+ * mark). SUM adds the marks as entered, out of the full marks × the instances planned, capped
+ * there. Marks outside 0 to the full marks are refused (RangeError): the API checks them first.
  */
 export function aggregateComponent(
   spec: AssessmentComponentSpec,
   instances: readonly AssessmentInstanceScore[],
 ): ComponentAggregate {
+  for (const i of instances) {
+    if (
+      !wholeIn(i.fullMarks, 1, ASSESSMENT_LIMITS.fullMarks) ||
+      !markOk(i.scoreH, i.fullMarks) ||
+      !markOk(i.madeUpH, i.fullMarks)
+    ) {
+      throw new RangeError(`An instance of ${spec.key} has marks outside its full marks`);
+    }
+  }
   let blank = 0;
   let taken = 0;
   let unresolved = 0;
@@ -234,16 +261,17 @@ export function aggregateComponent(
       }
     }
   }
-  const fulls = new Set(counted.map((c) => c.fullMarks));
-  const base = fulls.size === 1 ? counted[0]!.fullMarks : spec.fullMarks;
-  const norm = counted.map((c) => ({
-    order: c.order,
-    h: c.fullMarks === base ? c.markH : Math.floor((c.markH * base) / c.fullMarks),
-  }));
+  // Every instance decides the full mark, so one component reads the same for every student.
+  const fulls = new Set(instances.map((i) => i.fullMarks));
+  const base = fulls.size === 1 ? instances[0]!.fullMarks : spec.fullMarks;
   const outOf = spec.aggregation === 'SUM' ? base * spec.instances : base;
-  const average = (hs: number[]) => Math.floor(hs.reduce((a, b) => a + b, 0) / hs.length);
   let aggregateH: number | null = null;
-  if (norm.length > 0) {
+  if (counted.length > 0) {
+    const norm = counted.map((c) => ({
+      order: c.order,
+      h: c.fullMarks === base ? c.markH : Math.floor((c.markH * base) / c.fullMarks),
+    }));
+    const average = (hs: number[]) => Math.floor(hs.reduce((a, b) => a + b, 0) / hs.length);
     switch (spec.aggregation) {
       case 'AVERAGE':
         aggregateH = average(norm.map((n) => n.h));
@@ -255,16 +283,18 @@ export function aggregateComponent(
       }
       case 'SUM':
         aggregateH = Math.min(
-          norm.reduce((a, n) => a + n.h, 0),
+          counted.reduce((a, c) => a + c.markH, 0),
           outOf * 100,
         );
         break;
       case 'LATEST':
-        aggregateH = norm.reduce((a, n) => (n.order >= a.order ? n : a)).h;
+        aggregateH = norm.reduce((a, n) =>
+          n.order > a.order || (n.order === a.order && n.h > a.h) ? n : a,
+        ).h;
         break;
     }
   }
-  return { counted: norm.length, taken, blank, unresolved, aggregateH, outOf };
+  return { counted: counted.length, taken, blank, unresolved, aggregateH, outOf };
 }
 
 // ── A subject's final mark ──
@@ -272,16 +302,16 @@ export function aggregateComponent(
 export interface ComponentOutcome {
   key: string;
   aggregate: ComponentAggregate;
-  /** Its contribution to the final mark, in the subject's marks (hundredths). */
+  /** Its line on the report card, in the subject's marks (hundredths): the lines add up. */
   contributionH: number;
-  /** The most it can contribute, in the subject's marks (hundredths, cut). */
+  /** The most it can contribute, in the subject's marks (hundredths): the shares add up. */
   shareH: number;
 }
 
 export interface TermOutcome {
   key: string;
   components: ComponentOutcome[];
-  /** The sum of its components' contributions. */
+  /** The sum of its components' lines. */
   contributionH: number;
   /** Its weight in the subject's marks (hundredths). */
   shareH: number;
@@ -300,51 +330,115 @@ export interface SchemeSubjectResult {
   noneCounted: string[];
 }
 
+/** An exact non-negative fraction. */
+interface Exact {
+  n: bigint;
+  d: bigint;
+}
+
+const gcd = (a: bigint, b: bigint): bigint => (b === 0n ? a : gcd(b, a % b));
+const exact = (n: bigint, d: bigint): Exact => {
+  const g = gcd(n, d) || 1n;
+  return { n: n / g, d: d / g };
+};
+const plus = (a: Exact, b: Exact): Exact => exact(a.n * b.d + b.n * a.d, a.d * b.d);
+const ZERO_EXACT: Exact = { n: 0n, d: 1n };
+
+/**
+ * Whole hundredths for `parts` that add up to `total`: each part cut, then the hundredths left
+ * over go one each to the parts with the largest remainders (the earlier first on a tie).
+ */
+function spread(parts: readonly Exact[], total: bigint): number[] {
+  const lines = parts.map((p) => p.n / p.d);
+  const left = Number(total - lines.reduce((a, b) => a + b, 0n));
+  if (left < 0 || left > parts.length) throw new RangeError('The lines cannot add up');
+  const order = parts
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const ra = parts[a]!.n % parts[a]!.d;
+      const rb = parts[b]!.n % parts[b]!.d;
+      const cmp = rb * parts[a]!.d - ra * parts[b]!.d;
+      return cmp > 0n ? 1 : cmp < 0n ? -1 : a - b;
+    });
+  for (const i of order.slice(0, left)) lines[i]! += 1n;
+  return lines.map(Number);
+}
+
 /**
  * A subject's final mark by a scheme, out of the subject's full marks. `scores` holds each
  * component's instances for the student, by component key (an exam component: one instance,
  * the exam's subject total out of its own full marks). The scheme must have no problems.
+ *
+ * Each aggregate is cut once; the final mark is the exact weighted sum of the aggregates, cut
+ * once (FA-7). A student at p% in every component gets exactly p% of the full marks. The report
+ * card's lines (terms, then each term's components) are the exact values spread by the largest
+ * remainder, so they add up to the final mark and, at full marks, equal the shares.
  */
 export function schemeSubjectResult(
   spec: AssessmentSchemeSpec,
   subjectFullMarks: number,
   scores: Readonly<Record<string, readonly AssessmentInstanceScore[] | undefined>>,
 ): SchemeSubjectResult {
-  if (!(subjectFullMarks > 0)) throw new RangeError('A subject needs full marks for a scheme');
-  const full = BigInt(Math.round(subjectFullMarks * 100));
+  if (!wholeIn(subjectFullMarks, 1, ASSESSMENT_LIMITS.fullMarks)) {
+    throw new RangeError('A subject needs whole full marks for a scheme');
+  }
+  const full = BigInt(subjectFullMarks) * 100n;
   let blank = 0;
   let unresolved = 0;
   const noneCounted: string[] = [];
-  const terms = spec.terms.map((term): TermOutcome => {
+  const terms = spec.terms.map((term) => {
     const termTotal = BigInt(term.components.reduce((n, c) => n + c.weight, 0));
-    const components = term.components.map((c): ComponentOutcome => {
+    const components = term.components.map((c) => {
       const aggregate = aggregateComponent(c, scores[c.key] ?? []);
       blank += aggregate.blank;
       unresolved += aggregate.unresolved;
       if (aggregate.aggregateH === null) noneCounted.push(c.key);
-      // aggregateH / (outOf × 100) of (weight / termTotal) of (term.weight / 100) of the full
-      // marks, in hundredths: one cut.
-      const share = BigInt(c.weight) * BigInt(term.weight) * full;
-      const shareDen = termTotal * 100n;
-      const contributionH =
+      // (weight / termTotal) of (term weight / 100) of the full marks, in hundredths.
+      const share = exact(BigInt(c.weight) * BigInt(term.weight) * full, termTotal * 100n);
+      // aggregateH / (outOf × 100) of the share.
+      const value =
         aggregate.aggregateH === null
-          ? 0
-          : Number(
-              (BigInt(aggregate.aggregateH) * share) / (BigInt(aggregate.outOf) * 100n * shareDen),
-            );
-      return { key: c.key, aggregate, contributionH, shareH: Number(share / shareDen) };
+          ? ZERO_EXACT
+          : exact(BigInt(aggregate.aggregateH) * share.n, BigInt(aggregate.outOf) * 100n * share.d);
+      return { key: c.key, aggregate, share, value };
     });
     return {
       key: term.key,
       components,
-      contributionH: components.reduce((n, c) => n + c.contributionH, 0),
-      shareH: Number((BigInt(term.weight) * full) / 100n),
+      shareH: (BigInt(term.weight) * full) / 100n,
+      value: components.reduce((a, c) => plus(a, c.value), ZERO_EXACT),
     };
   });
+  const totalExact = terms.reduce((a, t) => plus(a, t.value), ZERO_EXACT);
+  const obtainedH = totalExact.n / totalExact.d;
+  const termLines = spread(
+    terms.map((t) => t.value),
+    obtainedH,
+  );
   return {
-    obtainedH: terms.reduce((n, t) => n + t.contributionH, 0),
+    obtainedH: Number(obtainedH),
     fullMarks: subjectFullMarks,
-    terms,
+    terms: terms.map((t, i): TermOutcome => {
+      const lines = spread(
+        t.components.map((c) => c.value),
+        BigInt(termLines[i]!),
+      );
+      const shares = spread(
+        t.components.map((c) => c.share),
+        t.shareH,
+      );
+      return {
+        key: t.key,
+        components: t.components.map((c, j) => ({
+          key: c.key,
+          aggregate: c.aggregate,
+          contributionH: lines[j]!,
+          shareH: shares[j]!,
+        })),
+        contributionH: termLines[i]!,
+        shareH: Number(t.shareH),
+      };
+    }),
     blank,
     unresolved,
     noneCounted,

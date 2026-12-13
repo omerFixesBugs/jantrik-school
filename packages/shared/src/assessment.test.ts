@@ -270,3 +270,110 @@ describe('schemeSubjectResult', () => {
     }
   });
 });
+
+describe('review round 1 (#112): exact final marks, checked marks, the full mark for all', () => {
+  const FULLS = [25, 30, 50, 60, 70, 75, 80, 100, 150];
+
+  /** Every instance of every component at p% (an exam: out of the subject's own full marks). */
+  const everywhere = (spec: AssessmentSchemeSpec, full: number, p: number) =>
+    Object.fromEntries(
+      spec.terms.flatMap((t) =>
+        t.components.map((c) => {
+          const exam = c.kind === 'TERM_EXAM' || c.kind === 'FINAL_EXAM';
+          const fm = exam ? full : c.fullMarks;
+          const n = exam ? 1 : c.instances;
+          return [
+            c.key,
+            Array.from({ length: n }, (_, i) => ({
+              order: i,
+              fullMarks: fm,
+              scoreH: p * fm,
+              absent: false,
+              madeUpH: null,
+            })),
+          ];
+        }),
+      ),
+    );
+
+  it('p% in every part gives exactly p% of the full marks, for every preset', () => {
+    for (const preset of ASSESSMENT_PRESETS) {
+      for (const full of FULLS) {
+        for (const p of [0, 33, 40, 50, 60, 70, 80, 100]) {
+          const r = schemeSubjectResult(preset, full, everywhere(preset, full, p));
+          expect(r.obtainedH, `${preset.key} ${p}% of ${full}`).toBe(p * full);
+          const lines = r.terms.flatMap((t) => t.components.map((c) => c.contributionH));
+          expect(lines.reduce((a, b) => a + b, 0)).toBe(r.obtainedH);
+          expect(r.terms.reduce((a, t) => a + t.contributionH, 0)).toBe(r.obtainedH);
+          const shares = r.terms.flatMap((t) => t.components.map((c) => c.shareH));
+          expect(shares.reduce((a, b) => a + b, 0)).toBe(full * 100);
+          if (p === 100) expect(lines).toEqual(shares);
+        }
+      }
+    }
+  });
+
+  it('a term total that is not 100: CT 10 + exam 50 at 40% and at full marks', () => {
+    const odd = scheme([
+      { key: 'annual', weight: 100, components: [component({ weight: 10 }), exam('final', 50)] },
+    ]);
+    expect(schemeSubjectResult(odd, 100, everywhere(odd, 100, 40)).obtainedH).toBe(4000);
+    const top = schemeSubjectResult(odd, 100, everywhere(odd, 100, 100));
+    expect(top.obtainedH).toBe(10_000);
+    expect(top.terms[0]!.components.map((c) => [c.contributionH, c.shareH])).toEqual([
+      [1667, 1667],
+      [8333, 8333],
+    ]);
+  });
+
+  it('refuses marks outside the full marks, negative marks and an instance without full marks', () => {
+    const bad: AssessmentInstanceScore[] = [
+      { order: 1, fullMarks: 10, scoreH: 1800, absent: false, madeUpH: null },
+      { order: 1, fullMarks: 20, scoreH: -100, absent: false, madeUpH: null },
+      { order: 1, fullMarks: 20, scoreH: null, absent: true, madeUpH: 5000 },
+      { order: 1, fullMarks: 0, scoreH: 0, absent: false, madeUpH: null },
+      { order: 1, fullMarks: 20, scoreH: 12.5, absent: false, madeUpH: null },
+    ];
+    for (const i of bad) {
+      expect(() => aggregateComponent(component(), [i]), JSON.stringify(i)).toThrow(RangeError);
+    }
+  });
+
+  it('the full mark comes from every instance, absent and blank ones too', () => {
+    // CT 1 out of 10, CT 2 out of 20: both students read "of 20".
+    const absentInCt2 = aggregateComponent(component(), [at(7, 10), at('a')]);
+    const sat = aggregateComponent(component(), [at(7, 10), at(14)]);
+    expect([absentInCt2.outOf, absentInCt2.aggregateH]).toEqual([20, 1400]);
+    expect([sat.outOf, sat.aggregateH]).toEqual([20, 1400]);
+  });
+
+  it('SUM adds the marks as entered, out of the full marks × the instances planned', () => {
+    const sum = component({ aggregation: 'SUM', fullMarks: 10, instances: 3 });
+    expect(aggregateComponent(sum, [at(10, 10), at(5, 5), at(0, 5)])).toMatchObject({
+      aggregateH: 1500,
+      outOf: 30,
+    });
+  });
+
+  it('LATEST on a tie of order takes the higher mark, whatever the order given', () => {
+    const latest = component({ aggregation: 'LATEST' });
+    const a = { order: 5, fullMarks: 20, scoreH: 1000, absent: false, madeUpH: null };
+    const b = { ...a, scoreH: 1800 };
+    expect(aggregateComponent(latest, [a, b]).aggregateH).toBe(1800);
+    expect(aggregateComponent(latest, [b, a]).aggregateH).toBe(1800);
+  });
+
+  it('refuses unknown values, and an exam whose absence is not 0', () => {
+    const one = (c: AssessmentComponentSpec) =>
+      assessmentSchemeProblems(scheme([{ key: 't', weight: 100, components: [c] }]));
+    expect(one(component({ aggregation: 'MEDIAN' as never }))).toEqual([
+      { code: 'BAD_VALUE', term: 0, component: 0 },
+    ]);
+    expect(one(component({ kind: 'QUIZ' as never }))).toEqual([
+      { code: 'BAD_VALUE', term: 0, component: 0 },
+    ]);
+    expect(one({ ...exam('final', 100), absentRule: 'MAKE_UP' })).toEqual([
+      { code: 'EXAM_COMPONENT', term: 0, component: 0 },
+    ]);
+  });
+});
