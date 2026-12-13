@@ -5,7 +5,7 @@ import { appClient, createTenant } from './helpers.js';
 // The diary's settings (diary item 11, DI-3a, docs/plans/diary-item-11.md): forced RLS on
 // diary_settings in two institutes; one row per institute; the grants (only the switch, the time,
 // the version and who changed it change; never deleted); the time's CHECK (HH:MM, 08:00 to
-// 20:59, outside quiet hours). Runs as jantrik_app.
+// 20:00, an hour before quiet hours). Runs as jantrik_app.
 
 const DENIED = /permission denied/i;
 const UNIQUE = /Unique constraint/i;
@@ -72,11 +72,22 @@ describe('diary settings RLS', () => {
     }
   });
 
-  it('the time: HH:MM from 08:00 to 20:59; the version from 1', async () => {
-    for (const time of ['21:00', '07:59', '23:59', '00:00', '8:00', '17:60', '24:00', '']) {
+  it('the time: HH:MM from 08:00 to 20:00; the version from 1', async () => {
+    for (const time of [
+      '20:01',
+      '20:59',
+      '21:00',
+      '07:59',
+      '23:59',
+      '00:00',
+      '8:00',
+      '17:60',
+      '24:00',
+      '',
+    ]) {
       await expect(add(b, time)).rejects.toThrow(CHECK('diary_settings_evening_time'));
     }
-    const ok = await add(b, '20:59');
+    const ok = await add(b, '20:00');
     await expect(
       inTenant(
         b,

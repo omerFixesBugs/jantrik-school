@@ -420,11 +420,19 @@ export const DIARY_EVENING_DEFAULT = '17:00';
 export const DIARY_EVENING_TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 /**
- * "HH:MM" outside the broadcasts' quiet hours (21:00 to 08:00): 08:00 to 20:59. The database's
+ * The latest evening time: an hour before the broadcasts' quiet hours (21:00), so the run (every
+ * 5 minutes) and the SMS queue finish before them.
+ */
+export const DIARY_EVENING_LATEST = '20:00';
+
+/**
+ * "HH:MM" from the end of quiet hours (08:00) to `DIARY_EVENING_LATEST` (20:00). The database's
  * CHECK says the same (diary_settings_evening_time).
  */
 export function eveningTimeAllowed(hhmm: string): boolean {
-  return DIARY_EVENING_TIME_RE.test(hhmm) && hhmm >= QUIET_HOURS.end && hhmm < QUIET_HOURS.start;
+  return (
+    DIARY_EVENING_TIME_RE.test(hhmm) && hhmm >= QUIET_HOURS.end && hhmm <= DIARY_EVENING_LATEST
+  );
 }
 
 /** GET /diary/settings: the stored row, or the defaults with version 0 (no row yet). */

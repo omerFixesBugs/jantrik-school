@@ -2162,7 +2162,7 @@ version, last_submission_id, updated_at)`; **no DELETE** (withdrawn, never delet
   `20261213210000_diary_settings` adds **`diary_settings`**, at most one per institute
   (`tenant_id` unique): `evening_sms` (default false), `evening_time` (text, default `17:00`),
   `version`, `updated_by_id` → users. CHECKs `diary_settings_evening_time` (`HH:MM`, from 08:00 to
-  20:59: never inside quiet hours) and `diary_settings_version` (≥ 1). Forced RLS and the wrapped
+  20:00: an hour before quiet hours) and `diary_settings_version` (≥ 1). Forced RLS and the wrapped
   `tenant_isolation` policy; grants `SELECT, INSERT` + `UPDATE (evening_sms, evening_time, version,
 updated_by_id, updated_at)`, no DELETE. Exit: INSTITUTE; the audit entity `diary_settings` is
   NOT_YET_LISTED in the retention list. Tests: `diary-settings-rls.test.ts`,
