@@ -137,7 +137,7 @@ export class AssessmentSchemesService {
   async update(id: string, input: UpdateAssessmentSchemeInput): Promise<AssessmentSchemeView> {
     // Locked first (FA2 review round 1): a new column of this scheme, or a save of its marks,
     // waits for the edit (and the reverse), so the parts in use are read as they stay.
-    await this.lockScheme(id);
+    await this.lockScheme(id, 'NO KEY UPDATE');
     const before = await this.db.tx.assessmentScheme.findFirst({ where: { id } });
     if (!before) throw new NotFoundException('No such assessment scheme');
     const data: Prisma.AssessmentSchemeUpdateManyMutationInput = {};
@@ -266,8 +266,18 @@ export class AssessmentSchemesService {
     }
   }
 
-  private async lockScheme(id: string): Promise<void> {
-    await this.db.tx.$queryRaw`SELECT id FROM assessment_schemes WHERE id = ${id}::uuid FOR UPDATE`;
+  /**
+   * Creates and saves hold the scheme FOR SHARE; an edit takes FOR NO KEY UPDATE (an assignment's
+   * foreign key check still passes), a delete FOR UPDATE.
+   */
+  private async lockScheme(id: string, mode: 'UPDATE' | 'NO KEY UPDATE' = 'UPDATE'): Promise<void> {
+    if (mode === 'UPDATE') {
+      await this.db.tx
+        .$queryRaw`SELECT id FROM assessment_schemes WHERE id = ${id}::uuid FOR UPDATE`;
+    } else {
+      await this.db.tx
+        .$queryRaw`SELECT id FROM assessment_schemes WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
+    }
   }
 
   /**

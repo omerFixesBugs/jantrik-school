@@ -281,7 +281,9 @@ export class AssessmentEntryService {
   /**
    * Title, date or full marks, at the version named; full marks never below a mark given. Only a
    * full marks change raises the version (it decides which marks are valid): a renamed column
-   * does not send open phones into a conflict.
+   * does not send open phones into a conflict. So the version guards the marks and the full marks
+   * only; of two renames at once the later one stands. A date never moves past the leaving day of
+   * a student with a mark (422 LEFT_BEFORE).
    */
   async update(id: string, input: UpdateAssessmentInput): Promise<AssessmentInstanceView> {
     const caller = await this.caller();
@@ -302,6 +304,19 @@ export class AssessmentEntryService {
     }
     if (input.heldOn !== undefined && input.heldOn !== before.heldOn) {
       await this.inYear(ctx.section.academicYearId, input.heldOn);
+      const leaver = await this.db.tx.assessmentMark.findFirst({
+        where: {
+          assessmentId: id,
+          OR: [{ scoreH: { not: null } }, { absent: true }],
+          student: { leftOn: { lt: dateToDb(input.heldOn) } },
+        },
+        select: { studentId: true },
+      });
+      if (leaver) {
+        throw apiError(422, 'LEFT_BEFORE', 'A student with a mark had left before this date', {
+          studentId: leaver.studentId,
+        });
+      }
       data.heldOn = dateToDb(input.heldOn);
       oldValues.heldOn = before.heldOn;
       newValues.heldOn = input.heldOn;
@@ -412,13 +427,25 @@ export class AssessmentEntryService {
       select: { id: true, studentId: true, scoreH: true, absent: true, madeUpH: true },
     });
     const current = new Map(existing.map((m) => [m.studentId, m]));
+    // A student who left before the column's day sat no such test: no new mark for them (one
+    // kept from before the leaving was recorded stays, and can be cleared).
+    const heldOn = dateFromDb(row.heldOn);
+    const leftBefore = new Set(
+      students.filter((st) => st.leftOn !== null && st.leftOn < heldOn).map((st) => st.studentId),
+    );
     const changes: { studentId: string; from: Cell; to: Cell }[] = [];
     for (const [studentId, to] of cells) {
       const was = current.get(studentId);
       const from: Cell = was
         ? { scoreH: was.scoreH, absent: was.absent, madeUpH: was.madeUpH }
         : BLANK;
-      if (!sameCell(from, to)) changes.push({ studentId, from, to });
+      if (sameCell(from, to)) continue;
+      if (leftBefore.has(studentId) && !sameCell(to, BLANK)) {
+        throw apiError(422, 'LEFT_BEFORE', 'This student had left before this assessment', {
+          studentId,
+        });
+      }
+      changes.push({ studentId, from, to });
     }
     const create: Prisma.AssessmentMarkCreateManyInput[] = [];
     for (const ch of changes) {
