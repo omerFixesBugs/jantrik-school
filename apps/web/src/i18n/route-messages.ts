@@ -174,6 +174,8 @@ export const ROUTE_MESSAGES = {
 
   /** The class diary (build program item 10b): the list, the day, the week and its print, the overview, checking homework. */
   diary: [
+    // The evening SMS card: the settings kit's switch and fields, the time of day field.
+    'attendanceSettings',
     'diary.check',
     'diary.common',
     'diary.day',
@@ -182,6 +184,10 @@ export const ROUTE_MESSAGES = {
     'diary.overview',
     'diary.photos',
     'diary.week',
+    'fees.setup.errors',
+    'fees.setup.kit',
+    'fees.setup.ordinal',
+    'setup',
   ],
 
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */

@@ -1,5 +1,10 @@
 import { withTenant } from '@jantrik/db';
-import { monthDates, type DiaryEveningEstimate, type DiarySettingsView } from '@jantrik/shared';
+import {
+  dateToDb,
+  monthDates,
+  type DiaryEveningEstimate,
+  type DiarySettingsView,
+} from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bearer, createHarness, http, testToday, type Harness } from './support/harness.js';
 import { diarySchool, type DiarySchool } from './support/diary.js';
@@ -92,10 +97,22 @@ describe('diary: the evening SMS settings and their cost (DI-3a)', () => {
     expect(e.month).toBe(month);
     // child's and otherChild's guardians; leftChild (transferred) shares child's phone anyway.
     expect([e.phones, e.withoutPhone]).toEqual([2, 0]);
-    // Fridays are off (the fixture); a holiday may take more.
+    // Fridays are off (the fixture), and so is a holiday on a weekday.
     const fridays = monthDates(month).filter((d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 5);
-    expect(e.workingDays).toBeLessThanOrEqual(monthDates(month).length - fridays.length);
-    expect(e.workingDays).toBeGreaterThan(15);
+    expect(e.workingDays).toBe(monthDates(month).length - fridays.length);
+    const holiday = monthDates(month).find((d) => !fridays.includes(d))!;
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.holiday.create({
+        data: {
+          tenantId: s.tenantId,
+          startDate: dateToDb(holiday),
+          endDate: dateToDb(holiday),
+          nameBn: 'ছুটি',
+          nameEn: 'Holiday',
+        },
+      }),
+    );
+    expect((await estimate()).workingDays).toBe(e.workingDays - 1);
     expect(e.segmentPaisa).toBe(segmentPaisa);
     expect(e.sms).toEqual({ one: 2 * e.workingDays, two: 4 * e.workingDays });
     expect(e.costPaisa).toEqual({

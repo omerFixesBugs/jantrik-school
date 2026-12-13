@@ -150,8 +150,9 @@ sent yet: the run is DI-3b.
   1 and at 2 segments a day, and their cost at the platform's rate per segment. Every phone counts,
   as on a day when every section has homework. **It fits** when the phones are within the evening
   cap: the institute's daily SMS cap less a 10 % reserve (`eveningCapOf`, rounded down).
-- **Switching on** shows the estimate again in a dialog and asks to confirm; switching off and
-  changing the time save at once.
+- **Switching on** shows the estimate again in a dialog and saves once confirmed; switching off
+  and a new time wait for Save. The card saves from the version its draft started from, so a change
+  saved meanwhile elsewhere is a conflict, never overwritten.
 
 ## Screens
 

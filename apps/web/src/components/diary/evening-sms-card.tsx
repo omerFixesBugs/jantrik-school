@@ -10,8 +10,9 @@ import {
 } from '@jantrik/shared';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
+import { TimeField } from '@/components/attendance/time-field';
 import { SettingRow, Switch } from '@/components/fees/setup/kit';
-import { SectionCard, TextField } from '@/components/form-kit';
+import { SectionCard } from '@/components/form-kit';
 import { Pill } from '@/components/kit/pill';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,13 +26,18 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
+import { inputDigits, normalizeTime } from '@/lib/attendance/time-input';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { diaryKeys } from './queries';
 
 /**
  * The evening SMS (diary item 11, DI-3a, HW-13): off by default; its monthly cost is shown, and
- * shown again for confirmation, before it can be switched on. OWNER/ADMIN (the overview page).
+ * shown again for confirmation, before it can be switched on; confirming saves at once. Switching
+ * off and a new time wait for Save. The draft keeps the version it started from, so a change saved
+ * meanwhile elsewhere is a conflict, never overwritten. OWNER/ADMIN (the overview page).
  */
+type Draft = { eveningSms: boolean; eveningTime: string; baseVersion: number };
+
 export function EveningSmsCard() {
   const t = useTranslations('diary.evening');
   const locale = useLocale() as Locale;
@@ -48,7 +54,7 @@ export function EveningSmsCard() {
     queryFn: () => client.api<DiaryEveningEstimate>('/diary/settings/estimate'),
     enabled: !!tenantId,
   });
-  const [draft, setDraft] = useState<{ eveningSms: boolean; eveningTime: string } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -65,19 +71,24 @@ export function EveningSmsCard() {
   }
   const saved = settings.data;
   const e = estimate.data;
-  const form = draft ?? { eveningSms: saved.eveningSms, eveningTime: saved.eveningTime };
-  const timeOk = eveningTimeAllowed(form.eveningTime);
-  const changed = form.eveningSms !== saved.eveningSms || form.eveningTime !== saved.eveningTime;
+  const form: Draft = draft ?? {
+    eveningSms: saved.eveningSms,
+    eveningTime: inputDigits(saved.eveningTime, locale),
+    baseVersion: saved.version,
+  };
+  const time = normalizeTime(form.eveningTime);
+  const timeOk = eveningTimeAllowed(time);
+  const changed = form.eveningSms !== saved.eveningSms || time !== saved.eveningTime;
   const n = (v: number) => formatCount(v, locale);
   const taka = (paisa: number) => formatTaka(paisa, locale);
 
-  const save = async () => {
+  const save = async (eveningSms: boolean) => {
     setSaving(true);
     setMessage(null);
     try {
       const next = await client.api<DiarySettingsView>('/diary/settings', {
         method: 'PUT',
-        json: { ...form, baseVersion: saved.version },
+        json: { eveningSms, eveningTime: time, baseVersion: form.baseVersion },
       });
       queryClient.setQueryData(diaryKeys.settings(tenantId), next);
       setDraft(null);
@@ -139,23 +150,14 @@ export function EveningSmsCard() {
             testId="diary-evening-switch"
           />
         </SettingRow>
-        <SettingRow
-          id="diary-evening-time-row"
+        <TimeField
+          id="diary-evening-time"
           label={t('timeLabel')}
           hint={t('timeHint')}
-          labelFor="diary-evening-time"
-        >
-          <TextField
-            id="diary-evening-time"
-            label={t('timeLabel')}
-            type="time"
-            min="08:00"
-            max="20:59"
-            value={form.eveningTime}
-            onChange={(eveningTime) => setDraft({ ...form, eveningTime })}
-            error={timeOk ? undefined : t('quietHours')}
-          />
-        </SettingRow>
+          value={form.eveningTime}
+          onChange={(eveningTime) => setDraft({ ...form, eveningTime })}
+          error={timeOk ? undefined : t('quietHours')}
+        />
         <SettingRow id="diary-evening-cost-row" label={t('costLabel')} hint={t('costHint')}>
           <div className="flex flex-col gap-2">
             {cost}
@@ -175,7 +177,7 @@ export function EveningSmsCard() {
             </p>
           )}
           <Button
-            onClick={() => void save()}
+            onClick={() => void save(form.eveningSms)}
             disabled={!changed || !timeOk || saving}
             data-testid="diary-evening-save"
           >
@@ -202,9 +204,10 @@ export function EveningSmsCard() {
               </Button>
               <Button
                 onClick={() => {
-                  setDraft({ ...form, eveningSms: true });
                   setConfirming(false);
+                  void save(true);
                 }}
+                disabled={!timeOk || saving}
                 data-testid="diary-evening-confirm-on"
               >
                 {t('confirmOn')}

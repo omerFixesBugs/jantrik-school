@@ -1,4 +1,5 @@
 import type { NonWorkingDay, PersonRef, SectionRef } from './attendance.js';
+import { QUIET_HOURS } from './broadcasts.js';
 import { addDays, isoWeekday, type IsoDate } from './dates.js';
 import type { LabelKey } from './setup-values.js';
 
@@ -421,7 +422,7 @@ export const DIARY_EVENING_TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
  * CHECK says the same (diary_settings_evening_time).
  */
 export function eveningTimeAllowed(hhmm: string): boolean {
-  return DIARY_EVENING_TIME_RE.test(hhmm) && hhmm >= '08:00' && hhmm < '21:00';
+  return DIARY_EVENING_TIME_RE.test(hhmm) && hhmm >= QUIET_HOURS.end && hhmm < QUIET_HOURS.start;
 }
 
 /** GET /diary/settings: the stored row, or the defaults with version 0 (no row yet). */
