@@ -1,0 +1,29 @@
+{
+  "templates": {
+    "title": "Start from a ready text",
+    "smsHint": "Pick one and fill its blanks: the text goes into the box below, where you can change it. The cost and today's limit show before anything is sent.",
+    "noticeHint": "Pick one and fill its blanks: the title and text go into the form below, where you can change them.",
+    "keys": {
+      "holiday": "Holiday",
+      "exam": "Exam starts",
+      "fee-due": "Month's fees",
+      "meeting": "Guardians' meeting"
+    },
+    "blanks": {
+      "from": "Date",
+      "to": "Last day (if more than one)",
+      "reason": "Occasion (optional)",
+      "exam": "Exam name",
+      "month": "Month",
+      "lastDay": "Pay by",
+      "time": "Time",
+      "topic": "Topic (optional)"
+    },
+    "language": "Text language",
+    "languageHint": "One SMS holds 160 characters in English, 70 in Bangla: English is usually cheaper.",
+    "feeDueNote": "This is the same text for everyone. To tell each guardian their own dues, use the fee reminders.",
+    "endsBefore": "The last day cannot be before the first.",
+    "bad": "Check this",
+    "use": "Use this text"
+  }
+}

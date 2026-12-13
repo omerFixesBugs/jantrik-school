@@ -59,6 +59,7 @@ export * from './notices.js';
 export * from './notices-schema.js';
 export * from './broadcasts.js';
 export * from './broadcasts-schema.js';
+export * from './broadcast-templates.js';
 export * from './payments.js';
 export * from './payments-api.js';
 export * from './documents/index.js';

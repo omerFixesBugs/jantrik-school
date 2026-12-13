@@ -276,8 +276,8 @@ export const ROUTE_MESSAGES = {
 
   /** The notice board (every member) and its management (OWNER/ADMIN). */
   notices: ['notices.board', 'setup'],
-  noticesManage: ['notices.manage'],
-  broadcasts: ['notices.broadcasts', 'setup'],
+  noticesManage: ['notices.manage', 'notices.templates'],
+  broadcasts: ['notices.broadcasts', 'notices.templates', 'setup'],
   /** Document templates and ID card printing (sprint 1 P8), the register (P9a). */
   /** An issued marksheet printed again is a report card (exams.print). */
   documents: ['documents', 'exams.print', 'setup'],
