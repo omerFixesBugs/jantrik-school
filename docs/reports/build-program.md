@@ -427,3 +427,5 @@ for the owner), then the workload items.
 - **Workload item 10b, marks from Excel:** a blank sheet per section, read back on the device and
   checked with the rules of typing before it fills the draft ([exams.md](../exams.md)); the
   comment bank (10a) waits for the plan in #105.
+- **Workload plans (items 2, 8, 9, 10a):** they add tables (item 2 also money), so they wait for
+  the owner ([plans/workload-items.md](../plans/workload-items.md)); item 6 already exists (PY-19).
