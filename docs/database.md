@@ -2152,6 +2152,19 @@ leading with `tenant_id`.
   never change. Export class `institute`; audit entity `exam_invigilation` is NOT_YET_LISTED
   (7 years until the two-year list is migrated). Tests: `exam-invigilations-rls.test.ts`.
 
+### The report card comment bank (workload item 10a, docs/exams.md → The comment bank)
+
+One migration, `20261213180000_exam_remark_snippets`. One new tenant table; no policy, grant,
+column or function of an existing table changes. Forced RLS with the wrapped `tenant_isolation`
+policy, `UNIQUE (tenant_id, id)`.
+
+- **`exam_remark_snippets`**: `language` (CHECK `bn` or `en`), `text` (1–200 characters with the
+  routine's hidden-character CHECK), `sort_order` (CHECK ≥ 0), `is_active`;
+  `UNIQUE (tenant_id, language, text)`. Grants: `SELECT, INSERT`, and UPDATE on `text,
+sort_order, is_active, updated_at` only: the language never changes and nothing is deleted
+  (the defaults are added once, when the institute has no row). Export class `institute`; audit
+  entity `exam_remark_snippet` is NOT_YET_LISTED. Tests: `exam-remark-snippets-rls.test.ts`.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

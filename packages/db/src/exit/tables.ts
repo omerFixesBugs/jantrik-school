@@ -214,6 +214,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── Exams and results ──
   exam_rooms: institute,
+  // Workload item 10a: the report card comment bank.
+  exam_remark_snippets: institute,
   exams: institute,
   exam_classes: {
     class: 'INSTITUTE',
