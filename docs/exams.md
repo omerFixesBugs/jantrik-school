@@ -291,6 +291,42 @@ A manual action after publishing, never automatic.
   Bangla name with the marks and % (without the "প্রাপ্ত নম্বর" label, so the longest name,
   জায়্যিদ জিদ্দান, stays within two SMS parts), and the class place.
 
+## Assessment schemes (flexible assessment, FA1 of [the plan](plans/flexible-assessment.md))
+
+A scheme makes a subject's final mark from small assessments (class tests, homework, classwork…)
+and the term exams, by weights. **FA1 stores schemes and who uses them; no result uses one yet**
+(publishing with a scheme is FA3). Until then, and for every class without a scheme, the result is
+exactly today's.
+
+- **The calculation** (`packages/shared/src/assessment.ts`, pure): 1–4 terms whose weights add up
+  to 100; per term, components with full marks, instances planned, an aggregation (average, best N,
+  sum, latest), a weight out of the term's total and an absent rule (0, left out, or left out until
+  a make-up). Aggregates are cut once; the final mark is the exact weighted sum, cut once (FA-7), so
+  p% everywhere is exactly p% of the subject's full marks. The report card's lines are spread so
+  they add up to the final mark.
+- **Golden results:** `packages/shared/src/__golden__/` holds today's results for five fixed classes
+  (GPA, a GPA variant, a custom merit order, division, marks). Any change to result calculation
+  shows there as a diff; never regenerate them to pass a test without the owner's decision.
+- **Presets** (to verify against real samples): NCTB standard (the exam at 100: today's result),
+  class tests 20 + exam 80 (one term, or half-yearly 40 + annual 60), continuous 30 + exam 70,
+  Befaq, coaching weekly tests (best 8 of 10). An institute copies one and may edit its copy.
+- **The API** (OWNER/ADMIN, module EXAMS; every write audited as `assessment_scheme` or
+  `assessment_scheme_assignment`, kept 7 years with marks):
+  - `GET/POST /assessment/schemes` (a preset by `presetKey`, or names and content; content the
+    calculation cannot use is refused with its reason, e.g. `TERM_WEIGHTS`);
+  - `PATCH /assessment/schemes/:id` names the `version` it edits (409 `STALE` otherwise); a save
+    that changes something raises it, one that changes nothing keeps it. `retired: true` keeps the
+    scheme where it is used and offers it to no new class. A class assigned at the same moment as
+    the retiring keeps it (the two writes touch different rows): retiring stops new choices, it
+    does not undo one being made;
+  - `DELETE /assessment/schemes/:id` only when no class uses it (409 `IN_USE`); a second delete
+    or an edit in between gets 409 `STALE`;
+  - `GET /assessment/assignments?academicYearId=`, `PUT /assessment/assignments` (a class level's
+    default with `subjectId: null`, or one of its subjects', which wins; `schemeId: null` removes).
+    A scheme goes only to an active class level or subject; removing one works after it is
+    deactivated. Names refuse control and bidi characters. Deleting an unused year, class level or subject takes its
+    assignments with it (no audit row of their own; setup deletes only what nothing uses).
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,

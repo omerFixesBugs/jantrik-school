@@ -433,3 +433,6 @@ for the owner), then the workload items.
   presets and the pure calculation (the final mark cut once from the exact weighted sum; two
   review rounds), plus golden files pinning today's GPA, division and marks results
   (`packages/shared/src/__golden__/`).
+- **Flexible assessment FA1b, schemes stored:** the scheme and assignment tables (RLS, exit
+  classification), the API with versions, retiring and audit ([exams.md](../exams.md)); no result
+  uses a scheme yet.

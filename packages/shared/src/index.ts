@@ -39,6 +39,8 @@ export * from './exams.js';
 export * from './exams-api.js';
 export * from './exams-results.js';
 export * from './assessment.js';
+export * from './assessment-api.js';
+export * from './assessment-schema.js';
 export * from './devices.js';
 export * from './devices-schema.js';
 export * from './devices-api.js';
