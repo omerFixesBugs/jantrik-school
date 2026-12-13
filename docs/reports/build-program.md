@@ -411,6 +411,9 @@ for the owner), then the workload items.
 - **Workload item 4, Excel lists for government forms:** board registration (SSC/HSC), stipend and
   BANBEIS counts from existing fields, each file marked a draft to verify against a real sample
   ([students.md](../students.md)).
+- **Workload 1, scan an ID card at the fee counter:** a USB scanner or the phone camera reads the
+  card's QR and the student's ledger opens; cancelled and unknown cards say so
+  ([fees.md](../fees.md#scanning-an-id-card-workload-item-1-13-dec-2026)).
 - **Workload item 5, notice and SMS templates:** a holiday, an exam's start, the month's fees and a
   guardians' meeting fill a new notice or SMS, still editable; the SMS keeps the preview, cost and
   cap ([notices.md](../notices.md)).
