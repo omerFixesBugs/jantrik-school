@@ -38,6 +38,7 @@ export * from './fees-api.js';
 export * from './exams.js';
 export * from './exams-api.js';
 export * from './exams-results.js';
+export * from './assessment.js';
 export * from './devices.js';
 export * from './devices-schema.js';
 export * from './devices-api.js';
