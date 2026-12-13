@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { ASSESSMENT_PRESETS } from './assessment.js';
 import { presetContent } from './assessment-api.js';
@@ -10,7 +9,7 @@ describe('assessmentSchemeContentSchema', () => {
       const r = assessmentSchemeContentSchema.safeParse(presetContent(preset));
       expect(r.success, preset.key).toBe(true);
       // Nothing is dropped or reshaped on the way in.
-      expect(isDeepStrictEqual(r.data, presetContent(preset)), preset.key).toBe(true);
+      expect(r.data, preset.key).toStrictEqual(presetContent(preset));
     }
   });
 
