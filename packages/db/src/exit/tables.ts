@@ -137,12 +137,21 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   subject_pass_groups: institute,
   grading_schemes: institute,
   grade_bands: institute,
-  // Flexible assessment FA1: the institute's schemes and which class or subject uses which.
+  // Flexible assessment: the institute's schemes and which class or subject uses which (FA1);
+  // the small assessments (class tests, homework…) and their marks (FA2).
   assessment_schemes: {
     class: 'INSTITUTE',
     reviewed: { preset_key: 'the name of the preset a scheme was copied from (standard…)' },
   },
   assessment_scheme_assignments: institute,
+  assessments: {
+    class: 'INSTITUTE',
+    reviewed: {
+      term_key: "the term's name in its scheme (annual, half-yearly…)",
+      component_key: "the part's name in its scheme (class tests, homework…)",
+    },
+  },
+  assessment_marks: institute,
   holidays: institute,
   tenant_labels: {
     class: 'INSTITUTE',

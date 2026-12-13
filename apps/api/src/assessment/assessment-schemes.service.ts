@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@jantrik/db';
 import {
+  assessmentSource,
   findAssessmentPreset,
   presetContent,
   type AssessmentAssignmentsResponse,
@@ -154,6 +155,7 @@ export class AssessmentSchemesService {
       // Key order differs between the stored JSONB and a request: compare the values.
       !isDeepStrictEqual(input.content, before.spec)
     ) {
+      await this.keepKeysInUse(id, input.content);
       data.spec = asJson(input.content);
       oldValues.spec = before.spec as Prisma.InputJsonValue;
       newValues.spec = asJson(input.content);
@@ -187,12 +189,17 @@ export class AssessmentSchemesService {
     const before = await tx.assessmentScheme.findFirst({ where: { id } });
     if (!before) throw new NotFoundException('No such assessment scheme');
     if (
-      await tx.assessmentSchemeAssignment.findFirst({
+      (await tx.assessmentSchemeAssignment.findFirst({
         where: { schemeId: id },
         select: { id: true },
-      })
+      })) ||
+      (await tx.assessment.findFirst({ where: { schemeId: id }, select: { id: true } }))
     ) {
-      throw apiError(409, 'IN_USE', 'A class uses this scheme: retire it instead');
+      throw apiError(
+        409,
+        'IN_USE',
+        'A class or its assessments use this scheme: retire it instead',
+      );
     }
     // Guarded by the version read: a second removal or an edit in between gets 409 STALE.
     const removed = await tx.assessmentScheme.deleteMany({
@@ -211,6 +218,70 @@ export class AssessmentSchemesService {
         version: before.version,
       },
     });
+  }
+
+  /**
+   * FA2: an edit keeps every term and part its assessments use (same keys, still entered by
+   * hand), so their marks always have a part to count in (409 KEYS_IN_USE otherwise).
+   */
+  private async keepKeysInUse(schemeId: string, content: AssessmentSchemeContent): Promise<void> {
+    const used = await this.db.tx.assessment.findMany({
+      where: { schemeId },
+      distinct: ['termKey', 'componentKey'],
+      select: { termKey: true, componentKey: true },
+    });
+    for (const u of used) {
+      const component = content.terms
+        .find((term) => term.key === u.termKey)
+        ?.components.find((c) => c.key === u.componentKey);
+      if (!component || assessmentSource(component.kind) !== 'ENTRY') {
+        throw apiError(409, 'KEYS_IN_USE', 'Assessments use this part: keep it', u);
+      }
+    }
+  }
+
+  /**
+   * FA2: the scheme a subject resolves to (its own, else the class's) does not change while it
+   * has assessments made under the old one (409 ASSESSMENTS_EXIST); delete those first. FA3
+   * brings a recalculation preview for such a change.
+   */
+  private async keepSchemeOfAssessments(input: PutAssessmentAssignmentInput): Promise<void> {
+    const tx = this.db.tx;
+    const rows = await tx.assessmentSchemeAssignment.findMany({
+      where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
+      select: { subjectId: true, schemeId: true },
+    });
+    const classDefault = rows.find((r) => r.subjectId === null)?.schemeId ?? null;
+    let before: string | null;
+    let after: string | null;
+    let subjects: Prisma.AssessmentWhereInput['subjectId'];
+    if (input.subjectId !== null) {
+      before = rows.find((r) => r.subjectId === input.subjectId)?.schemeId ?? classDefault;
+      after = input.schemeId ?? classDefault;
+      subjects = input.subjectId;
+    } else {
+      // The class's default reaches only the subjects without their own.
+      before = classDefault;
+      after = input.schemeId;
+      subjects = {
+        notIn: rows.flatMap((r) => (r.subjectId === null ? [] : [r.subjectId])),
+      };
+    }
+    if (before === null || before === after) return;
+    const made = await tx.assessment.findFirst({
+      where: {
+        academicYearId: input.academicYearId,
+        classLevelId: input.classLevelId,
+        schemeId: before,
+        subjectId: subjects,
+      },
+      select: { subjectId: true },
+    });
+    if (made) {
+      throw apiError(409, 'ASSESSMENTS_EXIST', 'Assessments were made under the scheme in use', {
+        subjectId: made.subjectId,
+      });
+    }
   }
 
   async assignments(academicYearId: string): Promise<AssessmentAssignmentsResponse> {
@@ -254,6 +325,7 @@ export class AssessmentSchemesService {
       subjectId: input.subjectId,
     };
     const existing = await tx.assessmentSchemeAssignment.findFirst({ where: key });
+    await this.keepSchemeOfAssessments(input);
     if (input.schemeId === null) {
       if (existing) {
         // Guarded by what was read: a second removal or a change in between gets 409 STALE.

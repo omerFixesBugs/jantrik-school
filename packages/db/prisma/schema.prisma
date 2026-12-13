@@ -772,6 +772,9 @@ model User {
 
   instituteExportsRequested  InstituteExport[] @relation("InstituteExportRequestedBy")
   instituteExportsDownloaded InstituteExport[] @relation("InstituteExportDownloadedBy")
+  assessmentsCreated         Assessment[]      @relation("AssessmentCreatedBy")
+  assessmentsUpdated         Assessment[]      @relation("AssessmentUpdatedBy")
+  assessmentMarksUpdated     AssessmentMark[]  @relation("AssessmentMarkUpdatedBy")
 
   @@map("users")
 }
@@ -989,6 +992,8 @@ model Tenant {
   // Flexible assessment FA1 (docs/plans/flexible-assessment.md).
   assessmentSchemes           AssessmentScheme[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
+  assessments                 Assessment[]
+  assessmentMarks             AssessmentMark[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1297,6 +1302,7 @@ model Subject {
   routineEntries              RoutineEntry[]
   diaryEntries                DiaryEntry[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
+  assessments                 Assessment[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a section's class.
@@ -1345,6 +1351,7 @@ model Section {
   lessonEvaluations    LessonEvaluation[]
   routineEntries       RoutineEntry[]
   diaryEntries         DiaryEntry[]
+  assessments          Assessment[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -1451,6 +1458,7 @@ model Student {
   issuedDocuments         IssuedDocument[]
   /// Build program item 7: board registrations (the form's copy of the names).
   boardCandidates         BoardCandidate[]
+  assessmentMarks         AssessmentMark[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -7351,6 +7359,7 @@ model AssessmentScheme {
 
   tenant      Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   assignments AssessmentSchemeAssignment[]
+  assessments Assessment[]
 
   @@unique([tenantId, id])
   @@index([tenantId, retiredAt])
@@ -7381,4 +7390,72 @@ model AssessmentSchemeAssignment {
   @@unique([tenantId, academicYearId, classLevelId], map: "assessment_scheme_assignments_one_class_default", where: raw("subject_id IS NULL"))
   @@index([tenantId, schemeId])
   @@map("assessment_scheme_assignments")
+}
+
+/// One small assessment (flexible assessment FA2): a class test, homework… of one section and
+/// subject, for one part (component) of one term of the scheme the subject used when it was made.
+/// Its marks are a column of the grid, saved whole like an exam sheet (version, submission id).
+model Assessment {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  academicYearId   String   @map("academic_year_id") @db.Uuid
+  classLevelId     String   @map("class_level_id") @db.Uuid
+  sectionId        String   @map("section_id") @db.Uuid
+  subjectId        String   @map("subject_id") @db.Uuid
+  schemeId         String   @map("scheme_id") @db.Uuid
+  /// The term's and the component's keys in the scheme (kept while assessments use them).
+  termKey          String   @map("term_key")
+  componentKey     String   @map("component_key")
+  title            String
+  heldOn           DateTime @map("held_on") @db.Date
+  fullMarks        Int      @map("full_marks")
+  /// Bumped on every change; a save from an older version gets 409 VERSION_CONFLICT.
+  version          Int      @default(0)
+  /// The client's id for its last save (a retry of it is answered with the saved state).
+  lastSubmissionId String?  @map("last_submission_id") @db.Uuid
+  createdById      String?  @map("created_by_id") @db.Uuid
+  updatedById      String?  @map("updated_by_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  /// The section of that year and class.
+  section   Section          @relation(fields: [tenantId, sectionId, academicYearId, classLevelId], references: [tenantId, id, academicYearId, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  /// The subject must be the class level's own.
+  subject   Subject          @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  scheme    AssessmentScheme @relation(fields: [tenantId, schemeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User?            @relation("AssessmentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?            @relation("AssessmentUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  marks     AssessmentMark[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, sectionId, subjectId])
+  @@index([tenantId, schemeId])
+  @@map("assessments")
+}
+
+/// A student's mark in one assessment (integer hundredths), or absent, with a make-up mark when
+/// the part's absent rule allows one. Neither marks nor absent: not entered. Never deleted.
+model AssessmentMark {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  assessmentId String   @map("assessment_id") @db.Uuid
+  studentId    String   @map("student_id") @db.Uuid
+  scoreH       Int?     @map("score_h")
+  absent       Boolean  @default(false)
+  /// Only for an absence: the make-up test's mark (MAKE_UP rule).
+  madeUpH      Int?     @map("made_up_h")
+  updatedById  String?  @map("updated_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  assessment Assessment @relation(fields: [tenantId, assessmentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  student    Student    @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy  User?      @relation("AssessmentMarkUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, assessmentId, studentId])
+  @@index([tenantId, studentId])
+  @@map("assessment_marks")
 }
