@@ -338,7 +338,8 @@ exactly today's.
   columns were made under (409 `ASSESSMENTS_EXIST`; FA3 adds a recalculation preview); a scheme
   with columns is never deleted (409 `IN_USE`), only retired; a part keeps its `MAKE_UP` rule
   while make-up marks are stored. Setup counts columns as use of a section or subject.
-- **Lock order** (as exam sheets): a scheme edit or delete takes the scheme FOR UPDATE; a new
+- **Lock order** (as exam sheets): a scheme edit takes the scheme FOR NO KEY UPDATE, a delete FOR
+  UPDATE; a new
   column takes its class FOR SHARE, then the scheme FOR SHARE, and checks the part in the spec read
   under them; an assignment change takes the class FOR NO KEY UPDATE; a marks save takes the column
   FOR UPDATE and the scheme FOR SHARE.
