@@ -297,6 +297,22 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
         uses: await tx.assessmentSchemeUse.count({ where: { examClassId: ec() } }),
         audits: await tx.auditLog.count(),
       }));
+    // Only what a save accepts (409 KEYS_IN_USE), for a scheme this class uses (422 NOT_USED).
+    const renamed = structuredClone(scheme.content);
+    renamed.terms[0]!.components[0]!.key = 'ct-renamed';
+    expect((await preview({ schemeId: scheme.id, content: renamed }).expect(409)).body.code).toBe(
+      'KEYS_IN_USE',
+    );
+    const unused = (
+      await http(h)
+        .post('/assessment/schemes')
+        .set(admin())
+        .send({ presetKey: 'ct20-exam80-terms' })
+        .expect(201)
+    ).body as AssessmentSchemeView;
+    expect(
+      (await preview({ schemeId: unused.id, content: unused.content }).expect(422)).body.code,
+    ).toBe('NOT_USED');
     const was = await stored();
     const live = await banglaMarks();
     const bangla = s.subjects.six['BAN'];
@@ -308,7 +324,9 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
       .body as SchemePreview;
     // 6 খ only, 71 → 72 (as published once approved, below); 6 ক's three stay as they are.
     expect(approving.unchanged).toBe(3);
+    // Its own blocker goes; nothing new comes.
     expect(approving.blockers).toEqual([]);
+    expect(approving.warnings).toEqual([]);
     expect(approving.students.map((st) => st.studentId)).toEqual([s.students.sixB[0]!.id]);
     const [b6] = approving.students;
     expect(b6!.subjects).toEqual([
@@ -332,9 +350,8 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
     );
     for (const st of s.students.six) expect(after[st.id]).toBe(6400); // 15 + 49
     expect(after[s.students.sixB[0]!.id]).toBe(7150); // 22.5 + 49
-    expect(editing.blockers).toEqual([
-      { code: 'OVERRIDE_PROPOSED', subjectId: bangla, sectionId: s.sections.sixB, count: 1 },
-    ]);
+    // 6 খ's waiting proposal blocks before and after: nothing new.
+    expect(editing.blockers).toEqual([]);
     // Nothing written, nothing audited; the live result is as it was.
     expect(await stored()).toEqual(was);
     expect(await banglaMarks()).toEqual(live);
@@ -475,11 +492,30 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
       nameEn: 'Homework',
       kind: 'HOMEWORK',
     });
+    // FA3b-2: the preview of this edit is what the class's live result becomes once it is saved.
+    const live = await banglaMarks();
+    const previewed = (await preview({ schemeId: scheme.id, content: changed }).expect(200))
+      .body as SchemePreview;
     await http(h)
       .patch(`/assessment/schemes/${scheme.id}`)
       .set(admin())
       .send({ version: scheme.version, content: changed })
       .expect(200);
+    const bangla = s.subjects.six['BAN'];
+    const expected = { ...live };
+    for (const st of previewed.students) {
+      const x = st.subjects.find((y) => y.subjectId === bangla);
+      if (x) expected[st.studentId] = x.after.obtainedH;
+    }
+    expect(await banglaMarks()).toEqual(expected);
+    const issue = (code: string, sectionId: string | null | undefined) => `${code}:${sectionId}`;
+    expect(new Set(previewed.blockers.map((b) => issue(b.code, b.sectionId)))).toEqual(
+      new Set((await check()).blockers.scheme.map((b) => issue(b.code, b.section?.id ?? null))),
+    );
+    // The office's new part has no class tests yet, and 6 খ's approved numbers no longer fit.
+    expect(previewed.blockers.map((b) => b.code)).toEqual(
+      expect.arrayContaining(['NO_ASSESSMENTS', 'OVERRIDE_OUT_OF_DATE']),
+    );
     expect((await check()).blockers.scheme.map((b) => [b.code, b.section?.id])).toContainEqual([
       'OVERRIDE_OUT_OF_DATE',
       s.sections.sixB,

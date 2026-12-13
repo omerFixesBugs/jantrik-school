@@ -291,6 +291,8 @@ export interface AssessmentSectionSchemeView {
 
 /** A result in the preview: the student's whole result, or one subject's. */
 export interface SchemePreviewResult {
+  /** Every part entered (a student not complete stays blocked at publish, whatever changes). */
+  complete: boolean;
   /** Hundredths. */
   obtainedH: number;
   fullMarks: number;
@@ -324,11 +326,19 @@ export interface SchemePreview {
   students: SchemePreviewStudent[];
   /** Students whose result stays the same. */
   unchanged: number;
-  /** Section overrides the change leaves blocking a publish (e.g. now out of date). */
-  blockers: {
-    code: 'OVERRIDE_PROPOSED' | 'OVERRIDE_OUT_OF_DATE';
-    subjectId: string;
-    sectionId: string;
-    count: number;
-  }[];
+  /**
+   * What would block a publish after the change and does not now (e.g. an override now out of
+   * date, a new part with no class tests yet), and the warnings it brings (a part where nothing
+   * counted, a subject whose scheme lacks this term), as the publish check names them.
+   */
+  blockers: SchemePreviewIssue[];
+  warnings: SchemePreviewIssue[];
+}
+
+export interface SchemePreviewIssue {
+  code: string;
+  subjectId: string | null;
+  sectionId: string | null;
+  termKey: string | null;
+  count: number;
 }

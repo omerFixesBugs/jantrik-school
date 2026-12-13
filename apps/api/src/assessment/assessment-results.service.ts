@@ -13,6 +13,7 @@ import {
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import { Db } from '../tenancy/db.service.js';
+import { AssessmentSchemesService } from './assessment-schemes.service.js';
 
 /** One subject a class sits in an exam; the scheme's final mark is out of its full marks. */
 export interface SchemeSubjectRef {
@@ -131,6 +132,7 @@ export class AssessmentResultsService {
   constructor(
     private readonly db: Db,
     private readonly context: RequestContext,
+    private readonly schemes: AssessmentSchemesService,
   ) {}
 
   private get tenantId(): string {
@@ -138,8 +140,11 @@ export class AssessmentResultsService {
   }
 
   /**
-   * The preview's change, checked (FA3b-2): an override of this class and year waiting for
-   * approval, or one of the office's schemes (never an override's copy) with new numbers.
+   * The preview's change, checked (FA3b-2) as the real step checks it, so the preview never shows
+   * what Approve or Save would refuse: an override of this class and year waiting for approval
+   * and still fitting the subject's scheme (409 OUT_OF_DATE, as a decision); or one of the
+   * office's schemes this class uses (422 NOT_USED), with content a save accepts (409
+   * KEYS_IN_USE). Never an override's copy (404).
    */
   async whatIf(
     input: SchemePreviewInput,
@@ -147,10 +152,22 @@ export class AssessmentResultsService {
     classLevelId: string,
   ): Promise<SchemeWhatIf> {
     const tx = this.db.tx;
+    const assigned = await tx.assessmentSchemeAssignment.findMany({
+      where: { academicYearId, classLevelId },
+      select: { subjectId: true, scheme: { select: { id: true, spec: true } } },
+    });
     if (input.overrideId) {
       const o = await tx.assessmentSchemeOverride.findUnique({
         where: { id: input.overrideId },
-        select: { id: true, academicYearId: true, classLevelId: true, status: true },
+        select: {
+          id: true,
+          academicYearId: true,
+          classLevelId: true,
+          subjectId: true,
+          status: true,
+          baseSchemeId: true,
+          scheme: { select: { spec: true } },
+        },
       });
       if (!o) throw new NotFoundException('Override not found');
       if (o.academicYearId !== academicYearId || o.classLevelId !== classLevelId) {
@@ -159,14 +176,36 @@ export class AssessmentResultsService {
       if (o.status !== 'PROPOSED') {
         throw apiError(409, 'NOT_PROPOSED', 'Only an override waiting for approval is previewed');
       }
+      const current = (
+        assigned.find((a) => a.subjectId === o.subjectId) ??
+        assigned.find((a) => a.subjectId === null)
+      )?.scheme;
+      if (
+        current?.id !== o.baseSchemeId ||
+        !overrideFits(
+          current.spec as unknown as AssessmentSchemeContent,
+          o.scheme.spec as unknown as AssessmentSchemeContent,
+        )
+      ) {
+        throw apiError(409, 'OUT_OF_DATE', 'The subject’s scheme changed: propose it again');
+      }
       return { overrideId: o.id };
     }
     const scheme = await tx.assessmentScheme.findFirst({
       where: { id: input.schemeId!, override: null },
-      select: { id: true },
+      select: { id: true, spec: true },
     });
     if (!scheme) throw new NotFoundException('Scheme not found');
-    return { schemeId: scheme.id, content: input.content as AssessmentSchemeContent };
+    if (!assigned.some((a) => a.scheme.id === scheme.id)) {
+      throw apiError(422, 'NOT_USED', 'This class does not use the scheme this year');
+    }
+    const content = input.content as AssessmentSchemeContent;
+    await this.schemes.keepKeysInUse(
+      scheme.id,
+      content,
+      scheme.spec as unknown as AssessmentSchemeContent,
+    );
+    return { schemeId: scheme.id, content };
   }
 
   async compute(input: SchemeComputeInput): Promise<SchemeResults> {
@@ -178,6 +217,7 @@ export class AssessmentResultsService {
       uses: [],
       schemes: [],
     };
+    if (input.lock && input.whatIf) throw new Error('A preview never publishes');
     if (input.lock) {
       // After the exam class (FOR UPDATE, the caller's). The class first: a new column (create
       // holds it FOR SHARE) or an assignment change waits for the publish (review round 1).

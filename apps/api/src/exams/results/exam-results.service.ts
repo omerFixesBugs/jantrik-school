@@ -19,6 +19,7 @@ import {
   type SaveRemarksInput,
   type SchemePreview,
   type SchemePreviewInput,
+  type SchemePreviewIssue,
   type SchemePreviewResult,
   type SchemePreviewStudent,
   type SchemeSubjectResult,
@@ -157,6 +158,7 @@ export class ExamResultsService {
     const after = await this.computeLive(ctx, false, whatIf);
 
     const whole = (r: StudentResult): SchemePreviewResult => ({
+      complete: r.complete,
       obtainedH: r.totalH,
       fullMarks: r.fullMarks,
       passed: r.passed,
@@ -164,6 +166,7 @@ export class ExamResultsService {
       gpaH: r.gpaH,
     });
     const part = (r: SubjectResult): SchemePreviewResult => ({
+      complete: r.status !== 'INCOMPLETE',
       obtainedH: r.obtainedH,
       fullMarks: r.fullMarks,
       passed: r.passed,
@@ -171,6 +174,7 @@ export class ExamResultsService {
       gpaH: null,
     });
     const same = (a: SchemePreviewResult, b: SchemePreviewResult) =>
+      a.complete === b.complete &&
       a.obtainedH === b.obtainedH &&
       a.fullMarks === b.fullMarks &&
       a.passed === b.passed &&
@@ -180,11 +184,15 @@ export class ExamResultsService {
     const who = new Map(before.candidates.map((c) => [c.studentId, c]));
     const students: SchemePreviewStudent[] = [];
     let unchanged = 0;
-    // The same roster and marks both times: only the schemes differ.
+    // Two reads of the same roster and marks: only the schemes differ. A student or subject in
+    // one and not the other (a change landing between the reads, READ COMMITTED) is left out.
     for (const b of before.outcome.students) {
-      const a = afterOf.get(b.studentId)!;
+      const a = afterOf.get(b.studentId);
+      const c = who.get(b.studentId);
+      if (!a || !c) continue;
       const subjects = b.subjects.flatMap((x) => {
-        const y = a.subjects.find((s) => s.examSubjectId === x.examSubjectId)!;
+        const y = a.subjects.find((s) => s.examSubjectId === x.examSubjectId);
+        if (!y) return [];
         const was = part(x.result);
         const now = part(y.result);
         return same(was, now) ? [] : [{ subjectId: x.subjectId, before: was, after: now }];
@@ -195,7 +203,6 @@ export class ExamResultsService {
         unchanged += 1;
         continue;
       }
-      const c = who.get(b.studentId)!;
       students.push({
         studentId: b.studentId,
         studentCode: c.studentCode,
@@ -208,14 +215,24 @@ export class ExamResultsService {
         subjects,
       });
     }
-    const blockers = (after.scheme?.blockers ?? []).flatMap((x) =>
-      (x.code === 'OVERRIDE_PROPOSED' || x.code === 'OVERRIDE_OUT_OF_DATE') &&
-      x.subjectId &&
-      x.sectionId
-        ? [{ code: x.code, subjectId: x.subjectId, sectionId: x.sectionId, count: x.count }]
-        : [],
-    );
-    return { examClassId, students, unchanged, blockers };
+    // What the change brings: issues after that are not there now (by code, subject, section
+    // and term; the count is the after one).
+    const fresh = <T extends SchemePreviewIssue>(now: readonly T[], then: readonly T[]) => {
+      const key = (x: T) => [x.code, x.subjectId, x.sectionId, x.termKey].join(':');
+      const was = new Set(then.map(key));
+      return now
+        .filter((x) => !was.has(key(x)))
+        .map(({ code, subjectId, sectionId, termKey, count }) => ({
+          code,
+          subjectId,
+          sectionId,
+          termKey,
+          count,
+        }));
+    };
+    const blockers = fresh(after.scheme?.blockers ?? [], before.scheme?.blockers ?? []);
+    const warnings = fresh(after.scheme?.warnings ?? [], before.scheme?.warnings ?? []);
+    return { examClassId, students, unchanged, blockers, warnings };
   }
 
   /**

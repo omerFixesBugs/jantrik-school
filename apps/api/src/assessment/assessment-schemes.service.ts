@@ -241,7 +241,8 @@ export class AssessmentSchemesService {
    * FA2: an edit keeps every term and part its assessments use (same keys, still entered by
    * hand), so their marks always have a part to count in (409 KEYS_IN_USE otherwise).
    */
-  private async keepKeysInUse(
+  /** Also the recalculation preview's check (FA3b-2): it previews only what a save accepts. */
+  async keepKeysInUse(
     schemeId: string,
     content: AssessmentSchemeContent,
     before: AssessmentSchemeContent,
