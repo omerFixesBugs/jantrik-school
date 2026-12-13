@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useLabel } from '@/lib/hooks';
 import { ExamsTabs } from '@/components/exams/kit';
+import { RemarkBankTab } from '@/components/exams/remark-bank-tab';
 import { AssessmentTab } from '@/components/exams/assessment-tab';
 import {
   GradingTab,
@@ -15,7 +16,15 @@ import {
 import { SegmentedControl } from '@/components/kit/segmented-control';
 import { PageGate } from '@/components/page-gate';
 
-const TABS = ['marks', 'teachers', 'choices', 'rooms', 'grading', 'assessment'] as const;
+const TABS = [
+  'marks',
+  'teachers',
+  'choices',
+  'rooms',
+  'grading',
+  'assessment',
+  'comments',
+] as const;
 type Tab = (typeof TABS)[number];
 
 /**
@@ -54,6 +63,8 @@ export default function ExamsSetupPage() {
           <RoomsTab />
         ) : tab === 'grading' ? (
           <GradingTab />
+        ) : tab === 'comments' ? (
+          <RemarkBankTab />
         ) : (
           <AssessmentTab />
         )}

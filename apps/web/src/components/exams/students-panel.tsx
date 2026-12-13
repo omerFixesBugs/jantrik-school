@@ -8,7 +8,7 @@ import {
   type ExamRoomView,
   type SeatPlan,
 } from '@jantrik/shared';
-import { ArmchairIcon, PrinterIcon, RefreshCwIcon } from 'lucide-react';
+import { ArmchairIcon, ClipboardListIcon, PrinterIcon, RefreshCwIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { SectionCard } from '@/components/form-kit';
@@ -119,6 +119,14 @@ export function StudentsPanel({ exam }: { exam: ExamDetail }) {
             <ButtonLink href={`/exams/${exam.id}/seats`} variant="outline">
               <PrinterIcon aria-hidden />
               {t('seatPlan')}
+            </ButtonLink>
+            <ButtonLink
+              href={`/exams/${exam.id}/invigilation`}
+              variant="outline"
+              data-testid="exam-invigilation-link"
+            >
+              <ClipboardListIcon aria-hidden />
+              {t('invigilation')}
             </ButtonLink>
             {exam.status === 'OPEN' && (
               <Button onClick={() => setSeating(true)} data-testid="seats-allocate">
