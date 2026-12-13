@@ -77,6 +77,9 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 | `GET /me/children/:id/diary/:entryId/images/:position` | GUARDIAN, while the child sees it (404 otherwise) | the photo, as the staff route                                               |
 | `GET /diary/entries/:id/checks`                        | the section's readers                             | a homework's check sheet: its students that day, their marks, `canCheck`    |
 | `PUT /diary/entries/:id/checks`                        | the pair's writers, inside the check window       | `{ submissionId, baseVersion, rows }`: the whole sheet                      |
+| `GET /diary/settings`                                  | OWNER/ADMIN                                       | the evening SMS switch and time (no row: off, 17:00, `version` 0)           |
+| `PUT /diary/settings`                                  | OWNER/ADMIN                                       | `{ eveningSms, eveningTime, baseVersion }`                                  |
+| `GET /diary/settings/estimate`                         | OWNER/ADMIN                                       | this month's cost and whether it fits the cap (below)                       |
 
 **Saving** (as the lesson evaluation and Hifz): the key's live entry is locked `FOR NO KEY UPDATE`
 (a lock wait over 5 s: 409 `BUSY`). A retry with the entry's last `submissionId` is answered from
@@ -130,6 +133,25 @@ sheet at its next save. **Audit** `diary_check` with the counts only (the notes 
 children). The staff views carry `checks` (the counts, null before the first save); the
 guardian's entry carries its child's `check` (status and note), and the page `notDone`: this
 month's NOT_DONE marks per subject.
+
+## The evening SMS (diary item 11, DI-3)
+
+**Off by default (HW-13).** OWNER/ADMIN switch it on and pick the time on `/diary`; nothing is
+sent yet: the run is DI-3b.
+
+- **The setting** (`diary_settings`, one row per institute, made by the first save): the switch
+  and the time, 08:00 to 20:59 (quiet hours: 422 `QUIET_HOURS`; a badly formed time: 400). Saved
+  from the version read (`baseVersion`, 0 before the first save); a stale one is 409
+  `VERSION_CONFLICT` with the settings as they are now; the same values again change nothing.
+  **Audit** `diary_settings`: CREATE and UPDATE with the values before and after.
+- **The estimate** (`GET /diary/settings/estimate`): this month's working days (the attendance
+  calendar's non-working days left out), the primary-guardian phones of active students (the
+  broadcast audience "all primary guardians"; children without a phone counted apart), the SMS at
+  1 and at 2 segments a day, and their cost at the platform's rate per segment. Every phone counts,
+  as on a day when every section has homework. **It fits** when the phones are within the evening
+  cap: the institute's daily SMS cap less a 10 % reserve (`eveningCapOf`, rounded down).
+- **Switching on** shows the estimate again in a dialog and asks to confirm; switching off and
+  changing the time save at once.
 
 ## Screens
 
@@ -188,6 +210,9 @@ month's NOT_DONE marks per subject.
   again. Read-only (with a line naming the possible reasons) when the caller may not save it.
 - **The guardian's page** shows each checked homework's mark and note, and "এ মাসে না-করা বাড়ির
   কাজ" per subject on top when there is any.
+- **The evening SMS card** (OWNER/ADMIN, at the end of the overview on `/diary`): the switch, the
+  time, the estimate (phones, working days, SMS and taka at 1 and 2 segments, the evening cap) with
+  "fits" or "over the cap", and the confirmation dialog when switching on.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
   ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
   error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where
@@ -196,7 +221,8 @@ month's NOT_DONE marks per subject.
 ## Not built yet
 
 - **DI-1b** the photo retention job (HW-9: photos deleted 60 days after their academic year ends,
-  the text kept); **HW3** the evening SMS and the unread count (`diary_settings`).
+  the text kept); **DI-3b** the evening run (`diary_digest_runs`, the job, the text, the dashboard
+  warning); **DI-3c** the unread count and one entry as an SMS.
 - No Playwright spec for photos or checking yet (the API e2e covers the rules).
 - **The class routine** (build program item 9, `/routine`) is not used: the diary was built
   without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A

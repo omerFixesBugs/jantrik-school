@@ -177,6 +177,7 @@ export const ROUTE_MESSAGES = {
     'diary.check',
     'diary.common',
     'diary.day',
+    'diary.evening',
     'diary.list',
     'diary.overview',
     'diary.photos',

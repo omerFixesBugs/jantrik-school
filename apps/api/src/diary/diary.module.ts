@@ -37,17 +37,23 @@ import {
   type DiaryOverview,
   type DiarySectionsResponse,
   type DiaryWeek,
+  diarySettingsSchema,
+  type DiaryEveningEstimate,
+  type DiarySettingsView,
 } from '@jantrik/shared';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { OwnTransaction, RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
+import { NoticesModule } from '../notices/notices.module.js';
 import { ImageUpload, sendStoredImage, type UploadedImage } from '../files/files.module.js';
 import { DiaryChecksService } from './diary-checks.service.js';
 import { DiaryImagesService } from './diary-images.service.js';
+import { DiarySettingsService } from './diary-settings.service.js';
 import { DiaryService } from './diary.service.js';
 
 export class DiaryEntryDto extends zodDto(diaryEntrySchema) {}
+export class DiarySettingsDto extends zodDto(diarySettingsSchema) {}
 export class DiaryWithdrawDto extends zodDto(diaryWithdrawSchema) {}
 export class DiaryDayQueryDto extends zodDto(diaryDayQuerySchema) {}
 export class DiaryWeekQueryDto extends zodDto(diaryWeekQuerySchema) {}
@@ -185,6 +191,29 @@ export class DiaryOverviewController {
   }
 }
 
+/** The evening SMS switch, its time and its cost (diary item 11, DI-3a): OWNER/ADMIN. */
+@Controller('diary/settings')
+@RequireModule('DIARY')
+@Roles('OWNER', 'ADMIN')
+export class DiarySettingsController {
+  constructor(private readonly settings: DiarySettingsService) {}
+
+  @Get()
+  get(): Promise<DiarySettingsView> {
+    return this.settings.get();
+  }
+
+  @Put()
+  set(@Body() body: DiarySettingsDto): Promise<DiarySettingsView> {
+    return this.settings.set(body);
+  }
+
+  @Get('estimate')
+  estimate(): Promise<DiaryEveningEstimate> {
+    return this.settings.estimate();
+  }
+}
+
 /** A guardian's own child's diary (404 for anyone else's). */
 @Controller('me/children')
 @RequireModule('DIARY')
@@ -226,8 +255,14 @@ export class ChildDiaryController {
 
 @Module({
   // AttendanceSettingsService: today, the edit window, weekly off days and holidays.
-  imports: [AttendanceModule],
-  controllers: [DiaryController, DiaryOverviewController, ChildDiaryController],
-  providers: [DiaryService, DiaryImagesService, DiaryChecksService],
+  // NoticesModule: the broadcasts' audience counts the evening SMS's phones (DI-3a).
+  imports: [AttendanceModule, NoticesModule],
+  controllers: [
+    DiaryController,
+    DiaryOverviewController,
+    DiarySettingsController,
+    ChildDiaryController,
+  ],
+  providers: [DiaryService, DiaryImagesService, DiaryChecksService, DiarySettingsService],
 })
 export class DiaryModule {}

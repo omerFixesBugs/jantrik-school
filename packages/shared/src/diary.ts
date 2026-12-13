@@ -409,3 +409,49 @@ export interface ChildDiaryToday {
   homework: number;
   classwork: number;
 }
+
+// ── The evening SMS settings (diary item 11, DI-3a, docs/diary.md) ──
+
+/** The evening SMS's time when none is set. */
+export const DIARY_EVENING_DEFAULT = '17:00';
+export const DIARY_EVENING_TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+/**
+ * "HH:MM" outside the broadcasts' quiet hours (21:00 to 08:00): 08:00 to 20:59. The database's
+ * CHECK says the same (diary_settings_evening_time).
+ */
+export function eveningTimeAllowed(hhmm: string): boolean {
+  return DIARY_EVENING_TIME_RE.test(hhmm) && hhmm >= '08:00' && hhmm < '21:00';
+}
+
+/** GET /diary/settings: the stored row, or the defaults with version 0 (no row yet). */
+export interface DiarySettingsView {
+  eveningSms: boolean;
+  eveningTime: string;
+  version: number;
+}
+
+/**
+ * GET /diary/settings/estimate: what the evening SMS would cost this month (HW3). One SMS per
+ * primary-guardian phone a working day; its text is 1 or 2 segments, so both are shown.
+ */
+export interface DiaryEveningEstimate {
+  /** YYYY-MM, the institute's month. */
+  month: string;
+  /** Primary-guardian phones of ACTIVE students enrolled this year (siblings share one). */
+  phones: number;
+  /** Students whose primary guardian has no phone: they get nothing. */
+  withoutPhone: number;
+  /** The month's working days (the attendance calendar). */
+  workingDays: number;
+  /** The platform's price of one SMS segment, in paisa. */
+  segmentPaisa: number;
+  /** phones × working days at 1 segment, and at 2. */
+  sms: { one: number; two: number };
+  costPaisa: { one: number; two: number };
+  /** The institute's daily SMS cap, and what the evening may use of it (10 % kept back). */
+  dailyCap: number;
+  eveningCap: number;
+  /** Whether one evening's SMS fit in `eveningCap` (other SMS the same day aside). */
+  fits: boolean;
+}

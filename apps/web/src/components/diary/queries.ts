@@ -26,6 +26,8 @@ export const diaryKeys = {
     ['diary', tenantId, 'child', studentId, to ?? 'today'] as const,
   childToday: (tenantId: string | undefined, studentId: string) =>
     ['diary', tenantId, 'child-today', studentId] as const,
+  settings: (tenantId: string | undefined) => ['diary', tenantId, 'settings'] as const,
+  estimate: (tenantId: string | undefined) => ['diary', tenantId, 'settings', 'estimate'] as const,
 };
 
 const qs = (q: Record<string, string | undefined>): string => {

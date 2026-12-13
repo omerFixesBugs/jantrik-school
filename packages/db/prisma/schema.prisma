@@ -717,6 +717,7 @@ model User {
   // Diary item 11, DI-1 (docs/plans/diary-item-11.md).
   diaryImagesAdded            DiaryEntryImage[]       @relation("DiaryEntryImageAddedBy")
   diaryChecksSaved            DiaryCheckSheet[]       @relation("DiaryCheckSheetCheckedBy")
+  diarySettingsUpdated        DiarySettings[]         @relation("DiarySettingsUpdatedBy")
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated     CalendarSettings[]      @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
@@ -924,6 +925,7 @@ model Tenant {
   diaryEntries          DiaryEntry[]
   diaryEntryImages      DiaryEntryImage[]
   diaryCheckSheets      DiaryCheckSheet[]
+  diarySettings         DiarySettings?
   diaryChecks           DiaryCheck[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings      CalendarSettings?
@@ -7738,4 +7740,26 @@ model AssessmentSchemeOverride {
   @@index([tenantId, academicYearId, classLevelId])
   @@index([tenantId, baseSchemeId])
   @@map("assessment_scheme_overrides")
+}
+
+/// The class diary's settings (diary item 11, DI-3a, docs/diary.md): at most one row per institute;
+/// no row means the defaults (the evening SMS off, at 17:00).
+model DiarySettings {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @unique @map("tenant_id") @db.Uuid
+  /// The evening SMS to guardians (HW-13): off by default, switched on only after its cost is shown.
+  eveningSms  Boolean  @default(false) @map("evening_sms")
+  /// "HH:MM" in the institute's time zone, outside quiet hours (CHECK: 08:00 to 20:59).
+  eveningTime String   @default("17:00") @map("evening_time")
+  /// Bumped on every change; a save from an older version gets 409 VERSION_CONFLICT.
+  version     Int      @default(1)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("DiarySettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("diary_settings")
 }

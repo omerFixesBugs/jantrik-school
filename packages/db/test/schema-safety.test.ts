@@ -155,6 +155,8 @@ describe('schema safety net', () => {
         'diary_entry_images',
         'diary_check_sheets',
         'diary_checks',
+        // DI-3a: the evening SMS setting.
+        'diary_settings',
         // Flexible assessment FA1b, FA2a, FA3a and FA3b (docs/plans/flexible-assessment.md).
         'assessment_schemes',
         'assessment_scheme_assignments',
