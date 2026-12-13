@@ -278,6 +278,27 @@ export class MarkSheetController {
     this.scheduleAutosave();
   }
 
+  /** Many cells at once (marks from an Excel file): one draft, one autosave, as if typed. */
+  setValues(changes: Readonly<Record<string, string>>) {
+    const d = this.state.draft;
+    if (!d || Object.keys(changes).length === 0) return;
+    this.attempt = 0;
+    const sync =
+      this.state.sync.kind === 'conflict' ? this.state.sync : ({ kind: 'local' } as const);
+    this.persist(
+      {
+        ...d,
+        values: { ...d.values, ...changes },
+        submissionId: randomId(),
+        state: 'draft',
+        action: 'SAVE',
+        updatedAt: Date.now(),
+      },
+      sync,
+    );
+    this.scheduleAutosave();
+  }
+
   /** Absent in every part (or back to blank when they were all absent). */
   toggleAbsent(studentId: string) {
     const d = this.state.draft;
