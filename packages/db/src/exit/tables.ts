@@ -137,6 +137,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   subject_pass_groups: institute,
   grading_schemes: institute,
   grade_bands: institute,
+  // Flexible assessment FA1: the institute's schemes and which class or subject uses which.
+  assessment_schemes: {
+    class: 'INSTITUTE',
+    reviewed: { preset_key: 'the name of the preset a scheme was copied from (nctb-standard…)' },
+  },
+  assessment_scheme_assignments: institute,
   holidays: institute,
   tenant_labels: {
     class: 'INSTITUTE',

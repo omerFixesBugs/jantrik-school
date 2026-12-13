@@ -415,5 +415,9 @@ for the owner), then the workload items.
   card's QR and the student's ledger opens; cancelled and unknown cards say so
   ([fees.md](../fees.md#scanning-an-id-card-workload-item-1-13-dec-2026)).
 - **Flexible assessment FA1a, the scheme functions:** components, terms, absent rules, the six
-  presets and the pure calculation (each line cut once, in the subject's marks), plus golden files
-  pinning today's GPA, division and marks results (`packages/shared/src/__golden__/`).
+  presets and the pure calculation (the final mark cut once from the exact weighted sum; two
+  review rounds), plus golden files pinning today's GPA, division and marks results
+  (`packages/shared/src/__golden__/`).
+- **Flexible assessment FA1b, schemes stored:** the scheme and assignment tables (RLS, exit
+  classification), the API with versions, retiring and audit ([exams.md](../exams.md)); no result
+  uses a scheme yet.
