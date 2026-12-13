@@ -51,8 +51,8 @@ plainest default and says so. FA3 is split into three PRs, each with two review 
 
 ## The three PRs
 
-| PR   | What                                                                                                                                                                                    |
-| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| FA3a | The term key (migration, setup field), publish with a scheme (blockers, snapshot, uses table), the column locks, the "never change" test, the golden files unchanged                    |
-| FA3b | The recalculation preview ("before → after" for the students who change, then Apply) and teacher overrides per section (`PROPOSED` until OWNER/ADMIN approves; FA-5)                    |
+| PR   | What                                                                                                                                                                                     |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| FA3a | The term key (migration, setup field), publish with a scheme (blockers, snapshot, uses table), the column locks, the "never change" test, the golden files unchanged                     |
+| FA3b | The recalculation preview ("before → after" for the students who change, then Apply) and teacher overrides per section (`PROPOSED` until OWNER/ADMIN approves; FA-5)                     |
 | FA3c | The report card's "How the marks were made" table under each subject, the guardian's folded breakdown, the breakdown CSV; result SMS, tabulation, merit and published versions unchanged |
