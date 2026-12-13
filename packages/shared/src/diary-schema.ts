@@ -109,3 +109,13 @@ export const diaryChecksSchema = z.object({
     ),
 });
 export type DiaryChecksInput = z.input<typeof diaryChecksSchema>;
+
+/**
+ * What a photo change expects at the position (DI-1): `empty` (an add never replaces another
+ * writer's photo) or the photo's id (a remove or replace never hits one that changed meanwhile).
+ * Otherwise 409 POSITION_TAKEN with the entry as it is now. Left out: no check.
+ */
+export const diaryImageExpectSchema = z.object({
+  expect: z.union([z.literal('empty'), z.uuid().transform((id) => id.toLowerCase())]).optional(),
+});
+export type DiaryImageExpect = z.output<typeof diaryImageExpectSchema>['expect'];

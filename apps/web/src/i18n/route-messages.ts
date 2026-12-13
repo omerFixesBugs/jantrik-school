@@ -185,7 +185,14 @@ export const ROUTE_MESSAGES = {
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],
 
   /** The class routine (build program item 9): the weeks, the editor, the setup, the prints. */
-  routine: ['routine.common', 'routine.editor', 'routine.print', 'routine.setup', 'routine.week'],
+  routine: [
+    'routine.common',
+    'routine.editor',
+    'routine.print',
+    'routine.setup',
+    'routine.substitutes',
+    'routine.week',
+  ],
 
   /**
    * Staff leave (build program item 10a): one's own, applying, the requests, the register and its

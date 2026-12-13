@@ -5,6 +5,7 @@ import {
   type ChildDiary,
   type DiaryEntryInput,
   type DiaryEntryResponse,
+  type DiaryEntryView,
   type DiaryImageCopyResponse,
 } from '@jantrik/shared';
 import sharp from 'sharp';
@@ -124,6 +125,35 @@ describe('diary photos', () => {
     // The create, three adds, the replacement and the removal (no entry for the repeats).
     expect(audits).toHaveLength(6);
     expect(audits[1]!.newValues).toMatchObject({ image: { position: 1 } });
+
+    // `expect`: an add never replaces another writer's photo, a remove never hits a changed one
+    // (409 with the entry as it is now); the same photo again is still a repeat.
+    const taken = await put(s.mathTeacher, e.id, '1?expect=empty', await jpeg('#c99'));
+    expect(code(taken)).toEqual([409, 'POSITION_TAKEN']);
+    expect((taken.body as { entry: DiaryEntryView }).entry.images.map((x) => x.position)).toEqual([
+      1, 3,
+    ]);
+    const repeat = (
+      await put(s.mathTeacher, e.id, '1?expect=empty', await jpeg('#cc3')).expect(200)
+    ).body as DiaryEntryResponse;
+    expect(repeat.replayed).toBe(true);
+    await put(s.mathTeacher, e.id, '2?expect=empty', await jpeg('#3cc')).expect(200);
+    const third = repeat.entry.images.find((x) => x.position === 3)!;
+    expect(
+      code(
+        await http(h)
+          .delete(`/diary/entries/${e.id}/images/3?expect=${randomUUID()}`)
+          .set(bearer(s.mathTeacher)),
+      ),
+    ).toEqual([409, 'POSITION_TAKEN']);
+    await http(h)
+      .delete(`/diary/entries/${e.id}/images/3?expect=nope`)
+      .set(bearer(s.mathTeacher))
+      .expect(400);
+    await http(h)
+      .delete(`/diary/entries/${e.id}/images/3?expect=${third.id.toUpperCase()}`)
+      .set(bearer(s.mathTeacher))
+      .expect(200);
   });
 
   it('refuses others, a file that is not a photo, and a new photo on a withdrawn entry (which keeps its photos)', async () => {
@@ -218,6 +248,20 @@ describe('diary photos', () => {
       .body as DiaryImageCopyResponse;
     const [bView] = copied.entries;
     expect(bView!.images.map((x) => x.position)).toEqual([1, 3]);
+    const [copyAudit] = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.auditLog.findMany({
+        where: { entity: 'diary_entry', entityId: b.id, action: 'UPDATE' },
+        orderBy: { createdAt: 'asc' },
+      }),
+    );
+    expect(copyAudit!.newValues).toEqual({
+      imagesCopiedFrom: a.id,
+      images: bView!.images.map((x) => ({
+        position: x.position,
+        oldFileId: null,
+        newFileId: x.id,
+      })),
+    });
     const aView = (
       (
         await http(h)
@@ -256,6 +300,14 @@ describe('diary photos', () => {
     expect(code(await copy(s.classTeacher, a.id, [b.id]))).toEqual([403, 'NOT_ASSIGNED']);
     await copy(s.mathTeacher, a.id, [randomUUID()]).expect(404);
     await copy(s.mathTeacher, a.id, []).expect(400);
+
+    // B's text written differently: no longer a copy, and its own photos stay.
+    const bOwn = await save(
+      s.mathTeacher,
+      entry({ sectionId: s.sectionB, date, body: 'খ শাখার নিজের লেখা', baseVersion: b.version }),
+    );
+    await put(s.mathTeacher, bOwn.id, 2, await jpeg('#a5f')).expect(200);
+    expect(code(await copy(s.mathTeacher, a.id, [b.id]))).toEqual([422, 'NOT_A_COPY']);
   });
 
   it("the diary's share: past half the institute's file total, 413 DIARY_STORAGE_FULL", async () => {

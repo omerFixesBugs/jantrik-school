@@ -466,6 +466,10 @@ for the owner), then the workload items.
 - **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
   and class, imported codes kept and moving the counter, a changed code retired for good with a
   reason ([admission.md](../admission.md)).
+- **Workload item 8, substitute teachers:** the office's day of periods whose teacher is on leave,
+  free teachers ranked by load and subject (one tap assigns), and the substitute's and the absent
+  teacher's day and week showing it; a teacher back or a routine edit leaves it to remove
+  ([routine.md](../routine.md#substitutes-workload-item-8)).
 - **Diary item 11, DI-1, photos on entries:** up to 3 re-encoded photos per entry, added and
   removed by its writers under the text's rules, copied on the server to the "also post to"
   sections' entries, half the file total at most, shown to the guardian of a child who sees the

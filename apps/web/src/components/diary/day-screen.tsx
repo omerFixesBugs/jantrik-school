@@ -3,6 +3,7 @@
 import {
   DIARY_BODY_MAX,
   DIARY_KINDS,
+  DIARY_MAX_IMAGES,
   DIARY_REASON_MAX,
   DIARY_REASON_MIN,
   addDays,
@@ -48,7 +49,14 @@ import { useDiaryDayController } from '@/lib/diary/use-day';
 import { useHijri, useLabel } from '@/lib/hooks';
 import { displayUserName } from '@/lib/names';
 import { cn } from '@/lib/utils';
-import { DiaryPhotoEditor, DiaryPhotos, staffPhotoPath, useCopyPhotos } from './photos';
+import { usePhotoQueue } from '@/lib/diary/photo-queue';
+import {
+  DiaryPhotoEditor,
+  DiaryPhotos,
+  staffPhotoPath,
+  useCopyPhotos,
+  usePhotoSender,
+} from './photos';
 import { useDiaryDay } from './queries';
 import {
   DiaryLoadError,
@@ -171,6 +179,11 @@ function DayBody({
   const subjectText = useSubjectText();
   const { controller, unsent } = useDiaryDayController(day);
   const [withdrawing, setWithdrawing] = useState<DiaryEntryView | null>(null);
+  // The page's photo uploads, whichever card chose them (DI-1, HW-17).
+  usePhotoSender(
+    useCallback((changed: DiaryEntryView[]) => controller.photosChanged(changed), [controller]),
+    useCallback((entryId: string) => controller.imagesOf(entryId), [controller]),
+  );
   const pairs = controller.pairs();
   const mine = new Set(pairs.map((p) => p.subjectId ?? ''));
   const entries = controller.dayEntries();
@@ -376,6 +389,9 @@ function PairCard({
   const sectionId = day.section.id;
   const states = DIARY_KINDS.map((k) => controller.entry(sectionId, subjectId, k));
   const pending = states.find((s) => s.status.kind !== 'idle');
+  const tPhotos = useTranslations('diary.photos');
+  const savedIds = new Set(states.flatMap((s) => (s.saved ? [s.saved.id] : [])));
+  const photosWaiting = usePhotoQueue().items.filter((p) => savedIds.has(p.entryId)).length;
   const [open, setOpen] = useState(startOpen || Boolean(pending));
   const [kind, setKind] = useState<DiaryKind>(pending?.kind ?? 'HOMEWORK');
   const panelId = useId();
@@ -398,7 +414,9 @@ function PairCard({
             squeezes the name on a phone. */}
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="font-semibold">{name}</span>
-          {(states.some((s) => s.saved) || (pending && pending.status.kind !== 'sending')) && (
+          {(states.some((s) => s.saved) ||
+            (pending && pending.status.kind !== 'sending') ||
+            photosWaiting > 0) && (
             <span className="flex flex-wrap gap-1">
               {states.map((s) =>
                 s.saved ? (
@@ -410,6 +428,11 @@ function PairCard({
               )}
               {pending && pending.status.kind !== 'sending' && (
                 <Pill tone="warning">{t(`status.${statusKey(pending)}`)}</Pill>
+              )}
+              {photosWaiting > 0 && (
+                <Pill tone="warning">
+                  {tPhotos('pending', { count: formatCount(photosWaiting, locale) })}
+                </Pill>
               )}
             </span>
           )}
@@ -480,15 +503,16 @@ function Composer({
     [controller],
   );
   const copyPhotos = useCopyPhotos(photosChanged);
-  // The ticked sections' live entries of this pair and kind: photos follow the text there.
-  const copyTo = useCallback(
-    () =>
-      alsoTo.flatMap((sid) => {
-        const saved = controller.entry(sid, subjectId, kind).saved;
-        return saved?.status === 'LIVE' ? [saved.id] : [];
-      }),
-    [alsoTo, controller, subjectId, kind],
-  );
+  // The ticked sections' copies of this entry (live, the same text): photos follow the text there.
+  // An entry someone wrote differently there keeps its own photos (the server checks it too).
+  const copyTo = useCallback(() => {
+    const source = controller.entry(sectionId, subjectId, kind).saved;
+    if (source?.status !== 'LIVE') return [];
+    return alsoTo.flatMap((sid) => {
+      const saved = controller.entry(sid, subjectId, kind).saved;
+      return saved?.status === 'LIVE' && saved.body === source.body ? [saved.id] : [];
+    });
+  }, [alsoTo, controller, sectionId, subjectId, kind]);
   const save = async () => {
     await controller.save({ sectionId, subjectId }, kind, alsoTo);
     const saved = controller.entry(sectionId, subjectId, kind).saved;
@@ -601,7 +625,9 @@ function Composer({
           />
         </fieldset>
       ) : (
-        <p className="text-muted-foreground text-sm">{tPhotos('afterPost')}</p>
+        <p className="text-muted-foreground text-sm">
+          {tPhotos('afterPost', { max: formatCount(DIARY_MAX_IMAGES, locale) })}
+        </p>
       )}
       {siblings.length > 0 && (
         <fieldset className="flex flex-col gap-1" data-testid="diary-also">

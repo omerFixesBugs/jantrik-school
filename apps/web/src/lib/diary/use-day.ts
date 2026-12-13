@@ -6,6 +6,7 @@ import { useEffect, useReducer, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { randomId } from '@/lib/uuid';
 import { DiaryDayController } from './day-controller';
+import { usePhotoQueue } from './photo-queue';
 
 /** The day's rules bound to React: one controller per loaded day (a new day remounts). */
 export function useDiaryDayController(day: DiaryDay) {
@@ -49,14 +50,16 @@ export function useDiaryDayController(day: DiaryDay) {
     return () => controller.destroy();
   }, [controller]);
 
-  // Warn before leaving with entries the server does not have yet (they stay on the phone).
+  // Warn before leaving with entries the server does not have yet (they stay on the phone), or
+  // photos still waiting to upload (they are lost with the page).
   const unsent = controller.unsentCount();
+  const waitingPhotos = usePhotoQueue().items.length;
   useEffect(() => {
-    if (unsent === 0) return;
+    if (unsent + waitingPhotos === 0) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [unsent]);
+  }, [unsent, waitingPhotos]);
 
   return { controller, unsent };
 }

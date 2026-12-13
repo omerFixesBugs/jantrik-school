@@ -144,6 +144,8 @@ describe('schema safety net', () => {
         'routine_versions',
         'routine_periods',
         'routine_entries',
+        // Workload item 8: substitute teachers.
+        'routine_substitutions',
         // Build program item 10a (docs/plans/staff-leave.md).
         'staff_leave_types',
         'staff_leave_applications',
