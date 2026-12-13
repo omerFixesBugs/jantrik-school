@@ -104,6 +104,8 @@ export interface AssessmentInstanceView {
   fullMarks: number;
   /** For saving its marks (baseVersion) and editing it. */
   version: number;
+  /** Last saved (its marks or itself), ISO time. */
+  updatedAt: string;
 }
 
 /** A student's mark in one assessment (hundredths), absent, or a make-up after an absence. */

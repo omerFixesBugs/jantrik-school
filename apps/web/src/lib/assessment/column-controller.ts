@@ -34,7 +34,8 @@ export type ColumnSync =
   | { kind: 'loading' }
   /** The column can't be loaded and there is no draft on this phone. */
   | { kind: 'unavailable'; error: unknown }
-  | { kind: 'saved' }
+  /** The server has exactly this; `at` is its last save (null: nothing entered yet). */
+  | { kind: 'saved'; at: string | null }
   /** Changed on this phone; it will be saved in a moment (or a cell needs fixing first). */
   | { kind: 'local' }
   | { kind: 'sending' }
@@ -90,7 +91,13 @@ function cellsOf(
   const madeUp: Record<string, string> = {};
   for (const { id } of roster) {
     const m = by.get(id);
-    values[id] = !m ? '' : m.absent ? (locale === 'bn' ? 'অ' : 'a') : hundredthsText(m.scoreH, locale);
+    values[id] = !m
+      ? ''
+      : m.absent
+        ? locale === 'bn'
+          ? 'অ'
+          : 'a'
+        : hundredthsText(m.scoreH, locale);
     madeUp[id] = m?.absent ? hundredthsText(m.madeUpH, locale) : '';
   }
   return { values, madeUp };
@@ -117,6 +124,11 @@ export function columnViewOf(grid: AssessmentGridView, id: string): ColumnView |
     makeUp: part?.absentRule === 'MAKE_UP',
   };
 }
+
+const savedSync = (view: ColumnView): ColumnSync => ({
+  kind: 'saved',
+  at: view.marks.length > 0 ? view.column.updatedAt : null,
+});
 
 /** A cell as the server would store it, for comparing two sets of typed values. */
 function canonical(cells: ColumnCells, id: string, fullMarks: number, makeUp: boolean): string {
@@ -231,7 +243,10 @@ export class ColumnController {
     if (!view) {
       // Deleted meanwhile: nothing left to enter (its draft goes too).
       removeColumnDraft(this.key);
-      this.set({ draft: null, sync: { kind: 'unavailable', error: new ApiError(404, 'NOT_FOUND', '') } });
+      this.set({
+        draft: null,
+        sync: { kind: 'unavailable', error: new ApiError(404, 'NOT_FOUND', '') },
+      });
       return;
     }
     const stored = readColumnDraft(this.key);
@@ -253,7 +268,10 @@ export class ColumnController {
         this.state.view = view;
         this.persist(
           { ...merged, state: 'draft' },
-          { kind: 'conflict', server: { assessment: view.column, marks: view.marks, replayed: false } },
+          {
+            kind: 'conflict',
+            server: { assessment: view.column, marks: view.marks, replayed: false },
+          },
         );
         return;
       }
@@ -280,7 +298,7 @@ export class ColumnController {
         state: 'draft',
         updatedAt: Date.now(),
       },
-      sync: { kind: 'saved' },
+      sync: savedSync(view),
     });
   }
 
@@ -319,6 +337,13 @@ export class ColumnController {
     });
   }
 
+  /** Left before the column's day: no new mark (the server refuses one, 422 LEFT_BEFORE). */
+  leftBefore(studentId: string): boolean {
+    const view = this.state.view;
+    const left = view?.grid.students.find((s) => s.studentId === studentId)?.leftOn ?? null;
+    return !!view && left !== null && left < view.column.heldOn;
+  }
+
   parsed(studentId: string): ParsedMarks {
     const { view, draft } = this.state;
     if (!view || !draft) return { kind: 'blank' };
@@ -338,8 +363,7 @@ export class ColumnController {
     const d = this.state.draft;
     if (!d) return 0;
     return d.roster.filter(
-      (st) =>
-        this.parsed(st.id).kind === 'invalid' || this.parsedMadeUp(st.id).kind === 'invalid',
+      (st) => this.parsed(st.id).kind === 'invalid' || this.parsedMadeUp(st.id).kind === 'invalid',
     ).length;
   }
 
@@ -393,10 +417,7 @@ export class ColumnController {
     const d: ColumnDraft = {
       ...current,
       state: 'pending',
-      sent: [
-        ...(current.sent ?? []),
-        { values: current.values, madeUp: current.madeUp },
-      ].slice(-5),
+      sent: [...(current.sent ?? []), { values: current.values, madeUp: current.madeUp }].slice(-5),
     };
     this.persist(d, { kind: 'sending' });
     let next: 'resend' | undefined;
@@ -405,23 +426,34 @@ export class ColumnController {
         `/assessment/instances/${d.assessmentId}/marks`,
         {
           method: 'PUT',
-          json: { submissionId: d.submissionId, baseVersion: d.baseVersion, entries: this.entries(d) },
+          json: {
+            submissionId: d.submissionId,
+            baseVersion: d.baseVersion,
+            entries: this.entries(d),
+          },
         },
       );
       this.attempt = 0;
       removeColumnDraftIfConfirmed(this.key, d.submissionId);
       const latest = this.state.draft!;
-      const view = this.state.view && { ...this.state.view, column: res.assessment, marks: res.marks };
+      const view = this.state.view && {
+        ...this.state.view,
+        column: res.assessment,
+        marks: res.marks,
+      };
       if (latest.submissionId !== d.submissionId) {
         // Typed again while this was in flight: the newer revision is still only on the phone.
         this.state.view = view;
-        this.persist({ ...latest, baseVersion: res.assessment.version, sent: [] }, { kind: 'local' });
+        this.persist(
+          { ...latest, baseVersion: res.assessment.version, sent: [] },
+          { kind: 'local' },
+        );
         this.scheduleAutosave();
       } else {
         this.set({
           view,
           draft: { ...latest, baseVersion: res.assessment.version, sent: [], state: 'draft' },
-          sync: { kind: 'saved' },
+          sync: { kind: 'saved', at: res.assessment.updatedAt },
         });
       }
       this.o.onSaved?.();
@@ -454,7 +486,12 @@ export class ColumnController {
         if (ours) {
           // Our own earlier save reached the server (its answer was lost): build on it.
           this.state.view = now;
-          this.persist({ ...latest, baseVersion: server.assessment.version, sent: [], state: 'draft' });
+          this.persist({
+            ...latest,
+            baseVersion: server.assessment.version,
+            sent: [],
+            state: 'draft',
+          });
           return 'resend';
         }
         this.persist({ ...latest, state: 'draft' }, { kind: 'conflict', server });
@@ -475,9 +512,17 @@ export class ColumnController {
         this.persist({ ...now, state: 'draft' }, { kind: 'error', code: 'ROSTER_CHANGED' });
         return;
       }
-      const merged = mergeRoster({ ...now, state: 'draft', submissionId: randomId() }, fresh, this.o.locale);
+      const merged = mergeRoster(
+        { ...now, state: 'draft', submissionId: randomId() },
+        fresh,
+        this.o.locale,
+      );
       this.state.view = fresh;
-      this.persist(merged.draft, { kind: 'roster-changed', added: merged.added, removed: merged.removed });
+      this.persist(merged.draft, {
+        kind: 'roster-changed',
+        added: merged.added,
+        removed: merged.removed,
+      });
       return;
     }
     this.persist(
@@ -514,7 +559,10 @@ export class ColumnController {
         sent: [],
         state: 'draft',
       },
-      sync: { kind: 'saved' },
+      sync: {
+        kind: 'saved',
+        at: sync.server.marks.length > 0 ? sync.server.assessment.updatedAt : null,
+      },
     });
   }
 }

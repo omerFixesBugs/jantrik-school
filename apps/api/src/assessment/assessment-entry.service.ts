@@ -33,6 +33,7 @@ const INSTANCE_SELECT = {
   heldOn: true,
   fullMarks: true,
   version: true,
+  updatedAt: true,
 } as const;
 
 type InstanceRow = Prisma.AssessmentGetPayload<{ select: typeof INSTANCE_SELECT }>;
@@ -47,6 +48,7 @@ const instanceView = (r: InstanceRow): AssessmentInstanceView => ({
   heldOn: dateFromDb(r.heldOn),
   fullMarks: r.fullMarks,
   version: r.version,
+  updatedAt: r.updatedAt.toISOString(),
 });
 
 interface Cell {
@@ -136,7 +138,9 @@ export class AssessmentEntryService {
       select: { classLevelId: true, subjectId: true },
     });
     if (uses.length === 0) return [];
-    const classDefault = new Set(uses.filter((u) => u.subjectId === null).map((u) => u.classLevelId));
+    const classDefault = new Set(
+      uses.filter((u) => u.subjectId === null).map((u) => u.classLevelId),
+    );
     const ownScheme = new Set(uses.flatMap((u) => (u.subjectId ? [u.subjectId] : [])));
     const sectionSelect = {
       id: true,
@@ -161,7 +165,10 @@ export class AssessmentEntryService {
         select: sectionSelect,
       });
       const subjects = await tx.subject.findMany({
-        where: { classLevelId: { in: [...new Set(sections.map((s) => s.classLevel.id))] }, isActive: true },
+        where: {
+          classLevelId: { in: [...new Set(sections.map((s) => s.classLevel.id))] },
+          isActive: true,
+        },
         select: subjectSelect,
       });
       pairs = sections.flatMap((section) =>
@@ -205,7 +212,12 @@ export class AssessmentEntryService {
           nameEn: section.classLevel.nameEn,
         },
       },
-      subject: { id: subject.id, code: subject.code, nameBn: subject.nameBn, nameEn: subject.nameEn },
+      subject: {
+        id: subject.id,
+        code: subject.code,
+        nameBn: subject.nameBn,
+        nameEn: subject.nameEn,
+      },
       columns: count.get(`${section.id}:${subject.id}`) ?? 0,
     }));
   }
