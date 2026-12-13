@@ -44,6 +44,7 @@ import { useMarkSheet } from '@/lib/exams/use-sheet';
 import { useCountdown } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
+import { MarkImport } from './mark-import';
 
 /** Wide screens show every part side by side; phones one part at a time (fast, one column). */
 function useWide(): boolean {
@@ -219,6 +220,19 @@ export function MarkEntry({
         />
       )}
       {editable && !noParts && <p className="text-muted-foreground text-sm">{t('typeHint')}</p>}
+      {editable && !noParts && (
+        <MarkImport
+          fileName={[
+            displayName(view.examSubject.subject.nameBn, view.examSubject.subject.nameEn, locale),
+            displayName(view.section.classLevel.nameBn, view.section.classLevel.nameEn, locale),
+            view.section.name,
+          ].join(' ')}
+          roster={draft.roster}
+          components={components}
+          values={draft.values}
+          onFill={(changes) => controller.setValues(changes)}
+        />
+      )}
 
       <ul
         className="bg-card divide-y overflow-hidden rounded-xl border shadow-xs"

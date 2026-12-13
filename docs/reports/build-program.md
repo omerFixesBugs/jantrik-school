@@ -424,3 +424,6 @@ for the owner), then the workload items.
 - **Workload item 7, a teacher's day:** today's classes on the dashboard lead to the register and
   today's diary, with the class now or next marked
   ([plans/class-routine.md](../plans/class-routine.md) → RT-10).
+- **Workload item 10b, marks from Excel:** a blank sheet per section, read back on the device and
+  checked with the rules of typing before it fills the draft ([exams.md](../exams.md)); the
+  comment bank (10a) waits for the plan in #105.
