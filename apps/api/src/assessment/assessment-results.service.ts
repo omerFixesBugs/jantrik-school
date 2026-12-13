@@ -478,8 +478,8 @@ export class AssessmentResultsService {
       return windows.get(k)!;
     };
 
-    // An earlier term published without a feed part: students by `${subjectId}:${termKey}`.
-    const feedUnpublished = new Map<string, number>();
+    // An earlier term published without a feed part: the students by `${subjectId}:${termKey}`.
+    const feedUnpublished = new Map<string, Set<string>>();
     const fed = new Set<string>();
     for (const p of plans) {
       const { subject, scheme } = p;
@@ -637,7 +637,7 @@ export class AssessmentResultsService {
                 const f = e?.feeds.get(`${line}:${c.key}`);
                 if (!f && e?.lines.has(line)) {
                   const k = `${subject.subjectId}:${term.key}`;
-                  feedUnpublished.set(k, (feedUnpublished.get(k) ?? 0) + 1);
+                  feedUnpublished.set(k, (feedUnpublished.get(k) ?? new Set()).add(st.studentId));
                 }
                 scores[c.key] =
                   f &&
@@ -697,9 +697,15 @@ export class AssessmentResultsService {
         }
       }
     }
-    for (const [k, count] of feedUnpublished) {
+    for (const [k, students] of feedUnpublished) {
       const [subjectId, termKey] = k.split(':') as [string, string];
-      out.blockers.push({ code: 'FEED_NOT_PUBLISHED', subjectId, sectionId: null, termKey, count });
+      out.blockers.push({
+        code: 'FEED_NOT_PUBLISHED',
+        subjectId,
+        sectionId: null,
+        termKey,
+        count: students.size,
+      });
     }
 
     const useOf = (schemeId: string, termKeys: string[], subjectId: string) => {

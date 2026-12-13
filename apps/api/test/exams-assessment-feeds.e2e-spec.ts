@@ -313,8 +313,26 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
     );
     const [six, sixB] = [s.students.six, s.students.sixB];
     expect((await bangla(half))[six[0]!.id]).toBe(7600);
+    // The half-yearly's last day moved after its publish: its window stays as published (02-10),
+    // so the annual still starts on 02-11 (from 02-21, six[0]'s 02-11 weak would drop out: 72).
+    await http(h)
+      .patch(`/exams/${half.id}`)
+      .set(as(s))
+      .send({ endsOn: day('02-20') })
+      .expect(200);
     await fill(annual);
     expect((await check(annual)).blockers.scheme).toEqual([]);
+    // English given the scheme now: the half-yearly was published without its lesson part.
+    await assign(s, 'ENG', content());
+    expect(
+      (await check(annual)).blockers.scheme.map((b) => [
+        b.code,
+        b.subject?.code,
+        b.termKey,
+        b.count,
+      ]),
+    ).toEqual([['FEED_NOT_PUBLISHED', 'ENG', 'half-yearly', 4]]);
+    await unassign(s, 'ENG');
     // The annual's window: 02-11 to 06-10 (06-11 is after its exam).
     expect(await bangla(annual)).toEqual({
       [six[0]!.id]: 7000,
