@@ -31,6 +31,7 @@ import {
   type DiaryReadOnly,
   type DiarySectionsResponse,
   type DiarySubjectRef,
+  type DiaryEntrySmsDraft,
   type DiaryUnreadCount,
   type DiaryWeek,
   type IsoDate,
@@ -848,6 +849,30 @@ export class DiaryService {
     if (!row) throw new NotFoundException('Entry not found');
     await this.loadSection(row.sectionId); // the current year only, as the day and week screens
     if (!canRead(await this.who(row.sectionId, await this.caller()))) throw notAssigned();
+  }
+
+  /**
+   * One live entry as a broadcast's starting point (DI-3d, HW-14): OWNER/ADMIN only (the route),
+   * an entry of the current year's sections; a withdrawn one is 409 ENTRY_WITHDRAWN.
+   */
+  async smsDraft(id: string): Promise<DiaryEntrySmsDraft> {
+    const entry = await this.db.tx.diaryEntry.findUnique({ where: { id } });
+    if (!entry) throw new NotFoundException('Entry not found');
+    const section = await this.loadSection(entry.sectionId);
+    if (entry.status !== 'LIVE') {
+      throw apiError(409, 'ENTRY_WITHDRAWN', 'A withdrawn entry is not sent');
+    }
+    const subject = entry.subjectId ? (await this.subjectsOf([entry])).get(entry.subjectId) : null;
+    return {
+      id: entry.id,
+      classLevelId: section.classLevelId,
+      sectionId: section.id,
+      section: refOf(section),
+      subject: subject ? subjectRef(subject) : null,
+      date: dateFromDb(entry.entryDate),
+      kind: entry.kind,
+      body: entry.body,
+    };
   }
 
   /** A guardian reading a photo: an entry their own child sees now (404 otherwise). */

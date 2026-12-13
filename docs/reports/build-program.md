@@ -492,3 +492,7 @@ for the owner), then the workload items.
   entries of the last 7 days they have not opened (`diary_reads`, only for oneself), cleared when
   they open the child's diary; a post or a withdrawal shows at once ([diary.md](../diary.md) →
   Unread entries).
+- **Diary item 11, DI-3d, one entry as an SMS:** the owner or an admin sends a live entry from the
+  day screen through the broadcast composer, prefilled with its section and text, with the
+  composer's preview, cost and confirmation; teachers never send SMS ([diary.md](../diary.md) →
+  One entry as an SMS).

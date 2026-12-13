@@ -21,7 +21,8 @@
     "prevWeek": "Previous week",
     "nextWeek": "Next week",
     "dayNav": "Choose the day",
-    "weekNav": "Choose the week"
+    "weekNav": "Choose the week",
+    "sendSms": "Send as SMS"
   },
   "list": {
     "noSections": "You have no {section} to write for.",

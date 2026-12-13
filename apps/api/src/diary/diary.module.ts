@@ -40,6 +40,7 @@ import {
   type DiaryWeek,
   diarySettingsSchema,
   type DiaryEveningAlert,
+  type DiaryEntrySmsDraft,
   type DiaryEveningEstimate,
   type DiaryUnreadCount,
   type DiarySettingsView,
@@ -155,6 +156,13 @@ export class DiaryController {
     @Body() dto: DiaryImageCopyDto,
   ): Promise<DiaryImageCopyResponse> {
     return this.images.copy(id, dto.entryIds);
+  }
+
+  /** A live entry as a broadcast's starting point (DI-3d, HW-14): OWNER/ADMIN; teachers never send SMS. */
+  @Get('entries/:id/sms')
+  @Roles('OWNER', 'ADMIN')
+  smsDraft(@Param('id', ParseUUIDPipe) id: string): Promise<DiaryEntrySmsDraft> {
+    return this.diary.smsDraft(id);
   }
 
   /** A homework's check sheet (DI-2): its students on its day, the saved check or DONE. */

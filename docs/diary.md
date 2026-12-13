@@ -83,6 +83,7 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 | `PUT /diary/settings`                                  | OWNER/ADMIN                                       | `{ eveningSms, eveningTime, baseVersion }`                                  |
 | `GET /diary/settings/estimate`                         | OWNER/ADMIN                                       | this month's cost and whether it fits the cap (below)                       |
 | `GET /diary/settings/alerts`                           | OWNER/ADMIN                                       | evening runs that sent nothing in the last 3 days (the dashboard warning)   |
+| `GET /diary/entries/:id/sms`                           | OWNER/ADMIN, a live entry (withdrawn: 409)        | its section, subject, kind and text, to start a broadcast with (DI-3d)      |
 
 **Saving** (as the lesson evaluation and Hifz): the key's live entry is locked `FOR NO KEY UPDATE`
 (a lock wait over 5 s: 409 `BUSY`). A retry with the entry's last `submissionId` is answered from
@@ -266,10 +267,20 @@ dashboard's first paint; no push notifications yet (HW-15).
   clears the unread ones. Its code loads with `next/dynamic`, only where DIARY is on, after the
   child card renders.
 
+## One entry as an SMS (diary item 11, DI-3d, HW-14)
+
+Under each live entry on the day screen, the owner and admins (never teachers: they never send
+SMS) get "এসএমএস হিসেবে পাঠান". It opens the broadcast composer (`/broadcasts/new?diary=<id>`)
+aimed at the entry's section, with the text "<institute>: <class> <section> — <subject>, <kind>:
+<text>" (no subject for the general note), all of which they may change; the composer's own
+preview, segment count, cost, cap check and confirmation apply, and the broadcast is an ordinary
+one (CORE, its own history and audit). The page reads the entry through
+`GET /diary/entries/:id/sms`: a withdrawn entry is refused (409), so it is never sent.
+
 ## Not built yet
 
 - **DI-1b** the photo retention job (HW-9: photos deleted 60 days after their academic year ends,
-  the text kept); **DI-3d** one entry as an SMS (HW-14).
+  the text kept).
 - No Playwright spec for photos or checking yet (the API e2e covers the rules).
 - **The class routine** (build program item 9, `/routine`) is not used: the diary was built
   without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A

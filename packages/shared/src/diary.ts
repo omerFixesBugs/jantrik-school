@@ -553,6 +553,22 @@ export interface DiaryEveningAlert {
 }
 
 /**
+ * GET /diary/entries/:id/sms (DI-3d, HW-14): a live entry for the broadcast composer (OWNER/ADMIN):
+ * its class and section as the broadcast's target, and what the text is made of.
+ */
+export interface DiaryEntrySmsDraft {
+  id: string;
+  classLevelId: string;
+  sectionId: string;
+  section: SectionRef;
+  /** Null: a general note. */
+  subject: DiarySubjectRef | null;
+  date: IsoDate;
+  kind: DiaryKind;
+  body: string;
+}
+
+/**
  * GET /me/diary/unread-count (DI-3c): live entries of the guardian's window (the last 7 days to
  * today) that their children see and they have not opened; by child, and in all (an entry two
  * children see counts once).

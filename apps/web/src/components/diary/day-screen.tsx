@@ -58,6 +58,7 @@ import {
   usePhotoSender,
 } from './photos';
 import { CheckLink } from './check-marks';
+import { SmsLink } from './sms-link';
 import { useDiaryDay } from './queries';
 import {
   DiaryLoadError,
@@ -352,6 +353,7 @@ function ReadOnlyEntry({ entry, heading }: { entry: DiaryEntryView; heading: str
       {entry.dueOn && !out && <p className="text-sm font-medium">{dueText(entry.dueOn)}</p>}
       <DiaryPhotos images={entry.images} pathOf={staffPhotoPath(entry.id)} />
       <CheckLink entry={entry} />
+      <SmsLink entry={entry} />
       <p className="text-muted-foreground text-xs">
         {byline(
           displayUserName(entry.author, locale),
@@ -632,6 +634,7 @@ function Composer({
         </p>
       )}
       {e.saved && <CheckLink entry={e.saved} />}
+      {e.saved && <SmsLink entry={e.saved} />}
       {siblings.length > 0 && (
         <fieldset className="flex flex-col gap-1" data-testid="diary-also">
           <legend className="text-muted-foreground mb-1 text-sm">
