@@ -90,11 +90,14 @@ const NCTB_SUBJECTS: ClassSubjectInput[] = [
   ),
   subject('english', [part('WRITTEN', 'WRITTEN', 100, 33)]),
   subject('math', [part('CQ', 'CQ', 70, 23), part('MCQ', 'MCQ', 30, 10)]),
-  subject('physics', [
-    part('CQ', 'CQ', 50, 17),
-    part('MCQ', 'MCQ', 25, 8),
-    part('PR', 'PRACTICAL', 25, 8),
-  ]),
+  subject(
+    'physics',
+    [part('CQ', 'CQ', 50, 17), part('MCQ', 'MCQ', 25, 8), part('PR', 'PRACTICAL', 25, 8)],
+    { studyGroupId: 'science' },
+  ),
+  subject('accounting', [part('CQ', 'CQ', 70, 23), part('MCQ', 'MCQ', 30, 10)], {
+    studyGroupId: 'business',
+  }),
   subject('ict', [part('MCQ', 'MCQ', 25, 8), part('PR', 'PRACTICAL', 25, 8)]),
   subject(
     'higher-math',
@@ -160,7 +163,8 @@ function makeClass(
               },
             ]
         : [];
-    candidates.push({ studentId, sectionId: section, roll, studyGroupId: null, choices });
+    const studyGroupId = subjects === NCTB_SUBJECTS ? (n % 3 === 0 ? 'business' : 'science') : null;
+    candidates.push({ studentId, sectionId: section, roll, studyGroupId, choices });
     const ability = 0.2 + next() * 0.78;
     for (const s of subjects) {
       const entries: Record<string, MarkEntry> = {};
@@ -174,6 +178,20 @@ function makeClass(
         }
       }
       marks.set(`${s.examSubjectId}:${studentId}`, entries);
+    }
+  }
+  // Merit ties (review round 1 of #112): an exact copy of s03 in a third section with the same
+  // roll (equal on every key: one shared place in the class), and a copy of s05 in its own
+  // section under another roll (equal but for the roll).
+  for (const [from, copy] of [
+    ['s03', { sectionId: 'C' }],
+    ['s05', { roll: 98 }],
+  ] as const) {
+    const original = candidates.find((c) => c.studentId === from)!;
+    const studentId = `copy-of-${from}`;
+    candidates.push({ ...original, ...copy, studentId });
+    for (const s of subjects) {
+      marks.set(`${s.examSubjectId}:${studentId}`, marks.get(`${s.examSubjectId}:${from}`)!);
     }
   }
   return { ...rest, subjects, candidates, marks };
@@ -209,7 +227,7 @@ describe('golden results: today’s calculation, unchanged', () => {
     await expect(golden(input)).toMatchFileSnapshot('./__golden__/results-gpa-nctb.txt');
   });
 
-  it('GPA with half-up percentages and GPA, no 4th-subject bonus, no compulsory-fail rule', async () => {
+  it('GPA with half-up percentages, a one-decimal half-up GPA, no 4th-subject bonus, no compulsory-fail rule', async () => {
     const input = makeClass(7, 40, NCTB_SUBJECTS, {
       mode: 'GPA',
       bands: GPA5,
@@ -217,7 +235,7 @@ describe('golden results: today’s calculation, unchanged', () => {
       rules: {
         gpaMax: 5,
         optionalBonusAbove: null,
-        gpaDecimals: 2,
+        gpaDecimals: 1,
         gpaRounding: 'ROUND_HALF_UP',
         compulsoryFailZero: false,
       },
@@ -227,11 +245,11 @@ describe('golden results: today’s calculation, unchanged', () => {
     await expect(golden(input)).toMatchFileSnapshot('./__golden__/results-gpa-variant.txt');
   });
 
-  it('division mode (Befaq): divisions by the total percentage', async () => {
+  it('division mode (Befaq): divisions by the total percentage, rounded up (CEIL)', async () => {
     const input = makeClass(1446, 40, DIVISION_SUBJECTS, {
       mode: 'DIVISION',
       bands: DIVISIONS,
-      roundingMode: 'NONE',
+      roundingMode: 'CEIL',
       rules: {
         gpaMax: 5,
         optionalBonusAbove: null,
