@@ -435,16 +435,20 @@ as before. The plan and its decisions DR-1 to DR-7: [plans/workload-items.md](pl
   open ones oldest first and the closed ones newest first, with Approve, Issue and Refuse.
 - **Table:** `document_requests` ([database.md](database.md)). Every step is audited
   (`document_request`, the details included).
-- **The fee (DR-B, Tier C):** OWNER/ADMIN set a fee per kind under an active "Other" fee head
+- **The fee (DR-B, Tier C):** OWNER/ADMIN set a fee per kind under an active "Other" fee head for
+  every student (never a boarding or meal head, whose dues follow a seat or a plan)
   (`GET`/`PUT /documents/requests/fees`, the card on the requests page; blank is free, DR-4; 409
   `FEES_OFF` without the fees module, 422 `HEAD_NOT_USABLE`). Approving charges it once as a
   one-off due ([fees.md](fees.md#one-off-charges)) in the same transaction, so the guardian pays
   it with the school fees, at the counter or online. Refusing cancels it while unpaid (409
-  `FEE_PAID` once anything is paid). Issuing waits for it (DR-5): 409 `REQUEST_FEE_UNPAID` unless
+  `FEE_PAID` once anything is paid, 409 `PAYMENT_PENDING` while an online or bKash/Nagad payment of
+  it is being checked); a deactivated student's request can still be refused. Issuing waits for it (DR-5): 409 `REQUEST_FEE_UNPAID` unless
   the issuer gives a reason (10–500 characters; the TC's dues reason counts, since the TC already
   checks every due), kept on the request as `fee_override_reason`; the batch issue skips such a
-  student (`REQUEST_FEE_UNPAID`). Issuing a request still REQUESTED charges nothing: approving is
-  the decision that charges. The guardian and the office see the fee, what is owed, or that it was
+  student (`REQUEST_FEE_UNPAID`). The testimonial form asks for the reason when the API refuses
+  (a reissue, or a paper not opened from the request). Without the fees module the fee no longer
+  holds the paper back. Issuing a request still REQUESTED charges nothing: approving is the
+  decision that charges. The due is tied to the request's own student by a composite key. The guardian and the office see the fee, what is owed, or that it was
   cancelled.
 
 ## Admit cards (sprint 1 P9b, Task 13)

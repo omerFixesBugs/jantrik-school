@@ -26,7 +26,8 @@ CREATE UNIQUE INDEX "document_request_fees_tenant_id_kind_key" ON "document_requ
 CREATE UNIQUE INDEX "document_requests_tenant_id_fee_due_id_key" ON "document_requests"("tenant_id", "fee_due_id");
 
 -- AddForeignKey
-ALTER TABLE "document_requests" ADD CONSTRAINT "document_requests_tenant_id_fee_due_id_fkey" FOREIGN KEY ("tenant_id", "fee_due_id") REFERENCES "fee_dues"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE RESTRICT;
+-- The due is the request's own student's (review of #124: the key fee_dues keeps for that).
+ALTER TABLE "document_requests" ADD CONSTRAINT "document_requests_tenant_id_fee_due_id_student_id_fkey" FOREIGN KEY ("tenant_id", "fee_due_id", "student_id") REFERENCES "fee_dues"("tenant_id", "id", "student_id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 -- AddForeignKey
 ALTER TABLE "document_request_fees" ADD CONSTRAINT "document_request_fees_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE RESTRICT;

@@ -53,7 +53,8 @@
       "REQUEST_FEE_UNPAID": "The request fee is not paid yet. Give the reason to issue it anyway.",
       "FEES_OFF": "The fees module is off, so requests are free.",
       "HEAD_NOT_USABLE": "That fee head cannot be used: pick an active \"Other\" head.",
-      "NO_CURRENT_YEAR": "There is no current academic year to charge the fee in."
+      "NO_CURRENT_YEAR": "There is no current academic year to charge the fee in.",
+      "PAYMENT_PENDING": "A payment of this fee is still being checked (online or bKash/Nagad). Wait for it, then refuse."
     }
   }
 }

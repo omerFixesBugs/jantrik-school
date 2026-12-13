@@ -110,6 +110,26 @@ describe('request fees (DR-B)', () => {
     await office('/fees')
       .put({ fees: [{ kind: 'TESTIMONIAL', feeHeadId: crypto.randomUUID(), amountPaisa: 10000 }] })
       .expect(422);
+    // A boarders' OTHER head is not offered nor accepted: its dues follow a seat (review of #124).
+    const hostel = await withTenant(h.prisma, tenantId, (tx) =>
+      tx.feeHead.create({
+        data: {
+          tenantId,
+          nameBn: 'হোস্টেল ফি',
+          nameEn: 'Hostel fee',
+          kind: 'OTHER',
+          frequency: 'MONTHLY',
+          dueDay: 10,
+          audience: 'BOARDERS',
+        },
+      }),
+    );
+    expect(
+      ((await office('/fees').get().expect(200)).body as DocumentRequestFeesView).heads,
+    ).toEqual([{ id: headId, nameBn: 'সনদ ফি', nameEn: 'Certificate fee' }]);
+    await office('/fees')
+      .put({ fees: [{ kind: 'TESTIMONIAL', feeHeadId: hostel.id, amountPaisa: 10000 }] })
+      .expect(422);
     const set = (
       await office('/fees')
         .put({ fees: [{ kind: 'TESTIMONIAL', feeHeadId: headId, amountPaisa: 10000 }] })
@@ -134,6 +154,12 @@ describe('request fees (DR-B)', () => {
       fineType: 'NONE',
       cancelReason: null,
     });
+    await office(`/${r.id}/approve`).post().expect(409);
+    expect(
+      await withTenant(h.prisma, tenantId, (tx) =>
+        tx.feeDue.count({ where: { periodKey: `DOC:${r.id}` } }),
+      ),
+    ).toBe(1);
     // The guardian sees the fee to pay.
     const mine = (
       (await http(h).get(`/me/children/${child}/document-requests`).set(bearer(parent)).expect(200))
@@ -166,6 +192,15 @@ describe('request fees (DR-B)', () => {
     expect(refused.body).toMatchObject({ code: 'REQUEST_FEE_UNPAID', owedPaisa: 10000 });
     await issue({ requestFeeReason: 'কম' }).expect(400);
     await issue({ requestFeeReason: 'অভিভাবক কাল ফি দেবেন বলেছেন' }).expect(201);
+    const theirs = (
+      (await http(h).get(`/me/children/${child}/document-requests`).set(bearer(parent)).expect(200))
+        .body as DocumentRequestsResponse
+    ).requests.find((x) => x.id === r.id)!;
+    expect(theirs).toMatchObject({
+      status: 'ISSUED',
+      feeOverrideReason: null,
+      feeOnApproval: null,
+    });
     const closed = (await office(`/${r.id}`).get().expect(200)).body as DocumentRequestView;
     expect(closed).toMatchObject({
       status: 'ISSUED',
@@ -245,5 +280,16 @@ describe('request fees (DR-B)', () => {
       .body as DocumentRequestView;
     expect(approved).toMatchObject({ status: 'APPROVED', fee: null });
     expect(await dueOf(tc.id)).toBeNull();
+  });
+
+  it("a deactivated student's open requests can still be refused, the fee cancelled", async () => {
+    const { requests } = (await office('').get().expect(200)).body as DocumentRequestsResponse;
+    expect(requests.map((r) => r.status)).toEqual(['APPROVED', 'APPROVED']);
+    await http(h).post(`/students/${child}/deactivate`).set(bearer(owner)).expect(200);
+    for (const r of requests) {
+      await office(`/${r.id}/reject`).post({ reason: 'ভুল ভর্তি' }).expect(200);
+    }
+    const charged = requests.find((r) => r.kind === 'TESTIMONIAL')!;
+    expect(await dueOf(charged.id)).toMatchObject({ status: 'CANCELLED' });
   });
 });

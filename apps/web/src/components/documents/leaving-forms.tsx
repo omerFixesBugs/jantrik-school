@@ -874,7 +874,11 @@ function TestimonialFields({
   const [revokeNote, setRevokeNote] = useState('');
   const [previewing, setPreviewing] = useState(false);
   const [feeReason, setFeeReason] = useState('');
-  const feeReasonOk = requestFeeOwed === 0 || foldText(feeReason).length >= 10;
+  // Counted as the database counts it (code points, review of #124).
+  const feeReasonLong = [...foldText(feeReason)].length >= 10;
+  const feeReasonOk = requestFeeOwed === 0 || feeReasonLong;
+  const [refusedOwed, setRefusedOwed] = useState(0);
+  const feeOwed = requestFeeOwed || refusedOwed;
 
   const gpaH = gpa.trim() ? parseGpa(gpa) : null;
   const yearN = Number(toAsciiDigits(year).trim());
@@ -929,26 +933,49 @@ function TestimonialFields({
         conduct,
         remarks: remarks.trim() || null,
       };
+      const fee = feeOwed > 0 ? { requestFeeReason: foldText(feeReason) } : {};
       return reissueId
         ? client.api<IssuedDocumentPrint>(`/documents/testimonials/${reissueId}/reissue`, {
             method: 'POST',
-            json: { ...json, reason: revokeReason, note: revokeNote.trim() || null },
+            json: { ...json, reason: revokeReason, note: revokeNote.trim() || null, ...fee },
           })
         : client.api<IssuedDocumentPrint>('/documents/testimonials', {
             method: 'POST',
-            json: {
-              studentId,
-              ...json,
-              ...(requestId ? { requestId } : {}),
-              ...(requestFeeOwed > 0 ? { requestFeeReason: foldText(feeReason) } : {}),
-            },
+            json: { studentId, ...json, ...(requestId ? { requestId } : {}), ...fee },
           });
     },
     onSuccess: async (p) => {
       onIssued(p);
       await queryClient.invalidateQueries({ queryKey: registerKey(tenantId) });
     },
+    // Not opened from the request (a reissue, the student's page) but one is open with its fee
+    // unpaid: the API says so, and the reason is asked for here (review of #124).
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === 'REQUEST_FEE_UNPAID') {
+        setRefusedOwed(Number((e.body as { owedPaisa?: number } | undefined)?.owedPaisa ?? 1));
+      }
+    },
   });
+
+  const feeFields = (
+    <>
+      <Alert className="border-warning/40 bg-warning-soft" data-testid="tm-fee-warning">
+        <TriangleAlertIcon aria-hidden />
+        <AlertDescription>
+          {t('testimonial.feeWarning', { amount: formatTaka(feeOwed, locale) })}
+        </AlertDescription>
+      </Alert>
+      <TextField
+        id="tm-fee-reason"
+        label={t('testimonial.feeReason')}
+        value={feeReason}
+        onChange={setFeeReason}
+        maxLength={500}
+        required
+        error={feeReason.trim() && !feeReasonLong ? t('tc.duesReasonShort') : null}
+      />
+    </>
+  );
 
   return (
     <>
@@ -1051,25 +1078,7 @@ function TestimonialFields({
               maxLength={500}
             />
           </div>
-          {requestFeeOwed > 0 && (
-            <>
-              <Alert className="border-warning/40 bg-warning-soft" data-testid="tm-fee-warning">
-                <TriangleAlertIcon aria-hidden />
-                <AlertDescription>
-                  {t('testimonial.feeWarning', { amount: formatTaka(requestFeeOwed, locale) })}
-                </AlertDescription>
-              </Alert>
-              <TextField
-                id="tm-fee-reason"
-                label={t('testimonial.feeReason')}
-                value={feeReason}
-                onChange={setFeeReason}
-                maxLength={500}
-                required
-                error={feeReason.trim() && !feeReasonOk ? t('tc.duesReasonShort') : null}
-              />
-            </>
-          )}
+          {requestFeeOwed > 0 && feeFields}
           <div className="flex justify-end">
             <Button disabled={!ready} onClick={() => setPreviewing(true)} data-testid="tm-next">
               {t('next')}
@@ -1083,6 +1092,7 @@ function TestimonialFields({
               <AlertDescription>{explain(issue.error)}</AlertDescription>
             </Alert>
           )}
+          {refusedOwed > 0 && requestFeeOwed === 0 && feeFields}
           <PaperPrint
             template={printTemplate}
             data={previewData}
@@ -1095,7 +1105,7 @@ function TestimonialFields({
                 </Button>
                 <Button
                   onClick={() => issue.mutate()}
-                  disabled={issue.isPending}
+                  disabled={issue.isPending || (feeOwed > 0 && !feeReasonLong)}
                   data-testid="tm-issue"
                 >
                   {reissueId ? t('testimonial.reissue') : t('testimonial.issue')}

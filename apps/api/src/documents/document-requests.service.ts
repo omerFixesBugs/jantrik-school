@@ -174,12 +174,14 @@ export class DocumentRequestsService {
 
   /**
    * Refused with a reason, before or after approval (never once issued). Its unpaid fee is
-   * cancelled; once anything was paid, 409 FEE_PAID (void the payment first).
+   * cancelled; once anything was paid, 409 FEE_PAID (void the payment first); while a payment of
+   * it is being checked, 409 PAYMENT_PENDING.
    */
   async reject(id: string, reason: string): Promise<DocumentRequestView> {
     const seen = await this.peek(id);
-    await lockStudent(this.db.tx, seen.studentId);
-    if (seen.feeDueId) await this.charges.lock(seen.studentId);
+    // A deactivated student's request can still be refused (it would stay open for ever).
+    await lockStudent(this.db.tx, seen.studentId, { deactivatedOk: true });
+    await this.charges.lock(seen.studentId);
     const row = await this.locked(id);
     if (!isOpen(row.status)) throw notOpen(row.status, OPEN);
     if (row.feeDueId) {
@@ -233,7 +235,8 @@ export class DocumentRequestsService {
     let feeOverrideReason: string | null = null;
     if (row.feeDueId) {
       const owed = (await this.charges.states([row.feeDueId])).get(row.feeDueId)?.owedPaisa ?? 0;
-      if (owed > 0) {
+      // Without the fees module nobody can take the fee, so it no longer holds the paper back.
+      if (owed > 0 && (await this.charges.feesOn())) {
         if (!match.feeReason) {
           throw apiError(409, 'REQUEST_FEE_UNPAID', 'The request fee is unpaid: give a reason', {
             owedPaisa: owed,

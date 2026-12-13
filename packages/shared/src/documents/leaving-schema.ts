@@ -139,6 +139,15 @@ const testimonialFields = {
   remarks: optionalText(500),
 };
 
+/**
+ * Why a testimonial is issued while the family's request fee is unpaid (DR-5, 10–500 characters,
+ * counted as the database counts them); null otherwise. A TC's own dues reason covers its fee.
+ */
+const requestFeeReason = optionalText(TC_DUES_REASON_MAX).refine(
+  (v) => v === null || [...v].length >= 10,
+  { message: 'At least 10 characters' },
+);
+
 /** POST /documents/testimonials */
 export const testimonialIssueSchema = z.strictObject({
   studentId: z.uuid(),
@@ -148,18 +157,16 @@ export const testimonialIssueSchema = z.strictObject({
     .uuid()
     .nullish()
     .transform((v) => v ?? null),
-  /**
-   * Why it is issued while the family's request fee is unpaid (DR-5, 10–500 characters); null
-   * otherwise. A TC's own dues reason covers its request's fee.
-   */
-  requestFeeReason: optionalText(TC_DUES_REASON_MAX).refine((v) => v === null || v.length >= 10, {
-    message: 'At least 10 characters',
-  }),
+  requestFeeReason,
 });
 export type TestimonialIssueInput = z.output<typeof testimonialIssueSchema>;
 
 /** POST /documents/testimonials/:id/reissue */
-export const testimonialReissueSchema = z.strictObject({ ...revocation, ...testimonialFields });
+export const testimonialReissueSchema = z.strictObject({
+  ...revocation,
+  ...testimonialFields,
+  requestFeeReason,
+});
 export type TestimonialReissueInput = z.output<typeof testimonialReissueSchema>;
 
 /** GET /documents/tc/check?studentId */

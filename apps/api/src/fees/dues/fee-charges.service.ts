@@ -5,6 +5,7 @@ import { apiError } from '../../common/api-error.js';
 import { RequestContext } from '../../common/request-context.js';
 import { Db } from '../../tenancy/db.service.js';
 import { lockStudentFees, lockTenantFees } from '../fee-locks.js';
+import { FeeOnlineHooks } from '../fee-online-hooks.js';
 import { FeeDuesService } from './fee-dues.service.js';
 
 /** A one-off charge's state, for the module that asked for it. */
@@ -35,6 +36,7 @@ export class FeeChargesService {
     private readonly context: RequestContext,
     private readonly audit: AuditService,
     private readonly dues: FeeDuesService,
+    private readonly online: FeeOnlineHooks,
   ) {}
 
   /** Whether the institute has the FEES module on (no FEES: nothing is charged). */
@@ -52,10 +54,13 @@ export class FeeChargesService {
     await lockStudentFees(this.db.tx, studentId);
   }
 
-  /** The heads a one-off charge may use: active, kind OTHER. */
+  /**
+   * The heads a one-off charge may use: active, kind OTHER, for every student (never a boarding
+   * or meal head, whose dues follow a seat or a plan: review of #124).
+   */
   async heads(): Promise<{ id: string; nameBn: string; nameEn: string }[]> {
     return this.db.tx.feeHead.findMany({
-      where: { kind: 'OTHER', isActive: true },
+      where: { kind: 'OTHER', isActive: true, audience: 'ALL' },
       orderBy: [{ sortOrder: 'asc' }, { nameBn: 'asc' }],
       select: { id: true, nameBn: true, nameEn: true },
     });
@@ -74,7 +79,7 @@ export class FeeChargesService {
       tx.tenant.findFirstOrThrow({ select: { timezone: true } }),
       tx.academicYear.findFirst({ where: { isCurrent: true }, select: { id: true } }),
       tx.feeHead.findFirst({
-        where: { id: input.feeHeadId, kind: 'OTHER', isActive: true },
+        where: { id: input.feeHeadId, kind: 'OTHER', isActive: true, audience: 'ALL' },
         select: { id: true },
       }),
     ]);
@@ -112,10 +117,27 @@ export class FeeChargesService {
     return due.id;
   }
 
-  /** Cancels an unpaid charge (409 DUE_PAID once anything was paid; a cancelled one: nothing). */
+  /**
+   * Cancels an unpaid charge (409 DUE_PAID once anything was paid; a cancelled one: nothing). 409
+   * PAYMENT_PENDING while an online payment or a bKash/Nagad submission names it (review of #124:
+   * the gateway would settle onto a cancelled due). The caller holds the student's fee locks.
+   */
   async cancel(dueId: string, reason: string): Promise<void> {
-    const due = await this.db.tx.feeDue.findUnique({ where: { id: dueId }, select: { status: true } });
+    const tx = this.db.tx;
+    const due = await tx.feeDue.findUnique({
+      where: { id: dueId },
+      select: { status: true, studentId: true },
+    });
     if (!due || due.status === 'CANCELLED') return;
+    const [online, submitted] = await Promise.all([
+      this.online.pendingDueIds(due.studentId),
+      tx.feeMobileSubmissionDue.count({
+        where: { dueId, submission: { status: 'PENDING' } },
+      }),
+    ]);
+    if (online.has(dueId) || submitted > 0) {
+      throw apiError(409, 'PAYMENT_PENDING', 'A payment of this fee is still being checked');
+    }
     await this.dues.cancelDue(dueId, reason);
   }
 
