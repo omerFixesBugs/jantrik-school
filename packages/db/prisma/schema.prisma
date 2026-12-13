@@ -781,6 +781,10 @@ model User {
   retiredStudentCodes         RetiredStudentCode[]       @relation("RetiredStudentCodeBy")
   assessmentMarksUpdated      AssessmentMark[]           @relation("AssessmentMarkUpdatedBy")
 
+  routineSubstitutionsAbsent   RoutineSubstitution[] @relation("RoutineSubstitutionAbsent")
+  routineSubstitutionsCovering RoutineSubstitution[] @relation("RoutineSubstitutionSubstitute")
+  routineSubstitutionsAssigned RoutineSubstitution[] @relation("RoutineSubstitutionAssignedBy")
+
   @@map("users")
 }
 
@@ -1003,6 +1007,8 @@ model Tenant {
   assessmentSchemeUses        AssessmentSchemeUse[]
   assessmentSchemeOverrides   AssessmentSchemeOverride[]
   assessmentMarks             AssessmentMark[]
+
+  routineSubstitutions RoutineSubstitution[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1367,6 +1373,8 @@ model Section {
   diaryEntries              DiaryEntry[]
   assessments               Assessment[]
   assessmentSchemeOverrides AssessmentSchemeOverride[]
+
+  routineSubstitutions RoutineSubstitution[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -7229,6 +7237,44 @@ model RoutineEntry {
   @@index([tenantId, roomId])
   @@index([tenantId, subjectId])
   @@map("routine_entries")
+}
+
+/// A substitute for one routine cell on one date (workload item 8, SB-1 to SB-4): the cell's
+/// teacher is on approved leave that day and another teacher takes the period. `entry_id` is the
+/// cell as it was when assigned, kept without a foreign key (routine edits delete cells); a cell
+/// gone, given to another teacher or moved in time shows as "routine changed" for the office to
+/// remove. The section and the period's times are kept with it, to read it and to notice a move.
+model RoutineSubstitution {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  date            DateTime @db.Date
+  entryId         String   @map("entry_id") @db.Uuid
+  sectionId       String   @map("section_id") @db.Uuid
+  startTime       DateTime @map("start_time") @db.Time(0)
+  endTime         DateTime @map("end_time") @db.Time(0)
+  /// The cell's teacher when it was assigned (on approved leave that day).
+  absentTeacherId String   @map("absent_teacher_id") @db.Uuid
+  substituteId    String   @map("substitute_id") @db.Uuid
+  note            String?
+  assignedById    String?  @map("assigned_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  section       Section @relation(fields: [tenantId, sectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  absentTeacher User    @relation("RoutineSubstitutionAbsent", fields: [absentTeacherId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  substitute    User    @relation("RoutineSubstitutionSubstitute", fields: [substituteId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignedBy    User?   @relation("RoutineSubstitutionAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// One substitute per cell and date.
+  @@unique([tenantId, date, entryId])
+  /// A substitute is in one place per period: periods never overlap within a version (RT-3).
+  @@unique([tenantId, date, substituteId, startTime])
+  @@index([tenantId, substituteId, date])
+  @@index([tenantId, absentTeacherId, date])
+  @@index([tenantId, sectionId])
+  @@map("routine_substitutions")
 }
 
 // ───────────────────────────── Staff leave (build program item 10a) ─────────────────────────────
