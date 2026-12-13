@@ -89,16 +89,34 @@ export function fromContent(content: AssessmentSchemeContent, locale: string): T
     nameBn: term.nameBn,
     nameEn: term.nameEn,
     weight: n(term.weight),
-    components: term.components.map((c) => ({
-      ...c,
-      fullMarks: n(c.fullMarks),
-      instances: n(c.instances),
-      bestN: n(c.bestN),
-      weight: n(c.weight),
-      points: c.points
-        ? Object.fromEntries(Object.entries(c.points).map(([m, v]) => [m, n(v)]))
-        : null,
-    })),
+    components: term.components.map((c) => {
+      const source = assessmentSource(c.kind);
+      if (!isFeed(source)) {
+        return {
+          ...c,
+          fullMarks: n(c.fullMarks),
+          instances: n(c.instances),
+          bestN: n(c.bestN),
+          weight: n(c.weight),
+          points: null,
+        };
+      }
+      // A feed (FA4): its fixed rules, and its table in the marks' order (the database keeps JSON
+      // keys in its own order); a part saved before FA4 gets the default table, so it can save.
+      const defaults: Readonly<Record<string, number>> = DEFAULT_FEED_POINTS[source];
+      return {
+        ...c,
+        fullMarks: n(c.fullMarks),
+        instances: n(1),
+        aggregation: 'AVERAGE' as const,
+        bestN: '',
+        weight: n(c.weight),
+        absentRule: c.absentRule === 'MAKE_UP' ? ('EXCLUDED' as const) : c.absentRule,
+        points: Object.fromEntries(
+          Object.keys(defaults).map((m) => [m, n(c.points?.[m] ?? defaults[m]!)]),
+        ),
+      };
+    }),
   }));
 }
 

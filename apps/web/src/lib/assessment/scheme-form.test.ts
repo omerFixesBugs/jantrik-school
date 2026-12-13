@@ -51,10 +51,30 @@ describe('the scheme form and a feed’s points table', () => {
     expect(assessmentSchemeContentSchema.safeParse(back).success).toBe(true);
   });
 
-  it('a typed point that is not a whole number is NaN, which the check names', () => {
+  it('a typed point that is not a whole number is refused', () => {
     const form = fromContent(content, 'en');
     form[0]!.components[0]!.points = { GOOD: '3', AVERAGE: 'x', WEAK: '1' };
     const res = assessmentSchemeContentSchema.safeParse(toContent(form));
     expect(res.success).toBe(false);
+  });
+
+  it('a feed part saved before FA4 opens with its fixed rules and the default table', () => {
+    const old = structuredClone(content);
+    const part = old.terms[0]!.components[0]! as Record<string, unknown>;
+    delete part['points'];
+    Object.assign(part, { instances: 5, aggregation: 'SUM', absentRule: 'MAKE_UP' });
+    const back = toContent(fromContent(old, 'en'));
+    expect(back).toEqual(content);
+    expect(assessmentSchemeContentSchema.safeParse(back).success).toBe(true);
+  });
+
+  it('the table in the marks’ order, whatever order the database kept', () => {
+    const stored = structuredClone(content);
+    stored.terms[0]!.components[0]!.points = { WEAK: 1, GOOD: 3, AVERAGE: 2 };
+    expect(Object.keys(fromContent(stored, 'en')[0]!.components[0]!.points!)).toEqual([
+      'GOOD',
+      'AVERAGE',
+      'WEAK',
+    ]);
   });
 });

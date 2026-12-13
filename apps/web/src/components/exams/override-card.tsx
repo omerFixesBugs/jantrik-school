@@ -6,6 +6,7 @@ import {
   formatCount,
   formatDate,
   isPlainText,
+  overrideContent,
   type AssessmentOverrideStatus,
   type AssessmentOverrideView,
   type AssessmentOverridesResponse,
@@ -257,7 +258,8 @@ function OverrideEditor({
   const scheme = view.scheme!;
   const o = view.override;
   const [terms, setTerms] = useState<TermForm[]>(() =>
-    fromContent(o && o.fits ? o.content : scheme.content, locale),
+    // The copy as it is graded: its numbers on the scheme's parts (the points tables included).
+    fromContent(o && o.fits ? overrideContent(scheme.content, o.content) : scheme.content, locale),
   );
   const [note, setNote] = useState(o?.note ?? '');
   const content = toContent(terms);
