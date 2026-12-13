@@ -993,6 +993,7 @@ model Tenant {
   assessmentSchemes           AssessmentScheme[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessments                 Assessment[]
+  assessmentSchemeUses        AssessmentSchemeUse[]
   assessmentMarks             AssessmentMark[]
 
   @@index([instituteTypeId])
@@ -1075,6 +1076,7 @@ model AcademicYear {
   promotionRunsTo             PromotionRun[]               @relation("PromotionRunToYear")
   routineVersions             RoutineVersion[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
+  assessmentSchemeUses        AssessmentSchemeUse[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1202,6 +1204,7 @@ model ClassLevel {
   /// Build program item 7: the board marhalas whose students usually come from this class.
   boardMarhalas               ExamBoardMarhala[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
+  assessmentSchemeUses        AssessmentSchemeUse[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1978,6 +1981,9 @@ model ExamClass {
   gradingSnapshot   Json?     @map("grading_snapshot")
   /// Highest and average marks per subject at publish.
   subjectStats      Json?     @map("subject_stats")
+  /// Flexible assessment FA3: the term of the class's assessment schemes this exam closes (null:
+  /// the subjects are graded as before, whatever schemes exist).
+  assessmentTermKey String?   @map("assessment_term_key")
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1989,6 +1995,7 @@ model ExamClass {
   subjects   ExamSubject[]
   candidates ExamCandidate[]
   results    ExamResult[]
+  schemeUses AssessmentSchemeUse[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, examId, classLevelId])
@@ -7360,6 +7367,7 @@ model AssessmentScheme {
   tenant      Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   assignments AssessmentSchemeAssignment[]
   assessments Assessment[]
+  uses        AssessmentSchemeUse[]
 
   @@unique([tenantId, id])
   @@index([tenantId, retiredAt])
@@ -7458,4 +7466,33 @@ model AssessmentMark {
   @@unique([tenantId, assessmentId, studentId])
   @@index([tenantId, studentId])
   @@map("assessment_marks")
+}
+
+/// FA3: a scheme used by a published result (the class's exam closing `term_keys`' last term). Its
+/// columns of those terms, for `subject_ids`, in that class and year are locked, and the scheme is
+/// never deleted (RESTRICT) while a row is here. Replaced on each publish, removed on unpublish;
+/// never updated (no UPDATE grant), so it has no `updated_at`.
+model AssessmentSchemeUse {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  schemeId       String   @map("scheme_id") @db.Uuid
+  examClassId    String   @map("exam_class_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  classLevelId   String   @map("class_level_id") @db.Uuid
+  /// The terms counted by that result.
+  termKeys       String[] @map("term_keys")
+  subjectIds     String[] @map("subject_ids") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  scheme       AssessmentScheme @relation(fields: [tenantId, schemeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  examClass    ExamClass        @relation(fields: [tenantId, examClassId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+  academicYear AcademicYear     @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+  classLevel   ClassLevel       @relation(fields: [tenantId, classLevelId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, schemeId, examClassId])
+  @@index([tenantId, examClassId])
+  @@index([tenantId, academicYearId, classLevelId])
+  @@map("assessment_scheme_uses")
 }

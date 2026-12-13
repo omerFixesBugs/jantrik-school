@@ -125,6 +125,11 @@ export interface ClassResultsInput {
   candidates: ClassCandidateInput[];
   /** `${examSubjectId}:${studentId}` → marks by component key. */
   marks: Map<string, Record<string, MarkEntry>>;
+  /**
+   * FA3: `${examSubjectId}:${studentId}` → the subject's final mark by its assessment scheme
+   * (hundredths), graded instead of the parts' sum. Absent or empty: today's results exactly.
+   */
+  schemeFinals?: ReadonlyMap<string, number>;
 }
 
 export interface StudentSubjectOutcome {
@@ -168,7 +173,8 @@ export function computeClassResults(input: ClassResultsInput): ClassResults {
     const taken = applicableSubjects(refs, { studyGroupId: c.studyGroupId }, c.choices);
     const subjects = taken.map(({ subjectId, optional }) => {
       const s = bySubjectId.get(subjectId)!;
-      const marks = input.marks.get(`${s.examSubjectId}:${c.studentId}`) ?? {};
+      const key = `${s.examSubjectId}:${c.studentId}`;
+      const marks = input.marks.get(key) ?? {};
       return {
         examSubjectId: s.examSubjectId,
         subjectId,
@@ -181,6 +187,7 @@ export function computeClassResults(input: ClassResultsInput): ClassResults {
           marks,
           bands,
           roundingMode: input.roundingMode,
+          schemeFinalH: input.schemeFinals?.get(key) ?? null,
         }),
         marks,
       };

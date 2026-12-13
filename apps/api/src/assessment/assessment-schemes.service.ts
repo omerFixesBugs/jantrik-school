@@ -201,7 +201,9 @@ export class AssessmentSchemesService {
         where: { schemeId: id },
         select: { id: true },
       })) ||
-      (await tx.assessment.findFirst({ where: { schemeId: id }, select: { id: true } }))
+      (await tx.assessment.findFirst({ where: { schemeId: id }, select: { id: true } })) ||
+      // A published result graded by it (FA3): its content stays in the snapshot regardless.
+      (await tx.assessmentSchemeUse.findFirst({ where: { schemeId: id }, select: { id: true } }))
     ) {
       throw apiError(
         409,

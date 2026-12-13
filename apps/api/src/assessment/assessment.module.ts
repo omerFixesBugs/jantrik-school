@@ -32,6 +32,7 @@ import {
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { AssessmentEntryService } from './assessment-entry.service.js';
+import { AssessmentResultsService } from './assessment-results.service.js';
 import { AssessmentSchemesService } from './assessment-schemes.service.js';
 
 export class CreateAssessmentSchemeDto extends zodDto(createAssessmentSchemeSchema) {}
@@ -138,7 +139,8 @@ export class AssessmentEntryController {
 
 @Module({
   controllers: [AssessmentSchemesController, AssessmentEntryController],
-  providers: [AssessmentSchemesService, AssessmentEntryService],
-  exports: [AssessmentSchemesService],
+  providers: [AssessmentSchemesService, AssessmentEntryService, AssessmentResultsService],
+  // AssessmentResultsService: the exams module grades and publishes with schemes through it.
+  exports: [AssessmentSchemesService, AssessmentResultsService],
 })
 export class AssessmentModule {}
