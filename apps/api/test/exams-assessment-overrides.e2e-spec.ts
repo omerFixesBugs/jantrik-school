@@ -9,6 +9,7 @@ import {
   type AssessmentSectionSchemeView,
   type ExamDetail,
   type PublishCheck,
+  type SchemePreview,
   type Tabulation,
 } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -38,6 +39,8 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
   const check = async () =>
     (await http(h).get(`/exams/${half.id}/classes/${ec()}/publish-check`).set(admin()).expect(200))
       .body as PublishCheck;
+  const preview = (body: object, as = admin()) =>
+    http(h).post(`/exams/${half.id}/classes/${ec()}/scheme-preview`).set(as).send(body);
   const publish = (baseVersion: number) =>
     http(h).post(`/exams/${half.id}/classes/${ec()}/publish`).set(admin()).send({ baseVersion });
   const banglaMarks = async () => {
@@ -278,6 +281,64 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
         .expect(200)
     ).body as AssessmentOverrideView;
     expect(same.version).toBe(3);
+
+    // FA3b-2, the preview: before = the live result now, after = what publishing would store.
+    const stored = () =>
+      withTenant(h.prisma, s.tenantId, async (tx) => ({
+        override: await tx.assessmentSchemeOverride.findUniqueOrThrow({
+          where: { id: override.id },
+          select: { status: true, version: true, decidedAt: true },
+        }),
+        scheme: await tx.assessmentScheme.findUniqueOrThrow({
+          where: { id: scheme.id },
+          select: { version: true, spec: true },
+        }),
+        results: await tx.examResult.count({ where: { examClassId: ec() } }),
+        uses: await tx.assessmentSchemeUse.count({ where: { examClassId: ec() } }),
+        audits: await tx.auditLog.count(),
+      }));
+    const was = await stored();
+    const live = await banglaMarks();
+    const bangla = s.subjects.six['BAN'];
+    await preview({ overrideId: override.id }, teacherB()).expect(403);
+    await preview({ overrideId: override.id, schemeId: scheme.id }).expect(400);
+    await preview({ schemeId: randomUUID(), content: scheme.content }).expect(404);
+    await preview({ schemeId: override.schemeId, content: scheme.content }).expect(404);
+    const approving = (await preview({ overrideId: override.id }).expect(200))
+      .body as SchemePreview;
+    // 6 খ only, 71 → 72 (as published once approved, below); 6 ক's three stay as they are.
+    expect(approving.unchanged).toBe(3);
+    expect(approving.blockers).toEqual([]);
+    expect(approving.students.map((st) => st.studentId)).toEqual([s.students.sixB[0]!.id]);
+    const [b6] = approving.students;
+    expect(b6!.subjects).toEqual([
+      {
+        subjectId: bangla,
+        before: expect.objectContaining({ obtainedH: live[b6!.studentId], passed: true }),
+        after: expect.objectContaining({ obtainedH: 7200, passed: true }),
+      },
+    ]);
+    expect(b6!.after.obtainedH - b6!.before.obtainedH).toBe(100);
+    // The office's scheme with class tests 30 + the exam 70 in the half-yearly term: every
+    // section graded by it changes (6 খ's proposal still waits, so the scheme grades it too).
+    const edited = structuredClone(scheme.content);
+    edited.terms[0]!.components[0]!.weight = 30;
+    edited.terms[0]!.components[1]!.weight = 70;
+    const editing = (await preview({ schemeId: scheme.id, content: edited }).expect(200))
+      .body as SchemePreview;
+    expect(editing.unchanged).toBe(0);
+    const after = Object.fromEntries(
+      editing.students.map((st) => [st.studentId, st.subjects[0]!.after.obtainedH]),
+    );
+    for (const st of s.students.six) expect(after[st.id]).toBe(6400); // 15 + 49
+    expect(after[s.students.sixB[0]!.id]).toBe(7150); // 22.5 + 49
+    expect(editing.blockers).toEqual([
+      { code: 'OVERRIDE_PROPOSED', subjectId: bangla, sectionId: s.sections.sixB, count: 1 },
+    ]);
+    // Nothing written, nothing audited; the live result is as it was.
+    expect(await stored()).toEqual(was);
+    expect(await banglaMarks()).toEqual(live);
+
     expect((await decide({ version: 9, approve: true }).expect(409)).body.code).toBe('STALE');
     // A blank note is no note (review round 2: it was a 500).
     override = (await decide({ version: 3, approve: true, note: '   ' }).expect(200))
@@ -312,7 +373,13 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
 
   it('an approved override grades its section alone, and locks like the scheme', async () => {
     expect((await check()).blockers.scheme).toEqual([]);
+    // Approved: nothing waits to be previewed.
+    expect((await preview({ overrideId: override.id }).expect(409)).body.code).toBe('NOT_PROPOSED');
     await publish(0).expect(200);
+    // Published results never change: no preview.
+    expect(
+      (await preview({ schemeId: scheme.id, content: scheme.content }).expect(409)).body.code,
+    ).toBe('PUBLISHED');
     const [a, b, c] = s.students.six;
     expect(await banglaMarks()).toEqual({
       [a!.id]: 6600,

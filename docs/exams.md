@@ -450,6 +450,23 @@ exactly today's.
 - **Locks:** every override change holds the class level FOR NO KEY UPDATE (as an assignment
   change), then the override FOR UPDATE.
 
+### The recalculation preview (FA3b-2, [detail plan](plans/fa3b-overrides-preview.md))
+
+- **Route:** `POST /exams/:id/classes/:examClassId/scheme-preview` (OWNER/ADMIN, as the publish
+  check), `{ overrideId }` (an override of this class and year waiting for approval: 409
+  `NOT_PROPOSED`, 422 `OTHER_CLASS`) or `{ schemeId, content }` (one of the office's schemes, never
+  an override's copy, with these terms and numbers: 404 otherwise). Only an exam class with a
+  term (422 `NO_TERM`) and not published (409 `PUBLISHED`: published results never change).
+- **What it answers** (`SchemePreview`): the students whose result changes, each with the whole
+  result and every subject that changes, before → after (marks in hundredths, full marks, pass,
+  letter, GPA); how many stay the same; and the section overrides still blocking a publish after
+  the change (`OVERRIDE_PROPOSED`, `OVERRIDE_OUT_OF_DATE`, e.g. an edit that leaves one out of
+  date).
+- **How:** the publish check's computation twice, as it is and with the change
+  (`SchemeComputeInput.whatIf`: the override counted as approved, or the scheme's content
+  replaced wherever the class uses it). Nothing is written, locked or audited; without `whatIf`
+  the computation is unchanged.
+
 ### How the marks were made (FA3c)
 
 - **The report card** shows each subject graded by a scheme: its terms with their share of the

@@ -209,3 +209,22 @@ export type DecideAssessmentOverrideInput = z.input<typeof decideAssessmentOverr
 export const withdrawAssessmentOverrideSchema = z.object({
   version: z.coerce.number().int().min(1),
 });
+
+// ── The recalculation preview (FA3b-2) ──
+
+/**
+ * POST /exams/:id/classes/:examClassId/scheme-preview: a class's results if an override were
+ * approved (`overrideId`), or a scheme had these numbers (`schemeId` and `content`).
+ */
+export const schemePreviewSchema = z
+  .object({
+    overrideId: z.uuid().optional(),
+    schemeId: z.uuid().optional(),
+    content: assessmentSchemeContentSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (v) => (v.overrideId ? !v.schemeId && !v.content : !!v.schemeId && !!v.content),
+    'Either overrideId, or schemeId with content',
+  );
+export type SchemePreviewInput = z.input<typeof schemePreviewSchema>;

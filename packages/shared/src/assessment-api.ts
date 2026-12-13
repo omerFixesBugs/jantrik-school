@@ -286,3 +286,49 @@ export interface AssessmentSectionSchemeView {
   scheme: NamedSchemeRef | null;
   override: AssessmentOverrideView | null;
 }
+
+// ── The recalculation preview (FA3b-2) ──
+
+/** A result in the preview: the student's whole result, or one subject's. */
+export interface SchemePreviewResult {
+  /** Hundredths. */
+  obtainedH: number;
+  fullMarks: number;
+  passed: boolean;
+  /** Null in MARKS mode or while incomplete. */
+  letter: string | null;
+  /** The student's GPA (hundredths); null for a subject, and outside GPA mode. */
+  gpaH: number | null;
+}
+
+/** A student whose result changes: before → after, and the subjects that change. */
+export interface SchemePreviewStudent {
+  studentId: string;
+  studentCode: string;
+  nameBn: string | null;
+  nameEn: string | null;
+  sectionId: string;
+  roll: number | null;
+  before: SchemePreviewResult;
+  after: SchemePreviewResult;
+  subjects: { subjectId: string; before: SchemePreviewResult; after: SchemePreviewResult }[];
+}
+
+/**
+ * What a change would do to one exam class's results, not yet published: nothing is stored or
+ * locked. `before` is the publish check's live result; `after`, what publishing would store once
+ * the change is applied.
+ */
+export interface SchemePreview {
+  examClassId: string;
+  students: SchemePreviewStudent[];
+  /** Students whose result stays the same. */
+  unchanged: number;
+  /** Section overrides the change leaves blocking a publish (e.g. now out of date). */
+  blockers: {
+    code: 'OVERRIDE_PROPOSED' | 'OVERRIDE_OUT_OF_DATE';
+    subjectId: string;
+    sectionId: string;
+    count: number;
+  }[];
+}

@@ -19,6 +19,7 @@ import {
   admitCardsQuerySchema,
   addRemarkSnippetSchema,
   allocateSeatsSchema,
+  schemePreviewSchema,
   correctMarksSchema,
   sendResultSmsSchema,
   type ChildResultItem,
@@ -64,6 +65,7 @@ import {
   type ExamListItem,
   type ExamSubjectView,
   type RemarkBank,
+  type SchemePreview,
   type SeatPlan,
   examRoomSchema,
   examSetupSubjectsQuerySchema,
@@ -120,6 +122,7 @@ class AllocateSeatsDto extends zodDto(allocateSeatsSchema) {}
 class AddRemarkSnippetDto extends zodDto(addRemarkSnippetSchema) {}
 class UpdateRemarkSnippetDto extends zodDto(updateRemarkSnippetSchema) {}
 class OrderRemarkSnippetsDto extends zodDto(orderRemarkSnippetsSchema) {}
+class SchemePreviewDto extends zodDto(schemePreviewSchema) {}
 class AdmitCardsQueryDto extends zodDto(admitCardsQuerySchema) {}
 class ExamCandidatesQueryDto extends zodDto(examCandidatesQuerySchema) {}
 class MarkSheetQueryDto extends zodDto(markSheetQuerySchema) {}
@@ -414,6 +417,17 @@ export class ExamPublishController {
   @Get(':id/classes/:examClassId/publish-check')
   publishCheck(@Id() id: string, @Id('examClassId') examClassId: string): Promise<PublishCheck> {
     return this.results.publishCheck(id, examClassId);
+  }
+
+  /** FA3b-2: the class's results if an override were approved or a scheme had new numbers. */
+  @Post(':id/classes/:examClassId/scheme-preview')
+  @HttpCode(200)
+  schemePreview(
+    @Id() id: string,
+    @Id('examClassId') examClassId: string,
+    @Body() dto: SchemePreviewDto,
+  ): Promise<SchemePreview> {
+    return this.results.schemePreview(id, examClassId, dto);
   }
 
   @Post(':id/classes/:examClassId/publish')
