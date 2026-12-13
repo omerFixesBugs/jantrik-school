@@ -3,7 +3,10 @@
 import {
   formatCount,
   formatTaka,
+  type AssessmentSchemesResponse,
   type ExamDetail,
+  type PublishSchemeBlocker,
+  type PublishSchemeWarning,
   type PublishCheck,
   type ResultSmsPreview,
   type ResultSmsRun,
@@ -73,7 +76,21 @@ function ClassResults({
     !!c &&
     (c.blockers.unlockedSheets.length > 0 ||
       c.blockers.incompleteStudents > 0 ||
-      c.blockers.subjectsWithoutMarks.length > 0);
+      c.blockers.subjectsWithoutMarks.length > 0 ||
+      c.blockers.scheme.length > 0);
+  // A term's name, from the schemes (only when a blocker names a term).
+  const schemes = useExamQuery<AssessmentSchemesResponse>(
+    [...(c?.blockers.scheme ?? []), ...(c?.warnings.scheme ?? [])].some((b) => b.termKey !== null)
+      ? '/assessment/schemes'
+      : null,
+  );
+  const termName = (key: string) => {
+    for (const scheme of schemes.data?.schemes ?? []) {
+      const term = scheme.content.terms.find((x) => x.key === key);
+      if (term) return name(term);
+    }
+    return key;
+  };
   return (
     <SectionCard
       id={`results-${code}`}
@@ -129,10 +146,28 @@ function ClassResults({
               </AlertDescription>
             </Alert>
           )}
+          {c.blockers.scheme.length > 0 && (
+            <Alert data-testid={`scheme-blockers-${code}`}>
+              <CircleAlertIcon aria-hidden />
+              <AlertDescription>
+                <p>{t('schemeBlockers')}</p>
+                <SchemeIssues issues={c.blockers.scheme} termName={termName} />
+              </AlertDescription>
+            </Alert>
+          )}
           {c.blockers.incompleteStudents > 0 && (
             <p className="text-warning text-sm">
               {t('incomplete', { count: formatCount(c.blockers.incompleteStudents, locale) })}
             </p>
+          )}
+          {c.warnings.scheme.length > 0 && (
+            <Alert data-testid={`scheme-warnings-${code}`}>
+              <TriangleAlertIcon aria-hidden />
+              <AlertDescription>
+                <p>{t('schemeWarnings')}</p>
+                <SchemeIssues issues={c.warnings.scheme} termName={termName} />
+              </AlertDescription>
+            </Alert>
           )}
           {(c.warnings.rosterChanges > 0 || c.warnings.missingChoices > 0) && (
             <Alert>
@@ -391,5 +426,37 @@ function SmsDialog({
         </dl>
       )}
     </ExamDialog>
+  );
+}
+
+/** A scheme's blockers or warnings, a line each (the first 12, then how many more). */
+function SchemeIssues({
+  issues,
+  termName,
+}: {
+  issues: (PublishSchemeBlocker | PublishSchemeWarning)[];
+  termName: (key: string) => string;
+}) {
+  const t = useTranslations('exams.results');
+  const locale = useLocale() as Locale;
+  const name = useName();
+  const shown = issues.slice(0, 12);
+  return (
+    <ul className="mt-1 list-disc ps-5 text-sm">
+      {shown.map((b) => (
+        <li key={`${b.code}:${b.subject?.id ?? ''}:${b.section?.id ?? ''}:${b.termKey ?? ''}`}>
+          {t(`scheme.${b.code}`, {
+            subject: b.subject ? name(b.subject) : '',
+            section: b.section?.name ?? '',
+            term: b.termKey ? termName(b.termKey) : '',
+            count: formatCount(b.count, locale),
+            n: b.count,
+          })}
+        </li>
+      ))}
+      {issues.length > shown.length && (
+        <li>{t('schemeMore', { count: formatCount(issues.length - shown.length, locale) })}</li>
+      )}
+    </ul>
   );
 }

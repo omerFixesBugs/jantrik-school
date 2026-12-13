@@ -31,6 +31,7 @@ import {
   saveRemarksSchema,
   tabulationQuerySchema,
   unpublishResultsSchema,
+  setAssessmentTermSchema,
   type PublishCheck,
   type RemarksView,
   type ReportCards,
@@ -75,6 +76,7 @@ import {
   type SubjectChoicesView,
   type SubjectMarksView,
 } from '@jantrik/shared';
+import { AssessmentModule } from '../assessment/assessment.module.js';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { DocumentDataModule } from '../documents/document-data.module.js';
@@ -119,6 +121,7 @@ class UnlockMarkSheetDto extends zodDto(unlockMarkSheetSchema) {}
 class CorrectMarksDto extends zodDto(correctMarksSchema) {}
 class PublishResultsDto extends zodDto(publishResultsSchema) {}
 class UnpublishResultsDto extends zodDto(unpublishResultsSchema) {}
+class SetAssessmentTermDto extends zodDto(setAssessmentTermSchema) {}
 class TabulationQueryDto extends zodDto(tabulationQuerySchema) {}
 class ReportCardsQueryDto extends zodDto(reportCardsQuerySchema) {}
 class RemarksQueryDto extends zodDto(remarksQuerySchema) {}
@@ -471,6 +474,15 @@ export class ExamsAdminController {
     return this.exams.setClassSubjects(id, examClassId, dto.subjectIds);
   }
 
+  @Put(':id/classes/:examClassId/assessment-term')
+  setAssessmentTerm(
+    @Id() id: string,
+    @Id('examClassId') examClassId: string,
+    @Body() dto: SetAssessmentTermDto,
+  ): Promise<ExamDetail> {
+    return this.exams.setAssessmentTerm(id, examClassId, dto.termKey);
+  }
+
   @Put(':id/subjects/:examSubjectId')
   setSubject(
     @Id() id: string,
@@ -563,6 +575,8 @@ export class ChildResultsController {
     StudentsModule,
     SubjectChoicesModule,
     DocumentDataModule,
+    // FA3: subjects graded by an assessment scheme (AssessmentResultsService).
+    AssessmentModule,
   ],
   // Static routes (exams/setup/…, rooms, grading, staff, my-sheets, sheets) are declared before
   // exams/:id so they are never taken for an exam id.

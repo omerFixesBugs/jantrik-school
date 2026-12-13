@@ -667,3 +667,40 @@ describe('a subject without marks parts is never graded', () => {
     }
   });
 });
+
+describe('FA3: a scheme final mark', () => {
+  const graded = (marks: Record<string, MarkEntry>, schemeFinalH: number | null) =>
+    subjectResult({
+      passRule: 'PER_COMPONENT',
+      components: SCIENCE,
+      passGroups: [],
+      marks,
+      bands: GPA5,
+      roundingMode: 'NONE',
+      schemeFinalH,
+    });
+  const parts = { CQ: m(40), MCQ: m(20), PRACTICAL: m(20) };
+
+  it("is graded instead of the parts sum; without one the result is today's", () => {
+    const today = graded(parts, null);
+    expect(today).toEqual(perComponent(SCIENCE, parts));
+    const withScheme = graded(parts, h(81));
+    expect(withScheme).toMatchObject({ status: 'COMPLETE', obtainedH: h(81), passed: true });
+    expect(withScheme.letter).toBe('A+');
+  });
+
+  it("the parts' own pass rules and an absence still fail the subject (FA-6)", () => {
+    const failedPart = graded({ CQ: m(10), MCQ: m(25), PRACTICAL: m(25) }, h(90));
+    expect(failedPart).toMatchObject({ passed: false, failedComponents: ['CQ'], letter: 'F' });
+    const absent = graded({ CQ: AB, MCQ: m(25), PRACTICAL: m(25) }, h(90));
+    expect(absent.passed).toBe(false);
+    // A blank part: incomplete, never graded.
+    expect(graded({ CQ: m(40), MCQ: m(20) }, h(90)).status).toBe('INCOMPLETE');
+  });
+
+  it('a final mark below the pass band fails; one outside the full marks is refused', () => {
+    expect(graded(parts, h(32))).toMatchObject({ passed: false, letter: 'F' });
+    expect(() => graded(parts, h(101))).toThrow(RangeError);
+    expect(() => graded(parts, 12.5)).toThrow(RangeError);
+  });
+});

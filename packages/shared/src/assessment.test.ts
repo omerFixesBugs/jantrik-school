@@ -222,6 +222,36 @@ describe('schemeSubjectResult', () => {
     expect(r75.obtainedH).toBe(4950);
   });
 
+  it('the terms so far (FA3): the first of 40 + 60 alone is that term at 100', () => {
+    const half = scheme([
+      { key: 'hy', weight: 40, components: [component({ key: 'ct1' }), exam('hy-exam', 80)] },
+    ]);
+    const alone = scheme([
+      { key: 'hy', weight: 100, components: [component({ key: 'ct1' }), exam('hy-exam', 80)] },
+    ]);
+    const scores = { ct1: [at(17)], 'hy-exam': [at(63.5, 100)] };
+    expect(schemeSubjectResult(half, 100, scores)).toEqual(schemeSubjectResult(alone, 100, scores));
+  });
+
+  it('terms so far of 30 + 40: the shares still add up, and no line passes its share', () => {
+    const two = scheme([
+      { key: 't1', weight: 30, components: [component({ key: 'ct1' }), exam('e1', 80)] },
+      { key: 't2', weight: 40, components: [component({ key: 'ct2' }), exam('e2', 80)] },
+    ]);
+    const full = schemeSubjectResult(two, 100, {
+      ct1: [at(20)],
+      e1: [at(100, 100)],
+      ct2: [at(20)],
+      e2: [at(100, 100)],
+    });
+    expect(full.obtainedH).toBe(10000);
+    expect(full.terms.reduce((n, t) => n + t.shareH, 0)).toBe(10000);
+    for (const t of full.terms) {
+      expect(t.contributionH).toBe(t.shareH);
+      expect(t.components.reduce((n, c) => n + c.shareH, 0)).toBe(t.shareH);
+    }
+  });
+
   it('half-yearly 40 + annual 60: each line cut once, the terms and the final exact sums', () => {
     const terms = scheme([
       { key: 'hy', weight: 40, components: [component({ key: 'ct1' }), exam('hy-exam', 80)] },

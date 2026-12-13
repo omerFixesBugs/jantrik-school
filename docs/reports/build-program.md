@@ -452,6 +452,10 @@ for the owner), then the workload items.
 - **Flexible assessment FA2b, class tests on a phone:** Exams › Class tests (the teacher's
   subjects, a subject's columns and marks table, a column's marks a student a line), with drafts on
   the phone, autosave, retries and conflict handling like mark sheets; `GET /assessment/mine`.
+- **Flexible assessment FA3a, publishing with a scheme:** an exam is a scheme's term; its
+  subjects with a scheme are graded by the final mark (the terms so far, an earlier term's exam as
+  published), with new publish blockers, the breakdown in the snapshot, the counted columns locked
+  and a test that published results never change ([exams.md](../exams.md)).
 - **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
   and class, imported codes kept and moving the counter, a changed code retired for good with a
   reason ([admission.md](../admission.md)).

@@ -384,6 +384,47 @@ exactly today's.
   shown as left: a mark kept from before can only be cleared, or put back as saved after a
   change ("restore").
 
+### Publishing with a scheme (FA3a, [detail plan](plans/fa3-publish-with-scheme.md))
+
+- **The term:** the office sets which term of the class's schemes an exam is (exam setup, under
+  the class; `PUT /exams/:id/classes/:examClassId/assessment-term` stores it in
+  `exam_classes.assessment_term_key`). One exam per term in a year and class (409 `TERM_TAKEN`);
+  not changed while published (409 `PUBLISHED`). No term: the class is graded exactly as before
+  (the golden files and every earlier result are untouched).
+- **The final mark:** each subject with a scheme that year (its own, else the class's) is graded
+  by `schemeSubjectResult` over the scheme's terms up to and including the exam's, their weights
+  scaled to their sum: the half-yearly's result is its term alone; the annual's counts both.
+  Parts entered by hand count their columns (the student's section's, plus any other they have a
+  mark in, a make-up still due there left out); this exam's own part is its subject total (the parts' sum, as today); an earlier
+  term's exam part is that exam's **published** total (`scheme.exam` in its snapshot, else its
+  obtained marks: never its own scheme mark). The final mark is graded as today; the exam's parts
+  still fail the subject by their own pass rule (FA-6). Other subjects: as before.
+- **The calculation lives in the assessment module** (`AssessmentResultsService`: compute, record
+  and release the uses, the column check); the exams module passes its subjects, students and
+  totals and reads an earlier exam from its own tables. Two passes of `computeClassResults`:
+  the first gives the exam totals, the second grades with the scheme's finals.
+- **Blockers** (`PublishCheck.blockers.scheme`, each with its count): `NO_ASSESSMENTS` (a part
+  entered by hand with no column in a section that sits the subject: this term's, and an earlier
+  term's without an exam; one with an exam was checked at that exam's publish), `MAKE_UP_PENDING`, `TERM_NOT_PUBLISHED` (an earlier term's
+  exam), `FEED_NOT_READY` (the lesson evaluation and the Hifz register, until FA4).
+- **Warnings** (`PublishCheck.warnings.scheme`, shown, never blocking): `NOTHING_COUNTED`
+  (students with a part where nothing counted, which adds 0: absent from every class test left
+  out, or missing from an earlier exam), `NOT_ENTERED` (cells left blank, never counted),
+  `TERM_NOT_IN_SCHEME` (that subject is graded from this exam alone, as before),
+  `EXAM_NOT_COUNTED` (the term has no exam part: this exam's marks only pass or fail the subject).
+  The preview grades with what is there.
+- **The snapshot:** each subject graded by a scheme carries `scheme` (scheme id and version, this
+  exam's own total, the earlier exams counted with their published versions, the terms and parts with their aggregates, lines and shares); the class's
+  `grading_snapshot.assessment` keeps the schemes as they were. Reports, cards, SMS and guardians
+  read the snapshot only, so a published result never changes (`exams-assessment.e2e-spec.ts`
+  changes every input behind the API and compares the stored rows).
+- **Locks:** publishing records `assessment_scheme_uses` (scheme, exam class, the terms and
+  subjects counted; the scheme `RESTRICT`), and a column those count takes no marks, edits,
+  removal or new sibling (409 `PUBLISHED`) until the class is unpublished; the scheme cannot be
+  deleted (409 `IN_USE`). Lock order at publish: exam FOR SHARE → exam class FOR UPDATE → the
+  class level FOR NO KEY UPDATE (a new column holds it FOR SHARE, an assignment change FOR NO KEY
+  UPDATE) → the class's assessment columns FOR SHARE (a column's save holds it FOR UPDATE).
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,

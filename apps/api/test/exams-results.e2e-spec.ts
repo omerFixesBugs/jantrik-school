@@ -147,6 +147,8 @@ describe('results: publish, tabulation, report cards, remarks', () => {
       unlockedSheets: [],
       incompleteStudents: 0,
       subjectsWithoutMarks: [],
+      // No assessment term: nothing from a scheme (FA3).
+      scheme: [],
     });
     const published = (await publish(0).expect(200)).body as PublishCheck;
     expect(published).toMatchObject({ isPublished: true, publishedVersion: 1, stale: false });
