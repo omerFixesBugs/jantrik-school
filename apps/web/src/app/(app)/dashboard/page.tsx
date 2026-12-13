@@ -101,6 +101,10 @@ export default function DashboardPage() {
 const RoutineTodayCard = dynamic(() =>
   import('@/components/routine/today-card').then((m) => m.RoutineTodayCard),
 );
+// A teacher's exam duties (workload item 9): staff with the exams module only.
+const ExamDutyCard = dynamic(() =>
+  import('@/components/exams/duty-card').then((m) => m.ExamDutyCard),
+);
 // Staff leave's card (build program item 10a): staff only, so guardians' dashboard carries none of it.
 const LeaveCard = dynamic(() =>
   import('@/components/staff-leave/leave-card').then((m) => m.LeaveCard),
@@ -441,6 +445,9 @@ function StaffDashboard({ context }: { context: MeContext }) {
           {canSeeFees && <FeesTile className="col-span-2" />}
         </ul>
         {context.roles.includes('TEACHER') && <RoutineTodayCard />}
+        {context.modules.includes('EXAMS') && (context.roles.includes('TEACHER') || isAdmin) && (
+          <ExamDutyCard />
+        )}
         {isAdmin && <GettingStarted context={context} />}
         <ExamsCard context={context} />
       </>
