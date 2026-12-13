@@ -5,6 +5,7 @@ import {
   presetContent,
   type AssessmentGridView,
   type AssessmentInstanceView,
+  type AssessmentMineItem,
   type AssessmentSchemeView,
   type SaveAssessmentMarksResult,
 } from '@jantrik/shared';
@@ -133,6 +134,22 @@ describe('assessment entry (FA2)', () => {
     ).expect(409);
     expect(none.body.code).toBe('NO_SCHEME');
     expect((await audits(made.id)).map((a) => a.action)).toEqual(['CREATE']);
+  });
+
+  it("'mine': a teacher's own subjects under a scheme, the office every one; nobody else", async () => {
+    const mine = (token: string) => http(h).get('/assessment/mine').set(bearer(token));
+    const teacher = (await mine(s.tokens.teacher).expect(200)).body as AssessmentMineItem[];
+    expect(teacher.map((x) => [x.section.id, x.subject.id])).toEqual([[s.sections.six, bangla]]);
+    expect(teacher[0]!.columns).toBeGreaterThan(0);
+    // Teaching nothing here: nothing to enter.
+    expect((await mine(s.tokens.otherTeacher).expect(200)).body).toEqual([]);
+    const office = (await mine(s.tokens.admin).expect(200)).body as AssessmentMineItem[];
+    const pairs = office.map((x) => `${x.section.id}:${x.subject.id}`);
+    expect(pairs).toContain(`${s.sections.six}:${bangla}`);
+    expect(pairs).toContain(`${s.sections.sixB}:${math}`);
+    // Class 9 has no scheme: its subjects are not listed.
+    expect(office.some((x) => x.section.classLevel.id !== s.class6)).toBe(false);
+    await mine(s.tokens.accountant).expect(403);
   });
 
   it('saves a whole column: Bangla digits, absent, blank; a retry is answered; never overwritten', async () => {

@@ -10,6 +10,7 @@ import {
   type AssessmentGridView,
   type AssessmentInstanceView,
   type AssessmentMarkView,
+  type AssessmentMineItem,
   type AssessmentSchemeContent,
   type CreateAssessmentInput,
   type IsoDate,
@@ -115,6 +116,98 @@ export class AssessmentEntryService {
       ),
       canEdit: true,
     };
+  }
+
+  /**
+   * The section's subjects the caller enters small assessments for in the current year, where a
+   * scheme is in use: a teacher their own, OWNER and ADMIN every active one. By class, section,
+   * subject.
+   */
+  async mine(): Promise<AssessmentMineItem[]> {
+    const caller = await this.caller();
+    const tx = this.db.tx;
+    const year = await tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { id: true },
+    });
+    if (!year) return [];
+    const uses = await tx.assessmentSchemeAssignment.findMany({
+      where: { academicYearId: year.id },
+      select: { classLevelId: true, subjectId: true },
+    });
+    if (uses.length === 0) return [];
+    const classDefault = new Set(uses.filter((u) => u.subjectId === null).map((u) => u.classLevelId));
+    const ownScheme = new Set(uses.flatMap((u) => (u.subjectId ? [u.subjectId] : [])));
+    const sectionSelect = {
+      id: true,
+      name: true,
+      sortOrder: true,
+      classLevel: { select: { id: true, code: true, nameBn: true, nameEn: true, sortOrder: true } },
+    } as const;
+    const subjectSelect = {
+      id: true,
+      code: true,
+      nameBn: true,
+      nameEn: true,
+      sortOrder: true,
+      classLevelId: true,
+    } as const;
+    type SectionRow = Prisma.SectionGetPayload<{ select: typeof sectionSelect }>;
+    type SubjectRow = Prisma.SubjectGetPayload<{ select: typeof subjectSelect }>;
+    let pairs: { section: SectionRow; subject: SubjectRow }[];
+    if (caller.isAdmin) {
+      const sections = await tx.section.findMany({
+        where: { academicYearId: year.id, isActive: true },
+        select: sectionSelect,
+      });
+      const subjects = await tx.subject.findMany({
+        where: { classLevelId: { in: [...new Set(sections.map((s) => s.classLevel.id))] }, isActive: true },
+        select: subjectSelect,
+      });
+      pairs = sections.flatMap((section) =>
+        subjects
+          .filter((subject) => subject.classLevelId === section.classLevel.id)
+          .map((subject) => ({ section, subject })),
+      );
+    } else {
+      const own = await tx.sectionSubjectTeacher.findMany({
+        where: { userId: caller.userId, section: { academicYearId: year.id, isActive: true } },
+        select: { section: { select: sectionSelect }, subject: { select: subjectSelect } },
+      });
+      pairs = own;
+    }
+    pairs = pairs.filter(
+      (p) => ownScheme.has(p.subject.id) || classDefault.has(p.section.classLevel.id),
+    );
+    if (pairs.length === 0) return [];
+    const counts = await tx.assessment.groupBy({
+      by: ['sectionId', 'subjectId'],
+      where: { academicYearId: year.id },
+      _count: { _all: true },
+    });
+    const count = new Map(counts.map((c) => [`${c.sectionId}:${c.subjectId}`, c._count._all]));
+    pairs.sort(
+      (a, b) =>
+        a.section.classLevel.sortOrder - b.section.classLevel.sortOrder ||
+        a.section.sortOrder - b.section.sortOrder ||
+        a.section.name.localeCompare(b.section.name) ||
+        a.subject.sortOrder - b.subject.sortOrder ||
+        a.subject.code.localeCompare(b.subject.code),
+    );
+    return pairs.map(({ section, subject }) => ({
+      section: {
+        id: section.id,
+        name: section.name,
+        classLevel: {
+          id: section.classLevel.id,
+          code: section.classLevel.code,
+          nameBn: section.classLevel.nameBn,
+          nameEn: section.classLevel.nameEn,
+        },
+      },
+      subject: { id: subject.id, code: subject.code, nameBn: subject.nameBn, nameEn: subject.nameEn },
+      columns: count.get(`${section.id}:${subject.id}`) ?? 0,
+    }));
   }
 
   /** A new column, for a part of the scheme in use that is entered by hand. */

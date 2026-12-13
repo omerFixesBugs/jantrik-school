@@ -155,6 +155,17 @@ export interface AssessmentGridView {
   canEdit: boolean;
 }
 
+/**
+ * GET /assessment/mine: the section's subjects the caller enters small assessments for this year
+ * (a teacher: their own; OWNER and ADMIN: every one), only where a scheme is in use.
+ */
+export interface AssessmentMineItem {
+  section: AssessmentGridView['section'];
+  subject: AssessmentGridView['subject'];
+  /** Columns made so far. */
+  columns: number;
+}
+
 /** PUT /assessment/instances/:id/marks */
 export interface SaveAssessmentMarksResult {
   assessment: AssessmentInstanceView;
