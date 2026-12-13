@@ -770,11 +770,13 @@ model User {
   staffLeavesCancelDeclined StaffLeaveApplication[] @relation("StaffLeaveCancelDeclinedBy")
   staffLeavesClosed         StaffLeaveApplication[] @relation("StaffLeaveClosedBy")
 
-  instituteExportsRequested  InstituteExport[] @relation("InstituteExportRequestedBy")
-  instituteExportsDownloaded InstituteExport[] @relation("InstituteExportDownloadedBy")
-  assessmentsCreated         Assessment[]      @relation("AssessmentCreatedBy")
-  assessmentsUpdated         Assessment[]      @relation("AssessmentUpdatedBy")
-  assessmentMarksUpdated     AssessmentMark[]  @relation("AssessmentMarkUpdatedBy")
+  instituteExportsRequested   InstituteExport[]          @relation("InstituteExportRequestedBy")
+  instituteExportsDownloaded  InstituteExport[]          @relation("InstituteExportDownloadedBy")
+  assessmentsCreated          Assessment[]               @relation("AssessmentCreatedBy")
+  assessmentsUpdated          Assessment[]               @relation("AssessmentUpdatedBy")
+  assessmentOverridesProposed AssessmentSchemeOverride[] @relation("AssessmentOverrideProposedBy")
+  assessmentOverridesDecided  AssessmentSchemeOverride[] @relation("AssessmentOverrideDecidedBy")
+  assessmentMarksUpdated      AssessmentMark[]           @relation("AssessmentMarkUpdatedBy")
 
   @@map("users")
 }
@@ -994,6 +996,7 @@ model Tenant {
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessments                 Assessment[]
   assessmentSchemeUses        AssessmentSchemeUse[]
+  assessmentSchemeOverrides   AssessmentSchemeOverride[]
   assessmentMarks             AssessmentMark[]
 
   @@index([instituteTypeId])
@@ -1077,6 +1080,7 @@ model AcademicYear {
   routineVersions             RoutineVersion[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessmentSchemeUses        AssessmentSchemeUse[]
+  assessmentSchemeOverrides   AssessmentSchemeOverride[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1205,6 +1209,7 @@ model ClassLevel {
   boardMarhalas               ExamBoardMarhala[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessmentSchemeUses        AssessmentSchemeUse[]
+  assessmentSchemeOverrides   AssessmentSchemeOverride[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1306,6 +1311,7 @@ model Subject {
   diaryEntries                DiaryEntry[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessments                 Assessment[]
+  assessmentSchemeOverrides   AssessmentSchemeOverride[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a section's class.
@@ -1346,15 +1352,16 @@ model Section {
   noticeTargets      NoticeTarget[]
   broadcastTargets   SmsBroadcastTarget[]
 
-  promotionRowsFrom    PromotionRunStudent[] @relation("PromotionRowFromSection")
-  promotionRowsTargets PromotionRunStudent[] @relation("PromotionRowTargetSection")
-  hifzLessons          HifzLesson[]
-  hifzTilawatRecords   HifzTilawatRecord[]
-  hifzShabinaWeeks     HifzShabinaWeek[]
-  lessonEvaluations    LessonEvaluation[]
-  routineEntries       RoutineEntry[]
-  diaryEntries         DiaryEntry[]
-  assessments          Assessment[]
+  promotionRowsFrom         PromotionRunStudent[]      @relation("PromotionRowFromSection")
+  promotionRowsTargets      PromotionRunStudent[]      @relation("PromotionRowTargetSection")
+  hifzLessons               HifzLesson[]
+  hifzTilawatRecords        HifzTilawatRecord[]
+  hifzShabinaWeeks          HifzShabinaWeek[]
+  lessonEvaluations         LessonEvaluation[]
+  routineEntries            RoutineEntry[]
+  diaryEntries              DiaryEntry[]
+  assessments               Assessment[]
+  assessmentSchemeOverrides AssessmentSchemeOverride[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -7368,6 +7375,9 @@ model AssessmentScheme {
   assignments AssessmentSchemeAssignment[]
   assessments Assessment[]
   uses        AssessmentSchemeUse[]
+  /// FA3b: the overrides copied from this scheme, and the override this scheme is (a copy).
+  overridesOf AssessmentSchemeOverride[]   @relation("AssessmentOverrideBase")
+  override    AssessmentSchemeOverride?    @relation("AssessmentOverrideCopy")
 
   @@unique([tenantId, id])
   @@index([tenantId, retiredAt])
@@ -7495,4 +7505,64 @@ model AssessmentSchemeUse {
   @@index([tenantId, examClassId])
   @@index([tenantId, academicYearId, classLevelId])
   @@map("assessment_scheme_uses")
+}
+
+/// FA3b of flexible assessment (docs/plans/fa3b-overrides-preview.md).
+enum AssessmentOverrideStatus {
+  PROPOSED
+  APPROVED
+  REJECTED
+
+  @@map("assessment_override_status")
+}
+
+/// A teacher's copy of the scheme their subject uses, for one section in a year (flexible
+/// assessment FA3b, FA-5): the numbers only (term weights; a part's weight, full marks,
+/// instances, aggregation and best N), the terms and parts kept. It counts once OWNER or ADMIN
+/// approves it; until then the subject's scheme does. The copy is a scheme of its own (versions,
+/// the snapshot and the uses lock as any scheme), never offered in the office's lists.
+model AssessmentSchemeOverride {
+  id             String                   @id @default(uuid(7)) @db.Uuid
+  tenantId       String                   @map("tenant_id") @db.Uuid
+  academicYearId String                   @map("academic_year_id") @db.Uuid
+  classLevelId   String                   @map("class_level_id") @db.Uuid
+  sectionId      String                   @map("section_id") @db.Uuid
+  subjectId      String                   @map("subject_id") @db.Uuid
+  /// The scheme copied: the subject's when proposed. Another scheme for the subject later, or
+  /// other terms or parts in it, and the override no longer fits (a publish blocker).
+  baseSchemeId   String                   @map("base_scheme_id") @db.Uuid
+  /// The copy.
+  schemeId       String                   @map("scheme_id") @db.Uuid
+  status         AssessmentOverrideStatus @default(PROPOSED)
+  /// Bumped on every change; an approval or edit of an older version gets 409 STALE.
+  version        Int                      @default(1)
+  /// The teacher's reason for the change.
+  note           String?
+  /// The head teacher's note (required to reject).
+  decisionNote   String?                  @map("decision_note")
+  proposedById   String?                  @map("proposed_by_id") @db.Uuid
+  proposedAt     DateTime                 @default(now()) @map("proposed_at") @db.Timestamptz(3)
+  decidedById    String?                  @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime?                @map("decided_at") @db.Timestamptz(3)
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear     @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  classLevel   ClassLevel       @relation(fields: [tenantId, classLevelId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  /// The section of that year and class.
+  section      Section          @relation(fields: [tenantId, sectionId, academicYearId, classLevelId], references: [tenantId, id, academicYearId, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  /// The subject must be the class level's own.
+  subject      Subject          @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  baseScheme   AssessmentScheme @relation("AssessmentOverrideBase", fields: [tenantId, baseSchemeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  scheme       AssessmentScheme @relation("AssessmentOverrideCopy", fields: [tenantId, schemeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  proposedBy   User?            @relation("AssessmentOverrideProposedBy", fields: [proposedById], references: [id], onDelete: SetNull)
+  decidedBy    User?            @relation("AssessmentOverrideDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, schemeId])
+  @@unique([tenantId, academicYearId, sectionId, subjectId])
+  @@index([tenantId, academicYearId, classLevelId])
+  @@index([tenantId, baseSchemeId])
+  @@map("assessment_scheme_overrides")
 }

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   assessmentSource,
   assessmentSpecOf,
+  overrideFits,
   schemeSubjectResult,
   type AssessmentInstanceScore,
   type AssessmentSchemeContent,
@@ -33,7 +34,13 @@ export interface SchemeStudent {
 }
 
 export type SchemeBlockerCode =
-  'NO_ASSESSMENTS' | 'MAKE_UP_PENDING' | 'TERM_NOT_PUBLISHED' | 'FEED_NOT_READY';
+  | 'NO_ASSESSMENTS'
+  | 'MAKE_UP_PENDING'
+  | 'TERM_NOT_PUBLISHED'
+  | 'FEED_NOT_READY'
+  // FA3b: a section's override waiting for approval, or no longer fitting the subject's scheme.
+  | 'OVERRIDE_PROPOSED'
+  | 'OVERRIDE_OUT_OF_DATE';
 
 /**
  * Shown, never stopping a publish (review round 1): students with a part where nothing counted
@@ -152,13 +159,25 @@ export class AssessmentResultsService {
     const classDefault = assigned.find((a) => a.subjectId === null)?.scheme ?? null;
     const schemeOf = (subjectId: string) =>
       assigned.find((a) => a.subjectId === subjectId)?.scheme ?? classDefault;
+    // FA3b: a section's override (read under the class level's lock, as the assignments).
+    const overrides = await tx.assessmentSchemeOverride.findMany({
+      where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
+      select: {
+        sectionId: true,
+        subjectId: true,
+        status: true,
+        baseSchemeId: true,
+        scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
+      },
+    });
 
-    // The subjects graded by a scheme, with the terms counted.
+    // The subjects graded by a scheme, with the terms counted: one plan a scheme, for the
+    // sections it grades (the subject's, or a section's approved override of it).
     const plans = input.subjects.flatMap((subject) => {
-      const scheme = schemeOf(subject.subjectId);
-      if (!scheme || subject.fullMarks <= 0) return [];
-      const content = scheme.spec as unknown as AssessmentSchemeContent;
-      const at = content.terms.findIndex((t) => t.key === input.termKey);
+      const base = schemeOf(subject.subjectId);
+      if (!base || subject.fullMarks <= 0) return [];
+      const baseContent = base.spec as unknown as AssessmentSchemeContent;
+      const at = baseContent.terms.findIndex((t) => t.key === input.termKey);
       const sitting = input.students.filter((st) => st.exam.has(subject.examSubjectId));
       if (at < 0) {
         out.warnings.push({
@@ -170,8 +189,44 @@ export class AssessmentResultsService {
         });
         return [];
       }
-      const spec = { terms: assessmentSpecOf(content).terms.slice(0, at + 1) };
-      return [{ subject, scheme, content, spec, sitting }];
+      const bySection = new Map<string, typeof base>();
+      for (const sectionId of new Set(sitting.map((st) => st.sectionId))) {
+        const o = overrides.find(
+          (x) => x.sectionId === sectionId && x.subjectId === subject.subjectId,
+        );
+        if (!o || o.status === 'REJECTED') continue;
+        const count = sitting.filter((st) => st.sectionId === sectionId).length;
+        const fits =
+          o.baseSchemeId === base.id &&
+          overrideFits(baseContent, o.scheme.spec as unknown as AssessmentSchemeContent);
+        if (o.status === 'PROPOSED' || !fits) {
+          // Graded by the subject's scheme meanwhile (the preview), never published so.
+          out.blockers.push({
+            code: o.status === 'PROPOSED' ? 'OVERRIDE_PROPOSED' : 'OVERRIDE_OUT_OF_DATE',
+            subjectId: subject.subjectId,
+            sectionId,
+            termKey: null,
+            count,
+          });
+          continue;
+        }
+        bySection.set(sectionId, o.scheme);
+      }
+      const groups = new Map<string, { scheme: typeof base; sitting: typeof sitting }>();
+      if (sitting.length === 0) groups.set(base.id, { scheme: base, sitting: [] });
+      for (const st of sitting) {
+        const scheme = bySection.get(st.sectionId) ?? base;
+        const group = groups.get(scheme.id) ?? { scheme, sitting: [] };
+        group.sitting.push(st);
+        groups.set(scheme.id, group);
+      }
+      return [...groups.values()].map(({ scheme, sitting: theirs }) => {
+        const content = scheme.spec as unknown as AssessmentSchemeContent;
+        // An override keeps the scheme's terms and parts: the same terms counted.
+        const spec = { terms: assessmentSpecOf(content).terms.slice(0, at + 1) };
+        // The columns are made under the subject's scheme, whichever grades them.
+        return { subject, scheme, columnSchemeId: base.id, content, spec, sitting: theirs };
+      });
     });
     if (plans.length === 0) return out;
 
@@ -180,7 +235,7 @@ export class AssessmentResultsService {
       where: {
         academicYearId: input.academicYearId,
         classLevelId: input.classLevelId,
-        schemeId: { in: [...new Set(plans.map((p) => p.scheme.id))] },
+        schemeId: { in: [...new Set(plans.map((p) => p.columnSchemeId))] },
         subjectId: { in: plans.map((p) => p.subject.subjectId) },
         termKey: { in: termKeys },
       },
@@ -215,31 +270,36 @@ export class AssessmentResultsService {
 
     // An earlier term's exam, read once.
     const earlier = new Map<string, EarlierExam | null>();
-    const notPublished = new Map<string, number>();
+    // The subjects waiting for each term (a subject with an override has two plans).
+    const notPublished = new Map<string, Set<string>>();
     for (const p of plans) {
       for (const term of p.spec.terms) {
         if (term.key === input.termKey) continue;
         if (!term.components.some((c) => assessmentSource(c.kind) === 'EXAM')) continue;
         if (!earlier.has(term.key)) earlier.set(term.key, await input.earlierExam(term.key));
         if (earlier.get(term.key) === null) {
-          notPublished.set(term.key, (notPublished.get(term.key) ?? 0) + 1);
+          notPublished.set(
+            term.key,
+            (notPublished.get(term.key) ?? new Set<string>()).add(p.subject.subjectId),
+          );
         }
       }
     }
-    for (const [termKey, count] of notPublished) {
+    for (const [termKey, subjects] of notPublished) {
       out.blockers.push({
         code: 'TERM_NOT_PUBLISHED',
         subjectId: null,
         sectionId: null,
         termKey,
-        count,
+        count: subjects.size,
       });
     }
 
+    const fed = new Set<string>();
     for (const p of plans) {
       const { subject, scheme } = p;
       const mine = columns.filter(
-        (c) => c.subjectId === subject.subjectId && c.schemeId === scheme.id,
+        (c) => c.subjectId === subject.subjectId && c.schemeId === p.columnSchemeId,
       );
       const feeds = p.spec.terms
         .flatMap((t) => t.components)
@@ -247,7 +307,9 @@ export class AssessmentResultsService {
           const source = assessmentSource(c.kind);
           return source === 'LESSON_EVAL' || source === 'HIFZ';
         });
-      if (feeds.length > 0) {
+      // Once a subject: an override has the same parts.
+      if (feeds.length > 0 && !fed.has(subject.subjectId)) {
+        fed.add(subject.subjectId);
         out.blockers.push({
           code: 'FEED_NOT_READY',
           subjectId: subject.subjectId,
@@ -389,11 +451,22 @@ export class AssessmentResultsService {
       }
     }
 
-    for (const p of plans) {
-      let use = out.uses.find((u) => u.schemeId === p.scheme.id);
+    const useOf = (schemeId: string, termKeys: string[], subjectId: string) => {
+      let use = out.uses.find((u) => u.schemeId === schemeId);
       if (!use) {
-        use = { schemeId: p.scheme.id, termKeys: p.spec.terms.map((t) => t.key), subjectIds: [] };
+        use = { schemeId, termKeys, subjectIds: [] };
         out.uses.push(use);
+      }
+      if (!use.subjectIds.includes(subjectId)) use.subjectIds.push(subjectId);
+    };
+    for (const p of plans) {
+      const termKeys = p.spec.terms.map((t) => t.key);
+      useOf(p.scheme.id, termKeys, p.subject.subjectId);
+      // An override's columns are the subject's scheme's: they lock too (409 PUBLISHED).
+      if (p.columnSchemeId !== p.scheme.id) {
+        useOf(p.columnSchemeId, termKeys, p.subject.subjectId);
+      }
+      if (!out.schemes.some((x) => x.id === p.scheme.id)) {
         out.schemes.push({
           id: p.scheme.id,
           version: p.scheme.version,
@@ -402,8 +475,10 @@ export class AssessmentResultsService {
           content: p.content,
         });
       }
-      use.subjectIds.push(p.subject.subjectId);
     }
+    // A subject graded by two schemes (an override) reports once: the counts added.
+    out.blockers = mergeIssues(out.blockers);
+    out.warnings = mergeIssues(out.warnings);
     return out;
   }
 
@@ -456,4 +531,15 @@ export class AssessmentResultsService {
       throw apiError(409, 'PUBLISHED', 'A published result counts this term: unpublish it first');
     }
   }
+}
+
+function mergeIssues<C extends string>(issues: SchemeIssue<C>[]): SchemeIssue<C>[] {
+  const merged = new Map<string, SchemeIssue<C>>();
+  for (const issue of issues) {
+    const key = [issue.code, issue.subjectId, issue.sectionId, issue.termKey].join('|');
+    const seen = merged.get(key);
+    if (seen) seen.count += issue.count;
+    else merged.set(key, { ...issue });
+  }
+  return [...merged.values()];
 }

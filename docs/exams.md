@@ -402,6 +402,31 @@ exactly today's.
   class level FOR NO KEY UPDATE (a new column holds it FOR SHARE, an assignment change FOR NO KEY
   UPDATE) → the class's assessment columns FOR SHARE (a column's save holds it FOR UPDATE).
 
+### Teacher overrides (FA3b-1, [detail plan](plans/fa3b-overrides-preview.md))
+
+- **What:** a subject teacher's copy of their subject's scheme for one section and year, the
+  numbers only (term weights; a part's weight, full marks, instances, aggregation, best N). The
+  terms, parts, kinds and absent rules stay the scheme's (`overrideFits`; 409 `PARTS_CHANGED`), and
+  the names too (`overrideContent`). The copy is a scheme of its own (`assessment_schemes`, linked
+  by `assessment_scheme_overrides`, one per section and subject a year), never listed, opened,
+  edited or assigned by the office's scheme routes; the scheme it copies is `IN_USE`.
+- **Routes:** `GET /assessment/overrides/section?sectionId&subjectId` (the scheme and any
+  override), `POST /assessment/overrides`, `PATCH /assessment/overrides/:id` (proposed again),
+  `DELETE /assessment/overrides/:id?version` (with its copy; 409 `IN_USE` while a published result
+  used it): the subject's teachers of that section, or OWNER/ADMIN. `GET
+/assessment/overrides?academicYearId` and `POST /assessment/overrides/:id/decision` (`approve`,
+  a `note` required to reject): OWNER/ADMIN. Versioned (409 `STALE`), audited
+  (`assessment_scheme_override`).
+- **At publish:** a section's override counts once `APPROVED` and while it fits the subject's
+  scheme (the same scheme, the same terms and parts). Otherwise the subject's scheme grades the
+  section, and the check blocks the publish: `OVERRIDE_PROPOSED`, `OVERRIDE_OUT_OF_DATE` (each per
+  section, with its students). The student's `scheme` carries the copy's id and version, the
+  class's `grading_snapshot.assessment` the copy's content, and the uses both the copy and the
+  scheme its columns are under (the columns lock as before). An approval of an override that no
+  longer fits is refused (409 `OUT_OF_DATE`).
+- **Locks:** every override change holds the class level FOR NO KEY UPDATE (as an assignment
+  change), then the override FOR UPDATE.
+
 ### How the marks were made (FA3c)
 
 - **The report card** shows, under the subjects table, each subject graded by a scheme: its terms

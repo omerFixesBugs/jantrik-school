@@ -771,7 +771,13 @@ export interface PublishSchemeIssue<C extends string> {
   count: number;
 }
 export type PublishSchemeBlocker = PublishSchemeIssue<
-  'NO_ASSESSMENTS' | 'MAKE_UP_PENDING' | 'TERM_NOT_PUBLISHED' | 'FEED_NOT_READY'
+  | 'NO_ASSESSMENTS'
+  | 'MAKE_UP_PENDING'
+  | 'TERM_NOT_PUBLISHED'
+  | 'FEED_NOT_READY'
+  // FA3b: a section's override waiting for approval, or no longer fitting the subject's scheme.
+  | 'OVERRIDE_PROPOSED'
+  | 'OVERRIDE_OUT_OF_DATE'
 >;
 export type PublishSchemeWarning = PublishSchemeIssue<
   'NOTHING_COUNTED' | 'NOT_ENTERED' | 'TERM_NOT_IN_SCHEME' | 'EXAM_NOT_COUNTED'

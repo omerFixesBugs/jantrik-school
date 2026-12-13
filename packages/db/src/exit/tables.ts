@@ -157,6 +157,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     class: 'INSTITUTE',
     reviewed: { term_keys: 'the terms of its scheme a published result counted (annual…)' },
   },
+  // A teacher's copy of a scheme for one section, waiting for or given approval (FA3b).
+  assessment_scheme_overrides: institute,
   holidays: institute,
   tenant_labels: {
     class: 'INSTITUTE',
