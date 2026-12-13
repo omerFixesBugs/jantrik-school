@@ -358,7 +358,8 @@ exactly today's.
   before the grid has loaded), a conflict settled silently only when the server holds exactly what
   this phone sent and this user saved it last (`updatedById`), else the teacher chooses. Under
   `MAKE_UP` an absent student gets a make-up field; a student who left before the column's day is
-  shown as left, with only "clear" for a mark kept from before.
+  shown as left: a mark kept from before can only be cleared, or put back as saved after a
+  change ("restore").
 
 ## Tests
 
