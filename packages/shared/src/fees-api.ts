@@ -378,6 +378,8 @@ export interface FeeSiblingsView {
 // ─────────────────────────── Student search (counter, concessions) ───────────────────────────
 
 export const feeStudentSearchSchema = z.object({ q: z.string().trim().min(1).max(80) });
+/** The counter's ID card scan: the QR's text (a verification URL) or the bare code. */
+export const feeStudentByCardSchema = z.object({ code: z.string().trim().min(1).max(256) });
 
 export interface FeeStudentHit extends FeeStudentRef {
   status: 'ACTIVE' | 'INACTIVE' | 'GRADUATED' | 'TRANSFERRED' | 'DROPPED_OUT';

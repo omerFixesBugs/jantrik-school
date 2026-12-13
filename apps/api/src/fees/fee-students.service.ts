@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { searchStudentIds } from '@jantrik/db';
 import { maskPhone, normalizeBdPhone, type FeeStudentHit } from '@jantrik/shared';
+import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
+import { IdCardLookup } from '../documents/id-card-lookup.js';
 import { phoneDigits } from '../students/students.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
@@ -19,6 +21,7 @@ export class FeeStudentsService {
     private readonly db: Db,
     private readonly context: RequestContext,
     private readonly access: TenantAccessService,
+    private readonly cards: IdCardLookup,
   ) {}
 
   /** Does the caller see guardian phones in full (OWNER/ADMIN)? */
@@ -35,6 +38,23 @@ export class FeeStudentsService {
     const ids = await searchStudentIds(tx, { term: q, phone, limit: 20 });
     if (ids.length === 0) return [];
     return this.load(ids, full);
+  }
+
+  /**
+   * The student whose ID card QR was scanned (workload item 1): the counter opens their ledger.
+   * 404 CARD_NOT_FOUND for no card of this institute (or its student deleted); 409 CARD_REVOKED
+   * for a card that was cancelled (lost and reissued, or cancelled in the register), so the office
+   * asks for the current one. A leaver's live card opens their ledger too (dues left to collect).
+   */
+  async byCard(scanned: string): Promise<FeeStudentHit> {
+    const card = await this.cards.byScan(scanned);
+    if (card.status === 'REVOKED') {
+      throw apiError(409, 'CARD_REVOKED', 'This ID card was cancelled; ask for the current card');
+    }
+    const hit = card.status === 'FOUND' ? await this.hit(card.studentId) : null;
+    if (hit === null)
+      throw apiError(404, 'CARD_NOT_FOUND', 'No ID card of this institute has this code');
+    return hit;
   }
 
   /** One student as the counter shows them, or null (deleted, or another institute's). */

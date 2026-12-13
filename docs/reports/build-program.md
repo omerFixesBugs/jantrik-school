@@ -411,6 +411,9 @@ for the owner), then the workload items.
 - **Workload item 4, Excel lists for government forms:** board registration (SSC/HSC), stipend and
   BANBEIS counts from existing fields, each file marked a draft to verify against a real sample
   ([students.md](../students.md)).
+- **Workload 1, scan an ID card at the fee counter:** a USB scanner or the phone camera reads the
+  card's QR and the student's ledger opens; cancelled and unknown cards say so
+  ([fees.md](../fees.md#scanning-an-id-card-workload-item-1-13-dec-2026)).
 - **Flexible assessment plan (waits for the owner):**
   [plans/flexible-assessment.md](../plans/flexible-assessment.md): schemes of components and
   terms, the phone grid, publish with the breakdown, the madrasa feeds, and the student ID's gaps
