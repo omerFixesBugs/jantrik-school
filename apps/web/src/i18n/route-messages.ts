@@ -148,6 +148,7 @@ export const ROUTE_MESSAGES = {
   children: [
     'diary.common',
     'diary.guardian',
+    'diary.photos',
     'exams.common',
     'exams.guardian',
     'exams.print',
@@ -171,7 +172,14 @@ export const ROUTE_MESSAGES = {
   hifz: ['hifz', 'setup'],
 
   /** The class diary (build program item 10b): the list, the day, the week and its print, the overview. */
-  diary: ['diary.common', 'diary.day', 'diary.list', 'diary.overview', 'diary.week'],
+  diary: [
+    'diary.common',
+    'diary.day',
+    'diary.list',
+    'diary.overview',
+    'diary.photos',
+    'diary.week',
+  ],
 
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],

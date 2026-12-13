@@ -129,5 +129,18 @@
     "title": "Today's diary",
     "kind": "{kind}: {count}",
     "open": "Open the diary"
+  },
+  "photos": {
+    "title": "Photos",
+    "take": "Take a photo",
+    "choose": "Choose a photo",
+    "alt": "Photo {n}",
+    "open": "open full size",
+    "remove": "Remove photo {n}",
+    "afterPost": "Post the entry first, then add up to 3 photos.",
+    "waiting": "Will upload when you're back online.",
+    "tooLarge": "This photo is too large even after shrinking. Choose another.",
+    "full": "The diary's share of the institute's storage is full. Remove old photos, or ask the office.",
+    "failed": "The photo was not saved. {error}"
   }
 }

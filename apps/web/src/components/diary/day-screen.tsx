@@ -27,7 +27,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import { useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { DateInput } from '@/components/date-input';
 import { Pill } from '@/components/kit/pill';
 import { SegmentedControl } from '@/components/kit/segmented-control';
@@ -48,6 +48,7 @@ import { useDiaryDayController } from '@/lib/diary/use-day';
 import { useHijri, useLabel } from '@/lib/hooks';
 import { displayUserName } from '@/lib/names';
 import { cn } from '@/lib/utils';
+import { DiaryPhotoEditor, DiaryPhotos, staffPhotoPath, useCopyPhotos } from './photos';
 import { useDiaryDay } from './queries';
 import {
   DiaryLoadError,
@@ -335,6 +336,7 @@ function ReadOnlyEntry({ entry, heading }: { entry: DiaryEntryView; heading: str
       </p>
       <EntryText body={entry.body} className={cn(out && 'text-muted-foreground line-through')} />
       {entry.dueOn && !out && <p className="text-sm font-medium">{dueText(entry.dueOn)}</p>}
+      <DiaryPhotos images={entry.images} pathOf={staffPhotoPath(entry.id)} />
       <p className="text-muted-foreground text-xs">
         {byline(
           displayUserName(entry.author, locale),
@@ -472,6 +474,26 @@ function Composer({
   );
   const [alsoTo, setAlsoTo] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
+  const tPhotos = useTranslations('diary.photos');
+  const photosChanged = useCallback(
+    (entries: DiaryEntryView[]) => controller.photosChanged(entries),
+    [controller],
+  );
+  const copyPhotos = useCopyPhotos(photosChanged);
+  // The ticked sections' live entries of this pair and kind: photos follow the text there.
+  const copyTo = useCallback(
+    () =>
+      alsoTo.flatMap((sid) => {
+        const saved = controller.entry(sid, subjectId, kind).saved;
+        return saved?.status === 'LIVE' ? [saved.id] : [];
+      }),
+    [alsoTo, controller, subjectId, kind],
+  );
+  const save = async () => {
+    await controller.save({ sectionId, subjectId }, kind, alsoTo);
+    const saved = controller.entry(sectionId, subjectId, kind).saved;
+    if (saved?.status === 'LIVE' && saved.images.length > 0) await copyPhotos(saved.id, copyTo());
+  };
   const edit = (patch: { body?: string; dueOn?: IsoDate | null }) =>
     controller.edit(sectionId, subjectId, kind, patch);
   const range = diaryDueRange(day.date);
@@ -568,6 +590,19 @@ function Composer({
           )}
         </fieldset>
       )}
+      {e.saved?.status === 'LIVE' ? (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-muted-foreground mb-1 text-sm">{tPhotos('title')}</legend>
+          <DiaryPhotoEditor
+            entry={e.saved}
+            copyTo={copyTo}
+            onChanged={photosChanged}
+            disabled={day.readOnly !== null}
+          />
+        </fieldset>
+      ) : (
+        <p className="text-muted-foreground text-sm">{tPhotos('afterPost')}</p>
+      )}
       {siblings.length > 0 && (
         <fieldset className="flex flex-col gap-1" data-testid="diary-also">
           <legend className="text-muted-foreground mb-1 text-sm">
@@ -630,7 +665,7 @@ function Composer({
           type="button"
           className="min-h-11"
           disabled={status.kind === 'sending' || status.kind === 'idle'}
-          onClick={() => void controller.save({ sectionId, subjectId }, kind, alsoTo)}
+          onClick={() => void save()}
           data-testid="diary-save"
         >
           <SendIcon aria-hidden />

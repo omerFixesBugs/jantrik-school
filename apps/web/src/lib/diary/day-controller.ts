@@ -457,6 +457,18 @@ export class DiaryDayController {
     }
   }
 
+  /**
+   * Photos changed on the server (diary item 11): each entry's photos as answered. Its text,
+   * version and draft are untouched (a photo is never part of the text's save).
+   */
+  photosChanged(entries: DiaryEntryView[]): void {
+    for (const view of entries) {
+      const key = entryKey(view.sectionId, view.subject?.id ?? null, view.kind);
+      const e = this.entries.get(key);
+      if (e?.saved?.id === view.id) this.set(key, { saved: { ...e.saved, images: view.images } });
+    }
+  }
+
   /** Keep mine: it goes on from theirs (their version, or a new entry), sent again. */
   async keepMine(sectionId: string, subjectId: string | null, kind: DiaryKind): Promise<void> {
     const key = entryKey(sectionId, subjectId, kind);

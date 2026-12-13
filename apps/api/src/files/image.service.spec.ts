@@ -148,6 +148,39 @@ describe('processImage', () => {
     expect(Date.now() - started).toBeLessThan(8_000);
   });
 
+  it('a diary photo (HW-8) of pure noise still fits 250 KB in a 1600 px box, in time', async () => {
+    const input = await noise(3000, 4000, 3).jpeg({ quality: 95 }).toBuffer();
+    const started = Date.now();
+    const out = await processImage('DIARY_IMAGE', input);
+    expect(out.mime).toBe('image/jpeg');
+    expect(out.bytes.length).toBeLessThanOrEqual(250 * 1024);
+    expect([out.width, out.height]).toEqual([1200, 1600]);
+    expect(Date.now() - started).toBeLessThan(8_000);
+  });
+
+  it('a diary photo: its location and camera are gone; a PDF and an HEIC are refused', async () => {
+    const input = await noise(800, 600)
+      .jpeg()
+      .withExif({
+        IFD0: { Make: 'PhoneCo' },
+        IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '23/1 48/1 0/1' },
+      })
+      .toBuffer();
+    const out = await processImage('DIARY_IMAGE', input);
+    expect(out.bytes.includes(Buffer.from('PhoneCo'))).toBe(false);
+    expect((await sharp(out.bytes).metadata()).exif).toBeUndefined();
+    const pdf = Buffer.from('%PDF-1.7 1 0 obj << /Type /Catalog >> endobj %%EOF', 'latin1');
+    // An HEIC's first box: size, 'ftyp', brand 'heic'.
+    const heic = Buffer.concat([
+      Buffer.from([0, 0, 0, 24]),
+      Buffer.from('ftypheic', 'latin1'),
+      Buffer.alloc(12),
+    ]);
+    for (const bad of [pdf, heic]) {
+      expect(await code(processImage('DIARY_IMAGE', bad))).toBe('IMAGE_INVALID');
+    }
+  });
+
   it('a signature is a PNG within 600 × 240', async () => {
     const out = await processImage('SIGNATURE', await noise(1200, 400).jpeg().toBuffer());
     expect(out.mime).toBe('image/png');

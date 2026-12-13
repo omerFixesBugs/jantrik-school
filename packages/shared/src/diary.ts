@@ -39,6 +39,21 @@ export const DIARY_WEEK_DAYS = 7;
 /** The key of a section's general note where a subject id would be (drafts, lists). */
 export const DIARY_GENERAL = 'general';
 
+/** Photos on one entry (diary item 11, HW-8): positions 1 to this. */
+export const DIARY_MAX_IMAGES = 3;
+/** The share of the institute's file total diary photos may use (HW-10). */
+export const DIARY_STORAGE_SHARE = 0.5;
+/** The most entries one photo copy reaches (the class's other sections, "also post to"). */
+export const DIARY_COPY_MAX = 20;
+
+/** A photo on an entry. `id` is its file's: the web's cache key (a replaced photo has a new id). */
+export interface DiaryImageRef {
+  position: number;
+  id: string;
+  width: number;
+  height: number;
+}
+
 /** The label key of a kind's word (HW-21). */
 export const diaryKindLabelKey = (kind: DiaryKind): LabelKey =>
   kind === 'HOMEWORK' ? 'diary_homework' : 'diary_classwork';
@@ -192,6 +207,8 @@ export interface DiaryEntryView {
   /** The last change of the text or due day after the first save (null: never edited). */
   editedAt: string | null;
   withdrawn: { at: string; by: PersonRef; reason: string } | null;
+  /** Its photos by position (a withdrawn entry keeps them; HW-9). */
+  images: DiaryImageRef[];
   version: number;
   /** The last accepted request's id (the phone's drafts recognise their own save by it). */
   submissionId: string;
@@ -203,6 +220,12 @@ export interface DiaryEntryResponse {
   today: IsoDate;
   entry: DiaryEntryView;
   replayed: boolean;
+}
+
+/** POST /diary/entries/:id/images/copy: the entries the photos were copied to, as they are now. */
+export interface DiaryImageCopyResponse {
+  today: IsoDate;
+  entries: DiaryEntryView[];
 }
 
 /** What was posted on a day for each writable pair: subject id (or "general") → kinds. */
@@ -301,6 +324,8 @@ export interface ChildDiaryEntry {
    * guardian reads the words as theirs (HW-35). Null when unchanged or changed by the author.
    */
   editedBy: { name: string; nameBn: string | null } | null;
+  /** Its photos, read through /me/children/:id/diary/:entryId/images/:position. */
+  images: DiaryImageRef[];
 }
 
 /** GET /me/children/:id/diary: seven days to `to`, today first, and homework due soon. */

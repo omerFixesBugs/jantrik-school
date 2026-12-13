@@ -56,6 +56,7 @@ browser cannot decode it or the copy is not smaller), so a phone photo is about 
 | `SIGNATURE`       | PNG                               | 100 KB | 600 × 240   | the institute profile (the head)       |
 | `DOCUMENT_ASSET`  | JPEG, PNG or WebP                 | 256 KB | —           | P8: a template's artwork (upload: P8b) |
 | `BAZAR_MEMO`      | JPEG (transparency on white)      | 256 KB | 1600 × 1600 | a bazar entry's memo photo (item 8)    |
+| `DIARY_IMAGE`     | JPEG (transparency on white)      | 250 KB | 1600 × 1600 | a diary entry's photo (item 11, DI-1)  |
 
 The caps are in `packages/shared/src/files.ts` (`FILE_LIMITS`) and again in the database
 (`stored_files_size`, `stored_files_mime`), so a bug in the code cannot store more.
@@ -128,6 +129,11 @@ Entity routes only; there is no `/files/:id`.
   positions 1–4). A memo is never changed or removed: the table has no UPDATE or DELETE grant, so
   the file can never be deleted either. `POST /boarding/bazar/entries/:id/photos?requestId=` is an
   `@OwnTransaction()` upload; its `requestId` makes a retry store nothing twice.
+- **Diary photos** (`DIARY_IMAGE`, diary item 11, [diary.md](diary.md) → Photos):
+  `diary_entry_images` binds each to its entry (kind-bound foreign key, at most three, positions
+  1–3). Replacing or removing one deletes the row, then the file, in one transaction (DELETE is
+  granted). Diary photos may use at most half of the institute's total (`FileStore.kindBytes`, 413
+  `DIARY_STORAGE_FULL`); an "also post to" copy is a new file per entry.
 
 ## Backups and size
 

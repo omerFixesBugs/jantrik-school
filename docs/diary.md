@@ -60,16 +60,21 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 
 ## Routes (module DIARY on every one; off: 403)
 
-| Route                              | Who                                    | Does                                                                        |
-| ---------------------------------- | -------------------------------------- | --------------------------------------------------------------------------- |
-| `GET /diary/sections`              | TEACHER (theirs), OWNER/ADMIN (all)    | today; the current year's active sections, what the caller writes, posted   |
-| `GET /diary/day?sectionId&date`    | the section's readers                  | the day's entries, read only or not and why, next working day, also post to |
-| `PUT /diary/entries`               | the pair's writers                     | one entry, idempotent per `submissionId`, `baseVersion` conflicts           |
-| `POST /diary/entries/:id/withdraw` | the pair's writers                     | with a reason; a second one changes nothing                                 |
-| `GET /diary/week?sectionId&from`   | the section's readers                  | seven days (withdrawn entries marked), for the screen and the A4 print      |
-| `GET /diary/overview?date`         | OWNER/ADMIN                            | per section: its subject teachers' subjects and what each got, general note |
-| `GET /me/children/:id/diary?to`    | GUARDIAN of that child (404 otherwise) | seven days to `to` (default and at most today), homework due in the 7 next  |
-| `GET /me/children/:id/diary/today` | GUARDIAN of that child (404 otherwise) | today's counts of homework and class notes, for the dashboard line          |
+| Route                                                  | Who                                               | Does                                                                        |
+| ------------------------------------------------------ | ------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GET /diary/sections`                                  | TEACHER (theirs), OWNER/ADMIN (all)               | today; the current year's active sections, what the caller writes, posted   |
+| `GET /diary/day?sectionId&date`                        | the section's readers                             | the day's entries, read only or not and why, next working day, also post to |
+| `PUT /diary/entries`                                   | the pair's writers                                | one entry, idempotent per `submissionId`, `baseVersion` conflicts           |
+| `POST /diary/entries/:id/withdraw`                     | the pair's writers                                | with a reason; a second one changes nothing                                 |
+| `GET /diary/week?sectionId&from`                       | the section's readers                             | seven days (withdrawn entries marked), for the screen and the A4 print      |
+| `GET /diary/overview?date`                             | OWNER/ADMIN                                       | per section: its subject teachers' subjects and what each got, general note |
+| `GET /me/children/:id/diary?to`                        | GUARDIAN of that child (404 otherwise)            | seven days to `to` (default and at most today), homework due in the 7 next  |
+| `GET /me/children/:id/diary/today`                     | GUARDIAN of that child (404 otherwise)            | today's counts of homework and class notes, for the dashboard line          |
+| `PUT /diary/entries/:id/images/:position`              | the pair's writers, a live entry                  | a photo at 1–3 (multipart `file`), replacing the one there                  |
+| `DELETE /diary/entries/:id/images/:position`           | the pair's writers                                | removes a photo and its file (a withdrawn entry's too)                      |
+| `POST /diary/entries/:id/images/copy`                  | the writers of every entry named                  | `{ entryIds }`: the photos onto its copies in the class's other sections    |
+| `GET /diary/entries/:id/images/:position`              | the section's readers                             | the photo (strong `ETag`, `Cache-Control: private, no-cache`)               |
+| `GET /me/children/:id/diary/:entryId/images/:position` | GUARDIAN, while the child sees it (404 otherwise) | the photo, as the staff route                                               |
 
 **Saving** (as the lesson evaluation and Hifz): the key's live entry is locked `FOR NO KEY UPDATE`
 (a lock wait over 5 s: 409 `BUSY`). A retry with the entry's last `submissionId` is answered from
@@ -81,6 +86,22 @@ the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past
 (the text's 2000, the reason's 3–300) count code points in the schema, the CHECKs and the screens
 (`diaryLength`): an emoji is one character. **Setup:** a section or a subject with diary entries
 (withdrawn ones too) is 409 `IN_USE` with `usage.diary` on delete (HW-37).
+
+**Photos** (diary item 11, DI-1, [plan](plans/diary-item-11.md)): at most 3 per entry, positions
+1–3 (HW-8), `DIARY_IMAGE` files ([files.md](files.md)): re-encoded to a JPEG in a 1600 px box, at
+most 250 KB, location and camera data dropped. Added, replaced and removed by the entry's writers
+under the text's day rules (a new photo needs a live entry of an active section and subject: 409
+`ENTRY_WITHDRAWN`, 422); the upload is an `@OwnTransaction()` route that checks the entry before
+decoding anything. Replacing or removing a photo deletes its file in the same transaction; the
+same photo again (its SHA-256) changes nothing (`replayed: true`). A withdrawn entry keeps its
+photos (staff still see them; guardians see nothing of it). **Also post to:** the copies' photos
+come from the server (`/images/copy`): each copy ends with the source's photos at the same
+positions, each its own file, so removing one in a section never touches another; the source and
+the copies must be the same day, subject (or general note) and kind in other sections of the
+class (422 `NOT_A_COPY`). **Storage:** diary photos may use at most half of the institute's file
+total (HW-10, `DIARY_STORAGE_SHARE`): past it 413 `DIARY_STORAGE_FULL`. The views carry `images`
+(position, the file's id as the cache key, its size). **Audit** `diary_entry` UPDATE with the
+position and the file ids.
 
 ## Screens
 
@@ -117,8 +138,14 @@ the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past
   off day or a holiday says so.
 - **`/children/[id]/diary?to=`** (guardian): "due soon" on top, then the week to that day, today
   first; each entry with its subject (the Arabic name beside it when set), its kind, the text, the
-  due day, the teacher's name and "edited", or who changed it when not the author (HW-35); a week
-  back and forward.
+  due day, its photos (each opens full size), the teacher's name and "edited", or who changed it
+  when not the author (HW-35); a week back and forward.
+- **Photos on the day screen:** once an entry is posted, its composer offers "take a photo" (the
+  back camera) and "choose a photo" (shrunk in the browser first, `image-shrink.ts`), up to 3, each
+  with a remove button; before that it says to post first. A photo chosen offline waits on the page
+  ("will upload when you're back online") and goes when the connection is back, while the page
+  stays open (HW-17). After each change, and after a save with photos, the photos are copied to
+  the ticked "also post to" sections' entries. Prints leave photos out.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
   ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
   error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where
@@ -126,8 +153,10 @@ the body's length and never the body; `lateEdit` when OWNER/ADMIN changes a past
 
 ## Not built yet
 
-- **HW2** photos on entries; **HW3** the evening SMS and the unread count (`diary_reads`,
-  `diary_settings`); **HW4** checking homework.
+- **DI-1b** the photo retention job (HW-9: photos deleted 60 days after their academic year ends,
+  the text kept); **HW3** the evening SMS and the unread count (`diary_settings`); **HW4**
+  checking homework ([plan](plans/diary-item-11.md)).
+- No Playwright spec for photos yet (the API e2e covers the rules).
 - **The class routine** (build program item 9, `/routine`) is not used: the diary was built
   without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A
   follow-up could take the day's subjects from it for the teacher's list and the overview's

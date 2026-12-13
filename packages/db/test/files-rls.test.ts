@@ -96,6 +96,7 @@ describe('files and the institute profile (P2)', () => {
       ['a JPEG signature', 'SIGNATURE', 'image/jpeg', 10, {}, 'stored_files_mime'],
       ['a JPEG logo', 'LOGO', 'image/jpeg', 10, {}, 'stored_files_mime'],
       ['a PNG bazar memo', 'BAZAR_MEMO', 'image/png', 10, {}, 'stored_files_mime'],
+      ['a PNG diary photo', 'DIARY_IMAGE', 'image/png', 10, {}, 'stored_files_mime'],
       ['a photo over 200 KB', 'STUDENT_PHOTO', 'image/jpeg', 204_801, {}, 'stored_files_size'],
       [
         'an applicant photo over 200 KB',
@@ -117,6 +118,7 @@ describe('files and the institute profile (P2)', () => {
         'stored_files_size',
       ],
       ['a bazar memo over 256 KB', 'BAZAR_MEMO', 'image/jpeg', 262_145, {}, 'stored_files_size'],
+      ['a diary photo over 250 KB', 'DIARY_IMAGE', 'image/jpeg', 256_001, {}, 'stored_files_size'],
       [
         'a size that is not the bytes’ length',
         'STUDENT_PHOTO',
@@ -159,6 +161,7 @@ describe('files and the institute profile (P2)', () => {
       ['SIGNATURE', 'image/png', 102_400],
       ['DOCUMENT_ASSET', 'image/jpeg', 262_144],
       ['BAZAR_MEMO', 'image/jpeg', 262_144],
+      ['DIARY_IMAGE', 'image/jpeg', 256_000],
     ])('accepts a %s (%s) of exactly its cap', async (kind, mime, size) => {
       await expect(putFile(a, kind, mime, size)).resolves.toMatch(/^[0-9a-f-]{36}$/);
     });
