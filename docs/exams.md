@@ -128,6 +128,23 @@ preview shows each student's total and grade. Drafts follow the attendance regis
   submits next time); each submit has its own `submissionId`;
 - the connection screen counts marks drafts next to attendance drafts.
 
+### Marks from Excel (workload item 10, 13 Dec 2026)
+
+**এক্সেল থেকে নম্বর** on an editable sheet (the teacher's, or the office's while it is open):
+
+1. **Download the blank sheet:** this section's roll, name and a column per part with its full
+   marks ("সৃজনশীল (70)"), with what is typed so far.
+2. Fill it in Excel (`অ`, `a` or `ab` for absent), then **choose the filled file**. It is read on
+   the device (`read-excel-file`, loaded only then); nothing is sent.
+3. **The preview** checks every cell with the rules of typing (`parseMarks`: not a number, over
+   the full marks, more than two decimals) and says what it found:
+   - the students matched (by roll, else by name);
+   - the cells that change, and how many replace marks already typed;
+   - the parts with no column, the rows that match nobody, and a student named twice.
+4. **Fill** is refused while a cell is wrong: fix the file and choose it again. Fill puts the marks
+   in the draft at once (`MarkSheetController.setValues`): one autosave, then submit as usual.
+   No API change.
+
 ## Results
 
 - **Subject result** (`subjectResult`): any absent part → F; under `PER_COMPONENT` any part under
