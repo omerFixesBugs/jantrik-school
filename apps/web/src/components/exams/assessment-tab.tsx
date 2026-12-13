@@ -12,6 +12,7 @@ import {
   assessmentSpecOf,
   defaultAbsentRule,
   formatCount,
+  isPlainText,
   presetContent,
   type AbsentRule,
   type AssessmentAggregation,
@@ -36,6 +37,7 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { EmptyState, NativeSelect, localDigits, parseWhole } from '@/components/fees/setup/kit';
@@ -104,6 +106,8 @@ function SchemesCard() {
     { success: t('deleted'), onSuccess: () => setDeleting(null) },
   );
   const list = schemes.data?.schemes ?? [];
+  // A row acts on the version it shows: wait while a write's answer is being fetched.
+  const busy = schemes.isFetching || retire.isPending;
   return (
     <SectionCard
       id="assessment-schemes"
@@ -145,6 +149,7 @@ function SchemesCard() {
               <Button
                 variant="outline"
                 size="sm"
+                disabled={busy}
                 onClick={() => setEditing(s)}
                 aria-label={t('editScheme', { name: name(s) })}
               >
@@ -154,7 +159,7 @@ function SchemesCard() {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={retire.isPending}
+                disabled={busy}
                 onClick={() => retire.mutate(s)}
                 aria-label={t(s.retired ? 'restoreScheme' : 'retireScheme', { name: name(s) })}
               >
@@ -165,8 +170,9 @@ function SchemesCard() {
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  disabled={busy}
                   onClick={() => setDeleting(s)}
-                  aria-label={t('deleteScheme', { name: name(s) })}
+                  aria-label={t('deleteSchemeLabel', { name: name(s) })}
                 >
                   <Trash2Icon aria-hidden />
                 </Button>
@@ -344,11 +350,18 @@ function SchemeEditor({ scheme, onClose }: { scheme: AssessmentSchemeView; onClo
   const [terms, setTerms] = useState(() => fromContent(scheme.content, locale));
   const content = toContent(terms);
   const problems = assessmentSchemeProblems(assessmentSpecOf(content));
-  const missingName =
-    !names.nameBn.trim() ||
-    !names.nameEn.trim() ||
-    content.terms.some((term) => !term.nameBn || !term.nameEn) ||
-    content.terms.some((term) => term.components.some((c) => !c.nameBn || !c.nameEn));
+  const name = useName();
+  // As the server: every name in both languages, printable (no control or bidi characters).
+  const good = (v: string) => v.trim() !== '' && isPlainText(v, false);
+  const missingName = ![
+    names.nameBn,
+    names.nameEn,
+    ...terms.flatMap((term) => [
+      term.nameBn,
+      term.nameEn,
+      ...term.components.flatMap((c) => [c.nameBn, c.nameEn]),
+    ]),
+  ].every(good);
   const save = useExamMutation(
     () =>
       client.api(`/assessment/schemes/${scheme.id}`, {
@@ -360,7 +373,8 @@ function SchemeEditor({ scheme, onClose }: { scheme: AssessmentSchemeView; onClo
           content,
         },
       }),
-    { success: t('saved'), onSuccess: onClose },
+    // Closing goes with this save only (a later editor stays open).
+    { success: t('saved') },
   );
 
   const setTerm = (i: number, patch: Partial<TermForm>) =>
@@ -385,16 +399,19 @@ function SchemeEditor({ scheme, onClose }: { scheme: AssessmentSchemeView; onClo
         },
       ],
     });
-  const termTotal = content.terms.reduce((n, term) => n + (term.weight || 0), 0);
+  // Shown once every term has a share typed (a blank one is a problem listed below).
+  const termTotal = content.terms.every((term) => Number.isInteger(term.weight))
+    ? content.terms.reduce((n, term) => n + term.weight, 0)
+    : null;
 
   return (
     <ExamDialog
       onClose={onClose}
-      title={t('editScheme', { name: names.nameBn || names.nameEn })}
+      title={t('editScheme', { name: name(names) })}
       description={t('editorHint')}
       submitLabel={t('save')}
       pending={save.isPending || problems.length > 0 || missingName}
-      onSubmit={() => save.mutate(undefined)}
+      onSubmit={() => save.mutate(undefined, { onSuccess: onClose })}
       testId="assessment-editor"
       submitTestId="assessment-editor-save"
       wide
@@ -418,7 +435,7 @@ function SchemeEditor({ scheme, onClose }: { scheme: AssessmentSchemeView; onClo
         />
       </div>
       {terms.map((term, i) => (
-        <fieldset key={term.key} className="flex flex-col gap-3 rounded-lg border p-3">
+        <fieldset key={term.key} className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
           <legend className="px-1 font-semibold">
             {t('termN', { n: formatCount(i + 1, locale) })}
           </legend>
@@ -499,7 +516,7 @@ function SchemeEditor({ scheme, onClose }: { scheme: AssessmentSchemeView; onClo
             {t('addTerm')}
           </Button>
         )}
-        {terms.length > 1 && (
+        {terms.length > 1 && termTotal !== null && (
           <span className="text-muted-foreground text-sm">
             {t('termTotal', { total: formatCount(termTotal, locale) })}
           </span>
@@ -525,7 +542,9 @@ function ComponentFields({
 }) {
   const t = useTranslations('exams.setup.assessment');
   const locale = useLocale() as Locale;
+  const name = useName();
   const exam = isExam(c.kind);
+  const title = c.nameBn || c.nameEn ? name(c) : t('componentN', { n: formatCount(n, locale) });
   const set = (patch: Partial<ComponentForm>) => onChange({ ...c, ...patch });
   const setKind = (kind: AssessmentKind) =>
     set(
@@ -554,34 +573,39 @@ function ComponentFields({
     disabled = false,
   ) => (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <label htmlFor={`${id}-${key}`} className="font-medium">
-        {label}
-      </label>
       {disabled ? (
-        <span id={`${id}-${key}`} className="text-muted-foreground py-2">
-          {options.find((o) => o.value === value)?.label}
-        </span>
+        // Fixed for an exam: shown as text, not a control.
+        <>
+          <span className="font-medium">{label}</span>
+          <span className="text-muted-foreground py-2">
+            {options.find((o) => o.value === value)?.label}
+          </span>
+        </>
       ) : (
-        <NativeSelect id={`${id}-${key}`} value={value} onChange={onPick} options={options} />
+        <>
+          <label htmlFor={`${id}-${key}`} className="font-medium">
+            {label}
+          </label>
+          <NativeSelect id={`${id}-${key}`} value={value} onChange={onPick} options={options} />
+        </>
       )}
     </div>
   );
   return (
-    <div
-      className="bg-muted/40 flex flex-col gap-3 rounded-lg p-3"
+    <fieldset
+      className="bg-muted/40 flex min-w-0 flex-col gap-3 rounded-lg p-3"
       data-testid="assessment-component"
     >
+      <legend className="sr-only">{title}</legend>
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">
-          {c.nameBn || c.nameEn || t('componentN', { n: formatCount(n, locale) })}
+        <span className="font-medium" aria-hidden>
+          {title}
         </span>
         <Button
           variant="ghost"
           size="icon-sm"
           onClick={onRemove}
-          aria-label={t('removeComponent', {
-            name: c.nameBn || c.nameEn || t('componentN', { n: formatCount(n, locale) }),
-          })}
+          aria-label={t('removeComponent', { name: title })}
         >
           <Trash2Icon aria-hidden />
         </Button>
@@ -669,7 +693,7 @@ function ComponentFields({
         )}
       </div>
       {exam && <p className="text-muted-foreground text-sm">{t('examHint')}</p>}
-    </div>
+    </fieldset>
   );
 }
 
@@ -741,9 +765,11 @@ function AssignmentsCard() {
     yearId ? `/assessment/assignments?academicYearId=${yearId}` : null,
   );
   const error = years.error ?? levels.error ?? schemes.error ?? assignments.error;
-  const loading =
-    years.isLoading || levels.isLoading || schemes.isLoading || (yearId && assignments.isLoading);
-  const active = (levels.data ?? []).filter((l) => l.isActive);
+  const loading = years.isLoading || levels.isLoading || schemes.isLoading;
+  // A deactivated class still shows while it has a scheme this year, so it can be removed.
+  const active = (levels.data ?? []).filter(
+    (l) => l.isActive || assignments.data?.assignments.some((a) => a.classLevelId === l.id),
+  );
   return (
     <SectionCard id="assessment-assignments" title={t('assignTitle')} hint={t('assignHint')}>
       {loading ? (
@@ -775,17 +801,22 @@ function AssignmentsCard() {
               options={(years.data ?? []).map((y) => ({ value: y.id, label: y.name }))}
             />
           </div>
-          <ul className="divide-y">
-            {active.map((level) => (
-              <ClassRow
-                key={level.id}
-                level={level}
-                yearId={yearId}
-                schemes={schemes.data?.schemes ?? []}
-                assignments={assignments.data?.assignments ?? []}
-              />
-            ))}
-          </ul>
+          {/* The year picker stays while another year's list loads (focus is kept). */}
+          {assignments.isLoading ? (
+            <Skeleton className="h-40 rounded-xl" />
+          ) : (
+            <ul className="divide-y">
+              {active.map((level) => (
+                <ClassRow
+                  key={level.id}
+                  level={level}
+                  yearId={yearId}
+                  schemes={schemes.data?.schemes ?? []}
+                  assignments={assignments.data?.assignments ?? []}
+                />
+              ))}
+            </ul>
+          )}
         </>
       )}
     </SectionCard>
@@ -807,17 +838,39 @@ function useSchemeOptions(schemes: AssessmentSchemeView[]) {
   ];
 }
 
+/**
+ * Sets a class's or a subject's scheme. The PUT answers with the year's assignments, which go
+ * straight into the list, and a picker shows what was picked while it saves.
+ */
 function useAssign(yearId: string) {
   const t = useTranslations('exams.setup.assessment');
-  const { client } = useAuth();
-  return useExamMutation(
+  const { client, session } = useAuth();
+  const queryClient = useQueryClient();
+  const mutation = useExamMutation(
     (input: { classLevelId: string; subjectId: string | null; schemeId: string | null }) =>
-      client.api('/assessment/assignments', {
+      client.api<AssessmentAssignmentsResponse>('/assessment/assignments', {
         method: 'PUT',
         json: { academicYearId: yearId, ...input },
       }),
-    { success: t('saved') },
+    {
+      success: t('saved'),
+      onSuccess: (out) =>
+        queryClient.setQueryData(
+          ['exams', session?.tenant?.id, `/assessment/assignments?academicYearId=${yearId}`],
+          out,
+        ),
+    },
   );
+  return {
+    pick: (input: { classLevelId: string; subjectId: string | null; schemeId: string | null }) => {
+      if (!mutation.isPending) mutation.mutate(input);
+    },
+    /** The picker's value: the one being saved, else what is stored. */
+    shown: (subjectId: string | null, stored: string | undefined) =>
+      mutation.isPending && mutation.variables?.subjectId === subjectId
+        ? (mutation.variables.schemeId ?? '')
+        : (stored ?? ''),
+  };
 }
 
 function ClassRow({
@@ -849,9 +902,9 @@ function ClassRow({
           </label>
           <NativeSelect
             id={id}
-            value={current?.schemeId ?? ''}
+            value={assign.shown(null, current?.schemeId)}
             onChange={(v) =>
-              assign.mutate({ classLevelId: level.id, subjectId: null, schemeId: v || null })
+              assign.pick({ classLevelId: level.id, subjectId: null, schemeId: v || null })
             }
             options={options(current?.schemeId, t('noScheme'))}
           />
@@ -922,9 +975,9 @@ function SubjectRows({
             </label>
             <NativeSelect
               id={`${id}-${s.id}`}
-              value={mine?.schemeId ?? ''}
+              value={assign.shown(s.id, mine?.schemeId)}
               onChange={(v) =>
-                assign.mutate({ classLevelId: level.id, subjectId: s.id, schemeId: v || null })
+                assign.pick({ classLevelId: level.id, subjectId: s.id, schemeId: v || null })
               }
               options={options(mine?.schemeId, t('classDefault'))}
             />

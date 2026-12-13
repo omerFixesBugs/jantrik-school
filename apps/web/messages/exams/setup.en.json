@@ -170,7 +170,7 @@
         "MAKE_UP": "Make-up mark counts"
       },
       "problem": {
-        "NAMES": "Write every name in both Bangla and English.",
+        "NAMES": "Write every name in both Bangla and English, without hidden characters.",
         "TERM_COUNT": "A scheme has 1 to 4 terms.",
         "TERM_WEIGHTS": "The terms' shares must add up to 100%.",
         "TERM_EMPTY": "{where}: it has no parts.",
@@ -181,7 +181,8 @@
         "BEST_N": "{where}: the number counted must be from 1 to the number of times.",
         "EXAM_COMPONENT": "{where}: an exam counts once, and an absence counts 0.",
         "TWO_EXAMS": "{where}: a term has one exam."
-      }
+      },
+      "deleteSchemeLabel": "Delete {name}"
     }
   },
   "setupPanel": {

@@ -24,6 +24,9 @@ async function expectClean(page: Page, where: string) {
   expect(small, `${where}: targets under 44 px: ${JSON.stringify(small, null, 1)}`).toEqual([]);
 }
 
+// A phone: touch targets are checked as a phone sizes them (pointer: coarse).
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
 test('the owner copies a preset, fixes a half-made term, saves it and gives it to a class', async ({
   page,
 }) => {
@@ -32,7 +35,6 @@ test('the owner copies a preset, fixes a half-made term, saves it and gives it t
   const years = await api<SetupAcademicYear[]>(token, '/setup/academic-years');
   const yearId = years.find((y) => y.isCurrent)!.id;
 
-  await page.setViewportSize({ width: 390, height: 844 });
   await passwordLogin(page, DEMO.shaplaOwner);
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto('/exams/setup?tab=assessment');
@@ -52,8 +54,11 @@ test('the owner copies a preset, fixes a half-made term, saves it and gives it t
   // A second term with nothing in it: the save waits, and the reasons are in Bangla.
   await editor.getByRole('button', { name: 'পর্ব যোগ করুন' }).click();
   const problems = editor.getByTestId('assessment-problems');
+  await expect(problems).toContainText('পর্ব ২: কোনো অংশ নেই।');
+  await expect(problems).toContainText('প্রতিটি নাম বাংলা ও ইংরেজি দুই ভাষাতেই লিখুন');
+  // With its share typed, the shares no longer add up to 100.
+  await editor.locator('#assessment-term-1-weight').fill('২০');
   await expect(problems).toContainText('পর্বগুলোর ভাগ মিলে ১০০% হতে হবে।');
-  await expect(problems).toContainText('প্রতিটি নাম বাংলা ও ইংরেজি দুই ভাষাতেই লিখুন।');
   await expect(editor.getByTestId('assessment-editor-save')).toBeDisabled();
   await editor.getByRole('button', { name: 'পর্ব ২ সরান' }).click();
   await expect(problems).toHaveCount(0);
