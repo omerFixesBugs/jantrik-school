@@ -470,6 +470,13 @@ for the owner), then the workload items.
   free teachers ranked by load and subject (one tap assigns), and the substitute's and the absent
   teacher's day and week showing it; a teacher back or a routine edit leaves it to remove
   ([routine.md](../routine.md#substitutes-workload-item-8)).
+- **Workload item 10a, the report card comment bank:** ten comments per language at first use,
+  edited by the office in exam setup, one tap on the remarks page adds one to the remark
+  ([exams.md](../exams.md)).
+- **Workload item 9, the invigilation roster:** sittings from the papers' times and the seat plan,
+  generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
+  hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
+  "Exam duty" card ([exams.md](../exams.md)).
 - **Diary item 11, DI-1, photos on entries:** up to 3 re-encoded photos per entry, added and
   removed by its writers under the text's rules, copied on the server to the "also post to"
   sections' entries, half the file total at most, shown to the guardian of a child who sees the
