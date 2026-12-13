@@ -487,3 +487,6 @@ for the owner), then the workload items.
   scheme's points table (each evaluation one instance, averaged; the window ends on the exam's last
   day), earlier terms as published, read through `LessonEvalService`; Hifz still blocks (FA-9)
   ([exams.md](../exams.md)).
+- **FA4b, the feed screens:** the scheme editor's points table (the institute's mark words), the
+  absent rules a feed allows, no new Hifz part, and a feed line on the section's assessment page
+  ([exams.md](../exams.md)).

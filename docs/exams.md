@@ -509,6 +509,11 @@ A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
 - **`FEED_NOT_READY`** stays for the lesson evaluation module off, a part without a valid table (a
   scheme saved before FA4), a feed in a term without an exam, and every `HIFZ` part (FA-9 waits for
   the owner: the register has no test marks).
+- **Screens (FA4b):** the scheme editor shows a lesson evaluation part's points, one per mark in
+  the institute's own words, instead of full marks, instances and aggregation, and offers only
+  `ZERO` and `EXCLUDED`. A new part cannot be a Hifz feed (FA-9); an existing one says it blocks
+  publishing. A teacher's override shows the table as text. The section's assessment page names
+  each feed part as counted from the daily lesson evaluation, with no columns.
 - Tests: `assessment.test.ts` (the checks, days to instances, a published aggregate counted again
   exactly) and `exams-assessment-feeds.e2e-spec.ts` (the windows, publish, a later edit changing
   nothing, the module off and Hifz blocking). The golden NCTB results are unchanged.
