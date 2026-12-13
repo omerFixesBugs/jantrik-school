@@ -180,3 +180,20 @@ export const routineCsvQuerySchema = z
   });
 
 export const childRoutineQuerySchema = z.object({ date: isoDateSchema.optional() });
+
+/** GET /routine/substitutes?date (default: today). */
+export const substitutesQuerySchema = z.object({ date: isoDateSchema.optional() });
+
+/** PUT /routine/substitutes: a substitute for a cell on a date (replaces the cell's one). */
+export const assignSubstituteSchema = z.strictObject({
+  date: isoDateSchema,
+  entryId: z.uuid(),
+  substituteId: z.uuid(),
+  note: z
+    .string()
+    .trim()
+    .max(200)
+    .nullish()
+    .transform((v) => (v ? v : null)),
+});
+export type AssignSubstituteInput = z.output<typeof assignSubstituteSchema>;

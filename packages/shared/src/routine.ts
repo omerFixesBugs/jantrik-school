@@ -529,6 +529,78 @@ export interface RoutineWeek {
   sections: RoutineSectionRef[];
   cells: RoutineCellView[];
   print: RoutinePrintHeader;
+  /**
+   * A teacher's week ("my" and "teacher"): substitutions from today for 7 days, taken for someone
+   * away (COVERING) or given for this teacher's own periods (COVERED). Empty for other views.
+   */
+  cover: RoutineCoverView[];
+}
+
+// ── Substitute teachers (workload item 8, SB-1 to SB-4) ──
+
+/** A substitution on a teacher's week: the period, and who covers or is covered. */
+export interface RoutineCoverView {
+  id: string;
+  date: IsoDate;
+  weekday: number;
+  startTime: string;
+  endTime: string;
+  section: RoutineSectionRef;
+  /** The cell's subject, while the cell is still in the routine. */
+  subject: RoutineSubjectRef | null;
+  role: 'COVERING' | 'COVERED';
+  /** The teacher away (COVERING) or the substitute (COVERED). */
+  other: PersonRef;
+}
+
+/** A substitution as the office lists it. */
+export interface RoutineSubstitutionView {
+  id: string;
+  date: IsoDate;
+  entryId: string;
+  startTime: string;
+  endTime: string;
+  section: RoutineSectionRef;
+  absentTeacher: PersonRef;
+  substitute: PersonRef;
+  note: string | null;
+  /** SB-3: the absent teacher has no approved leave that day any more. */
+  teacherBack: boolean;
+  /** The routine was edited and the cell is gone: the office removes it. */
+  routineChanged: boolean;
+}
+
+/** A free teacher for a period (SB-1, SB-4): fewest periods that day first, then the subject. */
+export interface SubstituteSuggestion extends PersonRef {
+  /** Their routine periods that weekday plus the substitutions they take that date. */
+  periodsToday: number;
+  /** Substitutions they take in the 7 days ending on that date (a load, no limit). */
+  weekSubstitutions: number;
+  /** They teach this subject somewhere in the routine. */
+  sameSubject: boolean;
+}
+
+/** A period whose teacher is away on the date. */
+export interface SubstitutePeriodView {
+  entryId: string;
+  period: RoutinePeriodView;
+  section: RoutineSectionRef;
+  subject: RoutineSubjectRef | null;
+  teacher: PersonRef;
+  /** SB-1: approved leave gets suggestions; a pending one is shown without. */
+  leave: 'APPROVED' | 'PENDING';
+  substitution: RoutineSubstitutionView | null;
+  suggestions: SubstituteSuggestion[];
+}
+
+/** GET /routine/substitutes?date: the office's day. */
+export interface SubstitutesDay {
+  date: IsoDate;
+  off: 'OFF_DAY' | 'HOLIDAY' | null;
+  version: RoutineVersionView | null;
+  periods: SubstitutePeriodView[];
+  /** Substitutions of the date that no longer match a period above (routine edited, teacher back). */
+  stale: RoutineSubstitutionView[];
 }
 
 export interface RoutineEditorSubject extends RoutineSubjectRef {
