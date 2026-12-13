@@ -23,6 +23,7 @@ import {
 import {
   AssessmentResultsService,
   type ExamTotal,
+  type SchemeIssue,
   type SchemeResults,
 } from '../../assessment/assessment-results.service.js';
 import { AttendanceStatsService } from '../../attendance/attendance-stats.service.js';
@@ -298,7 +299,6 @@ export class ExamResultsService {
     const caller = await this.access.caller();
     await this.assertSectionReader(caller, sectionId);
     const ctx = await this.classContext(examId, examClassId);
-    const live = await this.computeLive(ctx);
     const sections = await this.sectionNames(ctx);
     let rows: ResultRow[];
     if (ctx.examClass.isPublished) {
@@ -331,6 +331,8 @@ export class ExamResultsService {
         complete: true,
       }));
     } else {
+      // Only before publish: a published class reads its snapshot.
+      const live = await this.computeLive(ctx);
       const info = new Map(live.candidates.map((c) => [c.studentId, c]));
       rows = live.outcome.students
         .filter((s) => !sectionId || s.sectionId === sectionId)
@@ -1052,6 +1054,15 @@ export class ExamResultsService {
     const pools = new Set(
       ctx.subjects.filter((s) => s.isElective).map((s) => s.studyGroupId ?? '*'),
     );
+    // A scheme's blocker or warning with its subject and section named (FA3).
+    const issue = <C extends string>(b: SchemeIssue<C>) => ({
+      code: b.code,
+      subject:
+        (b.subjectId && ctx.subjects.find((s) => s.subjectId === b.subjectId)?.subject) || null,
+      section: b.sectionId ? { id: b.sectionId, name: sections.get(b.sectionId) ?? '' } : null,
+      termKey: b.termKey,
+      count: b.count,
+    });
     const missingChoices = live.candidates.filter(
       (c) => (pools.has('*') || pools.has(c.studyGroupId ?? '')) && c.choices.length === 0,
     ).length;
@@ -1065,16 +1076,13 @@ export class ExamResultsService {
         unlockedSheets: unlocked,
         incompleteStudents: live.outcome.incomplete.length,
         subjectsWithoutMarks,
-        scheme: (live.scheme?.blockers ?? []).map((b) => ({
-          code: b.code,
-          subject:
-            (b.subjectId && ctx.subjects.find((s) => s.subjectId === b.subjectId)?.subject) || null,
-          section: b.sectionId ? { id: b.sectionId, name: sections.get(b.sectionId) ?? '' } : null,
-          termKey: b.termKey,
-          count: b.count,
-        })),
+        scheme: (live.scheme?.blockers ?? []).map(issue),
       },
-      warnings: { rosterChanges: drift, missingChoices },
+      warnings: {
+        rosterChanges: drift,
+        missingChoices,
+        scheme: (live.scheme?.warnings ?? []).map(issue),
+      },
       students: live.outcome.students.length,
     };
   }

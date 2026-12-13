@@ -7469,8 +7469,9 @@ model AssessmentMark {
 }
 
 /// FA3: a scheme used by a published result (the class's exam closing `term_keys`' last term). Its
-/// columns of those terms in that class and year are locked, and the scheme is never deleted
-/// (RESTRICT) while a row is here. Replaced on each publish, removed on unpublish.
+/// columns of those terms, for `subject_ids`, in that class and year are locked, and the scheme is
+/// never deleted (RESTRICT) while a row is here. Replaced on each publish, removed on unpublish;
+/// never updated (no UPDATE grant), so it has no `updated_at`.
 model AssessmentSchemeUse {
   id             String   @id @default(uuid(7)) @db.Uuid
   tenantId       String   @map("tenant_id") @db.Uuid

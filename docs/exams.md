@@ -372,7 +372,7 @@ exactly today's.
   by `schemeSubjectResult` over the scheme's terms up to and including the exam's, their weights
   scaled to their sum: the half-yearly's result is its term alone; the annual's counts both.
   Parts entered by hand count their columns (the student's section's, plus any other they have a
-  mark in); this exam's own part is its subject total (the parts' sum, as today); an earlier
+  mark in, a make-up still due there left out); this exam's own part is its subject total (the parts' sum, as today); an earlier
   term's exam part is that exam's **published** total (`scheme.exam` in its snapshot, else its
   obtained marks: never its own scheme mark). The final mark is graded as today; the exam's parts
   still fail the subject by their own pass rule (FA-6). Other subjects: as before.
@@ -380,10 +380,15 @@ exactly today's.
   and release the uses, the column check); the exams module passes its subjects, students and
   totals and reads an earlier exam from its own tables. Two passes of `computeClassResults`:
   the first gives the exam totals, the second grades with the scheme's finals.
-- **Blockers** (`PublishCheck.blockers.scheme`, each with its count): `NO_ASSESSMENTS` (a part
-  entered by hand with no column in a section that sits the subject), `MAKE_UP_PENDING`,
-  `TERM_NOT_PUBLISHED` (an earlier term's exam), `TERM_NOT_IN_SCHEME`, `FEED_NOT_READY` (the
-  lesson evaluation and the Hifz register, until FA4). The preview grades with what is there.
+- **Blockers** (`PublishCheck.blockers.scheme`, each with its count): `NO_ASSESSMENTS` (a part of
+  this term entered by hand with no column in a section that sits the subject; an earlier term's
+  were checked at its own publish), `MAKE_UP_PENDING`, `TERM_NOT_PUBLISHED` (an earlier term's
+  exam), `FEED_NOT_READY` (the lesson evaluation and the Hifz register, until FA4).
+- **Warnings** (`PublishCheck.warnings.scheme`, shown, never blocking): `NOTHING_COUNTED`
+  (students with a part where nothing counted, which adds 0: absent from every class test left
+  out, or missing from an earlier exam), `NOT_ENTERED` (cells left blank, never counted),
+  `TERM_NOT_IN_SCHEME` (that subject is graded from this exam alone, as before). The preview grades
+  with what is there.
 - **The snapshot:** each subject graded by a scheme carries `scheme` (scheme id and version, this
   exam's own total, the terms and parts with their aggregates, lines and shares); the class's
   `grading_snapshot.assessment` keeps the schemes as they were. Reports, cards, SMS and guardians
@@ -393,7 +398,8 @@ exactly today's.
   subjects counted; the scheme `RESTRICT`), and a column those count takes no marks, edits,
   removal or new sibling (409 `PUBLISHED`) until the class is unpublished; the scheme cannot be
   deleted (409 `IN_USE`). Lock order at publish: exam FOR SHARE → exam class FOR UPDATE → the
-  class's assessment columns FOR SHARE (a column's save holds it FOR UPDATE first).
+  class level FOR NO KEY UPDATE (a new column holds it FOR SHARE, an assignment change FOR NO KEY
+  UPDATE) → the class's assessment columns FOR SHARE (a column's save holds it FOR UPDATE).
 
 ## Tests
 

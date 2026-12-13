@@ -421,10 +421,16 @@ export function schemeSubjectResult(
     return {
       key: term.key,
       components,
-      shareH: (BigInt(term.weight) * full) / weights,
+      share: exact(BigInt(term.weight) * full, weights),
       value: components.reduce((a, c) => plus(a, c.value), ZERO_EXACT),
     };
   });
+  // The terms' shares add up to the full marks even when their weights do not divide it (FA3:
+  // the terms so far, e.g. 30 + 40 of 100).
+  const termShares = spread(
+    terms.map((t) => t.share),
+    full,
+  );
   const totalExact = terms.reduce((a, t) => plus(a, t.value), ZERO_EXACT);
   const obtainedH = totalExact.n / totalExact.d;
   const termLines = spread(
@@ -437,7 +443,7 @@ export function schemeSubjectResult(
     terms: terms.map((t, i): TermOutcome => {
       const shares = spread(
         t.components.map((c) => c.share),
-        t.shareH,
+        BigInt(termShares[i]!),
       );
       const lines = spread(
         t.components.map((c) => c.value),
@@ -453,7 +459,7 @@ export function schemeSubjectResult(
           shareH: shares[j]!,
         })),
         contributionH: termLines[i]!,
-        shareH: Number(t.shareH),
+        shareH: termShares[i]!,
       };
     }),
     blank,

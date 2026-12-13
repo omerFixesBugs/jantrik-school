@@ -41,9 +41,13 @@
       "NO_ASSESSMENTS": "{subject} · {section}: {n, plural, one {{count} part has} other {{count} parts have}} no assessment yet",
       "MAKE_UP_PENDING": "{subject} · {section}: {n, plural, one {{count} absence waits} other {{count} absences wait}} for a make-up mark",
       "TERM_NOT_PUBLISHED": "{term}: that exam's results are not published yet ({n, plural, one {{count} subject counts} other {{count} subjects count}} it)",
-      "TERM_NOT_IN_SCHEME": "{subject}: its scheme has no {term} term",
-      "FEED_NOT_READY": "{subject}: {n, plural, one {{count} part comes} other {{count} parts come}} from the lesson evaluation or the Hifz register, not ready yet"
-    }
+      "TERM_NOT_IN_SCHEME": "{subject}: its scheme has no {term} term, so it is graded from this exam alone",
+      "FEED_NOT_READY": "{subject}: {n, plural, one {{count} part comes} other {{count} parts come}} from the lesson evaluation or the Hifz register, not ready yet",
+      "NOTHING_COUNTED": "{subject} · {section}: {n, plural, one {{count} student has} other {{count} students have}} a part where nothing counted (it adds 0)",
+      "NOT_ENTERED": "{subject} · {section}: {n, plural, one {{count} cell is} other {{count} cells are}} not entered (not counted)"
+    },
+    "schemeWarnings": "Assessment schemes, to check (these do not stop publishing):",
+    "schemeMore": "{count} more"
   },
   "print": {
     "back": "Back to the exam",

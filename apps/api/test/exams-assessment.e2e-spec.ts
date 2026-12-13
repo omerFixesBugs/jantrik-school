@@ -231,7 +231,12 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
       },
       1,
     ).expect(200);
-    expect((await check(half)).blockers.scheme).toEqual([]);
+    const ready = await check(half);
+    expect(ready.blockers.scheme).toEqual([]);
+    // six[1]'s blank in CT 2 is shown, never counted.
+    expect(ready.warnings.scheme.map((w) => [w.code, w.section?.id, w.count])).toEqual([
+      ['NOT_ENTERED', s.sections.six, 1],
+    ]);
   });
 
   it('publishes Bangla by the scheme, every other subject as before', async () => {
@@ -323,6 +328,12 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
 
   it('the annual counts both terms, with the half-yearly exam as published', async () => {
     const [six, sixB] = [s.students.six, s.students.sixB];
+    // A term the scheme lacks: Bangla is graded from the exam alone, with a warning.
+    await setTerm(annual, 'mid-term').expect(200);
+    expect(
+      (await check(annual)).warnings.scheme.map((w) => [w.code, w.subject?.code, w.count]),
+    ).toEqual([['TERM_NOT_IN_SCHEME', 'BAN', 4]]);
+    await setTerm(annual, 'annual').expect(200);
     await fillAndLock(
       h,
       s.tokens.admin,
@@ -355,6 +366,15 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
     ).expect(200);
     await publish(half, 1).expect(200);
 
+    // sixB[0], absent from the annual's only class test (left out), has nothing counted there.
+    expect(
+      (await check(annual)).warnings.scheme
+        .map((w) => [w.code, w.section?.id, w.count])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    ).toEqual([
+      ['NOT_ENTERED', s.sections.six, 1],
+      ['NOTHING_COUNTED', s.sections.sixB, 1],
+    ]);
     await publish(annual, 0).expect(200);
     expect(await marksIn(annual, 'BAN')).toEqual({
       [six[0]!.id]: 8640,

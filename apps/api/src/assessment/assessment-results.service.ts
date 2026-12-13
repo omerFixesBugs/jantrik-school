@@ -33,21 +33,26 @@ export interface SchemeStudent {
 }
 
 export type SchemeBlockerCode =
-  | 'NO_ASSESSMENTS'
-  | 'MAKE_UP_PENDING'
-  | 'TERM_NOT_PUBLISHED'
-  | 'TERM_NOT_IN_SCHEME'
-  | 'FEED_NOT_READY';
+  'NO_ASSESSMENTS' | 'MAKE_UP_PENDING' | 'TERM_NOT_PUBLISHED' | 'FEED_NOT_READY';
 
-/** What stops a publish, with its count (parts, absences, subjects). */
-export interface SchemeBlocker {
-  code: SchemeBlockerCode;
+/**
+ * Shown, never stopping a publish (review round 1): students with a part where nothing counted
+ * (it adds 0: absent from every class test left out, or missing from an earlier exam); cells not
+ * entered; a subject whose scheme lacks this exam's term (graded from this exam, as before).
+ */
+export type SchemeWarningCode = 'NOTHING_COUNTED' | 'NOT_ENTERED' | 'TERM_NOT_IN_SCHEME';
+
+/** A blocker or a warning, with its count (parts, absences, subjects, students, cells). */
+export interface SchemeIssue<C extends string> {
+  code: C;
   /** Null for an earlier term's exam (it holds up every subject that counts it). */
   subjectId: string | null;
   sectionId: string | null;
   termKey: string | null;
   count: number;
 }
+export type SchemeBlocker = SchemeIssue<SchemeBlockerCode>;
+export type SchemeWarning = SchemeIssue<SchemeWarningCode>;
 
 export interface SchemeFinal {
   schemeId: string;
@@ -59,6 +64,7 @@ export interface SchemeResults {
   /** By `${examSubjectId}:${studentId}`. */
   finals: Map<string, SchemeFinal>;
   blockers: SchemeBlocker[];
+  warnings: SchemeWarning[];
   /** What a publish records (assessment_scheme_uses): the columns it counted lock. */
   uses: { schemeId: string; termKeys: string[]; subjectIds: string[] }[];
   /** The schemes used, as they were (the class's grading snapshot keeps them). */
@@ -107,9 +113,19 @@ export class AssessmentResultsService {
 
   async compute(input: SchemeComputeInput): Promise<SchemeResults> {
     const tx = this.db.tx;
-    const out: SchemeResults = { finals: new Map(), blockers: [], uses: [], schemes: [] };
+    const out: SchemeResults = {
+      finals: new Map(),
+      blockers: [],
+      warnings: [],
+      uses: [],
+      schemes: [],
+    };
     if (input.lock) {
-      // After the exam class (FOR UPDATE, the caller's): a column's save holds it FOR UPDATE.
+      // After the exam class (FOR UPDATE, the caller's). The class first: a new column (create
+      // holds it FOR SHARE) or an assignment change waits for the publish (review round 1).
+      // Then the columns: a save holds its column FOR UPDATE.
+      await tx.$queryRaw`SELECT id FROM class_levels WHERE id = ${input.classLevelId}::uuid
+        FOR NO KEY UPDATE`;
       await tx.$queryRaw`SELECT id FROM assessments
         WHERE academic_year_id = ${input.academicYearId}::uuid
           AND class_level_id = ${input.classLevelId}::uuid
@@ -134,7 +150,7 @@ export class AssessmentResultsService {
       const at = content.terms.findIndex((t) => t.key === input.termKey);
       const sitting = input.students.filter((st) => st.exam.has(subject.examSubjectId));
       if (at < 0) {
-        out.blockers.push({
+        out.warnings.push({
           code: 'TERM_NOT_IN_SCHEME',
           subjectId: subject.subjectId,
           sectionId: null,
@@ -229,12 +245,15 @@ export class AssessmentResultsService {
           count: feeds.length,
         });
       }
-      // A part entered by hand needs a column in every section that sits the subject.
-      const entered = p.spec.terms.flatMap((t) =>
-        t.components
-          .filter((c) => assessmentSource(c.kind) === 'ENTRY')
-          .map((c) => ({ termKey: t.key, key: c.key })),
-      );
+      // This term's parts entered by hand need a column in every section that sits the subject
+      // (an earlier term's were checked when its exam was published, and are closed since).
+      const entered = p.spec.terms
+        .filter((t) => t.key === input.termKey)
+        .flatMap((t) =>
+          t.components
+            .filter((c) => assessmentSource(c.kind) === 'ENTRY')
+            .map((c) => ({ termKey: t.key, key: c.key })),
+        );
       for (const sectionId of new Set(p.sitting.map((st) => st.sectionId))) {
         const missing = entered.filter(
           (c) =>
@@ -257,6 +276,9 @@ export class AssessmentResultsService {
       }
 
       const pending = new Map<string, number>();
+      const nothing = new Map<string, number>();
+      const blanks = new Map<string, number>();
+      const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
       for (const st of p.sitting) {
         const scores: Record<string, AssessmentInstanceScore[]> = {};
         for (const term of p.spec.terms) {
@@ -267,7 +289,13 @@ export class AssessmentResultsService {
               scores[c.key] = mine.flatMap((col, order) => {
                 if (col.termKey !== term.key || col.componentKey !== c.key) return [];
                 const m = markOf.get(`${col.id}:${st.studentId}`);
-                if (col.sectionId !== st.sectionId && !m) return [];
+                if (col.sectionId !== st.sectionId) {
+                  // Another section's column (the student moved): only what they got there. A
+                  // make-up still due is left out: that grid no longer lists them (round 1).
+                  if (!m || (m.absent && m.madeUpH === null && c.absentRule === 'MAKE_UP')) {
+                    return [];
+                  }
+                }
                 return [
                   {
                     order,
@@ -289,9 +317,9 @@ export class AssessmentResultsService {
           }
         }
         const result = schemeSubjectResult(p.spec, subject.fullMarks, scores);
-        if (result.unresolved > 0) {
-          pending.set(st.sectionId, (pending.get(st.sectionId) ?? 0) + result.unresolved);
-        }
+        if (result.unresolved > 0) add(pending, st.sectionId, result.unresolved);
+        if (result.noneCounted.length > 0) add(nothing, st.sectionId, 1);
+        if (result.blank > 0) add(blanks, st.sectionId, result.blank);
         out.finals.set(`${subject.examSubjectId}:${st.studentId}`, {
           schemeId: scheme.id,
           version: scheme.version,
@@ -306,6 +334,20 @@ export class AssessmentResultsService {
           termKey: null,
           count,
         });
+      }
+      for (const [code, counts] of [
+        ['NOTHING_COUNTED', nothing],
+        ['NOT_ENTERED', blanks],
+      ] as const) {
+        for (const [sectionId, count] of counts) {
+          out.warnings.push({
+            code,
+            subjectId: subject.subjectId,
+            sectionId,
+            termKey: null,
+            count,
+          });
+        }
       }
     }
 
