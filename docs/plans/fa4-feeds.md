@@ -13,14 +13,14 @@ record instead of typed columns or an exam. Today both raise the `FEED_NOT_READY
 - **The rows counted.** The student's lesson evaluations of the subject (every kitab of it, and
   rows with no kitab) dated in the term's window, from any section of the class this year (a
   student who moved keeps theirs). A cleared row (no mark) is not counted.
-- **Each day is one instance.** Its full marks are the highest point value; GOOD, AVERAGE or WEAK
-  give their points. ABSENT is an absence under the component's absent rule.
+- **Each evaluation is one instance** (a day's kitab). Its full marks are the highest point value;
+  GOOD, AVERAGE or WEAK give their points. ABSENT is an absence under the component's absent rule.
 - **Rules that differ from typed parts.**
-  - Aggregation is `AVERAGE` only.
-  - The absent rule is `ZERO` or `EXCLUDED`: a daily lesson has no make-up. The default is
-    `EXCLUDED`, as for other small assessments (FA-3).
-  - `instances` and the component's full marks are not used: the days decide.
-  - New scheme problems: `FEED_AGGREGATION`, `FEED_MAKE_UP`, `FEED_POINTS` and `FEED_NEEDS_EXAM`.
+  - One planned instance, aggregation `AVERAGE` only, and the absent rule `ZERO` or `EXCLUDED`
+    (a daily lesson has no make-up; the default is `EXCLUDED`, as for other small assessments,
+    FA-3). The component's full marks are not used: the days decide.
+  - New scheme problems: `FEED_COMPONENT` (the rules above), `FEED_POINTS` and `FEED_NEEDS_EXAM`.
+  - A teacher's override keeps the scheme's points table.
 - **The term's window** is the day after the class's previous term exam ended (the year's first day
   for the first term) up to the last day of this term's exam.
   - A feed therefore needs an exam in its term (`FEED_NEEDS_EXAM`); there is no other end date.
@@ -68,9 +68,9 @@ and lokma, plus the tilawat, the weekly shabina and the monthly report.
 
 - **Pure tests.** Feed rows to instances (points, ABSENT under each rule, cleared rows); the window
   edges; the new scheme problems.
-- **Golden tests.** The existing NCTB/GPA golden tests and every FA1–FA3 suite pass unchanged. A
-  new golden test confirms that a scheme without a feed gives byte-identical snapshots to the code
-  before FA4.
+- **Golden tests.** The NCTB/GPA golden files (`exams-results.golden.test.ts`) and every FA1–FA3
+  suite pass unchanged. FA4 does not touch the result calculation they cover, and a scheme without
+  a feed takes the same path as before.
 - **e2e:**
   - a lesson-eval part counts the window's days only;
   - publish stores the figure, and a later lesson edit leaves the card and the next term's earlier
