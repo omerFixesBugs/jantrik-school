@@ -414,3 +414,6 @@ for the owner), then the workload items.
 - **Workload 1, scan an ID card at the fee counter:** a USB scanner or the phone camera reads the
   card's QR and the student's ledger opens; cancelled and unknown cards say so
   ([fees.md](../fees.md#scanning-an-id-card-workload-item-1-13-dec-2026)).
+- **Flexible assessment FA1a, the scheme functions:** components, terms, absent rules, the six
+  presets and the pure calculation (each line cut once, in the subject's marks), plus golden files
+  pinning today's GPA, division and marks results (`packages/shared/src/__golden__/`).
