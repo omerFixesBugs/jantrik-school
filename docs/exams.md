@@ -343,7 +343,9 @@ exactly today's.
   under them; an assignment change takes the class FOR NO KEY UPDATE; a marks save takes the column
   FOR UPDATE and the scheme FOR SHARE.
 - **Leavers:** a student who left during the year stays on the grid with their marks (`leftOn`), as
-  attendance keeps leavers for the days before they left.
+  attendance keeps leavers for the days before they left. A column held after their last day takes
+  no new mark for them (422 `LEFT_BEFORE`; one saved before the leaving was recorded stays and can
+  be cleared), and a column's date never moves past the last day of a student with a mark there.
 
 ## Tests
 

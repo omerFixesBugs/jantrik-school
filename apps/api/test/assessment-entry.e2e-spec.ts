@@ -408,6 +408,56 @@ describe('assessment entry (FA2)', () => {
         [s.students.six[1]!.id, null],
         [leaver.id, `${s.year}-06-01`],
       ]);
+      // No new mark for a test held after they left; one held before takes theirs. (The class has
+      // no scheme by now: the columns are made by hand, under the old one.)
+      const column = (title: string, heldOn: string) =>
+        withTenant(h.prisma, s.tenantId, (tx) =>
+          tx.assessment.create({
+            data: {
+              tenantId: s.tenantId,
+              academicYearId: s.yearId,
+              classLevelId: s.class6,
+              sectionId: s.sections.six,
+              subjectId: bangla,
+              schemeId: scheme.id,
+              termKey: 'annual',
+              componentKey: 'ct',
+              title,
+              heldOn: new Date(`${heldOn}T00:00:00Z`),
+              fullMarks: 20,
+            },
+          }),
+        );
+      const entries = (leaverValue: string) =>
+        s.students.six.map((x) => ({
+          studentId: x.id,
+          value: x.id === leaver.id ? leaverValue : '12',
+        }));
+      const late = await column('জুন', `${s.year}-06-10`);
+      const refused = await save(s.tokens.teacher, late.id, {
+        submissionId: randomUUID(),
+        baseVersion: 0,
+        entries: entries('15'),
+      }).expect(422);
+      expect(refused.body).toMatchObject({ code: 'LEFT_BEFORE', studentId: leaver.id });
+      await save(s.tokens.teacher, late.id, {
+        submissionId: randomUUID(),
+        baseVersion: 0,
+        entries: entries(''),
+      }).expect(200);
+      const early = await column('মে', `${s.year}-05-20`);
+      await save(s.tokens.teacher, early.id, {
+        submissionId: randomUUID(),
+        baseVersion: 0,
+        entries: entries('অ'),
+      }).expect(200);
+      // Nor does its date move past their leaving with that mark.
+      const moved = await http(h)
+        .patch(`/assessment/instances/${early.id}`)
+        .set(bearer(s.tokens.teacher))
+        .send({ version: 1, heldOn: `${s.year}-06-10` })
+        .expect(422);
+      expect(moved.body.code).toBe('LEFT_BEFORE');
     } finally {
       await setLeft(false);
     }
