@@ -18,6 +18,8 @@ import {
   type ResultRow,
   type SaveRemarksInput,
   type SchemeSubjectResult,
+  type AssessmentSchemeContent,
+  type ReportCardScheme,
   type Tabulation,
 } from '@jantrik/shared';
 import {
@@ -395,6 +397,7 @@ export class ExamResultsService {
       source: ctx.examClass.isPublished ? 'PUBLISHED' : 'PREVIEW',
       publishedVersion: ctx.examClass.publishedVersion,
       stale: await this.isStale(ctx),
+      schemeBreakdown: ctx.examClass.isPublished && snapshotSchemes(ctx).length > 0,
       gpaDecimals: ctx.rules.gpaDecimals,
       bands:
         ctx.exam.resultMode === 'MARKS'
@@ -479,6 +482,84 @@ export class ExamResultsService {
     };
   }
 
+  /**
+   * FA3c: the published breakdown of the subjects graded by a scheme as CSV, a line per student,
+   * subject and part (ASCII digits, as the tabulation's; read from the snapshot only).
+   */
+  async schemeBreakdownCsv(
+    examId: string,
+    examClassId: string,
+    sectionId: string | undefined,
+    locale: 'bn' | 'en',
+  ): Promise<{ filename: string; csv: string }> {
+    const caller = await this.access.caller();
+    await this.assertSectionReader(caller, sectionId);
+    const ctx = await this.classContext(examId, examClassId);
+    if (!ctx.examClass.isPublished) {
+      throw apiError(409, 'NOT_PUBLISHED', 'The results are not published');
+    }
+    const L = CSV_LABELS[locale];
+    const name = (x: { nameBn: string | null; nameEn: string | null }) =>
+      locale === 'bn' ? (x.nameBn ?? x.nameEn ?? '') : (x.nameEn ?? x.nameBn ?? '');
+    const sections = await this.sectionNames(ctx);
+    const schemes = snapshotSchemes(ctx);
+    const results = await this.db.tx.examResult.findMany({
+      where: { examClassId, ...(sectionId ? { sectionId } : {}) },
+      // By section name, then roll (sections.get below): a uuid order would be random.
+      orderBy: [{ roll: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
+      include: {
+        candidate: {
+          select: { student: { select: { studentCode: true, nameBn: true, nameEn: true } } },
+        },
+      },
+    });
+    const header = [
+      L.roll,
+      L.section,
+      L.id,
+      L.name,
+      L.subject,
+      L.term,
+      L.part,
+      L.got,
+      L.of,
+      L.line,
+      L.share,
+      L.subjectTotal,
+    ];
+    const bySection = [...results].sort((a, b) =>
+      (sections.get(a.sectionId) ?? '').localeCompare(sections.get(b.sectionId) ?? ''),
+    );
+    const body = bySection.flatMap((r) =>
+      (r.subjects as unknown as SnapshotSubject[]).flatMap((x) => {
+        if (!x.scheme) return [];
+        const card = schemeOnCard(x.scheme, schemes);
+        const code = ctx.subjects.find((s) => s.id === x.examSubjectId)?.subject.code ?? '';
+        return card.terms.flatMap((term) =>
+          term.parts.map((p) => [
+            r.roll,
+            sections.get(r.sectionId) ?? '',
+            r.candidate.student.studentCode,
+            name(r.candidate.student),
+            code,
+            name(term),
+            name(p),
+            // Two number cells: "10/20" would open in a spreadsheet as a date (review round 1).
+            p.aggregateH === null ? '' : formatMarks(p.aggregateH, 'en'),
+            p.aggregateH === null ? '' : String(p.outOf),
+            formatMarks(p.contributionH, 'en'),
+            formatMarks(p.shareH, 'en'),
+            formatMarks(x.obtainedH, 'en'),
+          ]),
+        );
+      }),
+    );
+    return {
+      filename: `breakdown-${ctx.classLevel.code}${sectionId ? `-${sectionId.slice(0, 8)}` : ''}.csv`,
+      csv: toCsv([header, ...body]),
+    };
+  }
+
   // ─────────────────────────── Report cards ───────────────────────────
 
   /** Published report cards of a section, or of one student (staff). */
@@ -528,7 +609,9 @@ export class ExamResultsService {
     return this.buildCards(
       examClassId,
       { examClassId, examClass: { isPublished: true }, ...(sectionId ? { sectionId } : {}) },
-      { asGuardian: false },
+      // Issued marksheets keep today's content: the breakdown stays on the report card (it would
+      // push a large scheme's documents past their size cap; review round 1 of FA3c).
+      { asGuardian: false, withScheme: false },
     );
   }
 
@@ -548,7 +631,7 @@ export class ExamResultsService {
   private async buildCards(
     examClassId: string,
     where: Prisma.ExamResultWhereInput,
-    opts: { asGuardian: boolean },
+    opts: { asGuardian: boolean; withScheme?: boolean },
   ): Promise<ReportCardsBody> {
     const tx = this.db.tx;
     const examClass = await tx.examClass.findUniqueOrThrow({
@@ -602,6 +685,9 @@ export class ExamResultsService {
     const snapshot = examClass.gradingSnapshot as {
       bands: GradeBandView[];
       rules: { gpaDecimals: number; gpaMax: number; optionalBonusAbove: number | null };
+      assessment?: {
+        schemes: { id: string; nameBn: string; nameEn: string; content: AssessmentSchemeContent }[];
+      };
     } | null;
     const exam = examClass.exam;
     const cards: ReportCard[] = results.map((r) => {
@@ -645,6 +731,10 @@ export class ExamResultsService {
             gradePoint: x.gradePoint,
             passed: x.passed,
             highestH: stats[x.examSubjectId]?.highestH ?? null,
+            scheme:
+              x.scheme && opts.withScheme !== false
+                ? schemeOnCard(x.scheme, snapshot?.assessment?.schemes ?? [])
+                : null,
           };
         }),
         totalH: r.totalH,
@@ -1159,6 +1249,58 @@ export class ExamResultsService {
   }
 }
 
+type SnapshotScheme = {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  content: AssessmentSchemeContent;
+};
+
+/** The schemes a class's publish used, as they were (its grading snapshot). */
+function snapshotSchemes(ctx: { examClass: { gradingSnapshot: unknown } }): SnapshotScheme[] {
+  const g = ctx.examClass.gradingSnapshot as { assessment?: { schemes?: SnapshotScheme[] } } | null;
+  return g?.assessment?.schemes ?? [];
+}
+
+/**
+ * FA3c: a subject's breakdown for the report card, from the snapshot alone: the numbers as
+ * published and the names of the scheme as it was (a key stands in when the class's grading
+ * snapshot has no copy of it).
+ */
+function schemeOnCard(
+  b: NonNullable<SnapshotSubject['scheme']>,
+  schemes: SnapshotScheme[],
+): ReportCardScheme {
+  const scheme = schemes.find((x) => x.id === b.schemeId);
+  return {
+    nameBn: scheme?.nameBn ?? '',
+    nameEn: scheme?.nameEn ?? '',
+    terms: b.terms.map((t) => {
+      const term = scheme?.content.terms.find((x) => x.key === t.key);
+      return {
+        key: t.key,
+        nameBn: term?.nameBn ?? t.key,
+        nameEn: term?.nameEn ?? t.key,
+        contributionH: t.contributionH,
+        shareH: t.shareH,
+        parts: t.components.map((c) => {
+          const part = term?.components.find((x) => x.key === c.key);
+          return {
+            key: c.key,
+            nameBn: part?.nameBn ?? c.key,
+            nameEn: part?.nameEn ?? c.key,
+            counted: c.aggregate.counted,
+            aggregateH: c.aggregate.aggregateH,
+            outOf: c.aggregate.outOf,
+            contributionH: c.contributionH,
+            shareH: c.shareH,
+          };
+        }),
+      };
+    }),
+  };
+}
+
 const toCell = (x: SnapshotSubject) => ({
   examSubjectId: x.examSubjectId,
   optional: x.optional,
@@ -1187,6 +1329,14 @@ const CSV_LABELS = {
     pass: 'পাস',
     fail: 'ফেল',
     absent: 'অনুপস্থিত',
+    subject: 'বিষয়',
+    term: 'পর্ব',
+    part: 'অংশ',
+    got: 'প্রাপ্ত',
+    of: 'পূর্ণমান',
+    line: 'যোগ হলো',
+    share: 'বরাদ্দ',
+    subjectTotal: 'বিষয়ের মোট',
   },
   en: {
     position: 'Position',
@@ -1203,5 +1353,13 @@ const CSV_LABELS = {
     pass: 'Pass',
     fail: 'Fail',
     absent: 'Absent',
+    subject: 'Subject',
+    term: 'Term',
+    part: 'Part',
+    got: 'Got',
+    of: 'Full marks',
+    line: 'Counts',
+    share: 'Share',
+    subjectTotal: 'Subject total',
   },
 } as const;

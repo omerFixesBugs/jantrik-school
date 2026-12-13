@@ -456,6 +456,16 @@ for the owner), then the workload items.
   subjects with a scheme are graded by the final mark (the terms so far, an earlier term's exam as
   published), with new publish blockers, the breakdown in the snapshot, the counted columns locked
   and a test that published results never change ([exams.md](../exams.md)).
+- **Flexible assessment FA3c, how the marks were made:** the report card (folded for guardians)
+  and a CSV show each scheme subject's terms, parts, lines and shares, from the snapshot only
+  ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-1, teacher overrides:** a subject teacher's copy of the scheme for
+  their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
+  the proposed and out-of-date blockers and the locks; the API and its tests
+  ([exams.md](../exams.md)).
+- **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
+  and class, imported codes kept and moving the counter, a changed code retired for good with a
+  reason ([admission.md](../admission.md)).
 - **Workload item 8, substitute teachers:** the office's day of periods whose teacher is on leave,
   free teachers ranked by load and subject (one tap assigns), and the substitute's and the absent
   teacher's day and week showing it; a teacher back or a routine edit leaves it to remove

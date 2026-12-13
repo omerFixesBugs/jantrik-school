@@ -771,7 +771,13 @@ export interface PublishSchemeIssue<C extends string> {
   count: number;
 }
 export type PublishSchemeBlocker = PublishSchemeIssue<
-  'NO_ASSESSMENTS' | 'MAKE_UP_PENDING' | 'TERM_NOT_PUBLISHED' | 'FEED_NOT_READY'
+  | 'NO_ASSESSMENTS'
+  | 'MAKE_UP_PENDING'
+  | 'TERM_NOT_PUBLISHED'
+  | 'FEED_NOT_READY'
+  // FA3b: a section's override waiting for approval, or no longer fitting the subject's scheme.
+  | 'OVERRIDE_PROPOSED'
+  | 'OVERRIDE_OUT_OF_DATE'
 >;
 export type PublishSchemeWarning = PublishSchemeIssue<
   'NOTHING_COUNTED' | 'NOT_ENTERED' | 'TERM_NOT_IN_SCHEME' | 'EXAM_NOT_COUNTED'
@@ -855,6 +861,8 @@ export interface Tabulation {
   source: 'PREVIEW' | 'PUBLISHED';
   publishedVersion: number;
   stale: boolean;
+  /** FA3c: published with subjects graded by a scheme; their breakdown CSV exists. */
+  schemeBreakdown: boolean;
   gpaDecimals: number;
   /** The bands the letters come from (their names for DIVISION); empty in MARKS mode. */
   bands: GradeBandView[];
@@ -885,6 +893,38 @@ export interface ReportCardSubject {
   passed: boolean;
   /** The class's highest marks in this subject. */
   highestH: number | null;
+  /**
+   * FA3c: how the final mark was made by an assessment scheme. Null: graded from the exam's parts,
+   * or an issued marksheet (they keep today's content); absent from marksheets issued before.
+   */
+  scheme?: ReportCardScheme | null;
+}
+
+/** One part of a term on a report card: its aggregate, and its line out of its share. */
+export interface ReportCardSchemePart {
+  key: string;
+  nameBn: string;
+  nameEn: string;
+  /** Marks, made-up marks and absences counted 0; the aggregate (hundredths) is out of `outOf` (whole marks). */
+  counted: number;
+  aggregateH: number | null;
+  outOf: number;
+  /** Its line in the subject's marks, out of its share (hundredths). */
+  contributionH: number;
+  shareH: number;
+}
+
+export interface ReportCardScheme {
+  nameBn: string;
+  nameEn: string;
+  terms: {
+    key: string;
+    nameBn: string;
+    nameEn: string;
+    contributionH: number;
+    shareH: number;
+    parts: ReportCardSchemePart[];
+  }[];
 }
 
 export interface ReportCard {

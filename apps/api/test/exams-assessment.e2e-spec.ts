@@ -8,6 +8,7 @@ import {
   type AssessmentSchemeView,
   type ExamDetail,
   type PublishCheck,
+  type ReportCards,
   type Tabulation,
 } from '@jantrik/shared';
 import { bearer, createHarness, http, testToday, type Harness } from './support/harness.js';
@@ -206,6 +207,12 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
       ].sort((a, b) => String(a[2]).localeCompare(String(b[2]))),
     );
     expect((await publish(half, 0).expect(409)).body.code).toBe('NOT_READY');
+    // The breakdown CSV is for published results only (FA3c).
+    const early = await http(h)
+      .get(`/exams/${half.id}/classes/${ec(half)}/scheme-breakdown/csv`)
+      .set(admin())
+      .expect(409);
+    expect(early.body.code).toBe('NOT_PUBLISHED');
 
     const ct1 = await column('CT 1', s.sections.six, 'half-yearly', 'ct-1', {
       [six[0]!.id]: '20',
@@ -401,6 +408,68 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
     ]);
   });
 
+  it('the report card and the CSV show how the marks were made (FA3c)', async () => {
+    const six = s.students.six;
+    const cards = (
+      await http(h)
+        .get(`/exams/${annual.id}/report-cards`)
+        .query({ studentId: six[1]!.id })
+        .set(admin())
+        .expect(200)
+    ).body as ReportCards;
+    const subjects = cards.cards[0]!.subjects;
+    expect(subjects.find((x) => x.subject.code === 'ENG')!.scheme).toBeNull();
+    const ban = subjects.find((x) => x.subject.code === 'BAN')!;
+    // Half-yearly: CT 10 of 20 (one counted) gives 4 of 8; its exam 70 of 100 gives 22.40 of 32.
+    expect(ban.scheme).toMatchObject({
+      nameEn: 'Scheme',
+      terms: [
+        {
+          key: 'half-yearly',
+          nameEn: 'Half-yearly',
+          contributionH: 2640,
+          shareH: 4000,
+          parts: [
+            { key: 'ct-1', counted: 1, aggregateH: 1000, outOf: 20, contributionH: 400 },
+            { key: 'half-yearly-exam', aggregateH: 7000, outOf: 100, contributionH: 2240 },
+          ],
+        },
+        { key: 'annual', nameEn: 'Annual', contributionH: 4440, shareH: 6000 },
+      ],
+    });
+    expect(ban.obtainedH).toBe(7080);
+    const tab = await tabulation(annual);
+    expect(tab.schemeBreakdown).toBe(true);
+    expect((await tabulation(half)).schemeBreakdown).toBe(true);
+    const csv = await http(h)
+      .get(`/exams/${annual.id}/classes/${ec(annual)}/scheme-breakdown/csv`)
+      .query({ locale: 'en' })
+      .set(admin())
+      .expect(200);
+    const lines = csv.text.trim().split(/\r?\n/);
+    // A header, then 4 parts for each of the 4 students.
+    expect(lines).toHaveLength(1 + 16);
+    expect(lines[0]).toContain('Full marks');
+    expect(lines[0]).toContain('Subject total');
+    // A teacher: their own section only (the tabulation's rule).
+    const url = `/exams/${annual.id}/classes/${ec(annual)}/scheme-breakdown/csv`;
+    const teacher = () => bearer(s.tokens.teacher);
+    await http(h).get(url).set(teacher()).expect(403);
+    await http(h).get(url).query({ sectionId: s.sections.sixB }).set(teacher()).expect(403);
+    const own = await http(h)
+      .get(url)
+      .query({ sectionId: s.sections.six, locale: 'en' })
+      .set(teacher())
+      .expect(200);
+    const ownRows = own.text.trim().split(/\r?\n/).length - 1;
+    expect(ownRows).toBeGreaterThan(0);
+    expect(ownRows).toBeLessThan(16);
+    expect(
+      // Got and full marks in two number cells ("10/20" would open as a date).
+      lines.some((l) => l.includes('BAN') && l.includes(',10,20,') && l.endsWith(',70.8')),
+    ).toBe(true);
+  });
+
   it('published results never change, whatever changes after', async () => {
     const snapshot = () =>
       withTenant(h.prisma, s.tenantId, async (tx) => ({
@@ -414,10 +483,28 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
           select: { gradingSnapshot: true, subjectStats: true, publishedVersion: true },
         }),
       }));
+    const card = async () =>
+      (
+        await http(h)
+          .get(`/exams/${annual.id}/report-cards`)
+          .query({ studentId: s.students.six[1]!.id })
+          .set(admin())
+          .expect(200)
+      ).body as ReportCards;
+    const breakdown = async () =>
+      (
+        await http(h)
+          .get(`/exams/${annual.id}/classes/${ec(annual)}/scheme-breakdown/csv`)
+          .query({ locale: 'en' })
+          .set(admin())
+          .expect(200)
+      ).text;
     const before = {
       rows: await snapshot(),
       half: (await tabulation(half)).rows,
       annual: (await tabulation(annual)).rows,
+      card: (await card()).cards,
+      csv: await breakdown(),
     };
     // Every input, behind the API's back: column marks and full marks, the scheme, its
     // assignment, the exams' own marks.
@@ -428,9 +515,18 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
       const changed = structuredClone(scheme.content);
       changed.terms[0]!.weight = 50;
       changed.terms[1]!.weight = 50;
+      // The names too: the card and the CSV read the published ones (FA3c).
+      for (const term of changed.terms) {
+        term.nameEn = `Renamed ${term.nameEn}`;
+        for (const c of term.components) c.nameEn = `Renamed ${c.nameEn}`;
+      }
       await tx.assessmentScheme.update({
         where: { id: scheme.id },
-        data: { spec: changed as object, version: { increment: 1 } },
+        data: {
+          nameEn: 'Renamed scheme',
+          spec: changed as object,
+          version: { increment: 1 },
+        },
       });
       await tx.assessmentSchemeAssignment.deleteMany({});
       await tx.examMark.updateMany({ where: { absent: false }, data: { scoreH: 0 } });
@@ -438,5 +534,7 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
     expect(await snapshot()).toEqual(before.rows);
     expect((await tabulation(half)).rows).toEqual(before.half);
     expect((await tabulation(annual)).rows).toEqual(before.annual);
+    expect((await card()).cards).toEqual(before.card);
+    expect(await breakdown()).toBe(before.csv);
   });
 });
