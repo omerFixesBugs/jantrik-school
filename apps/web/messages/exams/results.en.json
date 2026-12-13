@@ -35,7 +35,15 @@
     "smsSkipped": "{count} are over today's limit and will not go now; you can send them another day.",
     "smsSend": "Send {count}",
     "smsQueued": "{count} SMS queued",
-    "issueMarksheets": "Issue marksheets"
+    "issueMarksheets": "Issue marksheets",
+    "schemeBlockers": "The assessment schemes still need:",
+    "scheme": {
+      "NO_ASSESSMENTS": "{subject} · {section}: {n, plural, one {{count} part has} other {{count} parts have}} no assessment yet",
+      "MAKE_UP_PENDING": "{subject} · {section}: {n, plural, one {{count} absence waits} other {{count} absences wait}} for a make-up mark",
+      "TERM_NOT_PUBLISHED": "{term}: that exam's results are not published yet ({n, plural, one {{count} subject counts} other {{count} subjects count}} it)",
+      "TERM_NOT_IN_SCHEME": "{subject}: its scheme has no {term} term",
+      "FEED_NOT_READY": "{subject}: {n, plural, one {{count} part comes} other {{count} parts come}} from the lesson evaluation or the Hifz register, not ready yet"
+    }
   },
   "print": {
     "back": "Back to the exam",

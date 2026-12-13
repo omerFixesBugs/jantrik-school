@@ -3,6 +3,7 @@
 import {
   formatCount,
   formatTaka,
+  type AssessmentSchemesResponse,
   type ExamDetail,
   type PublishCheck,
   type ResultSmsPreview,
@@ -73,7 +74,19 @@ function ClassResults({
     !!c &&
     (c.blockers.unlockedSheets.length > 0 ||
       c.blockers.incompleteStudents > 0 ||
-      c.blockers.subjectsWithoutMarks.length > 0);
+      c.blockers.subjectsWithoutMarks.length > 0 ||
+      c.blockers.scheme.length > 0);
+  // A term's name, from the schemes (only when a blocker names a term).
+  const schemes = useExamQuery<AssessmentSchemesResponse>(
+    c?.blockers.scheme.some((b) => b.termKey !== null) ? '/assessment/schemes' : null,
+  );
+  const termName = (key: string) => {
+    for (const scheme of schemes.data?.schemes ?? []) {
+      const term = scheme.content.terms.find((x) => x.key === key);
+      if (term) return name(term);
+    }
+    return key;
+  };
   return (
     <SectionCard
       id={`results-${code}`}
@@ -123,6 +136,29 @@ function ClassResults({
                   {c.blockers.unlockedSheets.slice(0, 8).map((s) => (
                     <li key={`${s.examSubjectId}:${s.section.id}`}>
                       {name(s.subject)} · {s.section.name}
+                    </li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          )}
+          {c.blockers.scheme.length > 0 && (
+            <Alert data-testid={`scheme-blockers-${code}`}>
+              <CircleAlertIcon aria-hidden />
+              <AlertDescription>
+                <p>{t('schemeBlockers')}</p>
+                <ul className="mt-1 list-disc ps-5 text-sm">
+                  {c.blockers.scheme.slice(0, 12).map((b) => (
+                    <li
+                      key={`${b.code}:${b.subject?.id ?? ''}:${b.section?.id ?? ''}:${b.termKey ?? ''}`}
+                    >
+                      {t(`scheme.${b.code}`, {
+                        subject: b.subject ? name(b.subject) : '',
+                        section: b.section?.name ?? '',
+                        term: b.termKey ? termName(b.termKey) : '',
+                        count: formatCount(b.count, locale),
+                        n: b.count,
+                      })}
                     </li>
                   ))}
                 </ul>

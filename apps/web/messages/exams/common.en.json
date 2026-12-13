@@ -78,7 +78,8 @@
       "unknownPart": "This part is no longer in the assessment scheme. Open the page again.",
       "hasMarks": "Marks are entered, so it can’t be deleted.",
       "notMakeUp": "A make-up mark is only for an absent student, under a make-up rule.",
-      "leftBefore": "This student left before the assessment’s date; no new mark can be entered for them."
+      "leftBefore": "This student left before the assessment’s date; no new mark can be entered for them.",
+      "termTaken": "Another exam of this class this year is already this term."
     }
   },
   "list": {

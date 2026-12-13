@@ -3,6 +3,7 @@
  * hundredths (`*H`); full and pass marks are whole numbers. The rules live in exams.ts.
  */
 import { z } from 'zod';
+import { ASSESSMENT_KEY_RE } from './assessment-api.js';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
@@ -441,6 +442,11 @@ export interface ExamClassSummary {
   isPublished: boolean;
   publishedVersion: number;
   publishedAt: string | null;
+  /**
+   * FA3: the assessment scheme term this exam is for the class (`half`, `annual`…): its subjects
+   * with a scheme are graded by it. Null: graded from the exam's parts alone, as before.
+   */
+  assessmentTermKey: string | null;
 }
 
 export interface ExamListItem {
@@ -721,6 +727,12 @@ export const publishResultsSchema = z.object({ baseVersion: z.number().int().min
 
 export const unpublishResultsSchema = z.object({ reason: reasonSchema });
 
+/** PUT /exams/:id/classes/:examClassId/assessment-term (FA3); null unbinds. */
+export const setAssessmentTermSchema = z.object({
+  termKey: z.string().regex(ASSESSMENT_KEY_RE).nullable(),
+});
+export type SetAssessmentTermInput = z.infer<typeof setAssessmentTermSchema>;
+
 export const tabulationQuerySchema = z.object({
   sectionId: z.uuid().optional(),
   locale: z.enum(['bn', 'en']).default('bn'),
@@ -741,6 +753,25 @@ export const saveRemarksSchema = z.object({
     .max(500),
 });
 export type SaveRemarksInput = z.input<typeof saveRemarksSchema>;
+
+/**
+ * FA3, when the exam is bound to a scheme's term: a part entered by hand with no column yet in a
+ * section (`count`: parts); make-up absences without their mark (`count`: absences); an earlier
+ * term's exam not published (`count`: subjects); a subject's scheme without this term; a part fed
+ * by the lesson evaluation or the Hifz register (FA4, `count`: parts).
+ */
+export interface PublishSchemeBlocker {
+  code:
+    | 'NO_ASSESSMENTS'
+    | 'MAKE_UP_PENDING'
+    | 'TERM_NOT_PUBLISHED'
+    | 'TERM_NOT_IN_SCHEME'
+    | 'FEED_NOT_READY';
+  subject: CodedRef | null;
+  section: { id: string; name: string } | null;
+  termKey: string | null;
+  count: number;
+}
 
 export interface PublishCheck {
   examClassId: string;
@@ -765,6 +796,8 @@ export interface PublishCheck {
      * exam's setup first (422 SUBJECT_WITHOUT_MARKS on publish; review of #66).
      */
     subjectsWithoutMarks: { examSubjectId: string; subject: CodedRef }[];
+    /** FA3: what the class's assessment schemes still need (each with its count). */
+    scheme: PublishSchemeBlocker[];
   };
   warnings: {
     /** Enrolments that differ from the roster (sync the roster first if they matter). */

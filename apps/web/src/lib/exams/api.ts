@@ -76,6 +76,7 @@ export function useExamError() {
         HAS_MARKS: t('hasMarks'),
         NOT_MAKE_UP: t('notMakeUp'),
         LEFT_BEFORE: t('leftBefore'),
+        TERM_TAKEN: t('termTaken'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
       if (e.status === 404) return t('notFound');

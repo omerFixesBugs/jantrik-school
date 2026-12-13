@@ -295,6 +295,58 @@ export class ExamService {
     return this.detail(id);
   }
 
+  /**
+   * FA3: which term of the class's assessment schemes this exam is (null: none). One exam per
+   * term in a year and class (409 TERM_TAKEN); not while published (409 PUBLISHED: the result
+   * was made with the term it had).
+   */
+  async setAssessmentTerm(
+    id: string,
+    examClassId: string,
+    termKey: string | null,
+  ): Promise<ExamDetail> {
+    const tx = this.db.tx;
+    const exam = await this.lockExam(id);
+    if (exam.status === 'ARCHIVED') throw apiError(409, 'ARCHIVED', 'The exam is archived');
+    const examClass = await tx.examClass.findFirst({ where: { id: examClassId, examId: id } });
+    if (!examClass) throw new NotFoundException('Exam class not found');
+    if (examClass.assessmentTermKey === termKey) return this.detail(id);
+    if (examClass.isPublished) {
+      throw apiError(409, 'PUBLISHED', 'Unpublish the results before changing the term');
+    }
+    if (termKey !== null) {
+      // Two exams of the year and class taking one term wait for each other here.
+      const lock = `exam-term:${exam.academicYearId}:${examClass.classLevelId}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))`;
+      const taken = await tx.examClass.findFirst({
+        where: {
+          id: { not: examClassId },
+          classLevelId: examClass.classLevelId,
+          assessmentTermKey: termKey,
+          exam: { academicYearId: exam.academicYearId },
+        },
+        select: { exam: { select: { id: true, nameBn: true, nameEn: true } } },
+      });
+      if (taken) {
+        throw apiError(409, 'TERM_TAKEN', 'Another exam of this year is this term', {
+          exam: taken.exam,
+        });
+      }
+    }
+    await tx.examClass.update({
+      where: { id: examClassId },
+      data: { assessmentTermKey: termKey },
+    });
+    await this.audit.record({
+      entity: 'exam_classes',
+      entityId: examClassId,
+      action: 'UPDATE',
+      oldValues: { assessmentTermKey: examClass.assessmentTermKey },
+      newValues: { assessmentTermKey: termKey },
+    });
+    return this.detail(id);
+  }
+
   /** One exam subject's routine, parts and pass rule. */
   async setSubject(
     id: string,
@@ -777,6 +829,7 @@ function toDetail(r: ExamRow): ExamDetail {
         isPublished: c.isPublished,
         publishedVersion: c.publishedVersion,
         publishedAt: c.publishedAt?.toISOString() ?? null,
+        assessmentTermKey: c.assessmentTermKey,
         subjects: c.subjects.map(toSubjectView),
       })),
   };

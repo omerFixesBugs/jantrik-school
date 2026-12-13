@@ -102,7 +102,11 @@
     "edit": "Edit",
     "date": "Date",
     "time": "Starts at",
-    "subjectDialogHint": "Once marks are entered, the parts and full marks are fixed; the date and time can still change."
+    "subjectDialogHint": "Once marks are entered, the parts and full marks are fixed; the date and time can still change.",
+    "assessmentTerm": "Assessment term",
+    "assessmentTermHint": "Which term of the assessment scheme this exam is. Once chosen, subjects with a scheme are graded by it, class tests included.",
+    "assessmentTermNone": "None (this exam's marks only)",
+    "assessmentTermPublished": "Results are published: unpublish them to change the term."
   },
   "parts": {
     "passRule": "Pass rule",

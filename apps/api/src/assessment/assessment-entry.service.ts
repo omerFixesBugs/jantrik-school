@@ -23,6 +23,7 @@ import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
+import { AssessmentResultsService } from './assessment-results.service.js';
 
 const INSTANCE_SELECT = {
   id: true,
@@ -80,6 +81,7 @@ export class AssessmentEntryService {
     private readonly context: RequestContext,
     private readonly access: TenantAccessService,
     private readonly audit: AuditService,
+    private readonly results: AssessmentResultsService,
   ) {}
 
   private get tenantId(): string {
@@ -267,6 +269,13 @@ export class AssessmentEntryService {
       throw apiError(422, 'NOT_ENTERED', "This part's marks come from an exam or a register");
     }
     await this.inYear(ctx.section.academicYearId, input.heldOn);
+    await this.results.assertNotCounted({
+      academicYearId: ctx.section.academicYearId,
+      classLevelId: ctx.section.classLevel.id,
+      subjectId: ctx.subject.id,
+      schemeId: scheme.id,
+      termKey: input.termKey,
+    });
     const row = await tx.assessment.create({
       data: {
         tenantId: this.tenantId,
@@ -313,6 +322,7 @@ export class AssessmentEntryService {
   async update(id: string, input: UpdateAssessmentInput): Promise<AssessmentInstanceView> {
     const caller = await this.caller();
     const { row, ctx } = await this.lockInstance(id, caller);
+    await this.assertOpen(row, ctx);
     if (input.version !== row.version) {
       throw apiError(409, 'VERSION_CONFLICT', 'Someone changed this assessment meanwhile', {
         assessment: instanceView(row),
@@ -393,6 +403,7 @@ export class AssessmentEntryService {
   async remove(id: string): Promise<void> {
     const caller = await this.caller();
     const { row, ctx } = await this.lockInstance(id, caller);
+    await this.assertOpen(row, ctx);
     const tx = this.db.tx;
     if (await tx.assessmentMark.findFirst({ where: { assessmentId: id }, select: { id: true } })) {
       throw apiError(409, 'HAS_MARKS', 'Marks were saved in this assessment: it stays');
@@ -433,6 +444,7 @@ export class AssessmentEntryService {
       replayed,
     });
     if (row.lastSubmissionId === input.submissionId) return state(row, true);
+    await this.assertOpen(row, ctx);
     if (input.baseVersion !== row.version) {
       throw apiError(409, 'VERSION_CONFLICT', 'Someone changed these marks meanwhile', {
         column: await state(row, false),
@@ -582,6 +594,17 @@ export class AssessmentEntryService {
     });
     if (!row) throw new NotFoundException('No such assessment');
     return { row, ctx };
+  }
+
+  /** A column a published result counts is closed (409 PUBLISHED) until it is unpublished. */
+  private assertOpen(row: InstanceRow, ctx: Awaited<ReturnType<AssessmentEntryService['load']>>) {
+    return this.results.assertNotCounted({
+      academicYearId: ctx.section.academicYearId,
+      classLevelId: ctx.section.classLevel.id,
+      subjectId: ctx.subject.id,
+      schemeId: row.schemeId,
+      termKey: row.termKey,
+    });
   }
 
   /** The scheme in use this year: the subject's own, else the class's default. */
