@@ -279,14 +279,33 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
     ).body as AssessmentOverrideView;
     expect(same.version).toBe(3);
     expect((await decide({ version: 9, approve: true }).expect(409)).body.code).toBe('STALE');
-    override = (await decide({ version: 3, approve: true }).expect(200))
+    // A blank note is no note (review round 2: it was a 500).
+    override = (await decide({ version: 3, approve: true, note: '   ' }).expect(200))
       .body as AssessmentOverrideView;
+    expect(override.decisionNote).toBeNull();
+    // Approved: a note-only edit, or the same numbers, keeps the approval.
+    override = (
+      await http(h)
+        .patch(`/assessment/overrides/${override.id}`)
+        .set(teacherB())
+        .send({ version: 4, content: mine, note: 'Agreed with the head teacher' })
+        .expect(200)
+    ).body as AssessmentOverrideView;
+    expect(override).toMatchObject({ status: 'APPROVED', version: 5 });
+    override = (
+      await http(h)
+        .patch(`/assessment/overrides/${override.id}`)
+        .set(teacherB())
+        .send({ version: 5, content: mine })
+        .expect(200)
+    ).body as AssessmentOverrideView;
+    expect(override).toMatchObject({ status: 'APPROVED', version: 5 });
     expect(override).toMatchObject({
       status: 'APPROVED',
-      version: 4,
+      version: 5,
       decidedBy: { name: expect.any(String) },
     });
-    expect((await decide({ version: 4, approve: true }).expect(409)).body.code).toBe(
+    expect((await decide({ version: 5, approve: true }).expect(409)).body.code).toBe(
       'NOT_PROPOSED',
     );
   });
@@ -337,7 +356,7 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
       (
         await http(h)
           .delete(`/assessment/overrides/${override.id}`)
-          .query({ version: 4 })
+          .query({ version: 5 })
           .set(teacherB())
           .expect(409)
       ).body.code,
@@ -351,12 +370,12 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
       await http(h)
         .patch(`/assessment/overrides/${override.id}`)
         .set(teacherB())
-        .send({ version: 4, content: edited })
+        .send({ version: 5, content: edited })
         .expect(200)
     ).body as AssessmentOverrideView;
     expect(override).toMatchObject({
       status: 'PROPOSED',
-      version: 5,
+      version: 6,
       decidedBy: null,
       inUse: true,
     });
@@ -372,7 +391,7 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
     await http(h)
       .post(`/assessment/overrides/${override.id}/decision`)
       .set(admin())
-      .send({ version: 5, approve: true })
+      .send({ version: 6, approve: true })
       .expect(200);
     await http(h)
       .post(`/exams/${half.id}/classes/${ec()}/unpublish`)
@@ -403,7 +422,7 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
     // Withdrawn (no published result uses it now): the copy goes with it, audited.
     await http(h)
       .delete(`/assessment/overrides/${override.id}`)
-      .query({ version: 6 })
+      .query({ version: 7 })
       .set(teacherB())
       .expect(204);
     expect((await sectionView(s.sections.sixB)).override).toBeNull();
@@ -416,9 +435,10 @@ describe('exams: teacher overrides of an assessment scheme (FA3b)', () => {
       }),
     }));
     expect(left.copy).toBeNull();
-    // Proposed, rejected, proposed again, approved, edited, approved, withdrawn.
+    // Proposed, rejected, proposed again, approved, its note, edited, approved, withdrawn.
     expect(left.audit.map((x) => x.action)).toEqual([
       'CREATE',
+      'UPDATE',
       'UPDATE',
       'UPDATE',
       'UPDATE',

@@ -191,7 +191,8 @@ export class AssessmentOverridesService {
           classLevelId: ctx.section.classLevelId,
           baseSchemeId: base.id,
           schemeId: copy.id,
-          note: input.note ?? null,
+          // A blank note is no note (zod trims it to '').
+          note: input.note || null,
           proposedById: caller.userId,
         },
         select: { id: true },
@@ -212,7 +213,7 @@ export class AssessmentOverridesService {
         ...where,
         baseSchemeId: base.id,
         spec: asJson(content),
-        note: input.note ?? null,
+        note: input.note || null,
         status: 'PROPOSED',
       },
     });
@@ -227,13 +228,13 @@ export class AssessmentOverridesService {
     const base = await this.copyable(before.ctx, input.content);
     const content = overrideContent(contentOf(base.spec), input.content);
     const row = before.row;
-    const note = input.note === undefined ? row.note : input.note;
-    // The same numbers on the same scheme: nothing to approve again (review round 1). A rejected
-    // one is proposed again, whatever its numbers.
+    const note = input.note === undefined ? row.note : input.note || null;
+    // The same numbers on the same scheme: nothing to approve again (review round 1); names
+    // aside (both read with the scheme's). A rejected one is proposed again, whatever its numbers.
     if (
       row.status !== 'REJECTED' &&
       base.id === row.baseSchemeId &&
-      isDeepStrictEqual(content, contentOf(row.scheme.spec))
+      isDeepStrictEqual(content, overrideContent(contentOf(base.spec), contentOf(row.scheme.spec)))
     ) {
       if (note === row.note) return this.one(id);
       const kept = await tx.assessmentSchemeOverride.updateMany({
@@ -305,8 +306,8 @@ export class AssessmentOverridesService {
     if (row.status !== 'PROPOSED') {
       throw apiError(409, 'NOT_PROPOSED', 'Only a proposed override is approved or rejected');
     }
+    const current = await this.schemeOf(ctx);
     if (input.approve) {
-      const current = await this.schemeOf(ctx);
       if (
         current?.id !== row.baseSchemeId ||
         !overrideFits(contentOf(current.spec), contentOf(row.scheme.spec))
@@ -319,7 +320,7 @@ export class AssessmentOverridesService {
       }
     }
     const status = input.approve ? 'APPROVED' : 'REJECTED';
-    const decisionNote = input.note ?? null;
+    const decisionNote = input.note || null;
     const copy = await tx.assessmentScheme.findFirstOrThrow({
       where: { id: row.schemeId },
       select: { version: true },
@@ -349,7 +350,8 @@ export class AssessmentOverridesService {
         schemeVersion: copy.version,
         spec: row.scheme.spec as Prisma.InputJsonValue,
         baseSchemeId: row.baseSchemeId,
-        baseSchemeVersion: row.baseScheme.version,
+        // The version the fit was checked against (a scheme edit takes no class lock).
+        baseSchemeVersion: current?.id === row.baseSchemeId ? current.version : null,
       },
     });
     return this.one(id);
