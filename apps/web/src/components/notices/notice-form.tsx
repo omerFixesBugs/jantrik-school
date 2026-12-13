@@ -22,6 +22,7 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useMeContext } from '@/lib/hooks';
+import { TemplatePicker } from './template-picker';
 import { endOfDayInstant, expiryDay } from '@/lib/notices';
 import { cn } from '@/lib/utils';
 
@@ -102,6 +103,16 @@ export function NoticeForm({ notice }: { notice?: NoticeManageItem }) {
       title={notice ? t('form.editTitle') : t('form.newTitle')}
       hint={notice?.status === 'PUBLISHED' ? t('form.editedWarning') : undefined}
     >
+      {!notice && (
+        // Outside the form: Enter in a blank must not publish the notice.
+        <TemplatePicker
+          mode="notice"
+          onUse={(filled) => {
+            setTitle(filled.title);
+            setBody(filled.body);
+          }}
+        />
+      )}
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {

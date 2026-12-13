@@ -219,7 +219,12 @@
   },
   "dashboard": {
     "title": "Today's classes",
-    "open": "Whole routine"
+    "open": "Whole routine",
+    "now": "Now",
+    "next": "Next",
+    "attendance": "Attendance",
+    "taken": "Attendance taken",
+    "diary": "Diary"
   },
   "guardian": {
     "back": "Back",

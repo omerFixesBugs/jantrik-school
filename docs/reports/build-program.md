@@ -414,5 +414,18 @@ for the owner), then the workload items.
 - **Workload 1, scan an ID card at the fee counter:** a USB scanner or the phone camera reads the
   card's QR and the student's ledger opens; cancelled and unknown cards say so
   ([fees.md](../fees.md#scanning-an-id-card-workload-item-1-13-dec-2026)).
+- **Flexible assessment plan (waits for the owner):**
+  [plans/flexible-assessment.md](../plans/flexible-assessment.md): schemes of components and
+  terms, the phone grid, publish with the breakdown, the madrasa feeds, and the student ID's gaps
+  (`{CLASS}`, imported IDs, retired codes); decisions FA-1 to FA-10, SID-1, SID-2.
+- **Workload item 5, notice and SMS templates:** a holiday, an exam's start, the month's fees and a
+  guardians' meeting fill a new notice or SMS, still editable; the SMS keeps the preview, cost and
+  cap ([notices.md](../notices.md)).
+- **Workload item 7, a teacher's day:** today's classes on the dashboard lead to the register and
+  today's diary, with the class now or next marked
+  ([plans/class-routine.md](../plans/class-routine.md) → RT-10).
+- **Workload item 10b, marks from Excel:** a blank sheet per section, read back on the device and
+  checked with the rules of typing before it fills the draft ([exams.md](../exams.md)); the
+  comment bank (10a) waits for the plan in #105.
 - **Workload plans (items 2, 8, 9, 10a):** they add tables (item 2 also money), so they wait for
   the owner ([plans/workload-items.md](../plans/workload-items.md)); item 6 already exists (PY-19).
