@@ -137,6 +137,22 @@ export function AssessmentGrid({ sectionId, subjectId }: { sectionId: string; su
           <AlertDescription>{t('noScheme')}</AlertDescription>
         </Alert>
       )}
+      {/* A feed (FA4) has no columns: its marks come from the daily lesson evaluation. */}
+      {terms.flatMap((term) =>
+        term.components
+          .filter((part) => assessmentSource(part.kind) === 'LESSON_EVAL')
+          .map((part) => (
+            <p
+              key={`${term.key}:${part.key}`}
+              className="text-muted-foreground text-sm"
+              data-testid="assessment-feed-part"
+            >
+              {t('feedPart', {
+                part: terms.length > 1 ? `${name(term)} · ${name(part)}` : name(part),
+              })}
+            </p>
+          )),
+      )}
       {terms.map((term) =>
         term.components
           .filter((part) => assessmentSource(part.kind) === 'ENTRY')

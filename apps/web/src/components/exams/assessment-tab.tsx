@@ -327,6 +327,7 @@ function SchemeEditor({ scheme, onClose }: { scheme: AssessmentSchemeView; onClo
           bestN: '',
           weight: localDigits('10', locale),
           absentRule: defaultAbsentRule('CLASS_TEST'),
+          points: null,
         },
       ],
     });

@@ -4,6 +4,7 @@ import {
   ASSESSMENT_AGGREGATIONS,
   ASSESSMENT_KINDS,
   ASSESSMENT_LIMITS,
+  FEED_MARKS,
   assessmentSchemeProblems,
 } from './assessment.js';
 import {
@@ -38,6 +39,8 @@ const componentSchema = z.object({
   bestN: count.nullable(),
   weight: count,
   absentRule: z.enum(ABSENT_RULES),
+  /** A feed's points table (FA4); its exact marks and range are the scheme check's. */
+  points: z.partialRecord(z.enum(FEED_MARKS), count).nullable().optional(),
 });
 
 /** A scheme's content, refused with the calculation's own reasons (the setup screen shows them). */

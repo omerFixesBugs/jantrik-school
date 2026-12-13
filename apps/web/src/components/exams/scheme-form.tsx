@@ -5,19 +5,23 @@ import {
   ASSESSMENT_AGGREGATIONS,
   ASSESSMENT_KINDS,
   ASSESSMENT_NAME_MAX,
+  DEFAULT_FEED_POINTS,
   assessmentSource,
   defaultAbsentRule,
   formatCount,
+  isFeed,
   type AbsentRule,
   type AssessmentAggregation,
   type AssessmentKind,
   type AssessmentSchemeContent,
   type AssessmentSchemeProblem,
+  type LessonMark,
 } from '@jantrik/shared';
 import { Trash2Icon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { NativeSelect, localDigits, parseWhole } from '@/components/fees/setup/kit';
 import { TextField } from '@/components/form-kit';
+import { useMarkWords } from '@/components/lesson-eval/text';
 import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { useName } from './kit';
@@ -36,6 +40,8 @@ export interface ComponentForm {
   bestN: string;
   weight: string;
   absentRule: AbsentRule;
+  /** A feed's points table (FA4), typed: mark → points; null for any other part. */
+  points: Record<string, string> | null;
 }
 export interface TermForm {
   key: string;
@@ -46,6 +52,7 @@ export interface TermForm {
 }
 
 export const isExam = (kind: AssessmentKind) => assessmentSource(kind) === 'EXAM';
+export const isFeedKind = (kind: AssessmentKind) => isFeed(assessmentSource(kind));
 /** A typed number, or NaN (the check names it) when it is not a whole number. */
 const whole = (text: string) => parseWhole(text) ?? Number.NaN;
 
@@ -67,6 +74,9 @@ export function toContent(terms: TermForm[]): AssessmentSchemeContent {
         bestN: c.aggregation === 'BEST_N' ? whole(c.bestN) : null,
         weight: whole(c.weight),
         absentRule: c.absentRule,
+        ...(c.points
+          ? { points: Object.fromEntries(Object.entries(c.points).map(([m, v]) => [m, whole(v)])) }
+          : {}),
       })),
     })),
   };
@@ -79,13 +89,34 @@ export function fromContent(content: AssessmentSchemeContent, locale: string): T
     nameBn: term.nameBn,
     nameEn: term.nameEn,
     weight: n(term.weight),
-    components: term.components.map((c) => ({
-      ...c,
-      fullMarks: n(c.fullMarks),
-      instances: n(c.instances),
-      bestN: n(c.bestN),
-      weight: n(c.weight),
-    })),
+    components: term.components.map((c) => {
+      const source = assessmentSource(c.kind);
+      if (!isFeed(source)) {
+        return {
+          ...c,
+          fullMarks: n(c.fullMarks),
+          instances: n(c.instances),
+          bestN: n(c.bestN),
+          weight: n(c.weight),
+          points: null,
+        };
+      }
+      // A feed (FA4): its fixed rules, and its table in the marks' order (the database keeps JSON
+      // keys in its own order); a part saved before FA4 gets the default table, so it can save.
+      const defaults: Readonly<Record<string, number>> = DEFAULT_FEED_POINTS[source];
+      return {
+        ...c,
+        fullMarks: n(c.fullMarks),
+        instances: n(1),
+        aggregation: 'AVERAGE' as const,
+        bestN: '',
+        weight: n(c.weight),
+        absentRule: c.absentRule === 'MAKE_UP' ? ('EXCLUDED' as const) : c.absentRule,
+        points: Object.fromEntries(
+          Object.keys(defaults).map((m) => [m, n(c.points?.[m] ?? defaults[m]!)]),
+        ),
+      };
+    }),
   }));
 }
 
@@ -120,9 +151,15 @@ export function ComponentFields({
   const locale = useLocale() as Locale;
   const name = useName();
   const exam = isExam(c.kind);
+  const feed = isFeedKind(c.kind);
+  const { word } = useMarkWords();
+  // The lesson marks as this institute names them; the Hifz register's words otherwise.
+  const markName = (m: string) =>
+    c.kind === 'LESSON_EVAL' ? word(m as LessonMark) : t(`feedMark.${m}`);
   const title = c.nameBn || c.nameEn ? name(c) : t('componentN', { n: formatCount(n, locale) });
   const set = (patch: Partial<ComponentForm>) => onChange({ ...c, ...patch });
-  const setKind = (kind: AssessmentKind) =>
+  const setKind = (kind: AssessmentKind) => {
+    const source = assessmentSource(kind);
     set(
       isExam(kind)
         ? {
@@ -133,13 +170,32 @@ export function ComponentFields({
             aggregation: 'LATEST',
             bestN: '',
             absentRule: 'ZERO',
+            points: null,
           }
-        : {
-            kind,
-            absentRule: defaultAbsentRule(kind),
-            aggregation: exam ? 'AVERAGE' : c.aggregation,
-          },
+        : isFeed(source)
+          ? {
+              kind,
+              // A feed (FA4): one planned instance, averaged; the days decide, by the points table.
+              fullMarks: localDigits('3', locale),
+              instances: localDigits('1', locale),
+              aggregation: 'AVERAGE',
+              bestN: '',
+              absentRule: 'EXCLUDED',
+              points: Object.fromEntries(
+                Object.entries(DEFAULT_FEED_POINTS[source]).map(([m, v]) => [
+                  m,
+                  localDigits(String(v), locale),
+                ]),
+              ),
+            }
+          : {
+              kind,
+              absentRule: defaultAbsentRule(kind),
+              aggregation: exam || feed ? 'AVERAGE' : c.aggregation,
+              points: null,
+            },
     );
+  };
   const select = (
     key: string,
     label: string,
@@ -213,7 +269,11 @@ export function ComponentFields({
           'kind',
           t('kindLabel'),
           c.kind,
-          ASSESSMENT_KINDS.map((k) => ({ value: k, label: t(`kind.${k}`) })),
+          // The Hifz feed waits for the owner's decision (FA-9): not offered for a new part.
+          ASSESSMENT_KINDS.filter((k) => k !== 'HIFZ' || c.kind === 'HIFZ').map((k) => ({
+            value: k,
+            label: t(`kind.${k}`),
+          })),
           (v) => setKind(v as AssessmentKind),
           numbersOnly,
         )}
@@ -225,8 +285,8 @@ export function ComponentFields({
           value={c.weight}
           onChange={(weight) => set({ weight })}
         />
-        {/* An exam counts its subject total, so it has no full marks or instances to set. */}
-        {!exam && (
+        {/* An exam counts its subject total, and a feed its days: no full marks or instances. */}
+        {!exam && !feed && (
           <TextField
             id={`${id}-full`}
             label={t('fullMarks')}
@@ -235,7 +295,7 @@ export function ComponentFields({
             onChange={(fullMarks) => set({ fullMarks })}
           />
         )}
-        {!exam && (
+        {!exam && !feed && (
           <TextField
             id={`${id}-instances`}
             label={t('instances')}
@@ -255,7 +315,7 @@ export function ComponentFields({
               aggregation: v as AssessmentAggregation,
               bestN: v === 'BEST_N' ? c.bestN || c.instances : '',
             }),
-          exam,
+          exam || feed,
         )}
         {c.aggregation === 'BEST_N' && (
           <TextField
@@ -270,12 +330,47 @@ export function ComponentFields({
           'absent',
           t('absentLabel'),
           c.absentRule,
-          ABSENT_RULES.map((r) => ({ value: r, label: t(`absent.${r}`) })),
+          // A daily lesson has no make-up (FA4).
+          ABSENT_RULES.filter((r) => !feed || r !== 'MAKE_UP').map((r) => ({
+            value: r,
+            label: t(`absent.${r}`),
+          })),
           (v) => set({ absentRule: v as AbsentRule }),
           exam || numbersOnly,
         )}
       </div>
+      {feed && c.points && (
+        <div className="flex flex-col gap-2" data-testid="assessment-feed-points">
+          <span className="font-medium">{t('feedPoints')}</span>
+          {numbersOnly ? (
+            // A teacher's copy keeps the scheme's table.
+            <p className="text-muted-foreground">
+              {Object.entries(c.points)
+                .map(([m, v]) => `${markName(m)} ${v}`)
+                .join(' · ')}
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
+              {Object.entries(c.points).map(([m, v]) => (
+                <TextField
+                  key={m}
+                  id={`${id}-points-${m}`}
+                  label={markName(m)}
+                  inputMode="numeric"
+                  value={v}
+                  onChange={(next) => set({ points: { ...c.points, [m]: next } })}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {exam && <p className="text-muted-foreground text-sm">{t('examHint')}</p>}
+      {feed && (
+        <p className="text-muted-foreground text-sm">
+          {t(c.kind === 'HIFZ' ? 'hifzHint' : 'feedHint')}
+        </p>
+      )}
     </fieldset>
   );
 }

@@ -486,3 +486,10 @@ for the owner), then the workload items.
 - **FA4 plan, the madrasa feeds:** the lesson evaluation feed (a points table in the scheme, each
   day one instance, the term's window ending with its exam, earlier terms as published); Hifz waits
   for a decision, since the register has no test marks ([fa4-feeds.md](../plans/fa4-feeds.md)).
+- **FA4a, the lesson evaluation feed:** a `LESSON_EVAL` part counts the term's lesson marks by the
+  scheme's points table (each evaluation one instance, averaged; the window ends on the exam's last
+  day), earlier terms as published, read through `LessonEvalService`; Hifz still blocks (FA-9)
+  ([exams.md](../exams.md)).
+- **FA4b, the feed screens:** the scheme editor's points table (the institute's mark words), the
+  absent rules a feed allows, no new Hifz part, and a feed line on the section's assessment page
+  ([exams.md](../exams.md)).
