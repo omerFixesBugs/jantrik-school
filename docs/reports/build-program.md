@@ -446,3 +446,6 @@ for the owner), then the workload items.
 - **Flexible assessment FA3 detail plan:** which exam feeds a term (a term key on the exam's
   class), the result so far for an earlier term, the new blockers, the snapshot's breakdown and the
   locks that keep published results unchanged (`docs/plans/fa3-publish-with-scheme.md`).
+- **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
+  and class, imported codes kept and moving the counter, a changed code retired for good with a
+  reason ([admission.md](../admission.md)).
