@@ -45,7 +45,26 @@
     "syncLocal": "Kept on this phone",
     "syncRetrying": "Not sent; trying again in {seconds} s",
     "syncRetryingSoon": "Not sent; trying again now",
-    "retryNow": "Send now"
+    "retryNow": "Send now",
+    "import": {
+      "open": "Marks from Excel",
+      "hint": "1) Download this section's blank sheet, 2) type the marks in Excel (a for absent), 3) choose the filled file. Nothing changes before you press Fill; then the marks become a draft like typing, to check and submit.",
+      "template": "Download the blank sheet",
+      "choose": "Choose the filled file",
+      "reading": "Reading…",
+      "unreadable": "The file could not be read. Choose an Excel .xlsx file.",
+      "tooLong": "A section cannot have this many rows (at most {max}).",
+      "summary": "{n, plural, one {Marks found for {students} students; {cells} cell changes.} other {Marks found for {students} students; {cells} cells change.}}",
+      "replaced": "Of these, {count} replace marks already typed.",
+      "missingParts": "No column in the file for (their marks stay as they are): {parts}",
+      "unmatched": "These rows match nobody on this sheet by roll or name: {rows}",
+      "repeated": "These rows name a student again (the first was taken): {rows}",
+      "invalidTitle": "Fix these cells and choose the file again:",
+      "invalidCell": "Row {row}, {part}: \"{value}\" is not marks or is over the full marks",
+      "more": "{count} more",
+      "fill": "{n, plural, one {Fill {cells} cell} other {Fill {cells} cells}}",
+      "filled": "Marks filled: check them and submit."
+    }
   },
   "sheetAdmin": {
     "lock": "Lock",

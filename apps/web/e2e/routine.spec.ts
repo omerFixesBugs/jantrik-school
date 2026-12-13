@@ -164,6 +164,15 @@ test.describe
     // The dashboard lists today's classes (21 Oct 2026 is a Wednesday, a working day).
     await expect(page.getByTestId('routine-today')).toBeVisible();
     await expect(page.getByTestId('routine-today-row').first()).toBeVisible();
+    // Her day (workload item 7): her own section's classes lead to its register; Shapla has no
+    // DIARY module, so no diary button.
+    const sixA = page.getByTestId('routine-today-row').filter({ hasText: 'ষষ্ঠ শ্রেণি, ক' });
+    await expect(sixA.first().getByTestId('routine-today-attendance')).toHaveAttribute(
+      'href',
+      /^\/attendance\?section=[0-9a-f-]{36}$/,
+    );
+    await expect(page.getByTestId('routine-today-diary')).toHaveCount(0);
+    await expectClean(page, 'my day, 390');
 
     await page.goto('/routine');
     await expect(
