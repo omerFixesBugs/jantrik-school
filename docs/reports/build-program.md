@@ -418,3 +418,6 @@ for the owner), then the workload items.
   [plans/flexible-assessment.md](../plans/flexible-assessment.md): schemes of components and
   terms, the phone grid, publish with the breakdown, the madrasa feeds, and the student ID's gaps
   (`{CLASS}`, imported IDs, retired codes); decisions FA-1 to FA-10, SID-1, SID-2.
+- **Workload item 5, notice and SMS templates:** a holiday, an exam's start, the month's fees and a
+  guardians' meeting fill a new notice or SMS, still editable; the SMS keeps the preview, cost and
+  cap ([notices.md](../notices.md)).

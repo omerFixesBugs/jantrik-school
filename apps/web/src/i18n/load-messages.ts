@@ -25,7 +25,7 @@ const ACCOUNT_AREAS = ['password'] as const;
 const PROMOTION_AREAS = ['wizard'] as const;
 
 /** Notices likewise: messages/notices/<area>.<locale>.json, merged into `notices`. */
-const NOTICE_AREAS = ['board', 'manage', 'broadcasts'] as const;
+const NOTICE_AREAS = ['board', 'manage', 'broadcasts', 'templates'] as const;
 
 /** Documents (sprint 1 P8) likewise: messages/documents/<area>.<locale>.json, into `documents`. */
 const DOCUMENT_AREAS = [

@@ -32,6 +32,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
 import { dhakaInstant } from '@/lib/notices';
 import { cn } from '@/lib/utils';
+import { TemplatePicker } from './template-picker';
 
 interface TargetRow {
   key: number;
@@ -167,6 +168,12 @@ export function BroadcastComposer({
       title={broadcast ? t('compose.editTitle') : t('compose.newTitle')}
     >
       <div className="flex flex-col gap-4">
+        {!broadcast && !noticeId && context && (
+          <TemplatePicker
+            mode="sms"
+            onUse={(filled) => changed(setBody)(`${context.tenant.name}: ${filled.body}`)}
+          />
+        )}
         <Field
           id="broadcast-body"
           label={t('compose.bodyLabel')}
