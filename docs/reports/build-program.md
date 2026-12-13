@@ -473,3 +473,7 @@ for the owner), then the workload items.
 - **Workload item 10a, the report card comment bank:** ten comments per language at first use,
   edited by the office in exam setup, one tap on the remarks page adds one to the remark
   ([exams.md](../exams.md)).
+- **Workload item 9, the invigilation roster:** sittings from the papers' times and the seat plan,
+  generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
+  hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
+  "Exam duty" card ([exams.md](../exams.md)).

@@ -232,6 +232,7 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   },
   exam_subject_pass_groups: institute,
   exam_candidates: institute,
+  exam_invigilations: institute,
   exam_mark_sheets: institute,
   exam_marks: institute,
   exam_results: institute,
