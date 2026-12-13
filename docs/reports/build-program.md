@@ -470,3 +470,6 @@ for the owner), then the workload items.
   free teachers ranked by load and subject (one tap assigns), and the substitute's and the absent
   teacher's day and week showing it; a teacher back or a routine edit leaves it to remove
   ([routine.md](../routine.md#substitutes-workload-item-8)).
+- **Workload item 10a, the report card comment bank:** ten comments per language at first use,
+  edited by the office in exam setup, one tap on the remarks page adds one to the remark
+  ([exams.md](../exams.md)).
