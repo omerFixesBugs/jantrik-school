@@ -41,6 +41,8 @@ describe('substitute teachers (item 8)', () => {
   let busy: Who;
   let sameSubject: Who;
   let free: Who;
+  let onLeave: Who;
+  let guardian: Who;
   let cells: { p1s1: string; p2s1: string; p1s2: string };
   let leaveId: string;
 
@@ -72,6 +74,8 @@ describe('substitute teachers (item 8)', () => {
     busy = await login(['TEACHER'], 'Teacher Busy');
     sameSubject = await login(['TEACHER'], 'Teacher Same');
     free = await login(['TEACHER'], 'Teacher Free');
+    onLeave = await login(['TEACHER'], 'Teacher On Leave');
+    guardian = await login(['GUARDIAN'], 'Guardian');
     // The routine: two periods; Class's section ক has the absent teacher both periods; section খ has
     // "busy" in period 1 and "same subject" in period 2, all the same subject, on Wednesdays.
     cells = await withTenant(h.prisma, tenantId, async (tx) => {
@@ -137,7 +141,28 @@ describe('substitute teachers (item 8)', () => {
         .expect(201)
     ).body as StaffLeaveApplicationView;
     leaveId = applied.id;
+    // Another teacher, with no class, on approved leave that day: never a substitute.
+    const theirs = (
+      await http(h)
+        .post('/staff-leave/applications')
+        .set(bearer(onLeave.token))
+        .send({
+          clientRequestId: randomUUID(),
+          typeId: casual!.id,
+          from: DAY,
+          to: DAY,
+          reason: 'অসুস্থতা',
+        })
+        .expect(201)
+    ).body as StaffLeaveApplicationView;
+    await http(h)
+      .post(`/staff-leave/applications/${theirs.id}/approve`)
+      .set(bearer(owner.token))
+      .send({})
+      .expect(200);
   });
+  const refused = async (res: Promise<{ body: unknown }>, code: string) =>
+    expect(((await res).body as { code?: string }).code).toBe(code);
 
   afterAll(() => h.close());
 
@@ -147,7 +172,7 @@ describe('substitute teachers (item 8)', () => {
       [cells.p1s1, 'PENDING', 0],
       [cells.p2s1, 'PENDING', 0],
     ]);
-    await assign(cells.p1s1, free.userId).expect(409);
+    await refused(assign(cells.p1s1, free.userId).expect(409), 'NOT_ON_LEAVE');
   });
 
   it('approved: free teachers ranked by load, then the subject; nobody busy or away', async () => {
@@ -174,10 +199,14 @@ describe('substitute teachers (item 8)', () => {
   });
 
   it('assigning checks the teacher, the substitute and the period', async () => {
-    await assign(cells.p1s1, busy.userId).expect(409); // teaches in period 1
-    await assign(cells.p1s2, free.userId).expect(409); // that teacher is not on leave
-    await assign(cells.p1s1, away.userId).expect(422); // the teacher on leave
+    await refused(assign(cells.p1s1, busy.userId).expect(409), 'SUBSTITUTE_BUSY');
+    await refused(assign(cells.p1s2, free.userId).expect(409), 'NOT_ON_LEAVE');
+    await refused(assign(cells.p1s1, away.userId).expect(422), 'SAME_TEACHER');
+    await refused(assign(cells.p1s1, onLeave.userId).expect(409), 'SUBSTITUTE_AWAY');
+    await refused(assign(cells.p1s1, guardian.userId).expect(422), 'NOT_STAFF');
     await assign(randomUUID(), free.userId).expect(404);
+    await assign(cells.p1s1, free.userId, 'a\u202Eb').expect(400);
+    expect((await day()).periods[0]!.suggestions.map((s) => s.id)).not.toContain(onLeave.userId);
     const d = (await assign(cells.p1s1, free.userId, 'প্রথম ঘণ্টা').expect(200))
       .body as SubstitutesDay;
     expect(d.periods[0]!.substitution).toMatchObject({
@@ -213,6 +242,44 @@ describe('substitute teachers (item 8)', () => {
       ['COVERED', '09:00', free.userId],
       ['COVERED', '10:00', busy.userId],
     ]);
+  });
+
+  it("a bell moved or a cell given to another teacher: to check, off the teachers' weeks", async () => {
+    const periodOf = (entryId: string) =>
+      withTenant(h.prisma, tenantId, (tx) =>
+        tx.routineEntry.findUniqueOrThrow({ where: { id: entryId }, select: { periodId: true } }),
+      );
+    const setTimes = async (entryId: string, start: string, end: string) => {
+      const { periodId } = await periodOf(entryId);
+      await withTenant(h.prisma, tenantId, (tx) =>
+        tx.routinePeriod.update({
+          where: { id: periodId },
+          data: { startTime: time(start), endTime: time(end) },
+        }),
+      );
+    };
+    // Period 1 moves to 9:10–9:55 (same period, same cells).
+    await setTimes(cells.p1s1, '09:10', '09:55');
+    let d = await day();
+    expect(d.periods[0]!.substitution).toBeNull();
+    expect(d.stale.find((s) => s.entryId === cells.p1s1)!.routineChanged).toBe(true);
+    // Free's old 9:00–9:45 overlaps the moved period: not suggested for it, and not assignable
+    // over the old row until the office removes it.
+    expect(d.periods[0]!.suggestions.map((s) => s.id)).not.toContain(free.userId);
+    await refused(assign(cells.p1s1, sameSubject.userId).expect(409), 'ROUTINE_CHANGED');
+    expect((await myWeek(free)).cover).toEqual([]);
+    await setTimes(cells.p1s1, '09:00', '09:45');
+    // Period 2's cell given to another teacher in place (same id).
+    await withTenant(h.prisma, tenantId, (tx) =>
+      tx.routineEntry.update({ where: { id: cells.p2s1 }, data: { teacherId: free.userId } }),
+    );
+    d = await day();
+    expect(d.stale.map((s) => [s.entryId, s.routineChanged])).toEqual([[cells.p2s1, true]]);
+    expect((await myWeek(away)).cover.map((c) => c.startTime)).toEqual(['09:00']);
+    await withTenant(h.prisma, tenantId, (tx) =>
+      tx.routineEntry.update({ where: { id: cells.p2s1 }, data: { teacherId: away.userId } }),
+    );
+    expect((await day()).stale).toEqual([]);
   });
 
   it('a teacher back or a routine edit leaves it to the office (SB-3); the office removes it', async () => {

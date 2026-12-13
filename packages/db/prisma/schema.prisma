@@ -7201,9 +7201,9 @@ model RoutineEntry {
 
 /// A substitute for one routine cell on one date (workload item 8, SB-1 to SB-4): the cell's
 /// teacher is on approved leave that day and another teacher takes the period. `entry_id` is the
-/// cell as it was when assigned, kept without a foreign key: editing the routine replaces cells,
-/// and a substitution whose cell is gone shows as "routine changed" for the office to remove. The
-/// section and the period's times are kept with it, so it still reads after such an edit.
+/// cell as it was when assigned, kept without a foreign key (routine edits delete cells); a cell
+/// gone, given to another teacher or moved in time shows as "routine changed" for the office to
+/// remove. The section and the period's times are kept with it, to read it and to notice a move.
 model RoutineSubstitution {
   id              String   @id @default(uuid(7)) @db.Uuid
   tenantId        String   @map("tenant_id") @db.Uuid
@@ -7231,7 +7231,6 @@ model RoutineSubstitution {
   @@unique([tenantId, date, entryId])
   /// A substitute is in one place per period: periods never overlap within a version (RT-3).
   @@unique([tenantId, date, substituteId, startTime])
-  @@index([tenantId, date])
   @@index([tenantId, substituteId, date])
   @@index([tenantId, absentTeacherId, date])
   @@index([tenantId, sectionId])

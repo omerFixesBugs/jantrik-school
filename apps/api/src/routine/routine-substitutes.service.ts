@@ -47,6 +47,12 @@ const substitutionSelect = {
   section: { select: sectionSelect },
 } as const;
 
+/** Two spans of a day overlap (times as stored: 1970-01-01 UTC). */
+const overlaps = (
+  a: { startTime: Date; endTime: Date },
+  b: { startTime: Date; endTime: Date },
+): boolean => a.startTime < b.endTime && a.endTime > b.startTime;
+
 /** How many free teachers the office is offered per period, best first. */
 const SUGGESTIONS = 8;
 
@@ -102,22 +108,23 @@ export class RoutineSubstitutesService {
     const approved = new Set(approvedLeaves.map((l) => l.userId));
     const away = new Set([...approved, ...pending]);
     // The weekday's cells of the version: whose period is whose, and which cells still exist.
-    const dayCells =
-      version && !off
-        ? await tx.routineEntry.findMany({
-            where: { versionId: version.id, weekday },
-            select: {
-              id: true,
-              teacherId: true,
-              periodId: true,
-              subjectId: true,
-              subject: { select: subjectSelect },
-              section: { select: sectionSelect },
-              period: { select: periodSelect },
-            },
-          })
-        : [];
-    const awayCells = dayCells.filter((c) => c.teacherId !== null && away.has(c.teacherId));
+    const dayCells = version
+      ? await tx.routineEntry.findMany({
+          where: { versionId: version.id, weekday },
+          select: {
+            id: true,
+            teacherId: true,
+            periodId: true,
+            subjectId: true,
+            subject: { select: subjectSelect },
+            section: { select: sectionSelect },
+            period: { select: periodSelect },
+          },
+        })
+      : [];
+    const awayCells = off
+      ? []
+      : dayCells.filter((c) => c.teacherId !== null && away.has(c.teacherId));
 
     // Suggestions (SB-1, SB-4): active teachers not away, with no class in that period and not
     // already substituting at that time; fewest periods that day first, then the same subject.
@@ -135,7 +142,9 @@ export class RoutineSubstitutesService {
     const busyAt = new Set(
       dayCells.flatMap((c) => (c.teacherId ? [`${c.teacherId}|${c.period.id}`] : [])),
     );
-    const subAt = new Set(subs.map((s) => `${s.substituteId}|${timeOf(s.startTime)}`));
+    // Already substituting at a time that overlaps the period (a bell moved since: review of #125).
+    const covering = (id: string, p: { startTime: Date; endTime: Date }) =>
+      subs.some((s) => s.substituteId === id && overlaps(s, p));
     const subjects = [...new Set(awayCells.flatMap((c) => (c.subjectId ? [c.subjectId] : [])))];
     const teachesSubject = new Set(
       version && subjects.length > 0
@@ -166,7 +175,18 @@ export class RoutineSubstitutesService {
       ]),
     ]);
 
-    const subView = (s: (typeof subs)[number], cellIds: Set<string>): RoutineSubstitutionView => ({
+    const cellById = new Map(dayCells.map((c) => [c.id, c]));
+    // The cell is gone, has another teacher now, or its period's times moved (review of #125).
+    const changed = (s: (typeof subs)[number]) => {
+      const cell = cellById.get(s.entryId);
+      return (
+        !cell ||
+        cell.teacherId !== s.absentTeacherId ||
+        timeOf(cell.period.startTime) !== timeOf(s.startTime) ||
+        timeOf(cell.period.endTime) !== timeOf(s.endTime)
+      );
+    };
+    const subView = (s: (typeof subs)[number]): RoutineSubstitutionView => ({
       id: s.id,
       date: dateFromDb(s.date),
       entryId: s.entryId,
@@ -177,17 +197,19 @@ export class RoutineSubstitutesService {
       substitute: staffRef(names, s.substituteId),
       note: s.note,
       teacherBack: !approved.has(s.absentTeacherId),
-      routineChanged: !cellIds.has(s.entryId),
+      routineChanged: changed(s),
+      substituteAway: approved.has(s.substituteId),
+      substituteBusy: dayCells.some((c) => c.teacherId === s.substituteId && overlaps(c.period, s)),
     });
-    const cellIds = new Set(dayCells.map((c) => c.id));
     const byEntry = new Map(subs.map((s) => [s.entryId, s]));
     const shown = new Set<string>();
     const periods: SubstitutePeriodView[] = awayCells.map((c) => {
       const teacherId = c.teacherId!;
       const leave = approved.has(teacherId) ? 'APPROVED' : 'PENDING';
-      const sub = byEntry.get(c.id);
-      if (sub && sub.absentTeacherId === teacherId) shown.add(sub.id);
-      const start = timeOf(c.period.startTime);
+      const found = byEntry.get(c.id);
+      // Under the period only while it still stands as assigned; else it is "to check".
+      const sub = found && leave === 'APPROVED' && !changed(found) ? found : undefined;
+      if (sub) shown.add(sub.id);
       const suggestions: SubstituteSuggestion[] =
         leave === 'APPROVED'
           ? candidates
@@ -195,7 +217,7 @@ export class RoutineSubstitutesService {
                 (id) =>
                   id !== teacherId &&
                   !busyAt.has(`${id}|${c.period.id}`) &&
-                  !subAt.has(`${id}|${start}`),
+                  !covering(id, c.period),
               )
               .map((id) => ({
                 ...staffRef(names, id),
@@ -218,7 +240,7 @@ export class RoutineSubstitutesService {
         subject: c.subject,
         teacher: staffRef(names, teacherId),
         leave,
-        substitution: sub && sub.absentTeacherId === teacherId ? subView(sub, cellIds) : null,
+        substitution: sub ? subView(sub) : null,
         suggestions,
       };
     });
@@ -231,7 +253,7 @@ export class RoutineSubstitutesService {
       off,
       version,
       periods,
-      stale: subs.filter((s) => !shown.has(s.id)).map((s) => subView(s, cellIds)),
+      stale: subs.filter((s) => !shown.has(s.id)).map(subView),
     };
   }
 
@@ -286,16 +308,16 @@ export class RoutineSubstitutesService {
           teacherId: input.substituteId,
         },
       }),
-      tx.routineSubstitution.count({
+      tx.routineSubstitution.findMany({
         where: {
           date: dateToDb(date),
           substituteId: input.substituteId,
-          startTime: cell.period.startTime,
           entryId: { not: cell.id },
         },
+        select: { startTime: true, endTime: true },
       }),
     ]);
-    if (teaching + covering > 0) {
+    if (teaching > 0 || covering.some((x) => overlaps(x, cell.period))) {
       throw apiError(409, 'SUBSTITUTE_BUSY', 'The substitute has a class in this period');
     }
     const userId = this.context.requirePrincipal().userId;
@@ -307,23 +329,40 @@ export class RoutineSubstitutesService {
           entryId: cell.id,
         },
       },
-      select: { id: true, substituteId: true, note: true, absentTeacherId: true },
+      select: {
+        id: true,
+        substituteId: true,
+        note: true,
+        absentTeacherId: true,
+        startTime: true,
+        endTime: true,
+      },
     });
-    if (existing && existing.absentTeacherId !== cell.teacherId) {
-      // The cell's teacher changed since (a routine edit): the old row is the office's to remove.
+    if (
+      existing &&
+      (existing.absentTeacherId !== cell.teacherId ||
+        timeOf(existing.startTime) !== timeOf(cell.period.startTime) ||
+        timeOf(existing.endTime) !== timeOf(cell.period.endTime))
+    ) {
+      // The cell's teacher or its period's times changed since (a routine edit): the old row is
+      // the office's to remove first (review of #125).
       throw apiError(409, 'ROUTINE_CHANGED', 'Remove the old substitution of this period first');
     }
     if (existing) {
       await tx.routineSubstitution.update({
         where: { id: existing.id },
-        data: { substituteId: input.substituteId, note: input.note, assignedById: userId },
+        data: {
+          substituteId: input.substituteId,
+          ...(input.note !== undefined ? { note: input.note } : {}),
+          assignedById: userId,
+        },
       });
       await this.audit.record({
         entity: 'routine_substitution',
         entityId: existing.id,
         action: 'UPDATE',
         oldValues: { substituteId: existing.substituteId, note: existing.note },
-        newValues: { substituteId: input.substituteId, note: input.note },
+        newValues: { substituteId: input.substituteId, note: input.note ?? existing.note },
       });
     } else {
       const row = await tx.routineSubstitution.create({
@@ -336,7 +375,7 @@ export class RoutineSubstitutesService {
           endTime: cell.period.endTime,
           absentTeacherId: cell.teacherId,
           substituteId: input.substituteId,
-          note: input.note,
+          note: input.note ?? null,
           assignedById: userId,
         },
         select: { id: true },
@@ -350,7 +389,7 @@ export class RoutineSubstitutesService {
           entryId: cell.id,
           absentTeacherId: cell.teacherId,
           substituteId: input.substituteId,
-          note: input.note,
+          note: input.note ?? null,
         },
       });
     }
@@ -383,27 +422,49 @@ export class RoutineSubstitutesService {
    */
   async cover(userId: string, today: IsoDate): Promise<RoutineCoverView[]> {
     const tx = this.db.tx;
+    const last = addDays(today, 6);
     const rows = await tx.routineSubstitution.findMany({
       where: {
         OR: [{ substituteId: userId }, { absentTeacherId: userId }],
-        date: { gte: dateToDb(today), lte: dateToDb(addDays(today, 6)) },
+        date: { gte: dateToDb(today), lte: dateToDb(last) },
       },
       orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
       select: substitutionSelect,
     });
     if (rows.length === 0) return [];
-    const cells = new Map(
-      (
-        await tx.routineEntry.findMany({
-          where: { id: { in: rows.map((r) => r.entryId) } },
-          select: { id: true, subject: { select: subjectSelect } },
-        })
-      ).map((c) => [c.id, c.subject]),
-    );
-    const names = await staffNames(tx, [
-      ...new Set(rows.flatMap((r) => [r.absentTeacherId, r.substituteId])),
+    const { settings } = await this.settings.load();
+    const [cells, leaves, offDays] = await Promise.all([
+      tx.routineEntry.findMany({
+        where: { id: { in: rows.map((r) => r.entryId) } },
+        select: {
+          id: true,
+          teacherId: true,
+          subject: { select: subjectSelect },
+          period: { select: { startTime: true, endTime: true } },
+        },
+      }),
+      this.leave.approved(today, last),
+      this.settings.nonWorkingDays(today, last, settings),
     ]);
-    return rows.map((r) => {
+    const cellById = new Map(cells.map((c) => [c.id, c]));
+    // Only what still stands (review of #125): a working day, the absent teacher still on
+    // approved leave, the cell still theirs at the same times. The rest waits for the office.
+    const standing = rows.filter((r) => {
+      const date = dateFromDb(r.date);
+      const cell = cellById.get(r.entryId);
+      return (
+        !offDays[date] &&
+        leaves.some((l) => l.userId === r.absentTeacherId && l.from <= date && date <= l.to) &&
+        !!cell &&
+        cell.teacherId === r.absentTeacherId &&
+        timeOf(cell.period.startTime) === timeOf(r.startTime) &&
+        timeOf(cell.period.endTime) === timeOf(r.endTime)
+      );
+    });
+    const names = await staffNames(tx, [
+      ...new Set(standing.flatMap((r) => [r.absentTeacherId, r.substituteId])),
+    ]);
+    return standing.map((r) => {
       const covering = r.substituteId === userId;
       const other: PersonRef = staffRef(names, covering ? r.absentTeacherId : r.substituteId);
       const date = dateFromDb(r.date);
@@ -414,7 +475,7 @@ export class RoutineSubstitutesService {
         startTime: timeOf(r.startTime),
         endTime: timeOf(r.endTime),
         section: sectionRef(r.section),
-        subject: cells.get(r.entryId) ?? null,
+        subject: cellById.get(r.entryId)?.subject ?? null,
         role: covering ? 'COVERING' : 'COVERED',
         other,
       };

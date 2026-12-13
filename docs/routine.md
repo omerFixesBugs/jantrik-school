@@ -47,8 +47,20 @@ Item 8.
   periods that are covered. Routine → My week lists the week's substitutions under the grid. No
   notice is posted: the "my day" card is how the substitute learns of it.
 
-- **SB-3:** a cancelled leave, or a routine edit that replaced the cell, leaves the substitution
-  under "To check" ("teacher back" or "routine changed") for the office to remove. A substitution
-  keeps the cell's id without a foreign key, because editing the routine replaces cells. It keeps
-  its section and the period's times, so it still reads after such an edit.
+- **SB-3, and what can go stale:** the substitution moves under "To check" for the office to
+  remove when any of these happens:
+  - the leave is cancelled ("teacher back");
+  - a routine edit removes the cell, gives it to another teacher, or moves its period's times
+    ("routine changed");
+  - the day becomes a holiday;
+  - the substitute later gets approved leave or a class at that time.
+
+  Such a row leaves the teachers' weeks, and the same cell can't be given out again until it is
+  removed (409 `ROUTINE_CHANGED`). The "busy" checks compare times, not period ids, so a moved
+  bell can't put a substitute in two rooms.
+
+  A substitution keeps the cell's id without a foreign key, because routine edits delete cells.
+  It keeps its section and the period's times, which is how a moved period or a new teacher is
+  noticed.
+
 - **Table:** `routine_substitutions` ([database.md](database.md)).

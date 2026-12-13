@@ -263,12 +263,12 @@
     "suggestions": "Free teachers",
     "change": "Or give it to",
     "load": "{count} periods that day",
-    "week": "{count} this week",
+    "week": "{count} in 7 days",
     "sameSubject": "same subject",
     "nobodyFree": "No teacher is free in this period.",
     "stale": {
       "title": "To check",
-      "hint": "The teacher is back or the routine changed: remove these if no longer needed."
+      "hint": "The teacher is back, the routine or the day changed, or the substitute cannot come: remove these if no longer needed."
     },
     "staleLine": "{substitute} for {teacher}",
     "teacherBack": "Teacher back",
@@ -282,6 +282,8 @@
       "NOT_STAFF": "Not an active teacher here.",
       "ROUTINE_CHANGED": "The routine changed: remove the old substitution first.",
       "generic": "Could not do that. Try again."
-    }
+    },
+    "substituteAway": "Substitute on leave now",
+    "substituteBusy": "Substitute has a class now"
   }
 }

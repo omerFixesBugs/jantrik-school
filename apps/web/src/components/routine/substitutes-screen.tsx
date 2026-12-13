@@ -127,24 +127,26 @@ export function SubstitutesScreen() {
 
 function Day({ day }: { day: SubstitutesDay }) {
   const t = useTranslations('routine.substitutes');
-  if (day.off) {
-    return <p className="text-muted-foreground">{t(`off.${day.off}`)}</p>;
-  }
   return (
     <>
-      <Card id="substitute-periods" title={t('periods.title')} hint={t('periods.hint')}>
-        {day.periods.length === 0 ? (
-          <p className="text-muted-foreground text-sm" data-testid="substitutes-none">
-            {day.version ? t('periods.none') : t('periods.noRoutine')}
-          </p>
-        ) : (
-          <ul className="flex flex-col divide-y">
-            {day.periods.map((p) => (
-              <PeriodRow key={p.entryId} date={day.date} period={p} />
-            ))}
-          </ul>
-        )}
-      </Card>
+      {day.off ? (
+        <p className="text-muted-foreground">{t(`off.${day.off}`)}</p>
+      ) : (
+        <Card id="substitute-periods" title={t('periods.title')} hint={t('periods.hint')}>
+          {day.periods.length === 0 ? (
+            <p className="text-muted-foreground text-sm" data-testid="substitutes-none">
+              {day.version ? t('periods.none') : t('periods.noRoutine')}
+            </p>
+          ) : (
+            <ul className="flex flex-col divide-y">
+              {day.periods.map((p) => (
+                <PeriodRow key={p.entryId} date={day.date} period={p} />
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+      {/* Shown on a day off too: a holiday declared after the assignments leaves them here. */}
       {day.stale.length > 0 && (
         <Card id="substitute-stale" title={t('stale.title')} hint={t('stale.hint')}>
           <ul className="flex flex-col divide-y">
@@ -212,6 +214,8 @@ function PeriodRow({ date, period: p }: { date: string; period: SubstitutePeriod
           <Pill tone="success" data-testid="substitute-assigned">
             {t('assigned', { name: personName(p.substitution.substitute, locale) })}
           </Pill>
+          {p.substitution.substituteAway && <Pill tone="warning">{t('substituteAway')}</Pill>}
+          {p.substitution.substituteBusy && <Pill tone="warning">{t('substituteBusy')}</Pill>}
           <Button
             variant="ghost"
             size="sm"
@@ -284,6 +288,8 @@ function StaleRow({ sub }: { sub: RoutineSubstitutionView }) {
       </span>
       {sub.teacherBack && <Pill tone="info">{t('teacherBack')}</Pill>}
       {sub.routineChanged && <Pill tone="warning">{t('routineChanged')}</Pill>}
+      {sub.substituteAway && <Pill tone="warning">{t('substituteAway')}</Pill>}
+      {sub.substituteBusy && <Pill tone="warning">{t('substituteBusy')}</Pill>}
       <Button
         variant="outline"
         size="sm"

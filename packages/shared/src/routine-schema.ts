@@ -189,11 +189,9 @@ export const assignSubstituteSchema = z.strictObject({
   date: isoDateSchema,
   entryId: z.uuid(),
   substituteId: z.uuid(),
-  note: z
-    .string()
-    .trim()
-    .max(200)
+  /** Left out: a change of substitute keeps the note; empty or null clears it. */
+  note: plain(200)
     .nullish()
-    .transform((v) => (v ? v : null)),
+    .transform((v) => (v === undefined ? undefined : v || null)),
 });
 export type AssignSubstituteInput = z.output<typeof assignSubstituteSchema>;

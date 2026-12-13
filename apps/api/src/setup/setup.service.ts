@@ -1013,6 +1013,7 @@ const sectionCounts = {
       teachers: true,
       subjectTeachers: true,
       routineEntries: true,
+      routineSubstitutions: true,
       diaryEntries: true,
       assessments: true,
     },
@@ -1177,6 +1178,7 @@ function toSection(
       teachers: number;
       subjectTeachers: number;
       routineEntries: number;
+      routineSubstitutions: number;
       diaryEntries: number;
       assessments: number;
     }
@@ -1196,7 +1198,8 @@ function toSection(
       attendance: s._count.attendanceSessions,
       teachers: s._count.teachers,
       subjectTeachers: s._count.subjectTeachers,
-      routine: s._count.routineEntries,
+      // A section with substitutions (workload item 8) is in the routine's use too.
+      routine: s._count.routineEntries + s._count.routineSubstitutions,
       diary: s._count.diaryEntries,
       assessments: s._count.assessments,
     },

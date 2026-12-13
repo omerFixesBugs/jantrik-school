@@ -2015,12 +2015,13 @@ UPDATE by column. Text columns have the length and hidden-character CHECKs of th
 note`: a cell's slot never changes.
 - **`routine_substitutions`** (workload item 8, migration `20261213160000_routine_substitutions`,
   [routine.md](routine.md#substitutes-workload-item-8)): a substitute for one cell on one date. The
-  cell's id is kept without a foreign key (routine edits replace cells), with its section
+  cell's id is kept without a foreign key (routine edits delete cells), with its section
   (`(tenant_id, section_id)`) and the period's times. The absent teacher, the substitute and who
   assigned it point to users. One per cell and date (`(tenant_id, date, entry_id)`), and a
-  substitute is in one place per period (`(tenant_id, date, substitute_id, start_time)`; periods
-  never overlap in a version). CHECKs: not the absent teacher, end after start, a note of 1–200
-  characters. RLS is forced. Grants: SELECT, INSERT and DELETE (the office removes), and UPDATE
+  substitute is in one place per period: `(tenant_id, date, substitute_id, start_time)` is the
+  backstop, and the API checks overlapping times under a per-date lock, since a bell can move.
+  CHECKs: not the absent teacher, end after start, a note of 1–200 plain characters (the
+  routine's hidden-character rule). RLS is forced. Grants: SELECT, INSERT and DELETE (the office removes), and UPDATE
   of the substitute, the note and who/when only. Exit: `institute`. Tests:
   `packages/db/test/routine-substitutions-rls.test.ts`.
 - The API takes the version's row lock (`FOR NO KEY UPDATE`) before any write of a version's

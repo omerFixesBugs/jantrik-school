@@ -20,9 +20,6 @@ CREATE TABLE "routine_substitutions" (
 );
 
 -- CreateIndex
-CREATE INDEX "routine_substitutions_tenant_id_date_idx" ON "routine_substitutions"("tenant_id", "date");
-
--- CreateIndex
 CREATE INDEX "routine_substitutions_tenant_id_substitute_id_date_idx" ON "routine_substitutions"("tenant_id", "substitute_id", "date");
 
 -- CreateIndex
@@ -56,12 +53,13 @@ ALTER TABLE "routine_substitutions" ADD CONSTRAINT "routine_substitutions_substi
 ALTER TABLE "routine_substitutions" ADD CONSTRAINT "routine_substitutions_assigned_by_id_fkey" FOREIGN KEY ("assigned_by_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE RESTRICT;
 
 
--- A substitute is never the absent teacher; the period's times are a real span; a short note.
+-- A substitute is never the absent teacher; the period's times are a real span; a short note in
+-- plain text (no control, bidi or separator character, as the routine's other notes).
 ALTER TABLE routine_substitutions
   ADD CONSTRAINT routine_substitutions_not_self CHECK (substitute_id <> absent_teacher_id),
   ADD CONSTRAINT routine_substitutions_times CHECK (end_time > start_time),
   ADD CONSTRAINT routine_substitutions_note
-    CHECK (note IS NULL OR (char_length(note) BETWEEN 1 AND 200 AND btrim(note) <> ''));
+    CHECK (note IS NULL OR (char_length(btrim(note)) BETWEEN 1 AND 200 AND note !~ '[\u0001-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2028\u2029\u2066-\u2069\uFEFF]'));
 
 ALTER TABLE routine_substitutions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE routine_substitutions FORCE ROW LEVEL SECURITY;

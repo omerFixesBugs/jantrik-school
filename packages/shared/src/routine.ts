@@ -566,15 +566,19 @@ export interface RoutineSubstitutionView {
   note: string | null;
   /** SB-3: the absent teacher has no approved leave that day any more. */
   teacherBack: boolean;
-  /** The routine was edited and the cell is gone: the office removes it. */
+  /** The routine changed: the cell is gone, has another teacher, or its period moved. */
   routineChanged: boolean;
+  /** The substitute has approved leave that day now. */
+  substituteAway: boolean;
+  /** The substitute has a class of their own at that time now (a routine edit). */
+  substituteBusy: boolean;
 }
 
 /** A free teacher for a period (SB-1, SB-4): fewest periods that day first, then the subject. */
 export interface SubstituteSuggestion extends PersonRef {
   /** Their routine periods that weekday plus the substitutions they take that date. */
   periodsToday: number;
-  /** Substitutions they take in the 7 days ending on that date (a load, no limit). */
+  /** Substitutions they take in the 7 days ending on that date (a load, no limit, SB-4). */
   weekSubstitutions: number;
   /** They teach this subject somewhere in the routine. */
   sameSubject: boolean;
