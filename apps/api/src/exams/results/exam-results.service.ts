@@ -17,7 +17,14 @@ import {
   type ReportCards,
   type ResultRow,
   type SaveRemarksInput,
+  type SchemePreview,
+  type SchemePreviewInput,
+  type SchemePreviewIssue,
+  type SchemePreviewResult,
+  type SchemePreviewStudent,
   type SchemeSubjectResult,
+  type StudentResult,
+  type SubjectResult,
   type AssessmentSchemeContent,
   type ReportCardScheme,
   type Tabulation,
@@ -29,6 +36,7 @@ import {
   type SchemeFinal,
   type SchemeIssue,
   type SchemeResults,
+  type SchemeWhatIf,
 } from '../../assessment/assessment-results.service.js';
 import { AttendanceStatsService } from '../../attendance/attendance-stats.service.js';
 import { AuditService } from '../../audit/audit.module.js';
@@ -115,6 +123,116 @@ export class ExamResultsService {
     const ctx = await this.classContext(examId, examClassId);
     const live = await this.computeLive(ctx);
     return this.check(ctx, live);
+  }
+
+  /**
+   * The recalculation preview (FA3b-2, docs/exams.md): one exam class with a term, not yet
+   * published, graded as the publish check grades it now and as if the change were made; the
+   * students whose final mark, grade or pass changes. Nothing is written or locked. OWNER/ADMIN,
+   * as the publish check.
+   */
+  async schemePreview(
+    examId: string,
+    examClassId: string,
+    input: SchemePreviewInput,
+  ): Promise<SchemePreview> {
+    const caller = await this.access.caller();
+    if (!caller.isAdmin) throw new ForbiddenException();
+    const ctx = await this.classContext(examId, examClassId);
+    if (ctx.examClass.isPublished) {
+      throw apiError(409, 'PUBLISHED', 'Published results do not change: unpublish to preview');
+    }
+    if (!ctx.examClass.assessmentTermKey) {
+      throw apiError(
+        422,
+        'NO_TERM',
+        'This exam is no term of a scheme: a scheme does not grade it',
+      );
+    }
+    const whatIf = await this.assessmentResults.whatIf(
+      input,
+      ctx.exam.academicYearId,
+      ctx.examClass.classLevelId,
+    );
+    const before = await this.computeLive(ctx);
+    const after = await this.computeLive(ctx, false, whatIf);
+
+    const whole = (r: StudentResult): SchemePreviewResult => ({
+      complete: r.complete,
+      obtainedH: r.totalH,
+      fullMarks: r.fullMarks,
+      passed: r.passed,
+      letter: r.letter,
+      gpaH: r.gpaH,
+    });
+    const part = (r: SubjectResult): SchemePreviewResult => ({
+      complete: r.status !== 'INCOMPLETE',
+      obtainedH: r.obtainedH,
+      fullMarks: r.fullMarks,
+      passed: r.passed,
+      letter: r.letter,
+      gpaH: null,
+    });
+    const same = (a: SchemePreviewResult, b: SchemePreviewResult) =>
+      a.complete === b.complete &&
+      a.obtainedH === b.obtainedH &&
+      a.fullMarks === b.fullMarks &&
+      a.passed === b.passed &&
+      a.letter === b.letter &&
+      a.gpaH === b.gpaH;
+    const afterOf = new Map(after.outcome.students.map((st) => [st.studentId, st]));
+    const who = new Map(before.candidates.map((c) => [c.studentId, c]));
+    const students: SchemePreviewStudent[] = [];
+    let unchanged = 0;
+    // Two reads of the same roster and marks: only the schemes differ. A student or subject in
+    // one and not the other (a change landing between the reads, READ COMMITTED) is left out.
+    for (const b of before.outcome.students) {
+      const a = afterOf.get(b.studentId);
+      const c = who.get(b.studentId);
+      if (!a || !c) continue;
+      const subjects = b.subjects.flatMap((x) => {
+        const y = a.subjects.find((s) => s.examSubjectId === x.examSubjectId);
+        if (!y) return [];
+        const was = part(x.result);
+        const now = part(y.result);
+        return same(was, now) ? [] : [{ subjectId: x.subjectId, before: was, after: now }];
+      });
+      const was = whole(b.result);
+      const now = whole(a.result);
+      if (subjects.length === 0 && same(was, now)) {
+        unchanged += 1;
+        continue;
+      }
+      students.push({
+        studentId: b.studentId,
+        studentCode: c.studentCode,
+        nameBn: c.nameBn,
+        nameEn: c.nameEn,
+        sectionId: b.sectionId,
+        roll: b.roll,
+        before: was,
+        after: now,
+        subjects,
+      });
+    }
+    // What the change brings: issues after that are not there now (by code, subject, section
+    // and term; the count is the after one).
+    const fresh = <T extends SchemePreviewIssue>(now: readonly T[], then: readonly T[]) => {
+      const key = (x: T) => [x.code, x.subjectId, x.sectionId, x.termKey].join(':');
+      const was = new Set(then.map(key));
+      return now
+        .filter((x) => !was.has(key(x)))
+        .map(({ code, subjectId, sectionId, termKey, count }) => ({
+          code,
+          subjectId,
+          sectionId,
+          termKey,
+          count,
+        }));
+    };
+    const blockers = fresh(after.scheme?.blockers ?? [], before.scheme?.blockers ?? []);
+    const warnings = fresh(after.scheme?.warnings ?? [], before.scheme?.warnings ?? []);
+    return { examClassId, students, unchanged, blockers, warnings };
   }
 
   /**
@@ -961,6 +1079,7 @@ export class ExamResultsService {
   private async computeLive(
     ctx: ClassContext,
     lock = false,
+    whatIf?: SchemeWhatIf,
   ): Promise<{
     candidates: (Awaited<ReturnType<ExamRosterService['candidates']>>[number] & {
       remarks: string | null;
@@ -1055,6 +1174,7 @@ export class ExamResultsService {
         students,
         earlierExam: (key) => this.earlierExam(ctx, key),
         lock,
+        whatIf,
       });
       if (scheme.finals.size > 0) {
         outcome = computeClassResults({

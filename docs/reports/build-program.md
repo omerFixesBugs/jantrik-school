@@ -466,6 +466,9 @@ for the owner), then the workload items.
 - **Flexible assessment FA3b-1 screens:** the teacher's "This section's scheme" card on the class
   tests page (change the numbers, withdraw) and the office's list in setup → assessment (approve,
   reject with a reason, withdraw), with what differs from the scheme ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-2, the recalculation preview (API):** an exam class's results as
+  they are and as if an override were approved or a scheme had new numbers, the students whose
+  mark, grade or pass changes; nothing written ([exams.md](../exams.md)).
 - **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
   and class, imported codes kept and moving the counter, a changed code retired for good with a
   reason ([admission.md](../admission.md)).

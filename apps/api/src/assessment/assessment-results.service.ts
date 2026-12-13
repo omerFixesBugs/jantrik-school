@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@jantrik/db';
 import {
   assessmentSource,
   assessmentSpecOf,
@@ -6,11 +7,13 @@ import {
   schemeSubjectResult,
   type AssessmentInstanceScore,
   type AssessmentSchemeContent,
+  type SchemePreviewInput,
   type SchemeSubjectResult,
 } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import { Db } from '../tenancy/db.service.js';
+import { AssessmentSchemesService } from './assessment-schemes.service.js';
 
 /** One subject a class sits in an exam; the scheme's final mark is out of its full marks. */
 export interface SchemeSubjectRef {
@@ -109,7 +112,13 @@ export interface SchemeComputeInput {
   earlierExam: (termKey: string) => Promise<EarlierExam | null>;
   /** Publishing: the class's columns are held FOR SHARE, so no save lands meanwhile. */
   lock?: boolean;
+  /** The recalculation preview (FA3b-2): grade as if this change were made. Never with `lock`. */
+  whatIf?: SchemeWhatIf;
 }
+
+/** An override approved, or a scheme with other numbers (its terms and parts as sent). */
+export type SchemeWhatIf =
+  { overrideId: string } | { schemeId: string; content: AssessmentSchemeContent };
 
 /**
  * A class's subjects graded by their assessment schemes (FA3, docs/exams.md): for the exams
@@ -123,10 +132,80 @@ export class AssessmentResultsService {
   constructor(
     private readonly db: Db,
     private readonly context: RequestContext,
+    private readonly schemes: AssessmentSchemesService,
   ) {}
 
   private get tenantId(): string {
     return this.context.requirePrincipal().tenantId!;
+  }
+
+  /**
+   * The preview's change, checked (FA3b-2) as the real step checks it, so the preview never shows
+   * what Approve or Save would refuse: an override of this class and year waiting for approval
+   * and still fitting the subject's scheme (409 OUT_OF_DATE, as a decision); or one of the
+   * office's schemes this class uses (422 NOT_USED), with content a save accepts (409
+   * KEYS_IN_USE). Never an override's copy (404).
+   */
+  async whatIf(
+    input: SchemePreviewInput,
+    academicYearId: string,
+    classLevelId: string,
+  ): Promise<SchemeWhatIf> {
+    const tx = this.db.tx;
+    const assigned = await tx.assessmentSchemeAssignment.findMany({
+      where: { academicYearId, classLevelId },
+      select: { subjectId: true, scheme: { select: { id: true, spec: true } } },
+    });
+    if (input.overrideId) {
+      const o = await tx.assessmentSchemeOverride.findUnique({
+        where: { id: input.overrideId },
+        select: {
+          id: true,
+          academicYearId: true,
+          classLevelId: true,
+          subjectId: true,
+          status: true,
+          baseSchemeId: true,
+          scheme: { select: { spec: true } },
+        },
+      });
+      if (!o) throw new NotFoundException('Override not found');
+      if (o.academicYearId !== academicYearId || o.classLevelId !== classLevelId) {
+        throw apiError(422, 'OTHER_CLASS', 'This override is for another class or year');
+      }
+      if (o.status !== 'PROPOSED') {
+        throw apiError(409, 'NOT_PROPOSED', 'Only an override waiting for approval is previewed');
+      }
+      const current = (
+        assigned.find((a) => a.subjectId === o.subjectId) ??
+        assigned.find((a) => a.subjectId === null)
+      )?.scheme;
+      if (
+        current?.id !== o.baseSchemeId ||
+        !overrideFits(
+          current.spec as unknown as AssessmentSchemeContent,
+          o.scheme.spec as unknown as AssessmentSchemeContent,
+        )
+      ) {
+        throw apiError(409, 'OUT_OF_DATE', 'The subject’s scheme changed: propose it again');
+      }
+      return { overrideId: o.id };
+    }
+    const scheme = await tx.assessmentScheme.findFirst({
+      where: { id: input.schemeId!, override: null },
+      select: { id: true, spec: true },
+    });
+    if (!scheme) throw new NotFoundException('Scheme not found');
+    if (!assigned.some((a) => a.scheme.id === scheme.id)) {
+      throw apiError(422, 'NOT_USED', 'This class does not use the scheme this year');
+    }
+    const content = input.content as AssessmentSchemeContent;
+    await this.schemes.keepKeysInUse(
+      scheme.id,
+      content,
+      scheme.spec as unknown as AssessmentSchemeContent,
+    );
+    return { schemeId: scheme.id, content };
   }
 
   async compute(input: SchemeComputeInput): Promise<SchemeResults> {
@@ -138,6 +217,7 @@ export class AssessmentResultsService {
       uses: [],
       schemes: [],
     };
+    if (input.lock && input.whatIf) throw new Error('A preview never publishes');
     if (input.lock) {
       // After the exam class (FOR UPDATE, the caller's). The class first: a new column (create
       // holds it FOR SHARE) or an assignment change waits for the publish (review round 1).
@@ -149,27 +229,43 @@ export class AssessmentResultsService {
           AND class_level_id = ${input.classLevelId}::uuid
         FOR SHARE`;
     }
-    const assigned = await tx.assessmentSchemeAssignment.findMany({
-      where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
-      select: {
-        subjectId: true,
-        scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
-      },
-    });
+    const whatIf = input.whatIf;
+    // The preview's scheme with other numbers, wherever the class uses it.
+    const edited = <T extends { id: string; spec: Prisma.JsonValue }>(scheme: T): T =>
+      whatIf && 'schemeId' in whatIf && scheme.id === whatIf.schemeId
+        ? { ...scheme, spec: whatIf.content as unknown as Prisma.JsonValue }
+        : scheme;
+    const assigned = (
+      await tx.assessmentSchemeAssignment.findMany({
+        where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
+        select: {
+          subjectId: true,
+          scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
+        },
+      })
+    ).map((a) => ({ ...a, scheme: edited(a.scheme) }));
     const classDefault = assigned.find((a) => a.subjectId === null)?.scheme ?? null;
     const schemeOf = (subjectId: string) =>
       assigned.find((a) => a.subjectId === subjectId)?.scheme ?? classDefault;
     // FA3b: a section's override (read under the class level's lock, as the assignments).
-    const overrides = await tx.assessmentSchemeOverride.findMany({
-      where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
-      select: {
-        sectionId: true,
-        subjectId: true,
-        status: true,
-        baseSchemeId: true,
-        scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
-      },
-    });
+    const overrides = (
+      await tx.assessmentSchemeOverride.findMany({
+        where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
+        select: {
+          id: true,
+          sectionId: true,
+          subjectId: true,
+          status: true,
+          baseSchemeId: true,
+          scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
+        },
+      })
+    ).map((o) =>
+      // The preview's override approved (an approval keeps its numbers as they are).
+      whatIf && 'overrideId' in whatIf && o.id === whatIf.overrideId
+        ? { ...o, status: 'APPROVED' as const }
+        : o,
+    );
 
     // The subjects graded by a scheme, with the terms counted: one plan a scheme, for the
     // sections it grades (the subject's, or a section's approved override of it).

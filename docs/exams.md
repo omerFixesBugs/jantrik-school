@@ -463,6 +463,30 @@ exactly today's.
   teacher's note and the numbers that differ, then **Approve** (only while it fits), **Reject**
   (a reason the teacher sees) or **Withdraw**.
 
+### The recalculation preview (FA3b-2, [detail plan](plans/fa3b-overrides-preview.md))
+
+- **Route:** `POST /exams/:id/classes/:examClassId/scheme-preview` (OWNER/ADMIN, as the publish
+  check), one of two changes, checked as the real step checks it, so the preview never shows what
+  Approve or Save would refuse:
+  - `{ overrideId }`: an override of this class and year (422 `OTHER_CLASS`) waiting for approval
+    (409 `NOT_PROPOSED`) and still fitting the subject's scheme (409 `OUT_OF_DATE`, as a decision).
+  - `{ schemeId, content }`: one of the office's schemes (never an override's copy: 404) that this
+    class uses this year (422 `NOT_USED`), with content a save accepts (409 `KEYS_IN_USE`).
+
+  Only an exam class with a term (422 `NO_TERM`) and not published (409 `PUBLISHED`: published
+  results never change).
+
+- **What it answers** (`SchemePreview`): the students whose result changes, each with the whole
+  result and every subject that changes, before → after (complete, marks in hundredths, full
+  marks, pass, letter, GPA); how many stay the same; and what the change brings that is not there
+  now: publish blockers (`NO_ASSESSMENTS` for a new part, `OVERRIDE_OUT_OF_DATE`, …) and warnings
+  (`TERM_NOT_IN_SCHEME`, `NOTHING_COUNTED`, …), as the publish check names them.
+- **How:** the publish check's computation twice, as it is and with the change
+  (`SchemeComputeInput.whatIf`: the override counted as approved, or the scheme's content
+  replaced wherever the class uses it). Nothing is written, locked or audited, and a `whatIf` with
+  `lock` (publishing) throws; without `whatIf` the computation is unchanged. The two reads are READ
+  COMMITTED: a student or subject in only one (a change landing between them) is left out.
+
 ### How the marks were made (FA3c)
 
 - **The report card** shows each subject graded by a scheme: its terms with their share of the
