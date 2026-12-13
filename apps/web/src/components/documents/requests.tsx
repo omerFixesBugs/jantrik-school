@@ -2,8 +2,10 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  formatBdPhone,
   formatDate,
   formatIdentifier,
+  formatYear,
   type DocumentRequestKind,
   type DocumentRequestsResponse,
   type DocumentRequestStatus,
@@ -26,6 +28,7 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDocumentError } from '@/lib/documents/api';
 import { displayName, displayUserName } from '@/lib/names';
@@ -68,7 +71,7 @@ function Details({ request }: { request: DocumentRequestView }) {
         ]
       : [
           [t('field.exam'), request.details.exam, false],
-          [t('field.year'), formatIdentifier(String(request.details.year)), true],
+          [t('field.year'), formatYear(request.details.year, locale), false],
           [t('field.roll'), request.details.roll ?? '—', true],
           [t('field.registrationNo'), request.details.registrationNo ?? '—', true],
         ];
@@ -98,12 +101,21 @@ function Details({ request }: { request: DocumentRequestView }) {
 
 // ── The guardian ──
 
+/** The guardian's words for what the API refuses (the office's texts speak of the register). */
+const GUARDIAN_ERRORS = ['TC_EXISTS', 'TESTIMONIAL_EXISTS', 'OPEN_EXISTS', 'NOT_OPEN', 'NOT_FOUND'];
+function useGuardianError() {
+  const t = useTranslations('documents.requests.errors');
+  const explain = useDocumentError();
+  return (e: unknown): string =>
+    e instanceof ApiError && e.code && GUARDIAN_ERRORS.includes(e.code) ? t(e.code) : explain(e);
+}
+
 /** A guardian's page for one child: ask for a TC or a testimonial, and follow the requests. */
 export function ChildDocumentRequests({ childId }: { childId: string }) {
   const t = useTranslations('documents.requests');
   const { client, session } = useAuth();
   const tenantId = session?.tenant?.id;
-  const explain = useDocumentError();
+  const explain = useGuardianError();
   const queryClient = useQueryClient();
   const list = useQuery({
     queryKey: requestKeys.child(tenantId, childId),
@@ -189,7 +201,7 @@ function NewRequest({
 }) {
   const t = useTranslations('documents.requests');
   const { client } = useAuth();
-  const explain = useDocumentError();
+  const explain = useGuardianError();
   const [kind, setKind] = useState<DocumentRequestKind>('TC');
   const [reason, setReason] = useState('');
   const [newInstitute, setNewInstitute] = useState('');
@@ -413,7 +425,7 @@ function OfficeRequest({ request: r }: { request: DocumentRequestView }) {
           where,
           s.roll !== null ? `${t('field.rollNow')} ${formatIdentifier(String(s.roll))}` : null,
           r.requestedBy
-            ? `${t('field.requestedBy')} ${displayUserName(r.requestedBy, locale)}${r.requestedBy.phone ? ` (${r.requestedBy.phone})` : ''}`
+            ? `${t('field.requestedBy')} ${displayUserName(r.requestedBy, locale)}${r.requestedBy.phone ? ` (${formatBdPhone(r.requestedBy.phone)})` : ''}`
             : null,
         ]
           .filter(Boolean)

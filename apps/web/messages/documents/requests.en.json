@@ -61,6 +61,13 @@
       "rejectTitle": "Refuse the request",
       "rejectHint": "The guardian sees the reason.",
       "back": "Cancel"
+    },
+    "errors": {
+      "TC_EXISTS": "The child already has a transfer certificate. Ask the office if you need a copy.",
+      "TESTIMONIAL_EXISTS": "A testimonial for this exam and year has already been issued. Ask the office if you need a copy.",
+      "OPEN_EXISTS": "A request of this kind is already open.",
+      "NOT_OPEN": "The office has already decided on this request. Reload to see it.",
+      "NOT_FOUND": "This child or request was not found."
     }
   }
 }

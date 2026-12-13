@@ -82,7 +82,7 @@ describe('TC and testimonial requests (DR-A)', () => {
     });
   }
 
-  const ask = (studentId: string, body: unknown, token = parent) =>
+  const ask = (studentId: string, body: object, token = parent) =>
     http(h).post(`/me/children/${studentId}/document-requests`).set(bearer(token)).send(body);
   const tcRequest = {
     kind: 'TC',
@@ -94,7 +94,7 @@ describe('TC and testimonial requests (DR-A)', () => {
   };
   const office = (path: string, token = owner) => ({
     get: () => http(h).get(`/documents/requests${path}`).set(bearer(token)),
-    post: (body: unknown = {}) =>
+    post: (body: object = {}) =>
       http(h).post(`/documents/requests${path}`).set(bearer(token)).send(body),
   });
   const mine = async (studentId: string, token = parent) =>
@@ -225,30 +225,53 @@ describe('TC and testimonial requests (DR-A)', () => {
     ).body as DocumentTemplateDetail;
     const [tm] = (await mine(child)).filter((r) => r.kind === 'TESTIMONIAL');
     expect(tm!.status).toBe('REQUESTED');
-    const paper = (
-      await http(h)
+    const testimonial = (board: Record<string, unknown>, requestId?: string) =>
+      http(h)
         .post('/documents/testimonials')
         .set(bearer(owner))
         .send({
           studentId: child,
           templateId: template.id,
           board: {
-            exam: tm!.kind === 'TESTIMONIAL' ? tm!.details.exam : '',
             board: 'ঢাকা',
             roll: '123456',
-            registrationNo: '2024123456',
             session: '2024-2025',
-            year: 2026,
             gpa: '5.00',
+            ...board,
           },
           conduct: 'ভালো',
-        })
-        .expect(201)
+          ...(requestId ? { requestId } : {}),
+        });
+    // Another exam's paper does not answer an SSC 2026 request (review of #123).
+    await testimonial({ exam: 'জেএসসি', year: 2023, registrationNo: '2021000001' }).expect(201);
+    expect((await mine(child)).find((r) => r.id === tm!.id)!.status).toBe('REQUESTED');
+    // Issued from the request (its id): closes exactly it, whatever the office typed as the exam.
+    const paper = (
+      await testimonial(
+        { exam: 'মাধ্যমিক স্কুল সার্টিফিকেট', year: 2026, registrationNo: '2024123456' },
+        tm!.id,
+      ).expect(201)
     ).body as IssuedDocumentPrint;
     const [closed] = (await mine(child)).filter((r) => r.id === tm!.id);
     expect(closed).toMatchObject({ status: 'ISSUED', issued: { serial: paper.serial } });
     // Issued without approval: the issue is the decision.
     expect(closed!.decidedAt).not.toBeNull();
+    // A request no longer open: refused, nothing issued.
+    expect(
+      (
+        await testimonial(
+          { exam: 'এইচএসসি', year: 2028, registrationNo: '2026000001' },
+          tm!.id,
+        ).expect(409)
+      ).body.code,
+    ).toBe('REQUEST_NOT_OPEN');
+    // That exam and year is live now: asking again for it is refused (as the paper names it, or
+    // an alias of it: এসএসসি is SSC).
+    const again = {
+      kind: 'TESTIMONIAL',
+      details: { exam: 'মাধ্যমিক স্কুল সার্টিফিকেট', year: 2026 },
+    };
+    expect((await ask(child, again).expect(409)).body.code).toBe('TESTIMONIAL_EXISTS');
 
     // A TC for a student who has one: refused (TC_EXISTS).
     const tcTemplate = (

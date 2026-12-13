@@ -143,6 +143,11 @@ const testimonialFields = {
 export const testimonialIssueSchema = z.strictObject({
   studentId: z.uuid(),
   ...testimonialFields,
+  /** The guardian's request it answers (DR-A), if issued from the requests list. */
+  requestId: z
+    .uuid()
+    .nullish()
+    .transform((v) => v ?? null),
   /**
    * Why it is issued while the family's request fee is unpaid (DR-5, 10–500 characters); null
    * otherwise. A TC's own dues reason covers its request's fee.
