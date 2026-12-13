@@ -449,6 +449,19 @@ exactly today's.
   longer fits is refused (409 `OUT_OF_DATE`).
 - **Locks:** every override change holds the class level FOR NO KEY UPDATE (as an assignment
   change), then the override FOR UPDATE.
+- **Screens** (`components/exams/override-card.tsx`): on the class tests page (`AssessmentGrid`),
+  **This section's scheme**: the subject's scheme as it is, or the section's numbers with their
+  status, "out of date", the office's reason for a rejection and what differs from the scheme
+  (`schemeChanges`, `lib/assessment/override-diff.ts`), then **Change the numbers** (the office's
+  scheme editor, numbers only: `ComponentFields numbersOnly`; an out-of-date copy starts again
+  from the scheme as it is now; nothing to send until a number differs from the scheme and from
+  what is already waiting or approved) and **Withdraw** (not while a published result used it).
+  Once approved and fitting, the page's parts (times planned, the table's aggregates) follow the
+  section's numbers. A refusal that means someone changed it meanwhile (`STALE`, `EXISTS`,
+  `PARTS_CHANGED`, `OUT_OF_DATE`, `NOT_PROPOSED`, `IN_USE`) reloads what is there now. In setup → assessment, **Teachers' numbers for a section**:
+  this year's, waiting first, each with the class, section, subject, teacher and date, the
+  teacher's note and the numbers that differ, then **Approve** (only while it fits), **Reject**
+  (a reason the teacher sees) or **Withdraw**.
 
 ### How the marks were made (FA3c)
 

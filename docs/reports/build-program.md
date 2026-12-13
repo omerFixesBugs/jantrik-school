@@ -463,6 +463,9 @@ for the owner), then the workload items.
   their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
   the proposed and out-of-date blockers and the locks; the API and its tests
   ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-1 screens:** the teacher's "This section's scheme" card on the class
+  tests page (change the numbers, withdraw) and the office's list in setup → assessment (approve,
+  reject with a reason, withdraw), with what differs from the scheme ([exams.md](../exams.md)).
 - **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
   and class, imported codes kept and moving the counter, a changed code retired for good with a
   reason ([admission.md](../admission.md)).
