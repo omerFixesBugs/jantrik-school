@@ -521,9 +521,10 @@ export class ExamResultsService {
       L.term,
       L.part,
       L.got,
+      L.of,
       L.line,
       L.share,
-      L.total,
+      L.subjectTotal,
     ];
     const body = results.flatMap((r) =>
       (r.subjects as unknown as SnapshotSubject[]).flatMap((x) => {
@@ -539,7 +540,9 @@ export class ExamResultsService {
             code,
             name(term),
             name(p),
-            p.aggregateH === null ? '' : `${formatMarks(p.aggregateH, 'en')}/${p.outOf}`,
+            // Two number cells: "10/20" would open in a spreadsheet as a date (review round 1).
+            p.aggregateH === null ? '' : formatMarks(p.aggregateH, 'en'),
+            p.aggregateH === null ? '' : String(p.outOf),
             formatMarks(p.contributionH, 'en'),
             formatMarks(p.shareH, 'en'),
             formatMarks(x.obtainedH, 'en'),
@@ -602,7 +605,9 @@ export class ExamResultsService {
     return this.buildCards(
       examClassId,
       { examClassId, examClass: { isPublished: true }, ...(sectionId ? { sectionId } : {}) },
-      { asGuardian: false },
+      // Issued marksheets keep today's content: the breakdown stays on the report card (it would
+      // push a large scheme's documents past their size cap; review round 1 of FA3c).
+      { asGuardian: false, withScheme: false },
     );
   }
 
@@ -622,7 +627,7 @@ export class ExamResultsService {
   private async buildCards(
     examClassId: string,
     where: Prisma.ExamResultWhereInput,
-    opts: { asGuardian: boolean },
+    opts: { asGuardian: boolean; withScheme?: boolean },
   ): Promise<ReportCardsBody> {
     const tx = this.db.tx;
     const examClass = await tx.examClass.findUniqueOrThrow({
@@ -722,7 +727,10 @@ export class ExamResultsService {
             gradePoint: x.gradePoint,
             passed: x.passed,
             highestH: stats[x.examSubjectId]?.highestH ?? null,
-            scheme: x.scheme ? schemeOnCard(x.scheme, snapshot?.assessment?.schemes ?? []) : null,
+            scheme:
+              x.scheme && opts.withScheme !== false
+                ? schemeOnCard(x.scheme, snapshot?.assessment?.schemes ?? [])
+                : null,
           };
         }),
         totalH: r.totalH,
@@ -1321,8 +1329,10 @@ const CSV_LABELS = {
     term: 'পর্ব',
     part: 'অংশ',
     got: 'প্রাপ্ত',
+    of: 'পূর্ণমান',
     line: 'যোগ হলো',
-    share: 'যত থেকে',
+    share: 'বরাদ্দ',
+    subjectTotal: 'বিষয়ের মোট',
   },
   en: {
     position: 'Position',
@@ -1343,7 +1353,9 @@ const CSV_LABELS = {
     term: 'Term',
     part: 'Part',
     got: 'Got',
+    of: 'Full marks',
     line: 'Counts',
-    share: 'Out of',
+    share: 'Share',
+    subjectTotal: 'Subject total',
   },
 } as const;

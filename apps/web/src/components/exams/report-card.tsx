@@ -24,7 +24,7 @@ import {
 } from '@jantrik/shared';
 import { PrinterIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArabicName } from '@/components/arabic-name';
 import { DocumentSide, type SideImages } from '@/components/documents/document-side';
 import { StudentPhoto } from '@/components/student-photo';
@@ -679,7 +679,7 @@ function SchemeBreakdowns({ card, as }: { card: ReportCard; as: 'staff' | 'guard
   const body = subjects.map((s) => (
     <table
       key={s.subject.id}
-      className="w-full border-collapse text-xs"
+      className="w-full break-inside-avoid border-collapse text-xs"
       data-testid="scheme-breakdown"
     >
       <caption className="py-1 text-start text-sm font-medium">{name(s.subject)}</caption>
@@ -696,41 +696,42 @@ function SchemeBreakdowns({ card, as }: { card: ReportCard; as: 'staff' | 'guard
           </th>
         </tr>
       </thead>
+      {/* One row group a term: its header row names the rows under it only. */}
+      {s.scheme!.terms.map((term) => (
+        <tbody key={term.key}>
+          {s.scheme!.terms.length > 1 && (
+            <tr className="border-b">
+              <th scope="rowgroup" colSpan={2} className="py-1 pe-2 text-start font-medium">
+                {name(term)}
+              </th>
+              <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
+                {outOf(term.contributionH, term.shareH)}
+              </td>
+            </tr>
+          )}
+          {term.parts.map((p) => (
+            <tr key={p.key} className="border-b">
+              <th scope="row" className="py-1 pe-2 text-start font-normal">
+                {name(p)}
+                {p.counted > 1 && (
+                  <span className="text-muted-foreground ms-1 print:text-black">
+                    ({t('schemeCounted', { count: formatCount(p.counted, locale) })})
+                  </span>
+                )}
+              </th>
+              <td className="font-numeric px-2 py-1 text-end whitespace-nowrap">
+                {p.aggregateH === null
+                  ? '—'
+                  : `${formatMarks(p.aggregateH, locale)}/${formatCount(p.outOf, locale)}`}
+              </td>
+              <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
+                {outOf(p.contributionH, p.shareH)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      ))}
       <tbody>
-        {s.scheme!.terms.map((term) => (
-          <Fragment key={term.key}>
-            {s.scheme!.terms.length > 1 && (
-              <tr className="border-b">
-                <th scope="rowgroup" colSpan={2} className="py-1 pe-2 text-start font-medium">
-                  {name(term)}
-                </th>
-                <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
-                  {outOf(term.contributionH, term.shareH)}
-                </td>
-              </tr>
-            )}
-            {term.parts.map((p) => (
-              <tr key={p.key} className="border-b">
-                <th scope="row" className="py-1 pe-2 text-start font-normal">
-                  {name(p)}
-                  {p.counted > 1 && (
-                    <span className="text-muted-foreground ms-1 print:text-black">
-                      ({t('schemeCounted', { count: formatCount(p.counted, locale) })})
-                    </span>
-                  )}
-                </th>
-                <td className="font-numeric px-2 py-1 text-end whitespace-nowrap">
-                  {p.aggregateH === null
-                    ? '—'
-                    : `${formatMarks(p.aggregateH, locale)}/${formatCount(p.outOf, locale)}`}
-                </td>
-                <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
-                  {outOf(p.contributionH, p.shareH)}
-                </td>
-              </tr>
-            ))}
-          </Fragment>
-        ))}
         <tr className="font-semibold">
           <th scope="row" colSpan={2} className="py-1 pe-2 text-start">
             {t('schemeFinal')}
@@ -744,11 +745,17 @@ function SchemeBreakdowns({ card, as }: { card: ReportCard; as: 'staff' | 'guard
   ));
   return as === 'guardian' ? (
     <details className="rounded-lg border p-3" data-testid="scheme-breakdowns">
-      <summary className="cursor-pointer font-medium">{t('schemeTitle')}</summary>
+      <summary className="min-h-(--control-h) cursor-pointer content-center font-medium">
+        {t('schemeTitle')}
+      </summary>
       <div className="mt-2 flex flex-col gap-2">{body}</div>
     </details>
   ) : (
-    <section className="flex flex-col gap-2 rounded-lg border p-3" data-testid="scheme-breakdowns">
+    // A page of its own in print: the card itself keeps to one A4.
+    <section
+      className="flex flex-col gap-2 rounded-lg border p-3 print:break-before-page"
+      data-testid="scheme-breakdowns"
+    >
       <h3 className="font-medium">{t('schemeTitle')}</h3>
       {body}
     </section>
