@@ -121,6 +121,8 @@ export interface AssessmentGridStudent {
   nameBn: string | null;
   nameEn: string | null;
   roll: number | null;
+  /** Left during the year: kept with their marks; null while still here. */
+  leftOn: IsoDate | null;
 }
 
 /** GET /assessment/grid?sectionId=&subjectId=: one section's subject, as its teacher enters it. */
@@ -142,7 +144,10 @@ export interface AssessmentGridView {
   } | null;
   /** By date, then title. */
   assessments: AssessmentInstanceView[];
-  /** The section's students who take the subject (its group and elective choices), by roll. */
+  /**
+   * The section's students who take the subject (its group and elective choices), by roll; those
+   * who left during the year too (`leftOn`).
+   */
   students: AssessmentGridStudent[];
   /** Entered marks only (a blank cell has no entry or neither score nor absent). */
   marks: AssessmentMarkView[];

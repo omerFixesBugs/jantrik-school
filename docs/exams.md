@@ -336,8 +336,14 @@ exactly today's.
 - **A scheme keeps what its assessments use:** an edit cannot drop or re-kind a part they use
   (409 `KEYS_IN_USE`); a class's or subject's assignment cannot move a subject off the scheme its
   columns were made under (409 `ASSESSMENTS_EXIST`; FA3 adds a recalculation preview); a scheme
-  with columns is never deleted (409 `IN_USE`), only retired. A column made while the assignment
-  was being changed keeps its own scheme and is listed with it.
+  with columns is never deleted (409 `IN_USE`), only retired; a part keeps its `MAKE_UP` rule
+  while make-up marks are stored. Setup counts columns as use of a section or subject.
+- **Lock order** (as exam sheets): a scheme edit or delete takes the scheme FOR UPDATE; a new
+  column takes its class FOR SHARE, then the scheme FOR SHARE, and checks the part in the spec read
+  under them; an assignment change takes the class FOR NO KEY UPDATE; a marks save takes the column
+  FOR UPDATE and the scheme FOR SHARE.
+- **Leavers:** a student who left during the year stays on the grid with their marks (`leftOn`), as
+  attendance keeps leavers for the days before they left.
 
 ## Tests
 

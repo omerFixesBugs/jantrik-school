@@ -36,9 +36,16 @@ const INSTANCE_SELECT = {
 
 type InstanceRow = Prisma.AssessmentGetPayload<{ select: typeof INSTANCE_SELECT }>;
 
+/** Only the view's fields (never the last submission id of a row read for a write). */
 const instanceView = (r: InstanceRow): AssessmentInstanceView => ({
-  ...r,
+  id: r.id,
+  schemeId: r.schemeId,
+  termKey: r.termKey,
+  componentKey: r.componentKey,
+  title: r.title,
   heldOn: dateFromDb(r.heldOn),
+  fullMarks: r.fullMarks,
+  version: r.version,
 });
 
 interface Cell {
@@ -114,10 +121,20 @@ export class AssessmentEntryService {
   async create(input: CreateAssessmentInput): Promise<AssessmentInstanceView> {
     const caller = await this.caller();
     const ctx = await this.load(input.sectionId, input.subjectId, caller);
-    const scheme = await this.schemeFor(ctx);
-    if (!scheme) {
+    const tx = this.db.tx;
+    // Lock order (review round 1): the class (an assignment changing waits), then the scheme (an
+    // edit or delete of it waits); the part is checked in the spec read under those locks.
+    await tx.$queryRaw`SELECT id FROM class_levels WHERE id = ${ctx.section.classLevel.id}::uuid
+      FOR SHARE`;
+    const resolved = await this.schemeFor(ctx);
+    if (!resolved) {
       throw apiError(409, 'NO_SCHEME', 'This subject has no assessment scheme this year');
     }
+    await tx.$queryRaw`SELECT id FROM assessment_schemes WHERE id = ${resolved.id}::uuid FOR SHARE`;
+    const scheme = await tx.assessmentScheme.findFirstOrThrow({
+      where: { id: resolved.id },
+      select: { id: true, spec: true },
+    });
     const content = scheme.spec as unknown as AssessmentSchemeContent;
     const component = content.terms
       .find((t) => t.key === input.termKey)
@@ -132,7 +149,7 @@ export class AssessmentEntryService {
       throw apiError(422, 'NOT_ENTERED', "This part's marks come from an exam or a register");
     }
     await this.inYear(ctx.section.academicYearId, input.heldOn);
-    const row = await this.db.tx.assessment.create({
+    const row = await tx.assessment.create({
       data: {
         tenantId: this.tenantId,
         academicYearId: ctx.section.academicYearId,
@@ -168,7 +185,11 @@ export class AssessmentEntryService {
     return instanceView(row);
   }
 
-  /** Title, date or full marks, at the version named; full marks never below a mark given. */
+  /**
+   * Title, date or full marks, at the version named; full marks never below a mark given. Only a
+   * full marks change raises the version (it decides which marks are valid): a renamed column
+   * does not send open phones into a conflict.
+   */
   async update(id: string, input: UpdateAssessmentInput): Promise<AssessmentInstanceView> {
     const caller = await this.caller();
     const { row, ctx } = await this.lockInstance(id, caller);
@@ -178,7 +199,7 @@ export class AssessmentEntryService {
       });
     }
     const before = instanceView(row);
-    const data: Prisma.AssessmentUpdateInput = {};
+    const data: Prisma.AssessmentUncheckedUpdateInput = {};
     const oldValues: Record<string, string | number> = {};
     const newValues: Record<string, string | number> = {};
     if (input.title !== undefined && input.title !== row.title) {
@@ -218,8 +239,8 @@ export class AssessmentEntryService {
       where: { id },
       data: {
         ...data,
-        version: { increment: 1 },
-        updatedBy: { connect: { id: caller.userId } },
+        ...(data.fullMarks !== undefined ? { version: { increment: 1 } } : {}),
+        updatedById: caller.userId,
       },
       select: INSTANCE_SELECT,
     });
@@ -236,7 +257,7 @@ export class AssessmentEntryService {
   /** Only a column no mark was ever saved in (marks are never deleted). */
   async remove(id: string): Promise<void> {
     const caller = await this.caller();
-    const { row } = await this.lockInstance(id, caller);
+    const { row, ctx } = await this.lockInstance(id, caller);
     const tx = this.db.tx;
     if (await tx.assessmentMark.findFirst({ where: { assessmentId: id }, select: { id: true } })) {
       throw apiError(409, 'HAS_MARKS', 'Marks were saved in this assessment: it stays');
@@ -248,6 +269,8 @@ export class AssessmentEntryService {
       entityId: id,
       action: 'DELETE',
       oldValues: {
+        sectionId: ctx.section.id,
+        subjectId: ctx.subject.id,
         schemeId: before.schemeId,
         termKey: before.termKey,
         componentKey: before.componentKey,
@@ -327,9 +350,7 @@ export class AssessmentEntryService {
       where: { id },
       data: {
         lastSubmissionId: input.submissionId,
-        ...(changes.length > 0
-          ? { version: { increment: 1 }, updatedBy: { connect: { id: caller.userId } } }
-          : {}),
+        ...(changes.length > 0 ? { version: { increment: 1 }, updatedById: caller.userId } : {}),
       },
       select: INSTANCE_SELECT,
     });
@@ -434,6 +455,9 @@ export class AssessmentEntryService {
 
   /** The absent rule of the column's part, in the scheme it was made under. */
   private async absentRule(row: InstanceRow) {
+    // Under the scheme's lock: an edit of the part waits for this save, and the reverse.
+    await this.db.tx.$queryRaw`SELECT id FROM assessment_schemes
+      WHERE id = ${row.schemeId}::uuid FOR SHARE`;
     const scheme = await this.db.tx.assessmentScheme.findFirst({
       where: { id: row.schemeId },
       select: { spec: true },
@@ -442,8 +466,10 @@ export class AssessmentEntryService {
     const component = content?.terms
       .find((t) => t.key === row.termKey)
       ?.components.find((c) => c.key === row.componentKey);
-    // The scheme keeps the keys its assessments use (FA2), so this is never missing.
-    if (!component) throw apiError(409, 'UNKNOWN_PART', 'Not a part of this scheme any more');
+    // The scheme keeps the parts its assessments use, entered by hand (FA2): never otherwise.
+    if (!component || assessmentSource(component.kind) !== 'ENTRY') {
+      throw apiError(409, 'UNKNOWN_PART', 'Not a part entered by hand in this scheme any more');
+    }
     return component.absentRule;
   }
 
@@ -452,18 +478,27 @@ export class AssessmentEntryService {
     ctx: Awaited<ReturnType<AssessmentEntryService['load']>>,
   ): Promise<AssessmentGridStudent[]> {
     const tx = this.db.tx;
+    const year = await tx.academicYear.findFirstOrThrow({
+      where: { id: ctx.section.academicYearId },
+      select: { startDate: true },
+    });
+    // A student who left during the year stays, with their marks (review round 1; as attendance
+    // keeps leavers for the days before they left); the grid shows when they left.
     const rows = await tx.enrolment.findMany({
       where: {
         sectionId: ctx.section.id,
         academicYearId: ctx.section.academicYearId,
-        student: { deletedAt: null, leftOn: null },
+        student: {
+          deletedAt: null,
+          OR: [{ leftOn: null }, { leftOn: { gte: year.startDate } }],
+        },
       },
       orderBy: [{ roll: { sort: 'asc', nulls: 'last' } }, { student: { studentCode: 'asc' } }],
       select: {
         studentId: true,
         roll: true,
         studyGroupId: true,
-        student: { select: { studentCode: true, nameBn: true, nameEn: true } },
+        student: { select: { studentCode: true, nameBn: true, nameEn: true, leftOn: true } },
       },
     });
     const choices = await tx.studentSubjectChoice.findMany({
@@ -493,6 +528,7 @@ export class AssessmentEntryService {
         nameBn: r.student.nameBn,
         nameEn: r.student.nameEn,
         roll: r.roll,
+        leftOn: r.student.leftOn ? dateFromDb(r.student.leftOn) : null,
       }));
   }
 

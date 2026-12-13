@@ -243,6 +243,17 @@ describe('assessment entry (FA2)', () => {
       'VERSION_CONFLICT',
     );
 
+    // Not their subject: neither edited nor deleted.
+    await http(h)
+      .patch(`/assessment/instances/${col.id}`)
+      .set(bearer(s.tokens.otherTeacher))
+      .send({ version: 2, title: 'x' })
+      .expect(403);
+    await http(h)
+      .delete(`/assessment/instances/${col.id}`)
+      .set(bearer(s.tokens.otherTeacher))
+      .expect(403);
+
     const withMarks = await http(h)
       .delete(`/assessment/instances/${col.id}`)
       .set(bearer(s.tokens.teacher))
@@ -305,6 +316,114 @@ describe('assessment entry (FA2)', () => {
       .set(bearer(s.tokens.admin))
       .expect(409);
     expect(del.body.code).toBe('IN_USE');
+    // Its columns alone keep it (the guard above never lets the class let go of it; the row is
+    // removed by hand here).
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.assessmentSchemeAssignment.deleteMany({ where: { schemeId: scheme.id } }),
+    );
+    const alone = await http(h)
+      .delete(`/assessment/schemes/${scheme.id}`)
+      .set(bearer(s.tokens.admin))
+      .expect(409);
+    expect(alone.body.code).toBe('IN_USE');
+  });
+
+  it('a make-up mark only under that rule, within the full marks; the rule stays while make-ups exist', async () => {
+    const content = presetContent(findAssessmentPreset('ct20-exam80')!);
+    content.terms[0]!.components[0]!.absentRule = 'MAKE_UP';
+    const made = (
+      await http(h)
+        .post('/assessment/schemes')
+        .set(bearer(s.tokens.admin))
+        .send({ nameBn: 'মেক-আপ', nameEn: 'Make-up', content })
+        .expect(201)
+    ).body as AssessmentSchemeView;
+    await http(h)
+      .put('/assessment/assignments')
+      .set(bearer(s.tokens.admin))
+      .send({
+        academicYearId: s.yearId,
+        classLevelId: s.class6,
+        subjectId: math,
+        schemeId: made.id,
+      })
+      .expect(200);
+    const col = (await create(s.tokens.admin, ct({ subjectId: math, title: 'গণিত ১' })).expect(201))
+      .body as AssessmentInstanceView;
+    expect(col.schemeId).toBe(made.id);
+    const [a, b, c] = s.students.six;
+    const saved = (
+      await save(s.tokens.admin, col.id, {
+        submissionId: randomUUID(),
+        baseVersion: 0,
+        entries: [
+          { studentId: a!.id, value: '১০' },
+          { studentId: b!.id, value: 'অ', madeUp: '১২.৫' },
+          { studentId: c!.id, value: '' },
+        ],
+      }).expect(200)
+    ).body as SaveAssessmentMarksResult;
+    expect(saved.marks.find((m) => m.studentId === b!.id)).toEqual({
+      assessmentId: col.id,
+      studentId: b!.id,
+      scoreH: null,
+      absent: true,
+      madeUpH: 1250,
+    });
+    // Full marks never below the make-up given.
+    const low = await http(h)
+      .patch(`/assessment/instances/${col.id}`)
+      .set(bearer(s.tokens.admin))
+      .send({ version: 1, fullMarks: 12 })
+      .expect(422);
+    expect(low.body.code).toBe('INVALID_MARKS');
+    // The part keeps its make-up rule while a make-up mark is stored.
+    const excluded = structuredClone(content);
+    excluded.terms[0]!.components[0]!.absentRule = 'EXCLUDED';
+    const rule = await http(h)
+      .patch(`/assessment/schemes/${made.id}`)
+      .set(bearer(s.tokens.admin))
+      .send({ version: made.version, content: excluded })
+      .expect(409);
+    expect(rule.body.code).toBe('KEYS_IN_USE');
+  });
+
+  it('the grid keeps a student who left during the year; a group subject lists its group only', async () => {
+    const leaver = s.students.six[2]!;
+    const setLeft = (left: boolean) =>
+      withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.student.update({
+          where: { id: leaver.id },
+          data: left
+            ? { status: 'TRANSFERRED', leftOn: new Date(`${s.year}-06-01T00:00:00Z`) }
+            : { status: 'ACTIVE', leftOn: null },
+        }),
+      );
+    await setLeft(true);
+    try {
+      const view = (await grid(s.tokens.teacher, s.sections.six, bangla).expect(200))
+        .body as AssessmentGridView;
+      expect(view.students.map((x) => [x.studentId, x.leftOn])).toEqual([
+        [s.students.six[0]!.id, null],
+        [s.students.six[1]!.id, null],
+        [leaver.id, `${s.year}-06-01`],
+      ]);
+    } finally {
+      await setLeft(false);
+    }
+    // Physics is the science group's: only the science student of 9 ক.
+    const phy = (await grid(s.tokens.admin, s.sections.nine, s.subjects.nine['PHY']!).expect(200))
+      .body as AssessmentGridView;
+    expect(phy.students.map((x) => x.studentId)).toEqual([s.students.nine[0]!.id]);
+
+    // Setup counts the columns: a section or subject with them is in use, not offered for delete.
+    const sections = (
+      await http(h)
+        .get(`/setup/sections?academicYearId=${s.yearId}`)
+        .set(bearer(s.tokens.admin))
+        .expect(200)
+    ).body as { id: string; usage: { assessments: number } }[];
+    expect(sections.find((x) => x.id === s.sections.six)!.usage.assessments).toBeGreaterThan(0);
   });
 
   it("another institute's office finds nothing here", async () => {
