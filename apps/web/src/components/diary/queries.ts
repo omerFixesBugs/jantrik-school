@@ -113,26 +113,35 @@ export function useDiaryUnread(enabled: boolean) {
     queryFn: () => client.api<DiaryUnreadCount>('/me/diary/unread-count'),
     enabled,
     retry: false,
+    // As the notices' count: new posts show when the guardian comes back to the tab.
+    refetchOnWindowFocus: true,
   });
 }
 
 /**
- * Marks the child's entries of the window read once their diary has shown (DI-3c): once per
- * page visit, then the unread count is asked again.
+ * Marks the entries a child's diary page has shown read (DI-3c), only while the child has unread
+ * ones: the server marks those of them the child sees, so an older week or a page from the cache
+ * never clears what was not shown. Then the unread count is asked again.
  */
-export function useMarkChildDiaryRead(studentId: string, shown: boolean) {
+export function useMarkChildDiaryRead(studentId: string, shown: readonly string[] | null) {
   const { client, session } = useAuth();
   const queryClient = useQueryClient();
   const tenantId = session?.tenant?.id;
-  const mark = useMutation({
-    mutationFn: () =>
-      client.api<void>(`/me/children/${studentId}/diary/read`, { method: 'POST', json: {} }),
+  const unread = useDiaryUnread(shown !== null).data?.children[studentId] ?? 0;
+  const { mutate, isPending } = useMutation({
+    mutationFn: (entryIds: readonly string[]) =>
+      client.api<void>(`/me/children/${studentId}/diary/read`, {
+        method: 'POST',
+        json: { entryIds },
+      }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: diaryKeys.unread(tenantId) }),
   });
-  const { mutate, status } = mark;
+  const key = shown?.join(',') ?? '';
   useEffect(() => {
-    if (shown && status === 'idle') mutate();
-  }, [shown, status, mutate]);
+    if (shown && shown.length > 0 && unread > 0 && !isPending) mutate(shown);
+    // Once per shown set and unread count: `key` stands for `shown`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, unread]);
 }
 
 /** A guardian whose institute runs DIARY (the API checks too: 404 for another's child). */

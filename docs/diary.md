@@ -70,7 +70,7 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 | `GET /diary/overview?date`                             | OWNER/ADMIN                                       | per section: its subject teachers' subjects and what each got, general note |
 | `GET /me/children/:id/diary?to`                        | GUARDIAN of that child (404 otherwise)            | seven days to `to` (default and at most today), homework due in the 7 next  |
 | `GET /me/children/:id/diary/today`                     | GUARDIAN of that child (404 otherwise)            | today's counts of homework and class notes, for the dashboard line          |
-| `POST /me/children/:id/diary/read`                     | GUARDIAN of that child (404 otherwise)            | marks the window's entries the child sees read for the caller (204)         |
+| `POST /me/children/:id/diary/read`                     | GUARDIAN of that child (404 otherwise)            | `{ entryIds }` shown: those the child sees are marked read (204)            |
 | `GET /me/diary/unread-count`                           | GUARDIAN                                          | unread entries of the last 7 days, by child and in all (cached 2 min)       |
 | `PUT /diary/entries/:id/images/:position`              | the pair's writers, a live entry                  | a photo at 1–3 (multipart `file`), replacing the one there                  |
 | `DELETE /diary/entries/:id/images/:position`           | the pair's writers                                | removes a photo and its file (a withdrawn entry's too)                      |
@@ -186,8 +186,10 @@ month's NOT_DONE marks per subject.
 A guardian's **unread** entries are the live entries of the last 7 days (today included) that
 one of their ACTIVE children sees (`diaryVisibleTo`) and that they have not opened: no row in
 `diary_reads` for them. `GET /me/diary/unread-count` gives them by child and in all (an entry two
-children see counts once). Opening a child's diary page marks the window's entries that child
-sees read (`POST /me/children/:id/diary/read`, idempotent). The count is cached per person for
+children see counts once). A child's diary page, while the child has unread entries, sends the
+ids it has shown (`POST /me/children/:id/diary/read`); those in the window that the child sees
+are marked read for the caller (idempotent), so an older week or a page from the cache never
+clears what was not shown, and each parent has their own reads. The count is cached per person for
 2 minutes under two versions, as the notices' count (P6-I): the institute's diary version
 (`tenant:<id>:diary:ver`, bumped after commit by every post, edit and withdrawal) and the
 person's read version (bumped after their reads commit), so a post or a read shows at once and a

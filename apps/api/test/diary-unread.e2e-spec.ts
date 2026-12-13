@@ -3,7 +3,16 @@ import { withTenant } from '@jantrik/db';
 import { addDays, type DiaryEntryInput, type DiaryUnreadCount } from '@jantrik/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { diarySchool, type DiarySchool } from './support/diary.js';
-import { bearer, createHarness, http, testToday, type Harness } from './support/harness.js';
+import {
+  addMember,
+  bearer,
+  createHarness,
+  http,
+  otpLogin,
+  randomPhone,
+  testToday,
+  type Harness,
+} from './support/harness.js';
 
 /**
  * The guardian's unread diary count (diary item 11, DI-3c, docs/diary.md): entries of the last
@@ -38,8 +47,8 @@ describe('diary: the guardian unread count (DI-3c)', () => {
         })
         .expect(200)
     ).body as { entry: { id: string; version: number } };
-  const read = (child: string, token = s.guardian) =>
-    http(h).post(`/me/children/${child}/diary/read`).set(bearer(token));
+  const read = (child: string, entryIds: string[], token = s.guardian) =>
+    http(h).post(`/me/children/${child}/diary/read`).set(bearer(token)).send({ entryIds });
 
   beforeAll(async () => {
     h = await createHarness();
@@ -85,14 +94,14 @@ describe('diary: the guardian unread count (DI-3c)', () => {
     });
   });
 
-  it('counts what each child sees, shows a post or a withdrawal at once, drops on reading', async () => {
-    await post({ subjectId: s.math });
+  it('counts what each child sees, shows a post or a withdrawal at once, drops on reading what was shown', async () => {
+    const math = await post({ subjectId: s.math });
     await post({ subjectId: s.bio }); // optional, not chosen by `child`: not counted
     const general = await post({ subjectId: null, kind: 'CLASSWORK' });
-    await post({ sectionId: s.sectionB, subjectId: s.eng });
+    const eng = await post({ sectionId: s.sectionB, subjectId: s.eng });
     // An older day inside the window counts; one outside it does not.
-    await withTenant(h.prisma, s.tenantId, (tx) =>
-      tx.diaryEntry.createMany({
+    const [old] = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.diaryEntry.createManyAndReturn({
         data: [-6, -7].map((d) => ({
           tenantId: s.tenantId,
           sectionId: s.sectionA,
@@ -105,6 +114,7 @@ describe('diary: the guardian unread count (DI-3c)', () => {
           updatedById: s.adminUserId,
           lastSubmissionId: randomUUID(),
         })),
+        select: { id: true },
       }),
     );
     expect(await count()).toEqual({
@@ -120,22 +130,55 @@ describe('diary: the guardian unread count (DI-3c)', () => {
       .send({ reason: 'ভুল শাখায় দেওয়া হয়েছিল' })
       .expect(200);
     expect(await count()).toMatchObject({ count: 3, children: { [s.child]: 2 } });
-    // Opening the child's diary marks its entries read; the sibling's stay unread.
-    await read(s.child).expect(204);
+    // Only what the page showed is marked, and only what this child sees: the sibling's entry
+    // sent with it stays unread.
+    await read(s.child, [math.entry.id, eng.entry.id]).expect(204);
+    expect(await count()).toEqual({
+      count: 2,
+      children: { [s.child]: 1, [sibling]: 1, [s.leftChild]: 0 },
+    });
+    await read(s.child, [old!.id]).expect(204);
     expect(await count()).toEqual({
       count: 1,
       children: { [s.child]: 0, [sibling]: 1, [s.leftChild]: 0 },
     });
-    // Twice changes nothing.
-    await read(s.child).expect(204);
+    // Twice changes nothing; a malformed list is refused.
+    await read(s.child, [old!.id]).expect(204);
+    await http(h)
+      .post(`/me/children/${s.child}/diary/read`)
+      .set(bearer(s.guardian))
+      .send({ entryIds: ['nope'] })
+      .expect(400);
     // A new post shows at once.
     await post({ subjectId: s.eng });
     expect(await count()).toMatchObject({ count: 2, children: { [s.child]: 1 } });
+
+    // The child's other parent has their own count: the first parent's reads are not theirs.
+    const phone = randomPhone();
+    const m = await addMember(h, s.tenantId, { phone, roles: ['GUARDIAN'] });
+    await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const g = await tx.guardian.create({
+        data: { tenantId: s.tenantId, nameEn: 'Father', phone, userId: m.userId },
+      });
+      await tx.studentGuardian.create({
+        data: {
+          tenantId: s.tenantId,
+          studentId: s.child,
+          guardianId: g.id,
+          relation: 'FATHER',
+          isPrimary: false,
+        },
+      });
+    });
+    const father = (await otpLogin(h, phone)).accessToken;
+    expect(await count(father)).toEqual({ count: 3, children: { [s.child]: 3 } });
+    await read(s.child, [math.entry.id], father).expect(204);
+    expect(await count(father)).toEqual({ count: 2, children: { [s.child]: 2 } });
+    expect(await count()).toMatchObject({ count: 2, children: { [s.child]: 1 } });
   });
 
-  it("another guardian's child: 404; the module off: 403", async () => {
-    const other = await diarySchool(h);
-    await read(other.child).expect(404);
+  it('a child of another family in the institute: 404; the module off: 403', async () => {
+    await read(s.otherChild, []).expect(404);
     const none = await diarySchool(h, { modules: [] });
     await http(h).get('/me/diary/unread-count').set(bearer(none.guardian)).expect(403);
   });

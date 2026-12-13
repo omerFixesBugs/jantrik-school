@@ -689,13 +689,15 @@ export class DiaryService {
   }
 
   /**
-   * The guardian has seen the child's diary (the child's page): every entry of the window the
-   * child sees is marked read for them (idempotent); their unread count drops after commit.
+   * The guardian's page has shown these entries of the child's diary: those of them in the window
+   * that the child sees and the guardian has not read are marked read (others are ignored, so a
+   * page never marks what it did not show); idempotent; their unread count drops after commit.
    */
-  async markRead(studentId: string): Promise<void> {
+  async markRead(studentId: string, shown: readonly string[]): Promise<void> {
     const { tenantId, userId } = this.context.requirePrincipal();
     const { today } = await this.settings.load();
-    const ids = await this.unreadOf(studentId, today, userId);
+    const wanted = new Set(shown);
+    const ids = (await this.unreadOf(studentId, today, userId)).filter((id) => wanted.has(id));
     if (ids.length === 0) return;
     const { count } = await this.db.tx.diaryRead.createMany({
       data: ids.map((entryId) => ({ tenantId: tenantId!, entryId, userId })),

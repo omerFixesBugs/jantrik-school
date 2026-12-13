@@ -57,6 +57,10 @@ export const diaryWithdrawSchema = z.object({
 });
 export type DiaryWithdrawInput = z.input<typeof diaryWithdrawSchema>;
 
+/** POST /me/children/:id/diary/read (DI-3c): the entries the guardian's page has shown. */
+export const diaryReadSchema = z.object({ entryIds: z.array(z.uuid()).max(500) }).strict();
+export type DiaryReadInput = z.input<typeof diaryReadSchema>;
+
 /** GET /diary/week: seven days from `from` (the six days before today and today when left out). */
 export const diaryWeekQuerySchema = z.object({
   sectionId: z.uuid(),

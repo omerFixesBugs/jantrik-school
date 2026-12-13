@@ -26,6 +26,7 @@ import {
   diaryImageExpectSchema,
   diaryOverviewQuerySchema,
   diaryWeekQuerySchema,
+  diaryReadSchema,
   diaryWithdrawSchema,
   type ChildDiary,
   type ChildDiaryToday,
@@ -60,6 +61,7 @@ import { DiaryService } from './diary.service.js';
 export class DiaryEntryDto extends zodDto(diaryEntrySchema) {}
 export class DiarySettingsDto extends zodDto(diarySettingsSchema) {}
 export class DiaryWithdrawDto extends zodDto(diaryWithdrawSchema) {}
+export class DiaryReadDto extends zodDto(diaryReadSchema) {}
 export class DiaryDayQueryDto extends zodDto(diaryDayQuerySchema) {}
 export class DiaryWeekQueryDto extends zodDto(diaryWeekQuerySchema) {}
 export class DiaryOverviewQueryDto extends zodDto(diaryOverviewQuerySchema) {}
@@ -247,11 +249,11 @@ export class ChildDiaryController {
     return this.diary.childDiary(id, query.to);
   }
 
-  /** The guardian has seen the child's diary: its entries of the window are marked read (DI-3c). */
+  /** The guardian's page has shown these entries: those the child sees are marked read (DI-3c). */
   @Post(':id/diary/read')
   @HttpCode(204)
-  async read(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
-    await this.diary.markRead(id);
+  async read(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DiaryReadDto): Promise<void> {
+    await this.diary.markRead(id, dto.entryIds);
   }
 
   /** The dashboard line's counts for today. */
