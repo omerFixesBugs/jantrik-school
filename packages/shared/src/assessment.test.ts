@@ -222,6 +222,17 @@ describe('schemeSubjectResult', () => {
     expect(r75.obtainedH).toBe(4950);
   });
 
+  it('the terms so far (FA3): the first of 40 + 60 alone is that term at 100', () => {
+    const half = scheme([
+      { key: 'hy', weight: 40, components: [component({ key: 'ct1' }), exam('hy-exam', 80)] },
+    ]);
+    const alone = scheme([
+      { key: 'hy', weight: 100, components: [component({ key: 'ct1' }), exam('hy-exam', 80)] },
+    ]);
+    const scores = { ct1: [at(17)], 'hy-exam': [at(63.5, 100)] };
+    expect(schemeSubjectResult(half, 100, scores)).toEqual(schemeSubjectResult(alone, 100, scores));
+  });
+
   it('half-yearly 40 + annual 60: each line cut once, the terms and the final exact sums', () => {
     const terms = scheme([
       { key: 'hy', weight: 40, components: [component({ key: 'ct1' }), exam('hy-exam', 80)] },

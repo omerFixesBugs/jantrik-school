@@ -396,6 +396,9 @@ export function schemeSubjectResult(
     throw new RangeError('A subject needs whole full marks for a scheme');
   }
   const full = BigInt(subjectFullMarks) * 100n;
+  // The terms' weights out of their sum: 100 for a stored scheme; FA3 counts the terms so far.
+  const weights = BigInt(spec.terms.reduce((n, t) => n + t.weight, 0));
+  if (weights <= 0n) throw new RangeError('A scheme needs terms with weight');
   let blank = 0;
   let unresolved = 0;
   const noneCounted: string[] = [];
@@ -406,8 +409,8 @@ export function schemeSubjectResult(
       blank += aggregate.blank;
       unresolved += aggregate.unresolved;
       if (aggregate.aggregateH === null) noneCounted.push(c.key);
-      // (weight / termTotal) of (term weight / 100) of the full marks, in hundredths.
-      const share = exact(BigInt(c.weight) * BigInt(term.weight) * full, termTotal * 100n);
+      // (weight / termTotal) of (term weight / the terms' weights) of the full marks, in hundredths.
+      const share = exact(BigInt(c.weight) * BigInt(term.weight) * full, termTotal * weights);
       // aggregateH / (outOf × 100) of the share.
       const value =
         aggregate.aggregateH === null
@@ -418,7 +421,7 @@ export function schemeSubjectResult(
     return {
       key: term.key,
       components,
-      shareH: (BigInt(term.weight) * full) / 100n,
+      shareH: (BigInt(term.weight) * full) / weights,
       value: components.reduce((a, c) => plus(a, c.value), ZERO_EXACT),
     };
   });
