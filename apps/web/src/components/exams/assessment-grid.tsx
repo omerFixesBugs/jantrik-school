@@ -265,7 +265,7 @@ function MarksTable({ data }: { data: AssessmentGridView }) {
   return (
     <SectionCard id="assessment-marks" title={t('marksTitle')}>
       <div className="-mx-1 overflow-x-auto px-1">
-        <table className="w-max min-w-full text-sm" data-testid="assessment-marks">
+        <table className="w-max min-w-full text-sm">
           <thead>
             <tr className="text-muted-foreground border-b text-start">
               <th scope="col" className="bg-card sticky start-0 px-2 py-2 text-start font-medium">

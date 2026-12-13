@@ -449,9 +449,24 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
     const lines = csv.text.trim().split(/\r?\n/);
     // A header, then 4 parts for each of the 4 students.
     expect(lines).toHaveLength(1 + 16);
-    expect(lines[0]).toContain('Subject');
+    expect(lines[0]).toContain('Full marks');
+    expect(lines[0]).toContain('Subject total');
+    // A teacher: their own section only (the tabulation's rule).
+    const url = `/exams/${annual.id}/classes/${ec(annual)}/scheme-breakdown/csv`;
+    const teacher = () => bearer(s.tokens.teacher);
+    await http(h).get(url).set(teacher()).expect(403);
+    await http(h).get(url).query({ sectionId: s.sections.sixB }).set(teacher()).expect(403);
+    const own = await http(h)
+      .get(url)
+      .query({ sectionId: s.sections.six, locale: 'en' })
+      .set(teacher())
+      .expect(200);
+    const ownRows = own.text.trim().split(/\r?\n/).length - 1;
+    expect(ownRows).toBeGreaterThan(0);
+    expect(ownRows).toBeLessThan(16);
     expect(
-      lines.some((l) => l.includes('BAN') && l.includes(',10/20,') && l.endsWith(',70.8')),
+      // Got and full marks in two number cells ("10/20" would open as a date).
+      lines.some((l) => l.includes('BAN') && l.includes(',10,20,') && l.endsWith(',70.8')),
     ).toBe(true);
   });
 
@@ -468,10 +483,28 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
           select: { gradingSnapshot: true, subjectStats: true, publishedVersion: true },
         }),
       }));
+    const card = async () =>
+      (
+        await http(h)
+          .get(`/exams/${annual.id}/report-cards`)
+          .query({ studentId: s.students.six[1]!.id })
+          .set(admin())
+          .expect(200)
+      ).body as ReportCards;
+    const breakdown = async () =>
+      (
+        await http(h)
+          .get(`/exams/${annual.id}/classes/${ec(annual)}/scheme-breakdown/csv`)
+          .query({ locale: 'en' })
+          .set(admin())
+          .expect(200)
+      ).text;
     const before = {
       rows: await snapshot(),
       half: (await tabulation(half)).rows,
       annual: (await tabulation(annual)).rows,
+      card: (await card()).cards,
+      csv: await breakdown(),
     };
     // Every input, behind the API's back: column marks and full marks, the scheme, its
     // assignment, the exams' own marks.
@@ -482,9 +515,18 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
       const changed = structuredClone(scheme.content);
       changed.terms[0]!.weight = 50;
       changed.terms[1]!.weight = 50;
+      // The names too: the card and the CSV read the published ones (FA3c).
+      for (const term of changed.terms) {
+        term.nameEn = `Renamed ${term.nameEn}`;
+        for (const c of term.components) c.nameEn = `Renamed ${c.nameEn}`;
+      }
       await tx.assessmentScheme.update({
         where: { id: scheme.id },
-        data: { spec: changed as object, version: { increment: 1 } },
+        data: {
+          nameEn: 'Renamed scheme',
+          spec: changed as object,
+          version: { increment: 1 },
+        },
       });
       await tx.assessmentSchemeAssignment.deleteMany({});
       await tx.examMark.updateMany({ where: { absent: false }, data: { scoreH: 0 } });
@@ -492,5 +534,7 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
     expect(await snapshot()).toEqual(before.rows);
     expect((await tabulation(half)).rows).toEqual(before.half);
     expect((await tabulation(annual)).rows).toEqual(before.annual);
+    expect((await card()).cards).toEqual(before.card);
+    expect(await breakdown()).toBe(before.csv);
   });
 });
