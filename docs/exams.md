@@ -333,6 +333,44 @@ exactly today's.
   part shows no full marks or instances (its subject total counts once). Playwright:
   `e2e/assessment.spec.ts`.
 
+### Entering the small assessments (FA2)
+
+- **Tables:** `assessments` (one column: a section's subject, the scheme in use when it was made,
+  the term's and part's keys, title, date, full marks 1–1000, a version and the last submission
+  id) and `assessment_marks` (hundredths, absent, a make-up mark only for an absence). RLS as every
+  tenant table; marks are never deleted (no DELETE grant; only score, absent and make-up change),
+  and a column is deleted only while it has no mark rows.
+- **Who:** OWNER and ADMIN anywhere; a teacher only for a subject they teach in that section
+  (`section_subject_teachers`, 403 `NOT_ASSIGNED`).
+- **The API** (module EXAMS):
+  - `GET /assessment/grid?sectionId=&subjectId=`: the scheme in use (the subject's own this year,
+    else the class's), the columns, the section's students who take the subject (group and
+    elective choices, as an exam sheet), and the entered marks.
+  - `POST /assessment/instances`: only for a part entered by hand (422 `NOT_ENTERED` for an exam,
+    the lesson evaluation or Hifz), dated within the year (422 `OUTSIDE_YEAR`), with a scheme in
+    use (409 `NO_SCHEME`).
+  - `PATCH /assessment/instances/:id` (title, date, full marks; never below a mark given) and
+    `DELETE` (409 `HAS_MARKS` once a mark was saved).
+  - `PUT /assessment/instances/:id/marks`: the whole column, as an exam sheet: every student once
+    (409 `ROSTER_CHANGED`), typed values (Bangla digits, `a`/`অ` absent, blank), `baseVersion`
+    (409 `VERSION_CONFLICT` with the column as it is) and `submissionId` (a retry is answered with
+    the saved state). A make-up mark only with an absence under the `MAKE_UP` rule
+    (422 `NOT_MAKE_UP`). Audited as `assessment`, each changed mark old → new.
+- **A scheme keeps what its assessments use:** an edit cannot drop or re-kind a part they use
+  (409 `KEYS_IN_USE`); a class's or subject's assignment cannot move a subject off the scheme its
+  columns were made under (409 `ASSESSMENTS_EXIST`; FA3 adds a recalculation preview); a scheme
+  with columns is never deleted (409 `IN_USE`), only retired; a part keeps its `MAKE_UP` rule
+  while make-up marks are stored. Setup counts columns as use of a section or subject.
+- **Lock order** (as exam sheets): a scheme edit takes the scheme FOR NO KEY UPDATE, a delete FOR
+  UPDATE; a new
+  column takes its class FOR SHARE, then the scheme FOR SHARE, and checks the part in the spec read
+  under them; an assignment change takes the class FOR NO KEY UPDATE; a marks save takes the column
+  FOR UPDATE and the scheme FOR SHARE.
+- **Leavers:** a student who left during the year stays on the grid with their marks (`leftOn`), as
+  attendance keeps leavers for the days before they left. A column held after their last day takes
+  no new mark for them (422 `LEFT_BEFORE`; one saved before the leaving was recorded stays and can
+  be cleared), and a column's date never moves past the last day of a student with a mark there.
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,

@@ -3,6 +3,7 @@ import {
   ABSENT_RULES,
   ASSESSMENT_AGGREGATIONS,
   ASSESSMENT_KINDS,
+  ASSESSMENT_LIMITS,
   assessmentSchemeProblems,
 } from './assessment.js';
 import {
@@ -12,6 +13,7 @@ import {
   findAssessmentPreset,
   type AssessmentSchemeContent,
 } from './assessment-api.js';
+import { isoDateSchema } from './dates-schema.js';
 import { isPlainText } from './documents/layout.js';
 
 // Names print on report cards: no control or invisible characters, no broken surrogates.
@@ -111,3 +113,53 @@ export const putAssessmentAssignmentSchema = z.object({
   schemeId: z.uuid().nullable(),
 });
 export type PutAssessmentAssignmentInput = z.input<typeof putAssessmentAssignmentSchema>;
+
+// ── Entering the small assessments (FA2) ──
+
+/** GET /assessment/grid */
+export const assessmentGridQuerySchema = z.object({ sectionId: z.uuid(), subjectId: z.uuid() });
+
+const title = name;
+const instanceFullMarks = z.number().int().min(1).max(ASSESSMENT_LIMITS.fullMarks);
+
+/** POST /assessment/instances: a new column, for a part (entered by hand) of the scheme in use. */
+export const createAssessmentSchema = z.object({
+  sectionId: z.uuid(),
+  subjectId: z.uuid(),
+  termKey: key,
+  componentKey: key,
+  title,
+  heldOn: isoDateSchema,
+  fullMarks: instanceFullMarks,
+});
+export type CreateAssessmentInput = z.input<typeof createAssessmentSchema>;
+
+/** PATCH /assessment/instances/:id: the column's version, as for its marks. */
+export const updateAssessmentSchema = z.object({
+  version: z.number().int().min(0),
+  title: title.optional(),
+  heldOn: isoDateSchema.optional(),
+  fullMarks: instanceFullMarks.optional(),
+});
+export type UpdateAssessmentInput = z.input<typeof updateAssessmentSchema>;
+
+/**
+ * PUT /assessment/instances/:id/marks: the whole column (every student of the grid once), as
+ * typed: marks (Bangla digits allowed), `a`/`অ` for absent, blank for not entered; `madeUp` only
+ * with an absence, under the MAKE_UP rule. Idempotent per submissionId.
+ */
+export const saveAssessmentMarksSchema = z.object({
+  submissionId: z.uuid(),
+  baseVersion: z.number().int().min(0),
+  entries: z
+    .array(
+      z.object({
+        studentId: z.uuid(),
+        value: z.string().max(12),
+        madeUp: z.string().max(12).nullable().optional(),
+      }),
+    )
+    .max(1000)
+    .refine((es) => new Set(es.map((e) => e.studentId)).size === es.length, 'Each student once'),
+});
+export type SaveAssessmentMarksInput = z.input<typeof saveAssessmentMarksSchema>;
