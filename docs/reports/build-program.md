@@ -439,3 +439,6 @@ for the owner), then the workload items.
   subjects with a scheme are graded by the final mark (the terms so far, an earlier term's exam as
   published), with new publish blockers, the breakdown in the snapshot, the counted columns locked
   and a test that published results never change ([exams.md](../exams.md)).
+- **Flexible assessment FA3c, how the marks were made:** the report card (folded for guardians)
+  and a CSV show each scheme subject's terms, parts, lines and shares, from the snapshot only
+  ([exams.md](../exams.md)).

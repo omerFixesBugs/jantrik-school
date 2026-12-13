@@ -8,6 +8,7 @@ import {
   type AssessmentSchemeView,
   type ExamDetail,
   type PublishCheck,
+  type ReportCards,
   type Tabulation,
 } from '@jantrik/shared';
 import { bearer, createHarness, http, testToday, type Harness } from './support/harness.js';
@@ -399,6 +400,53 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
     expect(ban?.scheme?.earlier).toEqual([
       { termKey: 'half-yearly', examClassId: ec(half), publishedVersion: 2 },
     ]);
+  });
+
+  it('the report card and the CSV show how the marks were made (FA3c)', async () => {
+    const six = s.students.six;
+    const cards = (
+      await http(h)
+        .get(`/exams/${annual.id}/report-cards`)
+        .query({ studentId: six[1]!.id })
+        .set(admin())
+        .expect(200)
+    ).body as ReportCards;
+    const subjects = cards.cards[0]!.subjects;
+    expect(subjects.find((x) => x.subject.code === 'ENG')!.scheme).toBeNull();
+    const ban = subjects.find((x) => x.subject.code === 'BAN')!;
+    // Half-yearly: CT 10 of 20 (one counted) gives 4 of 8; its exam 70 of 100 gives 22.40 of 32.
+    expect(ban.scheme).toMatchObject({
+      nameEn: 'Scheme',
+      terms: [
+        {
+          key: 'half-yearly',
+          nameEn: 'Half-yearly',
+          contributionH: 2640,
+          shareH: 4000,
+          parts: [
+            { key: 'ct-1', counted: 1, aggregateH: 1000, outOf: 20, contributionH: 400 },
+            { key: 'half-yearly-exam', aggregateH: 7000, outOf: 100, contributionH: 2240 },
+          ],
+        },
+        { key: 'annual', nameEn: 'Annual', contributionH: 4440, shareH: 6000 },
+      ],
+    });
+    expect(ban.obtainedH).toBe(7080);
+    const tab = await tabulation(annual);
+    expect(tab.schemeBreakdown).toBe(true);
+    expect((await tabulation(half)).schemeBreakdown).toBe(true);
+    const csv = await http(h)
+      .get(`/exams/${annual.id}/classes/${ec(annual)}/scheme-breakdown/csv`)
+      .query({ locale: 'en' })
+      .set(admin())
+      .expect(200);
+    const lines = csv.text.trim().split(/\r?\n/);
+    // A header, then 4 parts for each of the 4 students.
+    expect(lines).toHaveLength(1 + 16);
+    expect(lines[0]).toContain('Subject');
+    expect(
+      lines.some((l) => l.includes('BAN') && l.includes(',10/20,') && l.endsWith(',70.8')),
+    ).toBe(true);
   });
 
   it('published results never change, whatever changes after', async () => {

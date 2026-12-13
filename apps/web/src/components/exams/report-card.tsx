@@ -24,7 +24,7 @@ import {
 } from '@jantrik/shared';
 import { PrinterIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { ArabicName } from '@/components/arabic-name';
 import { DocumentSide, type SideImages } from '@/components/documents/document-side';
 import { StudentPhoto } from '@/components/student-photo';
@@ -514,6 +514,8 @@ function ReportCardPage({
         </tfoot>
       </table>
 
+      <SchemeBreakdowns card={card} as={as} />
+
       <section className="grid gap-3 sm:grid-cols-2 print:grid-cols-2">
         <dl
           className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg border p-3"
@@ -657,5 +659,98 @@ function ReportCardPage({
         body
       )}
     </article>
+  );
+}
+
+/**
+ * FA3c: how each subject's final mark was made by its assessment scheme, from the published
+ * snapshot: each part's aggregate and its line out of its share, then the total. The office's
+ * card shows it; a guardian opens it. An issued marksheet from before has none.
+ */
+function SchemeBreakdowns({ card, as }: { card: ReportCard; as: 'staff' | 'guardian' }) {
+  const t = useTranslations('exams.print');
+  const locale = useLocale() as Locale;
+  const name = (x: { nameBn: string | null; nameEn: string | null }) =>
+    displayName(x.nameBn, x.nameEn, locale);
+  const subjects = card.subjects.filter((s) => s.scheme);
+  if (subjects.length === 0) return null;
+  const outOf = (h: number, share: number) =>
+    `${formatMarks(h, locale)}/${formatMarks(share, locale)}`;
+  const body = subjects.map((s) => (
+    <table
+      key={s.subject.id}
+      className="w-full border-collapse text-xs"
+      data-testid="scheme-breakdown"
+    >
+      <caption className="py-1 text-start text-sm font-medium">{name(s.subject)}</caption>
+      <thead>
+        <tr className="text-muted-foreground border-b print:text-black">
+          <th scope="col" className="py-1 pe-2 text-start font-normal">
+            {t('schemePart')}
+          </th>
+          <th scope="col" className="px-2 py-1 text-end font-normal">
+            {t('schemeAggregate')}
+          </th>
+          <th scope="col" className="py-1 ps-2 text-end font-normal">
+            {t('schemeLine')}
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {s.scheme!.terms.map((term) => (
+          <Fragment key={term.key}>
+            {s.scheme!.terms.length > 1 && (
+              <tr className="border-b">
+                <th scope="rowgroup" colSpan={2} className="py-1 pe-2 text-start font-medium">
+                  {name(term)}
+                </th>
+                <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
+                  {outOf(term.contributionH, term.shareH)}
+                </td>
+              </tr>
+            )}
+            {term.parts.map((p) => (
+              <tr key={p.key} className="border-b">
+                <th scope="row" className="py-1 pe-2 text-start font-normal">
+                  {name(p)}
+                  {p.counted > 1 && (
+                    <span className="text-muted-foreground ms-1 print:text-black">
+                      ({t('schemeCounted', { count: formatCount(p.counted, locale) })})
+                    </span>
+                  )}
+                </th>
+                <td className="font-numeric px-2 py-1 text-end whitespace-nowrap">
+                  {p.aggregateH === null
+                    ? '—'
+                    : `${formatMarks(p.aggregateH, locale)}/${formatCount(p.outOf, locale)}`}
+                </td>
+                <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
+                  {outOf(p.contributionH, p.shareH)}
+                </td>
+              </tr>
+            ))}
+          </Fragment>
+        ))}
+        <tr className="font-semibold">
+          <th scope="row" colSpan={2} className="py-1 pe-2 text-start">
+            {t('schemeFinal')}
+          </th>
+          <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
+            {formatMarks(s.obtainedH, locale)}/{formatCount(s.fullMarks, locale)}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  ));
+  return as === 'guardian' ? (
+    <details className="rounded-lg border p-3" data-testid="scheme-breakdowns">
+      <summary className="cursor-pointer font-medium">{t('schemeTitle')}</summary>
+      <div className="mt-2 flex flex-col gap-2">{body}</div>
+    </details>
+  ) : (
+    <section className="flex flex-col gap-2 rounded-lg border p-3" data-testid="scheme-breakdowns">
+      <h3 className="font-medium">{t('schemeTitle')}</h3>
+      {body}
+    </section>
   );
 }

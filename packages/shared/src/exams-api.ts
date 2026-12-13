@@ -855,6 +855,8 @@ export interface Tabulation {
   source: 'PREVIEW' | 'PUBLISHED';
   publishedVersion: number;
   stale: boolean;
+  /** FA3c: published with subjects graded by a scheme; their breakdown CSV exists. */
+  schemeBreakdown: boolean;
   gpaDecimals: number;
   /** The bands the letters come from (their names for DIVISION); empty in MARKS mode. */
   bands: GradeBandView[];
@@ -885,6 +887,35 @@ export interface ReportCardSubject {
   passed: boolean;
   /** The class's highest marks in this subject. */
   highestH: number | null;
+  /** FA3c: how the final mark was made by an assessment scheme (null: from the exam's parts). */
+  scheme: ReportCardScheme | null;
+}
+
+/** One part of a term on a report card: its aggregate, and its line out of its share. */
+export interface ReportCardSchemePart {
+  key: string;
+  nameBn: string;
+  nameEn: string;
+  /** Marks, made-up marks and absences counted 0; the aggregate is out of `outOf` (hundredths). */
+  counted: number;
+  aggregateH: number | null;
+  outOf: number;
+  /** Its line in the subject's marks, out of its share (hundredths). */
+  contributionH: number;
+  shareH: number;
+}
+
+export interface ReportCardScheme {
+  nameBn: string;
+  nameEn: string;
+  terms: {
+    key: string;
+    nameBn: string;
+    nameEn: string;
+    contributionH: number;
+    shareH: number;
+    parts: ReportCardSchemePart[];
+  }[];
 }
 
 export interface ReportCard {

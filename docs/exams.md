@@ -402,6 +402,19 @@ exactly today's.
   class level FOR NO KEY UPDATE (a new column holds it FOR SHARE, an assignment change FOR NO KEY
   UPDATE) → the class's assessment columns FOR SHARE (a column's save holds it FOR UPDATE).
 
+### How the marks were made (FA3c)
+
+- **The report card** shows, under the subjects table, each subject graded by a scheme: its terms
+  with their share of the final mark, each part with its aggregate (`got/out of`), its line and
+  whether it counted, and the term's contribution. Guardians see it folded (`<details>`), staff
+  open. It reads `ReportCardSubject.scheme`, built from the snapshot alone (names from
+  `grading_snapshot.assessment`, the keys if a name is missing); `null` for a subject graded as
+  before.
+- **The CSV** (`GET /exams/:id/classes/:examClassId/scheme-breakdown/csv?sectionId&locale`, the
+  tabulation's guards): one row a student, subject, term and part (roll, section, id, name,
+  subject, term, part, got, line, share, total). Published classes only (409 `NOT_PUBLISHED`);
+  the print page shows the button when `Tabulation.schemeBreakdown` is true.
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,
