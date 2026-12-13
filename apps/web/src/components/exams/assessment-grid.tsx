@@ -29,6 +29,7 @@ import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useExamMutation, useExamQuery } from '@/lib/exams/api';
 import { ExamDialog, LoadError, useName } from './kit';
+import { SectionSchemeCard } from './override-card';
 
 const gridHref = (sectionId: string, subjectId: string) =>
   `/exams/assessments?section=${sectionId}&subject=${subjectId}`;
@@ -113,6 +114,7 @@ export function AssessmentGrid({ sectionId, subjectId }: { sectionId: string; su
           </p>
         )}
       </header>
+      {data.scheme && <SectionSchemeCard sectionId={sectionId} subjectId={subjectId} />}
       {!data.scheme && (
         <Alert data-testid="assessment-no-scheme">
           <AlertDescription>{t('noScheme')}</AlertDescription>
