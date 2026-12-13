@@ -2133,6 +2133,38 @@ version, last_submission_id, updated_at)`; **no DELETE** (withdrawn, never delet
   classes, the CHECKs, the triggers); `platform-institutes.test.ts` and `platform-billing.test.ts`
   (the switch, no invoice line); `schema-safety.test.ts` lists the table.
 
+### The invigilation roster (workload item 9, docs/exams.md → Invigilation)
+
+One migration, `20261213170000_exam_invigilations`. One new tenant table and the enum
+`invigilation_role` (CHIEF, ASSISTANT); no policy, grant, column or function of an existing table
+changes. Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tenant_id, id)`, indexes
+leading with `tenant_id`.
+
+- **`exam_invigilations`**: `exam_id` (composite key to `exams`, `ON DELETE CASCADE`: an exam
+  deleted while being set up takes its roster), `date`, `start_time` ("HH:MM" CHECK, as
+  `exam_subjects.start_time`), `room_id` (composite key to `exam_rooms`, RESTRICT), `teacher_id`
+  (global `users`, RESTRICT; the service checks an active membership), `role`, `by_hand`,
+  `assigned_by_id` (SET NULL). `UNIQUE (tenant_id, exam_id, date, start_time, teacher_id)`: one
+  room per teacher per sitting; the partial unique `exam_invigilations_one_chief` keeps one chief
+  per room and sitting. A teacher's duties in two exams at the same time are refused by the API
+  under a per-institute advisory lock. Grants: `SELECT, INSERT, DELETE`, and UPDATE on
+  `teacher_id, role, by_hand, assigned_by_id, updated_at` only: a duty's exam, sitting and room
+  never change. Export class `institute`; audit entity `exam_invigilation` is NOT_YET_LISTED
+  (7 years until the two-year list is migrated). Tests: `exam-invigilations-rls.test.ts`.
+
+### The report card comment bank (workload item 10a, docs/exams.md → The comment bank)
+
+One migration, `20261213180000_exam_remark_snippets`. One new tenant table; no policy, grant,
+column or function of an existing table changes. Forced RLS with the wrapped `tenant_isolation`
+policy, `UNIQUE (tenant_id, id)`.
+
+- **`exam_remark_snippets`**: `language` (CHECK `bn` or `en`), `text` (1–200 characters with the
+  routine's hidden-character CHECK), `sort_order` (CHECK ≥ 0), `is_active`;
+  `UNIQUE (tenant_id, language, text)`. Grants: `SELECT, INSERT`, and UPDATE on `text,
+sort_order, is_active, updated_at` only: the language never changes and nothing is deleted
+  (the defaults are added once, when the institute has no row). Export class `institute`; audit
+  entity `exam_remark_snippet` is NOT_YET_LISTED. Tests: `exam-remark-snippets-rls.test.ts`.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

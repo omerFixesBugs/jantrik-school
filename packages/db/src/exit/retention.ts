@@ -177,9 +177,14 @@ export const AUDIT_ENTITIES = {
   // 7 years until the owner decides, SL-14).
   staff_leave_application: 'NOT_YET_LISTED',
   staff_leave_type: 'NOT_YET_LISTED',
+  // Workload item 10a: the report card comment bank (setup, so 2 years once listed).
+  exam_remark_snippet: 'NOT_YET_LISTED',
   // Build program item 10b: the class diary's entries (a notice-like record, so 2 years once
   // listed; HW-32).
   diary_entry: 'NOT_YET_LISTED',
+  // Workload item 9: the exam invigilation roster's duties (generated, set by hand, removed;
+  // 2 years once listed).
+  exam_invigilation: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

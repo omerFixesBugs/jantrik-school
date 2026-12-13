@@ -480,6 +480,58 @@ exactly today's.
   classes only (409 `NOT_PUBLISHED`); the print page shows the button when
   `Tabulation.schemeBreakdown` is true.
 
+## Invigilation (workload item 9, [plan](plans/workload-items.md))
+
+The roster says who sits in each exam room at each **sitting**: a date and start time of the
+exam's papers. A sitting's rooms are those where candidates of the classes sitting a paper then
+are seated (the seat plan), so the papers' times and the seats come first. The page is
+`/exams/:id/invigilation` (OWNER/ADMIN), linked from the exam's seats card.
+
+- **Generate (IV-1, IV-2):** each room gets 2 invigilators if it has more than 40 seats, else 1;
+  the office can change any room's number (0–4) before generating. The first in a room is the
+  chief, the rest assistants. Only staff with a TEACHER membership are drawn; owners and admins
+  can be given a duty by hand. A teacher on approved leave that day, or already on duty at that
+  sitting (in this exam or another), is left out. Among the rest, a teacher who teaches one of
+  the papers sat in the room to that class (subject teachers) is taken only when nobody else is
+  free; then the fewest duties so far, then the longest since their last one, so the duties even
+  out. A room is left short when nobody is free.
+- **Generate again (IV-3):** the screen asks first; duties set or changed by hand stay and count
+  towards their room, all the others are replaced.
+- **Editing:** add a teacher to a room, give a duty to someone else, make an assistant the chief,
+  or remove a duty. Picking a teacher who is on duty in another room of this exam at that sitting
+  swaps the two; one on duty in another exam then is refused.
+  Every edit is checked like generation (`TEACHER_AWAY`, `TEACHER_BUSY`, `CHIEF_TAKEN`,
+  `ROOM_FULL`, `NOT_A_SITTING`, `ROOM_NOT_IN_SITTING`, `NOT_STAFF`) and marks the duty as set by
+  hand. Only an open exam's roster changes (409 `NOT_OPEN`).
+- **Flags:** a duty whose teacher got approved leave afterwards shows "on leave"; one where the
+  room sits the teacher's own subject shows "own subject" (set by hand, or nobody else was free).
+  A hand-set duty whose sitting or room is gone (a paper moved, seats redone) is listed apart
+  for removal and never printed.
+- **Printing:** the roster on A4 portrait, one page per date; or one slip per teacher with their
+  dates, times, rooms and roles.
+- **My day:** `GET /exams/invigilation/mine` gives the caller's duties in open exams for the next
+  14 days (only those still in a sitting and room) with the others in the room; the dashboard shows them in an "Exam duty" card.
+- Writes take an advisory lock per institute and then the exam's row, so two writes never put
+  one teacher in two rooms at once. Every write is audited (`exam_invigilation`).
+
+## The comment bank (workload item 10a, [plan](plans/workload-items.md))
+
+Comments a class teacher adds to a report card remark with one tap (`exam_candidates.remarks`
+stays the place the remark lives; the bank only helps type it).
+
+- **The bank** is the institute's (CB-2: no personal comments), one list per language (bn, en).
+  It starts with ten comments per language, added the first time anyone opens it (the remarks
+  page or the setup tab); from then on they are data. A read-only institute's bank stays empty.
+- **Who:** OWNER/ADMIN add, edit, turn off and reorder comments on Exams → Setup → Comments
+  (CB-1); TEACHER, OWNER and ADMIN read them (`GET /exams/remark-snippets`). A comment is never
+  deleted, only turned off, so the defaults come only once. Up to 100 per language, 1–200 plain
+  characters, no duplicate within a language (409 `DUPLICATE`); a reorder lists every comment of
+  the language once (422 `ORDER_MISMATCH`).
+- **Using it:** on the remarks page the comments that are on show under the remark being written,
+  the UI language's first. A tap adds one after the text there (with a space), and the remark
+  stays editable; one that would pass 300 characters is not added. The field keeps focus.
+- Every write is audited (`exam_remark_snippet`) and takes the institute's bank lock.
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,
