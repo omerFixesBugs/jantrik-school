@@ -49,9 +49,12 @@ describe('schemeChanges (FA3b-1)', () => {
 
   it('skips what the base no longer has (an out-of-date copy)', () => {
     const copy = clone(base);
+    // A change in each term; the first term's key is one the base no longer has.
+    copy.terms[0]!.weight += 5;
+    copy.terms[1]!.weight -= 5;
     copy.terms[0]!.key = 'gone';
-    expect(schemeChanges(base, copy).every((c) => c.term.nameBn === base.terms[1]!.nameBn)).toBe(
-      true,
-    );
+    const changes = schemeChanges(base, copy);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ field: 'termWeight', term: { key: base.terms[1]!.key } });
   });
 });

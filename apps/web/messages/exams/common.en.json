@@ -84,8 +84,8 @@
       "retired": "This scheme is retired, so no new class can use it.",
       "exists": "This section already has its own numbers for this subject.",
       "notProposed": "Only numbers waiting for approval can be approved or rejected.",
-      "outOfDate": "The subject's scheme changed since; the teacher sends the numbers again.",
-      "partsChanged": "Only the numbers can change: keep the scheme's terms and parts."
+      "outOfDate": "The subject's scheme changed meanwhile; the teacher sends the numbers again.",
+      "partsChanged": "The scheme changed meanwhile: close this and open it again."
     }
   },
   "list": {

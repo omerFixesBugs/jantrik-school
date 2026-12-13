@@ -5,6 +5,7 @@ import {
   assessmentSpecOf,
   formatCount,
   formatDate,
+  isPlainText,
   type AssessmentOverrideStatus,
   type AssessmentOverrideView,
   type AssessmentOverridesResponse,
@@ -12,7 +13,15 @@ import {
   type AssessmentSectionSchemeView,
   type SetupAcademicYear,
 } from '@jantrik/shared';
-import { CheckIcon, ListChecksIcon, PencilIcon, Undo2Icon, XIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  Clock3Icon,
+  ListChecksIcon,
+  PencilIcon,
+  TriangleAlertIcon,
+  Undo2Icon,
+  XIcon,
+} from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { EmptyState } from '@/components/fees/setup/kit';
@@ -23,7 +32,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { schemeChanges, type SchemeChange } from '@/lib/assessment/override-diff';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useExamMutation, useExamQuery } from '@/lib/exams/api';
+import { ApiError } from '@/lib/api/errors';
+import { useExamMutation, useExamQuery, useInvalidateExams } from '@/lib/exams/api';
 import { useMeContext } from '@/lib/hooks';
 import { displayUserName } from '@/lib/names';
 import { ExamDialog, LoadError, useName } from './kit';
@@ -47,14 +57,45 @@ const STATUS_TONE: Record<AssessmentOverrideStatus, PillTone> = {
   APPROVED: 'success',
   REJECTED: 'destructive',
 };
+const STATUS_ICON = { PROPOSED: Clock3Icon, APPROVED: CheckIcon, REJECTED: XIcon };
+
+/** Refusals that mean someone else changed it meanwhile: show what is there now. */
+const MOVED = new Set([
+  'STALE',
+  'EXISTS',
+  'PARTS_CHANGED',
+  'OUT_OF_DATE',
+  'NOT_PROPOSED',
+  'IN_USE',
+]);
+function useOnMoved(then?: () => void) {
+  const invalidate = useInvalidateExams();
+  return (e: unknown) => {
+    if (e instanceof ApiError && e.code && MOVED.has(e.code)) {
+      invalidate();
+      then?.();
+    }
+  };
+}
 
 /** The status, and "out of date" when the subject's scheme moved on since. */
 function OverridePills({ override: o }: { override: AssessmentOverrideView }) {
   const t = useTranslations('exams.setup.assessment.override');
   return (
     <span className="flex flex-wrap gap-1.5">
-      <Pill tone={STATUS_TONE[o.status]}>{t(`status.${o.status}`)}</Pill>
-      {!o.fits && <Pill tone="warning">{t('outOfDate')}</Pill>}
+      <Pill tone={STATUS_TONE[o.status]}>
+        {(() => {
+          const Icon = STATUS_ICON[o.status];
+          return <Icon aria-hidden className="size-3.5" />;
+        })()}
+        {t(`status.${o.status}`)}
+      </Pill>
+      {!o.fits && (
+        <Pill tone="warning">
+          <TriangleAlertIcon aria-hidden className="size-3.5" />
+          {t('outOfDate')}
+        </Pill>
+      )}
     </span>
   );
 }
@@ -77,7 +118,9 @@ function ChangeList({
   if (changes.length === 0) {
     return <p className="text-muted-foreground text-sm">{t('noChanges')}</p>;
   }
-  const n = (v: number | null) => (v === null ? '—' : formatCount(v, locale));
+  // A number being typed may be blank for a moment: never "NaN".
+  const n = (v: number | null) =>
+    v === null || !Number.isFinite(v) ? '—' : formatCount(v, locale);
   const line = (c: SchemeChange) => {
     if (c.field === 'termWeight') {
       return t('field.termWeight', { term: name(c.term), from: n(c.from), to: n(c.to) });
@@ -119,10 +162,11 @@ export function SectionSchemeCard({
   const path = `/assessment/overrides/section?sectionId=${sectionId}&subjectId=${subjectId}`;
   const { data, isLoading, error, refetch } = useExamQuery<AssessmentSectionSchemeView>(path);
   const [dialog, setDialog] = useState<'edit' | 'withdraw' | null>(null);
+  const moved = useOnMoved(() => setDialog(null));
   const withdraw = useExamMutation(
     (o: AssessmentOverrideView) =>
       client.api(`/assessment/overrides/${o.id}?version=${o.version}`, { method: 'DELETE' }),
-    { success: t('withdrawn'), onSuccess: () => setDialog(null) },
+    { success: t('withdrawn'), onSuccess: () => setDialog(null), onError: moved },
   );
   if (isLoading) return <Skeleton className="rounded-card h-28" />;
   if (error || !data) return <LoadError error={error} onRetry={() => void refetch()} />;
@@ -141,7 +185,7 @@ export function SectionSchemeCard({
         </Button>
       }
     >
-      <div className="flex flex-col gap-3" data-testid="section-scheme">
+      <div className="flex flex-col gap-3" data-testid="section-scheme-body">
         {!o ? (
           <p className="text-sm">{t('asIs', { scheme: name(data.scheme) })}</p>
         ) : (
@@ -152,7 +196,7 @@ export function SectionSchemeCard({
               <p className="text-sm">{t('rejectedWhy', { note: o.decisionNote })}</p>
             )}
             {o.note && (
-              <p className="text-muted-foreground text-sm">{t('yourNote', { note: o.note })}</p>
+              <p className="text-muted-foreground text-sm">{t('noteLine', { note: o.note })}</p>
             )}
             <ChangeList base={o.base.content} copy={o.content} baseName={name(o.base)} />
             {o.inUse ? (
@@ -220,10 +264,25 @@ function OverrideEditor({
   const [note, setNote] = useState(o?.note ?? '');
   const content = toContent(terms);
   const problems = assessmentSchemeProblems(assessmentSpecOf(content));
-  const unchanged = schemeChanges(scheme.content, content).length === 0;
+  const noteNow = note.trim() === '' ? null : note.trim();
+  const notePlain = isPlainText(note.trim(), true);
+  // Nothing to send: the subject's numbers, or what is already waiting or approved.
+  const unchanged =
+    schemeChanges(scheme.content, content).length === 0 ||
+    (!!o &&
+      o.fits &&
+      o.status !== 'REJECTED' &&
+      schemeChanges(o.content, content).length === 0 &&
+      noteNow === o.note);
+  const termTotal =
+    terms.length > 1 && content.terms.every((term) => Number.isInteger(term.weight))
+      ? content.terms.reduce((sum, term) => sum + term.weight, 0)
+      : null;
+  // Someone changed it meanwhile: close, so it opens again from what is there now.
+  const moved = useOnMoved(onClose);
   const save = useExamMutation(
     () => {
-      const body = { content, note: note.trim() === '' ? null : note.trim() };
+      const body = { content, note: noteNow };
       return o
         ? client.api(`/assessment/overrides/${o.id}`, {
             method: 'PATCH',
@@ -234,7 +293,7 @@ function OverrideEditor({
             json: { sectionId, subjectId, ...body },
           });
     },
-    { success: t('proposed'), onSuccess: onClose },
+    { success: t('proposed'), onSuccess: onClose, onError: moved },
   );
   const setTerm = (i: number, patch: Partial<TermForm>) =>
     setTerms((all) => all.map((term, j) => (j === i ? { ...term, ...patch } : term)));
@@ -247,7 +306,7 @@ function OverrideEditor({
       title={o ? t('editTitle', { section, subject: name(o.subject) }) : t('change')}
       description={t('editHint')}
       submitLabel={t('propose')}
-      pending={save.isPending || problems.length > 0 || unchanged}
+      pending={save.isPending || problems.length > 0 || unchanged || !notePlain}
       onSubmit={() => save.mutate(undefined)}
       testId="override-editor"
       submitTestId="override-editor-save"
@@ -278,6 +337,11 @@ function OverrideEditor({
           ))}
         </fieldset>
       ))}
+      {termTotal !== null && (
+        <p className="text-muted-foreground text-sm">
+          {ta('termTotal', { total: formatCount(termTotal, locale) })}
+        </p>
+      )}
       <ChangeList base={scheme.content} copy={content} baseName={name(scheme)} />
       <TextField
         id="override-note"
@@ -285,6 +349,7 @@ function OverrideEditor({
         value={note}
         maxLength={NOTE_MAX}
         onChange={setNote}
+        error={notePlain ? null : t('notePlain')}
       />
       <ProblemList problems={problems} missingName={false} content={content} />
     </ExamDialog>
@@ -307,6 +372,7 @@ export function OverridesCard() {
     yearId ? `/assessment/overrides?academicYearId=${yearId}` : null,
   );
   const error = years.error ?? list.error;
+  const noYear = !!years.data && !yearId;
   return (
     <SectionCard id="assessment-overrides" title={t('reviewTitle')} hint={t('reviewHint')}>
       {error ? (
@@ -314,12 +380,14 @@ export function OverridesCard() {
           error={error}
           onRetry={() => void (years.error ? years.refetch() : list.refetch())}
         />
+      ) : noYear ? (
+        <EmptyState icon={ListChecksIcon} title={t('noYear')} />
       ) : !list.data ? (
         <Skeleton className="rounded-card h-24" />
       ) : list.data.overrides.length === 0 ? (
         <EmptyState icon={ListChecksIcon} title={t('reviewEmpty')} />
       ) : (
-        <ul className="flex flex-col gap-3" data-testid="assessment-overrides">
+        <ul className="flex flex-col gap-3" data-testid="assessment-overrides-list">
           {list.data.overrides.map((o) => (
             <OverrideRow key={o.id} override={o} />
           ))}
@@ -336,6 +404,7 @@ function OverrideRow({ override: o }: { override: AssessmentOverrideView }) {
   const { client } = useAuth();
   const [dialog, setDialog] = useState<'reject' | 'withdraw' | null>(null);
   const [why, setWhy] = useState('');
+  const moved = useOnMoved(() => setDialog(null));
   const decide = useExamMutation(
     (input: { approve: boolean; note: string | null }) =>
       client.api<AssessmentOverrideView>(`/assessment/overrides/${o.id}/decision`, {
@@ -345,11 +414,12 @@ function OverrideRow({ override: o }: { override: AssessmentOverrideView }) {
     {
       success: (out) => (out.status === 'APPROVED' ? t('approved') : t('rejected')),
       onSuccess: () => setDialog(null),
+      onError: moved,
     },
   );
   const withdraw = useExamMutation(
     () => client.api(`/assessment/overrides/${o.id}?version=${o.version}`, { method: 'DELETE' }),
-    { success: t('withdrawn'), onSuccess: () => setDialog(null) },
+    { success: t('withdrawn'), onSuccess: () => setDialog(null), onError: moved },
   );
   const section = `${name(o.classLevel)} ${o.section.name}`;
   const title = `${section} · ${name(o.subject)}`;
@@ -377,13 +447,19 @@ function OverrideRow({ override: o }: { override: AssessmentOverrideView }) {
             size="sm"
             disabled={decide.isPending}
             onClick={() => decide.mutate({ approve: true, note: null })}
+            aria-label={t('approveRow', { name: title })}
           >
             <CheckIcon aria-hidden />
             {t('approve')}
           </Button>
         )}
         {o.status === 'PROPOSED' && (
-          <Button size="sm" variant="outline" onClick={() => setDialog('reject')}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setDialog('reject')}
+            aria-label={t('rejectRow', { name: title })}
+          >
             <XIcon aria-hidden />
             {t('reject')}
           </Button>
@@ -391,7 +467,12 @@ function OverrideRow({ override: o }: { override: AssessmentOverrideView }) {
         {o.inUse ? (
           <span className="text-muted-foreground self-center text-sm">{t('inUse')}</span>
         ) : (
-          <Button size="sm" variant="ghost" onClick={() => setDialog('withdraw')}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setDialog('withdraw')}
+            aria-label={t('withdrawRow', { name: title })}
+          >
             <Undo2Icon aria-hidden />
             {t('withdraw')}
           </Button>
@@ -402,7 +483,7 @@ function OverrideRow({ override: o }: { override: AssessmentOverrideView }) {
           onClose={() => setDialog(null)}
           title={t('rejectTitle', { section, subject: name(o.subject) })}
           submitLabel={t('reject')}
-          pending={decide.isPending || why.trim() === ''}
+          pending={decide.isPending || why.trim() === '' || !isPlainText(why.trim(), true)}
           onSubmit={() => decide.mutate({ approve: false, note: why.trim() })}
           destructive
         >
@@ -412,6 +493,7 @@ function OverrideRow({ override: o }: { override: AssessmentOverrideView }) {
             value={why}
             maxLength={NOTE_MAX}
             onChange={setWhy}
+            error={isPlainText(why.trim(), true) ? null : t('notePlain')}
             required
           />
         </ExamDialog>
