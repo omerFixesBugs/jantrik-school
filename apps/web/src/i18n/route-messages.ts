@@ -53,6 +53,8 @@ export const ROUTE_MESSAGES = {
     'devices.devices.feed',
     'devices.devices.state',
     'exams.common',
+    // A teacher's exam duty card (workload item 9).
+    'exams.duty',
     'exams.guardian',
     'fees.guardian.dues.status',
     'fees.guardian.submissions.status',
@@ -132,8 +134,10 @@ export const ROUTE_MESSAGES = {
   ],
   examSheet: ['exams.marks', 'exams.sheetAdmin'],
   /** Class tests and other small assessments (FA2): their screens and marks entry's words. */
-  examAssessments: ['exams.assessments', 'exams.marks'],
+  examAssessments: ['exams.assessments', 'exams.marks', 'exams.setup.assessment'],
   examRemarks: ['exams.remarks'],
+  /** The invigilation roster and its prints (workload item 9). */
+  examInvigilation: ['exams.invigilation'],
   examPrint: ['exams.print', 'fees.common.period', 'fees.common.status', 'fees.reports'],
   /** Issuing a class's marksheets (sprint 1 P9b): its words, the print's, the documents' errors. */
   examMarksheets: [

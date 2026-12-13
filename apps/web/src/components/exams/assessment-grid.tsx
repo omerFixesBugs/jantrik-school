@@ -11,6 +11,7 @@ import {
   toBanglaDigits,
   todayIn,
   type AssessmentGridView,
+  type AssessmentSectionSchemeView,
   type AssessmentInstanceView,
   type AssessmentMineItem,
   type IsoDate,
@@ -29,6 +30,7 @@ import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useExamMutation, useExamQuery } from '@/lib/exams/api';
 import { ExamDialog, LoadError, useName } from './kit';
+import { SectionSchemeCard } from './override-card';
 
 const gridHref = (sectionId: string, subjectId: string) =>
   `/exams/assessments?section=${sectionId}&subject=${subjectId}`;
@@ -92,12 +94,28 @@ export function AssessmentGrid({ sectionId, subjectId }: { sectionId: string; su
   const locale = useLocale() as Locale;
   const name = useName();
   const path = `/assessment/grid?sectionId=${sectionId}&subjectId=${subjectId}`;
-  const { data, isLoading, error, refetch } = useExamQuery<AssessmentGridView>(path);
+  const { data: loaded, isLoading, error, refetch } = useExamQuery<AssessmentGridView>(path);
+  // The section's own numbers (FA3b-1), the same query as its card's.
+  const own = useExamQuery<AssessmentSectionSchemeView>(
+    loaded?.scheme
+      ? `/assessment/overrides/section?sectionId=${sectionId}&subjectId=${subjectId}`
+      : null,
+  ).data?.override;
   const [dialog, setDialog] = useState<
     { termKey: string; part: Part } | { column: AssessmentInstanceView } | null
   >(null);
   if (isLoading) return <Skeleton className="h-64 rounded-card" />;
-  if (error || !data) return <LoadError error={error} onRetry={() => void refetch()} />;
+  if (error || !loaded) return <LoadError error={error} onRetry={() => void refetch()} />;
+  // Approved and fitting, they grade the section: the parts' counts and aggregates follow them.
+  // The same terms and parts, so the columns (under the subject's scheme) group as before.
+  const data: AssessmentGridView =
+    own &&
+    own.status === 'APPROVED' &&
+    own.fits &&
+    loaded.scheme &&
+    own.base.id === loaded.scheme.id
+      ? { ...loaded, scheme: { ...loaded.scheme, content: own.content } }
+      : loaded;
   const entered = (id: string) => data.marks.filter((m) => m.assessmentId === id).length;
   const columnHref = (id: string) => `${gridHref(sectionId, subjectId)}&column=${id}`;
   const terms = data.scheme?.content.terms ?? [];
@@ -113,6 +131,7 @@ export function AssessmentGrid({ sectionId, subjectId }: { sectionId: string; su
           </p>
         )}
       </header>
+      {data.scheme && <SectionSchemeCard sectionId={sectionId} subjectId={subjectId} />}
       {!data.scheme && (
         <Alert data-testid="assessment-no-scheme">
           <AlertDescription>{t('noScheme')}</AlertDescription>

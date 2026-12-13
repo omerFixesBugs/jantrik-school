@@ -463,6 +463,9 @@ for the owner), then the workload items.
   their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
   the proposed and out-of-date blockers and the locks; the API and its tests
   ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-1 screens:** the teacher's "This section's scheme" card on the class
+  tests page (change the numbers, withdraw) and the office's list in setup → assessment (approve,
+  reject with a reason, withdraw), with what differs from the scheme ([exams.md](../exams.md)).
 - **Flexible assessment FA3b-2, the recalculation preview (API):** an exam class's results as
   they are and as if an override were approved or a scheme had new numbers, the students whose
   mark, grade or pass changes; nothing written ([exams.md](../exams.md)).
@@ -476,3 +479,7 @@ for the owner), then the workload items.
 - **Workload item 10a, the report card comment bank:** ten comments per language at first use,
   edited by the office in exam setup, one tap on the remarks page adds one to the remark
   ([exams.md](../exams.md)).
+- **Workload item 9, the invigilation roster:** sittings from the papers' times and the seat plan,
+  generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
+  hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
+  "Exam duty" card ([exams.md](../exams.md)).
