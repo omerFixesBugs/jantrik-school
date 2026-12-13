@@ -75,6 +75,24 @@ use it; a notice the caller may not see is 404, as is another institute's.
 Pages: `/notices` (board), `/notices/[id]`, `/notices/manage` (list with publish and withdraw),
 `/notices/manage/new`, `/notices/manage/[id]` (edit).
 
+## Templates (workload item 5, 13 Dec 2026)
+
+A new notice and a new SMS broadcast (not one made from a notice) start with **ready texts**: a
+holiday (a day or several, an optional occasion), an exam's start (its name and first day), the
+month's fees (the month and the last day to pay) and a guardians' meeting (day, time, an optional
+topic). Pick one, fill its blanks, pick the text's language, and **Use this text** puts it in the
+form: a notice gets the title and the text, an SMS the institute's name, a colon and the text. It
+stays editable, and an SMS then goes through the usual preview, cost, cap and quiet hours below:
+nothing is sent by the template itself.
+
+- **Built in, not stored:** the texts live in `packages/shared/src/broadcast-templates.ts`
+  (`fillTemplate`), with dates in words and the language's digits. No table, no API.
+- **The language** is a choice, not the screen's: an SMS in English holds 160 characters, in
+  Bangla 70, so the English text is usually one SMS cheaper (the hint says so; the counter and
+  the preview show the real count and cost).
+- **The fees text** is the same for everyone; each guardian's own dues go by the fee reminders
+  ([fees.md](fees.md)).
+
 ## SMS broadcasts (P6b)
 
 An SMS to guardians or staff, written by OWNER/ADMIN at `/broadcasts` (S20). In development and
