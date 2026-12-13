@@ -57,6 +57,7 @@ import {
   useCopyPhotos,
   usePhotoSender,
 } from './photos';
+import { CheckLink } from './check-marks';
 import { useDiaryDay } from './queries';
 import {
   DiaryLoadError,
@@ -350,6 +351,7 @@ function ReadOnlyEntry({ entry, heading }: { entry: DiaryEntryView; heading: str
       <EntryText body={entry.body} className={cn(out && 'text-muted-foreground line-through')} />
       {entry.dueOn && !out && <p className="text-sm font-medium">{dueText(entry.dueOn)}</p>}
       <DiaryPhotos images={entry.images} pathOf={staffPhotoPath(entry.id)} />
+      <CheckLink entry={entry} />
       <p className="text-muted-foreground text-xs">
         {byline(
           displayUserName(entry.author, locale),
@@ -629,6 +631,7 @@ function Composer({
           {tPhotos('afterPost', { max: formatCount(DIARY_MAX_IMAGES, locale) })}
         </p>
       )}
+      {e.saved && <CheckLink entry={e.saved} />}
       {siblings.length > 0 && (
         <fieldset className="flex flex-col gap-1" data-testid="diary-also">
           <legend className="text-muted-foreground mb-1 text-sm">

@@ -146,6 +146,7 @@ export const ROUTE_MESSAGES = {
   ],
 
   children: [
+    'diary.check',
     'diary.common',
     'diary.guardian',
     'diary.photos',
@@ -171,8 +172,9 @@ export const ROUTE_MESSAGES = {
   /** The Hifz tracker (madrasa pack 1b): the ustad's day, a student's paras, the overview. */
   hifz: ['hifz', 'setup'],
 
-  /** The class diary (build program item 10b): the list, the day, the week and its print, the overview. */
+  /** The class diary (build program item 10b): the list, the day, the week and its print, the overview, checking homework. */
   diary: [
+    'diary.check',
     'diary.common',
     'diary.day',
     'diary.list',

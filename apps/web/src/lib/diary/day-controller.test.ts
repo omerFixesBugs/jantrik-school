@@ -56,6 +56,7 @@ const view = (
   editedAt: version > 1 ? '2026-12-08T05:00:00.000Z' : null,
   withdrawn: null,
   images: [],
+  checks: null,
   version,
   submissionId: input.submissionId,
   updatedAt: '2026-12-08T05:00:00.000Z',

@@ -474,3 +474,8 @@ for the owner), then the workload items.
   removed by its writers under the text's rules, copied on the server to the "also post to"
   sections' entries, half the file total at most, shown to the guardian of a child who sees the
   entry ([diary.md](../diary.md) → Photos). The retention job is DI-1b.
+- **Diary item 11, DI-2, checking homework:** a check sheet per homework (the students who see it
+  that day, by roll), marked done, partly, not done or excused with a note, saved whole by its
+  writers inside the check window with the register's versions, retries and conflict prompt; the
+  day shows "করেছে ২৩/২৫", the guardian sees the mark and the month's not-done line
+  ([diary.md](../diary.md) → Checking homework).

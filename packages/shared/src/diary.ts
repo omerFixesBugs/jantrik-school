@@ -374,7 +374,7 @@ export interface DiaryCheckRow {
   student: {
     id: string;
     studentCode: string;
-    nameBn: string;
+    nameBn: string | null;
     nameEn: string | null;
     roll: number | null;
   };

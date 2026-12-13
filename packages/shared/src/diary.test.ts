@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  diaryCheckOpen,
   diaryDateAccess,
   diaryDueProblem,
   diaryDueRange,
@@ -10,7 +11,7 @@ import {
   type DiaryVisibilityChild,
   type DiaryVisibilityEntry,
 } from './diary.js';
-import { diaryEntrySchema, diaryWithdrawSchema } from './diary-schema.js';
+import { diaryChecksSchema, diaryEntrySchema, diaryWithdrawSchema } from './diary-schema.js';
 
 // The class diary's shared rules (build program item 10b, docs/diary.md).
 
@@ -162,5 +163,58 @@ describe('the request schemas', () => {
     expect(diaryWithdrawSchema.safeParse({ reason: '😀'.repeat(300) }).success).toBe(true);
     expect(diaryLength('😀😀')).toBe(2);
     expect(diaryLength('ক্ষ')).toBe(3);
+  });
+});
+
+describe('checking homework (DI-2)', () => {
+  const rule = (over: Partial<Parameters<typeof diaryCheckOpen>[1]> = {}) => ({
+    today,
+    editWindowDays: 2,
+    isAdmin: false,
+    ...over,
+  });
+
+  it('teachers from the homework day to its due day plus the edit window; an admin any time', () => {
+    const entry = { date: '2026-12-05', dueOn: '2026-12-06' } as const;
+    expect(diaryCheckOpen(entry, rule())).toBe(true); // 6 Dec + 2 = 8 Dec
+    expect(diaryCheckOpen(entry, rule({ today: '2026-12-09' }))).toBe(false);
+    expect(diaryCheckOpen(entry, rule({ today: '2026-12-09', isAdmin: true }))).toBe(true);
+    // Without a due day the window runs from the homework day.
+    expect(diaryCheckOpen({ date: '2026-12-05', dueOn: null }, rule())).toBe(false);
+    expect(diaryCheckOpen({ date: '2026-12-06', dueOn: null }, rule())).toBe(true);
+    // Never before the homework day.
+    expect(diaryCheckOpen({ date: '2026-12-09', dueOn: null }, rule())).toBe(false);
+    expect(diaryCheckOpen({ date: '2026-12-08', dueOn: null }, rule({ editWindowDays: -1 }))).toBe(
+      true,
+    );
+  });
+
+  it('a save: each student once, a known status, a plain note of at most 200 trimmed (empty: none)', () => {
+    const id = (n: number) => `0190b2f0-0000-7000-8000-00000000000${n}`;
+    const parse = (rows: unknown[]) =>
+      diaryChecksSchema.safeParse({
+        submissionId: id(9),
+        baseVersion: null,
+        rows,
+      });
+    const ok = parse([
+      { studentId: id(1), status: 'DONE', note: '  ভালো  ' },
+      { studentId: id(2), status: 'EXCUSED', note: '' },
+      { studentId: id(3), status: 'NOT_DONE' },
+    ]);
+    expect(ok.success && ok.data.rows.map((r) => r.note)).toEqual(['ভালো', null, null]);
+    expect(parse([]).success).toBe(true);
+    expect(parse([{ studentId: id(1), status: 'LATE', note: null }]).success).toBe(false);
+    expect(
+      parse([
+        { studentId: id(1), status: 'DONE', note: null },
+        { studentId: id(1), status: 'PARTLY', note: null },
+      ]).success,
+    ).toBe(false);
+    expect(parse([{ studentId: id(1), status: 'DONE', note: 'x'.repeat(201) }]).success).toBe(
+      false,
+    );
+    expect(parse([{ studentId: id(1), status: 'DONE', note: 'বাম‮ডান' }]).success).toBe(false);
+    expect(parse([{ studentId: id(1), status: 'DONE', note: 'ক্‍ষ' }]).success).toBe(true);
   });
 });

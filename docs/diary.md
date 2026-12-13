@@ -75,6 +75,8 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 | `POST /diary/entries/:id/images/copy`                  | the writers of every entry named                  | `{ entryIds }`: the photos onto its copies in the class's other sections    |
 | `GET /diary/entries/:id/images/:position`              | the section's readers                             | the photo (strong `ETag`, `Cache-Control: private, no-cache`)               |
 | `GET /me/children/:id/diary/:entryId/images/:position` | GUARDIAN, while the child sees it (404 otherwise) | the photo, as the staff route                                               |
+| `GET /diary/entries/:id/checks`                        | the section's readers                             | a homework's check sheet: its students that day, their marks, `canCheck`    |
+| `PUT /diary/entries/:id/checks`                        | the pair's writers, inside the check window       | `{ submissionId, baseVersion, rows }`: the whole sheet                      |
 
 **Saving** (as the lesson evaluation and Hifz): the key's live entry is locked `FOR NO KEY UPDATE`
 (a lock wait over 5 s: 409 `BUSY`). A retry with the entry's last `submissionId` is answered from
@@ -102,10 +104,29 @@ come from the server (`/images/copy`): each copy ends with the source's photos a
 positions, each its own file, so removing one in a section never touches another; the source and
 the copies must be the same day, subject (or general note), kind and text in other sections of
 the class (422 `NOT_A_COPY`): an entry someone wrote differently there keeps its own photos. The
-audit keeps each copied position's old and new file ids. **Storage:** diary photos may use at most half of the institute's file
-total (HW-10, `DIARY_STORAGE_SHARE`): past it 413 `DIARY_STORAGE_FULL`. The views carry `images`
-(position, the file's id as the cache key, its size). **Audit** `diary_entry` UPDATE with the
-position and the file ids.
+audit keeps each copied position's old and new file ids. **Storage:** diary photos may use at
+most half of the institute's file total (HW-10, `DIARY_STORAGE_SHARE`): past it 413
+`DIARY_STORAGE_FULL`. The views carry `images` (position, the file's id as the cache key, its
+size). **Audit** `diary_entry` UPDATE with the position and the file ids.
+
+**Checking homework** (diary item 11, DI-2, HW4, [plan](plans/diary-item-11.md)): the attendance
+register's twin. A homework's **sheet** lists the students who see it on its day: on the section's
+register that day (`onRegisterOn`), of the subject's study group when it has one, among its
+choosers when it is an elective (the guardian's rule, `diaryVisibleTo`), by roll then student
+code. Each is DONE, PARTLY, NOT_DONE or EXCUSED, with an optional note (at most 200 plain
+characters, trimmed; the hidden characters routine text refuses are refused); everyone is DONE
+until the first save. Only homework has a sheet (422 `NOT_HOMEWORK`). **Who:** the section's
+readers see it; its writers save it (403 `NOT_ASSIGNED` otherwise), only while the entry is live
+(409 `ENTRY_WITHDRAWN`) and **inside the check window** (`diaryCheckOpen`): teachers from the
+homework's day to its due day (or its day) plus the institute's edit window, OWNER/ADMIN any time
+(403 `CHECK_CLOSED`; the view says `canCheck`). **Saving** sends the whole sheet: every student
+once (409 `ROSTER_CHANGED` when the students differ, e.g. one left), on the version it read (409
+`VERSION_CONFLICT` when someone saved meanwhile), each with the sheet as it is now; a retried
+`submissionId` is answered from the sheet, not applied again. A student who left drops off the
+sheet at its next save. **Audit** `diary_check` with the counts only (the notes are about
+children). The staff views carry `checks` (the counts, null before the first save); the
+guardian's entry carries its child's `check` (status and note), and the page `notDone`: this
+month's NOT_DONE marks per subject.
 
 ## Screens
 
@@ -153,6 +174,17 @@ position and the file ids.
   within 30 s, while the page stays open (HW-17). After each change, and after a save with
   photos, the photos are copied to the ticked "also post to" sections' entries that carry the
   same text. Prints leave photos out.
+- **Checking homework** (`/diary/check/[id]`, from "বাড়ির কাজ দেখুন" under a live homework on the
+  day screen, with "করেছে ২৩/২৫ · করেনি ২" once saved): the register's twin, phone first. A tap on
+  a student cycles করেছে → করেনি → আংশিক → ছাড়; a note button opens a note under the row; a sticky
+  bar with the counts, "সবাই করেছে" and Save. The marks are kept on the phone until the server has
+  them (`lib/diary/check-draft.ts`, `jantrik.diaryCheck:<user>:<tenant>:<entry>`, 7 days) and
+  come back when the screen opens again; no connection keeps them with "আবার পাঠান"; a sheet
+  saved elsewhere meanwhile opens the register's conflict prompt (only the students marked
+  differently, "keep mine" or "use theirs"); a changed roster updates the list and asks to save
+  again. Read-only (with a line naming the possible reasons) when the caller may not save it.
+- **The guardian's page** shows each checked homework's mark and note, and "এ মাসে না-করা বাড়ির
+  কাজ" per subject on top when there is any.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
   ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
   error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where
@@ -161,9 +193,8 @@ position and the file ids.
 ## Not built yet
 
 - **DI-1b** the photo retention job (HW-9: photos deleted 60 days after their academic year ends,
-  the text kept); **HW3** the evening SMS and the unread count (`diary_settings`); **HW4**
-  checking homework ([plan](plans/diary-item-11.md)).
-- No Playwright spec for photos yet (the API e2e covers the rules).
+  the text kept); **HW3** the evening SMS and the unread count (`diary_settings`).
+- No Playwright spec for photos or checking yet (the API e2e covers the rules).
 - **The class routine** (build program item 9, `/routine`) is not used: the diary was built
   without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A
   follow-up could take the day's subjects from it for the teacher's list and the overview's
