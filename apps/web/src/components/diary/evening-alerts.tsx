@@ -9,8 +9,9 @@ import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 
 /**
- * OWNER/ADMIN dashboard warning (diary item 11, DI-3b): an evening SMS run that did not fit the
- * daily cap less the reserve, in the last 3 days. Nothing while loading, on an error or when none.
+ * OWNER/ADMIN dashboard warning (diary item 11, DI-3b): an evening SMS run of the last 3 days that
+ * sent nothing (over the daily cap less the reserve, or too late). Nothing while loading, on an
+ * error or when none.
  */
 export function DiaryEveningAlerts() {
   const t = useTranslations('diary.eveningAlert');
@@ -34,11 +35,15 @@ export function DiaryEveningAlerts() {
       <ul className="flex flex-col gap-1 text-sm">
         {alerts.data.map((a) => (
           <li key={a.date}>
-            {t('overCap', {
-              date: formatDate(a.date, locale),
-              needed: formatCount(a.needed, locale),
-              capLeft: formatCount(a.capLeft, locale),
-            })}
+            {a.outcome === 'EXPIRED'
+              ? t('expired', { date: formatDate(a.date, locale) })
+              : t('overCap', {
+                  date: formatDate(a.date, locale),
+                  needed: formatCount(a.needed ?? 0, locale),
+                  n: a.needed ?? 0,
+                  capLeft: formatCount(a.capLeft ?? 0, locale),
+                  left: a.capLeft ?? 0,
+                })}
           </li>
         ))}
       </ul>

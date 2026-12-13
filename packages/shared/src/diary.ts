@@ -540,10 +540,14 @@ export function diaryDigestText(children: readonly DiaryDigestChild[], institute
   return `আজকের বাড়ির কাজ — ${n(children.length)} জনের ${n(subjects)}টি বিষয়। বিস্তারিত অ্যাপে।`;
 }
 
-/** GET /diary/settings/alerts: evening runs that did not fit the cap, in the last 3 days. */
+/**
+ * GET /diary/settings/alerts: evening runs of the last 3 days that sent nothing: over the cap, or
+ * too late (more than 3 hours, or in quiet hours: the job did not run in time).
+ */
 export interface DiaryEveningAlert {
   date: IsoDate;
-  /** The SMS needed, and what the evening had left of the cap less the reserve. */
-  needed: number;
-  capLeft: number;
+  outcome: 'FAILED_OVER_CAP' | 'EXPIRED';
+  /** FAILED_OVER_CAP: the SMS needed, and what the evening had left of the cap less the reserve. */
+  needed: number | null;
+  capLeft: number | null;
 }

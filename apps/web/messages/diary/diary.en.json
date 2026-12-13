@@ -132,7 +132,8 @@
   },
   "eveningAlert": {
     "title": "The diary's evening SMS was not sent",
-    "overCap": "{date}: {needed} SMS were needed, but only {capLeft} were left of the evening's share of the daily SMS limit, so none was sent.",
+    "overCap": "{date}: {needed} {n, plural, one {SMS was} other {SMS were}} needed, but only {capLeft} {left, plural, one {was} other {were}} left of the evening's share of the daily SMS limit, so none was sent.",
+    "expired": "{date}: the evening SMS could not run in time (more than 3 hours late, or in quiet hours), so none was sent.",
     "open": "Evening SMS settings"
   },
   "photos": {

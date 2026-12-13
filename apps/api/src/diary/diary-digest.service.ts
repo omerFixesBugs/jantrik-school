@@ -17,6 +17,7 @@ import type { DiaryDigestOutcome } from '@jantrik/db';
 import type { Redis } from 'ioredis';
 import { AttendanceSettingsService } from '../attendance/attendance-settings.service.js';
 import { Clock } from '../common/clock.js';
+import { RequestContext } from '../common/request-context.js';
 import { REDIS } from '../redis/redis.constants.js';
 import { TenantSmsService } from '../sms/tenant-sms.service.js';
 import { Db } from '../tenancy/db.service.js';
@@ -29,8 +30,8 @@ export const DIARY_QUEUE = 'diary';
 export const DIARY_EVENING_JOB = 'diary-evening';
 /**
  * Institutes whose evening SMS is on: the job visits only these. Added after commit when the
- * setting is saved on (and when it is read on, to heal a lost set); removed when the job finds
- * it off.
+ * setting is saved on (and whenever it or the dashboard warning is read while on, to heal a lost
+ * set); removed when it is saved off, or when the job finds the institute closed.
  */
 export const DIARY_EVENING_TENANTS_KEY = 'diary:evening-tenants';
 
@@ -75,14 +76,18 @@ export class DiaryDigestService implements OnModuleInit {
     private readonly clock: Clock,
     private readonly settings: AttendanceSettingsService,
     private readonly sms: TenantSmsService,
+    private readonly context: RequestContext,
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
   onModuleInit(): void {
-    // A queued evening SMS is dropped before sending once the switch is turned off.
-    this.sms.registerRelevanceCheck('DIARY_DIGEST', async () => {
+    // A queued evening SMS is dropped before sending once the switch is turned off, once its
+    // day is over, or in quiet hours (a backlog, or a worker down overnight): never late at night.
+    this.sms.registerRelevanceCheck('DIARY_DIGEST', async ({ localDate }) => {
       const row = await this.db.tx.diarySettings.findFirst({ select: { eveningSms: true } });
-      return row?.eveningSms === true;
+      if (row?.eveningSms !== true) return false;
+      const tenant = await this.settings.load();
+      return localDate === tenant.today && !inQuietHours(this.clock.now(), tenant.timezone);
     });
   }
 
@@ -247,18 +252,32 @@ export class DiaryDigestService implements OnModuleInit {
     );
   }
 
-  /** The OWNER/ADMIN dashboard's warning: runs over the cap in the last 3 days (today included). */
+  /**
+   * The OWNER/ADMIN dashboard's warning: runs in the last 3 days (today included) that sent
+   * nothing because they did not fit the cap or came too late. Asked on every dashboard visit, it
+   * also lists the institute for the job again while the switch is on (should Redis lose the set,
+   * or the institute have left it while closed).
+   */
   async alerts(): Promise<DiaryEveningAlert[]> {
     const { today } = await this.settings.load();
+    const setting = await this.db.tx.diarySettings.findFirst({ select: { eveningSms: true } });
+    if (setting?.eveningSms) {
+      const tenantId = this.context.requireTenantId();
+      await this.context.afterCommit(() => this.listEvening(tenantId, true));
+    }
     const rows = await this.db.tx.diaryDigestRun.findMany({
-      where: { outcome: 'FAILED_OVER_CAP', runDate: { gte: dateToDb(addDays(today, -2)) } },
+      where: {
+        outcome: { in: ['FAILED_OVER_CAP', 'EXPIRED'] },
+        runDate: { gte: dateToDb(addDays(today, -2)) },
+      },
       orderBy: { runDate: 'desc' },
-      select: { runDate: true, needed: true, capLeft: true },
+      select: { runDate: true, outcome: true, needed: true, capLeft: true },
     });
     return rows.map((r) => ({
       date: dateFromDb(r.runDate),
-      needed: r.needed ?? 0,
-      capLeft: r.capLeft ?? 0,
+      outcome: r.outcome === 'EXPIRED' ? 'EXPIRED' : 'FAILED_OVER_CAP',
+      needed: r.needed,
+      capLeft: r.capLeft,
     }));
   }
 }
