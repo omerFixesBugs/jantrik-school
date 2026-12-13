@@ -205,6 +205,8 @@ export const AUDIT_ENTITIES = {
   document_template: 'OTHER',
   enrolment: 'OTHER',
   exam_candidates: 'OTHER',
+  // Workload item 9: the invigilation roster's duties (generated, set by hand, removed).
+  exam_invigilation: 'OTHER',
   exam_rooms: 'OTHER',
   holiday: 'OTHER',
   institute_export: 'OTHER',

@@ -59,6 +59,8 @@ describe('schema safety net', () => {
         'exam_subject_components',
         'exam_subject_pass_groups',
         'exam_candidates',
+        // Workload item 9: the invigilation roster.
+        'exam_invigilations',
         'exam_mark_sheets',
         'exam_marks',
         'exam_results',
