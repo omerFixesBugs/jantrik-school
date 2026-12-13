@@ -54,12 +54,16 @@ describe('schema safety net', () => {
         'section_subject_teachers',
         'student_subject_choices',
         'exam_rooms',
+        // Workload item 10a: the report card comment bank.
+        'exam_remark_snippets',
         'exams',
         'exam_classes',
         'exam_subjects',
         'exam_subject_components',
         'exam_subject_pass_groups',
         'exam_candidates',
+        // Workload item 9: the invigilation roster.
+        'exam_invigilations',
         'exam_mark_sheets',
         'exam_marks',
         'exam_results',

@@ -785,6 +785,8 @@ model User {
   retiredStudentCodes         RetiredStudentCode[]       @relation("RetiredStudentCodeBy")
   assessmentMarksUpdated      AssessmentMark[]           @relation("AssessmentMarkUpdatedBy")
 
+  examInvigilations            ExamInvigilation[]    @relation("ExamInvigilationTeacher")
+  examInvigilationsAssigned    ExamInvigilation[]    @relation("ExamInvigilationAssignedBy")
   routineSubstitutionsAbsent   RoutineSubstitution[] @relation("RoutineSubstitutionAbsent")
   routineSubstitutionsCovering RoutineSubstitution[] @relation("RoutineSubstitutionSubstitute")
   routineSubstitutionsAssigned RoutineSubstitution[] @relation("RoutineSubstitutionAssignedBy")
@@ -869,6 +871,7 @@ model Tenant {
   sectionSubjectTeachers SectionSubjectTeacher[]
   studentSubjectChoices  StudentSubjectChoice[]
   examRooms              ExamRoom[]
+  examRemarkSnippets     ExamRemarkSnippet[]
   exams                  Exam[]
   examClasses            ExamClass[]
   examSubjects           ExamSubject[]
@@ -1016,6 +1019,7 @@ model Tenant {
   assessmentSchemeOverrides   AssessmentSchemeOverride[]
   assessmentMarks             AssessmentMark[]
 
+  examInvigilations    ExamInvigilation[]
   routineSubstitutions RoutineSubstitution[]
 
   @@index([instituteTypeId])
@@ -1958,6 +1962,28 @@ model StudentSubjectChoice {
   @@map("student_subject_choices")
 }
 
+/// A report card comment in the institute's bank (workload item 10a, CB-1, CB-2): the class
+/// teacher inserts it into a remark with one tap and may edit the remark after. Ten per language
+/// are added at the bank's first use; OWNER/ADMIN edit them. Never deleted, turned off instead,
+/// so the defaults are added only once.
+model ExamRemarkSnippet {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  /// "bn" or "en": the bank lists each language apart.
+  language  String
+  text      String
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, language, text])
+  @@map("exam_remark_snippets")
+}
+
 /// An exam room (the institute's own list, reused by every exam's seat plan).
 model ExamRoom {
   id        String   @id @default(uuid(7)) @db.Uuid
@@ -1974,6 +2000,8 @@ model ExamRoom {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   seats ExamCandidate[]
+
+  invigilations ExamInvigilation[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -2012,6 +2040,8 @@ model Exam {
   promotionRuns PromotionRun[]
 
   issuedDocuments IssuedDocument[]
+
+  invigilations ExamInvigilation[]
 
   @@unique([tenantId, id])
   /// So a promotion run's merit exam can be checked against its from-year (P5).
@@ -2188,6 +2218,51 @@ model ExamCandidate {
   @@index([tenantId, roomId])
   @@index([tenantId, studentId])
   @@map("exam_candidates")
+}
+
+/// An invigilator's role in a room for one sitting (workload item 9).
+enum InvigilationRole {
+  CHIEF
+  ASSISTANT
+
+  @@map("invigilation_role")
+}
+
+/// An invigilation duty (workload item 9, IV-1 to IV-3): a teacher in an exam room for one sitting
+/// (a date and a start time of the exam's papers). Generated round-robin, or set by hand; a
+/// regeneration replaces only the generated ones.
+model ExamInvigilation {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  tenantId     String           @map("tenant_id") @db.Uuid
+  examId       String           @map("exam_id") @db.Uuid
+  date         DateTime         @db.Date
+  /// "HH:MM", as exam_subjects.start_time.
+  startTime    String           @map("start_time")
+  roomId       String           @map("room_id") @db.Uuid
+  /// Global users table: the service checks for an ACTIVE teacher membership here.
+  teacherId    String           @map("teacher_id") @db.Uuid
+  role         InvigilationRole
+  /// Set or changed by hand: a regeneration keeps it (IV-3).
+  byHand       Boolean          @default(false) @map("by_hand")
+  assignedById String?          @map("assigned_by_id") @db.Uuid
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CASCADE: an exam deleted while being set up takes its roster with it.
+  exam       Exam     @relation(fields: [tenantId, examId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+  room       ExamRoom @relation(fields: [tenantId, roomId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  teacher    User     @relation("ExamInvigilationTeacher", fields: [teacherId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignedBy User?    @relation("ExamInvigilationAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// A teacher sits in one room per sitting.
+  @@unique([tenantId, examId, date, startTime, teacherId])
+  /// One chief per room and sitting.
+  @@unique([tenantId, examId, date, startTime, roomId], map: "exam_invigilations_one_chief", where: raw("(role = 'CHIEF'::invigilation_role)"))
+  @@index([tenantId, teacherId, date])
+  @@index([tenantId, roomId])
+  @@map("exam_invigilations")
 }
 
 // ───────────────────────────── Exams: marks (step 10) ─────────────────────────────
