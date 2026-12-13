@@ -14,6 +14,8 @@ function twoTerms() {
   return preset!;
 }
 let base: ReturnType<typeof twoTerms>;
+/** A deep copy of plain data (the package's TS libs have no structuredClone). */
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 describe('teacher overrides (FA3b)', () => {
   beforeAll(() => {
@@ -21,7 +23,7 @@ describe('teacher overrides (FA3b)', () => {
   });
 
   it('a copy that changes only numbers fits, and keeps the names', () => {
-    const copy = structuredClone(base);
+    const copy = clone(base);
     copy.terms[0]!.weight += 10;
     copy.terms[0]!.components[0]!.weight += 5;
     copy.terms[0]!.components[0]!.nameEn = 'Something else';
@@ -34,17 +36,17 @@ describe('teacher overrides (FA3b)', () => {
   });
 
   it('a copy that moves, adds or changes a part does not fit', () => {
-    const swapped = structuredClone(base);
+    const swapped = clone(base);
     swapped.terms[0]!.components.reverse();
     expect(overrideFits(base, swapped)).toBe(false);
-    const fewer = structuredClone(base);
+    const fewer = clone(base);
     fewer.terms[0]!.components.pop();
     expect(overrideFits(base, fewer)).toBe(false);
-    const absent = structuredClone(base);
+    const absent = clone(base);
     const part = absent.terms[0]!.components[0]!;
     part.absentRule = part.absentRule === 'ZERO' ? 'EXCLUDED' : 'ZERO';
     expect(overrideFits(base, absent)).toBe(false);
-    const term = structuredClone(base);
+    const term = clone(base);
     term.terms[0]!.key = 'other';
     expect(overrideFits(base, term)).toBe(false);
     expect(overrideFits(base, { terms: base.terms.slice(1) })).toBe(false);
@@ -66,7 +68,7 @@ describe('teacher overrides (FA3b)', () => {
       subjectId: '0190a0a0-0000-7000-8000-000000000002',
     };
     expect(proposeAssessmentOverrideSchema.safeParse({ ...ids, content: base }).success).toBe(true);
-    const broken = structuredClone(base);
+    const broken = clone(base);
     broken.terms[0]!.weight = -1;
     expect(proposeAssessmentOverrideSchema.safeParse({ ...ids, content: broken }).success).toBe(
       false,
