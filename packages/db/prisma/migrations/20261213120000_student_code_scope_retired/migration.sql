@@ -46,7 +46,7 @@ ALTER TABLE student_code_counters
 -- SID-2: a code given up, with why.
 ALTER TABLE retired_student_codes
   ADD CONSTRAINT retired_student_codes_code_present
-  CHECK (btrim(code) <> '' AND char_length(code) <= 40);
+  CHECK (btrim(code) <> '' AND char_length(code) <= 64);
 ALTER TABLE retired_student_codes
   ADD CONSTRAINT retired_student_codes_reason_present
   CHECK (char_length(btrim(reason)) BETWEEN 3 AND 300);

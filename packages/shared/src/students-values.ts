@@ -75,6 +75,13 @@ export function validateCodePattern(pattern: string): string[] {
   if (/[{}]/.test(rest)) problems.push('Unknown {…}: use {PREFIX}, {YEAR}, {YY}, {CLASS}, {NNNN}');
   if (!/^[A-Z0-9/_-]*$/.test(rest)) problems.push('Only letters A–Z, digits, - / _');
   if (pattern.length > 40) problems.push('Too long');
+  // {CLASS} is letters and digits of any length up to 8: once, and followed by - / _ or the end,
+  // so a code reads back without guessing where the class ends (review of #122).
+  const classes = pattern.split('{CLASS}').length - 1;
+  if (classes > 1) problems.push('Use {CLASS} once');
+  else if (classes === 1 && !/\{CLASS\}([-/_]|$)/.test(pattern)) {
+    problems.push('Put - / or _ after {CLASS}');
+  }
   return problems;
 }
 

@@ -131,4 +131,26 @@ describe('students: the ID format, imported codes and retired codes (SID)', () =
       newValues: { studentCode: 'NEW-1', codeChangeReason: 'Typed wrong at admission' },
     });
   });
+
+  it('a code that only looks like the pattern is kept, its counter untouched (review of #122)', async () => {
+    await http(h)
+      .put('/students/settings')
+      .set(bearer(admin))
+      .send({ codePrefix: 'SID', codePattern: '{PREFIX}-{YEAR}-{NNNN}' })
+      .expect(200);
+    // Year 1234 is outside the counters' 1900–2200: no counter, no 500.
+    expect(await codeOf(first.id, 'SID-1234-0001')).toBe('SID-1234-0001');
+    const counters = await withTenant(h.prisma, tenantId, (tx) =>
+      tx.studentCodeCounter.count({ where: { year: { lt: 1900 } } }),
+    );
+    expect(counters).toBe(0);
+    // {CLASS} must be followed by - / _ or the end, and appear once.
+    for (const codePattern of ['{PREFIX}-{CLASS}{YEAR}{NNNN}', '{CLASS}-{CLASS}-{NNN}']) {
+      await http(h)
+        .put('/students/settings')
+        .set(bearer(admin))
+        .send({ codePrefix: 'SID', codePattern })
+        .expect(400);
+    }
+  });
 });

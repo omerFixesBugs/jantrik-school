@@ -139,6 +139,12 @@ describe('student ID format (SID)', () => {
     expect(classCodeToken('class_10')).toBe('C10');
     expect(codePatternHasClass('{PREFIX}-{YY}-{CLASS}-{NNN}')).toBe(true);
     expect(validateCodePattern('{PREFIX}-{YY}-{CLASS}-{NNN}')).toEqual([]);
+    expect(validateCodePattern('{PREFIX}-{YEAR}-{NNN}-{CLASS}')).toEqual([]);
+    // Read back without guessing: a separator after {CLASS}, and only one.
+    expect(validateCodePattern('{PREFIX}-{CLASS}{YEAR}{NNNN}')).toEqual([
+      'Put - / or _ after {CLASS}',
+    ]);
+    expect(validateCodePattern('{CLASS}-{CLASS}-{NNN}')).toEqual(['Use {CLASS} once']);
     expect(
       renderStudentCode('{PREFIX}-{YY}-{CLASS}-{NNN}', {
         prefix: 'SS',

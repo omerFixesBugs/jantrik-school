@@ -99,10 +99,11 @@ export class StudentCodesService {
     const tx = this.db.tx;
     const s = await this.settings();
     const scope = this.scope(s.codePattern, classCode);
+    await this.lockCounters();
     for (let i = 0; i < MAX_SKIPS; i++) {
       const [row] = await tx.$queryRaw<{ seq: number }[]>`
         INSERT INTO student_code_counters (id, tenant_id, year, scope, next_value, updated_at)
-        VALUES (gen_random_uuid(), app_current_tenant_id(), ${year}, ${scope}, 2, now())
+        VALUES (gen_random_uuid(), (SELECT app_current_tenant_id()), ${year}, ${scope}, 2, now())
         ON CONFLICT (tenant_id, year, scope)
           DO UPDATE SET next_value = student_code_counters.next_value + 1, updated_at = now()
         RETURNING next_value - 1 AS seq`;
@@ -125,10 +126,14 @@ export class StudentCodesService {
     const s = await this.settings();
     const parsed = parseStudentCode(s.codePattern, s.codePrefix, code);
     if (!parsed || !Number.isSafeInteger(parsed.seq) || parsed.seq >= 2_000_000_000) return;
+    // A code that only looks like the pattern (SS-1234-0001): the counters keep 1900–2200 (CHECK).
+    const counterYear = parsed.year ?? year;
+    if (counterYear < 1900 || counterYear > 2200) return;
     const scope = codePatternHasClass(s.codePattern) ? (parsed.classToken ?? '') : '';
+    await this.lockCounters();
     await this.db.tx.$executeRaw`
       INSERT INTO student_code_counters (id, tenant_id, year, scope, next_value, updated_at)
-      VALUES (gen_random_uuid(), app_current_tenant_id(), ${parsed.year ?? year}, ${scope},
+      VALUES (gen_random_uuid(), (SELECT app_current_tenant_id()), ${counterYear}, ${scope},
         ${parsed.seq + 1}, now())
       ON CONFLICT (tenant_id, year, scope)
         DO UPDATE SET next_value = GREATEST(student_code_counters.next_value, EXCLUDED.next_value),
@@ -138,14 +143,25 @@ export class StudentCodesService {
   /** A live student's code, or one given up (never given again, SID-2). */
   async isTaken(code: string, exceptStudentId?: string): Promise<boolean> {
     const tx = this.db.tx;
-    const [live, retired] = await Promise.all([
-      tx.student.findFirst({
-        where: { studentCode: code, ...(exceptStudentId ? { id: { not: exceptStudentId } } : {}) },
-        select: { id: true },
-      }),
-      tx.retiredStudentCode.findFirst({ where: { code }, select: { id: true } }),
-    ]);
-    return live !== null || retired !== null;
+    // Live first, then retired (never together): a code retired in between is seen in the second.
+    const live = await tx.student.findFirst({
+      where: { studentCode: code, ...(exceptStudentId ? { id: { not: exceptStudentId } } : {}) },
+      select: { id: true },
+    });
+    if (live) return true;
+    return (
+      (await tx.retiredStudentCode.findFirst({ where: { code }, select: { id: true } })) !== null
+    );
+  }
+
+  /**
+   * One writer of the institute's counters at a time (review of #122): an import chunk touches
+   * several counter rows (a class or a year each), so two at once could lock them crosswise.
+   */
+  private async lockCounters(): Promise<void> {
+    await this.db.tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(
+        'student-codes:' || (SELECT app_current_tenant_id())::text, 0))`;
   }
 
   /** The counter's scope: the class token when the pattern has {CLASS}, else ''. */
