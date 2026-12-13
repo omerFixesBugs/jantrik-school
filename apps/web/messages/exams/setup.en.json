@@ -181,7 +181,10 @@
         "BAD_VALUE": "{where}: choose a type, how to combine and the absence rule.",
         "BEST_N": "{where}: the number counted must be from 1 to the number of times.",
         "EXAM_COMPONENT": "{where}: an exam counts once, and an absence counts 0.",
-        "TWO_EXAMS": "{where}: a term has one exam."
+        "TWO_EXAMS": "{where}: a term has one exam.",
+        "FEED_COMPONENT": "{where}: a daily feed is averaged over the days, and an absence counts 0 or is left out (no make-up).",
+        "FEED_POINTS": "{where}: give whole points from 0 to 10 for each mark, the highest above 0.",
+        "FEED_NEEDS_EXAM": "{where}: a daily feed needs an exam in its term (its last day ends the feed)."
       },
       "deleteSchemeLabel": "Delete {name}",
       "override": {

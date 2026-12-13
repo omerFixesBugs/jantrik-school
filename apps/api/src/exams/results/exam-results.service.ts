@@ -1173,6 +1173,7 @@ export class ExamResultsService {
         })),
         students,
         earlierExam: (key) => this.earlierExam(ctx, key),
+        termEndsOn: dateFromDb(ctx.exam.endsOn),
         lock,
         whatIf,
       });
@@ -1210,7 +1211,13 @@ export class ExamResultsService {
         },
       },
       orderBy: { examClassId: 'asc' },
-      select: { examClassId: true, publishedVersion: true, studentId: true, subjects: true },
+      select: {
+        examClassId: true,
+        publishedVersion: true,
+        studentId: true,
+        subjects: true,
+        examClass: { select: { exam: { select: { endsOn: true } } } },
+      },
     });
     if (rows.length === 0) return null;
     // One exam per term (TERM_TAKEN): the first, should two ever be found.
@@ -1219,15 +1226,23 @@ export class ExamResultsService {
       publishedVersion: rows[0]!.publishedVersion,
     };
     const totals = new Map<string, ExamTotal>();
+    // FA4: the term's parts as published (a feed of an earlier term is never read again).
+    const feeds = new Map<string, { aggregateH: number | null; outOf: number }>();
     for (const r of rows.filter((x) => x.examClassId === source.examClassId)) {
       for (const x of r.subjects as unknown as SnapshotSubject[]) {
+        for (const c of x.scheme?.terms.find((t) => t.key === termKey)?.components ?? []) {
+          feeds.set(`${x.subjectId}:${r.studentId}:${c.key}`, {
+            aggregateH: c.aggregate.aggregateH,
+            outOf: c.aggregate.outOf,
+          });
+        }
         if (x.fullMarks <= 0 || x.status === 'INCOMPLETE') continue;
         // Published before FA3 or without a scheme: its marks are the parts' sum.
         const exam = x.scheme?.exam ?? { scoreH: x.obtainedH, absent: x.status === 'ABSENT' };
         totals.set(`${x.subjectId}:${r.studentId}`, { ...exam, fullMarks: x.fullMarks });
       }
     }
-    return { totals, ...source };
+    return { totals, feeds, endsOn: dateFromDb(rows[0]!.examClass.exam.endsOn), ...source };
   }
 
   private async check(

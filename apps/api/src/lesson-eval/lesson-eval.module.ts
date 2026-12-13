@@ -105,5 +105,7 @@ export class ChildLessonEvalController {
 @Module({
   controllers: [LessonEvalController, LessonBooksController, ChildLessonEvalController],
   providers: [LessonEvalService, LessonBooksService],
+  // LessonEvalService.marksFor: an assessment scheme's lesson evaluation feed (FA4).
+  exports: [LessonEvalService],
 })
 export class LessonEvalModule {}

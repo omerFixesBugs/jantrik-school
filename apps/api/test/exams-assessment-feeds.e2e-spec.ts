@@ -1,0 +1,312 @@
+import { randomUUID } from 'node:crypto';
+import { withTenant } from '@jantrik/db';
+import {
+  DEFAULT_FEED_POINTS,
+  type AssessmentSchemeContent,
+  type AssessmentSchemeView,
+  type ExamDetail,
+  type PublishCheck,
+  type Tabulation,
+} from '@jantrik/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bearer, createHarness, http, testYear, type Harness } from './support/harness.js';
+import { examsSchool, type ExamsSchool } from './support/exams.js';
+import { fillAndLock } from './support/exam-marks.js';
+
+type Part = AssessmentSchemeContent['terms'][number]['components'][number];
+const part = (key: string, data: Partial<Part>): Part => ({
+  key,
+  nameBn: key,
+  nameEn: key,
+  kind: 'LESSON_EVAL',
+  fullMarks: 3,
+  instances: 1,
+  aggregation: 'AVERAGE',
+  bestN: null,
+  weight: 20,
+  absentRule: 'EXCLUDED',
+  points: { ...DEFAULT_FEED_POINTS.LESSON_EVAL },
+  ...data,
+});
+const examPart = (key: string, kind: 'TERM_EXAM' | 'FINAL_EXAM'): Part =>
+  part(key, {
+    kind,
+    fullMarks: 100,
+    aggregation: 'LATEST',
+    weight: 80,
+    absentRule: 'ZERO',
+    points: undefined,
+  });
+/** Half-yearly 40 + annual 60, each the lesson evaluation 20 + the exam 80. */
+const content = (feed: Part['kind'] = 'LESSON_EVAL'): AssessmentSchemeContent => {
+  const points = feed === 'HIFZ' ? { ...DEFAULT_FEED_POINTS.HIFZ } : undefined;
+  const feedPart = (key: string) => part(key, { kind: feed, ...(points ? { points } : {}) });
+  return {
+    terms: [
+      {
+        key: 'half-yearly',
+        nameBn: 'অর্ধবার্ষিক',
+        nameEn: 'Half-yearly',
+        weight: 40,
+        components: [feedPart('lessons-h'), examPart('exam-h', 'TERM_EXAM')],
+      },
+      {
+        key: 'annual',
+        nameBn: 'বার্ষিক',
+        nameEn: 'Annual',
+        weight: 60,
+        components: [feedPart('lessons-a'), examPart('exam-a', 'FINAL_EXAM')],
+      },
+    ],
+  };
+};
+
+/**
+ * FA4 (docs/plans/fa4-feeds.md): Bangla in class 6 is graded by lessons 20 + exam 80 in each of
+ * the half-yearly (40, its exam on Y-02-10) and the annual (60, its exam on Y-06-10). Every exam
+ * mark is 70%. Lesson marks (points good 3, average 2, weak 1; absences left out):
+ * - six[0]: 01-01 good, 02-10 good | 02-11 weak, 06-10 average | 06-11 good (after the annual).
+ * - six[1]: 01-20 absent, 02-01 average, 02-05 cleared | none in the annual's window.
+ * - six[2] and sixB[0]: none.
+ * Half-yearly (the first term at 100): six[0] 20 + 56 = 76; six[1] 13.33 + 56 = 69.33; others 56.
+ * Annual: six[0] (8 + 22.4) + (6 + 33.6) = 70; six[1] (5.33 + 22.4) + (0 + 33.6) = 61.33;
+ * others 56. A later edit of six[0]'s 01-01 mark changes neither.
+ */
+describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () => {
+  let h: Harness;
+  let s: ExamsSchool;
+  let half: ExamDetail;
+  let annual: ExamDetail;
+  const Y = () => testYear(h);
+  const day = (md: string) => `${Y()}-${md}`;
+
+  const as = (school: ExamsSchool) => bearer(school.tokens.admin);
+  const ec = (exam: ExamDetail) => exam.classes[0]!.id;
+  const check = async (exam: ExamDetail, school = s) =>
+    (
+      await http(h)
+        .get(`/exams/${exam.id}/classes/${ec(exam)}/publish-check`)
+        .set(as(school))
+        .expect(200)
+    ).body as PublishCheck;
+  const bangla = async (exam: ExamDetail) => {
+    const examSubjectId = exam.classes[0]!.subjects.find((x) => x.subject.code === 'BAN')!.id;
+    const rows = (
+      (
+        await http(h)
+          .get(`/exams/${exam.id}/classes/${ec(exam)}/tabulation`)
+          .set(as(s))
+          .expect(200)
+      ).body as Tabulation
+    ).rows;
+    return Object.fromEntries(
+      rows.map((r) => [
+        r.studentId,
+        r.subjects.find((c) => c.examSubjectId === examSubjectId)!.obtainedH,
+      ]),
+    );
+  };
+  const assign = async (school: ExamsSchool, code: string, c: AssessmentSchemeContent) => {
+    const scheme = (
+      await http(h)
+        .post('/assessment/schemes')
+        .set(as(school))
+        .send({ nameBn: code, nameEn: code, content: c })
+        .expect(201)
+    ).body as AssessmentSchemeView;
+    await http(h)
+      .put('/assessment/assignments')
+      .set(as(school))
+      .send({
+        academicYearId: school.yearId,
+        classLevelId: school.class6,
+        subjectId: school.subjects.six[code],
+        schemeId: scheme.id,
+      })
+      .expect(200);
+  };
+  const newExam = async (
+    school: ExamsSchool,
+    kind: 'HALF_YEARLY' | 'ANNUAL',
+    on: string,
+    termKey: string,
+  ) => {
+    const exam = (
+      await http(h)
+        .post('/exams')
+        .set(as(school))
+        .send({
+          academicYearId: school.yearId,
+          kind,
+          nameBn: kind,
+          nameEn: kind,
+          startsOn: on,
+          endsOn: on,
+          resultMode: 'GPA',
+        })
+        .expect(201)
+    ).body as ExamDetail;
+    await http(h)
+      .put(`/exams/${exam.id}/classes`)
+      .set(as(school))
+      .send({ classLevelIds: [school.class6] })
+      .expect(200);
+    const open = (await http(h).post(`/exams/${exam.id}/open`).set(as(school)).expect(200))
+      .body as ExamDetail;
+    await http(h)
+      .put(`/exams/${exam.id}/classes/${ec(open)}/assessment-term`)
+      .set(as(school))
+      .send({ termKey })
+      .expect(200);
+    return open;
+  };
+  const fill = (exam: ExamDetail) =>
+    fillAndLock(
+      h,
+      s.tokens.admin,
+      exam,
+      { [s.class6]: [s.sections.six, s.sections.sixB] },
+      (_code, key) => String(Math.round((key === 'CQ' ? 70 : key === 'MCQ' ? 30 : 100) * 0.7)),
+    );
+  /** Lesson marks of Bangla, saved as the lesson evaluation module saves them. */
+  const lessons = (
+    rows: [studentId: string, sectionId: string, md: string, mark: string | null][],
+  ) =>
+    withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.lessonEvaluation.createMany({
+        data: rows.map(([studentId, sectionId, md, mark]) => ({
+          tenantId: s.tenantId,
+          studentId,
+          sectionId,
+          classLevelId: s.class6,
+          subjectId: s.subjects.six['BAN']!,
+          evalDate: new Date(day(md)),
+          mark: mark as 'GOOD' | null,
+          lastSubmissionId: randomUUID(),
+          updatedById: s.userIds.admin,
+        })),
+      }),
+    );
+
+  beforeAll(async () => {
+    h = await createHarness();
+    s = await examsSchool(h, { modules: ['ATTENDANCE', 'EXAMS', 'LESSON_EVAL'] });
+    await assign(s, 'BAN', content());
+    half = await newExam(s, 'HALF_YEARLY', day('02-10'), 'half-yearly');
+    annual = await newExam(s, 'ANNUAL', day('06-10'), 'annual');
+    const six = s.students.six;
+    const A = s.sections.six;
+    await lessons([
+      [six[0]!.id, A, '01-01', 'GOOD'],
+      [six[0]!.id, A, '02-10', 'GOOD'],
+      [six[0]!.id, A, '02-11', 'WEAK'],
+      [six[0]!.id, A, '06-10', 'AVERAGE'],
+      [six[0]!.id, A, '06-11', 'GOOD'],
+      [six[1]!.id, A, '01-20', 'ABSENT'],
+      [six[1]!.id, A, '02-01', 'AVERAGE'],
+      [six[1]!.id, A, '02-05', null],
+    ]);
+  });
+  afterAll(() => h.close());
+
+  it('the scheme check: a feed needs an exam in its term and its exact points table', async () => {
+    const noExam = content();
+    noExam.terms[0]!.components = [noExam.terms[0]!.components[0]!];
+    noExam.terms[0]!.weight = 40;
+    for (const [c, code] of [
+      [noExam, 'FEED_NEEDS_EXAM'],
+      [
+        (() => {
+          const x = content();
+          x.terms[0]!.components[0]!.points = { GOOD: 3 };
+          return x;
+        })(),
+        'FEED_POINTS',
+      ],
+      [
+        (() => {
+          const x = content();
+          x.terms[0]!.components[0]!.absentRule = 'MAKE_UP';
+          return x;
+        })(),
+        'FEED_COMPONENT',
+      ],
+    ] as const) {
+      const res = await http(h)
+        .post('/assessment/schemes')
+        .set(as(s))
+        .send({ nameBn: 'x', nameEn: 'x', content: c })
+        .expect(400);
+      expect(JSON.stringify(res.body)).toContain(code);
+    }
+  });
+
+  it('the half-yearly counts the lesson marks from the year start to its exam’s last day', async () => {
+    await fill(half);
+    const before = await check(half);
+    expect(before.blockers.scheme).toEqual([]);
+    // Nothing counted for six[2] and sixB[0]: a warning, as for an empty class-test column.
+    expect(before.warnings.scheme.map((w) => [w.code, w.section?.id, w.count])).toEqual(
+      expect.arrayContaining([
+        ['NOTHING_COUNTED', s.sections.six, 1],
+        ['NOTHING_COUNTED', s.sections.sixB, 1],
+      ]),
+    );
+    const [six, sixB] = [s.students.six, s.students.sixB];
+    expect(await bangla(half)).toEqual({
+      [six[0]!.id]: 7600,
+      [six[1]!.id]: 6933,
+      [six[2]!.id]: 5600,
+      [sixB[0]!.id]: 5600,
+    });
+    await http(h)
+      .post(`/exams/${half.id}/classes/${ec(half)}/publish`)
+      .set(as(s))
+      .send({ baseVersion: 0 })
+      .expect(200);
+  });
+
+  it('a later lesson edit changes neither the published half-yearly nor the annual’s first term', async () => {
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.lessonEvaluation.updateMany({
+        where: { studentId: s.students.six[0]!.id, evalDate: new Date(day('01-01')) },
+        data: { mark: 'WEAK' },
+      }),
+    );
+    const [six, sixB] = [s.students.six, s.students.sixB];
+    expect((await bangla(half))[six[0]!.id]).toBe(7600);
+    await fill(annual);
+    expect((await check(annual)).blockers.scheme).toEqual([]);
+    // The annual's window: 02-11 to 06-10 (06-11 is after its exam).
+    expect(await bangla(annual)).toEqual({
+      [six[0]!.id]: 7000,
+      [six[1]!.id]: 6133,
+      [six[2]!.id]: 5600,
+      [sixB[0]!.id]: 5600,
+    });
+    await http(h)
+      .post(`/exams/${annual.id}/classes/${ec(annual)}/publish`)
+      .set(as(s))
+      .send({ baseVersion: 0 })
+      .expect(200);
+    expect((await bangla(annual))[six[0]!.id]).toBe(7000);
+  });
+
+  it('the module off, or a Hifz feed (FA-9 undecided): FEED_NOT_READY', async () => {
+    // The half-yearly counts its own term only: one feed each.
+    const off = await examsSchool(h);
+    await assign(off, 'BAN', content());
+    await assign(off, 'ENG', content('HIFZ'));
+    const exam = await newExam(off, 'HALF_YEARLY', day('02-10'), 'half-yearly');
+    const blockers = (await check(exam, off)).blockers.scheme;
+    expect(
+      blockers
+        .filter((b) => b.code === 'FEED_NOT_READY')
+        .map((b) => [b.subject?.code, b.count])
+        .sort(),
+    ).toEqual([
+      ['BAN', 1],
+      ['ENG', 1],
+    ]);
+  });
+});

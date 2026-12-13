@@ -1,18 +1,28 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
+  addDays,
   assessmentSource,
   assessmentSpecOf,
+  dateFromDb,
+  feedInstances,
+  feedPointsOk,
+  isFeed,
   overrideFits,
   schemeSubjectResult,
   type AssessmentInstanceScore,
+  type AssessmentKind,
   type AssessmentSchemeContent,
+  type FeedDay,
+  type IsoDate,
   type SchemePreviewInput,
   type SchemeSubjectResult,
 } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
+import { LessonEvalService } from '../lesson-eval/lesson-eval.service.js';
 import { Db } from '../tenancy/db.service.js';
+import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 import { AssessmentSchemesService } from './assessment-schemes.service.js';
 
 /** One subject a class sits in an exam; the scheme's final mark is out of its full marks. */
@@ -71,6 +81,13 @@ export interface EarlierExam {
   totals: ReadonlyMap<string, ExamTotal>;
   examClassId: string;
   publishedVersion: number;
+  /** The exam's last day: a later term's feed starts the day after (FA4). */
+  endsOn: IsoDate;
+  /**
+   * The term's parts as published, by `${subjectId}:${studentId}:${componentKey}`: a feed of an
+   * earlier term counts as published, never read again (FA4).
+   */
+  feeds: ReadonlyMap<string, { aggregateH: number | null; outOf: number }>;
 }
 
 export interface SchemeFinal {
@@ -110,6 +127,8 @@ export interface SchemeComputeInput {
    * published. The exams module reads its own tables.
    */
   earlierExam: (termKey: string) => Promise<EarlierExam | null>;
+  /** This exam's last day: the end of this term's feed (FA4). */
+  termEndsOn: IsoDate;
   /** Publishing: the class's columns are held FOR SHARE, so no save lands meanwhile. */
   lock?: boolean;
   /** The recalculation preview (FA3b-2): grade as if this change were made. Never with `lock`. */
@@ -133,6 +152,8 @@ export class AssessmentResultsService {
     private readonly db: Db,
     private readonly context: RequestContext,
     private readonly schemes: AssessmentSchemesService,
+    private readonly lessonEval: LessonEvalService,
+    private readonly tenantAccess: TenantAccessService,
   ) {}
 
   private get tenantId(): string {
@@ -392,18 +413,66 @@ export class AssessmentResultsService {
       });
     }
 
+    // FA4: the lesson evaluation feed, when the module is on; read once a window.
+    const lessonFeed = (t: { components: readonly { kind: AssessmentKind }[] }) =>
+      t.components.some((c) => assessmentSource(c.kind) === 'LESSON_EVAL');
+    const lessonSubjects = [
+      ...new Set(
+        plans.filter((p) => p.spec.terms.some(lessonFeed)).map((p) => p.subject.subjectId),
+      ),
+    ];
+    const lessonOn =
+      lessonSubjects.length > 0 &&
+      (await this.tenantAccess.getEnabledModules(this.tenantId)).includes('LESSON_EVAL');
+    let yearStart: IsoDate | undefined;
+    const yearStartsOn = async () =>
+      (yearStart ??= dateFromDb(
+        (
+          await tx.academicYear.findUniqueOrThrow({
+            where: { id: input.academicYearId },
+            select: { startDate: true },
+          })
+        ).startDate,
+      ));
+    const windows = new Map<string, Map<string, FeedDay[]>>();
+    const lessonDays = async (from: IsoDate, to: IsoDate) => {
+      const k = `${from}:${to}`;
+      if (!windows.has(k)) {
+        const byKey = new Map<string, FeedDay[]>();
+        for (const r of await this.lessonEval.marksFor({
+          studentIds: input.students.map((st) => st.studentId),
+          subjectIds: lessonSubjects,
+          from,
+          to,
+        })) {
+          const key = `${r.subjectId}:${r.studentId}`;
+          byKey.set(key, [...(byKey.get(key) ?? []), { date: r.date, mark: r.mark }]);
+        }
+        windows.set(k, byKey);
+      }
+      return windows.get(k)!;
+    };
+
     const fed = new Set<string>();
     for (const p of plans) {
       const { subject, scheme } = p;
       const mine = columns.filter(
         (c) => c.subjectId === subject.subjectId && c.schemeId === p.columnSchemeId,
       );
-      const feeds = p.spec.terms
-        .flatMap((t) => t.components)
-        .filter((c) => {
+      // A feed not ready (FA4): Hifz (FA-9), the lesson evaluation module off, no points table (a
+      // scheme saved before FA4) or a term without an exam (nothing ends the feed's window).
+      const feeds = p.spec.terms.flatMap((t) =>
+        t.components.filter((c) => {
           const source = assessmentSource(c.kind);
-          return source === 'LESSON_EVAL' || source === 'HIFZ';
-        });
+          return (
+            isFeed(source) &&
+            (source === 'HIFZ' ||
+              !lessonOn ||
+              !feedPointsOk(source, c.points) ||
+              !t.components.some((x) => assessmentSource(x.kind) === 'EXAM'))
+          );
+        }),
+      );
       // Once a subject: an override has the same parts.
       if (feeds.length > 0 && !fed.has(subject.subjectId)) {
         fed.add(subject.subjectId);
@@ -475,6 +544,20 @@ export class AssessmentResultsService {
       const nothing = new Map<string, number>();
       const blanks = new Map<string, number>();
       const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
+      // This term's lesson evaluations: from the day after the latest earlier term's exam (the
+      // year's first day) to this exam's last day.
+      let days: Map<string, FeedDay[]> | null = null;
+      const current = p.spec.terms.find((t) => t.key === input.termKey);
+      if (lessonOn && current && lessonFeed(current)) {
+        const lastEnd = p.spec.terms.reduce<IsoDate | null>((a, t) => {
+          const end = t.key === input.termKey ? undefined : earlier.get(t.key)?.endsOn;
+          return end && (a === null || end > a) ? end : a;
+        }, null);
+        days = await lessonDays(
+          lastEnd ? addDays(lastEnd, 1) : await yearStartsOn(),
+          input.termEndsOn,
+        );
+      }
       for (const st of p.sitting) {
         const scores: Record<string, AssessmentInstanceScore[]> = {};
         for (const term of p.spec.terms) {
@@ -508,8 +591,36 @@ export class AssessmentResultsService {
                   ? st.exam.get(subject.examSubjectId)
                   : earlier.get(term.key)?.totals.get(`${subject.subjectId}:${st.studentId}`);
               scores[c.key] = total ? [{ order: 0, ...total, madeUpH: null }] : [];
+            } else if (source === 'LESSON_EVAL') {
+              if (term.key === input.termKey) {
+                // This term's days (none while the feed is not ready: a blocker above).
+                scores[c.key] =
+                  days && c.points && feedPointsOk(source, c.points)
+                    ? feedInstances(
+                        c.points,
+                        days.get(`${subject.subjectId}:${st.studentId}`) ?? [],
+                      )
+                    : [];
+              } else {
+                // An earlier term's, as published: its aggregate, one instance.
+                const f = earlier
+                  .get(term.key)
+                  ?.feeds.get(`${subject.subjectId}:${st.studentId}:${c.key}`);
+                scores[c.key] =
+                  f && f.aggregateH !== null
+                    ? [
+                        {
+                          order: 0,
+                          fullMarks: f.outOf,
+                          scoreH: f.aggregateH,
+                          absent: false,
+                          madeUpH: null,
+                        },
+                      ]
+                    : [];
+              }
             }
-            // LESSON_EVAL and HIFZ: FA4 (a blocker above until then).
+            // HIFZ: FA4-H, once FA-9 is decided (a blocker above until then).
           }
         }
         const result = schemeSubjectResult(p.spec, subject.fullMarks, scores);

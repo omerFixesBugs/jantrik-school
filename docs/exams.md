@@ -406,7 +406,7 @@ exactly today's.
 - **Blockers** (`PublishCheck.blockers.scheme`, each with its count): `NO_ASSESSMENTS` (a part
   entered by hand with no column in a section that sits the subject: this term's, and an earlier
   term's without an exam; one with an exam was checked at that exam's publish), `MAKE_UP_PENDING`, `TERM_NOT_PUBLISHED` (an earlier term's
-  exam), `FEED_NOT_READY` (the lesson evaluation and the Hifz register, until FA4).
+  exam), `FEED_NOT_READY` (a feed that cannot count yet: see FA4 below).
 - **Warnings** (`PublishCheck.warnings.scheme`, shown, never blocking): `NOTHING_COUNTED`
   (students with a part where nothing counted, which adds 0: absent from every class test left
   out, or missing from an earlier exam), `NOT_ENTERED` (cells left blank, never counted),
@@ -486,6 +486,32 @@ exactly today's.
   replaced wherever the class uses it). Nothing is written, locked or audited, and a `whatIf` with
   `lock` (publishing) throws; without `whatIf` the computation is unchanged. The two reads are READ
   COMMITTED: a student or subject in only one (a change landing between them) is left out.
+
+### The lesson evaluation feed (FA4a, [detail plan](plans/fa4-feeds.md))
+
+A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
+([lesson-evaluation.md](lesson-evaluation.md)), never typed in columns.
+
+- **The points table** is in the part (`points`, e.g. good 3, average 2, weak 1): whole numbers 0
+  to 10, the highest above 0, exactly the feed's marks. A feed is one planned instance, `AVERAGE`,
+  with the absent rule `ZERO` or `EXCLUDED` (`FEED_COMPONENT`), and its term has an exam
+  (`FEED_NEEDS_EXAM`). Any other part refuses a table (`FEED_POINTS`). A teacher's override keeps
+  the scheme's table.
+- **What counts:** the student's evaluations of the subject (every kitab, and those without one),
+  each one instance out of the highest points; ABSENT by the absent rule; cleared rows never. The
+  term's window runs from the day after the latest earlier term's exam ended (the academic year's
+  first day for the first term) to this exam's last day; a mark after it counts for the next term.
+- **Earlier terms count as published:** the earlier exam's stored breakdown (its aggregate, as one
+  instance), like its exam total; a later edit of an old lesson mark changes no published card and
+  no later term's line. Lesson marks are not locked at publish: the snapshot keeps what it counted.
+- **Read through the service:** `LessonEvalService.marksFor` (read only); the assessment module
+  never reads lesson tables.
+- **`FEED_NOT_READY`** stays for the lesson evaluation module off, a part without a valid table (a
+  scheme saved before FA4), a feed in a term without an exam, and every `HIFZ` part (FA-9 waits for
+  the owner: the register has no test marks).
+- Tests: `assessment.test.ts` (the checks, days to instances, a published aggregate counted again
+  exactly) and `exams-assessment-feeds.e2e-spec.ts` (the windows, publish, a later edit changing
+  nothing, the module off and Hifz blocking). The golden NCTB results are unchanged.
 
 ### How the marks were made (FA3c)
 

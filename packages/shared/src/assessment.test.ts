@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASSESSMENT_PRESETS,
+  DEFAULT_FEED_POINTS,
   aggregateComponent,
   assessmentSchemeProblems,
+  feedInstances,
   schemeSubjectResult,
   type AssessmentComponentSpec,
   type AssessmentInstanceScore,
@@ -445,5 +447,109 @@ describe('review round 1 (#112): exact final marks, checked marks, the full mark
     expect(one({ ...exam('final', 100), absentRule: 'MAKE_UP' })).toEqual([
       { code: 'EXAM_COMPONENT', term: 0, component: 0 },
     ]);
+  });
+});
+
+describe('FA4: the lesson evaluation feed', () => {
+  const lessons = (data: Partial<AssessmentComponentSpec> = {}) =>
+    component({
+      key: 'lessons',
+      kind: 'LESSON_EVAL',
+      instances: 1,
+      weight: 20,
+      points: { ...DEFAULT_FEED_POINTS.LESSON_EVAL },
+      ...data,
+    });
+  const term = (...components: AssessmentComponentSpec[]) =>
+    scheme([{ key: 'annual', weight: 100, components }]);
+  const codes = (s: AssessmentSchemeSpec) => assessmentSchemeProblems(s).map((p) => p.code);
+
+  it('accepts a feed beside an exam, and refuses one in a term without an exam', () => {
+    expect(codes(term(lessons(), exam('exam', 80)))).toEqual([]);
+    expect(assessmentSchemeProblems(term(component({ key: 'ct' }), lessons()))).toEqual([
+      { code: 'FEED_NEEDS_EXAM', term: 0, component: 1 },
+    ]);
+  });
+
+  it('a feed is one instance, averaged, without make-up', () => {
+    for (const data of [
+      { instances: 3 },
+      { aggregation: 'SUM' as const },
+      { aggregation: 'BEST_N' as const, bestN: 1 },
+      { absentRule: 'MAKE_UP' as const },
+    ]) {
+      expect(codes(term(lessons(data), exam('exam', 80)))).toContain('FEED_COMPONENT');
+    }
+    expect(codes(term(lessons({ absentRule: 'ZERO' }), exam('exam', 80)))).toEqual([]);
+  });
+
+  it('the points table: exactly the marks, whole 0 to 10, the highest above 0', () => {
+    for (const points of [
+      undefined,
+      null,
+      { GOOD: 3, AVERAGE: 2 },
+      { GOOD: 3, AVERAGE: 2, WEAK: 1, FAIR: 1 },
+      { GOOD: 11, AVERAGE: 2, WEAK: 1 },
+      { GOOD: 2.5, AVERAGE: 2, WEAK: 1 },
+      { GOOD: -1, AVERAGE: 0, WEAK: 0 },
+      { GOOD: 0, AVERAGE: 0, WEAK: 0 },
+    ]) {
+      expect(codes(term(lessons({ points }), exam('exam', 80)))).toEqual(['FEED_POINTS']);
+    }
+    expect(
+      codes(term(lessons({ points: { GOOD: 0, AVERAGE: 0, WEAK: 10 } }), exam('exam', 80))),
+    ).toEqual([]);
+    // Any other part refuses a table.
+    expect(codes(term(component({ points: { GOOD: 3 } }), exam('exam', 80)))).toEqual([
+      'FEED_POINTS',
+    ]);
+  });
+
+  it('each day is one instance out of the highest points; ABSENT by the absent rule', () => {
+    const days = [
+      { date: '2027-02-03', mark: 'WEAK' },
+      { date: '2027-02-01', mark: 'GOOD' },
+      { date: '2027-02-02', mark: 'ABSENT' },
+      { date: '2027-02-04', mark: 'AVERAGE' },
+    ];
+    const inst = feedInstances(DEFAULT_FEED_POINTS.LESSON_EVAL, days);
+    expect(inst.map((i) => [i.order, i.fullMarks, i.scoreH, i.absent])).toEqual([
+      [0, 3, 300, false],
+      [1, 3, null, true],
+      [2, 3, 100, false],
+      [3, 3, 200, false],
+    ]);
+    // Excluded: (3 + 1 + 2) / 3 = 2 of 3. Zero: 6 / 4 = 1.5 of 3.
+    expect(aggregateComponent(lessons(), inst).aggregateH).toBe(200);
+    expect(aggregateComponent(lessons({ absentRule: 'ZERO' }), inst).aggregateH).toBe(150);
+    // A mark the table does not name is left out (a Hifz mark in a lesson table).
+    expect(
+      feedInstances(DEFAULT_FEED_POINTS.LESSON_EVAL, [{ date: '2027-02-01', mark: 'FAIR' }]),
+    ).toEqual([]);
+  });
+
+  it('lessons 20 + exam 80: the average of points scaled to the weight, cut once', () => {
+    const spec = term(lessons(), exam('exam', 80));
+    // GOOD, GOOD, AVERAGE: 8 / 3 = 2.66 of 3 → 2.66 / 3 × 20 = 17.73; exam 70 of 100 → 56.
+    const r = schemeSubjectResult(spec, 100, {
+      lessons: feedInstances(DEFAULT_FEED_POINTS.LESSON_EVAL, [
+        { date: '2027-02-01', mark: 'GOOD' },
+        { date: '2027-02-02', mark: 'GOOD' },
+        { date: '2027-02-03', mark: 'AVERAGE' },
+      ]),
+      exam: [at(70, 100)],
+    });
+    expect(r.terms[0]!.components.map((c) => c.contributionH)).toEqual([1773, 5600]);
+    expect(r.obtainedH).toBe(7373);
+    // An earlier term as published: its aggregate as one instance gives the same line.
+    const again = schemeSubjectResult(spec, 100, {
+      lessons: [{ order: 0, fullMarks: 3, scoreH: 266, absent: false, madeUpH: null }],
+      exam: [at(70, 100)],
+    });
+    expect(again.obtainedH).toBe(7373);
+    // No lesson marks at all: nothing counted, named.
+    const none = schemeSubjectResult(spec, 100, { lessons: [], exam: [at(70, 100)] });
+    expect(none.noneCounted).toEqual(['lessons']);
+    expect(none.obtainedH).toBe(5600);
   });
 });

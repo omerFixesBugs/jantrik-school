@@ -483,3 +483,7 @@ for the owner), then the workload items.
   generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
   hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
   "Exam duty" card ([exams.md](../exams.md)).
+- **FA4a, the lesson evaluation feed:** a `LESSON_EVAL` part counts the term's lesson marks by the
+  scheme's points table (each evaluation one instance, averaged; the window ends on the exam's last
+  day), earlier terms as published, read through `LessonEvalService`; Hifz still blocks (FA-9)
+  ([exams.md](../exams.md)).
