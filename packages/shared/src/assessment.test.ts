@@ -493,7 +493,7 @@ describe('FA4: the lesson evaluation feed', () => {
       { GOOD: 2.5, AVERAGE: 2, WEAK: 1 },
       { GOOD: -1, AVERAGE: 0, WEAK: 0 },
       { GOOD: 0, AVERAGE: 0, WEAK: 0 },
-    ]) {
+    ] as (Readonly<Record<string, number>> | null | undefined)[]) {
       expect(codes(term(lessons({ points }), exam('exam', 80)))).toEqual(['FEED_POINTS']);
     }
     expect(
