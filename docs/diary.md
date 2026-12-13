@@ -80,6 +80,7 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 | `GET /diary/settings`                                  | OWNER/ADMIN                                       | the evening SMS switch and time (no row: off, 17:00, `version` 0)           |
 | `PUT /diary/settings`                                  | OWNER/ADMIN                                       | `{ eveningSms, eveningTime, baseVersion }`                                  |
 | `GET /diary/settings/estimate`                         | OWNER/ADMIN                                       | this month's cost and whether it fits the cap (below)                       |
+| `GET /diary/settings/alerts`                           | OWNER/ADMIN                                       | evening runs over the cap in the last 3 days (the dashboard warning)        |
 
 **Saving** (as the lesson evaluation and Hifz): the key's live entry is locked `FOR NO KEY UPDATE`
 (a lock wait over 5 s: 409 `BUSY`). A retry with the entry's last `submissionId` is answered from
@@ -136,8 +137,7 @@ month's NOT_DONE marks per subject.
 
 ## The evening SMS (diary item 11, DI-3)
 
-**Off by default (HW-13).** OWNER/ADMIN switch it on and pick the time on `/diary/overview`; nothing is
-sent yet: the run is DI-3b.
+**Off by default (HW-13).** OWNER/ADMIN switch it on and pick the time on `/diary/overview`.
 
 - **The setting** (`diary_settings`, one row per institute, made by the first save): the switch
   and the time, 08:00 to 20:59 (quiet hours: 422 `QUIET_HOURS`; a badly formed time: 400). Saved
@@ -153,6 +153,28 @@ sent yet: the run is DI-3b.
 - **Switching on** shows the estimate again in a dialog and saves once confirmed; switching off
   and a new time wait for Save. The card saves from the version its draft started from, so a change
   saved meanwhile elsewhere is a conflict, never overwritten.
+- **The run** (DI-3b, `DiaryDigestService`): the `diary` queue's `diary-evening` job every
+  5 minutes visits the institutes in the Redis set `diary:evening-tenants` (added after commit
+  when the setting is saved on, and again whenever it is read on, should Redis lose the set),
+  each in its own transaction. An institute whose switch or DIARY module is off, or which is
+  closed, leaves the set. Before the time set: nothing. From it, once a day (one
+  `diary_digest_runs` row per institute and day, written with the SMS in one transaction under a
+  per-institute lock, so a retried or doubled job sends nothing twice):
+  - more than 3 hours late, or in quiet hours: **EXPIRED**, nothing sent;
+  - not a working day, no live HOMEWORK today (class notes never count), or no phone to tell:
+    **NOTHING_TO_SEND**;
+  - otherwise one SMS per primary-guardian phone of the ACTIVE children of the current year who
+    see some of today's homework (`diaryVisibleTo`: a general note, or a subject they take), with
+    one line per child, siblings in any section together in class, section and roll order. Fixed
+    Bangla, at most 2 parts (`diaryDigestText`): "আজকের বাড়ির কাজ — তাসনিম: বাংলা, গণিত। রাফি:
+    ইংরেজি। বিস্তারিত অ্যাপে। <institute>"; when longer, the institute's name goes, then names
+    keep their first words (20 code points), then subjects become "+২টি বিষয়", the child with
+    the most first; at the last, "৩ জনের ৭টি বিষয়". A general note reads "সাধারণ". Purpose
+    `DIARY_DIGEST`, dedupe key `diary:<phone>:<date>`, queued with `queueAll` behind other SMS,
+    **all or nothing within the evening cap** (the cap less 10 %, less what was sent today):
+    **SENT**, or **FAILED_OVER_CAP** with nothing sent and the OWNER/ADMIN dashboard warning for
+    3 days. A queued evening SMS is dropped before sending once the switch is off. No phone in the
+    job's data or the logs (institute ids and outcomes only).
 
 ## Screens
 
@@ -214,6 +236,9 @@ sent yet: the run is DI-3b.
 - **The evening SMS card** (OWNER/ADMIN, at the end of the overview, `/diary/overview`): the switch, the
   time, the estimate (phones, working days, SMS and taka at 1 and 2 segments, the evening cap) with
   "fits" or "over the cap", and the confirmation dialog when switching on.
+- **The dashboard warning** (OWNER/ADMIN, where DIARY is on; `next/dynamic`, nothing while
+  loading or when none): "ডায়েরির সন্ধ্যার এসএমএস যায়নি" with each day's SMS needed and the
+  evening's cap left, and a link to the settings.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
   ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
   error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where
@@ -222,8 +247,7 @@ sent yet: the run is DI-3b.
 ## Not built yet
 
 - **DI-1b** the photo retention job (HW-9: photos deleted 60 days after their academic year ends,
-  the text kept); **DI-3b** the evening run (`diary_digest_runs`, the job, the text, the dashboard
-  warning); **DI-3c** the unread count and one entry as an SMS.
+  the text kept); **DI-3c** the unread count and one entry as an SMS.
 - No Playwright spec for photos or checking yet (the API e2e covers the rules).
 - **The class routine** (build program item 9, `/routine`) is not used: the diary was built
   without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A

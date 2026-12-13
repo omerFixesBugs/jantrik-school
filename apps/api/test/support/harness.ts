@@ -42,6 +42,7 @@ import { RETENTION_JOB, RETENTION_QUEUE } from '../../src/retention/log-retentio
 import { SMS_PROVIDER, type MemorySmsProvider } from '../../src/sms/sms.providers.js';
 import { TenantAccessService } from '../../src/tenancy/tenant-access.service.js';
 import { Clock } from '../../src/common/clock.js';
+import { DIARY_EVENING_JOB, DIARY_QUEUE } from '../../src/diary/diary-digest.service.js';
 import { PAYMENTS_CONFIG, type PaymentsConfig } from '../../src/payments/payments.config.js';
 import { PAYMENTS_QUEUE, PAYMENTS_SWEEP_JOB } from '../../src/payments/payments.constants.js';
 import { TestController } from './test.controller.js';
@@ -118,6 +119,8 @@ export async function createHarness(
   await app
     .get<Queue>(getQueueToken(ACCOUNTS_POSTING_QUEUE))
     .removeJobScheduler(POSTING_NIGHTLY_JOB);
+  // Nor the diary's evening SMS (tests call DiaryProcessor.eveningAll).
+  await app.get<Queue>(getQueueToken(DIARY_QUEUE)).removeJobScheduler(DIARY_EVENING_JOB);
   const prisma = createPrismaClient(process.env['DATABASE_URL']!);
   return {
     app,

@@ -483,3 +483,8 @@ for the owner), then the workload items.
   pick a time outside quiet hours on `/diary/overview`, after a cost preview (phones × working days × 1 or
   2 segments at the platform's rate) that says whether it fits the daily cap less a 10 % reserve;
   nothing is sent until DI-3b ([diary.md](../diary.md) → The evening SMS).
+- **Diary item 11, DI-3b, the evening run:** at the time set, once a day, one SMS per guardian
+  phone listing the homework subjects its active children see (siblings in any section together,
+  at most 2 parts), all or nothing within the cap less 10 %; EXPIRED when over 3 hours late; the
+  OWNER/ADMIN dashboard warns for 3 days when it did not fit ([diary.md](../diary.md) → The
+  evening SMS).

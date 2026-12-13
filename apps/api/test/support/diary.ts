@@ -29,6 +29,7 @@ export interface DiarySchool {
   accountant: string;
   /** The guardian of `child` (A) and of `leftChild` (A, transferred). */
   guardian: string;
+  guardianPhone: string;
   /** Class 9's sections A and B, and a Class 6 section. */
   sectionA: string;
   sectionB: string;
@@ -211,6 +212,7 @@ export async function diarySchool(
   return {
     tenantId,
     yearStart,
+    guardianPhone,
     admin: admin.token,
     adminUserId: admin.userId,
     classTeacher: classTeacher.token,

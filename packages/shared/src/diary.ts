@@ -1,7 +1,9 @@
 import type { NonWorkingDay, PersonRef, SectionRef } from './attendance.js';
 import { QUIET_HOURS } from './broadcasts.js';
 import { addDays, isoWeekday, type IsoDate } from './dates.js';
+import { formatCount } from './format.js';
 import type { LabelKey } from './setup-values.js';
+import { smsLength } from './sms.js';
 
 /**
  * Homework and the class diary (build program item 10b, docs/diary.md): a section's homework or
@@ -455,4 +457,85 @@ export interface DiaryEveningEstimate {
   eveningCap: number;
   /** Whether one evening's SMS fit in `eveningCap` (other SMS the same day aside). */
   fits: boolean;
+}
+
+// ── The evening SMS's run (diary item 11, DI-3b, HW3) ────────────────────────────────────────────
+
+/** The run waits at most this long after the time set; later (or in quiet hours) it expires. */
+export const DIARY_DIGEST_LATE_MINUTES = 180;
+/** At most this many SMS parts per phone. */
+export const DIARY_DIGEST_MAX_SEGMENTS = 2;
+/**
+ * A name shortened for the SMS keeps whole words up to this many characters (code points: a Bangla
+ * vowel sign is one), at least one word.
+ */
+export const DIARY_DIGEST_NAME_MAX = 20;
+/** A general homework note (no subject) in the evening SMS. */
+export const DIARY_DIGEST_GENERAL = 'সাধারণ';
+
+/** One child on a phone: their Bangla name and today's homework subjects (Bangla), in order. */
+export interface DiaryDigestChild {
+  name: string;
+  subjects: readonly string[];
+}
+
+const codePoints = (text: string) => Array.from(text).length;
+
+/** Whole words from the start, up to `DIARY_DIGEST_NAME_MAX` code points; the first word always. */
+export function diaryDigestShortName(name: string): string {
+  const [first = '', ...rest] = name.trim().split(/\s+/);
+  let out = first;
+  for (const word of rest) {
+    if (codePoints(`${out} ${word}`) > DIARY_DIGEST_NAME_MAX) break;
+    out = `${out} ${word}`;
+  }
+  return out;
+}
+
+/**
+ * The evening SMS for one guardian phone (HW3): fixed Bangla, one line per child, at most 2 parts.
+ * "আজকের বাড়ির কাজ — তাসনিম: বাংলা, গণিত। রাফি: ইংরেজি। বিস্তারিত অ্যাপে। <institute>". When
+ * longer it drops the institute's name, then shortens the children's names, then lists fewer
+ * subjects ("+২টি বিষয়"), the child with the most listed first (everyone keeps one before anyone
+ * keeps none); at the very last, only the counts.
+ */
+export function diaryDigestText(children: readonly DiaryDigestChild[], institute: string): string {
+  const fits = (text: string) => smsLength(text).segments <= DIARY_DIGEST_MAX_SEGMENTS;
+  const n = (v: number) => formatCount(v, 'bn');
+  const compose = (
+    rows: readonly { name: string; shown: readonly string[]; hidden: number }[],
+    withInstitute: boolean,
+  ) => {
+    const lines = rows.map(({ name, shown, hidden }) => {
+      const more = hidden ? `${shown.length ? ', +' : ''}${n(hidden)}টি বিষয়` : '';
+      return `${name}: ${shown.join(', ')}${more}`;
+    });
+    const tail = withInstitute && institute.trim() ? ` ${institute.trim()}` : '';
+    return `আজকের বাড়ির কাজ — ${lines.join('। ')}। বিস্তারিত অ্যাপে।${tail}`;
+  };
+  const rows = children.map((c) => ({ name: c.name.trim(), shown: [...c.subjects], hidden: 0 }));
+  for (const text of [compose(rows, true), compose(rows, false)]) if (fits(text)) return text;
+  const short = rows.map((r) => ({ ...r, name: diaryDigestShortName(r.name) }));
+  for (;;) {
+    const text = compose(short, false);
+    if (fits(text)) return text;
+    const most = short.reduce<(typeof short)[number] | null>(
+      // Ties go to the later child, so the first ones keep their subjects longest.
+      (best, r) => (r.shown.length && (!best || r.shown.length >= best.shown.length) ? r : best),
+      null,
+    );
+    if (!most) break;
+    most.shown = most.shown.slice(0, -1);
+    most.hidden += 1;
+  }
+  const subjects = children.reduce((sum, c) => sum + c.subjects.length, 0);
+  return `আজকের বাড়ির কাজ — ${n(children.length)} জনের ${n(subjects)}টি বিষয়। বিস্তারিত অ্যাপে।`;
+}
+
+/** GET /diary/settings/alerts: evening runs that did not fit the cap, in the last 3 days. */
+export interface DiaryEveningAlert {
+  date: IsoDate;
+  /** The SMS needed, and what the evening had left of the cap less the reserve. */
+  needed: number;
+  capLeft: number;
 }

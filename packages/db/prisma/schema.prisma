@@ -355,6 +355,8 @@ enum SmsPurpose {
   ADMISSION_RESULT
   /// An admin's SMS broadcast to guardians or staff (notices, sprint 1 P6b).
   BROADCAST
+  /// The evening SMS of the day's homework to the primary guardian (diary item 11, DI-3b).
+  DIARY_DIGEST
 
   @@map("sms_purpose")
 }
@@ -926,6 +928,7 @@ model Tenant {
   diaryEntryImages      DiaryEntryImage[]
   diaryCheckSheets      DiaryCheckSheet[]
   diarySettings         DiarySettings?
+  diaryDigestRuns       DiaryDigestRun[]
   diaryChecks           DiaryCheck[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings      CalendarSettings?
@@ -7762,4 +7765,41 @@ model DiarySettings {
 
   @@unique([tenantId, id])
   @@map("diary_settings")
+}
+
+enum DiaryDigestOutcome {
+  /// The SMS were queued (all of them).
+  SENT
+  /// Not a working day, no live homework, or no phone to tell.
+  NOTHING_TO_SEND
+  /// They did not fit the daily cap less the 10 % reserve: none was sent.
+  FAILED_OVER_CAP
+  /// The run came more than 3 hours late (or in quiet hours): none was sent.
+  EXPIRED
+
+  @@map("diary_digest_outcome")
+}
+
+/// One evening SMS run of an institute on one day (diary item 11, DI-3b): written with its SMS in
+/// one transaction, so a retried job finds it and sends nothing twice. Never changed.
+model DiaryDigestRun {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  tenantId  String             @map("tenant_id") @db.Uuid
+  /// The institute's day.
+  runDate   DateTime           @map("run_date") @db.Date
+  outcome   DiaryDigestOutcome
+  /// Guardian phones with homework to tell about.
+  phones    Int                @default(0)
+  /// SMS queued (SENT only; dedupe keys may make it fewer than the phones).
+  queued    Int                @default(0)
+  /// FAILED_OVER_CAP: the SMS needed and what the evening had left.
+  needed    Int?
+  capLeft   Int?               @map("cap_left")
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, runDate])
+  @@unique([tenantId, id])
+  @@map("diary_digest_runs")
 }

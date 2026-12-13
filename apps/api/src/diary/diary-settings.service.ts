@@ -15,9 +15,7 @@ import { Clock } from '../common/clock.js';
 import { RequestContext } from '../common/request-context.js';
 import { AudienceService } from '../notices/audience.service.js';
 import { Db } from '../tenancy/db.service.js';
-
-/** What the evening SMS may use of the daily cap: 10 % is kept for absent alerts and receipts. */
-export const eveningCapOf = (dailyCap: number): number => Math.floor((dailyCap * 9) / 10);
+import { DiaryDigestService, eveningCapOf } from './diary-digest.service.js';
 
 /**
  * The class diary's settings (diary item 11, DI-3a, docs/diary.md): the evening SMS switch and
@@ -33,12 +31,18 @@ export class DiarySettingsService {
     private readonly settings: AttendanceSettingsService,
     private readonly audience: AudienceService,
     private readonly clock: Clock,
+    private readonly digest: DiaryDigestService,
   ) {}
 
   async get(): Promise<DiarySettingsView> {
     const row = await this.db.tx.diarySettings.findFirst({
       select: { eveningSms: true, eveningTime: true, version: true },
     });
+    if (row?.eveningSms) {
+      // Lists the institute for the evening job again, should Redis have lost the set.
+      const tenantId = this.context.requireTenantId();
+      await this.context.afterCommit(() => this.digest.listEvening(tenantId, true));
+    }
     return row ?? { eveningSms: false, eveningTime: DIARY_EVENING_DEFAULT, version: 0 };
   }
 
@@ -53,6 +57,8 @@ export class DiarySettingsService {
     const tx = this.db.tx;
     const { tenantId, userId } = this.context.requirePrincipal();
     const next = { eveningSms: input.eveningSms, eveningTime: input.eveningTime };
+    // The evening job visits the institute from now on, or no longer (only once committed).
+    await this.context.afterCommit(() => this.digest.listEvening(tenantId!, next.eveningSms));
     const [locked] = await tx.$queryRaw<{ id: string }[]>`
       SELECT id::text FROM diary_settings WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
     if (!locked) {

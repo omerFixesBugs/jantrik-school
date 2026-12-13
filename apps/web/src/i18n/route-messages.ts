@@ -61,6 +61,7 @@ export const ROUTE_MESSAGES = {
     'hifz.common',
     'hifz.dashboard',
     'hifz.guardian',
+    'diary.eveningAlert',
     'diary.line',
     'lessonEval.common',
     'lessonEval.guardian',

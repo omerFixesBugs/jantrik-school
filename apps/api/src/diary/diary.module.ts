@@ -38,9 +38,11 @@ import {
   type DiarySectionsResponse,
   type DiaryWeek,
   diarySettingsSchema,
+  type DiaryEveningAlert,
   type DiaryEveningEstimate,
   type DiarySettingsView,
 } from '@jantrik/shared';
+import { BullModule } from '@nestjs/bullmq';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { OwnTransaction, RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
@@ -48,6 +50,8 @@ import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { NoticesModule } from '../notices/notices.module.js';
 import { ImageUpload, sendStoredImage, type UploadedImage } from '../files/files.module.js';
 import { DiaryChecksService } from './diary-checks.service.js';
+import { DIARY_QUEUE, DiaryDigestService } from './diary-digest.service.js';
+import { DiaryProcessor } from './diary.processor.js';
 import { DiaryImagesService } from './diary-images.service.js';
 import { DiarySettingsService } from './diary-settings.service.js';
 import { DiaryService } from './diary.service.js';
@@ -196,7 +200,10 @@ export class DiaryOverviewController {
 @RequireModule('DIARY')
 @Roles('OWNER', 'ADMIN')
 export class DiarySettingsController {
-  constructor(private readonly settings: DiarySettingsService) {}
+  constructor(
+    private readonly settings: DiarySettingsService,
+    private readonly digest: DiaryDigestService,
+  ) {}
 
   @Get()
   get(): Promise<DiarySettingsView> {
@@ -211,6 +218,12 @@ export class DiarySettingsController {
   @Get('estimate')
   estimate(): Promise<DiaryEveningEstimate> {
     return this.settings.estimate();
+  }
+
+  /** The dashboard's warning (DI-3b): evening runs over the cap in the last 3 days. */
+  @Get('alerts')
+  alerts(): Promise<DiaryEveningAlert[]> {
+    return this.digest.alerts();
   }
 }
 
@@ -256,13 +269,21 @@ export class ChildDiaryController {
 @Module({
   // AttendanceSettingsService: today, the edit window, weekly off days and holidays.
   // NoticesModule: the broadcasts' audience counts the evening SMS's phones (DI-3a).
-  imports: [AttendanceModule, NoticesModule],
+  // The diary queue: the evening SMS job every 5 minutes (DI-3b).
+  imports: [AttendanceModule, NoticesModule, BullModule.registerQueue({ name: DIARY_QUEUE })],
   controllers: [
     DiaryController,
     DiaryOverviewController,
     DiarySettingsController,
     ChildDiaryController,
   ],
-  providers: [DiaryService, DiaryImagesService, DiaryChecksService, DiarySettingsService],
+  providers: [
+    DiaryService,
+    DiaryImagesService,
+    DiaryChecksService,
+    DiarySettingsService,
+    DiaryDigestService,
+    DiaryProcessor,
+  ],
 })
 export class DiaryModule {}
