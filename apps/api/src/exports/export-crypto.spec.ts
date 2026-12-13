@@ -111,9 +111,13 @@ describe('one-time download links', () => {
     const forged = Buffer.from(
       JSON.stringify([1, tenant, randomUUID(), claims.userId, now + 120, 'a'.repeat(22)]),
     ).toString('base64url');
+    // Flip one bit of the MAC itself: overwriting its last characters with fixed ones left it
+    // unchanged whenever the random MAC already ended in them (about one run in a thousand).
+    const changed = Buffer.from(mac!, 'base64url');
+    changed[0] = changed[0]! ^ 1;
     for (const bad of [
       `${forged}.${mac}`,
-      `${body}.${mac!.slice(0, -2)}AA`,
+      `${body}.${changed.toString('base64url')}`,
       signExportLink(exportKeys({ EXPORT_FILES_KEY: 'k'.repeat(40) }), claims).token,
       '',
       'a.b.c',

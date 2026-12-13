@@ -1,19 +1,28 @@
 'use client';
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { formatCount, formatIdentifier, toAsciiDigits, type FeeStudentHit } from '@jantrik/shared';
+import {
+  formatCount,
+  formatIdentifier,
+  toAsciiDigits,
+  verifyCodeFromScan,
+  type FeeStudentHit,
+} from '@jantrik/shared';
 import {
   ChevronRightIcon,
   ReceiptTextIcon,
+  ScanQrCodeIcon,
   SearchIcon,
   SearchXIcon,
   UserSearchIcon,
   XIcon,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { useCanScanCards } from '@/components/fees/counter/card-scan-support';
 import {
   EmptyState,
   feeKeys,
@@ -30,14 +39,49 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { pick, useFeeRoles } from '@/lib/fees';
 import { useDebounced, useErrorMessage } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { useUrlParams } from '@/lib/view-state';
 
+// The camera dialog loads only when it is opened (Chrome on Android, macOS, ChromeOS).
+const CardScannerDialog = dynamic(
+  () => import('@/components/fees/counter/card-scanner').then((m) => m.CardScannerDialog),
+  { loading: () => null },
+);
+
+/**
+ * A card's code in what was typed or scanned: a verification URL (`…/v/…`, any case) or a bare
+ * code, which always starts with a digit (0–7). A name read as a code (`O`, `I`, `L` stand for
+ * digits in a typed code) is searched as a name instead.
+ */
+function scannedCardCode(text: string): string | null {
+  if (!/\/v\//i.test(text) && !/^[0-7]/.test(text)) return null;
+  return verifyCodeFromScan(text);
+}
+
+/**
+ * Text never written into the address: a card's URL, or 20 or more characters that read as a code
+ * the way the code reader reads them (any case, spaces and dashes dropped, `O` as `0`, `I` and
+ * `L` as `1`): a whole code or most of one, its secret. The price: a long Latin name starting with
+ * O, I or L is searched as usual but not kept in the address.
+ */
+function keepOutOfAddress(text: string): boolean {
+  if (/\/v\//i.test(text) || verifyCodeFromScan(text) !== null) return true;
+  const read = text
+    .toUpperCase()
+    .replace(/[\s-]+/g, '')
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1');
+  return /^[0-7][0-9A-Z]{19,}/.test(read);
+}
+
 /** The API returns at most this many hits (fee-students.service.ts). */
 const HIT_LIMIT = 20;
+/** The search's longest term (feeStudentSearchSchema); the field takes more for a scanned URL. */
+const TERM_MAX = 80;
 
 export default function FeesCounterPage() {
   return (
@@ -57,7 +101,8 @@ export default function FeesCounterPage() {
  * The fee counter (docs/fees.md → Collecting cash), phone-first: one big search by name, student
  * ID or guardian phone (Bangla digits typed are searched as ASCII), then a card per student that
  * opens their ledger. The accountant sees guardian phones masked and searches a phone only by the
- * whole number (decision #19).
+ * whole number (decision #19). The QR on a student's ID card opens their ledger at once (workload
+ * item 1): a USB scanner types the card's URL into the search, a phone reads it with the camera.
  */
 function CounterSearch() {
   const t = useTranslations('fees.counter.search');
@@ -70,12 +115,17 @@ function CounterSearch() {
   const [text, setText] = useState(() => params.get('q') ?? '');
   const typed = text.trim();
   const settled = useDebounced(typed, 300);
-  const term = toAsciiDigits(settled);
+  const term = toAsciiDigits(settled).slice(0, TERM_MAX);
   const input = useRef<HTMLInputElement>(null);
+  // A scanned card's code: looked up at once (a scanner types fast), never searched as a name.
+  const cardCode = scannedCardCode(typed);
+  const canScan = useCanScanCards();
+  const [scanning, setScanning] = useState(false);
 
-  // The settled search goes into the address (replace, not a new history entry).
+  // The settled search goes into the address (replace, not a new history entry); a card's code
+  // never does (it is the card's secret, and Back must not open the student again).
   useEffect(() => {
-    set({ q: settled || null });
+    set({ q: settled && !keepOutOfAddress(settled) ? settled : null });
   }, [settled, set]);
 
   // A desk keyboard starts typing at once; a phone keeps its keyboard down until tapped.
@@ -86,16 +136,43 @@ function CounterSearch() {
   const search = useQuery({
     queryKey: feeKeys.search(session?.tenant?.id, term),
     queryFn: () => client.api<FeeStudentHit[]>(`/fees/students?q=${encodeURIComponent(term)}`),
-    enabled: term.length > 0,
+    enabled: term.length > 0 && cardCode === null,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
-  const hits = term ? (search.data ?? []) : [];
+  const hits = term && cardCode === null ? (search.data ?? []) : [];
   const waiting = typed !== settled || search.isFetching;
+
+  const card = useQuery({
+    queryKey: feeKeys.card(session?.tenant?.id, cardCode ?? ''),
+    queryFn: () =>
+      client.api<FeeStudentHit>(`/fees/students/by-card?code=${encodeURIComponent(cardCode!)}`),
+    enabled: cardCode !== null,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const cardError = cardCode !== null && card.isError ? card.error : null;
+
+  // The card's student: straight to their ledger, as a click on their card would.
+  useEffect(() => {
+    if (card.data) router.push(`/fees/students/${card.data.id}`);
+  }, [card.data, router]);
+
+  // A card that was not found: at a desk (the field still focused, a USB scanner) its text is
+  // selected, so the next scan replaces it; a phone keeps its keyboard down.
+  useEffect(() => {
+    if (cardError && document.activeElement === input.current) input.current?.select();
+  }, [cardError]);
 
   const clear = () => {
     setText('');
     input.current?.focus();
+  };
+
+  const scanned = (raw: string) => {
+    setScanning(false);
+    setText(raw.trim());
   };
 
   return (
@@ -104,43 +181,57 @@ function CounterSearch() {
         <Label htmlFor="fees-search" className="text-base font-semibold">
           {t('label')}
         </Label>
-        <div className="relative">
-          <SearchIcon
-            aria-hidden
-            className="text-muted-foreground pointer-events-none absolute start-4 top-1/2 size-5 -translate-y-1/2"
-          />
-          <Input
-            ref={input}
-            id="fees-search"
-            type="search"
-            inputMode="search"
-            autoComplete="off"
-            enterKeyHint="search"
-            maxLength={80}
-            placeholder={t('placeholder')}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              // One match: Enter opens it, the way a counter works through a queue.
-              if (e.key === 'Enter' && !waiting && hits.length === 1) {
-                router.push(`/fees/students/${hits[0]!.id}`);
-              }
-            }}
-            aria-describedby="fees-search-hint"
-            data-testid="fees-search"
-            data-page-search
-            className="h-14 rounded-full ps-12 pe-14 text-lg [&::-webkit-search-cancel-button]:appearance-none"
-          />
-          {text && (
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <SearchIcon
+              aria-hidden
+              className="text-muted-foreground pointer-events-none absolute start-4 top-1/2 size-5 -translate-y-1/2"
+            />
+            <Input
+              ref={input}
+              id="fees-search"
+              type="search"
+              inputMode="search"
+              autoComplete="off"
+              enterKeyHint="search"
+              maxLength={200}
+              placeholder={t('placeholder')}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                // One match: Enter opens it, the way a counter works through a queue.
+                if (e.key === 'Enter' && cardCode === null && !waiting && hits.length === 1) {
+                  router.push(`/fees/students/${hits[0]!.id}`);
+                }
+              }}
+              aria-describedby="fees-search-hint"
+              data-testid="fees-search"
+              data-page-search
+              className="h-14 rounded-full ps-12 pe-14 text-lg [&::-webkit-search-cancel-button]:appearance-none"
+            />
+            {text && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={clear}
+                aria-label={t('clear')}
+                className="absolute end-1.5 top-1/2 -translate-y-1/2 rounded-full"
+              >
+                <XIcon aria-hidden />
+              </Button>
+            )}
+          </div>
+          {canScan && (
             <Button
               type="button"
-              variant="ghost"
-              size="icon"
-              onClick={clear}
-              aria-label={t('clear')}
-              className="absolute end-1.5 top-1/2 -translate-y-1/2 rounded-full"
+              variant="outline"
+              onClick={() => setScanning(true)}
+              data-testid="fees-scan-card"
+              className="h-14 shrink-0 rounded-full px-4 sm:px-5"
             >
-              <XIcon aria-hidden />
+              <ScanQrCodeIcon aria-hidden className="size-5" />
+              <span className="sr-only sm:not-sr-only">{t('scan')}</span>
             </Button>
           )}
         </div>
@@ -150,7 +241,22 @@ function CounterSearch() {
         </p>
       </div>
 
-      {!typed || !term ? (
+      {scanning && <CardScannerDialog onScan={scanned} onClose={() => setScanning(false)} />}
+
+      {cardCode !== null ? (
+        cardError ? (
+          <CardProblem error={cardError} onClear={clear} onRetry={() => void card.refetch()} />
+        ) : (
+          <ul className="grid gap-(--gap) md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+            <li>
+              <Skeleton className="rounded-card h-28 w-full" />
+            </li>
+            <li className="sr-only" role="status">
+              {t('cardOpening')}
+            </li>
+          </ul>
+        )
+      ) : !typed || !term ? (
         <EmptyState
           icon={UserSearchIcon}
           title={t('startTitle')}
@@ -213,6 +319,39 @@ function CounterSearch() {
         </section>
       )}
     </div>
+  );
+}
+
+/** A scanned card that opens nobody: not this institute's, cancelled, or the lookup failed. */
+function CardProblem({
+  error,
+  onClear,
+  onRetry,
+}: {
+  error: Error;
+  onClear: () => void;
+  onRetry: () => void;
+}) {
+  const t = useTranslations('fees.counter.search');
+  const describe = useErrorMessage();
+  const code = error instanceof ApiError ? error.code : undefined;
+  if (code !== 'CARD_NOT_FOUND' && code !== 'CARD_REVOKED') {
+    return <LoadError message={`${t('loadFailed')} ${describe(error)}`} onRetry={onRetry} />;
+  }
+  const revoked = code === 'CARD_REVOKED';
+  return (
+    <EmptyState
+      icon={SearchXIcon}
+      title={revoked ? t('cardRevokedTitle') : t('cardNotFoundTitle')}
+      text={revoked ? t('cardRevokedText') : t('cardNotFoundText')}
+      testId={revoked ? 'fees-card-revoked' : 'fees-card-not-found'}
+      action={
+        <Button variant="outline" className="mt-1" onClick={onClear}>
+          <XIcon aria-hidden />
+          {t('clear')}
+        </Button>
+      }
+    />
   );
 }
 
