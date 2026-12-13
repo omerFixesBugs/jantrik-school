@@ -72,6 +72,12 @@ export function useExamError() {
         STALE: t('stale'),
         RETIRED: t('retired'),
         NO_CHANGE: t('noChange'),
+        NO_SCHEME: t('noScheme'),
+        NOT_ENTERED: t('notEntered'),
+        UNKNOWN_PART: t('unknownPart'),
+        HAS_MARKS: t('hasMarks'),
+        NOT_MAKE_UP: t('notMakeUp'),
+        LEFT_BEFORE: t('leftBefore'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
       if (e.status === 404) return t('notFound');

@@ -131,6 +131,8 @@ export const ROUTE_MESSAGES = {
     'exams.students',
   ],
   examSheet: ['exams.marks', 'exams.sheetAdmin'],
+  /** Class tests and other small assessments (FA2): their screens and marks entry's words. */
+  examAssessments: ['exams.assessments', 'exams.marks'],
   examRemarks: ['exams.remarks'],
   examPrint: ['exams.print', 'fees.common.period', 'fees.common.status', 'fees.reports'],
   /** Issuing a class's marksheets (sprint 1 P9b): its words, the print's, the documents' errors. */

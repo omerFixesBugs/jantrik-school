@@ -10,6 +10,7 @@ import {
   type AssessmentGridView,
   type AssessmentInstanceView,
   type AssessmentMarkView,
+  type AssessmentMineItem,
   type AssessmentSchemeContent,
   type CreateAssessmentInput,
   type IsoDate,
@@ -32,6 +33,8 @@ const INSTANCE_SELECT = {
   heldOn: true,
   fullMarks: true,
   version: true,
+  updatedAt: true,
+  updatedById: true,
 } as const;
 
 type InstanceRow = Prisma.AssessmentGetPayload<{ select: typeof INSTANCE_SELECT }>;
@@ -46,6 +49,8 @@ const instanceView = (r: InstanceRow): AssessmentInstanceView => ({
   heldOn: dateFromDb(r.heldOn),
   fullMarks: r.fullMarks,
   version: r.version,
+  updatedAt: r.updatedAt.toISOString(),
+  updatedById: r.updatedById,
 });
 
 interface Cell {
@@ -115,6 +120,119 @@ export class AssessmentEntryService {
       ),
       canEdit: true,
     };
+  }
+
+  /**
+   * The section's subjects the caller enters small assessments for in the current year, where a
+   * scheme is in use: a teacher their own, OWNER and ADMIN every active one. By class, section,
+   * subject.
+   */
+  async mine(): Promise<AssessmentMineItem[]> {
+    const caller = await this.caller();
+    const tx = this.db.tx;
+    const year = await tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { id: true },
+    });
+    if (!year) return [];
+    const uses = await tx.assessmentSchemeAssignment.findMany({
+      where: { academicYearId: year.id },
+      select: { classLevelId: true, subjectId: true, scheme: { select: { spec: true } } },
+    });
+    if (uses.length === 0) return [];
+    // Only a scheme with a part entered by hand has anything to enter here (review of #116).
+    const enters = (spec: unknown) =>
+      (spec as AssessmentSchemeContent).terms.some((t) =>
+        t.components.some((c) => assessmentSource(c.kind) === 'ENTRY'),
+      );
+    const classDefault = new Map(
+      uses.filter((u) => u.subjectId === null).map((u) => [u.classLevelId, enters(u.scheme.spec)]),
+    );
+    const ownScheme = new Map(
+      uses.flatMap((u) => (u.subjectId ? [[u.subjectId, enters(u.scheme.spec)] as const] : [])),
+    );
+    const sectionSelect = {
+      id: true,
+      name: true,
+      sortOrder: true,
+      classLevel: { select: { id: true, code: true, nameBn: true, nameEn: true, sortOrder: true } },
+    } as const;
+    const subjectSelect = {
+      id: true,
+      code: true,
+      nameBn: true,
+      nameEn: true,
+      sortOrder: true,
+      classLevelId: true,
+    } as const;
+    type SectionRow = Prisma.SectionGetPayload<{ select: typeof sectionSelect }>;
+    type SubjectRow = Prisma.SubjectGetPayload<{ select: typeof subjectSelect }>;
+    let pairs: { section: SectionRow; subject: SubjectRow }[];
+    if (caller.isAdmin) {
+      const sections = await tx.section.findMany({
+        where: { academicYearId: year.id, isActive: true },
+        select: sectionSelect,
+      });
+      const subjects = await tx.subject.findMany({
+        where: {
+          classLevelId: { in: [...new Set(sections.map((s) => s.classLevel.id))] },
+          isActive: true,
+        },
+        select: subjectSelect,
+      });
+      pairs = sections.flatMap((section) =>
+        subjects
+          .filter((subject) => subject.classLevelId === section.classLevel.id)
+          .map((subject) => ({ section, subject })),
+      );
+    } else {
+      const own = await tx.sectionSubjectTeacher.findMany({
+        where: {
+          userId: caller.userId,
+          section: { academicYearId: year.id, isActive: true },
+          subject: { isActive: true },
+        },
+        select: { section: { select: sectionSelect }, subject: { select: subjectSelect } },
+      });
+      pairs = own;
+    }
+    pairs = pairs.filter(
+      (p) => ownScheme.get(p.subject.id) ?? classDefault.get(p.section.classLevel.id) ?? false,
+    );
+    if (pairs.length === 0) return [];
+    const counts = await tx.assessment.groupBy({
+      by: ['sectionId', 'subjectId'],
+      where: { sectionId: { in: [...new Set(pairs.map((p) => p.section.id))] } },
+      _count: { _all: true },
+    });
+    const count = new Map(counts.map((c) => [`${c.sectionId}:${c.subjectId}`, c._count._all]));
+    pairs.sort(
+      (a, b) =>
+        a.section.classLevel.sortOrder - b.section.classLevel.sortOrder ||
+        a.section.sortOrder - b.section.sortOrder ||
+        a.section.name.localeCompare(b.section.name) ||
+        a.subject.sortOrder - b.subject.sortOrder ||
+        a.subject.code.localeCompare(b.subject.code),
+    );
+    return pairs.map(({ section, subject }) => ({
+      section: {
+        id: section.id,
+        name: section.name,
+        classLevel: {
+          id: section.classLevel.id,
+          code: section.classLevel.code,
+          nameBn: section.classLevel.nameBn,
+          nameEn: section.classLevel.nameEn,
+        },
+      },
+      subject: {
+        id: subject.id,
+        code: subject.code,
+        nameBn: subject.nameBn,
+        nameEn: subject.nameEn,
+      },
+      columns: count.get(`${section.id}:${subject.id}`) ?? 0,
+    }));
   }
 
   /** A new column, for a part of the scheme in use that is entered by hand. */
@@ -254,8 +372,10 @@ export class AssessmentEntryService {
       where: { id },
       data: {
         ...data,
-        ...(data.fullMarks !== undefined ? { version: { increment: 1 } } : {}),
-        updatedById: caller.userId,
+        // Who saved the marks last: a new full mark counts (the version rises), a rename does not.
+        ...(data.fullMarks !== undefined
+          ? { version: { increment: 1 }, updatedById: caller.userId }
+          : {}),
       },
       select: INSTANCE_SELECT,
     });

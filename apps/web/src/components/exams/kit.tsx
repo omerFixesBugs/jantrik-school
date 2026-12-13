@@ -32,8 +32,10 @@ export function ExamsTabs() {
   const { isAdmin } = useExamRoles();
   const setup = pathname.startsWith('/exams/setup');
   const boards = pathname.startsWith('/exams/boards');
+  const assessments = pathname.startsWith('/exams/assessments');
   const tabs = [
-    { key: 'exams', href: '/exams', on: !setup && !boards },
+    { key: 'exams', href: '/exams', on: !setup && !boards && !assessments },
+    { key: 'assessments', href: '/exams/assessments', on: assessments },
     ...(isAdmin
       ? [
           { key: 'setup', href: '/exams/setup', on: setup },

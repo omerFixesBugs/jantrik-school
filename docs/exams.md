@@ -343,6 +343,8 @@ exactly today's.
 - **Who:** OWNER and ADMIN anywhere; a teacher only for a subject they teach in that section
   (`section_subject_teachers`, 403 `NOT_ASSIGNED`).
 - **The API** (module EXAMS):
+  - `GET /assessment/mine`: the section's subjects the caller enters, this year, where a scheme is
+    in use (a teacher their own, OWNER and ADMIN every active one), with the columns made so far.
   - `GET /assessment/grid?sectionId=&subjectId=`: the scheme in use (the subject's own this year,
     else the class's), the columns, the section's students who take the subject (group and
     elective choices, as an exam sheet), and the entered marks.
@@ -370,6 +372,17 @@ exactly today's.
   attendance keeps leavers for the days before they left. A column held after their last day takes
   no new mark for them (422 `LEFT_BEFORE`; one saved before the leaving was recorded stays and can
   be cleared), and a column's date never moves past the last day of a student with a mark there.
+- **The screens** (FA2b, Exams › Class tests, `/exams/assessments`): the teacher's subjects (only
+  where the scheme has a part entered by hand); a subject's parts entered by hand, each with its
+  columns (new, edit, delete), and one table of every mark with each student's aggregate of each
+  part so far (by the scheme's rule); a column's marks a student a line on a phone, as a mark
+  sheet: kept on the phone at every keystroke (`jantrik.assessment:` drafts, counted on the "can't
+  reach the server" screen), saved whole 3 s after typing stops, retried when offline (never sent
+  before the grid has loaded), a conflict settled silently only when the server holds exactly what
+  this phone sent and this user saved it last (`updatedById`), else the teacher chooses. Under
+  `MAKE_UP` an absent student gets a make-up field; a student who left before the column's day is
+  shown as left: a mark kept from before can only be cleared, or put back as saved after a
+  change ("restore").
 
 ## Tests
 
