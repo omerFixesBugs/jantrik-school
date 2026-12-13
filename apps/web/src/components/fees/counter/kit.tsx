@@ -26,6 +26,8 @@ export const feeKeys = {
   receipt: (tenant: string | undefined, paymentId: string) =>
     ['fees', 'receipt', tenant, paymentId] as const,
   closing: (tenant: string | undefined) => ['fees', 'closing', tenant] as const,
+  /** A scanned ID card's code (the counter's scan). */
+  card: (tenant: string | undefined, code: string) => ['fees', 'card', tenant, code] as const,
 };
 
 /** A guardian phone as the API gave it: in full (formatted) for managers, masked otherwise. */
