@@ -207,6 +207,12 @@ describe('exams: publishing with an assessment scheme (FA3a)', () => {
       ].sort((a, b) => String(a[2]).localeCompare(String(b[2]))),
     );
     expect((await publish(half, 0).expect(409)).body.code).toBe('NOT_READY');
+    // The breakdown CSV is for published results only (FA3c).
+    const early = await http(h)
+      .get(`/exams/${half.id}/classes/${ec(half)}/scheme-breakdown/csv`)
+      .set(admin())
+      .expect(409);
+    expect(early.body.code).toBe('NOT_PUBLISHED');
 
     const ct1 = await column('CT 1', s.sections.six, 'half-yearly', 'ct-1', {
       [six[0]!.id]: '20',
