@@ -163,3 +163,49 @@ export const saveAssessmentMarksSchema = z.object({
     .refine((es) => new Set(es.map((e) => e.studentId)).size === es.length, 'Each student once'),
 });
 export type SaveAssessmentMarksInput = z.input<typeof saveAssessmentMarksSchema>;
+
+// ── Teacher overrides (FA3b) ──
+
+const overrideNote = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => isPlainText(v, true), { message: 'PLAIN_TEXT' });
+
+/** GET /assessment/overrides (the office: a year's overrides). */
+export const assessmentOverridesQuerySchema = z.object({ academicYearId: z.uuid() });
+
+/** POST /assessment/overrides: a copy of the subject's scheme with the teacher's numbers. */
+export const proposeAssessmentOverrideSchema = z.object({
+  sectionId: z.uuid(),
+  subjectId: z.uuid(),
+  content: assessmentSchemeContentSchema,
+  note: overrideNote.nullable().optional(),
+});
+export type ProposeAssessmentOverrideInput = z.input<typeof proposeAssessmentOverrideSchema>;
+
+/** PATCH /assessment/overrides/:id: new numbers (proposed again). */
+export const updateAssessmentOverrideSchema = z.object({
+  version: z.number().int().min(1),
+  content: assessmentSchemeContentSchema,
+  note: overrideNote.nullable().optional(),
+});
+export type UpdateAssessmentOverrideInput = z.input<typeof updateAssessmentOverrideSchema>;
+
+/** POST /assessment/overrides/:id/decision (OWNER/ADMIN): a rejection says why. */
+export const decideAssessmentOverrideSchema = z
+  .object({
+    version: z.number().int().min(1),
+    approve: z.boolean(),
+    note: overrideNote.nullable().optional(),
+  })
+  .refine((d) => d.approve || (d.note ?? '').length > 0, {
+    path: ['note'],
+    message: 'NOTE_REQUIRED',
+  });
+export type DecideAssessmentOverrideInput = z.input<typeof decideAssessmentOverrideSchema>;
+
+/** DELETE /assessment/overrides/:id?version= */
+export const withdrawAssessmentOverrideSchema = z.object({
+  version: z.coerce.number().int().min(1),
+});

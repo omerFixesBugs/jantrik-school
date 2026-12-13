@@ -459,3 +459,7 @@ for the owner), then the workload items.
 - **Flexible assessment FA3c, how the marks were made:** the report card (folded for guardians)
   and a CSV show each scheme subject's terms, parts, lines and shares, from the snapshot only
   ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-1, teacher overrides:** a subject teacher's copy of the scheme for
+  their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
+  the proposed and out-of-date blockers and the locks; the API and its tests
+  ([exams.md](../exams.md)).

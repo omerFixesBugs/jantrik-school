@@ -110,6 +110,8 @@ export const AUDIT_ENTITIES = {
   /** Flexible assessment: the schemes, who uses which (FA1); an assessment and its marks (FA2). */
   assessment_scheme: 'MONEY_MARKS',
   assessment_scheme_assignment: 'MONEY_MARKS',
+  /** FA3b: a teacher's override of a scheme for one section, and its approval. */
+  assessment_scheme_override: 'MONEY_MARKS',
   assessment: 'MONEY_MARKS',
   exam_classes: 'MONEY_MARKS',
   exam_mark_sheet: 'MONEY_MARKS',
