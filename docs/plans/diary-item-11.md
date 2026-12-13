@@ -21,7 +21,7 @@ makes one entry per section. Item 11 carries it through each phase:
 2. `diary_entry_images`:
    - Columns: tenant, `entry_id` (composite key to `diary_entries`, RESTRICT), `position` (1–3, unique per entry: HW-8), and `file_id` + `file_kind` (a kind-bound key to `stored_files`, CHECK `DIARY_IMAGE`).
    - Forced RLS. Grants `SELECT, INSERT, DELETE`.
-   - The `stored_files` mime/size CHECKs are re-made with `DIARY_IMAGE` (a JPEG of at most 256 KB, as `BAZAR_MEMO`). Every other kind's rule is copied word for word, added `NOT VALID` and then validated.
+   - The `stored_files` mime/size CHECKs are re-made with `DIARY_IMAGE` (a JPEG of at most 250 KB (HW-8)). Every other kind's rule is copied word for word, added `NOT VALID` and then validated.
 
 **Images:** `FILE_LIMITS.DIARY_IMAGE`; `ImageService` re-encodes the photo (magic bytes, the pixel limit, long side 1600 px, metadata dropped).
 
