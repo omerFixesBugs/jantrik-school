@@ -156,8 +156,8 @@ function sameCells(a: ColumnCells, b: ColumnCells, view: ColumnView, roster: { i
  * goes to the phone at once with a new submissionId; after a short pause the whole column is
  * saved (only when every cell parses); only the server's answer for that exact submissionId
  * removes the phone's copy; network errors retry with backoff; a conflict is settled silently
- * only when the server holds exactly what one of our own unanswered sends carried (the column
- * has no "saved by", so the marks alone decide), otherwise the teacher chooses.
+ * only when this user saved it last and it holds exactly what one of our own unanswered sends
+ * carried, otherwise the teacher chooses.
  */
 export class ColumnController {
   private state: ColumnState = { view: null, draft: null, sync: { kind: 'loading' } };
@@ -311,6 +311,8 @@ export class ColumnController {
     const d = this.state.draft;
     if (!d) return;
     this.attempt = 0;
+    // A pending retry would send what was there before this edit.
+    clearTimeout(this.timer);
     const sync =
       this.state.sync.kind === 'conflict' ? this.state.sync : ({ kind: 'local' } as const);
     this.persist(
@@ -340,6 +342,28 @@ export class ColumnController {
         values: { ...d.values, [studentId]: '' },
         madeUp: { ...d.madeUp, [studentId]: '' },
       });
+  }
+
+  /** Back to the saved mark (a leaver's kept mark the server takes unchanged). */
+  restore(studentId: string) {
+    const { view, draft: d } = this.state;
+    if (!view || !d) return;
+    const saved = cellsOf(view.marks, [{ id: studentId }], this.o.locale);
+    this.edit({
+      values: { ...d.values, [studentId]: saved.values[studentId]! },
+      madeUp: { ...d.madeUp, [studentId]: saved.madeUp[studentId]! },
+    });
+  }
+
+  /** The cell differs from what the server holds. */
+  changed(studentId: string): boolean {
+    const { view, draft: d } = this.state;
+    if (!view || !d) return false;
+    const saved = cellsOf(view.marks, [{ id: studentId }], this.o.locale);
+    return (
+      canonical(d, studentId, view.column.fullMarks, view.makeUp) !==
+      canonical(saved, studentId, view.column.fullMarks, view.makeUp)
+    );
   }
 
   setMadeUp(studentId: string, value: string) {
@@ -429,7 +453,12 @@ export class ColumnController {
     clearTimeout(this.timer);
     const sync = this.state.sync;
     if (sync.kind !== 'retrying') return;
-    this.timer = setTimeout(() => this.retry(), Math.max(0, sync.at - Date.now()));
+    this.timer = setTimeout(
+      () => {
+        if (this.state.sync.kind === 'retrying') this.retry();
+      },
+      Math.max(0, sync.at - Date.now()),
+    );
   }
 
   private entries(d: ColumnDraft) {
@@ -443,14 +472,22 @@ export class ColumnController {
     const current = this.state.draft;
     if (!current || this.inflight || this.disposed) return;
     // Never without the grid: what a send carries depends on it.
-    if (!this.state.view) return void this.load();
+    const view = this.state.view;
+    if (!view) return void this.load();
+    // A cell that does not parse is never sent (the server would refuse the column).
+    if (this.invalidCount() > 0) return this.persist(current, { kind: 'local' });
     this.inflight = true;
     this.sends += 1;
     clearTimeout(this.timer);
+    const last = current.sent?.at(-1);
     const d: ColumnDraft = {
       ...current,
       state: 'pending',
-      sent: [...(current.sent ?? []), { values: current.values, madeUp: current.madeUp }].slice(-5),
+      // A retry of the same cells adds nothing, so an earlier send stays recognisable (round 2).
+      sent:
+        last && sameCells(last, current, view, current.roster)
+          ? current.sent
+          : [...(current.sent ?? []), { values: current.values, madeUp: current.madeUp }].slice(-5),
     };
     this.persist(d, { kind: 'sending' });
     let next: 'resend' | undefined;

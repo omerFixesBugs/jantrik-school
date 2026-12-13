@@ -41,6 +41,8 @@
     "leftBefore": "{name} left before this assessment’s date; no new mark can be entered for them. Clear the cell, then save.",
     "clear": "Clear",
     "clearLabel": "Roll {roll}, {name}: clear the mark",
+    "restore": "Restore",
+    "restoreLabel": "Roll {roll}, {name}: restore the saved mark",
     "aggregate": "{part}: total"
   }
 }

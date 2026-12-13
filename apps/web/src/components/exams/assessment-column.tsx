@@ -174,6 +174,18 @@ export function AssessmentColumnEntry({
                     valueError && 'border-destructive',
                   )}
                 />
+                {locked && controller.changed(st.id) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    aria-label={t('restoreLabel', { roll, name })}
+                    onClick={() => controller.restore(st.id)}
+                    data-testid="column-restore"
+                  >
+                    {t('restore')}
+                  </Button>
+                )}
                 {locked && parsed.kind !== 'blank' && (
                   <Button
                     type="button"

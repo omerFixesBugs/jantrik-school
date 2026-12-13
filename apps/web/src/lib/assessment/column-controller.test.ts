@@ -424,3 +424,49 @@ describe('review of #116', () => {
     expect(h.controller.getSnapshot().draft?.values[S2]).toBe('');
   });
 });
+
+describe('review round 2 of #116', () => {
+  it('retrying the same cells keeps the earlier sends recognisable', async () => {
+    const h = harness(grid(1, {}));
+    await h.controller.load();
+    h.controller.setValue(S1, '5');
+    // Saved, but the answer is lost.
+    h.answers.push(async (put) => {
+      await h.accept(put);
+      throw new NetworkError();
+    });
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    h.controller.setValue(S1, '7');
+    for (let i = 0; i < 6; i++) h.answers.push(() => Promise.reject(new NetworkError()));
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS + 2_000 + 4_000 + 8_000 + 15_000 + 30_000);
+    await flushPromises();
+    expect(h.puts).toHaveLength(7);
+    expect(readColumnDraft(KEY)!.sent!.map((c) => c.values[S1])).toEqual(['5', '7']);
+  });
+
+  it("a leaver's changed mark can go back to the saved one", async () => {
+    const h = harness(grid(1, { [S2]: 15 }, { leftOn: { [S2]: '2026-06-01' } }));
+    await h.controller.load();
+    expect(h.controller.changed(S2)).toBe(false);
+    h.controller.setValue(S2, '16');
+    expect(h.controller.changed(S2)).toBe(true);
+    h.controller.restore(S2);
+    expect(h.controller.getSnapshot().draft?.values[S2]).toBe('15');
+    expect(h.controller.changed(S2)).toBe(false);
+  });
+
+  it('a retry due after an edit sends nothing until the pause is over', async () => {
+    const h = harness(grid(1, {}));
+    await h.controller.load();
+    h.controller.setValue(S1, '5');
+    h.answers.push(() => Promise.reject(new NetworkError()));
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_MS);
+    expect(h.controller.getSnapshot().sync.kind).toBe('retrying');
+    // Typed mid-retry: 25 of 20 does not parse, so nothing goes.
+    h.controller.setValue(S1, '25');
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flushPromises();
+    expect(h.puts).toHaveLength(1);
+    expect(h.controller.getSnapshot().sync.kind).toBe('local');
+  });
+});

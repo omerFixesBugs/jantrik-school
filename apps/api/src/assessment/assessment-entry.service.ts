@@ -372,8 +372,10 @@ export class AssessmentEntryService {
       where: { id },
       data: {
         ...data,
-        ...(data.fullMarks !== undefined ? { version: { increment: 1 } } : {}),
-        updatedById: caller.userId,
+        // Who saved the marks last: a new full mark counts (the version rises), a rename does not.
+        ...(data.fullMarks !== undefined
+          ? { version: { increment: 1 }, updatedById: caller.userId }
+          : {}),
       },
       select: INSTANCE_SELECT,
     });
