@@ -6,6 +6,7 @@ import {
   encodeVerifyCode,
   groupVerifyCode,
   normaliseVerifyCode,
+  verifyCodeFromScan,
 } from './code-text.js';
 
 // Sprint 1 P9a (decision P9-C): the verification code's text, Crockford base32 of 16 bytes.
@@ -56,5 +57,39 @@ describe('verification code text', () => {
     ['a very long text', 'A'.repeat(10_000)],
   ])('refuses %s', (_what, text) => {
     expect(decodeVerifyCode(text)).toBeNull();
+  });
+});
+
+// Workload item 1 (13 Dec 2026): the code in a scanned ID card QR, for the fee counter.
+describe('verifyCodeFromScan', () => {
+  const code = encodeVerifyCode(new Uint8Array(Array.from({ length: 16 }, (_, i) => i * 13)));
+
+  it('takes the code from a verification URL on any origin', () => {
+    expect(verifyCodeFromScan(`https://app.jantrik.com.bd/v/${code}`)).toBe(code);
+    expect(verifyCodeFromScan(`http://localhost:3000/v/${code}`)).toBe(code);
+    expect(verifyCodeFromScan(`  https://x.test/v/${code}/?utm=1#top \n`)).toBe(code);
+    expect(verifyCodeFromScan(`https://x.test/v/${code.toLowerCase()}`)).toBe(code);
+    // A USB scanner with Caps Lock on.
+    expect(verifyCodeFromScan(`HTTPS://X.TEST/V/${code}`)).toBe(code);
+  });
+
+  it('takes a bare or grouped code', () => {
+    expect(verifyCodeFromScan(code)).toBe(code);
+    expect(verifyCodeFromScan(groupVerifyCode(code))).toBe(code);
+  });
+
+  it('is null for names, student IDs, phones and other URLs', () => {
+    for (const text of [
+      '',
+      'Rahim',
+      'SHP-2026-0001',
+      '01712345678',
+      'https://x.test/students/42',
+      `https://x.test/v/${code}X`,
+      `https://x.test/v/${code.slice(1)}`,
+      `https://x.test/${'a'.repeat(300)}/v/${code}`,
+    ]) {
+      expect(verifyCodeFromScan(text)).toBeNull();
+    }
   });
 });
