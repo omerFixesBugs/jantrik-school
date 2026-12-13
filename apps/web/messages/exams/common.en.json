@@ -85,7 +85,7 @@
       "exists": "This section already has its own numbers for this subject.",
       "notProposed": "Only numbers waiting for approval can be approved or rejected.",
       "outOfDate": "The subject's scheme changed meanwhile; the teacher sends the numbers again.",
-      "partsChanged": "The scheme changed meanwhile: close this and open it again."
+      "partsChanged": "The scheme changed meanwhile: it was reloaded, open it again."
     }
   },
   "list": {

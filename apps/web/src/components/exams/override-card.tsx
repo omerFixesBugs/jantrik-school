@@ -81,13 +81,11 @@ function useOnMoved(then?: () => void) {
 /** The status, and "out of date" when the subject's scheme moved on since. */
 function OverridePills({ override: o }: { override: AssessmentOverrideView }) {
   const t = useTranslations('exams.setup.assessment.override');
+  const Icon = STATUS_ICON[o.status];
   return (
     <span className="flex flex-wrap gap-1.5">
       <Pill tone={STATUS_TONE[o.status]}>
-        {(() => {
-          const Icon = STATUS_ICON[o.status];
-          return <Icon aria-hidden className="size-3.5" />;
-        })()}
+        <Icon aria-hidden className="size-3.5" />
         {t(`status.${o.status}`)}
       </Pill>
       {!o.fits && (

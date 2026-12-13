@@ -109,7 +109,11 @@ export function AssessmentGrid({ sectionId, subjectId }: { sectionId: string; su
   // Approved and fitting, they grade the section: the parts' counts and aggregates follow them.
   // The same terms and parts, so the columns (under the subject's scheme) group as before.
   const data: AssessmentGridView =
-    own && own.status === 'APPROVED' && own.fits && loaded.scheme
+    own &&
+    own.status === 'APPROVED' &&
+    own.fits &&
+    loaded.scheme &&
+    own.base.id === loaded.scheme.id
       ? { ...loaded, scheme: { ...loaded.scheme, content: own.content } }
       : loaded;
   const entered = (id: string) => data.marks.filter((m) => m.assessmentId === id).length;
