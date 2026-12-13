@@ -85,6 +85,7 @@ import {
   GENERATE_TENANT_JOB,
   RECALCULATE_TENANT_JOB,
 } from './dues/fee-dues.service.js';
+import { FeeChargesService } from './dues/fee-charges.service.js';
 import { FeeDuesProcessor } from './dues/fee-dues.processor.js';
 import { FeeLedgerService } from './dues/fee-ledger.service.js';
 import { FeeMobileService } from './mobile/fee-mobile.service.js';
@@ -550,6 +551,7 @@ export class FeeDuesController {
     FeeRemindersController,
   ],
   providers: [
+    FeeChargesService,
     FeeSetupService,
     FeeSiblingsService,
     FeeStudentsService,
@@ -580,6 +582,7 @@ export class FeeDuesController {
     FeeTrxIds,
     FeeAudienceRoster,
     FeeBalanceReader,
+    FeeChargesService,
   ],
 })
 export class FeesModule {}

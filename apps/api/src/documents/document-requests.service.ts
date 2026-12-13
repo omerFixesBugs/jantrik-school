@@ -4,6 +4,8 @@ import {
   formatDocumentSerial,
   OPEN_DOCUMENT_REQUEST_STATUSES,
   type CreateDocumentRequestInput,
+  type DocumentRequestFeesInput,
+  type DocumentRequestFeesView,
   type DocumentRequestDetails,
   type DocumentRequestKind,
   type DocumentRequestsResponse,
@@ -11,6 +13,7 @@ import {
   type DocumentRequestView,
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
+import { chargePeriodKey, FeeChargesService } from '../fees/dues/fee-charges.service.js';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import { Db } from '../tenancy/db.service.js';
@@ -27,6 +30,8 @@ const select = {
   decidedById: true,
   decidedAt: true,
   issuedDocumentId: true,
+  feeDueId: true,
+  feeOverrideReason: true,
   createdAt: true,
 } satisfies Prisma.DocumentRequestSelect;
 type Row = Prisma.DocumentRequestGetPayload<{ select: typeof select }>;
@@ -56,6 +61,7 @@ export class DocumentRequestsService {
     private readonly db: Db,
     private readonly context: RequestContext,
     private readonly audit: AuditService,
+    private readonly charges: FeeChargesService,
   ) {}
 
   // ── The guardian ──
@@ -130,16 +136,45 @@ export class DocumentRequestsService {
     return (await this.views([row], 'office'))[0]!;
   }
 
+  /**
+   * Approved; the kind's fee, if one is set and the institute has FEES, is charged to the student
+   * once (DR-3, DR-B). Locks: the student's row, the fee locks, then the request's, as an issue.
+   */
   async approve(id: string): Promise<DocumentRequestView> {
+    const seen = await this.peek(id);
+    await lockStudent(this.db.tx, seen.studentId);
+    const fee = await this.feeFor(seen.kind);
+    if (fee) await this.charges.lock(seen.studentId);
     const row = await this.locked(id);
     if (row.status !== 'REQUESTED') throw notOpen(row.status, ['REQUESTED']);
-    return this.change(row, { status: 'APPROVED', ...this.decided() }, 'office');
+    const feeDueId = fee
+      ? await this.charges.chargeOnce({
+          studentId: row.studentId,
+          feeHeadId: fee.feeHeadId,
+          amountPaisa: fee.amountPaisa,
+          periodKey: chargePeriodKey('DOC', row.id),
+        })
+      : null;
+    return this.change(row, { status: 'APPROVED', feeDueId, ...this.decided() }, 'office');
   }
 
-  /** Refused with a reason, before or after approval (never once issued). */
+  /**
+   * Refused with a reason, before or after approval (never once issued). Its unpaid fee is
+   * cancelled; once anything was paid, 409 FEE_PAID (void the payment first).
+   */
   async reject(id: string, reason: string): Promise<DocumentRequestView> {
+    const seen = await this.peek(id);
+    await lockStudent(this.db.tx, seen.studentId);
+    if (seen.feeDueId) await this.charges.lock(seen.studentId);
     const row = await this.locked(id);
     if (!isOpen(row.status)) throw notOpen(row.status, OPEN);
+    if (row.feeDueId) {
+      const state = (await this.charges.states([row.feeDueId])).get(row.feeDueId);
+      if (state && state.paidPaisa > 0) {
+        throw apiError(409, 'FEE_PAID', 'Something was paid on its fee: void the payment first');
+      }
+      await this.charges.cancel(row.feeDueId, `Request refused: ${reason}`);
+    }
     return this.change(
       row,
       { status: 'REJECTED', rejectReason: reason, ...this.decided() },
@@ -156,19 +191,112 @@ export class DocumentRequestsService {
     studentId: string,
     kind: DocumentRequestKind,
     issuedDocumentId: string,
+    feeReason: string | null,
   ): Promise<void> {
     const open = await this.db.tx.documentRequest.findFirst({
       where: { studentId, kind, status: { in: OPEN } },
-      select: { id: true },
+      select: { id: true, feeDueId: true },
     });
     if (!open) return;
+    if (open.feeDueId) await this.charges.lock(studentId);
     const row = await this.locked(open.id);
     if (!isOpen(row.status)) return;
+    // DR-5: the fee is paid first, or the issuer says why not.
+    let feeOverrideReason: string | null = null;
+    if (row.feeDueId) {
+      const owed = (await this.charges.states([row.feeDueId])).get(row.feeDueId)?.owedPaisa ?? 0;
+      if (owed > 0) {
+        if (!feeReason) {
+          throw apiError(409, 'REQUEST_FEE_UNPAID', 'The request fee is unpaid: give a reason', {
+            owedPaisa: owed,
+          });
+        }
+        feeOverrideReason = feeReason;
+      }
+    }
     await this.change(
       row,
-      { status: 'ISSUED', issuedDocumentId, ...(row.decidedAt ? {} : this.decided()) },
+      {
+        status: 'ISSUED',
+        issuedDocumentId,
+        feeOverrideReason,
+        ...(row.decidedAt ? {} : this.decided()),
+      },
       'office',
     );
+  }
+
+  /** The students among these whose open request of the kind has an unpaid fee (the batch skips them). */
+  async unpaidFees(studentIds: string[], kind: DocumentRequestKind): Promise<Set<string>> {
+    const rows = await this.db.tx.documentRequest.findMany({
+      where: { studentId: { in: studentIds }, kind, status: { in: OPEN }, feeDueId: { not: null } },
+      select: { studentId: true, feeDueId: true },
+    });
+    const states = await this.charges.states(rows.map((r) => r.feeDueId!));
+    return new Set(
+      rows.filter((r) => (states.get(r.feeDueId!)?.owedPaisa ?? 0) > 0).map((r) => r.studentId),
+    );
+  }
+
+  // ── The fees (DR-B) ──
+
+  async fees(): Promise<DocumentRequestFeesView> {
+    const feesOn = await this.charges.feesOn();
+    const [rows, heads] = await Promise.all([
+      this.db.tx.documentRequestFee.findMany({
+        orderBy: { kind: 'asc' },
+        select: { kind: true, feeHeadId: true, amountPaisa: true },
+      }),
+      feesOn ? this.charges.heads() : [],
+    ]);
+    return { fees: rows, heads, feesOn };
+  }
+
+  /** Each kind's fee as given; a kind left out becomes free. 422 HEAD_NOT_USABLE, 409 FEES_OFF. */
+  async setFees(input: DocumentRequestFeesInput): Promise<DocumentRequestFeesView> {
+    const tx = this.db.tx;
+    if (input.fees.length > 0 && !(await this.charges.feesOn())) {
+      throw apiError(409, 'FEES_OFF', 'The institute has no FEES module');
+    }
+    const usable = new Set((await this.charges.heads()).map((h) => h.id));
+    if (input.fees.some((f) => !usable.has(f.feeHeadId))) {
+      throw apiError(422, 'HEAD_NOT_USABLE', 'A fee head that is not an active OTHER head');
+    }
+    const before = await tx.documentRequestFee.findMany({
+      select: { kind: true, feeHeadId: true, amountPaisa: true },
+    });
+    const userId = this.context.requirePrincipal().userId;
+    const kept = input.fees.map((f) => f.kind);
+    await tx.documentRequestFee.deleteMany({ where: { kind: { notIn: kept } } });
+    for (const f of input.fees) {
+      await tx.documentRequestFee.upsert({
+        where: { tenantId_kind: { tenantId: this.context.requireTenantId(), kind: f.kind } },
+        create: {
+          tenantId: this.context.requireTenantId(),
+          kind: f.kind,
+          feeHeadId: f.feeHeadId,
+          amountPaisa: f.amountPaisa,
+          updatedById: userId,
+        },
+        update: { feeHeadId: f.feeHeadId, amountPaisa: f.amountPaisa, updatedById: userId },
+      });
+    }
+    await this.audit.record({
+      entity: 'document_request_fee',
+      entityId: this.context.requireTenantId(),
+      action: 'UPDATE',
+      oldValues: { fees: before },
+      newValues: { fees: input.fees },
+    });
+    return this.fees();
+  }
+
+  private async feeFor(kind: DocumentRequestKind) {
+    const fee = await this.db.tx.documentRequestFee.findFirst({
+      where: { kind },
+      select: { feeHeadId: true, amountPaisa: true },
+    });
+    return fee && (await this.charges.feesOn()) ? fee : null;
   }
 
   // ── Helpers ──
@@ -185,6 +313,13 @@ export class DocumentRequestsService {
       select: { id: true },
     });
     if (!link) throw apiError(404, 'NOT_FOUND', 'Child not found');
+  }
+
+  /** The request as it stands, unlocked (to learn whose locks to take first). */
+  private async peek(id: string): Promise<Row> {
+    const row = await this.db.tx.documentRequest.findFirst({ where: { id }, select });
+    if (!row) throw notFound();
+    return row;
   }
 
   private async locked(id: string): Promise<Row> {
@@ -223,6 +358,20 @@ export class DocumentRequestsService {
       ...new Set(rows.flatMap((r) => [r.requestedById, r.decidedById]).filter((u) => u !== null)),
     ];
     const paperIds = rows.map((r) => r.issuedDocumentId).filter((p) => p !== null);
+    const charges = await this.charges.states(
+      rows.map((r) => r.feeDueId).filter((d) => d !== null),
+    );
+    // What approving would charge, for the office's open REQUESTED rows.
+    const onApproval =
+      office && rows.some((r) => r.status === 'REQUESTED')
+        ? new Map(
+            (await this.charges.feesOn())
+              ? (
+                  await tx.documentRequestFee.findMany({ select: { kind: true, amountPaisa: true } })
+                ).map((f) => [f.kind, f.amountPaisa])
+              : [],
+          )
+        : new Map<DocumentRequestKind, number>();
     const [students, users, papers] = await Promise.all([
       tx.student.findMany({
         where: { id: { in: studentIds } },
@@ -283,6 +432,14 @@ export class DocumentRequestsService {
         requestedAt: r.createdAt.toISOString(),
         decidedBy: office && decider ? { name: decider.name, nameBn: decider.nameBn } : null,
         decidedAt: r.decidedAt?.toISOString() ?? null,
+        fee: (() => {
+          const c = r.feeDueId ? charges.get(r.feeDueId) : undefined;
+          return c
+            ? { amountPaisa: c.amountPaisa, owedPaisa: c.owedPaisa, cancelled: c.cancelled }
+            : null;
+        })(),
+        feeOnApproval: r.status === 'REQUESTED' ? (onApproval.get(r.kind) ?? null) : null,
+        feeOverrideReason: office ? r.feeOverrideReason : null,
         issued: paper
           ? {
               id: paper.id,
@@ -313,5 +470,7 @@ function auditValues(row: Row): Prisma.InputJsonObject {
     rejectReason: row.rejectReason,
     decidedById: row.decidedById,
     issuedDocumentId: row.issuedDocumentId,
+    feeDueId: row.feeDueId,
+    feeOverrideReason: row.feeOverrideReason,
   };
 }

@@ -213,5 +213,5 @@ export interface TestimonialBatchResult {
   /** Already holding a live testimonial for that exam and year: not issued again. */
   alreadyIssued: { studentId: string; serial: string; documentId: string }[];
   /** Not issued: deactivated, or not this institute's student. */
-  skipped: { studentId: string; why: 'DEACTIVATED' | 'NOT_FOUND' }[];
+  skipped: { studentId: string; why: 'DEACTIVATED' | 'NOT_FOUND' | 'REQUEST_FEE_UNPAID' }[];
 }

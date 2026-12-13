@@ -706,6 +706,7 @@ model User {
   issuedDocumentsRevoked   IssuedDocument[]          @relation("IssuedDocumentRevokedBy")
   documentRequestsMade     DocumentRequest[]         @relation("DocumentRequestRequestedBy")
   documentRequestsDecided  DocumentRequest[]         @relation("DocumentRequestDecidedBy")
+  documentRequestFeesSet   DocumentRequestFee[]      @relation("DocumentRequestFeeUpdatedBy")
 
   hifzLessonsHeard            HifzLesson[]            @relation("HifzLessonHeardBy")
   hifzLessonsVoided           HifzLesson[]            @relation("HifzLessonVoidedBy")
@@ -905,6 +906,7 @@ model Tenant {
   documentTemplateAssets   DocumentTemplateAsset[]
   issuedDocuments          IssuedDocument[]
   documentRequests         DocumentRequest[]
+  documentRequestFees      DocumentRequestFee[]
   documentSerialCounters   DocumentSerialCounter[]
 
   hifzLessons           HifzLesson[]
@@ -2846,12 +2848,13 @@ model FeeHead {
   createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  mealPlan    MealPlan?            @relation(fields: [tenantId, mealPlanId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  amounts     FeeAmount[]
-  concessions FeeConcession[]
-  dues        FeeDue[]
-  postingMaps AccountsPostingMap[]
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  mealPlan            MealPlan?            @relation(fields: [tenantId, mealPlanId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  amounts             FeeAmount[]
+  concessions         FeeConcession[]
+  dues                FeeDue[]
+  postingMaps         AccountsPostingMap[]
+  documentRequestFees DocumentRequestFee[]
 
   @@unique([tenantId, id])
   // Unique among active heads only: a deactivated head frees its name.
@@ -3042,17 +3045,18 @@ model FeeDue {
   createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  student      Student                  @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  feeHead      FeeHead                  @relation(fields: [tenantId, feeHeadId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  academicYear AcademicYear             @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  feeTerm      FeeTerm?                 @relation(fields: [tenantId, feeTermId, academicYearId], references: [tenantId, id, academicYearId], onDelete: Restrict, onUpdate: Restrict)
-  concession   FeeConcession?           @relation(fields: [tenantId, concessionId, studentId, feeHeadId, academicYearId], references: [tenantId, id, studentId, feeHeadId, academicYearId], onDelete: Restrict, onUpdate: Restrict)
-  cancelledBy  User?                    @relation("FeeDueCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  fineWaivers  FeeFineWaiver[]
-  allocations  FeePaymentAllocation[]
-  submissions  FeeMobileSubmissionDue[]
-  intentDues   PaymentIntentDue[]
+  tenant          Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student         Student                  @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  feeHead         FeeHead                  @relation(fields: [tenantId, feeHeadId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  academicYear    AcademicYear             @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  feeTerm         FeeTerm?                 @relation(fields: [tenantId, feeTermId, academicYearId], references: [tenantId, id, academicYearId], onDelete: Restrict, onUpdate: Restrict)
+  concession      FeeConcession?           @relation(fields: [tenantId, concessionId, studentId, feeHeadId, academicYearId], references: [tenantId, id, studentId, feeHeadId, academicYearId], onDelete: Restrict, onUpdate: Restrict)
+  cancelledBy     User?                    @relation("FeeDueCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fineWaivers     FeeFineWaiver[]
+  allocations     FeePaymentAllocation[]
+  submissions     FeeMobileSubmissionDue[]
+  intentDues      PaymentIntentDue[]
+  documentRequest DocumentRequest?
 
   @@unique([tenantId, id])
   /// Composite target for rows that must name the due's own student (allocations, waivers).
@@ -5920,38 +5924,66 @@ enum DocumentRequestStatus {
 /// A guardian's request for a TC or a testimonial (workload item 2, DR-A; docs/documents.md →
 /// Requests). One open (REQUESTED or APPROVED) per student and kind. The fee is DR-B (later).
 model DocumentRequest {
-  id               String                @id @default(uuid(7)) @db.Uuid
-  tenantId         String                @map("tenant_id") @db.Uuid
-  studentId        String                @map("student_id") @db.Uuid
-  kind             DocumentRequestKind
-  status           DocumentRequestStatus @default(REQUESTED)
+  id                String                @id @default(uuid(7)) @db.Uuid
+  tenantId          String                @map("tenant_id") @db.Uuid
+  studentId         String                @map("student_id") @db.Uuid
+  kind              DocumentRequestKind
+  status            DocumentRequestStatus @default(REQUESTED)
   /// What the guardian typed (a TC: the reason and the new institute; a testimonial: the exam, the
   /// year, the roll and the registration number): a JSON object of at most 4 KB (CHECK).
-  details          Json
+  details           Json
   /// Why the office refused (REJECTED only, 1–300 characters; CHECK).
-  rejectReason     String?               @map("reject_reason")
-  requestedById    String?               @map("requested_by_id") @db.Uuid
+  rejectReason      String?               @map("reject_reason")
+  requestedById     String?               @map("requested_by_id") @db.Uuid
   /// Who approved, rejected, cancelled or issued it first, and when (null while REQUESTED; CHECK).
-  decidedById      String?               @map("decided_by_id") @db.Uuid
-  decidedAt        DateTime?             @map("decided_at") @db.Timestamptz(3)
+  decidedById       String?               @map("decided_by_id") @db.Uuid
+  decidedAt         DateTime?             @map("decided_at") @db.Timestamptz(3)
   /// The paper that closed it (ISSUED only; CHECK).
-  issuedDocumentId String?               @map("issued_document_id") @db.Uuid
-  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  issuedDocumentId  String?               @map("issued_document_id") @db.Uuid
+  /// The fee charged at approval (DR-B): a one-off fee due, period `DOC:<this id>`.
+  feeDueId          String?               @map("fee_due_id") @db.Uuid
+  /// Why the paper was issued with the fee unpaid (DR-5; 10–500 characters, CHECK).
+  feeOverrideReason String?               @map("fee_override_reason")
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   student        Student         @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   requestedBy    User?           @relation("DocumentRequestRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
   decidedBy      User?           @relation("DocumentRequestDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
   issuedDocument IssuedDocument? @relation(fields: [tenantId, issuedDocumentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  feeDue         FeeDue?         @relation(fields: [tenantId, feeDueId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
+  @@unique([tenantId, feeDueId])
   /// One open request per student and kind.
   @@unique([tenantId, studentId, kind], map: "document_requests_one_open", where: raw("(status = ANY (ARRAY['REQUESTED'::document_request_status, 'APPROVED'::document_request_status]))"))
   @@index([tenantId, status, createdAt])
   @@index([tenantId, studentId])
   @@index([tenantId, issuedDocumentId])
   @@map("document_requests")
+}
+
+/// The fee for a request of each kind (workload item 2, DR-B; docs/documents.md → Requests): charged
+/// at approval under an active OTHER fee head. No row: free (DR-4).
+model DocumentRequestFee {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  tenantId    String              @map("tenant_id") @db.Uuid
+  kind        DocumentRequestKind
+  feeHeadId   String              @map("fee_head_id") @db.Uuid
+  /// 1 paisa to ৳1,00,000 (CHECK).
+  amountPaisa Int                 @map("amount_paisa")
+  updatedById String?             @map("updated_by_id") @db.Uuid
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  feeHead   FeeHead @relation(fields: [tenantId, feeHeadId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?   @relation("DocumentRequestFeeUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, kind])
+  @@index([tenantId, feeHeadId])
+  @@map("document_request_fees")
 }
 
 /// The next serial per institute, kind and calendar year (gap-free: reserved in the issuing

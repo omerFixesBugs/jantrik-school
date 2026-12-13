@@ -45,7 +45,21 @@ export type DocumentRequestView = DocumentRequestDetails & {
   decidedAt: string | null;
   /** The paper that closed it: its serial, as the register shows it. */
   issued: { id: string; serial: string } | null;
+  /** The fee charged at approval (DR-B); null when free or not yet approved. */
+  fee: { amountPaisa: number; owedPaisa: number; cancelled: boolean } | null;
+  /** The fee a decision would charge now (REQUESTED only, the office's view; null: free). */
+  feeOnApproval: number | null;
+  /** Why the paper was issued with the fee unpaid (DR-5; the office's view). */
+  feeOverrideReason: string | null;
 };
+
+/** GET /documents/requests/fees: each kind's fee, and the heads it may be charged under. */
+export interface DocumentRequestFeesView {
+  fees: { kind: DocumentRequestKind; feeHeadId: string; amountPaisa: number }[];
+  /** Active OTHER heads; empty without the FEES module. */
+  heads: { id: string; nameBn: string; nameEn: string }[];
+  feesOn: boolean;
+}
 
 export interface DocumentRequestsResponse {
   requests: DocumentRequestView[];

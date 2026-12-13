@@ -143,6 +143,13 @@ const testimonialFields = {
 export const testimonialIssueSchema = z.strictObject({
   studentId: z.uuid(),
   ...testimonialFields,
+  /**
+   * Why it is issued while the family's request fee is unpaid (DR-5, 10–500 characters); null
+   * otherwise. A TC's own dues reason covers its request's fee.
+   */
+  requestFeeReason: optionalText(TC_DUES_REASON_MAX).refine((v) => v === null || v.length >= 10, {
+    message: 'At least 10 characters',
+  }),
 });
 export type TestimonialIssueInput = z.output<typeof testimonialIssueSchema>;
 
@@ -241,6 +248,25 @@ export type CreateDocumentRequestInput = z.output<typeof createDocumentRequestSc
 
 /** POST /documents/requests/:id/reject */
 export const rejectDocumentRequestSchema = z.strictObject({ reason: text(300) });
+
+/** PUT /documents/requests/fees (DR-B): each kind once; a kind left out is free (DR-4). */
+export const documentRequestFeesSchema = z
+  .strictObject({
+    fees: z
+      .array(
+        z.strictObject({
+          kind: z.enum(DOCUMENT_REQUEST_KINDS),
+          feeHeadId: z.uuid(),
+          amountPaisa: z.number().int().min(1).max(10_000_000),
+        }),
+      )
+      .max(DOCUMENT_REQUEST_KINDS.length),
+  })
+  .refine((v) => new Set(v.fees.map((f) => f.kind)).size === v.fees.length, {
+    message: 'Each kind once',
+    path: ['fees'],
+  });
+export type DocumentRequestFeesInput = z.output<typeof documentRequestFeesSchema>;
 
 /** GET /documents/requests?status=open|closed (open: REQUESTED and APPROVED). */
 export const documentRequestsQuerySchema = z.strictObject({
