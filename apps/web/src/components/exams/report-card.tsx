@@ -514,7 +514,8 @@ function ReportCardPage({
         </tfoot>
       </table>
 
-      <SchemeBreakdowns card={card} as={as} />
+      {/* Staff: a page of its own after the card (below), so the card keeps to one A4. */}
+      {as === 'guardian' && <SchemeBreakdowns card={card} as="guardian" />}
 
       <section className="grid gap-3 sm:grid-cols-2 print:grid-cols-2">
         <dl
@@ -639,7 +640,7 @@ function ReportCardPage({
       </p>
     </>
   );
-  return (
+  const article = (
     <article
       className={cn(
         'exam-page bg-card mx-auto flex w-full max-w-[210mm] flex-col gap-4 rounded-xl border p-6 text-sm print:max-w-none print:rounded-none print:border-0 print:bg-white print:p-0 print:text-black',
@@ -659,6 +660,13 @@ function ReportCardPage({
         body
       )}
     </article>
+  );
+  if (as === 'guardian') return article;
+  return (
+    <>
+      {article}
+      <SchemeBreakdowns card={card} as="staff" />
+    </>
   );
 }
 
@@ -731,7 +739,7 @@ function SchemeBreakdowns({ card, as }: { card: ReportCard; as: 'staff' | 'guard
           ))}
         </tbody>
       ))}
-      <tbody>
+      <tfoot>
         <tr className="font-semibold">
           <th scope="row" colSpan={2} className="py-1 pe-2 text-start">
             {t('schemeFinal')}
@@ -740,7 +748,7 @@ function SchemeBreakdowns({ card, as }: { card: ReportCard; as: 'staff' | 'guard
             {formatMarks(s.obtainedH, locale)}/{formatCount(s.fullMarks, locale)}
           </td>
         </tr>
-      </tbody>
+      </tfoot>
     </table>
   ));
   return as === 'guardian' ? (
@@ -751,12 +759,15 @@ function SchemeBreakdowns({ card, as }: { card: ReportCard; as: 'staff' | 'guard
       <div className="mt-2 flex flex-col gap-2">{body}</div>
     </details>
   ) : (
-    // A page of its own in print: the card itself keeps to one A4.
+    // A page of its own after the card (.exam-page breaks after each page in print).
     <section
-      className="flex flex-col gap-2 rounded-lg border p-3 print:break-before-page"
+      className="exam-page bg-card mx-auto flex w-full max-w-[210mm] flex-col gap-2 rounded-xl border p-6 text-sm print:max-w-none print:rounded-none print:border-0 print:bg-white print:p-0 print:text-black"
       data-testid="scheme-breakdowns"
     >
-      <h3 className="font-medium">{t('schemeTitle')}</h3>
+      <h2 className="font-medium">
+        {t('schemeTitle')}: {name(card.student)} ({card.section.name}
+        {card.roll != null && `, ${formatIdentifier(card.roll)}`})
+      </h2>
       {body}
     </section>
   );

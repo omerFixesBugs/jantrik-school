@@ -505,7 +505,8 @@ export class ExamResultsService {
     const schemes = snapshotSchemes(ctx);
     const results = await this.db.tx.examResult.findMany({
       where: { examClassId, ...(sectionId ? { sectionId } : {}) },
-      orderBy: [{ sectionId: 'asc' }, { roll: { sort: 'asc', nulls: 'last' } }],
+      // By section name, then roll (sections.get below): a uuid order would be random.
+      orderBy: [{ roll: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
       include: {
         candidate: {
           select: { student: { select: { studentCode: true, nameBn: true, nameEn: true } } },
@@ -526,7 +527,10 @@ export class ExamResultsService {
       L.share,
       L.subjectTotal,
     ];
-    const body = results.flatMap((r) =>
+    const bySection = [...results].sort((a, b) =>
+      (sections.get(a.sectionId) ?? '').localeCompare(sections.get(b.sectionId) ?? ''),
+    );
+    const body = bySection.flatMap((r) =>
       (r.subjects as unknown as SnapshotSubject[]).flatMap((x) => {
         if (!x.scheme) return [];
         const card = schemeOnCard(x.scheme, schemes);

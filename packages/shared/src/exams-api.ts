@@ -899,7 +899,7 @@ export interface ReportCardSchemePart {
   key: string;
   nameBn: string;
   nameEn: string;
-  /** Marks, made-up marks and absences counted 0; the aggregate is out of `outOf` (hundredths). */
+  /** Marks, made-up marks and absences counted 0; the aggregate (hundredths) is out of `outOf` (whole marks). */
   counted: number;
   aggregateH: number | null;
   outOf: number;

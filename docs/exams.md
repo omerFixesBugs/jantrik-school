@@ -404,19 +404,20 @@ exactly today's.
 
 ### How the marks were made (FA3c)
 
-- **The report card** shows, under the subjects table, each subject graded by a scheme: its terms
-  with their share of the final mark, each part with its aggregate (`got/out of`), its line and
-  whether it counted, and the term's contribution. Guardians see it folded (`<details>`), staff
-  open. It reads `ReportCardSubject.scheme`, built from the snapshot alone (names from
+- **The report card** shows each subject graded by a scheme: its terms with their share of the
+  final mark, each part with its aggregate (`got/out of`), its line and whether it counted, and
+  the term's contribution. Staff cards carry it on a page of their own after the card (the card
+  keeps to one A4); guardians see it folded (`<details>`) under the subjects. It reads
+  `ReportCardSubject.scheme`, built from the snapshot alone (names from
   `grading_snapshot.assessment`, the keys if a name is missing); `null` for a subject graded as
-  before. In print it starts a page of its own (the card keeps to one A4), each subject's table
-  kept whole. Issued marksheets keep today's content (`scheme` null): a large scheme's breakdown
-  would pass the documents' size cap.
+  before. Issued marksheets keep today's content (`scheme` null): a large scheme's breakdown would
+  pass the documents' size cap.
 - **The CSV** (`GET /exams/:id/classes/:examClassId/scheme-breakdown/csv?sectionId&locale`, the
-  tabulation's guards): one row a student, subject, term and part (roll, section, id, name,
-  subject, term, part, got, full marks, line, share, subject total; got and full marks in two
-  number cells, since `10/20` opens in a spreadsheet as a date). Published classes only (409 `NOT_PUBLISHED`);
-  the print page shows the button when `Tabulation.schemeBreakdown` is true.
+  tabulation's guards): one row a student, subject, term and part, by section name then roll
+  (roll, section, id, name, subject, term, part, got, full marks, line, share, subject total; got
+  and full marks in two number cells, since `10/20` opens in a spreadsheet as a date). Published
+  classes only (409 `NOT_PUBLISHED`); the print page shows the button when
+  `Tabulation.schemeBreakdown` is true.
 
 ## Tests
 
