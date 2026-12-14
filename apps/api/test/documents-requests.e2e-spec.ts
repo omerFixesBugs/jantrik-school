@@ -37,7 +37,8 @@ describe('TC and testimonial requests (DR-A)', () => {
   async function guardian(): Promise<{ id: string; token: string }> {
     const phone = randomPhone();
     const id = await withTenant(h.prisma, tenantId, async (tx) => {
-      const userId = await findOrCreateUser(tx, phone, 'Parent');
+      // The global users row has another name: requests show the institute's own (decision #5).
+      const userId = await findOrCreateUser(tx, phone, 'Name from another institute');
       await tx.membership.create({ data: { tenantId, userId, role: 'GUARDIAN' } });
       return (await tx.guardian.create({ data: { tenantId, userId, nameEn: 'Parent', phone } })).id;
     });

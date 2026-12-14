@@ -15,6 +15,7 @@ import {
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
+import { staffNames } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { liveDocuments, lockStudent } from './leaving-common.js';
 
@@ -243,11 +244,12 @@ export class DocumentRequestsService {
     if (rows.length === 0) return [];
     const tx = this.db.tx;
     const studentIds = [...new Set(rows.map((r) => r.studentId))];
-    const userIds = [
-      ...new Set(rows.flatMap((r) => [r.requestedById, r.decidedById]).filter((u) => u !== null)),
-    ];
+    // Names this institute keeps, never the global users row (decision #5): a request's asker is
+    // a guardian (only guardians create requests), its decider is staff.
+    const askerIds = [...new Set(rows.map((r) => r.requestedById).filter((u) => u !== null))];
+    const deciderIds = [...new Set(rows.map((r) => r.decidedById).filter((u) => u !== null))];
     const paperIds = rows.map((r) => r.issuedDocumentId).filter((p) => p !== null);
-    const [students, users, papers] = await Promise.all([
+    const [students, askers, deciders, papers] = await Promise.all([
       tx.student.findMany({
         where: { id: { in: studentIds } },
         select: {
@@ -266,10 +268,13 @@ export class DocumentRequestsService {
           },
         },
       }),
-      tx.user.findMany({
-        where: { id: { in: userIds } },
-        select: { id: true, name: true, nameBn: true, phone: true },
-      }),
+      askerIds.length
+        ? tx.guardian.findMany({
+            where: { userId: { in: askerIds } },
+            select: { userId: true, nameBn: true, nameEn: true, phone: true },
+          })
+        : [],
+      staffNames(tx, deciderIds),
       paperIds.length
         ? tx.issuedDocument.findMany({
             where: { id: { in: paperIds } },
@@ -278,13 +283,18 @@ export class DocumentRequestsService {
         : [],
     ]);
     const studentOf = new Map(students.map((s) => [s.id, s]));
-    const userOf = new Map(users.map((u) => [u.id, u]));
+    const askerOf = new Map(
+      askers.map((g) => [
+        g.userId!,
+        { name: g.nameEn ?? g.nameBn ?? '', nameBn: g.nameBn, phone: g.phone },
+      ]),
+    );
     const paperOf = new Map(papers.map((p) => [p.id, p]));
     return rows.map((r) => {
       const s = studentOf.get(r.studentId)!;
       const e = s.enrolments[0];
-      const by = r.requestedById ? userOf.get(r.requestedById) : undefined;
-      const decider = r.decidedById ? userOf.get(r.decidedById) : undefined;
+      const by = r.requestedById ? askerOf.get(r.requestedById) : undefined;
+      const decider = r.decidedById ? deciders.get(r.decidedById) : undefined;
       const paper = r.issuedDocumentId ? paperOf.get(r.issuedDocumentId) : undefined;
       return {
         id: r.id,
