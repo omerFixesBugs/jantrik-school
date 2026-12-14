@@ -512,16 +512,22 @@ A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
   but not this feed part (that term was published without a scheme, or before the part was added).
   Publish that term again first. A student with no line there (joined later) counts nothing, as for
   the exam.
-- **Read through the service:** `LessonEvalService.marksFor` (read only); the assessment module
-  never reads lesson tables.
-- **`FEED_NOT_READY`** stays for the lesson evaluation module off, a part without a valid table (a
-  scheme saved before FA4), a feed in a term without an exam, and every `HIFZ` part (FA-9 waits for
-  the owner: the register has no test marks).
+- **Read through the service:** `LessonEvalService.marksFor` and `HifzService.lessonsFor` (read
+  only); the assessment module never reads lesson or Hifz tables.
+- **The Hifz feed (FA4-H, owner's choice of the proposed default on 14 Dec 2026, to verify with a
+  Qawmi teacher):** a `HIFZ` part counts every Hifz lesson of the student in the term's window
+  (sabaq, sabqi and amukhta, in any halaqa; each lesson one instance), by the scheme's table
+  (default GOOD 3, FAIR 2, WEAK 1, REPEAT 0), averaged and scaled like the lesson feed. Voided
+  lessons never count; mistakes, আটকা and lokma do not count. The window, the exam it needs,
+  earlier terms as published and the rules of §1 are the lesson feed's.
+- **`FEED_NOT_READY`** stays for the feed's module off (lesson evaluation, or Hifz), a part without
+  a valid table (a scheme saved before FA4) and a feed in a term without an exam.
 - **Screens (FA4b):** the scheme editor shows a lesson evaluation part's points, one per mark in
   the institute's own words, instead of full marks, instances and aggregation, and offers only
-  `ZERO` and `EXCLUDED`. A new part cannot be a Hifz feed (FA-9); an existing one says it blocks
-  publishing. A teacher's override shows the table as text. The section's assessment page names
-  each feed part as counted from the daily lesson evaluation, with no columns.
+  `ZERO` and `EXCLUDED`. A Hifz part ("হিফজ রেজিস্টার", FA4-H) shows its four marks' points and
+  says the defaults are to be verified with a Qawmi teacher. A teacher's override shows the table
+  as text. The section's assessment page names each feed part as counted from the daily lesson
+  evaluation or the Hifz register, with no columns.
 - Tests: `assessment.test.ts` (the checks, days to instances, a published aggregate counted again
   exactly) and `exams-assessment-feeds.e2e-spec.ts` (the windows, publish, a later edit changing
   nothing, the module off, and with it on a Hifz part and a part saved without a table blocking).

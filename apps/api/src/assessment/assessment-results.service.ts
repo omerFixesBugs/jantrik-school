@@ -9,6 +9,7 @@ import {
   feedInstances,
   feedPointsOk,
   isFeed,
+  type FeedSource,
   overrideFits,
   schemeSubjectResult,
   type AssessmentInstanceScore,
@@ -21,6 +22,7 @@ import {
 } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
+import { HifzService } from '../hifz/hifz.service.js';
 import { LessonEvalService } from '../lesson-eval/lesson-eval.service.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
@@ -174,6 +176,7 @@ export class AssessmentResultsService {
     private readonly context: RequestContext,
     private readonly schemes: AssessmentSchemesService,
     private readonly lessonEval: LessonEvalService,
+    private readonly hifz: HifzService,
     private readonly tenantAccess: TenantAccessService,
   ) {}
 
@@ -436,17 +439,26 @@ export class AssessmentResultsService {
       });
     }
 
-    // FA4: the lesson evaluation feed, when the module is on; read once a window.
-    const lessonFeed = (t: { components: readonly { kind: AssessmentKind }[] }) =>
-      t.components.some((c) => assessmentSource(c.kind) === 'LESSON_EVAL');
+    // FA4: the lesson evaluation feed and (FA4-H) the Hifz feed, each while its module is on;
+    // read once a window.
+    const feedOf =
+      (source: FeedSource) => (t: { components: readonly { kind: AssessmentKind }[] }) =>
+        t.components.some((c) => assessmentSource(c.kind) === source);
+    const lessonFeed = feedOf('LESSON_EVAL');
+    const hifzFeed = feedOf('HIFZ');
     const lessonSubjects = [
       ...new Set(
         plans.filter((p) => p.spec.terms.some(lessonFeed)).map((p) => p.subject.subjectId),
       ),
     ];
-    const lessonOn =
-      lessonSubjects.length > 0 &&
-      (await this.tenantAccess.getEnabledModules(this.tenantId)).includes('LESSON_EVAL');
+    const anyHifz = plans.some((p) => p.spec.terms.some(hifzFeed));
+    const modules =
+      lessonSubjects.length > 0 || anyHifz
+        ? await this.tenantAccess.getEnabledModules(this.tenantId)
+        : [];
+    const lessonOn = lessonSubjects.length > 0 && modules.includes('LESSON_EVAL');
+    const hifzOn = anyHifz && modules.includes('HIFZ');
+    const feedOn = (source: FeedSource) => (source === 'HIFZ' ? hifzOn : lessonOn);
     let yearStart: IsoDate | undefined;
     const yearStartsOn = async () =>
       (yearStart ??= dateFromDb(
@@ -477,6 +489,26 @@ export class AssessmentResultsService {
       }
       return windows.get(k)!;
     };
+    // The Hifz feed's lessons, by student (a Hifz lesson has no subject: every Hifz part counts
+    // the student's lessons of the window).
+    const hifzWindows = new Map<string, Map<string, FeedDay[]>>();
+    const hifzDays = async (from: IsoDate, to: IsoDate) => {
+      const k = `${from}:${to}`;
+      if (!hifzWindows.has(k)) {
+        const byStudent = new Map<string, FeedDay[]>();
+        for (const r of await this.hifz.lessonsFor({
+          studentIds: input.students.map((st) => st.studentId),
+          from,
+          to,
+        })) {
+          const list = byStudent.get(r.studentId) ?? [];
+          list.push({ date: r.date, mark: r.quality });
+          byStudent.set(r.studentId, list);
+        }
+        hifzWindows.set(k, byStudent);
+      }
+      return hifzWindows.get(k)!;
+    };
 
     // An earlier term published without a feed part: the students by `${subjectId}:${termKey}`.
     const feedUnpublished = new Map<string, Set<string>>();
@@ -486,15 +518,14 @@ export class AssessmentResultsService {
       const mine = columns.filter(
         (c) => c.subjectId === subject.subjectId && c.schemeId === p.columnSchemeId,
       );
-      // A feed not ready (FA4): Hifz (FA-9), the lesson evaluation module off, no points table (a
-      // scheme saved before FA4) or a term without an exam (nothing ends the feed's window).
+      // A feed not ready (FA4): its module off (lesson evaluation, or Hifz for FA4-H), no points
+      // table (a scheme saved before FA4) or a term without an exam (nothing ends the window).
       const feeds = p.spec.terms.flatMap((t) =>
         t.components.filter((c) => {
           const source = assessmentSource(c.kind);
           return (
             isFeed(source) &&
-            (source === 'HIFZ' ||
-              !lessonOn ||
+            (!feedOn(source) ||
               !feedPointsOk(source, c.points) ||
               !t.components.some((x) => assessmentSource(x.kind) === 'EXAM'))
           );
@@ -574,16 +605,20 @@ export class AssessmentResultsService {
       // This term's lesson evaluations: from the day after the latest earlier term's exam (the
       // year's first day) to this exam's last day.
       let days: Map<string, FeedDay[]> | null = null;
+      let hifzByStudent: Map<string, FeedDay[]> | null = null;
       const current = p.spec.terms.find((t) => t.key === input.termKey);
-      if (lessonOn && current && lessonFeed(current)) {
+      const windowFrom = async () => {
         const lastEnd = p.spec.terms.reduce<IsoDate | null>((a, t) => {
           const end = t.key === input.termKey ? undefined : earlier.get(t.key)?.endsOn;
           return end && (a === null || end > a) ? end : a;
         }, null);
-        days = await lessonDays(
-          lastEnd ? addDays(lastEnd, 1) : await yearStartsOn(),
-          input.termEndsOn,
-        );
+        return lastEnd ? addDays(lastEnd, 1) : await yearStartsOn();
+      };
+      if (lessonOn && current && lessonFeed(current)) {
+        days = await lessonDays(await windowFrom(), input.termEndsOn);
+      }
+      if (hifzOn && current && hifzFeed(current)) {
+        hifzByStudent = await hifzDays(await windowFrom(), input.termEndsOn);
       }
       for (const st of p.sitting) {
         const scores: Record<string, AssessmentInstanceScore[]> = {};
@@ -618,15 +653,18 @@ export class AssessmentResultsService {
                   ? st.exam.get(subject.examSubjectId)
                   : earlier.get(term.key)?.totals.get(`${subject.subjectId}:${st.studentId}`);
               scores[c.key] = total ? [{ order: 0, ...total, madeUpH: null }] : [];
-            } else if (source === 'LESSON_EVAL') {
+            } else if (isFeed(source)) {
               if (term.key === input.termKey) {
-                // This term's days (none while the feed is not ready: a blocker above).
+                // This term's days (none while the feed is not ready: a blocker above): a lesson
+                // evaluation's of this subject, or (FA4-H) every Hifz lesson of the student.
+                const mine =
+                  source === 'HIFZ'
+                    ? hifzByStudent?.get(st.studentId)
+                    : days?.get(`${subject.subjectId}:${st.studentId}`);
+                const fedOn = source === 'HIFZ' ? hifzByStudent : days;
                 scores[c.key] =
-                  days && c.points && feedPointsOk(source, c.points)
-                    ? feedInstances(
-                        c.points,
-                        days.get(`${subject.subjectId}:${st.studentId}`) ?? [],
-                      )
+                  fedOn && c.points && feedPointsOk(source, c.points)
+                    ? feedInstances(c.points, mine ?? [])
                     : [];
               } else {
                 // An earlier term's, as published: its aggregate, one instance. A student with a
@@ -659,7 +697,6 @@ export class AssessmentResultsService {
                     : [];
               }
             }
-            // HIFZ: FA4-H, once FA-9 is decided (a blocker above until then).
           }
         }
         const result = schemeSubjectResult(p.spec, subject.fullMarks, scores);

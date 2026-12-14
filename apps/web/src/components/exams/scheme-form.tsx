@@ -269,8 +269,7 @@ export function ComponentFields({
           'kind',
           t('kindLabel'),
           c.kind,
-          // The Hifz feed waits for the owner's decision (FA-9): not offered for a new part.
-          ASSESSMENT_KINDS.filter((k) => k !== 'HIFZ' || c.kind === 'HIFZ').map((k) => ({
+          ASSESSMENT_KINDS.map((k) => ({
             value: k,
             label: t(`kind.${k}`),
           })),

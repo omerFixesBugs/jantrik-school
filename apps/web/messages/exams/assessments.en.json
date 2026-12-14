@@ -44,6 +44,7 @@
     "clearLabel": "Roll {roll}, {name}: clear the mark",
     "restore": "Restore",
     "restoreLabel": "Roll {roll}, {name}: restore the saved mark",
-    "aggregate": "{part}: total"
+    "aggregate": "{part}: total",
+    "hifzPart": "{part}: counted from the Hifz register (sabaq, sabqi and amukhta), no columns to add."
   }
 }

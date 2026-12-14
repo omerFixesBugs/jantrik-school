@@ -89,13 +89,13 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
         .set(as(school))
         .expect(200)
     ).body as PublishCheck;
-  const bangla = async (exam: ExamDetail) => {
+  const bangla = async (exam: ExamDetail, school = s) => {
     const examSubjectId = exam.classes[0]!.subjects.find((x) => x.subject.code === 'BAN')!.id;
     const rows = (
       (
         await http(h)
           .get(`/exams/${exam.id}/classes/${ec(exam)}/tabulation`)
-          .set(as(s))
+          .set(as(school))
           .expect(200)
       ).body as Tabulation
     ).rows;
@@ -172,12 +172,12 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
       .expect(200);
     return open;
   };
-  const fill = (exam: ExamDetail) =>
+  const fill = (exam: ExamDetail, school = s) =>
     fillAndLock(
       h,
-      s.tokens.admin,
+      school.tokens.admin,
       exam,
-      { [s.class6]: [s.sections.six, s.sections.sixB] },
+      { [school.class6]: [school.sections.six, school.sections.sixB] },
       (_code, key) => String(Math.round((key === 'CQ' ? 70 : key === 'MCQ' ? 30 : 100) * 0.7)),
     );
   /** Lesson marks of Bangla, saved as the lesson evaluation module saves them. */
@@ -253,7 +253,7 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
     }
   });
 
-  it('with the module on: a Hifz part, and a lesson part saved before FA4 (no table), block', async () => {
+  it('a Hifz part with the Hifz module off, and a lesson part saved before FA4 (no table), block', async () => {
     await assign(s, 'ENG', content('HIFZ'));
     const old = await assign(s, 'MATH', content());
     // As stored before FA4: the parts had no points table.
@@ -348,7 +348,7 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
     expect((await bangla(annual))[six[0]!.id]).toBe(7000);
   });
 
-  it('the module off, or a Hifz feed (FA-9 undecided): FEED_NOT_READY', async () => {
+  it('the lesson evaluation and Hifz modules off: FEED_NOT_READY', async () => {
     // The half-yearly counts its own term only: one feed each.
     const off = await examsSchool(h);
     await assign(off, 'BAN', content());
@@ -364,5 +364,84 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
       ['BAN', 1],
       ['ENG', 1],
     ]);
+  });
+  /**
+   * FA4-H (docs/plans/fa4-feeds.md §3, "verify with a Qawmi teacher"): a Hifz part counts every
+   * Hifz lesson of the student in the window (sabaq, sabqi and amukhta, any halaqa), GOOD 3, FAIR
+   * 2, WEAK 1, REPEAT 0; voided lessons never count. Bangla is lessons 20 + exam 80 again.
+   * - six[0]: 01-05 sabaq good, 01-05 sabqi fair, 01-06 amukhta repeat, 02-10 sabaq weak: 6 of 12,
+   *   so 10 + 56 = 66; a voided 01-07 sabaq good and a 02-11 sabaq good (after the exam) left out.
+   * - six[1]: 01-10 sabaq good heard in B (another halaqa): 20 + 56 = 76.
+   * - six[2] and sixB[0]: none, 56 (NOTHING_COUNTED).
+   */
+  it('FA4-H: a Hifz part counts the window’s lessons by quality, voided ones never', async () => {
+    const hz = await examsSchool(h, { modules: ['ATTENDANCE', 'EXAMS', 'HIFZ'] });
+    await assign(hz, 'BAN', content('HIFZ'));
+    const exam = await newExam(hz, 'HALF_YEARLY', day('02-10'), 'half-yearly');
+    const [six, sixB] = [hz.students.six, hz.students.sixB];
+    type Row = [string, string, string, 'SABAQ' | 'SABQI' | 'AMUKHTA', string, boolean?];
+    const rows: Row[] = [
+      [six[0]!.id, hz.sections.six, '01-05', 'SABAQ', 'GOOD'],
+      [six[0]!.id, hz.sections.six, '01-05', 'SABQI', 'FAIR'],
+      [six[0]!.id, hz.sections.six, '01-06', 'AMUKHTA', 'REPEAT'],
+      [six[0]!.id, hz.sections.six, '01-07', 'SABAQ', 'GOOD', true],
+      [six[0]!.id, hz.sections.six, '02-10', 'SABAQ', 'WEAK'],
+      [six[0]!.id, hz.sections.six, '02-11', 'SABAQ', 'GOOD'],
+      [six[1]!.id, hz.sections.sixB, '01-10', 'SABAQ', 'GOOD'],
+    ];
+    await withTenant(h.prisma, hz.tenantId, (tx) =>
+      tx.hifzLesson.createMany({
+        data: rows.map(([studentId, sectionId, md, kind, quality, voided]) => ({
+          tenantId: hz.tenantId,
+          studentId,
+          sectionId,
+          lessonDate: new Date(day(md)),
+          kind,
+          paraFrom: 1,
+          pageFrom: 1,
+          paraTo: 1,
+          pageTo: 2,
+          quality: quality as 'GOOD',
+          heardById: hz.userIds.admin,
+          lastSubmissionId: randomUUID(),
+          ...(voided
+            ? {
+                status: 'VOID' as const,
+                voidedAt: new Date(),
+                voidedById: hz.userIds.admin,
+                voidReason: 'ভুল ছাত্রের নামে লেখা',
+              }
+            : {}),
+        })),
+      }),
+    );
+    await fill(exam, hz);
+    const result = await check(exam, hz);
+    expect(result.blockers.scheme).toEqual([]);
+    expect(result.warnings.scheme.map((w) => [w.code, w.section?.id, w.count])).toEqual(
+      expect.arrayContaining([
+        ['NOTHING_COUNTED', hz.sections.six, 1],
+        ['NOTHING_COUNTED', hz.sections.sixB, 1],
+      ]),
+    );
+    expect(await bangla(exam, hz)).toEqual({
+      [six[0]!.id]: 6600,
+      [six[1]!.id]: 7600,
+      [six[2]!.id]: 5600,
+      [sixB[0]!.id]: 5600,
+    });
+    // Published, the figure stays: a later quality change of a counted lesson changes nothing.
+    await http(h)
+      .post(`/exams/${exam.id}/classes/${ec(exam)}/publish`)
+      .set(as(hz))
+      .send({ baseVersion: 0 })
+      .expect(200);
+    await withTenant(h.prisma, hz.tenantId, (tx) =>
+      tx.hifzLesson.updateMany({
+        where: { studentId: six[0]!.id, lessonDate: new Date(day('01-06')) },
+        data: { quality: 'GOOD' },
+      }),
+    );
+    expect((await bangla(exam, hz))[six[0]!.id]).toBe(6600);
   });
 });

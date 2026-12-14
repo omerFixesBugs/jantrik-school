@@ -648,6 +648,33 @@ export class HifzService {
   }
 
   /**
+   * FA4-H (docs/plans/fa4-feeds.md §3): these students' Hifz lessons (sabaq, sabqi and amukhta,
+   * every halaqa) from `from` to `to`, with their quality, for an assessment scheme's Hifz feed.
+   * Voided lessons never count. Read only: the assessment module never reads Hifz tables itself
+   * (architecture rule 4).
+   */
+  async lessonsFor(q: {
+    studentIds: readonly string[];
+    from: IsoDate;
+    to: IsoDate;
+  }): Promise<{ studentId: string; date: IsoDate; quality: HifzQuality }[]> {
+    if (q.studentIds.length === 0 || q.from > q.to) return [];
+    const rows = await this.db.tx.hifzLesson.findMany({
+      where: {
+        studentId: { in: [...q.studentIds] },
+        lessonDate: { gte: dateToDb(q.from), lte: dateToDb(q.to) },
+        status: 'ACTIVE',
+      },
+      select: { studentId: true, lessonDate: true, quality: true },
+    });
+    return rows.map((r) => ({
+      studentId: r.studentId,
+      date: dateFromDb(r.lessonDate),
+      quality: r.quality,
+    }));
+  }
+
+  /**
    * A guardian Hifz route's checks: the guardian view first (403 HIFZ_GUARDIAN_VIEW_OFF while the
    * institute has it off, whatever the id, HR-10), then the child is theirs (404 otherwise).
    */

@@ -493,3 +493,6 @@ for the owner), then the workload items.
 - **FA4b, the feed screens:** the scheme editor's points table (the institute's mark words), the
   absent rules a feed allows, no new Hifz part, and a feed line on the section's assessment page
   ([exams.md](../exams.md)).
+- **FA4-H, the Hifz feed (owner's default, to verify with a Qawmi teacher):** a `HIFZ` part counts
+  the term's sabaq, sabqi and amukhta by quality (good 3, fair 2, weak 1, repeat 0; voided never),
+  read through `HifzService`, while the Hifz module is on ([exams.md](../exams.md)).
