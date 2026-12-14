@@ -6,6 +6,7 @@ import type { Redis } from 'ioredis';
 import { REDIS } from '../redis/redis.constants.js';
 import {
   ConsoleSmsProvider,
+  DemoInboxSmsProvider,
   MemorySmsProvider,
   NoSmsProvider,
   RedisOutboxSmsProvider,
@@ -30,6 +31,8 @@ import { TenantSmsService } from './tenant-sms.service.js';
             return new RedisOutboxSmsProvider(redis, nodeEnv);
           case 'none':
             return new NoSmsProvider();
+          case 'demo-inbox':
+            return new DemoInboxSmsProvider(redis, config.get('JANTRIK_DEMO', { infer: true }));
           default:
             return new ConsoleSmsProvider(nodeEnv);
         }

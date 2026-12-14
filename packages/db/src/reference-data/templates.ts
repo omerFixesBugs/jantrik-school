@@ -11,7 +11,7 @@ import {
   type RoundingMode,
   type ThemePreset,
 } from '../generated/prisma/client.js';
-import type { PrismaClient, TransactionClient } from '../client.js';
+import { asTransactionClient, type PrismaClient, type TransactionClient } from '../client.js';
 import { DOCUMENT_PRESETS } from './document-presets.js';
 
 // Global reference data: institute types and the templates copied into each new tenant.
@@ -829,7 +829,8 @@ export const INSTITUTE_TYPES: InstituteTypeDef[] = [
  */
 export async function seedTemplates(client: PrismaClient): Promise<void> {
   await client.$transaction(
-    async (tx) => {
+    async (raw) => {
+      const tx = asTransactionClient(raw);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('jantrik:seed-templates'))`;
       await upsertTemplates(tx);
     },

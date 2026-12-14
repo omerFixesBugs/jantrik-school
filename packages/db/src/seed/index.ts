@@ -7,7 +7,7 @@ import {
 } from '../index.js';
 import { seedDemo } from './demo.js';
 import { seedPlatformAdmin } from './platform.js';
-import { maySeedPlatformAdmin } from './reset-guard.js';
+import { assertDemoSeedTarget, maySeedPlatformAdmin } from './reset-guard.js';
 import { seedTemplates } from '../reference-data/templates.js';
 
 // Seeds global templates (as the owner role) and demo tenants (as the RLS-restricted app role;
@@ -18,6 +18,13 @@ config({ path: path.resolve(import.meta.dirname, '../../../../.env'), quiet: tru
 // Demo tenants and the demo staff password must never reach a real database.
 if (process.env['NODE_ENV'] === 'production') {
   console.error('Refusing to seed: NODE_ENV=production. The seed is for development only.');
+  process.exit(1);
+}
+// The demo server's nightly reset (JANTRIK_DEMO): only a database named *_demo.
+try {
+  assertDemoSeedTarget(process.env);
+} catch (error) {
+  console.error((error as Error).message);
   process.exit(1);
 }
 

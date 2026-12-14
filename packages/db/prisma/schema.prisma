@@ -355,6 +355,8 @@ enum SmsPurpose {
   ADMISSION_RESULT
   /// An admin's SMS broadcast to guardians or staff (notices, sprint 1 P6b).
   BROADCAST
+  /// The evening SMS of the day's homework to the primary guardian (diary item 11, DI-3b).
+  DIARY_DIGEST
 
   @@map("sms_purpose")
 }
@@ -675,6 +677,7 @@ model User {
   deviceCommandsCreated    DeviceCommand[]      @relation("DeviceCommandCreatedBy")
   devicePunchesReviewed    DevicePunch[]        @relation("DevicePunchReviewedBy")
   deviceSourceIpsTrusted   DeviceSourceIp[]     @relation("DeviceSourceIpTrustedBy")
+  deviceLogImportsCreated  DeviceLogImport[]    @relation("DeviceLogImportCreatedBy")
   staffDaysUpdated         StaffAttendanceDay[] @relation("StaffAttendanceDayUpdatedBy")
 
   storedFilesCreated StoredFile[] @relation("StoredFileCreatedBy")
@@ -686,6 +689,7 @@ model User {
   noticesPublished Notice[]     @relation("NoticePublishedBy")
   noticesWithdrawn Notice[]     @relation("NoticeWithdrawnBy")
   noticeReads      NoticeRead[]
+  diaryReads       DiaryRead[]
 
   smsBroadcastsCreated   SmsBroadcast[] @relation("SmsBroadcastCreatedBy")
   smsBroadcastsScheduled SmsBroadcast[] @relation("SmsBroadcastScheduledBy")
@@ -716,6 +720,10 @@ model User {
   diaryEntriesCreated         DiaryEntry[]            @relation("DiaryEntryCreatedBy")
   diaryEntriesUpdated         DiaryEntry[]            @relation("DiaryEntryUpdatedBy")
   diaryEntriesWithdrawn       DiaryEntry[]            @relation("DiaryEntryWithdrawnBy")
+  // Diary item 11, DI-1 (docs/plans/diary-item-11.md).
+  diaryImagesAdded            DiaryEntryImage[]       @relation("DiaryEntryImageAddedBy")
+  diaryChecksSaved            DiaryCheckSheet[]       @relation("DiaryCheckSheetCheckedBy")
+  diarySettingsUpdated        DiarySettings[]         @relation("DiarySettingsUpdatedBy")
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated     CalendarSettings[]      @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
@@ -883,6 +891,7 @@ model Tenant {
   deviceCommands      DeviceCommand[]
   devicePunches       DevicePunch[]
   deviceSourceIps     DeviceSourceIp[]
+  deviceLogImports    DeviceLogImport[]
   staffAttendanceDays StaffAttendanceDay[]
 
   storedFiles StoredFile[]
@@ -901,6 +910,7 @@ model Tenant {
   notices       Notice[]
   noticeTargets NoticeTarget[]
   noticeReads   NoticeRead[]
+  diaryReads    DiaryRead[]
 
   smsBroadcasts       SmsBroadcast[]
   smsBroadcastTargets SmsBroadcastTarget[]
@@ -925,6 +935,11 @@ model Tenant {
   lessonEvaluations     LessonEvaluation[]
   // Build program item 10b (docs/diary.md).
   diaryEntries          DiaryEntry[]
+  diaryEntryImages      DiaryEntryImage[]
+  diaryCheckSheets      DiaryCheckSheet[]
+  diarySettings         DiarySettings?
+  diaryDigestRuns       DiaryDigestRun[]
+  diaryChecks           DiaryCheck[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings      CalendarSettings?
   // Build program item 1 (docs/calendar.md).
@@ -1488,6 +1503,8 @@ model Student {
   /// Build program item 7: board registrations (the form's copy of the names).
   boardCandidates         BoardCandidate[]
   assessmentMarks         AssessmentMark[]
+  /// Diary item 11, DI-2: homework checked.
+  diaryChecks             DiaryCheck[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -3570,13 +3587,14 @@ enum PunchReview {
 }
 
 /// A device of an institute. A serial number is active in one institute at most; a device is
-/// deactivated, never deleted (its punches stay).
+/// deactivated, never deleted (its punches stay). A device without a serial number has no ADMS:
+/// the receiver can never reach it, and its punches come from log files (device_log_imports).
 model AttendanceDevice {
   id               String          @id @default(uuid(7)) @db.Uuid
   tenantId         String          @map("tenant_id") @db.Uuid
   brand            DeviceBrand     @default(ZKTECO)
-  /// Upper case letters and digits, 6–32 (CHECK).
-  serialNo         String          @map("serial_no")
+  /// Upper case letters and digits, 6–32 (CHECK). NULL: a file-import device (no ADMS).
+  serialNo         String?         @map("serial_no")
   name             String
   gate             String?
   direction        DeviceDirection
@@ -3608,6 +3626,7 @@ model AttendanceDevice {
   commands  DeviceCommand[]
   punches   DevicePunch[]
   sourceIps DeviceSourceIp[]
+  imports   DeviceLogImport[]
 
   @@unique([tenantId, id])
   /// Across institutes: an active serial number belongs to one institute.
@@ -3706,12 +3725,15 @@ model DevicePunch {
   review       PunchReview?
   reviewedById String?        @map("reviewed_by_id") @db.Uuid
   reviewedAt   DateTime?      @map("reviewed_at") @db.Timestamptz(3)
+  /// The log file import that stored it (import_store_punches); NULL for a received punch.
+  importId     String?        @map("import_id") @db.Uuid
   createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   device     AttendanceDevice @relation(fields: [tenantId, deviceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   reviewedBy User?            @relation("DevicePunchReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  import     DeviceLogImport? @relation(fields: [tenantId, importId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id])
   /// The dedupe: a punch the device sends again is not stored twice.
@@ -3724,6 +3746,42 @@ model DevicePunch {
   /// The processing job's queue.
   @@index([tenantId, receivedAt], map: "device_punches_unprocessed", where: raw("processed_at IS NULL"))
   @@map("device_punches")
+}
+
+/// One device log file an admin imported (docs/devices.md → Importing a log file). Written only
+/// by import_store_punches, with the institute and the person from the signed context and the
+/// counts it computed; the app reads it. Kept for the institute's life.
+model DeviceLogImport {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  deviceId    String   @map("device_id") @db.Uuid
+  createdById String   @map("created_by_id") @db.Uuid
+  /// As uploaded, 1–200 characters (CHECK).
+  fileName    String   @map("file_name")
+  /// SHA-256 of the file, lower-case hex (CHECK).
+  fileSha256  String   @map("file_sha256")
+  /// Data rows (lines) in the file.
+  rowsTotal   Int      @map("rows_total")
+  /// Punches this import stored.
+  stored      Int
+  /// Rows the device had stored already (not stored again).
+  duplicates  Int
+  /// Rows not stored for any other reason (unknown ID, outside the window, in the future, bad).
+  skipped     Int
+  /// The first and last day of the stored punches (NULL when none was stored).
+  firstDate   DateTime? @map("first_date") @db.Date
+  lastDate    DateTime? @map("last_date") @db.Date
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  device    AttendanceDevice @relation(fields: [tenantId, deviceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User             @relation("DeviceLogImportCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  punches   DevicePunch[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("device_log_imports")
 }
 
 /// An address a device has uploaded from. The first is trusted automatically (trusted_by_id NULL);
@@ -3811,6 +3869,8 @@ enum StoredFileKind {
   DOCUMENT_ASSET
   /// A photo of a shop's memo (build program item 8, docs/boarding.md → The bazar ledger).
   BAZAR_MEMO
+  /// A photo on a diary entry (diary item 11, DI-1, docs/diary.md → Photos).
+  DIARY_IMAGE
 
   @@map("stored_file_kind")
 }
@@ -3843,6 +3903,7 @@ model StoredFile {
   documentAsset    DocumentTemplateAsset? @relation("DocumentTemplateAssetFile")
   examBoardLogo    ExamBoard?             @relation("ExamBoardLogo")
   bazarPhoto       BazarEntryPhoto?       @relation("BazarEntryPhotoFile")
+  diaryImage       DiaryEntryImage?       @relation("DiaryEntryImageFile")
 
   @@unique([tenantId, id])
   // What the kind-bound foreign keys point at.
@@ -7547,18 +7608,108 @@ model DiaryEntry {
   createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  section     Section  @relation(fields: [tenantId, sectionId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
-  subject     Subject? @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
-  createdBy   User     @relation("DiaryEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  updatedBy   User     @relation("DiaryEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  withdrawnBy User?    @relation("DiaryEntryWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  section     Section           @relation(fields: [tenantId, sectionId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  subject     Subject?          @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy   User              @relation("DiaryEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy   User              @relation("DiaryEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  withdrawnBy User?             @relation("DiaryEntryWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  images      DiaryEntryImage[]
+  checkSheets DiaryCheckSheet[]
+  reads       DiaryRead[]
 
   @@unique([tenantId, id])
+  // What the check sheets' kind-bound key points at (only homework is checked).
+  @@unique([tenantId, id, kind])
   @@unique([tenantId, sectionId, subjectId, entryDate, kind], map: "diary_entries_one_live_subject", where: raw("status = 'LIVE'::diary_entry_status AND subject_id IS NOT NULL"))
   @@unique([tenantId, sectionId, entryDate, kind], map: "diary_entries_one_live_general", where: raw("status = 'LIVE'::diary_entry_status AND subject_id IS NULL"))
   @@index([tenantId, sectionId, entryDate])
   @@map("diary_entries")
+}
+
+/// A photo on a diary entry (diary item 11, DI-1, HW-8): at most 3, positions 1–3. Replacing or
+/// removing one deletes its file in the same transaction; a withdrawn entry keeps its photos.
+model DiaryEntryImage {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  entryId   String         @map("entry_id") @db.Uuid
+  /// 1–3 (CHECK), once per entry.
+  position  Int            @db.SmallInt
+  fileId    String         @map("file_id") @db.Uuid
+  /// Always DIARY_IMAGE (CHECK): part of the foreign key, so the file can only be a diary photo.
+  fileKind  StoredFileKind @default(DIARY_IMAGE) @map("file_kind")
+  addedById String         @map("added_by_id") @db.Uuid
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry   DiaryEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  file    StoredFile @relation("DiaryEntryImageFile", fields: [tenantId, fileId, fileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  addedBy User       @relation("DiaryEntryImageAddedBy", fields: [addedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // One file is used in one place (also the foreign key's index).
+  @@unique([tenantId, fileId, fileKind])
+  @@unique([tenantId, entryId, position])
+  @@map("diary_entry_images")
+}
+
+/// How a student did one homework (diary item 11, DI-2, HW4).
+enum DiaryCheckStatus {
+  DONE
+  PARTLY
+  NOT_DONE
+  EXCUSED
+
+  @@map("diary_check_status")
+}
+
+/// One homework entry's check (diary item 11, DI-2): the register's twin, saved whole, idempotent
+/// per submission, `version` for conflicts. At most one per entry.
+model DiaryCheckSheet {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  entryId          String         @map("entry_id") @db.Uuid
+  /// Always HOMEWORK (CHECK): part of the foreign key, so only homework has a sheet.
+  entryKind        DiaryEntryKind @default(HOMEWORK) @map("entry_kind")
+  version          Int            @default(1)
+  lastSubmissionId String         @map("last_submission_id") @db.Uuid
+  /// Who saved it last, and when.
+  checkedById      String         @map("checked_by_id") @db.Uuid
+  checkedAt        DateTime       @map("checked_at") @db.Timestamptz(3)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry     DiaryEntry   @relation(fields: [tenantId, entryId, entryKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  checkedBy User         @relation("DiaryCheckSheetCheckedBy", fields: [checkedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  checks    DiaryCheck[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, entryId])
+  @@map("diary_check_sheets")
+}
+
+/// A student's line on a check sheet; a student who left the section is removed from it.
+model DiaryCheck {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  sheetId   String           @map("sheet_id") @db.Uuid
+  studentId String           @map("student_id") @db.Uuid
+  status    DiaryCheckStatus
+  /// Plain text, 1–200 characters; NULL: none.
+  note      String?
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sheet   DiaryCheckSheet @relation(fields: [tenantId, sheetId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  student Student         @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sheetId, studentId])
+  // The guardian's month line: a student's checks.
+  @@index([tenantId, studentId])
+  @@map("diary_checks")
 }
 
 /// An institute's assessment scheme (flexible assessment FA1, docs/plans/flexible-assessment.md):
@@ -7775,4 +7926,82 @@ model AssessmentSchemeOverride {
   @@index([tenantId, academicYearId, classLevelId])
   @@index([tenantId, baseSchemeId])
   @@map("assessment_scheme_overrides")
+}
+
+/// The class diary's settings (diary item 11, DI-3a, docs/diary.md): at most one row per institute;
+/// no row means the defaults (the evening SMS off, at 17:00).
+model DiarySettings {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @unique @map("tenant_id") @db.Uuid
+  /// The evening SMS to guardians (HW-13): off by default, switched on only after its cost is shown.
+  eveningSms  Boolean  @default(false) @map("evening_sms")
+  /// "HH:MM" in the institute's time zone, an hour before quiet hours (CHECK: 08:00 to 20:00).
+  eveningTime String   @default("17:00") @map("evening_time")
+  /// Bumped on every change; a save from an older version gets 409 VERSION_CONFLICT.
+  version     Int      @default(1)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("DiarySettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("diary_settings")
+}
+
+enum DiaryDigestOutcome {
+  /// The SMS were queued (all of them).
+  SENT
+  /// Not a working day, no live homework, or no phone to tell.
+  NOTHING_TO_SEND
+  /// They did not fit the daily cap less the 10 % reserve: none was sent.
+  FAILED_OVER_CAP
+  /// The run came more than 3 hours late (or in quiet hours): none was sent.
+  EXPIRED
+
+  @@map("diary_digest_outcome")
+}
+
+/// One evening SMS run of an institute on one day (diary item 11, DI-3b): written with its SMS in
+/// one transaction, so a retried job finds it and sends nothing twice. Never changed.
+model DiaryDigestRun {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  tenantId  String             @map("tenant_id") @db.Uuid
+  /// The institute's day.
+  runDate   DateTime           @map("run_date") @db.Date
+  outcome   DiaryDigestOutcome
+  /// Guardian phones with homework to tell about.
+  phones    Int                @default(0)
+  /// SMS queued (SENT only; dedupe keys may make it fewer than the phones).
+  queued    Int                @default(0)
+  /// FAILED_OVER_CAP: the SMS needed and what the evening had left.
+  needed    Int?
+  capLeft   Int?               @map("cap_left")
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, runDate])
+  @@unique([tenantId, id])
+  @@map("diary_digest_runs")
+}
+
+/// A guardian has seen a diary entry (diary item 11, DI-3c): the unread count leaves it out. Only
+/// for oneself (a restrictive policy, as notice_reads); history, never changed or deleted.
+model DiaryRead {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  tenantId String   @map("tenant_id") @db.Uuid
+  entryId  String   @map("entry_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  readAt   DateTime @default(now()) @map("read_at") @db.Timestamptz(3)
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry  DiaryEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  user   User       @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, entryId, userId])
+  @@index([tenantId, userId])
+  @@map("diary_reads")
 }

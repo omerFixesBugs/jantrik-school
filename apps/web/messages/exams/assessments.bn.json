@@ -44,6 +44,7 @@
     "clearLabel": "রোল {roll}, {name}: নম্বর মুছুন",
     "restore": "আগের নম্বর",
     "restoreLabel": "রোল {roll}, {name}: আগের সংরক্ষিত নম্বর ফেরত আনুন",
-    "aggregate": "{part}: মোট"
+    "aggregate": "{part}: মোট",
+    "hifzPart": "{part}: হিফজ রেজিস্টার (সবক, সবকি ও আমুখতা) থেকে গোনা হয়, কলাম যোগ করতে হবে না।"
   }
 }

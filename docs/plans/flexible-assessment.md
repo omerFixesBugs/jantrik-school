@@ -177,7 +177,7 @@ Each PR gets two review rounds (FA1–FA4: result calculation). SID is Tier B, w
 | FA-6  | Pass with a scheme               | The exam parts' own pass rules still fail a subject, and the weighted final must reach the pass band | Only the weighted final decides             |
 | FA-7  | Rounding                         | Every step in hundredths, cut not rounded (MP-32); the final mark cut to two decimals before grading | Round half up at the end only               |
 | FA-8  | Where the breakdown prints       | Under each subject on the report card, and a separate CSV                                            | A second page only                          |
-| FA-9  | The Hifz feed's figure           | The register's test marks, averaged over the term (verify with a Hifz madrasa)                       | Leave Hifz out until verified               |
+| FA-9  | The Hifz feed's figure           | Decided 14 Dec 2026 (FA4-H): each lesson's quality by points, averaged (verify with a Qawmi teacher) | Leave Hifz out until verified               |
 | FA-10 | Preset numbers                   | As listed, each marked "verify against a real sample"                                                | The owner gives the numbers                 |
 | SID-1 | `{CLASS}` and its counter        | A per-year-and-class counter only when the pattern has `{CLASS}`; otherwise per year, as today       | Always per year                             |
 | SID-2 | Changing a student's ID          | OWNER or ADMIN (as today), now with a reason; the old code is retired and never given again          | IDs can never be changed after admission    |

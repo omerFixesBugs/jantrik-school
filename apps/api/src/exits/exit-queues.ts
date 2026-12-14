@@ -31,6 +31,9 @@ export const DROPPED_QUEUES = [
   // Build program item 3b: posting the fees' and donations' money into the books (its nightly
   // job carries no institute and stays).
   'accounts-posting',
+  // Diary DI-3b: its one nightly job (the evening SMS) carries no institute and stays; the runner
+  // refuses a read-only institute and the run takes it off the evening list.
+  'diary',
 ] as const;
 
 /**

@@ -1,6 +1,9 @@
 import type { NonWorkingDay, PersonRef, SectionRef } from './attendance.js';
+import { QUIET_HOURS } from './broadcasts.js';
 import { addDays, isoWeekday, type IsoDate } from './dates.js';
+import { formatCount } from './format.js';
 import type { LabelKey } from './setup-values.js';
+import { smsLength } from './sms.js';
 
 /**
  * Homework and the class diary (build program item 10b, docs/diary.md): a section's homework or
@@ -38,6 +41,44 @@ export const DIARY_WEEK_DAYS = 7;
 
 /** The key of a section's general note where a subject id would be (drafts, lists). */
 export const DIARY_GENERAL = 'general';
+
+/** Photos on one entry (diary item 11, HW-8): positions 1 to this. */
+export const DIARY_MAX_IMAGES = 3;
+/** The share of the institute's file total diary photos may use (HW-10). */
+export const DIARY_STORAGE_SHARE = 0.5;
+/** The most entries one photo copy reaches (the class's other sections, "also post to"). */
+export const DIARY_COPY_MAX = 20;
+
+/** How a student did one homework (DI-2, HW4); DONE is every student's start. */
+export const DIARY_CHECK_STATUSES = ['DONE', 'PARTLY', 'NOT_DONE', 'EXCUSED'] as const;
+export type DiaryCheckStatus = (typeof DIARY_CHECK_STATUSES)[number];
+/** A note on one student's check. */
+export const DIARY_CHECK_NOTE_MAX = 200;
+
+/** A checked homework's counts on the staff's entry (null: not checked yet). */
+export type DiaryCheckCounts = Record<DiaryCheckStatus, number>;
+
+/**
+ * Until when a homework can be checked by a teacher: its due day plus the institute's edit window.
+ * Without a due day, its next working day stands in (`nextWorkingDay` of the homework day), so
+ * homework given today is checked tomorrow even with no edit window. OWNER/ADMIN any time.
+ */
+export function diaryCheckOpen(
+  entry: { date: IsoDate; dueOn: IsoDate | null; nextWorkingDay: IsoDate },
+  r: { today: IsoDate; editWindowDays: number; isAdmin: boolean },
+): boolean {
+  if (r.isAdmin) return true;
+  const last = addDays(entry.dueOn ?? entry.nextWorkingDay, Math.max(0, r.editWindowDays));
+  return r.today >= entry.date && r.today <= last;
+}
+
+/** A photo on an entry. `id` is its file's: the web's cache key (a replaced photo has a new id). */
+export interface DiaryImageRef {
+  position: number;
+  id: string;
+  width: number;
+  height: number;
+}
 
 /** The label key of a kind's word (HW-21). */
 export const diaryKindLabelKey = (kind: DiaryKind): LabelKey =>
@@ -192,6 +233,10 @@ export interface DiaryEntryView {
   /** The last change of the text or due day after the first save (null: never edited). */
   editedAt: string | null;
   withdrawn: { at: string; by: PersonRef; reason: string } | null;
+  /** Its photos by position (a withdrawn entry keeps them; HW-9). */
+  images: DiaryImageRef[];
+  /** Homework once checked: how many students got each status (DI-2). */
+  checks: DiaryCheckCounts | null;
   version: number;
   /** The last accepted request's id (the phone's drafts recognise their own save by it). */
   submissionId: string;
@@ -203,6 +248,12 @@ export interface DiaryEntryResponse {
   today: IsoDate;
   entry: DiaryEntryView;
   replayed: boolean;
+}
+
+/** POST /diary/entries/:id/images/copy: the entries the photos were copied to, as they are now. */
+export interface DiaryImageCopyResponse {
+  today: IsoDate;
+  entries: DiaryEntryView[];
 }
 
 /** What was posted on a day for each writable pair: subject id (or "general") → kinds. */
@@ -301,6 +352,10 @@ export interface ChildDiaryEntry {
    * guardian reads the words as theirs (HW-35). Null when unchanged or changed by the author.
    */
   editedBy: { name: string; nameBn: string | null } | null;
+  /** Its photos, read through /me/children/:id/diary/:entryId/images/:position. */
+  images: DiaryImageRef[];
+  /** Homework checked: this child's status and the teacher's note (DI-2). */
+  check: { status: DiaryCheckStatus; note: string | null } | null;
 }
 
 /** GET /me/children/:id/diary: seven days to `to`, today first, and homework due soon. */
@@ -314,6 +369,41 @@ export interface ChildDiary {
   days: { date: IsoDate; entries: ChildDiaryEntry[] }[];
   /** Homework due from today to {@link DIARY_DUE_SOON_DAYS} days ahead, soonest first. */
   dueSoon: ChildDiaryEntry[];
+  /** This month (to today): homework checked "not done", by subject, most first (DI-2). */
+  notDone: { subject: DiarySubjectRef | null; count: number }[];
+}
+
+/** One student on a check sheet. */
+export interface DiaryCheckRow {
+  student: {
+    id: string;
+    studentCode: string;
+    nameBn: string | null;
+    nameEn: string | null;
+    roll: number | null;
+  };
+  status: DiaryCheckStatus;
+  note: string | null;
+}
+
+/**
+ * GET /diary/entries/:id/checks: the homework's students on its day (those who see it: the
+ * subject's group, an elective's choosers), by roll, with the saved check or DONE.
+ */
+export interface DiaryCheckSheetView {
+  today: IsoDate;
+  entry: DiaryEntryView;
+  rows: DiaryCheckRow[];
+  /** Null: never saved. */
+  saved: { version: number; submissionId: string; checkedBy: PersonRef; checkedAt: string } | null;
+  /** This person may save it now (the entry's writers, a live entry, the check window). */
+  canCheck: boolean;
+}
+
+/** PUT /diary/entries/:id/checks. */
+export interface DiaryCheckSaveResponse {
+  sheet: DiaryCheckSheetView;
+  replayed: boolean;
 }
 
 /** GET /me/children/:id/diary/today: the dashboard line's counts (HW-31). */
@@ -321,4 +411,169 @@ export interface ChildDiaryToday {
   today: IsoDate;
   homework: number;
   classwork: number;
+}
+
+// ── The evening SMS settings (diary item 11, DI-3a, docs/diary.md) ──
+
+/** The evening SMS's time when none is set. */
+export const DIARY_EVENING_DEFAULT = '17:00';
+export const DIARY_EVENING_TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+/**
+ * The latest evening time: an hour before the broadcasts' quiet hours (21:00), so the run (every
+ * 5 minutes) and the SMS queue finish before them.
+ */
+export const DIARY_EVENING_LATEST = '20:00';
+
+/**
+ * "HH:MM" from the end of quiet hours (08:00) to `DIARY_EVENING_LATEST` (20:00). The database's
+ * CHECK says the same (diary_settings_evening_time).
+ */
+export function eveningTimeAllowed(hhmm: string): boolean {
+  return (
+    DIARY_EVENING_TIME_RE.test(hhmm) && hhmm >= QUIET_HOURS.end && hhmm <= DIARY_EVENING_LATEST
+  );
+}
+
+/** GET /diary/settings: the stored row, or the defaults with version 0 (no row yet). */
+export interface DiarySettingsView {
+  eveningSms: boolean;
+  eveningTime: string;
+  version: number;
+}
+
+/**
+ * GET /diary/settings/estimate: what the evening SMS would cost this month (HW3). One SMS per
+ * primary-guardian phone a working day; its text is 1 or 2 segments, so both are shown.
+ */
+export interface DiaryEveningEstimate {
+  /** YYYY-MM, the institute's month. */
+  month: string;
+  /** Primary-guardian phones of ACTIVE students enrolled this year (siblings share one). */
+  phones: number;
+  /** Students whose primary guardian has no phone: they get nothing. */
+  withoutPhone: number;
+  /** The month's working days (the attendance calendar). */
+  workingDays: number;
+  /** The platform's price of one SMS segment, in paisa. */
+  segmentPaisa: number;
+  /** phones × working days at 1 segment, and at 2. */
+  sms: { one: number; two: number };
+  costPaisa: { one: number; two: number };
+  /** The institute's daily SMS cap, and what the evening may use of it (10 % kept back). */
+  dailyCap: number;
+  eveningCap: number;
+  /** Whether one evening's SMS fit in `eveningCap` (other SMS the same day aside). */
+  fits: boolean;
+}
+
+// ── The evening SMS's run (diary item 11, DI-3b, HW3) ────────────────────────────────────────────
+
+/** The run waits at most this long after the time set; later (or in quiet hours) it expires. */
+export const DIARY_DIGEST_LATE_MINUTES = 180;
+/** At most this many SMS parts per phone. */
+export const DIARY_DIGEST_MAX_SEGMENTS = 2;
+/**
+ * A name shortened for the SMS keeps whole words up to this many characters (code points: a Bangla
+ * vowel sign is one), at least one word.
+ */
+export const DIARY_DIGEST_NAME_MAX = 20;
+/** A general homework note (no subject) in the evening SMS. */
+export const DIARY_DIGEST_GENERAL = 'সাধারণ';
+
+/** One child on a phone: their Bangla name and today's homework subjects (Bangla), in order. */
+export interface DiaryDigestChild {
+  name: string;
+  subjects: readonly string[];
+}
+
+const codePoints = (text: string) => Array.from(text).length;
+
+/** Whole words from the start, up to `DIARY_DIGEST_NAME_MAX` code points; the first word always. */
+export function diaryDigestShortName(name: string): string {
+  const [first = '', ...rest] = name.trim().split(/\s+/);
+  let out = first;
+  for (const word of rest) {
+    if (codePoints(`${out} ${word}`) > DIARY_DIGEST_NAME_MAX) break;
+    out = `${out} ${word}`;
+  }
+  return out;
+}
+
+/**
+ * The evening SMS for one guardian phone (HW3): fixed Bangla, one line per child, at most 2 parts.
+ * "আজকের বাড়ির কাজ — তাসনিম: বাংলা, গণিত। রাফি: ইংরেজি। বিস্তারিত অ্যাপে। <institute>". When
+ * longer it drops the institute's name, then shortens the children's names, then lists fewer
+ * subjects ("+২টি বিষয়"), the child with the most listed first (everyone keeps one before anyone
+ * keeps none); at the very last, only the counts.
+ */
+export function diaryDigestText(children: readonly DiaryDigestChild[], institute: string): string {
+  const fits = (text: string) => smsLength(text).segments <= DIARY_DIGEST_MAX_SEGMENTS;
+  const n = (v: number) => formatCount(v, 'bn');
+  const compose = (
+    rows: readonly { name: string; shown: readonly string[]; hidden: number }[],
+    withInstitute: boolean,
+  ) => {
+    const lines = rows.map(({ name, shown, hidden }) => {
+      const more = hidden ? `${shown.length ? ', +' : ''}${n(hidden)}টি বিষয়` : '';
+      return `${name}: ${shown.join(', ')}${more}`;
+    });
+    const tail = withInstitute && institute.trim() ? ` ${institute.trim()}` : '';
+    return `আজকের বাড়ির কাজ — ${lines.join('। ')}। বিস্তারিত অ্যাপে।${tail}`;
+  };
+  const rows = children.map((c) => ({ name: c.name.trim(), shown: [...c.subjects], hidden: 0 }));
+  for (const text of [compose(rows, true), compose(rows, false)]) if (fits(text)) return text;
+  const short = rows.map((r) => ({ ...r, name: diaryDigestShortName(r.name) }));
+  for (;;) {
+    const text = compose(short, false);
+    if (fits(text)) return text;
+    const most = short.reduce<(typeof short)[number] | null>(
+      // Ties go to the later child, so the first ones keep their subjects longest.
+      (best, r) => (r.shown.length && (!best || r.shown.length >= best.shown.length) ? r : best),
+      null,
+    );
+    if (!most) break;
+    most.shown = most.shown.slice(0, -1);
+    most.hidden += 1;
+  }
+  const subjects = children.reduce((sum, c) => sum + c.subjects.length, 0);
+  return `আজকের বাড়ির কাজ — ${n(children.length)} জনের ${n(subjects)}টি বিষয়। বিস্তারিত অ্যাপে।`;
+}
+
+/**
+ * GET /diary/settings/alerts: evening runs of the last 3 days that sent nothing: over the cap, or
+ * too late (more than 3 hours, or in quiet hours: the job did not run in time).
+ */
+export interface DiaryEveningAlert {
+  date: IsoDate;
+  outcome: 'FAILED_OVER_CAP' | 'EXPIRED';
+  /** FAILED_OVER_CAP: the SMS needed, and what the evening had left of the cap less the reserve. */
+  needed: number | null;
+  capLeft: number | null;
+}
+
+/**
+ * GET /diary/entries/:id/sms (DI-3d, HW-14): a live entry for the broadcast composer (OWNER/ADMIN):
+ * its class and section as the broadcast's target, and what the text is made of.
+ */
+export interface DiaryEntrySmsDraft {
+  id: string;
+  classLevelId: string;
+  sectionId: string;
+  section: SectionRef;
+  /** Null: a general note. */
+  subject: DiarySubjectRef | null;
+  date: IsoDate;
+  kind: DiaryKind;
+  body: string;
+}
+
+/**
+ * GET /me/diary/unread-count (DI-3c): live entries of the guardian's window (the last 7 days to
+ * today) that their children see and they have not opened; by child, and in all (an entry two
+ * children see counts once).
+ */
+export interface DiaryUnreadCount {
+  count: number;
+  children: Record<string, number>;
 }

@@ -34,8 +34,8 @@ export function punchFixtures(h: () => Harness, ingest: () => IngestHarness, clo
 
   /** A device registered `registeredAgoMs` ago (default an hour: its first address is trusted). */
   const addDevice = (tenantId: string, registeredAgoMs = 3600_000) =>
-    inTenant(tenantId, (tx) =>
-      tx.attendanceDevice.create({
+    inTenant(tenantId, async (tx) => {
+      const row = await tx.attendanceDevice.create({
         data: {
           tenantId,
           serialNo: newSerial(),
@@ -44,8 +44,9 @@ export function punchFixtures(h: () => Harness, ingest: () => IngestHarness, clo
           createdAt: new Date(clock.now().getTime() - registeredAgoMs),
         },
         select: { id: true, serialNo: true },
-      }),
-    );
+      });
+      return { id: row.id, serialNo: row.serialNo! };
+    });
 
   /** A school (support/school.ts: absent SMS on with no delay, no off days) and a device. */
   const institute = async (

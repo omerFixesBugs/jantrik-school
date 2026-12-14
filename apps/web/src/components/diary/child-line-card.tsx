@@ -9,6 +9,7 @@ import {
 } from '@jantrik/shared';
 import { ChevronRightIcon, NotebookPenIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import { Pill } from '@/components/kit/pill';
 import { ButtonLink } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
@@ -17,9 +18,12 @@ import { useLabel } from '@/lib/hooks';
 export default function ChildDiaryLineCard({
   childId,
   counts,
+  unread,
 }: {
   childId: string;
   counts: ChildDiaryToday;
+  /** Entries of the last 7 days the guardian has not opened (DI-3c). */
+  unread: number;
 }) {
   const t = useTranslations('diary.line');
   const locale = useLocale() as Locale;
@@ -39,8 +43,14 @@ export default function ChildDiaryLineCard({
     >
       <NotebookPenIcon aria-hidden className="text-primary size-5 shrink-0" />
       <p className="min-w-0 flex-1 text-sm">
-        <span className="font-semibold">{t('title')}:</span> {parts.join(', ')}
+        <span className="font-semibold">{t('title')}:</span>{' '}
+        {parts.length ? parts.join(', ') : t('nothingToday')}
       </p>
+      {unread > 0 && (
+        <span data-testid="child-diary-unread">
+          <Pill tone="info">{t('unread', { count: formatCount(unread, locale) })}</Pill>
+        </span>
+      )}
       <ButtonLink
         variant="outline"
         size="sm"

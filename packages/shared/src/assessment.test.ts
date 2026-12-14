@@ -552,4 +552,39 @@ describe('FA4: the lesson evaluation feed', () => {
     expect(none.noneCounted).toEqual(['lessons']);
     expect(none.obtainedH).toBe(5600);
   });
+
+  it('FA4-H: Hifz lessons by quality; every lesson REPEAT counts 0, unlike no lesson at all', () => {
+    const spec = term(
+      lessons({ kind: 'HIFZ', points: { ...DEFAULT_FEED_POINTS.HIFZ } }),
+      exam('exam', 80),
+    );
+    const hifz = (marks: string[]) =>
+      feedInstances(
+        DEFAULT_FEED_POINTS.HIFZ,
+        marks.map((mark, i) => ({ date: `2027-02-0${i + 1}`, mark })),
+      );
+    expect(hifz(['GOOD', 'FAIR', 'WEAK', 'REPEAT']).map((x) => [x.fullMarks, x.scoreH])).toEqual([
+      [3, 300],
+      [3, 200],
+      [3, 100],
+      [3, 0],
+    ]);
+    // (3 + 2 + 1 + 0) / 4 = 1.5 of 3 → 10 of 20; the exam 56.
+    expect(
+      schemeSubjectResult(spec, 100, {
+        lessons: hifz(['GOOD', 'FAIR', 'WEAK', 'REPEAT']),
+        exam: [at(70, 100)],
+      }).obtainedH,
+    ).toBe(6600);
+    // Every lesson to repeat: counted, 0 (no "nothing counted" warning).
+    const repeat = schemeSubjectResult(spec, 100, {
+      lessons: hifz(['REPEAT', 'REPEAT']),
+      exam: [at(70, 100)],
+    });
+    expect(repeat.noneCounted).toEqual([]);
+    expect(repeat.obtainedH).toBe(5600);
+    // No lesson: nothing counted, named.
+    const none = schemeSubjectResult(spec, 100, { lessons: [], exam: [at(70, 100)] });
+    expect(none.noneCounted).toEqual(['lessons']);
+  });
 });

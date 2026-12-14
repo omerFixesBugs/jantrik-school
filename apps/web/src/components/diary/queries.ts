@@ -1,12 +1,14 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import type {
   ChildDiary,
   ChildDiaryToday,
   DiaryDay,
   DiaryOverview,
   DiarySectionsResponse,
+  DiaryUnreadCount,
   DiaryWeek,
   IsoDate,
 } from '@jantrik/shared';
@@ -26,6 +28,9 @@ export const diaryKeys = {
     ['diary', tenantId, 'child', studentId, to ?? 'today'] as const,
   childToday: (tenantId: string | undefined, studentId: string) =>
     ['diary', tenantId, 'child-today', studentId] as const,
+  unread: (tenantId: string | undefined) => ['diary', tenantId, 'unread'] as const,
+  settings: (tenantId: string | undefined) => ['diary', tenantId, 'settings'] as const,
+  estimate: (tenantId: string | undefined) => ['diary', tenantId, 'settings', 'estimate'] as const,
 };
 
 const qs = (q: Record<string, string | undefined>): string => {
@@ -98,6 +103,45 @@ export function useChildDiaryToday(studentId: string, enabled: boolean) {
     enabled: enabled && Boolean(studentId),
     retry: false,
   });
+}
+
+/** GET /me/diary/unread-count: the guardian's unread entries of the last 7 days, by child (DI-3c). */
+export function useDiaryUnread(enabled: boolean) {
+  const { client, session } = useAuth();
+  return useQuery({
+    queryKey: diaryKeys.unread(session?.tenant?.id),
+    queryFn: () => client.api<DiaryUnreadCount>('/me/diary/unread-count'),
+    enabled,
+    retry: false,
+    // As the notices' count: new posts show when the guardian comes back to the tab.
+    refetchOnWindowFocus: true,
+  });
+}
+
+/**
+ * Marks the entries a child's diary page has shown read (DI-3c), only while the child has unread
+ * ones: the server marks those of them the child sees, so an older week or a page from the cache
+ * never clears what was not shown. Then the unread count is asked again.
+ */
+export function useMarkChildDiaryRead(studentId: string, shown: readonly string[] | null) {
+  const { client, session } = useAuth();
+  const queryClient = useQueryClient();
+  const tenantId = session?.tenant?.id;
+  const unread = useDiaryUnread(shown !== null).data?.children[studentId] ?? 0;
+  const { mutate, isPending } = useMutation({
+    mutationFn: (entryIds: readonly string[]) =>
+      client.api<void>(`/me/children/${studentId}/diary/read`, {
+        method: 'POST',
+        json: { entryIds },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: diaryKeys.unread(tenantId) }),
+  });
+  const key = shown?.join(',') ?? '';
+  useEffect(() => {
+    if (shown && shown.length > 0 && unread > 0 && !isPending) mutate(shown);
+    // Once per shown set and unread count: `key` stands for `shown`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, unread]);
 }
 
 /** A guardian whose institute runs DIARY (the API checks too: 404 for another's child). */

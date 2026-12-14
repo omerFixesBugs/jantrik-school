@@ -6,7 +6,13 @@ import {
   type PasswordStatus,
 } from '@jantrik/shared';
 import type { Request } from 'express';
-import { AllowedWhenReadOnly, CurrentUser, RequireModule, Roles } from '../common/decorators.js';
+import {
+  AllowedWhenReadOnly,
+  CurrentUser,
+  DemoLocked,
+  RequireModule,
+  Roles,
+} from '../common/decorators.js';
 import type { Principal } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import { PasswordSettingsService } from './password-settings.service.js';
@@ -32,6 +38,7 @@ export class PasswordController {
   @Post('code')
   @HttpCode(202)
   @AllowedWhenReadOnly()
+  @DemoLocked()
   sendCode(@CurrentUser() principal: Principal, @Req() req: Request): Promise<PasswordCodeSent> {
     return this.settings.sendCode(principal, req.ip ?? 'unknown');
   }
@@ -39,6 +46,7 @@ export class PasswordController {
   @Put()
   @HttpCode(204)
   @AllowedWhenReadOnly()
+  @DemoLocked()
   async set(
     @CurrentUser() principal: Principal,
     @Body() dto: SetPasswordDto,

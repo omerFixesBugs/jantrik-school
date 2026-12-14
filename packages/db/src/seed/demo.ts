@@ -1,4 +1,4 @@
-import { normalizeBdPhone } from '@jantrik/shared';
+import { DEMO_STAFF_PASSWORD, normalizeBdPhone } from '@jantrik/shared';
 import {
   Prisma,
   type GuardianRelation,
@@ -44,11 +44,8 @@ import { seedPastAttendance } from './past-attendance.js';
 
 const ALL_MODULES: ModuleKey[] = ['ATTENDANCE', 'FEES', 'EXAMS'];
 
-/**
- * Password for the demo staff accounts. Development only: set exclusively by this seed (which
- * refuses to run in production); no application code path sets passwords.
- */
-export const DEMO_STAFF_PASSWORD = 'Jantrik@2026';
+/** Password for the demo staff accounts (one source, in @jantrik/shared's demo.ts). */
+export { DEMO_STAFF_PASSWORD };
 
 const phone = (raw: string): string => {
   const p = normalizeBdPhone(raw);

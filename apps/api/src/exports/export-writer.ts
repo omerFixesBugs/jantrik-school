@@ -210,6 +210,7 @@ const KIND_DIRS: Record<string, string> = {
   SEAL: 'seal',
   DOCUMENT_ASSET: 'document-asset',
   BAZAR_MEMO: 'bazar-memo',
+  DIARY_IMAGE: 'diary-image',
 };
 
 /** The stored images, through the FileStore (only it touches their table, docs/files.md). */

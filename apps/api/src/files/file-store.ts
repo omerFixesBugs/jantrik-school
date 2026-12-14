@@ -57,6 +57,11 @@ export interface FileStore {
   exportPage(after: string | null, limit: number): Promise<(StoredFileMeta & { bytes: Buffer })[]>;
   /** The institute's total and cap, in bytes. */
   usage(): Promise<{ bytesUsed: number; capBytes: number }>;
+  /**
+   * The bytes the institute's files of one kind take (the diary's share, HW-10). Take `lock()`
+   * first when the answer decides a put.
+   */
+  kindBytes(kind: StoredFileKind): Promise<number>;
 }
 
 export const FILE_STORE = Symbol('FILE_STORE');

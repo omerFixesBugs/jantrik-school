@@ -71,7 +71,7 @@ export function SetupGuide({
         t.rich('step5', { v: value }),
         t.rich('step6', { v: value }),
         ...(device.direction === 'BOTH' ? [t.rich('step7Both', { v: value })] : []),
-        t.rich('step8', { serial: device.serialNo, v: value }),
+        t.rich('step8', { serial: device.serialNo ?? '', v: value }),
         t('step9'),
       ]
     : [];
@@ -98,7 +98,7 @@ export function SetupGuide({
               <CopyRow label={t('port')} text={port} testId="guide-port" />
               <dt className="text-muted-foreground text-sm">{t('serial')}</dt>
               <dd className="col-span-2 min-w-0" data-testid="guide-serial">
-                <Ascii value={device.serialNo} mono className="font-semibold wrap-anywhere" />
+                <Ascii value={device.serialNo ?? ''} mono className="font-semibold wrap-anywhere" />
               </dd>
             </dl>
 
