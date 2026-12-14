@@ -658,14 +658,14 @@ export class AssessmentResultsService {
               if (term.key === input.termKey) {
                 // This term's days (none while the feed is not ready: a blocker above): a lesson
                 // evaluation's of this subject, or (FA4-H) every Hifz lesson of the student.
-                const mine =
+                const feedDays =
                   source === 'HIFZ'
                     ? hifzByStudent?.get(st.studentId)
                     : days?.get(`${subject.subjectId}:${st.studentId}`);
                 const fedOn = source === 'HIFZ' ? hifzByStudent : days;
                 scores[c.key] =
                   fedOn && c.points && feedPointsOk(source, c.points)
-                    ? feedInstances(c.points, mine ?? [])
+                    ? feedInstances(c.points, feedDays ?? [])
                     : [];
               } else {
                 // An earlier term's, as published: its aggregate, one instance. A student with a

@@ -325,18 +325,20 @@ export function ComponentFields({
             onChange={(bestN) => set({ bestN })}
           />
         )}
-        {select(
-          'absent',
-          t('absentLabel'),
-          c.absentRule,
-          // A daily lesson has no make-up (FA4).
-          ABSENT_RULES.filter((r) => !feed || r !== 'MAKE_UP').map((r) => ({
-            value: r,
-            label: t(`absent.${r}`),
-          })),
-          (v) => set({ absentRule: v as AbsentRule }),
-          exam || numbersOnly,
-        )}
+        {/* The Hifz register has no absence (a missed day is no lesson): no rule to choose. */}
+        {c.kind !== 'HIFZ' &&
+          select(
+            'absent',
+            t('absentLabel'),
+            c.absentRule,
+            // A daily lesson has no make-up (FA4).
+            ABSENT_RULES.filter((r) => !feed || r !== 'MAKE_UP').map((r) => ({
+              value: r,
+              label: t(`absent.${r}`),
+            })),
+            (v) => set({ absentRule: v as AbsentRule }),
+            exam || numbersOnly,
+          )}
       </div>
       {feed && c.points && (
         <div className="flex flex-col gap-2" data-testid="assessment-feed-points">
