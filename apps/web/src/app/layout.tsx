@@ -7,6 +7,8 @@ import { getLocale, getMessages, getTranslations } from 'next-intl/server';
 import { pickMessages, ROUTE_MESSAGES } from '@/i18n/route-messages';
 import { DENSITY_SCRIPT } from '@/lib/density-script';
 import { THEME_SCRIPT } from '@/lib/theme-script';
+import { DemoStrip } from '@/components/demo/demo-strip';
+import { IS_DEMO } from '@/lib/demo';
 import { cn } from '@/lib/utils';
 import { BOOT_WATCHDOG } from './boot-watchdog';
 import { Providers } from './providers';
@@ -75,7 +77,12 @@ const arabic = Noto_Naskh_Arabic({
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('app');
-  return { title: t('name'), description: t('tagline') };
+  return {
+    title: t('name'),
+    description: t('tagline'),
+    // The demo server is never indexed (docs/deploy-demo.md).
+    ...(IS_DEMO ? { robots: { index: false, follow: false } } : {}),
+  };
 }
 
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
@@ -111,6 +118,7 @@ export default async function RootLayout({ children }: LayoutProps<'/'>) {
             even if the app's JavaScript never loads (next/script would queue it for Next's own
             runtime instead). See boot-watchdog.ts. */}
         <script id="boot-watchdog" dangerouslySetInnerHTML={{ __html: BOOT_WATCHDOG }} />
+        {IS_DEMO && <DemoStrip />}
         <NextIntlClientProvider messages={messages}>
           <Providers>{children}</Providers>
         </NextIntlClientProvider>

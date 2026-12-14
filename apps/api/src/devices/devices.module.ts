@@ -18,10 +18,12 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   DEVICE_IMPORT_MAX_BYTES,
+  DEVICE_LOG_MAX_BYTES,
   createDeviceSchema,
   deviceCommandsQuerySchema,
   deviceDefaultsSchema,
   deviceImportQuerySchema,
+  deviceLogQuerySchema,
   devicePeopleCsvQuerySchema,
   devicePeopleQuerySchema,
   punchFeedQuerySchema,
@@ -38,6 +40,8 @@ import {
   type DeviceIdCollisionView,
   type DeviceImportResult,
   type DeviceList,
+  type DeviceLogImportView,
+  type DeviceLogPreview,
   type DevicePeopleList,
   type DeviceSyncResult,
   type DeviceView,
@@ -56,6 +60,7 @@ import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { DeviceAlertsService } from './device-alerts.service.js';
 import { DeviceAttendanceService } from './device-attendance.service.js';
+import { DeviceLogImportService, type UploadedLog } from './device-log-import.service.js';
 import { DevicePeopleCsvService } from './device-people-csv.service.js';
 import { DevicePeopleRoster } from './device-people-roster.js';
 import { DevicePeopleService } from './device-people.service.js';
@@ -80,6 +85,17 @@ export class DevicePeopleCsvQueryDto extends zodDto(devicePeopleCsvQuerySchema) 
 export class DeviceImportQueryDto extends zodDto(deviceImportQuerySchema) {}
 export class RemoveFromDevicesDto extends zodDto(removeFromDevicesSchema) {}
 export class StaffRangeCheckQueryDto extends zodDto(staffRangeCheckQuerySchema) {}
+export class DeviceLogQueryDto extends zodDto(deviceLogQuerySchema) {}
+
+/**
+ * One file, no other fields; the device and the mapping travel in the query. Browsers send the
+ * file name as UTF-8 without saying so; multer would read it as latin1 ("হাজিরা.xlsx" garbled).
+ */
+const logUpload = () =>
+  FileInterceptor('file', {
+    defParamCharset: 'utf8',
+    limits: { fileSize: DEVICE_LOG_MAX_BYTES, files: 1, fields: 0 },
+  });
 
 /** Attendance devices: OWNER/ADMIN, module ATTENDANCE. */
 @Controller('attendance/devices')
@@ -265,13 +281,55 @@ export class DevicePeopleController {
   }
 }
 
+/**
+ * Device log files (docs/devices.md → Importing a log file): OWNER/ADMIN, module ATTENDANCE.
+ * multipart/form-data with `file` (attlog.dat, .csv or .xlsx, at most 8 MB).
+ */
+@Controller('attendance/device-imports')
+@RequireModule('ATTENDANCE')
+@Roles('OWNER', 'ADMIN')
+export class DeviceLogImportsController {
+  constructor(private readonly imports: DeviceLogImportService) {}
+
+  @Get()
+  list(): Promise<DeviceLogImportView[]> {
+    return this.imports.list();
+  }
+
+  /** Every row's group, totals and samples; nothing is stored. */
+  @Post('preview')
+  @HttpCode(200)
+  @UseInterceptors(logUpload())
+  preview(
+    @Query() query: DeviceLogQueryDto,
+    @UploadedFile() file: UploadedLog | undefined,
+  ): Promise<DeviceLogPreview> {
+    return this.imports.preview(file, query);
+  }
+
+  /** Stores the new punches in one batch (the same file again stores nothing). */
+  @Post()
+  @UseInterceptors(logUpload())
+  confirm(
+    @Query() query: DeviceLogQueryDto,
+    @UploadedFile() file: UploadedLog | undefined,
+  ): Promise<DeviceLogImportView> {
+    return this.imports.confirm(file, query);
+  }
+}
+
 @Module({
   // AttendanceSettingsService: the timezone, the device settings and working days.
   // AbsentSmsService: the absent SMS of device registers and the guardians' phones.
   // DEVICES_QUEUE: the receiver's process-punches jobs, the devices-tick and expire-punches
   // schedulers.
   imports: [AttendanceModule, BullModule.registerQueue({ name: DEVICES_QUEUE })],
-  controllers: [DevicesController, DeviceRegistersController, DevicePeopleController],
+  controllers: [
+    DevicesController,
+    DeviceRegistersController,
+    DevicePeopleController,
+    DeviceLogImportsController,
+  ],
   providers: [
     DevicesService,
     DevicePunchesService,
@@ -281,6 +339,7 @@ export class DevicePeopleController {
     DevicePeopleService,
     DevicePeopleCsvService,
     DeviceAttendanceService,
+    DeviceLogImportService,
     DeviceRegistersService,
     DeviceRetentionService,
     PunchProcessingService,

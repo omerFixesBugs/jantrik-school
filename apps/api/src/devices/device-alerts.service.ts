@@ -38,8 +38,9 @@ export class DeviceAlertsService {
   async alerts(): Promise<DeviceAlert[]> {
     const tx = this.db.tx;
     const now = this.clock.now();
+    // Only devices that connect: a file-import device (no serial number) never calls.
     const devices = await tx.attendanceDevice.findMany({
-      where: { isActive: true },
+      where: { isActive: true, serialNo: { not: null } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: {
         id: true,
