@@ -19,6 +19,7 @@ import {
 import type { Request, Response } from 'express';
 import {
   childDiaryQuerySchema,
+  diaryChecksSchema,
   diaryDayQuerySchema,
   diaryEntrySchema,
   diaryImageCopySchema,
@@ -28,6 +29,8 @@ import {
   diaryWithdrawSchema,
   type ChildDiary,
   type ChildDiaryToday,
+  type DiaryCheckSaveResponse,
+  type DiaryCheckSheetView,
   type DiaryDay,
   type DiaryEntryResponse,
   type DiaryImageCopyResponse,
@@ -40,6 +43,7 @@ import { OwnTransaction, RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { ImageUpload, sendStoredImage, type UploadedImage } from '../files/files.module.js';
+import { DiaryChecksService } from './diary-checks.service.js';
 import { DiaryImagesService } from './diary-images.service.js';
 import { DiaryService } from './diary.service.js';
 
@@ -51,6 +55,7 @@ export class DiaryOverviewQueryDto extends zodDto(diaryOverviewQuerySchema) {}
 export class ChildDiaryQueryDto extends zodDto(childDiaryQuerySchema) {}
 export class DiaryImageCopyDto extends zodDto(diaryImageCopySchema) {}
 export class DiaryImageExpectDto extends zodDto(diaryImageExpectSchema) {}
+export class DiaryChecksDto extends zodDto(diaryChecksSchema) {}
 
 /**
  * The class diary for staff: a section's teachers (any subject, general notes), its subjects'
@@ -63,6 +68,7 @@ export class DiaryController {
   constructor(
     private readonly diary: DiaryService,
     private readonly images: DiaryImagesService,
+    private readonly checks: DiaryChecksService,
     @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
@@ -138,6 +144,21 @@ export class DiaryController {
     return this.images.copy(id, dto.entryIds);
   }
 
+  /** A homework's check sheet (DI-2): its students on its day, the saved check or DONE. */
+  @Get('entries/:id/checks')
+  checkSheet(@Param('id', ParseUUIDPipe) id: string): Promise<DiaryCheckSheetView> {
+    return this.checks.sheet(id);
+  }
+
+  /** Saves the whole sheet; idempotent per submissionId (safe to retry). */
+  @Put('entries/:id/checks')
+  saveChecks(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DiaryChecksDto,
+  ): Promise<DiaryCheckSaveResponse> {
+    return this.checks.save(id, dto);
+  }
+
   /** The section's readers (HW-25). Strong ETag, `Cache-Control: private, no-cache`. */
   @Get('entries/:id/images/:position')
   async image(
@@ -207,6 +228,6 @@ export class ChildDiaryController {
   // AttendanceSettingsService: today, the edit window, weekly off days and holidays.
   imports: [AttendanceModule],
   controllers: [DiaryController, DiaryOverviewController, ChildDiaryController],
-  providers: [DiaryService, DiaryImagesService],
+  providers: [DiaryService, DiaryImagesService, DiaryChecksService],
 })
 export class DiaryModule {}

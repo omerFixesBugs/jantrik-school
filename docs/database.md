@@ -2171,6 +2171,20 @@ version, last_submission_id, updated_at)`; **no DELETE** (withdrawn, never delet
   most 256 000 bytes), every other kind's rule word for word, added `NOT VALID` and validated. Exit:
   INSTITUTE. Tests: `diary-images-rls.test.ts`, `files-rls.test.ts` (the caps),
   `schema-safety.test.ts` lists the table.
+- **Homework checks** (diary item 11, DI-2, [plans/diary-item-11.md](plans/diary-item-11.md)):
+  `20261213200000_diary_checks` adds the enum `diary_check_status` (DONE, PARTLY, NOT_DONE,
+  EXCUSED), a unique index `(tenant_id, id, kind)` on `diary_entries` (an index only, no grant),
+  **`diary_check_sheets`** (one per homework: `entry_id` + `entry_kind` →
+  `diary_entries (tenant_id, id, kind)`, `entry_kind` CHECK `HOMEWORK`; `version` ≥ 1,
+  `last_submission_id`, `checked_by_id` → users, `checked_at`; unique per entry) and
+  **`diary_checks`** (`sheet_id` → the sheet, `student_id` → `students (tenant_id, id)`, `status`,
+  `note` CHECK: none, or 1–200 characters, trimmed, without the hidden characters; unique per sheet
+  and student). Forced RLS and the wrapped `tenant_isolation` policy on both. Grants: sheets
+  `SELECT, INSERT` + `UPDATE (version, last_submission_id, checked_by_id, checked_at, updated_at)`
+  (never deleted); checks `SELECT, INSERT, DELETE` (a student who left the roster) +
+  `UPDATE (status, note, updated_at)`. Exit: INSTITUTE; the audit entity `diary_check` is
+  NOT_YET_LISTED in the retention list. Tests: `diary-checks-rls.test.ts`,
+  `schema-safety.test.ts` lists both tables.
 
 ### The invigilation roster (workload item 9, docs/exams.md → Invigilation)
 

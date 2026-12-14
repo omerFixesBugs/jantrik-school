@@ -158,6 +158,8 @@ describe('schema safety net', () => {
         'diary_entries',
         // Diary item 11, DI-1 (docs/plans/diary-item-11.md).
         'diary_entry_images',
+        'diary_check_sheets',
+        'diary_checks',
         // Flexible assessment FA1b, FA2a, FA3a and FA3b (docs/plans/flexible-assessment.md).
         'assessment_schemes',
         'assessment_scheme_assignments',

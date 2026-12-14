@@ -2,11 +2,14 @@ import { z } from 'zod';
 import { isoDateSchema } from './dates-schema.js';
 import {
   DIARY_BODY_MAX,
+  DIARY_CHECK_NOTE_MAX,
+  DIARY_CHECK_STATUSES,
   DIARY_COPY_MAX,
   DIARY_KINDS,
   DIARY_REASON_MAX,
   DIARY_REASON_MIN,
 } from './diary.js';
+import { ROUTINE_TEXT_HIDDEN as HIDDEN } from './routine.js';
 
 // The class diary API's request schemas, apart from diary.ts so the browser can use its rules and
 // types without loading zod (see dates-schema.ts).
@@ -77,6 +80,35 @@ export const diaryImageCopySchema = z.object({
     .refine((ids) => new Set(ids).size === ids.length, 'Each entry once'),
 });
 export type DiaryImageCopyInput = z.input<typeof diaryImageCopySchema>;
+
+/**
+ * PUT /diary/entries/:id/checks: every student of the sheet once (the service compares with the
+ * roster: 409 ROSTER_CHANGED), idempotent per submissionId, `baseVersion` null for a first save.
+ */
+export const diaryChecksSchema = z.object({
+  submissionId: z.uuid(),
+  baseVersion: z.number().int().min(1).nullable(),
+  rows: z
+    .array(
+      z.object({
+        studentId: z.uuid(),
+        status: z.enum(DIARY_CHECK_STATUSES),
+        note: z
+          .string()
+          .trim()
+          .max(DIARY_CHECK_NOTE_MAX)
+          .refine((v) => !HIDDEN.test(v), 'Plain text only')
+          .nullish()
+          .transform((v) => (v ? v : null)),
+      }),
+    )
+    .max(500)
+    .refine(
+      (rows) => new Set(rows.map((r) => r.studentId)).size === rows.length,
+      'Each student once',
+    ),
+});
+export type DiaryChecksInput = z.input<typeof diaryChecksSchema>;
 
 /**
  * What a photo change expects at the position (DI-1): `empty` (an add never replaces another

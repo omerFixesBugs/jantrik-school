@@ -9,6 +9,7 @@ import {
   addDays,
   dateFromDb,
   dateToDb,
+  diaryCheckOpen,
   diaryDateAccess,
   diaryDueProblem,
   diaryWritableRange,
@@ -16,6 +17,8 @@ import {
   type ChildDiary,
   type ChildDiaryEntry,
   type ChildDiaryToday,
+  type DiaryCheckCounts,
+  type DiaryCheckStatus,
   type DiaryDateRefusal,
   type DiaryDateRules,
   type DiaryDay,
@@ -605,7 +608,9 @@ export class DiaryService {
     const child = await this.child(studentId);
     const end = to && to < today ? to : today;
     const start = addDays(end, -(DIARY_GUARDIAN_DAYS - 1));
-    if (!child) return { today, from: start, to: end, section: null, days: [], dueSoon: [] };
+    if (!child) {
+      return { today, from: start, to: end, section: null, days: [], dueSoon: [], notDone: [] };
+    }
     const visible = child.where;
     const rows = await tx.diaryEntry.findMany({
       where: { ...visible, entryDate: { gte: dateToDb(start), lte: dateToDb(end) } },
@@ -617,7 +622,7 @@ export class DiaryService {
         dueOn: { gte: dateToDb(today), lte: dateToDb(addDays(today, DIARY_DUE_SOON_DAYS)) },
       },
     });
-    const shown = await this.childViews(rows);
+    const shown = await this.childViews(rows, studentId);
     const dates = [...new Set(shown.map((v) => v.date))].sort().reverse();
     return {
       today,
@@ -626,9 +631,10 @@ export class DiaryService {
       section: child.section,
       days: dates.map((date) => ({ date, entries: shown.filter((v) => v.date === date) })),
       // Soonest first; the same day in the order of the day's entries.
-      dueSoon: (await this.childViews(due)).sort((a, b) =>
+      dueSoon: (await this.childViews(due, studentId)).sort((a, b) =>
         a.dueOn! < b.dueOn! ? -1 : a.dueOn! > b.dueOn! ? 1 : 0,
       ),
+      notDone: await this.notDone(studentId, visible, today),
     };
   }
 
@@ -778,6 +784,72 @@ export class DiaryService {
     if (!row) throw new NotFoundException('Entry not found');
   }
 
+  /**
+   * For a homework's check sheet (DiaryChecksService): the entry (404; 422 NOT_HOMEWORK), read by
+   * the section's readers (403), and why this person may not save it now (null: they may): not
+   * its writer, withdrawn, or past the check window (`diaryCheckOpen`). `lock`: the entry's row is
+   * locked, so two saves of its sheet are applied one after the other.
+   */
+  async forCheck(
+    id: string,
+    lock: boolean,
+  ): Promise<{
+    entry: DiaryEntry;
+    today: IsoDate;
+    why: 'NOT_ASSIGNED' | 'ENTRY_WITHDRAWN' | 'CHECK_CLOSED' | null;
+  }> {
+    const tx = this.db.tx;
+    const tenant = await this.settings.load();
+    const caller = await this.caller();
+    if (lock) {
+      await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
+      await tx.$queryRaw`SELECT id FROM diary_entries WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
+    }
+    const entry = await tx.diaryEntry.findUnique({ where: { id } });
+    if (!entry) throw new NotFoundException('Entry not found');
+    if (entry.kind !== 'HOMEWORK') {
+      throw apiError(422, 'NOT_HOMEWORK', 'Only homework is checked');
+    }
+    const section = await this.loadSection(entry.sectionId);
+    const who = await this.who(section.id, caller);
+    if (!canRead(who)) throw notAssigned();
+    const date = dateFromDb(entry.entryDate);
+    const dueOn = entry.dueOn ? dateFromDb(entry.dueOn) : null;
+    const open = diaryCheckOpen(
+      {
+        date,
+        dueOn,
+        nextWorkingDay:
+          dueOn || caller.isAdmin ? date : await this.nextWorkingDayAfter(date, tenant.settings),
+      },
+      {
+        today: tenant.today,
+        editWindowDays: tenant.settings.editWindowDays,
+        isAdmin: caller.isAdmin,
+      },
+    );
+    const why = !canWrite(who, entry.subjectId)
+      ? 'NOT_ASSIGNED'
+      : entry.status !== 'LIVE'
+        ? 'ENTRY_WITHDRAWN'
+        : !open
+          ? 'CHECK_CLOSED'
+          : null;
+    return { entry, today: tenant.today, why };
+  }
+
+  /** The first working day after `date`: weekly off days and holidays skipped (the due-day rule). */
+  private async nextWorkingDayAfter(
+    date: IsoDate,
+    settings: Parameters<AttendanceSettingsService['nonWorkingDays']>[2],
+  ): Promise<IsoDate> {
+    const off = await this.settings.nonWorkingDays(date, addDays(date, 60), settings);
+    const holidays = new Set(
+      Object.entries(off).flatMap(([day, x]) => (x.reason === 'HOLIDAY' ? [day] : [])),
+    );
+    return nextWorkingDay(date, settings.weeklyOffDays, holidays);
+  }
+
   /** Staff views of these entries, with today, as the entry routes answer. */
   async entryAnswer(row: DiaryEntry, today: IsoDate, replayed: boolean) {
     return this.answer(row, today, replayed);
@@ -852,6 +924,7 @@ export class DiaryService {
     const tx = this.db.tx;
     const subjects = await this.subjectsOf(rows);
     const images = await this.imagesOf(rows);
+    const checks = await this.checksOf(rows);
     const names = await staffNames(tx, [
       ...new Set(
         rows.flatMap((r) => [
@@ -882,6 +955,7 @@ export class DiaryService {
             }
           : null,
       images: images.get(r.id) ?? [],
+      checks: checks.get(r.id) ?? null,
       version: r.version,
       submissionId: r.lastSubmissionId,
       updatedAt: r.updatedAt.toISOString(),
@@ -892,9 +966,20 @@ export class DiaryService {
    * A guardian's views: no staff ids, versions or submission ids (HW-20); the author, and who
    * changed the text last when not the author (HW-35).
    */
-  private async childViews(rows: DiaryEntry[]): Promise<ChildDiaryEntry[]> {
+  private async childViews(rows: DiaryEntry[], studentId: string): Promise<ChildDiaryEntry[]> {
     const subjects = await this.subjectsOf(rows);
     const images = await this.imagesOf(rows);
+    const homework = rows.filter((r) => r.kind === 'HOMEWORK').map((r) => r.id);
+    const checks = new Map(
+      homework.length === 0
+        ? []
+        : (
+            await this.db.tx.diaryCheck.findMany({
+              where: { studentId, sheet: { entryId: { in: homework } } },
+              select: { status: true, note: true, sheet: { select: { entryId: true } } },
+            })
+          ).map((c) => [c.sheet.entryId, { status: c.status, note: c.note }] as const),
+    );
     const editor = (r: DiaryEntry) =>
       r.editedAt && r.updatedById !== r.createdById ? r.updatedById : null;
     const names = await staffNames(this.db.tx, [
@@ -917,6 +1002,7 @@ export class DiaryService {
         editedAt: r.editedAt?.toISOString() ?? null,
         editedBy: person(editor(r)),
         images: images.get(r.id) ?? [],
+        check: checks.get(r.id) ?? null,
       };
     });
   }
@@ -942,6 +1028,77 @@ export class DiaryService {
       out.set(i.entryId, list);
     }
     return out;
+  }
+
+  /** Each checked homework's counts by status (DI-2). */
+  private async checksOf(rows: DiaryEntry[]): Promise<Map<string, DiaryCheckCounts>> {
+    const tx = this.db.tx;
+    const homework = rows.filter((r) => r.kind === 'HOMEWORK').map((r) => r.id);
+    if (homework.length === 0) return new Map();
+    const sheets = await tx.diaryCheckSheet.findMany({
+      where: { entryId: { in: homework } },
+      select: { id: true, entryId: true },
+    });
+    if (sheets.length === 0) return new Map();
+    const groups = await tx.diaryCheck.groupBy({
+      by: ['sheetId', 'status'],
+      where: { sheetId: { in: sheets.map((s) => s.id) } },
+      _count: { _all: true },
+    });
+    const out = new Map<string, DiaryCheckCounts>();
+    for (const s of sheets) {
+      const counts: DiaryCheckCounts = { DONE: 0, PARTLY: 0, NOT_DONE: 0, EXCUSED: 0 };
+      for (const g of groups) {
+        if (g.sheetId === s.id) counts[g.status as DiaryCheckStatus] = g._count._all;
+      }
+      out.set(s.entryId, counts);
+    }
+    return out;
+  }
+
+  /** The child's homework checked "not done" this month (to today), by subject, most first. */
+  private async notDone(
+    studentId: string,
+    visible: Prisma.DiaryEntryWhereInput,
+    today: IsoDate,
+  ): Promise<ChildDiary['notDone']> {
+    const tx = this.db.tx;
+    const rows = await tx.diaryCheck.findMany({
+      where: {
+        studentId,
+        status: 'NOT_DONE',
+        sheet: {
+          entry: {
+            AND: [
+              visible,
+              {
+                entryDate: {
+                  gte: dateToDb(`${today.slice(0, 8)}01` as IsoDate),
+                  lte: dateToDb(today),
+                },
+              },
+            ],
+          },
+        },
+      },
+      select: { sheet: { select: { entry: { select: { subjectId: true } } } } },
+    });
+    const counts = new Map<string | null, number>();
+    for (const r of rows) {
+      const key = r.sheet.entry.subjectId;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const ids = [...counts.keys()].filter((k): k is string => k !== null);
+    const subjects = new Map(
+      ids.length === 0
+        ? []
+        : (await tx.subject.findMany({ where: { id: { in: ids } }, select: subjectSelect })).map(
+            (s) => [s.id, s] as const,
+          ),
+    );
+    return [...counts]
+      .map(([id, count]) => ({ subject: id ? subjectRef(subjects.get(id)!) : null, count }))
+      .sort((a, b) => b.count - a.count);
   }
 
   private async subjectsOf(rows: DiaryEntry[]): Promise<Map<string, SubjectRow>> {
