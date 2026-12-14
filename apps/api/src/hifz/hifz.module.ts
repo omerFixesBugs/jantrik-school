@@ -203,5 +203,7 @@ export class ChildHifzController {
   imports: [AttendanceModule],
   controllers: [HifzController, HifzAdminController, ChildHifzController],
   providers: [HifzService, HifzRegisterService],
+  // HifzService.lessonsFor: an assessment scheme's Hifz feed (FA4-H).
+  exports: [HifzService],
 })
 export class HifzModule {}

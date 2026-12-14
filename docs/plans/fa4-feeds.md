@@ -52,7 +52,9 @@ record instead of typed columns or an exam. Today both raise the `FEED_NOT_READY
   instead of columns.
 - **Report card.** No change: the part is one line, like any other.
 
-## 3. Hifz: needs a decision (FA-9)
+## 3. Hifz (FA-9): decided 14 Dec 2026, FA4-H built
+
+The owner chose the proposed default below, marked "verify with a Qawmi teacher" (14 Dec 2026).
 
 The approved default, "the register's test marks, averaged", cannot be built: the Hifz register
 has no test marks. It records each lesson's quality (GOOD, FAIR, WEAK, REPEAT), mistakes, আটকা
@@ -61,8 +63,8 @@ and lokma, plus the tilawat, the weekly shabina and the monthly report.
 - **Proposed (FA4-H):** the term's lessons (sabaq, sabqi and amukhta; voided lessons never count),
   each mapped by a points table in the scheme (GOOD 3, FAIR 2, WEAK 1, REPEAT 0), averaged and
   scaled, with the same window and rules as §1. Mistakes, আটকা and lokma do not count.
-- **Until decided:** `HIFZ` keeps the `FEED_NOT_READY` blocker, as the alternative in FA-9 says.
-  The code is generic (a points table keyed by mark), so FA4-H is a small follow-up.
+- **Built (FA4-H):** `HifzService.lessonsFor` (read only), the Hifz module's switch instead of the
+  blocker, the editor offers the part again ([exams.md](../exams.md)).
 
 ## 4. Tests and the owner's conditions
 
