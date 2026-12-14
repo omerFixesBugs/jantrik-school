@@ -44,6 +44,8 @@ test.describe.serial('TC and testimonial requests: a guardian asks, the office a
     });
     const page = await context.newPage();
     await passwordLogin(page, DEMO.shaplaOwner);
+    // Signed in before moving on: on a slow runner the next goto can beat the session cookie.
+    await expect(page).toHaveURL(/\/dashboard$/);
     await page.goto('/documents');
     await page.getByTestId('documents-requests-link').click();
     await expect(page).toHaveURL(/\/documents\/requests$/);
