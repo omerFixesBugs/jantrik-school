@@ -303,6 +303,8 @@ export const ROUTE_MESSAGES = {
   documents: ['documents', 'exams.print', 'setup'],
   /** The public document verification page (sprint 1 P9a): no login, no app shell. */
   verify: ['documents.verify'],
+  /** The demo server's "Try Jantrik" page and inbox (docs/deploy-demo.md): no login. */
+  demo: ['demo', 'roles'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RouteArea = keyof typeof ROUTE_MESSAGES;

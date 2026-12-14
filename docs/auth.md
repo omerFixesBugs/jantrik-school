@@ -49,6 +49,9 @@ used for the other.
   This is the only place an OTP may appear, and it refuses to start in production.
 - Tests use `MemorySmsProvider`.
 - The real Bangladeshi gateway will be another `SmsProvider`.
+- The public demo server only (`JANTRIK_DEMO`): `DemoInboxSmsProvider` (`SMS_PROVIDER=demo-inbox`)
+  sends nothing and keeps messages to the seed's phones for 15 minutes for the demo's public inbox
+  page, codes included ([deploy-demo.md](deploy-demo.md)). Refused without the flag.
 - Every OTP send is recorded in `platform_sms_logs` (phone, segments, SENT/FAILED, never the
   text) for cost tracking. The app role can only insert there.
 
