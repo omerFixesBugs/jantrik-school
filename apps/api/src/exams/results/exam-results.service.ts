@@ -17,8 +17,28 @@ import {
   type ReportCards,
   type ResultRow,
   type SaveRemarksInput,
+  type SchemePreview,
+  type SchemePreviewInput,
+  type SchemePreviewIssue,
+  type SchemePreviewResult,
+  type SchemePreviewStudent,
+  type SchemeSubjectResult,
+  type StudentResult,
+  type SubjectResult,
+  type AssessmentSchemeContent,
+  type ReportCardScheme,
   type Tabulation,
+  type IsoDate,
 } from '@jantrik/shared';
+import {
+  AssessmentResultsService,
+  type EarlierExam,
+  type ExamTotal,
+  type SchemeFinal,
+  type SchemeIssue,
+  type SchemeResults,
+  type SchemeWhatIf,
+} from '../../assessment/assessment-results.service.js';
 import { AttendanceStatsService } from '../../attendance/attendance-stats.service.js';
 import { AuditService } from '../../audit/audit.module.js';
 import { apiError } from '../../common/api-error.js';
@@ -50,6 +70,20 @@ interface SnapshotSubject {
   gradePoint: number | null;
   passed: boolean;
   marks: Record<string, MarkEntry>;
+  /**
+   * FA3: graded by an assessment scheme (obtainedH is then its final mark). `exam` is this
+   * exam's own subject total, which a later term counts.
+   */
+  scheme?: {
+    schemeId: string;
+    version: number;
+    exam: { scoreH: number; absent: boolean };
+    /** The earlier terms' exams counted, as they were published. */
+    earlier: SchemeFinal['earlier'];
+    terms: SchemeSubjectResult['terms'];
+    /** FA4: the exam's last day at publish, where its term's feed ended (later edits aside). */
+    termEndsOn?: IsoDate;
+  };
 }
 
 type ClassContext = Awaited<ReturnType<ExamResultsService['classContext']>>;
@@ -77,6 +111,7 @@ export class ExamResultsService {
     private readonly tenantAccess: TenantAccessService,
     private readonly layouts: DocumentLayouts,
     private readonly documentData: DocumentDataService,
+    private readonly assessmentResults: AssessmentResultsService,
   ) {}
 
   private get tenantId(): string {
@@ -94,10 +129,121 @@ export class ExamResultsService {
   }
 
   /**
+   * The recalculation preview (FA3b-2, docs/exams.md): one exam class with a term, not yet
+   * published, graded as the publish check grades it now and as if the change were made; the
+   * students whose final mark, grade or pass changes. Nothing is written or locked. OWNER/ADMIN,
+   * as the publish check.
+   */
+  async schemePreview(
+    examId: string,
+    examClassId: string,
+    input: SchemePreviewInput,
+  ): Promise<SchemePreview> {
+    const caller = await this.access.caller();
+    if (!caller.isAdmin) throw new ForbiddenException();
+    const ctx = await this.classContext(examId, examClassId);
+    if (ctx.examClass.isPublished) {
+      throw apiError(409, 'PUBLISHED', 'Published results do not change: unpublish to preview');
+    }
+    if (!ctx.examClass.assessmentTermKey) {
+      throw apiError(
+        422,
+        'NO_TERM',
+        'This exam is no term of a scheme: a scheme does not grade it',
+      );
+    }
+    const whatIf = await this.assessmentResults.whatIf(
+      input,
+      ctx.exam.academicYearId,
+      ctx.examClass.classLevelId,
+    );
+    const before = await this.computeLive(ctx);
+    const after = await this.computeLive(ctx, false, whatIf);
+
+    const whole = (r: StudentResult): SchemePreviewResult => ({
+      complete: r.complete,
+      obtainedH: r.totalH,
+      fullMarks: r.fullMarks,
+      passed: r.passed,
+      letter: r.letter,
+      gpaH: r.gpaH,
+    });
+    const part = (r: SubjectResult): SchemePreviewResult => ({
+      complete: r.status !== 'INCOMPLETE',
+      obtainedH: r.obtainedH,
+      fullMarks: r.fullMarks,
+      passed: r.passed,
+      letter: r.letter,
+      gpaH: null,
+    });
+    const same = (a: SchemePreviewResult, b: SchemePreviewResult) =>
+      a.complete === b.complete &&
+      a.obtainedH === b.obtainedH &&
+      a.fullMarks === b.fullMarks &&
+      a.passed === b.passed &&
+      a.letter === b.letter &&
+      a.gpaH === b.gpaH;
+    const afterOf = new Map(after.outcome.students.map((st) => [st.studentId, st]));
+    const who = new Map(before.candidates.map((c) => [c.studentId, c]));
+    const students: SchemePreviewStudent[] = [];
+    let unchanged = 0;
+    // Two reads of the same roster and marks: only the schemes differ. A student or subject in
+    // one and not the other (a change landing between the reads, READ COMMITTED) is left out.
+    for (const b of before.outcome.students) {
+      const a = afterOf.get(b.studentId);
+      const c = who.get(b.studentId);
+      if (!a || !c) continue;
+      const subjects = b.subjects.flatMap((x) => {
+        const y = a.subjects.find((s) => s.examSubjectId === x.examSubjectId);
+        if (!y) return [];
+        const was = part(x.result);
+        const now = part(y.result);
+        return same(was, now) ? [] : [{ subjectId: x.subjectId, before: was, after: now }];
+      });
+      const was = whole(b.result);
+      const now = whole(a.result);
+      if (subjects.length === 0 && same(was, now)) {
+        unchanged += 1;
+        continue;
+      }
+      students.push({
+        studentId: b.studentId,
+        studentCode: c.studentCode,
+        nameBn: c.nameBn,
+        nameEn: c.nameEn,
+        sectionId: b.sectionId,
+        roll: b.roll,
+        before: was,
+        after: now,
+        subjects,
+      });
+    }
+    // What the change brings: issues after that are not there now (by code, subject, section
+    // and term; the count is the after one).
+    const fresh = <T extends SchemePreviewIssue>(now: readonly T[], then: readonly T[]) => {
+      const key = (x: T) => [x.code, x.subjectId, x.sectionId, x.termKey].join(':');
+      const was = new Set(then.map(key));
+      return now
+        .filter((x) => !was.has(key(x)))
+        .map(({ code, subjectId, sectionId, termKey, count }) => ({
+          code,
+          subjectId,
+          sectionId,
+          termKey,
+          count,
+        }));
+    };
+    const blockers = fresh(after.scheme?.blockers ?? [], before.scheme?.blockers ?? []);
+    const warnings = fresh(after.scheme?.warnings ?? [], before.scheme?.warnings ?? []);
+    return { examClassId, students, unchanged, blockers, warnings };
+  }
+
+  /**
    * Publish (or republish) one class: every sheet with students locked, every student complete.
    * Locks: the exam row FOR SHARE, then the exam class FOR UPDATE (sheet writes hold it FOR
-   * SHARE), so no mark changes while the snapshot is written. `baseVersion` must be the version
-   * the admin saw (409 PUBLISH_CHANGED otherwise).
+   * SHARE), so no mark changes while the snapshot is written; with an assessment term (FA3), then
+   * the class's assessment columns FOR SHARE (a column's save holds it FOR UPDATE). `baseVersion`
+   * must be the version the admin saw (409 PUBLISH_CHANGED otherwise).
    */
   async publish(examId: string, examClassId: string, baseVersion: number): Promise<PublishCheck> {
     const caller = await this.access.caller();
@@ -112,7 +258,7 @@ export class ExamResultsService {
         publishedVersion: ctx.examClass.publishedVersion,
       });
     }
-    const live = await this.computeLive(ctx);
+    const live = await this.computeLive(ctx, true);
     const check = await this.check(ctx, live);
     // First: its students are incomplete too, but "set the parts" is what the office must do.
     const partless = check.blockers.subjectsWithoutMarks;
@@ -124,7 +270,11 @@ export class ExamResultsService {
         { subjects: partless },
       );
     }
-    if (check.blockers.unlockedSheets.length > 0 || check.blockers.incompleteStudents > 0) {
+    if (
+      check.blockers.unlockedSheets.length > 0 ||
+      check.blockers.incompleteStudents > 0 ||
+      check.blockers.scheme.length > 0
+    ) {
       throw apiError(409, 'NOT_READY', 'Lock every sheet and complete every student first', {
         blockers: check.blockers,
       });
@@ -165,18 +315,35 @@ export class ExamResultsService {
           attendanceTotal: attTotal,
           attendancePercentH: att && att.percent !== null ? Math.round(att.percent * 100) : null,
           remarks: remarks.get(s.studentId) ?? null,
-          subjects: s.subjects.map((x): SnapshotSubject => ({
-            examSubjectId: x.examSubjectId,
-            subjectId: x.subjectId,
-            optional: x.optional,
-            status: x.result.status,
-            obtainedH: x.result.obtainedH,
-            fullMarks: x.result.fullMarks,
-            letter: x.result.letter,
-            gradePoint: x.result.gradePoint,
-            passed: x.result.passed,
-            marks: x.marks,
-          })) as unknown as Prisma.InputJsonValue,
+          subjects: s.subjects.map((x): SnapshotSubject => {
+            const key = `${x.examSubjectId}:${s.studentId}`;
+            const final = live.scheme?.finals.get(key);
+            const exam = live.examTotals.get(key);
+            return {
+              examSubjectId: x.examSubjectId,
+              subjectId: x.subjectId,
+              optional: x.optional,
+              status: x.result.status,
+              obtainedH: x.result.obtainedH,
+              fullMarks: x.result.fullMarks,
+              letter: x.result.letter,
+              gradePoint: x.result.gradePoint,
+              passed: x.result.passed,
+              marks: x.marks,
+              ...(final && exam
+                ? {
+                    scheme: {
+                      schemeId: final.schemeId,
+                      version: final.version,
+                      exam: { scoreH: exam.scoreH, absent: exam.absent },
+                      earlier: final.earlier,
+                      terms: final.result.terms,
+                      termEndsOn: dateFromDb(ctx.exam.endsOn),
+                    },
+                  }
+                : {}),
+            };
+          }) as unknown as Prisma.InputJsonValue,
           publishedVersion: version,
         };
       }),
@@ -196,11 +363,26 @@ export class ExamResultsService {
               roundingMode: ctx.scheme.roundingMode,
               bands: ctx.bandViews,
               rules: ctx.rules,
+              // FA3: the assessment schemes as they were (names and parts for the breakdown).
+              ...(live.scheme && live.scheme.schemes.length > 0
+                ? {
+                    assessment: {
+                      termKey: ctx.examClass.assessmentTermKey,
+                      schemes: live.scheme.schemes,
+                    },
+                  }
+                : {}),
             } as unknown as Prisma.InputJsonValue)
           : undefined,
         subjectStats: live.outcome.subjectStats as unknown as Prisma.InputJsonValue,
       },
     });
+    // The columns it counted lock until an unpublish (409 PUBLISHED); none: any earlier uses go.
+    await this.assessmentResults.recordUses(
+      examClassId,
+      { academicYearId: ctx.exam.academicYearId, classLevelId: ctx.examClass.classLevelId },
+      live.scheme?.uses ?? [],
+    );
     await this.audit.record({
       entity: 'exam_classes',
       entityId: examClassId,
@@ -228,6 +410,7 @@ export class ExamResultsService {
       where: { id: examClassId },
       data: { isPublished: false, unpublishedReason: reason },
     });
+    await this.assessmentResults.releaseUses(examClassId);
     await this.audit.record({
       entity: 'exam_classes',
       entityId: examClassId,
@@ -245,7 +428,6 @@ export class ExamResultsService {
     const caller = await this.access.caller();
     await this.assertSectionReader(caller, sectionId);
     const ctx = await this.classContext(examId, examClassId);
-    const live = await this.computeLive(ctx);
     const sections = await this.sectionNames(ctx);
     let rows: ResultRow[];
     if (ctx.examClass.isPublished) {
@@ -278,6 +460,8 @@ export class ExamResultsService {
         complete: true,
       }));
     } else {
+      // Only before publish: a published class reads its snapshot.
+      const live = await this.computeLive(ctx);
       const info = new Map(live.candidates.map((c) => [c.studentId, c]));
       rows = live.outcome.students
         .filter((s) => !sectionId || s.sectionId === sectionId)
@@ -335,6 +519,7 @@ export class ExamResultsService {
       source: ctx.examClass.isPublished ? 'PUBLISHED' : 'PREVIEW',
       publishedVersion: ctx.examClass.publishedVersion,
       stale: await this.isStale(ctx),
+      schemeBreakdown: ctx.examClass.isPublished && snapshotSchemes(ctx).length > 0,
       gpaDecimals: ctx.rules.gpaDecimals,
       bands:
         ctx.exam.resultMode === 'MARKS'
@@ -419,6 +604,84 @@ export class ExamResultsService {
     };
   }
 
+  /**
+   * FA3c: the published breakdown of the subjects graded by a scheme as CSV, a line per student,
+   * subject and part (ASCII digits, as the tabulation's; read from the snapshot only).
+   */
+  async schemeBreakdownCsv(
+    examId: string,
+    examClassId: string,
+    sectionId: string | undefined,
+    locale: 'bn' | 'en',
+  ): Promise<{ filename: string; csv: string }> {
+    const caller = await this.access.caller();
+    await this.assertSectionReader(caller, sectionId);
+    const ctx = await this.classContext(examId, examClassId);
+    if (!ctx.examClass.isPublished) {
+      throw apiError(409, 'NOT_PUBLISHED', 'The results are not published');
+    }
+    const L = CSV_LABELS[locale];
+    const name = (x: { nameBn: string | null; nameEn: string | null }) =>
+      locale === 'bn' ? (x.nameBn ?? x.nameEn ?? '') : (x.nameEn ?? x.nameBn ?? '');
+    const sections = await this.sectionNames(ctx);
+    const schemes = snapshotSchemes(ctx);
+    const results = await this.db.tx.examResult.findMany({
+      where: { examClassId, ...(sectionId ? { sectionId } : {}) },
+      // By section name, then roll (sections.get below): a uuid order would be random.
+      orderBy: [{ roll: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
+      include: {
+        candidate: {
+          select: { student: { select: { studentCode: true, nameBn: true, nameEn: true } } },
+        },
+      },
+    });
+    const header = [
+      L.roll,
+      L.section,
+      L.id,
+      L.name,
+      L.subject,
+      L.term,
+      L.part,
+      L.got,
+      L.of,
+      L.line,
+      L.share,
+      L.subjectTotal,
+    ];
+    const bySection = [...results].sort((a, b) =>
+      (sections.get(a.sectionId) ?? '').localeCompare(sections.get(b.sectionId) ?? ''),
+    );
+    const body = bySection.flatMap((r) =>
+      (r.subjects as unknown as SnapshotSubject[]).flatMap((x) => {
+        if (!x.scheme) return [];
+        const card = schemeOnCard(x.scheme, schemes);
+        const code = ctx.subjects.find((s) => s.id === x.examSubjectId)?.subject.code ?? '';
+        return card.terms.flatMap((term) =>
+          term.parts.map((p) => [
+            r.roll,
+            sections.get(r.sectionId) ?? '',
+            r.candidate.student.studentCode,
+            name(r.candidate.student),
+            code,
+            name(term),
+            name(p),
+            // Two number cells: "10/20" would open in a spreadsheet as a date (review round 1).
+            p.aggregateH === null ? '' : formatMarks(p.aggregateH, 'en'),
+            p.aggregateH === null ? '' : String(p.outOf),
+            formatMarks(p.contributionH, 'en'),
+            formatMarks(p.shareH, 'en'),
+            formatMarks(x.obtainedH, 'en'),
+          ]),
+        );
+      }),
+    );
+    return {
+      filename: `breakdown-${ctx.classLevel.code}${sectionId ? `-${sectionId.slice(0, 8)}` : ''}.csv`,
+      csv: toCsv([header, ...body]),
+    };
+  }
+
   // ─────────────────────────── Report cards ───────────────────────────
 
   /** Published report cards of a section, or of one student (staff). */
@@ -468,7 +731,9 @@ export class ExamResultsService {
     return this.buildCards(
       examClassId,
       { examClassId, examClass: { isPublished: true }, ...(sectionId ? { sectionId } : {}) },
-      { asGuardian: false },
+      // Issued marksheets keep today's content: the breakdown stays on the report card (it would
+      // push a large scheme's documents past their size cap; review round 1 of FA3c).
+      { asGuardian: false, withScheme: false },
     );
   }
 
@@ -488,7 +753,7 @@ export class ExamResultsService {
   private async buildCards(
     examClassId: string,
     where: Prisma.ExamResultWhereInput,
-    opts: { asGuardian: boolean },
+    opts: { asGuardian: boolean; withScheme?: boolean },
   ): Promise<ReportCardsBody> {
     const tx = this.db.tx;
     const examClass = await tx.examClass.findUniqueOrThrow({
@@ -542,6 +807,9 @@ export class ExamResultsService {
     const snapshot = examClass.gradingSnapshot as {
       bands: GradeBandView[];
       rules: { gpaDecimals: number; gpaMax: number; optionalBonusAbove: number | null };
+      assessment?: {
+        schemes: { id: string; nameBn: string; nameEn: string; content: AssessmentSchemeContent }[];
+      };
     } | null;
     const exam = examClass.exam;
     const cards: ReportCard[] = results.map((r) => {
@@ -585,6 +853,10 @@ export class ExamResultsService {
             gradePoint: x.gradePoint,
             passed: x.passed,
             highestH: stats[x.examSubjectId]?.highestH ?? null,
+            scheme:
+              x.scheme && opts.withScheme !== false
+                ? schemeOnCard(x.scheme, snapshot?.assessment?.schemes ?? [])
+                : null,
           };
         }),
         totalH: r.totalH,
@@ -803,11 +1075,23 @@ export class ExamResultsService {
     return { exam, examClass, classLevel, subjects, scheme, bands, bandViews, rules };
   }
 
-  private async computeLive(ctx: ClassContext): Promise<{
+  /**
+   * The class's results from its marks now. With an assessment term (FA3) its subjects with a
+   * scheme are graded by their final mark: a first pass gives each subject's exam total, the
+   * scheme's parts are added, a second pass grades. `lock`: publishing (see publish).
+   */
+  private async computeLive(
+    ctx: ClassContext,
+    lock = false,
+    whatIf?: SchemeWhatIf,
+  ): Promise<{
     candidates: (Awaited<ReturnType<ExamRosterService['candidates']>>[number] & {
       remarks: string | null;
     })[];
     outcome: ClassResults;
+    scheme: SchemeResults | null;
+    /** By `${examSubjectId}:${studentId}`: the exam's own subject totals (with a term only). */
+    examTotals: Map<string, ExamTotal>;
   }> {
     const tx = this.db.tx;
     const roster = await this.roster.candidates(ctx.exam.id, ctx.examClass.classLevelId);
@@ -834,7 +1118,7 @@ export class ExamResultsService {
         rec[m.component.key] = { scoreH: m.scoreH, absent: m.absent };
       marks.set(k, rec);
     }
-    const outcome = computeClassResults({
+    const input: Parameters<typeof computeClassResults>[0] = {
       mode: ctx.exam.resultMode,
       bands: ctx.bands,
       roundingMode: ctx.scheme?.roundingMode ?? 'NONE',
@@ -863,10 +1147,116 @@ export class ExamResultsService {
         choices: c.choices,
       })),
       marks,
-    });
+    };
+    let outcome = computeClassResults(input);
+    const examTotals = new Map<string, ExamTotal>();
+    let scheme: SchemeResults | null = null;
+    const termKey = ctx.examClass.assessmentTermKey;
+    if (termKey) {
+      const students = outcome.students.map((st) => {
+        const exam = new Map<string, ExamTotal>();
+        for (const x of st.subjects) {
+          const total = {
+            scoreH: x.result.obtainedH,
+            absent: x.result.status === 'ABSENT',
+            fullMarks: x.result.fullMarks,
+          };
+          exam.set(x.examSubjectId, total);
+          examTotals.set(`${x.examSubjectId}:${st.studentId}`, total);
+        }
+        return { studentId: st.studentId, sectionId: st.sectionId, exam };
+      });
+      scheme = await this.assessmentResults.compute({
+        academicYearId: ctx.exam.academicYearId,
+        classLevelId: ctx.examClass.classLevelId,
+        termKey,
+        subjects: ctx.subjects.map((s) => ({
+          examSubjectId: s.id,
+          subjectId: s.subjectId,
+          fullMarks: s.components.reduce((n, c) => n + c.fullMarks, 0),
+        })),
+        students,
+        earlierExam: (key) => this.earlierExam(ctx, key),
+        termEndsOn: dateFromDb(ctx.exam.endsOn),
+        lock,
+        whatIf,
+      });
+      if (scheme.finals.size > 0) {
+        outcome = computeClassResults({
+          ...input,
+          schemeFinals: new Map([...scheme.finals].map(([k, f]) => [k, f.result.obtainedH])),
+        });
+      }
+    }
     return {
       candidates: roster.map((c) => ({ ...c, remarks: remarkOf.get(c.studentId) ?? null })),
       outcome,
+      scheme,
+      examTotals,
+    };
+  }
+
+  /**
+   * An earlier term's exam totals (FA3), from the published result of the year's exam bound to
+   * that term in this class: what its parts added up to, never its own scheme mark. Null when
+   * that exam is not published.
+   */
+  private async earlierExam(ctx: ClassContext, termKey: string): Promise<EarlierExam | null> {
+    // One statement: the results and "published" read together (review round 2). Never locked:
+    // two schemes may order the same terms differently.
+    const rows = await this.db.tx.examResult.findMany({
+      where: {
+        examClass: {
+          id: { not: ctx.examClass.id },
+          classLevelId: ctx.examClass.classLevelId,
+          assessmentTermKey: termKey,
+          isPublished: true,
+          exam: { academicYearId: ctx.exam.academicYearId },
+        },
+      },
+      orderBy: { examClassId: 'asc' },
+      select: {
+        examClassId: true,
+        publishedVersion: true,
+        studentId: true,
+        subjects: true,
+        examClass: { select: { exam: { select: { endsOn: true } } } },
+      },
+    });
+    if (rows.length === 0) return null;
+    // One exam per term (TERM_TAKEN): the first, should two ever be found.
+    const source = {
+      examClassId: rows[0]!.examClassId,
+      publishedVersion: rows[0]!.publishedVersion,
+    };
+    const totals = new Map<string, ExamTotal>();
+    // FA4: the term's parts as published (a feed of an earlier term is never read again).
+    const feeds = new Map<string, { aggregateH: number | null; outOf: number }>();
+    const lines = new Set<string>();
+    let endsOn: IsoDate | undefined;
+    for (const r of rows.filter((x) => x.examClassId === source.examClassId)) {
+      for (const x of r.subjects as unknown as SnapshotSubject[]) {
+        lines.add(`${x.subjectId}:${r.studentId}`);
+        endsOn ??= x.scheme?.termEndsOn;
+        for (const c of x.scheme?.terms.find((t) => t.key === termKey)?.components ?? []) {
+          feeds.set(`${x.subjectId}:${r.studentId}:${c.key}`, {
+            aggregateH: c.aggregate.aggregateH,
+            outOf: c.aggregate.outOf,
+          });
+        }
+        if (x.fullMarks <= 0 || x.status === 'INCOMPLETE') continue;
+        // Published before FA3 or without a scheme: its marks are the parts' sum.
+        const exam = x.scheme?.exam ?? { scoreH: x.obtainedH, absent: x.status === 'ABSENT' };
+        totals.set(`${x.subjectId}:${r.studentId}`, { ...exam, fullMarks: x.fullMarks });
+      }
+    }
+    // The day stored at publish; an exam published before FA4 has only its live dates.
+    return {
+      totals,
+      feeds,
+      lines,
+      endsOn: endsOn ?? dateFromDb(rows[0]!.examClass.exam.endsOn),
+      ...source,
     };
   }
 
@@ -911,6 +1301,15 @@ export class ExamResultsService {
     const pools = new Set(
       ctx.subjects.filter((s) => s.isElective).map((s) => s.studyGroupId ?? '*'),
     );
+    // A scheme's blocker or warning with its subject and section named (FA3).
+    const issue = <C extends string>(b: SchemeIssue<C>) => ({
+      code: b.code,
+      subject:
+        (b.subjectId && ctx.subjects.find((s) => s.subjectId === b.subjectId)?.subject) || null,
+      section: b.sectionId ? { id: b.sectionId, name: sections.get(b.sectionId) ?? '' } : null,
+      termKey: b.termKey,
+      count: b.count,
+    });
     const missingChoices = live.candidates.filter(
       (c) => (pools.has('*') || pools.has(c.studyGroupId ?? '')) && c.choices.length === 0,
     ).length;
@@ -924,8 +1323,13 @@ export class ExamResultsService {
         unlockedSheets: unlocked,
         incompleteStudents: live.outcome.incomplete.length,
         subjectsWithoutMarks,
+        scheme: (live.scheme?.blockers ?? []).map(issue),
       },
-      warnings: { rosterChanges: drift, missingChoices },
+      warnings: {
+        rosterChanges: drift,
+        missingChoices,
+        scheme: (live.scheme?.warnings ?? []).map(issue),
+      },
       students: live.outcome.students.length,
     };
   }
@@ -995,6 +1399,58 @@ export class ExamResultsService {
   }
 }
 
+type SnapshotScheme = {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  content: AssessmentSchemeContent;
+};
+
+/** The schemes a class's publish used, as they were (its grading snapshot). */
+function snapshotSchemes(ctx: { examClass: { gradingSnapshot: unknown } }): SnapshotScheme[] {
+  const g = ctx.examClass.gradingSnapshot as { assessment?: { schemes?: SnapshotScheme[] } } | null;
+  return g?.assessment?.schemes ?? [];
+}
+
+/**
+ * FA3c: a subject's breakdown for the report card, from the snapshot alone: the numbers as
+ * published and the names of the scheme as it was (a key stands in when the class's grading
+ * snapshot has no copy of it).
+ */
+function schemeOnCard(
+  b: NonNullable<SnapshotSubject['scheme']>,
+  schemes: SnapshotScheme[],
+): ReportCardScheme {
+  const scheme = schemes.find((x) => x.id === b.schemeId);
+  return {
+    nameBn: scheme?.nameBn ?? '',
+    nameEn: scheme?.nameEn ?? '',
+    terms: b.terms.map((t) => {
+      const term = scheme?.content.terms.find((x) => x.key === t.key);
+      return {
+        key: t.key,
+        nameBn: term?.nameBn ?? t.key,
+        nameEn: term?.nameEn ?? t.key,
+        contributionH: t.contributionH,
+        shareH: t.shareH,
+        parts: t.components.map((c) => {
+          const part = term?.components.find((x) => x.key === c.key);
+          return {
+            key: c.key,
+            nameBn: part?.nameBn ?? c.key,
+            nameEn: part?.nameEn ?? c.key,
+            counted: c.aggregate.counted,
+            aggregateH: c.aggregate.aggregateH,
+            outOf: c.aggregate.outOf,
+            contributionH: c.contributionH,
+            shareH: c.shareH,
+          };
+        }),
+      };
+    }),
+  };
+}
+
 const toCell = (x: SnapshotSubject) => ({
   examSubjectId: x.examSubjectId,
   optional: x.optional,
@@ -1023,6 +1479,14 @@ const CSV_LABELS = {
     pass: 'পাস',
     fail: 'ফেল',
     absent: 'অনুপস্থিত',
+    subject: 'বিষয়',
+    term: 'পর্ব',
+    part: 'অংশ',
+    got: 'প্রাপ্ত',
+    of: 'পূর্ণমান',
+    line: 'যোগ হলো',
+    share: 'বরাদ্দ',
+    subjectTotal: 'বিষয়ের মোট',
   },
   en: {
     position: 'Position',
@@ -1039,5 +1503,13 @@ const CSV_LABELS = {
     pass: 'Pass',
     fail: 'Fail',
     absent: 'Absent',
+    subject: 'Subject',
+    term: 'Term',
+    part: 'Part',
+    got: 'Got',
+    of: 'Full marks',
+    line: 'Counts',
+    share: 'Share',
+    subjectTotal: 'Subject total',
   },
 } as const;

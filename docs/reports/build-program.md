@@ -455,3 +455,47 @@ for the owner), then the workload items.
 - **Flexible assessment FA3b detail plan:** teacher overrides (the numbers only, approved by
   OWNER/ADMIN, a publish blocker while proposed or out of date) and the recalculation preview
   (`docs/plans/fa3b-overrides-preview.md`).
+- **Flexible assessment FA2b, class tests on a phone:** Exams › Class tests (the teacher's
+  subjects, a subject's columns and marks table, a column's marks a student a line), with drafts on
+  the phone, autosave, retries and conflict handling like mark sheets; `GET /assessment/mine`.
+- **Flexible assessment FA3a, publishing with a scheme:** an exam is a scheme's term; its
+  subjects with a scheme are graded by the final mark (the terms so far, an earlier term's exam as
+  published), with new publish blockers, the breakdown in the snapshot, the counted columns locked
+  and a test that published results never change ([exams.md](../exams.md)).
+- **Flexible assessment FA3c, how the marks were made:** the report card (folded for guardians)
+  and a CSV show each scheme subject's terms, parts, lines and shares, from the snapshot only
+  ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-1, teacher overrides:** a subject teacher's copy of the scheme for
+  their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
+  the proposed and out-of-date blockers and the locks; the API and its tests
+  ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-1 screens:** the teacher's "This section's scheme" card on the class
+  tests page (change the numbers, withdraw) and the office's list in setup → assessment (approve,
+  reject with a reason, withdraw), with what differs from the scheme ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-2, the recalculation preview (API):** an exam class's results as
+  they are and as if an override were approved or a scheme had new numbers, the students whose
+  mark, grade or pass changes; nothing written ([exams.md](../exams.md)).
+- **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
+  and class, imported codes kept and moving the counter, a changed code retired for good with a
+  reason ([admission.md](../admission.md)).
+- **Workload item 8, substitute teachers:** the office's day of periods whose teacher is on leave,
+  free teachers ranked by load and subject (one tap assigns), and the substitute's and the absent
+  teacher's day and week showing it; a teacher back or a routine edit leaves it to remove
+  ([routine.md](../routine.md#substitutes-workload-item-8)).
+- **Workload item 10a, the report card comment bank:** ten comments per language at first use,
+  edited by the office in exam setup, one tap on the remarks page adds one to the remark
+  ([exams.md](../exams.md)).
+- **Workload item 9, the invigilation roster:** sittings from the papers' times and the seat plan,
+  generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
+  hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
+  "Exam duty" card ([exams.md](../exams.md)).
+- **FA4 plan, the madrasa feeds:** the lesson evaluation feed (a points table in the scheme, each
+  day one instance, the term's window ending with its exam, earlier terms as published); Hifz waits
+  for a decision, since the register has no test marks ([fa4-feeds.md](../plans/fa4-feeds.md)).
+- **FA4a, the lesson evaluation feed:** a `LESSON_EVAL` part counts the term's lesson marks by the
+  scheme's points table (each evaluation one instance, averaged; the window ends on the exam's last
+  day), earlier terms as published, read through `LessonEvalService`; Hifz still blocks (FA-9)
+  ([exams.md](../exams.md)).
+- **FA4b, the feed screens:** the scheme editor's points table (the institute's mark words), the
+  absent rules a feed allows, no new Hifz part, and a feed line on the section's assessment page
+  ([exams.md](../exams.md)).

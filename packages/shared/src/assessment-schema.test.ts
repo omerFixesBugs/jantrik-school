@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ASSESSMENT_PRESETS } from './assessment.js';
 import { presetContent } from './assessment-api.js';
-import { assessmentSchemeContentSchema } from './assessment-schema.js';
+import { assessmentSchemeContentSchema, schemePreviewSchema } from './assessment-schema.js';
 
 describe('assessmentSchemeContentSchema', () => {
   it('accepts every preset as stored content (keys, names, numbers)', () => {
@@ -32,5 +32,26 @@ describe('assessmentSchemeContentSchema', () => {
     const content = presetContent(ASSESSMENT_PRESETS[0]!);
     content.terms[0]!.components[0]!.nameBn = 'র\u200d্যাপিড টেস্ট';
     expect(assessmentSchemeContentSchema.safeParse(content).success).toBe(true);
+  });
+});
+
+describe('schemePreviewSchema (FA3b-2)', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const content = presetContent(ASSESSMENT_PRESETS[0]!);
+  const ok = (body: unknown) => schemePreviewSchema.safeParse(body).success;
+
+  it('an override alone, or a scheme with its content', () => {
+    expect(ok({ overrideId: id })).toBe(true);
+    expect(ok({ schemeId: id, content })).toBe(true);
+  });
+
+  it('nothing else: empty, mixed, a scheme without content, unknown keys, bad content', () => {
+    expect(ok({})).toBe(false);
+    expect(ok({ overrideId: id, schemeId: id, content })).toBe(false);
+    expect(ok({ overrideId: id, content })).toBe(false);
+    expect(ok({ schemeId: id })).toBe(false);
+    expect(ok({ overrideId: id, apply: true })).toBe(false);
+    expect(ok({ overrideId: 'x' })).toBe(false);
+    expect(ok({ schemeId: id, content: { terms: [] } })).toBe(false);
   });
 });

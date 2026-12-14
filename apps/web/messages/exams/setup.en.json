@@ -7,7 +7,8 @@
       "choices": "4th subject",
       "rooms": "Rooms",
       "grading": "Grading",
-      "assessment": "Assessment"
+      "assessment": "Assessment",
+      "comments": "Comments"
     },
     "class": "Class",
     "section": "Section",
@@ -135,6 +136,10 @@
       "bestN": "How many best count",
       "absentLabel": "When absent",
       "examHint": "The exam's subject total counts once; an absence counts 0, as today.",
+      "feedPoints": "Points for each mark",
+      "feedHint": "Counted from the daily lesson evaluation: each evaluation is worth its mark's points, averaged over the term up to its exam's last day. The term needs an exam.",
+      "hifzHint": "The Hifz register does not count yet: a result with this part cannot be published until the owner decides how the Hifz register counts.",
+      "feedMark": { "GOOD": "Good", "FAIR": "Fair", "WEAK": "Weak", "REPEAT": "Repeat" },
       "problemsTitle": "Fix before saving:",
       "assignTitle": "Which class uses which",
       "assignHint": "Each class's default scheme; a subject's own scheme wins. \"None\" means today's result.",
@@ -180,9 +185,87 @@
         "BAD_VALUE": "{where}: choose a type, how to combine and the absence rule.",
         "BEST_N": "{where}: the number counted must be from 1 to the number of times.",
         "EXAM_COMPONENT": "{where}: an exam counts once, and an absence counts 0.",
-        "TWO_EXAMS": "{where}: a term has one exam."
+        "TWO_EXAMS": "{where}: a term has one exam.",
+        "FEED_COMPONENT": "{where}: a daily feed is averaged over the days, and an absence counts 0 or is left out (no make-up).",
+        "FEED_POINTS": "{where}: give whole points from 0 to 10 for each mark, the highest above 0.",
+        "FEED_NEEDS_EXAM": "{where}: a daily feed needs an exam in its term (its last day ends the feed)."
       },
-      "deleteSchemeLabel": "Delete {name}"
+      "deleteSchemeLabel": "Delete {name}",
+      "override": {
+        "title": "This section's scheme",
+        "hint": "Your own numbers for this section: the shares, full marks, how many times and how they combine. The office approves them before a result uses them; while they wait, or once out of date, the class's result can't be published.",
+        "asIs": "This section uses {scheme} as it is.",
+        "status": {
+          "PROPOSED": "Waiting for approval",
+          "APPROVED": "Approved",
+          "REJECTED": "Rejected"
+        },
+        "outOfDate": "Out of date",
+        "outOfDateHint": "The subject's scheme changed since. Start again from it as it is now, or withdraw these numbers.",
+        "rejectedWhy": "Why: {note}",
+        "change": "Change the numbers for this section",
+        "editTitle": "Numbers for {section}: {subject}",
+        "editHint": "Only the numbers change. The terms, parts, their types and the absent rule stay the office's.",
+        "note": "A note for the office (optional)",
+        "propose": "Send for approval",
+        "proposed": "Sent for approval",
+        "withdraw": "Withdraw",
+        "withdrawTitle": "Withdraw this section's numbers?",
+        "withdrawBody": "The section goes back to the subject's scheme.",
+        "withdrawn": "Withdrawn",
+        "inUse": "A published result used these numbers, so they stay.",
+        "changes": "What differs from {scheme}",
+        "noChanges": "The same numbers as the subject's scheme.",
+        "field": {
+          "termWeight": "{term}: share {from}% → {to}%",
+          "weight": "{part}: share {from} → {to}",
+          "fullMarks": "{part}: full marks {from} → {to}",
+          "instances": "{part}: times {from} → {to}",
+          "aggregation": "{part}: combined {from} → {to}",
+          "bestN": "{part}: best {from} → {to}"
+        },
+        "reviewTitle": "Teachers' numbers for a section",
+        "reviewHint": "A section's own numbers count at publish only once approved. One waiting or out of date stops that class's result from being published.",
+        "reviewEmpty": "No teacher has proposed numbers for a section.",
+        "by": "Proposed by {name} on {date}",
+        "approve": "Approve",
+        "approved": "Approved",
+        "reject": "Reject",
+        "rejectTitle": "Reject the numbers for {section}: {subject}?",
+        "rejectNote": "Why (the teacher sees this)",
+        "rejected": "Rejected",
+        "teacherNote": "The teacher's note: {note}",
+        "officeOutOfDate": "The subject's scheme changed since, so these numbers can't be approved. The teacher sends them again, or withdraw them.",
+        "noteLine": "Note: {note}",
+        "noYear": "No academic year is set up yet.",
+        "approveRow": "Approve {name}",
+        "rejectRow": "Reject {name}",
+        "withdrawRow": "Withdraw {name}",
+        "notePlain": "Remove the hidden or control characters from the note."
+      }
+    },
+    "comments": {
+      "title": "Comment bank",
+      "hint": "Comments class teachers add to report card remarks with one tap. Only the office edits them; a comment turned off is no longer offered.",
+      "language": "Language",
+      "lang": {
+        "bn": "বাংলা",
+        "en": "English"
+      },
+      "add": "Add a comment",
+      "addTitle": "New comment",
+      "editTitle": "Edit the comment",
+      "text": "Comment",
+      "textHint": "Up to 200 characters.",
+      "off": "Off",
+      "turnOff": "Turn off",
+      "turnOn": "Turn on",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "empty": "No comments in this language yet.",
+      "duplicate": "The bank already has this comment.",
+      "full": "This language has the most comments the bank holds.",
+      "saved": "Saved"
     }
   },
   "setupPanel": {
@@ -198,7 +281,11 @@
     "edit": "Edit",
     "date": "Date",
     "time": "Starts at",
-    "subjectDialogHint": "Once marks are entered, the parts and full marks are fixed; the date and time can still change."
+    "subjectDialogHint": "Once marks are entered, the parts and full marks are fixed; the date and time can still change.",
+    "assessmentTerm": "Assessment term",
+    "assessmentTermHint": "Which term of the assessment scheme this exam is. Once chosen, subjects with a scheme are graded by it, class tests included.",
+    "assessmentTermNone": "None (this exam's marks only)",
+    "assessmentTermPublished": "Results are published: unpublish them to change the term."
   },
   "parts": {
     "passRule": "Pass rule",
@@ -250,6 +337,7 @@
     "seatsHint": "Classes alternate column by column, so no one sits beside a classmate.",
     "seated": "{seated} of {total} seated",
     "seatPlan": "Print the seat plan",
+    "invigilation": "Invigilation roster",
     "allocate": "Seat students",
     "allocateTitle": "Seat the students?",
     "allocateHint": "Choose the rooms. Any earlier seat plan is replaced.",

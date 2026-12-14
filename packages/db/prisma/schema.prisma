@@ -773,11 +773,20 @@ model User {
   staffLeavesCancelDeclined StaffLeaveApplication[] @relation("StaffLeaveCancelDeclinedBy")
   staffLeavesClosed         StaffLeaveApplication[] @relation("StaffLeaveClosedBy")
 
-  instituteExportsRequested  InstituteExport[] @relation("InstituteExportRequestedBy")
-  instituteExportsDownloaded InstituteExport[] @relation("InstituteExportDownloadedBy")
-  assessmentsCreated         Assessment[]      @relation("AssessmentCreatedBy")
-  assessmentsUpdated         Assessment[]      @relation("AssessmentUpdatedBy")
-  assessmentMarksUpdated     AssessmentMark[]  @relation("AssessmentMarkUpdatedBy")
+  instituteExportsRequested   InstituteExport[]          @relation("InstituteExportRequestedBy")
+  instituteExportsDownloaded  InstituteExport[]          @relation("InstituteExportDownloadedBy")
+  assessmentsCreated          Assessment[]               @relation("AssessmentCreatedBy")
+  assessmentsUpdated          Assessment[]               @relation("AssessmentUpdatedBy")
+  assessmentOverridesProposed AssessmentSchemeOverride[] @relation("AssessmentOverrideProposedBy")
+  assessmentOverridesDecided  AssessmentSchemeOverride[] @relation("AssessmentOverrideDecidedBy")
+  retiredStudentCodes         RetiredStudentCode[]       @relation("RetiredStudentCodeBy")
+  assessmentMarksUpdated      AssessmentMark[]           @relation("AssessmentMarkUpdatedBy")
+
+  examInvigilations            ExamInvigilation[]    @relation("ExamInvigilationTeacher")
+  examInvigilationsAssigned    ExamInvigilation[]    @relation("ExamInvigilationAssignedBy")
+  routineSubstitutionsAbsent   RoutineSubstitution[] @relation("RoutineSubstitutionAbsent")
+  routineSubstitutionsCovering RoutineSubstitution[] @relation("RoutineSubstitutionSubstitute")
+  routineSubstitutionsAssigned RoutineSubstitution[] @relation("RoutineSubstitutionAssignedBy")
 
   @@map("users")
 }
@@ -825,6 +834,7 @@ model Tenant {
   studentSettings     StudentSettings?
   appearanceSettings  AppearanceSettings?
   studentCodeCounters StudentCodeCounter[]
+  retiredStudentCodes RetiredStudentCode[]
   sectionTeachers     SectionTeacher[]
   attendanceSessions  AttendanceSession[]
   attendanceRecords   AttendanceRecord[]
@@ -858,6 +868,7 @@ model Tenant {
   sectionSubjectTeachers SectionSubjectTeacher[]
   studentSubjectChoices  StudentSubjectChoice[]
   examRooms              ExamRoom[]
+  examRemarkSnippets     ExamRemarkSnippet[]
   exams                  Exam[]
   examClasses            ExamClass[]
   examSubjects           ExamSubject[]
@@ -998,7 +1009,12 @@ model Tenant {
   assessmentSchemes           AssessmentScheme[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessments                 Assessment[]
+  assessmentSchemeUses        AssessmentSchemeUse[]
+  assessmentSchemeOverrides   AssessmentSchemeOverride[]
   assessmentMarks             AssessmentMark[]
+
+  examInvigilations    ExamInvigilation[]
+  routineSubstitutions RoutineSubstitution[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1080,6 +1096,8 @@ model AcademicYear {
   promotionRunsTo             PromotionRun[]               @relation("PromotionRunToYear")
   routineVersions             RoutineVersion[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
+  assessmentSchemeUses        AssessmentSchemeUse[]
+  assessmentSchemeOverrides   AssessmentSchemeOverride[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1207,6 +1225,8 @@ model ClassLevel {
   /// Build program item 7: the board marhalas whose students usually come from this class.
   boardMarhalas               ExamBoardMarhala[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
+  assessmentSchemeUses        AssessmentSchemeUse[]
+  assessmentSchemeOverrides   AssessmentSchemeOverride[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1308,6 +1328,7 @@ model Subject {
   diaryEntries                DiaryEntry[]
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessments                 Assessment[]
+  assessmentSchemeOverrides   AssessmentSchemeOverride[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a section's class.
@@ -1348,15 +1369,18 @@ model Section {
   noticeTargets      NoticeTarget[]
   broadcastTargets   SmsBroadcastTarget[]
 
-  promotionRowsFrom    PromotionRunStudent[] @relation("PromotionRowFromSection")
-  promotionRowsTargets PromotionRunStudent[] @relation("PromotionRowTargetSection")
-  hifzLessons          HifzLesson[]
-  hifzTilawatRecords   HifzTilawatRecord[]
-  hifzShabinaWeeks     HifzShabinaWeek[]
-  lessonEvaluations    LessonEvaluation[]
-  routineEntries       RoutineEntry[]
-  diaryEntries         DiaryEntry[]
-  assessments          Assessment[]
+  promotionRowsFrom         PromotionRunStudent[]      @relation("PromotionRowFromSection")
+  promotionRowsTargets      PromotionRunStudent[]      @relation("PromotionRowTargetSection")
+  hifzLessons               HifzLesson[]
+  hifzTilawatRecords        HifzTilawatRecord[]
+  hifzShabinaWeeks          HifzShabinaWeek[]
+  lessonEvaluations         LessonEvaluation[]
+  routineEntries            RoutineEntry[]
+  diaryEntries              DiaryEntry[]
+  assessments               Assessment[]
+  assessmentSchemeOverrides AssessmentSchemeOverride[]
+
+  routineSubstitutions RoutineSubstitution[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a subject's class.
@@ -1428,11 +1452,12 @@ model Student {
   createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  user       User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
-  photoFile  StoredFile?       @relation("StudentPhoto", fields: [tenantId, photoFileId, photoFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
-  guardians  StudentGuardian[]
-  enrolments Enrolment[]
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  photoFile    StoredFile?          @relation("StudentPhoto", fields: [tenantId, photoFileId, photoFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  guardians    StudentGuardian[]
+  enrolments   Enrolment[]
+  retiredCodes RetiredStudentCode[]
 
   attendanceRecords       AttendanceRecord[]
   feeConcessions          FeeConcession[]
@@ -1595,11 +1620,13 @@ model StudentSettings {
   @@map("student_settings")
 }
 
-/// Next student_code sequence number per tenant and year (atomic upsert ... RETURNING).
+/// Next student_code sequence number per tenant and year (atomic upsert ... RETURNING), and per
+/// class when the pattern has {CLASS} (SID-1: `scope` is the class token, else '').
 model StudentCodeCounter {
   id        String   @id @default(uuid(7)) @db.Uuid
   tenantId  String   @map("tenant_id") @db.Uuid
   year      Int
+  scope     String   @default("")
   nextValue Int      @map("next_value")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1607,8 +1634,30 @@ model StudentCodeCounter {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   @@unique([tenantId, id])
-  @@unique([tenantId, year])
+  @@unique([tenantId, year, scope])
   @@map("student_code_counters")
+}
+
+/// A student's code given up when it was changed (SID-2): never given to anyone again (the
+/// service checks new codes against these and the live ones). Written once, never changed.
+model RetiredStudentCode {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  code        String
+  /// Whose code it was.
+  studentId   String   @map("student_id") @db.Uuid
+  reason      String
+  retiredById String?  @map("retired_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student   Student @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  retiredBy User?   @relation("RetiredStudentCodeBy", fields: [retiredById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, studentId])
+  @@map("retired_student_codes")
 }
 
 enum StudentImportStatus {
@@ -1906,6 +1955,28 @@ model StudentSubjectChoice {
   @@map("student_subject_choices")
 }
 
+/// A report card comment in the institute's bank (workload item 10a, CB-1, CB-2): the class
+/// teacher inserts it into a remark with one tap and may edit the remark after. Ten per language
+/// are added at the bank's first use; OWNER/ADMIN edit them. Never deleted, turned off instead,
+/// so the defaults are added only once.
+model ExamRemarkSnippet {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  /// "bn" or "en": the bank lists each language apart.
+  language  String
+  text      String
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, language, text])
+  @@map("exam_remark_snippets")
+}
+
 /// An exam room (the institute's own list, reused by every exam's seat plan).
 model ExamRoom {
   id        String   @id @default(uuid(7)) @db.Uuid
@@ -1922,6 +1993,8 @@ model ExamRoom {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
 
   seats ExamCandidate[]
+
+  invigilations ExamInvigilation[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -1961,6 +2034,8 @@ model Exam {
 
   issuedDocuments IssuedDocument[]
 
+  invigilations ExamInvigilation[]
+
   @@unique([tenantId, id])
   /// So a promotion run's merit exam can be checked against its from-year (P5).
   @@unique([tenantId, id, academicYearId])
@@ -1984,6 +2059,9 @@ model ExamClass {
   gradingSnapshot   Json?     @map("grading_snapshot")
   /// Highest and average marks per subject at publish.
   subjectStats      Json?     @map("subject_stats")
+  /// Flexible assessment FA3: the term of the class's assessment schemes this exam closes (null:
+  /// the subjects are graded as before, whatever schemes exist).
+  assessmentTermKey String?   @map("assessment_term_key")
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1995,6 +2073,7 @@ model ExamClass {
   subjects   ExamSubject[]
   candidates ExamCandidate[]
   results    ExamResult[]
+  schemeUses AssessmentSchemeUse[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, examId, classLevelId])
@@ -2132,6 +2211,51 @@ model ExamCandidate {
   @@index([tenantId, roomId])
   @@index([tenantId, studentId])
   @@map("exam_candidates")
+}
+
+/// An invigilator's role in a room for one sitting (workload item 9).
+enum InvigilationRole {
+  CHIEF
+  ASSISTANT
+
+  @@map("invigilation_role")
+}
+
+/// An invigilation duty (workload item 9, IV-1 to IV-3): a teacher in an exam room for one sitting
+/// (a date and a start time of the exam's papers). Generated round-robin, or set by hand; a
+/// regeneration replaces only the generated ones.
+model ExamInvigilation {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  tenantId     String           @map("tenant_id") @db.Uuid
+  examId       String           @map("exam_id") @db.Uuid
+  date         DateTime         @db.Date
+  /// "HH:MM", as exam_subjects.start_time.
+  startTime    String           @map("start_time")
+  roomId       String           @map("room_id") @db.Uuid
+  /// Global users table: the service checks for an ACTIVE teacher membership here.
+  teacherId    String           @map("teacher_id") @db.Uuid
+  role         InvigilationRole
+  /// Set or changed by hand: a regeneration keeps it (IV-3).
+  byHand       Boolean          @default(false) @map("by_hand")
+  assignedById String?          @map("assigned_by_id") @db.Uuid
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // CASCADE: an exam deleted while being set up takes its roster with it.
+  exam       Exam     @relation(fields: [tenantId, examId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+  room       ExamRoom @relation(fields: [tenantId, roomId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  teacher    User     @relation("ExamInvigilationTeacher", fields: [teacherId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignedBy User?    @relation("ExamInvigilationAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// A teacher sits in one room per sitting.
+  @@unique([tenantId, examId, date, startTime, teacherId])
+  /// One chief per room and sitting.
+  @@unique([tenantId, examId, date, startTime, roomId], map: "exam_invigilations_one_chief", where: raw("(role = 'CHIEF'::invigilation_role)"))
+  @@index([tenantId, teacherId, date])
+  @@index([tenantId, roomId])
+  @@map("exam_invigilations")
 }
 
 // ───────────────────────────── Exams: marks (step 10) ─────────────────────────────
@@ -7280,6 +7404,44 @@ model RoutineEntry {
   @@map("routine_entries")
 }
 
+/// A substitute for one routine cell on one date (workload item 8, SB-1 to SB-4): the cell's
+/// teacher is on approved leave that day and another teacher takes the period. `entry_id` is the
+/// cell as it was when assigned, kept without a foreign key (routine edits delete cells); a cell
+/// gone, given to another teacher or moved in time shows as "routine changed" for the office to
+/// remove. The section and the period's times are kept with it, to read it and to notice a move.
+model RoutineSubstitution {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  date            DateTime @db.Date
+  entryId         String   @map("entry_id") @db.Uuid
+  sectionId       String   @map("section_id") @db.Uuid
+  startTime       DateTime @map("start_time") @db.Time(0)
+  endTime         DateTime @map("end_time") @db.Time(0)
+  /// The cell's teacher when it was assigned (on approved leave that day).
+  absentTeacherId String   @map("absent_teacher_id") @db.Uuid
+  substituteId    String   @map("substitute_id") @db.Uuid
+  note            String?
+  assignedById    String?  @map("assigned_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  section       Section @relation(fields: [tenantId, sectionId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  absentTeacher User    @relation("RoutineSubstitutionAbsent", fields: [absentTeacherId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  substitute    User    @relation("RoutineSubstitutionSubstitute", fields: [substituteId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignedBy    User?   @relation("RoutineSubstitutionAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// One substitute per cell and date.
+  @@unique([tenantId, date, entryId])
+  /// A substitute is in one place per period: periods never overlap within a version (RT-3).
+  @@unique([tenantId, date, substituteId, startTime])
+  @@index([tenantId, substituteId, date])
+  @@index([tenantId, absentTeacherId, date])
+  @@index([tenantId, sectionId])
+  @@map("routine_substitutions")
+}
+
 // ───────────────────────────── Staff leave (build program item 10a) ─────────────────────────────
 // docs/staff-leave.md, decisions SL-1 to SL-21. Module CORE. Attendance reads approved leaves
 // (never writes staff days for them, SL-12).
@@ -7456,6 +7618,10 @@ model AssessmentScheme {
   tenant      Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   assignments AssessmentSchemeAssignment[]
   assessments Assessment[]
+  uses        AssessmentSchemeUse[]
+  /// FA3b: the overrides copied from this scheme, and the override this scheme is (a copy).
+  overridesOf AssessmentSchemeOverride[]   @relation("AssessmentOverrideBase")
+  override    AssessmentSchemeOverride?    @relation("AssessmentOverrideCopy")
 
   @@unique([tenantId, id])
   @@index([tenantId, retiredAt])
@@ -7554,4 +7720,93 @@ model AssessmentMark {
   @@unique([tenantId, assessmentId, studentId])
   @@index([tenantId, studentId])
   @@map("assessment_marks")
+}
+
+/// FA3: a scheme used by a published result (the class's exam closing `term_keys`' last term). Its
+/// columns of those terms, for `subject_ids`, in that class and year are locked, and the scheme is
+/// never deleted (RESTRICT) while a row is here. Replaced on each publish, removed on unpublish;
+/// never updated (no UPDATE grant), so it has no `updated_at`.
+model AssessmentSchemeUse {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  schemeId       String   @map("scheme_id") @db.Uuid
+  examClassId    String   @map("exam_class_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  classLevelId   String   @map("class_level_id") @db.Uuid
+  /// The terms counted by that result.
+  termKeys       String[] @map("term_keys")
+  subjectIds     String[] @map("subject_ids") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  scheme       AssessmentScheme @relation(fields: [tenantId, schemeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  examClass    ExamClass        @relation(fields: [tenantId, examClassId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+  academicYear AcademicYear     @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+  classLevel   ClassLevel       @relation(fields: [tenantId, classLevelId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, schemeId, examClassId])
+  @@index([tenantId, examClassId])
+  @@index([tenantId, academicYearId, classLevelId])
+  @@map("assessment_scheme_uses")
+}
+
+/// FA3b of flexible assessment (docs/plans/fa3b-overrides-preview.md).
+enum AssessmentOverrideStatus {
+  PROPOSED
+  APPROVED
+  REJECTED
+
+  @@map("assessment_override_status")
+}
+
+/// A teacher's copy of the scheme their subject uses, for one section in a year (flexible
+/// assessment FA3b, FA-5): the numbers only (term weights; a part's weight, full marks,
+/// instances, aggregation and best N), the terms and parts kept. It counts once OWNER or ADMIN
+/// approves it; until then the subject's scheme does. The copy is a scheme of its own (versions,
+/// the snapshot and the uses lock as any scheme), never offered in the office's lists.
+model AssessmentSchemeOverride {
+  id             String                   @id @default(uuid(7)) @db.Uuid
+  tenantId       String                   @map("tenant_id") @db.Uuid
+  academicYearId String                   @map("academic_year_id") @db.Uuid
+  classLevelId   String                   @map("class_level_id") @db.Uuid
+  sectionId      String                   @map("section_id") @db.Uuid
+  subjectId      String                   @map("subject_id") @db.Uuid
+  /// The scheme copied: the subject's when proposed. Another scheme for the subject later, or
+  /// other terms or parts in it, and the override no longer fits (a publish blocker).
+  baseSchemeId   String                   @map("base_scheme_id") @db.Uuid
+  /// The copy.
+  schemeId       String                   @map("scheme_id") @db.Uuid
+  status         AssessmentOverrideStatus @default(PROPOSED)
+  /// Bumped on every change; an approval or edit of an older version gets 409 STALE.
+  version        Int                      @default(1)
+  /// The teacher's reason for the change.
+  note           String?
+  /// The head teacher's note (required to reject).
+  decisionNote   String?                  @map("decision_note")
+  proposedById   String?                  @map("proposed_by_id") @db.Uuid
+  proposedAt     DateTime                 @default(now()) @map("proposed_at") @db.Timestamptz(3)
+  decidedById    String?                  @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime?                @map("decided_at") @db.Timestamptz(3)
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear     @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  classLevel   ClassLevel       @relation(fields: [tenantId, classLevelId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  /// The section of that year and class.
+  section      Section          @relation(fields: [tenantId, sectionId, academicYearId, classLevelId], references: [tenantId, id, academicYearId, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  /// The subject must be the class level's own.
+  subject      Subject          @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  baseScheme   AssessmentScheme @relation("AssessmentOverrideBase", fields: [tenantId, baseSchemeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  scheme       AssessmentScheme @relation("AssessmentOverrideCopy", fields: [tenantId, schemeId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  proposedBy   User?            @relation("AssessmentOverrideProposedBy", fields: [proposedById], references: [id], onDelete: SetNull)
+  decidedBy    User?            @relation("AssessmentOverrideDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, schemeId])
+  @@unique([tenantId, academicYearId, sectionId, subjectId])
+  @@index([tenantId, academicYearId, classLevelId])
+  @@index([tenantId, baseSchemeId])
+  @@map("assessment_scheme_overrides")
 }

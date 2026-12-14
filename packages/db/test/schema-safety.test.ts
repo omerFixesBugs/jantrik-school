@@ -25,6 +25,7 @@ describe('schema safety net', () => {
         'audit_logs',
         'student_settings',
         'student_code_counters',
+        'retired_student_codes',
         'student_imports',
         'staff_profiles',
         'tenant_subscriptions',
@@ -53,12 +54,16 @@ describe('schema safety net', () => {
         'section_subject_teachers',
         'student_subject_choices',
         'exam_rooms',
+        // Workload item 10a: the report card comment bank.
+        'exam_remark_snippets',
         'exams',
         'exam_classes',
         'exam_subjects',
         'exam_subject_components',
         'exam_subject_pass_groups',
         'exam_candidates',
+        // Workload item 9: the invigilation roster.
+        'exam_invigilations',
         'exam_mark_sheets',
         'exam_marks',
         'exam_results',
@@ -143,16 +148,20 @@ describe('schema safety net', () => {
         'routine_versions',
         'routine_periods',
         'routine_entries',
+        // Workload item 8: substitute teachers.
+        'routine_substitutions',
         // Build program item 10a (docs/plans/staff-leave.md).
         'staff_leave_types',
         'staff_leave_applications',
         // Build program item 10b (docs/plans/homework-diary-hw1.md).
         'diary_entries',
-        // Flexible assessment FA1b and FA2a (docs/plans/flexible-assessment.md).
+        // Flexible assessment FA1b, FA2a, FA3a and FA3b (docs/plans/flexible-assessment.md).
         'assessment_schemes',
         'assessment_scheme_assignments',
         'assessments',
         'assessment_marks',
+        'assessment_scheme_uses',
+        'assessment_scheme_overrides',
         // Madrasa pack 2a (docs/donations.md).
         'donation_funds',
         'donors',

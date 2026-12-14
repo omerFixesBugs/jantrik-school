@@ -18,6 +18,7 @@ import { ChoiceChip, SectionCard, TextField } from '@/components/form-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button, ButtonLink } from '@/components/ui/button';
+import { idPart } from '@/lib/documents/ids';
 import {
   Dialog,
   DialogContent,
@@ -408,10 +409,6 @@ function OfficeRequest({ request: r }: { request: DocumentRequestView }) {
     .filter(Boolean)
     .join(' · ');
   const open = r.status === 'REQUESTED' || r.status === 'APPROVED';
-  const issueHref =
-    r.kind === 'TC'
-      ? `/documents/tc/new?studentId=${s.id}`
-      : `/documents/testimonials/new?studentId=${s.id}&requestId=${r.id}`;
   return (
     <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0" data-testid="office-request">
       <div className="flex flex-wrap items-center gap-2">
@@ -456,9 +453,25 @@ function OfficeRequest({ request: r }: { request: DocumentRequestView }) {
               {t('office.approve')}
             </Button>
           )}
-          <ButtonLink variant="outline" size="sm" className="min-h-11" href={issueHref}>
-            {t('office.issue')}
-          </ButtonLink>
+          {r.kind === 'TC' ? (
+            <ButtonLink
+              variant="outline"
+              size="sm"
+              className="min-h-11"
+              href={`/documents/tc/new?studentId=${idPart(s.id)}`}
+            >
+              {t('office.issue')}
+            </ButtonLink>
+          ) : (
+            <ButtonLink
+              variant="outline"
+              size="sm"
+              className="min-h-11"
+              href={`/documents/testimonials/new?studentId=${idPart(s.id)}&requestId=${idPart(r.id)}`}
+            >
+              {t('office.issue')}
+            </ButtonLink>
+          )}
           <Button
             variant="outline"
             size="sm"

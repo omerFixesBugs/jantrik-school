@@ -4,6 +4,7 @@ import {
   ASSESSMENT_AGGREGATIONS,
   ASSESSMENT_KINDS,
   ASSESSMENT_LIMITS,
+  FEED_MARKS,
   assessmentSchemeProblems,
 } from './assessment.js';
 import {
@@ -38,6 +39,8 @@ const componentSchema = z.object({
   bestN: count.nullable(),
   weight: count,
   absentRule: z.enum(ABSENT_RULES),
+  /** A feed's points table (FA4); its exact marks and range are the scheme check's. */
+  points: z.partialRecord(z.enum(FEED_MARKS), count).nullable().optional(),
 });
 
 /** A scheme's content, refused with the calculation's own reasons (the setup screen shows them). */
@@ -163,3 +166,68 @@ export const saveAssessmentMarksSchema = z.object({
     .refine((es) => new Set(es.map((e) => e.studentId)).size === es.length, 'Each student once'),
 });
 export type SaveAssessmentMarksInput = z.input<typeof saveAssessmentMarksSchema>;
+
+// ── Teacher overrides (FA3b) ──
+
+const overrideNote = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => isPlainText(v, true), { message: 'PLAIN_TEXT' });
+
+/** GET /assessment/overrides (the office: a year's overrides). */
+export const assessmentOverridesQuerySchema = z.object({ academicYearId: z.uuid() });
+
+/** POST /assessment/overrides: a copy of the subject's scheme with the teacher's numbers. */
+export const proposeAssessmentOverrideSchema = z.object({
+  sectionId: z.uuid(),
+  subjectId: z.uuid(),
+  content: assessmentSchemeContentSchema,
+  note: overrideNote.nullable().optional(),
+});
+export type ProposeAssessmentOverrideInput = z.input<typeof proposeAssessmentOverrideSchema>;
+
+/** PATCH /assessment/overrides/:id: new numbers (proposed again). */
+export const updateAssessmentOverrideSchema = z.object({
+  version: z.number().int().min(1),
+  content: assessmentSchemeContentSchema,
+  note: overrideNote.nullable().optional(),
+});
+export type UpdateAssessmentOverrideInput = z.input<typeof updateAssessmentOverrideSchema>;
+
+/** POST /assessment/overrides/:id/decision (OWNER/ADMIN): a rejection says why. */
+export const decideAssessmentOverrideSchema = z
+  .object({
+    version: z.number().int().min(1),
+    approve: z.boolean(),
+    note: overrideNote.nullable().optional(),
+  })
+  .refine((d) => d.approve || (d.note ?? '').length > 0, {
+    path: ['note'],
+    message: 'NOTE_REQUIRED',
+  });
+export type DecideAssessmentOverrideInput = z.input<typeof decideAssessmentOverrideSchema>;
+
+/** DELETE /assessment/overrides/:id?version= */
+export const withdrawAssessmentOverrideSchema = z.object({
+  version: z.coerce.number().int().min(1),
+});
+
+// ── The recalculation preview (FA3b-2) ──
+
+/**
+ * POST /exams/:id/classes/:examClassId/scheme-preview: a class's results if an override were
+ * approved (`overrideId`), or a scheme had these numbers (`schemeId` and `content`).
+ */
+export const schemePreviewSchema = z
+  .object({
+    overrideId: z.uuid().optional(),
+    schemeId: z.uuid().optional(),
+    content: assessmentSchemeContentSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (v) => (v.overrideId ? !v.schemeId && !v.content : !!v.schemeId && !!v.content),
+    'Either overrideId, or schemeId with content',
+  );
+export type SchemePreviewInput = z.input<typeof schemePreviewSchema>;

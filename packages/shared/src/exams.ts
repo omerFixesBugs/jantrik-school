@@ -292,6 +292,12 @@ export interface SubjectResultInput {
   /** Null in MARKS mode: pass marks still decide pass/fail, but there is no letter. */
   bands: readonly GradeBand[] | null;
   roundingMode: RoundingMode;
+  /**
+   * FA3: the subject's final mark by its assessment scheme, in hundredths out of the parts' full
+   * marks. When given, it is the subject's marks and is graded instead of the parts' sum; the
+   * parts' own pass rules (and an absence) still fail the subject (FA-6). Absent: today's result.
+   */
+  schemeFinalH?: number | null;
 }
 
 /**
@@ -319,6 +325,18 @@ export function subjectResult(input: SubjectResultInput): SubjectResult {
       gradePoint: null,
     };
   }
+  if (
+    input.schemeFinalH != null &&
+    !(
+      Number.isInteger(input.schemeFinalH) &&
+      input.schemeFinalH >= 0 &&
+      input.schemeFinalH <= fullMarks * 100
+    )
+  ) {
+    throw new RangeError('A scheme final mark must be within the full marks');
+  }
+  // The marks graded: the scheme's final when there is one, else the parts' sum (today).
+  const graded = input.schemeFinalH ?? obtainedH;
   const allAbsent = entries.length > 0 && entries.every(({ e }) => e!.absent);
   const failedComponents = entries
     .filter(
@@ -343,7 +361,7 @@ export function subjectResult(input: SubjectResultInput): SubjectResult {
   if (!input.bands) {
     return {
       status,
-      obtainedH,
+      obtainedH: graded,
       fullMarks,
       passed: !failed,
       failedComponents,
@@ -354,10 +372,10 @@ export function subjectResult(input: SubjectResultInput): SubjectResult {
   }
   const band = failed
     ? failBand(input.bands)
-    : gradeForMarks(obtainedH, fullMarks, input.bands, input.roundingMode);
+    : gradeForMarks(graded, fullMarks, input.bands, input.roundingMode);
   return {
     status,
-    obtainedH,
+    obtainedH: graded,
     fullMarks,
     passed: !failed && band.gradePoint > 0,
     failedComponents,

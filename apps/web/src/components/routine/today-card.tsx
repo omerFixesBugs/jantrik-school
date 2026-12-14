@@ -19,8 +19,9 @@ import { displayName } from '@/lib/names';
 import { canSee, navItem } from '@/lib/navigation';
 import { todayClasses } from '@/lib/routine/week';
 import { cn } from '@/lib/utils';
+import { CoverLine } from './cover-list';
 import { useRoutineWeek } from './queries';
-import { usePeriodWords, useSectionText } from './text';
+import { personName, usePeriodWords, useSectionText } from './text';
 
 // The dashboard's card (apart from the routine pages, so the dashboard loads only this): a
 // teacher's day (workload item 7) from their own week, one request. Nothing on a day without
@@ -64,7 +65,16 @@ export function RoutineTodayCard() {
   const rows = todayClasses(q.data).flatMap(({ column, cells }) =>
     cells.map((cell) => ({ column, cell })),
   );
-  if (rows.length === 0) return null;
+  // Today's substitutions (workload item 8): the periods taken for someone away, and this
+  // teacher's own periods someone else takes while they are on leave.
+  const todayCover = q.data.cover.filter((c) => c.date === today);
+  const covering = todayCover.filter((c) => c.role === 'COVERING');
+  const coveredBy = (sectionId: string, start: string) =>
+    todayCover.find(
+      (c) =>
+        c.role === 'COVERED' && c.section.id === sectionId && c.startTime === start.slice(0, 5),
+    );
+  if (rows.length === 0 && covering.length === 0) return null;
 
   const now = minute === null ? null : new Date(minute * 60_000);
   const clock = now && localDateOf(now, TIME_ZONE) === today ? localTimeOf(now, TIME_ZONE) : null;
@@ -145,6 +155,14 @@ export function RoutineTodayCard() {
                 <span className="text-muted-foreground truncate text-sm">
                   {[sectionText(cell.section), cell.room?.name].filter(Boolean).join(' · ')}
                 </span>
+                {(() => {
+                  const by = coveredBy(cell.section.id, column.period.startTime);
+                  return by ? (
+                    <span className="text-xs" data-testid="routine-today-covered">
+                      {t('coveredBy', { name: personName(by.other, locale) })}
+                    </span>
+                  ) : null;
+                })()}
               </span>
               {(taking || canDiary) && (
                 <span className="ms-auto flex shrink-0 items-center gap-1">
@@ -183,6 +201,16 @@ export function RoutineTodayCard() {
           );
         })}
       </ol>
+      {covering.length > 0 && (
+        <div className="flex flex-col gap-1 border-t pt-3">
+          <h3 className="text-sm font-semibold">{t('covering')}</h3>
+          <ul className="flex flex-col divide-y">
+            {covering.map((c) => (
+              <CoverLine key={c.id} cover={c} />
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

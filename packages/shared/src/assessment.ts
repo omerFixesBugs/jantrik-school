@@ -47,6 +47,29 @@ export function assessmentSource(kind: AssessmentKind): AssessmentSource {
   }
 }
 
+/** A feed: the part's marks come from another module's daily record (FA4). */
+export type FeedSource = 'LESSON_EVAL' | 'HIFZ';
+
+export const isFeed = (source: AssessmentSource): source is FeedSource =>
+  source === 'LESSON_EVAL' || source === 'HIFZ';
+
+/**
+ * A feed's points table, as the scheme editor starts it (docs/plans/fa4-feeds.md): the feed's
+ * marks (ABSENT aside: the part's absent rule) to whole points, 0 to {@link FEED_POINTS_MAX}, the
+ * highest above 0. Its keys are the feed's marks. The Hifz table waits for FA-9 (FA4-H).
+ */
+export const DEFAULT_FEED_POINTS = {
+  LESSON_EVAL: { GOOD: 3, AVERAGE: 2, WEAK: 1 },
+  HIFZ: { GOOD: 3, FAIR: 2, WEAK: 1, REPEAT: 0 },
+} as const satisfies Record<FeedSource, Record<string, number>>;
+export const FEED_POINTS_MAX = 10;
+export const FEED_MARKS = [
+  ...new Set([
+    ...Object.keys(DEFAULT_FEED_POINTS.LESSON_EVAL),
+    ...Object.keys(DEFAULT_FEED_POINTS.HIFZ),
+  ]),
+] as ('GOOD' | 'AVERAGE' | 'WEAK' | 'FAIR' | 'REPEAT')[];
+
 export const ASSESSMENT_AGGREGATIONS = ['AVERAGE', 'BEST_N', 'SUM', 'LATEST'] as const;
 export type AssessmentAggregation = (typeof ASSESSMENT_AGGREGATIONS)[number];
 
@@ -87,6 +110,8 @@ export interface AssessmentComponentSpec {
   /** Its share of the term, in marks out of the term's total (FA-1: CT 20 + exam 80). */
   weight: number;
   absentRule: AbsentRule;
+  /** A feed's points table (FA4): exactly its marks; absent (or null) for any other part. */
+  points?: Readonly<Record<string, number>> | null;
 }
 
 export interface AssessmentTermSpec {
@@ -112,7 +137,13 @@ export type AssessmentSchemeProblemCode =
   | 'BAD_VALUE'
   | 'BEST_N'
   | 'EXAM_COMPONENT'
-  | 'TWO_EXAMS';
+  | 'TWO_EXAMS'
+  /** A feed: one instance, AVERAGE, and an absent rule of ZERO or EXCLUDED (no make-up). */
+  | 'FEED_COMPONENT'
+  /** A feed without its exact points table, or another part with one. */
+  | 'FEED_POINTS'
+  /** A feed's term needs an exam: its last day ends the feed's window. */
+  | 'FEED_NEEDS_EXAM';
 
 export interface AssessmentSchemeProblem {
   code: AssessmentSchemeProblemCode;
@@ -150,6 +181,7 @@ export function assessmentSchemeProblems(spec: AssessmentSchemeSpec): Assessment
       problems.push({ code: 'TOO_MANY_COMPONENTS', term });
     }
     let exams = 0;
+    const feeds: number[] = [];
     t.components.forEach((c, component) => {
       const at = { term, component };
       if (keys.has(c.key) || c.key.trim() === '') problems.push({ code: 'DUPLICATE_KEY', ...at });
@@ -183,10 +215,69 @@ export function assessmentSchemeProblems(spec: AssessmentSchemeSpec): Assessment
           problems.push({ code: 'EXAM_COMPONENT', ...at });
         }
       }
+      const source = assessmentSource(c.kind);
+      if (isFeed(source)) {
+        feeds.push(component);
+        if (c.instances !== 1 || c.aggregation !== 'AVERAGE' || c.absentRule === 'MAKE_UP') {
+          problems.push({ code: 'FEED_COMPONENT', ...at });
+        }
+        if (!feedPointsOk(source, c.points)) problems.push({ code: 'FEED_POINTS', ...at });
+      } else if (c.points !== undefined && c.points !== null) {
+        problems.push({ code: 'FEED_POINTS', ...at });
+      }
     });
     if (exams > 1) problems.push({ code: 'TWO_EXAMS', term });
+    if (exams === 0) {
+      for (const component of feeds) problems.push({ code: 'FEED_NEEDS_EXAM', term, component });
+    }
   });
   return problems;
+}
+
+/** Exactly the feed's marks, each whole from 0 to the most, the highest above 0. */
+export function feedPointsOk(
+  source: FeedSource,
+  points: Readonly<Record<string, number>> | null | undefined,
+): boolean {
+  if (!points) return false;
+  const marks = Object.keys(DEFAULT_FEED_POINTS[source]);
+  const keys = Object.keys(points);
+  return (
+    keys.length === marks.length &&
+    marks.every((m) => keys.includes(m) && wholeIn(points[m]!, 0, FEED_POINTS_MAX)) &&
+    Math.max(...marks.map((m) => points[m]!)) > 0
+  );
+}
+
+/** One day of a feed for one student: its mark (ABSENT, or one of the feed's marks). */
+export interface FeedDay {
+  /** YYYY-MM-DD. */
+  date: string;
+  mark: string;
+}
+
+/**
+ * A feed's days as a part's instances (FA4): each evaluation (a day's kitab) one instance out of
+ * the highest points,
+ * worth its mark's points; ABSENT is an absence (the part's absent rule); a mark the table does
+ * not name is left out. Ordered by date.
+ */
+export function feedInstances(
+  points: Readonly<Record<string, number>>,
+  days: readonly FeedDay[],
+): AssessmentInstanceScore[] {
+  const fullMarks = Math.max(...Object.values(points));
+  return [...days]
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+    .flatMap((d, order): AssessmentInstanceScore[] => {
+      if (d.mark === 'ABSENT') {
+        return [{ order, fullMarks, scoreH: null, absent: true, madeUpH: null }];
+      }
+      const p = points[d.mark];
+      return p === undefined
+        ? []
+        : [{ order, fullMarks, scoreH: p * 100, absent: false, madeUpH: null }];
+    });
 }
 
 /** An exact non-negative fraction. */
@@ -396,6 +487,9 @@ export function schemeSubjectResult(
     throw new RangeError('A subject needs whole full marks for a scheme');
   }
   const full = BigInt(subjectFullMarks) * 100n;
+  // The terms' weights out of their sum: 100 for a stored scheme; FA3 counts the terms so far.
+  const weights = BigInt(spec.terms.reduce((n, t) => n + t.weight, 0));
+  if (weights <= 0n) throw new RangeError('A scheme needs terms with weight');
   let blank = 0;
   let unresolved = 0;
   const noneCounted: string[] = [];
@@ -406,8 +500,8 @@ export function schemeSubjectResult(
       blank += aggregate.blank;
       unresolved += aggregate.unresolved;
       if (aggregate.aggregateH === null) noneCounted.push(c.key);
-      // (weight / termTotal) of (term weight / 100) of the full marks, in hundredths.
-      const share = exact(BigInt(c.weight) * BigInt(term.weight) * full, termTotal * 100n);
+      // (weight / termTotal) of (term weight / the terms' weights) of the full marks, in hundredths.
+      const share = exact(BigInt(c.weight) * BigInt(term.weight) * full, termTotal * weights);
       // aggregateH / (outOf × 100) of the share.
       const value =
         aggregate.aggregateH === null
@@ -418,10 +512,16 @@ export function schemeSubjectResult(
     return {
       key: term.key,
       components,
-      shareH: (BigInt(term.weight) * full) / 100n,
+      share: exact(BigInt(term.weight) * full, weights),
       value: components.reduce((a, c) => plus(a, c.value), ZERO_EXACT),
     };
   });
+  // The terms' shares add up to the full marks even when their weights do not divide it (FA3:
+  // the terms so far, e.g. 30 + 40 of 100).
+  const termShares = spread(
+    terms.map((t) => t.share),
+    full,
+  );
   const totalExact = terms.reduce((a, t) => plus(a, t.value), ZERO_EXACT);
   const obtainedH = totalExact.n / totalExact.d;
   const termLines = spread(
@@ -434,7 +534,7 @@ export function schemeSubjectResult(
     terms: terms.map((t, i): TermOutcome => {
       const shares = spread(
         t.components.map((c) => c.share),
-        t.shareH,
+        BigInt(termShares[i]!),
       );
       const lines = spread(
         t.components.map((c) => c.value),
@@ -450,7 +550,7 @@ export function schemeSubjectResult(
           shareH: shares[j]!,
         })),
         contributionH: termLines[i]!,
-        shareH: Number(t.shareH),
+        shareH: termShares[i]!,
       };
     }),
     blank,

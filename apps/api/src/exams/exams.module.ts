@@ -17,7 +17,10 @@ import {
 import type { Response } from 'express';
 import {
   admitCardsQuerySchema,
+  addInvigilationSchema,
+  addRemarkSnippetSchema,
   allocateSeatsSchema,
+  schemePreviewSchema,
   correctMarksSchema,
   sendResultSmsSchema,
   type ChildResultItem,
@@ -31,6 +34,7 @@ import {
   saveRemarksSchema,
   tabulationQuerySchema,
   unpublishResultsSchema,
+  setAssessmentTermSchema,
   type PublishCheck,
   type RemarksView,
   type ReportCards,
@@ -51,14 +55,23 @@ import {
   examClassesSchema,
   examSubjectSetupSchema,
   examsQuerySchema,
+  generateInvigilationSchema,
+  swapInvigilationSchema,
   syncCandidatesSchema,
   updateExamSchema,
+  updateInvigilationSchema,
+  orderRemarkSnippetsSchema,
+  updateRemarkSnippetSchema,
   type AdmitCards,
   type CandidateSyncResult,
   type ExamCandidateView,
   type ExamDetail,
   type ExamListItem,
   type ExamSubjectView,
+  type InvigilationRoster,
+  type MyInvigilationDuty,
+  type RemarkBank,
+  type SchemePreview,
   type SeatPlan,
   examRoomSchema,
   examSetupSubjectsQuerySchema,
@@ -75,9 +88,11 @@ import {
   type SubjectChoicesView,
   type SubjectMarksView,
 } from '@jantrik/shared';
+import { AssessmentModule } from '../assessment/assessment.module.js';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { DocumentDataModule } from '../documents/document-data.module.js';
+import { StaffLeaveModule } from '../staff-leave/staff-leave.module.js';
 import { StudentsModule } from '../students/students.module.js';
 import { zodDto } from '../common/zod.js';
 import { ExamAccessService } from './exam-access.service.js';
@@ -91,6 +106,8 @@ import { SubjectChoicesModule } from './setup/subject-choices-copier.js';
 import { ExamSummaryService } from './results/exam-summary.service.js';
 import { ResultSmsProcessor } from './results/result-sms.processor.js';
 import { EXAMS_QUEUE, ResultSmsService } from './results/result-sms.service.js';
+import { ExamInvigilationService } from './invigilation/exam-invigilation.service.js';
+import { RemarkBankService } from './remark-bank/remark-bank.service.js';
 import { SeatPlanService } from './seats/seat-plan.service.js';
 import { ExamSetupService } from './setup/exam-setup.service.js';
 import { ExamStaffService } from './setup/exam-staff.service.js';
@@ -110,6 +127,14 @@ class ExamClassSubjectsDto extends zodDto(examClassSubjectsSchema) {}
 class ExamSubjectSetupDto extends zodDto(examSubjectSetupSchema) {}
 class SyncCandidatesDto extends zodDto(syncCandidatesSchema) {}
 class AllocateSeatsDto extends zodDto(allocateSeatsSchema) {}
+class GenerateInvigilationDto extends zodDto(generateInvigilationSchema) {}
+class AddInvigilationDto extends zodDto(addInvigilationSchema) {}
+class UpdateInvigilationDto extends zodDto(updateInvigilationSchema) {}
+class SwapInvigilationDto extends zodDto(swapInvigilationSchema) {}
+class AddRemarkSnippetDto extends zodDto(addRemarkSnippetSchema) {}
+class UpdateRemarkSnippetDto extends zodDto(updateRemarkSnippetSchema) {}
+class OrderRemarkSnippetsDto extends zodDto(orderRemarkSnippetsSchema) {}
+class SchemePreviewDto extends zodDto(schemePreviewSchema) {}
 class AdmitCardsQueryDto extends zodDto(admitCardsQuerySchema) {}
 class ExamCandidatesQueryDto extends zodDto(examCandidatesQuerySchema) {}
 class MarkSheetQueryDto extends zodDto(markSheetQuerySchema) {}
@@ -119,6 +144,7 @@ class UnlockMarkSheetDto extends zodDto(unlockMarkSheetSchema) {}
 class CorrectMarksDto extends zodDto(correctMarksSchema) {}
 class PublishResultsDto extends zodDto(publishResultsSchema) {}
 class UnpublishResultsDto extends zodDto(unpublishResultsSchema) {}
+class SetAssessmentTermDto extends zodDto(setAssessmentTermSchema) {}
 class TabulationQueryDto extends zodDto(tabulationQuerySchema) {}
 class ReportCardsQueryDto extends zodDto(reportCardsQuerySchema) {}
 class RemarksQueryDto extends zodDto(remarksQuerySchema) {}
@@ -327,6 +353,19 @@ export class ExamResultsController {
     );
   }
 
+  @Get(':id/classes/:examClassId/scheme-breakdown/csv')
+  async schemeBreakdownCsv(
+    @Id() id: string,
+    @Id('examClassId') examClassId: string,
+    @Query() query: TabulationQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    return sendCsv(
+      res,
+      await this.results.schemeBreakdownCsv(id, examClassId, query.sectionId, query.locale),
+    );
+  }
+
   @Get(':id/report-cards')
   reportCards(@Id() id: string, @Query() query: ReportCardsQueryDto): Promise<ReportCards> {
     return this.results.reportCards(id, query);
@@ -392,6 +431,17 @@ export class ExamPublishController {
     return this.results.publishCheck(id, examClassId);
   }
 
+  /** FA3b-2: the class's results if an override were approved or a scheme had new numbers. */
+  @Post(':id/classes/:examClassId/scheme-preview')
+  @HttpCode(200)
+  schemePreview(
+    @Id() id: string,
+    @Id('examClassId') examClassId: string,
+    @Body() dto: SchemePreviewDto,
+  ): Promise<SchemePreview> {
+    return this.results.schemePreview(id, examClassId, dto);
+  }
+
   @Post(':id/classes/:examClassId/publish')
   @HttpCode(200)
   publish(
@@ -431,6 +481,51 @@ export class ExamsReadController {
   }
 }
 
+/** A teacher's own invigilation duties from today (workload item 9: their "my day"). */
+@Controller('exams')
+@RequireModule('EXAMS')
+@Roles('OWNER', 'ADMIN', 'TEACHER')
+export class MyInvigilationController {
+  constructor(private readonly invigilation: ExamInvigilationService) {}
+
+  @Get('invigilation/mine')
+  mine(): Promise<MyInvigilationDuty[]> {
+    return this.invigilation.mine();
+  }
+}
+
+/**
+ * The report card comment bank (workload item 10a): read by everyone who writes remarks, edited by
+ * the office (CB-1). Static routes, so it comes before exams/:id.
+ */
+@Controller('exams/remark-snippets')
+@RequireModule('EXAMS')
+@Roles('OWNER', 'ADMIN')
+export class RemarkBankController {
+  constructor(private readonly bank: RemarkBankService) {}
+
+  @Get()
+  @Roles('OWNER', 'ADMIN', 'TEACHER')
+  list(): Promise<RemarkBank> {
+    return this.bank.list();
+  }
+
+  @Post()
+  add(@Body() dto: AddRemarkSnippetDto): Promise<RemarkBank> {
+    return this.bank.add(dto);
+  }
+
+  @Put('order')
+  order(@Body() dto: OrderRemarkSnippetsDto): Promise<RemarkBank> {
+    return this.bank.order(dto);
+  }
+
+  @Patch(':id')
+  update(@Id() id: string, @Body() dto: UpdateRemarkSnippetDto): Promise<RemarkBank> {
+    return this.bank.update(id, dto);
+  }
+}
+
 /** Exams, write (OWNER/ADMIN): setup, opening, rosters, seats and admit cards. */
 @Controller('exams')
 @RequireModule('EXAMS')
@@ -439,6 +534,7 @@ export class ExamsAdminController {
   constructor(
     private readonly exams: ExamService,
     private readonly seats: SeatPlanService,
+    private readonly invigilation: ExamInvigilationService,
   ) {}
 
   @Post()
@@ -469,6 +565,15 @@ export class ExamsAdminController {
     @Body() dto: ExamClassSubjectsDto,
   ): Promise<ExamDetail> {
     return this.exams.setClassSubjects(id, examClassId, dto.subjectIds);
+  }
+
+  @Put(':id/classes/:examClassId/assessment-term')
+  setAssessmentTerm(
+    @Id() id: string,
+    @Id('examClassId') examClassId: string,
+    @Body() dto: SetAssessmentTermDto,
+  ): Promise<ExamDetail> {
+    return this.exams.setAssessmentTerm(id, examClassId, dto.termKey);
   }
 
   @Put(':id/subjects/:examSubjectId')
@@ -533,6 +638,50 @@ export class ExamsAdminController {
   admitCards(@Id() id: string, @Query() query: AdmitCardsQueryDto): Promise<AdmitCards> {
     return this.seats.admitCards(id, query);
   }
+
+  // The invigilation roster (workload item 9).
+  @Get(':id/invigilation')
+  invigilationRoster(@Id() id: string): Promise<InvigilationRoster> {
+    return this.invigilation.roster(id);
+  }
+
+  @Post(':id/invigilation/generate')
+  @HttpCode(200)
+  generateInvigilation(
+    @Id() id: string,
+    @Body() dto: GenerateInvigilationDto,
+  ): Promise<InvigilationRoster> {
+    return this.invigilation.generate(id, dto);
+  }
+
+  @Post(':id/invigilation/duties')
+  addInvigilation(@Id() id: string, @Body() dto: AddInvigilationDto): Promise<InvigilationRoster> {
+    return this.invigilation.add(id, dto);
+  }
+
+  @Post(':id/invigilation/swap')
+  @HttpCode(200)
+  swapInvigilation(
+    @Id() id: string,
+    @Body() dto: SwapInvigilationDto,
+  ): Promise<InvigilationRoster> {
+    return this.invigilation.swap(id, dto);
+  }
+
+  @Patch(':id/invigilation/duties/:dutyId')
+  updateInvigilation(
+    @Id() id: string,
+    @Id('dutyId') dutyId: string,
+    @Body() dto: UpdateInvigilationDto,
+  ): Promise<InvigilationRoster> {
+    return this.invigilation.update(id, dutyId, dto);
+  }
+
+  @Delete(':id/invigilation/duties/:dutyId')
+  @HttpCode(204)
+  async removeInvigilation(@Id() id: string, @Id('dutyId') dutyId: string): Promise<void> {
+    await this.invigilation.remove(id, dutyId);
+  }
 }
 
 /** A guardian's own child's published results (decision #19 allows their parents' names). */
@@ -563,16 +712,22 @@ export class ChildResultsController {
     StudentsModule,
     SubjectChoicesModule,
     DocumentDataModule,
+    // FA3: subjects graded by an assessment scheme (AssessmentResultsService).
+    AssessmentModule,
+    // Workload item 9: teachers on approved leave are not given an invigilation duty.
+    StaffLeaveModule,
   ],
   // Static routes (exams/setup/…, rooms, grading, staff, my-sheets, sheets) are declared before
   // exams/:id so they are never taken for an exam id.
   controllers: [
     ExamSetupController,
+    RemarkBankController,
     MarkSheetController,
     MarkSheetAdminController,
     ExamSummaryController,
     ExamResultsController,
     ExamPublishController,
+    MyInvigilationController,
     ExamsReadController,
     ExamsAdminController,
     ChildResultsController,
@@ -583,6 +738,8 @@ export class ChildResultsController {
     ExamAccessService,
     ExamService,
     SeatPlanService,
+    ExamInvigilationService,
+    RemarkBankService,
     ExamRosterService,
     MarkSheetService,
     ExamResultsService,

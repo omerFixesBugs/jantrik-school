@@ -283,6 +283,8 @@ describe('exams: a subject without marks parts never grades A+', () => {
       unlockedSheets: [],
       incompleteStudents: 0,
       subjectsWithoutMarks: [],
+      // No assessment term: nothing from a scheme (FA3).
+      scheme: [],
     });
     const published = (await publish(1).expect(200)).body as PublishCheck;
     expect(published).toMatchObject({ isPublished: true, publishedVersion: 2 });

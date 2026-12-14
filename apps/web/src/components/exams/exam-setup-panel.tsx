@@ -3,6 +3,8 @@
 import {
   formatDate,
   formatWallClock,
+  type AssessmentAssignmentsResponse,
+  type AssessmentSchemesResponse,
   type ExamDetail,
   type ExamSetupSubjects,
   type ExamSubjectView,
@@ -11,7 +13,7 @@ import {
 import { ListChecksIcon, PencilIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { SectionCard, TextField } from '@/components/form-kit';
+import { SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { FormGrid } from '@/components/form-layout';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -155,6 +157,7 @@ function ClassSubjectsCard({
           </li>
         ))}
       </ul>
+      <AssessmentTermField exam={exam} examClass={examClass} />
       {editing && (
         <SubjectDialog
           exam={exam}
@@ -228,6 +231,65 @@ function SubjectDialog({
         idPrefix="es"
       />
     </ExamDialog>
+  );
+}
+
+/**
+ * FA3: which term of the class's assessment schemes this exam is. Shown only when a scheme is
+ * assigned to the class this year; fixed while the results are published.
+ */
+function AssessmentTermField({
+  exam,
+  examClass,
+}: {
+  exam: ExamDetail;
+  examClass: ExamDetail['classes'][number];
+}) {
+  const t = useTranslations('exams.setupPanel');
+  const name = useName();
+  const { client } = useAuth();
+  const schemes = useExamQuery<AssessmentSchemesResponse>('/assessment/schemes');
+  const assigned = useExamQuery<AssessmentAssignmentsResponse>(
+    `/assessment/assignments?academicYearId=${exam.academicYearId}`,
+  );
+  const save = useExamMutation(
+    (termKey: string | null) =>
+      client.api(`/exams/${exam.id}/classes/${examClass.id}/assessment-term`, {
+        method: 'PUT',
+        json: { termKey },
+      }),
+    { success: t('saved') },
+  );
+  const used = new Set(
+    (assigned.data?.assignments ?? [])
+      .filter((a) => a.classLevelId === examClass.classLevel.id)
+      .map((a) => a.schemeId),
+  );
+  const terms = new Map<string, string>();
+  for (const scheme of schemes.data?.schemes ?? []) {
+    if (!used.has(scheme.id)) continue;
+    for (const term of scheme.content.terms) {
+      if (!terms.has(term.key)) terms.set(term.key, name(term));
+    }
+  }
+  const current = examClass.assessmentTermKey;
+  if (current !== null && !terms.has(current)) terms.set(current, current);
+  if (terms.size === 0) return null;
+  return (
+    <div className="mt-3 border-t pt-3">
+      <SelectField
+        id={`exam-term-${examClass.classLevel.code}`}
+        label={t('assessmentTerm')}
+        hint={examClass.isPublished ? t('assessmentTermPublished') : t('assessmentTermHint')}
+        value={current ?? ''}
+        onChange={(v) => save.mutate(v === '' ? null : v)}
+        options={[
+          { value: '', label: t('assessmentTermNone') },
+          ...[...terms].map(([value, label]) => ({ value, label })),
+        ]}
+        disabled={exam.status === 'ARCHIVED' || examClass.isPublished || save.isPending}
+      />
+    </div>
   );
 }
 
