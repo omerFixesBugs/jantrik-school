@@ -21,6 +21,8 @@ export function useErrorMessage() {
         if (error.status === 401) return t('invalidCredentials');
         // A read-only institute (its exit, docs/exit.md): only reading and the export are left.
         if (error.status === 403 && error.code === 'INSTITUTE_READ_ONLY') return t('readOnly');
+        // The demo server keeps passwords, roles and the gateway as they are (docs/deploy-demo.md).
+        if (error.status === 403 && error.code === 'DEMO_LOCKED') return t('demoLocked');
         if (error.status === 403) return t('forbidden');
         if (error.status === 429)
           return t('rateLimited', { seconds: formatCount(error.retryAfter ?? 60, locale) });

@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import type { PrismaClient, TransactionClient } from '../client.js';
+import { asTransactionClient, type PrismaClient, type TransactionClient } from '../client.js';
 import { assertPinnedLevel, pinnedTransactionOptions, type ReportedLevel } from './isolation.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -242,7 +242,8 @@ export async function withContext<T>(
   if (userId) assertUuid('user', userId);
   // Loaded before the transaction opens, so a first load never holds a connection.
   const key = tenantId || userId ? await loadedKey() : null;
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (raw) => {
+    const tx = asTransactionClient(raw);
     // Read-only from its first statement: nothing in the snapshot can write (X1-d).
     if (snapshot) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     if (key) await setSignedContext(tx, key, tenantId || null, userId || null, snapshot);

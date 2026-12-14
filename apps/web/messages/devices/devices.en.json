@@ -4,6 +4,7 @@
     "subtitle": "How the fingerprint devices are doing, who punched when, and what needs your eye.",
     "adminOnly": "Only the owner and admins can see and change devices.",
     "peopleLink": "People and device IDs",
+    "importLink": "Import a log file",
     "add": "Add device",
     "emptyTitle": "No devices added yet",
     "emptyHint": "Add an attendance device (ZKTeco). Once it is added, the setup guide shows how to connect it.",
@@ -139,7 +140,12 @@
       "gate": "Gate or place",
       "gateHint": "Optional, for example: Main building",
       "direction": "Attendance direction",
-      "directionHint": "Both ways: the morning entry and the afternoon exit both happen on this device."
+      "directionHint": "Both ways: the morning entry and the afternoon exit both happen on this device.",
+      "connection": "How it connects",
+      "connectionAdms": "ADMS (sends its punches over the internet)",
+      "connectionFile": "No ADMS (file import only)",
+      "connectionAdmsHint": "The device calls Jantrik by itself; it needs its serial number.",
+      "connectionFileHint": "For a device that can’t connect: export its attendance log to a USB stick and upload the file on the Import a log file page."
     },
     "list": {
       "caption": "Devices",
@@ -171,7 +177,9 @@
       "colLastSeen": "Last call",
       "colLastPunch": "Last punch",
       "colPeople": "People on it",
-      "colCommands": "Commands"
+      "colCommands": "Commands",
+      "importLog": "Import a log file",
+      "fileOnly": "File import only"
     },
     "guide": {
       "title": "Setup guide: {name}",

@@ -1,8 +1,15 @@
 'use client';
 
 import { formatBdPhone, normalizeBdPhone, toAsciiDigits } from '@jantrik/shared';
-import { LanguagesIcon, LifeBuoyIcon, ShieldCheckIcon, SmartphoneIcon } from 'lucide-react';
+import {
+  FlaskConicalIcon,
+  LanguagesIcon,
+  LifeBuoyIcon,
+  ShieldCheckIcon,
+  SmartphoneIcon,
+} from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useId, useState, type FormEvent } from 'react';
 import { AlphabetChart, AlphabetStrip, Logo } from '@/components/brand';
@@ -17,6 +24,7 @@ import { LOCALE_COOKIE, type Locale } from '@/i18n/config';
 import { ApiError, NetworkError, toApiError } from '@/lib/api/errors';
 import { API_URL, type Session } from '@/lib/auth/auth-client';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { IS_DEMO } from '@/lib/demo';
 import { useCountdown, useErrorMessage } from '@/lib/hooks';
 
 const RESEND_COOLDOWN_MS = 60_000;
@@ -74,6 +82,15 @@ function Login() {
         </div>
         <div className="flex flex-1 flex-col items-center px-4 pb-10 lg:justify-center lg:px-8">
           <div className="bg-card relative z-10 -mt-8 w-full max-w-md rounded-2xl border p-5 shadow-lg sm:p-8 lg:mt-0">
+            {IS_DEMO && (
+              <Link
+                href="/demo"
+                className="border-warning/40 bg-warning-soft mb-5 flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium"
+              >
+                <FlaskConicalIcon aria-hidden className="text-warning size-4 shrink-0" />
+                {t('demoBanner')} →
+              </Link>
+            )}
             <div className="mb-6 flex flex-col gap-1">
               <h1 className="text-2xl font-semibold">{t('title')}</h1>
               <p className="text-muted-foreground">{t('subtitle')}</p>
