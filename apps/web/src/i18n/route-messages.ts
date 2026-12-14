@@ -63,6 +63,7 @@ export const ROUTE_MESSAGES = {
     'hifz.common',
     'hifz.dashboard',
     'hifz.guardian',
+    'diary.eveningAlert',
     'diary.line',
     'lessonEval.common',
     'lessonEval.guardian',
@@ -103,6 +104,7 @@ export const ROUTE_MESSAGES = {
   ],
   devices: ['devices.devices', 'fees.common.period', 'fees.common.status', 'fees.reports', 'setup'],
   devicePeople: ['devices.people'],
+  deviceImport: ['devices.import'],
 
   fees: ['fees.common', 'fees.counter', 'setup'],
   feeLedger: ['dashboard'],
@@ -156,11 +158,13 @@ export const ROUTE_MESSAGES = {
   ],
 
   children: [
+    'diary.check',
     'diary.common',
     // TC and testimonial requests (workload item 2, DR-A).
     'documents.common.errors',
     'documents.requests',
     'diary.guardian',
+    'diary.photos',
     'exams.common',
     'exams.guardian',
     'exams.print',
@@ -183,8 +187,23 @@ export const ROUTE_MESSAGES = {
   /** The Hifz tracker (madrasa pack 1b): the ustad's day, a student's paras, the overview. */
   hifz: ['hifz', 'setup'],
 
-  /** The class diary (build program item 10b): the list, the day, the week and its print, the overview. */
-  diary: ['diary.common', 'diary.day', 'diary.list', 'diary.overview', 'diary.week'],
+  /** The class diary (build program item 10b): the list, the day, the week and its print, the overview, checking homework. */
+  diary: [
+    // The evening SMS card: the settings kit's switch and fields, the time of day field.
+    'attendanceSettings',
+    'diary.check',
+    'diary.common',
+    'diary.day',
+    'diary.evening',
+    'diary.list',
+    'diary.overview',
+    'diary.photos',
+    'diary.week',
+    'fees.setup.errors',
+    'fees.setup.kit',
+    'fees.setup.ordinal',
+    'setup',
+  ],
 
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],
@@ -306,6 +325,8 @@ export const ROUTE_MESSAGES = {
   documents: ['documents', 'exams.print', 'fees.common.money', 'setup'],
   /** The public document verification page (sprint 1 P9a): no login, no app shell. */
   verify: ['documents.verify'],
+  /** The demo server's "Try Jantrik" page and inbox (docs/deploy-demo.md): no login. */
+  demo: ['demo', 'roles'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RouteArea = keyof typeof ROUTE_MESSAGES;

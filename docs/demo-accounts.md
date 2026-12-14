@@ -4,6 +4,9 @@
 refuses `NODE_ENV=production`. Every password below is `Jantrik@2026`. OTP codes are printed in
 the API log (`SMS_PROVIDER=console`).
 
+The public demo server holds the same institutes, reset every night, with one-tap sign-ins and an
+inbox for the guardians' codes: [deploy-demo.md](deploy-demo.md).
+
 `pnpm db:seed` skips an institute that already exists, so demo data added to the seed later (such
 as the admission, promotion, notice and online payment data below) reaches an existing local
 database only through `pnpm db:reset`, which drops it first (README → Resetting the dev database).

@@ -55,6 +55,8 @@ const view = (
   savedBy: person,
   editedAt: version > 1 ? '2026-12-08T05:00:00.000Z' : null,
   withdrawn: null,
+  images: [],
+  checks: null,
   version,
   submissionId: input.submissionId,
   updatedAt: '2026-12-08T05:00:00.000Z',
@@ -333,6 +335,28 @@ describe('the diary day', () => {
       });
       expect(readDiaryDraft(draftKey())).toBeNull();
     });
+  });
+
+  it('a photo change (diary item 11) updates the saved entry only: its text, version and draft stay', async () => {
+    const c = make(day(), vi.fn(ok));
+    c.edit(A, MATH, 'HOMEWORK', { body: 'বোর্ডের ছবি দেখো' });
+    await c.save(pair, 'HOMEWORK');
+    const saved = c.entry(A, MATH, 'HOMEWORK').saved!;
+    c.edit(A, MATH, 'HOMEWORK', { body: 'বোর্ডের ছবি দেখো, আর পাতা ২০' });
+    const image = { position: 1, id: 'f-1', width: 1600, height: 1200 };
+    c.photosChanged([
+      { ...saved, images: [image] },
+      { ...saved, id: 'someone-else' },
+    ]);
+    const now = c.entry(A, MATH, 'HOMEWORK');
+    expect(now.saved).toMatchObject({
+      id: saved.id,
+      body: saved.body,
+      version: 1,
+      images: [image],
+    });
+    expect(now.form.body).toBe('বোর্ডের ছবি দেখো, আর পাতা ২০');
+    expect(now.status.kind).toBe('draft');
   });
 
   it('a retry answered with the entry withdrawn since: off the page, the day free again', async () => {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { FILE_LIMITS, type StoredMime } from '@jantrik/shared';
+import { FILE_LIMITS, type StoredFileKind, type StoredMime } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import type { Env } from '../config/env.js';
@@ -156,6 +156,15 @@ export class PostgresFileStore implements FileStore {
   async usage(): Promise<{ bytesUsed: number; capBytes: number }> {
     const row = await this.db.tx.storedFileUsage.findFirst({ select: { bytesUsed: true } });
     return { bytesUsed: Number(row?.bytesUsed ?? 0), capBytes: this.capBytes };
+  }
+
+  async kindBytes(kind: StoredFileKind): Promise<number> {
+    // The (tenant_id, kind) index; the bytes themselves are never read.
+    const sum = await this.db.tx.storedFile.aggregate({
+      where: { kind },
+      _sum: { sizeBytes: true },
+    });
+    return sum._sum.sizeBytes ?? 0;
   }
 }
 

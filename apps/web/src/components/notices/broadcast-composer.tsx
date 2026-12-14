@@ -57,10 +57,13 @@ export function BroadcastComposer({
   broadcast,
   initialBody = '',
   noticeId = null,
+  initialTargets = [],
 }: {
   broadcast?: BroadcastView;
   initialBody?: string;
   noticeId?: string | null;
+  /** A new broadcast's classes and sections to start from (a diary entry's section, DI-3d). */
+  initialTargets?: { classLevelId: string; sectionId: string | null }[];
 }) {
   const t = useTranslations('notices.broadcasts');
   const locale = useLocale() as Locale;
@@ -88,7 +91,7 @@ export function BroadcastComposer({
     broadcast?.recipients ?? 'PRIMARY_GUARDIANS',
   );
   const [targets, setTargets] = useState<TargetRow[]>(
-    (broadcast?.targets ?? []).map((x, i) => ({
+    (broadcast?.targets ?? initialTargets).map((x, i) => ({
       key: i,
       classLevelId: x.classLevelId,
       sectionId: x.sectionId ?? '',

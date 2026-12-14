@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import type { DeviceList, DeviceView } from '@jantrik/shared';
-import { LockIcon, PlusIcon, RouterIcon, UsersIcon } from 'lucide-react';
+import { FileUpIcon, LockIcon, PlusIcon, RouterIcon, UsersIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useMemo, useRef, useState } from 'react';
 import { AttendanceTabs, isAdminRole } from '@/components/attendance/attendance-tabs';
@@ -114,6 +114,14 @@ function DevicesScreen() {
               <UsersIcon aria-hidden />
               {t('peopleLink')}
             </ButtonLink>
+            <ButtonLink
+              variant="outline"
+              href="/attendance/devices/import"
+              data-testid="import-link"
+            >
+              <FileUpIcon aria-hidden />
+              {t('importLink')}
+            </ButtonLink>
             <Button onClick={() => setEditing('new')} data-testid="device-add">
               <PlusIcon aria-hidden />
               {t('add')}
@@ -167,7 +175,8 @@ function DevicesScreen() {
           <DeviceFormDialog
             device={editing === 'new' ? 'new' : (live(editing) ?? editing)}
             onOpenChange={(open) => !open && setEditing(null)}
-            onCreated={setGuide}
+            // A device without ADMS has no setup to guide; its log is uploaded instead.
+            onCreated={(d) => d.serialNo !== null && setGuide(d)}
           />
         )}
       </div>

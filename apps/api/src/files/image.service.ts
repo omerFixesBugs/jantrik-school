@@ -157,7 +157,9 @@ function encodersFor(kind: StoredFileKind): { flatten: boolean; encoders: Encode
     case 'SIGNATURE':
       return { flatten: false, encoders: [256, 64, 16].map(png) };
     case 'BAZAR_MEMO':
-      // A memo's text must stay readable (BZ-10): JPEG, the quality falls before the size does.
+    case 'DIARY_IMAGE':
+      // A memo's or a board's text must stay readable (BZ-10, HW-8): JPEG, the quality falls
+      // before the size does.
       return { flatten: true, encoders: [80, 70, 60, 50, 40].map(jpeg) };
     case 'DOCUMENT_ASSET':
       // P8 (the document designer) decides how its assets are processed; nothing uploads one yet.

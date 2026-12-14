@@ -17,7 +17,7 @@ import {
   type GatewayTestQueued,
 } from '@jantrik/shared';
 import { DelayedError, type Job } from 'bullmq';
-import { RequireModule, Roles } from '../common/decorators.js';
+import { DemoLocked, RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import type { Env } from '../config/env.js';
 import { FeeOnlineHooks } from '../fees/fee-online-hooks.js';
@@ -73,24 +73,28 @@ export class GatewayAccountController {
 
   /** Write-only: the values never come back, in this answer or any other. */
   @Put()
+  @DemoLocked()
   save(@Body() dto: SslcommerzCredentialsDto): Promise<GatewayAccountView> {
     return this.accounts.saveCredentials(dto);
   }
 
   @Post('test')
   @HttpCode(202)
+  @DemoLocked()
   test(): Promise<GatewayTestQueued> {
     return this.accounts.requestTest();
   }
 
   @Post('enable')
   @HttpCode(200)
+  @DemoLocked()
   enable(): Promise<GatewayAccountView> {
     return this.accounts.enable();
   }
 
   @Post('disable')
   @HttpCode(200)
+  @DemoLocked()
   disable(): Promise<GatewayAccountView> {
     return this.accounts.disable();
   }

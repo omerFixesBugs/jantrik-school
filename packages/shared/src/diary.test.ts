@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  diaryDigestShortName,
+  diaryDigestText,
+  diaryCheckOpen,
   diaryDateAccess,
   diaryDueProblem,
   diaryDueRange,
@@ -10,7 +13,8 @@ import {
   type DiaryVisibilityChild,
   type DiaryVisibilityEntry,
 } from './diary.js';
-import { diaryEntrySchema, diaryWithdrawSchema } from './diary-schema.js';
+import { smsLength } from './sms.js';
+import { diaryChecksSchema, diaryEntrySchema, diaryWithdrawSchema } from './diary-schema.js';
 
 // The class diary's shared rules (build program item 10b, docs/diary.md).
 
@@ -162,5 +166,142 @@ describe('the request schemas', () => {
     expect(diaryWithdrawSchema.safeParse({ reason: '😀'.repeat(300) }).success).toBe(true);
     expect(diaryLength('😀😀')).toBe(2);
     expect(diaryLength('ক্ষ')).toBe(3);
+  });
+});
+
+describe('checking homework (DI-2)', () => {
+  const rule = (over: Partial<Parameters<typeof diaryCheckOpen>[1]> = {}) => ({
+    today,
+    editWindowDays: 2,
+    isAdmin: false,
+    ...over,
+  });
+
+  it('teachers from the homework day to its due day plus the edit window; an admin any time', () => {
+    const entry = {
+      date: '2026-12-05',
+      dueOn: '2026-12-06',
+      nextWorkingDay: '2026-12-06',
+    } as const;
+    expect(diaryCheckOpen(entry, rule())).toBe(true); // 6 Dec + 2 = 8 Dec
+    expect(diaryCheckOpen(entry, rule({ today: '2026-12-09' }))).toBe(false);
+    expect(diaryCheckOpen(entry, rule({ today: '2026-12-09', isAdmin: true }))).toBe(true);
+    // Without a due day the window runs from the homework day's next working day.
+    const noDue = (date: string, next: string) => ({ date, dueOn: null, nextWorkingDay: next });
+    expect(diaryCheckOpen(noDue('2026-12-04', '2026-12-05'), rule())).toBe(false); // to 7 Dec
+    expect(diaryCheckOpen(noDue('2026-12-05', '2026-12-06'), rule())).toBe(true); // to 8 Dec
+    // Given yesterday, checked today: open even with no edit window (the default).
+    expect(diaryCheckOpen(noDue('2026-12-07', '2026-12-08'), rule({ editWindowDays: 0 }))).toBe(
+      true,
+    );
+    expect(diaryCheckOpen(noDue('2026-12-06', '2026-12-07'), rule({ editWindowDays: 0 }))).toBe(
+      false,
+    );
+    expect(diaryCheckOpen(noDue('2026-12-07', '2026-12-08'), rule({ editWindowDays: -1 }))).toBe(
+      true,
+    );
+    // Never before the homework day.
+    expect(diaryCheckOpen(noDue('2026-12-09', '2026-12-10'), rule())).toBe(false);
+  });
+
+  it('a save: each student once, a known status, a plain note of at most 200 trimmed (empty: none)', () => {
+    const id = (n: number) => `0190b2f0-0000-7000-8000-00000000000${n}`;
+    const parse = (rows: unknown[]) =>
+      diaryChecksSchema.safeParse({
+        submissionId: id(9),
+        baseVersion: null,
+        rows,
+      });
+    const ok = parse([
+      { studentId: id(1), status: 'DONE', note: '  ভালো  ' },
+      { studentId: id(2), status: 'EXCUSED', note: '' },
+      { studentId: id(3), status: 'NOT_DONE' },
+    ]);
+    expect(ok.success && ok.data.rows.map((r) => r.note)).toEqual(['ভালো', null, null]);
+    expect(parse([]).success).toBe(true);
+    expect(parse([{ studentId: id(1), status: 'LATE', note: null }]).success).toBe(false);
+    expect(
+      parse([
+        { studentId: id(1), status: 'DONE', note: null },
+        { studentId: id(1), status: 'PARTLY', note: null },
+      ]).success,
+    ).toBe(false);
+    expect(parse([{ studentId: id(1), status: 'DONE', note: 'x'.repeat(201) }]).success).toBe(
+      false,
+    );
+    expect(parse([{ studentId: id(1), status: 'DONE', note: 'বাম‮ডান' }]).success).toBe(false);
+    expect(parse([{ studentId: id(1), status: 'DONE', note: 'ক্‍ষ' }]).success).toBe(true);
+  });
+});
+
+describe('the evening SMS text (DI-3b, HW3)', () => {
+  const institute = 'শাপলা উচ্চ বিদ্যালয়';
+  const parts = (text: string) => smsLength(text).segments;
+
+  it('one line per child, the institute last', () => {
+    expect(
+      diaryDigestText(
+        [
+          { name: 'তাসনিম', subjects: ['বাংলা', 'গণিত'] },
+          { name: 'রাফি', subjects: ['ইংরেজি'] },
+        ],
+        institute,
+      ),
+    ).toBe(
+      'আজকের বাড়ির কাজ — তাসনিম: বাংলা, গণিত। রাফি: ইংরেজি। বিস্তারিত অ্যাপে। শাপলা উচ্চ বিদ্যালয়',
+    );
+  });
+
+  it('names keep whole words up to 20 code points, the first word always', () => {
+    expect(diaryDigestShortName('মোহাম্মদ রাফি হাসান চৌধুরী')).toBe('মোহাম্মদ রাফি হাসান');
+    expect(diaryDigestShortName('মোহাম্মদ তাসনিম রহমান')).toBe('মোহাম্মদ তাসনিম');
+    expect(diaryDigestShortName('  তাসনিম  ')).toBe('তাসনিম');
+    expect(diaryDigestShortName('আব্দুর্রহমানউদ্দিনচৌধুরী খান')).toBe('আব্দুর্রহমানউদ্দিনচৌধুরী');
+  });
+
+  it('when long: the institute goes first, then the names shorten, then "+Nটি বিষয়"', () => {
+    const long = 'আদর্শ বহুমুখী উচ্চ বিদ্যালয় ও কলেজ, শাখা দুই';
+    const two = [
+      { name: 'মোহাম্মদ তাসনিম রহমান চৌধুরী', subjects: ['বাংলা', 'গণিত', 'ইংরেজি'] },
+      { name: 'মোহাম্মদ রাফি হাসান চৌধুরী', subjects: ['বিজ্ঞান', 'ধর্ম'] },
+    ];
+    const noInstitute = diaryDigestText(two, long);
+    expect(noInstitute).not.toContain(long);
+    expect(noInstitute).toContain('মোহাম্মদ তাসনিম রহমান চৌধুরী');
+    expect(parts(noInstitute)).toBeLessThanOrEqual(2);
+
+    const subjects = ['বাংলা', 'ইংরেজি', 'গণিত', 'বিজ্ঞান', 'ধর্ম', 'ইতিহাস'];
+    const fewer = diaryDigestText(
+      [
+        { name: 'মোহাম্মদ তাসনিম রহমান চৌধুরী', subjects },
+        { name: 'মোহাম্মদ রাফি হাসান চৌধুরী', subjects },
+        { name: 'ফাতেমা তুজ জোহরা', subjects: ['বিজ্ঞান'] },
+      ],
+      institute,
+    );
+    // Everyone came down to one subject; then the later children's went first.
+    expect(fewer).toBe(
+      'আজকের বাড়ির কাজ — মোহাম্মদ তাসনিম: বাংলা, +৫টি বিষয়। মোহাম্মদ রাফি হাসান: ৬টি বিষয়। ফাতেমা তুজ জোহরা: ১টি বিষয়। বিস্তারিত অ্যাপে।',
+    );
+    expect(smsLength(fewer)).toMatchObject({ encoding: 'UCS2', segments: 2 });
+  });
+
+  it('never more than 2 parts: at the last, only the counts', () => {
+    const many = Array.from({ length: 6 }, (_, i) => ({
+      name: `শিক্ষার্থীনাম্বারএকটাদীর্ঘ${i} চৌধুরী`,
+      subjects: ['বাংলা', 'ইংরেজি', 'গণিত', 'বিজ্ঞান', 'ধর্ম', 'ইতিহাস'],
+    }));
+    expect(diaryDigestText(many, institute)).toBe(
+      'আজকের বাড়ির কাজ — ৬ জনের ৩৬টি বিষয়। বিস্তারিত অ্যাপে।',
+    );
+    for (let kids = 1; kids <= 6; kids++) {
+      for (let subjects = 1; subjects <= 12; subjects++) {
+        const children = Array.from({ length: kids }, (_, i) => ({
+          name: `মোহাম্মদ শিক্ষার্থী ${i} চৌধুরী`,
+          subjects: Array.from({ length: subjects }, (_, j) => `বিষয় নম্বর ${j}`),
+        }));
+        expect(parts(diaryDigestText(children, institute))).toBeLessThanOrEqual(2);
+      }
+    }
   });
 });

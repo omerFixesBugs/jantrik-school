@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { assertLocalDevDatabase, maySeedPlatformAdmin } from '../src/seed/reset-guard.js';
+import {
+  assertDemoSeedTarget,
+  assertLocalDevDatabase,
+  maySeedPlatformAdmin,
+} from '../src/seed/reset-guard.js';
 
 const url = (user: string, host: string, db: string, port = 5432) =>
   `postgresql://${user}:secret@${host}:${port}/${db}`;
@@ -97,5 +101,46 @@ describe('seed: development platform admin', () => {
     );
     expect(maySeedPlatformAdmin({})).toBe(false);
     expect(maySeedPlatformAdmin({ DATABASE_MIGRATION_URL: 'not a url' })).toBe(false);
+  });
+});
+
+describe('the demo seed guard (JANTRIK_DEMO)', () => {
+  const demo = (db: string, appDb = db) => ({
+    JANTRIK_DEMO: 'true',
+    DATABASE_MIGRATION_URL: url('jantrik_owner', 'postgres', db),
+    DATABASE_URL: url('jantrik_app', 'postgres', appDb),
+  });
+
+  it('changes nothing without the flag', () => {
+    expect(() => assertDemoSeedTarget(env())).not.toThrow();
+    expect(() => assertDemoSeedTarget({ ...env(), JANTRIK_DEMO: 'false' })).not.toThrow();
+  });
+
+  it('seeds only a database named *_demo, the same for both logins', () => {
+    expect(() => assertDemoSeedTarget(demo('jantrik_next_demo'))).not.toThrow();
+    expect(() => assertDemoSeedTarget(demo('jantrik'))).toThrow('does not end in _demo');
+    expect(() => assertDemoSeedTarget(demo('jantrik_demo_old'))).toThrow('does not end in _demo');
+    expect(() => assertDemoSeedTarget(demo('jantrik_next_demo', 'jantrik_demo'))).toThrow(
+      'different databases',
+    );
+    expect(() => assertDemoSeedTarget({ JANTRIK_DEMO: '1' })).toThrow('DATABASE_MIGRATION_URL');
+  });
+
+  it('a platform admin is never seeded on a demo database, even on this machine', () => {
+    expect(
+      maySeedPlatformAdmin({
+        NODE_ENV: 'development',
+        JANTRIK_DEMO: 'true',
+        DATABASE_MIGRATION_URL: url('jantrik_owner', 'localhost', 'jantrik_next_demo'),
+        DATABASE_URL: url('jantrik_app', 'localhost', 'jantrik_next_demo'),
+      }),
+    ).toBe(false);
+  });
+
+  it('reads the flag as the API does: off words are off, anything else is on', () => {
+    for (const off of ['no', 'off', 'N', ' false ']) {
+      expect(() => assertDemoSeedTarget({ ...env(), JANTRIK_DEMO: off })).not.toThrow();
+    }
+    expect(() => assertDemoSeedTarget({ ...env(), JANTRIK_DEMO: 'maybe' })).toThrow('_demo');
   });
 });

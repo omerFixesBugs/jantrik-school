@@ -78,6 +78,10 @@ export default function DashboardPage() {
       {context.roles.includes('OWNER') && <BillingNoticeBanner />}
       {context.modules.includes('CORE') &&
         (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && <BroadcastAlerts />}
+      {context.modules.includes('DIARY') &&
+        (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && (
+          <DiaryEveningAlerts />
+        )}
       {isStaff(context.roles) ? (
         <StaffDashboard context={context} />
       ) : context.roles.includes('GUARDIAN') ? (
@@ -122,6 +126,11 @@ const BillingNoticeBanner = dynamic(
 );
 const BroadcastAlerts = dynamic(
   () => import('@/components/notices/broadcast-alerts').then((m) => m.BroadcastAlerts),
+  { loading: () => null },
+);
+// The diary's evening SMS over the cap (DI-3b): only where DIARY is on, for OWNER/ADMIN.
+const DiaryEveningAlerts = dynamic(
+  () => import('@/components/diary/evening-alerts').then((m) => m.DiaryEveningAlerts),
   { loading: () => null },
 );
 const NoticesCard = dynamic(

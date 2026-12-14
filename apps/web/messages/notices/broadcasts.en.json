@@ -88,6 +88,7 @@
       "COST_CHANGED": "A broadcast was not sent: more recipients at send time would have cost much more than confirmed. Preview and send it again."
     },
     "sentSummary": "Previewed {previewed}, sent to {sent} · cost {cost}",
-    "editAgain": "Edit and send again"
+    "editAgain": "Edit and send again",
+    "diaryUnavailable": "This diary entry can't be sent: it was withdrawn, or it is no longer in this year's classes."
   }
 }
