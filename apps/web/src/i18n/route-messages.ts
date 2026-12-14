@@ -103,6 +103,7 @@ export const ROUTE_MESSAGES = {
   ],
   devices: ['devices.devices', 'fees.common.period', 'fees.common.status', 'fees.reports', 'setup'],
   devicePeople: ['devices.people'],
+  deviceImport: ['devices.import'],
 
   fees: ['fees.common', 'fees.counter', 'setup'],
   feeLedger: ['dashboard'],
@@ -119,7 +120,8 @@ export const ROUTE_MESSAGES = {
     'fees.setup.ordinal',
     'setup',
   ],
-  examSetup: ['exams.parts', 'exams.setup'],
+  // lessonEval.common: the lesson feed's points use the institute's mark words (FA4b).
+  examSetup: ['exams.parts', 'exams.setup', 'lessonEval.common'],
   /**
    * Board registration (build program item 7): boards, exam years, lists and their prints; the
    * fee screens' money field for the board's fees (information only).
@@ -134,7 +136,12 @@ export const ROUTE_MESSAGES = {
   ],
   examSheet: ['exams.marks', 'exams.sheetAdmin'],
   /** Class tests and other small assessments (FA2): their screens and marks entry's words. */
-  examAssessments: ['exams.assessments', 'exams.marks'],
+  examAssessments: [
+    'exams.assessments',
+    'exams.marks',
+    'exams.setup.assessment',
+    'lessonEval.common',
+  ],
   examRemarks: ['exams.remarks'],
   /** The invigilation roster and its prints (workload item 9). */
   examInvigilation: ['exams.invigilation'],
@@ -313,6 +320,8 @@ export const ROUTE_MESSAGES = {
   documents: ['documents', 'exams.print', 'setup'],
   /** The public document verification page (sprint 1 P9a): no login, no app shell. */
   verify: ['documents.verify'],
+  /** The demo server's "Try Jantrik" page and inbox (docs/deploy-demo.md): no login. */
+  demo: ['demo', 'roles'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RouteArea = keyof typeof ROUTE_MESSAGES;

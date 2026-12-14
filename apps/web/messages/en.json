@@ -27,7 +27,8 @@
     "fileTooLarge": "The file is larger than 5 MB. Choose a smaller one.",
     "storageFull": "The institute's storage for images is full. Remove old images or contact Jantrik.",
     "imageBusy": "Many images are being prepared right now. Try again in a moment.",
-    "readOnly": "This institute is read-only: only reading and the data export are allowed."
+    "readOnly": "This institute is read-only: only reading and the data export are allowed.",
+    "demoLocked": "This is switched off on the demo, so the next visitor finds it as you did."
   },
   "login": {
     "title": "Sign in",
@@ -55,7 +56,8 @@
     "pointLanguage": "In Bangla and English",
     "pointPhone": "Everything works from a phone",
     "pointPrivate": "Your institute's data stays with your institute",
-    "help": "Trouble signing in? Contact your institute's office."
+    "help": "Trouble signing in? Contact your institute's office.",
+    "demoBanner": "This is the demo: sign in with one tap"
   },
   "selectInstitute": {
     "title": "Choose an institute",
@@ -1866,5 +1868,35 @@
       }
     },
     "oneClass": "One {classLevel} at a time (and a {section} if you like): pick the {classLevel} first."
+  },
+  "demo": {
+    "strip": "Demo: changes are erased every night at 3:00. Nothing is sent or charged.",
+    "stripTry": "Sign in with one tap",
+    "stripInbox": "Demo inbox",
+    "title": "Try Jantrik",
+    "subtitle": "Four sample institutes, ready to use. Tap a person to sign in as them.",
+    "note": "Everyone shares these institutes: what you change stays until the reset at 3:00 tonight. Passwords, roles and the payment gateway cannot be changed here.",
+    "institutes": {
+      "shapla": "Shapla High School",
+      "shaplaKind": "School (NCTB)",
+      "alo": "Alo Coaching Centre",
+      "aloKind": "Coaching centre",
+      "nur": "Nurul Uloom Qawmi Madrasa",
+      "nurKind": "Qawmi madrasa",
+      "huda": "Darul Huda Aliya Madrasa",
+      "hudaKind": "Aliya madrasa"
+    },
+    "byCode": "with a code",
+    "signingIn": "Signing in…",
+    "waitingCode": "Waiting for the code in the demo inbox…",
+    "codeMissing": "The code has not arrived yet. Open the demo inbox, then sign in with the code.",
+    "unavailable": "This is not the demo server.",
+    "inbox": {
+      "title": "Demo inbox",
+      "subtitle": "Messages to the demo's people in the last 15 minutes. None of them went to a real phone.",
+      "empty": "No messages yet. Ask for a sign-in code, or mark a student absent.",
+      "refresh": "Refresh",
+      "back": "Back to the demo"
+    }
   }
 }

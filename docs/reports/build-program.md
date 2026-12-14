@@ -396,6 +396,7 @@ One entry per item, added when the item is done.
 - **Lesson evaluation under `pnpm dev`:** the sheet ignored every tap in development (React's StrictMode runs start, destroy, start; the controller stayed stopped); `start()` now resets it, with a test. Production was not affected.
 - **Leave allowances per institute (checked, nothing to build):** each institute's leave types are its own (a tenant table); the owner or an admin changes a type's yearly allowance, adds or retires types on the leave area's "types" tab (`/leave/types`), covered by the staff leave API tests. The usual three (casual 10, sick 14, unpaid without limit) are confirmed as defaults.
 - **Devices for sales:** [devices-supported.md](../devices-supported.md), a plain list (ZKTeco with ADMS / push 2.x, e.g. MB360; what is not supported; what to ask before promising a model).
+- **Device log import (draft PR, Tier C):** a device without ADMS (no serial number), and **Devices → Import a log file**: ZKTeco `attlog.dat`, CSV or Excel, a preview in groups with samples (new, already stored, unknown ID, twice in the file, future, too old, unreadable), then the new punches stored in one batch by one definer function (`import_store_punches`, tenant from the signed context only; `jantrik_app` still has no INSERT on punches) and processed as received ones (past registers and staff days within the last 30 days, this academic year only for students, manual wins, no SMS); the batches listed. Decisions DI-1 to DI-10, for the owner to confirm.
 - **Dashboard size budget:** first-load JavaScript 311.3 → 287.7 KB (gzip; limit 313 → 303 KB), with each role's own parts and what may be empty loaded on their own (next/dynamic), the first screens unchanged.
 
 ## Second program (from 13 Dec 2026): self-serve, flexible assessment, workload
@@ -427,6 +428,14 @@ for the owner), then the workload items.
 - **Workload item 10b, marks from Excel:** a blank sheet per section, read back on the device and
   checked with the rules of typing before it fills the draft ([exams.md](../exams.md)); the
   comment bank (10a) waits for the plan in #105.
+- **Self-serve step 1, the demo server (draft PR, Tier C):** `JANTRIK_DEMO` (a `*_demo` database,
+  nothing sent), the "Demo" strip, `/demo` one-tap sign-ins, the demo inbox for the seed's phones,
+  locks on passwords, roles and the gateway, the nightly 3:00 reset script
+  ([deploy-demo.md](../deploy-demo.md)). One review round: no security must-fix; fixed the reset's
+  recovery after a failure, the shared accounts' code and password limits, the guardian code read
+  (no clock), the override as a link with a heartbeat, the guard's registration test. Not run on a
+  server yet (the first `reset.sh` is the owner's check). **Follow-up before the demo runs in
+  2027:** the demo seed builds the 2026 year (34 dates) and must follow the current year.
 - **Workload plans (items 2, 8, 9, 10a):** they add tables (item 2 also money), so they wait for
   the owner ([plans/workload-items.md](../plans/workload-items.md)); item 6 already exists (PY-19).
 - **Flexible assessment FA1a, the scheme functions:** components, terms, absent rules, the six
@@ -463,6 +472,15 @@ for the owner), then the workload items.
   their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
   the proposed and out-of-date blockers and the locks; the API and its tests
   ([exams.md](../exams.md)).
+- **The db package build's memory (Tier C, type-only):** `$transaction` callbacks cast their
+  client once (`asTransactionClient`) instead of tsc comparing it with `TransactionClient` model
+  by model: 4.4 million types, over CI's 4 GB heap, down to 61 thousand (1 GB, 6 s).
+- **Flexible assessment FA3b-1 screens:** the teacher's "This section's scheme" card on the class
+  tests page (change the numbers, withdraw) and the office's list in setup → assessment (approve,
+  reject with a reason, withdraw), with what differs from the scheme ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-2, the recalculation preview (API):** an exam class's results as
+  they are and as if an override were approved or a scheme had new numbers, the students whose
+  mark, grade or pass changes; nothing written ([exams.md](../exams.md)).
 - **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
   and class, imported codes kept and moving the counter, a changed code retired for good with a
   reason ([admission.md](../admission.md)).
@@ -477,6 +495,16 @@ for the owner), then the workload items.
   generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
   hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
   "Exam duty" card ([exams.md](../exams.md)).
+- **FA4 plan, the madrasa feeds:** the lesson evaluation feed (a points table in the scheme, each
+  day one instance, the term's window ending with its exam, earlier terms as published); Hifz waits
+  for a decision, since the register has no test marks ([fa4-feeds.md](../plans/fa4-feeds.md)).
+- **FA4a, the lesson evaluation feed:** a `LESSON_EVAL` part counts the term's lesson marks by the
+  scheme's points table (each evaluation one instance, averaged; the window ends on the exam's last
+  day), earlier terms as published, read through `LessonEvalService`; Hifz still blocks (FA-9)
+  ([exams.md](../exams.md)).
+- **FA4b, the feed screens:** the scheme editor's points table (the institute's mark words), the
+  absent rules a feed allows, no new Hifz part, and a feed line on the section's assessment page
+  ([exams.md](../exams.md)).
 - **Diary item 11, DI-1, photos on entries:** up to 3 re-encoded photos per entry, added and
   removed by its writers under the text's rules, copied on the server to the "also post to"
   sections' entries, half the file total at most, shown to the guardian of a child who sees the

@@ -406,7 +406,7 @@ exactly today's.
 - **Blockers** (`PublishCheck.blockers.scheme`, each with its count): `NO_ASSESSMENTS` (a part
   entered by hand with no column in a section that sits the subject: this term's, and an earlier
   term's without an exam; one with an exam was checked at that exam's publish), `MAKE_UP_PENDING`, `TERM_NOT_PUBLISHED` (an earlier term's
-  exam), `FEED_NOT_READY` (the lesson evaluation and the Hifz register, until FA4).
+  exam), `FEED_NOT_READY` (a feed that cannot count yet: see FA4 below).
 - **Warnings** (`PublishCheck.warnings.scheme`, shown, never blocking): `NOTHING_COUNTED`
   (students with a part where nothing counted, which adds 0: absent from every class test left
   out, or missing from an earlier exam), `NOT_ENTERED` (cells left blank, never counted),
@@ -449,6 +449,83 @@ exactly today's.
   longer fits is refused (409 `OUT_OF_DATE`).
 - **Locks:** every override change holds the class level FOR NO KEY UPDATE (as an assignment
   change), then the override FOR UPDATE.
+- **Screens** (`components/exams/override-card.tsx`): on the class tests page (`AssessmentGrid`),
+  **This section's scheme**: the subject's scheme as it is, or the section's numbers with their
+  status, "out of date", the office's reason for a rejection and what differs from the scheme
+  (`schemeChanges`, `lib/assessment/override-diff.ts`), then **Change the numbers** (the office's
+  scheme editor, numbers only: `ComponentFields numbersOnly`; an out-of-date copy starts again
+  from the scheme as it is now; nothing to send until a number differs from the scheme and from
+  what is already waiting or approved) and **Withdraw** (not while a published result used it).
+  Once approved and fitting, the page's parts (times planned, the table's aggregates) follow the
+  section's numbers. A refusal that means someone changed it meanwhile (`STALE`, `EXISTS`,
+  `PARTS_CHANGED`, `OUT_OF_DATE`, `NOT_PROPOSED`, `IN_USE`) reloads what is there now. In setup → assessment, **Teachers' numbers for a section**:
+  this year's, waiting first, each with the class, section, subject, teacher and date, the
+  teacher's note and the numbers that differ, then **Approve** (only while it fits), **Reject**
+  (a reason the teacher sees) or **Withdraw**.
+
+### The recalculation preview (FA3b-2, [detail plan](plans/fa3b-overrides-preview.md))
+
+- **Route:** `POST /exams/:id/classes/:examClassId/scheme-preview` (OWNER/ADMIN, as the publish
+  check), one of two changes, checked as the real step checks it, so the preview never shows what
+  Approve or Save would refuse:
+  - `{ overrideId }`: an override of this class and year (422 `OTHER_CLASS`) waiting for approval
+    (409 `NOT_PROPOSED`) and still fitting the subject's scheme (409 `OUT_OF_DATE`, as a decision).
+  - `{ schemeId, content }`: one of the office's schemes (never an override's copy: 404) that this
+    class uses this year (422 `NOT_USED`), with content a save accepts (409 `KEYS_IN_USE`).
+
+  Only an exam class with a term (422 `NO_TERM`) and not published (409 `PUBLISHED`: published
+  results never change).
+
+- **What it answers** (`SchemePreview`): the students whose result changes, each with the whole
+  result and every subject that changes, before → after (complete, marks in hundredths, full
+  marks, pass, letter, GPA); how many stay the same; and what the change brings that is not there
+  now: publish blockers (`NO_ASSESSMENTS` for a new part, `OVERRIDE_OUT_OF_DATE`, …) and warnings
+  (`TERM_NOT_IN_SCHEME`, `NOTHING_COUNTED`, …), as the publish check names them.
+- **How:** the publish check's computation twice, as it is and with the change
+  (`SchemeComputeInput.whatIf`: the override counted as approved, or the scheme's content
+  replaced wherever the class uses it). Nothing is written, locked or audited, and a `whatIf` with
+  `lock` (publishing) throws; without `whatIf` the computation is unchanged. The two reads are READ
+  COMMITTED: a student or subject in only one (a change landing between them) is left out.
+
+### The lesson evaluation feed (FA4a, [detail plan](plans/fa4-feeds.md))
+
+A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
+([lesson-evaluation.md](lesson-evaluation.md)), never typed in columns.
+
+- **The points table** is in the part (`points`, e.g. good 3, average 2, weak 1): whole numbers 0
+  to 10, the highest above 0, exactly the feed's marks. A feed is one planned instance, `AVERAGE`,
+  with the absent rule `ZERO` or `EXCLUDED` (`FEED_COMPONENT`), and its term has an exam
+  (`FEED_NEEDS_EXAM`). Any other part refuses a table (`FEED_POINTS`). A teacher's override is
+  graded with the subject's scheme's current table, whatever its copy holds.
+- **What counts:** the student's evaluations of the subject (every kitab, and those without one),
+  each one instance out of the highest points; ABSENT by the absent rule; cleared rows never. The
+  term's window runs from the day after the latest earlier term's exam ended (the academic year's
+  first day for the first term) to this exam's last day; a mark dated after it counts for the next
+  term. The earlier exam's last day is the one stored at its publish (`termEndsOn` in the
+  snapshot), so a later date edit moves no window; exams published before FA4 use their live date.
+- **Earlier terms count as published:** the earlier exam's stored breakdown (its aggregate, as one
+  instance), like its exam total; a later edit of an old lesson mark changes no published card and
+  no later term's line. Lesson marks are not locked at publish: the snapshot keeps what it counted.
+  A mark saved after a publish but dated inside that published window counts in no term (an admin's
+  late entry); the stale flag does not cover lesson marks.
+- **`FEED_NOT_PUBLISHED`** (a blocker): a student has a line in the earlier term's published result
+  but not this feed part (that term was published without a scheme, or before the part was added).
+  Publish that term again first. A student with no line there (joined later) counts nothing, as for
+  the exam.
+- **Read through the service:** `LessonEvalService.marksFor` (read only); the assessment module
+  never reads lesson tables.
+- **`FEED_NOT_READY`** stays for the lesson evaluation module off, a part without a valid table (a
+  scheme saved before FA4), a feed in a term without an exam, and every `HIFZ` part (FA-9 waits for
+  the owner: the register has no test marks).
+- **Screens (FA4b):** the scheme editor shows a lesson evaluation part's points, one per mark in
+  the institute's own words, instead of full marks, instances and aggregation, and offers only
+  `ZERO` and `EXCLUDED`. A new part cannot be a Hifz feed (FA-9); an existing one says it blocks
+  publishing. A teacher's override shows the table as text. The section's assessment page names
+  each feed part as counted from the daily lesson evaluation, with no columns.
+- Tests: `assessment.test.ts` (the checks, days to instances, a published aggregate counted again
+  exactly) and `exams-assessment-feeds.e2e-spec.ts` (the windows, publish, a later edit changing
+  nothing, the module off, and with it on a Hifz part and a part saved without a table blocking).
+  The golden NCTB results are unchanged.
 
 ### How the marks were made (FA3c)
 

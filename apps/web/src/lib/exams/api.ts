@@ -81,6 +81,10 @@ export function useExamError() {
         NOT_MAKE_UP: t('notMakeUp'),
         LEFT_BEFORE: t('leftBefore'),
         TERM_TAKEN: t('termTaken'),
+        EXISTS: t('exists'),
+        NOT_PROPOSED: t('notProposed'),
+        OUT_OF_DATE: t('outOfDate'),
+        PARTS_CHANGED: t('partsChanged'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
       if (e.status === 404) return t('notFound');

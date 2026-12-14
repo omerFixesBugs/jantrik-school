@@ -126,9 +126,15 @@ export const envSchema = z
      * `console` logs codes (development only); `memory` keeps them in-process (API tests);
      * `outbox` pushes them to a Redis list that Playwright reads (e2e). Never in production.
      * `none`: no gateway yet, every SMS fails (and is recorded as failed); production until a real
-     * gateway is built.
+     * gateway is built. `demo-inbox`: the demo server only (JANTRIK_DEMO): nothing is sent; messages
+     * to the seed's phones are kept 15 minutes for its public inbox page (docs/deploy-demo.md).
      */
-    SMS_PROVIDER: z.enum(['console', 'memory', 'outbox', 'none']).default('console'),
+    SMS_PROVIDER: z.enum(['console', 'memory', 'outbox', 'none', 'demo-inbox']).default('console'),
+    /**
+     * The public demo server (docs/deploy-demo.md): the "Demo" pages and locks, the demo inbox.
+     * Needs a database whose name ends in `_demo` and SMS_PROVIDER `demo-inbox` or `none`.
+     */
+    JANTRIK_DEMO: z.stringbool().default(false),
     /**
      * Process the queues' jobs in this process (default). `false` for an API next to a separate
      * worker process (`worker-main.js`), which must keep it on.
@@ -264,6 +270,39 @@ export const envSchema = z
         message: 'JANTRIK_TEST_TODAY is for NODE_ENV=test only',
       });
     }
+    // The demo server holds only the seeded institutes, and nothing real leaves it.
+    if (env.SMS_PROVIDER === 'demo-inbox' && !env.JANTRIK_DEMO) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMS_PROVIDER'],
+        message: 'SMS_PROVIDER=demo-inbox is for the demo server only (JANTRIK_DEMO=true)',
+      });
+    }
+    if (env.JANTRIK_DEMO) {
+      if (env.SMS_PROVIDER !== 'demo-inbox' && env.SMS_PROVIDER !== 'none') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SMS_PROVIDER'],
+          message:
+            'the demo server (JANTRIK_DEMO) sends nothing: SMS_PROVIDER must be demo-inbox or none',
+        });
+      }
+      const urls = {
+        DATABASE_URL: env.DATABASE_URL,
+        DATABASE_PLATFORM_URL: env.DATABASE_PLATFORM_URL,
+        DATABASE_LOGIN_URL: env.DATABASE_LOGIN_URL,
+        DATABASE_INGEST_URL: env.DATABASE_INGEST_URL,
+      };
+      for (const [key, url] of Object.entries(urls)) {
+        if (url !== undefined && !isDemoDatabaseUrl(url)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `the demo server (JANTRIK_DEMO) runs only on a database whose name ends in _demo (${key})`,
+          });
+        }
+      }
+    }
     if (env.TURNSTILE_PROVIDER === 'fake' && env.NODE_ENV !== 'test') {
       ctx.addIssue({
         code: 'custom',
@@ -392,6 +431,16 @@ export const envSchema = z
   }));
 
 export type Env = z.infer<typeof envSchema>;
+
+/** A Postgres URL naming a database whose name ends in `_demo` (the demo server, JANTRIK_DEMO). */
+export function isDemoDatabaseUrl(url: string): boolean {
+  try {
+    const name = decodeURIComponent(new URL(url).pathname.replace(/^\//, ''));
+    return /^[a-z0-9_]+_demo$/.test(name);
+  } catch {
+    return false;
+  }
+}
 
 export function validateEnv(config: Record<string, unknown>): Env {
   const result = envSchema.safeParse(config);

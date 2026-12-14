@@ -27,7 +27,7 @@ import {
 } from '@jantrik/shared';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
-import { RequireModule, Roles } from '../common/decorators.js';
+import { DemoLocked, RequireModule, Roles } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
 import type { Env } from '../config/env.js';
@@ -544,6 +544,7 @@ export class StaffController {
   }
 
   @Put(':userId/roles')
+  @DemoLocked()
   setRoles(
     @Param('userId', ParseUUIDPipe) userId: string,
     @Body() dto: StaffRolesDto,
@@ -553,6 +554,7 @@ export class StaffController {
 
   @Post(':userId/deactivate')
   @HttpCode(200)
+  @DemoLocked()
   deactivate(@Param('userId', ParseUUIDPipe) userId: string): Promise<StaffMember> {
     return this.staff.setStatus(userId, 'DISABLED');
   }
