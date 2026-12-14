@@ -18,7 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 
-const TOKENS = ['{PREFIX}', '{YEAR}', '{YY}', '{NNNN}'] as const;
+const TOKENS = ['{PREFIX}', '{YEAR}', '{YY}', '{CLASS}', '{NNNN}'] as const;
 
 /** How new student codes (IDs) are made: prefix + pattern, e.g. SS-2026-0031. */
 export default function StudentCodePage() {

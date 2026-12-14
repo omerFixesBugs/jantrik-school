@@ -71,6 +71,8 @@ export class AssessmentSchemesService {
 
   async list(): Promise<AssessmentSchemesResponse> {
     const rows = await this.db.tx.assessmentScheme.findMany({
+      // A teacher's override copy (FA3b) is not the office's to list, edit or assign.
+      where: { override: null },
       select: SCHEME_SELECT,
       orderBy: [{ retiredAt: { sort: 'asc', nulls: 'first' } }, { nameBn: 'asc' }, { id: 'asc' }],
     });
@@ -79,7 +81,7 @@ export class AssessmentSchemesService {
 
   async one(id: string): Promise<AssessmentSchemeView> {
     const row = await this.db.tx.assessmentScheme.findFirst({
-      where: { id },
+      where: { id, override: null },
       select: SCHEME_SELECT,
     });
     if (!row) throw new NotFoundException('No such assessment scheme');
@@ -138,7 +140,7 @@ export class AssessmentSchemesService {
     // Locked first (FA2 review round 1): a new column of this scheme, or a save of its marks,
     // waits for the edit (and the reverse), so the parts in use are read as they stay.
     await this.lockScheme(id, 'NO KEY UPDATE');
-    const before = await this.db.tx.assessmentScheme.findFirst({ where: { id } });
+    const before = await this.db.tx.assessmentScheme.findFirst({ where: { id, override: null } });
     if (!before) throw new NotFoundException('No such assessment scheme');
     const data: Prisma.AssessmentSchemeUpdateManyMutationInput = {};
     const oldValues: Record<string, Prisma.InputJsonValue | null> = {};
@@ -194,14 +196,21 @@ export class AssessmentSchemesService {
   async remove(id: string): Promise<void> {
     const tx = this.db.tx;
     await this.lockScheme(id);
-    const before = await tx.assessmentScheme.findFirst({ where: { id } });
+    const before = await tx.assessmentScheme.findFirst({ where: { id, override: null } });
     if (!before) throw new NotFoundException('No such assessment scheme');
     if (
       (await tx.assessmentSchemeAssignment.findFirst({
         where: { schemeId: id },
         select: { id: true },
       })) ||
-      (await tx.assessment.findFirst({ where: { schemeId: id }, select: { id: true } }))
+      (await tx.assessment.findFirst({ where: { schemeId: id }, select: { id: true } })) ||
+      // A teacher's override copies it (FA3b).
+      (await tx.assessmentSchemeOverride.findFirst({
+        where: { baseSchemeId: id },
+        select: { id: true },
+      })) ||
+      // A published result graded by it (FA3): its content stays in the snapshot regardless.
+      (await tx.assessmentSchemeUse.findFirst({ where: { schemeId: id }, select: { id: true } }))
     ) {
       throw apiError(
         409,
@@ -232,7 +241,8 @@ export class AssessmentSchemesService {
    * FA2: an edit keeps every term and part its assessments use (same keys, still entered by
    * hand), so their marks always have a part to count in (409 KEYS_IN_USE otherwise).
    */
-  private async keepKeysInUse(
+  /** Also the recalculation preview's check (FA3b-2): it previews only what a save accepts. */
+  async keepKeysInUse(
     schemeId: string,
     content: AssessmentSchemeContent,
     before: AssessmentSchemeContent,
@@ -388,7 +398,7 @@ export class AssessmentSchemesService {
     }
     if (existing?.schemeId === input.schemeId) return this.assignments(input.academicYearId);
     const scheme = await tx.assessmentScheme.findFirst({
-      where: { id: input.schemeId },
+      where: { id: input.schemeId, override: null },
       select: { retiredAt: true },
     });
     if (!scheme) throw new NotFoundException('No such assessment scheme');

@@ -3,6 +3,7 @@
  * hundredths (`*H`); full and pass marks are whole numbers. The rules live in exams.ts.
  */
 import { z } from 'zod';
+import { ASSESSMENT_KEY_RE } from './assessment-api.js';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
@@ -441,6 +442,11 @@ export interface ExamClassSummary {
   isPublished: boolean;
   publishedVersion: number;
   publishedAt: string | null;
+  /**
+   * FA3: the assessment scheme term this exam is for the class (`half`, `annual`…): its subjects
+   * with a scheme are graded by it. Null: graded from the exam's parts alone, as before.
+   */
+  assessmentTermKey: string | null;
 }
 
 export interface ExamListItem {
@@ -721,6 +727,12 @@ export const publishResultsSchema = z.object({ baseVersion: z.number().int().min
 
 export const unpublishResultsSchema = z.object({ reason: reasonSchema });
 
+/** PUT /exams/:id/classes/:examClassId/assessment-term (FA3); null unbinds. */
+export const setAssessmentTermSchema = z.object({
+  termKey: z.string().regex(ASSESSMENT_KEY_RE).nullable(),
+});
+export type SetAssessmentTermInput = z.infer<typeof setAssessmentTermSchema>;
+
 export const tabulationQuerySchema = z.object({
   sectionId: z.uuid().optional(),
   locale: z.enum(['bn', 'en']).default('bn'),
@@ -741,6 +753,37 @@ export const saveRemarksSchema = z.object({
     .max(500),
 });
 export type SaveRemarksInput = z.input<typeof saveRemarksSchema>;
+
+/**
+ * FA3, when the exam is bound to a scheme's term. Blockers: a part of this term entered by hand
+ * with no column yet in a section (`count`: parts); make-up absences without their mark
+ * (`count`: absences); an earlier term's exam not published (`count`: subjects); a part fed by
+ * the lesson evaluation or the Hifz register (FA4, `count`: parts). Warnings: students with a
+ * part where nothing counted (it adds 0); cells not entered; a subject whose scheme lacks this
+ * term (graded from this exam, as before; `count`: students); a term without an exam part (this
+ * exam's marks then only pass or fail the subject).
+ */
+export interface PublishSchemeIssue<C extends string> {
+  code: C;
+  subject: CodedRef | null;
+  section: { id: string; name: string } | null;
+  termKey: string | null;
+  count: number;
+}
+export type PublishSchemeBlocker = PublishSchemeIssue<
+  | 'NO_ASSESSMENTS'
+  | 'MAKE_UP_PENDING'
+  | 'TERM_NOT_PUBLISHED'
+  | 'FEED_NOT_READY'
+  // FA4: an earlier term published without its lesson evaluation part.
+  | 'FEED_NOT_PUBLISHED'
+  // FA3b: a section's override waiting for approval, or no longer fitting the subject's scheme.
+  | 'OVERRIDE_PROPOSED'
+  | 'OVERRIDE_OUT_OF_DATE'
+>;
+export type PublishSchemeWarning = PublishSchemeIssue<
+  'NOTHING_COUNTED' | 'NOT_ENTERED' | 'TERM_NOT_IN_SCHEME' | 'EXAM_NOT_COUNTED'
+>;
 
 export interface PublishCheck {
   examClassId: string;
@@ -765,12 +808,16 @@ export interface PublishCheck {
      * exam's setup first (422 SUBJECT_WITHOUT_MARKS on publish; review of #66).
      */
     subjectsWithoutMarks: { examSubjectId: string; subject: CodedRef }[];
+    /** FA3: what the class's assessment schemes still need (each with its count). */
+    scheme: PublishSchemeBlocker[];
   };
   warnings: {
     /** Enrolments that differ from the roster (sync the roster first if they matter). */
     rosterChanges: number;
     /** Students in a group with elective subjects but no choice recorded. */
     missingChoices: number;
+    /** FA3: what the schemes would count as 0 or leave out (shown, never blocking). */
+    scheme: PublishSchemeWarning[];
   };
   students: number;
 }
@@ -816,6 +863,8 @@ export interface Tabulation {
   source: 'PREVIEW' | 'PUBLISHED';
   publishedVersion: number;
   stale: boolean;
+  /** FA3c: published with subjects graded by a scheme; their breakdown CSV exists. */
+  schemeBreakdown: boolean;
   gpaDecimals: number;
   /** The bands the letters come from (their names for DIVISION); empty in MARKS mode. */
   bands: GradeBandView[];
@@ -846,6 +895,38 @@ export interface ReportCardSubject {
   passed: boolean;
   /** The class's highest marks in this subject. */
   highestH: number | null;
+  /**
+   * FA3c: how the final mark was made by an assessment scheme. Null: graded from the exam's parts,
+   * or an issued marksheet (they keep today's content); absent from marksheets issued before.
+   */
+  scheme?: ReportCardScheme | null;
+}
+
+/** One part of a term on a report card: its aggregate, and its line out of its share. */
+export interface ReportCardSchemePart {
+  key: string;
+  nameBn: string;
+  nameEn: string;
+  /** Marks, made-up marks and absences counted 0; the aggregate (hundredths) is out of `outOf` (whole marks). */
+  counted: number;
+  aggregateH: number | null;
+  outOf: number;
+  /** Its line in the subject's marks, out of its share (hundredths). */
+  contributionH: number;
+  shareH: number;
+}
+
+export interface ReportCardScheme {
+  nameBn: string;
+  nameEn: string;
+  terms: {
+    key: string;
+    nameBn: string;
+    nameEn: string;
+    contributionH: number;
+    shareH: number;
+    parts: ReportCardSchemePart[];
+  }[];
 }
 
 export interface ReportCard {

@@ -70,8 +70,21 @@ export function useExamError() {
         REFERENCE_CONFLICT: t('inUse'),
         IN_USE: t('inUse'),
         STALE: t('stale'),
+        // The comment bank's order sent from an old list (another admin changed it).
+        ORDER_MISMATCH: t('stale'),
         RETIRED: t('retired'),
         NO_CHANGE: t('noChange'),
+        NO_SCHEME: t('noScheme'),
+        NOT_ENTERED: t('notEntered'),
+        UNKNOWN_PART: t('unknownPart'),
+        HAS_MARKS: t('hasMarks'),
+        NOT_MAKE_UP: t('notMakeUp'),
+        LEFT_BEFORE: t('leftBefore'),
+        TERM_TAKEN: t('termTaken'),
+        EXISTS: t('exists'),
+        NOT_PROPOSED: t('notProposed'),
+        OUT_OF_DATE: t('outOfDate'),
+        PARTS_CHANGED: t('partsChanged'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
       if (e.status === 404) return t('notFound');
@@ -89,6 +102,10 @@ export function useExamMutation<I, O = unknown>(
     success?: string | ((out: O) => string);
     onSuccess?: (out: O, input: I) => void;
     onError?: (e: unknown) => void;
+    /** A screen's own texts for some error codes (before the exam-wide ones). */
+    errors?: Record<string, string>;
+    /** Refetch the exam queries after a refusal too (a list another person changed meanwhile). */
+    refreshOnError?: boolean;
   } = {},
 ) {
   const invalidate = useInvalidateExams();
@@ -102,7 +119,9 @@ export function useExamMutation<I, O = unknown>(
       opts.onSuccess?.(out, input);
     },
     onError: (e) => {
-      toast.error(message(e));
+      const own = e instanceof ApiError && e.code ? opts.errors?.[e.code] : undefined;
+      toast.error(own ?? message(e));
+      if (opts.refreshOnError) invalidate();
       opts.onError?.(e);
     },
   });

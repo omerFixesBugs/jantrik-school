@@ -6,7 +6,8 @@
       "label": "Exam sections",
       "exams": "Exams",
       "setup": "Setup",
-      "boards": "Board registration"
+      "boards": "Board registration",
+      "assessments": "Class tests"
     },
     "sheetStatus": {
       "DRAFT": "Draft",
@@ -72,8 +73,19 @@
       "notFound": "Not found. It may have been deleted.",
       "forbidden": "You do not have permission to see or do this.",
       "checkForm": "Check the fields marked in red.",
+      "noScheme": "This subject has no assessment scheme this year.",
+      "notEntered": "This part’s marks are not typed in (they come from the exam).",
+      "unknownPart": "This part is no longer in the assessment scheme. Open the page again.",
+      "hasMarks": "Marks are entered, so it can’t be deleted.",
+      "notMakeUp": "A make-up mark is only for an absent student, under a make-up rule.",
+      "leftBefore": "This student left before the assessment’s date; no new mark can be entered for them.",
+      "termTaken": "Another exam of this class this year is already this term.",
       "stale": "Someone else changed this in the meantime. Check the latest and try again.",
-      "retired": "This scheme is retired, so no new class can use it."
+      "retired": "This scheme is retired, so no new class can use it.",
+      "exists": "This section already has its own numbers for this subject.",
+      "notProposed": "Only numbers waiting for approval can be approved or rejected.",
+      "outOfDate": "The subject's scheme changed meanwhile; the teacher sends the numbers again.",
+      "partsChanged": "The scheme changed meanwhile: it was reloaded, open it again."
     }
   },
   "list": {

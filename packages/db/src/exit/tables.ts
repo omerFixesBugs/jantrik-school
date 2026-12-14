@@ -152,6 +152,13 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     },
   },
   assessment_marks: institute,
+  // Which scheme a published result used (FA3): term keys are the scheme's own short keys.
+  assessment_scheme_uses: {
+    class: 'INSTITUTE',
+    reviewed: { term_keys: 'the terms of its scheme a published result counted (annual…)' },
+  },
+  // A teacher's copy of a scheme for one section, waiting for or given approval (FA3b).
+  assessment_scheme_overrides: institute,
   holidays: institute,
   tenant_labels: {
     class: 'INSTITUTE',
@@ -180,6 +187,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── People ──
   students: institute,
+  // A student's code given up when it was changed (SID-2); never given again.
+  retired_student_codes: institute,
   guardians: institute,
   student_guardians: institute,
   enrolments: institute,
@@ -205,8 +214,15 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
 
   // ── Exams and results ──
   exam_rooms: institute,
+  // Workload item 10a: the report card comment bank.
+  exam_remark_snippets: institute,
   exams: institute,
-  exam_classes: institute,
+  exam_classes: {
+    class: 'INSTITUTE',
+    reviewed: {
+      assessment_term_key: 'the term of its assessment scheme the exam closes (annual…)',
+    },
+  },
   exam_subjects: institute,
   exam_subject_components: {
     class: 'INSTITUTE',
@@ -216,6 +232,7 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   },
   exam_subject_pass_groups: institute,
   exam_candidates: institute,
+  exam_invigilations: institute,
   exam_mark_sheets: institute,
   exam_marks: institute,
   exam_results: institute,
@@ -423,6 +440,7 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   routine_versions: institute,
   routine_periods: institute,
   routine_entries: institute,
+  routine_substitutions: institute,
   // Donation funds, donors and the money in and out: the institute's own accounts.
   donation_funds: institute,
   donors: institute,
