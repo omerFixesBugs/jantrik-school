@@ -39,6 +39,7 @@ import {
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { HifzModule } from '../hifz/hifz.module.js';
 import { LessonEvalModule } from '../lesson-eval/lesson-eval.module.js';
 import { AssessmentEntryService } from './assessment-entry.service.js';
 import { AssessmentOverridesService } from './assessment-overrides.service.js';
@@ -207,7 +208,7 @@ export class AssessmentEntryController {
 
 @Module({
   // The lesson evaluation feed (FA4) is read through its service.
-  imports: [LessonEvalModule],
+  imports: [LessonEvalModule, HifzModule],
   controllers: [
     AssessmentSchemesController,
     AssessmentEntryController,

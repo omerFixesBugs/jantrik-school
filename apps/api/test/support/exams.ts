@@ -60,7 +60,7 @@ export interface ExamsSchool {
 /** An NCTB school with the EXAMS (and ATTENDANCE) modules, staff of every role and two guardians. */
 export async function examsSchool(
   h: Harness,
-  opts: { modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'LESSON_EVAL')[] } = {},
+  opts: { modules?: ('ATTENDANCE' | 'FEES' | 'EXAMS' | 'LESSON_EVAL' | 'HIFZ')[] } = {},
 ): Promise<ExamsSchool> {
   const tenantId = (await createTenant(h, { modules: opts.modules ?? ['ATTENDANCE', 'EXAMS'] })).id;
   const ids = await withTenant(h.prisma, tenantId, async (tx) => {

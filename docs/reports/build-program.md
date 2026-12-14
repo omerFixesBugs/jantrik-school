@@ -514,6 +514,9 @@ for the owner), then the workload items.
   writers inside the check window with the register's versions, retries and conflict prompt; the
   day shows "করেছে ২৩/২৫", the guardian sees the mark and the month's not-done line
   ([diary.md](../diary.md) → Checking homework).
+- **FA4-H, the Hifz feed (owner's default, to verify with a Qawmi teacher):** a `HIFZ` part counts
+  the term's sabaq, sabqi and amukhta by quality (good 3, fair 2, weak 1, repeat 0; voided never),
+  read through `HifzService`, while the Hifz module is on ([exams.md](../exams.md)).
 - **Diary item 11, DI-3a, the evening SMS setting:** off by default; OWNER/ADMIN switch it on and
   pick a time outside quiet hours on `/diary/overview`, after a cost preview (phones × working days × 1 or
   2 segments at the platform's rate) that says whether it fits the daily cap less a 10 % reserve;

@@ -56,7 +56,8 @@ export const isFeed = (source: AssessmentSource): source is FeedSource =>
 /**
  * A feed's points table, as the scheme editor starts it (docs/plans/fa4-feeds.md): the feed's
  * marks (ABSENT aside: the part's absent rule) to whole points, 0 to {@link FEED_POINTS_MAX}, the
- * highest above 0. Its keys are the feed's marks. The Hifz table waits for FA-9 (FA4-H).
+ * highest above 0. Its keys are the feed's marks. The Hifz table is FA4-H's default (14 Dec 2026),
+ * to verify with a Qawmi teacher.
  */
 export const DEFAULT_FEED_POINTS = {
   LESSON_EVAL: { GOOD: 3, AVERAGE: 2, WEAK: 1 },

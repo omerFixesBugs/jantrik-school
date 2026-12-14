@@ -3,6 +3,7 @@
 import {
   aggregateComponent,
   assessmentSource,
+  isFeed,
   formatCount,
   formatDate,
   formatIdentifier,
@@ -137,17 +138,18 @@ export function AssessmentGrid({ sectionId, subjectId }: { sectionId: string; su
           <AlertDescription>{t('noScheme')}</AlertDescription>
         </Alert>
       )}
-      {/* A feed (FA4) has no columns: its marks come from the daily lesson evaluation. */}
+      {/* A feed (FA4) has no columns: its marks come from the daily lesson evaluation or (FA4-H)
+          the Hifz register. */}
       {terms.flatMap((term) =>
         term.components
-          .filter((part) => assessmentSource(part.kind) === 'LESSON_EVAL')
+          .filter((part) => isFeed(assessmentSource(part.kind)))
           .map((part) => (
             <p
               key={`${term.key}:${part.key}`}
               className="text-muted-foreground text-sm"
               data-testid="assessment-feed-part"
             >
-              {t('feedPart', {
+              {t(assessmentSource(part.kind) === 'HIFZ' ? 'hifzPart' : 'feedPart', {
                 part: terms.length > 1 ? `${name(term)} · ${name(part)}` : name(part),
               })}
             </p>
