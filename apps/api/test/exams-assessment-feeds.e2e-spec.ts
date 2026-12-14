@@ -373,6 +373,9 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
    *   so 10 + 56 = 66; a voided 01-07 sabaq good and a 02-11 sabaq good (after the exam) left out.
    * - six[1]: 01-10 sabaq good heard in B (another halaqa): 20 + 56 = 76.
    * - six[2] and sixB[0]: none, 56 (NOTHING_COUNTED).
+   * The annual (60; window 02-11 to 06-10, so 02-10 is not counted twice): six[0] has 02-11 good,
+   * so (4 + 22.4) + (12 + 33.6) = 72 with the half-yearly's part read as published (a later change
+   * of 01-06 to good would make it 74); six[1] (8 + 22.4) + (0 + 33.6) = 64; the others 56.
    */
   it('FA4-H: a Hifz part counts the window’s lessons by quality, voided ones never', async () => {
     const hz = await examsSchool(h, { modules: ['ATTENDANCE', 'EXAMS', 'HIFZ'] });
@@ -443,5 +446,16 @@ describe('exams: the lesson evaluation feed of an assessment scheme (FA4)', () =
       }),
     );
     expect((await bangla(exam, hz))[six[0]!.id]).toBe(6600);
+
+    // The annual: its own window, the half-yearly's Hifz figure as published.
+    const annualHz = await newExam(hz, 'ANNUAL', day('06-10'), 'annual');
+    await fill(annualHz, hz);
+    expect((await check(annualHz, hz)).blockers.scheme).toEqual([]);
+    expect(await bangla(annualHz, hz)).toEqual({
+      [six[0]!.id]: 7200,
+      [six[1]!.id]: 6400,
+      [six[2]!.id]: 5600,
+      [sixB[0]!.id]: 5600,
+    });
   });
 });

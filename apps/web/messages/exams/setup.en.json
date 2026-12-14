@@ -138,7 +138,7 @@
       "examHint": "The exam's subject total counts once; an absence counts 0, as today.",
       "feedPoints": "Points for each mark",
       "feedHint": "Counted from the daily lesson evaluation: each evaluation is worth its mark's points, averaged over the term up to its exam's last day. The term needs an exam.",
-      "hifzHint": "Counted from the Hifz register: each sabaq, sabqi and amukhta of the term is worth its quality's points (voided lessons never count), averaged up to its exam's last day. The term needs an exam. These default points are to be verified with a Qawmi teacher.",
+      "hifzHint": "Counted from the Hifz register: each sabaq, sabqi and amukhta of the term is worth its quality's points (voided lessons never count), averaged up to its exam's last day. The term needs an exam. These default points are to be verified with a Qawmi teacher. Put it only in the Hifz subject's own scheme: every Hifz part counts all of a student's lessons.",
       "feedMark": {
         "GOOD": "Good",
         "FAIR": "Fair",

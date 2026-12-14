@@ -458,7 +458,8 @@ export class AssessmentResultsService {
         : [];
     const lessonOn = lessonSubjects.length > 0 && modules.includes('LESSON_EVAL');
     const hifzOn = anyHifz && modules.includes('HIFZ');
-    const feedOn = (source: FeedSource) => (source === 'HIFZ' ? hifzOn : lessonOn);
+    const feedSwitch: Record<FeedSource, boolean> = { LESSON_EVAL: lessonOn, HIFZ: hifzOn };
+    const feedOn = (source: FeedSource) => feedSwitch[source];
     let yearStart: IsoDate | undefined;
     const yearStartsOn = async () =>
       (yearStart ??= dateFromDb(

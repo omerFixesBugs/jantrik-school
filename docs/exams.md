@@ -519,7 +519,9 @@ A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
   (sabaq, sabqi and amukhta, in any halaqa; each lesson one instance), by the scheme's table
   (default GOOD 3, FAIR 2, WEAK 1, REPEAT 0), averaged and scaled like the lesson feed. Voided
   lessons never count; mistakes, আটকা and lokma do not count. The window, the exam it needs,
-  earlier terms as published and the rules of §1 are the lesson feed's.
+  earlier terms as published and the rules of §1 are the lesson feed's. A Hifz lesson has no
+  subject, so a Hifz part belongs only in the scheme of the Hifz subject itself: in a class
+  default scheme it would add the Hifz average to every subject (the editor's hint says so).
 - **`FEED_NOT_READY`** stays for the feed's module off (lesson evaluation, or Hifz), a part without
   a valid table (a scheme saved before FA4) and a feed in a term without an exam.
 - **Screens (FA4b):** the scheme editor shows a lesson evaluation part's points, one per mark in
@@ -530,7 +532,9 @@ A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
   evaluation or the Hifz register, with no columns.
 - Tests: `assessment.test.ts` (the checks, days to instances, a published aggregate counted again
   exactly) and `exams-assessment-feeds.e2e-spec.ts` (the windows, publish, a later edit changing
-  nothing, the module off, and with it on a Hifz part and a part saved without a table blocking).
+  nothing, the modules off, a Hifz part with the Hifz module off and a part saved without a table
+  blocking, and FA4-H: a Hifz part's lessons by quality, voided ones never, both terms' windows and
+  the half-yearly's figure read back as published).
   The golden NCTB results are unchanged.
 
 ### How the marks were made (FA3c)
