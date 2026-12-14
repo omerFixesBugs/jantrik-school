@@ -775,6 +775,8 @@ export type PublishSchemeBlocker = PublishSchemeIssue<
   | 'MAKE_UP_PENDING'
   | 'TERM_NOT_PUBLISHED'
   | 'FEED_NOT_READY'
+  // FA4: an earlier term published without its lesson evaluation part.
+  | 'FEED_NOT_PUBLISHED'
   // FA3b: a section's override waiting for approval, or no longer fitting the subject's scheme.
   | 'OVERRIDE_PROPOSED'
   | 'OVERRIDE_OUT_OF_DATE'

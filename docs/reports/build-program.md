@@ -466,6 +466,12 @@ for the owner), then the workload items.
 - **The db package build's memory (Tier C, type-only):** `$transaction` callbacks cast their
   client once (`asTransactionClient`) instead of tsc comparing it with `TransactionClient` model
   by model: 4.4 million types, over CI's 4 GB heap, down to 61 thousand (1 GB, 6 s).
+- **Flexible assessment FA3b-1 screens:** the teacher's "This section's scheme" card on the class
+  tests page (change the numbers, withdraw) and the office's list in setup → assessment (approve,
+  reject with a reason, withdraw), with what differs from the scheme ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-2, the recalculation preview (API):** an exam class's results as
+  they are and as if an override were approved or a scheme had new numbers, the students whose
+  mark, grade or pass changes; nothing written ([exams.md](../exams.md)).
 - **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
   and class, imported codes kept and moving the counter, a changed code retired for good with a
   reason ([admission.md](../admission.md)).
@@ -480,3 +486,13 @@ for the owner), then the workload items.
   generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
   hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
   "Exam duty" card ([exams.md](../exams.md)).
+- **FA4 plan, the madrasa feeds:** the lesson evaluation feed (a points table in the scheme, each
+  day one instance, the term's window ending with its exam, earlier terms as published); Hifz waits
+  for a decision, since the register has no test marks ([fa4-feeds.md](../plans/fa4-feeds.md)).
+- **FA4a, the lesson evaluation feed:** a `LESSON_EVAL` part counts the term's lesson marks by the
+  scheme's points table (each evaluation one instance, averaged; the window ends on the exam's last
+  day), earlier terms as published, read through `LessonEvalService`; Hifz still blocks (FA-9)
+  ([exams.md](../exams.md)).
+- **FA4b, the feed screens:** the scheme editor's points table (the institute's mark words), the
+  absent rules a feed allows, no new Hifz part, and a feed line on the section's assessment page
+  ([exams.md](../exams.md)).
