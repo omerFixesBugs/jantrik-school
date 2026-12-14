@@ -152,7 +152,7 @@ export class DevicesService {
       gate: patch.gate === undefined ? before.gate : patch.gate,
       direction: patch.direction ?? before.direction,
       isActive: patch.isActive ?? before.isActive,
-      serialNo: patch.serialNo ?? before.serialNo,
+      serialNo: patch.serialNo === undefined ? before.serialNo : patch.serialNo,
     };
     if (next.serialNo !== before.serialNo && before.lastSeenAt !== null) {
       throw apiError(
@@ -175,12 +175,24 @@ export class DevicesService {
       if (isSerialTaken(error)) throw serialTaken();
       throw error;
     }
+    // Now a file-import device: nothing will ever take its waiting commands (they would hold
+    // everyone's sync state at "waiting").
+    let cancelledCommands = 0;
+    if (before.serialNo !== null && next.serialNo === null) {
+      ({ count: cancelledCommands } = await this.db.tx.deviceCommand.updateMany({
+        where: { deviceId: id, status: { in: ['PENDING', 'SENT'] } },
+        data: { status: 'CANCELLED' },
+      }));
+    }
     await this.audit.record({
       entity: 'attendance_device',
       entityId: id,
       action: 'UPDATE',
       oldValues: Object.fromEntries(changed.map((k) => [k, before[k]])),
-      newValues: Object.fromEntries(changed.map((k) => [k, next[k]])),
+      newValues: {
+        ...Object.fromEntries(changed.map((k) => [k, next[k]])),
+        ...(cancelledCommands > 0 ? { cancelledCommands } : {}),
+      },
     });
     return this.view(row);
   }
@@ -193,6 +205,9 @@ export class DevicesService {
     const tx = this.db.tx;
     const device = await this.lockDevice(id);
     if (!device.isActive) throw apiError(409, 'DEVICE_INACTIVE', 'This device is switched off');
+    if (device.serialNo === null) {
+      throw apiError(409, 'NO_ADMS', 'A file-import device gets no commands');
+    }
     await this.listInstitute();
     const { queued, skipped } = await queueUpserts(tx, {
       tenantId: device.tenantId,
