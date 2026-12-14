@@ -17,6 +17,14 @@ export const Roles = (...roles: Role[]) => SetMetadata(ROLES, roles);
 /** Route belongs to a product module that must be enabled for the tenant. */
 export const RequireModule = (moduleKey: ModuleKey) => SetMetadata(REQUIRED_MODULE, moduleKey);
 
+export const DEMO_LOCKED_ROUTE = 'jantrik:demoLocked';
+/**
+ * On the demo server (JANTRIK_DEMO) the route answers 403 DEMO_LOCKED: a change that would spoil
+ * the shared demo institutes for the next visitor (a password, a role, the payment gateway).
+ * Elsewhere it changes nothing. Checked by DemoLockGuard (docs/deploy-demo.md).
+ */
+export const DemoLocked = () => SetMetadata(DEMO_LOCKED_ROUTE, true);
+
 /** Skip the global per-user / per-IP request limit (e.g. health checks). */
 export const NoRateLimit = () => SetMetadata(NO_RATE_LIMIT, true);
 

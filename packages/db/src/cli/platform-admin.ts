@@ -1,6 +1,6 @@
 import os from 'node:os';
 import { hash } from '@node-rs/argon2';
-import type { PrismaClient } from '../client.js';
+import { asTransactionClient, type PrismaClient } from '../client.js';
 
 // `pnpm platform:admin <command>`: create or manage platform admins (Jantrik's own staff) from
 // the server shell. Works in production (unlike the seed). Connects as the owner role
@@ -167,7 +167,8 @@ ${USAGE}`);
       throw new CliError('A platform admin with this email already exists');
     }
     const passwordHash = await newPasswordHash(io);
-    await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (raw) => {
+      const tx = asTransactionClient(raw);
       const admin = await tx.platformAdmin.create({
         data: { name, phone, email, passwordHash, totpEnrolBy: enrolBy() },
       });
@@ -193,7 +194,8 @@ ${USAGE}`);
 
   if (command === 'password') {
     const passwordHash = await newPasswordHash(io);
-    await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (raw) => {
+      const tx = asTransactionClient(raw);
       await tx.platformAdmin.update({ where: { id: admin.id }, data: { passwordHash } });
       const { count } = await endSessions(tx, 'LOGOUT');
       await audit(tx, io, 'ADMIN_PASSWORD', admin.id, { phone, sessionsEnded: count });
@@ -207,7 +209,8 @@ ${USAGE}`);
 
   if (command === 'disable' || command === 'enable') {
     const isActive = command === 'enable';
-    await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (raw) => {
+      const tx = asTransactionClient(raw);
       await tx.platformAdmin.update({ where: { id: admin.id }, data: { isActive } });
       const { count } = isActive ? { count: 0 } : await endSessions(tx, 'DISABLED');
       await audit(tx, io, isActive ? 'ADMIN_ENABLE' : 'ADMIN_DISABLE', admin.id, {
@@ -221,7 +224,8 @@ ${USAGE}`);
   }
 
   if (command === 'reset-2fa') {
-    await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (raw) => {
+      const tx = asTransactionClient(raw);
       await tx.platformAdmin.update({
         where: { id: admin.id },
         data: { totpSecret: null, totpEnabledAt: null, totpLastStep: null, totpEnrolBy: enrolBy() },

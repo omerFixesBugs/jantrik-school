@@ -338,7 +338,9 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
   belong to `jantrik_platform`, need a live platform session instead, and may take an institute
   id. The `ingest_*` functions (step 11) have no context either: they take a device's serial
   number, never a tenant or device id, and scope every query by the device it names.
-  `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
+  `import_store_punches` (device log import) takes a device id, but only inside the signed
+  context: it finds the device by that id within `app_current_tenant_id()` (the uuid-argument
+  exception list names it). `test/schema-safety.test.ts` fails on any other definer function that takes a tenant/uuid
   argument or isn't scoped by context.
 - **Every definer function** pins exactly `search_path = pg_catalog, public, pg_temp`, and PUBLIC
   may not run it (`schema-safety.test.ts` checks every one).
@@ -348,7 +350,9 @@ references such as `sections.shift_id`. A row can only point at rows of its own 
 - **Ingest functions** (owned by `jantrik_ingest`): EXECUTE for `jantrik_ingest_app` only, the
   same way. Their helpers (`ingest_uuid7`, `ingest_find_device`, `ingest_find_device_at`) are owned
   by `jantrik_ingest` too, pinned, and nobody else may run them. `schema-safety.test.ts` checks by
-  name and by owner.
+  name and by owner. The one exception is `import_store_punches` (owned by `jantrik_ingest`,
+  EXECUTE for `jantrik_app` only, not `jantrik_ingest_app`): the device log import's write path,
+  scoped by the signed context (`APP_INGEST_ENTRY_POINTS` in the test).
 - **No login role may CREATE in `public`** (`schema-safety.test.ts`). The definer bodies use
   unqualified `pg_catalog` operators (enum `=`, `text[] || text`, …), and a more specific operator
   created in `public` would win over them.
@@ -586,7 +590,9 @@ student_id, id)`, so a para names only its own student's sabaq. Grants SELECT, I
 Rules: [devices.md](devices.md). ZKTeco attendance devices. Five tenant tables (forced RLS,
 composite keys, every foreign key `ON UPDATE RESTRICT`), migration `20261029000000_devices`:
 
-- **`attendance_devices`:** serial number (`^[A-Z0-9]{6,32}$`), name, gate, direction
+- **`attendance_devices`:** serial number (`^[A-Z0-9]{6,32}$`; NULL for a device without ADMS,
+  whose log file is imported instead: the receiver, which finds devices by serial number, can
+  never reach it; migration `20261212000000_device_log_imports`), name, gate, direction
   (`IN` | `OUT` | `BOTH`), `is_active`, and columns only the receiver writes (last seen, last IP,
   firmware, ATTLOG stamp, clock offset and samples, the last flood). A serial number is active in
   one institute at most: a partial unique index on `serial_no WHERE is_active` across all
@@ -687,8 +693,29 @@ composite keys, every foreign key `ON UPDATE RESTRICT`), migration `202610290000
   Returns how many changed, so another device's `seq` changes nothing.
 - `sms_purpose` gained `ATTENDANCE_ENTRY` and `ATTENDANCE_EXIT` in their own migration
   (`20261029010100_attendance_sms_purposes`).
-- Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`; the table list and
-  the ingest checks in `schema-safety.test.ts`.
+- **Device log import** (12 Dec 2026, [devices.md](devices.md) → Importing a log file; migrations
+  `20261212000000_device_log_imports` and `20261212000100_device_log_import_function`):
+  - **`device_log_imports`** (tenant table, forced RLS): one row per stored file: device
+    (composite), who (`created_by_id`), when, file name (1–200 characters, no control
+    characters) and SHA-256, the rows, stored, already there (`duplicates`) and skipped
+    (`rows_total = stored + duplicates + skipped`), and the first and last day stored (both NULL
+    when nothing was). `jantrik_app` may only SELECT it; `jantrik_ingest` may only INSERT.
+  - **`device_punches.import_id`** (composite → `device_log_imports`): the batch that stored the
+    punch; NULL for a received one. Not in the app's column UPDATE grant, so it never changes.
+  - **`import_store_punches(device_id, file_name, file_sha256, now, rows, rows_total, skipped)`**
+    → `import_id, stored, duplicates`: `SECURITY DEFINER`, owned by `jantrik_ingest`, pinned,
+    EXECUTE for `jantrik_app` only. The institute and the user only from the signed context
+    (`IMPORT_NO_CONTEXT` without both); the device an active one of that institute, locked
+    (`IMPORT_DEVICE_NOT_FOUND`); "now" not more than a minute ahead of `now()` (`IMPORT_BAD_NOW`);
+    at most 30 000 rows, each checked again (ID format, the window of the last 30 days with today
+    and now + 5 minutes, direction, only `OUTSIDE_HOURS`, no repeat; `IMPORT_BAD_ROW`) and the
+    counts adding up (`IMPORT_BAD_COUNTS`). It writes the batch row and the punches with
+    `ON CONFLICT DO NOTHING` on the dedupe key, counting under the device's lock (which the
+    receiver takes too); `IMPORT_CHANGED` (40001, undoing all) is only a defensive guard for a
+    count that does not add up.
+    So `jantrik_app` still has no INSERT on `device_punches`.
+- Tests: `packages/db/test/devices-rls.test.ts`, `ingest-functions.test.ts`,
+  `device-log-import.test.ts`; the table list and the ingest checks in `schema-safety.test.ts`.
 
 ### Staff attendance (step 11)
 
@@ -2132,6 +2159,32 @@ version, last_submission_id, updated_at)`; **no DELETE** (withdrawn, never delet
   one live entry per key with and without a subject, the composite keys across institutes and
   classes, the CHECKs, the triggers); `platform-institutes.test.ts` and `platform-billing.test.ts`
   (the switch, no invoice line); `schema-safety.test.ts` lists the table.
+- **Diary photos** (diary item 11, DI-1, [plans/diary-item-11.md](plans/diary-item-11.md)):
+  `20261213190000_stored_file_kind_diary_image` adds `DIARY_IMAGE` to `stored_file_kind` alone
+  (`ADD VALUE IF NOT EXISTS`); `20261213190100_diary_entry_images` adds **`diary_entry_images`**:
+  `entry_id` → `diary_entries (tenant_id, id)`, the kind-bound file (`file_id`, `file_kind`
+  always `DIARY_IMAGE` → `stored_files (tenant_id, id, kind)`), `position` 1–3 (unique per entry),
+  `added_by_id` → users, `created_at`; `UNIQUE (tenant_id, file_id, file_kind)` (a file used once).
+  CHECKs `diary_entry_images_file_kind`, `diary_entry_images_position`. Forced RLS, the wrapped
+  `tenant_isolation` policy; grants `SELECT, INSERT, DELETE` (no UPDATE: a photo is replaced by a
+  new row). The `stored_files_mime` and `stored_files_size` CHECKs gain `DIARY_IMAGE` (a JPEG of at
+  most 256 000 bytes), every other kind's rule word for word, added `NOT VALID` and validated. Exit:
+  INSTITUTE. Tests: `diary-images-rls.test.ts`, `files-rls.test.ts` (the caps),
+  `schema-safety.test.ts` lists the table.
+- **Homework checks** (diary item 11, DI-2, [plans/diary-item-11.md](plans/diary-item-11.md)):
+  `20261213200000_diary_checks` adds the enum `diary_check_status` (DONE, PARTLY, NOT_DONE,
+  EXCUSED), a unique index `(tenant_id, id, kind)` on `diary_entries` (an index only, no grant),
+  **`diary_check_sheets`** (one per homework: `entry_id` + `entry_kind` →
+  `diary_entries (tenant_id, id, kind)`, `entry_kind` CHECK `HOMEWORK`; `version` ≥ 1,
+  `last_submission_id`, `checked_by_id` → users, `checked_at`; unique per entry) and
+  **`diary_checks`** (`sheet_id` → the sheet, `student_id` → `students (tenant_id, id)`, `status`,
+  `note` CHECK: none, or 1–200 characters, trimmed, without the hidden characters; unique per sheet
+  and student). Forced RLS and the wrapped `tenant_isolation` policy on both. Grants: sheets
+  `SELECT, INSERT` + `UPDATE (version, last_submission_id, checked_by_id, checked_at, updated_at)`
+  (never deleted); checks `SELECT, INSERT, DELETE` (a student who left the roster) +
+  `UPDATE (status, note, updated_at)`. Exit: INSTITUTE; the audit entity `diary_check` is
+  NOT_YET_LISTED in the retention list. Tests: `diary-checks-rls.test.ts`,
+  `schema-safety.test.ts` lists both tables.
 
 ### The invigilation roster (workload item 9, docs/exams.md → Invigilation)
 

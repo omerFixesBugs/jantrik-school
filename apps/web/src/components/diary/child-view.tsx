@@ -3,8 +3,10 @@
 import {
   DIARY_GUARDIAN_DAYS,
   addDays,
+  formatCount,
   formatDate,
   isIsoDate,
+  type ChildDiary,
   type ChildDiaryEntry,
   type IsoDate,
 } from '@jantrik/shared';
@@ -17,6 +19,8 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
+import { MarkChip } from './check-marks';
+import { childPhotoPath, DiaryPhotos } from './photos';
 import { useChildDiary, useGuardianDiaryOn } from './queries';
 import {
   DiaryLoadError,
@@ -26,6 +30,7 @@ import {
   useByline,
   useDueText,
   useKindWord,
+  useSubjectText,
 } from './text';
 
 /**
@@ -82,6 +87,7 @@ export function ChildDiaryView({ childId }: { childId: string }) {
               </p>
             )}
           </header>
+          {q.data.notDone.length > 0 && <NotDone lines={q.data.notDone} locale={locale} />}
           {q.data.dueSoon.length > 0 && (
             <section
               className="border-primary/30 bg-primary-soft flex flex-col gap-2 rounded-xl border px-4 py-3"
@@ -93,7 +99,7 @@ export function ChildDiaryView({ childId }: { childId: string }) {
               </h3>
               <ul className="flex flex-col divide-y">
                 {q.data.dueSoon.map((e) => (
-                  <Entry key={e.id} entry={e} locale={locale} compact />
+                  <Entry key={e.id} entry={e} locale={locale} childId={childId} compact />
                 ))}
               </ul>
             </section>
@@ -148,7 +154,7 @@ export function ChildDiaryView({ childId }: { childId: string }) {
                 </h3>
                 <ul className="flex flex-col divide-y">
                   {d.entries.map((e) => (
-                    <Entry key={e.id} entry={e} locale={locale} />
+                    <Entry key={e.id} entry={e} locale={locale} childId={childId} />
                   ))}
                 </ul>
               </section>
@@ -163,10 +169,12 @@ export function ChildDiaryView({ childId }: { childId: string }) {
 function Entry({
   entry,
   locale,
+  childId,
   compact = false,
 }: {
   entry: ChildDiaryEntry;
   locale: Locale;
+  childId: string;
   compact?: boolean;
 }) {
   const kindWord = useKindWord();
@@ -183,11 +191,49 @@ function Entry({
       </p>
       <EntryText body={entry.body} className={compact ? 'line-clamp-3' : undefined} />
       {entry.dueOn && <p className="text-sm font-medium">{dueText(entry.dueOn)}</p>}
+      <DiaryPhotos images={entry.images} pathOf={childPhotoPath(childId, entry.id)} />
+      {entry.check && (
+        <p className="flex flex-wrap items-center gap-2 text-sm" data-testid="child-diary-check">
+          <MarkChip status={entry.check.status} />
+          {entry.check.note && (
+            <span dir="auto" className="text-muted-foreground">
+              {entry.check.note}
+            </span>
+          )}
+        </p>
+      )}
       {(teacher || entry.editedAt) && (
         <p className="text-muted-foreground text-xs" data-testid="child-diary-byline">
           {byline(teacher, entry.editedAt, nameOf(entry.editedBy))}
         </p>
       )}
     </li>
+  );
+}
+
+/** This month's homework the teacher marked "not done", per subject (DI-2). */
+function NotDone({ lines, locale }: { lines: ChildDiary['notDone']; locale: Locale }) {
+  const t = useTranslations('diary.check');
+  const subjectText = useSubjectText();
+  return (
+    <section
+      className="border-destructive/30 bg-destructive-soft flex flex-col gap-1 rounded-xl border px-4 py-3"
+      aria-labelledby="child-diary-not-done"
+      data-testid="child-diary-not-done"
+    >
+      <h3 id="child-diary-not-done" className="font-semibold">
+        {t('notDoneTitle')}
+      </h3>
+      <ul className="flex flex-col text-sm">
+        {lines.map((l) => (
+          <li key={l.subject?.id ?? 'general'}>
+            {t('notDoneLine', {
+              subject: subjectText(l.subject),
+              count: formatCount(l.count, locale),
+            })}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

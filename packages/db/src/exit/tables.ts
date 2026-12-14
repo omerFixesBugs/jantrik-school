@@ -211,6 +211,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     },
   },
   device_source_ips: institute,
+  // Device log imports (12 Dec 2026): who imported which file for which device, and the counts.
+  device_log_imports: institute,
 
   // ── Exams and results ──
   exam_rooms: institute,
@@ -476,6 +478,11 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // ── Build program item 10b (the class diary, docs/diary.md) ──
   // The sections' homework and class notes, withdrawn ones too: the institute's own records.
   diary_entries: institute,
+  // Diary item 11, DI-1: which photo is on which entry (the files themselves: stored_files).
+  diary_entry_images: institute,
+  // Diary item 11, DI-2: homework checked, per student.
+  diary_check_sheets: institute,
+  diary_checks: institute,
 
   // ── Files (P2) ──
   stored_files: {

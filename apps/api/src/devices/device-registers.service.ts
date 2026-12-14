@@ -5,6 +5,7 @@ import {
   closeDecision,
   cutoffTime,
   dateToDb,
+  deviceLogWindowFrom,
   type AttendanceCounts,
   type CloseFromDeviceResult,
   type IsoDate,
@@ -110,7 +111,7 @@ export class DeviceRegistersService {
       notOnDevice: day.notOnDevice,
     });
     if (decision !== 'CLOSE') return false;
-    const register = await this.write(tenant, sectionId, day, now);
+    const register = await this.write(tenant, sectionId, day, now, tenant.today);
     if (!register) return false;
     await this.absentSms.queue(tenant, tenant.today, register.absent);
     return true;
@@ -155,7 +156,7 @@ export class DeviceRegistersService {
     if (day.students.length === 0) {
       throw apiError(422, 'NO_STUDENTS', 'Nobody is enrolled in this section');
     }
-    const register = await this.write(tenant, section.id, day, now);
+    const register = await this.write(tenant, section.id, day, now, tenant.today);
     if (!register) throw registerExists();
     await this.absentSms.queue(tenant, tenant.today, register.absent);
     return {
@@ -166,8 +167,50 @@ export class DeviceRegistersService {
   }
 
   /**
-   * Today's period-0 register for the section from its punches: every roster student, those who
-   * arrived PRESENT or LATE, the others ABSENT, all DEVICE, with no taker; audited. Null when a
+   * A log file's past day (docs/devices.md → Importing a log file), under the punch lock the
+   * processing holds: in DAILY mode with auto-mark on, on a working day before today within the
+   * import window (and, the caller sees to it, in the current academic year), each current-year
+   * section of these students with no register that day gets the register from its punches,
+   * unless more than half of its active students have no arrival (the file likely does not cover
+   * it: a person takes it by hand). A register that exists (a person's, or the device's) is left
+   * to `recomputeStudentDay`. No absent SMS for a past day. Returns how many were written.
+   */
+  async writePast(tenant: AttendanceTenant, date: IsoDate, studentIds: string[]): Promise<number> {
+    const s = tenant.settings;
+    if (s.mode !== 'DAILY' || !s.deviceAutoMark) return 0;
+    if (date >= tenant.today || date < deviceLogWindowFrom(tenant.today)) return 0;
+    if (await this.settings.nonWorkingDay(date, s)) return 0;
+    const tx = this.db.tx;
+    const enrolments = await tx.enrolment.findMany({
+      where: {
+        studentId: { in: studentIds },
+        academicYear: { isCurrent: true },
+        sectionId: { not: null },
+      },
+      select: { sectionId: true },
+    });
+    const candidates = [...new Set(enrolments.map((e) => e.sectionId!))];
+    if (candidates.length === 0) return 0;
+    const taken = await tx.attendanceSession.findMany({
+      where: { sectionId: { in: candidates }, date: dateToDb(date), periodNo: 0 },
+      select: { sectionId: true },
+    });
+    const open = candidates.filter((id) => !taken.some((t) => t.sectionId === id)).sort();
+    const days = await this.arrivals.sectionDays(open, date, tenant);
+    const now = this.clock.now();
+    let written = 0;
+    for (const sectionId of open) {
+      const day = days.get(sectionId);
+      if (!day || day.active.size === 0) continue;
+      if ((day.active.size - day.arrivals.size) * 2 > day.active.size) continue;
+      if (await this.write(tenant, sectionId, day, now, date)) written += 1;
+    }
+    return written;
+  }
+
+  /**
+   * The period-0 register of `date` for the section from its punches: every roster student, those
+   * who arrived PRESENT or LATE, the others ABSENT, all DEVICE, with no taker; audited. Null when a
    * register exists already: a person's submit got there first, and theirs stands.
    */
   private async write(
@@ -175,6 +218,7 @@ export class DeviceRegistersService {
     sectionId: string,
     day: SectionDeviceDay,
     now: Date,
+    date: IsoDate,
   ): Promise<WrittenRegister | null> {
     const tx = this.db.tx;
     // ON CONFLICT DO NOTHING: a unique violation would abort the whole transaction.
@@ -183,7 +227,7 @@ export class DeviceRegistersService {
         {
           tenantId: tenant.id,
           sectionId,
-          date: dateToDb(tenant.today),
+          date: dateToDb(date),
           periodNo: 0,
           source: 'DEVICE',
           submittedAt: now,
@@ -212,7 +256,7 @@ export class DeviceRegistersService {
       action: 'CREATE',
       newValues: {
         sectionId,
-        date: tenant.today,
+        date,
         periodNo: 0,
         source: 'DEVICE',
         records: Object.fromEntries(statuses),

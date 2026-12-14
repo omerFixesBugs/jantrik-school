@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../client.js';
+import { asTransactionClient, type PrismaClient } from '../client.js';
 import type { TenantTx, TxOptions } from '../tenancy/context.js';
 import {
   assertPinnedLevel,
@@ -25,7 +25,8 @@ export async function withPlatformSession<T>(
 ): Promise<T> {
   const { prisma: transactionOptions } = pinnedTransactionOptions(options, false);
   if (!TOKEN_HASH_RE.test(tokenHash)) throw new TypeError('Invalid platform session hash');
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (raw) => {
+    const tx = asTransactionClient(raw);
     const [here] = await tx.$queryRaw<ReportedLevel[]>`
       SELECT set_config('app.platform_session', ${tokenHash}, true) IS NOT NULL AS session,
              pg_catalog.current_setting('transaction_isolation') AS level,

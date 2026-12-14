@@ -96,6 +96,26 @@ describe('production env: the API and the worker', () => {
     expect(apiError({ ...api, SMS_PROVIDER: 'none' })).toBe('');
   });
 
+  it('refuses to start in demo mode (JANTRIK_DEMO) on the production configuration', () => {
+    expect(validateEnv(api).JANTRIK_DEMO).toBe(false);
+    for (const SMS_PROVIDER of ['none', 'demo-inbox']) {
+      expect(apiError({ ...api, JANTRIK_DEMO: 'true', SMS_PROVIDER })).toMatch(
+        /JANTRIK_DEMO\) runs only on a database whose name ends in _demo/,
+      );
+    }
+    expect(apiError({ ...api, SMS_PROVIDER: 'demo-inbox' })).toMatch(/demo-inbox/);
+    expect(envFile('deploy/.env.prod.example')['JANTRIK_DEMO']).toBeUndefined();
+    // The demo server itself: the same production rules, on its own *_demo database.
+    const demo = Object.fromEntries(
+      ['DATABASE_URL', 'DATABASE_PLATFORM_URL', 'DATABASE_LOGIN_URL']
+        .filter((key) => key in api)
+        .map((key) => [key, api[key as keyof typeof api].replace(/\/jantrik$/, '/jantrik_demo')]),
+    );
+    expect(apiError({ ...api, ...demo, JANTRIK_DEMO: 'true', SMS_PROVIDER: 'demo-inbox' })).toBe(
+      '',
+    );
+  });
+
   it('refuses a trust proxy that believes every client (true, or a /0 range)', () => {
     for (const key of ['TRUST_PROXY', 'INGEST_TRUST_PROXY']) {
       for (const value of ['true', 'TRUE', '0.0.0.0/0', '10.0.0.1, ::/0']) {
