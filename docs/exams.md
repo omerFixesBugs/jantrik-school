@@ -291,6 +291,311 @@ A manual action after publishing, never automatic.
   Bangla name with the marks and % (without the "প্রাপ্ত নম্বর" label, so the longest name,
   জায়্যিদ জিদ্দান, stays within two SMS parts), and the class place.
 
+## Assessment schemes (flexible assessment, FA1 of [the plan](plans/flexible-assessment.md))
+
+A scheme makes a subject's final mark from small assessments (class tests, homework, classwork…)
+and the term exams, by weights. **FA1 stores schemes and who uses them; no result uses one yet**
+(publishing with a scheme is FA3). Until then, and for every class without a scheme, the result is
+exactly today's.
+
+- **The calculation** (`packages/shared/src/assessment.ts`, pure): 1–4 terms whose weights add up
+  to 100; per term, components with full marks, instances planned, an aggregation (average, best N,
+  sum, latest), a weight out of the term's total and an absent rule (0, left out, or left out until
+  a make-up). Aggregates are cut once; the final mark is the exact weighted sum, cut once (FA-7), so
+  p% everywhere is exactly p% of the subject's full marks. The report card's lines are spread so
+  they add up to the final mark.
+- **Golden results:** `packages/shared/src/__golden__/` holds today's results for five fixed classes
+  (GPA, a GPA variant, a custom merit order, division, marks). Any change to result calculation
+  shows there as a diff; never regenerate them to pass a test without the owner's decision.
+- **Presets** (to verify against real samples): NCTB standard (the exam at 100: today's result),
+  class tests 20 + exam 80 (one term, or half-yearly 40 + annual 60), continuous 30 + exam 70,
+  Befaq, coaching weekly tests (best 8 of 10). An institute copies one and may edit its copy.
+- **The API** (OWNER/ADMIN, module EXAMS; every write audited as `assessment_scheme` or
+  `assessment_scheme_assignment`, kept 7 years with marks):
+  - `GET/POST /assessment/schemes` (a preset by `presetKey`, or names and content; content the
+    calculation cannot use is refused with its reason, e.g. `TERM_WEIGHTS`);
+  - `PATCH /assessment/schemes/:id` names the `version` it edits (409 `STALE` otherwise); a save
+    that changes something raises it, one that changes nothing keeps it. `retired: true` keeps the
+    scheme where it is used and offers it to no new class. A class assigned at the same moment as
+    the retiring keeps it (the two writes touch different rows): retiring stops new choices, it
+    does not undo one being made;
+  - `DELETE /assessment/schemes/:id` only when no class uses it (409 `IN_USE`); a second delete
+    or an edit in between gets 409 `STALE`;
+  - `GET /assessment/assignments?academicYearId=`, `PUT /assessment/assignments` (a class level's
+    default with `subjectId: null`, or one of its subjects', which wins; `schemeId: null` removes).
+    A scheme goes only to an active class level or subject; removing one works after it is
+    deactivated. Names refuse control and bidi characters. Deleting an unused year, class level or subject takes its
+    assignments with it (no audit row of their own; setup deletes only what nothing uses).
+- **The screen** (Exams → Setup → Assessment, `components/exams/assessment-tab.tsx`): copy a
+  preset (the editor opens on the copy), edit names, terms and parts (the save waits while
+  `assessmentSchemeProblems` finds anything, listed in words), retire, restore or delete an unused
+  one; then per year each active class's default and, folded under it, its subjects' own. An exam
+  part shows no full marks or instances (its subject total counts once). Playwright:
+  `e2e/assessment.spec.ts`.
+
+### Entering the small assessments (FA2)
+
+- **Tables:** `assessments` (one column: a section's subject, the scheme in use when it was made,
+  the term's and part's keys, title, date, full marks 1–1000, a version and the last submission
+  id) and `assessment_marks` (hundredths, absent, a make-up mark only for an absence). RLS as every
+  tenant table; marks are never deleted (no DELETE grant; only score, absent and make-up change),
+  and a column is deleted only while it has no mark rows.
+- **Who:** OWNER and ADMIN anywhere; a teacher only for a subject they teach in that section
+  (`section_subject_teachers`, 403 `NOT_ASSIGNED`).
+- **The API** (module EXAMS):
+  - `GET /assessment/mine`: the section's subjects the caller enters, this year, where a scheme is
+    in use (a teacher their own, OWNER and ADMIN every active one), with the columns made so far.
+  - `GET /assessment/grid?sectionId=&subjectId=`: the scheme in use (the subject's own this year,
+    else the class's), the columns, the section's students who take the subject (group and
+    elective choices, as an exam sheet), and the entered marks.
+  - `POST /assessment/instances`: only for a part entered by hand (422 `NOT_ENTERED` for an exam,
+    the lesson evaluation or Hifz), dated within the year (422 `OUTSIDE_YEAR`), with a scheme in
+    use (409 `NO_SCHEME`).
+  - `PATCH /assessment/instances/:id` (title, date, full marks; never below a mark given) and
+    `DELETE` (409 `HAS_MARKS` once a mark was saved).
+  - `PUT /assessment/instances/:id/marks`: the whole column, as an exam sheet: every student once
+    (409 `ROSTER_CHANGED`), typed values (Bangla digits, `a`/`অ` absent, blank), `baseVersion`
+    (409 `VERSION_CONFLICT` with the column as it is) and `submissionId` (a retry is answered with
+    the saved state). A make-up mark only with an absence under the `MAKE_UP` rule
+    (422 `NOT_MAKE_UP`). Audited as `assessment`, each changed mark old → new.
+- **A scheme keeps what its assessments use:** an edit cannot drop or re-kind a part they use
+  (409 `KEYS_IN_USE`); a class's or subject's assignment cannot move a subject off the scheme its
+  columns were made under (409 `ASSESSMENTS_EXIST`; FA3 adds a recalculation preview); a scheme
+  with columns is never deleted (409 `IN_USE`), only retired; a part keeps its `MAKE_UP` rule
+  while make-up marks are stored. Setup counts columns as use of a section or subject.
+- **Lock order** (as exam sheets): a scheme edit takes the scheme FOR NO KEY UPDATE, a delete FOR
+  UPDATE; a new
+  column takes its class FOR SHARE, then the scheme FOR SHARE, and checks the part in the spec read
+  under them; an assignment change takes the class FOR NO KEY UPDATE; a marks save takes the column
+  FOR UPDATE and the scheme FOR SHARE.
+- **Leavers:** a student who left during the year stays on the grid with their marks (`leftOn`), as
+  attendance keeps leavers for the days before they left. A column held after their last day takes
+  no new mark for them (422 `LEFT_BEFORE`; one saved before the leaving was recorded stays and can
+  be cleared), and a column's date never moves past the last day of a student with a mark there.
+- **The screens** (FA2b, Exams › Class tests, `/exams/assessments`): the teacher's subjects (only
+  where the scheme has a part entered by hand); a subject's parts entered by hand, each with its
+  columns (new, edit, delete), and one table of every mark with each student's aggregate of each
+  part so far (by the scheme's rule); a column's marks a student a line on a phone, as a mark
+  sheet: kept on the phone at every keystroke (`jantrik.assessment:` drafts, counted on the "can't
+  reach the server" screen), saved whole 3 s after typing stops, retried when offline (never sent
+  before the grid has loaded), a conflict settled silently only when the server holds exactly what
+  this phone sent and this user saved it last (`updatedById`), else the teacher chooses. Under
+  `MAKE_UP` an absent student gets a make-up field; a student who left before the column's day is
+  shown as left: a mark kept from before can only be cleared, or put back as saved after a
+  change ("restore").
+
+### Publishing with a scheme (FA3a, [detail plan](plans/fa3-publish-with-scheme.md))
+
+- **The term:** the office sets which term of the class's schemes an exam is (exam setup, under
+  the class; `PUT /exams/:id/classes/:examClassId/assessment-term` stores it in
+  `exam_classes.assessment_term_key`). One exam per term in a year and class (409 `TERM_TAKEN`);
+  not changed while published (409 `PUBLISHED`). No term: the class is graded exactly as before
+  (the golden files and every earlier result are untouched).
+- **The final mark:** each subject with a scheme that year (its own, else the class's) is graded
+  by `schemeSubjectResult` over the scheme's terms up to and including the exam's, their weights
+  scaled to their sum: the half-yearly's result is its term alone; the annual's counts both.
+  Parts entered by hand count their columns (the student's section's, plus any other they have a
+  mark in, a make-up still due there left out); this exam's own part is its subject total (the parts' sum, as today); an earlier
+  term's exam part is that exam's **published** total (`scheme.exam` in its snapshot, else its
+  obtained marks: never its own scheme mark). The final mark is graded as today; the exam's parts
+  still fail the subject by their own pass rule (FA-6). Other subjects: as before.
+- **The calculation lives in the assessment module** (`AssessmentResultsService`: compute, record
+  and release the uses, the column check); the exams module passes its subjects, students and
+  totals and reads an earlier exam from its own tables. Two passes of `computeClassResults`:
+  the first gives the exam totals, the second grades with the scheme's finals.
+- **Blockers** (`PublishCheck.blockers.scheme`, each with its count): `NO_ASSESSMENTS` (a part
+  entered by hand with no column in a section that sits the subject: this term's, and an earlier
+  term's without an exam; one with an exam was checked at that exam's publish), `MAKE_UP_PENDING`, `TERM_NOT_PUBLISHED` (an earlier term's
+  exam), `FEED_NOT_READY` (a feed that cannot count yet: see FA4 below).
+- **Warnings** (`PublishCheck.warnings.scheme`, shown, never blocking): `NOTHING_COUNTED`
+  (students with a part where nothing counted, which adds 0: absent from every class test left
+  out, or missing from an earlier exam), `NOT_ENTERED` (cells left blank, never counted),
+  `TERM_NOT_IN_SCHEME` (that subject is graded from this exam alone, as before),
+  `EXAM_NOT_COUNTED` (the term has no exam part: this exam's marks only pass or fail the subject).
+  The preview grades with what is there.
+- **The snapshot:** each subject graded by a scheme carries `scheme` (scheme id and version, this
+  exam's own total, the earlier exams counted with their published versions, the terms and parts with their aggregates, lines and shares); the class's
+  `grading_snapshot.assessment` keeps the schemes as they were. Reports, cards, SMS and guardians
+  read the snapshot only, so a published result never changes (`exams-assessment.e2e-spec.ts`
+  changes every input behind the API and compares the stored rows).
+- **Locks:** publishing records `assessment_scheme_uses` (scheme, exam class, the terms and
+  subjects counted; the scheme `RESTRICT`), and a column those count takes no marks, edits,
+  removal or new sibling (409 `PUBLISHED`) until the class is unpublished; the scheme cannot be
+  deleted (409 `IN_USE`). Lock order at publish: exam FOR SHARE → exam class FOR UPDATE → the
+  class level FOR NO KEY UPDATE (a new column holds it FOR SHARE, an assignment change FOR NO KEY
+  UPDATE) → the class's assessment columns FOR SHARE (a column's save holds it FOR UPDATE).
+
+### Teacher overrides (FA3b-1, [detail plan](plans/fa3b-overrides-preview.md))
+
+- **What:** a subject teacher's copy of their subject's scheme for one section and year, the
+  numbers only (term weights; a part's weight, full marks, instances, aggregation, best N). The
+  terms, parts, kinds and absent rules stay the scheme's (`overrideFits`; 409 `PARTS_CHANGED`), and
+  the names too (`overrideContent`). The copy is a scheme of its own (`assessment_schemes`, linked
+  by `assessment_scheme_overrides`, one per section and subject a year), never listed, opened,
+  edited or assigned by the office's scheme routes; the scheme it copies is `IN_USE`.
+- **Routes:** `GET /assessment/overrides/section?sectionId&subjectId` (the scheme and any
+  override), `POST /assessment/overrides`, `PATCH /assessment/overrides/:id` (proposed again),
+  `DELETE /assessment/overrides/:id?version` (with its copy; 409 `IN_USE` while a published result
+  used it): the subject's teachers of that section, or OWNER/ADMIN. `GET
+/assessment/overrides?academicYearId` and `POST /assessment/overrides/:id/decision` (`approve`,
+  a `note` required to reject): OWNER/ADMIN. Versioned (409 `STALE`), audited
+  (`assessment_scheme_override`).
+- **At publish:** a section's override counts once `APPROVED` and while it fits the subject's
+  scheme (the same scheme, the same terms and parts). Otherwise the subject's scheme grades the
+  section, and the check blocks the publish: `OVERRIDE_PROPOSED`, `OVERRIDE_OUT_OF_DATE` (each per
+  section, with its students). The student's `scheme` carries the copy's id and version, the
+  class's `grading_snapshot.assessment` the copy's content, and the uses both the copy and the
+  scheme its columns are under (the columns lock as before). An approval of an override that no
+  longer fits is refused (409 `OUT_OF_DATE`).
+- **Locks:** every override change holds the class level FOR NO KEY UPDATE (as an assignment
+  change), then the override FOR UPDATE.
+- **Screens** (`components/exams/override-card.tsx`): on the class tests page (`AssessmentGrid`),
+  **This section's scheme**: the subject's scheme as it is, or the section's numbers with their
+  status, "out of date", the office's reason for a rejection and what differs from the scheme
+  (`schemeChanges`, `lib/assessment/override-diff.ts`), then **Change the numbers** (the office's
+  scheme editor, numbers only: `ComponentFields numbersOnly`; an out-of-date copy starts again
+  from the scheme as it is now; nothing to send until a number differs from the scheme and from
+  what is already waiting or approved) and **Withdraw** (not while a published result used it).
+  Once approved and fitting, the page's parts (times planned, the table's aggregates) follow the
+  section's numbers. A refusal that means someone changed it meanwhile (`STALE`, `EXISTS`,
+  `PARTS_CHANGED`, `OUT_OF_DATE`, `NOT_PROPOSED`, `IN_USE`) reloads what is there now. In setup → assessment, **Teachers' numbers for a section**:
+  this year's, waiting first, each with the class, section, subject, teacher and date, the
+  teacher's note and the numbers that differ, then **Approve** (only while it fits), **Reject**
+  (a reason the teacher sees) or **Withdraw**.
+
+### The recalculation preview (FA3b-2, [detail plan](plans/fa3b-overrides-preview.md))
+
+- **Route:** `POST /exams/:id/classes/:examClassId/scheme-preview` (OWNER/ADMIN, as the publish
+  check), one of two changes, checked as the real step checks it, so the preview never shows what
+  Approve or Save would refuse:
+  - `{ overrideId }`: an override of this class and year (422 `OTHER_CLASS`) waiting for approval
+    (409 `NOT_PROPOSED`) and still fitting the subject's scheme (409 `OUT_OF_DATE`, as a decision).
+  - `{ schemeId, content }`: one of the office's schemes (never an override's copy: 404) that this
+    class uses this year (422 `NOT_USED`), with content a save accepts (409 `KEYS_IN_USE`).
+
+  Only an exam class with a term (422 `NO_TERM`) and not published (409 `PUBLISHED`: published
+  results never change).
+
+- **What it answers** (`SchemePreview`): the students whose result changes, each with the whole
+  result and every subject that changes, before → after (complete, marks in hundredths, full
+  marks, pass, letter, GPA); how many stay the same; and what the change brings that is not there
+  now: publish blockers (`NO_ASSESSMENTS` for a new part, `OVERRIDE_OUT_OF_DATE`, …) and warnings
+  (`TERM_NOT_IN_SCHEME`, `NOTHING_COUNTED`, …), as the publish check names them.
+- **How:** the publish check's computation twice, as it is and with the change
+  (`SchemeComputeInput.whatIf`: the override counted as approved, or the scheme's content
+  replaced wherever the class uses it). Nothing is written, locked or audited, and a `whatIf` with
+  `lock` (publishing) throws; without `whatIf` the computation is unchanged. The two reads are READ
+  COMMITTED: a student or subject in only one (a change landing between them) is left out.
+
+### The lesson evaluation feed (FA4a, [detail plan](plans/fa4-feeds.md))
+
+A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
+([lesson-evaluation.md](lesson-evaluation.md)), never typed in columns.
+
+- **The points table** is in the part (`points`, e.g. good 3, average 2, weak 1): whole numbers 0
+  to 10, the highest above 0, exactly the feed's marks. A feed is one planned instance, `AVERAGE`,
+  with the absent rule `ZERO` or `EXCLUDED` (`FEED_COMPONENT`), and its term has an exam
+  (`FEED_NEEDS_EXAM`). Any other part refuses a table (`FEED_POINTS`). A teacher's override is
+  graded with the subject's scheme's current table, whatever its copy holds.
+- **What counts:** the student's evaluations of the subject (every kitab, and those without one),
+  each one instance out of the highest points; ABSENT by the absent rule; cleared rows never. The
+  term's window runs from the day after the latest earlier term's exam ended (the academic year's
+  first day for the first term) to this exam's last day; a mark dated after it counts for the next
+  term. The earlier exam's last day is the one stored at its publish (`termEndsOn` in the
+  snapshot), so a later date edit moves no window; exams published before FA4 use their live date.
+- **Earlier terms count as published:** the earlier exam's stored breakdown (its aggregate, as one
+  instance), like its exam total; a later edit of an old lesson mark changes no published card and
+  no later term's line. Lesson marks are not locked at publish: the snapshot keeps what it counted.
+  A mark saved after a publish but dated inside that published window counts in no term (an admin's
+  late entry); the stale flag does not cover lesson marks.
+- **`FEED_NOT_PUBLISHED`** (a blocker): a student has a line in the earlier term's published result
+  but not this feed part (that term was published without a scheme, or before the part was added).
+  Publish that term again first. A student with no line there (joined later) counts nothing, as for
+  the exam.
+- **Read through the service:** `LessonEvalService.marksFor` (read only); the assessment module
+  never reads lesson tables.
+- **`FEED_NOT_READY`** stays for the lesson evaluation module off, a part without a valid table (a
+  scheme saved before FA4), a feed in a term without an exam, and every `HIFZ` part (FA-9 waits for
+  the owner: the register has no test marks).
+- **Screens (FA4b):** the scheme editor shows a lesson evaluation part's points, one per mark in
+  the institute's own words, instead of full marks, instances and aggregation, and offers only
+  `ZERO` and `EXCLUDED`. A new part cannot be a Hifz feed (FA-9); an existing one says it blocks
+  publishing. A teacher's override shows the table as text. The section's assessment page names
+  each feed part as counted from the daily lesson evaluation, with no columns.
+- Tests: `assessment.test.ts` (the checks, days to instances, a published aggregate counted again
+  exactly) and `exams-assessment-feeds.e2e-spec.ts` (the windows, publish, a later edit changing
+  nothing, the module off, and with it on a Hifz part and a part saved without a table blocking).
+  The golden NCTB results are unchanged.
+
+### How the marks were made (FA3c)
+
+- **The report card** shows each subject graded by a scheme: its terms with their share of the
+  final mark, each part with its aggregate (`got/out of`), its line and whether it counted, and
+  the term's contribution. Staff cards carry it on a page of their own after the card (the card
+  keeps to one A4); guardians see it folded (`<details>`) under the subjects. It reads
+  `ReportCardSubject.scheme`, built from the snapshot alone (names from
+  `grading_snapshot.assessment`, the keys if a name is missing); `null` for a subject graded as
+  before. Issued marksheets keep today's content (`scheme` null): a large scheme's breakdown would
+  pass the documents' size cap.
+- **The CSV** (`GET /exams/:id/classes/:examClassId/scheme-breakdown/csv?sectionId&locale`, the
+  tabulation's guards): one row a student, subject, term and part, by section name then roll
+  (roll, section, id, name, subject, term, part, got, full marks, line, share, subject total; got
+  and full marks in two number cells, since `10/20` opens in a spreadsheet as a date). Published
+  classes only (409 `NOT_PUBLISHED`); the print page shows the button when
+  `Tabulation.schemeBreakdown` is true.
+
+## Invigilation (workload item 9, [plan](plans/workload-items.md))
+
+The roster says who sits in each exam room at each **sitting**: a date and start time of the
+exam's papers. A sitting's rooms are those where candidates of the classes sitting a paper then
+are seated (the seat plan), so the papers' times and the seats come first. The page is
+`/exams/:id/invigilation` (OWNER/ADMIN), linked from the exam's seats card.
+
+- **Generate (IV-1, IV-2):** each room gets 2 invigilators if it has more than 40 seats, else 1;
+  the office can change any room's number (0–4) before generating. The first in a room is the
+  chief, the rest assistants. Only staff with a TEACHER membership are drawn; owners and admins
+  can be given a duty by hand. A teacher on approved leave that day, or already on duty at that
+  sitting (in this exam or another), is left out. Among the rest, a teacher who teaches one of
+  the papers sat in the room to that class (subject teachers) is taken only when nobody else is
+  free; then the fewest duties so far, then the longest since their last one, so the duties even
+  out. A room is left short when nobody is free.
+- **Generate again (IV-3):** the screen asks first; duties set or changed by hand stay and count
+  towards their room, all the others are replaced.
+- **Editing:** add a teacher to a room, give a duty to someone else, make an assistant the chief,
+  or remove a duty. Picking a teacher who is on duty in another room of this exam at that sitting
+  swaps the two; one on duty in another exam then is refused.
+  Every edit is checked like generation (`TEACHER_AWAY`, `TEACHER_BUSY`, `CHIEF_TAKEN`,
+  `ROOM_FULL`, `NOT_A_SITTING`, `ROOM_NOT_IN_SITTING`, `NOT_STAFF`) and marks the duty as set by
+  hand. Only an open exam's roster changes (409 `NOT_OPEN`).
+- **Flags:** a duty whose teacher got approved leave afterwards shows "on leave"; one where the
+  room sits the teacher's own subject shows "own subject" (set by hand, or nobody else was free).
+  A hand-set duty whose sitting or room is gone (a paper moved, seats redone) is listed apart
+  for removal and never printed.
+- **Printing:** the roster on A4 portrait, one page per date; or one slip per teacher with their
+  dates, times, rooms and roles.
+- **My day:** `GET /exams/invigilation/mine` gives the caller's duties in open exams for the next
+  14 days (only those still in a sitting and room) with the others in the room; the dashboard shows them in an "Exam duty" card.
+- Writes take an advisory lock per institute and then the exam's row, so two writes never put
+  one teacher in two rooms at once. Every write is audited (`exam_invigilation`).
+
+## The comment bank (workload item 10a, [plan](plans/workload-items.md))
+
+Comments a class teacher adds to a report card remark with one tap (`exam_candidates.remarks`
+stays the place the remark lives; the bank only helps type it).
+
+- **The bank** is the institute's (CB-2: no personal comments), one list per language (bn, en).
+  It starts with ten comments per language, added the first time anyone opens it (the remarks
+  page or the setup tab); from then on they are data. A read-only institute's bank stays empty.
+- **Who:** OWNER/ADMIN add, edit, turn off and reorder comments on Exams → Setup → Comments
+  (CB-1); TEACHER, OWNER and ADMIN read them (`GET /exams/remark-snippets`). A comment is never
+  deleted, only turned off, so the defaults come only once. Up to 100 per language, 1–200 plain
+  characters, no duplicate within a language (409 `DUPLICATE`); a reorder lists every comment of
+  the language once (422 `ORDER_MISMATCH`).
+- **Using it:** on the remarks page the comments that are on show under the remark being written,
+  the UI language's first. A tap adds one after the text there (with a space), and the remark
+  stays editable; one that would pass 300 characters is not added. The field keeps focus.
+- Every write is audited (`exam_remark_snippet`) and takes the institute's bank lock.
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,

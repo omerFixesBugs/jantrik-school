@@ -107,6 +107,12 @@ export const AUDIT_ENTITIES = {
   tenant_module: 'MONEY_MARKS',
   tenant_subscription: 'MONEY_MARKS',
   // ── Marks and results: the marks, what turns them into results, publishing them ──
+  /** Flexible assessment: the schemes, who uses which (FA1); an assessment and its marks (FA2). */
+  assessment_scheme: 'MONEY_MARKS',
+  assessment_scheme_assignment: 'MONEY_MARKS',
+  /** FA3b: a teacher's override of a scheme for one section, and its approval. */
+  assessment_scheme_override: 'MONEY_MARKS',
+  assessment: 'MONEY_MARKS',
   exam_classes: 'MONEY_MARKS',
   exam_mark_sheet: 'MONEY_MARKS',
   exam_remarks: 'MONEY_MARKS',
@@ -165,13 +171,20 @@ export const AUDIT_ENTITIES = {
   routine_bell: 'NOT_YET_LISTED',
   routine_version: 'NOT_YET_LISTED',
   routine_week: 'NOT_YET_LISTED',
+  // Workload item 8: a substitute for a period on a date (with the routine, once listed).
+  routine_substitution: 'NOT_YET_LISTED',
   // Build program item 10a: staff leave, its types and applications (leave will count for pay:
   // 7 years until the owner decides, SL-14).
   staff_leave_application: 'NOT_YET_LISTED',
   staff_leave_type: 'NOT_YET_LISTED',
+  // Workload item 10a: the report card comment bank (setup, so 2 years once listed).
+  exam_remark_snippet: 'NOT_YET_LISTED',
   // Build program item 10b: the class diary's entries (a notice-like record, so 2 years once
   // listed; HW-32).
   diary_entry: 'NOT_YET_LISTED',
+  // Workload item 9: the exam invigilation roster's duties (generated, set by hand, removed;
+  // 2 years once listed).
+  exam_invigilation: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

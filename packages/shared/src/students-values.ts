@@ -71,21 +71,96 @@ export function validateCodePattern(pattern: string): string[] {
   const runs = pattern.match(/\{N+\}/g) ?? [];
   if (runs.length !== 1) problems.push('Use exactly one {NNNN} (the number)');
   else if (runs[0]!.length - 2 > 8) problems.push('At most 8 N');
-  const rest = pattern.replace(/\{(PREFIX|YEAR|YY|N+)\}/g, '');
-  if (/[{}]/.test(rest)) problems.push('Unknown {…}: use {PREFIX}, {YEAR}, {YY}, {NNNN}');
+  const rest = pattern.replace(/\{(PREFIX|YEAR|YY|CLASS|N+)\}/g, '');
+  if (/[{}]/.test(rest)) problems.push('Unknown {…}: use {PREFIX}, {YEAR}, {YY}, {CLASS}, {NNNN}');
   if (!/^[A-Z0-9/_-]*$/.test(rest)) problems.push('Only letters A–Z, digits, - / _');
   if (pattern.length > 40) problems.push('Too long');
+  // {CLASS} is letters and digits of any length up to 8: once, and followed by - / _ or the end,
+  // so a code reads back without guessing where the class ends (review of #122).
+  const classes = pattern.split('{CLASS}').length - 1;
+  if (classes > 1) problems.push('Use {CLASS} once');
+  else if (classes === 1 && !/\{CLASS\}([-/_]|$)/.test(pattern)) {
+    problems.push('Put - / or _ after {CLASS}');
+  }
   return problems;
 }
 
-/** {PREFIX}-{YEAR}-{NNNN} with prefix SS, year 2026, 7 → SS-2026-0007. */
+/** The pattern numbers students per class (a counter per year and class, SID-1). */
+export function codePatternHasClass(pattern: string): boolean {
+  return pattern.includes('{CLASS}');
+}
+
+/**
+ * {CLASS}: the class level's code, its words before the last cut to their initial, letters and
+ * digits only, at most 8: CLASS_6 → C6, ALIM_2 → A2, HIFZ → HIFZ.
+ */
+export function classCodeToken(code: string): string {
+  const words = code
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter(Boolean);
+  const token = words.map((w, i) => (i < words.length - 1 && /^[A-Z]/.test(w) ? w[0] : w)).join('');
+  return token.slice(0, 8) || 'X';
+}
+
+/**
+ * {PREFIX}-{YEAR}-{NNNN} with prefix SS, year 2026, 7 → SS-2026-0007. `classCode`: the class
+ * level's code, for {CLASS} (SS-26-C6-014).
+ */
 export function renderStudentCode(
   pattern: string,
-  values: { prefix: string; year: number; seq: number },
+  values: { prefix: string; year: number; seq: number; classCode?: string },
 ): string {
   return pattern
     .replace('{PREFIX}', values.prefix)
     .replace('{YEAR}', String(values.year))
     .replace('{YY}', String(values.year % 100).padStart(2, '0'))
+    .replace('{CLASS}', classCodeToken(values.classCode ?? ''))
     .replace(/\{(N+)\}/, (_, n: string) => String(values.seq).padStart(n.length, '0'));
+}
+
+/**
+ * A code that fits the pattern (an imported or typed one): its year (from {YEAR} or {YY}), class
+ * token and number, so the counter moves past it. Null: it does not fit.
+ */
+export function parseStudentCode(
+  pattern: string,
+  prefix: string,
+  code: string,
+): { year: number | null; classToken: string | null; seq: number } | null {
+  const groups: ('year' | 'yy' | 'class' | 'seq')[] = [];
+  const escape = (t: string) => t.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+  let source = '';
+  for (const part of pattern.split(/(\{(?:PREFIX|YEAR|YY|CLASS|N+)\})/)) {
+    if (part === '{PREFIX}') {
+      source += escape(prefix);
+    } else if (part === '{YEAR}') {
+      groups.push('year');
+      source += '(\\d{4})';
+    } else if (part === '{YY}') {
+      groups.push('yy');
+      source += '(\\d{2})';
+    } else if (part === '{CLASS}') {
+      groups.push('class');
+      source += '([A-Z0-9]{1,8})';
+    } else if (/^\{N+\}$/.test(part)) {
+      groups.push('seq');
+      source += `(\\d{${part.length - 2},})`;
+    } else {
+      source += escape(part);
+    }
+  }
+  const m = new RegExp(`^${source}$`).exec(code);
+  if (!m) return null;
+  const at = (g: (typeof groups)[number]) => {
+    const i = groups.indexOf(g);
+    return i < 0 ? null : m[i + 1]!;
+  };
+  const yyyy = at('year');
+  const yy = at('yy');
+  return {
+    year: yyyy ? Number(yyyy) : yy ? 2000 + Number(yy) : null,
+    classToken: at('class'),
+    seq: Number(at('seq')),
+  };
 }

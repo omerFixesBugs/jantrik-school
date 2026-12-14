@@ -62,6 +62,22 @@ export class StaffLeaveCalendar {
     }));
   }
 
+  /**
+   * Who has a leave still waiting for a decision that overlaps `from`–`to` (workload item 8,
+   * SB-1: the substitutes page shows such a period as "pending", without suggestions).
+   */
+  async pendingUserIds(from: IsoDate, to: IsoDate): Promise<Set<string>> {
+    const rows = await this.db.tx.staffLeaveApplication.findMany({
+      where: {
+        status: 'PENDING',
+        fromDate: { lte: dateToDb(to) },
+        toDate: { gte: dateToDb(from) },
+      },
+      select: { userId: true },
+    });
+    return new Set(rows.map((r) => r.userId));
+  }
+
   /** The calendar for `from`–`to`: the weekly off days given (the settings now) and holidays. */
   async calendar(
     from: IsoDate,

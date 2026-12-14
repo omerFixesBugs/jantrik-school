@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { STUDENTS_PAGE_SIZE } from './api.js';
 import { studentsQuerySchema } from './api-schema.js';
-import { admissionSchema, studentSettingsSchema } from './students.js';
+import { admissionSchema, studentCodeSchema, studentSettingsSchema } from './students.js';
 import {
+  classCodeToken,
+  codePatternHasClass,
   defaultCodePrefix,
   normalizeBirthRegistration,
+  parseStudentCode,
   renderStudentCode,
   validateCodePattern,
 } from './students-values.js';
@@ -126,4 +129,56 @@ describe('studentsQuerySchema (GET /students)', () => {
     'rejects %o',
     (q) => expect(studentsQuerySchema.safeParse(q).success).toBe(false),
   );
+});
+
+describe('student ID format (SID)', () => {
+  it('{CLASS} prints the class code short, and counts per class', () => {
+    expect(classCodeToken('CLASS_6')).toBe('C6');
+    expect(classCodeToken('ALIM_2')).toBe('A2');
+    expect(classCodeToken('HIFZ')).toBe('HIFZ');
+    expect(classCodeToken('class_10')).toBe('C10');
+    expect(codePatternHasClass('{PREFIX}-{YY}-{CLASS}-{NNN}')).toBe(true);
+    expect(validateCodePattern('{PREFIX}-{YY}-{CLASS}-{NNN}')).toEqual([]);
+    expect(validateCodePattern('{PREFIX}-{YEAR}-{NNN}-{CLASS}')).toEqual([]);
+    // Read back without guessing: a separator after {CLASS}, and only one.
+    expect(validateCodePattern('{PREFIX}-{CLASS}{YEAR}{NNNN}')).toEqual([
+      'Put - / or _ after {CLASS}',
+    ]);
+    expect(validateCodePattern('{CLASS}-{CLASS}-{NNN}')).toEqual(['Use {CLASS} once']);
+    expect(
+      renderStudentCode('{PREFIX}-{YY}-{CLASS}-{NNN}', {
+        prefix: 'SS',
+        year: 2026,
+        seq: 14,
+        classCode: 'CLASS_6',
+      }),
+    ).toBe('SS-26-C6-014');
+  });
+
+  it('reads an imported code that fits the pattern, so the counter moves past it', () => {
+    expect(parseStudentCode('{PREFIX}-{YY}-{CLASS}-{NNN}', 'SS', 'SS-26-C6-014')).toEqual({
+      year: 2026,
+      classToken: 'C6',
+      seq: 14,
+    });
+    expect(parseStudentCode('{PREFIX}-{YEAR}-{NNNN}', 'SS', 'SS-2026-12345')).toEqual({
+      year: 2026,
+      classToken: null,
+      seq: 12345,
+    });
+    expect(parseStudentCode('{PREFIX}/{NNNN}', 'A.B', 'A.B/0007')).toEqual({
+      year: null,
+      classToken: null,
+      seq: 7,
+    });
+    // Another prefix, too few digits, or another form: not the pattern's.
+    expect(parseStudentCode('{PREFIX}-{YEAR}-{NNNN}', 'SS', 'XS-2026-0001')).toBeNull();
+    expect(parseStudentCode('{PREFIX}-{YEAR}-{NNNN}', 'SS', 'SS-2026-01')).toBeNull();
+    expect(parseStudentCode('{PREFIX}-{YEAR}-{NNNN}', 'SS', 'OLD-77')).toBeNull();
+  });
+
+  it('keeps imported codes up to 40 characters', () => {
+    expect(studentCodeSchema.safeParse('A'.repeat(40)).success).toBe(true);
+    expect(studentCodeSchema.safeParse('A'.repeat(41)).success).toBe(false);
+  });
 });

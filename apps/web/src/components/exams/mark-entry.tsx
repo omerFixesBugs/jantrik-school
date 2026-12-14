@@ -469,8 +469,17 @@ function previewFor(view: MarkSheetView, parsed: (key: string) => ParsedMarks) {
   });
 }
 
-/** Saved or not, in words and an icon (never colour alone). */
-function SyncPill({ sync, onRetry }: { sync: SheetSync; onRetry: () => void }) {
+/**
+ * Saved or not, in words and an icon (never colour alone); also the small assessments' column
+ * entry.
+ */
+export function SyncPill({
+  sync,
+  onRetry,
+}: {
+  sync: Exclude<SheetSync, { kind: 'conflict' }> | { kind: 'conflict' };
+  onRetry: () => void;
+}) {
   const t = useTranslations('exams.marks');
   const locale = useLocale() as Locale;
   const seconds = useCountdown(sync.kind === 'retrying' ? sync.at : null);

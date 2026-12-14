@@ -2013,6 +2013,17 @@ UPDATE by column. Text columns have the length and hidden-character CHECKs of th
   `(tenant_id, period_id, weekday, room_id)`; a period belongs to one version, so each is per
   version, and NULL teachers and rooms never clash. UPDATE on `subject_id, teacher_id, room_id,
 note`: a cell's slot never changes.
+- **`routine_substitutions`** (workload item 8, migration `20261213160000_routine_substitutions`,
+  [routine.md](routine.md#substitutes-workload-item-8)): a substitute for one cell on one date. The
+  cell's id is kept without a foreign key (routine edits delete cells), with its section
+  (`(tenant_id, section_id)`) and the period's times. The absent teacher, the substitute and who
+  assigned it point to users. One per cell and date (`(tenant_id, date, entry_id)`), and a
+  substitute is in one place per period: `(tenant_id, date, substitute_id, start_time)` is the
+  backstop, and the API checks overlapping times under a per-date lock, since a bell can move.
+  CHECKs: not the absent teacher, end after start, a note of 1–200 plain characters (the
+  routine's hidden-character rule). RLS is forced. Grants: SELECT, INSERT and DELETE (the office removes), and UPDATE
+  of the substitute, the note and who/when only. Exit: `institute`. Tests:
+  `packages/db/test/routine-substitutions-rls.test.ts`.
 - The API takes the version's row lock (`FOR NO KEY UPDATE`) before any write of a version's
   bell or cells, so its own clash check (`routineConflicts`) is exact; a writer that still loses
   a race to a key gets the same 409 `ROUTINE_CONFLICT`.
@@ -2121,6 +2132,38 @@ version, last_submission_id, updated_at)`; **no DELETE** (withdrawn, never delet
   one live entry per key with and without a subject, the composite keys across institutes and
   classes, the CHECKs, the triggers); `platform-institutes.test.ts` and `platform-billing.test.ts`
   (the switch, no invoice line); `schema-safety.test.ts` lists the table.
+
+### The invigilation roster (workload item 9, docs/exams.md → Invigilation)
+
+One migration, `20261213170000_exam_invigilations`. One new tenant table and the enum
+`invigilation_role` (CHIEF, ASSISTANT); no policy, grant, column or function of an existing table
+changes. Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tenant_id, id)`, indexes
+leading with `tenant_id`.
+
+- **`exam_invigilations`**: `exam_id` (composite key to `exams`, `ON DELETE CASCADE`: an exam
+  deleted while being set up takes its roster), `date`, `start_time` ("HH:MM" CHECK, as
+  `exam_subjects.start_time`), `room_id` (composite key to `exam_rooms`, RESTRICT), `teacher_id`
+  (global `users`, RESTRICT; the service checks an active membership), `role`, `by_hand`,
+  `assigned_by_id` (SET NULL). `UNIQUE (tenant_id, exam_id, date, start_time, teacher_id)`: one
+  room per teacher per sitting; the partial unique `exam_invigilations_one_chief` keeps one chief
+  per room and sitting. A teacher's duties in two exams at the same time are refused by the API
+  under a per-institute advisory lock. Grants: `SELECT, INSERT, DELETE`, and UPDATE on
+  `teacher_id, role, by_hand, assigned_by_id, updated_at` only: a duty's exam, sitting and room
+  never change. Export class `institute`; audit entity `exam_invigilation` is NOT_YET_LISTED
+  (7 years until the two-year list is migrated). Tests: `exam-invigilations-rls.test.ts`.
+
+### The report card comment bank (workload item 10a, docs/exams.md → The comment bank)
+
+One migration, `20261213180000_exam_remark_snippets`. One new tenant table; no policy, grant,
+column or function of an existing table changes. Forced RLS with the wrapped `tenant_isolation`
+policy, `UNIQUE (tenant_id, id)`.
+
+- **`exam_remark_snippets`**: `language` (CHECK `bn` or `en`), `text` (1–200 characters with the
+  routine's hidden-character CHECK), `sort_order` (CHECK ≥ 0), `is_active`;
+  `UNIQUE (tenant_id, language, text)`. Grants: `SELECT, INSERT`, and UPDATE on `text,
+sort_order, is_active, updated_at` only: the language never changes and nothing is deleted
+  (the defaults are added once, when the institute has no row). Export class `institute`; audit
+  entity `exam_remark_snippet` is NOT_YET_LISTED. Tests: `exam-remark-snippets-rls.test.ts`.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
