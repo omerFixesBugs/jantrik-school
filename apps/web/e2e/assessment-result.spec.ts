@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   formatDateInput,
+  toBanglaDigits,
   type AssessmentSchemeView,
   type ExamDetail,
   type MarkSheetView,
@@ -17,8 +18,9 @@ import { DEMO, api, apiLogin, passwordLogin } from './helpers';
 // centre (no other spec gives it a scheme), Mathematics of SSC Batch A gets "class tests 20 + exam
 // 80" and its own annual exam (set up through the API, as the setup screens have their own spec).
 // On a phone the office adds a class test and enters 15 of 20 for every student; the exam's marks
-// (60 of 100) are entered and locked; at 1366 px the office publishes with no blocker, and the
-// report card shows how the marks were made: class tests 15/20, the exam 48/80, the final 63/100.
+// (60 %) are entered and locked; at 1366 px the office publishes with no blocker, and the report
+// card shows how the marks were made. Of the subject's full marks F (50 in the seed): class tests
+// 15/20, worth 15 % of F; the exam 60 % of F, worth 48 % of F; the final 63 % of F.
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 const DESK = { viewport: { width: 1366, height: 900 } };
@@ -45,20 +47,27 @@ test('a scheme, a class test on a phone, the exam, publish: the report card show
     await api<SetupSection[]>(owner, `/setup/sections?academicYearId=${year.id}`)
   ).find((s) => s.classLevelId === class10.id && s.name === BATCH)!;
 
-  // The scheme (one term, "annual": class tests 20 from 4 planned, averaged; the exam 80).
-  const scheme = await api<AssessmentSchemeView>(owner, '/assessment/schemes', {
-    method: 'POST',
-    json: { presetKey: 'ct20-exam80' },
-  });
-  await api(owner, '/assessment/assignments', {
-    method: 'PUT',
-    json: {
-      academicYearId: year.id,
-      classLevelId: class10.id,
-      subjectId: math.id,
-      schemeId: scheme.id,
-    },
-  });
+  // The scheme (one term, "annual": class tests 20 from 4 planned, averaged; the exam 80). A
+  // retry keeps the first try's: once an exam is published with it, it is locked.
+  const assigned = await api<{ assignments: { subjectId: string | null }[] }>(
+    owner,
+    `/assessment/assignments?academicYearId=${year.id}`,
+  );
+  if (!assigned.assignments.some((x) => x.subjectId === math.id)) {
+    const scheme = await api<AssessmentSchemeView>(owner, '/assessment/schemes', {
+      method: 'POST',
+      json: { presetKey: 'ct20-exam80' },
+    });
+    await api(owner, '/assessment/assignments', {
+      method: 'PUT',
+      json: {
+        academicYearId: year.id,
+        classLevelId: class10.id,
+        subjectId: math.id,
+        schemeId: scheme.id,
+      },
+    });
+  }
   // Its annual exam: Mathematics only, bound to the scheme's term.
   const created = await api<ExamDetail>(owner, '/exams', {
     method: 'POST',
@@ -118,7 +127,9 @@ test('a scheme, a class test on a phone, the exam, publish: the report card show
 
   // ── The exam's marks: 60 of 100 for everyone, submitted and locked (the exams spec covers the
   // screens of mark entry) ──
-  const examSubjectId = exam.classes[0]!.subjects.find((s) => s.subject.id === math.id)!.id;
+  const examSubject = exam.classes[0]!.subjects.find((s) => s.subject.id === math.id)!;
+  const examSubjectId = examSubject.id;
+  const F = examSubject.fullMarks;
   const sheet = await api<MarkSheetView>(
     owner,
     `/exams/sheets?examSubjectId=${examSubjectId}&sectionId=${batch.id}`,
@@ -161,8 +172,11 @@ test('a scheme, a class test on a phone, the exam, publish: the report card show
   await expect(cards).toHaveCount(students);
   const breakdown = desk.getByTestId('scheme-breakdowns').first();
   await expect(breakdown).toBeVisible();
+  const bn = (n: number) => toBanglaDigits(String(n));
   await expect(breakdown).toContainText('১৫/২০');
-  await expect(breakdown).toContainText('৪৮/৮০');
-  await expect(breakdown).toContainText('৬৩/১০০');
+  // The exam: 60 % of F, worth 80 % of it (48 % of F); the final 63 % of F.
+  await expect(breakdown).toContainText(`${bn((F * 3) / 5)}/${bn(F)}`);
+  await expect(breakdown).toContainText(`${bn((F * 48) / 100)}/${bn((F * 4) / 5)}`);
+  await expect(breakdown).toContainText(`${bn((F * 63) / 100)}/${bn(F)}`);
   await desk.context().close();
 });
