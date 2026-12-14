@@ -8,6 +8,7 @@
     "schemeLine": "Assessment scheme: {scheme}",
     "noScheme": "This subject has no assessment scheme this year, so no assessment can be added.",
     "partHint": "{planned} planned, {done} taken",
+    "feedPart": "{part}: counted from the daily lesson evaluation, no columns to add.",
     "columnMeta": "{date} · full {full} · {done}/{total} entered",
     "editColumn": "{title}: change its name, date or full marks",
     "newColumn": "New assessment",

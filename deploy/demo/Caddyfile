@@ -1,0 +1,29 @@
+# The public demo server (docs/deploy-demo.md): the institute app and its API under /api on
+# APP_DOMAIN (e.g. demo.<domain>). No platform host (decision SS-4: the team uses staging for the
+# platform area) and no device host. No access log: sign-in codes and export tokens are in paths.
+{
+	email {$ACME_EMAIL}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	header >Strict-Transport-Security "max-age=31536000"
+	# The demo is never indexed (the pages say so too).
+	header X-Robots-Tag "noindex, nofollow"
+	# No platform area on the demo, in the API or the pages.
+	handle /api/platform* {
+		respond 404
+	}
+	handle /api/* {
+		uri strip_prefix /api
+		reverse_proxy api:4000
+	}
+	@platform path /platform /platform/*
+	handle @platform {
+		respond 404
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

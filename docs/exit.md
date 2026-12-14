@@ -569,6 +569,8 @@ owner's rule: **nothing is removed before its period ends.**
   lists them).
   Build program item 10b added `diary_entry` (a class diary entry, its edits and its withdrawal;
   never its text) as not yet listed (HW-32).
+  The device log import (12 Dec 2026) added `device_log_import` (a stored log file: who, which
+  device, the counts) as not yet listed (DI-8); its table `device_log_imports` is institute data.
 - **The job:** `expire-logs` on the queue `log-retention`, daily at 01:00 Asia/Dhaka
   (`LogRetentionService.sweep`). It lists the institutes through `retention_institutes()` (outside
   any context) and visits each, **read-only ones too** (`allowClosed`: the periods run on during

@@ -25,6 +25,14 @@ export type PrismaClient = GeneratedPrismaClient<never, typeof CLIENT_OMIT>;
 /** The client a `$transaction` callback receives. */
 export type TransactionClient = Omit<PrismaClient, runtime.ITXClientDenyList>;
 
+/**
+ * The client a `$transaction` callback receives, as this package types it. Prisma types that
+ * client without the global omit (`Omit<PrismaClient, …>` of the default options; at run time it
+ * is the same client, omit included), and letting tsc compare the two structurally instantiates
+ * every model's delegate: ~4 million types, over CI's 4 GB heap. A cast, never a comparison.
+ */
+export const asTransactionClient = (tx: unknown): TransactionClient => tx as TransactionClient;
+
 /** Connection pool settings a caller may set (node-postgres; none by default). */
 export interface PoolOptions {
   /**

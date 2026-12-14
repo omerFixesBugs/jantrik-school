@@ -81,7 +81,11 @@
       "leftBefore": "This student left before the assessment’s date; no new mark can be entered for them.",
       "termTaken": "Another exam of this class this year is already this term.",
       "stale": "Someone else changed this in the meantime. Check the latest and try again.",
-      "retired": "This scheme is retired, so no new class can use it."
+      "retired": "This scheme is retired, so no new class can use it.",
+      "exists": "This section already has its own numbers for this subject.",
+      "notProposed": "Only numbers waiting for approval can be approved or rejected.",
+      "outOfDate": "The subject's scheme changed meanwhile; the teacher sends the numbers again.",
+      "partsChanged": "The scheme changed meanwhile: it was reloaded, open it again."
     }
   },
   "list": {

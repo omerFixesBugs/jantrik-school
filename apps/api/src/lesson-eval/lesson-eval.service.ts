@@ -514,6 +514,35 @@ export class LessonEvalService {
     };
   }
 
+  /**
+   * FA4 (docs/plans/fa4-feeds.md): these students' lesson marks in these subjects, every kitab,
+   * from `from` to `to` (cleared rows left out), for an assessment scheme's feed. Read only: the
+   * assessment module never reads lesson tables itself (architecture rule 4).
+   */
+  async marksFor(q: {
+    studentIds: readonly string[];
+    subjectIds: readonly string[];
+    from: IsoDate;
+    to: IsoDate;
+  }): Promise<{ studentId: string; subjectId: string; date: IsoDate; mark: LessonMark }[]> {
+    if (q.studentIds.length === 0 || q.subjectIds.length === 0 || q.from > q.to) return [];
+    const rows = await this.db.tx.lessonEvaluation.findMany({
+      where: {
+        studentId: { in: [...q.studentIds] },
+        subjectId: { in: [...q.subjectIds] },
+        evalDate: { gte: dateToDb(q.from), lte: dateToDb(q.to) },
+        mark: { not: null },
+      },
+      select: { studentId: true, subjectId: true, evalDate: true, mark: true },
+    });
+    return rows.map((r) => ({
+      studentId: r.studentId,
+      subjectId: r.subjectId,
+      date: dateFromDb(r.evalDate),
+      mark: r.mark!,
+    }));
+  }
+
   // ─────────────────────────── Rules ───────────────────────────
 
   private async today(): Promise<IsoDate> {

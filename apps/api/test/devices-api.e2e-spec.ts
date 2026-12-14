@@ -88,7 +88,7 @@ describe('devices API', () => {
         direction: 'BOTH',
         ...body,
       }).expect(201)
-    ).body as DeviceView;
+    ).body as DeviceView & { serialNo: string };
   const devices = async (token: string) =>
     ((await get(token, '/attendance/devices').expect(200)).body as DeviceList).devices;
   const feed = async (token: string, query: Record<string, string> = {}) =>
@@ -434,7 +434,7 @@ describe('devices API', () => {
         { deviceUserId: '9001', staffUserId: staff.userId },
       ]);
       clock.set(at('09:30:00'));
-      reader = sim(device.serialNo);
+      reader = sim(device.serialNo!);
       await upload(reader, [
         ['101', '08:10:00'],
         ['102', '08:10:01'],
@@ -544,7 +544,7 @@ describe('devices API', () => {
     it('flagged: NEW_IP, OUTSIDE_HOURS or BURST without a review; other flags are not', async () => {
       clock.set(at('09:40:00'));
       // Another address: NEW_IP. Before 05:00: OUTSIDE_HOURS. Ten minutes ahead: CLOCK_FUTURE.
-      await upload(sim(device.serialNo), [['101', '09:39:00']]);
+      await upload(sim(device.serialNo!), [['101', '09:39:00']]);
       await upload(reader, [
         ['102', '04:30:00'],
         ['201', '09:50:00'],

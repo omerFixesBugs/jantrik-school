@@ -1,16 +1,30 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@jantrik/db';
 import {
+  ASSESSMENT_LIMITS,
+  addDays,
   assessmentSource,
   assessmentSpecOf,
+  dateFromDb,
+  feedInstances,
+  feedPointsOk,
+  isFeed,
   overrideFits,
   schemeSubjectResult,
   type AssessmentInstanceScore,
+  type AssessmentKind,
   type AssessmentSchemeContent,
+  type FeedDay,
+  type IsoDate,
+  type SchemePreviewInput,
   type SchemeSubjectResult,
 } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
+import { LessonEvalService } from '../lesson-eval/lesson-eval.service.js';
 import { Db } from '../tenancy/db.service.js';
+import { TenantAccessService } from '../tenancy/tenant-access.service.js';
+import { AssessmentSchemesService } from './assessment-schemes.service.js';
 
 /** One subject a class sits in an exam; the scheme's final mark is out of its full marks. */
 export interface SchemeSubjectRef {
@@ -38,6 +52,8 @@ export type SchemeBlockerCode =
   | 'MAKE_UP_PENDING'
   | 'TERM_NOT_PUBLISHED'
   | 'FEED_NOT_READY'
+  /** FA4: an earlier term published without this feed part (republish it). */
+  | 'FEED_NOT_PUBLISHED'
   // FA3b: a section's override waiting for approval, or no longer fitting the subject's scheme.
   | 'OVERRIDE_PROPOSED'
   | 'OVERRIDE_OUT_OF_DATE';
@@ -68,6 +84,15 @@ export interface EarlierExam {
   totals: ReadonlyMap<string, ExamTotal>;
   examClassId: string;
   publishedVersion: number;
+  /** The exam's last day when it was published: a later term's feed starts the day after (FA4). */
+  endsOn: IsoDate;
+  /** `${subjectId}:${studentId}` with a published line, so a missing feed part is told apart. */
+  lines: ReadonlySet<string>;
+  /**
+   * The term's parts as published, by `${subjectId}:${studentId}:${componentKey}`: a feed of an
+   * earlier term counts as published, never read again (FA4).
+   */
+  feeds: ReadonlyMap<string, { aggregateH: number | null; outOf: number }>;
 }
 
 export interface SchemeFinal {
@@ -107,8 +132,32 @@ export interface SchemeComputeInput {
    * published. The exams module reads its own tables.
    */
   earlierExam: (termKey: string) => Promise<EarlierExam | null>;
+  /** This exam's last day: the end of this term's feed (FA4). */
+  termEndsOn: IsoDate;
   /** Publishing: the class's columns are held FOR SHARE, so no save lands meanwhile. */
   lock?: boolean;
+  /** The recalculation preview (FA3b-2): grade as if this change were made. Never with `lock`. */
+  whatIf?: SchemeWhatIf;
+}
+
+/** An override approved, or a scheme with other numbers (its terms and parts as sent). */
+export type SchemeWhatIf =
+  { overrideId: string } | { schemeId: string; content: AssessmentSchemeContent };
+
+/** An override's copy with the subject's scheme's feed points tables (its parts sit in the same places). */
+function withBasePoints(
+  base: AssessmentSchemeContent,
+  copy: AssessmentSchemeContent,
+): AssessmentSchemeContent {
+  return {
+    terms: copy.terms.map((term, i) => ({
+      ...term,
+      components: term.components.map((c, j) => {
+        const b = base.terms[i]?.components[j];
+        return b && isFeed(assessmentSource(c.kind)) ? { ...c, points: b.points ?? null } : c;
+      }),
+    })),
+  };
 }
 
 /**
@@ -123,10 +172,82 @@ export class AssessmentResultsService {
   constructor(
     private readonly db: Db,
     private readonly context: RequestContext,
+    private readonly schemes: AssessmentSchemesService,
+    private readonly lessonEval: LessonEvalService,
+    private readonly tenantAccess: TenantAccessService,
   ) {}
 
   private get tenantId(): string {
     return this.context.requirePrincipal().tenantId!;
+  }
+
+  /**
+   * The preview's change, checked (FA3b-2) as the real step checks it, so the preview never shows
+   * what Approve or Save would refuse: an override of this class and year waiting for approval
+   * and still fitting the subject's scheme (409 OUT_OF_DATE, as a decision); or one of the
+   * office's schemes this class uses (422 NOT_USED), with content a save accepts (409
+   * KEYS_IN_USE). Never an override's copy (404).
+   */
+  async whatIf(
+    input: SchemePreviewInput,
+    academicYearId: string,
+    classLevelId: string,
+  ): Promise<SchemeWhatIf> {
+    const tx = this.db.tx;
+    const assigned = await tx.assessmentSchemeAssignment.findMany({
+      where: { academicYearId, classLevelId },
+      select: { subjectId: true, scheme: { select: { id: true, spec: true } } },
+    });
+    if (input.overrideId) {
+      const o = await tx.assessmentSchemeOverride.findUnique({
+        where: { id: input.overrideId },
+        select: {
+          id: true,
+          academicYearId: true,
+          classLevelId: true,
+          subjectId: true,
+          status: true,
+          baseSchemeId: true,
+          scheme: { select: { spec: true } },
+        },
+      });
+      if (!o) throw new NotFoundException('Override not found');
+      if (o.academicYearId !== academicYearId || o.classLevelId !== classLevelId) {
+        throw apiError(422, 'OTHER_CLASS', 'This override is for another class or year');
+      }
+      if (o.status !== 'PROPOSED') {
+        throw apiError(409, 'NOT_PROPOSED', 'Only an override waiting for approval is previewed');
+      }
+      const current = (
+        assigned.find((a) => a.subjectId === o.subjectId) ??
+        assigned.find((a) => a.subjectId === null)
+      )?.scheme;
+      if (
+        current?.id !== o.baseSchemeId ||
+        !overrideFits(
+          current.spec as unknown as AssessmentSchemeContent,
+          o.scheme.spec as unknown as AssessmentSchemeContent,
+        )
+      ) {
+        throw apiError(409, 'OUT_OF_DATE', 'The subject’s scheme changed: propose it again');
+      }
+      return { overrideId: o.id };
+    }
+    const scheme = await tx.assessmentScheme.findFirst({
+      where: { id: input.schemeId!, override: null },
+      select: { id: true, spec: true },
+    });
+    if (!scheme) throw new NotFoundException('Scheme not found');
+    if (!assigned.some((a) => a.scheme.id === scheme.id)) {
+      throw apiError(422, 'NOT_USED', 'This class does not use the scheme this year');
+    }
+    const content = input.content as AssessmentSchemeContent;
+    await this.schemes.keepKeysInUse(
+      scheme.id,
+      content,
+      scheme.spec as unknown as AssessmentSchemeContent,
+    );
+    return { schemeId: scheme.id, content };
   }
 
   async compute(input: SchemeComputeInput): Promise<SchemeResults> {
@@ -138,6 +259,7 @@ export class AssessmentResultsService {
       uses: [],
       schemes: [],
     };
+    if (input.lock && input.whatIf) throw new Error('A preview never publishes');
     if (input.lock) {
       // After the exam class (FOR UPDATE, the caller's). The class first: a new column (create
       // holds it FOR SHARE) or an assignment change waits for the publish (review round 1).
@@ -149,27 +271,43 @@ export class AssessmentResultsService {
           AND class_level_id = ${input.classLevelId}::uuid
         FOR SHARE`;
     }
-    const assigned = await tx.assessmentSchemeAssignment.findMany({
-      where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
-      select: {
-        subjectId: true,
-        scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
-      },
-    });
+    const whatIf = input.whatIf;
+    // The preview's scheme with other numbers, wherever the class uses it.
+    const edited = <T extends { id: string; spec: Prisma.JsonValue }>(scheme: T): T =>
+      whatIf && 'schemeId' in whatIf && scheme.id === whatIf.schemeId
+        ? { ...scheme, spec: whatIf.content as unknown as Prisma.JsonValue }
+        : scheme;
+    const assigned = (
+      await tx.assessmentSchemeAssignment.findMany({
+        where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
+        select: {
+          subjectId: true,
+          scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
+        },
+      })
+    ).map((a) => ({ ...a, scheme: edited(a.scheme) }));
     const classDefault = assigned.find((a) => a.subjectId === null)?.scheme ?? null;
     const schemeOf = (subjectId: string) =>
       assigned.find((a) => a.subjectId === subjectId)?.scheme ?? classDefault;
     // FA3b: a section's override (read under the class level's lock, as the assignments).
-    const overrides = await tx.assessmentSchemeOverride.findMany({
-      where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
-      select: {
-        sectionId: true,
-        subjectId: true,
-        status: true,
-        baseSchemeId: true,
-        scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
-      },
-    });
+    const overrides = (
+      await tx.assessmentSchemeOverride.findMany({
+        where: { academicYearId: input.academicYearId, classLevelId: input.classLevelId },
+        select: {
+          id: true,
+          sectionId: true,
+          subjectId: true,
+          status: true,
+          baseSchemeId: true,
+          scheme: { select: { id: true, version: true, nameBn: true, nameEn: true, spec: true } },
+        },
+      })
+    ).map((o) =>
+      // The preview's override approved (an approval keeps its numbers as they are).
+      whatIf && 'overrideId' in whatIf && o.id === whatIf.overrideId
+        ? { ...o, status: 'APPROVED' as const }
+        : o,
+    );
 
     // The subjects graded by a scheme, with the terms counted: one plan a scheme, for the
     // sections it grades (the subject's, or a section's approved override of it).
@@ -222,7 +360,9 @@ export class AssessmentResultsService {
         groups.set(scheme.id, group);
       }
       return [...groups.values()].map(({ scheme, sitting: theirs }) => {
-        const content = scheme.spec as unknown as AssessmentSchemeContent;
+        const own = scheme.spec as unknown as AssessmentSchemeContent;
+        // An override keeps the scheme's points tables (FA4, review round 1).
+        const content = scheme.id === base.id ? own : withBasePoints(baseContent, own);
         // An override keeps the scheme's terms and parts: the same terms counted.
         const spec = { terms: assessmentSpecOf(content).terms.slice(0, at + 1) };
         // The columns are made under the subject's scheme, whichever grades them.
@@ -296,18 +436,70 @@ export class AssessmentResultsService {
       });
     }
 
+    // FA4: the lesson evaluation feed, when the module is on; read once a window.
+    const lessonFeed = (t: { components: readonly { kind: AssessmentKind }[] }) =>
+      t.components.some((c) => assessmentSource(c.kind) === 'LESSON_EVAL');
+    const lessonSubjects = [
+      ...new Set(
+        plans.filter((p) => p.spec.terms.some(lessonFeed)).map((p) => p.subject.subjectId),
+      ),
+    ];
+    const lessonOn =
+      lessonSubjects.length > 0 &&
+      (await this.tenantAccess.getEnabledModules(this.tenantId)).includes('LESSON_EVAL');
+    let yearStart: IsoDate | undefined;
+    const yearStartsOn = async () =>
+      (yearStart ??= dateFromDb(
+        (
+          await tx.academicYear.findUniqueOrThrow({
+            where: { id: input.academicYearId },
+            select: { startDate: true },
+          })
+        ).startDate,
+      ));
+    const windows = new Map<string, Map<string, FeedDay[]>>();
+    const lessonDays = async (from: IsoDate, to: IsoDate) => {
+      const k = `${from}:${to}`;
+      if (!windows.has(k)) {
+        const byKey = new Map<string, FeedDay[]>();
+        for (const r of await this.lessonEval.marksFor({
+          studentIds: input.students.map((st) => st.studentId),
+          subjectIds: lessonSubjects,
+          from,
+          to,
+        })) {
+          const key = `${r.subjectId}:${r.studentId}`;
+          const list = byKey.get(key) ?? [];
+          list.push({ date: r.date, mark: r.mark });
+          byKey.set(key, list);
+        }
+        windows.set(k, byKey);
+      }
+      return windows.get(k)!;
+    };
+
+    // An earlier term published without a feed part: the students by `${subjectId}:${termKey}`.
+    const feedUnpublished = new Map<string, Set<string>>();
     const fed = new Set<string>();
     for (const p of plans) {
       const { subject, scheme } = p;
       const mine = columns.filter(
         (c) => c.subjectId === subject.subjectId && c.schemeId === p.columnSchemeId,
       );
-      const feeds = p.spec.terms
-        .flatMap((t) => t.components)
-        .filter((c) => {
+      // A feed not ready (FA4): Hifz (FA-9), the lesson evaluation module off, no points table (a
+      // scheme saved before FA4) or a term without an exam (nothing ends the feed's window).
+      const feeds = p.spec.terms.flatMap((t) =>
+        t.components.filter((c) => {
           const source = assessmentSource(c.kind);
-          return source === 'LESSON_EVAL' || source === 'HIFZ';
-        });
+          return (
+            isFeed(source) &&
+            (source === 'HIFZ' ||
+              !lessonOn ||
+              !feedPointsOk(source, c.points) ||
+              !t.components.some((x) => assessmentSource(x.kind) === 'EXAM'))
+          );
+        }),
+      );
       // Once a subject: an override has the same parts.
       if (feeds.length > 0 && !fed.has(subject.subjectId)) {
         fed.add(subject.subjectId);
@@ -379,6 +571,20 @@ export class AssessmentResultsService {
       const nothing = new Map<string, number>();
       const blanks = new Map<string, number>();
       const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
+      // This term's lesson evaluations: from the day after the latest earlier term's exam (the
+      // year's first day) to this exam's last day.
+      let days: Map<string, FeedDay[]> | null = null;
+      const current = p.spec.terms.find((t) => t.key === input.termKey);
+      if (lessonOn && current && lessonFeed(current)) {
+        const lastEnd = p.spec.terms.reduce<IsoDate | null>((a, t) => {
+          const end = t.key === input.termKey ? undefined : earlier.get(t.key)?.endsOn;
+          return end && (a === null || end > a) ? end : a;
+        }, null);
+        days = await lessonDays(
+          lastEnd ? addDays(lastEnd, 1) : await yearStartsOn(),
+          input.termEndsOn,
+        );
+      }
       for (const st of p.sitting) {
         const scores: Record<string, AssessmentInstanceScore[]> = {};
         for (const term of p.spec.terms) {
@@ -412,8 +618,48 @@ export class AssessmentResultsService {
                   ? st.exam.get(subject.examSubjectId)
                   : earlier.get(term.key)?.totals.get(`${subject.subjectId}:${st.studentId}`);
               scores[c.key] = total ? [{ order: 0, ...total, madeUpH: null }] : [];
+            } else if (source === 'LESSON_EVAL') {
+              if (term.key === input.termKey) {
+                // This term's days (none while the feed is not ready: a blocker above).
+                scores[c.key] =
+                  days && c.points && feedPointsOk(source, c.points)
+                    ? feedInstances(
+                        c.points,
+                        days.get(`${subject.subjectId}:${st.studentId}`) ?? [],
+                      )
+                    : [];
+              } else {
+                // An earlier term's, as published: its aggregate, one instance. A student with a
+                // published line but not this part: that term was published without it (a
+                // blocker); one without a line (joined later) counts nothing, as for the exam.
+                const e = earlier.get(term.key);
+                const line = `${subject.subjectId}:${st.studentId}`;
+                const f = e?.feeds.get(`${line}:${c.key}`);
+                if (!f && e?.lines.has(line)) {
+                  const k = `${subject.subjectId}:${term.key}`;
+                  feedUnpublished.set(k, (feedUnpublished.get(k) ?? new Set()).add(st.studentId));
+                }
+                scores[c.key] =
+                  f &&
+                  f.aggregateH !== null &&
+                  Number.isInteger(f.outOf) &&
+                  f.outOf >= 1 &&
+                  f.outOf <= ASSESSMENT_LIMITS.subjectFullMarks &&
+                  f.aggregateH >= 0 &&
+                  f.aggregateH <= f.outOf * 100
+                    ? [
+                        {
+                          order: 0,
+                          fullMarks: f.outOf,
+                          scoreH: f.aggregateH,
+                          absent: false,
+                          madeUpH: null,
+                        },
+                      ]
+                    : [];
+              }
             }
-            // LESSON_EVAL and HIFZ: FA4 (a blocker above until then).
+            // HIFZ: FA4-H, once FA-9 is decided (a blocker above until then).
           }
         }
         const result = schemeSubjectResult(p.spec, subject.fullMarks, scores);
@@ -450,6 +696,16 @@ export class AssessmentResultsService {
           });
         }
       }
+    }
+    for (const [k, students] of feedUnpublished) {
+      const [subjectId, termKey] = k.split(':') as [string, string];
+      out.blockers.push({
+        code: 'FEED_NOT_PUBLISHED',
+        subjectId,
+        sectionId: null,
+        termKey,
+        count: students.size,
+      });
     }
 
     const useOf = (schemeId: string, termKeys: string[], subjectId: string) => {
