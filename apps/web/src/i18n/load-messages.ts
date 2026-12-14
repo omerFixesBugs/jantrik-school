@@ -7,7 +7,16 @@ import type { Locale } from './config';
 const FEE_AREAS = ['common', 'counter', 'setup', 'reports', 'guardian', 'online'] as const;
 
 /** Exam screens likewise: messages/exams/<area>.<locale>.json, merged into `exams`. */
-const EXAM_AREAS = ['common', 'marks', 'setup', 'results', 'guardian', 'boards'] as const;
+const EXAM_AREAS = [
+  'common',
+  'marks',
+  'setup',
+  'results',
+  'guardian',
+  'boards',
+  'assessments',
+  'invigilation',
+] as const;
 
 /** Attendance devices likewise: messages/devices/<area>.<locale>.json, merged into `devices`. */
 const DEVICE_AREAS = ['devices', 'people', 'import'] as const;
@@ -25,7 +34,7 @@ const ACCOUNT_AREAS = ['password'] as const;
 const PROMOTION_AREAS = ['wizard'] as const;
 
 /** Notices likewise: messages/notices/<area>.<locale>.json, merged into `notices`. */
-const NOTICE_AREAS = ['board', 'manage', 'broadcasts'] as const;
+const NOTICE_AREAS = ['board', 'manage', 'broadcasts', 'templates'] as const;
 
 /** Documents (sprint 1 P8) likewise: messages/documents/<area>.<locale>.json, into `documents`. */
 const DOCUMENT_AREAS = [

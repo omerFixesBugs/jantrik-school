@@ -514,6 +514,9 @@ function ReportCardPage({
         </tfoot>
       </table>
 
+      {/* Staff: a page of its own after the card (below), so the card keeps to one A4. */}
+      {as === 'guardian' && <SchemeBreakdowns card={card} as="guardian" />}
+
       <section className="grid gap-3 sm:grid-cols-2 print:grid-cols-2">
         <dl
           className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg border p-3"
@@ -637,7 +640,7 @@ function ReportCardPage({
       </p>
     </>
   );
-  return (
+  const article = (
     <article
       className={cn(
         'exam-page bg-card mx-auto flex w-full max-w-[210mm] flex-col gap-4 rounded-xl border p-6 text-sm print:max-w-none print:rounded-none print:border-0 print:bg-white print:p-0 print:text-black',
@@ -657,5 +660,115 @@ function ReportCardPage({
         body
       )}
     </article>
+  );
+  if (as === 'guardian') return article;
+  return (
+    <>
+      {article}
+      <SchemeBreakdowns card={card} as="staff" />
+    </>
+  );
+}
+
+/**
+ * FA3c: how each subject's final mark was made by its assessment scheme, from the published
+ * snapshot: each part's aggregate and its line out of its share, then the total. The office's
+ * card shows it; a guardian opens it. An issued marksheet from before has none.
+ */
+function SchemeBreakdowns({ card, as }: { card: ReportCard; as: 'staff' | 'guardian' }) {
+  const t = useTranslations('exams.print');
+  const locale = useLocale() as Locale;
+  const name = (x: { nameBn: string | null; nameEn: string | null }) =>
+    displayName(x.nameBn, x.nameEn, locale);
+  const subjects = card.subjects.filter((s) => s.scheme);
+  if (subjects.length === 0) return null;
+  const outOf = (h: number, share: number) =>
+    `${formatMarks(h, locale)}/${formatMarks(share, locale)}`;
+  const body = subjects.map((s) => (
+    <table
+      key={s.subject.id}
+      className="w-full break-inside-avoid border-collapse text-xs"
+      data-testid="scheme-breakdown"
+    >
+      <caption className="py-1 text-start text-sm font-medium">{name(s.subject)}</caption>
+      <thead>
+        <tr className="text-muted-foreground border-b print:text-black">
+          <th scope="col" className="py-1 pe-2 text-start font-normal">
+            {t('schemePart')}
+          </th>
+          <th scope="col" className="px-2 py-1 text-end font-normal">
+            {t('schemeAggregate')}
+          </th>
+          <th scope="col" className="py-1 ps-2 text-end font-normal">
+            {t('schemeLine')}
+          </th>
+        </tr>
+      </thead>
+      {/* One row group a term: its header row names the rows under it only. */}
+      {s.scheme!.terms.map((term) => (
+        <tbody key={term.key}>
+          {s.scheme!.terms.length > 1 && (
+            <tr className="border-b">
+              <th scope="rowgroup" colSpan={2} className="py-1 pe-2 text-start font-medium">
+                {name(term)}
+              </th>
+              <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
+                {outOf(term.contributionH, term.shareH)}
+              </td>
+            </tr>
+          )}
+          {term.parts.map((p) => (
+            <tr key={p.key} className="border-b">
+              <th scope="row" className="py-1 pe-2 text-start font-normal">
+                {name(p)}
+                {p.counted > 1 && (
+                  <span className="text-muted-foreground ms-1 print:text-black">
+                    ({t('schemeCounted', { count: formatCount(p.counted, locale) })})
+                  </span>
+                )}
+              </th>
+              <td className="font-numeric px-2 py-1 text-end whitespace-nowrap">
+                {p.aggregateH === null
+                  ? '—'
+                  : `${formatMarks(p.aggregateH, locale)}/${formatCount(p.outOf, locale)}`}
+              </td>
+              <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
+                {outOf(p.contributionH, p.shareH)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      ))}
+      <tfoot>
+        <tr className="font-semibold">
+          <th scope="row" colSpan={2} className="py-1 pe-2 text-start">
+            {t('schemeFinal')}
+          </th>
+          <td className="font-numeric py-1 ps-2 text-end whitespace-nowrap">
+            {formatMarks(s.obtainedH, locale)}/{formatCount(s.fullMarks, locale)}
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  ));
+  return as === 'guardian' ? (
+    <details className="rounded-lg border p-3" data-testid="scheme-breakdowns">
+      <summary className="min-h-(--control-h) cursor-pointer content-center font-medium">
+        {t('schemeTitle')}
+      </summary>
+      <div className="mt-2 flex flex-col gap-2">{body}</div>
+    </details>
+  ) : (
+    // A page of its own after the card (.exam-page breaks after each page in print).
+    <section
+      className="exam-page bg-card mx-auto flex w-full max-w-[210mm] flex-col gap-2 rounded-xl border p-6 text-sm print:max-w-none print:rounded-none print:border-0 print:bg-white print:p-0 print:text-black"
+      data-testid="scheme-breakdowns"
+    >
+      <h2 className="font-medium">
+        {t('schemeTitle')}: {name(card.student)} ({card.section.name}
+        {card.roll != null && `, ${formatIdentifier(card.roll)}`})
+      </h2>
+      {body}
+    </section>
   );
 }

@@ -397,3 +397,100 @@ One entry per item, added when the item is done.
 - **Leave allowances per institute (checked, nothing to build):** each institute's leave types are its own (a tenant table); the owner or an admin changes a type's yearly allowance, adds or retires types on the leave area's "types" tab (`/leave/types`), covered by the staff leave API tests. The usual three (casual 10, sick 14, unpaid without limit) are confirmed as defaults.
 - **Devices for sales:** [devices-supported.md](../devices-supported.md), a plain list (ZKTeco with ADMS / push 2.x, e.g. MB360; what is not supported; what to ask before promising a model).
 - **Device log import (draft PR, Tier C):** a device without ADMS (no serial number), and **Devices → Import a log file**: ZKTeco `attlog.dat`, CSV or Excel, a preview in groups with samples (new, already stored, unknown ID, twice in the file, future, too old, unreadable), then the new punches stored in one batch by one definer function (`import_store_punches`, tenant from the signed context only; `jantrik_app` still has no INSERT on punches) and processed as received ones (past registers and staff days within the last 30 days, this academic year only for students, manual wins, no SMS); the batches listed. Decisions DI-1 to DI-10, for the owner to confirm.
+- **Dashboard size budget:** first-load JavaScript 311.3 → 287.7 KB (gzip; limit 313 → 303 KB), with each role's own parts and what may be empty loaded on their own (next/dynamic), the first screens unchanged.
+
+## Second program (from 13 Dec 2026): self-serve, flexible assessment, workload
+
+One line per item. Order: self-serve step 1 (the demo server), the flexible assessment plan (waits
+for the owner), then the workload items.
+
+- **Self-serve SaaS plan:** approved with decisions SS-1 to SS-16
+  ([plans/self-serve-saas.md](../plans/self-serve-saas.md)); steps 2–7 wait.
+- **Workload 3, testimonials for a batch:** a section's testimonials in one go, with the results
+  pasted from the board's spreadsheet and one print for all
+  ([documents.md](../documents.md#testimonials-sprint-1-p9b)).
+- **Workload item 4, Excel lists for government forms:** board registration (SSC/HSC), stipend and
+  BANBEIS counts from existing fields, each file marked a draft to verify against a real sample
+  ([students.md](../students.md)).
+- **Workload 1, scan an ID card at the fee counter:** a USB scanner or the phone camera reads the
+  card's QR and the student's ledger opens; cancelled and unknown cards say so
+  ([fees.md](../fees.md#scanning-an-id-card-workload-item-1-13-dec-2026)).
+- **Flexible assessment plan (approved 13 Dec 2026 with the defaults):**
+  [plans/flexible-assessment.md](../plans/flexible-assessment.md): schemes of components and
+  terms, the phone grid, publish with the breakdown, the madrasa feeds, and the student ID's gaps
+  (`{CLASS}`, imported IDs, retired codes); decisions FA-1 to FA-10, SID-1, SID-2.
+- **Workload item 5, notice and SMS templates:** a holiday, an exam's start, the month's fees and a
+  guardians' meeting fill a new notice or SMS, still editable; the SMS keeps the preview, cost and
+  cap ([notices.md](../notices.md)).
+- **Workload item 7, a teacher's day:** today's classes on the dashboard lead to the register and
+  today's diary, with the class now or next marked
+  ([plans/class-routine.md](../plans/class-routine.md) → RT-10).
+- **Workload item 10b, marks from Excel:** a blank sheet per section, read back on the device and
+  checked with the rules of typing before it fills the draft ([exams.md](../exams.md)); the
+  comment bank (10a) waits for the plan in #105.
+- **Workload plans (items 2, 8, 9, 10a):** they add tables (item 2 also money), so they wait for
+  the owner ([plans/workload-items.md](../plans/workload-items.md)); item 6 already exists (PY-19).
+- **Flexible assessment FA1a, the scheme functions:** components, terms, absent rules, the six
+  presets and the pure calculation (the final mark cut once from the exact weighted sum; two
+  review rounds), plus golden files pinning today's GPA, division and marks results
+  (`packages/shared/src/__golden__/`).
+- **Flexible assessment FA1b, schemes stored:** the scheme and assignment tables (RLS, exit
+  classification), the API with versions, retiring and audit ([exams.md](../exams.md)); no result
+  uses a scheme yet.
+- **Flexible assessment FA1c, the setup screen:** Exams → Setup → Assessment: copy a preset, edit
+  terms and parts with the reasons a save waits, retire or delete, and each class's or subject's
+  scheme per year (bn and en, checked at 390 px).
+- **Flexible assessment FA2a, assessments and marks stored:** the `assessments` and
+  `assessment_marks` tables (RLS, marks never deleted), the grid, columns and whole-column saves
+  (version, submission id, audit) for the subject's teachers, and the scheme guards that keep what
+  assessments use; two review rounds.
+- **Flexible assessment FA3 detail plan:** which exam feeds a term (a term key on the exam's
+  class), the result so far for an earlier term, the new blockers, the snapshot's breakdown and the
+  locks that keep published results unchanged (`docs/plans/fa3-publish-with-scheme.md`).
+- **Flexible assessment FA3b detail plan:** teacher overrides (the numbers only, approved by
+  OWNER/ADMIN, a publish blocker while proposed or out of date) and the recalculation preview
+  (`docs/plans/fa3b-overrides-preview.md`).
+- **Flexible assessment FA2b, class tests on a phone:** Exams › Class tests (the teacher's
+  subjects, a subject's columns and marks table, a column's marks a student a line), with drafts on
+  the phone, autosave, retries and conflict handling like mark sheets; `GET /assessment/mine`.
+- **Flexible assessment FA3a, publishing with a scheme:** an exam is a scheme's term; its
+  subjects with a scheme are graded by the final mark (the terms so far, an earlier term's exam as
+  published), with new publish blockers, the breakdown in the snapshot, the counted columns locked
+  and a test that published results never change ([exams.md](../exams.md)).
+- **Flexible assessment FA3c, how the marks were made:** the report card (folded for guardians)
+  and a CSV show each scheme subject's terms, parts, lines and shares, from the snapshot only
+  ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-1, teacher overrides:** a subject teacher's copy of the scheme for
+  their section (the numbers only), approved by OWNER/ADMIN, graded per section at publish, with
+  the proposed and out-of-date blockers and the locks; the API and its tests
+  ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-1 screens:** the teacher's "This section's scheme" card on the class
+  tests page (change the numbers, withdraw) and the office's list in setup → assessment (approve,
+  reject with a reason, withdraw), with what differs from the scheme ([exams.md](../exams.md)).
+- **Flexible assessment FA3b-2, the recalculation preview (API):** an exam class's results as
+  they are and as if an override were approved or a scheme had new numbers, the students whose
+  mark, grade or pass changes; nothing written ([exams.md](../exams.md)).
+- **Flexible assessment SID, the student ID format:** a `{CLASS}` token with a counter per year
+  and class, imported codes kept and moving the counter, a changed code retired for good with a
+  reason ([admission.md](../admission.md)).
+- **Workload item 8, substitute teachers:** the office's day of periods whose teacher is on leave,
+  free teachers ranked by load and subject (one tap assigns), and the substitute's and the absent
+  teacher's day and week showing it; a teacher back or a routine edit leaves it to remove
+  ([routine.md](../routine.md#substitutes-workload-item-8)).
+- **Workload item 10a, the report card comment bank:** ten comments per language at first use,
+  edited by the office in exam setup, one tap on the remarks page adds one to the remark
+  ([exams.md](../exams.md)).
+- **Workload item 9, the invigilation roster:** sittings from the papers' times and the seat plan,
+  generated evenly without teachers on leave or busy elsewhere and avoiding their own subject,
+  hand edits kept on regeneration, swaps, an A4 roster and per-teacher slips, and the teacher's
+  "Exam duty" card ([exams.md](../exams.md)).
+- **FA4 plan, the madrasa feeds:** the lesson evaluation feed (a points table in the scheme, each
+  day one instance, the term's window ending with its exam, earlier terms as published); Hifz waits
+  for a decision, since the register has no test marks ([fa4-feeds.md](../plans/fa4-feeds.md)).
+- **FA4a, the lesson evaluation feed:** a `LESSON_EVAL` part counts the term's lesson marks by the
+  scheme's points table (each evaluation one instance, averaged; the window ends on the exam's last
+  day), earlier terms as published, read through `LessonEvalService`; Hifz still blocks (FA-9)
+  ([exams.md](../exams.md)).
+- **FA4b, the feed screens:** the scheme editor's points table (the institute's mark words), the
+  absent rules a feed allows, no new Hifz part, and a feed line on the section's assessment page
+  ([exams.md](../exams.md)).

@@ -2,7 +2,7 @@
   "headroom": 0.05,
   "default": 326,
   "routes": {
-    "/dashboard": 313,
+    "/dashboard": 303,
     "/students": 310,
     "/attendance": 294,
     "/fees": 291,

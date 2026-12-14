@@ -8,7 +8,6 @@ import {
   typicalExamMarks,
   yearProgress,
   type AttentionItem,
-  type InsightFact,
   type MeContext,
   type StudentsSummary,
 } from '@jantrik/shared';
@@ -24,11 +23,9 @@ import {
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Panel } from '@/components/dashboard/attendance-overview';
-import { DeltaPill } from '@/components/kit/pill';
 import { Donut } from '@/components/story-charts';
-import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
 import { bnGenitive, displayName } from '@/lib/names';
@@ -39,126 +36,12 @@ import { cn } from '@/lib/utils';
 const BarList = dynamic(() => import('@/components/charts').then((m) => m.BarList), { ssr: false });
 
 /*
- * The principal's dashboard (docs/design.md → Dashboards): today in one line, what needs them
- * first, where the year stands, who the students are. The numbers come from the reports the page
- * already loads; @jantrik/shared decides what to say (dashboardInsight, attentionItems), this
- * file says it.
+ * The principal's dashboard (docs/design.md → Dashboards): what needs them first, where the year
+ * stands, who the students are (the hero: hero.tsx; today in one line: insight.tsx). The numbers
+ * come from the reports the page already loads; @jantrik/shared decides what to say
+ * (dashboardInsight, attentionItems), this file says it. The page loads these panels on their own
+ * (overview-parts.ts), with the first requests for their data, so other roles carry none of them.
  */
-
-/**
- * Renders its children once they come near the viewport (charts below the fold), a sized
- * skeleton until then, so the first screen's work is only the first screen. `onVisible` starts
- * the data the children need.
- */
-export function Deferred({
-  height,
-  children,
-  onVisible,
-}: {
-  height: number;
-  children: ReactNode;
-  onVisible?: () => void;
-}) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  // Without IntersectionObserver (old browsers) everything renders at once.
-  const [near, setNear] = useState(
-    () => typeof window !== 'undefined' && !('IntersectionObserver' in window),
-  );
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || near) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) {
-          observer.disconnect();
-          setNear(true);
-        }
-      },
-      { rootMargin: '400px 0px' },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [near]);
-  useEffect(() => {
-    if (near) onVisible?.();
-  }, [near, onVisible]);
-  return near ? (
-    <>{children}</>
-  ) : (
-    <div ref={ref}>
-      <Skeleton className="rounded-card w-full" style={{ height }} />
-    </div>
-  );
-}
-
-// ───────────────────────────── The insight ─────────────────────────────
-
-/**
- * Today in one line: the facts dashboardInsight chose, in the institute's words. Each clause that
- * asks for something (registers still to come, guardians to call) links to where it is done.
- */
-export function useInsightText() {
-  const t = useTranslations('dashboard');
-  const locale = useLocale() as Locale;
-  const label = useLabel();
-  const f = (n: number) => formatCount(n, locale);
-  const section = label('section', 'Section', { inText: true });
-  const sectionOf = locale === 'bn' ? bnGenitive(section) : section;
-  const classLevel = label('class_level', 'Class', { inText: true });
-  const text = (fact: InsightFact): string => {
-    switch (fact.kind) {
-      case 'coverage':
-        return t('insightCoverage', {
-          taken: f(fact.taken),
-          total: f(fact.total),
-          section,
-          sectionOf,
-        });
-      case 'allTaken':
-        return t('insightAllTaken', { section, sectionOf });
-      case 'present':
-        return t('insightPresent', { present: f(fact.present), counted: f(fact.counted) });
-      case 'call':
-        return t('insightCall', { count: f(fact.count), n: fact.count });
-      case 'week':
-        return t(fact.change > 0 ? 'insightWeekUp' : 'insightWeekDown', {
-          change: formatCount(Math.abs(fact.change), locale),
-        });
-      case 'dayOff':
-        return fact.name ? t('insightHoliday', { name: fact.name }) : t('insightDayOff');
-      case 'setup':
-        return t('insightSetup', { classLevel, section });
-    }
-  };
-  return (facts: InsightFact[], links: { callHref?: string } = {}): ReactNode =>
-    facts.map((fact, i) => {
-      const words = text(fact);
-      const to =
-        fact.kind === 'call'
-          ? (links.callHref ?? '/attendance/today')
-          : fact.kind === 'coverage'
-            ? '/attendance/today'
-            : fact.kind === 'setup'
-              ? '/setup/classes'
-              : null;
-      return (
-        // Fragments: each link sits inside the sentence (an inline link, not a lone target).
-        <Fragment key={fact.kind}>
-          {i > 0 && ' · '}
-          {to ? (
-            <Link
-              href={to}
-              className="decoration-hero-foreground/40 hover:decoration-hero-foreground focus-visible:ring-hero-foreground rounded-sm underline underline-offset-4 outline-none focus-visible:ring-2"
-            >
-              {words}
-            </Link>
-          ) : (
-            words
-          )}
-        </Fragment>
-      );
-    });
-}
 
 // ───────────────────────────── Needs attention ─────────────────────────────
 
@@ -428,79 +311,5 @@ export function TermTimeline({ context }: { context: MeContext }) {
         </ul>
       )}
     </Panel>
-  );
-}
-
-// ───────────────────────────── The hero ─────────────────────────────
-
-/**
- * The top of the principal's day: the date in both calendars, the greeting by name, today in one
- * line, the main jobs, and this week's present % against last week's. On the theme's hero (a
- * gradient in the accent, or English medium's soft tint); the madrasa's pattern shows through.
- */
-export function DashboardHero({
-  date,
-  greeting,
-  insight,
-  week,
-  actions,
-}: {
-  date: ReactNode;
-  greeting: string;
-  insight: ReactNode;
-  /** This week's present % and its change against last week, in points (null: not known). */
-  week: { percent: number | null; change: number | null; loading?: boolean };
-  actions: ReactNode;
-}) {
-  const t = useTranslations('dashboard');
-  const locale = useLocale() as Locale;
-  const f = (n: number) => formatCount(n, locale);
-  return (
-    <section
-      aria-labelledby="dashboard-greeting"
-      data-testid="dashboard-hero"
-      className="from-hero-from to-hero-to text-hero-foreground rounded-card shadow-card girih grid items-end gap-x-8 gap-y-5 bg-linear-to-br p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_auto]"
-    >
-      <div className="flex min-w-0 flex-col gap-3">
-        <div className="text-hero-muted flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-          {date}
-        </div>
-        <h2 id="dashboard-greeting" className="font-heading text-2xl sm:text-3xl">
-          {greeting}
-        </h2>
-        <p className="text-hero-muted max-w-prose text-base" data-testid="dashboard-insight">
-          {insight}
-        </p>
-        <div className="mt-1">{actions}</div>
-      </div>
-      {week.loading && (
-        <div aria-hidden className="flex flex-col gap-2 lg:items-end">
-          <span className="bg-hero-foreground/15 h-4 w-28 rounded-full" />
-          <span className="bg-hero-foreground/15 h-12 w-24 rounded-xl" />
-        </div>
-      )}
-      {!week.loading && week.percent !== null && (
-        <div className="flex flex-col gap-1.5 lg:items-end lg:text-end" data-testid="hero-week">
-          <span className="text-hero-muted text-sm">{t('heroWeek')}</span>
-          <span className="font-numeric text-5xl leading-none font-light">
-            {f(Math.round(week.percent))}%
-          </span>
-          {week.change !== null && (
-            <span className="flex flex-wrap items-center gap-2 lg:justify-end">
-              <DeltaPill
-                change={week.change}
-                display={`${formatCount(Math.abs(week.change), locale)}%`}
-                better="up"
-                label={t('weekChangeLabel', {
-                  change: formatCount(Math.abs(week.change), locale),
-                  more: week.change > 0 ? 'true' : 'false',
-                })}
-              />
-              <span className="text-hero-muted text-xs">{t('vsLastWeek')}</span>
-            </span>
-          )}
-        </div>
-      )}
-    </section>
   );
 }

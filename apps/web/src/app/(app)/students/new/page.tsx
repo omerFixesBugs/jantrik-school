@@ -288,7 +288,7 @@ function Admission() {
             value={studentCode}
             onChange={setStudentCode}
             dir="ltr"
-            maxLength={30}
+            maxLength={40}
             placeholder={settings.data?.example}
             hint={
               settings.data ? t('studentCodeHint', { example: settings.data.example }) : undefined

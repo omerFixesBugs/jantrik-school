@@ -34,6 +34,7 @@ import { HealthModule } from './health/health.module.js';
 import { HifzModule } from './hifz/hifz.module.js';
 import { LessonEvalModule } from './lesson-eval/lesson-eval.module.js';
 import { RoutineModule } from './routine/routine.module.js';
+import { AssessmentModule } from './assessment/assessment.module.js';
 import { ExamBoardsModule } from './exam-boards/exam-boards.module.js';
 import { ImportsModule } from './imports/imports.module.js';
 import { InstituteProfileModule } from './institute/institute-profile.module.js';
@@ -49,6 +50,7 @@ import { SetupModule } from './setup/setup.module.js';
 import { StaffAttendanceModule } from './staff-attendance/staff-attendance.module.js';
 import { StaffLeaveModule } from './staff-leave/staff-leave.module.js';
 import { StaffModule } from './staff/staff.module.js';
+import { RosterExportsModule } from './students/roster-exports.js';
 import { StudentsModule } from './students/students.module.js';
 import { TenancyModule } from './tenancy/tenancy.module.js';
 import { PlatformAuthGuard } from './platform/platform-auth.guard.js';
@@ -88,6 +90,7 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     AppearanceModule,
     InstituteProfileModule,
     StudentsModule,
+    RosterExportsModule,
     SetupModule,
     StaffModule,
     ImportsModule,
@@ -105,6 +108,7 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     RoutineModule,
     DiaryModule,
     ExamBoardsModule,
+    AssessmentModule,
     DonationsModule,
     AccountsModule,
     PayrollModule,

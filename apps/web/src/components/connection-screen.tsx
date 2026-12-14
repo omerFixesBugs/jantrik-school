@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { Logo } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
+import { countAllColumnDrafts } from '@/lib/assessment/column-drafts';
 import { countAllDrafts } from '@/lib/attendance/drafts';
 import { countAllDiaryDrafts } from '@/lib/diary/drafts';
 import { countAllMarkDrafts } from '@/lib/exams/sheet-drafts';
@@ -23,7 +24,8 @@ export function ConnectionScreen({ onRetry }: { onRetry: () => void }) {
   const t = useTranslations('connection');
   const locale = useLocale() as Locale;
   const [drafts] = useState(() => countAllDrafts());
-  const [markDrafts] = useState(() => countAllMarkDrafts());
+  // Exam sheets and class test columns alike are marks.
+  const [markDrafts] = useState(() => countAllMarkDrafts() + countAllColumnDrafts());
   const [hifzDrafts] = useState(() => countAllHifzDrafts());
   const [lessonDrafts] = useState(() => countAllLessonEvalDrafts());
   const [diaryDrafts] = useState(() => countAllDiaryDrafts());

@@ -53,6 +53,8 @@ export const ROUTE_MESSAGES = {
     'devices.devices.feed',
     'devices.devices.state',
     'exams.common',
+    // A teacher's exam duty card (workload item 9).
+    'exams.duty',
     'exams.guardian',
     'fees.guardian.dues.status',
     'fees.guardian.submissions.status',
@@ -85,6 +87,8 @@ export const ROUTE_MESSAGES = {
     'setup',
   ],
   studentImport: ['import', 'setup'],
+  /** The government lists (workload item 4). */
+  rosterExports: ['rosterExports', 'setup'],
 
   attendance: ['attendance', 'reports'],
   attendanceToday: ['setup'],
@@ -116,7 +120,8 @@ export const ROUTE_MESSAGES = {
     'fees.setup.ordinal',
     'setup',
   ],
-  examSetup: ['exams.parts', 'exams.setup'],
+  // lessonEval.common: the lesson feed's points use the institute's mark words (FA4b).
+  examSetup: ['exams.parts', 'exams.setup', 'lessonEval.common'],
   /**
    * Board registration (build program item 7): boards, exam years, lists and their prints; the
    * fee screens' money field for the board's fees (information only).
@@ -130,7 +135,16 @@ export const ROUTE_MESSAGES = {
     'exams.students',
   ],
   examSheet: ['exams.marks', 'exams.sheetAdmin'],
+  /** Class tests and other small assessments (FA2): their screens and marks entry's words. */
+  examAssessments: [
+    'exams.assessments',
+    'exams.marks',
+    'exams.setup.assessment',
+    'lessonEval.common',
+  ],
   examRemarks: ['exams.remarks'],
+  /** The invigilation roster and its prints (workload item 9). */
+  examInvigilation: ['exams.invigilation'],
   examPrint: ['exams.print', 'fees.common.period', 'fees.common.status', 'fees.reports'],
   /** Issuing a class's marksheets (sprint 1 P9b): its words, the print's, the documents' errors. */
   examMarksheets: [
@@ -174,7 +188,14 @@ export const ROUTE_MESSAGES = {
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],
 
   /** The class routine (build program item 9): the weeks, the editor, the setup, the prints. */
-  routine: ['routine.common', 'routine.editor', 'routine.print', 'routine.setup', 'routine.week'],
+  routine: [
+    'routine.common',
+    'routine.editor',
+    'routine.print',
+    'routine.setup',
+    'routine.substitutes',
+    'routine.week',
+  ],
 
   /**
    * Staff leave (build program item 10a): one's own, applying, the requests, the register and its
@@ -275,8 +296,8 @@ export const ROUTE_MESSAGES = {
 
   /** The notice board (every member) and its management (OWNER/ADMIN). */
   notices: ['notices.board', 'setup'],
-  noticesManage: ['notices.manage'],
-  broadcasts: ['notices.broadcasts', 'setup'],
+  noticesManage: ['notices.manage', 'notices.templates'],
+  broadcasts: ['notices.broadcasts', 'notices.templates', 'setup'],
   /** Document templates and ID card printing (sprint 1 P8), the register (P9a). */
   /** An issued marksheet printed again is a report card (exams.print). */
   documents: ['documents', 'exams.print', 'setup'],

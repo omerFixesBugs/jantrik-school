@@ -47,7 +47,12 @@
     "noShift": "No shift",
     "break": "Break",
     "teacherBusy": "{teacher} is teaching another class at this time: {section}",
-    "roomBusy": "{room} is taken at this time: {section}"
+    "roomBusy": "{room} is taken at this time: {section}",
+    "cover": {
+      "title": "Substitutions this week",
+      "covering": "for {name}",
+      "covered": "{name} takes it"
+    }
   },
   "week": {
     "viewLabel": "Routine view",
@@ -68,7 +73,8 @@
     "noRoutineHint": "It shows here once the institute makes a routine.",
     "nothingToPick": "Nothing to show.",
     "myEmpty": "You have no classes in this routine.",
-    "mySections": "My {section}"
+    "mySections": "My {section}",
+    "substitutes": "Substitutes"
   },
   "editor": {
     "back": "Back to the routine",
@@ -219,7 +225,14 @@
   },
   "dashboard": {
     "title": "Today's classes",
-    "open": "Whole routine"
+    "open": "Whole routine",
+    "now": "Now",
+    "next": "Next",
+    "attendance": "Attendance",
+    "taken": "Attendance taken",
+    "diary": "Diary",
+    "covering": "Substitute periods today",
+    "coveredBy": "{name} takes it today"
   },
   "guardian": {
     "back": "Back",
@@ -228,5 +241,49 @@
     "open": "See the whole routine",
     "notFound": "The routine was not found.",
     "noSection": "No section has been given for this academic year yet."
+  },
+  "substitutes": {
+    "title": "Substitute teachers",
+    "hint": "Periods of teachers on leave on the day, and free teachers to take them.",
+    "date": "Date",
+    "off": {
+      "OFF_DAY": "A weekly day off: no classes.",
+      "HOLIDAY": "A holiday: no classes."
+    },
+    "periods": {
+      "title": "Periods to cover",
+      "hint": "Approved leave gets suggestions: fewest periods that day first, then the same subject. One tap assigns.",
+      "none": "Nobody with a class is on leave that day.",
+      "noRoutine": "No routine in force on that day."
+    },
+    "away": "{name} on leave",
+    "pending": "Leave pending",
+    "assigned": "{name} takes it",
+    "remove": "Remove",
+    "suggestions": "Free teachers",
+    "change": "Or give it to",
+    "load": "{count} periods that day",
+    "week": "{count} in 7 days",
+    "sameSubject": "same subject",
+    "nobodyFree": "No teacher is free in this period.",
+    "stale": {
+      "title": "To check",
+      "hint": "The teacher is back, the routine or the day changed, or the substitute cannot come: remove these if no longer needed."
+    },
+    "staleLine": "{substitute} for {teacher}",
+    "teacherBack": "Teacher back",
+    "routineChanged": "Routine changed",
+    "errors": {
+      "DAY_OFF": "No classes on that day.",
+      "NOT_ON_LEAVE": "That teacher has no approved leave on the day.",
+      "SUBSTITUTE_AWAY": "That teacher is on leave on the day.",
+      "SUBSTITUTE_BUSY": "That teacher has a class in this period.",
+      "SAME_TEACHER": "That is the teacher on leave.",
+      "NOT_STAFF": "Not an active teacher here.",
+      "ROUTINE_CHANGED": "The routine changed: remove the old substitution first.",
+      "generic": "Could not do that. Try again."
+    },
+    "substituteAway": "Substitute on leave now",
+    "substituteBusy": "Substitute has a class now"
   }
 }

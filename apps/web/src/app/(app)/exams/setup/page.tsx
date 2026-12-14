@@ -4,6 +4,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useLabel } from '@/lib/hooks';
 import { ExamsTabs } from '@/components/exams/kit';
+import { RemarkBankTab } from '@/components/exams/remark-bank-tab';
+import { AssessmentTab } from '@/components/exams/assessment-tab';
 import {
   GradingTab,
   RoomsTab,
@@ -14,10 +16,21 @@ import {
 import { SegmentedControl } from '@/components/kit/segmented-control';
 import { PageGate } from '@/components/page-gate';
 
-const TABS = ['marks', 'teachers', 'choices', 'rooms', 'grading'] as const;
+const TABS = [
+  'marks',
+  'teachers',
+  'choices',
+  'rooms',
+  'grading',
+  'assessment',
+  'comments',
+] as const;
 type Tab = (typeof TABS)[number];
 
-/** Exams setup (OWNER/ADMIN): subject marks, subject teachers, 4th subjects, rooms, GPA rules. */
+/**
+ * Exams setup (OWNER/ADMIN): subject marks, subject teachers, 4th subjects, rooms, GPA rules and
+ * the assessment schemes.
+ */
 export default function ExamsSetupPage() {
   const t = useTranslations('exams.setup');
   const label = useLabel();
@@ -48,8 +61,12 @@ export default function ExamsSetupPage() {
           <SubjectChoicesTab />
         ) : tab === 'rooms' ? (
           <RoomsTab />
-        ) : (
+        ) : tab === 'grading' ? (
           <GradingTab />
+        ) : tab === 'comments' ? (
+          <RemarkBankTab />
+        ) : (
+          <AssessmentTab />
         )}
       </div>
     </PageGate>

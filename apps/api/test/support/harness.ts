@@ -178,7 +178,15 @@ export async function createTenant(
   opts: {
     status?: TenantStatus;
     modules?: (
-      'ATTENDANCE' | 'FEES' | 'EXAMS' | 'HIFZ' | 'DONATIONS' | 'BOARDING' | 'ACCOUNTS' | 'PAYROLL'
+      | 'ATTENDANCE'
+      | 'FEES'
+      | 'EXAMS'
+      | 'HIFZ'
+      | 'DONATIONS'
+      | 'BOARDING'
+      | 'ACCOUNTS'
+      | 'PAYROLL'
+      | 'LESSON_EVAL'
     )[];
     /** An `institute_types.key` (template data); NCTB_SCHOOL_BN by default. */
     instituteTypeKey?: string;

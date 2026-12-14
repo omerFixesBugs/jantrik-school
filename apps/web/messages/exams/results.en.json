@@ -35,7 +35,23 @@
     "smsSkipped": "{count} are over today's limit and will not go now; you can send them another day.",
     "smsSend": "Send {count}",
     "smsQueued": "{count} SMS queued",
-    "issueMarksheets": "Issue marksheets"
+    "issueMarksheets": "Issue marksheets",
+    "schemeBlockers": "The assessment schemes still need:",
+    "scheme": {
+      "NO_ASSESSMENTS": "{subject} · {section}: {n, plural, one {{count} part has} other {{count} parts have}} no assessment yet",
+      "MAKE_UP_PENDING": "{subject} · {section}: {n, plural, one {{count} absence waits} other {{count} absences wait}} for a make-up mark",
+      "TERM_NOT_PUBLISHED": "{term}: that exam's results are not published yet ({n, plural, one {{count} subject counts} other {{count} subjects count}} it)",
+      "TERM_NOT_IN_SCHEME": "{subject}: its scheme has no {term} term, so it is graded from this exam alone",
+      "FEED_NOT_READY": "{subject}: {n, plural, one {{count} part comes} other {{count} parts come}} from a feed that cannot count yet: the lesson evaluation (module off, no points table, or no exam in its term) or the Hifz register (not counted yet)",
+      "FEED_NOT_PUBLISHED": "{subject} · {term}: that term was published without its lesson evaluation part ({n, plural, one {{count} student} other {{count} students}}); publish that term again first",
+      "NOTHING_COUNTED": "{subject} · {section}: {n, plural, one {{count} student has} other {{count} students have}} a part where nothing counted (it adds 0)",
+      "NOT_ENTERED": "{subject} · {section}: {n, plural, one {{count} cell is} other {{count} cells are}} not entered (not counted)",
+      "EXAM_NOT_COUNTED": "{subject}: the scheme's {term} term has no exam part, so this exam's marks do not add to the final (they only decide pass or fail)",
+      "OVERRIDE_PROPOSED": "{subject} · {section}: the teacher's own scheme waits for approval ({n, plural, one {{count} student} other {{count} students}})",
+      "OVERRIDE_OUT_OF_DATE": "{subject} · {section}: the teacher's own scheme no longer matches the subject's scheme; the teacher proposes it again, or it is withdrawn"
+    },
+    "schemeWarnings": "Assessment schemes, to check (these do not stop publishing):",
+    "schemeMore": "{count} more"
   },
   "print": {
     "back": "Back to the exam",
@@ -100,7 +116,14 @@
     "admitPresetDesign": "Design: the ready design (add your own on the Documents page)",
     "admitOverflow": "Text does not fit on {count} admit cards.",
     "admitImagesFailed": "Some images could not be loaded; they print without them.",
-    "admitNone": "No candidates in this section."
+    "admitNone": "No candidates in this section.",
+    "schemeTitle": "How the marks were made",
+    "schemePart": "Part",
+    "schemeAggregate": "Got",
+    "schemeLine": "Counts",
+    "schemeCounted": "from {count}",
+    "schemeFinal": "Total",
+    "schemeCsv": "Marks breakdown (CSV)"
   },
   "remarks": {
     "back": "Back to the exam",
@@ -110,7 +133,12 @@
     "save": "Save",
     "saved": "Remarks saved",
     "unsaved": "Unsaved remarks for {count} students",
-    "allSaved": "All saved"
+    "allSaved": "All saved",
+    "bank": {
+      "quick": "Quick comments",
+      "quickHint": "Tap one to add it to the remark; you can edit it after.",
+      "tooLong": "The remark would be longer than 300 characters."
+    }
   },
   "marksheets": {
     "title": "Issue marksheets",

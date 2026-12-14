@@ -110,6 +110,22 @@ export function TabulationSheet({
           <DownloadIcon aria-hidden />
           {t('csv')}
         </Button>
+        {data.schemeBreakdown && (
+          <Button
+            variant="outline"
+            onClick={() =>
+              void downloadFile(
+                client,
+                `/exams/${examId}/classes/${examClassId}/scheme-breakdown/csv?${query}`,
+                `breakdown-${data.classLevel.code}.csv`,
+              )
+            }
+            data-testid="scheme-breakdown-csv"
+          >
+            <DownloadIcon aria-hidden />
+            {t('schemeCsv')}
+          </Button>
+        )}
       </PrintToolbar>
       <section
         className="print-area bg-card rounded-card flex flex-col gap-3 border p-(--panel-p) print:border-0 print:p-0"
