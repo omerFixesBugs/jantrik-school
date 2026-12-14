@@ -55,6 +55,7 @@ All commands run from the repo root.
 | `pnpm typecheck`         | TypeScript `--noEmit` across the workspace                                                                   |
 | `pnpm test`              | All tests (Vitest). `packages/db` and `apps/api` tests need Docker running                                   |
 | `pnpm e2e`               | Playwright end-to-end (run `pnpm build` first; stop dev servers on 3000/4000; resets `jantrik_e2e` each run) |
+| `scripts/e2e-local.sh`   | Build, then Playwright on `jantrik_e2e` only, URLs passed inline (`.env` only read); `--no-build`, specs     |
 | `pnpm format`            | Format everything with Prettier                                                                              |
 | `pnpm format:check`      | Check formatting (CI)                                                                                        |
 | `pnpm db:generate`       | Regenerate the Prisma client after editing `schema.prisma`                                                   |
