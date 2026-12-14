@@ -715,6 +715,8 @@ model User {
   diaryEntriesCreated         DiaryEntry[]            @relation("DiaryEntryCreatedBy")
   diaryEntriesUpdated         DiaryEntry[]            @relation("DiaryEntryUpdatedBy")
   diaryEntriesWithdrawn       DiaryEntry[]            @relation("DiaryEntryWithdrawnBy")
+  // Diary item 11, DI-1 (docs/plans/diary-item-11.md).
+  diaryImagesAdded            DiaryEntryImage[]       @relation("DiaryEntryImageAddedBy")
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated     CalendarSettings[]      @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
@@ -924,6 +926,7 @@ model Tenant {
   lessonEvaluations     LessonEvaluation[]
   // Build program item 10b (docs/diary.md).
   diaryEntries          DiaryEntry[]
+  diaryEntryImages      DiaryEntryImage[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings      CalendarSettings?
   // Build program item 1 (docs/calendar.md).
@@ -3850,6 +3853,8 @@ enum StoredFileKind {
   DOCUMENT_ASSET
   /// A photo of a shop's memo (build program item 8, docs/boarding.md → The bazar ledger).
   BAZAR_MEMO
+  /// A photo on a diary entry (diary item 11, DI-1, docs/diary.md → Photos).
+  DIARY_IMAGE
 
   @@map("stored_file_kind")
 }
@@ -3882,6 +3887,7 @@ model StoredFile {
   documentAsset    DocumentTemplateAsset? @relation("DocumentTemplateAssetFile")
   examBoardLogo    ExamBoard?             @relation("ExamBoardLogo")
   bazarPhoto       BazarEntryPhoto?       @relation("BazarEntryPhotoFile")
+  diaryImage       DiaryEntryImage?       @relation("DiaryEntryImageFile")
 
   @@unique([tenantId, id])
   // What the kind-bound foreign keys point at.
@@ -7528,18 +7534,45 @@ model DiaryEntry {
   createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  section     Section  @relation(fields: [tenantId, sectionId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
-  subject     Subject? @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
-  createdBy   User     @relation("DiaryEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  updatedBy   User     @relation("DiaryEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  withdrawnBy User?    @relation("DiaryEntryWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  section     Section           @relation(fields: [tenantId, sectionId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  subject     Subject?          @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy   User              @relation("DiaryEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy   User              @relation("DiaryEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  withdrawnBy User?             @relation("DiaryEntryWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  images      DiaryEntryImage[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, sectionId, subjectId, entryDate, kind], map: "diary_entries_one_live_subject", where: raw("status = 'LIVE'::diary_entry_status AND subject_id IS NOT NULL"))
   @@unique([tenantId, sectionId, entryDate, kind], map: "diary_entries_one_live_general", where: raw("status = 'LIVE'::diary_entry_status AND subject_id IS NULL"))
   @@index([tenantId, sectionId, entryDate])
   @@map("diary_entries")
+}
+
+/// A photo on a diary entry (diary item 11, DI-1, HW-8): at most 3, positions 1–3. Replacing or
+/// removing one deletes its file in the same transaction; a withdrawn entry keeps its photos.
+model DiaryEntryImage {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  entryId   String         @map("entry_id") @db.Uuid
+  /// 1–3 (CHECK), once per entry.
+  position  Int            @db.SmallInt
+  fileId    String         @map("file_id") @db.Uuid
+  /// Always DIARY_IMAGE (CHECK): part of the foreign key, so the file can only be a diary photo.
+  fileKind  StoredFileKind @default(DIARY_IMAGE) @map("file_kind")
+  addedById String         @map("added_by_id") @db.Uuid
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry   DiaryEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  file    StoredFile @relation("DiaryEntryImageFile", fields: [tenantId, fileId, fileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  addedBy User       @relation("DiaryEntryImageAddedBy", fields: [addedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // One file is used in one place (also the foreign key's index).
+  @@unique([tenantId, fileId, fileKind])
+  @@unique([tenantId, entryId, position])
+  @@map("diary_entry_images")
 }
 
 /// An institute's assessment scheme (flexible assessment FA1, docs/plans/flexible-assessment.md):

@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
+import { childPhotoPath, DiaryPhotos } from './photos';
 import { useChildDiary, useGuardianDiaryOn } from './queries';
 import {
   DiaryLoadError,
@@ -93,7 +94,7 @@ export function ChildDiaryView({ childId }: { childId: string }) {
               </h3>
               <ul className="flex flex-col divide-y">
                 {q.data.dueSoon.map((e) => (
-                  <Entry key={e.id} entry={e} locale={locale} compact />
+                  <Entry key={e.id} entry={e} locale={locale} childId={childId} compact />
                 ))}
               </ul>
             </section>
@@ -148,7 +149,7 @@ export function ChildDiaryView({ childId }: { childId: string }) {
                 </h3>
                 <ul className="flex flex-col divide-y">
                   {d.entries.map((e) => (
-                    <Entry key={e.id} entry={e} locale={locale} />
+                    <Entry key={e.id} entry={e} locale={locale} childId={childId} />
                   ))}
                 </ul>
               </section>
@@ -163,10 +164,12 @@ export function ChildDiaryView({ childId }: { childId: string }) {
 function Entry({
   entry,
   locale,
+  childId,
   compact = false,
 }: {
   entry: ChildDiaryEntry;
   locale: Locale;
+  childId: string;
   compact?: boolean;
 }) {
   const kindWord = useKindWord();
@@ -183,6 +186,7 @@ function Entry({
       </p>
       <EntryText body={entry.body} className={compact ? 'line-clamp-3' : undefined} />
       {entry.dueOn && <p className="text-sm font-medium">{dueText(entry.dueOn)}</p>}
+      <DiaryPhotos images={entry.images} pathOf={childPhotoPath(childId, entry.id)} />
       {(teacher || entry.editedAt) && (
         <p className="text-muted-foreground text-xs" data-testid="child-diary-byline">
           {byline(teacher, entry.editedAt, nameOf(entry.editedBy))}

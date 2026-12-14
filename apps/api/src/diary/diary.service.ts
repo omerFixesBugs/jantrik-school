@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { DiaryEntry, Prisma } from '@jantrik/db';
 import {
   DIARY_DUE_SOON_DAYS,
@@ -21,6 +21,7 @@ import {
   type DiaryDay,
   type DiaryEntryResponse,
   type DiaryEntryView,
+  type DiaryImageRef,
   type DiaryKind,
   type DiaryOverview,
   type DiaryPosted,
@@ -39,6 +40,7 @@ import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { RequestContext } from '../common/request-context.js';
+import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
@@ -54,10 +56,13 @@ export interface DiaryEntryParsed {
   baseVersion: number | null;
 }
 
-interface Caller {
+export interface Caller {
   userId: string;
   isAdmin: boolean;
 }
+
+/** What changing an entry's photos needs: adding one (a live entry of an active section and subject) or removing one. */
+export type PhotoChange = 'add' | 'remove';
 
 /** What one person may do in one section (HW-3, HW-25). */
 interface Who {
@@ -118,6 +123,7 @@ export class DiaryService {
     private readonly audit: AuditService,
     private readonly settings: AttendanceSettingsService,
     private readonly clock: Clock,
+    @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
   // ─────────────────────────── Staff: the list and the day ───────────────────────────
@@ -696,6 +702,91 @@ export class DiaryService {
     };
   }
 
+  // ─────────────────────────── For the photos (DiaryImagesService) ───────────────────────────
+
+  /**
+   * Locks these entries (in id order, so two requests never wait on each other) and checks that
+   * the caller may change their photos now: 404 for an unknown one, then as an edit of the text
+   * (the writers, the day rules); adding needs a live entry of an active section and subject
+   * (409 ENTRY_WITHDRAWN, 422), removing works on a withdrawn entry too.
+   */
+  async lockForPhotos(
+    ids: readonly string[],
+    change: PhotoChange,
+  ): Promise<{ entries: Map<string, DiaryEntry>; caller: Caller; today: IsoDate }> {
+    const tx = this.db.tx;
+    const tenant = await this.settings.load();
+    const caller = await this.caller();
+    const sorted = [...new Set(ids)].sort();
+    await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id::text FROM diary_entries WHERE id = ANY(${sorted}::uuid[])
+       ORDER BY id FOR NO KEY UPDATE`;
+    if (locked.length !== sorted.length) throw new NotFoundException('Entry not found');
+    const rows = await tx.diaryEntry.findMany({ where: { id: { in: sorted } } });
+    const sections = new Map<string, SectionRow>();
+    for (const row of rows) {
+      const section = sections.get(row.sectionId) ?? (await this.loadSection(row.sectionId));
+      sections.set(section.id, section);
+      if (!canWrite(await this.who(section.id, caller), row.subjectId)) throw notAssigned();
+      if (change === 'add') {
+        if (row.status !== 'LIVE') {
+          throw apiError(409, 'ENTRY_WITHDRAWN', 'This entry was withdrawn');
+        }
+        if (!section.isActive) {
+          throw apiError(422, 'SECTION_INACTIVE', 'This section is deactivated');
+        }
+        if (row.subjectId) {
+          const subject = await tx.subject.findUnique({
+            where: { id: row.subjectId },
+            select: { isActive: true },
+          });
+          if (!subject?.isActive) {
+            throw apiError(422, 'SUBJECT_INACTIVE', 'This subject is deactivated');
+          }
+        }
+      }
+      const access = diaryDateAccess(
+        dateFromDb(row.entryDate),
+        this.rules(tenant, section, caller),
+      );
+      if (!access.allowed) throw dateRefusal(access.reason, tenant.today);
+    }
+    return { entries: new Map(rows.map((r) => [r.id, r])), caller, today: tenant.today };
+  }
+
+  /** Staff reading a photo: an entry of a section they read (404, 403). */
+  async assertReadable(id: string): Promise<void> {
+    const row = await this.db.tx.diaryEntry.findUnique({
+      where: { id },
+      select: { sectionId: true },
+    });
+    if (!row) throw new NotFoundException('Entry not found');
+    await this.loadSection(row.sectionId); // the current year only, as the day and week screens
+    if (!canRead(await this.who(row.sectionId, await this.caller()))) throw notAssigned();
+  }
+
+  /** A guardian reading a photo: an entry their own child sees now (404 otherwise). */
+  async assertChildSees(studentId: string, entryId: string): Promise<void> {
+    const child = await this.child(studentId);
+    const row = child
+      ? await this.db.tx.diaryEntry.findFirst({
+          where: { AND: [{ id: entryId }, child.where] },
+          select: { id: true },
+        })
+      : null;
+    if (!row) throw new NotFoundException('Entry not found');
+  }
+
+  /** Staff views of these entries, with today, as the entry routes answer. */
+  async entryAnswer(row: DiaryEntry, today: IsoDate, replayed: boolean) {
+    return this.answer(row, today, replayed);
+  }
+
+  async entryViews(rows: DiaryEntry[]): Promise<DiaryEntryView[]> {
+    return this.views(rows);
+  }
+
   // ─────────────────────────── Rules ───────────────────────────
 
   private async caller(): Promise<Caller> {
@@ -760,6 +851,7 @@ export class DiaryService {
   private async views(rows: DiaryEntry[]): Promise<DiaryEntryView[]> {
     const tx = this.db.tx;
     const subjects = await this.subjectsOf(rows);
+    const images = await this.imagesOf(rows);
     const names = await staffNames(tx, [
       ...new Set(
         rows.flatMap((r) => [
@@ -789,6 +881,7 @@ export class DiaryService {
               reason: r.withdrawnReason ?? '',
             }
           : null,
+      images: images.get(r.id) ?? [],
       version: r.version,
       submissionId: r.lastSubmissionId,
       updatedAt: r.updatedAt.toISOString(),
@@ -801,6 +894,7 @@ export class DiaryService {
    */
   private async childViews(rows: DiaryEntry[]): Promise<ChildDiaryEntry[]> {
     const subjects = await this.subjectsOf(rows);
+    const images = await this.imagesOf(rows);
     const editor = (r: DiaryEntry) =>
       r.editedAt && r.updatedById !== r.createdById ? r.updatedById : null;
     const names = await staffNames(this.db.tx, [
@@ -822,8 +916,32 @@ export class DiaryService {
         teacher: teacher ? { name: teacher.name, nameBn: teacher.nameBn } : null,
         editedAt: r.editedAt?.toISOString() ?? null,
         editedBy: person(editor(r)),
+        images: images.get(r.id) ?? [],
       };
     });
+  }
+
+  /** Each entry's photos by position (the files' sizes from the FileStore, never their bytes). */
+  private async imagesOf(rows: DiaryEntry[]): Promise<Map<string, DiaryImageRef[]>> {
+    if (rows.length === 0) return new Map();
+    const images = await this.db.tx.diaryEntryImage.findMany({
+      where: { entryId: { in: rows.map((r) => r.id) } },
+      orderBy: { position: 'asc' },
+      select: { entryId: true, position: true, fileId: true },
+    });
+    if (images.length === 0) return new Map();
+    const metas = new Map(
+      (await this.files.metaMany(images.map((i) => i.fileId))).map((m) => [m.id, m]),
+    );
+    const out = new Map<string, DiaryImageRef[]>();
+    for (const i of images) {
+      const meta = metas.get(i.fileId);
+      if (!meta) continue;
+      const list = out.get(i.entryId) ?? [];
+      list.push({ position: i.position, id: meta.id, width: meta.width, height: meta.height });
+      out.set(i.entryId, list);
+    }
+    return out;
   }
 
   private async subjectsOf(rows: DiaryEntry[]): Promise<Map<string, SubjectRow>> {

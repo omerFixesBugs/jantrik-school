@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { isoDateSchema } from './dates-schema.js';
-import { DIARY_BODY_MAX, DIARY_KINDS, DIARY_REASON_MAX, DIARY_REASON_MIN } from './diary.js';
+import {
+  DIARY_BODY_MAX,
+  DIARY_COPY_MAX,
+  DIARY_KINDS,
+  DIARY_REASON_MAX,
+  DIARY_REASON_MIN,
+} from './diary.js';
 
 // The class diary API's request schemas, apart from diary.ts so the browser can use its rules and
 // types without loading zod (see dates-schema.ts).
@@ -58,3 +64,26 @@ export const diaryOverviewQuerySchema = z.object({ date: isoDateSchema.optional(
 
 /** GET /me/children/:id/diary: seven days ending on `to` (today when left out). */
 export const childDiaryQuerySchema = z.object({ to: isoDateSchema.optional() });
+
+/**
+ * POST /diary/entries/:id/images/copy: the entry's photos onto these entries of the same day,
+ * subject and kind in the class's other sections (after "also post to").
+ */
+export const diaryImageCopySchema = z.object({
+  entryIds: z
+    .array(z.uuid())
+    .min(1)
+    .max(DIARY_COPY_MAX)
+    .refine((ids) => new Set(ids).size === ids.length, 'Each entry once'),
+});
+export type DiaryImageCopyInput = z.input<typeof diaryImageCopySchema>;
+
+/**
+ * What a photo change expects at the position (DI-1): `empty` (an add never replaces another
+ * writer's photo) or the photo's id (a remove or replace never hits one that changed meanwhile).
+ * Otherwise 409 POSITION_TAKEN with the entry as it is now. Left out: no check.
+ */
+export const diaryImageExpectSchema = z.object({
+  expect: z.union([z.literal('empty'), z.uuid().transform((id) => id.toLowerCase())]).optional(),
+});
+export type DiaryImageExpect = z.output<typeof diaryImageExpectSchema>['expect'];

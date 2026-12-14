@@ -505,3 +505,7 @@ for the owner), then the workload items.
 - **FA4b, the feed screens:** the scheme editor's points table (the institute's mark words), the
   absent rules a feed allows, no new Hifz part, and a feed line on the section's assessment page
   ([exams.md](../exams.md)).
+- **Diary item 11, DI-1, photos on entries:** up to 3 re-encoded photos per entry, added and
+  removed by its writers under the text's rules, copied on the server to the "also post to"
+  sections' entries, half the file total at most, shown to the guardian of a child who sees the
+  entry ([diary.md](../diary.md) → Photos). The retention job is DI-1b.

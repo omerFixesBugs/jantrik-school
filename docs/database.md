@@ -2159,6 +2159,18 @@ version, last_submission_id, updated_at)`; **no DELETE** (withdrawn, never delet
   one live entry per key with and without a subject, the composite keys across institutes and
   classes, the CHECKs, the triggers); `platform-institutes.test.ts` and `platform-billing.test.ts`
   (the switch, no invoice line); `schema-safety.test.ts` lists the table.
+- **Diary photos** (diary item 11, DI-1, [plans/diary-item-11.md](plans/diary-item-11.md)):
+  `20261213190000_stored_file_kind_diary_image` adds `DIARY_IMAGE` to `stored_file_kind` alone
+  (`ADD VALUE IF NOT EXISTS`); `20261213190100_diary_entry_images` adds **`diary_entry_images`**:
+  `entry_id` → `diary_entries (tenant_id, id)`, the kind-bound file (`file_id`, `file_kind`
+  always `DIARY_IMAGE` → `stored_files (tenant_id, id, kind)`), `position` 1–3 (unique per entry),
+  `added_by_id` → users, `created_at`; `UNIQUE (tenant_id, file_id, file_kind)` (a file used once).
+  CHECKs `diary_entry_images_file_kind`, `diary_entry_images_position`. Forced RLS, the wrapped
+  `tenant_isolation` policy; grants `SELECT, INSERT, DELETE` (no UPDATE: a photo is replaced by a
+  new row). The `stored_files_mime` and `stored_files_size` CHECKs gain `DIARY_IMAGE` (a JPEG of at
+  most 256 000 bytes), every other kind's rule word for word, added `NOT VALID` and validated. Exit:
+  INSTITUTE. Tests: `diary-images-rls.test.ts`, `files-rls.test.ts` (the caps),
+  `schema-safety.test.ts` lists the table.
 
 ### The invigilation roster (workload item 9, docs/exams.md → Invigilation)
 

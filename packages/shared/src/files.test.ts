@@ -31,6 +31,15 @@ describe('file limits (docs/files.md, the stored_files CHECKs)', () => {
       mimes: ['image/jpeg'],
     });
   });
+
+  it('a diary photo (diary item 11, HW-8): a readable JPEG, 1600 px, at most 250 KB', () => {
+    expect(STORED_FILE_KINDS).toContain('DIARY_IMAGE');
+    expect(FILE_LIMITS.DIARY_IMAGE).toEqual({
+      maxBytes: 256_000,
+      box: { width: 1600, height: 1600 },
+      mimes: ['image/jpeg'],
+    });
+  });
 });
 
 describe('instituteProfileSchema', () => {
