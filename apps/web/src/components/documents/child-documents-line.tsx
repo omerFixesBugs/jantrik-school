@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl';
 import { ButtonLink } from '@/components/ui/button';
+import { idPart } from '@/lib/documents/ids';
 
 /** The guardian's child card: the way to ask for a TC or a testimonial. */
 export function ChildDocumentsLine({ childId }: { childId: string }) {
@@ -19,7 +20,7 @@ export function ChildDocumentsLine({ childId }: { childId: string }) {
         variant="outline"
         size="sm"
         className="min-h-11"
-        href={`/children/${childId}/documents`}
+        href={`/children/${idPart(childId)}/documents`}
       >
         {t('documentsOpen')}
       </ButtonLink>
