@@ -1,0 +1,177 @@
+# Phase 1 workload: the office's day, the teacher's home, marks progress, attention, promotion undo (plan)
+
+**Status:** plan only, for the owner's approval (15 Dec 2026). Nothing here is built. Items go in
+the owner's order, a → e, one PR each unless split below. Open decisions are listed at the end
+(each has a default that applies if the owner approves without changing it).
+
+Sizes: **S** about a day (one small PR), **M** two to three days (one or two PRs), **L** four days
+or more (two or three PRs, a review round each).
+
+| Item                          | Kind                                | Tier                            | Size | New tables                      |
+| ----------------------------- | ----------------------------------- | ------------------------------- | ---- | ------------------------------- |
+| a. Office "Today's work"      | read-only aggregation               | B                               | M    | none                            |
+| b. Teacher home page          | read-only aggregation               | B (teacher broadcast option: C) | M    | none                            |
+| c. Marks progress, fail list  | read-only aggregation               | B                               | M    | none                            |
+| d. Students needing attention | read-only aggregation + one setting | B                               | M    | none (one column)               |
+| e. Undo a whole promotion run | writes and deletes enrolments       | C                               | L    | none (enum values, two columns) |
+
+What already exists is reused: every count below comes from an endpoint that is already gated by
+its module, unless marked **new**. No item adds a `/dashboard` aggregator in the API (rule 4:
+modules talk through their own services); the web card asks each module. All new strings are
+translation keys (bn, en), counts and dates use the shared formatters, and new screens use the v3
+kit. The dashboard keeps its size budget (`apps/web/perf/budget.json`, `/dashboard` 303 KB, DL-2):
+every new card is lazy loaded and shows nothing until its code is in.
+
+## a. Office "Today's work" task list
+
+A card at the top of the admin overview on `/dashboard` (OWNER, ADMIN; ACCOUNTANT sees only the
+money rows). One row per kind of pending work, each with its count and one action link. A row
+with nothing pending is hidden; when every row is hidden the card says "Nothing waiting today".
+
+| Row                         | Source (existing unless **new**)                                                                        | Action link                                                   | Module     |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------- |
+| Attendance not taken        | `GET /attendance/reports/today`: sections whose `register` is null (today's `notTaken` attention item)  | `/attendance/today` on the first such section                 | ATTENDANCE |
+| Dues overdue + reminder     | `GET /fees/summary`: `overdue {paisa, students}`                                                        | `/fees/reports/dues`; "Send reminder" opens `/fees/reminders` | FEES       |
+| Results not published       | `GET /exams/summary`: classes of the current exam not published; "ready" when all its sheets are LOCKED | `/exams/[id]?tab=results`                                     | EXAMS      |
+| Staff leave waiting         | `GET /staff-leave/summary`: `waiting`                                                                   | the staff leave list, filtered to PENDING                     | CORE       |
+| Online admissions to review | **new** `GET /admission/applications/summary`: SUBMITTED applications with source ONLINE in OPEN cycles | `/admission/applications?status=SUBMITTED&source=ONLINE`      | CORE       |
+| Birthdays today             | **new** `GET /students/birthdays?date=`: ACTIVE students whose `date_of_birth` falls on the Dhaka date  | the list in a sheet; each name opens the student              | CORE       |
+| SMS running low             | `GET /attendance/sms/today`: `used` at 80 % of `cap` or more, or any `held`                             | the held-SMS banner's page                                    | ATTENDANCE |
+
+- **Screens:** the card (`components/dashboard/today-work.tsx`), a birthdays sheet. Phone first:
+  at 390 px a row is count + label + chevron.
+- **API (new, read-only):** `GET /admission/applications/summary` (OWNER, ADMIN) and
+  `GET /students/birthdays?date=YYYY-MM-DD` (OWNER, ADMIN, TEACHER for their own sections; 29 Feb
+  birthdays show on 28 Feb in other years). Both scoped by tenant as every query is.
+- **Shared:** a pure `todayWork(inputs)` in `packages/shared` that turns the summaries into rows
+  (unit tested: hidden rows, ACCOUNTANT's rows, the SMS threshold).
+- **Tables/migrations:** none. RLS checklist: not needed (no new table, no policy change).
+- **Money:** the dues row only reads the existing `/fees/summary` and links to the existing
+  reminder screens; nothing under `apps/api/src/fees` changes. If a new fees query turns out to
+  be needed, that part moves to its own Tier C PR.
+- **Not here:** a student leave request (none exists: LEAVE is only a register status), staff
+  birthdays (staff have no date of birth; TW-2), a real SMS balance (TW-1).
+- **Tests:** shared unit tests; API e2e for the two new endpoints (roles, tenant isolation, the
+  29 Feb rule); one Playwright happy path (admin at 390 and 1366 px sees rows and follows a link).
+- **Tier B, size M** (two PRs: the two endpoints + shared; then the card).
+
+## b. Teacher home page
+
+Today a TEACHER's `/dashboard` shows a greeting, quick actions, the unsent-drafts banner, the
+routine today card, exam duty, exams, leave and notices. This item makes it the teacher's home:
+
+- **My class (class teacher only):** the section where `section_teachers.is_class_teacher`, its
+  student count and today's register state (taken / not taken), with "Take attendance".
+- **My subjects:** every `section_subject_teachers` row of the current year (class, section,
+  subject), each with "Enter marks" when the current exam has an open sheet for it
+  (`GET /exams/my-sheets`), and "Diary".
+- **Today's routine:** the existing `RoutineTodayCard` (`GET /routine/my-week`), moved to the top.
+- **Buttons:** take attendance (`/attendance/today`), enter marks (`/exams/[id]/sheet`, the count
+  of my pending sheets from `/exams/summary.myPendingSheets`), diary (`/diary`), message guardians
+  (see TH-1).
+- **API (new, read-only):** `GET /staff/me/teaching` (TEACHER, and any staff with teaching rows)
+  returns `{ classTeacherOf: [...], subjects: [...] }` for the current year. Module CORE.
+- **Tables/migrations:** none. RLS checklist: not needed.
+- **Message guardians (TH-1):** broadcasts are OWNER/ADMIN only, and each SMS costs the
+  institute. Default: the button opens the diary composer for the teacher's section (teachers
+  already write there, and the evening SMS carries it). Letting a class teacher broadcast to
+  their own section's guardians widens a permission and spends SMS credit, so it is a separate
+  Tier C PR if the owner wants it.
+- **Tests:** API e2e (only my rows, current year only, another tenant's rows never); Playwright
+  happy path for a teacher at 390 px.
+- **Tier B, size M** (the TH-1 broadcast option, if chosen: Tier C, size S).
+
+## c. "Marks not yet entered", fail list and pass/fail summary
+
+- **Marks progress** (`/exams/[id]/progress`, a tab on the exam page; OWNER, ADMIN): one row per
+  sheet (class, section, subject, teacher, status: not started / draft with entered x of y /
+  submitted / locked), grouped by teacher or by class, filters by status, CSV. It reuses
+  `GET /exams/:id/sheets` (`ExamSheetsGrid` already has `status`, `entered`, `teachers`); the
+  grouping is done in the browser. No new API.
+- **Fail list** (a tab "Results summary"; OWNER, ADMIN, class teachers for their own section):
+  students failing at least one subject, with the failed subjects and marks, by class and
+  section; print and CSV. Pass/fail summary on the same tab: per class and section, candidates,
+  absent, passed, failed, pass %, and per subject the pass % (and the grade spread in GPA mode).
+- **API (new, read-only):** `GET /exams/:id/results-summary?classId=&sectionId=` built on the same
+  result computation as the tabulation (`passed`, `failedSubjects`); no grading code changes.
+  Before publish the tab is marked "provisional" (marks can still change).
+- **Tables/migrations:** none. RLS checklist: not needed.
+- **Tests:** API e2e on a seeded exam (a student failing one subject, an absent student, a
+  section filter, a class teacher seeing only their section); Playwright: progress tab and the
+  fail list at 1366 px, the summary at 390 px.
+- **Tier B, size M.**
+
+## d. Students needing attention (the head's dashboard)
+
+The head is the OWNER (there is no principal role, `docs/PRODUCT.md`), and ADMIN sees it too. The
+existing AttentionCard is per section; this adds a per-student list.
+
+- **Low attendance:** a student's attendance over the last 30 school days below the institute's
+  threshold (default 75 %). Uses `AttendanceStatsService.percentByStudent` in one aggregate
+  query.
+- **Falling marks:** in the two latest **published** exams of the current year, the student's
+  percentage of total marks dropped by 10 points or more, or they newly failed a subject.
+  Percentage of total marks works for every grading kind (GPA, MARKS, DIVISION), so nothing
+  depends on the institute type.
+- **Screens:** a card "Students needing attention" (top 10, reason chips, the guardian's phone as
+  a call link) and `/students/attention` (all of them, filters by class and reason, CSV).
+- **API (new, read-only), one per module so gating holds:** `GET /attendance/reports/low-attendance`
+  (ATTENDANCE) and `GET /exams/reports/falling` (EXAMS); the web merges them.
+- **Tables/migrations:** one column on the existing `attendance_settings`:
+  `attention_attendance_percent smallint NOT NULL DEFAULT 75 CHECK (BETWEEN 1 AND 100)`, set on
+  the attendance settings page. No new table, the table's RLS policy is unchanged; the exit export
+  already covers `attendance_settings`. The 10-point drop stays a constant until asked (SA-1).
+- **Tests:** shared unit tests for the falling rule (drop, new fail, one exam only, absent);
+  API e2e (threshold respected, tenant isolation, module off gives 403); Playwright: the card at
+  390 px.
+- **Tier B, size M.**
+
+## e. Undo a whole promotion run ("push back")
+
+Decision P5-L said no undo: fix single students afterwards. This item replaces P5-L for one
+narrow case, at the owner's request: undo a whole applied run while nothing has happened in the
+new year for its students.
+
+- **When allowed** (checked for every student of the run; any failure blocks the whole undo):
+  - the new year is not the current year yet (the same rule as the single-student fix,
+    `422 NOT_A_NEW_YEAR`; see PU-1);
+  - the enrolment the run created is unchanged since (same class, section and group);
+  - the new year has no attendance, no exam roster row and no fee dues for the student (the same
+    "in use" test as `PATCH /students/:id/enrolments/:id`, `409 ENROLMENT_IN_USE`);
+  - a leaver marked by the run has had no document issued since (`issued_documents`: a TC or a
+    testimonial) and no other status change.
+- **What it does:** deletes the enrolments the run created (their rolls and copied subject
+  choices with them), restores leavers to ACTIVE (clearing `left_on` and `leave_reason`),
+  marks each row REVERTED and the run UNDONE. Every step is audited. It runs as a queue job like
+  apply (batches, resumable, the same `last_error` codes), after a preview that lists every
+  blocker by student.
+- **Screens:** on an APPLIED run, "Undo this run" (OWNER only) opens the preview (blocked students
+  with the reason and a link to fix each); confirm by typing the year's name.
+- **API:** `POST /promotions/:id/undo/preview` and `POST /promotions/:id/undo` (OWNER), `POST
+/promotions/:id/resume` reused.
+- **Tables/migrations:** enum values `UNDOING`, `UNDONE` on `PromotionRunStatus` and `REVERTED` on
+  the row outcome; columns `undone_at timestamptz`, `undone_by uuid` on `promotion_runs`
+  (`undone_by` points at the global users table, so the service checks an ACTIVE membership, as
+  the RLS checklist in `docs/database.md` says). No new table; the existing RLS policies cover the
+  new columns. The exit export lists `promotion_runs` already.
+- **Why Tier C:** it deletes enrolments and changes students' status (data deletion), reverses a
+  recorded decision, and its "in use" check reads fee dues. The owner merges it after the CTO
+  review; a review subagent runs two rounds before that.
+- **Tests:** API e2e: a clean undo; each blocker (attendance, roster, dues, a changed enrolment,
+  an issued TC, the year switched) blocks it; resume after a stop; another tenant's run is 404;
+  audit rows. Playwright: preview and undo at 1366 px.
+- **Tier C, size L** (two PRs: the API with its tests; the screens).
+
+## Decisions for the owner (defaults apply if not changed)
+
+- **TW-1. SMS balance.** No SMS balance exists, only a daily cap. Default: the "SMS running low"
+  row uses the daily cap (80 % used, or any held). A real provider balance needs the provider's
+  balance API and probably a new `.env` key: Tier C, later.
+- **TW-2. Staff birthdays.** Staff have no date of birth. Default: students only. Adding it is a
+  column on `staff_profiles` plus the staff form (Tier B, size S), if wanted.
+- **TH-1. Teachers messaging guardians.** Default: the button opens the diary for their section.
+  Alternative: class teachers may broadcast to their own section (Tier C, size S).
+- **SA-1. Attention thresholds.** Default: attendance below 75 % over 30 school days (a setting),
+  marks down 10 points between the two latest published exams (a constant).
+- **PU-1. Undo after the year switch.** Default: refused once the new year is current, even with
+  no data, because other work (rolls printed, diary, notices) may already rely on it.
