@@ -283,7 +283,7 @@ long entry opens marked too long until the admin shortens it.
 ## Not built yet
 
 - **DI-1b** the photo retention job (HW-9: photos deleted 60 days after their academic year ends,
-  the text kept).
+  the text kept): in the backlog for January 2027 (docs/backlog.md).
 - No Playwright spec for photos or checking yet (the API e2e covers the rules).
 - **The class routine** (build program item 9, `/routine`) is not used: the diary was built
   without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A

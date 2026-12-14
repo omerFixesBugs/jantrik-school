@@ -108,6 +108,15 @@ free until this change: it needs its price column, `InvoiceLineKind` value and b
 **DIARY** (the class diary, build program item 10b, decision HW-1) is the same: a key with its
 platform switch and guards, free (`UNPRICED_MODULES`) until the owner prices it here.
 
+## Diary photos: the retention job, DI-1b (owner: January 2027)
+
+The owner's decision (14 Dec 2026): "not now; put it in the backlog for January". HW-9: a diary
+entry's photos are deleted 60 days after its academic year ends; the text stays, marked "photo
+removed" (docs/plans/diary-item-11.md → Storage). A nightly job per institute deletes the files
+and their `diary_entry_images` rows and keeps a count in the audit log, never the photos. It
+deletes data on a timer, so it is a Tier C draft for the owner. Nothing is late: the first photos
+it could touch (the 2026 year) are due around March 2027.
+
 ## Audit retention: list the setup entities of build program item 1 as two-year (QS-12, 6 Dec 2026)
 
 `department` and `academic_year_settings` audit entries are kept 7 years (`NOT_YET_LISTED` in
