@@ -439,9 +439,10 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   the log retention of X3).
   Every worker goes through it, so the SMS, imports, fees (dues, reminders), exams, devices
   (punches, cutoffs, retention), notices, payments (confirm, reconcile), promotions and admission
-  queues all skip the institute, and so does the books' posting (build program item 3b); the
+  queues all skip the institute, and so do the books' posting (build program item 3b) and the
+  diary's evening SMS (DI-3b, which also takes the institute off its evening list); the
   per-minute device tick skips it without a log line. At the move the institute's waiting and
-  delayed jobs in those twelve queues (`DROPPED_QUEUES` in
+  delayed jobs in those thirteen queues (`DROPPED_QUEUES` in
   `apps/api/src/exits/exit-queues.ts`; `exit-queues.spec.ts` fails on a queue in neither list)
   are removed; one a worker already took is refused. Payment steps and broadcasts listed in Redis
   stay listed: their re-queued jobs are refused; if the exit is cancelled, steps listed less than

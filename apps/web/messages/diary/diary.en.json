@@ -21,7 +21,8 @@
     "prevWeek": "Previous week",
     "nextWeek": "Next week",
     "dayNav": "Choose the day",
-    "weekNav": "Choose the week"
+    "weekNav": "Choose the week",
+    "sendSms": "Send as SMS"
   },
   "list": {
     "noSections": "You have no {section} to write for.",
@@ -128,7 +129,15 @@
   "line": {
     "title": "Today's diary",
     "kind": "{kind}: {count}",
-    "open": "Open the diary"
+    "open": "Open the diary",
+    "nothingToday": "nothing today",
+    "unread": "{count} new"
+  },
+  "eveningAlert": {
+    "title": "The diary's evening SMS was not sent",
+    "overCap": "{date}: {needed} {n, plural, one {SMS was} other {SMS were}} needed, but only {capLeft} {left, plural, one {was} other {were}} left of the evening's share of the daily SMS limit, so none was sent.",
+    "expired": "{date}: the evening SMS could not run in time (more than 3 hours late, or in quiet hours), so none was sent.",
+    "open": "Evening SMS settings"
   },
   "photos": {
     "title": "Photos",
@@ -194,5 +203,30 @@
     "refusedNotAssigned": "Only this subject's teachers can save its check.",
     "refusedWithdrawn": "This homework was withdrawn, so it isn't checked.",
     "busy": "Someone else is saving this homework right now. Try again in a moment."
+  },
+  "evening": {
+    "title": "Evening SMS to guardians",
+    "hint": "On working days with homework, one SMS per guardian phone at the time set. Off until you switch it on.",
+    "loadError": "The evening SMS settings could not load. Try again.",
+    "switchLabel": "Send the evening SMS",
+    "switchHint": "Each primary guardian gets one SMS listing their children's homework subjects; siblings share one SMS.",
+    "timeLabel": "Time",
+    "timeHint": "From 08:00 to 20:00 (an hour before quiet hours, so every SMS goes out).",
+    "costLabel": "Cost this month",
+    "costHint": "Counted as if every section had homework every working day; the SMS text is 1 or 2 parts.",
+    "estimatePhones": "{phones} {n, plural, one {phone} other {phones}} × {days} working days",
+    "estimateCost": "{one} to {two} SMS: {oneTaka} to {twoTaka}",
+    "withoutPhone": "{count} {n, plural, one {student's guardian has} other {students' guardians have}} no phone and get nothing",
+    "fits": "{phones} SMS an evening fit in the evening's share of the daily SMS limit ({cap})",
+    "overCap": "{phones} SMS an evening are more than the evening's share of the daily SMS limit ({cap}): nothing would be sent. Raise the daily limit first.",
+    "save": "Save",
+    "saved": "Saved.",
+    "conflict": "Someone else changed these settings; they are reloaded. Check them and save again.",
+    "quietHours": "Choose a time from 08:00 to 20:00.",
+    "saveError": "Could not save. Try again.",
+    "confirmTitle": "Switch on the evening SMS?",
+    "confirmBody": "The SMS are paid from the institute's SMS balance. This month it would cost about:",
+    "cancel": "Cancel",
+    "confirmOn": "Switch on"
   }
 }

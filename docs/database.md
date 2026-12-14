@@ -2185,6 +2185,31 @@ version, last_submission_id, updated_at)`; **no DELETE** (withdrawn, never delet
   `UPDATE (status, note, updated_at)`. Exit: INSTITUTE; the audit entity `diary_check` is
   NOT_YET_LISTED in the retention list. Tests: `diary-checks-rls.test.ts`,
   `schema-safety.test.ts` lists both tables.
+- **Diary settings** (diary item 11, DI-3a, [plans/diary-item-11.md](plans/diary-item-11.md)):
+  `20261213210000_diary_settings` adds **`diary_settings`**, at most one per institute
+  (`tenant_id` unique): `evening_sms` (default false), `evening_time` (text, default `17:00`),
+  `version`, `updated_by_id` → users. CHECKs `diary_settings_evening_time` (`HH:MM`, from 08:00 to
+  20:00: an hour before quiet hours) and `diary_settings_version` (≥ 1). Forced RLS and the wrapped
+  `tenant_isolation` policy; grants `SELECT, INSERT` + `UPDATE (evening_sms, evening_time, version,
+updated_by_id, updated_at)`, no DELETE. Exit: INSTITUTE; the audit entity `diary_settings` is
+  NOT_YET_LISTED in the retention list. Tests: `diary-settings-rls.test.ts`,
+  `schema-safety.test.ts` lists it.
+- **The evening SMS runs** (diary item 11, DI-3b): `20261213220000_sms_purpose_diary_digest` adds
+  `DIARY_DIGEST` to `sms_purpose` alone (`ADD VALUE IF NOT EXISTS`);
+  `20261213220100_diary_digest_runs` adds the enum `diary_digest_outcome` (SENT, NOTHING_TO_SEND,
+  FAILED_OVER_CAP, EXPIRED) and **`diary_digest_runs`**: one per institute and day
+  (`UNIQUE (tenant_id, run_date)`), `outcome`, `phones`, `queued`, and for FAILED_OVER_CAP alone
+  `needed` and `cap_left`. CHECKs `diary_digest_runs_counts` (≥ 0, `queued ≤ phones`),
+  `diary_digest_runs_over_cap` (the cap's numbers exactly for FAILED_OVER_CAP, `needed > cap_left
+≥ 0`), `diary_digest_runs_queued` (nothing queued unless SENT). Forced RLS and the wrapped
+  `tenant_isolation` policy; grants `SELECT, INSERT` only (a run is never changed or deleted).
+  Exit: INSTITUTE. Tests: `diary-digest-runs-rls.test.ts`, `schema-safety.test.ts` lists it.
+- **Diary reads** (diary item 11, DI-3c): `20261213230000_diary_reads` adds **`diary_reads`**, as
+  `notice_reads`: `entry_id` → `diary_entries (tenant_id, id)`, `user_id` → users, `read_at`;
+  `UNIQUE (tenant_id, entry_id, user_id)`, an index on `(tenant_id, user_id)`. Forced RLS, the
+  wrapped `tenant_isolation` policy and the restrictive `diary_reads_own_insert` (a read only for
+  oneself: `user_id = app_current_user_id()`); grants `SELECT, INSERT` (history). Exit: INSTITUTE.
+  Tests: `diary-reads-rls.test.ts`, `schema-safety.test.ts` lists it.
 
 ### The invigilation roster (workload item 9, docs/exams.md → Invigilation)
 

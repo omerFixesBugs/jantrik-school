@@ -21,7 +21,7 @@ import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
 import { MarkChip } from './check-marks';
 import { childPhotoPath, DiaryPhotos } from './photos';
-import { useChildDiary, useGuardianDiaryOn } from './queries';
+import { useChildDiary, useGuardianDiaryOn, useMarkChildDiaryRead } from './queries';
 import {
   DiaryLoadError,
   EntryText,
@@ -32,6 +32,14 @@ import {
   useKindWord,
   useSubjectText,
 } from './text';
+
+/** The entries the page shows: the days' and "due soon". */
+const shownIds = (d: ChildDiary): string[] => [
+  ...new Set([
+    ...d.days.flatMap((day) => day.entries.map((e) => e.id)),
+    ...d.dueSoon.map((e) => e.id),
+  ]),
+];
 
 /**
  * `/children/[id]/diary?to=`: a guardian's view of their child's class diary: seven days ending on
@@ -49,6 +57,8 @@ export function ChildDiaryView({ childId }: { childId: string }) {
   const to = raw && isIsoDate(raw) ? raw : undefined;
   const on = useGuardianDiaryOn();
   const q = useChildDiary(childId, to, on === true);
+  // What the page shows leaves the unread count (DI-3c).
+  useMarkChildDiaryRead(childId, on === true && q.data ? shownIds(q.data) : null);
   if (on === undefined) return null;
   const go = (d: IsoDate | null) =>
     router.replace(d ? `${pathname}?to=${d}` : pathname, { scroll: false });

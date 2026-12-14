@@ -8,6 +8,7 @@ import {
   DIARY_KINDS,
   DIARY_REASON_MAX,
   DIARY_REASON_MIN,
+  DIARY_EVENING_TIME_RE,
 } from './diary.js';
 import { ROUTINE_TEXT_HIDDEN as HIDDEN } from './routine.js';
 
@@ -55,6 +56,10 @@ export const diaryWithdrawSchema = z.object({
   reason: z.string().trim().min(DIARY_REASON_MIN).max(DIARY_REASON_MAX),
 });
 export type DiaryWithdrawInput = z.input<typeof diaryWithdrawSchema>;
+
+/** POST /me/children/:id/diary/read (DI-3c): the entries the guardian's page has shown. */
+export const diaryReadSchema = z.object({ entryIds: z.array(z.uuid()).max(500) }).strict();
+export type DiaryReadInput = z.input<typeof diaryReadSchema>;
 
 /** GET /diary/week: seven days from `from` (the six days before today and today when left out). */
 export const diaryWeekQuerySchema = z.object({
@@ -119,3 +124,16 @@ export const diaryImageExpectSchema = z.object({
   expect: z.union([z.literal('empty'), z.uuid().transform((id) => id.toLowerCase())]).optional(),
 });
 export type DiaryImageExpect = z.output<typeof diaryImageExpectSchema>['expect'];
+
+/**
+ * PUT /diary/settings (OWNER/ADMIN). The time's format here; the quiet hours are the service's 422
+ * `QUIET_HOURS`, so the screen can say why. `baseVersion` is the version read (0: no row yet).
+ */
+export const diarySettingsSchema = z
+  .object({
+    eveningSms: z.boolean(),
+    eveningTime: z.string().regex(DIARY_EVENING_TIME_RE),
+    baseVersion: z.number().int().min(0),
+  })
+  .strict();
+export type DiarySettingsInput = z.output<typeof diarySettingsSchema>;

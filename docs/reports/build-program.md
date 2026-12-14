@@ -517,3 +517,20 @@ for the owner), then the workload items.
 - **FA4-H, the Hifz feed (owner's default, to verify with a Qawmi teacher):** a `HIFZ` part counts
   the term's sabaq, sabqi and amukhta by quality (good 3, fair 2, weak 1, repeat 0; voided never),
   read through `HifzService`, while the Hifz module is on ([exams.md](../exams.md)).
+- **Diary item 11, DI-3a, the evening SMS setting:** off by default; OWNER/ADMIN switch it on and
+  pick a time outside quiet hours on `/diary/overview`, after a cost preview (phones × working days × 1 or
+  2 segments at the platform's rate) that says whether it fits the daily cap less a 10 % reserve;
+  nothing is sent until DI-3b ([diary.md](../diary.md) → The evening SMS).
+- **Diary item 11, DI-3b, the evening run:** at the time set, once a day, one SMS per guardian
+  phone listing the homework subjects its active children see (siblings in any section together,
+  at most 2 parts), all or nothing within the cap less 10 %; EXPIRED when over 3 hours late; the
+  OWNER/ADMIN dashboard warns for 3 days when it did not fit ([diary.md](../diary.md) → The
+  evening SMS).
+- **Diary item 11, DI-3c, the unread count:** a guardian's child card shows "নতুন ৩টি" for the
+  entries of the last 7 days they have not opened (`diary_reads`, only for oneself), cleared when
+  they open the child's diary; a post or a withdrawal shows at once ([diary.md](../diary.md) →
+  Unread entries).
+- **Diary item 11, DI-3d, one entry as an SMS:** the owner or an admin sends a live entry from the
+  day screen through the broadcast composer, prefilled with its section and text, with the
+  composer's preview, cost and confirmation; teachers never send SMS ([diary.md](../diary.md) →
+  One entry as an SMS).

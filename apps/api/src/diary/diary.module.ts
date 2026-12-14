@@ -26,6 +26,7 @@ import {
   diaryImageExpectSchema,
   diaryOverviewQuerySchema,
   diaryWeekQuerySchema,
+  diaryReadSchema,
   diaryWithdrawSchema,
   type ChildDiary,
   type ChildDiaryToday,
@@ -37,18 +38,31 @@ import {
   type DiaryOverview,
   type DiarySectionsResponse,
   type DiaryWeek,
+  diarySettingsSchema,
+  type DiaryEveningAlert,
+  type DiaryEntrySmsDraft,
+  type DiaryEveningEstimate,
+  type DiaryUnreadCount,
+  type DiarySettingsView,
 } from '@jantrik/shared';
+import { BullModule } from '@nestjs/bullmq';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { OwnTransaction, RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
+import { NoticesModule } from '../notices/notices.module.js';
 import { ImageUpload, sendStoredImage, type UploadedImage } from '../files/files.module.js';
 import { DiaryChecksService } from './diary-checks.service.js';
+import { DIARY_QUEUE, DiaryDigestService } from './diary-digest.service.js';
+import { DiaryProcessor } from './diary.processor.js';
 import { DiaryImagesService } from './diary-images.service.js';
+import { DiarySettingsService } from './diary-settings.service.js';
 import { DiaryService } from './diary.service.js';
 
 export class DiaryEntryDto extends zodDto(diaryEntrySchema) {}
+export class DiarySettingsDto extends zodDto(diarySettingsSchema) {}
 export class DiaryWithdrawDto extends zodDto(diaryWithdrawSchema) {}
+export class DiaryReadDto extends zodDto(diaryReadSchema) {}
 export class DiaryDayQueryDto extends zodDto(diaryDayQuerySchema) {}
 export class DiaryWeekQueryDto extends zodDto(diaryWeekQuerySchema) {}
 export class DiaryOverviewQueryDto extends zodDto(diaryOverviewQuerySchema) {}
@@ -144,6 +158,13 @@ export class DiaryController {
     return this.images.copy(id, dto.entryIds);
   }
 
+  /** A live entry as a broadcast's starting point (DI-3d, HW-14): OWNER/ADMIN; teachers never send SMS. */
+  @Get('entries/:id/sms')
+  @Roles('OWNER', 'ADMIN')
+  smsDraft(@Param('id', ParseUUIDPipe) id: string): Promise<DiaryEntrySmsDraft> {
+    return this.diary.smsDraft(id);
+  }
+
   /** A homework's check sheet (DI-2): its students on its day, the saved check or DONE. */
   @Get('entries/:id/checks')
   checkSheet(@Param('id', ParseUUIDPipe) id: string): Promise<DiaryCheckSheetView> {
@@ -185,6 +206,38 @@ export class DiaryOverviewController {
   }
 }
 
+/** The evening SMS switch, its time and its cost (diary item 11, DI-3a): OWNER/ADMIN. */
+@Controller('diary/settings')
+@RequireModule('DIARY')
+@Roles('OWNER', 'ADMIN')
+export class DiarySettingsController {
+  constructor(
+    private readonly settings: DiarySettingsService,
+    private readonly digest: DiaryDigestService,
+  ) {}
+
+  @Get()
+  get(): Promise<DiarySettingsView> {
+    return this.settings.get();
+  }
+
+  @Put()
+  set(@Body() body: DiarySettingsDto): Promise<DiarySettingsView> {
+    return this.settings.set(body);
+  }
+
+  @Get('estimate')
+  estimate(): Promise<DiaryEveningEstimate> {
+    return this.settings.estimate();
+  }
+
+  /** The dashboard's warning (DI-3b): evening runs over the cap in the last 3 days. */
+  @Get('alerts')
+  alerts(): Promise<DiaryEveningAlert[]> {
+    return this.digest.alerts();
+  }
+}
+
 /** A guardian's own child's diary (404 for anyone else's). */
 @Controller('me/children')
 @RequireModule('DIARY')
@@ -202,6 +255,13 @@ export class ChildDiaryController {
     @Query() query: ChildDiaryQueryDto,
   ): Promise<ChildDiary> {
     return this.diary.childDiary(id, query.to);
+  }
+
+  /** The guardian's page has shown these entries: those the child sees are marked read (DI-3c). */
+  @Post(':id/diary/read')
+  @HttpCode(204)
+  async read(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DiaryReadDto): Promise<void> {
+    await this.diary.markRead(id, dto.entryIds);
   }
 
   /** The dashboard line's counts for today. */
@@ -224,10 +284,38 @@ export class ChildDiaryController {
   }
 }
 
+/** The guardian's unread diary entries, by child (DI-3c). */
+@Controller('me/diary')
+@RequireModule('DIARY')
+@Roles('GUARDIAN')
+export class GuardianDiaryController {
+  constructor(private readonly diary: DiaryService) {}
+
+  @Get('unread-count')
+  unreadCount(): Promise<DiaryUnreadCount> {
+    return this.diary.unreadCount();
+  }
+}
+
 @Module({
   // AttendanceSettingsService: today, the edit window, weekly off days and holidays.
-  imports: [AttendanceModule],
-  controllers: [DiaryController, DiaryOverviewController, ChildDiaryController],
-  providers: [DiaryService, DiaryImagesService, DiaryChecksService],
+  // NoticesModule: the broadcasts' audience counts the evening SMS's phones (DI-3a).
+  // The diary queue: the evening SMS job every 5 minutes (DI-3b).
+  imports: [AttendanceModule, NoticesModule, BullModule.registerQueue({ name: DIARY_QUEUE })],
+  controllers: [
+    DiaryController,
+    DiaryOverviewController,
+    DiarySettingsController,
+    ChildDiaryController,
+    GuardianDiaryController,
+  ],
+  providers: [
+    DiaryService,
+    DiaryImagesService,
+    DiaryChecksService,
+    DiarySettingsService,
+    DiaryDigestService,
+    DiaryProcessor,
+  ],
 })
 export class DiaryModule {}

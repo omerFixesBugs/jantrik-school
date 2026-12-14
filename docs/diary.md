@@ -70,6 +70,8 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 | `GET /diary/overview?date`                             | OWNER/ADMIN                                       | per section: its subject teachers' subjects and what each got, general note |
 | `GET /me/children/:id/diary?to`                        | GUARDIAN of that child (404 otherwise)            | seven days to `to` (default and at most today), homework due in the 7 next  |
 | `GET /me/children/:id/diary/today`                     | GUARDIAN of that child (404 otherwise)            | today's counts of homework and class notes, for the dashboard line          |
+| `POST /me/children/:id/diary/read`                     | GUARDIAN of that child (404 otherwise)            | `{ entryIds }` shown: those the child sees are marked read (204)            |
+| `GET /me/diary/unread-count`                           | GUARDIAN                                          | unread entries of the last 7 days, by child and in all (cached 2 min)       |
 | `PUT /diary/entries/:id/images/:position`              | the pair's writers, a live entry                  | a photo at 1–3 (multipart `file`), replacing the one there                  |
 | `DELETE /diary/entries/:id/images/:position`           | the pair's writers                                | removes a photo and its file (a withdrawn entry's too)                      |
 | `POST /diary/entries/:id/images/copy`                  | the writers of every entry named                  | `{ entryIds }`: the photos onto its copies in the class's other sections    |
@@ -77,6 +79,11 @@ photos (HW2), no evening SMS or read count (HW3) and no checking of homework (HW
 | `GET /me/children/:id/diary/:entryId/images/:position` | GUARDIAN, while the child sees it (404 otherwise) | the photo, as the staff route                                               |
 | `GET /diary/entries/:id/checks`                        | the section's readers                             | a homework's check sheet: its students that day, their marks, `canCheck`    |
 | `PUT /diary/entries/:id/checks`                        | the pair's writers, inside the check window       | `{ submissionId, baseVersion, rows }`: the whole sheet                      |
+| `GET /diary/settings`                                  | OWNER/ADMIN                                       | the evening SMS switch and time (no row: off, 17:00, `version` 0)           |
+| `PUT /diary/settings`                                  | OWNER/ADMIN                                       | `{ eveningSms, eveningTime, baseVersion }`                                  |
+| `GET /diary/settings/estimate`                         | OWNER/ADMIN                                       | this month's cost and whether it fits the cap (below)                       |
+| `GET /diary/settings/alerts`                           | OWNER/ADMIN                                       | evening runs that sent nothing in the last 3 days (the dashboard warning)   |
+| `GET /diary/entries/:id/sms`                           | OWNER/ADMIN, a live entry (withdrawn: 409)        | its section, subject, kind and text, to start a broadcast with (DI-3d)      |
 
 **Saving** (as the lesson evaluation and Hifz): the key's live entry is locked `FOR NO KEY UPDATE`
 (a lock wait over 5 s: 409 `BUSY`). A retry with the entry's last `submissionId` is answered from
@@ -130,6 +137,65 @@ sheet at its next save. **Audit** `diary_check` with the counts only (the notes 
 children). The staff views carry `checks` (the counts, null before the first save); the
 guardian's entry carries its child's `check` (status and note), and the page `notDone`: this
 month's NOT_DONE marks per subject.
+
+## The evening SMS (diary item 11, DI-3)
+
+**Off by default (HW-13).** OWNER/ADMIN switch it on and pick the time on `/diary/overview`.
+
+- **The setting** (`diary_settings`, one row per institute, made by the first save): the switch
+  and the time, 08:00 to 20:00, an hour before quiet hours so the SMS go out (otherwise 422
+  `QUIET_HOURS`; a badly formed time: 400). Saved from the version read (`baseVersion`, 0 before
+  the first save); a stale one is 409 `VERSION_CONFLICT` with the settings as they are now; the
+  same values again change nothing.
+  **Audit** `diary_settings`: CREATE and UPDATE with the values before and after.
+- **The estimate** (`GET /diary/settings/estimate`): this month's working days (the attendance
+  calendar's non-working days left out), the primary-guardian phones of active students (the
+  broadcast audience "all primary guardians"; children without a phone counted apart), the SMS at
+  1 and at 2 segments a day, and their cost at the platform's rate per segment. Every phone counts,
+  as on a day when every section has homework. **It fits** when the phones are within the evening
+  cap: the institute's daily SMS cap less a 10 % reserve (`eveningCapOf`, rounded down).
+- **Switching on** shows the estimate again in a dialog and saves once confirmed; switching off
+  and a new time wait for Save. The card saves from the version its draft started from, so a change
+  saved meanwhile elsewhere is a conflict, never overwritten.
+- **The run** (DI-3b, `DiaryDigestService`): the `diary` queue's `diary-evening` job every
+  5 minutes on the clock (Dhaka time) visits the institutes in the Redis set
+  `diary:evening-tenants`, each in its own transaction. The set gains an institute after commit
+  when the setting is saved on, and again whenever the setting or the dashboard warning is read
+  while on (should Redis lose the set); it loses one when the setting is saved off, or when the
+  job finds the institute closed. A DIARY module that is off is skipped, not removed. Before the time set: nothing. From it, once a day (one
+  `diary_digest_runs` row per institute and day, written with the SMS in one transaction under a
+  per-institute lock, so a retried or doubled job sends nothing twice):
+  - more than 3 hours late, or in quiet hours: **EXPIRED**, nothing sent;
+  - not a working day, no live HOMEWORK today (class notes never count), or no phone to tell:
+    **NOTHING_TO_SEND**;
+  - otherwise one SMS per primary-guardian phone of the ACTIVE children of the current year who
+    see some of today's homework (`diaryVisibleTo`: a general note, or a subject they take), with
+    one line per child, siblings in any section together in class, section and roll order. Fixed
+    Bangla, at most 2 parts (`diaryDigestText`): "আজকের বাড়ির কাজ — তাসনিম: বাংলা, গণিত। রাফি:
+    ইংরেজি। বিস্তারিত অ্যাপে। <institute>"; when longer, the institute's name goes, then names
+    keep their first words (20 code points), then subjects become "+২টি বিষয়", the child with
+    the most first; at the last, "৩ জনের ৭টি বিষয়". A general note reads "সাধারণ". Purpose
+    `DIARY_DIGEST`, dedupe key `diary:<phone>:<date>`, queued with `queueAll` behind other SMS,
+    **all or nothing within the evening cap** (the cap less 10 %, less what was sent today):
+    **SENT**, or **FAILED_OVER_CAP** with nothing sent. FAILED_OVER_CAP and EXPIRED show on the
+    OWNER/ADMIN dashboard for 3 days. A queued evening SMS is dropped before sending (CANCELLED)
+    once the switch is off, its day is over, or quiet hours have begun: never sent at night. No
+    phone in the job's data or the logs (institute ids and outcomes only).
+
+## Unread entries (diary item 11, DI-3c)
+
+A guardian's **unread** entries are the live entries of the last 7 days (today included) that
+one of their ACTIVE children sees (`diaryVisibleTo`) and that they have not opened: no row in
+`diary_reads` for them. `GET /me/diary/unread-count` gives them by child and in all (an entry two
+children see counts once). A child's diary page, while the child has unread entries, sends the
+ids it has shown (`POST /me/children/:id/diary/read`); those in the window that the child sees
+are marked read for the caller (idempotent), so an older week or a page from the cache never
+clears what was not shown, and each parent has their own reads. The count is cached per person for
+2 minutes under two versions, as the notices' count (P6-I): the institute's diary version
+(`tenant:<id>:diary:ver`, bumped after commit by every post, edit and withdrawal) and the
+person's read version (bumped after their reads commit), so a post or a read shows at once and a
+count that raced one is cached under versions nobody asks for again. The count is asked after the
+dashboard's first paint; no push notifications yet (HW-15).
 
 ## Screens
 
@@ -188,15 +254,36 @@ month's NOT_DONE marks per subject.
   again. Read-only (with a line naming the possible reasons) when the caller may not save it.
 - **The guardian's page** shows each checked homework's mark and note, and "এ মাসে না-করা বাড়ির
   কাজ" per subject on top when there is any.
+- **The evening SMS card** (OWNER/ADMIN, at the end of the overview, `/diary/overview`): the switch, the
+  time, the estimate (phones, working days, SMS and taka at 1 and 2 segments, the evening cap) with
+  "fits" or "over the cap", and the confirmation dialog when switching on.
+- **The dashboard warning** (OWNER/ADMIN, where DIARY is on; `next/dynamic`, nothing while
+  loading or when none): "ডায়েরির সন্ধ্যার এসএমএস যায়নি" with, for each day, the SMS needed
+  and the evening's cap left, or that the run came too late; and a link to the settings.
 - **The child card's line** on the guardian dashboard ("আজকের ডায়েরি: বাড়ির কাজ ৩টি, ক্লাসের পড়া
-  ২টি" and "ডায়েরি দেখুন"): **only when there is something today**; nothing while loading, on an
-  error or when empty (no skeleton, no space). Its code loads with `next/dynamic`, only where
-  DIARY is on, after the child card renders.
+  ২টি", "নতুন ৩টি" for the child's unread entries, DI-3c, and "ডায়েরি দেখুন"): **only when there
+  is something today or something unread** ("আজ কিছু নেই" then stands for today's part); nothing
+  while loading, on an error or when empty (no skeleton, no space). Opening the child's diary
+  clears the unread ones. Its code loads with `next/dynamic`, only where DIARY is on, after the
+  child card renders.
+
+## One entry as an SMS (diary item 11, DI-3d, HW-14)
+
+Under each live entry on the day screen, the owner and admins (never teachers: they never send
+SMS) get "এসএমএস হিসেবে পাঠান". It opens the broadcast composer (`/broadcasts/new?diary=<id>`)
+aimed at the entry's section, with the text "<institute>: <class> <section> — <subject>, <kind>:
+<text>" (no subject for the general note), all of which they may change; the composer's own
+preview, segment count, cost, cap check and confirmation apply, and the broadcast is an ordinary
+one (CORE, its own history and audit). The page reads the entry through
+`GET /diary/entries/:id/sms`, fresh on every visit (never a cached copy): a withdrawn entry is
+refused (409), and an entry that cannot be read says so instead of opening a composer aimed at the
+whole institute. A broadcast is at most 3 SMS (about 200 Bangla characters with the prefix), so a
+long entry opens marked too long until the admin shortens it.
 
 ## Not built yet
 
 - **DI-1b** the photo retention job (HW-9: photos deleted 60 days after their academic year ends,
-  the text kept); **HW3** the evening SMS and the unread count (`diary_settings`).
+  the text kept): in the backlog for January 2027 (docs/backlog.md).
 - No Playwright spec for photos or checking yet (the API e2e covers the rules).
 - **The class routine** (build program item 9, `/routine`) is not used: the diary was built
   without it (it reached this branch only with the chain's merge of `main` on 8 Dec 2026). A

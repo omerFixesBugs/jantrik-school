@@ -199,4 +199,5 @@ paisa), today's cap left, `fits`, whether it is quiet hours now and the next all
 | `POST /broadcasts/:id/cancel`                                     | a draft or a scheduled one         |
 
 All OWNER/ADMIN, module CORE. Pages: `/broadcasts`, `/broadcasts/new` (`?notice=<id>` from a
-notice), `/broadcasts/[id]` (a draft opens in the composer).
+notice; `?diary=<id>` from a diary entry, aimed at its section, docs/diary.md → One entry as
+an SMS), `/broadcasts/[id]` (a draft opens in the composer).

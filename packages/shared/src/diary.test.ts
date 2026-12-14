@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  diaryDigestShortName,
+  diaryDigestText,
   diaryCheckOpen,
   diaryDateAccess,
   diaryDueProblem,
@@ -11,6 +13,7 @@ import {
   type DiaryVisibilityChild,
   type DiaryVisibilityEntry,
 } from './diary.js';
+import { smsLength } from './sms.js';
 import { diaryChecksSchema, diaryEntrySchema, diaryWithdrawSchema } from './diary-schema.js';
 
 // The class diary's shared rules (build program item 10b, docs/diary.md).
@@ -228,5 +231,77 @@ describe('checking homework (DI-2)', () => {
     );
     expect(parse([{ studentId: id(1), status: 'DONE', note: 'বাম‮ডান' }]).success).toBe(false);
     expect(parse([{ studentId: id(1), status: 'DONE', note: 'ক্‍ষ' }]).success).toBe(true);
+  });
+});
+
+describe('the evening SMS text (DI-3b, HW3)', () => {
+  const institute = 'শাপলা উচ্চ বিদ্যালয়';
+  const parts = (text: string) => smsLength(text).segments;
+
+  it('one line per child, the institute last', () => {
+    expect(
+      diaryDigestText(
+        [
+          { name: 'তাসনিম', subjects: ['বাংলা', 'গণিত'] },
+          { name: 'রাফি', subjects: ['ইংরেজি'] },
+        ],
+        institute,
+      ),
+    ).toBe(
+      'আজকের বাড়ির কাজ — তাসনিম: বাংলা, গণিত। রাফি: ইংরেজি। বিস্তারিত অ্যাপে। শাপলা উচ্চ বিদ্যালয়',
+    );
+  });
+
+  it('names keep whole words up to 20 code points, the first word always', () => {
+    expect(diaryDigestShortName('মোহাম্মদ রাফি হাসান চৌধুরী')).toBe('মোহাম্মদ রাফি হাসান');
+    expect(diaryDigestShortName('মোহাম্মদ তাসনিম রহমান')).toBe('মোহাম্মদ তাসনিম');
+    expect(diaryDigestShortName('  তাসনিম  ')).toBe('তাসনিম');
+    expect(diaryDigestShortName('আব্দুর্রহমানউদ্দিনচৌধুরী খান')).toBe('আব্দুর্রহমানউদ্দিনচৌধুরী');
+  });
+
+  it('when long: the institute goes first, then the names shorten, then "+Nটি বিষয়"', () => {
+    const long = 'আদর্শ বহুমুখী উচ্চ বিদ্যালয় ও কলেজ, শাখা দুই';
+    const two = [
+      { name: 'মোহাম্মদ তাসনিম রহমান চৌধুরী', subjects: ['বাংলা', 'গণিত', 'ইংরেজি'] },
+      { name: 'মোহাম্মদ রাফি হাসান চৌধুরী', subjects: ['বিজ্ঞান', 'ধর্ম'] },
+    ];
+    const noInstitute = diaryDigestText(two, long);
+    expect(noInstitute).not.toContain(long);
+    expect(noInstitute).toContain('মোহাম্মদ তাসনিম রহমান চৌধুরী');
+    expect(parts(noInstitute)).toBeLessThanOrEqual(2);
+
+    const subjects = ['বাংলা', 'ইংরেজি', 'গণিত', 'বিজ্ঞান', 'ধর্ম', 'ইতিহাস'];
+    const fewer = diaryDigestText(
+      [
+        { name: 'মোহাম্মদ তাসনিম রহমান চৌধুরী', subjects },
+        { name: 'মোহাম্মদ রাফি হাসান চৌধুরী', subjects },
+        { name: 'ফাতেমা তুজ জোহরা', subjects: ['বিজ্ঞান'] },
+      ],
+      institute,
+    );
+    // Everyone came down to one subject; then the later children's went first.
+    expect(fewer).toBe(
+      'আজকের বাড়ির কাজ — মোহাম্মদ তাসনিম: বাংলা, +৫টি বিষয়। মোহাম্মদ রাফি হাসান: ৬টি বিষয়। ফাতেমা তুজ জোহরা: ১টি বিষয়। বিস্তারিত অ্যাপে।',
+    );
+    expect(smsLength(fewer)).toMatchObject({ encoding: 'UCS2', segments: 2 });
+  });
+
+  it('never more than 2 parts: at the last, only the counts', () => {
+    const many = Array.from({ length: 6 }, (_, i) => ({
+      name: `শিক্ষার্থীনাম্বারএকটাদীর্ঘ${i} চৌধুরী`,
+      subjects: ['বাংলা', 'ইংরেজি', 'গণিত', 'বিজ্ঞান', 'ধর্ম', 'ইতিহাস'],
+    }));
+    expect(diaryDigestText(many, institute)).toBe(
+      'আজকের বাড়ির কাজ — ৬ জনের ৩৬টি বিষয়। বিস্তারিত অ্যাপে।',
+    );
+    for (let kids = 1; kids <= 6; kids++) {
+      for (let subjects = 1; subjects <= 12; subjects++) {
+        const children = Array.from({ length: kids }, (_, i) => ({
+          name: `মোহাম্মদ শিক্ষার্থী ${i} চৌধুরী`,
+          subjects: Array.from({ length: subjects }, (_, j) => `বিষয় নম্বর ${j}`),
+        }));
+        expect(parts(diaryDigestText(children, institute))).toBeLessThanOrEqual(2);
+      }
+    }
   });
 });

@@ -31,10 +31,13 @@ import {
   type DiaryReadOnly,
   type DiarySectionsResponse,
   type DiarySubjectRef,
+  type DiaryEntrySmsDraft,
+  type DiaryUnreadCount,
   type DiaryWeek,
   type IsoDate,
   type SectionRef,
 } from '@jantrik/shared';
+import type { Redis } from 'ioredis';
 import {
   AttendanceSettingsService,
   type AttendanceTenant,
@@ -44,6 +47,7 @@ import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
 import { RequestContext } from '../common/request-context.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
+import { REDIS } from '../redis/redis.constants.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
@@ -127,6 +131,7 @@ export class DiaryService {
     private readonly settings: AttendanceSettingsService,
     private readonly clock: Clock,
     @Inject(FILE_STORE) private readonly files: FileStore,
+    @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
   // ─────────────────────────── Staff: the list and the day ───────────────────────────
@@ -653,6 +658,80 @@ export class DiaryService {
   }
 
   /**
+   * Live entries of the guardian's window (the last 7 days to today) that their ACTIVE children
+   * see and they have not opened, by child and in all (DI-3c). Cached per person for 2 minutes
+   * under the institute's diary version and the person's read version (as the notices' count,
+   * P6-I): a count computed before a post or a read is cached under versions nobody reads again.
+   */
+  async unreadCount(): Promise<DiaryUnreadCount> {
+    const { tenantId, userId } = this.context.requirePrincipal();
+    const { today } = await this.settings.load();
+    const [version, readVersion] = await this.redis.mget(
+      diaryVersionKey(tenantId!),
+      diaryReadVersionKey(tenantId!, userId),
+    );
+    const key = `tenant:${tenantId}:user:${userId}:diary:unread:${today}:v${version ?? '0'}:r${readVersion ?? '0'}`;
+    const hit = await this.redis.get(key);
+    if (hit !== null) return JSON.parse(hit) as DiaryUnreadCount;
+    const links = await this.db.tx.studentGuardian.findMany({
+      where: { guardian: { userId }, student: { deletedAt: null } },
+      select: { studentId: true },
+    });
+    const children: Record<string, number> = {};
+    const all = new Set<string>();
+    for (const studentId of [...new Set(links.map((l) => l.studentId))]) {
+      const ids = await this.unreadOf(studentId, today, userId);
+      children[studentId] = ids.length;
+      for (const id of ids) all.add(id);
+    }
+    const answer = { count: all.size, children };
+    await this.redis.set(key, JSON.stringify(answer), 'EX', DIARY_UNREAD_TTL_SEC);
+    return answer;
+  }
+
+  /**
+   * The guardian's page has shown these entries of the child's diary: those of them in the window
+   * that the child sees and the guardian has not read are marked read (others are ignored, so a
+   * page never marks what it did not show); idempotent; their unread count drops after commit.
+   */
+  async markRead(studentId: string, shown: readonly string[]): Promise<void> {
+    const { tenantId, userId } = this.context.requirePrincipal();
+    const { today } = await this.settings.load();
+    const wanted = new Set(shown);
+    const ids = (await this.unreadOf(studentId, today, userId)).filter((id) => wanted.has(id));
+    if (ids.length === 0) return;
+    const { count } = await this.db.tx.diaryRead.createMany({
+      data: ids.map((entryId) => ({ tenantId: tenantId!, entryId, userId })),
+      skipDuplicates: true,
+    });
+    if (count > 0) {
+      await this.context.afterCommit(async () => {
+        // The counter outlives the counts it guards (2 minutes) and then expires.
+        const key = diaryReadVersionKey(tenantId!, userId);
+        await this.redis.multi().incr(key).expire(key, DIARY_READ_VERSION_TTL_SEC).exec();
+      });
+    }
+  }
+
+  /** The ids of the child's visible entries in the window to `today` the person has not read. */
+  private async unreadOf(studentId: string, today: IsoDate, userId: string): Promise<string[]> {
+    const child = await this.child(studentId);
+    if (!child) return [];
+    const rows = await this.db.tx.diaryEntry.findMany({
+      where: {
+        ...child.where,
+        entryDate: {
+          gte: dateToDb(addDays(today, -(DIARY_GUARDIAN_DAYS - 1))),
+          lte: dateToDb(today),
+        },
+        reads: { none: { userId } },
+      },
+      select: { id: true },
+    });
+    return rows.map((r) => r.id);
+  }
+
+  /**
    * The guardian's child (404 for anyone else's) and what they see: the SQL form of
    * `diaryVisibleTo` (review focus 1). Null when the child is not ACTIVE or has no section this
    * year: nothing to see.
@@ -770,6 +849,30 @@ export class DiaryService {
     if (!row) throw new NotFoundException('Entry not found');
     await this.loadSection(row.sectionId); // the current year only, as the day and week screens
     if (!canRead(await this.who(row.sectionId, await this.caller()))) throw notAssigned();
+  }
+
+  /**
+   * One live entry as a broadcast's starting point (DI-3d, HW-14): OWNER/ADMIN only (the route),
+   * an entry of the current year's sections; a withdrawn one is 409 ENTRY_WITHDRAWN.
+   */
+  async smsDraft(id: string): Promise<DiaryEntrySmsDraft> {
+    const entry = await this.db.tx.diaryEntry.findUnique({ where: { id } });
+    if (!entry) throw new NotFoundException('Entry not found');
+    const section = await this.loadSection(entry.sectionId);
+    if (entry.status !== 'LIVE') {
+      throw apiError(409, 'ENTRY_WITHDRAWN', 'A withdrawn entry is not sent');
+    }
+    const subject = entry.subjectId ? (await this.subjectsOf([entry])).get(entry.subjectId) : null;
+    return {
+      id: entry.id,
+      classLevelId: section.classLevelId,
+      sectionId: section.id,
+      section: refOf(section),
+      subject: subject ? subjectRef(subject) : null,
+      date: dateFromDb(entry.entryDate),
+      kind: entry.kind,
+      body: entry.body,
+    };
   }
 
   /** A guardian reading a photo: an entry their own child sees now (404 otherwise). */
@@ -916,6 +1019,11 @@ export class DiaryService {
     today: IsoDate,
     replayed: boolean,
   ): Promise<DiaryEntryResponse> {
+    // A post, an edit or a withdrawal: every guardian's cached unread count is stale (DI-3c).
+    if (!replayed) {
+      const tenantId = this.context.requireTenantId();
+      await this.context.afterCommit(() => this.redis.incr(diaryVersionKey(tenantId)));
+    }
     return { today, entry: (await this.views([row]))[0]!, replayed };
   }
 
@@ -1111,6 +1219,15 @@ export class DiaryService {
     return new Map(subjects.map((s) => [s.id, s]));
   }
 }
+
+/** The institute's diary version, bumped after every post, edit and withdrawal (DI-3c). */
+export const diaryVersionKey = (tenantId: string) => `tenant:${tenantId}:diary:ver`;
+/** The person's diary read version, bumped after their reads commit. */
+export const diaryReadVersionKey = (tenantId: string, userId: string) =>
+  `tenant:${tenantId}:user:${userId}:diary:readver`;
+/** The unread count is cached this long per person; the read version outlives it. */
+const DIARY_UNREAD_TTL_SEC = 120;
+const DIARY_READ_VERSION_TTL_SEC = 3600;
 
 const notAssigned = () => apiError(403, 'NOT_ASSIGNED', 'You do not teach this in this section');
 

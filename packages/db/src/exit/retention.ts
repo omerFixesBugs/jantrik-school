@@ -184,6 +184,8 @@ export const AUDIT_ENTITIES = {
   diary_entry: 'NOT_YET_LISTED',
   // Diary item 11, DI-2: a homework's check sheet (who did it; 7 years until listed).
   diary_check: 'NOT_YET_LISTED',
+  // Diary item 11, DI-3a: the evening SMS switch and time (setup, so 2 years once listed).
+  diary_settings: 'NOT_YET_LISTED',
   // Device log import (12 Dec 2026): who imported which file (2 years once listed, like the
   // device's own entries; DI-8).
   device_log_import: 'NOT_YET_LISTED',

@@ -355,6 +355,8 @@ enum SmsPurpose {
   ADMISSION_RESULT
   /// An admin's SMS broadcast to guardians or staff (notices, sprint 1 P6b).
   BROADCAST
+  /// The evening SMS of the day's homework to the primary guardian (diary item 11, DI-3b).
+  DIARY_DIGEST
 
   @@map("sms_purpose")
 }
@@ -687,6 +689,7 @@ model User {
   noticesPublished Notice[]     @relation("NoticePublishedBy")
   noticesWithdrawn Notice[]     @relation("NoticeWithdrawnBy")
   noticeReads      NoticeRead[]
+  diaryReads       DiaryRead[]
 
   smsBroadcastsCreated   SmsBroadcast[] @relation("SmsBroadcastCreatedBy")
   smsBroadcastsScheduled SmsBroadcast[] @relation("SmsBroadcastScheduledBy")
@@ -718,6 +721,7 @@ model User {
   // Diary item 11, DI-1 (docs/plans/diary-item-11.md).
   diaryImagesAdded            DiaryEntryImage[]       @relation("DiaryEntryImageAddedBy")
   diaryChecksSaved            DiaryCheckSheet[]       @relation("DiaryCheckSheetCheckedBy")
+  diarySettingsUpdated        DiarySettings[]         @relation("DiarySettingsUpdatedBy")
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettingsUpdated     CalendarSettings[]      @relation("CalendarSettingsUpdatedBy")
   // Build program item 1 (docs/calendar.md).
@@ -904,6 +908,7 @@ model Tenant {
   notices       Notice[]
   noticeTargets NoticeTarget[]
   noticeReads   NoticeRead[]
+  diaryReads    DiaryRead[]
 
   smsBroadcasts       SmsBroadcast[]
   smsBroadcastTargets SmsBroadcastTarget[]
@@ -929,6 +934,8 @@ model Tenant {
   diaryEntries          DiaryEntry[]
   diaryEntryImages      DiaryEntryImage[]
   diaryCheckSheets      DiaryCheckSheet[]
+  diarySettings         DiarySettings?
+  diaryDigestRuns       DiaryDigestRun[]
   diaryChecks           DiaryCheck[]
   // Madrasa pack 1c (docs/calendar.md).
   calendarSettings      CalendarSettings?
@@ -7547,6 +7554,7 @@ model DiaryEntry {
   withdrawnBy User?             @relation("DiaryEntryWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   images      DiaryEntryImage[]
   checkSheets DiaryCheckSheet[]
+  reads       DiaryRead[]
 
   @@unique([tenantId, id])
   // What the check sheets' kind-bound key points at (only homework is checked).
@@ -7856,4 +7864,82 @@ model AssessmentSchemeOverride {
   @@index([tenantId, academicYearId, classLevelId])
   @@index([tenantId, baseSchemeId])
   @@map("assessment_scheme_overrides")
+}
+
+/// The class diary's settings (diary item 11, DI-3a, docs/diary.md): at most one row per institute;
+/// no row means the defaults (the evening SMS off, at 17:00).
+model DiarySettings {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @unique @map("tenant_id") @db.Uuid
+  /// The evening SMS to guardians (HW-13): off by default, switched on only after its cost is shown.
+  eveningSms  Boolean  @default(false) @map("evening_sms")
+  /// "HH:MM" in the institute's time zone, an hour before quiet hours (CHECK: 08:00 to 20:00).
+  eveningTime String   @default("17:00") @map("evening_time")
+  /// Bumped on every change; a save from an older version gets 409 VERSION_CONFLICT.
+  version     Int      @default(1)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("DiarySettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("diary_settings")
+}
+
+enum DiaryDigestOutcome {
+  /// The SMS were queued (all of them).
+  SENT
+  /// Not a working day, no live homework, or no phone to tell.
+  NOTHING_TO_SEND
+  /// They did not fit the daily cap less the 10 % reserve: none was sent.
+  FAILED_OVER_CAP
+  /// The run came more than 3 hours late (or in quiet hours): none was sent.
+  EXPIRED
+
+  @@map("diary_digest_outcome")
+}
+
+/// One evening SMS run of an institute on one day (diary item 11, DI-3b): written with its SMS in
+/// one transaction, so a retried job finds it and sends nothing twice. Never changed.
+model DiaryDigestRun {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  tenantId  String             @map("tenant_id") @db.Uuid
+  /// The institute's day.
+  runDate   DateTime           @map("run_date") @db.Date
+  outcome   DiaryDigestOutcome
+  /// Guardian phones with homework to tell about.
+  phones    Int                @default(0)
+  /// SMS queued (SENT only; dedupe keys may make it fewer than the phones).
+  queued    Int                @default(0)
+  /// FAILED_OVER_CAP: the SMS needed and what the evening had left.
+  needed    Int?
+  capLeft   Int?               @map("cap_left")
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, runDate])
+  @@unique([tenantId, id])
+  @@map("diary_digest_runs")
+}
+
+/// A guardian has seen a diary entry (diary item 11, DI-3c): the unread count leaves it out. Only
+/// for oneself (a restrictive policy, as notice_reads); history, never changed or deleted.
+model DiaryRead {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  tenantId String   @map("tenant_id") @db.Uuid
+  entryId  String   @map("entry_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  readAt   DateTime @default(now()) @map("read_at") @db.Timestamptz(3)
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry  DiaryEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  user   User       @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, entryId, userId])
+  @@index([tenantId, userId])
+  @@map("diary_reads")
 }

@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useLabel, useMeContext } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
+import { EveningSmsCard } from './evening-sms-card';
 import { useDiaryOverview } from './queries';
 import {
   DiaryLoadError,
@@ -172,6 +173,7 @@ export function DiaryOverviewView() {
           );
         })}
       </ul>
+      <EveningSmsCard />
     </div>
   );
 }

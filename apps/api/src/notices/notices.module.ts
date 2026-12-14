@@ -14,6 +14,7 @@ import { NoticesService } from './notices.service.js';
   imports: [BullModule.registerQueue({ name: NOTICES_QUEUE }), AttendanceModule],
   controllers: [NoticesController, BroadcastsController],
   providers: [NoticesService, BroadcastsService, AudienceService, NoticesProcessor],
-  exports: [NoticesService, BroadcastsService, NoticesProcessor],
+  // AudienceService: the diary's evening SMS estimate counts phones as broadcasts do (DI-3a).
+  exports: [NoticesService, BroadcastsService, NoticesProcessor, AudienceService],
 })
 export class NoticesModule {}
