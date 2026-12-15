@@ -19,7 +19,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
 import { useExamQuery } from '@/lib/exams/api';
-import { LoadError, saveCsv, sheetHref, SheetStatusPill, useName } from './kit';
+import { saveCsv, sheetHref } from './exam-links';
+import { LoadError, SheetStatusPill, useName } from './kit';
 
 // Marks progress (docs/plans/phase1-workload.md, item c): every sheet of the exam with its stage,
 // grouped by teacher or by class, from the same grid as the sheets tab (one cached request); the

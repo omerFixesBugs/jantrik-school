@@ -21,7 +21,8 @@ import type { Locale } from '@/i18n/config';
 import { useLabel } from '@/lib/hooks';
 import { useExamQuery } from '@/lib/exams/api';
 import { displayName } from '@/lib/names';
-import { LoadError, saveCsv, useName } from './kit';
+import { saveCsv } from './exam-links';
+import { LoadError, useName } from './kit';
 
 // Results summary (docs/plans/phase1-workload.md, item c): per class, how each section did, each
 // subject's pass rate (and grade spread), and the students who failed with their failed subjects.
