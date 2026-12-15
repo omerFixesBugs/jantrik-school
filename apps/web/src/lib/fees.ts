@@ -17,7 +17,7 @@ export function pick(
 
 /**
  * A due's period as people say it: a month ("অক্টোবর ২০২৬"), a term's name, "বার্ষিক" or
- * "এককালীন". Period keys come from the API ('YYYY-MM', 'T:<id>', 'Y', 'ONCE').
+ * "এককালীন". Period keys come from the API ('YYYY-MM', 'T:<id>', 'Y', 'ONCE', 'DOC:<request id>').
  */
 export function usePeriodLabel() {
   const t = useTranslations('fees.common.period');
@@ -26,6 +26,8 @@ export function usePeriodLabel() {
     if (due.periodKey === 'ONCE') return t('ONCE');
     if (due.periodKey === 'Y') return t('Y');
     if (due.periodKey.startsWith('T:')) return pick(locale, due.term) || t('Y');
+    // A one-off charge for a guardian's document request (DR-B, docs/fees.md → One-off charges).
+    if (due.periodKey.startsWith('DOC:')) return t('DOC');
     return formatMonth(due.periodKey, locale);
   };
 }

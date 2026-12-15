@@ -197,6 +197,7 @@ describe('schema safety net', () => {
         'meal_absences',
         'issued_documents',
         'document_requests',
+        'document_request_fees',
         'document_serial_counters',
         'institute_exports',
       ]),

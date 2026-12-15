@@ -68,6 +68,26 @@
       "OPEN_EXISTS": "A request of this kind is already open.",
       "NOT_OPEN": "The office has already decided on this request. Reload to see it.",
       "NOT_FOUND": "This child or request was not found."
+    },
+    "fee": {
+      "onApproval": "Approving charges {amount}.",
+      "owed": {
+        "office": "Fee {amount}: {owed} still unpaid.",
+        "guardian": "Fee {amount}: {owed} still to pay. It is with the school fees; pay at the office or online."
+      },
+      "paid": "Fee {amount} paid.",
+      "cancelled": "Fee {amount} cancelled.",
+      "override": "Issued before the fee was paid:"
+    },
+    "fees": {
+      "title": "Request fees",
+      "hint": "Charged once when you approve a request, under the head you pick. Leave it blank for no fee.",
+      "noHeads": "Add an \"Other\" fee head in Fees → Setup to charge for requests.",
+      "amount": "Fee",
+      "amountHint": "Blank: free",
+      "head": "Fee head",
+      "save": "Save fees",
+      "saved": "Fees saved"
     }
   }
 }

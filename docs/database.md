@@ -1071,7 +1071,14 @@ NULL` WITH CHECK `true`) lets the revocation be written and nothing after it.
   1–300), who asked, who decided and when (null only while REQUESTED), the issued paper (ISSUED
   only). One open request per student and kind (partial unique `document_requests_one_open`). RLS
   forced; grants SELECT, INSERT and UPDATE of the decision's columns only; no DELETE. Exit:
-  `institute`. Tests: `packages/db/test/document-requests-rls.test.ts`.
+  `institute`. Tests: `packages/db/test/document-requests-rls.test.ts`. DR-B
+  (`20261213150000_document_request_fees`, Tier C) adds `fee_due_id` (the due charged at approval,
+  unique; only once decided) and `fee_override_reason` (ISSUED only, 10–500), both in the UPDATE
+  grant.
+- **`document_request_fees`** (DR-B): each kind's fee: the `OTHER` head and the amount (1 paisa to
+  ৳1,00,000), one row per kind. RLS forced; SELECT, INSERT, DELETE and UPDATE of the head, amount
+  and who/when. Exit: `institute`; retention: money and marks. The same migration widens
+  `fee_dues_period_key` to allow `DOC:<uuid>` ([fees.md](fees.md#one-off-charges)).
 - **`document_serial_counters`** (P9a): the next serial per institute, kind (never `ADMIT_CARD`)
   and year (2000–2100), `next_value` ≥ 2; S I and UPDATE of `next_value`, `updated_at`; no DELETE.
   Reserved by `INSERT … ON CONFLICT DO UPDATE … RETURNING` in the issuing transaction.

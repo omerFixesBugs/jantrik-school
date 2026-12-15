@@ -76,7 +76,9 @@
       "conduct": "Conduct",
       "remarks": "Remarks (optional)",
       "issue": "Issue the testimonial",
-      "reissue": "Issue the corrected testimonial"
+      "reissue": "Issue the corrected testimonial",
+      "feeWarning": "The guardian has not paid the request fee ({amount}). You can still issue it: give the reason, which is kept with the request.",
+      "feeReason": "Why issue it before the fee is paid"
     },
     "batch": {
       "title": "Testimonials for a batch",
@@ -99,7 +101,8 @@
       "skippedTitle": "Not issued:",
       "why": {
         "DEACTIVATED": "deactivated",
-        "NOT_FOUND": "not found"
+        "NOT_FOUND": "not found",
+        "REQUEST_FEE_UNPAID": "request fee unpaid"
       },
       "twice": "Another student has this roll or registration number too.",
       "pasteLines": "{n, plural, one {{count} pasted line} other {{count} pasted lines}} did not fit the list and were left out.",

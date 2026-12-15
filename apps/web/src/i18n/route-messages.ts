@@ -320,8 +320,9 @@ export const ROUTE_MESSAGES = {
   noticesManage: ['notices.manage', 'notices.templates'],
   broadcasts: ['notices.broadcasts', 'notices.templates', 'setup'],
   /** Document templates and ID card printing (sprint 1 P8), the register (P9a). */
-  /** An issued marksheet printed again is a report card (exams.print). */
-  documents: ['documents', 'exams.print', 'setup'],
+  /** An issued marksheet printed again is a report card (exams.print). Request fees (DR-B) use
+   * the fees' money field (fees.common.money). */
+  documents: ['documents', 'exams.print', 'fees.common.money', 'setup'],
   /** The public document verification page (sprint 1 P9a): no login, no app shell. */
   verify: ['documents.verify'],
   /** The demo server's "Try Jantrik" page and inbox (docs/deploy-demo.md): no login. */

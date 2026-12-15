@@ -27,7 +27,12 @@ export interface LockedStudent {
  * SHARE check), which FOR UPDATE would block while the TC waits for those fee locks: a deadlock.
  * 404 for an unknown student, 409 DEACTIVATED for a deactivated one.
  */
-export async function lockStudent(tx: TenantTx, studentId: string): Promise<LockedStudent> {
+export async function lockStudent(
+  tx: TenantTx,
+  studentId: string,
+  /** Refusing a request still works for a deactivated student (review of #124). */
+  opts: { deactivatedOk?: boolean } = {},
+): Promise<LockedStudent> {
   const [row] = await tx.$queryRaw<
     {
       id: string;
@@ -40,7 +45,9 @@ export async function lockStudent(tx: TenantTx, studentId: string): Promise<Lock
     SELECT id, status::text AS status, left_on, leave_reason, deleted_at IS NOT NULL AS deleted
       FROM public.students WHERE id = ${studentId}::uuid FOR NO KEY UPDATE`;
   if (!row) throw apiError(404, 'NOT_FOUND', 'No such student');
-  if (row.deleted) throw apiError(409, 'DEACTIVATED', 'The student was deactivated');
+  if (row.deleted && !opts.deactivatedOk) {
+    throw apiError(409, 'DEACTIVATED', 'The student was deactivated');
+  }
   return {
     id: row.id,
     status: row.status as DocumentStudentStatus,

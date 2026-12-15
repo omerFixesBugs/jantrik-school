@@ -441,6 +441,9 @@ for the owner), then the workload items.
 - **Workload item 2 DR-A, TC and testimonial requests:** a guardian asks from the child's card, the
   office approves or refuses with a reason, and issuing the paper closes the request; no fee yet
   (DR-B, Tier C) ([documents.md](../documents.md#requests-from-guardians-workload-item-2-dr-a)).
+- **Workload item 2 DR-B, the request fee (Tier C, draft for the owner):** a fee per kind under an
+  "Other" head, charged once at approval as a one-off due, cancelled on refusal, paid before the
+  paper unless the issuer gives a reason ([fees.md](../fees.md#one-off-charges)).
 - **Flexible assessment FA1a, the scheme functions:** components, terms, absent rules, the six
   presets and the pure calculation (the final mark cut once from the exact weighted sum; two
   review rounds), plus golden files pinning today's GPA, division and marks results

@@ -262,7 +262,8 @@ export class TcService implements OnModuleInit {
       issuedOn: common.document.issueDate,
     });
     // The family's open TC request, if any, is answered by this paper (DR-A).
-    await this.requests.closeOnIssue(studentId, 'TC', row!.id);
+    // Its fee is part of the balance the TC checks: the dues reason covers it (DR-5).
+    await this.requests.closeOnIssue(studentId, 'TC', row!.id, { feeReason: duesReason });
     return this.issued.firstPrint('TC', row!, template);
   }
 }

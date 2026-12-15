@@ -331,6 +331,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   document_template_versions: institute,
   // Workload item 2 (DR-A): guardians' requests for a TC or a testimonial, and their decisions.
   document_requests: institute,
+  // DR-B: the fee for each kind of request (its fee head and amount).
+  document_request_fees: institute,
   document_template_assets: institute,
   // The register of issued documents (P9a, classified at chain-link time): the institute's record
   // of what it issued (serials, the snapshot, prints, revocations).

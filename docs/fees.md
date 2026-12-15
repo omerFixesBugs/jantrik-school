@@ -109,6 +109,20 @@ for every existing student, so no existing student's dues change. See [admission
 - **Cancel** (OWNER/ADMIN, reason): only a due with nothing paid; it stays visible, struck
   through, and is never generated again. A cancelled due never changes again (database trigger).
 
+## One-off charges
+
+A charge another module makes for one student, once (workload item 2, DR-B, the first: a
+document request's fee). `FeeChargesService.chargeOnce` takes the fee locks, finds the current
+academic year (409 `NO_CURRENT_YEAR`), checks the head is an active `OTHER` head for every
+student (audience `ALL`: a boarding or meal head's dues follow a seat or a plan) (422
+`HEAD_NOT_USABLE`) and creates a due due today with no fine, period `DOC:<request id>` (the
+`fee_dues_period_key` CHECK allows `YYYY-MM`, `T:<uuid>`, `DOC:<uuid>`, `Y` and `ONCE`). The plan
+never makes or recalculates such a due (it is not in any class's amounts), so a fee change leaves
+it alone. It is paid like any due (counter, gateway, bKash/Nagad) and cancelled through
+`cancelDue` (refused once anything is paid, and while an online or bKash/Nagad payment of it is
+being checked: 409 `PAYMENT_PENDING`). Audited as `fee_due` CREATE with `oneOff`. The UI
+calls the period "Document request".
+
 ## Fines and balances
 
 `dueBalance()` in `fees.ts`:
