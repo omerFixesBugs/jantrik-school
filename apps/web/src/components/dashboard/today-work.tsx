@@ -70,8 +70,10 @@ const TONE: Record<TodayWorkKind, string> = {
   sms: 'bg-warning-soft text-warning',
 };
 
+// The 11rem basis: on a narrow phone (320 px) the dues row's reminder button wraps under the row
+// instead of squeezing its title to one clipped word.
 const ROW_CLASS =
-  'hover:bg-muted/60 focus-visible:ring-ring -mx-2 flex min-h-(--control-h) min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2 text-start outline-none focus-visible:ring-2';
+  'hover:bg-muted/60 focus-visible:ring-ring -mx-2 flex min-h-(--control-h) min-w-0 flex-[1_1_11rem] items-center gap-3 rounded-xl px-2 py-2 text-start outline-none focus-visible:ring-2';
 
 /**
  * The office's "Today's work" (docs/plans/phase1-workload.md, item a): one row per kind of
@@ -213,7 +215,7 @@ export function TodayWork({ context }: { context: MeContext }) {
             const { title, detail } = text(row);
             const body = <RowBody kind={row.kind} title={title} detail={detail} />;
             return (
-              <li key={row.kind} className="flex items-center gap-2">
+              <li key={row.kind} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {row.href === null ? (
                   <button
                     type="button"
@@ -238,7 +240,7 @@ export function TodayWork({ context }: { context: MeContext }) {
                     href={row.reminderHref}
                     variant="outline"
                     size="sm"
-                    className="shrink-0"
+                    className="ms-auto shrink-0"
                     data-testid="today-work-reminder"
                   >
                     {t('sendReminder')}
@@ -287,7 +289,7 @@ function RowBody({
         <Icon aria-hidden className="size-4.5" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-sm font-medium">{title}</span>
+        <span className="text-sm font-medium wrap-break-word">{title}</span>
         {detail && <span className="text-muted-foreground truncate text-xs">{detail}</span>}
       </span>
       <ChevronRightIcon
