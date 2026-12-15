@@ -97,6 +97,11 @@ export const attendanceSettingsSchema = z
     deviceMaxPunchesPerMinute: settingNumber(10, 240),
     staffDeviceIdStart: settingNumber(100, 999_999_999),
     punchRetentionDays: settingNumber(30, 3650),
+    /**
+     * Students needing attention: below this present % over the last school days (workload item
+     * d). Optional so a client built before it still saves; left out = unchanged.
+     */
+    attentionAttendancePercent: settingNumber(1, 100).optional(),
   })
   .refine((s) => s.staffOfficeEnd > s.staffOfficeStart, {
     message: 'End must be after start',

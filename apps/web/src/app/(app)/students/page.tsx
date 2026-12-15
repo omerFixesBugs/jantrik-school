@@ -32,6 +32,7 @@ import {
   PhoneIcon,
   SearchIcon,
   SearchXIcon,
+  TrendingDownIcon,
   UserPlusIcon,
   UsersIcon,
   XIcon,
@@ -103,6 +104,9 @@ function Students() {
   const searchId = useId();
   const { data: context } = useMeContext();
   const isAdmin = context?.roles.some((r) => r === 'OWNER' || r === 'ADMIN') ?? false;
+  // Students needing attention (workload item d): either half's module.
+  const attentionOn =
+    isAdmin && !!context?.modules.some((m) => m === 'ATTENDANCE' || m === 'EXAMS');
   const wide = useMediaQuery('(min-width: 1280px)');
   const summary = useQuery({
     queryKey: ['students-summary', tenantId],
@@ -401,6 +405,17 @@ function Students() {
                 <DownloadIcon aria-hidden />
                 {t('governmentLists')}
               </ButtonLink>
+              {attentionOn && (
+                <ButtonLink
+                  href="/students/attention"
+                  variant="outline"
+                  size="sm"
+                  data-testid="students-attention-link"
+                >
+                  <TrendingDownIcon aria-hidden />
+                  {t('attention')}
+                </ButtonLink>
+              )}
               <ButtonLink href="/students/new" size="sm" data-testid="admit-student" data-page-new>
                 <UserPlusIcon aria-hidden />
                 {t('admit', { student: studentLabel })}

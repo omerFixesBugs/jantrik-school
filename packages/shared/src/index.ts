@@ -2,6 +2,7 @@ export * from './api.js';
 export * from './api-schema.js';
 export * from './attendance.js';
 export * from './attendance-schema.js';
+export * from './attention.js';
 export * from './auth.js';
 export * from './dates.js';
 export * from './dates-schema.js';

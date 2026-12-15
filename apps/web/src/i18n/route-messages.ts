@@ -76,9 +76,13 @@ export const ROUTE_MESSAGES = {
     // Staff leave's card (build program item 10a).
     'staffLeave.card',
     'students',
+    // Students needing attention (workload item d).
+    'studentsAttention',
   ],
 
   students: ['students'],
+  /** Students needing attention (workload item d); the list's own words come from `students`. */
+  studentsAttention: ['setup', 'studentsAttention'],
   studentNew: ['admission', 'setup'],
   studentProfile: [
     'admission',

@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ATTENTION_MIN_DAYS,
+  ATTENTION_SCHOOL_DAYS,
   DEFAULT_ABSENT_SMS_TEMPLATE,
   dateToDb,
   formatCount,
@@ -255,6 +257,26 @@ function SettingsForm({
           label={t('leaveRule')}
           hint={t('leaveRuleHint')}
         />
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="attention-percent">{t('attentionPercent')}</Label>
+          <Input
+            id="attention-percent"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={100}
+            className="w-28"
+            value={form.attentionAttendancePercent ?? initial.attentionAttendancePercent}
+            onChange={(e) => set('attentionAttendancePercent', clampInt(e.target.value, 1, 100))}
+          />
+          <p className="text-muted-foreground text-sm">
+            {t('attentionPercentHint', {
+              days: formatCount(ATTENTION_SCHOOL_DAYS, locale),
+              min: formatCount(ATTENTION_MIN_DAYS, locale),
+            })}
+          </p>
+        </div>
       </Card>
 
       <Card id="settings-sms" title={t('smsTitle')}>
