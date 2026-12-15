@@ -738,6 +738,12 @@ export const tabulationQuerySchema = z.object({
   locale: z.enum(['bn', 'en']).default('bn'),
 });
 
+/** GET /exams/:id/results-summary: one class, one section (a class teacher's), or all. */
+export const resultsSummaryQuerySchema = z.object({
+  examClassId: z.uuid().optional(),
+  sectionId: z.uuid().optional(),
+});
+
 export const reportCardsQuerySchema = z
   .object({ sectionId: z.uuid().optional(), studentId: z.uuid().optional() })
   .refine((q) => q.sectionId || q.studentId, 'A section or a student');

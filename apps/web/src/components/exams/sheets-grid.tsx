@@ -17,10 +17,7 @@ import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useLabel } from '@/lib/hooks';
 import { useExamMutation, useExamQuery, useExamRoles } from '@/lib/exams/api';
-import { LoadError, SheetStatusPill, useName } from './kit';
-
-const sheetHref = (examId: string, examSubjectId: string, sectionId: string) =>
-  `/exams/${examId}/sheet?subject=${examSubjectId}&section=${sectionId}`;
+import { LoadError, sheetHref, SheetStatusPill, useName } from './kit';
 
 /** Every sheet of the exam, class by class (admins), or the teacher's own sheets in it. */
 export function SheetsGrid({ exam }: { exam: ExamDetail }) {
