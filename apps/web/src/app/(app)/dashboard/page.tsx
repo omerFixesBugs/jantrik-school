@@ -182,6 +182,13 @@ const HeldSmsBanner = dynamic(
   () => import('@/components/dashboard/held-sms-banner').then((m) => m.HeldSmsBanner),
   { loading: () => null },
 );
+// The office's "Today's work" (phase 1 workload item a): owners, admins and accountants. Nothing
+// in its place until its code is in; on the overview it starts after today's report, so its
+// requests never queue ahead of the first screen's.
+const TodayWork = dynamic(
+  () => import('@/components/dashboard/today-work').then((m) => m.TodayWork),
+  { loading: () => null },
+);
 // Shown only with something to check (fee transfers, online payments).
 const PendingFeesCard = dynamic(
   () => import('@/components/dashboard/pending-fees').then((m) => m.PendingFeesCard),
@@ -407,6 +414,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
         </div>
         <UnsentBanner count={unsent} />
         {canSeeFees && <PendingFeeSubmissions />}
+        {(isAdmin || context.roles.includes('ACCOUNTANT')) && <TodayWork context={context} />}
         <ul className="grid grid-cols-2 gap-(--gap) md:grid-cols-3" aria-label={t('figures')}>
           {studentsTile}
           {canSeeAttendance && (
@@ -589,6 +597,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
       {(sms.data?.held ?? 0) > 0 && <HeldSmsBanner />}
       <DeviceAlertsBanner ready={Boolean(report.data)} />
       {canSeeFees && <PendingFeeSubmissions />}
+      {!report.isPending && <TodayWork context={context} />}
 
       <ul
         className="grid grid-cols-2 gap-(--gap) md:grid-cols-3 xl:grid-cols-5"

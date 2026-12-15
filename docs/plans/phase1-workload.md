@@ -1,7 +1,8 @@
 # Phase 1 workload: the office's day, the teacher's home, marks progress, attention, promotion undo (plan)
 
-**Status:** plan only, for the owner's approval (15 Dec 2026). Nothing here is built. Items go in
-the owner's order, a → e, one PR each unless split below. Open decisions are listed at the end
+**Status:** approved by the owner on 15 Dec 2026 with every default (TW-1, TW-2, TH-1, SA-1,
+PU-1). Items go in the owner's order, a → e, one PR each, each from main after the previous one
+merges. Built: a (see "As built" under it). Open decisions are listed at the end
 (each has a default that applies if the owner approves without changing it).
 
 Sizes: **S** about a day (one small PR), **M** two to three days (one or two PRs), **L** four days
@@ -54,6 +55,14 @@ with nothing pending is hidden; when every row is hidden the card says "Nothing 
 - **Tests:** shared unit tests; API e2e for the two new endpoints (roles, tenant isolation, the
   29 Feb rule); one Playwright happy path (admin at 390 and 1366 px sees rows and follows a link).
 - **Tier B, size M** (two PRs: the two endpoints + shared; then the card).
+- **As built:** one PR (the owner's "one PR each"). The links: registers →
+  `/attendance/today#section-<id>` (the page scrolls to it once its list is in); dues →
+  `/fees/reports` (its default tab is the dues); leave → `/leave/requests` (pending by default);
+  SMS → `/attendance/settings#settings-sms`; online admissions → the list with `status=SUBMITTED`
+  and `source=ONLINE` (the list gained a source filter), and the cycle when all are in one. The
+  results row shows once the exam's last day is over or every sheet is locked ("ready"): while
+  marks are still coming in, unpublished results are not yet work. On the overview the card starts
+  after today's report, so its requests never queue ahead of the first screen's.
 
 ## b. Teacher home page
 

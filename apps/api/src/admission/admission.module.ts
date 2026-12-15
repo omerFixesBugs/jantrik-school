@@ -35,6 +35,7 @@ import {
   type AdmissionAdmitCards,
   type AdmissionApplicationDetail,
   type AdmissionApplicationsPage,
+  type AdmissionApplicationsSummary,
   type AdmissionBulkApproveStatus,
   type AdmissionCycleView,
   type AdmissionMeritView,
@@ -164,6 +165,12 @@ export class AdmissionApplicationsController {
   @Get('applications')
   list(@Query() q: ApplicationsQueryDto): Promise<AdmissionApplicationsPage> {
     return this.applications.list(q);
+  }
+
+  /** The dashboard's count of online applications to review (declared before ':id'). */
+  @Get('applications/summary')
+  summary(): Promise<AdmissionApplicationsSummary> {
+    return this.applications.summary();
   }
 
   /** The same filter as CSV (UTF-8 with a BOM, ASCII digits), at most 10 000 rows. */
