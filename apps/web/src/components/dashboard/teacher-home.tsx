@@ -27,9 +27,10 @@ import { displayName } from '@/lib/names';
 import { canSee, navItem } from '@/lib/navigation';
 
 // The teacher's home (docs/plans/phase1-workload.md, item b): their class with today's register,
-// the subjects they teach with the way to each one's marks and diary, and the day's buttons. Every
-// count comes from the module that owns it (attendance, exams); the card shows nothing until the
-// caller's teaching is in, and nothing at all for staff who teach nothing.
+// the subjects they teach with the way to each one's marks and diary, and the day's buttons. The
+// register and the open sheets come from the modules that own them (attendance, exams), the class
+// and its students from the teaching rows; the card shows nothing until the caller's teaching is
+// in, and nothing at all for staff who teach nothing.
 
 const sectionText = (s: TeachingSection, locale: Locale) =>
   `${displayName(s.classLevel.nameBn, s.classLevel.nameEn, locale)}, ${s.name}`;
@@ -60,11 +61,12 @@ export function TeacherHome({ context }: { context: MeContext }) {
     queryFn: () => client.api<MySectionsResponse>('/attendance/my-sections'),
     enabled: canAttend,
   });
-  // Shared with the exams page's "My sheets" (cached).
+  // Shared with the exams page's "My sheets" (cached); only for subject teachers, after their
+  // teaching is in (it is not on the first screen's path).
   const sheets = useQuery({
     queryKey: ['exams', tenantId, '/exams/my-sheets'],
     queryFn: () => client.api<MySheet[]>('/exams/my-sheets'),
-    enabled: canExams,
+    enabled: canExams && (teaching.data?.subjects.length ?? 0) > 0,
   });
 
   const data = teaching.data;
@@ -76,7 +78,12 @@ export function TeacherHome({ context }: { context: MeContext }) {
   const sheetFor = (sectionId: string, subjectId: string) =>
     open.find((s) => s.section.id === sectionId && s.subject.id === subjectId);
   const register = (sectionId: string) => mine.data?.sections.find((s) => s.id === sectionId);
+  // TH-1: the first class's diary (a teacher with two classes reaches the other from its row).
   const myClass = data.classTeacherOf[0]?.section;
+  const showMarks = canExams && data.subjects.length > 0;
+  // DAILY: one register a day, "taken" or not. PER_SESSION: each period has its own, from 1.
+  const mode = mine.data?.mode;
+  const dayOff = mine.data?.nonWorkingDay ?? false;
 
   return (
     <section
@@ -89,40 +96,42 @@ export function TeacherHome({ context }: { context: MeContext }) {
         {t('title')}
       </h2>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label={t('actions')}>
-        {canExams && (
-          <ButtonLink
-            href={open.length === 1 ? sheetHref(open[0]!) : '/exams#my-sheets'}
-            variant="outline"
-            data-testid="teacher-enter-marks"
-          >
-            <PencilLineIcon aria-hidden />
-            {t('enterMarks')}
-            {open.length > 0 && (
-              <Pill tone="warning" className="ms-1">
-                {f(open.length)}
-              </Pill>
-            )}
-          </ButtonLink>
-        )}
-        {canDiary && (
-          <ButtonLink href="/diary" variant="outline" data-testid="teacher-diary">
-            <NotebookPenIcon aria-hidden />
-            {t('diary')}
-          </ButtonLink>
-        )}
-        {/* TH-1: guardians are reached through the class's diary (its evening SMS carries it). */}
-        {canDiary && myClass && (
-          <ButtonLink
-            href={`/diary?section=${myClass.id}`}
-            variant="outline"
-            data-testid="teacher-message-guardians"
-          >
-            <MessageSquareTextIcon aria-hidden />
-            {t('messageGuardians')}
-          </ButtonLink>
-        )}
-      </div>
+      {(showMarks || canDiary) && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t('actions')}>
+          {showMarks && (
+            <ButtonLink
+              href={open.length === 1 ? sheetHref(open[0]!) : '/exams#my-sheets'}
+              variant="outline"
+              data-testid="teacher-enter-marks"
+            >
+              <PencilLineIcon aria-hidden />
+              {t('enterMarks')}
+              {open.length > 0 && (
+                <Pill tone="warning" className="ms-1">
+                  {f(open.length)}
+                </Pill>
+              )}
+            </ButtonLink>
+          )}
+          {canDiary && (
+            <ButtonLink href="/diary" variant="outline" data-testid="teacher-diary">
+              <NotebookPenIcon aria-hidden />
+              {t('diary')}
+            </ButtonLink>
+          )}
+          {/* TH-1: guardians are reached through the class's diary (its evening SMS carries it). */}
+          {canDiary && myClass && (
+            <ButtonLink
+              href={`/diary?section=${myClass.id}`}
+              variant="outline"
+              data-testid="teacher-message-guardians"
+            >
+              <MessageSquareTextIcon aria-hidden />
+              {t('messageGuardians')}
+            </ButtonLink>
+          )}
+        </div>
+      )}
 
       {data.classTeacherOf.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -132,8 +141,8 @@ export function TeacherHome({ context }: { context: MeContext }) {
           <ul className="flex flex-col gap-2">
             {data.classTeacherOf.map(({ section, studentCount }) => {
               const today = register(section.id);
-              const taken = today ? today.sessions.length > 0 : null;
-              const dayOff = mine.data?.nonWorkingDay ?? false;
+              const taken = today && mode === 'DAILY' ? today.sessions.length > 0 : null;
+              const where = sectionText(section, locale);
               return (
                 <li
                   key={section.id}
@@ -141,9 +150,7 @@ export function TeacherHome({ context }: { context: MeContext }) {
                   className="bg-muted/40 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl p-3"
                 >
                   <span className="flex min-w-0 flex-[1_1_10rem] flex-col">
-                    <span className="font-medium wrap-break-word">
-                      {sectionText(section, locale)}
-                    </span>
+                    <span className="font-medium wrap-break-word">{where}</span>
                     <span className="text-muted-foreground text-sm">
                       {t('students', {
                         n: studentCount,
@@ -153,19 +160,24 @@ export function TeacherHome({ context }: { context: MeContext }) {
                     </span>
                   </span>
                   {taken !== null && (
-                    <Pill
-                      tone={dayOff && !taken ? 'neutral' : taken ? 'success' : 'warning'}
-                      data-testid="teacher-class-register"
-                    >
-                      {dayOff && !taken ? t('dayOff') : taken ? t('taken') : t('notTaken')}
-                    </Pill>
+                    // The pill takes no test id of its own.
+                    <span data-testid="teacher-class-register">
+                      <Pill tone={dayOff && !taken ? 'neutral' : taken ? 'success' : 'warning'}>
+                        {dayOff && !taken ? t('dayOff') : taken ? t('taken') : t('notTaken')}
+                      </Pill>
+                    </span>
                   )}
-                  {canAttend && (
+                  {/* A day off blocks a teacher's register: only a taken one is worth opening. */}
+                  {canAttend && mine.data && (taken || !dayOff) && (
                     <ButtonLink
-                      href={registerHref(section.id)}
+                      href={registerHref(section.id, mode === 'PER_SESSION' ? 1 : 0)}
                       size="sm"
                       variant={taken === false && !dayOff ? 'default' : 'outline'}
                       data-testid="teacher-take-attendance"
+                      aria-label={t('classAction', {
+                        action: taken ? t('openRegister') : t('takeAttendance'),
+                        section: where,
+                      })}
                     >
                       <ClipboardCheckIcon aria-hidden />
                       {taken ? t('openRegister') : t('takeAttendance')}

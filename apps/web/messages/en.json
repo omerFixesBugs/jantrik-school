@@ -327,7 +327,8 @@
       "takeAttendance": "Take attendance",
       "openRegister": "Open register",
       "marks": "Marks",
-      "rowAction": "{action}: {subject}, {section}"
+      "rowAction": "{action}: {subject}, {section}",
+      "classAction": "{action}: {section}"
     }
   },
   "students": {

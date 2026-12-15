@@ -1,7 +1,15 @@
 import { withTenant } from '@jantrik/db';
 import type { MyTeaching } from '@jantrik/shared';
 import { admissionSchool, api, type AdmissionSchool } from './support/admission.js';
-import { addMember, createHarness, otpLogin, type Harness } from './support/harness.js';
+import {
+  addMember,
+  bearer,
+  createHarness,
+  http,
+  otpLogin,
+  randomPhone,
+  type Harness,
+} from './support/harness.js';
 
 /*
  * GET /staff/me/teaching (docs/plans/phase1-workload.md, item b): the teacher's home asks what
@@ -199,11 +207,49 @@ describe('GET /staff/me/teaching', () => {
     }
   });
 
-  it("another institute's teacher never sees this institute's rows", async () => {
-    const r = await teaching(other.tokens.teacher);
-    expect(r.year?.id).toBe(other.yearId);
-    expect(r.classTeacherOf).toEqual([]);
-    expect(r.subjects).toEqual([]);
+  it('a teacher of two institutes sees only the one they are signed in to', async () => {
+    // Teaching rows point at the global users table: the same person's rows in one institute
+    // must never follow them into the other.
+    const phone = randomPhone();
+    const both = await addMember(h, s.tenantId, { phone, roles: ['TEACHER'] });
+    await addMember(h, other.tenantId, { phone, roles: ['TEACHER'] });
+    await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const tenantId = s.tenantId;
+      const sec = await tx.section.create({
+        data: { tenantId, academicYearId: s.yearId, classLevelId: s.class6, name: 'ঘ' },
+      });
+      await tx.sectionTeacher.create({
+        data: { tenantId, sectionId: sec.id, userId: both.userId, isClassTeacher: true },
+      });
+      await tx.sectionSubjectTeacher.create({
+        data: {
+          tenantId,
+          sectionId: sec.id,
+          subjectId: ids.math6!,
+          classLevelId: s.class6,
+          userId: both.userId,
+        },
+      });
+    });
+    const login = await otpLogin(h, phone);
+    const into = async (tenantId: string) =>
+      (
+        await http(h)
+          .post('/auth/switch-tenant')
+          .set(bearer(login.accessToken))
+          .send({ tenantId })
+          .expect(200)
+      ).body.accessToken as string;
+
+    const here = await teaching(await into(s.tenantId));
+    expect(here.classTeacherOf).toHaveLength(1);
+    expect(here.subjects).toHaveLength(1);
+    const there = await teaching(await into(other.tenantId));
+    expect(there).toEqual({
+      year: { id: other.yearId, name: expect.any(String) },
+      classTeacherOf: [],
+      subjects: [],
+    });
   });
 
   it('guardians may not ask', async () => {

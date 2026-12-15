@@ -95,11 +95,15 @@ routine today card, exam duty, exams, leave and notices. This item makes it the 
   on the dashboard of anyone with the TEACHER role who is not on the admin overview, under the
   routine card (now first). It shows nothing for staff who teach nothing. `GET /staff/me/teaching`
   takes any staff role (CORE) and only active sections and subjects of the current year. The
-  register state and the open sheets come from the cached `/attendance/my-sections` and
-  `/exams/my-sheets` (a sheet is open when DRAFT with students, the summary's `myPendingSheets`
-  rule), so the card adds one request. "Enter marks" opens the one open sheet, or the exams
-  page's "My sheets" when there are several or none; "Message guardians" (TH-1) opens the diary
-  of the teacher's class.
+  register state comes from `/attendance/my-sections` (cached with the routine card), the open
+  sheets from `/exams/my-sheets` (a sheet is open when DRAFT with students, the summary's
+  `myPendingSheets` rule), asked only for subject teachers once their teaching is in. In
+  PER_SESSION mode the register button opens period 1 and no "taken" pill shows (each period has
+  its own register); on a day off a register not taken has no button (it is blocked for
+  teachers). "Enter marks" opens the one open sheet, or the exams page's "My sheets" when there
+  are several or none; "Message guardians" (TH-1) opens the diary of the teacher's (first)
+  class. The class's student count is its ACTIVE students, as the students list counts them
+  (the attendance picker counts who is on today's register).
 
 ## c. "Marks not yet entered", fail list and pass/fail summary
 

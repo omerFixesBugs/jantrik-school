@@ -327,7 +327,8 @@
       "takeAttendance": "হাজিরা নিন",
       "openRegister": "হাজিরা দেখুন",
       "marks": "নম্বর",
-      "rowAction": "{action}: {subject}, {section}"
+      "rowAction": "{action}: {subject}, {section}",
+      "classAction": "{action}: {section}"
     }
   },
   "students": {
