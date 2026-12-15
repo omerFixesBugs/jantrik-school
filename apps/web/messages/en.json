@@ -311,7 +311,25 @@
     "exitNoticeText": "From that day only owners can sign in, to read and download the full data export, until {exportUntil}. After {deleteAfter} all data is deleted permanently.",
     "exitNoticeReadOnly": "This institute is read-only since {date}.",
     "exitNoticeReadOnlyText": "Only owners can sign in, to read and download the full data export, until {exportUntil}. After {deleteAfter} all data is deleted permanently.",
-    "exitNoticeLink": "Data export"
+    "exitNoticeLink": "Data export",
+    "teacherHome": {
+      "title": "My teaching",
+      "actions": "Teaching",
+      "enterMarks": "Enter marks",
+      "diary": "Diary",
+      "messageGuardians": "Message guardians",
+      "myClass": "My {classLevel}",
+      "mySubjects": "My subjects",
+      "students": "{n, plural, one {{count} {student}} other {{count} {student}s}}",
+      "taken": "Taken",
+      "notTaken": "Not taken",
+      "dayOff": "Day off",
+      "takeAttendance": "Take attendance",
+      "openRegister": "Open register",
+      "marks": "Marks",
+      "rowAction": "{action}: {subject}, {section}",
+      "classAction": "{action}: {section}"
+    }
   },
   "students": {
     "title": "{student} list",

@@ -311,7 +311,25 @@
     "exitNoticeText": "সেদিন থেকে {exportUntil} পর্যন্ত শুধু মালিকেরা সাইন ইন করে দেখতে ও পুরো তথ্যের এক্সপোর্ট ডাউনলোড করতে পারবেন। {deleteAfter}-এর পরে সব তথ্য স্থায়ীভাবে মুছে ফেলা হবে।",
     "exitNoticeReadOnly": "{date} থেকে এই প্রতিষ্ঠান শুধু দেখার জন্য।",
     "exitNoticeReadOnlyText": "{exportUntil} পর্যন্ত শুধু মালিকেরা সাইন ইন করে দেখতে ও পুরো তথ্যের এক্সপোর্ট ডাউনলোড করতে পারবেন। {deleteAfter}-এর পরে সব তথ্য স্থায়ীভাবে মুছে ফেলা হবে।",
-    "exitNoticeLink": "তথ্য এক্সপোর্ট"
+    "exitNoticeLink": "তথ্য এক্সপোর্ট",
+    "teacherHome": {
+      "title": "আমার পাঠদান",
+      "actions": "শিক্ষকের কাজ",
+      "enterMarks": "নম্বর দিন",
+      "diary": "ডায়েরি",
+      "messageGuardians": "অভিভাবকদের বার্তা",
+      "myClass": "আমার {classLevel}",
+      "mySubjects": "আমার বিষয়",
+      "students": "{count} জন {student}",
+      "taken": "নেওয়া হয়েছে",
+      "notTaken": "নেওয়া হয়নি",
+      "dayOff": "ছুটির দিন",
+      "takeAttendance": "হাজিরা নিন",
+      "openRegister": "হাজিরা দেখুন",
+      "marks": "নম্বর",
+      "rowAction": "{action}: {subject}, {section}",
+      "classAction": "{action}: {section}"
+    }
   },
   "students": {
     "title": "{student} তালিকা",

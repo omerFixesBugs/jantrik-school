@@ -21,6 +21,7 @@ import {
   isStaffRole,
   staffRolesSchema,
   staffSectionsSchema,
+  type MyTeaching,
   type PersonRef,
   type StaffMember,
   type StaffRole,
@@ -42,6 +43,11 @@ class StaffSectionsDto extends zodDto(staffSectionsSchema) {}
 const STAFF = [...STAFF_ROLE_VALUES] as Role[];
 /** Roles that may be given a section to teach (same as attendance's section teachers). */
 const TEACHING: StaffRole[] = ['OWNER', 'ADMIN', 'TEACHER'];
+const TEACHING_SECTION = {
+  id: true,
+  name: true,
+  classLevel: { select: { id: true, nameBn: true, nameEn: true } },
+} as const;
 const INVITE_MS = INVITATION_DAYS * 24 * 3600 * 1000;
 type MembershipStatus = 'ACTIVE' | 'DISABLED' | 'INVITED' | 'DECLINED';
 
@@ -422,6 +428,57 @@ export class StaffService {
     return rows.map((r) => ({ ...r, invitedAt: r.invited_at }));
   }
 
+  /**
+   * The caller's own teaching in the current year (the teacher's home, workload item b): the
+   * sections they are class teacher of, with their active students, and every subject they teach
+   * in a section. Only the caller's rows; active sections and subjects only.
+   */
+  async myTeaching(): Promise<MyTeaching> {
+    const tx = this.db.tx;
+    const { userId } = this.me;
+    const year = await tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { id: true, name: true },
+    });
+    if (!year) return { year: null, classTeacherOf: [], subjects: [] };
+    const inYear = { academicYearId: year.id, isActive: true };
+    const byClass = [
+      { section: { classLevel: { sortOrder: 'asc' } } },
+      { section: { sortOrder: 'asc' } },
+      { section: { name: 'asc' } },
+    ] as const;
+    const classes = await tx.sectionTeacher.findMany({
+      where: { userId, isClassTeacher: true, section: inYear },
+      orderBy: [...byClass],
+      select: {
+        section: {
+          select: {
+            ...TEACHING_SECTION,
+            _count: {
+              select: { enrolments: { where: { student: { status: 'ACTIVE', deletedAt: null } } } },
+            },
+          },
+        },
+      },
+    });
+    const subjects = await tx.sectionSubjectTeacher.findMany({
+      where: { userId, section: inYear, subject: { isActive: true } },
+      orderBy: [...byClass, { subject: { sortOrder: 'asc' } }, { subject: { code: 'asc' } }],
+      select: {
+        section: { select: TEACHING_SECTION },
+        subject: { select: { id: true, code: true, nameBn: true, nameEn: true } },
+      },
+    });
+    return {
+      year,
+      classTeacherOf: classes.map(({ section: { _count, ...section } }) => ({
+        section,
+        studentCount: _count.enrolments,
+      })),
+      subjects,
+    };
+  }
+
   private async member(userId: string): Promise<StaffMember> {
     const [m] = await this.members([userId]);
     if (!m) throw new NotFoundException('Staff member not found');
@@ -586,5 +643,22 @@ export class StaffController {
   }
 }
 
-@Module({ controllers: [StaffController], providers: [StaffService], exports: [StaffService] })
+/** The caller's own teaching (the teacher's home): any staff role; empty without teaching rows. */
+@Controller('staff/me')
+@RequireModule('CORE')
+@Roles(...STAFF)
+export class MyTeachingController {
+  constructor(private readonly staff: StaffService) {}
+
+  @Get('teaching')
+  teaching(): Promise<MyTeaching> {
+    return this.staff.myTeaching();
+  }
+}
+
+@Module({
+  controllers: [StaffController, MyTeachingController],
+  providers: [StaffService],
+  exports: [StaffService],
+})
 export class StaffModule {}

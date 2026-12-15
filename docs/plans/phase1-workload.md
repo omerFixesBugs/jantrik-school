@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner on 15 Dec 2026 with every default (TW-1, TW-2, TH-1, SA-1,
 PU-1). Items go in the owner's order, a → e, one PR each, each from main after the previous one
-merges. Built: a (see "As built" under it). Open decisions are listed at the end
+merges. Built: a, b (see "As built" under each). Open decisions are listed at the end
 (each has a default that applies if the owner approves without changing it).
 
 Sizes: **S** about a day (one small PR), **M** two to three days (one or two PRs), **L** four days
@@ -91,6 +91,19 @@ routine today card, exam duty, exams, leave and notices. This item makes it the 
 - **Tests:** API e2e (only my rows, current year only, another tenant's rows never); Playwright
   happy path for a teacher at 390 px.
 - **Tier B, size M** (the TH-1 broadcast option, if chosen: Tier C, size S).
+- **As built:** one card, "আমার পাঠদান" (`components/dashboard/teacher-home.tsx`), lazy loaded
+  on the dashboard of anyone with the TEACHER role who is not on the admin overview, under the
+  routine card (now first). It shows nothing for staff who teach nothing. `GET /staff/me/teaching`
+  takes any staff role (CORE) and only active sections and subjects of the current year. The
+  register state comes from `/attendance/my-sections` (cached with the routine card), the open
+  sheets from `/exams/my-sheets` (a sheet is open when DRAFT with students, the summary's
+  `myPendingSheets` rule), asked only for subject teachers once their teaching is in. In
+  PER_SESSION mode the register button opens period 1 and no "taken" pill shows (each period has
+  its own register); on a day off a register not taken has no button (it is blocked for
+  teachers). "Enter marks" opens the one open sheet, or the exams page's "My sheets" when there
+  are several or none; "Message guardians" (TH-1) opens the diary of the teacher's (first)
+  class. The class's student count is its ACTIVE students, as the students list counts them
+  (the attendance picker counts who is on today's register).
 
 ## c. "Marks not yet entered", fail list and pass/fail summary
 
