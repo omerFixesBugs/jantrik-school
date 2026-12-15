@@ -35,3 +35,28 @@ export interface StaffMember {
   sections: StaffSection[];
   since: string;
 }
+
+export interface TeachingSection {
+  id: string;
+  name: string;
+  classLevel: { id: string; nameBn: string; nameEn: string };
+}
+
+/**
+ * GET /staff/me/teaching (any staff; the teacher's home): what the caller teaches in the current
+ * year. Empty lists for staff without teaching rows, or when no year is current.
+ */
+export interface MyTeaching {
+  /** The current academic year, or null when none is set. */
+  year: { id: string; name: string } | null;
+  /** Sections where the caller is the class teacher, with their active students. */
+  classTeacherOf: {
+    section: TeachingSection;
+    studentCount: number;
+  }[];
+  /** Each subject the caller teaches in a section (section_subject_teachers), in class order. */
+  subjects: {
+    section: TeachingSection;
+    subject: { id: string; code: string; nameBn: string; nameEn: string };
+  }[];
+}

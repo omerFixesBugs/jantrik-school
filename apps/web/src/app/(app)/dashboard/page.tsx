@@ -189,6 +189,11 @@ const TodayWork = dynamic(
   () => import('@/components/dashboard/today-work').then((m) => m.TodayWork),
   { loading: () => null },
 );
+// The teacher's home (workload item b): their class, their subjects, the day's buttons.
+const TeacherHome = dynamic(
+  () => import('@/components/dashboard/teacher-home').then((m) => m.TeacherHome),
+  { loading: () => null },
+);
 // Shown only with something to check (fee transfers, online payments).
 const PendingFeesCard = dynamic(
   () => import('@/components/dashboard/pending-fees').then((m) => m.PendingFeesCard),
@@ -284,6 +289,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
   const { client, session } = useAuth();
   const tenantId = session?.tenant?.id;
   const isAdmin = context.roles.some((r) => r === 'OWNER' || r === 'ADMIN');
+  const isTeacher = context.roles.includes('TEACHER');
   const canSeeStudents = canSee(navItem('students'), context);
   const canSeeAttendance = canSee(navItem('attendance'), context);
   const canSeeFees = canSee(navItem('fees'), context);
@@ -413,6 +419,9 @@ function StaffDashboard({ context }: { context: MeContext }) {
           <QuickActions context={context} />
         </div>
         <UnsentBanner count={unsent} />
+        {/* A teacher's day first: today's classes, then their class and subjects. */}
+        {isTeacher && <RoutineTodayCard />}
+        {isTeacher && <TeacherHome context={context} />}
         {canSeeFees && <PendingFeeSubmissions />}
         {(isAdmin || (context.roles.includes('ACCOUNTANT') && canSeeFees)) && (
           <TodayWork context={context} />
@@ -454,7 +463,6 @@ function StaffDashboard({ context }: { context: MeContext }) {
           {/* Money needs the room of two tiles: a lakh in Bangla digits is wide. */}
           {canSeeFees && <FeesTile className="col-span-2" />}
         </ul>
-        {context.roles.includes('TEACHER') && <RoutineTodayCard />}
         {context.modules.includes('EXAMS') && (context.roles.includes('TEACHER') || isAdmin) && (
           <ExamDutyCard />
         )}
