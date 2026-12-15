@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ADMISSION_APPLICATION_STATUSES,
+  ADMISSION_SOURCES,
   formatBdPhone,
   formatCount,
   formatDate,
@@ -49,6 +50,8 @@ function Applications() {
   const [cycleId, setCycleId] = useState(search.get('cycleId') ?? '');
   const [cycleClassId, setCycleClassId] = useState(search.get('cycleClassId') ?? '');
   const [status, setStatus] = useState(search.get('status') ?? '');
+  // Online only: the dashboard's "Today's work" links here with source=ONLINE.
+  const [source, setSource] = useState(search.get('source') ?? '');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -58,6 +61,7 @@ function Applications() {
   if (cycleId) params.set('cycleId', cycleId);
   if (cycleClassId) params.set('cycleClassId', cycleClassId);
   if (status) params.set('status', status);
+  if (source) params.set('source', source);
   if (q.trim()) params.set('q', q.trim());
   const list = useQuery({
     queryKey: ['admission-applications', session?.tenant?.id, params.toString()],
@@ -140,6 +144,17 @@ function Applications() {
             value: s,
             label: t(`appStatus.${s}`),
           }))}
+        />
+        <SelectField
+          id="filter-source"
+          label={tl('allSources')}
+          value={source}
+          onChange={(v) => {
+            setSource(v);
+            setPage(1);
+          }}
+          placeholder={tl('allSources')}
+          options={ADMISSION_SOURCES.map((s) => ({ value: s, label: t(`source.${s}`) }))}
         />
         <TextField
           id="filter-q"

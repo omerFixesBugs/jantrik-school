@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { STUDENT_SORTS, STUDENT_STATUSES, STUDENTS_PAGE_SIZE } from './api.js';
+import { isoDateSchema } from './dates-schema.js';
 import { toAsciiDigits } from './digits.js';
 import { COLOR_SCHEMES, THEME_PRESETS } from './themes.js';
 
@@ -55,3 +56,6 @@ export const studentsQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(STUDENTS_PAGE_SIZE),
 });
 export type StudentsQuery = z.input<typeof studentsQuerySchema>;
+
+/** GET /students/birthdays: the day asked about, today in the institute's timezone when left out. */
+export const studentBirthdaysQuerySchema = z.object({ date: isoDateSchema.optional() });

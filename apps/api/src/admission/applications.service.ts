@@ -18,6 +18,7 @@ import {
   type AdmissionApplicationListItem,
   type AdmissionApplicationsPage,
   type AdmissionApplicationsQuery,
+  type AdmissionApplicationsSummary,
   type AdmissionApprovalProblem,
   type AdmissionStaffStatus,
   type StaffAdmissionApplication,
@@ -472,6 +473,23 @@ export class AdmissionApplicationsService {
       this.db.tx.admissionApplication.count({ where }),
     ]);
     return { items: rows.map(listItem), page: query.page, pageSize: query.pageSize, total };
+  }
+
+  /**
+   * The dashboard's "Today's work" row: online applications still SUBMITTED, and the cycle when
+   * they are all in one (the list's link filters by it). Any cycle: closing one at its deadline
+   * stops the form, not the office's review, and the count must match the list the row opens.
+   */
+  async summary(): Promise<AdmissionApplicationsSummary> {
+    const groups = await this.db.tx.admissionApplication.groupBy({
+      by: ['cycleId'],
+      where: { status: 'SUBMITTED', source: 'ONLINE' },
+      _count: { _all: true },
+    });
+    return {
+      onlineSubmitted: groups.reduce((n, g) => n + g._count._all, 0),
+      cycleId: groups.length === 1 ? groups[0]!.cycleId : null,
+    };
   }
 
   /** The list as CSV: UTF-8 with a BOM, ASCII digits for numbers, phones and dates. */

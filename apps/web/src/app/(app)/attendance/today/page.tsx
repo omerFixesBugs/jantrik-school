@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
+import { useEffect } from 'react';
 import { AttendanceTabs, isAdminRole } from '@/components/attendance/attendance-tabs';
 import { CountChips } from '@/components/attendance/count-chips';
 import { registerHref } from '@/lib/attendance/register-href';
@@ -102,6 +103,15 @@ function TodayReport() {
     queryKey: ['attendance-report-today', session?.tenant?.id],
     queryFn: () => client.api<AttendanceTodayReport>('/attendance/reports/today'),
   });
+  // A link to one section (the dashboard's "Today's work"): the list comes after the page, so the
+  // browser cannot scroll to it by itself; once it is in, bring that section into view.
+  const loaded = Boolean(report.data);
+  useEffect(() => {
+    const target = loaded ? window.location.hash.slice(1) : '';
+    if (target.startsWith('section-')) {
+      document.getElementById(target)?.scrollIntoView({ block: 'start' });
+    }
+  }, [loaded]);
 
   if (report.isPending) {
     return (
@@ -173,7 +183,8 @@ function TodayReport() {
             return (
               <li
                 key={s.id}
-                className="bg-card flex flex-col gap-3 rounded-xl border p-4 shadow-xs"
+                id={`section-${s.id}`}
+                className="bg-card flex scroll-mt-20 flex-col gap-3 rounded-xl border p-4 shadow-xs"
                 data-testid="today-section"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">

@@ -29,6 +29,7 @@ export * from './onboarding.js';
 export * from './density.js';
 export * from './charts.js';
 export * from './dashboard.js';
+export * from './today-work.js';
 export * from './date-input.js';
 export * from './shortcuts.js';
 export * from './color.js';

@@ -21,19 +21,26 @@ import { searchStudentIds, type Prisma } from '@jantrik/db';
 import {
   addGuardianSchema,
   admissionSchema,
+  ageTurning,
+  birthdayDays,
   changePlacementSchema,
   createEnrolmentSchema,
+  dateFromDb,
   guardianLookupQuerySchema,
   leaveSchema,
   normalizeBdPhone,
   recentMonths,
   STUDENT_STATUSES,
+  studentBirthdaysQuerySchema,
   studentSettingsSchema,
   todayIn,
   transferSchema,
   updateGuardianLinkSchema,
   updateStudentSchema,
   type GuardianMatch,
+  type IsoDate,
+  type StudentBirthday,
+  type StudentBirthdays,
   type StudentProfile,
   type StudentSettings,
   studentsQuerySchema,
@@ -62,6 +69,7 @@ import { StudentCodesService } from './student-codes.service.js';
 import { StudentPhotoService } from './student-photo.service.js';
 
 export class StudentsQueryDto extends zodDto(studentsQuerySchema) {}
+class BirthdaysQueryDto extends zodDto(studentBirthdaysQuerySchema) {}
 class AdmissionDto extends zodDto(admissionSchema) {}
 class UpdateStudentDto extends zodDto(updateStudentSchema) {}
 class AddGuardianDto extends zodDto(addGuardianSchema) {}
@@ -258,6 +266,83 @@ export class StudentsService {
     return [...ids, ...rest.map((r) => r.id)];
   }
 
+  /**
+   * ACTIVE students whose birthday falls on `date` (today in the institute's timezone when not
+   * given; 29 February birthdays show on 28 February in other years), in class order. The date of
+   * birth is part of the full record: a teacher sees only their own sections' students.
+   */
+  async birthdays(date: IsoDate | undefined): Promise<StudentBirthdays> {
+    const tx = this.db.tx;
+    const scope = await this.access.scope();
+    const { timezone } = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
+    const day = date ?? todayIn(timezone);
+    const days = birthdayDays(day).map(
+      (d) => `${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`,
+    );
+    // Prisma cannot match a date's month and day; this runs in the request transaction, so the
+    // table's tenant policy (RLS) limits it to this institute like every other query.
+    const matched = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM public.students
+      WHERE deleted_at IS NULL AND status = 'ACTIVE'
+        AND to_char(date_of_birth, 'MM-DD') = ANY(${days}::text[])`;
+    if (matched.length === 0) return { date: day, items: [] };
+    const year = await tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { id: true },
+    });
+    const rows = await tx.student.findMany({
+      where: { id: { in: matched.map((m) => m.id) }, dateOfBirth: { not: null } },
+      select: {
+        id: true,
+        studentCode: true,
+        nameBn: true,
+        nameEn: true,
+        dateOfBirth: true,
+        enrolments: {
+          where: { academicYearId: year?.id ?? NIL_UUID },
+          take: 1,
+          select: {
+            roll: true,
+            classLevel: { select: { id: true, nameBn: true, nameEn: true, sortOrder: true } },
+            section: { select: { id: true, name: true } },
+          },
+        },
+      },
+    });
+    const seen = rows.filter((r) => StudentAccess.sees(scope, r.enrolments[0]?.section?.id));
+    // Class order, then section and roll; those not enrolled this year last, by code.
+    const key = (r: (typeof seen)[number]) => r.enrolments[0];
+    seen.sort((a, b) => {
+      const x = key(a);
+      const y = key(b);
+      if (!x || !y) return x ? -1 : y ? 1 : a.studentCode.localeCompare(b.studentCode);
+      return (
+        x.classLevel.sortOrder - y.classLevel.sortOrder ||
+        (x.section?.name ?? '').localeCompare(y.section?.name ?? '') ||
+        (x.roll ?? Number.MAX_SAFE_INTEGER) - (y.roll ?? Number.MAX_SAFE_INTEGER) ||
+        a.studentCode.localeCompare(b.studentCode)
+      );
+    });
+    const items: StudentBirthday[] = seen.map(({ dateOfBirth, enrolments, ...s }) => {
+      const e = enrolments[0];
+      return {
+        ...s,
+        turns: ageTurning(dateFromDb(dateOfBirth!), day),
+        enrolment: e
+          ? {
+              classLevel: {
+                id: e.classLevel.id,
+                nameBn: e.classLevel.nameBn,
+                nameEn: e.classLevel.nameEn,
+              },
+              section: e.section,
+            }
+          : null,
+      };
+    });
+    return { date: day, items };
+  }
+
   /** The dashboard's student figures (OWNER/ADMIN). */
   async summary(): Promise<StudentsSummary> {
     const tx = this.db.tx;
@@ -378,6 +463,12 @@ export class StudentsController {
   @Roles('OWNER', 'ADMIN')
   summary(): Promise<StudentsSummary> {
     return this.students.summary();
+  }
+
+  /** Birthdays on a day (the dashboard's "Today's work"); a teacher: their own sections. */
+  @Get('birthdays')
+  birthdays(@Query() query: BirthdaysQueryDto): Promise<StudentBirthdays> {
+    return this.students.birthdays(query.date);
   }
 
   @Get('settings')
