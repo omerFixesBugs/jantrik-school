@@ -255,12 +255,12 @@
     "todayWork": {
       "title": "Today's work",
       "none": "Nothing waiting today.",
-      "attendance": "{n, plural, one {Register not taken: {count} {section}} other {Registers not taken: {count} {section}s}}",
+      "attendance": "{n, plural, one {Register not taken yet: {count}} other {Registers not taken yet: {count}}}",
       "attendanceDetail": "Opens the first one",
       "dues": "{n, plural, one {Dues overdue: {count} {student}} other {Dues overdue: {count} {student}s}}",
       "duesDetail": "{amount} in all",
       "sendReminder": "Send reminder",
-      "results": "{n, plural, one {Results not published: {count} {classLevel}} other {Results not published: {count} {classLevel}s}}",
+      "results": "{classLevel} results not published: {count}",
       "resultsReady": "Every mark sheet is locked: ready to publish",
       "resultsEnded": "The exam is over",
       "leave": "Staff leave to decide: {count}",
@@ -269,11 +269,11 @@
       "birthdaysDetail": "See who",
       "birthdaysTitle": "Birthdays today",
       "birthdaysDescription": "Wish them well in class or assembly.",
-      "birthdaysFailed": "Couldn't load the list.",
       "turns": "Turns {age}",
       "sms": "SMS running low: {used} of {cap} used today",
       "smsHeld": "{count} held back by the daily limit",
-      "smsCap": "The daily limit is set in attendance settings"
+      "smsCap": "The daily limit is set in attendance settings",
+      "failed": "Some of today's work couldn't load."
     },
     "periodLabel": "Period",
     "periodToday": "Today",

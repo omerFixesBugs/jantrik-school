@@ -9,7 +9,7 @@ import type { IsoDate } from './dates.js';
 
 /** GET /admission/applications/summary (OWNER/ADMIN): online applications waiting for the office. */
 export interface AdmissionApplicationsSummary {
-  /** SUBMITTED applications made online, in OPEN cycles. */
+  /** SUBMITTED applications made online (in any cycle: the list the row opens shows them all). */
   onlineSubmitted: number;
   /** The open cycle they are all in, when it is one (the list's link filters by it); else null. */
   cycleId: string | null;

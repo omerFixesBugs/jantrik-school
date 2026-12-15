@@ -59,7 +59,9 @@ with nothing pending is hidden; when every row is hidden the card says "Nothing 
   `/attendance/today#section-<id>` (the page scrolls to it once its list is in); dues →
   `/fees/reports` (its default tab is the dues); leave → `/leave/requests` (pending by default);
   SMS → `/attendance/settings#settings-sms`; online admissions → the list with `status=SUBMITTED`
-  and `source=ONLINE` (the list gained a source filter), and the cycle when all are in one. The
+  and `source=ONLINE` (the list gained a source filter), and the cycle when all are in one; the
+  count takes every cycle, so it matches that list and closing a cycle at its deadline (which stops
+  the form, not the review) does not hide the work. The
   results row shows once the exam's last day is over or every sheet is locked ("ready"): while
   marks are still coming in, unpublished results are not yet work. On the overview the card starts
   after today's report, so its requests never queue ahead of the first screen's.

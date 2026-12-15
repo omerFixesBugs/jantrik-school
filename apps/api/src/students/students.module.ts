@@ -282,7 +282,7 @@ export class StudentsService {
     // Prisma cannot match a date's month and day; this runs in the request transaction, so the
     // table's tenant policy (RLS) limits it to this institute like every other query.
     const matched = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM students
+      SELECT id FROM public.students
       WHERE deleted_at IS NULL AND status = 'ACTIVE'
         AND to_char(date_of_birth, 'MM-DD') = ANY(${days}::text[])`;
     if (matched.length === 0) return { date: day, items: [] };
@@ -291,7 +291,7 @@ export class StudentsService {
       select: { id: true },
     });
     const rows = await tx.student.findMany({
-      where: { id: { in: matched.map((m) => m.id) } },
+      where: { id: { in: matched.map((m) => m.id) }, dateOfBirth: { not: null } },
       select: {
         id: true,
         studentCode: true,

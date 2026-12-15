@@ -414,7 +414,9 @@ function StaffDashboard({ context }: { context: MeContext }) {
         </div>
         <UnsentBanner count={unsent} />
         {canSeeFees && <PendingFeeSubmissions />}
-        {(isAdmin || context.roles.includes('ACCOUNTANT')) && <TodayWork context={context} />}
+        {(isAdmin || (context.roles.includes('ACCOUNTANT') && canSeeFees)) && (
+          <TodayWork context={context} />
+        )}
         <ul className="grid grid-cols-2 gap-(--gap) md:grid-cols-3" aria-label={t('figures')}>
           {studentsTile}
           {canSeeAttendance && (

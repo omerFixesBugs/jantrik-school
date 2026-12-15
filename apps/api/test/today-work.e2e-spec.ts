@@ -18,7 +18,6 @@ describe("Today's work: GET /admission/applications/summary", () => {
   let s: AdmissionSchool;
   let other: AdmissionSchool;
   let open: AdmissionCycleView;
-  let draft: AdmissionCycleView;
 
   let seq = 0;
   /** Applications straight into the table, one per (source, status) given. */
@@ -55,7 +54,6 @@ describe("Today's work: GET /admission/applications/summary", () => {
     s = await admissionSchool(h);
     other = await admissionSchool(h);
     open = await admissionCycle(h, s);
-    draft = await admissionCycle(h, s, { open: false });
   });
 
   afterAll(() => h.close());
@@ -65,7 +63,7 @@ describe("Today's work: GET /admission/applications/summary", () => {
     expect(r).toEqual({ onlineSubmitted: 0, cycleId: null });
   });
 
-  it("counts SUBMITTED online applications in OPEN cycles only, never another institute's", async () => {
+  it("counts SUBMITTED online applications only, never another institute's", async () => {
     await applications(s, open, [
       { source: 'ONLINE', status: 'SUBMITTED' },
       { source: 'ONLINE', status: 'SUBMITTED' },
@@ -75,8 +73,6 @@ describe("Today's work: GET /admission/applications/summary", () => {
       { source: 'ONLINE', status: 'SHORTLISTED' },
       { source: 'STAFF', status: 'SUBMITTED' },
     ]);
-    // A cycle that is not open (a draft) does not count.
-    await applications(s, draft, [{ source: 'ONLINE', status: 'SUBMITTED' }]);
     const theirs = await admissionCycle(h, other);
     await applications(other, theirs, [
       { source: 'ONLINE', status: 'SUBMITTED' },
@@ -89,12 +85,29 @@ describe("Today's work: GET /admission/applications/summary", () => {
     expect(o).toEqual({ onlineSubmitted: 2, cycleId: theirs.id });
   });
 
-  it('a closed cycle no longer counts', async () => {
+  it('closing the cycle stops the form, not the review: they still count', async () => {
     await api(h, s.tokens.admin)
       .post(`/admission/cycles/${open.id}/status`, { status: 'CLOSED' })
       .expect(200);
     const r = (await summary(s.tokens.admin).expect(200)).body as AdmissionApplicationsSummary;
-    expect(r).toEqual({ onlineSubmitted: 0, cycleId: null });
+    expect(r).toEqual({ onlineSubmitted: 3, cycleId: open.id });
+  });
+
+  it('spread over two cycles: all of them, and no one cycle for the link', async () => {
+    const second = await admissionCycle(h, s);
+    await applications(s, second, [
+      { source: 'ONLINE', status: 'SUBMITTED' },
+      { source: 'ONLINE', status: 'SUBMITTED' },
+    ]);
+    const r = (await summary(s.tokens.admin).expect(200)).body as AdmissionApplicationsSummary;
+    expect(r).toEqual({ onlineSubmitted: 5, cycleId: null });
+    // The list the row opens (no cycle filter) shows exactly those.
+    const list = (
+      await api(h, s.tokens.admin)
+        .get('/admission/applications?status=SUBMITTED&source=ONLINE')
+        .expect(200)
+    ).body as { total: number };
+    expect(list.total).toBe(5);
   });
 
   it('owners and admins only', async () => {
@@ -218,8 +231,10 @@ describe("Today's work: GET /students/birthdays", () => {
   });
 
   it("today in the institute's timezone when no date is given", async () => {
+    // Read on both sides of the request, in case the run crosses midnight in Dhaka.
+    const before = todayIn('Asia/Dhaka');
     const r = (await birthdays(s.tokens.owner).expect(200)).body as StudentBirthdays;
-    expect(r.date).toBe(todayIn('Asia/Dhaka'));
+    expect([before, todayIn('Asia/Dhaka')]).toContain(r.date);
   });
 
   it("a teacher sees only their own sections' students", async () => {
