@@ -118,6 +118,15 @@ export type PromotionRowsInput = z.infer<typeof promotionRowsSchema>;
 /** POST /promotions/:id/apply: the version of the apply-check the admin saw. */
 export const applyPromotionSchema = z.object({ version: z.string().min(1).max(128) });
 
+/**
+ * Undoing a whole run (workload item e): the preview's version, and the new year's name typed
+ * again as the confirmation (compared after trimming, either digits).
+ */
+export const undoPromotionSchema = z.object({
+  version: z.string().min(1).max(128),
+  confirm: z.string().trim().min(1).max(100),
+});
+
 export const promotionsQuerySchema = z.object({ toYearId: z.uuid() });
 
 export const rollsPreviewQuerySchema = z.object({ toYearId: z.uuid(), classLevelId: z.uuid() });

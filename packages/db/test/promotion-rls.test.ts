@@ -343,6 +343,95 @@ describe('promotion tables: RLS, composite targets, pending-only edits (P5)', ()
     expect(after.row).toMatchObject({ decision: 'REPEAT', applyOutcome: 'ENROLLED' });
   });
 
+  it('applied rows change only while their own run is UNDOING, and are never deleted (workload item e)', async () => {
+    const c = await school(app);
+    const row = await withTenant(app, c.tenantId, (tx) =>
+      tx.promotionRunStudent.create({ data: promoteRow(c), select: { id: true } }),
+    );
+    await withTenant(app, c.tenantId, async (tx) => {
+      const made = await tx.enrolment.create({
+        data: {
+          tenantId: c.tenantId,
+          studentId: c.studentId,
+          academicYearId: c.nextYear,
+          classLevelId: c.c7,
+          sectionId: c.sevenNextYear,
+        },
+      });
+      await tx.promotionRunStudent.update({
+        where: { id: row.id },
+        data: { appliedAt: new Date(), applyOutcome: 'ENROLLED', toEnrolmentId: made.id },
+      });
+      await tx.promotionRun.update({
+        where: { id: c.runId },
+        data: {
+          status: 'APPLIED',
+          appliedAt: new Date(),
+          applyStartedAt: new Date(),
+          appliedById: c.adminId,
+        },
+      });
+    });
+    const reset = (tx: Tx) =>
+      tx.promotionRunStudent.updateMany({
+        where: { id: row.id },
+        data: { appliedAt: null, applyOutcome: null, toEnrolmentId: null },
+      });
+    // APPLIED: the row is history.
+    expect((await withTenant(app, c.tenantId, reset)).count).toBe(0);
+    // Another run of the institute being undone does not open this run's rows.
+    await withTenant(app, c.tenantId, async (tx) =>
+      tx.promotionRun.create({
+        data: {
+          tenantId: c.tenantId,
+          fromYearId: c.thisYear,
+          toYearId: c.nextYear,
+          classLevelId: c.c7,
+          rollStrategy: 'NAME_BN',
+          createdById: c.adminId,
+          status: 'UNDOING',
+          applyStartedAt: new Date(),
+          appliedById: c.adminId,
+        },
+      }),
+    );
+    expect((await withTenant(app, c.tenantId, reset)).count).toBe(0);
+    // Its own run UNDOING: the row may go back to pending, but is still never deleted.
+    await withTenant(app, c.tenantId, (tx) =>
+      tx.promotionRun.update({
+        where: { id: c.runId },
+        data: { status: 'UNDOING', appliedAt: null },
+      }),
+    );
+    const undoing = await withTenant(app, c.tenantId, async (tx) => ({
+      deleted: (await tx.promotionRunStudent.deleteMany({ where: { id: row.id } })).count,
+      reset: (await reset(tx)).count,
+    }));
+    expect(undoing).toEqual({ deleted: 0, reset: 1 });
+    // Another institute cannot reach the row at all.
+    expect((await withTenant(app, b.tenantId, reset)).count).toBe(0);
+    // Who undid it and when come together (CHECK promotion_runs_undone).
+    const half = await failure(app, c.tenantId, (tx) =>
+      tx.promotionRun.update({ where: { id: c.runId }, data: { undoneAt: new Date() } }),
+    );
+    expect(half?.message).toMatch(/promotion_runs_undone/);
+    // UNDOING keeps the started fields (CHECK): the undo ends in DRAFT.
+    const done = await withTenant(app, c.tenantId, (tx) =>
+      tx.promotionRun.update({
+        where: { id: c.runId },
+        data: {
+          status: 'DRAFT',
+          applyStartedAt: null,
+          appliedById: null,
+          undoneAt: new Date(),
+          undoneById: c.adminId,
+        },
+        select: { status: true },
+      }),
+    );
+    expect(done.status).toBe('DRAFT');
+  });
+
   it('a run with an applied row is never deleted; one without may be (review SF6)', async () => {
     // a's run has an applied row (the test above): the restrictive policy keeps it.
     const kept = await withTenant(

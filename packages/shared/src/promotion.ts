@@ -19,7 +19,11 @@ export type PromotionDecision = (typeof PROMOTION_DECISIONS)[number];
 export const LEAVE_STATUSES = ['GRADUATED', 'TRANSFERRED', 'DROPPED_OUT', 'INACTIVE'] as const;
 export type LeaveStatus = (typeof LEAVE_STATUSES)[number];
 
-export const PROMOTION_RUN_STATUSES = ['DRAFT', 'APPLYING', 'APPLIED'] as const;
+/**
+ * UNDOING exists only inside the transaction that undoes a run (workload item e): no request ever
+ * sees it, the run is DRAFT again when the undo commits.
+ */
+export const PROMOTION_RUN_STATUSES = ['DRAFT', 'APPLYING', 'APPLIED', 'UNDOING'] as const;
 export type PromotionRunStatus = (typeof PROMOTION_RUN_STATUSES)[number];
 
 export const PROMOTION_APPLY_OUTCOMES = [
@@ -229,6 +233,8 @@ export interface PromotionRunSummary {
   lastError: string | null;
   applyStartedAt: string | null;
   appliedAt: string | null;
+  /** The last undo of the whole run (workload item e), null when never undone. */
+  undoneAt: string | null;
   createdAt: string;
   counts: PromotionRunCounts;
 }
@@ -368,4 +374,51 @@ export interface LeaveResult {
   studentId: string;
   status: LeaveStatus;
   leftOn: IsoDate;
+}
+
+// ─────────────────────────── Undoing a whole run (workload item e) ───────────────────────────
+
+/**
+ * Why one student's part of an applied run cannot be undone: the enrolment the run made was
+ * changed or removed since; the new year already has attendance, an exam roster row or fee dues
+ * for them; a run out of the new year already has them; a leaver was given a TC or testimonial
+ * since, or their status changed another way.
+ */
+export const UNDO_BLOCKERS = [
+  'ENROLMENT_CHANGED',
+  'ATTENDANCE',
+  'EXAM_ROSTER',
+  'FEE_DUES',
+  'LATER_RUN',
+  'DOCUMENT_ISSUED',
+  'STATUS_CHANGED',
+] as const;
+export type UndoBlocker = (typeof UNDO_BLOCKERS)[number];
+
+/** POST /promotions/:id/undo/preview (OWNER): what an undo would do, and what stops it. */
+export interface PromotionUndoPreview {
+  runId: string;
+  status: PromotionRunStatus;
+  toYear: { id: string; name: string };
+  /** The new year is current (or began before the current one): no undo at all (PU-1). */
+  yearStarted: boolean;
+  counts: {
+    /** Enrolments the run made, deleted (their rolls and subject choices with them). */
+    enrolments: number;
+    /** Students the run marked as leaving, made ACTIVE again. */
+    leavers: number;
+    /** Applied rows that changed nothing (already enrolled, skipped): put back to pending only. */
+    untouched: number;
+    /** Rows not applied yet: left as they are. */
+    pending: number;
+  };
+  /** Every student who blocks the undo, with every reason; empty when it may go ahead. */
+  blocked: {
+    rowId: string;
+    student: { id: string; studentCode: string; nameBn: string | null; nameEn: string | null };
+    reasons: UndoBlocker[];
+  }[];
+  canUndo: boolean;
+  /** Changes when anything the preview read changes; the undo sends it back. */
+  version: string;
 }

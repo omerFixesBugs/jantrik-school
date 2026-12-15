@@ -21,18 +21,25 @@ import {
   promotionsQuerySchema,
   rollsPreviewQuerySchema,
   switchCheckQuerySchema,
+  undoPromotionSchema,
   updatePromotionRunSchema,
   type PromotionApplyCheck,
   type PromotionRunDetail,
   type PromotionRunsOverview,
+  type PromotionUndoPreview,
   type RollsPreview,
   type SwitchCheck,
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
+import { AttendanceUsageModule } from '../attendance/attendance-usage.js';
+import { DocumentUsageModule } from '../documents/document-usage.js';
+import { ExamUsageModule } from '../exams/setup/exam-usage.js';
 import { ExamsModule } from '../exams/exams.module.js';
+import { FeeUsageModule } from '../fees/fee-usage.js';
 import { PROMOTIONS_QUEUE, PromotionApplyService } from './promotion-apply.service.js';
 import { PromotionProcessor } from './promotion.processor.js';
+import { PromotionUndoService } from './promotion-undo.service.js';
 import { PromotionService } from './promotion.service.js';
 import { RollNumberingService } from './roll-numbering.service.js';
 import { SwitchCheckService } from './switch-check.service.js';
@@ -45,6 +52,7 @@ class ApplyDto extends zodDto(applyPromotionSchema) {}
 class RollsQueryDto extends zodDto(rollsPreviewQuerySchema) {}
 class NumberRollsDto extends zodDto(numberRollsSchema) {}
 class SwitchCheckQueryDto extends zodDto(switchCheckQuerySchema) {}
+class UndoDto extends zodDto(undoPromotionSchema) {}
 
 const Id = () => Param('id', ParseUUIDPipe);
 
@@ -61,6 +69,7 @@ export class PromotionController {
     private readonly applying: PromotionApplyService,
     private readonly rolls: RollNumberingService,
     private readonly switching: SwitchCheckService,
+    private readonly undoing: PromotionUndoService,
   ) {}
 
   @Get()
@@ -132,14 +141,38 @@ export class PromotionController {
   resume(@Id() id: string): Promise<PromotionRunDetail> {
     return this.applying.resume(id);
   }
+
+  /** What undoing the applied run would do, and who stops it (workload item e). OWNER only. */
+  @Post(':id/undo/preview')
+  @HttpCode(200)
+  @Roles('OWNER')
+  undoPreview(@Id() id: string): Promise<PromotionUndoPreview> {
+    return this.undoing.preview(id);
+  }
+
+  /** Undoes the whole applied run, back to a draft; the new year's name typed again. OWNER only. */
+  @Post(':id/undo')
+  @HttpCode(200)
+  @Roles('OWNER')
+  undo(@Id() id: string, @Body() dto: UndoDto): Promise<PromotionRunDetail> {
+    return this.undoing.undo(id, dto);
+  }
 }
 
 @Module({
-  imports: [BullModule.registerQueue({ name: PROMOTIONS_QUEUE }), ExamsModule],
+  imports: [
+    BullModule.registerQueue({ name: PROMOTIONS_QUEUE }),
+    ExamsModule,
+    AttendanceUsageModule,
+    ExamUsageModule,
+    FeeUsageModule,
+    DocumentUsageModule,
+  ],
   controllers: [PromotionController],
   providers: [
     PromotionService,
     PromotionApplyService,
+    PromotionUndoService,
     RollNumberingService,
     SwitchCheckService,
     PromotionProcessor,

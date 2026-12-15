@@ -684,6 +684,7 @@ model User {
 
   promotionRunsCreated PromotionRun[] @relation("PromotionRunCreatedBy")
   promotionRunsApplied PromotionRun[] @relation("PromotionRunAppliedBy")
+  promotionRunsUndone  PromotionRun[] @relation("PromotionRunUndoneBy")
 
   noticesCreated   Notice[]     @relation("NoticeCreatedBy")
   noticesPublished Notice[]     @relation("NoticePublishedBy")
@@ -3625,9 +3626,9 @@ model AttendanceDevice {
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User?            @relation("AttendanceDeviceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  updatedBy User?            @relation("AttendanceDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant    Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User?             @relation("AttendanceDeviceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?             @relation("AttendanceDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   commands  DeviceCommand[]
   punches   DevicePunch[]
   sourceIps DeviceSourceIp[]
@@ -3757,16 +3758,16 @@ model DevicePunch {
 /// by import_store_punches, with the institute and the person from the signed context and the
 /// counts it computed; the app reads it. Kept for the institute's life.
 model DeviceLogImport {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  tenantId    String   @map("tenant_id") @db.Uuid
-  deviceId    String   @map("device_id") @db.Uuid
-  createdById String   @map("created_by_id") @db.Uuid
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  deviceId    String    @map("device_id") @db.Uuid
+  createdById String    @map("created_by_id") @db.Uuid
   /// As uploaded, 1–200 characters (CHECK).
-  fileName    String   @map("file_name")
+  fileName    String    @map("file_name")
   /// SHA-256 of the file, lower-case hex (CHECK).
-  fileSha256  String   @map("file_sha256")
+  fileSha256  String    @map("file_sha256")
   /// Data rows (lines) in the file.
-  rowsTotal   Int      @map("rows_total")
+  rowsTotal   Int       @map("rows_total")
   /// Punches this import stored.
   stored      Int
   /// Rows the device had stored already (not stored again).
@@ -3776,8 +3777,8 @@ model DeviceLogImport {
   /// The first and last day of the stored punches (NULL when none was stored).
   firstDate   DateTime? @map("first_date") @db.Date
   lastDate    DateTime? @map("last_date") @db.Date
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   device    AttendanceDevice @relation(fields: [tenantId, deviceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
@@ -4251,6 +4252,9 @@ enum PromotionRunStatus {
   DRAFT
   APPLYING
   APPLIED
+  /// Only inside the transaction that undoes an applied run (workload item e): applied rows may
+  /// be changed only then (the restrictive update policy); it is DRAFT again when it commits.
+  UNDOING
 
   @@map("promotion_run_status")
 }
@@ -4297,6 +4301,9 @@ model PromotionRun {
   appliedAt      DateTime?             @map("applied_at") @db.Timestamptz(3)
   /// A fixed code (SECTION_FULL, ACTOR_NOT_ADMIN, ERROR…), never a message.
   lastError      String?               @map("last_error")
+  /// The last undo of the whole run (workload item e): when, and the owner who did it.
+  undoneAt       DateTime?             @map("undone_at") @db.Timestamptz(3)
+  undoneById     String?               @map("undone_by_id") @db.Uuid
   createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -4307,6 +4314,7 @@ model PromotionRun {
   meritExam  Exam?        @relation(fields: [tenantId, meritExamId, fromYearId], references: [tenantId, id, academicYearId], onDelete: Restrict, onUpdate: Restrict)
   createdBy  User         @relation("PromotionRunCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   appliedBy  User?        @relation("PromotionRunAppliedBy", fields: [appliedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  undoneBy   User?        @relation("PromotionRunUndoneBy", fields: [undoneById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   rows PromotionRunStudent[]
 

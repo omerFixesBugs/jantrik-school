@@ -12,6 +12,20 @@ export class AttendanceUsage {
       where: { studentId, session: { section: { academicYearId } } },
     });
   }
+
+  /** recordsInYear for many students at once: only those with any (undoing a promotion run). */
+  async recordsInYearByStudent(
+    studentIds: string[],
+    academicYearId: string,
+  ): Promise<Map<string, number>> {
+    if (studentIds.length === 0) return new Map();
+    const rows = await this.db.tx.attendanceRecord.groupBy({
+      by: ['studentId'],
+      where: { studentId: { in: studentIds }, session: { section: { academicYearId } } },
+      _count: { _all: true },
+    });
+    return new Map(rows.map((r) => [r.studentId, r._count._all]));
+  }
 }
 
 /** No imports, so any module may use it without a cycle. */
