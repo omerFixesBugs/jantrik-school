@@ -28,8 +28,9 @@ test('students needing attention at 390 px: the card and the whole list', async 
     api<FallingMarksReport>(token, '/exams/reports/falling'),
   ]);
   const rows = attentionRows(low, falling);
-  // The demo history has students absent often enough to fall under the default 75 %.
+  // The demo history (30 school days) has students absent often enough to fall under 75 %.
   expect(low.schoolDays).toBeGreaterThanOrEqual(10);
+  expect(low.students.length).toBeGreaterThan(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await passwordLogin(page, DEMO.shaplaOwner);
@@ -40,10 +41,8 @@ test('students needing attention at 390 px: the card and the whole list', async 
     card.getByRole('heading', { name: 'নজর দেওয়া দরকার এমন শিক্ষার্থী' }),
   ).toBeVisible();
 
-  if (rows.length === 0) {
-    await expect(card).toContainText('এখন নজর দেওয়ার মতো কোনো শিক্ষার্থী নেই।');
-    return;
-  }
+  // The demo history always has a few (deterministic, unit() in the seed): the list is shown.
+  expect(rows.length).toBeGreaterThan(0);
 
   // The first ten, in the merged order, each with its reasons.
   const items = card.getByTestId('attention-student');
