@@ -134,7 +134,7 @@ export function ProgressPanel({ exam }: { exam: ExamDetail }) {
         </Button>
       }
     >
-      <div className="flex flex-col gap-4" data-testid="exam-progress">
+      <div className="flex flex-col gap-4">
         <ul className="flex flex-wrap gap-2" aria-label={t('counts')}>
           {STAGES.map((s) => (
             <li key={s} data-testid={`progress-count-${s}`}>

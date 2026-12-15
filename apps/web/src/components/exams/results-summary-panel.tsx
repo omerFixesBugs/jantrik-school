@@ -55,16 +55,18 @@ export function ResultsSummaryPanel({ exam, sectionId }: { exam: ExamDetail; sec
             st.roll ?? '',
             st.studentCode,
             displayName(st.nameBn, st.nameEn, locale),
-            st.failed
-              .map(
-                (x) =>
-                  `${subjectName(c, x.examSubjectId)} ${
-                    x.status === 'ABSENT'
-                      ? t('absentShort')
-                      : `${formatMarks(x.obtainedH, 'en')}/${x.fullMarks}`
-                  }`,
-              )
-              .join('; '),
+            st.failed.length === 0
+              ? t('failedOnTotal')
+              : st.failed
+                  .map(
+                    (x) =>
+                      `${subjectName(c, x.examSubjectId)} ${
+                        x.status === 'ABSENT'
+                          ? t('absentShort')
+                          : `${formatMarks(x.obtainedH, 'en')}/${x.fullMarks}`
+                      }`,
+                  )
+                  .join('; '),
           ]),
         ),
       ]),

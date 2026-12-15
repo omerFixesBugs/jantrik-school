@@ -240,7 +240,8 @@ The documents module reads exams only through it:
   TEACHER). Per class: counts per section and in total (candidates, absent from every subject,
   incomplete, passed, failed, pass rate of those who passed or failed), per subject the same plus
   the grade spread (grade modes only), and the fail list (each failing student's failed subjects,
-  or "failed on total"). It runs the tabulation's own computation, so it matches the tabulation;
+  or "failed on total"; students absent from every subject are counted, not listed: the
+  tabulation shows them). It runs the tabulation's own computation, so it matches the tabulation;
   before publish it is marked provisional, and "changed" when a published class has newer marks.
   A teacher must send `sectionId` of a section they are class teacher of (403 otherwise) and sees
   only it; OWNER/ADMIN may omit it.

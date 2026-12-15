@@ -1,3 +1,4 @@
+import { withTenant } from '@jantrik/db';
 import type { ExamDetail, ExamResultsSummary, PublishCheck } from '@jantrik/shared';
 import { bearer, createHarness, http, testToday, type Harness } from './support/harness.js';
 import { examsSchool, type ExamsSchool } from './support/exams.js';
@@ -120,8 +121,18 @@ describe('GET /exams/:id/results-summary', () => {
     ]);
     const ban = c.subjects.find((x) => x.examSubjectId === subjectId(r, 'BAN'))!;
     expect(ban).toMatchObject({ candidates: 4, absent: 1, passed: 2, failed: 1 });
-    // GPA mode: the grade spread, best first (six[0] A+, six[1] A, six[2] F).
-    expect(ban.grades.map((g) => g.letter)).toEqual(['A+', 'A', 'F']);
+    // GPA mode: the grade spread, best first (six[0] A+, six[1] A, six[2] F); the absent paper
+    // (letter F on the tabulation) stays out of it.
+    expect(ban.grades).toEqual([
+      { letter: 'A+', count: 1 },
+      { letter: 'A', count: 1 },
+      { letter: 'F', count: 1 },
+    ]);
+    // A class teacher before publish: the live counts of their section only.
+    const mine = (await read(s.tokens.teacher, { sectionId: s.sections.six })).classes[0]!;
+    expect(mine.source).toBe('PREVIEW');
+    expect(mine.total).toMatchObject({ candidates: 3, absent: 0, passed: 2, failed: 1 });
+    expect(mine.sections.map((x) => x.section.id)).toEqual([s.sections.six]);
   });
 
   it('after publish: the same counts, from the snapshot', async () => {
@@ -148,6 +159,24 @@ describe('GET /exams/:id/results-summary', () => {
     expect(ka.total.candidates).toBe(3);
     expect(ka.sections.map((x) => x.section.id)).toEqual([s.sections.six]);
     await summary(s.tokens.admin, { examClassId: s.sections.six }).expect(404);
+    // A section of a class not in the exam: nothing to show.
+    expect((await read(s.tokens.admin, { sectionId: s.sections.nine })).classes).toEqual([]);
+    // A section of another year: not this exam's.
+    const oldSection = await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const year = await tx.academicYear.create({
+        data: {
+          tenantId: s.tenantId,
+          name: String(s.year - 1),
+          startDate: new Date(Date.UTC(s.year - 1, 0, 1)),
+          endDate: new Date(Date.UTC(s.year - 1, 11, 31)),
+        },
+      });
+      const section = await tx.section.create({
+        data: { tenantId: s.tenantId, academicYearId: year.id, classLevelId: s.class6, name: 'ক' },
+      });
+      return section.id;
+    });
+    await summary(s.tokens.admin, { sectionId: oldSection }).expect(404);
   });
 
   it('a class teacher: their own section only, and they must name it', async () => {
@@ -160,7 +189,20 @@ describe('GET /exams/:id/results-summary', () => {
   });
 
   it('nobody else: a subject teacher, an accountant, a guardian, another institute', async () => {
-    await summary(s.tokens.otherTeacher, { sectionId: s.sections.six }).expect(403);
+    // otherTeacher teaches in 6 ক (a section teacher, so the tabulation lets them in) but is not
+    // its class teacher.
+    await http(h)
+      .put(`/attendance/sections/${s.sections.six}/teachers`)
+      .set(bearer(s.tokens.admin))
+      .send({
+        teachers: [
+          { userId: s.userIds.teacher, isClassTeacher: true },
+          { userId: s.userIds.otherTeacher, isClassTeacher: false },
+        ],
+      })
+      .expect(200);
+    const r = await summary(s.tokens.otherTeacher, { sectionId: s.sections.six }).expect(403);
+    expect(r.body.code).toBe('NOT_CLASS_TEACHER');
     await summary(s.tokens.accountant).expect(403);
     await summary(s.tokens.guardian).expect(403);
     await summary(other.tokens.admin).expect(404);

@@ -38,6 +38,7 @@ test('the office: marks progress by class and status, and the fail list, at 1366
 
   await page.setViewportSize({ width: 1366, height: 900 });
   await passwordLogin(page, DEMO.shaplaOwner);
+  await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto(`/exams/${annual.id}?tab=progress`);
   const progress = page.getByTestId('exam-progress');
   await expect(progress).toBeVisible();
@@ -80,6 +81,7 @@ test("a class teacher: their own section's summary on a phone", async ({ page })
 
   await page.setViewportSize({ width: 390, height: 844 });
   await passwordLogin(page, DEMO.shaplaTeacher);
+  await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto(`/exams/${half.id}?tab=summary`);
   const block = page.getByTestId('summary-class');
   await expect(block).toHaveCount(1);

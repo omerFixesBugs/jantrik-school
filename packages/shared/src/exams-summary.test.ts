@@ -46,8 +46,9 @@ const row = (over: Partial<ResultRow> & { subjects: ResultSubjectCell[] }): Resu
 
 const fail = (examSubjectId: string, over: Partial<ResultSubjectCell> = {}) =>
   cell(examSubjectId, { passed: false, letter: 'F', gradePoint: 0, obtainedH: 2000, ...over });
+// As the tabulation gives it in a grade mode: an absent paper carries the fail letter.
 const absent = (examSubjectId: string) =>
-  cell(examSubjectId, { status: 'ABSENT', passed: false, letter: null, obtainedH: 0 });
+  cell(examSubjectId, { status: 'ABSENT', passed: false, letter: 'F', obtainedH: 0 });
 const missing = (examSubjectId: string) =>
   cell(examSubjectId, { status: 'INCOMPLETE', passed: false, letter: null });
 
@@ -81,7 +82,7 @@ describe('summarizeClassResults', () => {
     const s = summarizeClassResults({ mode: 'GPA', subjects: SUBJECTS, bandLetters: BANDS, rows });
     expect(s.total.failed).toBe(1);
     expect(s.failing[0]!.failed).toEqual([
-      { examSubjectId: 'ban', status: 'ABSENT', obtainedH: 0, fullMarks: 100, letter: null },
+      { examSubjectId: 'ban', status: 'ABSENT', obtainedH: 0, fullMarks: 100, letter: 'F' },
     ]);
   });
 
