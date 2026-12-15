@@ -80,13 +80,13 @@ function AttentionList({ context }: { context: MeContext }) {
 
   const download = () => {
     const header = [
-      t('csvCode'),
+      t('csvCode', { student: label('student', 'Student') }),
       t('csvName'),
       classLevel,
       label('section', 'Section'),
       t('csvRoll'),
       t('csvPhone'),
-      t('reasonAttendance'),
+      t('csvAttendance'),
       t('csvPrevious'),
       t('csvLatest'),
       t('csvNewlyFailed'),
@@ -99,7 +99,8 @@ function AttentionList({ context }: { context: MeContext }) {
         displayName(s.classLevel.nameBn, s.classLevel.nameEn, locale),
         s.section.name,
         s.roll,
-        s.guardianPhone,
+        // 01…, as the other exports: a leading + would be read as a formula (csvCell).
+        s.guardianPhone?.replace(/^\+88/, '') ?? '',
         r.attendance ? percentText(r.attendance.percent, 'en') : '',
         r.marks ? percentText(r.marks.previous.percentH / 100, 'en') : '',
         r.marks ? percentText(r.marks.latest.percentH / 100, 'en') : '',

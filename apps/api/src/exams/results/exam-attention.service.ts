@@ -4,32 +4,41 @@ import {
   type FallingExamRef,
   type FallingInput,
   type FallingMarksReport,
-  type ResultRow,
-  type Tabulation,
 } from '@jantrik/shared';
 import { Db } from '../../tenancy/db.service.js';
-import { ExamResultsService } from './exam-results.service.js';
 
 type Falling = FallingMarksReport['students'][number];
 
+/** One published result as the falling rule reads it (from the snapshot's subjects). */
+interface ResultFacts {
+  student_id: string;
+  exam_class_id: string;
+  percent_h: number;
+  subjects: { subjectId: string; optional: boolean; status: string; passed: boolean }[] | null;
+}
+
 /**
  * Students needing attention, the exams half (workload item d): per class, the two latest
- * published exams of the current year (by start date, then publish time), compared student by
- * student from the published snapshots (the same rows as the tabulation). Only students still
- * ACTIVE are listed. OWNER/ADMIN (the controller).
+ * published exams of the current year (latest end date first, as ExamResultsReader orders them),
+ * compared student by student from the published snapshots (`exam_results` of each class's
+ * published version, the rows the tabulation shows). Read directly, in a fixed handful of
+ * queries whatever the number of classes. Only students still ACTIVE and enrolled this year are
+ * listed, with their current class, section and roll. OWNER/ADMIN (the controller).
  */
 @Injectable()
 export class ExamAttentionService {
-  constructor(
-    private readonly db: Db,
-    private readonly results: ExamResultsService,
-  ) {}
+  constructor(private readonly db: Db) {}
 
   async falling(): Promise<FallingMarksReport> {
     const tx = this.db.tx;
+    const year = await tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { id: true },
+    });
+    if (!year) return { classes: [], students: [] };
     const published = await tx.examClass.findMany({
-      where: { isPublished: true, exam: { academicYear: { isCurrent: true } } },
-      orderBy: [{ exam: { startsOn: 'desc' } }, { publishedAt: 'desc' }],
+      where: { isPublished: true, exam: { academicYearId: year.id } },
+      orderBy: [{ exam: { endsOn: 'desc' } }, { exam: { startsOn: 'desc' } }, { examId: 'desc' }],
       select: {
         id: true,
         exam: { select: { id: true, nameBn: true, nameEn: true, resultMode: true } },
@@ -45,73 +54,125 @@ export class ExamAttentionService {
       .filter((list) => list.length === 2)
       .map(([latest, previous]) => ({ latest: latest!, previous: previous! }))
       .sort((a, b) => a.latest.classLevel.sortOrder - b.latest.classLevel.sortOrder);
-
-    const classes: FallingMarksReport['classes'] = [];
-    const found: (Omit<Falling, 'guardianPhone'> & { order: number })[] = [];
-    for (const [order, { latest, previous }] of pairs.entries()) {
-      const latestRef = examRef(latest);
-      const previousRef = examRef(previous);
-      const classLevel = {
+    const classes = pairs.map(({ latest, previous }) => ({
+      classLevel: {
         id: latest.classLevel.id,
         nameBn: latest.classLevel.nameBn,
         nameEn: latest.classLevel.nameEn,
-      };
-      classes.push({ classLevel, previous: previousRef, latest: latestRef });
-      // Published snapshots: no live computation (both classes are published).
-      const now = await this.results.tabulation(latest.exam.id, latest.id);
-      const before = await this.results.tabulation(previous.exam.id, previous.id);
-      const beforeRows = new Map(before.rows.map((r) => [r.studentId, r]));
-      const subjects = subjectsById(now);
-      for (const row of now.rows) {
-        const old = beforeRows.get(row.studentId);
+      },
+      previous: examRef(previous),
+      latest: examRef(latest),
+    }));
+    if (pairs.length === 0) return { classes, students: [] };
+
+    // Each class's published version only; of the snapshot's subjects just what the rule needs.
+    const examClassIds = pairs.flatMap((p) => [p.latest.id, p.previous.id]);
+    const rows = await tx.$queryRaw<ResultFacts[]>`
+      SELECT r.student_id, r.exam_class_id, r.percent_h,
+        (SELECT jsonb_agg(jsonb_build_object(
+            'subjectId', s->>'subjectId',
+            'optional', (s->>'optional')::boolean,
+            'status', s->>'status',
+            'passed', (s->>'passed')::boolean))
+          FROM jsonb_array_elements(r.subjects) s) AS subjects
+      FROM exam_results r
+      JOIN exam_classes ec
+        ON ec.tenant_id = r.tenant_id AND ec.id = r.exam_class_id
+        AND ec.published_version = r.published_version
+      WHERE r.exam_class_id = ANY(${examClassIds}::uuid[])`;
+    const results = new Map<string, Map<string, ResultFacts>>();
+    for (const r of rows) {
+      const of = results.get(r.exam_class_id) ?? new Map<string, ResultFacts>();
+      of.set(r.student_id, r);
+      results.set(r.exam_class_id, of);
+    }
+
+    // A student who changed class mid-year can be in two pairs: the bigger fall is kept.
+    const found = new Map<
+      string,
+      Pick<Falling, 'previous' | 'latest' | 'dropH'> & { newlyFailed: string[] }
+    >();
+    for (const { latest, previous } of pairs) {
+      const before = results.get(previous.id) ?? new Map<string, ResultFacts>();
+      for (const row of results.get(latest.id)?.values() ?? []) {
+        const old = before.get(row.student_id);
         if (!old) continue;
         const fell = fallingMarks(
-          fallingInput(old, before),
-          fallingInput(row, now),
+          fallingInput(old),
+          fallingInput(row),
           latest.exam.resultMode === 'GPA',
         );
         if (!fell) continue;
-        found.push({
-          order,
-          id: row.studentId,
-          studentCode: row.studentCode,
-          nameBn: row.nameBn,
-          nameEn: row.nameEn,
-          roll: row.roll,
-          section: row.section,
-          classLevel,
-          previous: { ...previousRef, percentH: old.percentH },
-          latest: { ...latestRef, percentH: row.percentH },
+        const kept = found.get(row.student_id);
+        if (kept && (kept.dropH ?? -1) >= (fell.dropH ?? -1)) continue;
+        found.set(row.student_id, {
+          previous: { ...examRef(previous), percentH: old.percent_h },
+          latest: { ...examRef(latest), percentH: row.percent_h },
           dropH: fell.dropH,
-          newlyFailed: fell.newlyFailed.map((id) => subjects.get(id)!),
+          newlyFailed: fell.newlyFailed,
         });
       }
     }
+    if (found.size === 0) return { classes, students: [] };
 
-    const ids = found.map((f) => f.id);
-    const active =
-      ids.length === 0
-        ? new Set<string>()
-        : new Set(
-            (
-              await tx.student.findMany({
-                where: { id: { in: ids }, status: 'ACTIVE', deletedAt: null },
-                select: { id: true },
-              })
-            ).map((s) => s.id),
-          );
-    const phones = await this.primaryPhones([...active]);
-    const students = found
-      .filter((f) => active.has(f.id))
+    // Where each student is now (the attendance half shows the same), ACTIVE ones only.
+    const ids = [...found.keys()];
+    const failedIds = [...new Set([...found.values()].flatMap((f) => f.newlyFailed))];
+    const [enrolments, subjects, phones] = await Promise.all([
+      tx.enrolment.findMany({
+        where: {
+          academicYearId: year.id,
+          studentId: { in: ids },
+          sectionId: { not: null },
+          student: { status: 'ACTIVE', deletedAt: null },
+        },
+        select: {
+          roll: true,
+          student: { select: { id: true, studentCode: true, nameBn: true, nameEn: true } },
+          section: { select: { id: true, name: true, sortOrder: true } },
+          classLevel: { select: { id: true, nameBn: true, nameEn: true, sortOrder: true } },
+        },
+      }),
+      failedIds.length === 0
+        ? Promise.resolve([])
+        : tx.subject.findMany({
+            where: { id: { in: failedIds } },
+            select: { id: true, code: true, nameBn: true, nameEn: true },
+          }),
+      this.primaryPhones(ids),
+    ]);
+    const subjectById = new Map(subjects.map((s) => [s.id, s]));
+    const students = enrolments
+      .flatMap((e) => {
+        const f = found.get(e.student.id);
+        return f && e.section ? [{ e, section: e.section, f }] : [];
+      })
       .sort(
         (a, b) =>
-          (b.dropH ?? -1) - (a.dropH ?? -1) ||
-          a.order - b.order ||
-          a.section.name.localeCompare(b.section.name, 'bn') ||
-          (a.roll ?? Number.MAX_SAFE_INTEGER) - (b.roll ?? Number.MAX_SAFE_INTEGER) ||
-          a.studentCode.localeCompare(b.studentCode),
+          (b.f.dropH ?? -1) - (a.f.dropH ?? -1) ||
+          a.e.classLevel.sortOrder - b.e.classLevel.sortOrder ||
+          a.section.sortOrder - b.section.sortOrder ||
+          (a.e.roll ?? Number.MAX_SAFE_INTEGER) - (b.e.roll ?? Number.MAX_SAFE_INTEGER) ||
+          a.e.student.studentCode.localeCompare(b.e.student.studentCode),
       )
-      .map(({ order: _order, ...f }) => ({ ...f, guardianPhone: phones.get(f.id) ?? null }));
+      .map(({ e, section, f }): Falling => ({
+        ...e.student,
+        roll: e.roll,
+        section: { id: section.id, name: section.name },
+        classLevel: {
+          id: e.classLevel.id,
+          nameBn: e.classLevel.nameBn,
+          nameEn: e.classLevel.nameEn,
+        },
+        guardianPhone: phones.get(e.student.id) ?? null,
+        previous: f.previous,
+        latest: f.latest,
+        dropH: f.dropH,
+        newlyFailed: f.newlyFailed.flatMap((id) => {
+          const s = subjectById.get(id);
+          return s ? [s] : [];
+        }),
+      }));
     return { classes, students };
   }
 
@@ -136,28 +197,16 @@ const examRef = (ec: {
   nameEn: ec.exam.nameEn,
 });
 
-/** The tabulation's subjects by subject id (exam subjects differ between exams). */
-const subjectsById = (t: Tabulation) =>
-  new Map(
-    t.subjects.map((s) => [
-      s.subject.id,
-      {
-        id: s.subject.id,
-        code: s.subject.code,
-        nameBn: s.subject.nameBn,
-        nameEn: s.subject.nameEn,
-      },
-    ]),
-  );
-
-function fallingInput(row: ResultRow, t: Tabulation): FallingInput {
-  const subjectOf = new Map(t.subjects.map((s) => [s.examSubjectId, s.subject.id]));
+/** The rule's input from a snapshot: absent from every subject is not compared. */
+function fallingInput(r: ResultFacts): FallingInput {
+  const subjects = r.subjects ?? [];
   return {
-    percentH: row.percentH,
-    absentFromAll: row.subjects.length > 0 && row.subjects.every((s) => s.status === 'ABSENT'),
-    subjects: row.subjects.flatMap((s) => {
-      const subjectId = subjectOf.get(s.examSubjectId);
-      return subjectId ? [{ subjectId, passed: s.passed, optional: s.optional }] : [];
-    }),
+    percentH: r.percent_h,
+    absentFromAll: subjects.length > 0 && subjects.every((s) => s.status === 'ABSENT'),
+    subjects: subjects.map((s) => ({
+      subjectId: s.subjectId,
+      passed: s.passed,
+      optional: s.optional,
+    })),
   };
 }

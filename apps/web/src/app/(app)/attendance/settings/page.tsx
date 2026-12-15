@@ -3,6 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ATTENTION_MIN_DAYS,
+  ATTENTION_PERCENT_MAX,
+  ATTENTION_PERCENT_MIN,
   ATTENTION_SCHOOL_DAYS,
   DEFAULT_ABSENT_SMS_TEMPLATE,
   dateToDb,
@@ -11,6 +13,7 @@ import {
   renderSmsTemplate,
   smsLength,
   SMS_TEMPLATE_VARIABLES,
+  toAsciiDigits,
   validateSmsTemplate,
   type AttendanceMode,
   type AttendanceSettings,
@@ -27,7 +30,7 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AttendanceTabs, isAdminRole } from '@/components/attendance/attendance-tabs';
 import { DeviceSettingsCards, SettingsCard as Card } from '@/components/attendance/device-settings';
-import { ChoiceChip } from '@/components/form-kit';
+import { ChoiceChip, Field } from '@/components/form-kit';
 import { PageGate } from '@/components/page-gate';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -51,6 +54,7 @@ import {
   deviceValues,
   type DeviceValues,
 } from '@/lib/attendance/device-settings';
+import { inputDigits } from '@/lib/attendance/time-input';
 import { useErrorMessage, useHijri, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
 import { cn } from '@/lib/utils';
@@ -158,6 +162,11 @@ function SettingsForm({
     ...deviceValues(initial, locale),
   }));
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const label = useLabel();
+  const student = label('student', 'Student', { inText: true });
+  const [attention, setAttention] = useState(() =>
+    inputDigits(initial.attentionAttendancePercent, locale),
+  );
   const autoCap = initial.automaticSmsCap;
 
   const save = useMutation({
@@ -167,6 +176,7 @@ function SettingsForm({
         json: {
           ...form,
           ...deviceBody(form),
+          attentionAttendancePercent: toAsciiDigits(attention).trim(),
           // The standard text is stored as "no template of our own".
           absentSmsTemplate:
             form.absentSmsTemplate.trim() === DEFAULT_ABSENT_SMS_TEMPLATE
@@ -185,6 +195,12 @@ function SettingsForm({
   const templateProblems = form.absentSmsEnabled ? validateSmsTemplate(form.absentSmsTemplate) : [];
   // A refused save's problems stay on their fields until the next save.
   const deviceErrors = deviceFieldErrors(save.error);
+  const attentionError =
+    save.error instanceof ApiError &&
+    save.error.status === 400 &&
+    ((save.error.body as { errors?: { path: string }[] } | null)?.errors ?? []).some(
+      (e) => e.path === 'attentionAttendancePercent',
+    );
 
   return (
     <form
@@ -258,25 +274,38 @@ function SettingsForm({
           hint={t('leaveRuleHint')}
         />
 
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="attention-percent">{t('attentionPercent')}</Label>
+        {/* As typed (either digits); the API judges the range and says so on the field. */}
+        <Field
+          id="attention-percent"
+          label={t('attentionPercent', { student })}
+          hint={`${t('attentionPercentHint', {
+            days: formatCount(ATTENTION_SCHOOL_DAYS, locale),
+            min: formatCount(ATTENTION_MIN_DAYS, locale),
+            student,
+          })} (${t('rangeHint', {
+            min: formatCount(ATTENTION_PERCENT_MIN, locale),
+            max: formatCount(ATTENTION_PERCENT_MAX, locale),
+          })})`}
+          error={
+            attentionError
+              ? t('errorRange', {
+                  min: formatCount(ATTENTION_PERCENT_MIN, locale),
+                  max: formatCount(ATTENTION_PERCENT_MAX, locale),
+                })
+              : null
+          }
+        >
           <Input
             id="attention-percent"
-            type="number"
             inputMode="numeric"
-            min={1}
-            max={100}
+            autoComplete="off"
             className="w-28"
-            value={form.attentionAttendancePercent ?? initial.attentionAttendancePercent}
-            onChange={(e) => set('attentionAttendancePercent', clampInt(e.target.value, 1, 100))}
+            value={attention}
+            onChange={(e) => setAttention(e.target.value)}
+            aria-invalid={attentionError ? true : undefined}
+            aria-describedby={attentionError ? 'attention-percent-error' : 'attention-percent-hint'}
           />
-          <p className="text-muted-foreground text-sm">
-            {t('attentionPercentHint', {
-              days: formatCount(ATTENTION_SCHOOL_DAYS, locale),
-              min: formatCount(ATTENTION_MIN_DAYS, locale),
-            })}
-          </p>
-        </div>
+        </Field>
       </Card>
 
       <Card id="settings-sms" title={t('smsTitle')}>

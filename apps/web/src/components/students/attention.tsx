@@ -65,9 +65,12 @@ export function useStudentsAttention(context: MeContext) {
   };
 }
 
-/** Percent with the locale's digits; hundredths shown to one decimal. */
+/**
+ * Percent with the locale's digits, to one decimal, rounded down: 80.95 % under a threshold of 81
+ * reads 80.9, never the threshold itself.
+ */
 export function percentText(percent: number, locale: Locale): string {
-  return formatCount(Math.round(percent * 10) / 10, locale);
+  return formatCount(Math.floor(percent * 10) / 10, locale);
 }
 
 const REASON_ICON = { attendance: UserXIcon, marks: TrendingDownIcon } as const;

@@ -116,6 +116,45 @@ describe('GET /attendance/reports/low-attendance', () => {
     expect((await settings()).attentionAttendancePercent).toBe(75);
   });
 
+  it('counts leave as absent when the institute says so', async () => {
+    // Its own school: 14 days, a[0] on leave 3 and absent 2. Leave left out: 9 of 11 (81.8 %,
+    // not low); leave as absent: 9 of 14 (64.3 %).
+    const own = await school(h, { settings: { absentSmsEnabled: false }, yearAroundToday: true });
+    for (let n = 1; n <= 14; n++) {
+      await http(h)
+        .put('/attendance/sessions')
+        .set(bearer(own.admin))
+        .send({
+          sectionId: own.sectionA,
+          date: day(-n),
+          periodNo: 0,
+          baseVersion: 0,
+          submissionId: randomUUID(),
+          records: own.a.map((st, i) => ({
+            studentId: st.id,
+            status: i > 0 ? 'PRESENT' : n <= 3 ? 'LEAVE' : n <= 5 ? 'ABSENT' : 'PRESENT',
+          })),
+        })
+        .expect(200);
+    }
+    const ownRead = async () =>
+      (await http(h).get('/attendance/reports/low-attendance').set(bearer(own.admin)).expect(200))
+        .body as LowAttendanceReport;
+    expect((await ownRead()).students).toEqual([]);
+    const before = (await http(h).get('/attendance/settings').set(bearer(own.admin)).expect(200))
+      .body as AttendanceSettings;
+    await http(h)
+      .put('/attendance/settings')
+      .set(bearer(own.admin))
+      .send({ ...before, leaveCountsAsAbsent: true })
+      .expect(200);
+    const r = await ownRead();
+    expect(r.leaveCountsAsAbsent).toBe(true);
+    expect(r.students.map((x) => x.id)).toEqual([own.a[0]!.id]);
+    expect(r.students[0]!.counts).toEqual({ present: 9, absent: 2, late: 0, leave: 3 });
+    expect(r.students[0]!.percent).toBeCloseTo(64.29, 1);
+  });
+
   it('OWNER/ADMIN only; another institute sees only its own', async () => {
     await http(h).get('/attendance/reports/low-attendance').set(bearer(s.teacher)).expect(403);
     const other = await school(h, { settings: { absentSmsEnabled: false } });
@@ -249,5 +288,11 @@ describe('GET /exams/reports/falling', () => {
     expect(await read(other.tokens.admin)).toEqual({ classes: [], students: [] });
     const noExams = await examsSchool(h, { modules: ['ATTENDANCE'] });
     await http(h).get('/exams/reports/falling').set(bearer(noExams.tokens.admin)).expect(403);
+    // Each half has its own module: without ATTENDANCE the attendance half is refused too.
+    const noAttendance = await examsSchool(h, { modules: ['EXAMS'] });
+    await http(h)
+      .get('/attendance/reports/low-attendance')
+      .set(bearer(noAttendance.tokens.admin))
+      .expect(403);
   });
 });

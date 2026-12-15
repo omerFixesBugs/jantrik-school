@@ -106,7 +106,7 @@ export function isLowAttendance(
   percent: number | null,
   thresholdPercent: number,
   leaveCountsAsAbsent: boolean,
-): percent is number {
+): boolean {
   const counted =
     counts.present + counts.late + counts.absent + (leaveCountsAsAbsent ? counts.leave : 0);
   return percent !== null && counted >= ATTENTION_MIN_DAYS && percent < thresholdPercent;

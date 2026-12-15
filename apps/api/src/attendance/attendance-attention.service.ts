@@ -67,14 +67,15 @@ export class AttendanceAttentionService {
       today,
     );
     const low = enrolments.flatMap((e) => {
-      const s = stats.get(e.student.id)!;
-      return isLowAttendance(
-        s.counts,
-        s.percent,
-        settings.attentionAttendancePercent,
-        settings.leaveCountsAsAbsent,
-      )
-        ? [{ e, counts: s.counts, percent: s.percent }]
+      const { counts, percent } = stats.get(e.student.id)!;
+      return percent !== null &&
+        isLowAttendance(
+          counts,
+          percent,
+          settings.attentionAttendancePercent,
+          settings.leaveCountsAsAbsent,
+        )
+        ? [{ e, counts, percent }]
         : [];
     });
     low.sort(

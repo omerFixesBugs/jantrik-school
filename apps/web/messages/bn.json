@@ -352,10 +352,11 @@
     "compared": "যে পরীক্ষাগুলো মেলানো হয়েছে:",
     "comparedClass": "{classLevel}: {previous} → {latest}",
     "csv": "CSV নামান",
-    "csvCode": "শিক্ষার্থী আইডি",
+    "csvCode": "{student} আইডি",
     "csvName": "নাম",
     "csvRoll": "রোল",
     "csvPhone": "অভিভাবকের ফোন",
+    "csvAttendance": "উপস্থিতি %",
     "csvPrevious": "আগের পরীক্ষা %",
     "csvLatest": "শেষ পরীক্ষা %",
     "csvNewlyFailed": "নতুন করে ফেল করা বিষয়"
@@ -399,7 +400,7 @@
     "peekStreak": "টানা {count} দিন অনুপস্থিত",
     "primaryGuardian": "প্রধান",
     "peekAdded": "যোগ করা হয়েছে {date}",
-    "attention": "নজর দরকার",
+    "attention": "নজর দেওয়া দরকার",
     "governmentLists": "সরকারি তালিকা"
   },
   "comingSoon": {
@@ -632,7 +633,7 @@
     "editWindowHint": "০ দিলে শুধু আজকের হাজিরা। অ্যাডমিন যেকোনো দিনের হাজিরা বদলাতে পারেন।",
     "leaveRule": "ছুটিকে অনুপস্থিত ধরুন",
     "leaveRuleHint": "বন্ধ থাকলে ছুটির দিন উপস্থিতির হার হিসাবে ধরা হয় না।",
-    "attentionPercent": "উপস্থিতি কত শতাংশের নিচে নামলে “মনোযোগ দরকার” তালিকায় আসবে",
+    "attentionPercent": "উপস্থিতি কত শতাংশের নিচে নামলে {student} “নজর দেওয়া দরকার” তালিকায় আসবে",
     "attentionPercentHint": "শেষ {days} ক্লাসের দিনের হিসাবে। অন্তত {min} দিনের হাজিরা না থাকলে কেউ তালিকায় আসে না।",
     "smsTitle": "অনুপস্থিতির SMS",
     "smsEnabled": "অনুপস্থিত হলে অভিভাবককে SMS পাঠান",
