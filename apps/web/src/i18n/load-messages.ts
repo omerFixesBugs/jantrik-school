@@ -45,6 +45,7 @@ const DOCUMENT_AREAS = [
   'register',
   'verify',
   'leaving',
+  'requests',
 ] as const;
 
 /** The Hifz tracker (madrasa pack 1b) likewise: messages/hifz/<area>.<locale>.json, into `hifz`. */

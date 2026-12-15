@@ -43,6 +43,11 @@ import { DOCUMENTS_MODULE } from './documents.constants.js';
 import { IdCardIssueService } from './id-card-issue.service.js';
 import { IssuedDocumentsService } from './issued-documents.service.js';
 import { LeavingPapersController } from './leaving.controller.js';
+import {
+  ChildDocumentRequestsController,
+  DocumentRequestsController,
+} from './document-requests.controller.js';
+import { DocumentRequestsService } from './document-requests.service.js';
 import { MarksheetIssueService } from './marksheet-issue.service.js';
 import { MarksheetsController } from './marksheets.controller.js';
 import { DocumentVerifyController } from './public/verify.controller.js';
@@ -184,6 +189,8 @@ export class DocumentPrintController {
     DocumentRegisterController,
     DocumentVerifyController,
     LeavingPapersController,
+    DocumentRequestsController,
+    ChildDocumentRequestsController,
     MarksheetsController,
   ],
   providers: [
@@ -196,6 +203,7 @@ export class DocumentPrintController {
     DocumentVerifyService,
     TcService,
     TestimonialService,
+    DocumentRequestsService,
     MarksheetIssueService,
   ],
   exports: [TemplatesService, DocumentDataModule, IssuedDocumentsService],

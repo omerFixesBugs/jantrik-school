@@ -5,6 +5,7 @@ import { ClockIcon, HeartHandshakeIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useLocale, useTranslations } from 'next-intl';
 import { ChildCalendar } from '@/components/attendance/child-calendar';
+import { ChildDocumentsLine } from '@/components/documents/child-documents-line';
 import { ChildResultsSummary } from '@/components/exams/child-results-summary';
 import { ChildFeesSummary } from '@/components/fees/guardian/child-fees-summary';
 import { ChildHifzLine } from '@/components/hifz/guardian';
@@ -144,6 +145,7 @@ function ChildCard({
       {showHifz && <ChildHifzLine childId={child.id} />}
       {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
       {showDiary && <ChildDiaryLine childId={child.id} />}
+      <ChildDocumentsLine childId={child.id} />
       {showAttendance && <ChildCalendar studentId={child.id} />}
       {!showExams && (
         <p className="bg-canvas text-muted-foreground flex items-center gap-2 border-t px-4 py-3 text-sm sm:px-5">

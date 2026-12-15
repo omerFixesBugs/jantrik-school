@@ -368,7 +368,10 @@
     "comingSoon": "Fees and exam results will appear here soon.",
     "examsSoon": "Exam results will appear here soon.",
     "none": "No students are linked to your mobile number yet.",
-    "noneHint": "Ask the institute office to add your mobile number to your child's details."
+    "noneHint": "Ask the institute office to add your mobile number to your child's details.",
+    "documentsTitle": "Certificates",
+    "documentsHint": "ask for a TC or a testimonial",
+    "documentsOpen": "Ask"
   },
   "studentStatus": {
     "ACTIVE": "Active",

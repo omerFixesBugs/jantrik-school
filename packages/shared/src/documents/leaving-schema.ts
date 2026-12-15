@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { toAsciiDigits } from '../digits.js';
 import { leaveSchema } from '../promotion-schema.js';
 import { isPlainText } from './layout.js';
+import { DOCUMENT_REQUEST_KINDS } from './requests.js';
 import { CHOSEN_REVOKE_REASONS } from './register-api.js';
 import { TC_DUES_REASON_MAX, foldText } from './tc.js';
 import {
@@ -142,6 +143,11 @@ const testimonialFields = {
 export const testimonialIssueSchema = z.strictObject({
   studentId: z.uuid(),
   ...testimonialFields,
+  /** The guardian's request it answers (DR-A), if issued from the requests list. */
+  requestId: z
+    .uuid()
+    .nullish()
+    .transform((v) => v ?? null),
 });
 export type TestimonialIssueInput = z.output<typeof testimonialIssueSchema>;
 
@@ -187,3 +193,61 @@ function distinct(keys: string[]): boolean {
   return new Set(keys).size === keys.length;
 }
 export type TestimonialBatchInput = z.output<typeof testimonialBatchSchema>;
+
+// ── Requests (workload item 2, DR-A; docs/documents.md → Requests) ──
+
+/** An identifier the guardian may leave blank: blank is none. */
+const optionalIdentifier = (max: number) =>
+  z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
+    identifier(max)
+      .nullish()
+      .transform((v) => v ?? null),
+  );
+
+/** A TC request: why the child leaves, and where to (optional). */
+export const tcRequestDetailsSchema = z.strictObject({
+  reason: text(300),
+  newInstitute: optionalText(200),
+});
+export type TcRequestDetails = z.output<typeof tcRequestDetailsSchema>;
+
+/** A testimonial request: the board exam it speaks of; these prefill the office's form. */
+export const testimonialRequestDetailsSchema = z.strictObject({
+  exam: text(120),
+  year: z
+    .union([z.number(), z.string()])
+    .transform((v) => Number(toAsciiDigits(String(v)).trim()))
+    .pipe(z.number().int().min(1950).max(2100)),
+  roll: optionalIdentifier(BOARD_ROLL_MAX),
+  registrationNo: optionalIdentifier(BOARD_REGISTRATION_MAX),
+});
+export type TestimonialRequestDetails = z.output<typeof testimonialRequestDetailsSchema>;
+
+/** POST /me/children/:id/document-requests (a guardian; DR-1): the details checked by kind. */
+export const createDocumentRequestSchema = z
+  .strictObject({
+    kind: z.enum(DOCUMENT_REQUEST_KINDS),
+    details: z.record(z.string(), z.unknown()),
+  })
+  .transform((v, ctx) => {
+    const schema = v.kind === 'TC' ? tcRequestDetailsSchema : testimonialRequestDetailsSchema;
+    const parsed = schema.safeParse(v.details);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        ctx.addIssue({ code: 'custom', message: issue.message, path: ['details', ...issue.path] });
+      }
+      return z.NEVER;
+    }
+    const details: TcRequestDetails | TestimonialRequestDetails = parsed.data;
+    return { kind: v.kind, details };
+  });
+export type CreateDocumentRequestInput = z.output<typeof createDocumentRequestSchema>;
+
+/** POST /documents/requests/:id/reject */
+export const rejectDocumentRequestSchema = z.strictObject({ reason: text(300) });
+
+/** GET /documents/requests?status=open|closed (open: REQUESTED and APPROVED). */
+export const documentRequestsQuerySchema = z.strictObject({
+  status: z.enum(['open', 'closed']).default('open'),
+});

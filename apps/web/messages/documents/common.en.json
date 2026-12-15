@@ -45,7 +45,10 @@
       "TEMPLATE_OUTDATED": "This transfer certificate design is older than the dues check: it says all dues are paid, which is not true here. Add the TC design again on the Documents page.",
       "TESTIMONIAL_EXISTS": "This student already has a testimonial for that exam and year. Reissue it from the register to correct it.",
       "NOT_PUBLISHED": "This class's results are not published. Publish them first.",
-      "TEMPLATE_PAGE": "Marksheets print on A4 portrait: choose such a design."
+      "TEMPLATE_PAGE": "Marksheets print on A4 portrait: choose such a design.",
+      "OPEN_EXISTS": "A request of this kind is already open.",
+      "NOT_OPEN": "This request was already decided. Reload to see it.",
+      "REQUEST_NOT_OPEN": "The guardian's request is no longer open: reload the requests list."
     }
   }
 }

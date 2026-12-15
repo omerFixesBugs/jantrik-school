@@ -1,0 +1,73 @@
+{
+  "requests": {
+    "back": "Back",
+    "kind": {
+      "TC": "Transfer certificate (TC)",
+      "TESTIMONIAL": "Testimonial"
+    },
+    "status": {
+      "REQUESTED": "Requested",
+      "APPROVED": "Approved",
+      "ISSUED": "Ready",
+      "REJECTED": "Refused",
+      "CANCELLED": "Withdrawn"
+    },
+    "field": {
+      "reason": "Reason",
+      "newInstitute": "New institute",
+      "optional": "Optional",
+      "exam": "Exam",
+      "examHint": "For example: SSC, Dakhil",
+      "year": "Year",
+      "roll": "Roll",
+      "registrationNo": "Registration number",
+      "rejectReason": "Reason for refusing",
+      "requestedAt": "Asked on",
+      "requestedBy": "Asked by",
+      "rollNow": "Roll",
+      "issued": "Issued:"
+    },
+    "new": {
+      "title": "Ask for a TC or a testimonial",
+      "hint": "Once the office approves, collect the signed paper from the office.",
+      "kind": "What you need",
+      "openAlready": "A request of this kind is already open. Its progress is below.",
+      "send": "Send the request"
+    },
+    "sent": "Request sent",
+    "cancelled": "Request withdrawn",
+    "cancel": "Withdraw the request",
+    "ready": "Ready: collect it from the office",
+    "list": {
+      "title": "Your requests",
+      "hint": "The newest first.",
+      "empty": "No requests yet."
+    },
+    "office": {
+      "title": "Guardians' requests",
+      "hint": "Approve or refuse. Issuing the paper closes the request by itself.",
+      "show": "Show",
+      "open": "Open",
+      "closed": "Closed",
+      "empty": {
+        "open": "No open requests.",
+        "closed": "No closed requests."
+      },
+      "approve": "Approve",
+      "approved": "Approved",
+      "issue": "Issue the paper",
+      "reject": "Refuse",
+      "rejected": "Refused",
+      "rejectTitle": "Refuse the request",
+      "rejectHint": "The guardian sees the reason.",
+      "back": "Cancel"
+    },
+    "errors": {
+      "TC_EXISTS": "The child already has a transfer certificate. Ask the office if you need a copy.",
+      "TESTIMONIAL_EXISTS": "A testimonial for this exam and year has already been issued. Ask the office if you need a copy.",
+      "OPEN_EXISTS": "A request of this kind is already open.",
+      "NOT_OPEN": "The office has already decided on this request. Reload to see it.",
+      "NOT_FOUND": "This child or request was not found."
+    }
+  }
+}
