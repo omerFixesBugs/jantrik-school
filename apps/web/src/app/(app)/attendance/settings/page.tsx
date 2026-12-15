@@ -121,8 +121,10 @@ function RulesAndSms() {
       onSaved={(next) => {
         queryClient.setQueryData(key, next);
         // The leave rule, off days and the SMS cap change what the dashboard shows; the device
-        // settings the today report, the office hours the staff day.
+        // settings the today report, the office hours the staff day; the threshold and the leave
+        // rule who needs attention.
         for (const k of [
+          'students-attention',
           'attendance-summary',
           'attendance-report-today',
           'attendance-trend',

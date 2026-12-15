@@ -74,7 +74,8 @@ export class ExamAttentionService {
             'optional', (s->>'optional')::boolean,
             'status', s->>'status',
             'passed', (s->>'passed')::boolean))
-          FROM jsonb_array_elements(r.subjects) s) AS subjects
+          FROM jsonb_array_elements(r.subjects) s
+          WHERE jsonb_typeof(r.subjects) = 'array') AS subjects
       FROM exam_results r
       JOIN exam_classes ec
         ON ec.tenant_id = r.tenant_id AND ec.id = r.exam_class_id
@@ -118,12 +119,13 @@ export class ExamAttentionService {
     // Where each student is now (the attendance half shows the same), ACTIVE ones only.
     const ids = [...found.keys()];
     const failedIds = [...new Set([...found.values()].flatMap((f) => f.newlyFailed))];
-    const [enrolments, subjects, phones] = await Promise.all([
+    const [enrolments, subjects] = await Promise.all([
       tx.enrolment.findMany({
         where: {
           academicYearId: year.id,
           studentId: { in: ids },
-          sectionId: { not: null },
+          // As the attendance half: a section still in use.
+          section: { isActive: true },
           student: { status: 'ACTIVE', deletedAt: null },
         },
         select: {
@@ -139,8 +141,9 @@ export class ExamAttentionService {
             where: { id: { in: failedIds } },
             select: { id: true, code: true, nameBn: true, nameEn: true },
           }),
-      this.primaryPhones(ids),
     ]);
+    // Phones only for those listed.
+    const phones = await this.primaryPhones(enrolments.map((e) => e.student.id));
     const subjectById = new Map(subjects.map((s) => [s.id, s]));
     const students = enrolments
       .flatMap((e) => {
