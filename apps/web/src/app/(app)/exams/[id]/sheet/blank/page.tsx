@@ -96,7 +96,7 @@ export default function BlankMarkSheetPage() {
                 {t('blank.noStudents', { section: label('section', 'Section', { inText: true }) })}
               </p>
             ) : (
-              <div className="bg-card overflow-x-auto rounded-xl border print:overflow-visible print:rounded-none print:border-0">
+              <div className="bg-card overflow-x-auto rounded-xl border print:mt-4 print:overflow-visible print:rounded-none print:border-0">
                 <table className="register-table w-full border-separate border-spacing-0 text-sm">
                   <thead>
                     <tr>
