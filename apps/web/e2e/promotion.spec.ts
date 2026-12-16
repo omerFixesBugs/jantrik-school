@@ -85,12 +85,12 @@ test('new year: create it, copy terms, promote class 6, apply, number the rolls,
 
   // 6. Undo class 6's run (workload item e, the owner): nothing in the new year depends on it
   // yet, so it goes back to a draft; then it is applied again (the roll numbered above goes with
-  // the undone enrolment).
+  // the undone enrolment). A class with a run has a link to it.
   await page
     .getByTestId('promotion-classes')
     .getByRole('listitem')
     .filter({ hasText: 'ষষ্ঠ শ্রেণি' })
-    .getByRole('button')
+    .getByRole('link')
     .click();
   await expect(page.getByTestId('run-applied')).toBeVisible();
   await page.getByTestId('undo-run').click();
