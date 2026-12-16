@@ -1,0 +1,179 @@
+# Exam tools: question papers, OMR, routine generation (plan)
+
+**Status:** plan only, for the owner's decisions (each has a default that applies if the owner
+approves without changing it). No code yet. Builds on the exams module (docs/exams.md): exams,
+exam subjects with their parts (CQ, MCQ, practical), marks sheets, the routine columns on exam
+subjects (`exam_date`, `start_time`, used by admit cards), rooms, seat plans and invigilation.
+
+Sizes: **S** about a day (one small PR), **M** two to three days (one or two PRs), **L** four days
+or more (two or three PRs, a review round each).
+
+| Part                         | What it gives                                          | Tier | Size | New tables |
+| ---------------------------- | ------------------------------------------------------ | ---- | ---- | ---------- |
+| 1. Question bank and papers  | MCQ/CQ questions by chapter; a paper built and printed | B    | L    | 5          |
+| 2. OMR sheets                | printed answer sheets, phone scan into MCQ marks       | B    | L    | 2          |
+| 3. Item analysis             | per question: how many got it, which option misled     | B    | S    | none       |
+| 4. Exam routine generator    | the date sheet drafted from rules, conflicts shown     | B    | M    | none       |
+| 5. Class timetable generator | the weekly routine drafted (optional, see ET-7)        | B    | L    | 1          |
+
+Every new table follows the tenant-table checklist (docs/database.md: `tenant_id`, RLS forced, the
+`tenant_isolation` policy, composite foreign keys, grants) and gets its class in the exit export's
+`EXIT_TABLES` (`packages/db/src/exit/tables.ts`). Every screen uses the v3 kit; every string is a
+translation key (bn, en); counts and marks use the shared formatters. No part touches money, auth or
+roles, so all are Tier B; a part that needs a new `.env` line (none is planned) would become Tier C.
+
+## 1. Question bank and question papers
+
+Teachers keep their questions once and build each exam's paper from them, instead of typing the
+paper again in Word every term.
+
+- **Question bank:** per subject (of a class), grouped by **chapter** (the subject's chapters, a
+  short list the teacher types or the template brings). Two kinds:
+  - **MCQ:** the stem, four options (ক খ গ ঘ), the right one, optional explanation; NCTB's
+    "multiple-completion" MCQ (i, ii, iii, then a choice of combinations) is a stem with a
+    numbered statement list, same four options.
+  - **CQ (creative question):** the stimulus (উদ্দীপক) and four parts with their levels and marks:
+    knowledge 1, comprehension 2, application 3, higher ability 4 (NCTB). Coaching centres and
+    madrasas use free parts: any number, own marks (ET-2).
+  - Optional picture (a diagram) through the existing file store (`docs/files.md` rules: size and
+    type checked, served signed); Bangla and English text, and Arabic for a madrasa kitab.
+  - Tags: difficulty (easy, medium, hard), board exam year ("ঢা. বো. ২০২৩") as free text.
+- **Paper builder:** for one exam subject: pick questions by chapter and kind (search, filters,
+  "random 5 from chapters 1 to 4"), set the order, answer choice rules ("answer any 5 of 8"), time
+  and full marks (checked against the exam subject's parts: MCQ 30 needs 30 one-mark MCQs).
+  **Sets:** MCQ papers in sets ক, খ, গ, ঘ with the questions and options shuffled, each with its
+  answer key.
+- **Print:** A4, Bangla type scale from docs/design.md, the institute's header (the documents
+  module's letterhead), MCQ in two columns, CQ one per block; answer key on its own page. A paper
+  is printed by the office before the exam; it is never shown to students or guardians in the
+  app.
+- **Who:** a subject's teachers (section_subject_teachers) write questions and build papers for
+  their subject; OWNER/ADMIN for all. A paper is **locked** by the head before printing (ET-4);
+  after the exam's start date it becomes readable by the subject's teachers for marking.
+- **Security:** papers before the exam are the most sensitive thing in the module: no guardian or
+  student route ever reads them; the print is a server-rendered page for staff only; each print
+  is audited (who printed which set, when).
+- **API (new):** `GET/POST/PATCH/DELETE /question-bank/questions` (filters: subject, chapter,
+  kind, tag), `GET/PUT /question-bank/chapters?subjectId=`, `GET/POST/PATCH
+/exams/:id/subjects/:examSubjectId/papers`, `POST …/papers/:paperId/lock`, `GET
+…/papers/:paperId/print?set=` (staff only), all under module EXAMS.
+- **Tables:** `question_chapters` (subject, name, order), `questions` (subject, chapter, kind,
+  stem, options jsonb, answer, parts jsonb, picture file, difficulty, tags, author, archived),
+  `question_papers` (exam subject, title, time, rules, locked_at, locked_by), `question_paper_items`
+  (paper, question, order, marks), `question_paper_sets` (paper, set code, shuffled order jsonb,
+  answer key jsonb). A question used in a locked paper cannot be deleted, only archived (RESTRICT).
+- **Tests:** isolation (another tenant's bank never shows; a teacher of another subject cannot
+  read or write), the marks check against the exam subject's parts, set shuffling keeps every
+  question once and the key right (pure, shared, unit tested), lock rules, print audit.
+- **Tier B, size L** (bank + chapters; paper builder + sets; print).
+
+## 2. OMR sheets: print, scan with a phone, marks in
+
+MCQ marks today are typed one student at a time. An OMR sheet lets the institute scan them.
+
+- **Sheet:** A4, printed from the app per exam and section: four corner markers, the student's
+  roll and student code printed and also as bubbles (so a blank sheet can be used too), the set
+  code (ক খ গ ঘ) as bubbles, up to 100 questions of four options (ET-3). One PDF per section with
+  each student's sheet pre-filled (name, roll, code, a QR of the candidate id), plus blank sheets.
+- **Scan:** on a phone, in the browser (no app install): the camera page finds the corner markers
+  and takes the picture when the sheet is flat and sharp, straightens it, and reads each bubble's
+  darkness. The reading runs **on the phone** (a small image-processing library loaded only on
+  that page, so the dashboard's size budget is untouched); the server receives the answers, not
+  the picture, unless the institute keeps pictures (ET-5). A scanner's images (JPEG/PDF) can be
+  uploaded on a computer instead, read the same way.
+- **Review:** each sheet shows what was read; bubbles that are unclear (two marked, too light)
+  are highlighted for the teacher to settle; nothing is saved until confirmed. The confirmed
+  answers are marked against the set's key and the **MCQ part** of the student's mark is written
+  through the existing marks-sheet save (same idempotent `submissionId`, the same audit log,
+  refused when the sheet is submitted or locked). A second scan of the same student replaces the
+  first only after a confirm.
+- **API (new):** `GET /exams/:id/omr/sheets.pdf?sectionId=` (print), `POST /exams/:id/omr/scans`
+  (the answers read, per candidate, with the set code), `GET /exams/:id/omr/scans?examSubjectId=`
+  (what was scanned, for review), `POST /exams/:id/omr/scans/:scanId/confirm` (writes the marks).
+- **Tables:** `omr_scans` (exam subject, candidate, set code, answers jsonb, unclear jsonb,
+  scanned_by, confirmed_at, picture file or null), `omr_keys` (exam subject, set code, key jsonb;
+  from the paper builder or typed when the paper was made elsewhere).
+- **Tests:** the pure parts in shared (answers against a key, multiple-marks rule, set mapping)
+  unit tested; API e2e for confirm (writes the MCQ part only, refuses a locked sheet, audit row);
+  the image reading tested on a fixed set of photographed sample sheets in CI (pass rate recorded,
+  not a live camera).
+- **Tier B, size L.**
+
+## 3. Item analysis
+
+From the confirmed OMR answers (or MCQ marks typed per question, if the paper builder is used):
+
+- per question: the share who answered right (difficulty), the discrimination index (the top 27 %
+  of the class against the bottom 27 % by total), and how many chose each wrong option (a
+  distractor nobody picks is a wasted option);
+- per chapter: the average score, so a teacher sees which chapter the class did not learn;
+- screens: a tab on the exam subject (teachers of the subject, OWNER/ADMIN), print and CSV.
+- **API (new, read-only):** `GET /exams/:id/subjects/:examSubjectId/item-analysis`.
+- **Tables:** none (computed from `omr_scans` and the paper's items). **Tier B, size S.**
+
+## 4. Exam routine generator (the date sheet)
+
+Today the office types each paper's date and start time on the exam's setup page (used by the
+admit cards). The generator drafts them:
+
+- **Inputs:** the exam's first and last day; the institute calendar (weekly off days, holidays:
+  the attendance settings and calendar already have them); for each class its subjects; rules:
+  papers per day per class (default 1), the shift's start time(s) (morning, day), gap days before
+  chosen subjects ("one free day before Maths"), subjects that sit together across classes (a
+  combined paper), and the room capacity and invigilators available per sitting (from rooms and
+  invigilation).
+- **Output:** a preview of every class's date sheet, then "apply" fills `exam_date` and
+  `start_time` on the exam subjects (the existing columns), audited. Hand changes stay possible
+  afterwards on the setup page.
+- **Conflict checks** (shown in the preview and on the setup page even for hand-made routines):
+  a class with two papers in one sitting; a paper on an off day or holiday; more candidates in a
+  sitting than seats in the rooms; fewer invigilators than rooms in a sitting; a group's subject
+  (Science/Business) on the same sitting as a subject those students also take; a student with an
+  optional (4th) subject clashing with a compulsory one.
+- **API (new):** `POST /exams/:id/routine/preview` (rules in, draft and conflicts out, nothing
+  saved), `POST /exams/:id/routine/apply` (the previewed draft, with its version), `GET
+/exams/:id/routine/conflicts`.
+- **Tables:** none (the rules are not kept; ET-6). The generator is a pure function in shared
+  (unit tested: off days skipped, gaps, combined papers, impossible windows report why).
+- **Tier B, size M.**
+
+## 5. Class timetable generator (optional)
+
+The class routine (docs/plans/class-routine.md) is made by hand and checked for clashes; that
+plan left automatic generation out. A generator would take each class's weekly periods per
+subject, each teacher's subjects and unavailable periods, and fill a draft routine version with
+no teacher in two places, no more than N periods of one subject a day, and hard subjects early.
+It is a search problem (constraint solving) that can take seconds for a large school, so it runs
+as a queue job (rule 5) and shows the draft for editing. **Tier B, size L**, one new table
+(`routine_generation_rules`). Default: not now (ET-7).
+
+## Cost notes
+
+- Question bank and papers: text in the database, small; pictures in the file store (a few KB to
+  a few hundred KB each). No paid service.
+- OMR: the reading runs on the phone, so no server compute and no paid OCR service. Kept pictures
+  (ET-5) cost storage: about 300 KB a sheet, so a school of 1,000 students with 6 MCQ papers a term
+  keeps about 2 GB a term until deleted. Printing is the institute's paper and toner.
+- Routine generators: CPU on our server only for the class timetable job (seconds per run).
+- Pricing (ET-8): these tools are part of what institutes compare between products; the owner
+  decides whether they sit in EXAMS or form an add-on.
+
+## Decisions for the owner (defaults apply if not changed)
+
+- **ET-1. Sharing questions between institutes.** Default: never; each institute's bank is its
+  own (a shared NCTB bank would need licensing and moderation).
+- **ET-2. CQ shape.** Default: the NCTB four-part template (1-2-3-4) plus free-form parts for
+  coaching centres and madrasas, chosen per question (no institute-type check, rule 2).
+- **ET-3. OMR sheet.** Default: A4, up to 100 questions of 4 options, roll and student code
+  bubbles, set code ক–ঘ.
+- **ET-4. Paper approval.** Default: a paper is locked by OWNER/ADMIN before printing; teachers
+  build and propose.
+- **ET-5. Keeping scan pictures.** Default: not kept (answers only); an institute may turn on
+  keeping them for 30 days for disputes.
+- **ET-6. Saving routine rules.** Default: not saved; the next exam starts from the last exam's
+  date sheet pattern instead.
+- **ET-7. Class timetable generator.** Default: not now; build parts 1 to 4 first.
+- **ET-8. Module and price.** Default: parts 1 to 4 in the EXAMS module at no extra price; OMR
+  could later become a paid add-on if scanning volume matters.
+- **Build order (default):** 4 (routine generator, smallest and used every term), 1 (bank and
+  papers), 2 and 3 (OMR and item analysis).
