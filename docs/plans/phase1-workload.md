@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner on 15 Dec 2026 with every default (TW-1, TW-2, TH-1, SA-1,
 PU-1). Items go in the owner's order, a → e, one PR each, each from main after the previous one
-merges. Built: a, b (see "As built" under each). Open decisions are listed at the end
+merges. Built: a, b, c (see "As built" under each). Open decisions are listed at the end
 (each has a default that applies if the owner approves without changing it).
 
 Sizes: **S** about a day (one small PR), **M** two to three days (one or two PRs), **L** four days
@@ -124,6 +124,16 @@ routine today card, exam duty, exams, leave and notices. This item makes it the 
   section filter, a class teacher seeing only their section); Playwright: progress tab and the
   fail list at 1366 px, the summary at 390 px.
 - **Tier B, size M.**
+- **As built:** two tabs on the exam page, not separate routes: "অগ্রগতি" (Progress; OWNER, ADMIN)
+  and "সারাংশ" (Summary; OWNER, ADMIN, and a teacher who is class teacher of a section in the exam,
+  who sees only that section). A sheet counts as "not started" when it has no row yet or is a draft
+  with nothing entered. The API takes `examClassId` (not `classId`, the exam's own class row) and
+  `sectionId`; a non-admin must send their own section (403 otherwise). The counts are a pure shared
+  function (`summarizeClassResults` in `packages/shared`): a student absent from every subject
+  counts as absent, one with any mark missing as incomplete (in neither passed nor failed); the pass
+  rate is passed ÷ (passed + failed); in GPA mode a failed optional (4th) subject is left out of a
+  student's failed subjects; grades are counted in the grade modes, not in MARKS. The fail list's
+  CSV and the progress CSV use the shared `toCsv`.
 
 ## d. Students needing attention (the head's dashboard)
 

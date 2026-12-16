@@ -5,8 +5,10 @@ import {
   computeClassResults,
   dateFromDb,
   formatMarks,
+  summarizeClassResults,
   toCsv,
   type ClassResults,
+  type ExamResultsSummary,
   type GradeBand,
   type GradeBandView,
   type MarkEntry,
@@ -542,6 +544,76 @@ export class ExamResultsService {
         })),
       })),
       rows,
+    };
+  }
+
+  // ─────────────────────────── Results summary (workload item c) ───────────────────────────
+
+  /**
+   * Pass/fail by class and section, per subject, and the fail list: each class's tabulation (live
+   * before publish, the snapshot after) counted by `summarizeClassResults`; nothing is graded
+   * again. OWNER/ADMIN read every class (or `examClassId`'s, or a section's); a class teacher
+   * reads their own section only.
+   */
+  async resultsSummary(
+    examId: string,
+    query: { examClassId?: string; sectionId?: string },
+  ): Promise<ExamResultsSummary> {
+    const tx = this.db.tx;
+    const caller = await this.access.caller();
+    const exam = await this.exams.detail(examId);
+    let sectionClassLevelId: string | null = null;
+    if (query.sectionId) {
+      const section = await tx.section.findFirst({
+        where: { id: query.sectionId, academicYearId: exam.academicYearId },
+        select: { classLevelId: true },
+      });
+      if (!section) throw new NotFoundException('Section not found');
+      sectionClassLevelId = section.classLevelId;
+    }
+    if (!caller.isAdmin) {
+      if (!query.sectionId) throw new ForbiddenException('Pick your section');
+      const own = await tx.sectionTeacher.findFirst({
+        where: { sectionId: query.sectionId, userId: caller.userId, isClassTeacher: true },
+        select: { id: true },
+      });
+      if (!own) {
+        throw apiError(403, 'NOT_CLASS_TEACHER', "Only the section's class teacher sees it");
+      }
+    }
+    const classes = exam.classes.filter(
+      (c) =>
+        (!query.examClassId || c.id === query.examClassId) &&
+        (!sectionClassLevelId || c.classLevel.id === sectionClassLevelId),
+    );
+    if (query.examClassId && classes.length === 0) {
+      throw new NotFoundException('Exam class not found');
+    }
+    const summaries: ExamResultsSummary['classes'] = [];
+    for (const c of classes) {
+      const tab = await this.tabulation(examId, c.id, query.sectionId);
+      summaries.push({
+        examClassId: c.id,
+        classLevel: c.classLevel,
+        source: tab.source,
+        stale: tab.stale,
+        subjectNames: tab.subjects.map((x) => ({
+          examSubjectId: x.examSubjectId,
+          subject: x.subject,
+        })),
+        ...summarizeClassResults({
+          mode: exam.resultMode,
+          subjects: tab.subjects,
+          bandLetters: [...tab.bands]
+            .sort((a, b) => b.minPercent - a.minPercent)
+            .map((b) => b.letter),
+          rows: tab.rows,
+        }),
+      });
+    }
+    return {
+      exam: { id: exam.id, nameBn: exam.nameBn, nameEn: exam.nameEn, resultMode: exam.resultMode },
+      classes: summaries,
     };
   }
 

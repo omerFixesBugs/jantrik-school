@@ -32,12 +32,14 @@ import {
   remarksQuerySchema,
   reportCardsQuerySchema,
   saveRemarksSchema,
+  resultsSummaryQuerySchema,
   tabulationQuerySchema,
   unpublishResultsSchema,
   setAssessmentTermSchema,
   type PublishCheck,
   type RemarksView,
   type ReportCards,
+  type ExamResultsSummary,
   type Tabulation,
   markSheetQuerySchema,
   returnMarkSheetSchema,
@@ -146,6 +148,7 @@ class PublishResultsDto extends zodDto(publishResultsSchema) {}
 class UnpublishResultsDto extends zodDto(unpublishResultsSchema) {}
 class SetAssessmentTermDto extends zodDto(setAssessmentTermSchema) {}
 class TabulationQueryDto extends zodDto(tabulationQuerySchema) {}
+class ResultsSummaryQueryDto extends zodDto(resultsSummaryQuerySchema) {}
 class ReportCardsQueryDto extends zodDto(reportCardsQuerySchema) {}
 class RemarksQueryDto extends zodDto(remarksQuerySchema) {}
 class SaveRemarksDto extends zodDto(saveRemarksSchema) {}
@@ -330,6 +333,15 @@ export class MarkSheetAdminController {
 @Roles('OWNER', 'ADMIN', 'TEACHER')
 export class ExamResultsController {
   constructor(private readonly results: ExamResultsService) {}
+
+  /** Pass/fail and the fail list (workload item c): admins, or a class teacher's own section. */
+  @Get(':id/results-summary')
+  resultsSummary(
+    @Id() id: string,
+    @Query() query: ResultsSummaryQueryDto,
+  ): Promise<ExamResultsSummary> {
+    return this.results.resultsSummary(id, query);
+  }
 
   @Get(':id/classes/:examClassId/tabulation')
   tabulation(

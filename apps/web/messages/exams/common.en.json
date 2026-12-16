@@ -116,9 +116,11 @@
     "sections": "Exam sections",
     "tab": {
       "sheets": "Mark sheets",
+      "progress": "Progress",
       "setup": "Setup",
       "students": "Students",
-      "results": "Results"
+      "results": "Results",
+      "summary": "Summary"
     },
     "open": "Open the exam",
     "archive": "Archive",
