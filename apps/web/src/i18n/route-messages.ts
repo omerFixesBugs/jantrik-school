@@ -135,9 +135,11 @@ export const ROUTE_MESSAGES = {
   examDetail: [
     'exams.detail',
     'exams.parts',
+    'exams.progress',
     'exams.results',
     'exams.setupPanel',
     'exams.students',
+    'exams.summary',
   ],
   examSheet: ['exams.marks', 'exams.sheetAdmin'],
   /** Class tests and other small assessments (FA2): their screens and marks entry's words. */

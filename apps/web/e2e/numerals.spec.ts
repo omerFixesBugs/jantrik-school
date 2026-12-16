@@ -88,7 +88,8 @@ test('Bangla digits are drawn by the body face on the number-heavy screens', asy
   // The published half-yearly's tabulation sheet: marks, percentages, GPAs and places.
   await page.goto('/exams');
   await page.getByTestId('exam-card').filter({ hasText: 'অর্ধবার্ষিক' }).click();
-  await page.getByTestId('exam-tabs').getByRole('radio').last().click();
+  // By name: the tabs' order changes as tabs are added (workload item c added two).
+  await page.getByTestId('exam-tabs').getByRole('radio', { name: 'ফলাফল', exact: true }).click();
   await page.getByTestId('tabulation-CLASS_9').click();
   await expect(page.getByTestId('tabulation-row').first()).toBeVisible();
   await expectBodyFaceDigits(page, 'tabulation');
