@@ -418,6 +418,11 @@ export interface PromotionUndoPreview {
     student: { id: string; studentCode: string; nameBn: string | null; nameEn: string | null };
     reasons: UndoBlocker[];
   }[];
+  /**
+   * The leavers coming back would pass the plan's student limit (no undo, 422 STUDENT_LIMIT): the
+   * limit, the ACTIVE students now and how many would return. Null when they fit or no limit.
+   */
+  overLimit: { limit: number; active: number; returning: number } | null;
   canUndo: boolean;
   /** Changes when anything the preview read changes; the undo sends it back. */
   version: string;

@@ -141,36 +141,51 @@ in it depends on the run yet. It is all or nothing: one student who stops it sto
 
 1. `POST /promotions/:id/undo/preview` (OWNER): the run's status, the new year, `yearStarted`,
    counts (enrolments the run made, leavers it marked, rows that found the student already
-   enrolled, rows still pending), every student who stops it with the reasons, `canUndo` and a
-   `version`. A student stops it when:
+   enrolled, rows still pending), every student who stops it with the reasons, `overLimit` (the
+   plan's student limit, the ACTIVE students now and the leavers who would come back, when they
+   do not fit), `canUndo` and a `version`. A student stops it when:
    - **ENROLMENT_CHANGED**: the enrolment the run made is gone or its class, section or group was
      changed since;
    - **ATTENDANCE**, **EXAM_ROSTER**, **FEE_DUES**: the new year already has attendance, an exam
      roster row or dues for them (the same checks as a placement fix);
    - **LATER_RUN**: a run out of the new year starts from that enrolment;
-   - **DOCUMENT_ISSUED**: a leaver was given a TC or testimonial (not revoked) on or after the
-     day the run was applied;
+   - **DOCUMENT_ISSUED**: a leaver was given a TC or testimonial (not revoked) since the run
+     applied their row (by when the document was made, not its date; a testimonial stops it too,
+     a product choice: undo is for a run that went wrong, not for a graduate already served);
    - **STATUS_CHANGED**: a leaver's status or leaving date changed another way, or they were
      deactivated.
 2. `POST /promotions/:id/undo {version, confirm}` (OWNER): `confirm` is the new year's name typed
-   again (trimmed, case and Bangla digits aside). Refused unless the run is APPLIED (`422
-NOT_APPLIED`; `409 RUN_APPLYING` while applying), for a year that has started (`422
-NOT_A_NEW_YEAR`), when anything changed since the preview (`409 PREVIEW_CHANGED`), while anyone
-   stops it (`409 UNDO_BLOCKED` with the list) and for a wrong name (`422 CONFIRM_MISMATCH`).
-3. **One request transaction** (a run is one class; no queue): the run is locked and the two years
-   read FOR SHARE (a year switch waits); the run becomes `UNDOING`, the only state in which its
-   applied rows may change (the restrictive policy, [database.md](database.md) → Promotion); the
+   again (trimmed, case, Bangla digits and Unicode composition aside). Refused unless the run is
+   APPLIED (`422 NOT_APPLIED`; `409 RUN_APPLYING` while applying, `409 RUN_STOPPED` when its apply
+   stopped: resume it first), for a year that has started (`422 NOT_A_NEW_YEAR`), when anything
+   changed since the preview (`409 PREVIEW_CHANGED`), while anyone stops it (`409 UNDO_BLOCKED`
+   with the list), for a wrong name (`422 CONFIRM_MISMATCH`) and when the leavers coming back
+   would pass the plan's student limit (`422 STUDENT_LIMIT`, checked under the same per-institute
+   lock as an admission or a return).
+3. **One request transaction** (a run is one class; no queue; 600 students well under 15 s): the
+   run is locked and the two years read FOR SHARE (a year switch waits), then the leavers'
+   students (`FOR NO KEY UPDATE`: a TC, a return or a deactivation waits and is checked against
+   the undone state) and the enrolments it made (`FOR UPDATE`: a placement fix waits, then finds
+   its enrolment gone), and only then is everything checked; the run becomes `UNDOING`, the only
+   state in which its applied rows may change (the restrictive policy, [database.md](database.md) → Promotion); the
    rows go back to pending (no applied time, outcome or enrolment); the enrolments the run made are
    deleted (their rolls and subject choices with them; one `DELETE` audit row each, reason
-   `promotion_undo`); the leavers are ACTIVE again with no date or reason (one audit row each);
-   the run is a **DRAFT** again (no applied or started fields; `undone_at` and `undone_by_id` set)
-   with one audit row (`step: undo`). Rows that found the student already enrolled change nothing
-   but their own row.
+   `promotion_undo`, with the placement, roll and the choices that went); the leavers are ACTIVE
+   again with no date or reason (one audit row each); the run is a **DRAFT** again (no applied or
+   started fields; `undone_at` and `undone_by_id` set) with one audit row (`step: undo`) that
+   keeps what the apply did, row by row (`[row, outcome, enrolment, applied at]`), since the rows
+   themselves are pending again. Rows that found the student already enrolled change nothing but
+   their own row. Each step checks its count; any mismatch rolls the whole undo back
+   (`PREVIEW_CHANGED`).
 4. The draft is the same run: it can be edited, refreshed, applied again or deleted. `undone_at`
    stays as the last undo (the run page shows it).
 
-The run page shows "Undo this run" to the owner under an applied run: a dialog with the counts,
-the students who stop it and why, and the new year's name to type.
+The run page shows "Undo this run" to the owner under an applied run (also one with pending rows
+from a refresh): a dialog with the counts, the students who stop it and why, the limit when the
+leavers do not fit, and the new year's name to type (closing it forgets the name).
+
+Known limit, for the owner: a leaver marked as leaving again by hand with the same status and
+date is not told apart from the run's own leaving (STATUS_CHANGED compares the two).
 
 ## Numbering the rolls (P5-A, P5-B, S15)
 

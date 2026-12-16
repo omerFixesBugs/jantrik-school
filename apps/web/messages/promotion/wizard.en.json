@@ -193,8 +193,11 @@
         "NOT_APPLIED": "Only an applied run can be undone.",
         "NOT_A_NEW_YEAR": "The new year has started: no undo.",
         "PREVIEW_CHANGED": "Something changed meanwhile. Check the list again, then undo.",
-        "RUN_APPLYING": "This run is being applied. Wait for it to finish."
-      }
+        "RUN_APPLYING": "This run is being applied. Wait for it to finish.",
+        "STUDENT_LIMIT": "The students coming back would pass the plan's student limit.",
+        "RUN_STOPPED": "The apply stopped. Resume it first, then undo."
+      },
+      "overLimit": "The students leaving would come back: {active} active now + {returning} is more than the plan's limit of {limit}."
     }
   }
 }

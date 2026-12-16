@@ -2,9 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   dateFromDb,
-  localDateOf,
   toAsciiDigits,
-  type IsoDate,
   type PromotionRunDetail,
   type PromotionUndoPreview,
   type UndoBlocker,
@@ -15,7 +13,9 @@ import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
 import { DocumentUsage } from '../documents/document-usage.js';
 import { ExamUsage } from '../exams/setup/exam-usage.js';
+import { SubjectChoicesCopier } from '../exams/setup/subject-choices-copier.js';
 import { FeeUsage } from '../fees/fee-usage.js';
+import { StudentAdminService } from '../students/student-admin.service.js';
 import { Db } from '../tenancy/db.service.js';
 import { PromotionService } from './promotion.service.js';
 
@@ -39,6 +39,8 @@ export class PromotionUndoService {
     private readonly exams: ExamUsage,
     private readonly fees: FeeUsage,
     private readonly documents: DocumentUsage,
+    private readonly students: StudentAdminService,
+    private readonly choices: SubjectChoicesCopier,
   ) {}
 
   /** What an undo would do now, and every student who stops it. */
@@ -48,9 +50,10 @@ export class PromotionUndoService {
 
   /**
    * The undo: refused unless the run is APPLIED (422 NOT_APPLIED; 409 RUN_APPLYING while being
-   * applied), the new year has not started (422 NOT_A_NEW_YEAR), nothing changed since the
-   * preview (409 PREVIEW_CHANGED), no student blocks it (409 UNDO_BLOCKED, listed) and the new
-   * year's name was typed again (422 CONFIRM_MISMATCH).
+   * applied, 409 RUN_STOPPED when its apply stopped), the new year has not started (422
+   * NOT_A_NEW_YEAR), nothing changed since the preview (409 PREVIEW_CHANGED), no student blocks
+   * it (409 UNDO_BLOCKED, listed), the new year's name was typed again (422 CONFIRM_MISMATCH) and
+   * the leavers coming back fit under the plan's student limit (422 STUDENT_LIMIT).
    */
   async undo(id: string, input: { version: string; confirm: string }): Promise<PromotionRunDetail> {
     const tx = this.db.tx;
@@ -59,9 +62,30 @@ export class PromotionUndoService {
     await tx.$queryRaw`
       SELECT id FROM academic_years WHERE id = ${run.toYearId}::uuid OR is_current FOR SHARE`;
     if (run.status === 'APPLYING')
-      throw apiError(409, 'RUN_APPLYING', 'This run is being applied; wait for it to finish');
+      throw run.lastError
+        ? apiError(409, 'RUN_STOPPED', 'The apply stopped; resume it before undoing')
+        : apiError(409, 'RUN_APPLYING', 'This run is being applied; wait for it to finish');
     if (run.status !== 'APPLIED')
       throw apiError(422, 'NOT_APPLIED', 'Only an applied run can be undone');
+    // Lock what the undo changes before reading it (review M1, S1): the leavers (a TC, a return
+    // or a deactivation waits, and is then checked against the undone state) and the enrolments
+    // the run made (a placement fix waits, then finds its enrolment gone). The run's rows cannot
+    // change while the run is locked.
+    const applied = await tx.promotionRunStudent.findMany({
+      where: { runId: id, appliedAt: { not: null }, applyOutcome: { in: ['ENROLLED', 'LEFT'] } },
+      select: { studentId: true, applyOutcome: true, toEnrolmentId: true },
+    });
+    const leaverIds = applied.filter((r) => r.applyOutcome === 'LEFT').map((r) => r.studentId);
+    const madeIds = applied.flatMap((r) =>
+      r.applyOutcome === 'ENROLLED' && r.toEnrolmentId ? [r.toEnrolmentId] : [],
+    );
+    if (leaverIds.length > 0)
+      await tx.$queryRaw`
+        SELECT id FROM students WHERE id = ANY(${leaverIds}::uuid[]) ORDER BY id FOR NO KEY UPDATE`;
+    if (madeIds.length > 0)
+      await tx.$queryRaw`
+        SELECT id FROM enrolments WHERE id = ANY(${madeIds}::uuid[]) ORDER BY id FOR UPDATE`;
+
     const { preview, rows } = await this.inspect(id);
     if (preview.yearStarted)
       throw apiError(422, 'NOT_A_NEW_YEAR', 'The new year has started; fix single students');
@@ -75,19 +99,31 @@ export class PromotionUndoService {
       throw apiError(422, 'CONFIRM_MISMATCH', "Type the new year's name to confirm", {
         field: 'confirm',
       });
+    const leavers = rows.filter((r) => r.applyOutcome === 'LEFT');
+    // The leavers come back: room for them under the plan's student limit, as for a return
+    // (review M2; the per-institute lock is held to the end).
+    if (leavers.length > 0) await this.students.assertStudentLimit(leavers.length);
 
     const actorUserId = this.context.requirePrincipal().userId;
     // UNDOING is the one state in which applied rows may change (the restrictive policy); only
     // APPLIED has applied_at (CHECK promotion_runs_applied_at).
     await tx.promotionRun.update({ where: { id }, data: { status: 'UNDOING', appliedAt: null } });
 
-    // Rows first: they point at the enrolments about to go (ON DELETE RESTRICT).
+    // Rows first: they point at the enrolments about to go (ON DELETE RESTRICT). Every applied row
+    // must open (the policy); a run of leavers only would otherwise end half undone (review S4).
     const reset = await tx.promotionRunStudent.updateMany({
       where: { runId: id, appliedAt: { not: null } },
       data: { appliedAt: null, applyOutcome: null, toEnrolmentId: null },
     });
+    if (reset.count !== rows.length)
+      throw apiError(409, 'PREVIEW_CHANGED', 'Something changed; check again before undoing');
 
     const made = rows.filter((r) => r.applyOutcome === 'ENROLLED' && r.toEnrolment);
+    // Their subject choices go with them (ON DELETE CASCADE): recorded in each audit row (S2).
+    const choices = await this.choices.choicesInYear(
+      made.map((r) => r.studentId),
+      run.toYearId,
+    );
     if (made.length > 0) {
       const { count } = await tx.enrolment.deleteMany({
         where: {
@@ -98,44 +134,58 @@ export class PromotionUndoService {
       if (count !== made.length)
         throw apiError(409, 'PREVIEW_CHANGED', 'Something changed; check again before undoing');
     }
-    for (const r of made) {
-      const e = r.toEnrolment!;
-      await this.audit.record({
-        entity: 'enrolment',
-        entityId: e.id,
-        action: 'DELETE',
-        oldValues: {
-          studentId: r.studentId,
-          academicYearId: run.toYearId,
-          classLevelId: e.classLevelId,
-          sectionId: e.sectionId,
-          studyGroupId: e.studyGroupId,
-          roll: e.roll,
-        },
-        newValues: { reason: 'promotion_undo', promotionRunId: id },
-      });
-    }
 
-    const leavers = rows.filter((r) => r.applyOutcome === 'LEFT');
-    for (const r of leavers) {
+    if (leavers.length > 0) {
+      // Locked and checked above (status, date, not deleted): one statement for all (S5).
       const { count } = await tx.student.updateMany({
-        where: { id: r.studentId, status: r.leaveStatus!, deletedAt: null },
+        where: {
+          id: { in: leavers.map((r) => r.studentId) },
+          status: { not: 'ACTIVE' },
+          deletedAt: null,
+        },
         data: { status: 'ACTIVE', leftOn: null, leaveReason: null },
       });
-      if (count !== 1)
+      if (count !== leavers.length)
         throw apiError(409, 'PREVIEW_CHANGED', 'Something changed; check again before undoing');
-      await this.audit.record({
-        entity: 'student',
+    }
+
+    await this.audit.recordMany([
+      ...made.map((r) => {
+        const e = r.toEnrolment!;
+        return {
+          entity: 'enrolment' as const,
+          entityId: e.id,
+          action: 'DELETE' as const,
+          oldValues: {
+            studentId: r.studentId,
+            academicYearId: run.toYearId,
+            classLevelId: e.classLevelId,
+            sectionId: e.sectionId,
+            studyGroupId: e.studyGroupId,
+            roll: e.roll,
+            subjectChoices: choices.get(r.studentId) ?? [],
+          },
+          newValues: { reason: 'promotion_undo', promotionRunId: id },
+        };
+      }),
+      ...leavers.map((r) => ({
+        entity: 'student' as const,
         entityId: r.studentId,
-        action: 'UPDATE',
+        action: 'UPDATE' as const,
         oldValues: {
           status: r.leaveStatus,
           leftOn: r.leftOn ? dateFromDb(r.leftOn) : null,
           leaveReason: r.leaveReason,
         },
-        newValues: { status: 'ACTIVE', reason: 'promotion_undo', promotionRunId: id },
-      });
-    }
+        newValues: {
+          status: 'ACTIVE',
+          leftOn: null,
+          leaveReason: null,
+          reason: 'promotion_undo',
+          promotionRunId: id,
+        },
+      })),
+    ]);
 
     await tx.promotionRun.update({
       where: { id },
@@ -149,11 +199,24 @@ export class PromotionUndoService {
         undoneById: actorUserId,
       },
     });
+    // What the first apply did, row by row, is kept here (S3): the rows themselves are pending
+    // again.
     await this.audit.record({
       entity: 'promotion_run',
       entityId: id,
       action: 'UPDATE',
-      oldValues: { status: 'APPLIED', appliedAt: run.appliedAt?.toISOString() ?? null },
+      oldValues: {
+        status: 'APPLIED',
+        appliedAt: run.appliedAt?.toISOString() ?? null,
+        applyStartedAt: run.applyStartedAt?.toISOString() ?? null,
+        appliedById: run.appliedById,
+        rows: rows.map((r) => [
+          r.id,
+          r.applyOutcome,
+          r.toEnrolment?.id ?? null,
+          r.appliedAt!.toISOString(),
+        ]),
+      },
       newValues: {
         status: 'DRAFT',
         step: 'undo',
@@ -177,10 +240,10 @@ export class PromotionUndoService {
       },
     });
     if (!run) throw new NotFoundException('Promotion run not found');
-    const [current, tenant] = await Promise.all([
-      tx.academicYear.findFirst({ where: { isCurrent: true }, select: { startDate: true } }),
-      tx.tenant.findFirstOrThrow({ select: { timezone: true } }),
-    ]);
+    const current = await tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { startDate: true },
+    });
     const yearStarted =
       run.toYear.isCurrent ||
       (current !== null && run.toYear.startDate.getTime() <= current.startDate.getTime());
@@ -226,9 +289,7 @@ export class PromotionUndoService {
       this.exams.candidatesInYearByStudent(enrolledIds, run.toYear.id),
       this.fees.duesInYearByStudent(enrolledIds, run.toYear.id),
       this.documents.leavingDocumentsSince(
-        new Map<string, IsoDate>(
-          leavers.map((r) => [r.studentId, localDateOf(r.appliedAt!, tenant.timezone)]),
-        ),
+        new Map(leavers.map((r) => [r.studentId, r.appliedAt!])),
       ),
       // A run out of the new year whose row starts from an enrolment this run made: deleting it
       // would break that row (ON DELETE RESTRICT).
@@ -310,6 +371,13 @@ export class PromotionUndoService {
       )
       .digest('hex')
       .slice(0, 32);
+    // The leavers would be ACTIVE again: past the plan's limit, no undo (review M2). Shown here,
+    // checked again under the lock by the undo.
+    const limit = leavers.length > 0 ? await this.students.studentLimitState() : null;
+    const overLimit =
+      limit && limit.active + leavers.length > limit.limit
+        ? { ...limit, returning: leavers.length }
+        : null;
     const preview: PromotionUndoPreview = {
       runId: run.id,
       status: run.status,
@@ -317,12 +385,21 @@ export class PromotionUndoService {
       yearStarted,
       counts,
       blocked,
-      canUndo: run.status === 'APPLIED' && !yearStarted && blocked.length === 0 && rows.length > 0,
+      overLimit,
+      canUndo:
+        run.status === 'APPLIED' &&
+        !yearStarted &&
+        blocked.length === 0 &&
+        !overLimit &&
+        rows.length > 0,
       version,
     };
     return { preview, rows };
   }
 }
 
-/** The confirmation compares names trimmed, case and digits aside ("২০২৭" = "2027"). */
-const sameName = (s: string) => toAsciiDigits(s).trim().toLowerCase();
+/**
+ * The confirmation compares names trimmed, case, digits and Unicode composition aside ("২০২৭" =
+ * "2027"; a decomposed ড় is the composed one).
+ */
+const sameName = (s: string) => toAsciiDigits(s.normalize('NFC')).trim().toLowerCase();

@@ -31,6 +31,8 @@ import { pick } from './kit';
 
 const UNDO_ERRORS = new Set([
   'UNDO_BLOCKED',
+  'STUDENT_LIMIT',
+  'RUN_STOPPED',
   'CONFIRM_MISMATCH',
   'NOT_APPLIED',
   'NOT_A_NEW_YEAR',
@@ -38,8 +40,8 @@ const UNDO_ERRORS = new Set([
   'RUN_APPLYING',
 ]);
 
-/** The confirmation is the same name trimmed, case and digits aside, as the server compares it. */
-const sameName = (s: string) => toAsciiDigits(s).trim().toLowerCase();
+/** The confirmation is the same name trimmed, case, digits and composition aside, as the server compares it. */
+const sameName = (s: string) => toAsciiDigits(s.normalize('NFC')).trim().toLowerCase();
 
 /**
  * Undoing an applied run (workload item e, OWNER): what would go back, every student who stops it
@@ -88,8 +90,7 @@ export function UndoRunDialog({
       for (const key of ['promotion', 'setup', 'me-context'])
         void queryClient.invalidateQueries({ queryKey: [key] });
       toast.success(t('done'));
-      setConfirm('');
-      onOpenChange(false);
+      close();
     },
     onError: (e) => {
       toast.error(message(e));
@@ -102,19 +103,16 @@ export function UndoRunDialog({
       ? t('errors.CONFIRM_MISMATCH')
       : null;
   const typed = sameName(confirm) === sameName(year);
+  /** Closing forgets the typed name: reopening asks for it again (review S8). */
+  const close = () => {
+    setConfirm('');
+    undo.reset();
+    onOpenChange(false);
+  };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        if (!o) {
-          setConfirm('');
-          undo.reset();
-        }
-        onOpenChange(o);
-      }}
-    >
-      <DialogContent data-testid="undo-run-dialog" className="sm:max-w-lg">
+    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
+      <DialogContent data-testid="undo-run-dialog" data-year={year} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t('title', { classLevel: pick(locale, run.classLevel) })}</DialogTitle>
           <DialogDescription>{t('body')}</DialogDescription>
@@ -171,6 +169,17 @@ export function UndoRunDialog({
                 </AlertDescription>
               </Alert>
             )}
+            {p.overLimit && (
+              <Alert variant="destructive" data-testid="undo-over-limit">
+                <AlertDescription>
+                  {t('overLimit', {
+                    limit: f(p.overLimit.limit),
+                    active: f(p.overLimit.active),
+                    returning: f(p.overLimit.returning),
+                  })}
+                </AlertDescription>
+              </Alert>
+            )}
             {p.canUndo && (
               <TextField
                 id="undo-confirm"
@@ -184,7 +193,7 @@ export function UndoRunDialog({
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={close}>
             {t('cancel')}
           </Button>
           <Button

@@ -11,6 +11,7 @@ import {
 import { applyJobId } from '../src/promotion/promotion-apply.service.js';
 import { PromotionProcessor } from '../src/promotion/promotion.processor.js';
 import { bearer, createHarness, http, yearRange, type Harness } from './support/harness.js';
+import { platform, platformAdminCookie } from './support/platform.js';
 import { promotionSchool, promotionsQueue, type PromotionSchool } from './support/promotion.js';
 
 /**
@@ -26,7 +27,12 @@ describe('promotion undo', () => {
     patch: (path: string, body: object) => http(h).patch(path).set(bearer(token)).send(body),
     del: (path: string) => http(h).delete(path).set(bearer(token)),
   });
-  const createRun = async (s: PromotionSchool, n: 6 | 7 | 10, from = s.thisYear, to = s.nextYear) =>
+  const createRun = async (
+    s: PromotionSchool,
+    n: 6 | 7 | 8 | 10,
+    from = s.thisYear,
+    to = s.nextYear,
+  ) =>
     (
       await api(s.tokens.admin)
         .post('/promotions', { fromYearId: from, toYearId: to, classLevelId: s.classes[n] })
@@ -45,7 +51,7 @@ describe('promotion undo', () => {
     await (await promotionsQueue(h).getJob(applyJobId(id)))?.remove();
     expect((await run(s, id)).status).toBe('APPLIED');
   };
-  const applied = async (s: PromotionSchool, n: 6 | 7 | 10) => {
+  const applied = async (s: PromotionSchool, n: 6 | 7 | 8 | 10) => {
     const r = await createRun(s, n);
     await applyRun(s, r.id);
     return r;
@@ -375,6 +381,164 @@ describe('promotion undo', () => {
     expect(res.body.code).toBe('NOT_A_NEW_YEAR');
     expect(await nextYearEnrolments(s)).toHaveLength(4);
   });
+
+  it('the leavers coming back must fit under the student limit; the audit keeps what went', async () => {
+    const s = await promotionSchool(h);
+    const six = await applied(s, 6);
+    const ten = await applied(s, 10);
+    // A choice of the new year for a promoted student: it goes with the enrolment (CASCADE) and is
+    // kept in that enrolment's audit row.
+    const [passed] = s.students.six;
+    const subjectId = await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const subject = await tx.subject.create({
+        data: {
+          tenantId: s.tenantId,
+          classLevelId: s.classes[7],
+          code: `AGR-${randomUUID().slice(0, 6)}`,
+          nameBn: 'কৃষিশিক্ষা',
+          nameEn: 'Agriculture',
+          isOptional: true,
+        },
+      });
+      await tx.studentSubjectChoice.create({
+        data: {
+          tenantId: s.tenantId,
+          academicYearId: s.nextYear,
+          studentId: passed!.id,
+          subjectId: subject.id,
+          kind: 'OPTIONAL',
+        },
+      });
+      return subject.id;
+    });
+    const p6 = await previewOk(s, six.id);
+    expect(p6.overLimit).toBeNull();
+    await undo(s, six.id, { version: p6.version, confirm: newYearName(s) }).expect(200);
+    const audit6 = await withTenant(h.prisma, s.tenantId, async (tx) => ({
+      choices: await tx.studentSubjectChoice.count({ where: { studentId: passed!.id } }),
+      deleted: await tx.auditLog.findMany({
+        where: {
+          entity: 'enrolment',
+          action: 'DELETE',
+          newValues: { path: ['promotionRunId'], equals: six.id },
+        },
+        select: { oldValues: true },
+      }),
+      run: await tx.auditLog.findFirstOrThrow({
+        where: {
+          entity: 'promotion_run',
+          entityId: six.id,
+          newValues: { path: ['step'], equals: 'undo' },
+        },
+        select: { oldValues: true },
+      }),
+    }));
+    expect(audit6.choices).toBe(0);
+    expect(audit6.deleted).toHaveLength(4);
+    const passedRow = audit6.deleted.find(
+      (d) => (d.oldValues as { studentId: string }).studentId === passed!.id,
+    )!;
+    expect(passedRow.oldValues).toMatchObject({
+      academicYearId: s.nextYear,
+      classLevelId: s.classes[7],
+      subjectChoices: [{ subjectId, kind: 'OPTIONAL' }],
+    });
+    // What the apply did, row by row, stays in the run's audit (the rows are pending again).
+    const history = audit6.run.oldValues as { status: string; rows: unknown[][] };
+    expect(history.status).toBe('APPLIED');
+    expect(history.rows).toHaveLength(4);
+    expect(history.rows.every((r) => r[1] === 'ENROLLED' && typeof r[2] === 'string')).toBe(true);
+
+    // The graduates would be ACTIVE again: with no room under the plan's limit, no undo.
+    const active = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.student.count({ where: { status: 'ACTIVE', deletedAt: null } }),
+    );
+    const limits = async (studentLimit: number | null) =>
+      platform(h, await platformAdminCookie(h))
+        .put(`/platform/institutes/${s.tenantId}/limits`)
+        .send({ studentLimit, smsDailyCap: null })
+        .expect(200);
+    await limits(active + 1);
+    const full = await previewOk(s, ten.id);
+    expect(full).toMatchObject({
+      canUndo: false,
+      blocked: [],
+      overLimit: { limit: active + 1, active, returning: 2 },
+    });
+    const refused = await undo(s, ten.id, {
+      version: full.version,
+      confirm: newYearName(s),
+    }).expect(422);
+    expect(refused.body.code).toBe('STUDENT_LIMIT');
+    expect((await run(s, ten.id)).status).toBe('APPLIED');
+    await limits(active + 2);
+    const room = await previewOk(s, ten.id);
+    expect(room).toMatchObject({ canUndo: true, overLimit: null });
+    await undo(s, ten.id, { version: room.version, confirm: newYearName(s) }).expect(200);
+  });
+
+  it('a run whose apply stopped, or is still going, is not undone', async () => {
+    const s = await promotionSchool(h);
+    const seven = await createRun(s, 7);
+    const { version } = (await api(s.tokens.admin).get(`/promotions/${seven.id}/apply-check`))
+      .body as PromotionApplyCheck;
+    await api(s.tokens.admin).post(`/promotions/${seven.id}/apply`, { version }).expect(200);
+    const going = await previewOk(s, seven.id);
+    expect(going).toMatchObject({ status: 'APPLYING', canUndo: false });
+    const wait = await undo(s, seven.id, {
+      version: going.version,
+      confirm: newYearName(s),
+    }).expect(409);
+    expect(wait.body.code).toBe('RUN_APPLYING');
+    // The worker gave up on it: it must be resumed (or finished) first.
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.promotionRun.update({ where: { id: seven.id }, data: { lastError: 'ERROR' } }),
+    );
+    const stopped = await undo(s, seven.id, {
+      version: going.version,
+      confirm: newYearName(s),
+    }).expect(409);
+    expect(stopped.body.code).toBe('RUN_STOPPED');
+    await (await promotionsQueue(h).getJob(applyJobId(seven.id)))?.remove();
+  });
+
+  it('600 students undo in one transaction (< 15 s)', async () => {
+    const s = await promotionSchool(h, { modules: [] });
+    await withTenant(
+      h.prisma,
+      s.tenantId,
+      async (tx) => {
+        const ids = Array.from({ length: 600 }, () => randomUUID());
+        await tx.student.createMany({
+          data: ids.map((id, i) => ({
+            id,
+            tenantId: s.tenantId,
+            studentCode: `BIG-${i}-${id.slice(0, 6)}`,
+            nameBn: `ছাত্র ${i}`,
+          })),
+        });
+        await tx.enrolment.createMany({
+          data: ids.map((studentId, i) => ({
+            tenantId: s.tenantId,
+            studentId,
+            academicYearId: s.thisYear,
+            classLevelId: s.classes[8],
+            sectionId: s.sections.thisYear[8].ka,
+            roll: i + 1,
+          })),
+        });
+      },
+      { timeout: 60_000 },
+    );
+    const eight = await applied(s, 8);
+    expect(await nextYearEnrolments(s)).toHaveLength(600);
+    const started = Date.now();
+    const p = await previewOk(s, eight.id);
+    expect(p).toMatchObject({ canUndo: true, counts: { enrolments: 600 } });
+    await undo(s, eight.id, { version: p.version, confirm: newYearName(s) }).expect(200);
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(await nextYearEnrolments(s)).toEqual([]);
+  }, 90_000);
 
   it("another institute's run is not found; a draft is not applied", async () => {
     const s = await promotionSchool(h);

@@ -103,8 +103,8 @@ test('new year: create it, copy terms, promote class 6, apply, number the rolls,
   await expectClean(page, 'undo dialog at 390 px');
   await page.setViewportSize({ width: 1366, height: 900 });
   // The new year's name, typed in Bangla digits.
-  const name = (await undo.locator('label[for="undo-confirm"]').innerText()).split(': ').pop()!;
-  await undo.locator('#undo-confirm').fill(toBanglaDigits(name.trim()));
+  const name = (await undo.getAttribute('data-year'))!;
+  await undo.locator('#undo-confirm').fill(toBanglaDigits(name));
   await undo.getByTestId('undo-run-confirm').click();
   await expect(undo).toHaveCount(0);
   await expect(page.getByTestId('run-undone')).toBeVisible();

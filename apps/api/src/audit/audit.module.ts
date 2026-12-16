@@ -68,6 +68,37 @@ export class AuditService {
     }
   }
 
+  /** Many entries in one insert (the same actor and tenant), e.g. one per student of a run. */
+  async recordMany(entries: AuditEntry[]): Promise<void> {
+    if (entries.length === 0) return;
+    const principal = this.context.principal;
+    let tenantId: string;
+    try {
+      tenantId = this.context.requireTenantId();
+    } catch {
+      throw new InternalServerErrorException('Audit entries need a selected tenant');
+    }
+    await this.db.tx.auditLog.createMany({
+      data: entries.map((entry) => ({
+        tenantId,
+        actorUserId: principal?.userId ?? null,
+        entity: entry.entity,
+        entityId: entry.entityId,
+        action: entry.action,
+        oldValues: entry.oldValues,
+        newValues: entry.newValues,
+      })),
+    });
+    for (const entry of entries)
+      for (const observe of this.observers) {
+        try {
+          observe(entry, tenantId);
+        } catch (error) {
+          this.logger.error(`Audit observer failed: ${(error as Error).message}`);
+        }
+      }
+  }
+
   /** Register an observer (once, at module init). */
   observe(fn: AuditObserver): void {
     this.observers.push(fn);

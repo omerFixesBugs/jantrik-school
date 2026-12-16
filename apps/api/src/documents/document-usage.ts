@@ -1,5 +1,4 @@
 import { Injectable, Module } from '@nestjs/common';
-import { dateToDb, type IsoDate } from '@jantrik/shared';
 import { Db } from '../tenancy/db.service.js';
 
 /** Documents issued to students, for other modules (CLAUDE.md rule 4). */
@@ -8,10 +7,12 @@ export class DocumentUsage {
   constructor(private readonly db: Db) {}
 
   /**
-   * Students given a leaving document (a TC or a testimonial, not revoked) on or after their
-   * date: undoing a promotion run must not make such a leaver ACTIVE again.
+   * Students given a leaving document (a TC or a testimonial, not revoked) after their moment:
+   * undoing a promotion run must not make such a leaver ACTIVE again. By when the document was
+   * made (`created_at`), not its calendar date: one issued earlier on the apply's day is not one
+   * issued since.
    */
-  async leavingDocumentsSince(since: Map<string, IsoDate>): Promise<Set<string>> {
+  async leavingDocumentsSince(since: Map<string, Date>): Promise<Set<string>> {
     if (since.size === 0) return new Set();
     const rows = await this.db.tx.issuedDocument.findMany({
       where: {
@@ -19,11 +20,11 @@ export class DocumentUsage {
         kind: { in: ['TC', 'TESTIMONIAL'] },
         revokedAt: null,
       },
-      select: { studentId: true, issuedOn: true },
+      select: { studentId: true, createdAt: true },
     });
     return new Set(
       rows
-        .filter((r) => r.issuedOn.getTime() >= dateToDb(since.get(r.studentId)!).getTime())
+        .filter((r) => r.createdAt.getTime() >= since.get(r.studentId)!.getTime())
         .map((r) => r.studentId),
     );
   }

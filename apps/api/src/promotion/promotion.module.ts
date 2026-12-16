@@ -37,6 +37,7 @@ import { DocumentUsageModule } from '../documents/document-usage.js';
 import { ExamUsageModule } from '../exams/setup/exam-usage.js';
 import { ExamsModule } from '../exams/exams.module.js';
 import { FeeUsageModule } from '../fees/fee-usage.js';
+import { StudentsModule } from '../students/students.module.js';
 import { PROMOTIONS_QUEUE, PromotionApplyService } from './promotion-apply.service.js';
 import { PromotionProcessor } from './promotion.processor.js';
 import { PromotionUndoService } from './promotion-undo.service.js';
@@ -167,6 +168,7 @@ export class PromotionController {
     ExamUsageModule,
     FeeUsageModule,
     DocumentUsageModule,
+    StudentsModule,
   ],
   controllers: [PromotionController],
   providers: [

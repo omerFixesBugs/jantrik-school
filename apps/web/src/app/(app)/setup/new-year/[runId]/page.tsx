@@ -226,6 +226,17 @@ function Run() {
   };
   const changed = Object.keys(edits).length;
   const applied = rows.filter((r) => r.appliedAt).length;
+  // An applied run may be undone by the owner, also when a refresh added pending rows (review S7).
+  const undoBlock = isOwner && data.status === 'APPLIED' && (
+    <div className="flex flex-col items-start gap-1.5">
+      <Button variant="outline" size="sm" onClick={() => setUndoing(true)} data-testid="undo-run">
+        <Undo2Icon aria-hidden />
+        {t('undo.button')}
+      </Button>
+      <p className="text-muted-foreground text-sm">{t('undo.hint')}</p>
+      <UndoRunDialog run={data} open={undoing} onOpenChange={setUndoing} />
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-(--section-gap)" data-testid="promotion-run">
@@ -548,21 +559,7 @@ function Run() {
             <p className="text-sm" data-testid="run-applied">
               <Pill tone="success">{t('appliedAll')}</Pill>
             </p>
-            {isOwner && data.status === 'APPLIED' && (
-              <div className="flex flex-col items-start gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setUndoing(true)}
-                  data-testid="undo-run"
-                >
-                  <Undo2Icon aria-hidden />
-                  {t('undo.button')}
-                </Button>
-                <p className="text-muted-foreground text-sm">{t('undo.hint')}</p>
-                <UndoRunDialog run={data} open={undoing} onOpenChange={setUndoing} />
-              </div>
-            )}
+            {undoBlock}
           </div>
         ) : !check.data ? (
           <Skeleton className="h-20" />
@@ -607,6 +604,7 @@ function Run() {
               </p>
             )}
             {changed > 0 && <p className="text-sm">{t('saveFirst')}</p>}
+            {undoBlock}
             <div>
               {/* Not while the check reloads: a save changes the check's version (its rows'
                   updatedAt) but often not the pending count in its key, so until the reload
