@@ -82,9 +82,12 @@ function RegisterReport() {
     rawMonth && MONTH_RE.test(rawMonth) ? rawMonth : (mine.data?.today.slice(0, 7) ?? null);
   const thisMonth = mine.data?.today.slice(0, 7);
   // A blank sheet to mark by hand: the same register with every cell empty; it may be next
-  // month's, printed ahead.
+  // month's, printed ahead, but never past the academic year (its roster is this year's).
   const blank = params.get('blank') === '1';
-  const lastMonth = thisMonth && (blank ? addMonths(thisMonth, 1) : thisMonth);
+  const yearEnd = context?.academicYear?.endDate.slice(0, 7);
+  const nextMonth = thisMonth && addMonths(thisMonth, 1);
+  const lastMonth =
+    thisMonth && (blank && nextMonth && yearEnd && nextMonth <= yearEnd ? nextMonth : thisMonth);
 
   const setParams = (next: { section?: string; month?: string; blank?: boolean }) => {
     const q = new URLSearchParams(params);
@@ -222,7 +225,10 @@ function RegisterReport() {
           <Button
             variant={blank ? 'secondary' : 'outline'}
             aria-pressed={blank}
-            onClick={() => setParams({ blank: !blank })}
+            onClick={() => {
+              setCsvError(false);
+              setParams({ blank: !blank });
+            }}
             data-testid="register-blank"
           >
             <ClipboardListIcon aria-hidden />

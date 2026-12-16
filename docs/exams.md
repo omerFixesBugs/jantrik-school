@@ -268,11 +268,12 @@ The documents module reads exams only through it:
 - **Seat plan** (`/exams/[id]/seats`): rooms (`exam_rooms`, rows × columns, at most 500 seats) are
   institute-wide; seating alternates classes column by column over the chosen rooms (409
   `CAPACITY_SHORT` with the shortfall); printed per room.
-- **Blank marks sheet** (`/exams/[id]/sheet/blank?examSubjectId=&sectionId=`, linked from the
+- **Blank marks sheet** (`/exams/[id]/sheet/blank?subject=&section=`, linked from the
   sheet screen): the section's roster from the sheet endpoint (roll, name, ID), one empty column
-  per part with its full marks, an empty total, the absent key and signature lines (examiner,
-  checked by, date), for writing marks by hand before typing them in. Anyone who can open the
-  sheet can print it; it reads nothing new and writes nothing.
+  per part with its full marks, an empty total (when there is more than one part), the absent
+  key and signature lines (examiner, checked by, date), on A4 portrait, for writing marks by hand
+  before typing them in. Anyone who can open the sheet can print it; it reads nothing new and
+  writes nothing. A subject with no parts yet shows the same notice as marks entry.
 
 ## Board registration (build program item 7)
 

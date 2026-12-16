@@ -8,6 +8,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { sheetHref } from '@/components/exams/exam-links';
 import { LoadError, useName } from '@/components/exams/kit';
 import { PageGate } from '@/components/page-gate';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
@@ -36,6 +37,9 @@ export default function BlankMarkSheetPage() {
   );
   const v = sheet.data;
   const f = (n: number) => formatCount(n, locale);
+  const parts = v?.examSubject.components ?? [];
+  // One part: its column is the total already.
+  const withTotal = parts.length > 1;
 
   return (
     <PageGate page="exams">
@@ -48,23 +52,34 @@ export default function BlankMarkSheetPage() {
             <ChevronLeftIcon aria-hidden className="size-4 rtl:rotate-180" />
             {t('blank.back')}
           </Link>
-          <Button onClick={() => window.print()} disabled={!v} data-testid="blank-sheet-print">
+          <Button
+            onClick={() => window.print()}
+            disabled={!v || parts.length === 0}
+            data-testid="blank-sheet-print"
+          >
             <PrinterIcon aria-hidden />
             {t('blank.print')}
           </Button>
         </div>
-        {sheet.isPending ? (
+        {!examSubjectId || !sectionId ? (
+          <p className="text-muted-foreground text-sm">{t('blank.missing')}</p>
+        ) : sheet.isPending ? (
           <Skeleton className="rounded-card h-72" />
         ) : sheet.isError || !v ? (
           <LoadError error={sheet.error} onRetry={() => void sheet.refetch()} />
+        ) : parts.length === 0 ? (
+          <Alert data-testid="blank-sheet-no-parts">
+            <AlertDescription>{t('noParts')}</AlertDescription>
+          </Alert>
         ) : (
-          <div className="print-area flex flex-col gap-4" data-testid="blank-sheet">
+          // Portrait A4 with only the sheet on paper (the exams' print isolation, globals.css).
+          <div className="exam-print print-area flex flex-col gap-4" data-testid="blank-sheet">
             <p className="text-muted-foreground text-sm print:hidden">{t('blank.hint')}</p>
             <header className="flex flex-col gap-1">
               <p className="text-lg font-semibold">{context?.tenant.name}</p>
-              <h1 className="text-xl font-semibold">
+              <h2 className="text-xl font-semibold">
                 {t('blank.title', { exam: name(v.exam), subject: name(v.examSubject.subject) })}
-              </h1>
+              </h2>
               <p className="text-sm">
                 {name(v.section.classLevel)}, {v.section.name}
                 {' · '}
@@ -72,7 +87,7 @@ export default function BlankMarkSheetPage() {
                 {v.examSubject.examDate &&
                   ` · ${t('blank.examDate', { date: formatDate(v.examSubject.examDate, locale) })}`}
               </p>
-              <p className="text-muted-foreground text-sm">
+              <p className="text-muted-foreground text-sm print:text-black">
                 {t('blank.absentKey', { ab: t('absentShort') })}
               </p>
             </header>
@@ -91,27 +106,29 @@ export default function BlankMarkSheetPage() {
                       <th scope="col" className="border-b border-l px-2 py-2 text-left font-medium">
                         {t('blank.name')}
                       </th>
-                      {v.examSubject.components.map((c) => (
+                      {parts.map((c) => (
                         <th
                           key={c.key}
                           scope="col"
                           className="w-24 border-b border-l px-2 py-2 text-center font-medium"
                         >
                           {name(c)}
-                          <span className="text-muted-foreground block text-xs font-normal">
+                          <span className="text-muted-foreground block text-xs font-normal print:text-black">
                             {t('blank.outOf', { full: f(c.fullMarks) })}
                           </span>
                         </th>
                       ))}
-                      <th
-                        scope="col"
-                        className="w-24 border-b border-l px-2 py-2 text-center font-medium"
-                      >
-                        {t('blank.total')}
-                        <span className="text-muted-foreground block text-xs font-normal">
-                          {t('blank.outOf', { full: f(v.examSubject.fullMarks) })}
-                        </span>
-                      </th>
+                      {withTotal && (
+                        <th
+                          scope="col"
+                          className="w-24 border-b border-l px-2 py-2 text-center font-medium"
+                        >
+                          {t('blank.total')}
+                          <span className="text-muted-foreground block text-xs font-normal print:text-black">
+                            {t('blank.outOf', { full: f(v.examSubject.fullMarks) })}
+                          </span>
+                        </th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -120,23 +137,26 @@ export default function BlankMarkSheetPage() {
                         <td className="border-b px-2 py-1 tabular-nums">
                           {s.roll != null ? formatIdentifier(s.roll) : ''}
                         </td>
-                        <td className="border-b border-l px-2 py-1">
+                        <th
+                          scope="row"
+                          className="border-b border-l px-2 py-1 text-left font-normal"
+                        >
                           <span className="block leading-snug">{name(s)}</span>
-                          <span className="text-muted-foreground block text-xs tabular-nums">
+                          <span className="text-muted-foreground block text-xs tabular-nums print:text-black">
                             {formatIdentifier(s.studentCode)}
                           </span>
-                        </td>
-                        {v.examSubject.components.map((c) => (
+                        </th>
+                        {parts.map((c) => (
                           <td key={c.key} className="h-11 border-b border-l" />
                         ))}
-                        <td className="h-11 border-b border-l" />
+                        {withTotal && <td className="h-11 border-b border-l" />}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
-            <footer className="mt-6 grid grid-cols-1 gap-8 text-sm sm:grid-cols-3 print:grid-cols-3">
+            <footer className="mt-6 grid grid-cols-1 gap-8 text-sm break-inside-avoid sm:grid-cols-3 print:grid-cols-3">
               {(['examiner', 'checkedBy', 'date'] as const).map((k) => (
                 <p key={k} className="border-t border-current pt-1">
                   {t(`blank.${k}`)}

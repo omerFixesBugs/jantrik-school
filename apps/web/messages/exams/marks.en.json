@@ -81,7 +81,8 @@
       "noStudents": "No student sits this subject in this {section}.",
       "examiner": "Examiner's signature",
       "checkedBy": "Checked by",
-      "date": "Date"
+      "date": "Date",
+      "missing": "Open this page from a marks sheet."
     }
   },
   "sheetAdmin": {

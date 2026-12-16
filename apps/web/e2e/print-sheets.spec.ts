@@ -39,21 +39,25 @@ test('a blank register and a blank marks sheet, ready to print', async ({ page }
   await expect(table.locator('tbody tr').first()).toBeVisible();
   const rows = await table.locator('tbody tr').count();
   const month = await page.getByTestId('register-month').innerText();
+  // Filled, the class's % is shown (a number or a dash); blank, it is empty.
+  await expect(table.locator('tfoot td').last()).not.toHaveText('');
   await page.getByTestId('register-blank').click();
   await expect(page).toHaveURL(/blank=1/);
   await expect(page.getByTestId('register-blank')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('register-note')).toContainText('ফাঁকা শিট');
   await expect(table.locator('tbody tr')).toHaveCount(rows);
   await expect(table.locator('tbody td span')).toHaveCount(0);
-  await expect(table.locator('tfoot td').first()).toHaveText('');
+  await expect(table.locator('tfoot td').last()).toHaveText('');
   await expect(page.getByTestId('register-csv')).toBeDisabled();
   await bothWidths(page, 'blank register');
   await page.getByRole('button', { name: 'পরের মাস' }).click();
   await expect(page.getByTestId('register-month')).not.toHaveText(month);
   await expect(table.locator('tbody tr').first()).toBeVisible();
-  // Back to the filled register: the month comes back to this one.
+  // Back to the filled register: the month comes back to this one, the CSV is on again.
   await page.getByTestId('register-blank').click();
+  await expect(page).not.toHaveURL(/blank=1/);
   await expect(page.getByTestId('register-month')).toHaveText(month);
+  await expect(page.getByTestId('register-csv')).toBeEnabled();
 
   // A blank marks sheet from marks entry: every student who sits it, a column per part.
   await page.goto(
@@ -66,4 +70,9 @@ test('a blank register and a blank marks sheet, ready to print', async ({ page }
   await expect(sheet).toContainText('পরীক্ষকের স্বাক্ষর');
   await expect(page.getByTestId('blank-sheet-print')).toBeEnabled();
   await bothWidths(page, 'blank marks sheet');
+  // On paper only the sheet is left.
+  await page.emulateMedia({ media: 'print' });
+  await expect(sheet).toBeVisible();
+  await expect(page.getByTestId('blank-sheet-print')).toBeHidden();
+  await page.emulateMedia({ media: 'screen' });
 });
