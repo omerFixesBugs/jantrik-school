@@ -612,7 +612,10 @@
     "closeNON_WORKING_DAY": "No attendance today.",
     "closeWRONG_PERIOD_FOR_MODE": "Attendance is taken from the device only when it is taken once a day.",
     "closeNO_STUDENTS": "Nobody is enrolled here.",
-    "busy": "The system is busy right now. Try again in a moment."
+    "busy": "The system is busy right now. Try again in a moment.",
+    "blankSheet": "Blank sheet",
+    "blankTitle": "blank sheet",
+    "blankHint": "A blank sheet of the register: print it, mark attendance by hand, then take it in the app."
   },
   "attendanceSettings": {
     "title": "Attendance settings",
