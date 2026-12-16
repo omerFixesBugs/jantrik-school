@@ -833,10 +833,15 @@ target_class_level_id) → sections (tenant_id, id, academic_year_id, class_leve
   unique index on `sections`): a target can never be a section of another year or class.
   CHECKs for LEAVE (status not ACTIVE, a date, no target) and PROMOTE/REPEAT (a class, no leaving
   fields), outcome only with `applied_at`, an enrolment only with an enrolling outcome.
-- **Applied rows never change:** two restrictive policies, `promotion_rows_update_pending` (FOR
-  UPDATE USING `applied_at IS NULL` WITH CHECK `true`, so applying a pending row can still set
-  `applied_at`) and `promotion_rows_delete_pending`. The student, run and snapshot columns have
-  no UPDATE grant at all (the merit exam's figures may be taken again while pending).
+- **Applied rows never change, except while their run is undone:** two restrictive policies,
+  `promotion_rows_update_pending` (FOR UPDATE USING `applied_at IS NULL` or the row's own run is
+  `UNDOING`, WITH CHECK `true`, so applying a pending row can still set `applied_at`) and
+  `promotion_rows_delete_pending` (an applied row is never deleted, not even while undoing). The
+  student, run and snapshot columns have no UPDATE grant at all (the merit exam's figures may be
+  taken again while pending). `UNDOING` lives only inside the undo's transaction (migration
+  `20261215100100_promotion_undo`, workload item e).
+- **`promotion_runs.undone_at`, `undone_by_id`** (column UPDATE grant): the last undo; both or
+  neither (CHECK `promotion_runs_undone`); `undone_by_id → users` restricts, like `applied_by_id`.
 - The policies call the context function wrapped, `(SELECT app_current_tenant_id())`, so it runs
   once per statement.
 - A row's from- and to-enrolment are its own student's, the new one in its run's to-year:
