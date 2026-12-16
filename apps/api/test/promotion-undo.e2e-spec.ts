@@ -502,6 +502,110 @@ describe('promotion undo', () => {
     await (await promotionsQueue(h).getJob(applyJobId(seven.id)))?.remove();
   });
 
+  it('a testimonial from before the apply does not stop it; any live TC does', async () => {
+    const s = await promotionSchool(h, { modules: ['EXAMS', 'FEES'] });
+    const [first, second] = s.students.ten;
+    const owner = api(s.tokens.owner);
+    const testimonial = (await owner.post('/documents/templates', { presetKey: 'testimonial-bn' }))
+      .body as DocumentTemplateDetail;
+    // Given while still ACTIVE, before the run made them a graduate.
+    await owner
+      .post('/documents/testimonials', {
+        studentId: first!.id,
+        templateId: testimonial.id,
+        board: {
+          exam: 'মাধ্যমিক স্কুল সার্টিফিকেট (এসএসসি)',
+          board: 'ঢাকা',
+          roll: '100002',
+          registrationNo: '20100002',
+          session: '২০২৪-২০২৫',
+          year: s.year,
+          gpa: '৪.৫০',
+        },
+        conduct: 'ভালো',
+      })
+      .expect(201);
+    const ten = await applied(s, 10);
+    expect((await previewOk(s, ten.id)).blocked).toEqual([]);
+    // A TC to the other graduate since.
+    const tc = (await owner.post('/documents/templates', { presetKey: 'tc-bn' }).expect(201))
+      .body as DocumentTemplateDetail;
+    await owner
+      .post('/documents/tc', {
+        studentId: second!.id,
+        templateId: tc.id,
+        conduct: 'সন্তোষজনক',
+        lastClass: 'দশম শ্রেণি',
+        expectedBalancePaisa: 0,
+      })
+      .expect(201);
+    const p = await previewOk(s, ten.id);
+    expect(p.canUndo).toBe(false);
+    expect(Object.fromEntries(p.blocked.map((b) => [b.student.id, b.reasons]))).toEqual({
+      [second!.id]: ['DOCUMENT_ISSUED'],
+    });
+  });
+
+  it('an applied run with pending rows from a refresh: the applied part goes back, the rest stays', async () => {
+    const s = await promotionSchool(h);
+    const [moved, kept] = s.students.seven;
+    // One of class 7 already has a place in the new year: the apply leaves it alone.
+    const own = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.enrolment.create({
+        data: {
+          tenantId: s.tenantId,
+          studentId: kept!.id,
+          academicYearId: s.nextYear,
+          classLevelId: s.classes[8],
+          sectionId: s.sections.nextYear[8].kha,
+          roll: 40,
+        },
+      }),
+    );
+    const seven = await applied(s, 7);
+    expect((await run(s, seven.id)).rows.map((r) => r.applyOutcome).sort()).toEqual([
+      'ALREADY_ENROLLED',
+      'ENROLLED',
+    ]);
+    // A late admission to class 7 of this year, picked up by a refresh: pending.
+    await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const st = await tx.student.create({
+        data: {
+          tenantId: s.tenantId,
+          studentCode: `LATE-${randomUUID().slice(0, 8)}`,
+          nameBn: 'দেরি',
+        },
+      });
+      await tx.enrolment.create({
+        data: {
+          tenantId: s.tenantId,
+          studentId: st.id,
+          academicYearId: s.thisYear,
+          classLevelId: s.classes[7],
+          sectionId: s.sections.thisYear[7].ka,
+          roll: 3,
+        },
+      });
+    });
+    await api(s.tokens.admin).post(`/promotions/${seven.id}/refresh`).expect(200);
+    const p = await previewOk(s, seven.id);
+    expect(p).toMatchObject({
+      status: 'APPLIED',
+      canUndo: true,
+      counts: { enrolments: 1, leavers: 0, untouched: 1, pending: 1 },
+    });
+    const done = (
+      await undo(s, seven.id, { version: p.version, confirm: newYearName(s) }).expect(200)
+    ).body as PromotionRunDetail;
+    expect(done.status).toBe('DRAFT');
+    expect(done.rows).toHaveLength(3);
+    expect(done.rows.every((r) => r.appliedAt === null && !r.toEnrolmentId)).toBe(true);
+    // The enrolment the run made is gone; the one it found is kept.
+    const left = await nextYearEnrolments(s);
+    expect(left).toEqual([{ id: own.id, studentId: kept!.id }]);
+    expect(left.some((e) => e.studentId === moved!.id)).toBe(false);
+  });
+
   it('600 students undo in one transaction (< 15 s)', async () => {
     const s = await promotionSchool(h, { modules: [] });
     await withTenant(

@@ -7,10 +7,11 @@ export class DocumentUsage {
   constructor(private readonly db: Db) {}
 
   /**
-   * Students given a leaving document (a TC or a testimonial, not revoked) after their moment:
-   * undoing a promotion run must not make such a leaver ACTIVE again. By when the document was
-   * made (`created_at`), not its calendar date: one issued earlier on the apply's day is not one
-   * issued since.
+   * Leavers who hold a leaving document (not revoked): undoing a promotion run must not make such
+   * a student ACTIVE again. Any live TC counts: the student was ACTIVE when the run made them
+   * leave, and an ACTIVE student holds no live TC (issuing one makes them leave, a return revokes
+   * it), so every live TC was issued since, whatever the clocks say (round 2). A testimonial may be
+   * given to an ACTIVE student, so only one made since their row was applied counts.
    */
   async leavingDocumentsSince(since: Map<string, Date>): Promise<Set<string>> {
     if (since.size === 0) return new Set();
@@ -20,11 +21,13 @@ export class DocumentUsage {
         kind: { in: ['TC', 'TESTIMONIAL'] },
         revokedAt: null,
       },
-      select: { studentId: true, createdAt: true },
+      select: { studentId: true, kind: true, createdAt: true },
     });
     return new Set(
       rows
-        .filter((r) => r.createdAt.getTime() >= since.get(r.studentId)!.getTime())
+        .filter(
+          (r) => r.kind === 'TC' || r.createdAt.getTime() >= since.get(r.studentId)!.getTime(),
+        )
         .map((r) => r.studentId),
     );
   }

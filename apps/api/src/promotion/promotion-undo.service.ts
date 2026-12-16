@@ -53,7 +53,8 @@ export class PromotionUndoService {
    * applied, 409 RUN_STOPPED when its apply stopped), the new year has not started (422
    * NOT_A_NEW_YEAR), nothing changed since the preview (409 PREVIEW_CHANGED), no student blocks
    * it (409 UNDO_BLOCKED, listed), the new year's name was typed again (422 CONFIRM_MISMATCH) and
-   * the leavers coming back fit under the plan's student limit (422 STUDENT_LIMIT).
+   * the leavers coming back fit under the plan's student limit (422 STUDENT_LIMIT, checked first
+   * among these, under the lock).
    */
   async undo(id: string, input: { version: string; confirm: string }): Promise<PromotionRunDetail> {
     const tx = this.db.tx;
@@ -79,9 +80,14 @@ export class PromotionUndoService {
     const madeIds = applied.flatMap((r) =>
       r.applyOutcome === 'ENROLLED' && r.toEnrolmentId ? [r.toEnrolmentId] : [],
     );
-    if (leaverIds.length > 0)
+    // The leavers come back: room for them under the plan's student limit, as for a return
+    // (review M2). The limit's per-institute lock first, then the students, the order a return
+    // takes them in (round 2: the other order could deadlock with a return).
+    if (leaverIds.length > 0) {
+      await this.students.assertStudentLimit(leaverIds.length);
       await tx.$queryRaw`
         SELECT id FROM students WHERE id = ANY(${leaverIds}::uuid[]) ORDER BY id FOR NO KEY UPDATE`;
+    }
     if (madeIds.length > 0)
       await tx.$queryRaw`
         SELECT id FROM enrolments WHERE id = ANY(${madeIds}::uuid[]) ORDER BY id FOR UPDATE`;
@@ -100,9 +106,6 @@ export class PromotionUndoService {
         field: 'confirm',
       });
     const leavers = rows.filter((r) => r.applyOutcome === 'LEFT');
-    // The leavers come back: room for them under the plan's student limit, as for a return
-    // (review M2; the per-institute lock is held to the end).
-    if (leavers.length > 0) await this.students.assertStudentLimit(leavers.length);
 
     const actorUserId = this.context.requirePrincipal().userId;
     // UNDOING is the one state in which applied rows may change (the restrictive policy); only
@@ -172,10 +175,11 @@ export class PromotionUndoService {
         entity: 'student' as const,
         entityId: r.studentId,
         action: 'UPDATE' as const,
+        // The student's own values (a reason corrected since the apply is what goes).
         oldValues: {
-          status: r.leaveStatus,
-          leftOn: r.leftOn ? dateFromDb(r.leftOn) : null,
-          leaveReason: r.leaveReason,
+          status: r.student.status,
+          leftOn: r.student.leftOn ? dateFromDb(r.student.leftOn) : null,
+          leaveReason: r.student.leaveReason,
         },
         newValues: {
           status: 'ACTIVE',
@@ -269,6 +273,7 @@ export class PromotionUndoService {
             nameEn: true,
             status: true,
             leftOn: true,
+            leaveReason: true,
             deletedAt: true,
           },
         },

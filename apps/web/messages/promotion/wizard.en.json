@@ -171,10 +171,10 @@
       "yearStarted": "{year} has started: a whole run can no longer be undone. Fix single students from their profile.",
       "enrolments": "{n, plural, one {{count} enrolment} other {{count} enrolments}} in {year} will be deleted, with their rolls and subject choices.",
       "leavers": "{n, plural, one {{count} student} other {{count} students}} marked as leaving will be active again.",
-      "untouched": "{n, plural, one {{count} student} other {{count} students}} already enrolled before the run stay as they are.",
+      "untouched": "{n, plural, one {{count} student} other {{count} students}} the run did not move (already enrolled, left or deactivated before it) stay as they are.",
       "blocked": "The undo is not possible because of {n, plural, one {this student} other {these {count} students}}:",
       "reasons": {
-        "ENROLMENT_CHANGED": "class or {section} changed since",
+        "ENROLMENT_CHANGED": "{classLevel} or {section} changed since",
         "ATTENDANCE": "attendance taken in {year}",
         "EXAM_ROSTER": "on an exam of {year}",
         "FEE_DUES": "fees due in {year}",

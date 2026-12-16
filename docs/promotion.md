@@ -149,9 +149,11 @@ in it depends on the run yet. It is all or nothing: one student who stops it sto
    - **ATTENDANCE**, **EXAM_ROSTER**, **FEE_DUES**: the new year already has attendance, an exam
      roster row or dues for them (the same checks as a placement fix);
    - **LATER_RUN**: a run out of the new year starts from that enrolment;
-   - **DOCUMENT_ISSUED**: a leaver was given a TC or testimonial (not revoked) since the run
-     applied their row (by when the document was made, not its date; a testimonial stops it too,
-     a product choice: undo is for a run that went wrong, not for a graduate already served);
+   - **DOCUMENT_ISSUED**: a leaver holds a TC (not revoked; any: the student was ACTIVE when the
+     run made them leave, so every live TC came since), or a testimonial (not revoked) made since
+     the run applied their row (a testimonial may be given to an ACTIVE student; one given since
+     stops it too, a product choice: undo is for a run that went wrong, not for a graduate
+     already served);
    - **STATUS_CHANGED**: a leaver's status or leaving date changed another way, or they were
      deactivated.
 2. `POST /promotions/:id/undo {version, confirm}` (OWNER): `confirm` is the new year's name typed
@@ -163,8 +165,9 @@ in it depends on the run yet. It is all or nothing: one student who stops it sto
    would pass the plan's student limit (`422 STUDENT_LIMIT`, checked under the same per-institute
    lock as an admission or a return).
 3. **One request transaction** (a run is one class; no queue; 600 students well under 15 s): the
-   run is locked and the two years read FOR SHARE (a year switch waits), then the leavers'
-   students (`FOR NO KEY UPDATE`: a TC, a return or a deactivation waits and is checked against
+   run is locked and the two years read FOR SHARE (a year switch waits), then the student limit's
+   per-institute lock when there are leavers (before the students, the order a return takes),
+   then the leavers' students (`FOR NO KEY UPDATE`: a TC, a return or a deactivation waits and is checked against
    the undone state) and the enrolments it made (`FOR UPDATE`: a placement fix waits, then finds
    its enrolment gone), and only then is everything checked; the run becomes `UNDOING`, the only
    state in which its applied rows may change (the restrictive policy, [database.md](database.md) → Promotion); the
@@ -184,8 +187,15 @@ The run page shows "Undo this run" to the owner under an applied run (also one w
 from a refresh): a dialog with the counts, the students who stop it and why, the limit when the
 leavers do not fit, and the new year's name to type (closing it forgets the name).
 
-Known limit, for the owner: a leaver marked as leaving again by hand with the same status and
-date is not told apart from the run's own leaving (STATUS_CHANGED compares the two).
+Known limits, for the owner:
+
+- A leaver marked as leaving again by hand with the same status and date is not told apart from
+  the run's own leaving (STATUS_CHANGED compares the two). Their audit row records the student's
+  own status, date and reason as they were, so a reason corrected since is in the log.
+- The in-use checks (attendance, exam roster, dues) read; they do not lock against new writes. A
+  register, roster row or due added for the new year in the moment between the check and the
+  undo's commit would be left for a student with no new-year enrolment. The placement fix has
+  the same window; both are rare (the new year has not started).
 
 ## Numbering the rolls (P5-A, P5-B, S15)
 

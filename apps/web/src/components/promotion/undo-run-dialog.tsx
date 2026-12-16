@@ -123,6 +123,11 @@ export function UndoRunDialog({
           <Alert variant="destructive">
             <AlertDescription>{message(preview.error)}</AlertDescription>
           </Alert>
+        ) : p.status !== 'APPLIED' ? (
+          // Undone (or never applied) meanwhile, e.g. by another owner.
+          <Alert variant="destructive" data-testid="undo-not-applied">
+            <AlertDescription>{t('errors.NOT_APPLIED')}</AlertDescription>
+          </Alert>
         ) : p.yearStarted ? (
           <Alert variant="destructive" data-testid="undo-year-started">
             <AlertDescription>{t('yearStarted', { year })}</AlertDescription>
@@ -158,6 +163,7 @@ export function UndoRunDialog({
                             .map((r) =>
                               t(`reasons.${r}`, {
                                 year,
+                                classLevel: label('class_level', 'Class', { inText: true }),
                                 section: label('section', 'Section', { inText: true }),
                               }),
                             )
