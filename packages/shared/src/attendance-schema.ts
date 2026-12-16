@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ATTENDANCE_STATUSES, DEVICE_SUBMISSION_ID, MAX_PERIOD } from './attendance.js';
+import { ATTENTION_PERCENT_MAX, ATTENTION_PERCENT_MIN } from './attention.js';
 import { isoDateSchema } from './dates-schema.js';
 import { toAsciiDigits } from './digits.js';
 import { timeOfDaySchema } from './setup.js';
@@ -97,6 +98,14 @@ export const attendanceSettingsSchema = z
     deviceMaxPunchesPerMinute: settingNumber(10, 240),
     staffDeviceIdStart: settingNumber(100, 999_999_999),
     punchRetentionDays: settingNumber(30, 3650),
+    /**
+     * Students needing attention: below this present % over the last school days (workload item
+     * d). Optional so a client built before it still saves; left out = unchanged.
+     */
+    attentionAttendancePercent: settingNumber(
+      ATTENTION_PERCENT_MIN,
+      ATTENTION_PERCENT_MAX,
+    ).optional(),
   })
   .refine((s) => s.staffOfficeEnd > s.staffOfficeStart, {
     message: 'End must be after start',

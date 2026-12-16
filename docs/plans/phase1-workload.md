@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner on 15 Dec 2026 with every default (TW-1, TW-2, TH-1, SA-1,
 PU-1). Items go in the owner's order, a → e, one PR each, each from main after the previous one
-merges. Built: a, b, c (see "As built" under each). Open decisions are listed at the end
+merges. Built: a, b, c, d (see "As built" under each). Open decisions are listed at the end
 (each has a default that applies if the owner approves without changing it).
 
 Sizes: **S** about a day (one small PR), **M** two to three days (one or two PRs), **L** four days
@@ -159,6 +159,16 @@ existing AttentionCard is per section; this adds a per-student list.
   API e2e (threshold respected, tenant isolation, module off gives 403); Playwright: the card at
   390 px.
 - **Tier B, size M.**
+- **As built:** a student needs at least 10 marked school days in the 30-day window to be judged
+  (`ATTENTION_MIN_DAYS`), so a new admission is not listed after two absences; leave counts as
+  absent only where the institute's attendance setting says so. The window is the institute's last
+  30 days with any register of a current-year section. The threshold is an optional field of the
+  existing `PUT /attendance/settings` (1–100, Bangla digits accepted on the settings page). The
+  falling list reads the published results' snapshots directly (one query for all classes, not a
+  call per exam) and shows each student where they are now: their current-year enrolment in an
+  active section, ACTIVE students only. The card is on the dashboard for OWNER and ADMIN (in the
+  overview's right column, after the section attention card), and the students list links to the
+  full page.
 
 ## e. Undo a whole promotion run ("push back")
 

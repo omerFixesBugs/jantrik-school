@@ -78,6 +78,8 @@ export interface AttendanceSettings extends DeviceAttendanceSettings {
   effectiveAbsentSmsTemplate: string;
   absentSmsDelayMinutes: number;
   dailySmsCap: number | null;
+  /** Students needing attention: below this present % over the last school days. */
+  attentionAttendancePercent: number;
   /** The automatic cap: 2 × active students (used when dailySmsCap is null). */
   automaticSmsCap: number;
   /** A ceiling set by Jantrik (the plan); null when there is none. */

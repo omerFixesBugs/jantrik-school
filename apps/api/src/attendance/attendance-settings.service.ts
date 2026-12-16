@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  ATTENTION_PERCENT_DEFAULT,
   DEFAULT_ABSENT_SMS_TEMPLATE,
   DEVICE_SETTINGS_DEFAULTS,
   addDays,
@@ -35,6 +36,7 @@ export interface StoredSettings extends DeviceAttendanceSettings {
   absentSmsTemplate: string | null;
   absentSmsDelayMinutes: number;
   dailySmsCap: number | null;
+  attentionAttendancePercent: number;
 }
 
 export interface AttendanceTenant {
@@ -97,6 +99,7 @@ export class AttendanceSettingsService {
           deviceMaxPunchesPerMinute: row.deviceMaxPunchesPerMinute,
           staffDeviceIdStart: row.staffDeviceIdStart,
           punchRetentionDays: row.punchRetentionDays,
+          attentionAttendancePercent: row.attentionAttendancePercent,
         }
       : {
           mode: tenant.instituteType.attendanceMode,
@@ -107,6 +110,7 @@ export class AttendanceSettingsService {
           absentSmsTemplate: null,
           absentSmsDelayMinutes: 10,
           dailySmsCap: null,
+          attentionAttendancePercent: ATTENTION_PERCENT_DEFAULT,
           ...DEVICE_SETTINGS_DEFAULTS,
         };
     return {
@@ -151,6 +155,9 @@ export class AttendanceSettingsService {
       deviceMaxPunchesPerMinute: input.deviceMaxPunchesPerMinute,
       staffDeviceIdStart: input.staffDeviceIdStart,
       punchRetentionDays: input.punchRetentionDays,
+      // Left out by a client built before it: unchanged.
+      attentionAttendancePercent:
+        input.attentionAttendancePercent ?? before.attentionAttendancePercent,
     };
     const data = {
       ...settings,

@@ -626,6 +626,33 @@ stays the place the remark lives; the bank only helps type it).
   stays editable; one that would pass 300 characters is not added. The field keeps focus.
 - Every write is audited (`exam_remark_snippet`) and takes the institute's bank lock.
 
+## Students needing attention: falling marks
+
+The exams half of workload item d ([plan](plans/phase1-workload.md); the attendance half is in
+[attendance.md](attendance.md#reports)). `GET /exams/reports/falling`, OWNER and ADMIN, EXAMS
+module:
+
+- **Which exams:** per class, the two latest **published** exams of the current year (latest end
+  date first, then start date, as `ExamResultsReader` orders them). A class with fewer than two is
+  left out; `classes` names the pair compared for each class.
+- **Who:** a student in both, still ACTIVE, whose percentage of total marks fell by 10 points or
+  more (`FALLING_DROP_H`, a constant until the owner asks, SA-1), or who failed a subject they
+  passed last time (matched by subject, so the two exams need not have the same papers; absent
+  counts as failed, as on the tabulation). In GPA mode a failed optional (4th) subject fails
+  nobody, so it is no new fail either. A student absent from every subject of either exam is not
+  compared. The rule is `fallingMarks` in `packages/shared/src/attention.ts`.
+- **From the published snapshots** (`exam_results` of each class's published version, the
+  tabulation's rows), never live marks: a correction after publish shows only once it is published
+  again. Read in a fixed handful of queries, whatever the number of classes.
+- **Where they are now:** each student is shown with their current class, section and roll (as
+  the attendance half), and only while ACTIVE and enrolled this year. A student who changed class
+  mid-year and fell in both classes' pairs is listed once, with the bigger fall.
+- **Order:** biggest drop first, then those with only a new fail; class, section and roll break
+  ties. Each comes with the primary guardian's phone.
+- **Screens:** the dashboard card "Students needing attention" (the first ten) and
+  `/students/attention` (everyone, filters by class and reason, a CSV of what is shown) merge it
+  with the attendance half by student (`attentionRows`).
+
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,

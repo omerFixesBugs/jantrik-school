@@ -29,6 +29,7 @@ import {
   type AttendanceTodayReport,
   type AttendanceTrendReport,
   type ChildAttendanceMonth,
+  type LowAttendanceReport,
   type SendHeldSmsResult,
   type StudentAttendanceReport,
   type AttendanceSheet,
@@ -44,6 +45,7 @@ import { z } from 'zod';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { AbsentSmsService } from './absent-sms.service.js';
+import { AttendanceAttentionService } from './attendance-attention.service.js';
 import { AttendanceAdminService } from './attendance-admin.service.js';
 import { AttendanceReportsService } from './attendance-reports.service.js';
 import { AttendanceSettingsService } from './attendance-settings.service.js';
@@ -161,7 +163,14 @@ export class AttendanceAdminController {
     private readonly settings: AttendanceSettingsService,
     private readonly admin: AttendanceAdminService,
     private readonly reports: AttendanceReportsService,
+    private readonly attention: AttendanceAttentionService,
   ) {}
+
+  /** Students needing attention: below the threshold over the last school days (item d). */
+  @Get('reports/low-attendance')
+  lowAttendance(): Promise<LowAttendanceReport> {
+    return this.attention.lowAttendance();
+  }
 
   /** Staff who can be given a section (settings: section teachers). */
   @Get('staff')
@@ -244,6 +253,7 @@ export class ChildAttendanceController {
     AttendanceAdminService,
     AttendanceReportsService,
     AttendanceStatsService,
+    AttendanceAttentionService,
     DeviceArrivalsService,
   ],
   // AttendanceSettingsService: the shared daily SMS cap (smsDailyCap) for the fees module.
