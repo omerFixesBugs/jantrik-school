@@ -13,6 +13,7 @@ import {
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClipboardListIcon,
   DownloadIcon,
   PrinterIcon,
   TableIcon,
@@ -80,11 +81,21 @@ function RegisterReport() {
   const month =
     rawMonth && MONTH_RE.test(rawMonth) ? rawMonth : (mine.data?.today.slice(0, 7) ?? null);
   const thisMonth = mine.data?.today.slice(0, 7);
+  // A blank sheet to mark by hand: the same register with every cell empty; it may be next
+  // month's, printed ahead.
+  const blank = params.get('blank') === '1';
+  const lastMonth = thisMonth && (blank ? addMonths(thisMonth, 1) : thisMonth);
 
-  const setParams = (next: { section?: string; month?: string }) => {
+  const setParams = (next: { section?: string; month?: string; blank?: boolean }) => {
     const q = new URLSearchParams(params);
     if (next.section) q.set('section', next.section);
     if (next.month) q.set('month', next.month);
+    if (next.blank === true) q.set('blank', '1');
+    if (next.blank === false) {
+      q.delete('blank');
+      // Back to the filled register: no month after this one.
+      if (thisMonth && month && month > thisMonth) q.set('month', thisMonth);
+    }
     router.replace(`${pathname}?${q}`);
   };
 
@@ -199,7 +210,7 @@ function RegisterReport() {
               variant="outline"
               size="icon"
               aria-label={t('nextMonth')}
-              disabled={!!thisMonth && month >= thisMonth}
+              disabled={!!lastMonth && month >= lastMonth}
               onClick={() => setParams({ month: addMonths(month, 1) })}
             >
               <ChevronRightIcon aria-hidden />
@@ -209,9 +220,18 @@ function RegisterReport() {
 
         <div className="flex flex-wrap gap-2 sm:ml-auto">
           <Button
+            variant={blank ? 'secondary' : 'outline'}
+            aria-pressed={blank}
+            onClick={() => setParams({ blank: !blank })}
+            data-testid="register-blank"
+          >
+            <ClipboardListIcon aria-hidden />
+            {t('blankSheet')}
+          </Button>
+          <Button
             variant="outline"
             onClick={() => void downloadCsv()}
-            disabled={!r || downloading}
+            disabled={!r || downloading || blank}
             data-testid="register-csv"
           >
             <DownloadIcon aria-hidden />
@@ -248,14 +268,17 @@ function RegisterReport() {
               <p className="text-lg font-semibold">{context?.tenant.name}</p>
               <p>
                 {sectionName(r.section)}, {formatMonth(r.month, locale)}
+                {blank && ` · ${t('blankTitle')}`}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <p className="text-muted-foreground text-sm">
-                {r.daysTaken === 0
-                  ? t('noDays')
-                  : t('daysTaken', { count: formatCount(r.daysTaken, locale) })}
+              <p className="text-muted-foreground text-sm" data-testid="register-note">
+                {blank
+                  ? t('blankHint')
+                  : r.daysTaken === 0
+                    ? t('noDays')
+                    : t('daysTaken', { count: formatCount(r.daysTaken, locale) })}
               </p>
               <ul
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
@@ -366,7 +389,7 @@ function RegisterReport() {
                             </Link>
                           </th>
                           {r.days.map((d) => {
-                            const s = row.cells[d.date];
+                            const s = blank ? undefined : row.cells[d.date];
                             return (
                               <td
                                 key={d.date}
@@ -391,13 +414,15 @@ function RegisterReport() {
                           })}
                           {(['present', 'absent', 'late', 'leave'] as const).map((k) => (
                             <td key={k} className="font-numeric border-b border-l px-1 text-center">
-                              {formatCount(row.counts[k], locale)}
+                              {blank ? '' : formatCount(row.counts[k], locale)}
                             </td>
                           ))}
                           <td className="font-numeric border-b border-l px-2 text-center font-semibold">
-                            {row.percent === null
-                              ? '—'
-                              : formatCount(Math.round(row.percent), locale)}
+                            {blank
+                              ? ''
+                              : row.percent === null
+                                ? '—'
+                                : formatCount(Math.round(row.percent), locale)}
                           </td>
                         </tr>
                       );
@@ -421,19 +446,21 @@ function RegisterReport() {
                               d.nonWorkingDay && 'bg-muted register-off',
                             )}
                           >
-                            {c ? formatCount(c.present + c.late, locale) : ''}
+                            {c && !blank ? formatCount(c.present + c.late, locale) : ''}
                           </td>
                         );
                       })}
                       {(['present', 'absent', 'late', 'leave'] as const).map((k) => (
                         <td key={k} className="font-numeric border-l px-1 text-center font-medium">
-                          {formatCount(r.totals.counts[k], locale)}
+                          {blank ? '' : formatCount(r.totals.counts[k], locale)}
                         </td>
                       ))}
                       <td className="font-numeric border-l px-2 text-center font-semibold">
-                        {r.totals.percent === null
-                          ? '—'
-                          : formatCount(Math.round(r.totals.percent), locale)}
+                        {blank
+                          ? ''
+                          : r.totals.percent === null
+                            ? '—'
+                            : formatCount(Math.round(r.totals.percent), locale)}
                       </td>
                     </tr>
                   </tfoot>

@@ -159,6 +159,9 @@ the dashboard. Present % = (PRESENT + LATE) / (all − LEAVE), or with LEAVE as 
   it with an authenticated fetch (a plain link would carry no token).
 - **Print:** only the register is printed (`.print-area`), A4 landscape, with the institute,
   section and month as a heading; off days are hatched so they show without colour.
+- **Blank sheet:** the register's ফাঁকা শিট toggle (`?blank=1`) keeps the students, days, off days
+  and holidays but leaves every cell, count and % empty, and allows next month too, to print and
+  fill by hand; CSV is off while it is on.
 - **Calendar:** Saturday first; weekly off days and holidays greyed; future days dimmed.
 - **Today, with devices:** in DAILY mode with auto-mark on, on a working day, each section with
   active students also has `device`: enrolled, arrived and late so far (active students only),

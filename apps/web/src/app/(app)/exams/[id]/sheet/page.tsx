@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronLeftIcon } from 'lucide-react';
+import { ChevronLeftIcon, PrinterIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -23,13 +23,23 @@ export default function SheetPage() {
   return (
     <PageGate page="exams">
       <div className="flex flex-col gap-(--section-gap)">
-        <Link
-          href={`/exams/${id}`}
-          className="text-muted-foreground hover:text-foreground inline-flex min-h-(--control-h) w-fit items-center gap-1 text-sm print:hidden"
-        >
-          <ChevronLeftIcon aria-hidden className="size-4 rtl:rotate-180" />
-          {t('back')}
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 print:hidden">
+          <Link
+            href={`/exams/${id}`}
+            className="text-muted-foreground hover:text-foreground inline-flex min-h-(--control-h) w-fit items-center gap-1 text-sm"
+          >
+            <ChevronLeftIcon aria-hidden className="size-4 rtl:rotate-180" />
+            {t('back')}
+          </Link>
+          <Link
+            href={`/exams/${id}/sheet/blank?${params}`}
+            className="text-muted-foreground hover:text-foreground inline-flex min-h-(--control-h) w-fit items-center gap-1.5 text-sm"
+            data-testid="blank-sheet-link"
+          >
+            <PrinterIcon aria-hidden className="size-4" />
+            {t('blank.link')}
+          </Link>
+        </div>
         {isAdmin && (
           <SheetAdminActions
             key={`a${revision}`}
