@@ -189,6 +189,12 @@ const TodayWork = dynamic(
   () => import('@/components/dashboard/today-work').then((m) => m.TodayWork),
   { loading: () => null },
 );
+// Students needing attention (workload item d): low attendance and falling marks, per student.
+// Owners and admins with either module on; on the overview it starts after today's report.
+const StudentsAttentionCard = dynamic(
+  () => import('@/components/dashboard/students-attention').then((m) => m.StudentsAttentionCard),
+  { loading: () => null },
+);
 // The teacher's home (workload item b): their class, their subjects, the day's buttons.
 const TeacherHome = dynamic(
   () => import('@/components/dashboard/teacher-home').then((m) => m.TeacherHome),
@@ -295,6 +301,8 @@ function StaffDashboard({ context }: { context: MeContext }) {
   const canSeeFees = canSee(navItem('fees'), context);
   // Owners and admins get the whole picture; everyone else their figures (teachers: part 5).
   const overview = isAdmin && canSeeAttendance;
+  const canSeeStudentsAttention =
+    isAdmin && (canSeeAttendance || context.modules.includes('EXAMS'));
   // The overview's own code comes in beside today's report, not after it.
   useEffect(() => {
     if (overview) void loadOverview();
@@ -426,6 +434,7 @@ function StaffDashboard({ context }: { context: MeContext }) {
         {(isAdmin || (context.roles.includes('ACCOUNTANT') && canSeeFees)) && (
           <TodayWork context={context} />
         )}
+        {canSeeStudentsAttention && <StudentsAttentionCard context={context} />}
         <ul className="grid grid-cols-2 gap-(--gap) md:grid-cols-3" aria-label={t('figures')}>
           {studentsTile}
           {canSeeAttendance && (
@@ -811,6 +820,8 @@ function StaffDashboard({ context }: { context: MeContext }) {
           ) : (
             !report.isError && <Skeleton className="rounded-card h-40" />
           )}
+          {/* Per student, after today's report so its requests never queue ahead of it. */}
+          {!report.isPending && <StudentsAttentionCard context={context} />}
           {canSeeFees && (
             <ul aria-label={t('feesFigures')}>
               <FeesTile />

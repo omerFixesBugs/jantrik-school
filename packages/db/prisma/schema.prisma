@@ -1801,28 +1801,31 @@ model AttendanceSettings {
 
   // Devices and staff attendance (step 11). DDL defaults, no backfill.
   /// Device punches write the register at the cutoff (DAILY mode).
-  deviceAutoMark            Boolean  @default(false) @map("device_auto_mark")
+  deviceAutoMark             Boolean  @default(false) @map("device_auto_mark")
   /// A first IN punch after shift start + grace is LATE.
-  deviceGraceMinutes        Int      @default(10) @map("device_grace_minutes") @db.SmallInt
+  deviceGraceMinutes         Int      @default(10) @map("device_grace_minutes") @db.SmallInt
   /// The register is written at shift start + cutoff.
-  deviceCutoffMinutes       Int      @default(60) @map("device_cutoff_minutes") @db.SmallInt
+  deviceCutoffMinutes        Int      @default(60) @map("device_cutoff_minutes") @db.SmallInt
   /// "School starts at", for sections without a shift.
-  deviceDefaultStart        DateTime @default(dbgenerated("'08:00:00'::time without time zone")) @map("device_default_start") @db.Time(0)
-  entrySmsEnabled           Boolean  @default(false) @map("entry_sms_enabled")
-  exitSmsEnabled            Boolean  @default(false) @map("exit_sms_enabled")
-  staffOfficeStart          DateTime @default(dbgenerated("'08:00:00'::time without time zone")) @map("staff_office_start") @db.Time(0)
-  staffOfficeEnd            DateTime @default(dbgenerated("'16:00:00'::time without time zone")) @map("staff_office_end") @db.Time(0)
-  staffLateGraceMinutes     Int      @default(10) @map("staff_late_grace_minutes") @db.SmallInt
-  staffEarlyGraceMinutes    Int      @default(10) @map("staff_early_grace_minutes") @db.SmallInt
+  deviceDefaultStart         DateTime @default(dbgenerated("'08:00:00'::time without time zone")) @map("device_default_start") @db.Time(0)
+  entrySmsEnabled            Boolean  @default(false) @map("entry_sms_enabled")
+  exitSmsEnabled             Boolean  @default(false) @map("exit_sms_enabled")
+  staffOfficeStart           DateTime @default(dbgenerated("'08:00:00'::time without time zone")) @map("staff_office_start") @db.Time(0)
+  staffOfficeEnd             DateTime @default(dbgenerated("'16:00:00'::time without time zone")) @map("staff_office_end") @db.Time(0)
+  staffLateGraceMinutes      Int      @default(10) @map("staff_late_grace_minutes") @db.SmallInt
+  staffEarlyGraceMinutes     Int      @default(10) @map("staff_early_grace_minutes") @db.SmallInt
   /// Punches outside these hours get the OUTSIDE_HOURS flag. The receiver reads them.
-  deviceHoursStart          DateTime @default(dbgenerated("'05:00:00'::time without time zone")) @map("device_hours_start") @db.Time(0)
-  deviceHoursEnd            DateTime @default(dbgenerated("'20:00:00'::time without time zone")) @map("device_hours_end") @db.Time(0)
+  deviceHoursStart           DateTime @default(dbgenerated("'05:00:00'::time without time zone")) @map("device_hours_start") @db.Time(0)
+  deviceHoursEnd             DateTime @default(dbgenerated("'20:00:00'::time without time zone")) @map("device_hours_end") @db.Time(0)
   /// Per device and minute: punches over it are held (BURST), beyond 5 × it dropped.
-  deviceMaxPunchesPerMinute Int      @default(60) @map("device_max_punches_per_minute") @db.SmallInt
+  deviceMaxPunchesPerMinute  Int      @default(60) @map("device_max_punches_per_minute") @db.SmallInt
   /// Staff default device IDs are taken from here up.
-  staffDeviceIdStart        Int      @default(9001) @map("staff_device_id_start")
+  staffDeviceIdStart         Int      @default(9001) @map("staff_device_id_start")
   /// Raw punches older than this are deleted (the database refuses within 30 days).
-  punchRetentionDays        Int      @default(730) @map("punch_retention_days") @db.SmallInt
+  punchRetentionDays         Int      @default(730) @map("punch_retention_days") @db.SmallInt
+  /// Students needing attention (workload item d): below this present % over the last 30 school
+  /// days. CHECK 1–100.
+  attentionAttendancePercent Int      @default(75) @map("attention_attendance_percent") @db.SmallInt
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -3625,9 +3628,9 @@ model AttendanceDevice {
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User?            @relation("AttendanceDeviceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  updatedBy User?            @relation("AttendanceDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant    Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User?             @relation("AttendanceDeviceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?             @relation("AttendanceDeviceUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   commands  DeviceCommand[]
   punches   DevicePunch[]
   sourceIps DeviceSourceIp[]
@@ -3757,16 +3760,16 @@ model DevicePunch {
 /// by import_store_punches, with the institute and the person from the signed context and the
 /// counts it computed; the app reads it. Kept for the institute's life.
 model DeviceLogImport {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  tenantId    String   @map("tenant_id") @db.Uuid
-  deviceId    String   @map("device_id") @db.Uuid
-  createdById String   @map("created_by_id") @db.Uuid
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  deviceId    String    @map("device_id") @db.Uuid
+  createdById String    @map("created_by_id") @db.Uuid
   /// As uploaded, 1–200 characters (CHECK).
-  fileName    String   @map("file_name")
+  fileName    String    @map("file_name")
   /// SHA-256 of the file, lower-case hex (CHECK).
-  fileSha256  String   @map("file_sha256")
+  fileSha256  String    @map("file_sha256")
   /// Data rows (lines) in the file.
-  rowsTotal   Int      @map("rows_total")
+  rowsTotal   Int       @map("rows_total")
   /// Punches this import stored.
   stored      Int
   /// Rows the device had stored already (not stored again).
@@ -3776,8 +3779,8 @@ model DeviceLogImport {
   /// The first and last day of the stored punches (NULL when none was stored).
   firstDate   DateTime? @map("first_date") @db.Date
   lastDate    DateTime? @map("last_date") @db.Date
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   device    AttendanceDevice @relation(fields: [tenantId, deviceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)

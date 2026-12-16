@@ -25,6 +25,7 @@ import {
   sendResultSmsSchema,
   type ChildResultItem,
   type ExamsSummary,
+  type FallingMarksReport,
   type ResultSmsPreview,
   type ResultSmsRun,
   type ResultSmsStatus,
@@ -106,6 +107,7 @@ import { ExamResultsReader } from './results/exam-results-reader.js';
 import { ExamDocumentsReader } from './exam-documents-reader.js';
 import { SubjectChoicesModule } from './setup/subject-choices-copier.js';
 import { ExamSummaryService } from './results/exam-summary.service.js';
+import { ExamAttentionService } from './results/exam-attention.service.js';
 import { ResultSmsProcessor } from './results/result-sms.processor.js';
 import { EXAMS_QUEUE, ResultSmsService } from './results/result-sms.service.js';
 import { ExamInvigilationService } from './invigilation/exam-invigilation.service.js';
@@ -404,6 +406,19 @@ export class ExamSummaryController {
   @Get('summary')
   get(): Promise<ExamsSummary> {
     return this.summary.summary();
+  }
+}
+
+/** Students needing attention, falling marks (workload item d; OWNER/ADMIN). Before exams/:id. */
+@Controller('exams/reports')
+@RequireModule('EXAMS')
+@Roles('OWNER', 'ADMIN')
+export class ExamReportsController {
+  constructor(private readonly attention: ExamAttentionService) {}
+
+  @Get('falling')
+  falling(): Promise<FallingMarksReport> {
+    return this.attention.falling();
   }
 }
 
@@ -737,6 +752,7 @@ export class ChildResultsController {
     MarkSheetController,
     MarkSheetAdminController,
     ExamSummaryController,
+    ExamReportsController,
     ExamResultsController,
     ExamPublishController,
     MyInvigilationController,
@@ -758,6 +774,7 @@ export class ChildResultsController {
     ResultSmsService,
     ResultSmsProcessor,
     ExamSummaryService,
+    ExamAttentionService,
     ChildResultsService,
     ExamResultsReader,
     ExamDocumentsReader,
