@@ -64,6 +64,25 @@
       "more": "{count} more",
       "fill": "{n, plural, one {Fill {cells} cell} other {Fill {cells} cells}}",
       "filled": "Marks filled: check them and submit."
+    },
+    "blank": {
+      "link": "Blank sheet to print",
+      "back": "Back to marks entry",
+      "print": "Print",
+      "hint": "Print this sheet, write the marks by hand, then enter them in the app.",
+      "title": "{exam}: {subject}",
+      "fullMarks": "full marks {full}",
+      "examDate": "exam on {date}",
+      "absentKey": "Write {ab} for a student who was absent.",
+      "roll": "Roll",
+      "name": "Name",
+      "outOf": "out of {full}",
+      "total": "Total",
+      "noStudents": "No student sits this subject in this {section}.",
+      "examiner": "Examiner's signature",
+      "checkedBy": "Checked by",
+      "date": "Date",
+      "missing": "Open this page from a marks sheet."
     }
   },
   "sheetAdmin": {

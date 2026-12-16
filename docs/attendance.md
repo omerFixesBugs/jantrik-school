@@ -153,12 +153,18 @@ the dashboard. Present % = (PRESENT + LATE) / (all − LEAVE), or with LEAVE as 
 | CSV of the register                                                        | `GET /attendance/reports/register/csv?…&locale=bn\|en`        | same                                            |
 | One student over a date range (`/attendance/students/:id`), at most a year | `GET /attendance/reports/students/:id?from&to`                | the section's teachers, admins                  |
 | Guardian month calendar (dashboard)                                        | `GET /me/children/:id/attendance?month`                       | the guardian of that child only (404 otherwise) |
+| Low attendance (students needing attention, below)                         | `GET /attendance/reports/low-attendance`                      | owners and admins                               |
 
 - **CSV:** UTF-8 with a BOM (so Excel shows Bangla), **ASCII digits always**, CRLF, cell codes in
   the chosen language (উ/অ/দে/ছু or P/A/L/LV), per-student totals and %. The web app downloads
   it with an authenticated fetch (a plain link would carry no token).
 - **Print:** only the register is printed (`.print-area`), A4 landscape, with the institute,
   section and month as a heading; off days are hatched so they show without colour.
+- **Blank sheet:** the register's ফাঁকা শিট toggle (`?blank=1`) keeps the students, days, off days
+  and holidays but leaves every cell, count and % empty, and allows next month too (not past the
+  academic year: the roster is this year's), to print and fill by hand; CSV is off while it is
+  on. The roster is the month's register roster, so a student who left earlier that month is
+  still listed.
 - **Calendar:** Saturday first; weekly off days and holidays greyed; future days dimmed.
 - **Today, with devices:** in DAILY mode with auto-mark on, on a working day, each section with
   active students also has `device`: enrolled, arrived and late so far (active students only),
@@ -176,10 +182,21 @@ the dashboard. Present % = (PRESENT + LATE) / (all − LEAVE), or with LEAVE as 
   holiday marked. `bySection=1` adds each section's own line over the same dates (`buildTrend`).
   `sectionId` must be a section the caller takes attendance for (403 otherwise; 422 when it is
   not in the current year).
+- **Low attendance** (workload item d, [plan](plans/phase1-workload.md)): ACTIVE students of the
+  current year whose present % over the institute's last 30 school days (the dates on which any
+  register of the year was taken, up to today) is below `attention_attendance_percent`. A student
+  needs at least 10 counted days in that window (`ATTENTION_MIN_DAYS`), so a new admission is not
+  flagged on day two; "below" is strict (75 % is not below 75). Lowest % first, with the primary
+  guardian's phone for a call link. The dashboard card "Students needing attention" and
+  `/students/attention` merge it with the exams module's falling marks
+  ([exams.md](exams.md#students-needing-attention-falling-marks)); each half is asked only when
+  its module is on.
 
 ## Settings (`/attendance/settings`, owner/admin)
 
-Mode, weekly off days, teacher edit window, LEAVE rule, absent SMS on/off, the SMS text (with
+Mode, weekly off days, teacher edit window, LEAVE rule, the low-attendance threshold (1–100,
+default 75; `attentionAttendancePercent`, optional in the PUT so an older page that leaves it out
+keeps the stored value), absent SMS on/off, the SMS text (with
 `{student}`, `{date}`, `{institute}`, a live preview and the SMS count, Bangla = 70 characters
 per SMS, 67 per part), the correction delay, the daily cap (automatic = 2 × active students, or
 a number), holidays, and who takes attendance for each section (`GET /attendance/staff` lists

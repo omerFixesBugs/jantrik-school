@@ -231,6 +231,21 @@ The documents module reads exams only through it:
   register shows an issued marksheet as "changed since issue" when its class was republished or
   unpublished since (P9-O).
 
+## Marks progress and the results summary (workload item c)
+
+- **Progress tab** (OWNER, ADMIN): every sheet of the exam with its stage (not started, draft with
+  x of y entered, submitted, locked), grouped by teacher or class, filtered by stage, with a CSV.
+  It reads `GET /exams/:id/sheets`; no endpoint of its own.
+- **Summary tab:** `GET /exams/:id/results-summary?examClassId=&sectionId=` (OWNER, ADMIN,
+  TEACHER). Per class: counts per section and in total (candidates, absent from every subject,
+  incomplete, passed, failed, pass rate of those who passed or failed), per subject the same plus
+  the grade spread (grade modes only), and the fail list (each failing student's failed subjects,
+  or "failed on total"; students absent from every subject are counted, not listed: the
+  tabulation shows them). It runs the tabulation's own computation, so it matches the tabulation;
+  before publish it is marked provisional, and "changed" when a published class has newer marks.
+  A teacher must send `sectionId` of a section they are class teacher of (403 otherwise) and sees
+  only it; OWNER/ADMIN may omit it.
+
 ## Printouts (browser print / Save as PDF)
 
 - **Tabulation sheet** (`/exams/[id]/tabulation?class=&section=`): one row per student, every
@@ -253,6 +268,12 @@ The documents module reads exams only through it:
 - **Seat plan** (`/exams/[id]/seats`): rooms (`exam_rooms`, rows × columns, at most 500 seats) are
   institute-wide; seating alternates classes column by column over the chosen rooms (409
   `CAPACITY_SHORT` with the shortfall); printed per room.
+- **Blank marks sheet** (`/exams/[id]/sheet/blank?subject=&section=`, linked from the
+  sheet screen): the section's roster from the sheet endpoint (roll, name, ID), one empty column
+  per part with its full marks, an empty total (when there is more than one part), the absent
+  key and signature lines (examiner, checked by, date), on A4 portrait, for writing marks by hand
+  before typing them in. Anyone who can open the sheet can print it; it reads nothing new and
+  writes nothing. A subject with no parts yet shows the same notice as marks entry.
 
 ## Board registration (build program item 7)
 
@@ -605,6 +626,33 @@ stays the place the remark lives; the bank only helps type it).
   the UI language's first. A tap adds one after the text there (with a space), and the remark
   stays editable; one that would pass 300 characters is not added. The field keeps focus.
 - Every write is audited (`exam_remark_snippet`) and takes the institute's bank lock.
+
+## Students needing attention: falling marks
+
+The exams half of workload item d ([plan](plans/phase1-workload.md); the attendance half is in
+[attendance.md](attendance.md#reports)). `GET /exams/reports/falling`, OWNER and ADMIN, EXAMS
+module:
+
+- **Which exams:** per class, the two latest **published** exams of the current year (latest end
+  date first, then start date, as `ExamResultsReader` orders them). A class with fewer than two is
+  left out; `classes` names the pair compared for each class.
+- **Who:** a student in both, still ACTIVE, whose percentage of total marks fell by 10 points or
+  more (`FALLING_DROP_H`, a constant until the owner asks, SA-1), or who failed a subject they
+  passed last time (matched by subject, so the two exams need not have the same papers; absent
+  counts as failed, as on the tabulation). In GPA mode a failed optional (4th) subject fails
+  nobody, so it is no new fail either. A student absent from every subject of either exam is not
+  compared. The rule is `fallingMarks` in `packages/shared/src/attention.ts`.
+- **From the published snapshots** (`exam_results` of each class's published version, the
+  tabulation's rows), never live marks: a correction after publish shows only once it is published
+  again. Read in a fixed handful of queries, whatever the number of classes.
+- **Where they are now:** each student is shown with their current class, section and roll (as
+  the attendance half), and only while ACTIVE and enrolled this year. A student who changed class
+  mid-year and fell in both classes' pairs is listed once, with the bigger fall.
+- **Order:** biggest drop first, then those with only a new fail; class, section and roll break
+  ties. Each comes with the primary guardian's phone.
+- **Screens:** the dashboard card "Students needing attention" (the first ten) and
+  `/students/attention` (everyone, filters by class and reason, a CSV of what is shown) merge it
+  with the attendance half by student (`attentionRows`).
 
 ## Tests
 

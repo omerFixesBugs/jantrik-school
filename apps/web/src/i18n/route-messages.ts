@@ -76,9 +76,13 @@ export const ROUTE_MESSAGES = {
     // Staff leave's card (build program item 10a).
     'staffLeave.card',
     'students',
+    // Students needing attention (workload item d).
+    'studentsAttention',
   ],
 
   students: ['students'],
+  /** Students needing attention (workload item d); the list's own words come from `students`. */
+  studentsAttention: ['setup', 'studentsAttention'],
   studentNew: ['admission', 'setup'],
   studentProfile: [
     'admission',
@@ -131,9 +135,11 @@ export const ROUTE_MESSAGES = {
   examDetail: [
     'exams.detail',
     'exams.parts',
+    'exams.progress',
     'exams.results',
     'exams.setupPanel',
     'exams.students',
+    'exams.summary',
   ],
   examSheet: ['exams.marks', 'exams.sheetAdmin'],
   /** Class tests and other small assessments (FA2): their screens and marks entry's words. */

@@ -331,6 +331,36 @@
       "classAction": "{action}: {section}"
     }
   },
+  "studentsAttention": {
+    "title": "{student}s needing attention",
+    "seeAll": "See all ({count})",
+    "none": "No {student} needs attention right now.",
+    "noneFiltered": "No one matches these filters.",
+    "count": "{n, plural, one {{count} {student}} other {{count} {student}s}}",
+    "failed": "Part of this list could not be loaded.",
+    "reasonAttendance": "Low attendance",
+    "reasonMarks": "Falling marks",
+    "reason": "Reason",
+    "allReasons": "Every reason",
+    "allClasses": "Every {classLevel}",
+    "attendanceDetail": "Attendance {percent}%",
+    "marksDetail": "Marks {from}% → {to}%",
+    "newlyFailed": "Newly failed: {subjects}",
+    "callGuardian": "Call {name}’s guardian",
+    "ruleAttendance": "Low attendance: below {threshold}% over the last {days} school days (set on the attendance settings page).",
+    "ruleMarks": "Falling marks: down {points} points or more, or a subject newly failed, between the two latest published exams.",
+    "compared": "Exams compared:",
+    "comparedClass": "{classLevel}: {previous} → {latest}",
+    "csv": "Download CSV",
+    "csvCode": "{student} ID",
+    "csvName": "Name",
+    "csvRoll": "Roll",
+    "csvPhone": "Guardian phone",
+    "csvAttendance": "Attendance %",
+    "csvPrevious": "Previous exam %",
+    "csvLatest": "Latest exam %",
+    "csvNewlyFailed": "Newly failed subjects"
+  },
   "students": {
     "title": "{student} list",
     "search": "Search by name, ID or phone",
@@ -370,6 +400,7 @@
     "peekStreak": "{n, plural, one {absent {count} day running} other {absent {count} days running}}",
     "primaryGuardian": "main",
     "peekAdded": "Added on {date}",
+    "attention": "Needing attention",
     "governmentLists": "Government lists"
   },
   "comingSoon": {
@@ -581,7 +612,10 @@
     "closeNON_WORKING_DAY": "No attendance today.",
     "closeWRONG_PERIOD_FOR_MODE": "Attendance is taken from the device only when it is taken once a day.",
     "closeNO_STUDENTS": "Nobody is enrolled here.",
-    "busy": "The system is busy right now. Try again in a moment."
+    "busy": "The system is busy right now. Try again in a moment.",
+    "blankSheet": "Blank sheet",
+    "blankTitle": "blank sheet",
+    "blankHint": "A blank sheet of the register: print it, mark attendance by hand, then take it in the app."
   },
   "attendanceSettings": {
     "title": "Attendance settings",
@@ -602,6 +636,8 @@
     "editWindowHint": "0 means today only. Admins can change any day.",
     "leaveRule": "Count leave as absent",
     "leaveRuleHint": "When off, leave days are left out of the present rate.",
+    "attentionPercent": "Attendance below which a {student} needs attention (%)",
+    "attentionPercentHint": "Counted over the last {days} school days. A {student} needs at least {min} recorded days to be listed.",
     "smsTitle": "Absent SMS",
     "smsEnabled": "Send guardians an SMS when a student is absent",
     "smsHint": "One per student per day, for today's attendance only, to the primary guardian.",

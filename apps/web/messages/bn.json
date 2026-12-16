@@ -331,6 +331,36 @@
       "classAction": "{action}: {section}"
     }
   },
+  "studentsAttention": {
+    "title": "নজর দেওয়া দরকার এমন {student}",
+    "seeAll": "সব দেখুন ({count})",
+    "none": "এখন নজর দেওয়ার মতো কোনো {student} নেই।",
+    "noneFiltered": "এই বাছাইয়ে কেউ নেই।",
+    "count": "{count} জন {student}",
+    "failed": "তালিকার একটি অংশ আনা যায়নি।",
+    "reasonAttendance": "কম উপস্থিতি",
+    "reasonMarks": "নম্বর কমেছে",
+    "reason": "কারণ",
+    "allReasons": "সব কারণ",
+    "allClasses": "সব {classLevel}",
+    "attendanceDetail": "উপস্থিতি {percent}%",
+    "marksDetail": "নম্বর {from}% থেকে {to}%",
+    "newlyFailed": "নতুন করে ফেল: {subjects}",
+    "callGuardian": "{name}-এর অভিভাবককে কল করুন",
+    "ruleAttendance": "কম উপস্থিতি: শেষ {days} ক্লাসের দিনে {threshold}%-এর কম (হাজিরার সেটিংসে বদলানো যায়)।",
+    "ruleMarks": "নম্বর কমেছে: শেষ দুটি প্রকাশিত পরীক্ষার মধ্যে {points} পয়েন্ট বা তার বেশি কমেছে, বা নতুন করে কোনো বিষয়ে ফেল।",
+    "compared": "যে পরীক্ষাগুলো মেলানো হয়েছে:",
+    "comparedClass": "{classLevel}: {previous} → {latest}",
+    "csv": "CSV নামান",
+    "csvCode": "{student} আইডি",
+    "csvName": "নাম",
+    "csvRoll": "রোল",
+    "csvPhone": "অভিভাবকের ফোন",
+    "csvAttendance": "উপস্থিতি %",
+    "csvPrevious": "আগের পরীক্ষা %",
+    "csvLatest": "শেষ পরীক্ষা %",
+    "csvNewlyFailed": "নতুন করে ফেল করা বিষয়"
+  },
   "students": {
     "title": "{student} তালিকা",
     "search": "নাম, আইডি বা ফোন নম্বর দিয়ে খুঁজুন",
@@ -370,6 +400,7 @@
     "peekStreak": "টানা {count} দিন অনুপস্থিত",
     "primaryGuardian": "প্রধান",
     "peekAdded": "যোগ করা হয়েছে {date}",
+    "attention": "নজর দেওয়া দরকার",
     "governmentLists": "সরকারি তালিকা"
   },
   "comingSoon": {
@@ -581,7 +612,10 @@
     "closeNON_WORKING_DAY": "আজ হাজিরার দিন নয়।",
     "closeWRONG_PERIOD_FOR_MODE": "ডিভাইস থেকে হাজিরা নেওয়া যায় শুধু দিনে একবার হাজিরার নিয়মে।",
     "closeNO_STUDENTS": "এখানে কোনো শিক্ষার্থী ভর্তি নেই।",
-    "busy": "সিস্টেম এখন ব্যস্ত। একটু পরে আবার চেষ্টা করুন।"
+    "busy": "সিস্টেম এখন ব্যস্ত। একটু পরে আবার চেষ্টা করুন।",
+    "blankSheet": "ফাঁকা শিট",
+    "blankTitle": "ফাঁকা শিট",
+    "blankHint": "রেজিস্টারের ফাঁকা শিট: প্রিন্ট করে হাতে হাজিরা লিখুন, পরে অ্যাপে হাজিরা নিন।"
   },
   "attendanceSettings": {
     "title": "হাজিরার সেটিংস",
@@ -602,6 +636,8 @@
     "editWindowHint": "০ দিলে শুধু আজকের হাজিরা। অ্যাডমিন যেকোনো দিনের হাজিরা বদলাতে পারেন।",
     "leaveRule": "ছুটিকে অনুপস্থিত ধরুন",
     "leaveRuleHint": "বন্ধ থাকলে ছুটির দিন উপস্থিতির হার হিসাবে ধরা হয় না।",
+    "attentionPercent": "উপস্থিতি কত শতাংশের নিচে নামলে {student} “নজর দেওয়া দরকার” তালিকায় আসবে",
+    "attentionPercentHint": "শেষ {days} ক্লাসের দিনের হিসাবে। অন্তত {min} দিনের হাজিরা না থাকলে কেউ তালিকায় আসে না।",
     "smsTitle": "অনুপস্থিতির SMS",
     "smsEnabled": "অনুপস্থিত হলে অভিভাবককে SMS পাঠান",
     "smsHint": "প্রতিদিন প্রতি শিক্ষার্থীর জন্য একটি, শুধু আজকের হাজিরায়, প্রধান অভিভাবকের নম্বরে।",
