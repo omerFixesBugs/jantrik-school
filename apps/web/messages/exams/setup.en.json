@@ -296,16 +296,21 @@
       "hint": "Give the rules and every class's dates and times are drafted at once. Problems in a routine made by hand show here too; to change one subject, use its Edit.",
       "generate": "Make the routine",
       "allClear": "The routine has no problems.",
-      "unscheduled": "{count} subjects have no date yet.",
+      "unscheduled": "{n, plural, one {{count} subject has} other {{count} subjects have}} no date yet.",
       "conflict": {
-        "CLASS": "{class}: {a} and {b} at the same time ({when}); {count} students have both at once.",
-        "GROUP": "{class}: the group subject {a} and {b} at the same time ({when}); {count} students sit both.",
-        "ELECTIVE": "{class}: the elective {a} and {b} at the same time ({when}); {count} students took both.",
+        "CLASS": "{class}: {a} and {b} at the same time ({when}); {n, plural, one {{count} student has} other {{count} students have}} both at once.",
+        "GROUP": "{class}: the group subject {a} and {b} at the same time ({when}); {n, plural, one {{count} student sits} other {{count} students sit}} both.",
+        "ELECTIVE": "{class}: the elective {a} and {b} at the same time ({when}); {n, plural, one {{count} student took} other {{count} students took}} both.",
         "HOLIDAY": "{class}: {subject} on a holiday ({date}, {holiday}).",
         "OFF_DAY": "{class}: {subject} on the weekly day off ({date}).",
         "OUTSIDE_EXAM": "{class}: {subject} outside the exam's dates ({date}).",
         "SEATS": "{when}: {students} candidates but {seats} seats.",
         "INVIGILATORS": "{when}: {rooms} rooms needed but {invigilators} invigilating teachers."
+      },
+      "conflictNone": {
+        "CLASS": "{class}: {a} and {b} at the same time ({when}); once the class has students, they would have both at once.",
+        "GROUP": "{class}: the group subject {a} and {b} at the same time ({when}); students who join that group would sit both.",
+        "ELECTIVE": "{class}: the elective {a} and {b} at the same time ({when}); nobody has chosen it yet, but whoever does would have both at once."
       },
       "sheetTitle": "Make the routine",
       "sheetHint": "Give the rules, preview, then apply the routine. The rules are not saved.",
@@ -321,7 +326,7 @@
       "gapsHint": "Its students sit nothing on the days before it (one day before Maths, say). Days off count as free.",
       "gapPaper": "Subject",
       "gapDays": "Free before",
-      "gapDaysOption": "{count} day(s)",
+      "gapDaysOption": "{n, plural, one {{count} day} other {{count} days}}",
       "addGap": "Add free days",
       "removeGap": "Remove these free days",
       "together": "Combined papers",
@@ -347,8 +352,14 @@
       "applyConfirm": "Yes, apply it",
       "cancel": "Cancel",
       "confirmTitle": "The current routine will change",
-      "replaces": "{count} subjects' dates or times given before will change, hand changes included.",
-      "summary": "{placed} of {total} subjects placed over {days} exam days.",
+      "replaces": "{n, plural, one {{count} subject's date or time given before will change} other {{count} subjects' dates or times given before will change}}, hand changes included.",
+      "withMarksTitle": "Subjects with marks would move",
+      "withMarksHint": "These subjects already have marks, so this routine cannot be applied. Keep their dates by hand or change the rules.",
+      "applyBlocked": {
+        "unplaced": "Not every subject was placed, so the routine cannot be applied.",
+        "withMarks": "Subjects with marks would move, so the routine cannot be applied."
+      },
+      "summary": "{placed} of {total} subjects placed over {n, plural, one {{days} exam day} other {{days} exam days}}.",
       "unplacedTitle": "Subjects that could not be placed",
       "unplacedLine": "{class} · {subject}: {reason}",
       "reason": {
@@ -361,10 +372,11 @@
       "errors": {
         "PREVIEW_CHANGED": "Something in the exam changed after the preview. Preview again.",
         "ROUTINE_INCOMPLETE": "Not every subject was placed, so the routine was not applied.",
-        "MARKS_EXIST": "A subject whose date would change already has marks. Change it by hand.",
+        "MARKS_EXIST": "These subjects already have marks, so their dates cannot change: {papers}. Change them by hand.",
         "ARCHIVED": "The exam is archived; its routine cannot change.",
         "UNKNOWN_PAPER": "A rule names a subject this exam no longer has. Choose again.",
-        "TOGETHER_SAME_CLASS": "A combined paper cannot hold two subjects of one class."
+        "TOGETHER_SAME_CLASS": "A combined paper cannot hold two subjects of one class.",
+        "WINDOW_TOO_LONG": "The exam's dates run over more than {days} days. Correct its first and last day before making the routine."
       }
     }
   },

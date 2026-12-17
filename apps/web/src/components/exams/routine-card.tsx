@@ -6,6 +6,8 @@ import {
   EXAM_ROUTINE_MAX_GAP_DAYS,
   EXAM_ROUTINE_MAX_PAPERS_PER_DAY,
   EXAM_ROUTINE_MAX_START_TIMES,
+  EXAM_ROUTINE_MAX_WINDOW_DAYS,
+  examRoutineWindowTooLong,
   formatCount,
   formatDate,
   formatWallClock,
@@ -25,7 +27,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { SectionCard, SelectField, TextField } from '@/components/form-kit';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -82,6 +84,7 @@ function useWhen() {
 /** One conflict in plain words, naming the class, subject, date and time. */
 function useConflictLine(papers: Map<string, PaperName>) {
   const t = useTranslations('exams.setupPanel.routine.conflict');
+  const tNone = useTranslations('exams.setupPanel.routine.conflictNone');
   const locale = useLocale() as Locale;
   const when = useWhen();
   const paper = (id: string) =>
@@ -90,13 +93,15 @@ function useConflictLine(papers: Map<string, PaperName>) {
     switch (c.type) {
       case 'CLASH': {
         const [a, b] = [paper(c.paperIds[0]), paper(c.paperIds[1])];
-        return t(c.kind, {
+        const values = {
           class: a.className,
           a: a.subjectName,
           b: b.subjectName,
           when: when(c.date, c.startTime),
-          count: formatCount(c.students, locale),
-        });
+        };
+        // No students yet (an empty class, an elective nobody chose): no count, what would happen.
+        if (c.students === 0) return tNone(c.kind, values);
+        return t(c.kind, { ...values, count: formatCount(c.students, locale), n: c.students });
       }
       case 'NON_WORKING_DAY': {
         const p = paper(c.paperId);
@@ -196,7 +201,10 @@ export function RoutineCard({ exam }: { exam: ExamDetail }) {
               )}
               {data.unscheduled > 0 && (
                 <p className="text-muted-foreground text-sm" data-testid="routine-unscheduled">
-                  {t('unscheduled', { count: formatCount(data.unscheduled, locale) })}
+                  {t('unscheduled', {
+                    count: formatCount(data.unscheduled, locale),
+                    n: data.unscheduled,
+                  })}
                 </p>
               )}
             </>
@@ -279,32 +287,59 @@ function RoutineSheet({
     preview: ExamRoutinePreview;
   } | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const errors: Record<string, string> = {
+  // Bumped by every change to the rules and by closing: a preview answered after that is dropped,
+  // so what is shown (and applied) is always the current rules' draft.
+  const round = useRef(0);
+  const maxDays = formatCount(EXAM_ROUTINE_MAX_WINDOW_DAYS, locale);
+  const paperNames = (ids: string[]) =>
+    ids
+      .map((id) => papers.get(id))
+      .filter((p): p is PaperName => !!p)
+      .map((p) => `${p.className} · ${p.subjectName}`)
+      .join(', ');
+  const errors: Record<string, string | ((e: ApiError) => string)> = {
     PREVIEW_CHANGED: t('errors.PREVIEW_CHANGED'),
     ROUTINE_INCOMPLETE: t('errors.ROUTINE_INCOMPLETE'),
-    MARKS_EXIST: t('errors.MARKS_EXIST'),
+    MARKS_EXIST: (e) =>
+      t('errors.MARKS_EXIST', {
+        papers: paperNames(
+          (e.body as { examSubjectIds?: string[] } | undefined)?.examSubjectIds ?? [],
+        ),
+      }),
     ARCHIVED: t('errors.ARCHIVED'),
     UNKNOWN_PAPER: t('errors.UNKNOWN_PAPER'),
     TOGETHER_SAME_CLASS: t('errors.TOGETHER_SAME_CLASS'),
+    WINDOW_TOO_LONG: t('errors.WINDOW_TOO_LONG', { days: maxDays }),
+  };
+  const drop = () => {
+    round.current += 1;
+    setShown(null);
+    setConfirming(false);
   };
   /** Any change to the rules drops the preview: apply only ever sends what was shown. */
   const setForm = (next: RulesForm) => {
     setFormState(next);
-    setShown(null);
-    setConfirming(false);
+    drop();
+  };
+  /** Closing drops the preview too; the rules stay for the next time. */
+  const setOpen = (next: boolean) => {
+    if (!next) drop();
+    onOpenChange(next);
   };
   const preview = useMutation({
-    mutationFn: (rules: ExamRoutineRulesInput) =>
+    mutationFn: (v: { rules: ExamRoutineRulesInput; round: number }) =>
       client.api<ExamRoutinePreview>(`/exams/${exam.id}/routine/preview`, {
         method: 'POST',
-        json: rules,
+        json: v.rules,
       }),
-    onSuccess: (out, rules) => {
-      setShown({ rules, preview: out });
+    onSuccess: (out, v) => {
+      if (v.round !== round.current) return;
+      setShown({ rules: v.rules, preview: out });
       setConfirming(false);
     },
     onError: (e) => {
-      const own = e instanceof ApiError && e.code ? errors[e.code] : undefined;
+      const entry = e instanceof ApiError && e.code ? errors[e.code] : undefined;
+      const own = typeof entry === 'function' ? entry(e as ApiError) : entry;
       toast.error(own ?? explain(e));
     },
   });
@@ -314,11 +349,7 @@ function RoutineSheet({
     {
       success: t('applied'),
       errors,
-      onSuccess: () => {
-        setShown(null);
-        setConfirming(false);
-        onOpenChange(false);
-      },
+      onSuccess: () => setOpen(false),
       onError: (e) => {
         // The exam moved on: what was shown is no longer what would be written.
         if (e instanceof ApiError && e.code === 'PREVIEW_CHANGED') setShown(null);
@@ -332,8 +363,17 @@ function RoutineSheet({
     label: `${p.className} · ${p.subjectName}`,
   }));
   const found = problems(form, papers);
+  const tooLong = examRoutineWindowTooLong(exam.startsOn, exam.endsOn);
   const result = shown?.preview;
-  const canApply = !!result && result.unplaced.length === 0 && !apply.isPending;
+  // Why apply would be refused, as the preview already shows.
+  const blocked = !result
+    ? null
+    : result.unplaced.length > 0
+      ? t('applyBlocked.unplaced')
+      : result.withMarks.length > 0
+        ? t('applyBlocked.withMarks')
+        : null;
+  const canApply = !!result && !blocked && !apply.isPending;
   const doApply = () => {
     if (!shown) return;
     if (shown.preview.replaces > 0 && !confirming) {
@@ -344,7 +384,7 @@ function RoutineSheet({
   };
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={setOpen}>
       <SheetContent
         side="right"
         className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
@@ -435,7 +475,7 @@ function RoutineSheet({
                     value={String(g.days)}
                     options={Array.from({ length: EXAM_ROUTINE_MAX_GAP_DAYS }, (_, d) => ({
                       value: String(d + 1),
-                      label: t('gapDaysOption', { count: formatCount(d + 1, locale) }),
+                      label: t('gapDaysOption', { count: formatCount(d + 1, locale), n: d + 1 }),
                     }))}
                     onChange={(v) =>
                       setForm({
@@ -562,6 +602,13 @@ function RoutineSheet({
             )}
           </Block>
 
+          {tooLong && (
+            <Alert variant="destructive" data-testid="routine-window-too-long">
+              <TriangleAlertIcon aria-hidden />
+              <AlertDescription>{t('errors.WINDOW_TOO_LONG', { days: maxDays })}</AlertDescription>
+            </Alert>
+          )}
+
           {found.length > 0 && (
             <ul className="text-destructive flex flex-col gap-1 text-sm" role="alert">
               {found.map((p) => (
@@ -573,8 +620,8 @@ function RoutineSheet({
           <Button
             type="button"
             variant={result ? 'outline' : 'default'}
-            disabled={found.length > 0 || preview.isPending}
-            onClick={() => preview.mutate(toRules(form))}
+            disabled={tooLong || found.length > 0 || preview.isPending}
+            onClick={() => preview.mutate({ rules: toRules(form), round: round.current })}
             data-testid="routine-preview"
           >
             <EyeIcon aria-hidden />
@@ -590,9 +637,17 @@ function RoutineSheet({
                   <TriangleAlertIcon aria-hidden />
                   <AlertTitle>{t('confirmTitle')}</AlertTitle>
                   <AlertDescription>
-                    {t('replaces', { count: formatCount(result.replaces, locale) })}
+                    {t('replaces', {
+                      count: formatCount(result.replaces, locale),
+                      n: result.replaces,
+                    })}
                   </AlertDescription>
                 </Alert>
+              )}
+              {blocked && (
+                <p className="text-destructive text-sm" data-testid="routine-apply-blocked">
+                  {blocked}
+                </p>
               )}
               <div className="flex flex-wrap gap-2">
                 {confirming && (
@@ -673,6 +728,7 @@ function PreviewResult({
       <p className="text-sm font-medium" data-testid="routine-summary">
         {t('summary', {
           days: formatCount(preview.examDays.length, locale),
+          n: preview.examDays.length,
           placed: formatCount(preview.slots.length, locale),
           total: formatCount(papers.size, locale),
         })}
@@ -699,6 +755,25 @@ function PreviewResult({
           </AlertDescription>
         </Alert>
       )}
+      {preview.withMarks.length > 0 && (
+        <Alert variant="destructive" data-testid="routine-with-marks">
+          <TriangleAlertIcon aria-hidden />
+          <AlertTitle>{t('withMarksTitle')}</AlertTitle>
+          <AlertDescription>
+            <p>{t('withMarksHint')}</p>
+            <ul className="flex flex-col gap-1">
+              {preview.withMarks.map((id) => {
+                const p = papers.get(id);
+                return (
+                  <li key={id}>
+                    {p?.className} · {p?.subjectName}
+                  </li>
+                );
+              })}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
       {preview.conflicts.length > 0 && (
         <ConflictList
           conflicts={preview.conflicts}
@@ -708,7 +783,7 @@ function PreviewResult({
       )}
       {preview.replaces > 0 && (
         <p className="text-muted-foreground text-sm" data-testid="routine-replaces">
-          {t('replaces', { count: formatCount(preview.replaces, locale) })}
+          {t('replaces', { count: formatCount(preview.replaces, locale), n: preview.replaces })}
         </p>
       )}
       {exam.classes.map((c) => {
