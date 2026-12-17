@@ -5,11 +5,13 @@ import {
   examRoutineConflicts,
   examRoutineDays,
   examRoutineRulesProblem,
+  examRoutineWindowTooLong,
   type ExamRoutineInput,
   type ExamRoutinePaper,
   type ExamRoutinePaperSet,
 } from './exam-routine.js';
 import { examRoutineRulesSchema, type ExamRoutineRules } from './exam-routine-schema.js';
+import { EXAM_ROUTINE_MAX_WINDOW_DAYS } from './exam-routine-values.js';
 
 // Exam tools part 4: the routine generator. 1 June 2026 is a Monday; Friday (5) is the weekly off
 // day and 3 June a holiday in these inputs.
@@ -129,6 +131,14 @@ describe('the rules (examRoutineRulesSchema)', () => {
     expect(examRoutineRulesSchema.safeParse({ together: [[id]] }).success).toBe(false);
   });
 
+  it('drafts for windows of up to 120 days from the first day to the last', () => {
+    expect(EXAM_ROUTINE_MAX_WINDOW_DAYS).toBe(120);
+    expect(examRoutineWindowTooLong('2026-06-01', '2026-06-01')).toBe(false);
+    expect(examRoutineWindowTooLong('2026-06-01', '2026-09-29')).toBe(false); // + 120 days
+    expect(examRoutineWindowTooLong('2026-06-01', '2026-09-30')).toBe(true);
+    expect(examRoutineWindowTooLong('2026-06-01', '2036-06-01')).toBe(true);
+  });
+
   it('names a paper the exam does not have, or a combined paper within one class', () => {
     const i = input();
     expect(
@@ -238,6 +248,45 @@ describe('draftExamRoutine', () => {
       expect(compulsory).not.toContain(dateOf(draft, id));
     }
     expect(draft.unplaced).toEqual([]);
+    // Nor beside each other: science students take both once they choose.
+    expect(dateOf(draft, 'bio9')).not.toBe(dateOf(draft, 'hm9'));
+  });
+
+  it('an elective for every group that nobody chose yet sits apart from every group’s papers', () => {
+    // Class 9: Bangla and English for all, Physics (Science), Accounting (Business) and
+    // Agriculture, an elective open to both groups that nobody has chosen yet.
+    const papers = [
+      paper('ban', 'c9', 0),
+      paper('eng', 'c9', 1),
+      paper('phy', 'c9', 2, { studyGroupId: 'sci' }),
+      paper('acc', 'c9', 3, { studyGroupId: 'bus' }),
+      paper('agr', 'c9', 4, { isElective: true }),
+    ];
+    const base = input({ classes: ['c9'], papers, endsOn: '2026-06-30' });
+    const draft = draftExamRoutine(
+      {
+        ...base,
+        paperSets: [
+          { paperIds: ['ban', 'eng', 'phy'], students: 20 },
+          { paperIds: ['ban', 'eng', 'acc'], students: 20 },
+        ],
+      },
+      rules(),
+    );
+    expect(draft.unplaced).toEqual([]);
+    for (const id of ['ban', 'eng', 'phy', 'acc']) {
+      expect(dateOf(draft, 'agr'), id).not.toBe(dateOf(draft, id));
+    }
+    // Five science students then choose it: still nothing clashes.
+    const later = {
+      ...base,
+      paperSets: [
+        { paperIds: ['ban', 'eng', 'phy'], students: 15 },
+        { paperIds: ['ban', 'eng', 'phy', 'agr'], students: 5 },
+        { paperIds: ['ban', 'eng', 'acc'], students: 20 },
+      ],
+    };
+    expect(examRoutineConflicts(later, draft.slots).conflicts).toEqual([]);
   });
 
   it('keeps a sitting within the seats and the rooms within the invigilators', () => {
@@ -279,7 +328,7 @@ describe('draftExamRoutine', () => {
       paperId: 'math6',
       reason: 'WINDOW_FULL',
     });
-    // Two papers, two days, a free day before English: only the gap keeps it out.
+    // Two papers, two days, a free day before each: the second can never have its free day.
     const pair = input({
       endsOn: '2026-06-02',
       classes: ['c6'],
@@ -287,9 +336,72 @@ describe('draftExamRoutine', () => {
       paperSets: [{ paperIds: ['ban6', 'eng6'], students: 30 }],
     });
     expect(
-      draftExamRoutine(pair, rules({ gaps: [{ paperId: 'eng6', days: 1 }] })).unplaced,
+      draftExamRoutine(
+        pair,
+        rules({
+          gaps: [
+            { paperId: 'ban6', days: 1 },
+            { paperId: 'eng6', days: 1 },
+          ],
+        }),
+      ).unplaced,
     ).toEqual([{ paperId: 'eng6', reason: 'GAP_TOO_LONG' }]);
     expect(draftExamRoutine(pair, rules()).unplaced).toEqual([]);
+    // Three papers in two days: the days are short with or without the free day before Maths.
+    const three = input({
+      endsOn: '2026-06-02',
+      classes: ['c6'],
+      papers: SIX,
+      paperSets: [{ paperIds: ['ban6', 'eng6', 'math6'], students: 30 }],
+    });
+    expect(
+      draftExamRoutine(three, rules({ gaps: [{ paperId: 'math6', days: 1 }] })).unplaced,
+    ).toEqual([{ paperId: 'math6', reason: 'WINDOW_FULL' }]);
+  });
+
+  it('puts a paper with free days first when subject order leaves no room for them', () => {
+    // A class of one set; every day of the window is an exam day.
+    const run = (n: number, days: number, gaps: { paperId: string; days: number }[]) => {
+      const papers = Array.from({ length: n }, (_, i) => paper(`p${i}`, 'c6', i));
+      return draftExamRoutine(
+        {
+          startsOn: '2026-06-01',
+          endsOn: `2026-06-0${days}`,
+          nonWorkingDays: {},
+          classes: ['c6'],
+          papers,
+          paperSets: [{ paperIds: papers.map((p) => p.id), students: 30 }],
+          rooms: [],
+          invigilators: 0,
+        },
+        rules({ gaps }),
+      );
+    };
+    // Two papers in two days, a free day before the second: it goes first.
+    const two = run(2, 2, [{ paperId: 'p1', days: 1 }]);
+    expect(two.unplaced).toEqual([]);
+    expect(two.slots.map((s) => [s.paperId, s.date])).toEqual([
+      ['p1', '2026-06-01'],
+      ['p0', '2026-06-02'],
+    ]);
+    // Four papers in five days, a free day before p1 and p3: p1, p0, p2, a free day, p3.
+    const four = run(4, 5, [
+      { paperId: 'p1', days: 1 },
+      { paperId: 'p3', days: 1 },
+    ]);
+    expect(four.unplaced).toEqual([]);
+    expect(four.slots.map((s) => [s.paperId, s.date])).toEqual([
+      ['p1', '2026-06-01'],
+      ['p0', '2026-06-02'],
+      ['p2', '2026-06-03'],
+      ['p3', '2026-06-05'],
+    ]);
+    // When subject order fits, it is kept.
+    expect(run(3, 4, [{ paperId: 'p2', days: 1 }]).slots.map((s) => s.paperId)).toEqual([
+      'p0',
+      'p1',
+      'p2',
+    ]);
   });
 
   it('gives the same draft for the same input', () => {
@@ -324,7 +436,7 @@ describe('examRoutineConflicts', () => {
       { paperId: 'phy9', date: '2026-06-02', startTime: '10:00' },
       { paperId: 'bio9', date: '2026-06-04', startTime: null },
       { paperId: 'hm9', date: '2026-06-04', startTime: null },
-      { paperId: 'acc9', date: '2026-06-04', startTime: '10:00' },
+      { paperId: 'acc9', date: '2026-06-04', startTime: null },
       // A holiday, and a Friday after the exam.
       { paperId: 'math6', date: '2026-06-03', startTime: '10:00' },
     ]);
@@ -385,6 +497,51 @@ describe('examRoutineConflicts', () => {
         nameEn: null,
       },
       { type: 'OUTSIDE_EXAM', paperId: 'phy9', date: '2026-06-13' },
+    ]);
+  });
+
+  it('flags clashes nobody sits yet (no students, no choices) with no students counted', () => {
+    // A class with no students yet, every paper in one sitting.
+    const empty = examRoutineConflicts(
+      input({ classes: ['c6'], papers: SIX, paperSets: [] }),
+      SIX.map((p) => ({ paperId: p.id, date: '2026-06-01', startTime: '10:00' })),
+    );
+    const clash = (a: string, b: string, kind: string) => ({
+      type: 'CLASH',
+      date: '2026-06-01',
+      startTime: '10:00',
+      paperIds: [a, b],
+      students: 0,
+      kind,
+    });
+    expect(empty.conflicts).toEqual([
+      clash('ban6', 'eng6', 'CLASS'),
+      clash('ban6', 'math6', 'CLASS'),
+      clash('eng6', 'math6', 'CLASS'),
+    ]);
+    // Biology (nobody has chosen it yet) beside Bangla, and Accounting (no business students)
+    // beside Physics, which science students sit: Accounting and Physics never meet.
+    const sets = SETS.filter((s) => !s.paperIds.includes('acc9')).map((s) => ({
+      ...s,
+      paperIds: s.paperIds.filter((id) => id !== 'bio9'),
+    }));
+    const unchosen = examRoutineConflicts(input({ paperSets: sets }), [
+      { paperId: 'ban9', date: '2026-06-01', startTime: '10:00' },
+      { paperId: 'bio9', date: '2026-06-01', startTime: '10:00' },
+      { paperId: 'phy9', date: '2026-06-02', startTime: '10:00' },
+      { paperId: 'acc9', date: '2026-06-02', startTime: '10:00' },
+      { paperId: 'hm9', date: '2026-06-04', startTime: '10:00' },
+      { paperId: 'ban6', date: '2026-06-04', startTime: '10:00' },
+    ]);
+    expect(unchosen.conflicts).toEqual([
+      {
+        type: 'CLASH',
+        date: '2026-06-01',
+        startTime: '10:00',
+        paperIds: ['ban9', 'bio9'],
+        students: 0,
+        kind: 'ELECTIVE',
+      },
     ]);
   });
 

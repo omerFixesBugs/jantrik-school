@@ -7,6 +7,7 @@
 import type { NonWorkingDay } from './attendance.js';
 import { addDays, type IsoDate } from './dates.js';
 import type { ExamRoutineRules } from './exam-routine-schema.js';
+import { EXAM_ROUTINE_MAX_WINDOW_DAYS } from './exam-routine-values.js';
 
 /** An exam subject ("paper") of the exam. */
 export interface ExamRoutinePaper {
@@ -62,7 +63,7 @@ export const EXAM_ROUTINE_UNPLACED_REASONS = [
   'NO_EXAM_DAYS',
   /** More students sit it than all the seats (or the rooms the invigilators can watch) hold. */
   'TOO_MANY_CANDIDATES',
-  /** The gap days leave no exam day for it in the window. */
+  /** The free days are what keeps it out: without them it (and more papers) would be placed. */
   'GAP_TOO_LONG',
   /** No sitting left: add days, a second start time or more papers a day. */
   'WINDOW_FULL',
@@ -90,7 +91,10 @@ export type ExamRoutineConflict =
       startTime: string | null;
       /** In paper order. */
       paperIds: [string, string];
-      /** Students who sit both. */
+      /**
+       * Students who sit both; 0 when nobody does yet (a class with no students, an elective
+       * nobody chose) but some would once they join or choose.
+       */
       students: number;
       kind: ExamRoutineClashKind;
     }
@@ -130,6 +134,13 @@ export interface ExamRoutinePreview extends ExamRoutineConflicts {
   slots: ExamRoutineSlot[];
   unplaced: ExamRoutineUnplaced[];
   replaces: number;
+  /** Papers the draft would move that already have marks: apply refuses (409 MARKS_EXIST). */
+  withMarks: string[];
+}
+
+/** Whether the exam's days run longer than the generator drafts for (422 WINDOW_TOO_LONG). */
+export function examRoutineWindowTooLong(startsOn: IsoDate, endsOn: IsoDate): boolean {
+  return endsOn > addDays(startsOn, EXAM_ROUTINE_MAX_WINDOW_DAYS);
 }
 
 /** A rule naming a paper the exam does not have, or a combined paper within one class. */
@@ -194,12 +205,14 @@ interface Unit {
 const sittingKey = (date: IsoDate, startTime: string | null) => `${date}|${startTime ?? ''}`;
 
 /**
- * Sets of papers sat together, for the draft: the real ones, plus for a paper nobody sits yet (no
- * students in its group, or no choices typed) one as if a student of its class and group sat it
- * with every paper all such students sit (the class's, and the group's, outside the elective
- * pool), so it is never placed beside one of those.
+ * Sets of papers sat together, for the draft and the conflict checks: the real ones, plus for a
+ * paper nobody sits yet (no students in its group, or no choices typed) placeholders with no
+ * students: as if a student of its class sat it with every paper they could sit (the class's
+ * common papers, their group's, and every elective open to them), one such student for each group
+ * of the class when the paper is common to all. So it is never placed beside a paper it may share
+ * students with once students join or choose.
  */
-function draftSets(papers: readonly ExamRoutinePaper[], real: readonly ExamRoutinePaperSet[]) {
+function routineSets(papers: readonly ExamRoutinePaper[], real: readonly ExamRoutinePaperSet[]) {
   const index = new Map(papers.map((p, i) => [p.id, i]));
   const sets = new Map<string, { papers: number[]; students: number }>();
   const add = (ids: number[], students: number) => {
@@ -216,20 +229,31 @@ function draftSets(papers: readonly ExamRoutinePaper[], real: readonly ExamRouti
     if (s.students > 0) for (const i of ids) sat.add(i);
     add(ids, Math.max(0, s.students));
   }
+  // Each class's groups (null: a class without groups).
+  const groupsOf = new Map<string, (string | null)[]>();
+  for (const p of papers) {
+    const groups = groupsOf.get(p.examClassId) ?? [];
+    if (p.studyGroupId !== null && !groups.includes(p.studyGroupId)) groups.push(p.studyGroupId);
+    groupsOf.set(p.examClassId, groups);
+  }
   for (const [i, p] of papers.entries()) {
     if (sat.has(i)) continue;
-    const alongside = papers
-      .map((q, j) => ({ q, j }))
-      .filter(
-        ({ q, j }) =>
-          q.examClassId === p.examClassId &&
-          (j === i ||
-            (!q.isElective &&
-              (q.studyGroupId === null ||
-                (p.studyGroupId !== null && q.studyGroupId === p.studyGroupId)))),
-      )
-      .map(({ j }) => j);
-    add(alongside, 0);
+    const classGroups = groupsOf.get(p.examClassId)!;
+    const groups =
+      p.studyGroupId !== null ? [p.studyGroupId] : classGroups.length > 0 ? classGroups : [null];
+    for (const g of groups) {
+      add(
+        papers
+          .map((q, j) => ({ q, j }))
+          .filter(
+            ({ q, j }) =>
+              q.examClassId === p.examClassId &&
+              (j === i || q.studyGroupId === null || q.studyGroupId === g),
+          )
+          .map(({ j }) => j),
+        0,
+      );
+    }
   }
   return [...sets.values()].sort((a, b) =>
     a.papers.join(',') < b.papers.join(',') ? -1 : a.papers.join(',') > b.papers.join(',') ? 1 : 0,
@@ -238,12 +262,15 @@ function draftSets(papers: readonly ExamRoutinePaper[], real: readonly ExamRouti
 
 /**
  * Draft a routine. Greedy in time order: for each sitting (an exam day × a start time), for each
- * class in order, the first unplaced unit (a paper, or a combined group as one unit) in subject
- * order that fits is placed, then every later unit of that class that still fits (a group's or an
- * elective's papers sit in parallel when no student sits both). A unit fits when none of its
- * students has a paper in this sitting already, none passes the papers a day, its gap rule (and
- * any placed paper's) holds, and, when rooms exist, the sitting's students fit the seats and the
- * rooms they need are no more than the invigilators (unchecked when the pool is empty).
+ * class in order, every unplaced unit (a paper, or a combined group as one unit) in subject order
+ * that fits is placed (a group's or an elective's papers sit in parallel when no student sits
+ * both). A unit fits when none of its students has a paper in this sitting already, none passes
+ * the papers a day, none sat anything on its free days, and, when rooms exist, the sitting's
+ * students fit the seats and the rooms they need are no more than the invigilators (unchecked when
+ * the pool is empty). When subject order leaves a paper out and there are free-day rules, the
+ * papers with free days are tried first (a paper sat first needs no free day before it), then
+ * those with the longest free days first; the draft that places the most papers wins, subject
+ * order on a tie. Deterministic: the same input and rules give the same draft.
  */
 export function draftExamRoutine(
   input: ExamRoutineInput,
@@ -251,7 +278,7 @@ export function draftExamRoutine(
 ): ExamRoutineDraft {
   const papers = input.papers;
   const index = new Map(papers.map((p, i) => [p.id, i]));
-  const sets = draftSets(papers, input.paperSets);
+  const sets = routineSets(papers, input.paperSets);
   const setsOf: number[][] = papers.map(() => []);
   for (const [si, s] of sets.entries()) for (const i of s.papers) setsOf[i]!.push(si);
   const gapOf = new Map(
@@ -282,84 +309,120 @@ export function draftExamRoutine(
   }
   for (const i of papers.keys()) if (!unitOf.has(i)) makeUnit([i]);
 
-  // Each class's units in subject order (a combined unit at its paper's place in each class).
-  const unitsByClass = new Map<string, number[]>();
+  const seats = input.rooms.reduce((n, c) => n + c, 0);
+  const hasRooms = input.rooms.length > 0;
+  /** More students than all the seats, or than the rooms the invigilators can watch. */
+  const tooMany = (u: Unit) =>
+    hasRooms &&
+    (u.students > seats ||
+      (input.invigilators > 0 && examRoomsNeeded(u.students, input.rooms) > input.invigilators));
+
+  // Each class's units in subject order (a combined unit at its paper's place in each class),
+  // leaving out those that fit no sitting.
+  const subjectOrder = new Map<string, number[]>();
   for (const classId of input.classes) {
     const members = papers
       .map((p, i) => ({ p, i }))
       .filter(({ p }) => p.examClassId === classId)
       .sort((a, b) => a.p.sortOrder - b.p.sortOrder || a.i - b.i)
-      .map(({ i }) => unitOf.get(i)!);
-    unitsByClass.set(classId, [...new Set(members)]);
+      .map(({ i }) => unitOf.get(i)!)
+      .filter((ui) => !tooMany(units[ui]!));
+    subjectOrder.set(classId, [...new Set(members)]);
   }
-
-  const seats = input.rooms.reduce((n, c) => n + c, 0);
-  const hasRooms = input.rooms.length > 0;
-  // State: where each unit sits, which sets each sitting holds, each set's papers per day and its
-  // placed papers with a gap rule, and each sitting's students.
-  const placed = new Map<number, Sitting>();
-  const inSitting = new Map<string, Set<number>>();
-  const perDay: Map<IsoDate, number>[] = sets.map(() => new Map());
-  const gapped: { date: IsoDate; days: number }[][] = sets.map(() => []);
-  const students = new Map<string, number>();
-
-  const fits = (u: Unit, s: Sitting, ignoreGaps = false): boolean => {
-    const key = sittingKey(s.date, s.startTime);
-    const here = inSitting.get(key);
-    for (const [si, n] of u.sets) {
-      if (here?.has(si)) return false;
-      if ((perDay[si]!.get(s.date) ?? 0) + n > rules.papersPerDay) return false;
-    }
-    if (!ignoreGaps) {
-      for (const g of u.gaps) {
-        for (const si of g.sets) {
-          for (let d = 1; d <= g.days; d++) {
-            if (perDay[si]!.get(addDays(s.date, -d))) return false;
-          }
-        }
-      }
-      // A paper placed later whose own gap days this date falls in.
-      for (const si of u.sets.keys()) {
-        for (const q of gapped[si]!) {
-          if (q.date > s.date && addDays(q.date, -q.days) <= s.date) return false;
-        }
-      }
-    }
-    if (hasRooms) {
-      const total = (students.get(key) ?? 0) + u.students;
-      if (total > seats) return false;
-      if (input.invigilators > 0 && examRoomsNeeded(total, input.rooms) > input.invigilators) {
-        return false;
-      }
-    }
-    return true;
-  };
-
-  const place = (ui: number, s: Sitting) => {
-    const u = units[ui]!;
-    const key = sittingKey(s.date, s.startTime);
-    placed.set(ui, s);
-    const here = inSitting.get(key) ?? new Set<number>();
-    for (const [si, n] of u.sets) {
-      here.add(si);
-      perDay[si]!.set(s.date, (perDay[si]!.get(s.date) ?? 0) + n);
-    }
-    inSitting.set(key, here);
-    for (const g of u.gaps)
-      for (const si of g.sets) gapped[si]!.push({ date: s.date, days: g.days });
-    students.set(key, (students.get(key) ?? 0) + u.students);
-  };
-
   const times = [...new Set(rules.startTimes)].sort();
   const sittings: Sitting[] = examRoutineDays(input).flatMap((date) =>
     times.map((startTime) => ({ date, startTime })),
   );
-  for (const s of sittings) {
-    for (const classId of input.classes) {
-      for (const ui of unitsByClass.get(classId) ?? []) {
-        if (!placed.has(ui) && fits(units[ui]!, s)) place(ui, s);
+
+  /** One greedy pass over the sittings, units tried in `order`; where each unit was placed. */
+  const run = (order: Map<string, number[]>, withGaps: boolean): Map<number, Sitting> => {
+    // State: which sets each sitting holds, each set's papers per day, each sitting's students.
+    const placed = new Map<number, Sitting>();
+    const inSitting = new Map<string, Set<number>>();
+    const perDay: Map<IsoDate, number>[] = sets.map(() => new Map());
+    const students = new Map<string, number>();
+    const fits = (u: Unit, s: Sitting): boolean => {
+      const key = sittingKey(s.date, s.startTime);
+      const here = inSitting.get(key);
+      for (const [si, n] of u.sets) {
+        if (here?.has(si)) return false;
+        if ((perDay[si]!.get(s.date) ?? 0) + n > rules.papersPerDay) return false;
+      }
+      // Sittings run in time order, so only the days before can hold a paper already.
+      if (withGaps) {
+        for (const g of u.gaps) {
+          for (const si of g.sets) {
+            for (let d = 1; d <= g.days; d++) {
+              if (perDay[si]!.get(addDays(s.date, -d))) return false;
+            }
+          }
+        }
+      }
+      if (hasRooms) {
+        const total = (students.get(key) ?? 0) + u.students;
+        if (total > seats) return false;
+        if (input.invigilators > 0 && examRoomsNeeded(total, input.rooms) > input.invigilators) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const place = (u: Unit, ui: number, s: Sitting) => {
+      const key = sittingKey(s.date, s.startTime);
+      placed.set(ui, s);
+      const here = inSitting.get(key) ?? new Set<number>();
+      for (const [si, n] of u.sets) {
+        here.add(si);
+        perDay[si]!.set(s.date, (perDay[si]!.get(s.date) ?? 0) + n);
+      }
+      inSitting.set(key, here);
+      students.set(key, (students.get(key) ?? 0) + u.students);
+    };
+    for (const s of sittings) {
+      for (const classId of input.classes) {
+        for (const ui of order.get(classId) ?? []) {
+          const u = units[ui]!;
+          if (!placed.has(ui) && fits(u, s)) place(u, ui, s);
+        }
       }
     }
+    return placed;
+  };
+  const paperCount = (placed: Map<number, Sitting>) =>
+    [...placed.keys()].reduce((n, ui) => n + units[ui]!.papers.length, 0);
+  // The papers any draft could place (the others have too many candidates).
+  const placeable = [...new Set([...subjectOrder.values()].flat())].reduce(
+    (n, ui) => n + units[ui]!.papers.length,
+    0,
+  );
+  /** Each class's units with the given key first (higher first), subject order otherwise. */
+  const reorder = (key: (u: Unit) => number) =>
+    new Map(
+      [...subjectOrder].map(([classId, list]) => [
+        classId,
+        list
+          .map((ui, k) => ({ ui, k, w: key(units[ui]!) }))
+          .sort((a, b) => b.w - a.w || a.k - b.k)
+          .map(({ ui }) => ui),
+      ]),
+    );
+
+  let placed = run(subjectOrder, true);
+  if (paperCount(placed) < placeable && gapOf.size > 0) {
+    for (const order of [
+      reorder((u) => (u.gaps.length > 0 ? 1 : 0)),
+      reorder((u) => Math.max(0, ...u.gaps.map((g) => g.days))),
+    ]) {
+      const other = run(order, true);
+      if (paperCount(other) > paperCount(placed)) placed = other;
+    }
+  }
+  // The free days are to blame when dropping them would place more papers: a paper left over that
+  // would then be placed waits for them (GAP_TOO_LONG); the rest need more days (WINDOW_FULL).
+  let withoutGaps: Map<number, Sitting> | null = null;
+  if (paperCount(placed) < placeable && gapOf.size > 0) {
+    const free = run(subjectOrder, false);
+    if (paperCount(free) > paperCount(placed)) withoutGaps = free;
   }
 
   const slots: ExamRoutineSlot[] = [];
@@ -374,16 +437,8 @@ export function draftExamRoutine(
     const u = units[ui]!;
     let reason: ExamRoutineUnplacedReason = 'WINDOW_FULL';
     if (sittings.length === 0) reason = 'NO_EXAM_DAYS';
-    else if (
-      hasRooms &&
-      (u.students > seats ||
-        (input.invigilators > 0 && examRoomsNeeded(u.students, input.rooms) > input.invigilators))
-    ) {
-      reason = 'TOO_MANY_CANDIDATES';
-    } else if (rules.gaps.length > 0 && sittings.some((s) => fits(u, s, true))) {
-      // It fits somewhere but for the gap days (nothing else would let it in now).
-      reason = 'GAP_TOO_LONG';
-    }
+    else if (tooMany(u)) reason = 'TOO_MANY_CANDIDATES';
+    else if (withoutGaps?.has(ui)) reason = 'GAP_TOO_LONG';
     unplaced.push({ paperId: p.id, reason });
   }
   slots.sort(
@@ -407,9 +462,11 @@ const TYPE_RANK: Record<ExamRoutineConflictType, number> = {
 
 /**
  * What is wrong with a routine (a draft, or one saved by hand): two papers in one sitting sat by
- * the same students; a paper on an off day or holiday, or outside the exam's days; more students
- * in a sitting than seats, or more rooms needed than invigilators (both only when rooms exist).
- * A paper with a date and no time is its own sitting. Papers with no date are counted.
+ * the same students (or that would be, by the placeholders the draft keeps for papers nobody sits
+ * yet: such a clash has no students); a paper on an off day or holiday, or outside the exam's
+ * days; more students in a sitting than seats, or more rooms needed than invigilators (both only
+ * when rooms exist). The papers of a date with no time form one sitting of their own. Papers with
+ * no date are counted.
  */
 export function examRoutineConflicts(
   input: ExamRoutineInput,
@@ -448,14 +505,10 @@ export function examRoutineConflicts(
     sitting.papers.push(index.get(s.paperId)!);
     sittings.set(key, sitting);
   }
-  const sets = input.paperSets
-    .filter((s) => s.students > 0)
-    .map((s) => ({
-      papers: new Set(
-        s.paperIds.map((id) => index.get(id)).filter((i): i is number => i !== undefined),
-      ),
-      students: s.students,
-    }));
+  const sets = routineSets(input.papers, input.paperSets).map((s) => ({
+    papers: new Set(s.papers),
+    students: s.students,
+  }));
   const hasRooms = input.rooms.length > 0;
   const seats = input.rooms.reduce((n, c) => n + c, 0);
   for (const sitting of sittings.values()) {
@@ -465,10 +518,9 @@ export function examRoutineConflicts(
       for (let b = a + 1; b < here.length; b++) {
         const pa = here[a]!;
         const pb = here[b]!;
-        const both = sets
-          .filter((s) => s.papers.has(pa) && s.papers.has(pb))
-          .reduce((n, s) => n + s.students, 0);
-        if (both === 0) continue;
+        const shared = sets.filter((s) => s.papers.has(pa) && s.papers.has(pb));
+        if (shared.length === 0) continue;
+        const both = shared.reduce((n, s) => n + s.students, 0);
         const x = input.papers[pa]!;
         const y = input.papers[pb]!;
         conflicts.push({
