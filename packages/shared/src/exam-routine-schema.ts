@@ -4,15 +4,12 @@
  * itself: exam-routine.ts.
  */
 import { z } from 'zod';
-
-/** The most start times (shifts) a day can have. */
-export const EXAM_ROUTINE_MAX_START_TIMES = 3;
-/** The most papers one student sits in a day. */
-export const EXAM_ROUTINE_MAX_PAPERS_PER_DAY = 3;
-/** The most free days a gap rule asks for before a paper. */
-export const EXAM_ROUTINE_MAX_GAP_DAYS = 3;
-/** The start time when none is given. */
-export const EXAM_ROUTINE_DEFAULT_START_TIME = '10:00';
+import {
+  EXAM_ROUTINE_DEFAULT_START_TIME,
+  EXAM_ROUTINE_MAX_GAP_DAYS,
+  EXAM_ROUTINE_MAX_PAPERS_PER_DAY,
+  EXAM_ROUTINE_MAX_START_TIMES,
+} from './exam-routine-values.js';
 
 const timeSchema = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'HH:MM');
 
