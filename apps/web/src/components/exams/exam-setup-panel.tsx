@@ -23,12 +23,20 @@ import { useExamMutation, useExamQuery } from '@/lib/exams/api';
 import { ExamDialog, LoadError, useName } from './kit';
 import { partsProblems } from '@/lib/exams/parts';
 import { PartsEditor, partsLine, type PartsValue } from './parts-editor';
+import { RoutineCard } from './routine-card';
 
-/** The classes an exam covers and, per class, its subjects: routine date and time, parts, pass rule. */
+/**
+ * The classes an exam covers, the routine (drafted from rules, its conflicts) and, per class, its
+ * subjects: routine date and time, parts, pass rule.
+ */
 export function ExamSetupPanel({ exam }: { exam: ExamDetail }) {
   return (
     <div className="flex flex-col gap-(--section-gap)" data-testid="exam-setup">
       <ClassesCard exam={exam} />
+      {/* Exam tools part 4: the routine generator and the routine's conflicts (not once archived). */}
+      {exam.status !== 'ARCHIVED' && exam.classes.some((c) => c.subjects.length > 0) && (
+        <RoutineCard exam={exam} />
+      )}
       {exam.classes.map((c) => (
         <ClassSubjectsCard key={c.id} exam={exam} examClass={c} />
       ))}

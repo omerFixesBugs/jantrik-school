@@ -1,0 +1,741 @@
+'use client';
+
+import { useMutation } from '@tanstack/react-query';
+import {
+  EXAM_ROUTINE_DEFAULT_START_TIME,
+  EXAM_ROUTINE_MAX_GAP_DAYS,
+  EXAM_ROUTINE_MAX_PAPERS_PER_DAY,
+  EXAM_ROUTINE_MAX_START_TIMES,
+  formatCount,
+  formatDate,
+  formatWallClock,
+  type ExamDetail,
+  type ExamRoutineConflict,
+  type ExamRoutineConflicts,
+  type ExamRoutinePreview,
+  type ExamRoutineRulesInput,
+  type IsoDate,
+} from '@jantrik/shared';
+import {
+  CalendarCogIcon,
+  CircleCheckIcon,
+  EyeIcon,
+  PlusIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
+import { useLocale, useTranslations } from 'next-intl';
+import { useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
+import { SectionCard, SelectField, TextField } from '@/components/form-kit';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
+import type { Locale } from '@/i18n/config';
+import { ApiError } from '@/lib/api/errors';
+import { useAuth } from '@/lib/auth/auth-provider';
+import { useExamError, useExamMutation, useExamQuery } from '@/lib/exams/api';
+import { LoadError, useName } from './kit';
+
+// The exam routine (exam tools part 4, docs/exams.md → Routine generator): the saved routine's
+// conflicts, and a sheet that drafts the date sheet from rules (never kept, ET-6), previews it
+// and applies it. Hand changes stay in each subject's dialog.
+
+interface PaperName {
+  examClassId: string;
+  className: string;
+  subjectName: string;
+}
+
+/** The exam's papers (exam subjects) by id, with their class and subject in the UI language. */
+function usePapers(exam: ExamDetail) {
+  const name = useName();
+  const papers = new Map<string, PaperName>();
+  for (const c of exam.classes) {
+    for (const s of c.subjects) {
+      papers.set(s.id, {
+        examClassId: c.id,
+        className: name(c.classLevel),
+        subjectName: name(s.subject),
+      });
+    }
+  }
+  return papers;
+}
+
+/** A date, with the time when there is one. */
+function useWhen() {
+  const locale = useLocale() as Locale;
+  return (date: IsoDate, time: string | null, style: 'medium' | 'full' = 'medium') =>
+    time
+      ? `${formatDate(date, locale, style)}, ${formatWallClock(time, locale)}`
+      : formatDate(date, locale, style);
+}
+
+/** One conflict in plain words, naming the class, subject, date and time. */
+function useConflictLine(papers: Map<string, PaperName>) {
+  const t = useTranslations('exams.setupPanel.routine.conflict');
+  const locale = useLocale() as Locale;
+  const when = useWhen();
+  const paper = (id: string) =>
+    papers.get(id) ?? { examClassId: '', className: '', subjectName: '' };
+  return (c: ExamRoutineConflict): string => {
+    switch (c.type) {
+      case 'CLASH': {
+        const [a, b] = [paper(c.paperIds[0]), paper(c.paperIds[1])];
+        return t(c.kind, {
+          class: a.className,
+          a: a.subjectName,
+          b: b.subjectName,
+          when: when(c.date, c.startTime),
+          count: formatCount(c.students, locale),
+        });
+      }
+      case 'NON_WORKING_DAY': {
+        const p = paper(c.paperId);
+        const holiday = (locale === 'bn' ? c.nameBn : c.nameEn) ?? c.nameBn ?? c.nameEn ?? '';
+        return t(c.reason, {
+          class: p.className,
+          subject: p.subjectName,
+          date: formatDate(c.date, locale),
+          holiday,
+        });
+      }
+      case 'OUTSIDE_EXAM': {
+        const p = paper(c.paperId);
+        return t('OUTSIDE_EXAM', {
+          class: p.className,
+          subject: p.subjectName,
+          date: formatDate(c.date, locale),
+        });
+      }
+      case 'SEATS':
+        return t('SEATS', {
+          when: when(c.date, c.startTime),
+          students: formatCount(c.students, locale),
+          seats: formatCount(c.seats, locale),
+        });
+      case 'INVIGILATORS':
+        return t('INVIGILATORS', {
+          when: when(c.date, c.startTime),
+          rooms: formatCount(c.rooms, locale),
+          invigilators: formatCount(c.invigilators, locale),
+        });
+    }
+  };
+}
+
+function ConflictList({
+  conflicts,
+  papers,
+  testId,
+}: {
+  conflicts: ExamRoutineConflict[];
+  papers: Map<string, PaperName>;
+  testId: string;
+}) {
+  const line = useConflictLine(papers);
+  return (
+    <ul className="flex flex-col gap-2" data-testid={testId}>
+      {conflicts.map((c, i) => (
+        <li key={i} className="flex gap-2 text-sm" data-testid="routine-conflict">
+          <TriangleAlertIcon aria-hidden className="text-warning mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0 break-words">{line(c)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** On the setup tab: the saved routine's conflicts and papers without a date; "make the routine". */
+export function RoutineCard({ exam }: { exam: ExamDetail }) {
+  const t = useTranslations('exams.setupPanel.routine');
+  const locale = useLocale() as Locale;
+  const papers = usePapers(exam);
+  const q = useExamQuery<ExamRoutineConflicts>(`/exams/${exam.id}/routine/conflicts`);
+  const [open, setOpen] = useState(false);
+  const data = q.data;
+  return (
+    <SectionCard
+      id="exam-routine"
+      title={t('title')}
+      hint={t('hint')}
+      actions={
+        <Button onClick={() => setOpen(true)} data-testid="routine-generate">
+          <CalendarCogIcon aria-hidden />
+          {t('generate')}
+        </Button>
+      }
+    >
+      {q.isLoading ? (
+        <Skeleton className="h-12 rounded-lg" />
+      ) : q.error || !data ? (
+        <LoadError error={q.error} onRetry={() => void q.refetch()} />
+      ) : (
+        <div className="flex flex-col gap-3" aria-live="polite">
+          {data.conflicts.length === 0 && data.unscheduled === 0 ? (
+            <p className="flex gap-2 text-sm" data-testid="routine-clear">
+              <CircleCheckIcon aria-hidden className="text-success mt-0.5 size-4 shrink-0" />
+              {t('allClear')}
+            </p>
+          ) : (
+            <>
+              {data.conflicts.length > 0 && (
+                <ConflictList
+                  conflicts={data.conflicts}
+                  papers={papers}
+                  testId="routine-conflicts"
+                />
+              )}
+              {data.unscheduled > 0 && (
+                <p className="text-muted-foreground text-sm" data-testid="routine-unscheduled">
+                  {t('unscheduled', { count: formatCount(data.unscheduled, locale) })}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      <RoutineSheet exam={exam} papers={papers} open={open} onOpenChange={setOpen} />
+    </SectionCard>
+  );
+}
+
+// ─────────────────────────── The rules sheet ───────────────────────────
+
+interface RulesForm {
+  startTimes: string[];
+  papersPerDay: number;
+  gaps: { key: number; paperId: string; days: number }[];
+  together: { key: number; paperIds: string[] }[];
+}
+
+const INITIAL: RulesForm = {
+  startTimes: [EXAM_ROUTINE_DEFAULT_START_TIME],
+  papersPerDay: 1,
+  gaps: [],
+  together: [],
+};
+
+let nextKey = 1;
+
+/** What the form still lacks, in the order shown (nothing is sent while there is any). */
+function problems(form: RulesForm, papers: Map<string, PaperName>): string[] {
+  const out: string[] = [];
+  if (form.startTimes.some((s) => !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s))) {
+    out.push('timeMissing');
+  } else if (new Set(form.startTimes).size !== form.startTimes.length) out.push('timeTwice');
+  if (form.gaps.some((g) => !g.paperId)) out.push('gapPaperMissing');
+  const gapIds = form.gaps.map((g) => g.paperId).filter(Boolean);
+  if (new Set(gapIds).size !== gapIds.length) out.push('gapPaperTwice');
+  const groups = form.together.map((g) => g.paperIds.filter(Boolean));
+  if (groups.some((g) => g.length < 2)) out.push('togetherTooFew');
+  if (
+    groups.some((g) => {
+      const classes = g.map((id) => papers.get(id)?.examClassId);
+      return new Set(classes).size !== classes.length;
+    })
+  ) {
+    out.push('togetherSameClass');
+  }
+  if (new Set(groups.flat()).size !== groups.flat().length) out.push('togetherTwice');
+  return out;
+}
+
+function toRules(form: RulesForm): ExamRoutineRulesInput {
+  return {
+    startTimes: [...form.startTimes].sort(),
+    papersPerDay: form.papersPerDay,
+    gaps: form.gaps.map((g) => ({ paperId: g.paperId, days: g.days })),
+    together: form.together.map((g) => g.paperIds.filter(Boolean)),
+  };
+}
+
+function RoutineSheet({
+  exam,
+  papers,
+  open,
+  onOpenChange,
+}: {
+  exam: ExamDetail;
+  papers: Map<string, PaperName>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const t = useTranslations('exams.setupPanel.routine');
+  const locale = useLocale() as Locale;
+  const { client } = useAuth();
+  const explain = useExamError();
+  const [form, setFormState] = useState<RulesForm>(INITIAL);
+  const [shown, setShown] = useState<{
+    rules: ExamRoutineRulesInput;
+    preview: ExamRoutinePreview;
+  } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const errors: Record<string, string> = {
+    PREVIEW_CHANGED: t('errors.PREVIEW_CHANGED'),
+    ROUTINE_INCOMPLETE: t('errors.ROUTINE_INCOMPLETE'),
+    MARKS_EXIST: t('errors.MARKS_EXIST'),
+    ARCHIVED: t('errors.ARCHIVED'),
+    UNKNOWN_PAPER: t('errors.UNKNOWN_PAPER'),
+    TOGETHER_SAME_CLASS: t('errors.TOGETHER_SAME_CLASS'),
+  };
+  /** Any change to the rules drops the preview: apply only ever sends what was shown. */
+  const setForm = (next: RulesForm) => {
+    setFormState(next);
+    setShown(null);
+    setConfirming(false);
+  };
+  const preview = useMutation({
+    mutationFn: (rules: ExamRoutineRulesInput) =>
+      client.api<ExamRoutinePreview>(`/exams/${exam.id}/routine/preview`, {
+        method: 'POST',
+        json: rules,
+      }),
+    onSuccess: (out, rules) => {
+      setShown({ rules, preview: out });
+      setConfirming(false);
+    },
+    onError: (e) => {
+      const own = e instanceof ApiError && e.code ? errors[e.code] : undefined;
+      toast.error(own ?? explain(e));
+    },
+  });
+  const apply = useExamMutation(
+    (input: { rules: ExamRoutineRulesInput; version: string }) =>
+      client.api(`/exams/${exam.id}/routine/apply`, { method: 'POST', json: input }),
+    {
+      success: t('applied'),
+      errors,
+      onSuccess: () => {
+        setShown(null);
+        setConfirming(false);
+        onOpenChange(false);
+      },
+      onError: (e) => {
+        // The exam moved on: what was shown is no longer what would be written.
+        if (e instanceof ApiError && e.code === 'PREVIEW_CHANGED') setShown(null);
+        setConfirming(false);
+      },
+    },
+  );
+
+  const options = [...papers.entries()].map(([value, p]) => ({
+    value,
+    label: `${p.className} · ${p.subjectName}`,
+  }));
+  const found = problems(form, papers);
+  const result = shown?.preview;
+  const canApply = !!result && result.unplaced.length === 0 && !apply.isPending;
+  const doApply = () => {
+    if (!shown) return;
+    if (shown.preview.replaces > 0 && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    apply.mutate({ rules: shown.rules, version: shown.preview.version });
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+        data-testid="routine-sheet"
+      >
+        <SheetHeader className="pe-12">
+          <SheetTitle className="text-lg">{t('sheetTitle')}</SheetTitle>
+          <SheetDescription>{t('sheetHint')}</SheetDescription>
+        </SheetHeader>
+        <div className="flex min-w-0 flex-col gap-5 px-4 pb-6">
+          <Block title={t('startTimes')} hint={t('startTimesHint')}>
+            {form.startTimes.map((time, i) => (
+              <div key={i} className="flex items-end gap-2">
+                <TextField
+                  id={`routine-time-${i}`}
+                  label={t('startTime', { n: formatCount(i + 1, locale) })}
+                  type="time"
+                  value={time}
+                  onChange={(v) =>
+                    setForm({
+                      ...form,
+                      startTimes: form.startTimes.map((x, j) => (j === i ? v : x)),
+                    })
+                  }
+                  className="flex-1"
+                />
+                {form.startTimes.length > 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t('removeStartTime', { n: formatCount(i + 1, locale) })}
+                    onClick={() =>
+                      setForm({ ...form, startTimes: form.startTimes.filter((_, j) => j !== i) })
+                    }
+                  >
+                    <XIcon aria-hidden />
+                  </Button>
+                )}
+              </div>
+            ))}
+            {form.startTimes.length < EXAM_ROUTINE_MAX_START_TIMES && (
+              <AddButton
+                onClick={() => setForm({ ...form, startTimes: [...form.startTimes, ''] })}
+                testId="routine-add-time"
+              >
+                {t('addStartTime')}
+              </AddButton>
+            )}
+          </Block>
+
+          <SelectField
+            id="routine-per-day"
+            label={t('papersPerDay')}
+            hint={t('papersPerDayHint')}
+            value={String(form.papersPerDay)}
+            onChange={(v) => setForm({ ...form, papersPerDay: Number(v) })}
+            options={Array.from({ length: EXAM_ROUTINE_MAX_PAPERS_PER_DAY }, (_, i) => ({
+              value: String(i + 1),
+              label: t('papersPerDayOption', { count: formatCount(i + 1, locale) }),
+            }))}
+          />
+
+          <Block title={t('gaps')} hint={t('gapsHint')}>
+            {form.gaps.map((g, i) => (
+              <div
+                key={g.key}
+                className="flex flex-col gap-2 rounded-lg border p-3"
+                data-testid="routine-gap"
+              >
+                <SelectField
+                  id={`routine-gap-paper-${g.key}`}
+                  label={t('gapPaper')}
+                  value={g.paperId}
+                  placeholder={t('choosePaper')}
+                  options={options}
+                  onChange={(v) =>
+                    setForm({
+                      ...form,
+                      gaps: form.gaps.map((x, j) => (j === i ? { ...x, paperId: v } : x)),
+                    })
+                  }
+                />
+                <div className="flex items-end gap-2">
+                  <SelectField
+                    id={`routine-gap-days-${g.key}`}
+                    label={t('gapDays')}
+                    value={String(g.days)}
+                    options={Array.from({ length: EXAM_ROUTINE_MAX_GAP_DAYS }, (_, d) => ({
+                      value: String(d + 1),
+                      label: t('gapDaysOption', { count: formatCount(d + 1, locale) }),
+                    }))}
+                    onChange={(v) =>
+                      setForm({
+                        ...form,
+                        gaps: form.gaps.map((x, j) => (j === i ? { ...x, days: Number(v) } : x)),
+                      })
+                    }
+                    className="flex-1"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t('removeGap')}
+                    onClick={() => setForm({ ...form, gaps: form.gaps.filter((_, j) => j !== i) })}
+                  >
+                    <XIcon aria-hidden />
+                  </Button>
+                </div>
+              </div>
+            ))}
+            <AddButton
+              onClick={() =>
+                setForm({ ...form, gaps: [...form.gaps, { key: nextKey++, paperId: '', days: 1 }] })
+              }
+              testId="routine-add-gap"
+            >
+              {t('addGap')}
+            </AddButton>
+          </Block>
+
+          <Block title={t('together')} hint={t('togetherHint')}>
+            {form.together.map((g, i) => (
+              <fieldset
+                key={g.key}
+                className="flex min-w-0 flex-col gap-2 rounded-lg border p-3"
+                data-testid="routine-together"
+              >
+                <legend className="px-1 text-sm font-medium">
+                  {t('togetherGroup', { n: formatCount(i + 1, locale) })}
+                </legend>
+                {g.paperIds.map((paperId, k) => (
+                  <div key={k} className="flex items-end gap-2">
+                    <SelectField
+                      id={`routine-together-${g.key}-${k}`}
+                      label={t('togetherPaper', { n: formatCount(k + 1, locale) })}
+                      value={paperId}
+                      placeholder={t('choosePaper')}
+                      options={options}
+                      onChange={(v) =>
+                        setForm({
+                          ...form,
+                          together: form.together.map((x, j) =>
+                            j === i
+                              ? { ...x, paperIds: x.paperIds.map((y, m) => (m === k ? v : y)) }
+                              : x,
+                          ),
+                        })
+                      }
+                      className="flex-1"
+                    />
+                    {g.paperIds.length > 2 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t('removeTogetherPaper', { n: formatCount(k + 1, locale) })}
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            together: form.together.map((x, j) =>
+                              j === i
+                                ? { ...x, paperIds: x.paperIds.filter((_, m) => m !== k) }
+                                : x,
+                            ),
+                          })
+                        }
+                      >
+                        <XIcon aria-hidden />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+                <div className="flex flex-wrap gap-2">
+                  {g.paperIds.length < exam.classes.length && (
+                    <AddButton
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          together: form.together.map((x, j) =>
+                            j === i ? { ...x, paperIds: [...x.paperIds, ''] } : x,
+                          ),
+                        })
+                      }
+                    >
+                      {t('addTogetherPaper')}
+                    </AddButton>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      setForm({ ...form, together: form.together.filter((_, j) => j !== i) })
+                    }
+                  >
+                    <XIcon aria-hidden />
+                    {t('removeTogether')}
+                  </Button>
+                </div>
+              </fieldset>
+            ))}
+            {exam.classes.length > 1 && (
+              <AddButton
+                onClick={() =>
+                  setForm({
+                    ...form,
+                    together: [...form.together, { key: nextKey++, paperIds: ['', ''] }],
+                  })
+                }
+                testId="routine-add-together"
+              >
+                {t('addTogether')}
+              </AddButton>
+            )}
+          </Block>
+
+          {found.length > 0 && (
+            <ul className="text-destructive flex flex-col gap-1 text-sm" role="alert">
+              {found.map((p) => (
+                <li key={p}>{t(`problem.${p}`)}</li>
+              ))}
+            </ul>
+          )}
+
+          <Button
+            type="button"
+            variant={result ? 'outline' : 'default'}
+            disabled={found.length > 0 || preview.isPending}
+            onClick={() => preview.mutate(toRules(form))}
+            data-testid="routine-preview"
+          >
+            <EyeIcon aria-hidden />
+            {t('preview')}
+          </Button>
+
+          {result && <PreviewResult exam={exam} papers={papers} preview={result} />}
+
+          {result && (
+            <div className="flex flex-col gap-3 border-t pt-4">
+              {confirming && (
+                <Alert data-testid="routine-confirm">
+                  <TriangleAlertIcon aria-hidden />
+                  <AlertTitle>{t('confirmTitle')}</AlertTitle>
+                  <AlertDescription>
+                    {t('replaces', { count: formatCount(result.replaces, locale) })}
+                  </AlertDescription>
+                </Alert>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {confirming && (
+                  <Button type="button" variant="outline" onClick={() => setConfirming(false)}>
+                    {t('cancel')}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  disabled={!canApply}
+                  onClick={doApply}
+                  data-testid="routine-apply"
+                  className="flex-1"
+                >
+                  <CalendarCogIcon aria-hidden />
+                  {confirming ? t('applyConfirm') : t('apply')}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function Block({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-col gap-0.5">
+        <h3 className="font-medium">{title}</h3>
+        <p className="text-muted-foreground text-sm">{hint}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function AddButton({
+  onClick,
+  testId,
+  children,
+}: {
+  onClick: () => void;
+  testId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      onClick={onClick}
+      data-testid={testId}
+      className="self-start"
+    >
+      <PlusIcon aria-hidden />
+      {children}
+    </Button>
+  );
+}
+
+/** The draft: what could not be placed and why, its conflicts, and each class's date sheet. */
+function PreviewResult({
+  exam,
+  papers,
+  preview,
+}: {
+  exam: ExamDetail;
+  papers: Map<string, PaperName>;
+  preview: ExamRoutinePreview;
+}) {
+  const t = useTranslations('exams.setupPanel.routine');
+  const locale = useLocale() as Locale;
+  const name = useName();
+  const when = useWhen();
+  return (
+    <div className="flex min-w-0 flex-col gap-4" aria-live="polite" data-testid="routine-result">
+      <p className="text-sm font-medium" data-testid="routine-summary">
+        {t('summary', {
+          days: formatCount(preview.examDays.length, locale),
+          placed: formatCount(preview.slots.length, locale),
+          total: formatCount(papers.size, locale),
+        })}
+      </p>
+      {preview.unplaced.length > 0 && (
+        <Alert variant="destructive" data-testid="routine-unplaced">
+          <TriangleAlertIcon aria-hidden />
+          <AlertTitle>{t('unplacedTitle')}</AlertTitle>
+          <AlertDescription>
+            <ul className="flex flex-col gap-1">
+              {preview.unplaced.map((u) => {
+                const p = papers.get(u.paperId);
+                return (
+                  <li key={u.paperId}>
+                    {t('unplacedLine', {
+                      class: p?.className ?? '',
+                      subject: p?.subjectName ?? '',
+                      reason: t(`reason.${u.reason}`),
+                    })}
+                  </li>
+                );
+              })}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+      {preview.conflicts.length > 0 && (
+        <ConflictList
+          conflicts={preview.conflicts}
+          papers={papers}
+          testId="routine-draft-conflicts"
+        />
+      )}
+      {preview.replaces > 0 && (
+        <p className="text-muted-foreground text-sm" data-testid="routine-replaces">
+          {t('replaces', { count: formatCount(preview.replaces, locale) })}
+        </p>
+      )}
+      {exam.classes.map((c) => {
+        const slots = preview.slots.filter((s) => papers.get(s.paperId)?.examClassId === c.id);
+        if (slots.length === 0) return null;
+        return (
+          <section key={c.id} className="flex min-w-0 flex-col gap-2" data-testid="routine-class">
+            <h3 className="font-semibold">{name(c.classLevel)}</h3>
+            <ol className="divide-y rounded-lg border">
+              {slots.map((s) => (
+                <li
+                  key={s.paperId}
+                  className="flex flex-col gap-0.5 px-3 py-2"
+                  data-testid="routine-row"
+                >
+                  <span className="text-muted-foreground text-sm">
+                    {when(s.date, s.startTime, 'full')}
+                  </span>
+                  <span className="font-medium break-words">
+                    {papers.get(s.paperId)?.subjectName}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
