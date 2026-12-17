@@ -303,6 +303,103 @@ describe('draftExamRoutine', () => {
     expect(examRoutineConflicts(later, draft.slots).conflicts).toEqual([]);
   });
 
+  it('a pool option with no takers does not stop chosen options sharing a sitting, and no CLASH between them', () => {
+    // Class 6: five papers for all and a choose-one religion pool; nobody takes Christianity.
+    const commons = ['ban', 'eng', 'math', 'sci', 'bgs'].map((id, i) => paper(id, 'c6', i));
+    const pool = ['isl', 'hin', 'bud', 'chr'].map((id, i) =>
+      paper(id, 'c6', 10 + i, { isElective: true }),
+    );
+    const takers = { isl: 40, hin: 8, bud: 2 };
+    const window = (days: number): ExamRoutineInput => ({
+      startsOn: '2026-06-01',
+      endsOn: `2026-06-0${days}`,
+      nonWorkingDays: {},
+      classes: ['c6'],
+      papers: [...commons, ...pool],
+      paperSets: Object.entries(takers).map(([id, students]) => ({
+        paperIds: [...commons.map((p) => p.id), id],
+        students,
+      })),
+      rooms: [],
+      invigilators: 0,
+    });
+    // Six days: the commons, then the three chosen religions together; only Christianity (kept
+    // apart from each, in case someone takes it with another) waits for a day of its own.
+    const six = draftExamRoutine(window(6), rules());
+    expect(six.unplaced).toEqual([{ paperId: 'chr', reason: 'WINDOW_FULL' }]);
+    expect(new Set(['isl', 'hin', 'bud'].map((id) => dateOf(six, id)))).toEqual(
+      new Set(['2026-06-06']),
+    );
+    const seven = draftExamRoutine(window(7), rules());
+    expect(seven.unplaced).toEqual([]);
+    // The usual hand routine, every religion in one sitting: only Christianity is flagged.
+    const hand = [
+      ...commons.map((p, i) => ({ paperId: p.id, date: `2026-06-0${i + 1}`, startTime: '10:00' })),
+      ...pool.map((p) => ({ paperId: p.id, date: '2026-06-06', startTime: '10:00' })),
+    ];
+    const clashes = examRoutineConflicts(window(6), hand).conflicts.map((c) =>
+      c.type === 'CLASH' ? [...c.paperIds, c.students] : c.type,
+    );
+    expect(clashes).toEqual([
+      ['isl', 'chr', 0],
+      ['hin', 'chr', 0],
+      ['bud', 'chr', 0],
+    ]);
+  });
+
+  it('a group with no students does not join the electives others chose', () => {
+    // Class 9 with no Humanities students; a pool open to all groups, both options chosen.
+    const papers = [
+      paper('ban', 'c9', 0),
+      paper('eng', 'c9', 1),
+      paper('phy', 'c9', 2, { studyGroupId: 'sci' }),
+      paper('hist', 'c9', 3, { studyGroupId: 'hum' }),
+      paper('agri', 'c9', 4, { isElective: true }),
+      paper('home', 'c9', 5, { isElective: true }),
+    ];
+    const four: ExamRoutineInput = {
+      ...input({ classes: ['c9'], papers }),
+      startsOn: '2026-06-01',
+      endsOn: '2026-06-04',
+      nonWorkingDays: {},
+      paperSets: [
+        { paperIds: ['ban', 'eng', 'phy', 'agri'], students: 30 },
+        { paperIds: ['ban', 'eng', 'phy', 'home'], students: 20 },
+      ],
+    };
+    const draft = draftExamRoutine(four, rules());
+    expect(draft.unplaced).toEqual([]);
+    expect(dateOf(draft, 'agri')).toBe(dateOf(draft, 'home'));
+    expect(dateOf(draft, 'hist')).not.toBe(dateOf(draft, 'agri'));
+    expect(examRoutineConflicts(four, draft.slots).conflicts).toEqual([]);
+  });
+
+  it('a half-typed pool (Biology chosen, Higher Maths not yet) keeps the two apart', () => {
+    const sets = [
+      { paperIds: ['ban6', 'eng6', 'math6'], students: 30 },
+      { paperIds: ['ban9', 'phy9', 'bio9'], students: 12 },
+      { paperIds: ['ban9', 'acc9'], students: 8 },
+    ];
+    const draft = draftExamRoutine(input({ paperSets: sets }), rules());
+    expect(draft.unplaced).toEqual([]);
+    expect(dateOf(draft, 'hm9')).not.toBe(dateOf(draft, 'bio9'));
+    // Typed by hand into one sitting: flagged, with no students yet.
+    const { conflicts } = examRoutineConflicts(input({ paperSets: sets }), [
+      { paperId: 'bio9', date: '2026-06-01', startTime: '10:00' },
+      { paperId: 'hm9', date: '2026-06-01', startTime: '10:00' },
+    ]);
+    expect(conflicts).toEqual([
+      {
+        type: 'CLASH',
+        date: '2026-06-01',
+        startTime: '10:00',
+        paperIds: ['bio9', 'hm9'],
+        students: 0,
+        kind: 'ELECTIVE',
+      },
+    ]);
+  });
+
   it('keeps a sitting within the seats and the rooms within the invigilators', () => {
     // 30 + 20 seats: class 6 (30) and class 9 (20) fit together.
     const fits = draftExamRoutine(input({ rooms: [30, 20] }), rules());
