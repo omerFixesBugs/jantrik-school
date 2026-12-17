@@ -140,9 +140,10 @@ admit cards). The generator drafts them:
 - **As built:** the shared names carry an "Exam" prefix (`draftExamRoutine`,
   `examRoutineConflicts`, `ExamRoutine*`), since the class routine already exports
   `routineConflicts`. A paper nobody sits yet (a group no student is in, an elective nobody chose)
-  is kept apart as if a student sat it with every paper open to them (per group when it is common
-  to all), so the draft stays right when students join or choose; the conflict checks report such
-  clashes with 0 students. `TOO_MANY_CANDIDATES` also covers a paper whose students need more
+  is kept apart as if a student sat it with the papers open to them (per group when it is common
+  to all; one such student per elective others already sit, so chosen options of a pool are never
+  tied together), so the draft stays right when students join or choose; the conflict checks
+  report such clashes with 0 students. `TOO_MANY_CANDIDATES` also covers a paper whose students need more
   rooms than there are teachers. When free days leave papers out, the draft also tries the papers
   with free days first. The preview names the papers with marks it would move (`withMarks`).
   Windows over 120 days are refused (422 `WINDOW_TOO_LONG`); the exam's own dates are not capped

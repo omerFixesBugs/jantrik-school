@@ -207,10 +207,13 @@ const sittingKey = (date: IsoDate, startTime: string | null) => `${date}|${start
 /**
  * Sets of papers sat together, for the draft and the conflict checks: the real ones, plus for a
  * paper nobody sits yet (no students in its group, or no choices typed) placeholders with no
- * students: as if a student of its class sat it with every paper they could sit (the class's
- * common papers, their group's, and every elective open to them), one such student for each group
- * of the class when the paper is common to all. So it is never placed beside a paper it may share
- * students with once students join or choose.
+ * students, for each group open to it (every group of the class when the paper is common to all):
+ * a student of that group who sits it, the class's common and the group's compulsory papers, and
+ * every elective open to them that nobody sits yet either; and one such student more for each
+ * elective open to them that others already sit, with that elective alone. So the paper never
+ * lands beside a paper it may share students with once students join or choose, while two
+ * electives already chosen are never tied together by it (a choose-one pool with an option nobody
+ * takes still sits its chosen options side by side).
  */
 function routineSets(papers: readonly ExamRoutinePaper[], real: readonly ExamRoutinePaperSet[]) {
   const index = new Map(papers.map((p, i) => [p.id, i]));
@@ -242,17 +245,20 @@ function routineSets(papers: readonly ExamRoutinePaper[], real: readonly ExamRou
     const groups =
       p.studyGroupId !== null ? [p.studyGroupId] : classGroups.length > 0 ? classGroups : [null];
     for (const g of groups) {
-      add(
-        papers
-          .map((q, j) => ({ q, j }))
-          .filter(
-            ({ q, j }) =>
-              q.examClassId === p.examClassId &&
-              (j === i || q.studyGroupId === null || q.studyGroupId === g),
-          )
-          .map(({ j }) => j),
-        0,
-      );
+      const open = papers
+        .map((q, j) => ({ q, j }))
+        .filter(
+          ({ q, j }) =>
+            q.examClassId === p.examClassId &&
+            (j === i || q.studyGroupId === null || q.studyGroupId === g),
+        );
+      const base = open
+        .filter(({ q, j }) => j === i || !q.isElective || !sat.has(j))
+        .map(({ j }) => j);
+      add(base, 0);
+      for (const { q, j } of open) {
+        if (j !== i && q.isElective && sat.has(j)) add([...base, j], 0);
+      }
     }
   }
   return [...sets.values()].sort((a, b) =>

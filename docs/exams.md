@@ -598,10 +598,15 @@ the exam's setup tab (not on an archived exam).
   (`EXAM_ROUTINE_MAX_WINDOW_DAYS`); longer (a mistyped year) is refused before anything is read,
   422 `WINDOW_TOO_LONG` (`maxDays`).
 - **Papers nobody sits yet** (a group with no students, an elective nobody chose, a class with no
-  students): the draft and the conflict checks assume a student of the class who sits the paper
-  and every paper they could sit (the common papers, their group's, the electives open to them),
-  one such student per group of the class when the paper is common to all. So a draft made before
-  the choices are typed stays clash-free after.
+  students): the draft and the conflict checks assume, for each group open to the paper (every
+  group of the class when it is common to all), a student who sits it with the common papers, the
+  group's compulsory papers and the electives open to them that nobody sits yet either; and one
+  more such student for each elective others already sit, with that elective alone. So a draft
+  made before the choices are typed stays clash-free after (a half-typed pool, Biology chosen and
+  Higher Maths not yet, keeps the two apart), while an option nobody takes never ties the chosen
+  options of its pool together: in a choose-one religion pool with no Christian students, Islam,
+  Hinduism and Buddhism still share a sitting; only Christianity is kept apart from each (and
+  flagged, with no students, beside them in a routine typed by hand).
 - **What "fits" means:** sitting by sitting, in time order, each class in turn places every unplaced
   paper (in subject order) that fits: none of its students already has a paper in that sitting or
   reached the day's limit, none sat anything on its free days, and, when the institute has rooms,
