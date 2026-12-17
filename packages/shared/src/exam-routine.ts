@@ -261,9 +261,8 @@ function routineSets(papers: readonly ExamRoutinePaper[], real: readonly ExamRou
       }
     }
   }
-  return [...sets.values()].sort((a, b) =>
-    a.papers.join(',') < b.papers.join(',') ? -1 : a.papers.join(',') > b.papers.join(',') ? 1 : 0,
-  );
+  // In the order of their keys (the papers joined), worked out once.
+  return [...sets.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, set]) => set);
 }
 
 /**
@@ -524,43 +523,55 @@ export function examRoutineConflicts(
     sitting.papers.push(index.get(s.paperId)!);
     sittings.set(key, sitting);
   }
-  const sets = routineSets(input.papers, input.paperSets).map((s) => ({
-    papers: new Set(s.papers),
-    students: s.students,
-  }));
+  const sets = routineSets(input.papers, input.paperSets);
+  const setsOf: number[][] = input.papers.map(() => []);
+  for (const [si, s] of sets.entries()) for (const i of s.papers) setsOf[i]!.push(si);
   const hasRooms = input.rooms.length > 0;
   const seats = input.rooms.reduce((n, c) => n + c, 0);
+  const count = input.papers.length;
   for (const sitting of sittings.values()) {
     const here = [...sitting.papers].sort((a, b) => a - b);
     const where = { date: sitting.date, startTime: sitting.startTime };
-    for (let a = 0; a < here.length; a++) {
-      for (let b = a + 1; b < here.length; b++) {
-        const pa = here[a]!;
-        const pb = here[b]!;
-        const shared = sets.filter((s) => s.papers.has(pa) && s.papers.has(pb));
-        if (shared.length === 0) continue;
-        const both = shared.reduce((n, s) => n + s.students, 0);
-        const x = input.papers[pa]!;
-        const y = input.papers[pb]!;
-        conflicts.push({
-          type: 'CLASH',
-          ...where,
-          paperIds: [x.id, y.id],
-          students: both,
-          kind:
-            x.isElective || y.isElective
-              ? 'ELECTIVE'
-              : x.studyGroupId !== null || y.studyGroupId !== null
-                ? 'GROUP'
-                : 'CLASS',
-          order: pa,
-        });
+    // Each set's papers in this sitting (in paper order), gathered once; then every pair of them
+    // adds the set's students to that pair's clash (a set with no students still makes one).
+    const inSet = new Map<number, number[]>();
+    for (const i of here) {
+      for (const si of setsOf[i]!) {
+        const list = inSet.get(si);
+        if (list) list.push(i);
+        else inSet.set(si, [i]);
       }
     }
+    const pairs = new Map<number, number>();
+    for (const [si, list] of inSet) {
+      for (let a = 0; a < list.length; a++) {
+        for (let b = a + 1; b < list.length; b++) {
+          const key = list[a]! * count + list[b]!;
+          pairs.set(key, (pairs.get(key) ?? 0) + sets[si]!.students);
+        }
+      }
+    }
+    for (const [key, both] of [...pairs].sort((a, b) => a[0] - b[0])) {
+      const pa = Math.floor(key / count);
+      const x = input.papers[pa]!;
+      const y = input.papers[key % count]!;
+      conflicts.push({
+        type: 'CLASH',
+        ...where,
+        paperIds: [x.id, y.id],
+        students: both,
+        kind:
+          x.isElective || y.isElective
+            ? 'ELECTIVE'
+            : x.studyGroupId !== null || y.studyGroupId !== null
+              ? 'GROUP'
+              : 'CLASS',
+        order: pa,
+      });
+    }
     if (!hasRooms) continue;
-    const sitters = sets
-      .filter((s) => here.some((i) => s.papers.has(i)))
-      .reduce((n, s) => n + s.students, 0);
+    let sitters = 0;
+    for (const si of inSet.keys()) sitters += sets[si]!.students;
     if (sitters > seats) {
       conflicts.push({ type: 'SEATS', ...where, students: sitters, seats, order: 0 });
     }
