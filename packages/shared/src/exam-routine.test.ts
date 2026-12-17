@@ -532,6 +532,73 @@ describe('draftExamRoutine', () => {
     );
     expect(c).toEqual(a);
   });
+
+  it('drafts a large school with many free-day rules in well under the request budget', () => {
+    // 25 classes of 300 students (three groups, a four-elective pool), the longest window (120
+    // days after the first), three start times, 200 papers with three free days before them, and
+    // one hall of 300 seats, so some papers are left over and every pass runs.
+    let seed = 3;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const papers: ExamRoutinePaper[] = [];
+    const sets = new Map<string, ExamRoutinePaperSet>();
+    const classes = Array.from({ length: 25 }, (_, c) => `c${c}`);
+    for (const c of classes) {
+      const groups = ['sci', 'bus', 'hum'].map((g) => `${g}${c}`);
+      const mine: ExamRoutinePaper[] = [];
+      const add = (studyGroupId: string | null, isElective: boolean) =>
+        mine.push(paper(`${c}p${mine.length}`, c, mine.length, { studyGroupId, isElective }));
+      for (let i = 0; i < 10; i++) add(null, false);
+      for (const g of groups) for (let i = 0; i < 3; i++) add(g, false);
+      for (let i = 0; i < 4; i++) add(null, true);
+      papers.push(...mine);
+      for (let s = 0; s < 300; s++) {
+        const g = groups[Math.floor(rnd() * 3)];
+        const ids = mine
+          .filter(
+            (p) =>
+              (p.studyGroupId === null || p.studyGroupId === g) && (!p.isElective || rnd() < 0.5),
+          )
+          .map((p) => p.id);
+        const set = sets.get(ids.join(',')) ?? { paperIds: ids, students: 0 };
+        set.students += 1;
+        sets.set(ids.join(','), set);
+      }
+    }
+    const big: ExamRoutineInput = {
+      startsOn: '2026-06-01',
+      endsOn: '2026-09-29',
+      nonWorkingDays: {},
+      classes,
+      papers,
+      paperSets: [...sets.values()],
+      rooms: [300],
+      invigilators: 0,
+    };
+    const r = rules({
+      startTimes: ['08:00', '11:00', '14:00'],
+      papersPerDay: 3,
+      gaps: papers.slice(0, 200).map((p) => ({ paperId: p.id, days: 3 })),
+    });
+    const started = Date.now();
+    const draft = draftExamRoutine(big, r);
+    const took = Date.now() - started;
+    const reasons = new Map<string, number>();
+    for (const u of draft.unplaced) reasons.set(u.reason, (reasons.get(u.reason) ?? 0) + 1);
+    // The same draft as before the speed-up: how many placed, why the rest were not, and a
+    // fingerprint (FNV-1a) of every slot and every paper left over.
+    let hash = 0x811c9dc5;
+    for (const ch of JSON.stringify(draft)) hash = Math.imul(hash ^ ch.charCodeAt(0), 0x01000193);
+    expect({
+      placed: draft.slots.length,
+      reasons: Object.fromEntries(reasons),
+      hash: (hash >>> 0).toString(16),
+    }).toEqual({ placed: 536, reasons: { WINDOW_FULL: 35, GAP_TOO_LONG: 4 }, hash: '8c1e6247' });
+    // About 4 s before the speed-up, about 0.5 s after (a laptop); generous for a busy runner.
+    expect(took).toBeLessThan(2500);
+  }, 30_000);
 });
 
 describe('examRoutineConflicts', () => {
