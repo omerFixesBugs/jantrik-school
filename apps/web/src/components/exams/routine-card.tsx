@@ -4,8 +4,11 @@ import { useMutation } from '@tanstack/react-query';
 import {
   EXAM_ROUTINE_DEFAULT_START_TIME,
   EXAM_ROUTINE_MAX_GAP_DAYS,
+  EXAM_ROUTINE_MAX_GAP_RULES,
   EXAM_ROUTINE_MAX_PAPERS_PER_DAY,
   EXAM_ROUTINE_MAX_START_TIMES,
+  EXAM_ROUTINE_MAX_TOGETHER_GROUPS,
+  EXAM_ROUTINE_MAX_TOGETHER_PAPERS,
   EXAM_ROUTINE_MAX_WINDOW_DAYS,
   examRoutineWindowTooLong,
   formatCount,
@@ -54,6 +57,7 @@ interface PaperName {
   examClassId: string;
   className: string;
   subjectName: string;
+  isElective: boolean;
 }
 
 /** The exam's papers (exam subjects) by id, with their class and subject in the UI language. */
@@ -66,6 +70,7 @@ function usePapers(exam: ExamDetail) {
         examClassId: c.id,
         className: name(c.classLevel),
         subjectName: name(s.subject),
+        isElective: s.isElective,
       });
     }
   }
@@ -88,20 +93,26 @@ function useConflictLine(papers: Map<string, PaperName>) {
   const locale = useLocale() as Locale;
   const when = useWhen();
   const paper = (id: string) =>
-    papers.get(id) ?? { examClassId: '', className: '', subjectName: '' };
+    papers.get(id) ?? { examClassId: '', className: '', subjectName: '', isElective: false };
   return (c: ExamRoutineConflict): string => {
     switch (c.type) {
       case 'CLASH': {
         const [a, b] = [paper(c.paperIds[0]), paper(c.paperIds[1])];
+        // An elective beside another paper names which one is the elective; two electives, both.
+        const [elective, other] = a.isElective ? [a, b] : [b, a];
+        const key =
+          c.kind !== 'ELECTIVE' ? c.kind : a.isElective && b.isElective ? 'ELECTIVES' : 'ELECTIVE';
         const values = {
           class: a.className,
           a: a.subjectName,
           b: b.subjectName,
+          elective: elective.subjectName,
+          other: other.subjectName,
           when: when(c.date, c.startTime),
         };
         // No students yet (an empty class, an elective nobody chose): no count, what would happen.
-        if (c.students === 0) return tNone(c.kind, values);
-        return t(c.kind, { ...values, count: formatCount(c.students, locale), n: c.students });
+        if (c.students === 0) return tNone(key, values);
+        return t(key, { ...values, count: formatCount(c.students, locale), n: c.students });
       }
       case 'NON_WORKING_DAY': {
         const p = paper(c.paperId);
@@ -254,6 +265,12 @@ function problems(form: RulesForm, papers: Map<string, PaperName>): string[] {
     out.push('togetherSameClass');
   }
   if (new Set(groups.flat()).size !== groups.flat().length) out.push('togetherTwice');
+  // The request's limits, said here rather than as a refused request.
+  if (form.gaps.length > EXAM_ROUTINE_MAX_GAP_RULES) out.push('gapsTooMany');
+  if (form.together.length > EXAM_ROUTINE_MAX_TOGETHER_GROUPS) out.push('togetherTooMany');
+  if (groups.some((g) => g.length > EXAM_ROUTINE_MAX_TOGETHER_PAPERS)) {
+    out.push('togetherTooManyPapers');
+  }
   return out;
 }
 
@@ -291,6 +308,11 @@ function RoutineSheet({
   // so what is shown (and applied) is always the current rules' draft.
   const round = useRef(0);
   const maxDays = formatCount(EXAM_ROUTINE_MAX_WINDOW_DAYS, locale);
+  const limits = {
+    gaps: formatCount(EXAM_ROUTINE_MAX_GAP_RULES, locale),
+    groups: formatCount(EXAM_ROUTINE_MAX_TOGETHER_GROUPS, locale),
+    papers: formatCount(EXAM_ROUTINE_MAX_TOGETHER_PAPERS, locale),
+  };
   const paperNames = (ids: string[]) =>
     ids
       .map((id) => papers.get(id))
@@ -300,12 +322,10 @@ function RoutineSheet({
   const errors: Record<string, string | ((e: ApiError) => string)> = {
     PREVIEW_CHANGED: t('errors.PREVIEW_CHANGED'),
     ROUTINE_INCOMPLETE: t('errors.ROUTINE_INCOMPLETE'),
-    MARKS_EXIST: (e) =>
-      t('errors.MARKS_EXIST', {
-        papers: paperNames(
-          (e.body as { examSubjectIds?: string[] } | undefined)?.examSubjectIds ?? [],
-        ),
-      }),
+    MARKS_EXIST: (e) => {
+      const ids = (e.body as { examSubjectIds?: string[] } | undefined)?.examSubjectIds ?? [];
+      return t('errors.MARKS_EXIST', { papers: paperNames(ids), n: ids.length });
+    },
     ARCHIVED: t('errors.ARCHIVED'),
     UNKNOWN_PAPER: t('errors.UNKNOWN_PAPER'),
     TOGETHER_SAME_CLASS: t('errors.TOGETHER_SAME_CLASS'),
@@ -351,8 +371,11 @@ function RoutineSheet({
       errors,
       onSuccess: () => setOpen(false),
       onError: (e) => {
-        // The exam moved on: what was shown is no longer what would be written.
-        if (e instanceof ApiError && e.code === 'PREVIEW_CHANGED') setShown(null);
+        // The exam moved on (or marks came in since): what was shown is no longer what would be
+        // written, so a fresh preview is needed.
+        if (e instanceof ApiError && (e.code === 'PREVIEW_CHANGED' || e.code === 'MARKS_EXIST')) {
+          setShown(null);
+        }
         setConfirming(false);
       },
     },
@@ -612,7 +635,7 @@ function RoutineSheet({
           {found.length > 0 && (
             <ul className="text-destructive flex flex-col gap-1 text-sm" role="alert">
               {found.map((p) => (
-                <li key={p}>{t(`problem.${p}`)}</li>
+                <li key={p}>{t(`problem.${p}`, limits)}</li>
               ))}
             </ul>
           )}

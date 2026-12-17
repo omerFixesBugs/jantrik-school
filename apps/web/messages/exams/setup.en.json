@@ -300,7 +300,8 @@
       "conflict": {
         "CLASS": "{class}: {a} and {b} at the same time ({when}); {n, plural, one {{count} student has} other {{count} students have}} both at once.",
         "GROUP": "{class}: the group subject {a} and {b} at the same time ({when}); {n, plural, one {{count} student sits} other {{count} students sit}} both.",
-        "ELECTIVE": "{class}: the elective {a} and {b} at the same time ({when}); {n, plural, one {{count} student took} other {{count} students took}} both.",
+        "ELECTIVE": "{class}: {other} and the elective {elective} at the same time ({when}); {n, plural, one {{count} student who took {elective} has} other {{count} students who took {elective} have}} both at once.",
+        "ELECTIVES": "{class}: the electives {a} and {b} at the same time ({when}); {n, plural, one {{count} student took} other {{count} students took}} both.",
         "HOLIDAY": "{class}: {subject} on a holiday ({date}, {holiday}).",
         "OFF_DAY": "{class}: {subject} on the weekly day off ({date}).",
         "OUTSIDE_EXAM": "{class}: {subject} outside the exam's dates ({date}).",
@@ -310,7 +311,8 @@
       "conflictNone": {
         "CLASS": "{class}: {a} and {b} at the same time ({when}); once the class has students, they would have both at once.",
         "GROUP": "{class}: the group subject {a} and {b} at the same time ({when}); students who join that group would sit both.",
-        "ELECTIVE": "{class}: the elective {a} and {b} at the same time ({when}); nobody has chosen it yet, but whoever does would have both at once."
+        "ELECTIVE": "{class}: {other} and the elective {elective} at the same time ({when}); nobody has chosen {elective} yet, but whoever does would have both at once.",
+        "ELECTIVES": "{class}: the electives {a} and {b} at the same time ({when}); nobody has chosen both yet, but whoever does would have both at once."
       },
       "sheetTitle": "Make the routine",
       "sheetHint": "Give the rules, preview, then apply the routine. The rules are not saved.",
@@ -345,7 +347,10 @@
         "gapPaperTwice": "Give a subject's free days only once.",
         "togetherTooFew": "Choose at least two subjects for a combined paper.",
         "togetherSameClass": "A combined paper cannot hold two subjects of one class.",
-        "togetherTwice": "A subject cannot be in two combined papers."
+        "togetherTwice": "A subject cannot be in two combined papers.",
+        "gapsTooMany": "At most {gaps} subjects can have free days.",
+        "togetherTooMany": "There can be at most {groups} combined papers.",
+        "togetherTooManyPapers": "A combined paper can hold at most {papers} subjects."
       },
       "preview": "Preview",
       "apply": "Apply the routine",
@@ -372,7 +377,7 @@
       "errors": {
         "PREVIEW_CHANGED": "Something in the exam changed after the preview. Preview again.",
         "ROUTINE_INCOMPLETE": "Not every subject was placed, so the routine was not applied.",
-        "MARKS_EXIST": "These subjects already have marks, so their dates cannot change: {papers}. Change them by hand.",
+        "MARKS_EXIST": "{n, plural, one {This subject already has marks, so its date cannot change: {papers}. Change it by hand.} other {These subjects already have marks, so their dates cannot change: {papers}. Change them by hand.}}",
         "ARCHIVED": "The exam is archived; its routine cannot change.",
         "UNKNOWN_PAPER": "A rule names a subject this exam no longer has. Choose again.",
         "TOGETHER_SAME_CLASS": "A combined paper cannot hold two subjects of one class.",

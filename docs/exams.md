@@ -593,8 +593,8 @@ the exam's setup tab (not on an archived exam).
 - **Rules (never saved, ET-6):** one to three start times (default 10:00); papers a day per student
   (1–3, default 1); free days before chosen papers (1–3: none of that paper's students sits anything
   on those days; an off day counts as free); combined papers (papers of different classes that sit
-  together, placed as one). At most 200 free-day rules and 100 combined papers of up to 20 papers
-  (400 otherwise). The exam's window may be at most 120 days from its first day to its last
+  together, placed as one). At most 200 free-day rules and 100 combined papers of up to 20 papers;
+  a longer list is refused with 400 (the form says so before sending). The exam's window may be at most 120 days from its first day to its last
   (`EXAM_ROUTINE_MAX_WINDOW_DAYS`); longer (a mistyped year) is refused before anything is read,
   422 `WINDOW_TOO_LONG` (`maxDays`).
 - **Papers nobody sits yet** (a group with no students, an elective nobody chose, a class with no
@@ -621,9 +621,10 @@ the exam's setup tab (not on an archived exam).
   same exam and rules always give the same draft.
 - **Conflicts** (in the preview and on the card, also for a routine typed by hand): two papers in
   one sitting sat by the same students (`CLASS`, `GROUP` or `ELECTIVE`, with how many students; 0
-  when nobody sits both yet but some would, as above, and the card says what would happen); a
-  paper on a holiday or weekly off day; a paper outside the exam's window; more students than seats
-  in a sitting; more rooms needed than teachers; and how many papers have no date yet.
+  when nobody sits both yet but some would, as above, and the card says what would happen; an
+  elective clash names which paper is the elective); a paper on a holiday or weekly off day; a
+  paper outside the exam's window; more students than seats in a sitting; more rooms needed than
+  teachers; and how many papers have no date yet.
 - **Preview and apply:** `POST /exams/:id/routine/preview` (rules in; the draft, the papers that
   could not be placed, the conflicts, how many papers already dated it would move, `withMarks`:
   the papers it would move that already have marks, and a version of everything read and the
@@ -636,7 +637,8 @@ the exam's setup tab (not on an archived exam).
   `UNKNOWN_PAPER`; a combined paper with two papers of one class is 422 `TOGETHER_SAME_CLASS`.
   `GET /exams/:id/routine/conflicts` checks the saved routine. The sheet lists the papers with
   marks and keeps "রুটিন বসান" off while any would move or any paper is left over, asks first when
-  applying would move dated papers, and drops a preview when the rules change or it closes.
+  applying would move dated papers, and drops a preview when the rules change, when it closes and
+  when apply is refused with `PREVIEW_CHANGED` or `MARKS_EXIST`.
 
 ## Invigilation (workload item 9, [plan](plans/workload-items.md))
 
