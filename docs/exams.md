@@ -612,10 +612,10 @@ the exam's setup tab (not on an archived exam).
   reached the day's limit, none sat anything on its free days, and, when the institute has rooms,
   the sitting's students fit in the seats and the rooms needed (fewest rooms, largest first) are
   no more than the teachers (skipped when there are none). Group and elective papers sit side by
-  side because no student sits both. When subject order leaves a paper out and there are free-day
-  rules, the draft tries the papers with free days first (a first paper needs no free day before
-  it), then the longest free days first, and keeps the one that places most papers (subject order
-  on a tie). Papers left over say why: `NO_EXAM_DAYS`, `TOO_MANY_CANDIDATES` (more students than
+  side because no student sits both. When subject order leaves a paper out, there are free-day
+  rules and a draft without them would place more papers, the draft tries the papers with free days
+  first (a first paper needs no free day before it), then the longest free days first, and keeps
+  the one that places most papers (subject order on a tie). Papers left over say why: `NO_EXAM_DAYS`, `TOO_MANY_CANDIDATES` (more students than
   seats, or rooms than teachers), `GAP_TOO_LONG` (dropping the free days would place more papers,
   this one among them), `WINDOW_FULL` (add days, a second start time or more papers a day). The
   same exam and rules always give the same draft.

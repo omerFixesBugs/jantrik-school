@@ -273,10 +273,11 @@ function routineSets(papers: readonly ExamRoutinePaper[], real: readonly ExamRou
  * both). A unit fits when none of its students has a paper in this sitting already, none passes
  * the papers a day, none sat anything on its free days, and, when rooms exist, the sitting's
  * students fit the seats and the rooms they need are no more than the invigilators (unchecked when
- * the pool is empty). When subject order leaves a paper out and there are free-day rules, the
- * papers with free days are tried first (a paper sat first needs no free day before it), then
- * those with the longest free days first; the draft that places the most papers wins, subject
- * order on a tie. Deterministic: the same input and rules give the same draft.
+ * the pool is empty). When subject order leaves a paper out, there are free-day rules and a draft
+ * without them would place more papers, the papers with free days are tried first (a paper sat
+ * first needs no free day before it), then those with the longest free days first; the draft that
+ * places the most papers wins, subject order on a tie. Deterministic: the same input and rules give
+ * the same draft.
  */
 export function draftExamRoutine(
   input: ExamRoutineInput,
@@ -336,8 +337,18 @@ export function draftExamRoutine(
     subjectOrder.set(classId, [...new Set(members)]);
   }
   const times = [...new Set(rules.startTimes)].sort();
-  const sittings: Sitting[] = examRoutineDays(input).flatMap((date) =>
+  const examDays = examRoutineDays(input);
+  const sittings: Sitting[] = examDays.flatMap((date) =>
     times.map((startTime) => ({ date, startTime })),
+  );
+  // Each exam day's earlier days, nearest first, as far back as the longest free-day rule: worked
+  // out once here, not on every check.
+  const longest = Math.max(0, ...gapOf.values());
+  const before = new Map(
+    examDays.map((date) => [
+      date,
+      Array.from({ length: longest }, (_, d) => addDays(date, -(d + 1))),
+    ]),
   );
 
   /** One greedy pass over the sittings, units tried in `order`; where each unit was placed. */
@@ -355,11 +366,12 @@ export function draftExamRoutine(
         if ((perDay[si]!.get(s.date) ?? 0) + n > rules.papersPerDay) return false;
       }
       // Sittings run in time order, so only the days before can hold a paper already.
-      if (withGaps) {
+      if (withGaps && u.gaps.length > 0) {
+        const earlier = before.get(s.date)!;
         for (const g of u.gaps) {
           for (const si of g.sets) {
-            for (let d = 1; d <= g.days; d++) {
-              if (perDay[si]!.get(addDays(s.date, -d))) return false;
+            for (let d = 0; d < g.days; d++) {
+              if (perDay[si]!.get(earlier[d]!)) return false;
             }
           }
         }
@@ -414,21 +426,22 @@ export function draftExamRoutine(
     );
 
   let placed = run(subjectOrder, true);
-  if (paperCount(placed) < placeable && gapOf.size > 0) {
-    for (const order of [
-      reorder((u) => (u.gaps.length > 0 ? 1 : 0)),
-      reorder((u) => Math.max(0, ...u.gaps.map((g) => g.days))),
-    ]) {
-      const other = run(order, true);
-      if (paperCount(other) > paperCount(placed)) placed = other;
-    }
-  }
-  // The free days are to blame when dropping them would place more papers: a paper left over that
-  // would then be placed waits for them (GAP_TOO_LONG); the rest need more days (WINDOW_FULL).
+  // The free days are to blame when dropping them would place more papers: then the other orders
+  // are tried, and a paper still left over that the draft without them places waits for them
+  // (GAP_TOO_LONG); the rest need more days (WINDOW_FULL).
   let withoutGaps: Map<number, Sitting> | null = null;
   if (paperCount(placed) < placeable && gapOf.size > 0) {
     const free = run(subjectOrder, false);
-    if (paperCount(free) > paperCount(placed)) withoutGaps = free;
+    if (paperCount(free) > paperCount(placed)) {
+      for (const order of [
+        reorder((u) => (u.gaps.length > 0 ? 1 : 0)),
+        reorder((u) => Math.max(0, ...u.gaps.map((g) => g.days))),
+      ]) {
+        const other = run(order, true);
+        if (paperCount(other) > paperCount(placed)) placed = other;
+      }
+      if (paperCount(free) > paperCount(placed)) withoutGaps = free;
+    }
   }
 
   const slots: ExamRoutineSlot[] = [];
