@@ -669,8 +669,11 @@ export class ExamService {
     }
   }
 
-  /** Students enrolled (with a section) in these classes this year, active and not deleted. */
-  private enrolled(academicYearId: string, classLevelIds: string[]) {
+  /**
+   * Students enrolled (with a section) in these classes this year, active and not deleted (the
+   * roster before it is taken; the routine generator reads it for an exam in setup).
+   */
+  enrolled(academicYearId: string, classLevelIds: string[]) {
     return this.db.tx.enrolment.findMany({
       where: {
         academicYearId,
