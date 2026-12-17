@@ -1,8 +1,9 @@
 # Jantrik AI: assistant, teacher tools, student tutor, photo to data (plan)
 
-**Status:** plan only, for the owner's decisions (each has a default that applies if the owner
-approves without changing it). No code yet. CLAUDE.md keeps the AI tutor out of Phase 1, so
-nothing here is built until the owner moves it into scope (AI-0).
+**Status:** decided by the owner on 17 Dec 2026: every default approved, except AI-3, which the
+owner changed (Claude Opus 5.5 for the eval only; see "Decisions for the owner"). No code yet.
+CLAUDE.md keeps the AI tutor out of Phase 1, so under AI-0 nothing here is built before Phase 1
+launches, except part 0 and the eval set, which may start earlier with no institute using them.
 
 **What it is:** one paid add-on module, `AI`, billed per active student per month, with a trial
 and usage caps. The help part (explaining a screen) is free for every institute, with a small cap.
@@ -295,16 +296,21 @@ mark sheets first: the clearest time saved) → 2 (teacher AI) → 1b → 1c →
 most care and the most cost). The user guide (docs/plans/user-guide.md) must have its pages for
 the most used screens before 1a ships.
 
-## Decisions for the owner (defaults apply if not changed)
+## Decisions for the owner (decided 17 Dec 2026)
+
+Every default below was approved on 17 Dec 2026, except AI-3, which the owner changed; AI-3 is
+written as decided.
 
 - **AI-0. When.** Default: after Phase 1 launches (CLAUDE.md keeps the AI tutor out of Phase 1);
   part 0 and the eval set may start earlier, with no institute using it.
 - **AI-1. One module.** Default: one paid module `AI` for parts 1b, 1c, 2, 3 and 4; part 1a is
   free in CORE with a cap.
 - **AI-2. Free help cap.** Default: 100 AI answers per institute per month; help pages unlimited.
-- **AI-3. Which model.** Default: Claude Opus 5.5 for every part during the trial and the eval;
-  then each part moves to a cheaper model (Sonnet 5.5 or Haiku 5.5) only if it passes that part's
-  eval on Bangla samples, and only with the owner's sign-off per part.
+- **AI-3. Which model.** Decided (changed from the default): Claude Opus 5.5 is used only for
+  the eval. The trial and production use, for each part, the cheapest model (Haiku 5.5, Sonnet
+  5.5 or Opus 5.5) that passes that part's eval on Bangla samples, and a part goes live on a model
+  only with the owner's sign-off for that part. (The default was Opus 5.5 for every part during
+  the trial too.)
 - **AI-4. Running tools as the user.** Default: each tool is an ordinary HTTP request to our own
   API with the user's own access token, so every existing check applies unchanged (no new
   permission code).

@@ -1,7 +1,7 @@
 # User guide: a short Bangla help page per screen (plan)
 
-**Status:** plan only, for the owner's decisions (each has a default that applies if the owner
-approves without changing it). The help pages themselves are docs (Tier A); the in-app help
+**Status:** decided by the owner on 17 Dec 2026: every default approved (UG-1 to UG-7). The help
+pages themselves are docs (Tier A); the in-app help
 button is a small Tier B UI change.
 
 **Why:** staff learn a screen from a page they can open on that screen, in Bangla, in a minute.
@@ -343,7 +343,9 @@ of work for all 113, spread over the coming months.
 - For the AI assistant: a page with the glossary is about 3,000 to 5,000 tokens, sent as the
   cached part of each request (jantrik-ai.md cost notes).
 
-## Decisions for the owner (defaults apply if not changed)
+## Decisions for the owner (decided 17 Dec 2026)
+
+Every default below was approved on 17 Dec 2026.
 
 - **UG-1. Where the pages live.** Default: `docs/help/bn/` in the repo (reviewed like code, used
   by both the app and the assistant), not a separate website or CMS.
