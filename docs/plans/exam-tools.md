@@ -1,7 +1,8 @@
 # Exam tools: question papers, OMR, routine generation (plan)
 
-**Status:** plan only, for the owner's decisions (each has a default that applies if the owner
-approves without changing it). No code yet. Builds on the exams module (docs/exams.md): exams,
+**Status:** Built: part 4 (the routine generator, docs/exams.md → "The routine generator"). Parts
+1, 2, 3 and 5: plan only, for the owner's decisions (each has a default that applies if the owner
+approves without changing it). Builds on the exams module (docs/exams.md): exams,
 exam subjects with their parts (CQ, MCQ, practical), marks sheets, the routine columns on exam
 subjects (`exam_date`, `start_time`, used by admit cards), rooms, seat plans and invigilation.
 
@@ -136,6 +137,16 @@ admit cards). The generator drafts them:
 - **Tables:** none (the rules are not kept; ET-6). The generator is a pure function in shared
   (unit tested: off days skipped, gaps, combined papers, impossible windows report why).
 - **Tier B, size M.**
+- **As built:** the shared names carry an "Exam" prefix (`draftExamRoutine`,
+  `examRoutineConflicts`, `ExamRoutine*`), since the class routine already exports
+  `routineConflicts`. A paper nobody sits (a group no student is in) is still kept off the sittings
+  of its class's compulsory and same-group papers, so the draft stays right when students join
+  later. `TOO_MANY_CANDIDATES` also covers a paper whose students need more rooms than there are
+  teachers. The draft also keeps the free days of a paper already placed when placing one before
+  it. Apply checks archived first, then the version, then completeness, then marks. Preview is
+  allowed on an archived exam (read only; the card is hidden there). The confirm before replacing
+  dated papers is inline in the sheet, not a separate dialog. Not built: ET-6's "the next exam
+  starts from the last exam's date sheet pattern"; each exam starts from the default rules.
 
 ## 5. Class timetable generator (optional)
 
