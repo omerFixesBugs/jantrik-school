@@ -12,6 +12,7 @@ import {
   type SetupAcademicYear,
   type SetupClassLevel,
 } from '@jantrik/shared';
+import { E2E_TODAY } from '../playwright.config';
 import { API_URL, DEMO, api, apiLogin, passwordLogin } from './helpers';
 import { findLayoutProblems, findSmallTargets } from './layout-check';
 
@@ -22,10 +23,12 @@ import { findLayoutProblems, findSmallTargets } from './layout-check';
 // the same rules (the same exam and rules always give the same draft), so nothing here depends on
 // the demo's class sizes. The owner signs in once.
 
-const NAME_EN = 'Test exam 2026 (routine spec)';
-const START = '2026-12-01' as IsoDate;
-const END = '2026-12-24' as IsoDate;
-const VICTORY_DAY = '2026-12-16' as IsoDate;
+// December of the suite's year (the demo's holidays include Victory Day, 16 December).
+const YEAR = E2E_TODAY.slice(0, 4);
+const NAME_EN = 'Test exam (routine spec)';
+const START = `${YEAR}-12-01` as IsoDate;
+const END = `${YEAR}-12-24` as IsoDate;
+const VICTORY_DAY = `${YEAR}-12-16` as IsoDate;
 const RULES = { startTimes: ['10:00', '14:00'], papersPerDay: 2 };
 
 /** Nothing clipped or overlapping; every control at least 44 px. */
@@ -76,7 +79,7 @@ test('the owner drafts the date sheet from rules, previews it and applies it', a
     json: {
       academicYearId: year.id,
       kind: 'TEST',
-      nameBn: 'টেস্ট পরীক্ষা ২০২৬ (রুটিন)',
+      nameBn: 'টেস্ট পরীক্ষা (রুটিন)',
       nameEn: NAME_EN,
       startsOn: START,
       endsOn: END,
