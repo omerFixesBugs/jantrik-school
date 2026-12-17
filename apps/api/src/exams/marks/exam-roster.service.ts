@@ -44,19 +44,10 @@ export class ExamRosterService {
         student: { select: { studentCode: true, nameBn: true, nameEn: true } },
       },
     });
-    const choices = await tx.studentSubjectChoice.findMany({
-      where: {
-        academicYearId: exam.academicYearId,
-        studentId: { in: rows.map((r) => r.studentId) },
-      },
-      select: { studentId: true, subjectId: true, kind: true },
-    });
-    const byStudent = new Map<string, { subjectId: string; kind: 'COMPULSORY' | 'OPTIONAL' }[]>();
-    for (const c of choices) {
-      const list = byStudent.get(c.studentId) ?? [];
-      list.push({ subjectId: c.subjectId, kind: c.kind });
-      byStudent.set(c.studentId, list);
-    }
+    const byStudent = await this.choices(
+      exam.academicYearId,
+      rows.map((r) => r.studentId),
+    );
     return rows.map((r) => ({
       studentId: r.studentId,
       studentCode: r.student.studentCode,
@@ -68,6 +59,24 @@ export class ExamRosterService {
       studyGroupId: r.studyGroupId,
       choices: byStudent.get(r.studentId) ?? [],
     }));
+  }
+
+  /** Students' elective choices of a year (student_subject_choices), by student. */
+  async choices(
+    academicYearId: string,
+    studentIds: string[],
+  ): Promise<Map<string, { subjectId: string; kind: 'COMPULSORY' | 'OPTIONAL' }[]>> {
+    const choices = await this.db.tx.studentSubjectChoice.findMany({
+      where: { academicYearId, studentId: { in: studentIds } },
+      select: { studentId: true, subjectId: true, kind: true },
+    });
+    const byStudent = new Map<string, { subjectId: string; kind: 'COMPULSORY' | 'OPTIONAL' }[]>();
+    for (const c of choices) {
+      const list = byStudent.get(c.studentId) ?? [];
+      list.push({ subjectId: c.subjectId, kind: c.kind });
+      byStudent.set(c.studentId, list);
+    }
+    return byStudent;
   }
 
   /** The students of one section who sit one exam subject, by roll. */

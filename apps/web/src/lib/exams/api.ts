@@ -102,8 +102,11 @@ export function useExamMutation<I, O = unknown>(
     success?: string | ((out: O) => string);
     onSuccess?: (out: O, input: I) => void;
     onError?: (e: unknown) => void;
-    /** A screen's own texts for some error codes (before the exam-wide ones). */
-    errors?: Record<string, string>;
+    /**
+     * A screen's own texts for some error codes (before the exam-wide ones); a function words
+     * the error from what it carries (the papers a 409 names, say).
+     */
+    errors?: Record<string, string | ((e: ApiError) => string)>;
     /** Refetch the exam queries after a refusal too (a list another person changed meanwhile). */
     refreshOnError?: boolean;
   } = {},
@@ -119,7 +122,8 @@ export function useExamMutation<I, O = unknown>(
       opts.onSuccess?.(out, input);
     },
     onError: (e) => {
-      const own = e instanceof ApiError && e.code ? opts.errors?.[e.code] : undefined;
+      const entry = e instanceof ApiError && e.code ? opts.errors?.[e.code] : undefined;
+      const own = typeof entry === 'function' ? entry(e as ApiError) : entry;
       toast.error(own ?? message(e));
       if (opts.refreshOnError) invalidate();
       opts.onError?.(e);

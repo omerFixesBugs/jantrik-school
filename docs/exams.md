@@ -575,6 +575,71 @@ A part of kind `LESSON_EVAL` takes its marks from the daily lesson evaluation
   classes only (409 `NOT_PUBLISHED`); the print page shows the button when
   `Tabulation.schemeBreakdown` is true.
 
+## The routine generator (exam tools part 4, [plan](plans/exam-tools.md))
+
+The routine (date sheet) is each paper's `exam_date` and `start_time` (admit cards, seats and
+invigilation use them). The office can still type them one by one in the subject dialog; the
+generator drafts them all from a few rules. The pure logic is `draftExamRoutine` and
+`examRoutineConflicts` in `packages/shared/src/exam-routine.ts`; the API is
+`apps/api/src/exams/routine/` (OWNER/ADMIN, module EXAMS); the screen is the "পরীক্ষার রুটিন" card on
+the exam's setup tab (not on an archived exam).
+
+- **What it reads:** the exam's window; the weekly off days and holidays
+  (`AttendanceSettingsService`); each class's papers in subject order; who sits which papers (in
+  setup the enrolled students and their subject choices, once open the roster), grouped into sets
+  of students who sit exactly the same papers; the active exam rooms' seats; the teacher pool (ACTIVE
+  TEACHER memberships). An exam day is a day in the window that is not an off day or holiday; a
+  sitting is an exam day at one start time.
+- **Rules (never saved, ET-6):** one to three start times (default 10:00); papers a day per student
+  (1–3, default 1); free days before chosen papers (1–3: none of that paper's students sits anything
+  on those days; an off day counts as free); combined papers (papers of different classes that sit
+  together, placed as one). At most 200 free-day rules and 100 combined papers of up to 20 papers;
+  a longer list is refused with 400 (the form says so before sending). The exam's window may be at most 120 days from its first day to its last
+  (`EXAM_ROUTINE_MAX_WINDOW_DAYS`); longer (a mistyped year) is refused before anything is read,
+  422 `WINDOW_TOO_LONG` (`maxDays`).
+- **Papers nobody sits yet** (a group with no students, an elective nobody chose, a class with no
+  students): the draft and the conflict checks assume, for each group open to the paper (every
+  group of the class when it is common to all), a student who sits it with the common papers, the
+  group's compulsory papers and the electives open to them that nobody sits yet either; and one
+  more such student for each elective others already sit, with that elective alone. So a draft
+  made before the choices are typed stays clash-free after (a half-typed pool, Biology chosen and
+  Higher Maths not yet, keeps the two apart), while an option nobody takes never ties the chosen
+  options of its pool together: in a choose-one religion pool with no Christian students, Islam,
+  Hinduism and Buddhism still share a sitting; only Christianity is kept apart from each (and
+  flagged, with no students, beside them in a routine typed by hand).
+- **What "fits" means:** sitting by sitting, in time order, each class in turn places every unplaced
+  paper (in subject order) that fits: none of its students already has a paper in that sitting or
+  reached the day's limit, none sat anything on its free days, and, when the institute has rooms,
+  the sitting's students fit in the seats and the rooms needed (fewest rooms, largest first) are
+  no more than the teachers (skipped when there are none). Group and elective papers sit side by
+  side because no student sits both. When subject order leaves a paper out, there are free-day
+  rules and a draft without them would place more papers, the draft tries the papers with free days
+  first (a first paper needs no free day before it), then the longest free days first, and keeps
+  the one that places most papers (subject order on a tie). Papers left over say why: `NO_EXAM_DAYS`, `TOO_MANY_CANDIDATES` (more students than
+  seats, or rooms than teachers), `GAP_TOO_LONG` (dropping the free days would place more papers,
+  this one among them), `WINDOW_FULL` (add days, a second start time or more papers a day). The
+  same exam and rules always give the same draft.
+- **Conflicts** (in the preview and on the card, also for a routine typed by hand): two papers in
+  one sitting sat by the same students (`CLASS`, `GROUP` or `ELECTIVE`, with how many students; 0
+  when nobody sits both yet but some would, as above, and the card says what would happen; an
+  elective clash names which paper is the elective); a paper on a holiday or weekly off day; a
+  paper outside the exam's window; more students than seats in a sitting; more rooms needed than
+  teachers; and how many papers have no date yet.
+- **Preview and apply:** `POST /exams/:id/routine/preview` (rules in; the draft, the papers that
+  could not be placed, the conflicts, how many papers already dated it would move, `withMarks`:
+  the papers it would move that already have marks, and a version of everything read and the
+  rules; nothing saved). `POST /exams/:id/routine/apply` (`{ rules, version }`) locks the exam and
+  drafts again: archived → 409 `ARCHIVED`; window too long → 422 `WINDOW_TOO_LONG`; anything read
+  or the rules differ from the preview → 409 `PREVIEW_CHANGED`; a paper left over → 422
+  `ROUTINE_INCOMPLETE`; a paper that would move already has marks → 409 `MARKS_EXIST`
+  (`examSubjectIds`). Then it writes the papers whose date or time changes, one audit row each
+  (`exam_subjects`, `source: 'routine-generator'`). A rule naming a paper of another exam is 422
+  `UNKNOWN_PAPER`; a combined paper with two papers of one class is 422 `TOGETHER_SAME_CLASS`.
+  `GET /exams/:id/routine/conflicts` checks the saved routine. The sheet lists the papers with
+  marks and keeps "রুটিন বসান" off while any would move or any paper is left over, asks first when
+  applying would move dated papers, and drops a preview when the rules change, when it closes and
+  when apply is refused with `PREVIEW_CHANGED` or `MARKS_EXIST`.
+
 ## Invigilation (workload item 9, [plan](plans/workload-items.md))
 
 The roster says who sits in each exam room at each **sitting**: a date and start time of the
@@ -657,9 +722,10 @@ module:
 ## Tests
 
 - Pure rules: `packages/shared/src/exams.test.ts`, `exams-results.test.ts` (GPA edge cases,
-  COMBINED, rounding, merit ties).
+  COMBINED, rounding, merit ties), `exam-routine.test.ts` (the routine generator).
 - Tables: `packages/db/test/exams-*-rls.test.ts` (isolation, grants, triggers).
 - API: `apps/api/test/exams-*.e2e-spec.ts` (roles, assignments, drafts, lock and corrections,
   publish, guardians, SMS, privacy; `exams-partless` for a subject without parts).
 - Browser: `apps/web/e2e/exams.spec.ts` (bn and en: a teacher at 360 px, the office at 1366 px, a
-  guardian at 390 px, PDFs and CSV), plus the exam screens in `layout`, `themes` and `numerals`.
+  guardian at 390 px, PDFs and CSV), plus the exam screens in `layout`, `themes` and `numerals`;
+  `exam-routine.spec.ts` (the routine generator at 390 px).

@@ -1,7 +1,8 @@
 # Exam tools: question papers, OMR, routine generation (plan)
 
 **Status:** decided by the owner on 17 Dec 2026: every default approved (ET-1 to ET-8 and the
-build order, part 4 first). No code yet. Builds on the exams module (docs/exams.md): exams,
+build order, part 4 first). Built: part 4 (the routine generator, docs/exams.md → "The routine
+generator"); parts 1, 2, 3 and 5 not yet. Builds on the exams module (docs/exams.md): exams,
 exam subjects with their parts (CQ, MCQ, practical), marks sheets, the routine columns on exam
 subjects (`exam_date`, `start_time`, used by admit cards), rooms, seat plans and invigilation.
 
@@ -136,6 +137,21 @@ admit cards). The generator drafts them:
 - **Tables:** none (the rules are not kept; ET-6). The generator is a pure function in shared
   (unit tested: off days skipped, gaps, combined papers, impossible windows report why).
 - **Tier B, size M.**
+- **As built:** the shared names carry an "Exam" prefix (`draftExamRoutine`,
+  `examRoutineConflicts`, `ExamRoutine*`), since the class routine already exports
+  `routineConflicts`. A paper nobody sits yet (a group no student is in, an elective nobody chose)
+  is kept apart as if a student sat it with the papers open to them (per group when it is common
+  to all; one such student per elective others already sit, so chosen options of a pool are never
+  tied together), so the draft stays right when students join or choose; the conflict checks
+  report such clashes with 0 students. `TOO_MANY_CANDIDATES` also covers a paper whose students need more
+  rooms than there are teachers. When free days leave papers out, the draft also tries the papers
+  with free days first. The preview names the papers with marks it would move (`withMarks`).
+  Windows over 120 days are refused (422 `WINDOW_TOO_LONG`); the exam's own dates are not capped
+  when they are set. Apply checks archived first, then the window, the version, completeness and
+  marks. Preview is allowed on an archived exam (read only; the card is hidden there). The confirm
+  before replacing dated papers is inline in the sheet, not a separate dialog. Not built: ET-6's
+  "the next exam starts from the last exam's date sheet pattern"; each exam starts from the
+  default rules.
 
 ## 5. Class timetable generator (optional)
 
