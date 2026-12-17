@@ -684,6 +684,7 @@ model User {
 
   promotionRunsCreated PromotionRun[] @relation("PromotionRunCreatedBy")
   promotionRunsApplied PromotionRun[] @relation("PromotionRunAppliedBy")
+  promotionRunsUndone  PromotionRun[] @relation("PromotionRunUndoneBy")
 
   noticesCreated   Notice[]     @relation("NoticeCreatedBy")
   noticesPublished Notice[]     @relation("NoticePublishedBy")
@@ -4254,6 +4255,9 @@ enum PromotionRunStatus {
   DRAFT
   APPLYING
   APPLIED
+  /// Only inside the transaction that undoes an applied run (workload item e): applied rows may
+  /// be changed only then (the restrictive update policy); it is DRAFT again when it commits.
+  UNDOING
 
   @@map("promotion_run_status")
 }
@@ -4300,6 +4304,9 @@ model PromotionRun {
   appliedAt      DateTime?             @map("applied_at") @db.Timestamptz(3)
   /// A fixed code (SECTION_FULL, ACTOR_NOT_ADMIN, ERROR…), never a message.
   lastError      String?               @map("last_error")
+  /// The last undo of the whole run (workload item e): when, and the owner who did it.
+  undoneAt       DateTime?             @map("undone_at") @db.Timestamptz(3)
+  undoneById     String?               @map("undone_by_id") @db.Uuid
   createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -4310,6 +4317,7 @@ model PromotionRun {
   meritExam  Exam?        @relation(fields: [tenantId, meritExamId, fromYearId], references: [tenantId, id, academicYearId], onDelete: Restrict, onUpdate: Restrict)
   createdBy  User         @relation("PromotionRunCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   appliedBy  User?        @relation("PromotionRunAppliedBy", fields: [appliedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  undoneBy   User?        @relation("PromotionRunUndoneBy", fields: [undoneById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   rows PromotionRunStudent[]
 

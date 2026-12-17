@@ -2,8 +2,9 @@
 
 **Status:** approved by the owner on 15 Dec 2026 with every default (TW-1, TW-2, TH-1, SA-1,
 PU-1). Items go in the owner's order, a → e, one PR each, each from main after the previous one
-merges. Built: a, b, c, d (see "As built" under each). Open decisions are listed at the end
-(each has a default that applies if the owner approves without changing it).
+merges. Built: a, b, c, d, and e as a Tier C draft for the owner (see "As built" under each).
+Open decisions are listed at the end (each has a default that applies if the owner approves
+without changing it).
 
 Sizes: **S** about a day (one small PR), **M** two to three days (one or two PRs), **L** four days
 or more (two or three PRs, a review round each).
@@ -205,6 +206,18 @@ new year for its students.
   an issued TC, the year switched) blocks it; resume after a stop; another tenant's run is 404;
   audit rows. Playwright: preview and undo at 1366 px.
 - **Tier C, size L** (two PRs: the API with its tests; the screens).
+- **As built:** one draft PR, the API with its tests committed first, the screens second (the
+  owner merges it). Two changes from the text above, both listed for the owner as UN-1 and UN-2:
+  an undone run goes back to **DRAFT** (rows pending again, `undone_at` kept) instead of a final
+  `UNDONE` with `REVERTED` rows, because a run is unique per class and year pair, so a final
+  state would block promoting that class again; and the undo is **one request transaction**, not
+  a queue job (a run is one class; 600 students take well under 15 s), so there is nothing to
+  resume. The only new enum value is `UNDOING`, set and left inside that transaction; the columns
+  are `undone_at` and `undone_by_id`. The rows' restrictive update policy now lets applied rows
+  change only while their own run is `UNDOING`. Two blockers were added: `LATER_RUN` (a run out of
+  the new year starts from the enrolment) and the plan's student limit (`422 STUDENT_LIMIT`) for
+  the leavers coming back. The full rules and the known limits are in
+  [promotion.md](../promotion.md) → "Undoing a run".
 
 ## Decisions for the owner (defaults apply if not changed)
 

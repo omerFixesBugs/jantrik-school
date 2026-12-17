@@ -195,21 +195,32 @@ export class StudentAdminService {
   }
 
   /**
-   * The plan's student limit (set by Jantrik, tenant_subscriptions): no admission once active
-   * students reach it. A per-institute lock (held to the end of the transaction) makes two
-   * admissions, or an admission and an import row, take the last place one at a time.
+   * The plan's student limit (set by Jantrik, tenant_subscriptions): room for `adding` more ACTIVE
+   * students, else 422 STUDENT_LIMIT. A per-institute lock (held to the end of the transaction)
+   * makes two admissions, an admission and an import row, or a return, take the last place one at
+   * a time. Also used by undoing a promotion run, which makes its leavers ACTIVE again (workload
+   * item e).
    */
-  private async assertStudentLimit(): Promise<void> {
+  async assertStudentLimit(adding = 1): Promise<void> {
     const tx = this.db.tx;
     const plan = await tx.tenantSubscription.findFirst({ select: { studentLimit: true } });
     if (plan?.studentLimit == null) return;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${STUDENT_LIMIT_LOCK}::int, hashtext(${this.tenantId}))`;
     const active = await tx.student.count({ where: { status: 'ACTIVE', deletedAt: null } });
-    if (active >= plan.studentLimit) {
+    if (active + adding > plan.studentLimit) {
       throw apiError(422, 'STUDENT_LIMIT', 'The institute has reached its student limit', {
         limit: plan.studentLimit,
       });
     }
+  }
+
+  /** The plan's student limit and the ACTIVE students now (no lock: for a preview), or null. */
+  async studentLimitState(): Promise<{ limit: number; active: number } | null> {
+    const tx = this.db.tx;
+    const plan = await tx.tenantSubscription.findFirst({ select: { studentLimit: true } });
+    if (plan?.studentLimit == null) return null;
+    const active = await tx.student.count({ where: { status: 'ACTIVE', deletedAt: null } });
+    return { limit: plan.studentLimit, active };
   }
 
   /**

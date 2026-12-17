@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   formatCount,
+  formatDate,
   formatIdentifier,
   LEAVE_STATUSES,
   ROLL_STRATEGIES,
@@ -22,6 +23,7 @@ import {
   RotateCcwIcon,
   SaveIcon,
   Trash2Icon,
+  Undo2Icon,
 } from 'lucide-react';
 import { useParams, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -31,13 +33,14 @@ import { DateInput } from '@/components/date-input';
 import { Pill } from '@/components/kit/pill';
 import { PageGate } from '@/components/page-gate';
 import { pick, usePromotionMutation, useStopReason } from '@/components/promotion/kit';
+import { UndoRunDialog } from '@/components/promotion/undo-run-dialog';
 import { ConfirmDialog, useSetupQuery } from '@/components/setup/setup-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useLabel } from '@/lib/hooks';
+import { useLabel, useMeContext } from '@/lib/hooks';
 import { runEditable } from '@/lib/promotion/run-state';
 import { cn } from '@/lib/utils';
 
@@ -146,6 +149,9 @@ function Run() {
   );
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const { data: context } = useMeContext();
+  const isOwner = Boolean(context?.roles.includes('OWNER'));
   const remove = usePromotionMutation(
     () => client.api(`/promotions/${runId}`, { method: 'DELETE' }),
     { success: t('deleted'), onSuccess: () => router.push('/setup/new-year') },
@@ -220,6 +226,17 @@ function Run() {
   };
   const changed = Object.keys(edits).length;
   const applied = rows.filter((r) => r.appliedAt).length;
+  // An applied run may be undone by the owner, also when a refresh added pending rows (review S7).
+  const undoBlock = isOwner && data.status === 'APPLIED' && (
+    <div className="flex flex-col items-start gap-1.5">
+      <Button variant="outline" size="sm" onClick={() => setUndoing(true)} data-testid="undo-run">
+        <Undo2Icon aria-hidden />
+        {t('undo.button')}
+      </Button>
+      <p className="text-muted-foreground text-sm">{t('undo.hint')}</p>
+      <UndoRunDialog run={data} open={undoing} onOpenChange={setUndoing} />
+    </div>
+  );
 
   return (
     <div className="flex flex-col gap-(--section-gap)" data-testid="promotion-run">
@@ -538,13 +555,21 @@ function Run() {
             )}
           </div>
         ) : data.counts.pending === 0 ? (
-          <p className="text-sm" data-testid="run-applied">
-            <Pill tone="success">{t('appliedAll')}</Pill>
-          </p>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm" data-testid="run-applied">
+              <Pill tone="success">{t('appliedAll')}</Pill>
+            </p>
+            {undoBlock}
+          </div>
         ) : !check.data ? (
           <Skeleton className="h-20" />
         ) : (
           <div className="flex flex-col gap-3" data-testid="apply-check">
+            {data.undoneAt && (
+              <p className="text-muted-foreground text-sm" data-testid="run-undone">
+                {t('undo.undoneOn', { date: formatDate(data.undoneAt, locale) })}
+              </p>
+            )}
             <p className="text-sm">
               {t('pending', {
                 promote: f(check.data.pending.promote),
@@ -579,6 +604,7 @@ function Run() {
               </p>
             )}
             {changed > 0 && <p className="text-sm">{t('saveFirst')}</p>}
+            {undoBlock}
             <div>
               {/* Not while the check reloads: a save changes the check's version (its rows'
                   updatedAt) but often not the pending count in its key, so until the reload

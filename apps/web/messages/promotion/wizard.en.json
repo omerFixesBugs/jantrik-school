@@ -35,7 +35,8 @@
     "status": {
       "DRAFT": "Draft",
       "APPLYING": "Applying",
-      "APPLIED": "Applied"
+      "APPLIED": "Applied",
+      "UNDOING": "Undoing"
     },
     "rollsTitle": "Number the rolls",
     "rollsHint": "Per class of the new year, after its runs are applied: promoted students first, then repeaters, then new admits. Rolls already set are kept.",
@@ -161,6 +162,42 @@
     "delete": "Delete the run",
     "deleteTitle": "Delete this run?",
     "deleteBody": "Nothing of it is applied. The list of decisions goes; you can start the class again.",
-    "deleted": "The run is deleted"
+    "deleted": "The run is deleted",
+    "undo": {
+      "button": "Undo this run",
+      "hint": "Only the owner, before the new year starts and before anything is added in it for these students (attendance, exams, fees).",
+      "title": "Undo the run of {classLevel}?",
+      "body": "Everything this run did goes back. The run becomes a draft you can fix and apply again.",
+      "yearStarted": "{year} has started: a whole run can no longer be undone. Fix single students from their profile.",
+      "enrolments": "{n, plural, one {{count} enrolment} other {{count} enrolments}} in {year} will be deleted, with their rolls and subject choices.",
+      "leavers": "{n, plural, one {{count} student} other {{count} students}} marked as leaving will be active again.",
+      "untouched": "{n, plural, one {{count} student} other {{count} students}} the run did not move (already enrolled, left or deactivated before it) stay as they are.",
+      "blocked": "The undo is not possible because of {n, plural, one {this student} other {these {count} students}}:",
+      "reasons": {
+        "ENROLMENT_CHANGED": "{classLevel} or {section} changed since",
+        "ATTENDANCE": "attendance taken in {year}",
+        "EXAM_ROSTER": "on an exam of {year}",
+        "FEE_DUES": "fees due in {year}",
+        "LATER_RUN": "in a run out of {year}",
+        "DOCUMENT_ISSUED": "given a transfer certificate or testimonial",
+        "STATUS_CHANGED": "status changed since"
+      },
+      "confirmLabel": "Type {year} to confirm",
+      "confirm": "Undo the run",
+      "cancel": "Keep it",
+      "done": "The run is undone: it is a draft again",
+      "undoneOn": "Undone on {date}.",
+      "errors": {
+        "UNDO_BLOCKED": "Some students stop the undo (listed).",
+        "CONFIRM_MISMATCH": "Type the new year's name exactly as it is.",
+        "NOT_APPLIED": "Only an applied run can be undone.",
+        "NOT_A_NEW_YEAR": "The new year has started: no undo.",
+        "PREVIEW_CHANGED": "Something changed meanwhile. Check the list again, then undo.",
+        "RUN_APPLYING": "This run is being applied. Wait for it to finish.",
+        "STUDENT_LIMIT": "The students coming back would pass the plan's student limit.",
+        "RUN_STOPPED": "The apply stopped. Resume it first, then undo."
+      },
+      "overLimit": "The students leaving would come back: {active} active now + {returning} is more than the plan's limit of {limit}."
+    }
   }
 }

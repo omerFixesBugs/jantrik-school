@@ -749,6 +749,7 @@ function toSummary(r: RunRow, counts: PromotionRunCounts): PromotionRunSummary {
     lastError: r.lastError,
     applyStartedAt: r.applyStartedAt?.toISOString() ?? null,
     appliedAt: r.appliedAt?.toISOString() ?? null,
+    undoneAt: r.undoneAt?.toISOString() ?? null,
     createdAt: r.createdAt.toISOString(),
     counts,
   };

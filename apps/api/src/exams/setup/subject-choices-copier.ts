@@ -54,6 +54,29 @@ export class SubjectChoicesCopier {
   }
 
   /**
+   * The students' choices of a year, by student (only those with any): undoing a promotion run
+   * records the choices that go with the enrolments it deletes (workload item e).
+   */
+  async choicesInYear(
+    studentIds: string[],
+    academicYearId: string,
+  ): Promise<Map<string, { subjectId: string; kind: string }[]>> {
+    const out = new Map<string, { subjectId: string; kind: string }[]>();
+    if (studentIds.length === 0) return out;
+    const rows = await this.db.tx.studentSubjectChoice.findMany({
+      where: { academicYearId, studentId: { in: studentIds } },
+      select: { studentId: true, subjectId: true, kind: true },
+      orderBy: [{ studentId: 'asc' }, { subjectId: 'asc' }],
+    });
+    for (const r of rows) {
+      const list = out.get(r.studentId) ?? [];
+      list.push({ subjectId: r.subjectId, kind: r.kind });
+      out.set(r.studentId, list);
+    }
+    return out;
+  }
+
+  /**
    * A student's placement in a year corrected (P5): their choices of that year among subjects
    * they no longer take there (another class's, or another study group's) are removed. Returns
    * the subject ids.

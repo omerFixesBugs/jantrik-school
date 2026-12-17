@@ -1,3 +1,4 @@
+import { toBanglaDigits } from '@jantrik/shared';
 import { expect, test, type Page } from '@playwright/test';
 import { DEMO, passwordLogin } from './helpers';
 import { findLayoutProblems } from './layout-check';
@@ -81,4 +82,35 @@ test('new year: create it, copy terms, promote class 6, apply, number the rolls,
   await expect(page.getByTestId('switch-year')).toBeDisabled();
   await page.locator('#switch-understand').check();
   await expect(page.getByTestId('switch-year')).toBeEnabled();
+
+  // 6. Undo class 6's run (workload item e, the owner): nothing in the new year depends on it
+  // yet, so it goes back to a draft; then it is applied again (the roll numbered above goes with
+  // the undone enrolment). A class with a run has a link to it.
+  await page
+    .getByTestId('promotion-classes')
+    .getByRole('listitem')
+    .filter({ hasText: 'ষষ্ঠ শ্রেণি' })
+    .getByRole('link')
+    .click();
+  await expect(page.getByTestId('run-applied')).toBeVisible();
+  await page.getByTestId('undo-run').click();
+  const undo = page.getByTestId('undo-run-dialog');
+  await expect(undo.getByTestId('undo-counts')).toBeVisible();
+  await expect(undo.getByTestId('undo-blocked')).toHaveCount(0);
+  await expect(undo.getByTestId('undo-run-confirm')).toBeDisabled();
+  await expectClean(page, 'undo dialog');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectClean(page, 'undo dialog at 390 px');
+  await page.setViewportSize({ width: 1366, height: 900 });
+  // The new year's name, typed in Bangla digits.
+  const name = (await undo.getAttribute('data-year'))!;
+  await undo.locator('#undo-confirm').fill(toBanglaDigits(name));
+  await undo.getByTestId('undo-run-confirm').click();
+  await expect(undo).toHaveCount(0);
+  await expect(page.getByTestId('run-undone')).toBeVisible();
+  await expect(
+    page.getByTestId('run-row').first().locator('select[id^="decision-"]'),
+  ).toBeEnabled();
+  await page.getByTestId('apply-run').click();
+  await expect(page.getByTestId('run-applied')).toBeVisible({ timeout: 30_000 });
 });
