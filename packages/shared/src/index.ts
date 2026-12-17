@@ -43,6 +43,8 @@ export * from './exams-results.js';
 export * from './exams-summary.js';
 export * from './exam-invigilation.js';
 export * from './exam-invigilation-schema.js';
+export * from './exam-routine.js';
+export * from './exam-routine-schema.js';
 export * from './exam-remark-bank.js';
 export * from './exam-remark-bank-schema.js';
 export * from './assessment.js';
