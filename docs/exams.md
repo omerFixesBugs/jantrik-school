@@ -593,31 +593,45 @@ the exam's setup tab (not on an archived exam).
 - **Rules (never saved, ET-6):** one to three start times (default 10:00); papers a day per student
   (1–3, default 1); free days before chosen papers (1–3: none of that paper's students sits anything
   on those days; an off day counts as free); combined papers (papers of different classes that sit
-  together, placed as one).
+  together, placed as one). At most 200 free-day rules and 100 combined papers of up to 20 papers
+  (400 otherwise). The exam's window may be at most 120 days from its first day to its last
+  (`EXAM_ROUTINE_MAX_WINDOW_DAYS`); longer (a mistyped year) is refused before anything is read,
+  422 `WINDOW_TOO_LONG` (`maxDays`).
+- **Papers nobody sits yet** (a group with no students, an elective nobody chose, a class with no
+  students): the draft and the conflict checks assume a student of the class who sits the paper
+  and every paper they could sit (the common papers, their group's, the electives open to them),
+  one such student per group of the class when the paper is common to all. So a draft made before
+  the choices are typed stays clash-free after.
 - **What "fits" means:** sitting by sitting, in time order, each class in turn places every unplaced
   paper (in subject order) that fits: none of its students already has a paper in that sitting or
-  reached the day's limit, its free days hold (and it does not break the free days of a paper
-  placed after it), and, when the institute has rooms, the sitting's students fit in the seats and
-  the rooms needed (fewest rooms, largest first) are no more than the teachers (skipped when there
-  are none). Group and elective papers sit side by side because no student sits both. A paper
-  nobody sits is kept apart from the compulsory papers of its class and group anyway. Papers left
-  over say why: `NO_EXAM_DAYS`, `TOO_MANY_CANDIDATES` (more students than seats, or rooms than
-  teachers), `GAP_TOO_LONG` (it fits only without its free days), `WINDOW_FULL` (add days, a second
-  start time or more papers a day). The same exam and rules always give the same draft.
+  reached the day's limit, none sat anything on its free days, and, when the institute has rooms,
+  the sitting's students fit in the seats and the rooms needed (fewest rooms, largest first) are
+  no more than the teachers (skipped when there are none). Group and elective papers sit side by
+  side because no student sits both. When subject order leaves a paper out and there are free-day
+  rules, the draft tries the papers with free days first (a first paper needs no free day before
+  it), then the longest free days first, and keeps the one that places most papers (subject order
+  on a tie). Papers left over say why: `NO_EXAM_DAYS`, `TOO_MANY_CANDIDATES` (more students than
+  seats, or rooms than teachers), `GAP_TOO_LONG` (dropping the free days would place more papers,
+  this one among them), `WINDOW_FULL` (add days, a second start time or more papers a day). The
+  same exam and rules always give the same draft.
 - **Conflicts** (in the preview and on the card, also for a routine typed by hand): two papers in
-  one sitting sat by the same students (`CLASS`, `GROUP` or `ELECTIVE`, with how many students); a
+  one sitting sat by the same students (`CLASS`, `GROUP` or `ELECTIVE`, with how many students; 0
+  when nobody sits both yet but some would, as above, and the card says what would happen); a
   paper on a holiday or weekly off day; a paper outside the exam's window; more students than seats
   in a sitting; more rooms needed than teachers; and how many papers have no date yet.
 - **Preview and apply:** `POST /exams/:id/routine/preview` (rules in; the draft, the papers that
-  could not be placed, the conflicts, how many papers already dated it would move, and a version;
-  nothing saved). `POST /exams/:id/routine/apply` (`{ rules, version }`) locks the exam and drafts
-  again: archived → 409 `ARCHIVED`; anything read since the preview changed → 409
-  `PREVIEW_CHANGED`; a paper left over → 422 `ROUTINE_INCOMPLETE`; a paper that would move already
-  has marks → 409 `MARKS_EXIST`. Then it writes the papers whose date or time changes, one audit
-  row each (`exam_subjects`, `source: 'routine-generator'`). A rule naming a paper of another exam
-  is 422 `UNKNOWN_PAPER`; a combined paper with two papers of one class is 422
-  `TOGETHER_SAME_CLASS`. `GET /exams/:id/routine/conflicts` checks the saved routine. The screen
-  asks first when applying would move dated papers.
+  could not be placed, the conflicts, how many papers already dated it would move, `withMarks`:
+  the papers it would move that already have marks, and a version of everything read and the
+  rules; nothing saved). `POST /exams/:id/routine/apply` (`{ rules, version }`) locks the exam and
+  drafts again: archived → 409 `ARCHIVED`; window too long → 422 `WINDOW_TOO_LONG`; anything read
+  or the rules differ from the preview → 409 `PREVIEW_CHANGED`; a paper left over → 422
+  `ROUTINE_INCOMPLETE`; a paper that would move already has marks → 409 `MARKS_EXIST`
+  (`examSubjectIds`). Then it writes the papers whose date or time changes, one audit row each
+  (`exam_subjects`, `source: 'routine-generator'`). A rule naming a paper of another exam is 422
+  `UNKNOWN_PAPER`; a combined paper with two papers of one class is 422 `TOGETHER_SAME_CLASS`.
+  `GET /exams/:id/routine/conflicts` checks the saved routine. The sheet lists the papers with
+  marks and keeps "রুটিন বসান" off while any would move or any paper is left over, asks first when
+  applying would move dated papers, and drops a preview when the rules change or it closes.
 
 ## Invigilation (workload item 9, [plan](plans/workload-items.md))
 

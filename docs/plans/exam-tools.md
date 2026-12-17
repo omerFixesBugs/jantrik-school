@@ -139,14 +139,18 @@ admit cards). The generator drafts them:
 - **Tier B, size M.**
 - **As built:** the shared names carry an "Exam" prefix (`draftExamRoutine`,
   `examRoutineConflicts`, `ExamRoutine*`), since the class routine already exports
-  `routineConflicts`. A paper nobody sits (a group no student is in) is still kept off the sittings
-  of its class's compulsory and same-group papers, so the draft stays right when students join
-  later. `TOO_MANY_CANDIDATES` also covers a paper whose students need more rooms than there are
-  teachers. The draft also keeps the free days of a paper already placed when placing one before
-  it. Apply checks archived first, then the version, then completeness, then marks. Preview is
-  allowed on an archived exam (read only; the card is hidden there). The confirm before replacing
-  dated papers is inline in the sheet, not a separate dialog. Not built: ET-6's "the next exam
-  starts from the last exam's date sheet pattern"; each exam starts from the default rules.
+  `routineConflicts`. A paper nobody sits yet (a group no student is in, an elective nobody chose)
+  is kept apart as if a student sat it with every paper open to them (per group when it is common
+  to all), so the draft stays right when students join or choose; the conflict checks report such
+  clashes with 0 students. `TOO_MANY_CANDIDATES` also covers a paper whose students need more
+  rooms than there are teachers. When free days leave papers out, the draft also tries the papers
+  with free days first. The preview names the papers with marks it would move (`withMarks`).
+  Windows over 120 days are refused (422 `WINDOW_TOO_LONG`); the exam's own dates are not capped
+  when they are set. Apply checks archived first, then the window, the version, completeness and
+  marks. Preview is allowed on an archived exam (read only; the card is hidden there). The confirm
+  before replacing dated papers is inline in the sheet, not a separate dialog. Not built: ET-6's
+  "the next exam starts from the last exam's date sheet pattern"; each exam starts from the
+  default rules.
 
 ## 5. Class timetable generator (optional)
 
