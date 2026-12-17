@@ -131,6 +131,20 @@ describe('the rules (examRoutineRulesSchema)', () => {
     expect(examRoutineRulesSchema.safeParse({ together: [[id]] }).success).toBe(false);
   });
 
+  it('caps the rule lists, so a large body cannot make the draft slow', () => {
+    const ok = (body: unknown) => examRoutineRulesSchema.safeParse(body).success;
+    const gaps = (n: number) =>
+      Array.from({ length: n }, () => ({ paperId: randomUUID(), days: 1 }));
+    expect(ok({ gaps: gaps(200) })).toBe(true);
+    expect(ok({ gaps: gaps(201) })).toBe(false);
+    const group = (n: number) => Array.from({ length: n }, () => randomUUID());
+    expect(ok({ together: [group(20)] })).toBe(true);
+    expect(ok({ together: [group(21)] })).toBe(false);
+    const groups = (n: number) => Array.from({ length: n }, () => group(2));
+    expect(ok({ together: groups(100) })).toBe(true);
+    expect(ok({ together: groups(101) })).toBe(false);
+  });
+
   it('drafts for windows of up to 120 days from the first day to the last', () => {
     expect(EXAM_ROUTINE_MAX_WINDOW_DAYS).toBe(120);
     expect(examRoutineWindowTooLong('2026-06-01', '2026-06-01')).toBe(false);

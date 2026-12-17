@@ -7,8 +7,11 @@ import { z } from 'zod';
 import {
   EXAM_ROUTINE_DEFAULT_START_TIME,
   EXAM_ROUTINE_MAX_GAP_DAYS,
+  EXAM_ROUTINE_MAX_GAP_RULES,
   EXAM_ROUTINE_MAX_PAPERS_PER_DAY,
   EXAM_ROUTINE_MAX_START_TIMES,
+  EXAM_ROUTINE_MAX_TOGETHER_GROUPS,
+  EXAM_ROUTINE_MAX_TOGETHER_PAPERS,
 } from './exam-routine-values.js';
 
 const timeSchema = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'HH:MM');
@@ -31,7 +34,7 @@ export const examRoutineRulesSchema = z.strictObject({
     .array(
       z.strictObject({ paperId: z.uuid(), days: z.int().min(1).max(EXAM_ROUTINE_MAX_GAP_DAYS) }),
     )
-    .max(300)
+    .max(EXAM_ROUTINE_MAX_GAP_RULES)
     .refine((gs) => new Set(gs.map((g) => g.paperId)).size === gs.length, 'A paper is listed twice')
     .default([]),
   /** Combined papers: papers of different classes sat in one sitting. */
@@ -40,10 +43,10 @@ export const examRoutineRulesSchema = z.strictObject({
       z
         .array(z.uuid())
         .min(2)
-        .max(30)
+        .max(EXAM_ROUTINE_MAX_TOGETHER_PAPERS)
         .refine((ids) => new Set(ids).size === ids.length, 'A paper is listed twice'),
     )
-    .max(100)
+    .max(EXAM_ROUTINE_MAX_TOGETHER_GROUPS)
     .refine(
       (groups) => new Set(groups.flat()).size === groups.flat().length,
       'A paper is in two groups',

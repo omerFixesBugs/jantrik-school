@@ -5,9 +5,11 @@ import {
   dateFromDb,
   dateToDb,
   draftExamRoutine,
+  EXAM_ROUTINE_MAX_WINDOW_DAYS,
   examRoutineConflicts,
   examRoutineDays,
   examRoutineRulesProblem,
+  examRoutineWindowTooLong,
   type ExamDetail,
   type ExamRoutineConflicts,
   type ExamRoutineInput,
@@ -41,8 +43,8 @@ interface Loaded {
   current: Map<string, Routine>;
   /** The saved routine: papers with a date. */
   saved: SavedExamRoutineSlot[];
-  /** Everything the generator read, hashed: apply refuses a preview made on other data. */
-  version: string;
+  /** Everything the generator read, for the version (with the rules). */
+  basis: unknown;
 }
 
 interface Change {
@@ -70,28 +72,32 @@ export class ExamRoutineService {
   ) {}
 
   async preview(examId: string, rules: ExamRoutineRules): Promise<ExamRoutinePreview> {
-    const loaded = await this.load(await this.exam(examId));
+    const exam = await this.exam(examId);
+    checkWindow(exam);
+    const loaded = await this.load(exam);
     this.checkRules(loaded.input, rules);
     const draft = draftExamRoutine(loaded.input, rules);
     const { conflicts, unscheduled } = examRoutineConflicts(loaded.input, draft.slots);
+    const changed = changes(draft.slots, loaded.current);
     return {
-      version: loaded.version,
+      version: routineVersion(loaded, rules),
       examDays: examRoutineDays(loaded.input),
       slots: draft.slots,
       unplaced: draft.unplaced,
       conflicts,
       unscheduled,
-      replaces: changes(draft.slots, loaded.current).filter(
-        (c) => c.before.examDate !== null || c.before.startTime !== null,
-      ).length,
+      replaces: changed.filter((c) => c.before.examDate !== null || c.before.startTime !== null)
+        .length,
+      withMarks: await this.withMarks(changed, loaded.input.papers),
     };
   }
 
   /**
    * Write the previewed draft: computed again under the exam's lock from the same rules, so it is
-   * exactly what was shown, or refused when anything it read has changed since (409
+   * exactly what was shown, or refused when anything it read or the rules differ (409
    * PREVIEW_CHANGED). Every paper must be placed (422 ROUTINE_INCOMPLETE); a paper that would
-   * move must have no marks (409 MARKS_EXIST, as a hand edit). One audit row per paper changed.
+   * move must have no marks (409 MARKS_EXIST, as a hand edit, naming them). One audit row per
+   * paper changed.
    */
   async apply(
     examId: string,
@@ -101,9 +107,10 @@ export class ExamRoutineService {
     // Sheet writes hold the exam row FOR SHARE: no mark lands between the check and the writes.
     const exam = await this.exams.lockExam(examId);
     if (exam.status === 'ARCHIVED') throw apiError(409, 'ARCHIVED', 'The exam is archived');
+    checkWindow(exam);
     const loaded = await this.load(exam);
     this.checkRules(loaded.input, input.rules);
-    if (loaded.version !== input.version) {
+    if (routineVersion(loaded, input.rules) !== input.version) {
       throw apiError(409, 'PREVIEW_CHANGED', 'The exam changed since the preview; preview again');
     }
     const draft = draftExamRoutine(loaded.input, input.rules);
@@ -114,15 +121,14 @@ export class ExamRoutineService {
     }
     const changed = changes(draft.slots, loaded.current);
     if (changed.length === 0) return this.exams.detail(examId);
-    const marked = await tx.examMark.findMany({
-      where: { examSubjectId: { in: changed.map((c) => c.paperId) } },
-      select: { examSubjectId: true },
-      distinct: ['examSubjectId'],
-    });
+    const marked = await this.withMarks(changed, loaded.input.papers);
     if (marked.length > 0) {
-      throw apiError(409, 'MARKS_EXIST', 'Marks are already entered for a paper that would move', {
-        examSubjectIds: marked.map((m) => m.examSubjectId),
-      });
+      throw apiError(
+        409,
+        'MARKS_EXIST',
+        `Marks are already entered for ${marked.length} paper(s) that would move`,
+        { examSubjectIds: marked },
+      );
     }
     for (const c of changed) {
       await tx.examSubject.update({
@@ -156,6 +162,18 @@ export class ExamRoutineService {
     return exam;
   }
 
+  /** Of the papers the draft would move, those with marks already, in paper order. */
+  private async withMarks(changed: Change[], papers: ExamRoutinePaper[]): Promise<string[]> {
+    if (changed.length === 0) return [];
+    const marked = await this.db.tx.examMark.findMany({
+      where: { examSubjectId: { in: changed.map((c) => c.paperId) } },
+      select: { examSubjectId: true },
+      distinct: ['examSubjectId'],
+    });
+    const ids = new Set(marked.map((m) => m.examSubjectId));
+    return papers.map((p) => p.id).filter((id) => ids.has(id));
+  }
+
   private checkRules(input: ExamRoutineInput, rules: ExamRoutineRules): void {
     const problem = examRoutineRulesProblem(input, rules);
     if (problem === 'UNKNOWN_PAPER') {
@@ -166,7 +184,7 @@ export class ExamRoutineService {
     }
   }
 
-  /** Everything the generator reads, in a fixed order, and its version. */
+  /** Everything the generator reads, in a fixed order (the basis of the preview's version). */
   private async load(exam: ExamRow): Promise<Loaded> {
     const tx = this.db.tx;
     const classes = (
@@ -273,16 +291,11 @@ export class ExamRoutineService {
       rooms,
       invigilators,
     };
-    const version = createHash('sha256')
-      .update(
-        canonicalJson({
-          input,
-          current: rows.map((r) => [r.id, current.get(r.id)!.examDate, r.startTime]),
-        }),
-      )
-      .digest('hex')
-      .slice(0, 32);
-    return { input, current, saved, version };
+    const basis = {
+      input,
+      current: rows.map((r) => [r.id, current.get(r.id)!.examDate, r.startTime]),
+    };
+    return { input, current, saved, basis };
   }
 
   /** An exam in setup has no roster yet: the classes' enrolments this year, with choices. */
@@ -297,6 +310,32 @@ export class ExamRoutineService {
       studyGroupId: e.studyGroupId,
       choices: choices.get(e.studentId) ?? [],
     }));
+  }
+}
+
+/**
+ * The preview's version: everything the generator read and the rules (as parsed, defaults
+ * included), hashed. Apply recomputes it, so it writes exactly what was shown or nothing.
+ */
+function routineVersion(loaded: Loaded, rules: ExamRoutineRules): string {
+  const { startTimes, papersPerDay, gaps, together } = rules;
+  return createHash('sha256')
+    .update(
+      canonicalJson({ basis: loaded.basis, rules: { startTimes, papersPerDay, gaps, together } }),
+    )
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/** A window longer than the generator drafts for (a mistyped year): 422 WINDOW_TOO_LONG. */
+function checkWindow(exam: ExamRow): void {
+  if (examRoutineWindowTooLong(dateFromDb(exam.startsOn), dateFromDb(exam.endsOn))) {
+    throw apiError(
+      422,
+      'WINDOW_TOO_LONG',
+      `The exam runs longer than ${EXAM_ROUTINE_MAX_WINDOW_DAYS} days; correct its dates first`,
+      { maxDays: EXAM_ROUTINE_MAX_WINDOW_DAYS },
+    );
   }
 }
 

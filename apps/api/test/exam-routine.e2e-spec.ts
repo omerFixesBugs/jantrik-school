@@ -132,7 +132,7 @@ describe('exams: the routine generator (exam tools part 4)', () => {
     const papers = exam.classes.flatMap((c) => c.subjects);
     expect(r.unplaced).toEqual([]);
     expect(r.slots).toHaveLength(papers.length);
-    expect(r).toMatchObject({ conflicts: [], unscheduled: 0, replaces: 0 });
+    expect(r).toMatchObject({ conflicts: [], unscheduled: 0, replaces: 0, withMarks: [] });
     expect(r.version).toMatch(/^[0-9a-f]{32}$/);
     // Exam days: the window without Fridays and the holiday; every paper on one, at 10:00.
     expect(r.examDays).not.toContain(holiday);
@@ -184,6 +184,15 @@ describe('exams: the routine generator (exam tools part 4)', () => {
     expect(
       (await preview({ gaps: [{ paperId: randomUUID(), days: 1 }] }).expect(422)).body.code,
     ).toBe('UNKNOWN_PAPER');
+    // A paper of another exam of the institute is not this exam's either.
+    const other = await createExam(start(), end(), [s.class6]);
+    const theirs = other.classes[0]!.subjects[0]!.id;
+    expect((await preview({ gaps: [{ paperId: theirs, days: 1 }] }).expect(422)).body.code).toBe(
+      'UNKNOWN_PAPER',
+    );
+    expect((await preview({ together: [[theirs, ban9]] }).expect(422)).body.code).toBe(
+      'UNKNOWN_PAPER',
+    );
     expect((await preview({ together: [[ban6, eng6]] }).expect(422)).body.code).toBe(
       'TOGETHER_SAME_CLASS',
     );
@@ -214,6 +223,10 @@ describe('exams: the routine generator (exam tools part 4)', () => {
 
   it('refuses a stale preview (409 PREVIEW_CHANGED) and an incomplete one (422)', async () => {
     const before = (await preview().expect(200)).body as ExamRoutinePreview;
+    // The version is of the rules too: other rules than the preview's are refused.
+    expect(
+      (await apply({ rules: { papersPerDay: 2 }, version: before.version }).expect(409)).body.code,
+    ).toBe('PREVIEW_CHANGED');
     // A room of two seats: class 6 (four students) no longer fits anywhere.
     const room = (
       await http(h)
@@ -258,6 +271,27 @@ describe('exams: the routine generator (exam tools part 4)', () => {
     expect(none.examDays).toEqual([]);
     expect(new Set(none.unplaced.map((u) => u.reason))).toEqual(new Set(['NO_EXAM_DAYS']));
     expect((await detail(short.id)).classes[0]!.subjects.every((x) => !x.examDate)).toBe(true);
+  });
+
+  it('refuses a window over 120 days (422 WINDOW_TOO_LONG); 120 days is drafted', async () => {
+    const long = await createExam(start(), addDays(start(), 121), [s.class6]);
+    const refused = await preview({}, long.id).expect(422);
+    expect(refused.body).toMatchObject({ code: 'WINDOW_TOO_LONG', maxDays: 120 });
+    expect((await apply({ rules: {}, version: 'x' }, long.id).expect(422)).body.code).toBe(
+      'WINDOW_TOO_LONG',
+    );
+    // The saved routine's conflicts are still read.
+    await http(h)
+      .get(`/exams/${long.id}/routine/conflicts`)
+      .set(bearer(s.tokens.admin))
+      .expect(200);
+    await http(h)
+      .patch(`/exams/${long.id}`)
+      .set(bearer(s.tokens.admin))
+      .send({ endsOn: addDays(start(), 120) })
+      .expect(200);
+    const ok = (await preview({}, long.id).expect(200)).body as ExamRoutinePreview;
+    expect(ok.unplaced).toEqual([]);
   });
 
   it('applies the previewed draft: every paper dated, one audit row each', async () => {
@@ -336,7 +370,9 @@ describe('exams: the routine generator (exam tools part 4)', () => {
         })),
       })
       .expect(200);
+    // The preview says which: English has marks and the draft would move it.
     const r = (await preview().expect(200)).body as ExamRoutinePreview;
+    expect(r.withMarks).toEqual([eng6.id]);
     const refused = await apply({ rules: {}, version: r.version }).expect(409);
     expect(refused.body).toMatchObject({ code: 'MARKS_EXIST', examSubjectIds: [eng6.id] });
     // Nothing moved: the holiday paper is still there.
