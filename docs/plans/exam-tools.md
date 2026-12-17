@@ -1,7 +1,7 @@
 # Exam tools: question papers, OMR, routine generation (plan)
 
-**Status:** plan only, for the owner's decisions (each has a default that applies if the owner
-approves without changing it). No code yet. Builds on the exams module (docs/exams.md): exams,
+**Status:** decided by the owner on 17 Dec 2026: every default approved (ET-1 to ET-8 and the
+build order, part 4 first). No code yet. Builds on the exams module (docs/exams.md): exams,
 exam subjects with their parts (CQ, MCQ, practical), marks sheets, the routine columns on exam
 subjects (`exam_date`, `start_time`, used by admit cards), rooms, seat plans and invigilation.
 
@@ -158,7 +158,9 @@ as a queue job (rule 5) and shows the draft for editing. **Tier B, size L**, one
 - Pricing (ET-8): these tools are part of what institutes compare between products; the owner
   decides whether they sit in EXAMS or form an add-on.
 
-## Decisions for the owner (defaults apply if not changed)
+## Decisions for the owner (decided 17 Dec 2026)
+
+Every default below was approved on 17 Dec 2026.
 
 - **ET-1. Sharing questions between institutes.** Default: never; each institute's bank is its
   own (a shared NCTB bank would need licensing and moderation).
