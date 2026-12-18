@@ -283,6 +283,20 @@ describe('self-serve UX', () => {
       expect(await requests(tokens['OWNER']!)).toEqual([]);
     });
 
+    it('asked at the same moment: one request is made, the others are told it is asked', async () => {
+      const { tokens } = await institute();
+      // Several at once, so that two pass the check before either has saved (the one-open index
+      // then refuses the later one).
+      const results = await Promise.all(
+        Array.from({ length: 4 }, () => ask(tokens['OWNER']!, { module: 'BOARDING' })),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409]);
+      for (const r of results.filter((r) => r.status === 409)) {
+        expect(r.body).toMatchObject({ code: 'TRIAL_ALREADY_REQUESTED' });
+      }
+      expect(await requests(tokens['OWNER']!)).toHaveLength(1);
+    });
+
     it("another institute never sees an institute's requests", async () => {
       const a = await institute();
       const b = await institute();
