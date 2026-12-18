@@ -800,12 +800,15 @@ describe('admission CRM: leads', () => {
       });
       expect(call.status).toBe(409);
       expect(call.body.code).toBe('LEAD_APPLIED');
-      await admin()
+      // LEAD_APPLIED, not STALE (also 409): the copy is not compared for a closed lead.
+      const stage = await admin()
         .post(`/admission/leads/${lead.id}/progress`, { stage: 'CONTACTED', updatedAt: anyTime })
         .expect(409);
-      await admin()
+      expect(stage.body.code).toBe('LEAD_APPLIED');
+      const edit = await admin()
         .patch(`/admission/leads/${lead.id}`, { note: 'x', updatedAt: anyTime })
         .expect(409);
+      expect(edit.body.code).toBe('LEAD_APPLIED');
       // It left the follow-ups.
       const f = (await api(h, c1.token).get('/admission/leads/follow-ups').expect(200))
         .body as AdmissionLeadFollowUps;
