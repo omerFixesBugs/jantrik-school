@@ -1,7 +1,7 @@
 'use client';
 
 import { formatCount, formatDate } from '@jantrik/shared';
-import { ClipboardListIcon, PencilLineIcon, PlusIcon } from 'lucide-react';
+import { ClipboardListIcon, ContactIcon, PencilLineIcon, PlusIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { CYCLE_TONE, useCycles } from '@/components/admission/admission-kit';
 import { Pill } from '@/components/kit/pill';
@@ -22,6 +22,7 @@ export default function AdmissionPage() {
 
 function Cycles() {
   const t = useTranslations('admissions.staff');
+  const tl = useTranslations('admissions.leads');
   const locale = useLocale() as Locale;
   const cycles = useCycles();
 
@@ -30,6 +31,10 @@ function Cycles() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-muted-foreground max-w-prose">{t('subtitle')}</p>
         <div className="flex flex-wrap gap-2">
+          <ButtonLink variant="outline" href="/admission/leads" data-testid="leads-link">
+            <ContactIcon aria-hidden />
+            {tl('title')}
+          </ButtonLink>
           <ButtonLink variant="outline" href="/admission/applications">
             <ClipboardListIcon aria-hidden />
             {t('applicationsLink')}
