@@ -1023,6 +1023,75 @@
   .leave-print .leave-print-keep {
     break-inside: avoid;
   }
+  /* The library's prints (app/(app)/library, phase 2 item 4): label sheets on A4 portrait with
+     no margin (3 × 8 labels of 70 × 37 mm, one sheet per page), and the overdue list on A4
+     portrait in the flow; both with the receipt's isolation. */
+  @page library-labels {
+    size: A4 portrait;
+    margin: 0;
+  }
+  @page library-a4 {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body:has(.library-print.print-area)
+    :not(:has(.library-print)):not(.library-print):not(.library-print *) {
+    display: none !important;
+  }
+  body:has(.library-print.print-area) :has(.library-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.library-print.print-area) .library-print.print-area {
+    position: static;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .library-print-labels .library-sheet {
+    page: library-labels;
+    display: grid !important;
+    grid-template-columns: repeat(3, 70mm);
+    grid-auto-rows: 37.125mm;
+    width: 210mm;
+    height: 297mm;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    break-after: page;
+    break-inside: avoid;
+  }
+  .library-print-labels .library-label {
+    border: 0 !important;
+    padding: 3mm 4mm !important;
+    overflow: hidden;
+  }
+  .library-print-labels .library-barcode {
+    height: 13mm !important;
+  }
+  .library-print-overdue {
+    page: library-a4;
+    font-size: 9.5pt;
+  }
+  .library-print-overdue th,
+  .library-print-overdue td {
+    border-color: #777 !important;
+  }
+  .library-print-overdue thead {
+    display: table-header-group;
+  }
+  .library-print-overdue tr {
+    break-inside: avoid;
+  }
   /* Fee receipts (components/fees/receipt.tsx) print on their own page size: named pages leave
      the A4 landscape register above as it is. Thermal printers may ignore the height; the
      receipt fits 80 mm by width alone. */

@@ -14,6 +14,7 @@ import {
   HandHeartIcon,
   IdCardIcon,
   LayoutDashboardIcon,
+  LibraryBigIcon,
   MegaphoneIcon,
   MessageSquareTextIcon,
   NotebookPenIcon,
@@ -46,6 +47,7 @@ export type NavKey =
   | 'lessonEval'
   | 'routine'
   | 'diary'
+  | 'library'
   | 'documents'
   | 'setup'
   | 'plan'
@@ -259,6 +261,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'academic',
     module: 'DIARY',
     roles: STAFF,
+  },
+  {
+    // The library (phase 2 item 4, docs/library.md): CORE; every staff role searches the
+    // catalogue, OWNER/ADMIN and the keepers they name lend (the API narrows).
+    key: 'library',
+    href: '/library',
+    icon: LibraryBigIcon,
+    group: 'academic',
+    module: 'CORE',
+    roles: STAFF_ROLES,
   },
   {
     // Document templates and ID cards (sprint 1 P8): module CORE (S3), OWNER/ADMIN (P8-E).
