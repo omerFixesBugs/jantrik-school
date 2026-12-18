@@ -208,6 +208,11 @@ export const AUDIT_ENTITIES = {
   // deleted) and each opening of a set's print (who printed which set, when; P2-2.20).
   question_paper: 'NOT_YET_LISTED',
   question_paper_print: 'NOT_YET_LISTED',
+  // Phase 2 item 3: the admission CRM's leads (made, edited, assigned, a contact, a stage or
+  // follow-up change, converted) and their sources (the timeline itself is the lead's table; 2 years
+  // once listed, like the applications' edits).
+  admission_lead: 'NOT_YET_LISTED',
+  admission_lead_source: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

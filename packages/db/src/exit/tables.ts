@@ -325,6 +325,15 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     class: 'INSTITUTE',
     file: { bytes: 'bytes', name: 'application_id', mime: 'mime', dir: 'admission-photo' },
   },
+  // Phase 2 item 3: the admission CRM's enquiries, where they came from, and their timeline.
+  admission_lead_sources: institute,
+  admission_leads: {
+    class: 'INSTITUTE',
+    reviewed: {
+      name_key: 'the child’s name folded for the duplicate check',
+    },
+  },
+  admission_lead_activities: institute,
 
   // ── Promotion (P5) ──
   promotion_runs: institute,

@@ -807,6 +807,9 @@ model User {
   questionPapersUpdated QuestionPaper[] @relation("QuestionPaperUpdatedBy")
   questionPapersLocked  QuestionPaper[] @relation("QuestionPaperLockedBy")
 
+  admissionLeadsCreated   AdmissionLead[]         @relation("AdmissionLeadCreatedBy")
+  admissionLeadActivities AdmissionLeadActivity[] @relation("AdmissionLeadActivityBy")
+
   @@map("users")
 }
 
@@ -1053,6 +1056,11 @@ model Tenant {
   questionPaperItems QuestionPaperItem[]
   questionPaperSets  QuestionPaperSet[]
 
+  // The admission CRM (phase 2 item 3).
+  admissionLeadSources    AdmissionLeadSource[]
+  admissionLeads          AdmissionLead[]
+  admissionLeadActivities AdmissionLeadActivity[]
+
   @@index([instituteTypeId])
   @@map("tenants")
 }
@@ -1264,6 +1272,8 @@ model ClassLevel {
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessmentSchemeUses        AssessmentSchemeUse[]
   assessmentSchemeOverrides   AssessmentSchemeOverride[]
+  /// Phase 2 item 3: the leads asking about this class.
+  admissionLeads              AdmissionLead[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1770,6 +1780,8 @@ model StaffProfile {
   payrollEmployee   PayrollEmployee?
   donationCollector DonationCollector?
   leaveApplications StaffLeaveApplication[]
+  /// Phase 2 item 3: the admission leads this person follows up.
+  admissionLeads    AdmissionLead[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -4374,6 +4386,7 @@ model AdmissionCycle {
   academicYear AcademicYear           @relation(fields: [tenantId, academicYearId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   classes      AdmissionCycleClass[]
   applications AdmissionApplication[]
+  leads        AdmissionLead[]
 
   @@unique([tenantId, id])
   @@index([tenantId, academicYearId, status])
@@ -4497,6 +4510,8 @@ model AdmissionApplication {
   cycleClass AdmissionCycleClass        @relation(fields: [tenantId, cycleClassId, cycleId], references: [tenantId, id, cycleId], onDelete: Restrict, onUpdate: Restrict)
   student    Student?                   @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   photo      AdmissionApplicationPhoto?
+  /// Phase 2 item 3: the lead it came from, if any (the link is the lead's column).
+  lead       AdmissionLead?
 
   @@unique([tenantId, id])
   @@unique([tenantId, applicationNo])
@@ -4543,6 +4558,135 @@ model AdmissionCounter {
 
   @@id([tenantId, year])
   @@map("admission_counters")
+}
+
+// ───────────────────────────── The admission CRM (phase 2 item 3) ─────────────────────────────
+// Enquiries before an application, their sources and their timeline (docs/admission.md → Leads,
+// docs/plans/phase2.md → P2-3). No admission table changes: the link lives on the lead.
+
+/// Where a lead stands (P2-3.3); APPLIED only by converting it into an application.
+enum AdmissionLeadStage {
+  NEW
+  CONTACTED
+  VISITED
+  APPLIED
+  LOST
+
+  @@map("admission_lead_stage")
+}
+
+/// A timeline row (P2-3.4): a contact (CALL, VISIT, MESSAGE, OTHER), a stage or follow-up
+/// changed by hand (CHANGE), or the conversion into an application (CONVERTED).
+enum AdmissionLeadActivityKind {
+  CALL
+  VISIT
+  MESSAGE
+  OTHER
+  CHANGE
+  CONVERTED
+
+  @@map("admission_lead_activity_kind")
+}
+
+/// Where an institute's leads come from (walk-in, Facebook…): its own list, turned off rather
+/// than deleted, so a lead keeps its source (P2-3.2).
+model AdmissionLeadSource {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  nameBn    String   @map("name_bn")
+  nameEn    String?  @map("name_en")
+  sortOrder Int      @default(0) @map("sort_order")
+  /// Off: hidden from the pickers, still shown on its leads.
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  leads  AdmissionLead[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nameBn])
+  @@map("admission_lead_sources")
+}
+
+/// An admission enquiry before an application (P2-3.1). Never deleted: LOST instead.
+model AdmissionLead {
+  id              String             @id @default(uuid(7)) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  childName       String             @map("child_name")
+  /// The child's name folded like an application's (NFC, lower case, no spaces): the duplicate key.
+  nameKey         String             @map("name_key")
+  guardianName    String?            @map("guardian_name")
+  /// E.164 Bangladeshi mobile.
+  phone           String
+  classLevelId    String             @map("class_level_id") @db.Uuid
+  /// The cycle asked about, if any: converting then uses it.
+  cycleId         String?            @map("cycle_id") @db.Uuid
+  sourceId        String             @map("source_id") @db.Uuid
+  stage           AdmissionLeadStage @default(NEW)
+  /// Why it was lost: exactly when LOST.
+  lostReason      String?            @map("lost_reason")
+  /// The next follow-up, a calendar day in the institute's timezone; none once APPLIED or LOST.
+  nextFollowUpOn  DateTime?          @map("next_follow_up_on") @db.Date
+  /// The counselor: composite to staff_profiles (tenant_id, user_id), this institute's staff.
+  counselorUserId String?            @map("counselor_user_id") @db.Uuid
+  note            String?
+  /// The application it became: exactly when APPLIED; one lead, one application.
+  applicationId   String?            @map("application_id") @db.Uuid
+  appliedAt       DateTime?          @map("applied_at") @db.Timestamptz(3)
+  /// The latest contact's time (the list's "last contact").
+  lastContactAt   DateTime?          @map("last_contact_at") @db.Timestamptz(3)
+  createdById     String             @map("created_by_id") @db.Uuid
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  classLevel  ClassLevel              @relation(fields: [tenantId, classLevelId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  cycle       AdmissionCycle?         @relation(fields: [tenantId, cycleId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  source      AdmissionLeadSource     @relation(fields: [tenantId, sourceId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  counselor   StaffProfile?           @relation(fields: [tenantId, counselorUserId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  application AdmissionApplication?   @relation(fields: [tenantId, applicationId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy   User                    @relation("AdmissionLeadCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  activities  AdmissionLeadActivity[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, applicationId])
+  /// One live lead per phone and child (P2-3.6): the duplicate rule's backstop.
+  @@unique([tenantId, phone, nameKey], map: "admission_leads_live_key", where: raw("stage <> 'APPLIED' AND stage <> 'LOST'"))
+  @@index([tenantId, stage, nextFollowUpOn])
+  @@index([tenantId, counselorUserId, nextFollowUpOn])
+  @@index([tenantId, phone])
+  @@index([tenantId, sourceId, createdAt])
+  @@index([tenantId, createdAt])
+  @@index([createdById])
+  @@map("admission_leads")
+}
+
+/// A lead's timeline (P2-3.4): append-only (SELECT, INSERT), so it has no updated_at.
+model AdmissionLeadActivity {
+  id             String                    @id @default(uuid(7)) @db.Uuid
+  tenantId       String                    @map("tenant_id") @db.Uuid
+  leadId         String                    @map("lead_id") @db.Uuid
+  kind           AdmissionLeadActivityKind
+  /// When the contact happened (it may be logged later); a change's own time.
+  at             DateTime                  @db.Timestamptz(3)
+  byUserId       String                    @map("by_user_id") @db.Uuid
+  /// A contact's outcome; a loss's reason; empty for other changes.
+  note           String?
+  stageBefore    AdmissionLeadStage        @map("stage_before")
+  stageAfter     AdmissionLeadStage        @map("stage_after")
+  /// The lead's follow-up date after this row (NULL: none).
+  nextFollowUpOn DateTime?                 @map("next_follow_up_on") @db.Date
+  createdAt      DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lead   AdmissionLead @relation(fields: [tenantId, leadId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  by     User          @relation("AdmissionLeadActivityBy", fields: [byUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, leadId, at])
+  @@index([byUserId])
+  @@map("admission_lead_activities")
 }
 
 // ───────────────────────────── Promotion and new session (sprint 1 P5) ─────────────────────────────
