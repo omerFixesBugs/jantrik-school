@@ -102,6 +102,10 @@ export class SetupChecklistService {
   /** Hide the checklist from the dashboard, or show it again (OWNER; audited when it changes). */
   async setHidden(hidden: boolean): Promise<SetupChecklist> {
     const tx = this.db.tx;
+    // One change at a time per institute: the first hide creates the row, and two tabs doing it
+    // at once would both try (the later one then reads the row the first saved).
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended('setup-checklist:' || (SELECT public.app_current_tenant_id())::text, 0))`;
     const before = await tx.setupChecklistState.findFirst({
       select: { id: true, hiddenAt: true },
     });
