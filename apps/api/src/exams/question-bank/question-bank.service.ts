@@ -271,12 +271,17 @@ export class QuestionBankService {
     const empty = { questions: [], total: 0, page: query.page, pageSize: QUESTION_PAGE_SIZE };
     if (subjectIds?.length === 0) return empty;
     const where = listWhere(query, subjectIds);
-    const counted = await tx.$queryRaw<{ total: number }[]>`
-      SELECT count(*)::int AS total FROM questions ${where}`;
-    const page = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id::text AS id FROM questions ${where}
+    // The page and the count in one scan; a page past the end has no row to carry the count.
+    const page = await tx.$queryRaw<{ id: string; total: number }[]>`
+      SELECT id::text AS id, (count(*) OVER ())::int AS total FROM questions ${where}
       ORDER BY created_at DESC, id DESC
       LIMIT ${QUESTION_PAGE_SIZE} OFFSET ${(query.page - 1) * QUESTION_PAGE_SIZE}`;
+    let total = page[0]?.total ?? 0;
+    if (page.length === 0 && query.page > 1) {
+      const counted = await tx.$queryRaw<{ total: number }[]>`
+        SELECT count(*)::int AS total FROM questions ${where}`;
+      total = counted[0]?.total ?? 0;
+    }
     const ids = page.map((r) => r.id);
     const rows =
       ids.length > 0
@@ -285,7 +290,7 @@ export class QuestionBankService {
     const byId = new Map(rows.map((r) => [r.id, r]));
     return {
       questions: await this.views(ids.flatMap((id) => byId.get(id) ?? [])),
-      total: counted[0]?.total ?? 0,
+      total,
       page: query.page,
       pageSize: QUESTION_PAGE_SIZE,
     };
@@ -605,13 +610,19 @@ function listWhere(query: ListQuery, subjectIds: string[] | null): Prisma.Sql {
     const like = `%${likeLiteral(query.q)}%`;
     const matches = (text: Prisma.Sql) =>
       Prisma.sql`translate(${text}, '০১২৩৪৫৬৭৮৯', '0123456789') ILIKE ${like}`;
+    // Each statement, option and part on its own as plain text: never the JSON around them, so
+    // `[`, `"` or `\` match only text that holds them (review 2 of #161).
     conditions.push(Prisma.sql`(
       ${matches(Prisma.sql`stem`)}
       OR ${matches(Prisma.sql`explanation`)}
-      OR ${matches(Prisma.sql`jsonb_path_query_array(
-           COALESCE(statements, '[]'::jsonb) || COALESCE(options, '[]'::jsonb), '$[*]'
-         )::text`)}
-      OR ${matches(Prisma.sql`jsonb_path_query_array(COALESCE(parts, '[]'::jsonb), '$[*].text')::text`)}
+      OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements_text(
+          COALESCE(statements, '[]'::jsonb) || COALESCE(options, '[]'::jsonb)
+        ) AS e(text)
+        WHERE ${matches(Prisma.sql`e.text`)})
+      OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(COALESCE(parts, '[]'::jsonb)) AS p(part)
+        WHERE ${matches(Prisma.sql`p.part ->> 'text'`)})
     )`);
   }
   return conditions.length > 0
