@@ -57,6 +57,7 @@ browser cannot decode it or the copy is not smaller), so a phone photo is about 
 | `DOCUMENT_ASSET`  | JPEG, PNG or WebP                 | 256 KB | —           | P8: a template's artwork (upload: P8b) |
 | `BAZAR_MEMO`      | JPEG (transparency on white)      | 256 KB | 1600 × 1600 | a bazar entry's memo photo (item 8)    |
 | `DIARY_IMAGE`     | JPEG (transparency on white)      | 250 KB | 1600 × 1600 | a diary entry's photo (item 11, DI-1)  |
+| `QUESTION_IMAGE`  | PNG, or JPEG when a PNG won't fit | 250 KB | 1600 × 1600 | a question's diagram (phase 2 item 2a) |
 
 The caps are in `packages/shared/src/files.ts` (`FILE_LIMITS`) and again in the database
 (`stored_files_size`, `stored_files_mime`), so a bug in the code cannot store more.
@@ -135,6 +136,12 @@ Entity routes only; there is no `/files/:id`.
   granted). Diary photos may use at most half of the institute's total (`FileStore.kindBytes`, 413
   `DIARY_STORAGE_FULL`); an "also post to" copy is a new file per entry. `?expect=` makes an add
   or a remove conditional on what the position holds (409 `POSITION_TAKEN`).
+- **Question pictures** (`QUESTION_IMAGE`, phase 2 item 2a, [exams.md](exams.md) → The question
+  bank): one per question, bound by a kind-bound foreign key on `questions` (`picture_file_id`,
+  unique). Transparency goes on white; a diagram stays PNG, a photo of one becomes JPEG (85 down
+  to 45). `PUT /question-bank/questions/:id/picture` is an `@OwnTransaction()` upload; replacing
+  or removing the picture deletes the old file in the same transaction, and so does deleting the
+  question.
 
 ## Backups and size
 
