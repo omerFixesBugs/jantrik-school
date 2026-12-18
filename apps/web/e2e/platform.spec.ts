@@ -355,6 +355,10 @@ test.describe.serial('platform sign-in', () => {
     await page.getByRole('link', { name: 'Go to the dashboard' }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(page.getByTestId('billing-notice')).toBeVisible();
+    // The checklist still lists what the data lacks (no institute address yet, no students, no
+    // register), from its first open step; once it is in, the wizard's prompt is gone.
+    const steps = page.getByTestId('getting-started');
+    await expect(steps.getByTestId('checklist-next')).toHaveAttribute('href', '/setup/profile');
     await expect(page.getByTestId('continue-setup')).toHaveCount(0);
     // Finished: the wizard's page goes to the dashboard; the settings were saved.
     await page.goto('/setup/welcome');
