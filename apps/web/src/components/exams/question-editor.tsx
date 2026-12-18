@@ -75,7 +75,9 @@ export function QuestionEditor({
   // The saved copy this edit started from: a new question becomes one once created.
   const [base, setBase] = useState<QuestionView | null>(question);
   const [draft, setDraft] = useState<QuestionDraft>(() =>
-    question ? draftFrom(question) : newDraft(locale === 'en' ? 'en' : 'bn', defaultChapterId),
+    question
+      ? draftFrom(question, locale === 'bn' ? 'bn' : 'en')
+      : newDraft(locale === 'en' ? 'en' : 'bn', defaultChapterId),
   );
   const [checked, setChecked] = useState(false);
   const [stale, setStale] = useState<QuestionView | null>(null);
@@ -179,7 +181,7 @@ export function QuestionEditor({
                 variant="outline"
                 onClick={() => {
                   setBase(stale);
-                  setDraft(draftFrom(stale));
+                  setDraft(draftFrom(stale, locale === 'bn' ? 'bn' : 'en'));
                   chosen.choose(null);
                   setDropPicture(false);
                   setStale(null);

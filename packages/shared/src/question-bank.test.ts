@@ -5,6 +5,7 @@ import {
   newCqParts,
   parseQuestionTags,
   questionDir,
+  questionTagLabel,
   questionMarks,
 } from './question-bank.js';
 import {
@@ -137,7 +138,8 @@ describe('createQuestionSchema: text, language and tags (P2-2.3, P2-2.6, P2-2.9)
 
   it('tags: trimmed, inner spaces made one, each once, at most 10 of up to 40 characters', () => {
     const out = createQuestionSchema.parse(mcq({ tags: ['  ঢা.  বো. ২০২৩ ', 'board'] }));
-    expect(out.tags).toEqual(['ঢা. বো. ২০২৩', 'board']);
+    // Stored with ASCII digits (review of #161).
+    expect(out.tags).toEqual(['ঢা. বো. 2023', 'board']);
     expect(ok(mcq({ tags: ['a', ' a '] }))).toBe(false);
     expect(ok(mcq({ tags: [''] }))).toBe(false);
     expect(ok(mcq({ tags: ['x'.repeat(41)] }))).toBe(false);
@@ -174,7 +176,7 @@ describe('question list and chapters', () => {
 
   it('a chapter list: names 1–100 once each, an id once, new ones without an id', () => {
     const parse = (chapters: unknown[]) =>
-      saveQuestionChaptersSchema.safeParse({ subjectId: SUBJECT, chapters });
+      saveQuestionChaptersSchema.safeParse({ subjectId: SUBJECT, version: 'v1', chapters });
     expect(parse([{ name: 'অধ্যায় ১' }, { id: CHAPTER, name: ' অধ্যায় ২ ' }]).success).toBe(true);
     expect(parse([]).success).toBe(true);
     expect(parse([{ name: 'এক' }, { name: 'এক' }]).success).toBe(false);
@@ -187,6 +189,10 @@ describe('question list and chapters', () => {
     expect(parse([{ name: 'x'.repeat(101) }]).success).toBe(false);
     expect(parse([{ name: 'a\nb' }]).success).toBe(false);
     expect(parse(Array.from({ length: 101 }, (_, i) => ({ name: `c${i}` }))).success).toBe(false);
+    // The list's version it started from is required (409 STALE otherwise; review of #161).
+    expect(saveQuestionChaptersSchema.safeParse({ subjectId: SUBJECT, chapters: [] }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -210,11 +216,14 @@ describe('helpers', () => {
 
   it('tags typed with commas (Arabic comma too): normalised, empty ones dropped, each once', () => {
     expect(parseQuestionTags(' ঢা. বো. ২০২৩, গুরুত্বপূর্ণ ,, গুরুত্বপূর্ণ،مهم ')).toEqual([
-      'ঢা. বো. ২০২৩',
+      'ঢা. বো. 2023',
       'গুরুত্বপূর্ণ',
       'مهم',
     ]);
     expect(parseQuestionTags('')).toEqual([]);
+    // Shown with the UI's digits.
+    expect(questionTagLabel('ঢা. বো. 2023', 'bn')).toBe('ঢা. বো. ২০২৩');
+    expect(questionTagLabel('ঢা. বো. 2023', 'en')).toBe('ঢা. বো. 2023');
   });
 
   it("numbers in a question's text: Bangla digits for Bangla, ASCII for English and Arabic", () => {

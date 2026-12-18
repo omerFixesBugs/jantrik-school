@@ -286,7 +286,8 @@ describe('the question bank (phase 2 item 2a)', () => {
       answer: 1,
       marks: 1,
       difficulty: 'MEDIUM',
-      tags: ['ঢা. বো. ২০২৩'],
+      // Kept with ASCII digits (review of #161).
+      tags: ['ঢা. বো. 2023'],
       statements: null,
       parts: null,
       archivedAt: null,
@@ -377,7 +378,7 @@ describe('the question bank (phase 2 item 2a)', () => {
     expect((await list(`subjectId=${math}&kind=CQ`)).total).toBe(2);
     expect((await list(`subjectId=${math}&difficulty=HARD`)).total).toBe(1);
     const tagged = await list(`subjectId=${math}&tag=${encodeURIComponent('ঢা. বো. ২০২৩')}`);
-    expect(tagged.questions.map((q) => q.tags)).toEqual([['ঢা. বো. ২০২৩']]);
+    expect(tagged.questions.map((q) => q.tags)).toEqual([['ঢা. বো. 2023']]);
     // Text: in an option, in a statement, in a CQ part (Arabic), case-insensitive; % is literal.
     expect((await list(`subjectId=${math}&q=${encodeURIComponent('১৮০')}`)).total).toBe(1);
     expect((await list(`subjectId=${math}&q=${encodeURIComponent('মৌলিক নয়')}`)).total).toBe(1);

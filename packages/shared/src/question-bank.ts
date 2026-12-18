@@ -5,6 +5,7 @@
  * browser loads no zod).
  */
 
+import { toAsciiDigits, toBanglaDigits } from './digits.js';
 import { formatCount } from './format.js';
 
 export const QUESTION_KINDS = ['MCQ', 'CQ'] as const;
@@ -216,10 +217,16 @@ export const formatQuestionNumber = (n: number, language: QuestionLanguage): str
   formatCount(n, language === 'bn' ? 'bn' : 'en');
 
 /**
- * A tag as stored: trimmed, inner spaces made one. Tags are free text (P2-2.9), the board exam
- * year among them ("ঢা. বো. ২০২৩").
+ * A tag as stored: ASCII digits (a Bangla keyboard's too, so "ঢা. বো. ২০২৩" and "ঢা. বো. 2023" are
+ * one tag; review of #161), trimmed, inner spaces made one. Tags are free text (P2-2.9), the board
+ * exam year among them. Shown with `questionTagLabel`.
  */
-export const normalizeQuestionTag = (tag: string): string => tag.trim().replace(/\s+/gu, ' ');
+export const normalizeQuestionTag = (tag: string): string =>
+  toAsciiDigits(tag).trim().replace(/\s+/gu, ' ');
+
+/** A stored tag as the UI shows it: Bangla digits in the Bangla UI (CLAUDE.md digits). */
+export const questionTagLabel = (tag: string, locale: 'bn' | 'en'): string =>
+  locale === 'bn' ? toBanglaDigits(tag) : tag;
 
 /**
  * Tags typed in one box, separated by commas (an Arabic or Bangla comma too): normalised, the

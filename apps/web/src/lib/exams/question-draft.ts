@@ -2,6 +2,7 @@ import {
   QUESTION_LIMITS,
   newCqParts,
   parseQuestionTags,
+  questionTagLabel,
   toAsciiDigits,
   type CqTemplate,
   type QuestionDifficulty,
@@ -60,8 +61,8 @@ export function newDraft(language: QuestionLanguage, chapterId: string): Questio
   };
 }
 
-/** A saved question as the form holds it. */
-export function draftFrom(q: QuestionView): QuestionDraft {
+/** A saved question as the form holds it (its tags with the UI's digits). */
+export function draftFrom(q: QuestionView, locale: 'bn' | 'en' = 'en'): QuestionDraft {
   const blank = newDraft(q.language, q.chapterId ?? '');
   return {
     ...blank,
@@ -75,7 +76,7 @@ export function draftFrom(q: QuestionView): QuestionDraft {
     parts: q.parts ? q.parts.map((p) => ({ text: p.text, marks: String(p.marks) })) : blank.parts,
     explanation: q.explanation ?? '',
     difficulty: q.difficulty,
-    tags: q.tags.join(', '),
+    tags: q.tags.map((tag) => questionTagLabel(tag, locale)).join(', '),
   };
 }
 

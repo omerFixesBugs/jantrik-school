@@ -586,7 +586,8 @@ export class QuestionBankService {
 /**
  * The list's filters as one WHERE (RLS keeps it to the institute; `subjectIds` to the caller's
  * subjects). `q` (case-insensitive, `%` and `_` literal) is looked for in the stem, the
- * explanation, the statements and options and the parts' text.
+ * explanation, the statements and options and the parts' text, with Bangla digits read as ASCII
+ * on both sides (the schema gave `q` ASCII digits), so "2023" finds "২০২৩" (review of #161).
  */
 function listWhere(query: ListQuery, subjectIds: string[] | null): Prisma.Sql {
   const conditions: Prisma.Sql[] = [];
@@ -602,7 +603,8 @@ function listWhere(query: ListQuery, subjectIds: string[] | null): Prisma.Sql {
   if (query.archived === 'true') conditions.push(Prisma.sql`archived_at IS NOT NULL`);
   if (query.q) {
     const like = `%${likeLiteral(query.q)}%`;
-    const matches = (text: Prisma.Sql) => Prisma.sql`${text} ILIKE ${like}`;
+    const matches = (text: Prisma.Sql) =>
+      Prisma.sql`translate(${text}, '০১২৩৪৫৬৭৮৯', '0123456789') ILIKE ${like}`;
     conditions.push(Prisma.sql`(
       ${matches(Prisma.sql`stem`)}
       OR ${matches(Prisma.sql`explanation`)}

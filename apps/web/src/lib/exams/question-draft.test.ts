@@ -43,7 +43,8 @@ describe('question draft', () => {
       stem: 'কোনটি মৌলিক সংখ্যা?',
       explanation: null,
       difficulty: 'MEDIUM',
-      tags: ['ঢা. বো. ২০২৩', 'গুরুত্বপূর্ণ'],
+      // Tags go with ASCII digits (review of #161).
+      tags: ['ঢা. বো. 2023', 'গুরুত্বপূর্ণ'],
       statements: null,
       options: ['৪', '৬', '৭', '৯'],
       answer: 2,
@@ -140,5 +141,10 @@ describe('question draft', () => {
       tags: 'x, y',
     });
     expect(draftBody(d)).toMatchObject({ statements: ['a', 'b', 'c'], tags: ['x', 'y'] });
+    // Stored tags have ASCII digits; the Bangla form shows them in Bangla digits.
+    const board = { ...saved, tags: ['ঢা. বো. 2023', 'x'] };
+    expect(draftFrom(board, 'bn').tags).toBe('ঢা. বো. ২০২৩, x');
+    expect(draftFrom(board, 'en').tags).toBe('ঢা. বো. 2023, x');
+    expect(draftBody(draftFrom(board, 'bn')).tags).toEqual(['ঢা. বো. 2023', 'x']);
   });
 });

@@ -3,6 +3,7 @@
  * and rules: question-bank.ts.
  */
 import { z } from 'zod';
+import { toAsciiDigits } from './digits.js';
 import { isPlainText } from './documents/layout.js';
 import {
   CQ_TEMPLATES,
@@ -140,12 +141,13 @@ export const questionListQuerySchema = z.object({
   kind: z.enum(QUESTION_KINDS).optional(),
   difficulty: z.enum(QUESTION_DIFFICULTIES).optional(),
   tag: tagSchema.optional(),
+  /** Searched with ASCII digits, as the stored text is read (review of #161). */
   q: z
     .string()
     .trim()
     .max(L.search)
     .optional()
-    .transform((v) => (v ? v : undefined)),
+    .transform((v) => (v ? toAsciiDigits(v) : undefined)),
   /** `false` (default): the live ones; `true`: the archived ones; `all`: both. */
   archived: z.enum(['false', 'true', 'all']).default('false'),
   page: z.coerce.number().int().min(1).max(10_000).default(1),

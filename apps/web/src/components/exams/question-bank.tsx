@@ -6,6 +6,7 @@ import {
   QUESTION_LIMITS,
   formatCount,
   normalizeQuestionTag,
+  questionTagLabel,
   questionDir,
   type QuestionBankSubjects,
   type QuestionChapters,
@@ -462,18 +463,20 @@ function QuestionItem({
       </p>
       {q.tags.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" aria-label={t('list.tags')}>
-          {q.tags.map((tag) => (
-            <li key={tag}>
-              <button
-                type="button"
-                onClick={() => onTag(tag)}
-                className="bg-muted hover:bg-muted/70 focus-visible:ring-ring min-h-(--control-h-xs) min-w-(--control-h-xs) rounded-full px-2.5 text-xs focus-visible:ring-2 focus-visible:outline-none"
-                aria-label={t('list.filterTag', { tag })}
-              >
-                {tag}
-              </button>
-            </li>
-          ))}
+          {q.tags
+            .map((stored) => questionTagLabel(stored, locale))
+            .map((tag) => (
+              <li key={tag}>
+                <button
+                  type="button"
+                  onClick={() => onTag(tag)}
+                  className="bg-muted hover:bg-muted/70 focus-visible:ring-ring min-h-(--control-h-xs) min-w-(--control-h-xs) rounded-full px-2.5 text-xs focus-visible:ring-2 focus-visible:outline-none"
+                  aria-label={t('list.filterTag', { tag })}
+                >
+                  {tag}
+                </button>
+              </li>
+            ))}
         </ul>
       )}
       <div className="flex flex-wrap gap-2">
