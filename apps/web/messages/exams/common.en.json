@@ -7,7 +7,8 @@
       "exams": "Exams",
       "setup": "Setup",
       "boards": "Board registration",
-      "assessments": "Class tests"
+      "assessments": "Class tests",
+      "questions": "Question bank"
     },
     "sheetStatus": {
       "DRAFT": "Draft",
