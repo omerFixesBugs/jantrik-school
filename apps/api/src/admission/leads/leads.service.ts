@@ -932,10 +932,6 @@ export class AdmissionLeadsService {
 }
 
 /**
- * A write from the copy the client last read (review of #163, S2): another person's change made
- * meanwhile (the row is locked first) answers 409 STALE instead of being undone.
- */
-/**
  * The child's duplicate key. Lower case can be longer than the name ('İ' is 'i' and a combining
  * dot), so a key past the column's limit is the caller's 422, not the database's CHECK.
  */
@@ -948,6 +944,10 @@ function leadNameKey(childName: string): string {
   return key;
 }
 
+/**
+ * A write from the copy the client last read (review of #163, S2): another person's change made
+ * meanwhile (the row is locked first) answers 409 STALE instead of being undone.
+ */
 function assertFresh(current: Date, seen: string): void {
   if (current.getTime() !== new Date(seen).getTime()) {
     throw apiError(409, 'STALE', 'Someone changed this lead meanwhile: reload and try again');
