@@ -455,18 +455,21 @@ function ProgressDialog({
   const tp = useTranslations('admissions.leads.progress');
   const { client } = useAuth();
   const failed = useLeadErrorToast();
+  // The copy the dialog opened on, kept as it was: a refetch meanwhile (a reconnect, a contact
+  // landing) must not change what is compared or sent, so any change since answers 409 STALE.
+  const [base] = useState(lead);
   const [stage, setStage] = useState<AdmissionLeadSettableStage>(
-    lead.stage === 'APPLIED' ? 'CONTACTED' : lead.stage,
+    base.stage === 'APPLIED' ? 'CONTACTED' : base.stage,
   );
-  const [lostReason, setLostReason] = useState(lead.lostReason ?? '');
-  const [nextOn, setNextOn] = useState<string>(lead.nextFollowUpOn ?? '');
+  const [lostReason, setLostReason] = useState(base.lostReason ?? '');
+  const [nextOn, setNextOn] = useState<string>(base.nextFollowUpOn ?? '');
   const [touched, setTouched] = useState(false);
   const reasonMissing = stage === 'LOST' && !lostReason.trim();
   const save = useMutation({
     mutationFn: (json: NonNullable<ReturnType<typeof progressChanges>>) =>
-      client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(lead.id)}/progress`, {
+      client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(base.id)}/progress`, {
         method: 'POST',
-        json: { ...json, updatedAt: lead.updatedAt },
+        json: { ...json, updatedAt: base.updatedAt },
       }),
     onSuccess: (l) => {
       onDone(l);
@@ -491,7 +494,7 @@ function ProgressDialog({
         setTouched(true);
         if (reasonMissing) return;
         // Only what changed: an overdue date the person left alone is not sent back.
-        const changes = progressChanges(lead, { stage, lostReason, nextOn });
+        const changes = progressChanges(base, { stage, lostReason, nextOn });
         if (changes) save.mutate(changes);
         else onClose();
       }}
@@ -522,7 +525,7 @@ function ProgressDialog({
             type="date"
             value={nextOn}
             onChange={setNextOn}
-            min={lead.today}
+            min={base.today}
           />
           {nextOn && (
             <Button
@@ -563,7 +566,10 @@ function EditDialog({
   const cycles = useCycles();
   const sources = useLeadSources();
   const counselors = useCounselors(true);
-  const [v, setV] = useState(() => leadEditForm(lead));
+  // The copy the dialog opened on, kept as it was: a refetch meanwhile (a reconnect, a contact
+  // landing) must not change what is compared or sent, so any change since answers 409 STALE.
+  const [base] = useState(lead);
+  const [v, setV] = useState(() => leadEditForm(base));
   const [touched, setTouched] = useState(false);
   const set = (k: keyof typeof v) => (value: string) => setV((old) => ({ ...old, [k]: value }));
   const problems: Record<string, string> = {};
@@ -574,9 +580,9 @@ function EditDialog({
   const save = useMutation({
     // Only the fields changed here, with the copy they were changed on (409 STALE if older).
     mutationFn: (changes: NonNullable<ReturnType<typeof leadEdits>>) =>
-      client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(lead.id)}`, {
+      client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(base.id)}`, {
         method: 'PATCH',
-        json: { ...changes, updatedAt: lead.updatedAt },
+        json: { ...changes, updatedAt: base.updatedAt },
       }),
     onSuccess: (l) => {
       onDone(l);
@@ -592,10 +598,10 @@ function EditDialog({
   );
   // The lead's own source and class stay choosable when turned off since.
   const sourceOptions = (sources.data ?? [])
-    .filter((s) => s.isActive || s.id === lead.source.id)
+    .filter((s) => s.isActive || s.id === base.source.id)
     .map((s) => ({ value: s.id, label: displayName(s.nameBn, s.nameEn, locale) }));
   const classOptions = (options.data?.classLevels ?? [])
-    .filter((c) => c.isActive || c.id === lead.classLevel.id)
+    .filter((c) => c.isActive || c.id === base.classLevel.id)
     .map((c) => ({ value: c.id, label: displayName(c.nameBn, c.nameEn, locale) }));
   return (
     <FormDialog
@@ -609,7 +615,7 @@ function EditDialog({
       onSubmit={() => {
         setTouched(true);
         if (Object.keys(problems).length > 0) return;
-        const changes = leadEdits(lead, v);
+        const changes = leadEdits(base, v);
         if (changes) save.mutate(changes);
         else onClose();
       }}
