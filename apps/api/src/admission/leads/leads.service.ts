@@ -54,6 +54,8 @@ import { AdmissionLeadSourcesService } from './lead-sources.service.js';
 const CSV_LIMIT = 10_000;
 /** Each follow-up group's rows at most (the page says when there are more). */
 const FOLLOW_UPS_LIMIT = 200;
+/** A lead's timeline: its newest activities at most (the page says when there are more). */
+const ACTIVITIES_LIMIT = 200;
 /** A contact logged a little ahead of the server's clock (a phone's clock) still counts as now. */
 const CLOCK_SKEW_MS = 5 * 60_000;
 
@@ -198,8 +200,10 @@ export class AdmissionLeadsService {
         createdById: true,
         updatedAt: true,
         application: { select: { id: true, applicationNo: true, status: true } },
+        _count: { select: { activities: true } },
         activities: {
           orderBy: [{ at: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+          take: ACTIVITIES_LIMIT,
           select: {
             id: true,
             kind: true,
@@ -236,6 +240,7 @@ export class AdmissionLeadsService {
         stageAfter: a.stageAfter,
         nextFollowUpOn: a.nextFollowUpOn ? dateFromDb(a.nextFollowUpOn) : null,
       })),
+      activitiesTotal: lead._count.activities,
       updatedAt: lead.updatedAt.toISOString(),
       canManage: c.isAdmin,
       today: await this.today(),

@@ -113,6 +113,7 @@
       "openApplication": "আবেদনটি খুলুন",
       "timeline": "যা যা হয়েছে",
       "noActivity": "এখনো কিছু লেখা হয়নি।",
+      "activitiesCut": "সর্বশেষ {shown}টি দেখানো হচ্ছে, মোট {total}টি।",
       "byAt": "{by}, {date}, {time}",
       "stageChange": "{from} → {to}",
       "nextOn": "পরের ফলো-আপ: {date}",

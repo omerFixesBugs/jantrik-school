@@ -5,6 +5,7 @@ import {
   ADMISSION_LEAD_CONTACT_KINDS,
   ADMISSION_LEAD_LIMITS,
   ADMISSION_LEAD_SETTABLE_STAGES,
+  formatCount,
   formatDate,
   formatIdentifier,
   formatTime,
@@ -232,6 +233,14 @@ function LeadView({ id }: { id: string }) {
                   );
                 })}
               </ol>
+            )}
+            {l.activitiesTotal > l.activities.length && (
+              <p className="text-muted-foreground mt-4 text-sm" data-testid="lead-activities-cut">
+                {td('activitiesCut', {
+                  shown: formatCount(l.activities.length, locale),
+                  total: formatCount(l.activitiesTotal, locale),
+                })}
+              </p>
             )}
           </SectionCard>
         </div>

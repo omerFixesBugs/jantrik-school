@@ -113,6 +113,7 @@
       "openApplication": "Open the application",
       "timeline": "What happened",
       "noActivity": "Nothing logged yet.",
+      "activitiesCut": "Showing the latest {shown} of {total}.",
       "byAt": "{by}, {date}, {time}",
       "stageChange": "{from} → {to}",
       "nextOn": "Next follow-up: {date}",

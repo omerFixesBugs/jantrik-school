@@ -204,8 +204,10 @@ export interface AdmissionLeadDetail extends AdmissionLeadListItem {
   application: { id: string; applicationNo: string; status: string } | null;
   appliedAt: string | null;
   createdBy: PersonRef;
-  /** Newest first. */
+  /** Newest first: the newest 200 at most. */
   activities: AdmissionLeadActivityView[];
+  /** All of the lead's activities (more than `activities.length` when the timeline is cut). */
+  activitiesTotal: number;
   /** The row's last change (ISO): sent back with an edit or a stage change (409 STALE if older). */
   updatedAt: string;
   /** OWNER/ADMIN: may edit, assign and convert (a counselor sees their own lead only). */
