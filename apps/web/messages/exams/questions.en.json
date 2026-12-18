@@ -40,6 +40,10 @@
       "searchPlaceholder": "Search words in the questions",
       "kind": "Kind",
       "kindAll": "All",
+      "kindShort": {
+        "MCQ": "MCQ",
+        "CQ": "CQ"
+      },
       "difficulty": "Difficulty",
       "difficultyAll": "Any difficulty",
       "archived": "In use or archived",

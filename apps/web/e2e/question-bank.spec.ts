@@ -119,9 +119,9 @@ test('a teacher adds a chapter, an MCQ and an NCTB CQ on a phone and finds them 
   await expect(stems).toHaveText([cqStem, mcqStem]);
 
   const kind = page.getByTestId('question-filter-kind');
-  await kind.getByRole('radio', { name: 'বহুনির্বাচনি (MCQ)' }).click();
+  await kind.getByRole('radio', { name: 'বহুনির্বাচনি' }).click();
   await expect(stems).toHaveText([mcqStem]);
-  await kind.getByRole('radio', { name: 'সৃজনশীল (CQ)' }).click();
+  await kind.getByRole('radio', { name: 'সৃজনশীল' }).click();
   await expect(stems).toHaveText([cqStem]);
   await expect(items.first()).toContainText('নম্বর ১০');
   await kind.getByRole('radio', { name: 'সব' }).click();

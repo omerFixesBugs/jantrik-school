@@ -127,18 +127,27 @@ export function QuestionPreview({
         </ol>
       )}
       {(q.answer !== null || q.explanation) && (
+        // The bank's own line, in the UI's language and direction; the question's text in its own.
         <p
+          lang={locale}
+          dir="ltr"
           className="border-t border-dashed border-neutral-300 pt-2 text-sm text-neutral-700"
           data-testid="question-preview-answer"
         >
           {q.answer !== null && (
             <>
-              <span lang={locale}>{t('answer')}</span>{' '}
-              <span className="font-semibold">{optionLabels[q.answer]}</span>
+              {t('answer')}{' '}
+              <span lang={q.language} className="font-semibold">
+                {optionLabels[q.answer]}
+              </span>
             </>
           )}
           {q.answer !== null && q.explanation && ' · '}
-          {q.explanation && <span className="whitespace-pre-line">{q.explanation}</span>}
+          {q.explanation && (
+            <span lang={q.language} dir={questionDir(q.language)} className="whitespace-pre-line">
+              {q.explanation}
+            </span>
+          )}
         </p>
       )}
     </article>

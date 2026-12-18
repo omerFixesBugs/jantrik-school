@@ -40,11 +40,15 @@
       "searchPlaceholder": "প্রশ্নের কোনো শব্দ লিখে খুঁজুন",
       "kind": "ধরন",
       "kindAll": "সব",
+      "kindShort": {
+        "MCQ": "বহুনির্বাচনি",
+        "CQ": "সৃজনশীল"
+      },
       "difficulty": "কাঠিন্য",
       "difficultyAll": "যেকোনো কাঠিন্য",
       "archived": "চালু বা আর্কাইভ করা",
       "archivedOption": {
-        "false": "চালু",
+        "false": "চালু প্রশ্ন",
         "true": "আর্কাইভ করা",
         "all": "চালু ও আর্কাইভ করা"
       },

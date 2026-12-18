@@ -240,22 +240,24 @@ function SubjectBank({ subjectId }: { subjectId: string }) {
               data-testid="question-search"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Two columns on a phone (the kind across both), one wrapping row from 640 px. */}
+          <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
             <SegmentedControl<'' | QuestionKind>
               label={t('filters.kind')}
               value={kind}
               onChange={setKind}
               options={[
                 { value: '', label: t('filters.kindAll') },
-                ...QUESTION_KINDS.map((k) => ({ value: k, label: t(`kind.${k}`) })),
+                ...QUESTION_KINDS.map((k) => ({ value: k, label: t(`filters.kindShort.${k}`) })),
               ]}
+              className="col-span-2 w-fit"
               testId="question-filter-kind"
             />
             <select
               value={difficulty}
               onChange={(e) => setDifficulty(e.target.value as '' | QuestionDifficulty)}
               aria-label={t('filters.difficulty')}
-              className="border-input bg-card h-(--control-h) min-w-0 rounded-md border ps-2.5 pe-2 text-sm"
+              className="border-input bg-card h-(--control-h) w-full min-w-0 rounded-md border ps-2.5 pe-2 text-sm sm:w-auto"
               data-testid="question-filter-difficulty"
             >
               <option value="">{t('filters.difficultyAll')}</option>
@@ -269,7 +271,7 @@ function SubjectBank({ subjectId }: { subjectId: string }) {
               value={archived}
               onChange={(e) => setArchived(e.target.value as Archived)}
               aria-label={t('filters.archived')}
-              className="border-input bg-card h-(--control-h) min-w-0 rounded-md border ps-2.5 pe-2 text-sm"
+              className="border-input bg-card h-(--control-h) w-full min-w-0 rounded-md border ps-2.5 pe-2 text-sm sm:w-auto"
               data-testid="question-filter-archived"
             >
               {(['false', 'true', 'all'] as const).map((a) => (
@@ -284,7 +286,7 @@ function SubjectBank({ subjectId }: { subjectId: string }) {
               maxLength={QUESTION_LIMITS.tag}
               placeholder={t('filters.tagPlaceholder')}
               aria-label={t('filters.tag')}
-              className="w-44"
+              className="w-full sm:w-44"
               data-testid="question-filter-tag"
             />
             {filtered && (
