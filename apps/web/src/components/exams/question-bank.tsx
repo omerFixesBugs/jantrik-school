@@ -465,7 +465,7 @@ function QuestionItem({
               <button
                 type="button"
                 onClick={() => onTag(tag)}
-                className="bg-muted hover:bg-muted/70 focus-visible:ring-ring min-h-7 rounded-full px-2.5 text-xs focus-visible:ring-2 focus-visible:outline-none"
+                className="bg-muted hover:bg-muted/70 focus-visible:ring-ring min-h-(--control-h-xs) min-w-(--control-h-xs) rounded-full px-2.5 text-xs focus-visible:ring-2 focus-visible:outline-none"
                 aria-label={t('list.filterTag', { tag })}
               >
                 {tag}
