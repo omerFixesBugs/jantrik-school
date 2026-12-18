@@ -361,6 +361,24 @@ export class ExamService {
     if ((await tx.examMark.count({ where: { examSubjectId } })) > 0) {
       throw apiError(409, 'MARKS_EXIST', 'Marks are already entered for this subject');
     }
+    // A locked question paper prints its parts' full marks (P2-2.15): the parts it covers keep
+    // their kind and full marks until it is unlocked. Its lock holds the exam row FOR SHARE.
+    const locked = await tx.questionPaper.findMany({
+      where: { examSubjectId, status: 'LOCKED' },
+      select: { coveredParts: true },
+    });
+    const was = new Map(before.components.map((c) => [c.key, [c.kind, c.fullMarks]]));
+    const now = new Map(input.components.map((c) => [c.key, [c.kind, c.fullMarks]]));
+    const moved = locked
+      .flatMap((p) => p.coveredParts)
+      .some((key) => JSON.stringify(was.get(key)) !== JSON.stringify(now.get(key)));
+    if (moved) {
+      throw apiError(
+        409,
+        'PAPER_LOCKED',
+        'A locked question paper covers these parts; unlock it before changing them',
+      );
+    }
     const tenantId = this.tenantId;
     await tx.examSubjectComponent.deleteMany({ where: { examSubjectId } });
     await tx.examSubjectPassGroup.deleteMany({ where: { examSubjectId } });

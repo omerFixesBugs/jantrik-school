@@ -1,0 +1,169 @@
+{
+  "papers": {
+    "title": "Question papers",
+    "hint": "Build each subject's question paper from the question bank. A paper prints only once the head or an admin has locked it.",
+    "examLabel": "Exam",
+    "noParts": "This subject has no MCQ, creative or written part in the exam.",
+    "new": "New paper",
+    "empty": {
+      "title": "No exam to build papers for",
+      "adminText": "Exams in setup or open show here once they have classes and subjects.",
+      "teacherText": "Exams in setup or open show here when they have a subject you teach."
+    },
+    "status": {
+      "DRAFT": "Draft",
+      "LOCKED": "Locked"
+    },
+    "section": {
+      "MCQ": "Multiple choice",
+      "CQ": "Creative"
+    },
+    "details": {
+      "newTitle": "New question paper",
+      "editTitle": "Paper details",
+      "description": "The paper's name, its time, the parts it is for and how many sets it has.",
+      "title": "Paper name",
+      "titleRequired": "Write the paper's name",
+      "covered": "Parts this paper is for",
+      "coveredHint": "For separate 1st and 2nd papers, pick each one's own parts.",
+      "coveredRequired": "Pick at least one part",
+      "mcqMinutes": "MCQ time (minutes)",
+      "cqMinutes": "Creative time (minutes)",
+      "minutesHint": "Leave empty to print no time",
+      "minutesBad": "Write 1 to 600 minutes",
+      "answerCount": "Answer any",
+      "answerCountHint": "Leave empty when every question is answered",
+      "answerCountBad": "Write a number from 1 to 100",
+      "language": "Paper language",
+      "languageHint": "The paper's own words (headings, time, instructions) print in this language",
+      "languages": {
+        "bn": "Bangla",
+        "en": "English"
+      },
+      "setCount": "MCQ sets",
+      "setCountOption": "{n, plural, one {Set {sets} only} other {Sets {sets}}}",
+      "setCountHint": "The sets are made when the paper is locked; set ক keeps your order",
+      "instructions": "Instructions (optional)",
+      "instructionsHint": "Printed at the top of the paper",
+      "save": "Save",
+      "create": "Create",
+      "saved": "Paper details saved",
+      "created": "Question paper created",
+      "stale": "Someone else changed this paper in the meantime. Check the latest and try again."
+    },
+    "builder": {
+      "back": "Question papers",
+      "details": "Details",
+      "print": "Print",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "delete": "Delete",
+      "lockedLine": "Locked by {name} on {date} · sets {sets}",
+      "examStarted": "The exam has started, so this paper can no longer be unlocked.",
+      "readyTeacher": "The paper fits every part's marks. The head or an admin can lock it now.",
+      "saveBeforeLock": "Save your changes before locking.",
+      "steps": "Step",
+      "stepBank": "Question bank",
+      "stepPaper": "Paper ({count})",
+      "paperTitle": "The paper",
+      "undo": "Undo changes",
+      "save": "Save",
+      "saved": "Question paper saved",
+      "stale": "Someone else saved this paper in the meantime. Their list is shown now; make your changes again.",
+      "archivedQuestion": "An archived question cannot be added. Unarchive it in the question bank first.",
+      "wrongSubject": "A question is not of this subject.",
+      "unsaved": "Your changes are not saved yet.",
+      "marksMissing": "Write each question's marks (1 to 100), then save.",
+      "emptyTitle": "No questions yet",
+      "emptyText": "Add questions from the bank, or draw some at random from chapters.",
+      "archived": "Archived",
+      "marks": "Marks",
+      "marksValue": "{marks} marks",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "remove": "Remove from the paper",
+      "partsChanged": "This subject's parts changed after the paper was locked, so the paper no longer fits them and cannot be printed. Unlock it, fix the marks and lock it again.",
+      "partsMarks": "Its parts add up to {marks}"
+    },
+    "check": {
+      "mcq": "{n, plural, one {{count} question} other {{count} questions}} · marks {total}/{target}",
+      "cq": "{n, plural, one {{count} question} other {{count} questions}} · answer {answer} · marks {total}/{target}",
+      "ready": "The paper fits its parts' full marks."
+    },
+    "problems": {
+      "EMPTY": "No questions have been added yet.",
+      "NO_PARTS": "The paper is for no part. Open its details and pick its parts.",
+      "PART_GONE": "The part “{key}” is no longer in the exam subject. Open the details and pick the parts again.",
+      "MCQ_SHORT": "The MCQs need {by} more marks.",
+      "MCQ_OVER": "The MCQs have {by} marks too many.",
+      "MCQ_NOT_COVERED": "There are MCQs, but the paper is for no MCQ part.",
+      "CQ_SHORT": "The creative questions need {by} more marks.",
+      "CQ_OVER": "The creative questions have {by} marks too many.",
+      "CQ_NOT_COVERED": "There are creative questions, but the paper is for no creative or written part.",
+      "CQ_UNEVEN": "With “answer any”, every creative question must carry the same marks.",
+      "CQ_CHOICE_TOO_MANY": "Fewer creative questions than students must answer: add {by} more.",
+      "CQ_MARKS_NOT_PARTS": "{n, plural, one {{by} creative question carries} other {{by} creative questions carry}} marks other than the sum of its parts. The paper prints each part's marks, so give the question that sum."
+    },
+    "bank": {
+      "title": "Question bank",
+      "hint": "Pick from the subject's questions and add them to the paper.",
+      "filters": "Find questions",
+      "empty": "No question matches these filters.",
+      "add": "Add",
+      "added": "Added"
+    },
+    "draw": {
+      "label": "Draw questions at random",
+      "title": "Random {kind} questions",
+      "count": "How many",
+      "from": "From chapter",
+      "to": "To chapter",
+      "allChapters": "All chapters",
+      "sameChapter": "Same chapter",
+      "submit": "Draw",
+      "added": "{n, plural, one {{count} question added} other {{count} questions added}}",
+      "fewer": "{n, plural, one {Only {count} question was left in these chapters; it was added} other {Only {count} questions were left in these chapters; they were added}}"
+    },
+    "lock": {
+      "title": "Lock the paper?",
+      "description": "Once locked the paper cannot be changed, and only then can it be printed.",
+      "submit": "Lock",
+      "done": "Paper locked and its sets made",
+      "stale": "The paper or one of its questions changed after you looked. Check the latest and lock again.",
+      "notReady": "The paper does not fit its parts' marks yet.",
+      "partTaken": "Another paper (“{title}”) for this part is already locked.",
+      "questions": "{mcq} multiple choice and {cq} creative questions",
+      "sets": "Sets: {sets}",
+      "after": "Later edits in the question bank will not change this paper.",
+      "newSets": "Make new sets",
+      "newSetsOffHint": "The MCQs are the same as at the last lock, so every set and its key come back as printed before.",
+      "newSetsOnHint": "Every set is shuffled afresh (for example after a leak). Copies printed before no longer match: print every set again."
+    },
+    "unlock": {
+      "title": "Unlock the paper?",
+      "description": "A paper can be unlocked only before the exam starts ({date}). Locked again with the same MCQs, it gets the same sets, unless new sets are asked for when locking.",
+      "submit": "Unlock",
+      "done": "The paper is a draft again",
+      "examStarted": "The exam has started, so the paper cannot be unlocked.",
+      "reason": "Reason",
+      "reasonRequired": "Write why it is unlocked",
+      "printedWarning": "If the MCQs change, or a question bank edit reorders an MCQ's options, copies already printed no longer match the answer key: print every set again after locking."
+    },
+    "delete": {
+      "title": "Delete this draft paper?",
+      "description": "“{title}” will be deleted. The questions stay in the question bank.",
+      "submit": "Delete",
+      "done": "Question paper deleted"
+    },
+    "print": {
+      "back": "Back to the paper",
+      "set": "Set",
+      "setOption": "Set {set}",
+      "print": "Print",
+      "withCq": "Print the creative part too",
+      "withKey": "Print the answer key",
+      "withKeyHint": "The key prints on its own page",
+      "partsChanged": "This subject's parts changed after the paper was locked, so it cannot be printed. Open the paper, unlock it, fix the marks and lock it again."
+    }
+  }
+}

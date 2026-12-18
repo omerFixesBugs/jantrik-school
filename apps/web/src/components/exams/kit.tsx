@@ -29,16 +29,24 @@ import { cn } from '@/lib/utils';
 export function ExamsTabs() {
   const t = useTranslations('exams.common.tabs');
   const pathname = usePathname();
-  const { isAdmin } = useExamRoles();
+  const { isAdmin, isTeacher } = useExamRoles();
   const setup = pathname.startsWith('/exams/setup');
   const boards = pathname.startsWith('/exams/boards');
   const assessments = pathname.startsWith('/exams/assessments');
   const questions = pathname.startsWith('/exams/questions');
+  // The tab's list and a paper's builder (/exams/<id>/papers/<paperId>).
+  const papers = pathname.startsWith('/exams/papers') || /^\/exams\/[^/]+\/papers\//.test(pathname);
   const tabs = [
-    { key: 'exams', href: '/exams', on: !setup && !boards && !assessments && !questions },
+    {
+      key: 'exams',
+      href: '/exams',
+      on: !setup && !boards && !assessments && !questions && !papers,
+    },
     { key: 'assessments', href: '/exams/assessments', on: assessments },
     // The question bank (phase 2 item 2a): a teacher's own subjects, every subject for the office.
     { key: 'questions', href: '/exams/questions', on: questions },
+    // Question papers (phase 2 item 2b): the subjects' teachers and the office only (P2-2.13).
+    ...(isAdmin || isTeacher ? [{ key: 'papers', href: '/exams/papers', on: papers }] : []),
     ...(isAdmin
       ? [
           { key: 'setup', href: '/exams/setup', on: setup },

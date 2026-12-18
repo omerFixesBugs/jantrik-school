@@ -92,6 +92,17 @@ export function useExamError() {
         NOT_PROPOSED: t('notProposed'),
         OUT_OF_DATE: t('outOfDate'),
         PARTS_CHANGED: t('partsChanged'),
+        // Question papers (phase 2 item 2b) and the bank's pictures they keep.
+        IN_LOCKED_PAPER: t('inLockedPaper'),
+        PAPER_LOCKED: t('paperLocked'),
+        PAPER_NOT_READY: t('paperNotReady'),
+        PART_TAKEN: t('partTaken'),
+        EXAM_STARTED: t('examStarted'),
+        NOT_LOCKED: t('notLocked'),
+        NO_PAPER_PARTS: t('noPaperParts'),
+        WRONG_SUBJECT: t('wrongSubject'),
+        ARCHIVED_QUESTION: t('archivedQuestion'),
+        NO_SUCH_SET: t('noSuchSet'),
       };
       if (e.code && known[e.code]) return known[e.code]!;
       if (e.status === 404) return t('notFound');

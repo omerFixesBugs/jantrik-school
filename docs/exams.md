@@ -741,9 +741,11 @@ are in the plan.
 …/questions/:id/picture`, through the file store as the `QUESTION_IMAGE` kind (docs/files.md):
   PNG or JPEG, at most 1600 px and 250 KB after the server's checks (a diagram stays PNG on white,
   a photo becomes JPEG). Replaced and removed pictures are deleted with their file.
-- **Delete or archive (P2-2.8):** in 2a a question may be deleted (its picture with it); the
-  paper items of 2b will hold it by a RESTRICT key, so a used question can then only be archived.
-  Archived questions leave the counts and the default list and come back with unarchive.
+- **Delete or archive (P2-2.8):** an unused question may be deleted (its picture with it); a
+  question on a paper (2b) is held by a RESTRICT key, so deleting it is 409 `REFERENCE_CONFLICT`
+  and it can only be archived. Archived questions leave the counts and the default list and come
+  back with unarchive. While a locked paper of an exam not yet over holds a question, its picture
+  is neither replaced nor removed (409 `IN_LOCKED_PAPER`, P2-2.19).
 - **Audit:** every write (`question`: created, updated with the changed fields, archived,
   unarchived, picture set or removed, deleted), keeping the stem's length, not its text.
 - **The screen:** pick the class and subject (a teacher's own only), chapters with their counts
@@ -752,6 +754,96 @@ are in the plan.
   preview as the paper prints it (black on white, the question's own language, digits and
   direction, the type scale of docs/design.md). A new question's picture is sent after it is
   created; a 409 `STALE` offers their copy or keeping yours.
+
+## Question papers (phase 2 item 2b, exam tools part 1, [plan](plans/phase2.md))
+
+A paper is built from the question bank for one exam subject, checked against its parts, locked
+by the head and printed in up to four MCQ sets. The rules and the shuffle are
+`packages/shared/src/question-papers.ts` (request schemas: `question-papers-schema.ts`); the API is
+`apps/api/src/exams/question-papers/` (module EXAMS); the screens are the "প্রশ্নপত্র" tab
+(`/exams/papers`), the builder (`/exams/[id]/papers/[paperId]?subject=`) and the print
+(`…/[paperId]/print?subject=&set=`). Decisions P2-2.13 to P2-2.21 are in the plan.
+
+- **Who (P2-2.13):** OWNER and ADMIN every exam subject; a teacher the subjects they teach in an
+  active section of the exam's own year (`section_subject_teachers`), before and after the exam
+  starts alike. Another subject is 403 `NOT_ASSIGNED`, another institute's paper 404 (RLS). The
+  routes' roles are OWNER, ADMIN and TEACHER: a guardian, a student or an accountant is refused
+  (403) on every one, and no guardian or student screen reads these tables. `GET /exams/papers`
+  lists the exams in setup or open with the caller's subjects and their papers.
+- **A paper:** `POST /exams/:id/subjects/:examSubjectId/papers` makes a draft: title, the
+  language its own words print in (bn or en; each question keeps its own), the parts it covers
+  (P2-2.14, every MCQ, CQ and WRITTEN part by default; 422 `UNKNOWN_PART` for another; 422
+  `NO_PAPER_PARTS` when the subject has none), the MCQ and CQ minutes, "answer any K" of the CQs
+  (none: all), the set count (1–4, four by default) and the instructions. `PATCH …/:paperId` edits
+  the details from its `version` (409 `STALE`); `DELETE` removes a draft (P2-2.21). An exam
+  subject with papers cannot be dropped from its exam (409 `REFERENCE_CONFLICT`).
+- **The list (`PUT …/:paperId/items`):** the whole list with the `version` it started from (409
+  `STALE`), each question once with its marks (1–100; the builder starts from the question's: MCQ
+  1, a CQ its parts' sum, which a CQ must keep), at most 200. Every question is of the paper's subject (422
+  `WRONG_SUBJECT`); an archived one stays if the paper had it, but is not added (422
+  `ARCHIVED_QUESTION`). The API keeps MCQs before CQs, each section in the order sent.
+  `POST …/draw` returns `count` questions of a kind at random from the chapters asked for (none:
+  all; `none`: those in no chapter), never archived ones nor those excluded (the builder's list);
+  it saves nothing.
+- **The check (P2-2.15, `paperCheck`):** MCQ marks equal the covered MCQ parts' full marks; the CQs
+  a student answers add up to the covered CQ and WRITTEN parts' (with "any K" every CQ carries the
+  same marks and K of them make it); each CQ carries its parts' sum (the lock's copy's, else the
+  bank's), as the print shows them. The view carries the totals and what is missing (`EMPTY`,
+  `MCQ_SHORT` by n, `CQ_UNEVEN`, `CQ_CHOICE_TOO_MANY`, `CQ_MARKS_NOT_PARTS` by the CQs that
+  differ…); the builder computes it live as the list changes, and the lock and the print decide
+  with it.
+- **Parts under a locked paper:** the exam setup's `PUT /exams/:id/subjects/:examSubjectId`
+  refuses to change the kind or full marks of a part a locked paper covers, or to drop it (409
+  `PAPER_LOCKED`); its date, time and other parts still change. The lock holds the exam row FOR
+  SHARE, the setup FOR UPDATE, so neither passes the other. A locked paper that no longer fits its
+  parts anyway (one locked before this rule) has `can.print` false, the builder says to unlock, fix
+  and lock again, and its print is 409 `PARTS_CHANGED` with the check.
+- **Lock (P2-2.17):** `POST …/lock`, OWNER and ADMIN only (a teacher 403), from the `version` and
+  `questionsVersion` (each question's id, version, marks and picture, fingerprinted; a picture
+  change does not raise the question's version) the head reviewed: a question edited or given
+  another picture meanwhile is 409 `STALE`. A paper that does not fit is 422 `PAPER_NOT_READY`
+  with its check; another locked paper of the exam subject covering one of its parts is 409
+  `PART_TAKEN` (one lock at a time per exam subject). Locking reads the paper's questions FOR
+  SHARE (a picture is not replaced meanwhile: the bank takes the question's row FOR UPDATE before
+  its check), copies each question into its item (`content`), so a later bank edit changes only
+  new papers, and makes the sets. A locked paper's details, list and delete are 409
+  `PAPER_LOCKED`, and its view (`GET …/:paperId`) shows no answer: the keys of sets খ–ঘ are read
+  only through the audited print. Set ক's is not secret from the subject's teachers: it is the
+  builder's order with the options as written, which they can rebuild from the bank.
+- **Sets (P2-2.16, `paperSets`):** set ক keeps the builder's order; খ, গ and ঘ shuffle the MCQs and
+  each one's four options from a seed stored with the set (a pure, seeded shuffle that reads only
+  the seed and the MCQs' places: the same seed gives the same set); a multiple-completion MCQ's
+  statements keep their order; CQs keep one order. Each set stores its MCQ order, option orders
+  and key. The paper keeps its last seed (`set_seed`) and what its MCQs were (`seed_mcqs`, their
+  question ids in order, digested); a lock reuses the seed when the MCQs are the same, else draws a
+  new one, and audits it (`seed`, `seedReused`). The head may ask for new sets anyway
+  (`newSets: true` on the lock, "Make new sets" in its dialog, off by default; audited as
+  `newSets`), for example after a leak; the view's `keepsSets` says whether a lock now would make
+  the last sets again.
+- **Unlock (P2-2.18):** `POST …/unlock`, OWNER and ADMIN, with a reason (audited), only before the
+  exam's first day in the institute's calendar (409 `EXAM_STARTED` from `starts_on` on; 409
+  `NOT_LOCKED` for a draft). The sets and the copies go (the seed stays); the paper is a draft
+  again. Locked again with the same MCQs it gets the same sets, so copies already printed keep
+  their key; the dialog warns that changing the MCQs, or a bank edit that reorders an MCQ's
+  options, makes them wrong.
+- **Print (P2-2.20):** `GET …/print?set=` a locked paper only (409 `NOT_LOCKED`; 409
+  `PARTS_CHANGED` when it no longer fits its parts; 404 `NO_SUCH_SET` for a set it has not), for
+  OWNER, ADMIN and the subject's teachers, from the copies the lock made; it reads the paper FOR
+  SHARE, so an unlock waits for it. A4 portrait: the institute's logo, name and address from its
+  profile, the exam, class and subject in the paper's language; the MCQs of the set in two columns with "সেট: খ", each CQ in
+  one block with its parts' marks at the line's end and "answer any K"; the set's answer key on its
+  own page (it can be left off). Each opening is audited (`question_paper_print`: who, which set,
+  the version) and the page fetches it once per opening. A question's picture is read through
+  `GET …/items/:itemId/picture`.
+- **Audit:** every write (`question_paper`: created, details changed, the list saved with counts
+  and the questions added and removed, locked with its sets, unlocked with the reason, deleted)
+  and every print; a question's text is never in the audit.
+- **The screens:** the tab lists an exam's classes and the caller's subjects with their parts and
+  papers, and "New paper" (the details dialog). The builder has the bank (kind, chapter,
+  difficulty, text; a page of questions to add; "random N from chapters x to y") beside the paper
+  (MCQs then CQs, each one's marks, up and down, remove, the totals and what is missing, save or
+  undo); on a phone the two are steps. OWNER and ADMIN see Lock (after saving) and Unlock; a locked
+  paper has Print. The print page picks the set, the creative part and the key.
 
 ## Students needing attention: falling marks
 
@@ -795,3 +887,11 @@ module:
 question-bank-rls.test.ts` (isolation, keys, grants, CHECKs), `apps/api/test/
 question-bank.e2e-spec.ts` (teacher scoping, other institute, chapters, archive, delete,
   picture), `apps/web/src/lib/exams/question-draft.test.ts` (the editor's checks).
+- Question papers: `packages/shared/src/question-papers.test.ts` (the check, the sets' shuffle:
+  every MCQ once, the key right, statements in order; schemas), `packages/db/test/
+question-papers-rls.test.ts` (isolation, composite keys, RESTRICT and CASCADE, grants, CHECKs),
+  `apps/api/test/question-papers.e2e-spec.ts` (who, a guardian 403 on every route, the check,
+  `STALE`, lock and its copies, the picture kept, `PART_TAKEN`, print and its audit, unlock before
+  the exam only, draw, delete), `apps/web/src/lib/exams/paper-draft.test.ts` (the builder's list),
+  `apps/web/e2e/question-papers.spec.ts` (a teacher builds a paper at 390 px, the head locks it
+  and prints set খ with its key).

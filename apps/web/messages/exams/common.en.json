@@ -8,7 +8,8 @@
       "setup": "Setup",
       "boards": "Board registration",
       "assessments": "Class tests",
-      "questions": "Question bank"
+      "questions": "Question bank",
+      "papers": "Question papers"
     },
     "sheetStatus": {
       "DRAFT": "Draft",
@@ -86,7 +87,17 @@
       "exists": "This section already has its own numbers for this subject.",
       "notProposed": "Only numbers waiting for approval can be approved or rejected.",
       "outOfDate": "The subject's scheme changed meanwhile; the teacher sends the numbers again.",
-      "partsChanged": "The scheme changed meanwhile: it was reloaded, open it again."
+      "partsChanged": "The scheme changed meanwhile: it was reloaded, open it again.",
+      "inLockedPaper": "A locked question paper holds this question, so its picture cannot be replaced or removed until the exam is over.",
+      "paperLocked": "A question paper is locked, so this cannot be changed. Unlock the paper first.",
+      "paperNotReady": "The question paper does not fit its parts’ marks yet.",
+      "partTaken": "Another question paper for this part is already locked.",
+      "examStarted": "The exam has started, so the question paper cannot be unlocked.",
+      "notLocked": "The question paper is not locked.",
+      "noPaperParts": "This subject has no part a question paper can hold in the exam.",
+      "wrongSubject": "A question is not of this subject.",
+      "archivedQuestion": "An archived question cannot be added to a paper.",
+      "noSuchSet": "The paper has no such set."
     }
   },
   "list": {

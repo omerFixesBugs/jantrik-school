@@ -3,7 +3,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, type Role } from '@jantrik/db';
 import {
   QUESTION_PAGE_SIZE,
+  dateToDb,
   questionMarks,
+  todayAt,
   type CqPart,
   type CqTemplate,
   type CreateQuestion,
@@ -22,6 +24,7 @@ import {
 import type { z } from 'zod';
 import { AuditService } from '../../audit/audit.module.js';
 import { apiError } from '../../common/api-error.js';
+import { Clock } from '../../common/clock.js';
 import { RequestContext } from '../../common/request-context.js';
 import { FILE_STORE, type FileStore } from '../../files/file-store.js';
 import { ImageUploads, type UploadedImage } from '../../files/files.module.js';
@@ -82,6 +85,7 @@ export class QuestionBankService {
     private readonly audit: AuditService,
     private readonly uploads: ImageUploads,
     private readonly transaction: RequestTransaction,
+    private readonly clock: Clock,
     @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
@@ -360,12 +364,15 @@ export class QuestionBankService {
 
   /**
    * DELETE /question-bank/questions/:id: only while no paper uses it (P2-2.8; 2b's paper items
-   * refer to it with RESTRICT, so a used one answers 409 and is archived instead). Its picture's
-   * file goes with it.
+   * refer to it with RESTRICT, so a used one answers 409 REFERENCE_CONFLICT and is archived
+   * instead). Its picture's file goes with it.
    */
   async remove(id: string): Promise<void> {
     const tx = this.db.tx;
-    const row = await this.load(id, await this.scope());
+    await this.load(id, await this.scope());
+    // The row before the files' lock, as a picture's change takes them; read again once held.
+    await this.lockQuestion(id);
+    const row = await tx.question.findUniqueOrThrow({ where: { id }, select: SELECT });
     if (row.pictureFileId) await this.files.lock();
     await tx.question.delete({ where: { id }, select: { id: true } });
     if (row.pictureFileId) await this.files.delete(row.pictureFileId);
@@ -413,11 +420,16 @@ export class QuestionBankService {
    */
   async setPicture(id: string, upload: UploadedImage | undefined): Promise<QuestionView> {
     const roles = { roles: QUESTION_BANK_ROLES };
-    await this.transaction.run(async () => this.load(id, await this.scope()), roles);
+    await this.transaction.run(async () => {
+      await this.load(id, await this.scope());
+      await this.assertPictureFree(id);
+    }, roles);
     const image = await this.uploads.prepare('QUESTION_IMAGE', upload);
     return this.transaction.run(async () => {
       const scope = await this.scope();
       await this.load(id, scope);
+      await this.lockQuestion(id);
+      await this.assertPictureFree(id);
       await this.files.lock();
       const tx = this.db.tx;
       const old = (await tx.question.findUniqueOrThrow({ where: { id }, select: SELECT }))
@@ -445,9 +457,11 @@ export class QuestionBankService {
     const tx = this.db.tx;
     const scope = await this.scope();
     await this.load(id, scope);
+    await this.lockQuestion(id);
     await this.files.lock();
     const before = await tx.question.findUniqueOrThrow({ where: { id }, select: SELECT });
     if (!before.pictureFileId) return (await this.views([before]))[0]!;
+    await this.assertPictureFree(id);
     const after = await tx.question.update({
       where: { id },
       data: { pictureFileId: null, updatedById: scope.userId },
@@ -478,6 +492,45 @@ export class QuestionBankService {
       select: { subjectId: true },
     });
     return { userId: caller.userId, all: false, subjectIds: new Set(rows.map((r) => r.subjectId)) };
+  }
+
+  /**
+   * The question's row FOR UPDATE, before its picture's check: a paper's lock reads its questions
+   * FOR SHARE, so the check and the lock never pass each other. Every write that takes both this
+   * row and the files' lock (setting or removing the picture, deleting the question) takes the row
+   * first, so two of them never wait on each other.
+   */
+  private async lockQuestion(id: string): Promise<void> {
+    await this.db.tx.$queryRaw`SELECT id FROM questions WHERE id = ${id}::uuid FOR UPDATE`;
+  }
+
+  /**
+   * P2-2.19: a locked paper prints its questions' pictures as they are, so a question's picture is
+   * kept while a locked paper of an exam not yet over holds it (409 IN_LOCKED_PAPER, with how many:
+   * the papers are not named, as the question's editor may not read them). Its text may change:
+   * the lock copied it into the paper (P2-2.17).
+   */
+  private async assertPictureFree(id: string): Promise<void> {
+    const tx = this.db.tx;
+    const tenant = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
+    const today = dateToDb(todayAt(tenant.timezone, this.clock.now()));
+    const papers = await tx.questionPaperItem.count({
+      where: {
+        questionId: id,
+        paper: {
+          status: 'LOCKED',
+          examSubject: { examClass: { exam: { endsOn: { gte: today } } } },
+        },
+      },
+    });
+    if (papers > 0) {
+      throw apiError(
+        409,
+        'IN_LOCKED_PAPER',
+        'A locked paper prints this picture until its exam ends',
+        { papers },
+      );
+    }
   }
 
   /** 404 for a subject this institute does not have; 403 NOT_ASSIGNED for another's teacher. */

@@ -62,6 +62,10 @@ describe('schema safety net', () => {
         // Phase 2 item 2a: the question bank.
         'question_chapters',
         'questions',
+        // Phase 2 item 2b: question papers.
+        'question_papers',
+        'question_paper_items',
+        'question_paper_sets',
         'exams',
         'exam_classes',
         'exam_subjects',

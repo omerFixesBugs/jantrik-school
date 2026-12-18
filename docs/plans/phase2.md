@@ -173,3 +173,82 @@ INSERT, DELETE`, `UPDATE (name, sort_order, updated_at)`; exit class `INSTITUTE`
 - **P2-2.12 Only this year's assignments.** Default: keep that P2-2.1 counts only the current
   year's sections, so a teacher assigned only to next year's sections writes that subject's
   questions after the year switch, not before (an OWNER or ADMIN can write them meanwhile).
+
+### 2b: question papers, sets, the lock and the print
+
+**Screens:** a new exams tab "প্রশ্নপত্র" (`/exams/papers`): an exam, its classes and subjects (a
+teacher's own), each with its papers and "New paper"; the builder (`/exams/[id]/papers/[paperId]`):
+the bank with its filters and "random N from chapters x to y" on the left, the paper (MCQ and CQ
+in order, each item's marks, the totals and what is missing) on the right, two steps on a phone;
+lock, unlock, delete and edit details; the print (`…/[paperId]/print?set=`).
+
+**API** (module EXAMS, OWNER/ADMIN/TEACHER, the service narrows teachers): `GET /exams/papers` (the
+tab's list); `GET/POST /exams/:id/subjects/:examSubjectId/papers`; `GET/PATCH/DELETE
+…/papers/:paperId`; `PUT …/items` (the whole list with the version, 409 `STALE`); `POST
+…/draw` (random questions, nothing saved); `POST …/lock` and `…/unlock` (OWNER/ADMIN); `GET
+…/print?set=`; `GET …/items/:itemId/picture`. Every write and every print audited (`question_paper`,
+`question_paper_print`).
+
+**Tables** (one migration; besides them only two unique indexes on existing tables, for the
+composite keys: `questions (tenant_id, id, subject_id, kind)` and `exam_subjects (tenant_id, id,
+exam_id, subject_id)`; no policy, grant or function of an existing table changes):
+
+- `question_papers`: exam subject (key with its exam and subject), title, language, MCQ and CQ
+  minutes, instructions, the CQ choice ("any K"), the parts it covers, set count, status DRAFT or
+  LOCKED, locked at and by, version. RLS checklist: `tenant_id` NOT NULL, RLS enabled and forced,
+  wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`, indexes leading with `tenant_id`; grants
+  `SELECT, INSERT, DELETE` and UPDATE of the editable columns; exit class `INSTITUTE`.
+- `question_paper_items`: paper, question (RESTRICT, so a used question is only archived; the key
+  also holds the subject and kind, so it is always the paper's subject and its section's kind),
+  section MCQ or CQ, order, marks, the question as locked (`content`). Same checklist; grants
+  `SELECT, INSERT, DELETE`, UPDATE of `content`, `marks`; exit `INSTITUTE`.
+- `question_paper_sets`: paper, set code ক–ঘ, the MCQs' order, each one's option order, the key.
+  Same checklist; grants `SELECT, INSERT, DELETE`; exit `INSTITUTE`. Isolation test
+  `packages/db/test/question-papers-rls.test.ts`.
+
+**Decisions** (pre-approved defaults; continuing 2a's numbering):
+
+- **P2-2.13 Who builds and sees.** Default: the subject's teachers (a section of the exam's own
+  year) and OWNER/ADMIN, before and after the exam's start alike (marking); never a guardian or a
+  student (no route; the routes' roles refuse them). A teacher may build for an exam still in setup.
+- **P2-2.14 Parts covered.** Default: a paper covers some of its exam subject's MCQ, CQ and WRITTEN
+  parts (all by default), so a subject with 1st and 2nd paper parts gets a paper each; MCQs count
+  against MCQ parts, CQs against CQ and WRITTEN parts. Two locked papers never cover one part.
+- **P2-2.15 Marks check.** Default: MCQ marks must equal the MCQ parts' full marks (one mark each by
+  default); with "answer any K", every CQ carries the same marks and K × marks equals the CQ parts;
+  without, the CQs' sum does. A paper locks only when it fits. An item's marks start from the
+  question's (MCQ 1, CQ its parts' sum); an MCQ's may be changed (1–100), a CQ's stay its parts'
+  sum (review of #162: the print shows each part's marks, so a CQ worth other marks is flagged,
+  `CQ_MARKS_NOT_PARTS`, and does not lock). A locked paper's covered parts keep their kind and
+  full marks (the exam setup's edit is 409 `PAPER_LOCKED`); one that no longer fits them anyway
+  does not print (409 `PARTS_CHANGED`).
+- **P2-2.16 Sets.** Default: four sets (one to four per paper); set ক keeps the builder's order,
+  খ গ ঘ shuffle the MCQs and their four options (a multiple-completion's statements stay in order);
+  CQs keep one order. The shuffle is a pure function of a stored seed (`packages/shared`); the
+  seed is kept on the paper with its MCQ list and audited with the lock (review of #162).
+- **P2-2.17 Lock.** Default: OWNER/ADMIN lock a draft that fits, from the version they reviewed
+  (409 `STALE` otherwise); locking copies each question into its item (a later bank edit changes
+  only new papers) and makes the sets. A locked paper is not edited or deleted (409).
+- **P2-2.18 Unlock.** Default: OWNER/ADMIN only, with a reason, audited, and only before the exam's
+  first day (`starts_on`, the institute's calendar); the sets go with it. A re-lock of the same
+  MCQs (the same questions in the same order) reuses the paper's seed, so every set and key comes
+  back as printed; other MCQs get a new seed, and the unlock dialog warns that printed copies then
+  no longer match (review of #162). Default: reuse; the head can ask for new sets when locking (a
+  "new sets" choice, off by default, audited), for example after a leak.
+- **P2-2.19 Pictures.** Default: a question's picture is not copied; while a locked paper of an
+  exam not yet over holds the question, its picture cannot be replaced or removed (409).
+- **P2-2.20 Print.** Default: only a locked paper, by OWNER/ADMIN and the subject's teachers (a
+  locked paper's view shows no answer, so the keys of sets খ–ঘ are read only through the audited
+  print; set ক is the builder's order with each question's options as written, so its key is
+  known to the subject's teachers by design, as they can rebuild it from the bank); A4
+  portrait, the institute's logo, name and address from its profile (the documents module's data),
+  MCQs in two columns, each CQ in one block, the answer key on its own page (it can be left off);
+  each opening of a set's print is audited (who, which set, when).
+- **P2-2.21 Deleting.** Default: a draft paper may be deleted by whoever may edit it; a paper keeps
+  its exam subject, so dropping it from the exam (or deleting the exam) is refused while it has
+  papers (409).
+
+**As built** (docs/exams.md → Question papers): the builder and the print carry the exam subject
+in the query (`?subject=`), since the API's paths name it. The paper's language (bn or en) only
+words its own headings; each question prints in its own. The demo seeds Shapla's class 6 Maths
+bank (no paper), which `apps/web/e2e/question-papers.spec.ts` builds, locks and prints.
