@@ -224,7 +224,7 @@ describe('self-serve UX', () => {
   });
 
   describe('trial requests for a module not in the plan', () => {
-    const ask = (token: string, body: unknown) =>
+    const ask = (token: string, body: object) =>
       http(h).post('/plan/module-requests').set(bearer(token)).send(body);
     const requests = async (token: string) =>
       (await http(h).get('/plan/module-requests').set(bearer(token)).expect(200))
