@@ -551,6 +551,41 @@ describe('admission CRM: leads', () => {
     });
   });
 
+  describe('the cycle and the class', () => {
+    it('a lead’s cycle admits its class, on create and on edit; else 422', async () => {
+      const only6 = await admissionCycle(h, s, { open: false });
+      await admin()
+        .put(`/admission/cycles/${only6.id}/classes`, {
+          classes: [{ classLevelId: s.class6, seats: 40 }],
+        })
+        .expect(200);
+      const made = await admin().post('/admission/leads', {
+        childName: 'সাকিব',
+        phone: randomPhone(),
+        classLevelId: s.class7,
+        cycleId: only6.id,
+        sourceId: sources[0]!.id,
+      });
+      expect(made.status).toBe(422);
+      expect(made.body).toMatchObject({ code: 'CYCLE_CLASS_MISMATCH', field: 'cycleId' });
+      const lead = await newLead({ cycleId: only6.id });
+      const moved = await admin().patch(`/admission/leads/${lead.id}`, {
+        classLevelId: s.class7,
+        updatedAt: lead.updatedAt,
+      });
+      expect(moved.status).toBe(422);
+      expect(moved.body.code).toBe('CYCLE_CLASS_MISMATCH');
+      // The class and the cycle changed together are fine.
+      await admin()
+        .patch(`/admission/leads/${lead.id}`, {
+          classLevelId: s.class7,
+          cycleId: null,
+          updatedAt: lead.updatedAt,
+        })
+        .expect(200);
+    });
+  });
+
   describe('changes made meanwhile', () => {
     it('an edit or a stage change from a stale copy is 409 STALE and changes nothing', async () => {
       const lead = await newLead({ counselorUserId: c1.userId });
