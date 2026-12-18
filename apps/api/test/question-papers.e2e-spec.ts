@@ -948,4 +948,75 @@ describe('question papers (phase 2 item 2b)', () => {
     );
     expect(locks).toHaveLength(2);
   });
+
+  it('the head may ask for new sets: a re-lock of the same MCQs then shuffles afresh (audited)', async () => {
+    const exam = await createExam('2026-11-01', '2026-11-20', 'Leak exam');
+    const p = await readyPaper(exam, { setCount: 2 });
+    expect((await get(p, s.tokens.admin)).keepsSets).toBe(false);
+    const lockWith = (paper: QuestionPaperView, body: Record<string, unknown>) =>
+      http(h)
+        .post(`${paperUrl(paper)}/lock`)
+        .set(bearer(s.tokens.admin))
+        .send({ version: paper.version, questionsVersion: paper.questionsVersion, ...body });
+    const unlock = async (paper: QuestionPaperView) =>
+      (
+        await http(h)
+          .post(`${paperUrl(paper)}/unlock`)
+          .set(bearer(s.tokens.admin))
+          .send({ reason: 'প্রশ্ন ফাঁস হয়েছে' })
+          .expect(200)
+      ).body as QuestionPaperView;
+    const lockAudit = async () =>
+      (await audits('question_paper', p.id))
+        .filter((a) => (a.newValues as { status?: string } | null)?.status === 'LOCKED')
+        .at(-1)!.newValues as { seed: string; seedReused: boolean; newSets: boolean };
+    const first = (await lockWith(await get(p, s.tokens.admin), {}).expect(200))
+      .body as QuestionPaperView;
+    const one = await lockAudit();
+    expect(one).toMatchObject({ seedReused: false, newSets: false });
+    // Unlocked with the same MCQs: a lock now keeps the sets, unless the head asks for new ones.
+    const draft = await get(await unlock(first), s.tokens.admin);
+    expect(draft.keepsSets).toBe(true);
+    await lockWith(draft, { newSets: true }).expect(200);
+    const two = await lockAudit();
+    expect(two).toMatchObject({ seedReused: false, newSets: true });
+    expect(two.seed).not.toBe(one.seed);
+    await lockWith(draft, { newSets: 'yes' }).expect(400);
+  });
+
+  it('a picture changed after the head looked: the lock is refused (409 STALE)', async () => {
+    const exam = await createExam('2026-11-01', '2026-11-20', 'Picture exam');
+    // mcqs[31] is in no locked paper, so its picture may change.
+    const items = [
+      ...cqs.slice(0, 8).map((q) => ({ questionId: q.id, marks: 10 })),
+      ...mcqs.slice(2, 32).map((q) => ({ questionId: q.id, marks: 1 })),
+    ];
+    const p = (await create(exam, { cqAnswerCount: 7 }).expect(201)).body as QuestionPaperView;
+    await saveItems(p, items).expect(200);
+    const reviewed = await get(p, s.tokens.admin);
+    expect(reviewed.check.ready).toBe(true);
+    const png = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: '#000000' },
+    })
+      .png()
+      .toBuffer();
+    await http(h)
+      .put(`/question-bank/questions/${mcqs[31]!.id}/picture`)
+      .set(bearer(s.tokens.teacher))
+      .attach('file', png, { filename: 'swapped.png', contentType: 'image/png' })
+      .expect(200);
+    await code(lock(reviewed).expect(409), 'STALE');
+    const fresh = await get(p, s.tokens.admin);
+    expect(fresh.questionsVersion).not.toBe(reviewed.questionsVersion);
+    const locked = (await lock(fresh).expect(200)).body as QuestionPaperView;
+    await http(h)
+      .post(`${paperUrl(locked)}/unlock`)
+      .set(bearer(s.tokens.admin))
+      .send({ reason: 'ছবি দেখা হয়নি' })
+      .expect(200);
+    await http(h)
+      .delete(`/question-bank/questions/${mcqs[31]!.id}/picture`)
+      .set(bearer(s.tokens.teacher))
+      .expect(200);
+  });
 });
