@@ -89,7 +89,7 @@
       "outOfDate": "The subject's scheme changed meanwhile; the teacher sends the numbers again.",
       "partsChanged": "The scheme changed meanwhile: it was reloaded, open it again.",
       "inLockedPaper": "A locked question paper holds this question, so its picture cannot be replaced or removed until the exam is over.",
-      "paperLocked": "The question paper is locked, so it cannot be changed. Unlock it first.",
+      "paperLocked": "A question paper is locked, so this cannot be changed. Unlock the paper first.",
       "paperNotReady": "The question paper does not fit its parts’ marks yet.",
       "partTaken": "Another question paper for this part is already locked.",
       "examStarted": "The exam has started, so the question paper cannot be unlocked.",

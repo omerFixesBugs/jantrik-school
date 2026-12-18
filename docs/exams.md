@@ -779,7 +779,7 @@ by the head and printed in up to four MCQ sets. The rules and the shuffle are
   subject with papers cannot be dropped from its exam (409 `REFERENCE_CONFLICT`).
 - **The list (`PUT …/:paperId/items`):** the whole list with the `version` it started from (409
   `STALE`), each question once with its marks (1–100; the builder starts from the question's: MCQ
-  1, a CQ its parts' sum), at most 200. Every question is of the paper's subject (422
+  1, a CQ its parts' sum, which a CQ must keep), at most 200. Every question is of the paper's subject (422
   `WRONG_SUBJECT`); an archived one stays if the paper had it, but is not added (422
   `ARCHIVED_QUESTION`). The API keeps MCQs before CQs, each section in the order sent.
   `POST …/draw` returns `count` questions of a kind at random from the chapters asked for (none:
@@ -787,26 +787,43 @@ by the head and printed in up to four MCQ sets. The rules and the shuffle are
   it saves nothing.
 - **The check (P2-2.15, `paperCheck`):** MCQ marks equal the covered MCQ parts' full marks; the CQs
   a student answers add up to the covered CQ and WRITTEN parts' (with "any K" every CQ carries the
-  same marks and K of them make it). The view carries the totals and what is missing (`EMPTY`,
-  `MCQ_SHORT` by n, `CQ_UNEVEN`, `CQ_CHOICE_TOO_MANY`…); the builder computes it live as the
-  list changes and the lock decides with it.
+  same marks and K of them make it); each CQ carries its parts' sum (the lock's copy's, else the
+  bank's), as the print shows them. The view carries the totals and what is missing (`EMPTY`,
+  `MCQ_SHORT` by n, `CQ_UNEVEN`, `CQ_CHOICE_TOO_MANY`, `CQ_MARKS_NOT_PARTS` by the CQs that
+  differ…); the builder computes it live as the list changes, and the lock and the print decide
+  with it.
+- **Parts under a locked paper:** the exam setup's `PUT /exams/:id/subjects/:examSubjectId`
+  refuses to change the kind or full marks of a part a locked paper covers, or to drop it (409
+  `PAPER_LOCKED`); its date, time and other parts still change. The lock holds the exam row FOR
+  SHARE, the setup FOR UPDATE, so neither passes the other. A locked paper that no longer fits its
+  parts anyway (one locked before this rule) has `can.print` false, the builder says to unlock, fix
+  and lock again, and its print is 409 `PARTS_CHANGED` with the check.
 - **Lock (P2-2.17):** `POST …/lock`, OWNER and ADMIN only (a teacher 403), from the `version` and
   `questionsVersion` (each question's id, version and marks, fingerprinted) the head reviewed: a
   question edited meanwhile is 409 `STALE`. A paper that does not fit is 422 `PAPER_NOT_READY`
   with its check; another locked paper of the exam subject covering one of its parts is 409
-  `PART_TAKEN` (one lock at a time per exam subject). Locking copies each question into its item
-  (`content`), so a later bank edit changes only new papers, and makes the sets. A locked paper's
-  details, list and delete are 409 `PAPER_LOCKED`.
+  `PART_TAKEN` (one lock at a time per exam subject). Locking reads the paper's questions FOR
+  SHARE (a picture is not replaced meanwhile: the bank takes the question's row FOR UPDATE before
+  its check), copies each question into its item (`content`), so a later bank edit changes only
+  new papers, and makes the sets. A locked paper's details, list and delete are 409
+  `PAPER_LOCKED`, and its view (`GET …/:paperId`) shows no answer: the key is read only through
+  the audited print.
 - **Sets (P2-2.16, `paperSets`):** set ক keeps the builder's order; খ, গ and ঘ shuffle the MCQs and
-  each one's four options from a seed stored with the set (a pure, seeded shuffle: the same seed
-  gives the same set); a multiple-completion MCQ's statements keep their order; CQs keep one
-  order. Each set stores its MCQ order, option orders and key.
+  each one's four options from a seed stored with the set (a pure, seeded shuffle that reads only
+  the seed and the MCQs' places: the same seed gives the same set); a multiple-completion MCQ's
+  statements keep their order; CQs keep one order. Each set stores its MCQ order, option orders
+  and key. The paper keeps its last seed (`set_seed`) and what its MCQs were (`seed_mcqs`, their
+  question ids in order, digested); a lock reuses the seed when the MCQs are the same, else draws a
+  new one, and audits it (`seed`, `seedReused`).
 - **Unlock (P2-2.18):** `POST …/unlock`, OWNER and ADMIN, with a reason (audited), only before the
   exam's first day in the institute's calendar (409 `EXAM_STARTED` from `starts_on` on; 409
-  `NOT_LOCKED` for a draft). The sets and the copies go; the paper is a draft again.
-- **Print (P2-2.20):** `GET …/print?set=` a locked paper only (409 `NOT_LOCKED`; 404 `NO_SUCH_SET`
-  for a set it has not), for OWNER, ADMIN and the subject's teachers, from the copies the lock
-  made. A4 portrait: the institute's logo, name and address from its profile, the exam, class and
+  `NOT_LOCKED` for a draft). The sets and the copies go (the seed stays); the paper is a draft
+  again. Locked again with the same MCQs it gets the same sets, so copies already printed keep
+  their key; the dialog warns that changing the MCQs makes them wrong.
+- **Print (P2-2.20):** `GET …/print?set=` a locked paper only (409 `NOT_LOCKED`; 409
+  `PARTS_CHANGED` when it no longer fits its parts; 404 `NO_SUCH_SET` for a set it has not), for
+  OWNER, ADMIN and the subject's teachers, from the copies the lock made; it reads the paper FOR
+  SHARE, so an unlock waits for it. A4 portrait: the institute's logo, name and address from its profile, the exam, class and
   subject in the paper's language; the MCQs of the set in two columns with "সেট: খ", each CQ in
   one block with its parts' marks at the line's end and "answer any K"; the set's answer key on its
   own page (it can be left off). Each opening is audited (`question_paper_print`: who, which set,

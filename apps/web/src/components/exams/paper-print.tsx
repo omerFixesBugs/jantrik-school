@@ -25,8 +25,10 @@ import { useState } from 'react';
 import { ToggleField } from '@/components/form-kit';
 import { SegmentedControl } from '@/components/kit/segmented-control';
 import { PageGate } from '@/components/page-gate';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useAuthedImage } from '@/lib/authed-image';
 import { displayName } from '@/lib/names';
@@ -119,6 +121,11 @@ export function PaperPrintScreen() {
         )}
         {print.isLoading ? (
           <Skeleton className="h-[60vh] rounded-xl" />
+        ) : print.error instanceof ApiError && print.error.code === 'PARTS_CHANGED' ? (
+          // The subject's parts moved after the lock: a retry would not help; the builder unlocks.
+          <Alert variant="destructive" data-testid="paper-print-parts-changed">
+            <AlertDescription>{t('partsChanged')}</AlertDescription>
+          </Alert>
         ) : print.error || !data ? (
           <LoadError error={print.error} onRetry={() => void print.refetch()} />
         ) : (

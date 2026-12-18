@@ -81,7 +81,9 @@
       "marksValue": "{marks} marks",
       "moveUp": "Move up",
       "moveDown": "Move down",
-      "remove": "Remove from the paper"
+      "remove": "Remove from the paper",
+      "partsChanged": "This subject's parts changed after the paper was locked, so the paper no longer fits them and cannot be printed. Unlock it, fix the marks and lock it again.",
+      "partsMarks": "Its parts add up to {marks}"
     },
     "check": {
       "mcq": "{n, plural, one {{count} question} other {{count} questions}} · marks {total}/{target}",
@@ -99,7 +101,8 @@
       "CQ_OVER": "The creative questions have {by} marks too many.",
       "CQ_NOT_COVERED": "There are creative questions, but the paper is for no creative or written part.",
       "CQ_UNEVEN": "With “answer any”, every creative question must carry the same marks.",
-      "CQ_CHOICE_TOO_MANY": "Fewer creative questions than students must answer: add {by} more."
+      "CQ_CHOICE_TOO_MANY": "Fewer creative questions than students must answer: add {by} more.",
+      "CQ_MARKS_NOT_PARTS": "{n, plural, one {{by} creative question carries} other {{by} creative questions carry}} marks other than the sum of its parts. The paper prints each part's marks, so give the question that sum."
     },
     "bank": {
       "title": "Question bank",
@@ -135,12 +138,13 @@
     },
     "unlock": {
       "title": "Unlock the paper?",
-      "description": "A paper can be unlocked only before the exam starts ({date}). Its sets are dropped; locking it again makes new ones.",
+      "description": "A paper can be unlocked only before the exam starts ({date}). Locked again with the same MCQs, it gets the same sets.",
       "submit": "Unlock",
       "done": "The paper is a draft again",
       "examStarted": "The exam has started, so the paper cannot be unlocked.",
       "reason": "Reason",
-      "reasonRequired": "Write why it is unlocked"
+      "reasonRequired": "Write why it is unlocked",
+      "printedWarning": "If the MCQs change, copies already printed no longer match the answer key: print every set again after locking."
     },
     "delete": {
       "title": "Delete this draft paper?",
@@ -155,7 +159,8 @@
       "print": "Print",
       "withCq": "Print the creative part too",
       "withKey": "Print the answer key",
-      "withKeyHint": "The key prints on its own page"
+      "withKeyHint": "The key prints on its own page",
+      "partsChanged": "This subject's parts changed after the paper was locked, so it cannot be printed. Open the paper, unlock it, fix the marks and lock it again."
     }
   }
 }

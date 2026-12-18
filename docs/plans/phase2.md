@@ -217,18 +217,27 @@ exam_id, subject_id)`; no policy, grant or function of an existing table changes
 - **P2-2.15 Marks check.** Default: MCQ marks must equal the MCQ parts' full marks (one mark each by
   default); with "answer any K", every CQ carries the same marks and K × marks equals the CQ parts;
   without, the CQs' sum does. A paper locks only when it fits. An item's marks start from the
-  question's (MCQ 1, CQ its parts' sum) and may be changed (1–100).
+  question's (MCQ 1, CQ its parts' sum); an MCQ's may be changed (1–100), a CQ's stay its parts'
+  sum (review of #162: the print shows each part's marks, so a CQ worth other marks is flagged,
+  `CQ_MARKS_NOT_PARTS`, and does not lock). A locked paper's covered parts keep their kind and
+  full marks (the exam setup's edit is 409 `PAPER_LOCKED`); one that no longer fits them anyway
+  does not print (409 `PARTS_CHANGED`).
 - **P2-2.16 Sets.** Default: four sets (one to four per paper); set ক keeps the builder's order,
   খ গ ঘ shuffle the MCQs and their four options (a multiple-completion's statements stay in order);
-  CQs keep one order. The shuffle is a pure function of a stored seed (`packages/shared`).
+  CQs keep one order. The shuffle is a pure function of a stored seed (`packages/shared`); the
+  seed is kept on the paper with its MCQ list and audited with the lock (review of #162).
 - **P2-2.17 Lock.** Default: OWNER/ADMIN lock a draft that fits, from the version they reviewed
   (409 `STALE` otherwise); locking copies each question into its item (a later bank edit changes
   only new papers) and makes the sets. A locked paper is not edited or deleted (409).
 - **P2-2.18 Unlock.** Default: OWNER/ADMIN only, with a reason, audited, and only before the exam's
-  first day (`starts_on`, the institute's calendar); the sets go with it.
+  first day (`starts_on`, the institute's calendar); the sets go with it. A re-lock of the same
+  MCQs (the same questions in the same order) reuses the paper's seed, so every set and key comes
+  back as printed; other MCQs get a new seed, and the unlock dialog warns that printed copies then
+  no longer match (review of #162).
 - **P2-2.19 Pictures.** Default: a question's picture is not copied; while a locked paper of an
   exam not yet over holds the question, its picture cannot be replaced or removed (409).
-- **P2-2.20 Print.** Default: only a locked paper, by OWNER/ADMIN and the subject's teachers; A4
+- **P2-2.20 Print.** Default: only a locked paper, by OWNER/ADMIN and the subject's teachers (a
+  locked paper's view shows no answer, so the key is read only through the audited print); A4
   portrait, the institute's logo, name and address from its profile (the documents module's data),
   MCQs in two columns, each CQ in one block, the answer key on its own page (it can be left off);
   each opening of a set's print is audited (who, which set, when).

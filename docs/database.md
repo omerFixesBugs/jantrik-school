@@ -2329,8 +2329,9 @@ updated_by_id, archived_at, archived_by_id, version, updated_at`: never the subj
 
 ### Question papers (phase 2 item 2b, docs/exams.md → Question papers)
 
-One migration, `20261218153000_question_papers`: the enum `question_paper_status` (DRAFT, LOCKED)
-and three tenant tables. No policy, grant, column or function of an existing table changes;
+Two migrations, `20261218153000_question_papers` (the enum `question_paper_status`, DRAFT and
+LOCKED, and three tenant tables) and `20261218170000_question_paper_seed` (the paper's seed
+columns, review of #162). No policy, grant, column or function of an existing table changes;
 `exam_subjects` gains `UNIQUE (tenant_id, id, exam_id, subject_id)` and `questions` `UNIQUE
 (tenant_id, id, subject_id, kind)` (their ids are unique already), which the new composite keys
 point at. Forced RLS with the wrapped `tenant_isolation` policy and `UNIQUE (tenant_id, id)` on all
@@ -2343,9 +2344,13 @@ three; every index leads with `tenant_id`.
   `created_by_id`, `updated_by_id`, `version`. `UNIQUE (tenant_id, id, subject_id)` for the items'
   key. CHECKs `question_papers_title` and `_instructions` (the bank's plain text), `_language`,
   `_minutes` (1–600), `_cq_answer_count` (1–100), `_covered_parts` (1–20 keys, none NULL or empty),
-  `_set_count`, `_locked` (LOCKED exactly with a lock time and its person), `_version`. Grants
+  `_set_count`, `_locked` (LOCKED exactly with a lock time and its person), `_version`.
+  `set_seed` and `seed_mcqs` (the last lock's seed and its MCQ list digested, kept by an unlock so
+  a re-lock of the same MCQs makes the same sets; CHECK `question_papers_seed`: both or neither,
+  1–200 characters; not a secret, as the sets it makes are stored too). Grants
   `SELECT, INSERT, DELETE` and UPDATE of the details, `status`, `locked_at`, `locked_by_id`,
-  `updated_by_id`, `version`, `updated_at`: never the exam subject or the creator.
+  `set_seed`, `seed_mcqs`, `updated_by_id`, `version`, `updated_at`: never the exam subject or the
+  creator.
 - **`question_paper_items`**: `(tenant_id, paper_id, subject_id)` → `question_papers` (CASCADE: a
   deleted draft takes its items), `(tenant_id, question_id, subject_id, section)` → `questions
 (tenant_id, id, subject_id, kind)` (RESTRICT: a used question is archived, never deleted; the

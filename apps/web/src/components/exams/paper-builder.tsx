@@ -112,7 +112,11 @@ function PaperBuilder({ view, path }: { view: QuestionPaperView; path: string })
   const check = paperCheck({
     parts: es.parts,
     covered: view.coveredParts,
-    items: items.map((i) => ({ section: i.question.kind, marks: i.marks ?? 0 })),
+    items: items.map((i) => ({
+      section: i.question.kind,
+      marks: i.marks ?? 0,
+      partsMarks: i.question.kind === 'CQ' ? i.question.marks : null,
+    })),
     cqAnswerCount: view.cqAnswerCount,
   });
   const reset = () => {
@@ -237,6 +241,15 @@ function PaperBuilder({ view, path }: { view: QuestionPaperView; path: string })
         </div>
         {view.status === 'LOCKED' && isAdmin && !view.can.unlock && (
           <p className="text-muted-foreground text-sm">{t('builder.examStarted')}</p>
+        )}
+        {view.status === 'LOCKED' && !view.check.ready && (
+          <p
+            className="text-warning flex items-start gap-1.5 text-sm"
+            data-testid="paper-parts-changed"
+          >
+            <AlertTriangleIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            {t('builder.partsChanged')}
+          </p>
         )}
         {view.status === 'DRAFT' && !isAdmin && check.ready && !dirty && (
           <p className="text-success text-sm" data-testid="paper-ready-teacher">
@@ -489,6 +502,8 @@ function PaperItemRow({
   const q = item.question;
   const [text, setText] = useState(item.marks === null ? '' : formatCount(item.marks, locale));
   const id = `paper-marks-${q.id}`;
+  // A CQ carries its parts' sum (P2-2.15): the print shows each part's marks.
+  const notParts = q.kind === 'CQ' && item.marks !== null && item.marks !== q.marks;
   return (
     <li className="flex flex-col gap-2 rounded-lg border p-3" data-testid="paper-item">
       <div className="flex items-start gap-2">
@@ -525,9 +540,15 @@ function PaperItemRow({
               inputMode="numeric"
               maxLength={3}
               className="w-16"
-              aria-invalid={item.marks === null ? true : undefined}
+              aria-invalid={item.marks === null || notParts ? true : undefined}
+              aria-describedby={notParts ? `${id}-parts` : undefined}
               data-testid="paper-item-marks"
             />
+            {notParts && (
+              <span id={`${id}-parts`} className="text-warning text-sm">
+                {t('partsMarks', { marks: formatCount(q.marks, locale) })}
+              </span>
+            )}
             <span className="flex-1" />
             <Button
               variant="ghost"
@@ -1000,6 +1021,13 @@ function UnlockDialog({
       testId="paper-unlock-dialog"
       submitTestId="paper-unlock-confirm"
     >
+      <p
+        className="text-warning flex items-start gap-1.5 text-sm"
+        data-testid="paper-unlock-printed"
+      >
+        <AlertTriangleIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+        {t('printedWarning')}
+      </p>
       <Field
         id="paper-unlock-reason"
         label={t('reason')}
