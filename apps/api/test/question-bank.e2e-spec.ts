@@ -433,6 +433,79 @@ describe('the question bank (phase 2 item 2a)', () => {
     await create(mcq({ tags: ['ঢা. বো. ২০২৩', 'ঢা. বো. 2023'] })).expect(400);
   });
 
+  it('the text search reads the words, never the JSON around them (review of #161)', async () => {
+    // In Physics (9), written by the admin, so the Maths counts of the other tests stay.
+    const admin = s.tokens.admin;
+    const search = async (q: string, page = 1) =>
+      list(`subjectId=${science9}&q=${encodeURIComponent(q)}&page=${page}`, admin);
+    const made: QuestionView[] = [];
+    const add = async (body: Record<string, unknown>) =>
+      made.push((await create(body, admin).expect(201)).body as QuestionView);
+    await add(
+      mcq({
+        subjectId: science9,
+        language: 'en',
+        stem: 'Which unit is right?',
+        options: ['newton', 'joule', 'watt', 'pascal'],
+        statements: ['first one', 'second one'],
+      }),
+    );
+    await add(
+      cq({
+        subjectId: science9,
+        language: 'en',
+        stem: 'A ball falls.',
+        parts: [
+          { text: 'What is mass?', marks: 1 },
+          { text: 'line one\nline two', marks: 2 },
+          { text: 'Find the speed.', marks: 3 },
+          { text: 'Explain the fall.', marks: 4 },
+        ],
+      }),
+    );
+    // JSON's brackets, quotes, separators and escapes are no question's text.
+    for (const q of ['[', ']', '"', '\\', '", "', 'n"']) expect((await search(q)).total).toBe(0);
+    expect((await search('line two')).total).toBe(1);
+
+    // Text that really holds them is found by them, a quote typed as a quote.
+    await add(
+      mcq({
+        subjectId: science9,
+        language: 'en',
+        stem: 'Which is said?',
+        options: ['say "yes"', 'a [list]', 'back\\slash', 'none'],
+      }),
+    );
+    await add(
+      cq({
+        subjectId: science9,
+        language: 'en',
+        stem: 'A cart moves.',
+        parts: [
+          { text: 'What is "force"?', marks: 1 },
+          { text: 'Explain inertia.', marks: 2 },
+          { text: 'Find the push.', marks: 3 },
+          { text: 'Compare the two.', marks: 4 },
+        ],
+      }),
+    );
+    expect((await search('"yes"')).total).toBe(1);
+    expect((await search('"force"')).total).toBe(1);
+    expect((await search('"')).total).toBe(2);
+    expect((await search('[list]')).total).toBe(1);
+    expect((await search('[')).total).toBe(1);
+    expect((await search('back\\slash')).total).toBe(1);
+    expect((await search('\\')).total).toBe(1);
+    // A page past the end still says how many there are.
+    const past = await search('a', 2);
+    expect(past.questions).toEqual([]);
+    expect(past.total).toBe(4);
+
+    for (const q of made) {
+      await http(h).delete(`/question-bank/questions/${q.id}`).set(bearer(admin)).expect(204);
+    }
+  });
+
   it('an edit: the whole content from its version (409 STALE otherwise); the kind is fixed', async () => {
     const q = (await list(`subjectId=${math}&kind=MCQ&difficulty=MEDIUM`)).questions[0]!;
     const patch = (body: Record<string, unknown>, token = s.tokens.teacher) =>
