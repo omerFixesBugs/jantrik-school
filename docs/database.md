@@ -2311,8 +2311,8 @@ chapter_id, subject_id)` → `question_chapters (tenant_id, id, subject_id)`, so
   NOT NULL), `created_by_id`, `updated_by_id`, `archived_by_id` → users, `archived_at`, `version`;
   every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. Index `(tenant_id, subject_id, chapter_id)`.
   - **CHECKs:** `questions_shape` (an MCQ: four string options, `answer` 0–3, no or 2–5 string
-    statements, no template or parts; a CQ: no options, answer or statements, template NCTB or FREE,
-    1–10 parts of `{ text, marks }` with whole marks 1–20, NCTB exactly `[1, 2, 3, 4]`; wrapped in
+    statements, no template or parts; a CQ: no options, answer or statements, template FOUR_LEVELS or
+    FREE, 1–10 parts of `{ text, marks }` with whole marks 1–20, FOUR_LEVELS exactly `[1, 2, 3, 4]`; wrapped in
     `COALESCE(…, false)` so a NULL inside fails), `questions_stem` and `questions_explanation`
     (1–4000 and 1–2000 characters, trimmed, line breaks and tabs allowed, no other control or
     direction override), `questions_language` (bn, en, ar), `questions_tags` (at most 10, none

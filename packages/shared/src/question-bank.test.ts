@@ -35,7 +35,7 @@ const cq = (over: Record<string, unknown> = {}) => ({
   kind: 'CQ',
   language: 'bn',
   stem: 'রহিম সাহেব একটি জমিতে ধান চাষ করেন।',
-  cqTemplate: 'NCTB',
+  cqTemplate: 'FOUR_LEVELS',
   parts: [
     { text: 'সালোকসংশ্লেষণ কী?', marks: 1 },
     { text: 'ক্লোরোফিল কেন সবুজ?', marks: 2 },
@@ -193,19 +193,19 @@ describe('question list and chapters', () => {
 describe('helpers', () => {
   it('marks: an MCQ is 1, a CQ the sum of its parts', () => {
     expect(questionMarks({ kind: 'MCQ', parts: null })).toBe(1);
-    expect(questionMarks({ kind: 'CQ', parts: newCqParts('NCTB') })).toBe(10);
+    expect(questionMarks({ kind: 'CQ', parts: newCqParts('FOUR_LEVELS') })).toBe(10);
     expect(questionMarks({ kind: 'CQ', parts: [{ text: 'a', marks: 7 }] })).toBe(7);
   });
 
   it("an NCTB part's level by position; free parts have none", () => {
-    expect([0, 1, 2, 3].map((i) => cqPartLevel('NCTB', i))).toEqual([
+    expect([0, 1, 2, 3].map((i) => cqPartLevel('FOUR_LEVELS', i))).toEqual([
       'KNOWLEDGE',
       'COMPREHENSION',
       'APPLICATION',
       'HIGHER',
     ]);
     expect(cqPartLevel('FREE', 0)).toBeNull();
-    expect(cqPartLevel('NCTB', 4)).toBeNull();
+    expect(cqPartLevel('FOUR_LEVELS', 4)).toBeNull();
   });
 
   it('tags typed with commas (Arabic comma too): normalised, empty ones dropped, each once', () => {

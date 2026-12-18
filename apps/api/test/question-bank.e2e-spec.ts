@@ -47,7 +47,7 @@ describe('the question bank (phase 2 item 2a)', () => {
     kind: 'CQ',
     language: 'bn',
     stem: 'একটি আয়তক্ষেত্রের দৈর্ঘ্য ১২ মিটার এবং প্রস্থ ৫ মিটার।',
-    cqTemplate: 'NCTB',
+    cqTemplate: 'FOUR_LEVELS',
     parts: [
       { text: 'আয়তক্ষেত্র কাকে বলে?', marks: 1 },
       { text: 'ক্ষেত্রফলের সূত্রটি ব্যাখ্যা করো।', marks: 2 },
@@ -246,8 +246,8 @@ describe('the question bank (phase 2 item 2a)', () => {
       ).expect(201)
     ).body as QuestionView;
     expect(multi.statements).toHaveLength(3);
-    const nctb = (await create(cq({ chapterId: chapter.id })).expect(201)).body as QuestionView;
-    expect(nctb).toMatchObject({ kind: 'CQ', cqTemplate: 'NCTB', marks: 10, options: null });
+    const fixed = (await create(cq({ chapterId: chapter.id })).expect(201)).body as QuestionView;
+    expect(nctb).toMatchObject({ kind: 'CQ', cqTemplate: 'FOUR_LEVELS', marks: 10, options: null });
     const free = (
       await create(
         cq({

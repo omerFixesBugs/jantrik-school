@@ -52,8 +52,8 @@ export function newDraft(language: QuestionLanguage, chapterId: string): Questio
     statements: ['', '', ''],
     options: ['', '', '', ''],
     answer: null,
-    cqTemplate: 'NCTB',
-    parts: draftParts('NCTB'),
+    cqTemplate: 'FOUR_LEVELS',
+    parts: draftParts('FOUR_LEVELS'),
     explanation: '',
     difficulty: 'MEDIUM',
     tags: '',
@@ -71,7 +71,7 @@ export function draftFrom(q: QuestionView): QuestionDraft {
     statements: q.statements?.length ? [...q.statements] : blank.statements,
     options: q.options ? [...q.options] : blank.options,
     answer: q.answer,
-    cqTemplate: q.cqTemplate ?? 'NCTB',
+    cqTemplate: q.cqTemplate ?? 'FOUR_LEVELS',
     parts: q.parts ? q.parts.map((p) => ({ text: p.text, marks: String(p.marks) })) : blank.parts,
     explanation: q.explanation ?? '',
     difficulty: q.difficulty,
@@ -86,8 +86,8 @@ export function draftFrom(q: QuestionView): QuestionDraft {
 export function withTemplate(d: QuestionDraft, template: CqTemplate): QuestionDraft {
   if (template === d.cqTemplate) return d;
   const parts =
-    template === 'NCTB'
-      ? draftParts('NCTB').map((p, i) => ({ ...p, text: d.parts[i]?.text ?? '' }))
+    template === 'FOUR_LEVELS'
+      ? draftParts('FOUR_LEVELS').map((p, i) => ({ ...p, text: d.parts[i]?.text ?? '' }))
       : d.parts;
   return { ...d, cqTemplate: template, parts };
 }

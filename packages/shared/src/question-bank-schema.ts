@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { isPlainText } from './documents/layout.js';
 import {
   CQ_TEMPLATES,
-  NCTB_CQ_MARKS,
+  CQ_LEVEL_MARKS,
   QUESTION_DIFFICULTIES,
   QUESTION_KINDS,
   QUESTION_LANGUAGES,
@@ -92,17 +92,17 @@ const cq = {
 };
 
 /** NCTB's template: exactly four parts, marked 1, 2, 3 and 4 in that order. */
-function nctbParts(
+function levelParts(
   v: { kind: string; cqTemplate?: string; parts?: { marks: number }[] },
   ctx: z.RefinementCtx,
 ) {
-  if (v.kind !== 'CQ' || v.cqTemplate !== 'NCTB') return;
+  if (v.kind !== 'CQ' || v.cqTemplate !== 'FOUR_LEVELS') return;
   const marks = (v.parts ?? []).map((p) => p.marks);
-  if (marks.length !== NCTB_CQ_MARKS.length || marks.some((m, i) => m !== NCTB_CQ_MARKS[i])) {
+  if (marks.length !== CQ_LEVEL_MARKS.length || marks.some((m, i) => m !== CQ_LEVEL_MARKS[i])) {
     ctx.addIssue({
       code: 'custom',
       path: ['parts'],
-      message: 'The NCTB template has four parts of 1, 2, 3 and 4 marks',
+      message: 'The four-level template has four parts of 1, 2, 3 and 4 marks',
     });
   }
 }
@@ -113,7 +113,7 @@ export const createQuestionSchema = z
     z.strictObject({ subjectId: id, ...content, ...mcq }),
     z.strictObject({ subjectId: id, ...content, ...cq }),
   ])
-  .superRefine(nctbParts);
+  .superRefine(levelParts);
 export type CreateQuestionInput = z.input<typeof createQuestionSchema>;
 export type CreateQuestion = z.output<typeof createQuestionSchema>;
 
@@ -128,7 +128,7 @@ export const updateQuestionSchema = z
     z.strictObject({ version, ...content, ...mcq }),
     z.strictObject({ version, ...content, ...cq }),
   ])
-  .superRefine(nctbParts);
+  .superRefine(levelParts);
 export type UpdateQuestionInput = z.input<typeof updateQuestionSchema>;
 export type UpdateQuestion = z.output<typeof updateQuestionSchema>;
 

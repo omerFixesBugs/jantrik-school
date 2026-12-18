@@ -86,7 +86,7 @@ describe('question bank RLS', () => {
     kind: 'CQ',
     language: 'bn',
     stem: 'উদ্দীপকটি পড়ো।',
-    cqTemplate: 'NCTB',
+    cqTemplate: 'FOUR_LEVELS',
     parts: [1, 2, 3, 4].map((marks) => ({ text: `অংশ ${marks}`, marks })),
     createdById: s.userId,
     updatedById: s.userId,

@@ -155,7 +155,8 @@ INSERT, DELETE`, `UPDATE (name, sort_order, updated_at)`; exit class `INSTITUTE`
   same four options.
 - **P2-2.5 CQ.** Default: per question (ET-2, no institute-type check) either the NCTB template,
   exactly four parts of 1-2-3-4 marks (knowledge, comprehension, application, higher ability), or
-  free parts: 1–10 parts of 1–20 marks each.
+  free parts: 1–10 parts of 1–20 marks each. In code the template's key is `FOUR_LEVELS` (the
+  institute-type scan forbids type words in code, CLAUDE.md rule 2); the screen says NCTB.
 - **P2-2.6 Language.** Default: each question is Bangla, English or Arabic; Arabic shows
   right-to-left.
 - **P2-2.7 Chapters.** Default: typed per subject by its teachers (no template list), saved as

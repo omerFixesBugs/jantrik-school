@@ -90,7 +90,7 @@ describe('question draft', () => {
     const free = withTemplate(cq(), 'FREE');
     expect(free.parts).toEqual(cq().parts);
     const one = { ...free, parts: [{ text: 'শুধু একটি', marks: '10' }] };
-    expect(withTemplate(one, 'NCTB').parts).toEqual([
+    expect(withTemplate(one, 'FOUR_LEVELS').parts).toEqual([
       { text: 'শুধু একটি', marks: '1' },
       { text: '', marks: '2' },
       { text: '', marks: '3' },

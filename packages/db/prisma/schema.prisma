@@ -2078,7 +2078,7 @@ model Question {
   /// MCQ: the right option, 0–3; CQ: null.
   answer          Int?               @db.SmallInt
   explanation     String?
-  /// CQ: NCTB (four parts of 1-2-3-4 marks) or FREE (P2-2.5); MCQ: null.
+  /// CQ: FOUR_LEVELS (NCTB's four parts of 1-2-3-4 marks) or FREE (P2-2.5); MCQ: null.
   cqTemplate      String?            @map("cq_template")
   /// CQ: its parts, a JSON array of { text, marks }; MCQ: null.
   parts           Json?

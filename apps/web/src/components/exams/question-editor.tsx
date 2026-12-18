@@ -473,7 +473,7 @@ function CqFields({
   const locale = useLocale();
   const lang = { lang: draft.language, dir: questionDir(draft.language) } as const;
   const labels = CQ_PART_LABELS[draft.language];
-  const nctb = draft.cqTemplate === 'NCTB';
+  const fixed = draft.cqTemplate === 'FOUR_LEVELS';
   const part = (i: number, patch: Partial<QuestionDraft['parts'][number]>) =>
     set({ parts: draft.parts.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   return (
@@ -513,7 +513,7 @@ function CqFields({
                   data-testid="question-part-text"
                   {...lang}
                 />
-                {nctb ? (
+                {fixed ? (
                   <span className="bg-muted flex h-(--control-h) w-20 shrink-0 items-center justify-center rounded-md text-sm tabular-nums">
                     {t('editor.marksFixed', {
                       n: Number(p.marks),
@@ -531,7 +531,7 @@ function CqFields({
                     data-testid="question-part-marks"
                   />
                 )}
-                {!nctb && (
+                {!fixed && (
                   <Button
                     type="button"
                     variant="ghost"
@@ -552,7 +552,7 @@ function CqFields({
             </div>
           );
         })}
-        {!nctb && draft.parts.length < QUESTION_LIMITS.freePartsMax && (
+        {!fixed && draft.parts.length < QUESTION_LIMITS.freePartsMax && (
           <Button
             type="button"
             variant="outline"

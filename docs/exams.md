@@ -719,7 +719,8 @@ are in the plan.
   a b c d, أ ب ج د) and one right one (0–3); a multiple-completion MCQ adds two to five
   statements (i, ii, iii), printed before the options with "নিচের কোনটি সঠিক?" (P2-2.4). A **CQ**
   has its stimulus and its parts: NCTB's four of 1, 2, 3 and 4 marks (knowledge, comprehension,
-  application, higher ability), or one to ten free parts of 1–20 marks each, chosen per question
+  application, higher ability; `cqTemplate` `FOUR_LEVELS`, a shape and never an institute type),
+  or one to ten free parts of 1–20 marks each, chosen per question
   with no institute-type check (ET-2, P2-2.5). Text is plain with line breaks (P2-2.3); each
   question is Bangla, English or Arabic, shown `dir="rtl"` for Arabic (P2-2.6). Difficulty easy,
   medium (default) or hard; up to ten free tags of up to 40 characters, the board exam year among

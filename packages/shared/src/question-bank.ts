@@ -22,10 +22,11 @@ export const questionDir = (language: QuestionLanguage): 'rtl' | 'ltr' =>
   language === 'ar' ? 'rtl' : 'ltr';
 
 /**
- * A creative question's shape, chosen per question (ET-2, P2-2.5): NCTB's four parts of 1-2-3-4
- * marks, or free parts with their own marks (coaching centres, madrasas). Never by institute type.
+ * A creative question's shape, chosen per question (ET-2, P2-2.5): FOUR_LEVELS, NCTB's four parts
+ * of 1-2-3-4 marks at the four levels, or FREE parts with their own marks. Never by institute type
+ * (CLAUDE.md rule 2: the key names the shape, not an institute type).
  */
-export const CQ_TEMPLATES = ['NCTB', 'FREE'] as const;
+export const CQ_TEMPLATES = ['FOUR_LEVELS', 'FREE'] as const;
 export type CqTemplate = (typeof CQ_TEMPLATES)[number];
 
 /** NCTB's levels, in the order of its four parts. */
@@ -33,7 +34,7 @@ export const CQ_LEVELS = ['KNOWLEDGE', 'COMPREHENSION', 'APPLICATION', 'HIGHER']
 export type CqLevel = (typeof CQ_LEVELS)[number];
 
 /** NCTB's parts: knowledge 1, comprehension 2, application 3, higher ability 4. */
-export const NCTB_CQ_MARKS = [1, 2, 3, 4] as const;
+export const CQ_LEVEL_MARKS = [1, 2, 3, 4] as const;
 
 /** The limits the schemas, the editor and the database CHECKs share. */
 export const QUESTION_LIMITS = {
@@ -170,13 +171,13 @@ export function questionMarks(q: { kind: QuestionKind; parts: readonly CqPart[] 
 
 /** An NCTB part's level by its position (0–3); free parts have none. */
 export function cqPartLevel(template: CqTemplate | null, index: number): CqLevel | null {
-  return template === 'NCTB' ? (CQ_LEVELS[index] ?? null) : null;
+  return template === 'FOUR_LEVELS' ? (CQ_LEVELS[index] ?? null) : null;
 }
 
 /** The empty parts a new CQ of a template starts with. */
 export function newCqParts(template: CqTemplate): CqPart[] {
-  return template === 'NCTB'
-    ? NCTB_CQ_MARKS.map((marks) => ({ text: '', marks }))
+  return template === 'FOUR_LEVELS'
+    ? CQ_LEVEL_MARKS.map((marks) => ({ text: '', marks }))
     : [{ text: '', marks: 5 }];
 }
 

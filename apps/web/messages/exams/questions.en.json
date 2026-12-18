@@ -100,7 +100,7 @@
       "ar": "العربية"
     },
     "template": {
-      "NCTB": "NCTB (1-2-3-4)",
+      "FOUR_LEVELS": "NCTB (1-2-3-4)",
       "FREE": "Own parts"
     },
     "levels": {
@@ -159,7 +159,7 @@
       "optionsMissing": "Fill in all four options",
       "template": "Parts",
       "templateHint": {
-        "NCTB": "Knowledge 1, comprehension 2, application 3, higher ability 4: 10 marks.",
+        "FOUR_LEVELS": "Knowledge 1, comprehension 2, application 3, higher ability 4: 10 marks.",
         "FREE": "Any number of parts (up to 10), each with its own marks."
       },
       "parts": "The parts",

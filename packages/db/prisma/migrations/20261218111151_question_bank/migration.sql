@@ -144,8 +144,8 @@ ALTER TABLE questions
       AND explanation = btrim(explanation, E' \t\n') AND explanation ~ '\S'
       AND explanation !~ '[\u0001-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]')),
   -- Each kind's shape (P2-2.4, P2-2.5): an MCQ has four string options, its answer 0-3 and 2-5
-  -- string statements or none; a CQ has a template and 1-10 parts of { text, marks 1-20 }, the NCTB
-  -- template exactly four of 1, 2, 3 and 4 marks. The texts' own rules are the API's (zod).
+  -- string statements or none; a CQ has a template and 1-10 parts of { text, marks 1-20 }, FOUR_LEVELS
+  -- (NCTB's) exactly four of 1, 2, 3 and 4 marks. The texts' own rules are the API's (zod).
   -- COALESCE: a NULL inside (an MCQ without an answer) must fail, not pass as unknown; the array
   -- lengths are taken only of arrays (CASE), so a scalar fails instead of raising.
   ADD CONSTRAINT questions_shape CHECK (COALESCE(
@@ -160,7 +160,7 @@ ALTER TABLE questions
       AND cq_template IS NULL AND parts IS NULL)
     OR (kind = 'CQ'
       AND options IS NULL AND answer IS NULL AND statements IS NULL
-      AND cq_template IN ('NCTB', 'FREE')
+      AND cq_template IN ('FOUR_LEVELS', 'FREE')
       AND CASE WHEN jsonb_typeof(parts) = 'array'
         THEN jsonb_array_length(parts) BETWEEN 1 AND 10 END
       AND NOT jsonb_path_exists(parts, '$[*] ? (!exists(@.text) || !exists(@.marks) || @.text.type() != "string" || @.marks.type() != "number" || @.marks < 1 || @.marks > 20 || @.marks.floor() != @.marks)')
