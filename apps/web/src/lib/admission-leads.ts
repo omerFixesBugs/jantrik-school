@@ -47,3 +47,54 @@ export function progressChanges(
   }
   return Object.keys(body).length > 0 ? body : null;
 }
+
+/** The edit dialog's fields, as text. */
+export interface LeadEditForm {
+  phone: string;
+  childName: string;
+  guardianName: string;
+  classLevelId: string;
+  cycleId: string;
+  sourceId: string;
+  counselorUserId: string;
+  note: string;
+}
+
+/** The edit dialog's first values: the lead as read. */
+export function leadEditForm(lead: AdmissionLeadDetail): LeadEditForm {
+  return {
+    phone: lead.phone,
+    childName: lead.childName,
+    guardianName: lead.guardianName ?? '',
+    classLevelId: lead.classLevel.id,
+    cycleId: lead.cycle?.id ?? '',
+    sourceId: lead.source.id,
+    counselorUserId: lead.counselor?.id ?? '',
+    note: lead.note ?? '',
+  };
+}
+
+const OPTIONAL: readonly (keyof LeadEditForm)[] = [
+  'guardianName',
+  'cycleId',
+  'counselorUserId',
+  'note',
+];
+
+/**
+ * The edit's request: only the fields the person changed (empty optional ones as null), so a
+ * field someone else changed meanwhile is not written back (review of #163, S2; the server's
+ * STALE check is the other half). Null when nothing changed.
+ */
+export function leadEdits(
+  lead: AdmissionLeadDetail,
+  form: LeadEditForm,
+): Partial<Record<keyof LeadEditForm, string | null>> | null {
+  const before = leadEditForm(lead);
+  const out: Partial<Record<keyof LeadEditForm, string | null>> = {};
+  for (const key of Object.keys(before) as (keyof LeadEditForm)[]) {
+    if (form[key] === before[key]) continue;
+    out[key] = OPTIONAL.includes(key) ? form[key] || null : form[key];
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}

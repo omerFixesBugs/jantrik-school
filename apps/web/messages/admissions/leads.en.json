@@ -101,6 +101,7 @@
       "LEAD_CYCLE_MISMATCH": "Choose a class in the enquiry's own admission cycle.",
       "DUPLICATE": "A source with this name is already there.",
       "SOURCES_FULL": "The list is full. Rename or turn off a source instead.",
+      "STALE": "Someone changed this enquiry meanwhile. It is shown again as it is now: check it and try again.",
       "ORDER_MISMATCH": "The list changed meanwhile. Reload the page and try again."
     },
     "detail": {

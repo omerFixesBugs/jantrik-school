@@ -67,6 +67,12 @@ describe('admission CRM: leads', () => {
         })
         .expect(201)
     ).body as AdmissionLeadDetail;
+  /** The lead's `updatedAt` as OWNER/ADMIN read it now (an edit and a stage change send it). */
+  const seen = async (id: string) =>
+    ((await admin().get(`/admission/leads/${id}`).expect(200)).body as AdmissionLeadDetail)
+      .updatedAt;
+  /** Any time at all, for a request refused before its copy is compared. */
+  const anyTime = new Date().toISOString();
   const audits = (entityId: string) =>
     withTenant(h.prisma, s.tenantId, (tx) =>
       tx.auditLog.findMany({ where: { entityId }, orderBy: { createdAt: 'asc' } }),
@@ -232,17 +238,25 @@ describe('admission CRM: leads', () => {
       await newLead({ phone, childName: 'Riya Ahmed' });
       // Lost: no longer a duplicate; brought back while a new one is live, it is.
       await admin()
-        .post(`/admission/leads/${first.id}/progress`, { stage: 'LOST', lostReason: 'অন্য স্কুলে' })
+        .post(`/admission/leads/${first.id}/progress`, {
+          stage: 'LOST',
+          lostReason: 'অন্য স্কুলে',
+          updatedAt: await seen(first.id),
+        })
         .expect(200);
       const again = await newLead({ phone, childName: 'Rafi Ahmed' });
       const back = await admin().post(`/admission/leads/${first.id}/progress`, {
         stage: 'CONTACTED',
+        updatedAt: await seen(first.id),
       });
       expect(back.status).toBe(409);
       expect(back.body).toMatchObject({ code: 'LEAD_DUPLICATE', leadId: again.id });
       // An edit that makes a duplicate is refused too.
       const third = await newLead({ phone, childName: 'Mim Ahmed' });
-      const edit = await admin().patch(`/admission/leads/${third.id}`, { childName: 'Riya Ahmed' });
+      const edit = await admin().patch(`/admission/leads/${third.id}`, {
+        childName: 'Riya Ahmed',
+        updatedAt: third.updatedAt,
+      });
       expect(edit.status).toBe(409);
     });
   });
@@ -275,14 +289,17 @@ describe('admission CRM: leads', () => {
         .post(`/admission/leads/${theirs.id}/contacts`, { kind: 'CALL', note: 'x' })
         .expect(404);
       await api(h, c1.token)
-        .post(`/admission/leads/${theirs.id}/progress`, { nextFollowUpOn: today })
+        .post(`/admission/leads/${theirs.id}/progress`, {
+          nextFollowUpOn: today,
+          updatedAt: anyTime,
+        })
         .expect(404);
       await api(h, other.tokens.admin).get(`/admission/leads/${mine.id}`).expect(404);
     });
 
     it('a counselor never reassigns, edits, converts, downloads or reads the report', async () => {
       await api(h, c1.token)
-        .patch(`/admission/leads/${mine.id}`, { counselorUserId: c2.userId })
+        .patch(`/admission/leads/${mine.id}`, { counselorUserId: c2.userId, updatedAt: anyTime })
         .expect(403);
       await api(h, c1.token)
         .post(`/admission/leads/${mine.id}/convert`, staffApplicationBody(cc6))
@@ -328,7 +345,10 @@ describe('admission CRM: leads', () => {
     it('OWNER/ADMIN reassign; the old counselor loses the lead, the new one has it', async () => {
       const lead = await newLead({ counselorUserId: c1.userId });
       await admin()
-        .patch(`/admission/leads/${lead.id}`, { counselorUserId: c2.userId })
+        .patch(`/admission/leads/${lead.id}`, {
+          counselorUserId: c2.userId,
+          updatedAt: lead.updatedAt,
+        })
         .expect(200);
       await api(h, c1.token).get(`/admission/leads/${lead.id}`).expect(404);
       await api(h, c2.token).get(`/admission/leads/${lead.id}`).expect(200);
@@ -338,7 +358,12 @@ describe('admission CRM: leads', () => {
         oldValues: { counselorUserId: c1.userId },
         newValues: { counselorUserId: c2.userId },
       });
-      await admin().patch(`/admission/leads/${lead.id}`, { counselorUserId: null }).expect(200);
+      await admin()
+        .patch(`/admission/leads/${lead.id}`, {
+          counselorUserId: null,
+          updatedAt: await seen(lead.id),
+        })
+        .expect(200);
       const unassigned = (await admin().get('/admission/leads?counselorId=none').expect(200))
         .body as AdmissionLeadsPage;
       expect(unassigned.items.some((l) => l.id === lead.id)).toBe(true);
@@ -396,12 +421,17 @@ describe('admission CRM: leads', () => {
     it('LOST needs a reason and clears the follow-up; back from LOST is allowed and audited; APPLIED is never set by hand', async () => {
       const lead = await newLead({ counselorUserId: c1.userId, nextFollowUpOn: today });
       const c = api(h, c1.token);
-      await c.post(`/admission/leads/${lead.id}/progress`, { stage: 'LOST' }).expect(400);
-      await c.post(`/admission/leads/${lead.id}/progress`, { stage: 'APPLIED' }).expect(400);
+      await c
+        .post(`/admission/leads/${lead.id}/progress`, { stage: 'LOST', updatedAt: anyTime })
+        .expect(400);
+      await c
+        .post(`/admission/leads/${lead.id}/progress`, { stage: 'APPLIED', updatedAt: anyTime })
+        .expect(400);
       await c
         .post(`/admission/leads/${lead.id}/contacts`, { kind: 'CALL', note: 'x', stage: 'APPLIED' })
         .expect(400);
       const withDate = await c.post(`/admission/leads/${lead.id}/progress`, {
+        updatedAt: lead.updatedAt,
         stage: 'LOST',
         lostReason: 'বাসা দূরে',
         nextFollowUpOn: today,
@@ -410,7 +440,11 @@ describe('admission CRM: leads', () => {
       expect(withDate.body.code).toBe('FOLLOW_UP_CLOSED');
       let d = (
         await c
-          .post(`/admission/leads/${lead.id}/progress`, { stage: 'LOST', lostReason: 'বাসা দূরে' })
+          .post(`/admission/leads/${lead.id}/progress`, {
+            stage: 'LOST',
+            lostReason: 'বাসা দূরে',
+            updatedAt: lead.updatedAt,
+          })
           .expect(200)
       ).body as AdmissionLeadDetail;
       expect(d).toMatchObject({ stage: 'LOST', lostReason: 'বাসা দূরে', nextFollowUpOn: null });
@@ -440,11 +474,15 @@ describe('admission CRM: leads', () => {
       // The follow-up alone moves, and it is never in the past.
       d = (
         await c
-          .post(`/admission/leads/${lead.id}/progress`, { nextFollowUpOn: addDays(today, 5) })
+          .post(`/admission/leads/${lead.id}/progress`, {
+            nextFollowUpOn: addDays(today, 5),
+            updatedAt: d.updatedAt,
+          })
           .expect(200)
       ).body as AdmissionLeadDetail;
       expect(d.nextFollowUpOn).toBe(addDays(today, 5));
       const past = await c.post(`/admission/leads/${lead.id}/progress`, {
+        updatedAt: d.updatedAt,
         nextFollowUpOn: addDays(today, -1),
       });
       expect(past.body.code).toBe('FOLLOW_UP_PAST');
@@ -479,12 +517,21 @@ describe('admission CRM: leads', () => {
       // The dialog sends the date it showed: the lead's own, unchanged, is no new past date.
       const visited = (
         await c
-          .post(`/admission/leads/${lead.id}/progress`, { stage: 'VISITED', nextFollowUpOn: past })
+          .post(`/admission/leads/${lead.id}/progress`, {
+            stage: 'VISITED',
+            nextFollowUpOn: past,
+            updatedAt: await seen(lead.id),
+          })
           .expect(200)
       ).body as AdmissionLeadDetail;
       expect(visited).toMatchObject({ stage: 'VISITED', nextFollowUpOn: past });
       const back = (
-        await c.post(`/admission/leads/${lead.id}/progress`, { stage: 'CONTACTED' }).expect(200)
+        await c
+          .post(`/admission/leads/${lead.id}/progress`, {
+            stage: 'CONTACTED',
+            updatedAt: visited.updatedAt,
+          })
+          .expect(200)
       ).body as AdmissionLeadDetail;
       expect(back).toMatchObject({ stage: 'CONTACTED', nextFollowUpOn: past });
       // A contact that keeps the date is fine too; a different past date is still refused.
@@ -496,6 +543,7 @@ describe('admission CRM: leads', () => {
         })
         .expect(201);
       const earlier = await c.post(`/admission/leads/${lead.id}/progress`, {
+        updatedAt: await seen(lead.id),
         nextFollowUpOn: addDays(today, -3),
       });
       expect(earlier.status).toBe(422);
@@ -644,9 +692,11 @@ describe('admission CRM: leads', () => {
       expect(call.status).toBe(409);
       expect(call.body.code).toBe('LEAD_APPLIED');
       await admin()
-        .post(`/admission/leads/${lead.id}/progress`, { stage: 'CONTACTED' })
+        .post(`/admission/leads/${lead.id}/progress`, { stage: 'CONTACTED', updatedAt: anyTime })
         .expect(409);
-      await admin().patch(`/admission/leads/${lead.id}`, { note: 'x' }).expect(409);
+      await admin()
+        .patch(`/admission/leads/${lead.id}`, { note: 'x', updatedAt: anyTime })
+        .expect(409);
       // It left the follow-ups.
       const f = (await api(h, c1.token).get('/admission/leads/follow-ups').expect(200))
         .body as AdmissionLeadFollowUps;
@@ -780,7 +830,11 @@ describe('admission CRM: leads', () => {
         )
         .expect(201);
       await a
-        .post(`/admission/leads/${fb.id}/progress`, { stage: 'LOST', lostReason: 'দূরে' })
+        .post(`/admission/leads/${fb.id}/progress`, {
+          stage: 'LOST',
+          lostReason: 'দূরে',
+          updatedAt: fb.updatedAt,
+        })
         .expect(200);
       const r = (await a.get('/admission/leads/report').expect(200)).body as AdmissionLeadReport;
       expect(r).toMatchObject({ from: addDays(today, -29), to: today, total: 4 });

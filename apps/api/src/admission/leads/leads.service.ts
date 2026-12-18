@@ -196,6 +196,7 @@ export class AdmissionLeadsService {
         lostReason: true,
         appliedAt: true,
         createdById: true,
+        updatedAt: true,
         application: { select: { id: true, applicationNo: true, status: true } },
         activities: {
           orderBy: [{ at: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
@@ -235,6 +236,7 @@ export class AdmissionLeadsService {
         stageAfter: a.stageAfter,
         nextFollowUpOn: a.nextFollowUpOn ? dateFromDb(a.nextFollowUpOn) : null,
       })),
+      updatedAt: lead.updatedAt.toISOString(),
       canManage: c.isAdmin,
       today: await this.today(),
     };
@@ -444,7 +446,8 @@ export class AdmissionLeadsService {
     const tx = this.db.tx;
     const old = await this.lockLead(id, { userId: '', isAdmin: true });
     if (old.stage === 'APPLIED') throw leadApplied(old.applicationId);
-    const given = input as Record<string, unknown>;
+    assertFresh(old.updatedAt, input.updatedAt);
+    const { updatedAt: _seen, ...given } = input as Record<string, unknown>;
     const next: Record<string, unknown> = {};
     const was: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(given)) {
@@ -527,6 +530,7 @@ export class AdmissionLeadsService {
     const c = await this.caller();
     const old = await this.lockLead(id, c);
     if (old.stage === 'APPLIED') throw leadApplied(c.isAdmin ? old.applicationId : null);
+    assertFresh(old.updatedAt, input.updatedAt);
     const stage = input.stage ?? old.stage;
     const lostReason =
       stage !== 'LOST' ? null : input.stage === 'LOST' ? input.lostReason : old.lostReason;
@@ -884,6 +888,16 @@ export class AdmissionLeadsService {
 
   private names(ids: (string | null)[]): Promise<Names> {
     return staffNames(this.db.tx, [...new Set(ids.filter((x): x is string => x !== null))]);
+  }
+}
+
+/**
+ * A write from the copy the client last read (review of #163, S2): another person's change made
+ * meanwhile (the row is locked first) answers 409 STALE instead of being undone.
+ */
+function assertFresh(current: Date, seen: string): void {
+  if (current.getTime() !== new Date(seen).getTime()) {
+    throw apiError(409, 'STALE', 'Someone changed this lead meanwhile: reload and try again');
   }
 }
 

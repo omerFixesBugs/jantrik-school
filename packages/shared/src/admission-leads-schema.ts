@@ -64,11 +64,21 @@ export type CreateAdmissionLeadInput = z.input<typeof createAdmissionLeadSchema>
 export type CreateAdmissionLead = z.output<typeof createAdmissionLeadSchema>;
 
 /**
- * PATCH /admission/leads/:id (OWNER/ADMIN): the details and the counselor (assign, reassign, or
- * null to unassign). An omitted field stays as it is; the stage moves only through a contact,
- * `progress` or the conversion.
+ * The lead's `updatedAt` as the client last read it: a write from an older copy is 409 STALE
+ * (review of #163, S2), so an edit never silently undoes another person's change.
  */
-export const updateAdmissionLeadSchema = z.object(leadFields).partial().strict();
+const seen = z.iso.datetime({ offset: true });
+
+/**
+ * PATCH /admission/leads/:id (OWNER/ADMIN): the details and the counselor (assign, reassign, or
+ * null to unassign), with `updatedAt`. An omitted field stays as it is; the stage moves only
+ * through a contact, `progress` or the conversion.
+ */
+export const updateAdmissionLeadSchema = z
+  .object(leadFields)
+  .partial()
+  .extend({ updatedAt: seen })
+  .strict();
 export type UpdateAdmissionLeadInput = z.input<typeof updateAdmissionLeadSchema>;
 export type UpdateAdmissionLead = z.output<typeof updateAdmissionLeadSchema>;
 
@@ -96,10 +106,11 @@ export type AdmissionLeadContact = z.output<typeof admissionLeadContactSchema>;
 
 /**
  * POST /admission/leads/:id/progress (the counselor or OWNER/ADMIN): the stage and the follow-up
- * set by hand. `nextFollowUpOn`: omitted keeps it, null clears it.
+ * set by hand, with `updatedAt`. `nextFollowUpOn`: omitted keeps it, null clears it.
  */
 export const admissionLeadProgressSchema = z
   .object({
+    updatedAt: seen,
     stage: z.enum(ADMISSION_LEAD_SETTABLE_STAGES).optional(),
     lostReason: optional(L.lostReason, true),
     nextFollowUpOn: date.nullable().optional(),

@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { idParam, progressChanges } from './admission-leads';
+import type { AdmissionLeadDetail } from '@jantrik/shared';
+import { idParam, leadEditForm, leadEdits, progressChanges } from './admission-leads';
 
 // The admission CRM's screens (phase 2 item 3) take a lead's id from the address (`[id]`,
 // `?lead=`). It goes into API paths and links only as a UUID, through idPart() (lib/documents/ids,
@@ -60,6 +61,37 @@ describe('progressChanges: the stage dialog sends only what changed (review of #
     expect(progressChanges(lost, { stage: 'LOST', lostReason: 'অনেক দূরে', nextOn: '' })).toEqual({
       stage: 'LOST',
       lostReason: 'অনেক দূরে',
+    });
+  });
+});
+
+describe('leadEdits: the edit sends only the fields changed (review of #163, S2)', () => {
+  const lead = {
+    phone: '+8801712345678',
+    childName: 'রাফি',
+    guardianName: null,
+    classLevel: { id: 'c6', nameBn: '', nameEn: '' },
+    cycle: null,
+    source: { id: 's1', nameBn: '', nameEn: null },
+    counselor: { id: 'u1', name: 'A', nameBn: null },
+    note: 'আগের নোট',
+  } as unknown as AdmissionLeadDetail;
+
+  it('nothing changed: no request; one field: only it, so a reassignment meanwhile stays', () => {
+    const form = leadEditForm(lead);
+    expect(leadEdits(lead, form)).toBeNull();
+    expect(leadEdits(lead, { ...form, note: 'নতুন নোট' })).toEqual({ note: 'নতুন নোট' });
+  });
+
+  it('an emptied optional field is null; a class change takes its cycle along', () => {
+    const form = leadEditForm(lead);
+    expect(leadEdits(lead, { ...form, note: '', counselorUserId: '' })).toEqual({
+      note: null,
+      counselorUserId: null,
+    });
+    expect(leadEdits(lead, { ...form, classLevelId: 'c7', guardianName: 'করিম' })).toEqual({
+      classLevelId: 'c7',
+      guardianName: 'করিম',
     });
   });
 });

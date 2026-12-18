@@ -206,6 +206,8 @@ export interface AdmissionLeadDetail extends AdmissionLeadListItem {
   createdBy: PersonRef;
   /** Newest first. */
   activities: AdmissionLeadActivityView[];
+  /** The row's last change (ISO): sent back with an edit or a stage change (409 STALE if older). */
+  updatedAt: string;
   /** OWNER/ADMIN: may edit, assign and convert (a counselor sees their own lead only). */
   canManage: boolean;
   today: IsoDate;

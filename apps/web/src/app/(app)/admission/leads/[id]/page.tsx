@@ -31,7 +31,7 @@ import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { useAdmissionOptions, useCycles } from '@/components/admission/admission-kit';
+import { errorCode, useAdmissionOptions, useCycles } from '@/components/admission/admission-kit';
 import {
   CallLink,
   FollowUpBadge,
@@ -52,7 +52,7 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { idParam, progressChanges } from '@/lib/admission-leads';
+import { idParam, leadEditForm, leadEdits, progressChanges } from '@/lib/admission-leads';
 import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
@@ -104,6 +104,8 @@ function LeadView({ id }: { id: string }) {
     void queryClient.invalidateQueries({ queryKey: ['admission-leads'] });
     void queryClient.invalidateQueries({ queryKey: ['admission-lead-follow-ups'] });
   };
+  // Someone changed the lead meanwhile (409 STALE): read it again.
+  const reload = () => void queryClient.invalidateQueries({ queryKey: key });
 
   if (lead.isPending) return <Skeleton className="h-96 rounded-xl" />;
   if (!lead.data)
@@ -271,6 +273,10 @@ function LeadView({ id }: { id: string }) {
       {progressOpen && (
         <ProgressDialog
           lead={l}
+          onStale={() => {
+            reload();
+            setProgressOpen(false);
+          }}
           onClose={() => setProgressOpen(false)}
           onDone={(next) => {
             changed(next);
@@ -281,6 +287,10 @@ function LeadView({ id }: { id: string }) {
       {editOpen && (
         <EditDialog
           lead={l}
+          onStale={() => {
+            reload();
+            setEditOpen(false);
+          }}
           onClose={() => setEditOpen(false)}
           onDone={(next) => {
             changed(next);
@@ -423,10 +433,12 @@ function ContactForm({
 /** The stage and the follow-up set by hand (a CHANGE on the timeline). */
 function ProgressDialog({
   lead,
+  onStale,
   onClose,
   onDone,
 }: {
   lead: AdmissionLeadDetail;
+  onStale: () => void;
   onClose: () => void;
   onDone: (l: AdmissionLeadDetail) => void;
 }) {
@@ -445,13 +457,16 @@ function ProgressDialog({
     mutationFn: (json: NonNullable<ReturnType<typeof progressChanges>>) =>
       client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(lead.id)}/progress`, {
         method: 'POST',
-        json,
+        json: { ...json, updatedAt: lead.updatedAt },
       }),
     onSuccess: (l) => {
       onDone(l);
       toast.success(tp('saved'));
     },
-    onError: failed,
+    onError: (e) => {
+      failed(e);
+      if (errorCode(e) === 'STALE') onStale();
+    },
   });
   return (
     <FormDialog
@@ -520,10 +535,12 @@ function ProgressDialog({
 /** OWNER/ADMIN: the details and the counselor (assign, reassign, unassign). */
 function EditDialog({
   lead,
+  onStale,
   onClose,
   onDone,
 }: {
   lead: AdmissionLeadDetail;
+  onStale: () => void;
   onClose: () => void;
   onDone: (l: AdmissionLeadDetail) => void;
 }) {
@@ -537,16 +554,7 @@ function EditDialog({
   const cycles = useCycles();
   const sources = useLeadSources();
   const counselors = useCounselors(true);
-  const [v, setV] = useState({
-    phone: lead.phone,
-    childName: lead.childName,
-    guardianName: lead.guardianName ?? '',
-    classLevelId: lead.classLevel.id,
-    cycleId: lead.cycle?.id ?? '',
-    sourceId: lead.source.id,
-    counselorUserId: lead.counselor?.id ?? '',
-    note: lead.note ?? '',
-  });
+  const [v, setV] = useState(() => leadEditForm(lead));
   const [touched, setTouched] = useState(false);
   const set = (k: keyof typeof v) => (value: string) => setV((old) => ({ ...old, [k]: value }));
   const problems: Record<string, string> = {};
@@ -555,25 +563,20 @@ function EditDialog({
   if (!v.childName.trim()) problems['childName'] = t('form.required');
   const shown = touched ? problems : {};
   const save = useMutation({
-    mutationFn: () =>
+    // Only the fields changed here, with the copy they were changed on (409 STALE if older).
+    mutationFn: (changes: NonNullable<ReturnType<typeof leadEdits>>) =>
       client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(lead.id)}`, {
         method: 'PATCH',
-        json: {
-          phone: v.phone,
-          childName: v.childName,
-          guardianName: v.guardianName || null,
-          classLevelId: v.classLevelId,
-          cycleId: v.cycleId || null,
-          sourceId: v.sourceId,
-          counselorUserId: v.counselorUserId || null,
-          note: v.note || null,
-        },
+        json: { ...changes, updatedAt: lead.updatedAt },
       }),
     onSuccess: (l) => {
       onDone(l);
       toast.success(te('saved'));
     },
-    onError: failed,
+    onError: (e) => {
+      failed(e);
+      if (errorCode(e) === 'STALE') onStale();
+    },
   });
   const classCycles = (cycles.data ?? []).filter(
     (c) => c.status !== 'CLOSED' && c.classes.some((cc) => cc.classLevel.id === v.classLevelId),
@@ -596,7 +599,10 @@ function EditDialog({
       noValidate
       onSubmit={() => {
         setTouched(true);
-        if (Object.keys(problems).length === 0) save.mutate();
+        if (Object.keys(problems).length > 0) return;
+        const changes = leadEdits(lead, v);
+        if (changes) save.mutate(changes);
+        else onClose();
       }}
     >
       <TextField
