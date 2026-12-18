@@ -271,7 +271,7 @@ leads page; convert opens `/admission/applications/new?lead=<id>`, pre-filled.
 assigned to them, others 404): `GET /admission/leads`, `GET …/follow-ups`, `GET …/:id`, `POST
 …/:id/contacts`, `POST …/:id/progress {stage?, lostReason?, nextFollowUpOn?}`, `GET
 /admission/lead-sources`. OWNER/ADMIN: `POST /admission/leads`, `PATCH …/:id` (details and the
-counselor), `POST …/:id/convert` (the walk-in body), `GET /admission/leads.csv`, `GET
+counselor), `POST …/:id/convert` (the walk-in body), `GET /admission/leads/export.csv`, `GET
 …/report?from&to`, `GET …/counselors`, `POST`/`PATCH /admission/lead-sources[/:id]`.
 
 **Tables** (one migration; enums `admission_lead_stage`, `admission_lead_activity_kind`):

@@ -51,7 +51,20 @@ export const ADMISSION_LEAD_LIMITS = {
   backdateDays: 30,
   /** The report's longest range, in days. */
   reportDays: 366,
+  /** One CSV download's rows at most (the oldest first; `X-Rows-Truncated: true` when cut). */
+  csvRows: 10_000,
 } as const;
+
+/** The stages' names as the screens show them (the web's messages match them); the CSV uses them. */
+export const ADMISSION_LEAD_STAGE_LABELS: Readonly<
+  Record<AdmissionLeadStage, { bn: string; en: string }>
+> = {
+  NEW: { bn: 'নতুন', en: 'New' },
+  CONTACTED: { bn: 'যোগাযোগ হয়েছে', en: 'Contacted' },
+  VISITED: { bn: 'এসে দেখে গেছেন', en: 'Visited' },
+  APPLIED: { bn: 'আবেদন করেছেন', en: 'Applied' },
+  LOST: { bn: 'আগ্রহ নেই', en: 'Not interested' },
+};
 
 /** The sources an institute starts with (P2-3.2), in this order; its own list from then on. */
 export const DEFAULT_ADMISSION_LEAD_SOURCES: readonly { nameBn: string; nameEn: string }[] = [

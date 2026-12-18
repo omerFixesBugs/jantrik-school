@@ -9,6 +9,7 @@
     "newLead": "New enquiry",
     "csv": "Download CSV",
     "csvFailed": "The CSV could not be made. Try again.",
+    "csvCut": "More enquiries match than one CSV holds: it has the oldest {rows}. Narrow the filter for the rest.",
     "empty": "No enquiries match. Add one when a family calls or comes in.",
     "emptyMine": "No enquiries are given to you now.",
     "prev": "Previous",

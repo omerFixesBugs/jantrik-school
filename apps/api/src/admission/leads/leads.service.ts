@@ -3,6 +3,7 @@ import type { Prisma } from '@jantrik/db';
 import {
   ADMISSION_LEAD_LIMITS,
   ADMISSION_LEAD_LIVE_STAGES,
+  ADMISSION_LEAD_STAGE_LABELS,
   STAFF_ROLE_VALUES,
   addDays,
   conversionPercent,
@@ -50,8 +51,6 @@ import { TenantAccessService } from '../../tenancy/tenant-access.service.js';
 import { AdmissionApplicationsService } from '../applications.service.js';
 import { AdmissionLeadSourcesService } from './lead-sources.service.js';
 
-/** CSV rows at most (one download). */
-const CSV_LIMIT = 10_000;
 /** Each follow-up group's rows at most (the page says when there are more). */
 const FOLLOW_UPS_LIMIT = 200;
 /** A lead's timeline: its newest activities at most (the page says when there are more). */
@@ -338,8 +337,14 @@ export class AdmissionLeadsService {
     };
   }
 
-  /** The list as CSV (OWNER/ADMIN): UTF-8 with a BOM, ASCII digits for dates and phones. */
-  async csv(q: AdmissionLeadsQuery, locale: 'bn' | 'en'): Promise<string> {
+  /**
+   * The list as CSV (OWNER/ADMIN): UTF-8 with a BOM, ASCII digits for dates and phones, the stage
+   * by name. The oldest `csvRows` at most; `truncated` when the filter matched more.
+   */
+  async csv(
+    q: AdmissionLeadsQuery,
+    locale: 'bn' | 'en',
+  ): Promise<{ text: string; truncated: boolean }> {
     const c = await this.caller();
     const tx = this.db.tx;
     const tenant = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
@@ -347,9 +352,11 @@ export class AdmissionLeadsService {
     const rows = await tx.admissionLead.findMany({
       where: this.where(q, c, today),
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      take: CSV_LIMIT,
+      take: ADMISSION_LEAD_LIMITS.csvRows + 1,
       select: { ...LIST_SELECT, note: true, lostReason: true },
     });
+    const truncated = rows.length > ADMISSION_LEAD_LIMITS.csvRows;
+    if (truncated) rows.length = ADMISSION_LEAD_LIMITS.csvRows;
     const names = await this.names(rows.map((r) => r.counselorUserId));
     const at = new Intl.DateTimeFormat('en-CA', {
       timeZone: tenant.timezone,
@@ -398,7 +405,7 @@ export class AdmissionLeadsService {
             'Lost reason',
             'Note',
           ];
-    return toCsv([
+    const text = toCsv([
       header,
       ...rows.map((r) => [
         when(r.createdAt),
@@ -407,7 +414,7 @@ export class AdmissionLeadsService {
         formatBdPhone(r.phone),
         pick(r.classLevel),
         pick(r.source),
-        r.stage,
+        ADMISSION_LEAD_STAGE_LABELS[r.stage][locale],
         r.nextFollowUpOn ? dateFromDb(r.nextFollowUpOn) : '',
         person(r.counselorUserId),
         when(r.lastContactAt),
@@ -415,6 +422,7 @@ export class AdmissionLeadsService {
         r.note,
       ]),
     ]);
+    return { text, truncated };
   }
 
   // ─────────────────────────── Writing ───────────────────────────

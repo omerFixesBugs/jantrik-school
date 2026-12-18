@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   ADMISSION_LEAD_FOLLOW_UPS,
+  ADMISSION_LEAD_LIMITS,
   ADMISSION_LEAD_STAGES,
   formatCount,
   type AdmissionLeadsPage,
@@ -202,6 +203,11 @@ function Leads() {
         )}
       </div>
       {csvError && <p className="text-destructive text-sm">{t('csvFailed')}</p>}
+      {admin && (list.data?.total ?? 0) > ADMISSION_LEAD_LIMITS.csvRows && (
+        <p className="text-muted-foreground text-sm" data-testid="lead-csv-cut">
+          {t('csvCut', { rows: formatCount(ADMISSION_LEAD_LIMITS.csvRows, locale) })}
+        </p>
+      )}
 
       {list.isPending ? (
         <Skeleton className="h-64 rounded-xl" />

@@ -90,18 +90,22 @@ export class AdmissionLeadsController {
     return this.leads.report(q);
   }
 
-  /** The same filter as CSV (UTF-8 with a BOM, ASCII digits), at most 10 000 rows. */
+  /**
+   * The same filter as CSV (UTF-8 with a BOM, ASCII digits, the stage by name): the oldest 10 000
+   * rows at most, with `X-Rows-Truncated: true` when the filter matched more.
+   */
   @Get('export.csv')
   @Roles('OWNER', 'ADMIN')
   async csv(
     @Query() q: LeadsCsvQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
-    const csv = await this.leads.csv(q, q.locale);
+    const { text, truncated } = await this.leads.csv(q, q.locale);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="admission-leads.csv"');
     res.setHeader('Cache-Control', 'no-store');
-    return csv;
+    if (truncated) res.setHeader('X-Rows-Truncated', 'true');
+    return text;
   }
 
   @Post()

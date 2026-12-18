@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { AdmissionLeadDetail } from '@jantrik/shared';
+import { ADMISSION_LEAD_STAGE_LABELS, type AdmissionLeadDetail } from '@jantrik/shared';
 import { idParam, leadEditForm, leadEdits, progressChanges } from './admission-leads';
 
 // The admission CRM's screens (phase 2 item 3) take a lead's id from the address (`[id]`,
@@ -163,6 +163,26 @@ describe('the lead screens put ids into paths only through idPart()', () => {
       'app/(app)/admission/applications/new/page.tsx',
     ]) {
       expect(readFileSync(path.join(SRC, file), 'utf8'), file).toMatch(/idParam\(/);
+    }
+  });
+});
+
+describe('the stage names', () => {
+  // The API's CSV names the stage from shared's labels; the screens from these messages.
+  it('match the CSV labels in both languages', () => {
+    for (const locale of ['bn', 'en'] as const) {
+      const file = path.resolve(
+        import.meta.dirname,
+        `../../messages/admissions/leads.${locale}.json`,
+      );
+      const messages = JSON.parse(readFileSync(file, 'utf8')) as {
+        leads: { stage: Record<string, string> };
+      };
+      expect(messages.leads.stage).toEqual(
+        Object.fromEntries(
+          Object.entries(ADMISSION_LEAD_STAGE_LABELS).map(([stage, l]) => [stage, l[locale]]),
+        ),
+      );
     }
   });
 });
