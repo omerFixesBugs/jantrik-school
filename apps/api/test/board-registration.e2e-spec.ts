@@ -688,6 +688,7 @@ describe('board registration', () => {
         subjects: 0,
         enrolments: 0,
         boardMarhalas: 1,
+        admissionLeads: 0,
       });
     });
   });

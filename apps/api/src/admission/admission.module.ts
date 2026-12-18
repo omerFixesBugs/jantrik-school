@@ -57,6 +57,12 @@ import { RequestTransaction } from '../tenancy/request-transaction.service.js';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { AdmissionSmsProcessor } from './admission-sms.processor.js';
 import { AdmissionApplicationsService } from './applications.service.js';
+import { AdmissionLeadSourcesService } from './leads/lead-sources.service.js';
+import {
+  AdmissionLeadSourcesController,
+  AdmissionLeadsController,
+} from './leads/leads.controller.js';
+import { AdmissionLeadsService } from './leads/leads.service.js';
 import { ADMISSION_SMS_QUEUE, AdmissionOtpService } from './public/admission-otp.service.js';
 import { FormTickets } from './public/form-ticket.js';
 import { PhoneTokens } from './public/phone-token.js';
@@ -358,6 +364,9 @@ export class AdmissionTestController {
     AdmissionApplicationsController,
     AdmissionTestController,
     AdmissionPublicController,
+    // Phase 2 item 3: the admission CRM (leads, their sources and follow-ups).
+    AdmissionLeadsController,
+    AdmissionLeadSourcesController,
   ],
   providers: [
     AdmissionCyclesService,
@@ -375,6 +384,8 @@ export class AdmissionTestController {
     AdmissionMeritService,
     AdmissionResultSmsService,
     AdmissionResultSmsProcessor,
+    AdmissionLeadsService,
+    AdmissionLeadSourcesService,
   ],
   exports: [AdmissionApplicationsService],
 })

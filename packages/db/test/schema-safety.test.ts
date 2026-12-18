@@ -36,6 +36,10 @@ describe('schema safety net', () => {
         // Phase 2 item 1: the setup checklist's hidden flag and the module trial requests.
         'setup_checklist_states',
         'module_trial_requests',
+        // Phase 2 item 3: the admission CRM.
+        'admission_lead_sources',
+        'admission_leads',
+        'admission_lead_activities',
         'appearance_settings',
         'fee_settings',
         'fee_heads',

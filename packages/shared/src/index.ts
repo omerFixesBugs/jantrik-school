@@ -73,6 +73,9 @@ export * from './admission-schema.js';
 export * from './promotion.js';
 export * from './promotion-schema.js';
 export * from './admission-test.js';
+// Phase 2 item 3: the admission CRM (leads, sources, follow-ups).
+export * from './admission-leads.js';
+export * from './admission-leads-schema.js';
 export * from './notices.js';
 export * from './notices-schema.js';
 export * from './broadcasts.js';

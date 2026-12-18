@@ -329,3 +329,69 @@ result on the status page behind their status code (S13). Routes under `/admissi
   reason and who) and is never given again: not typed, not imported, not generated (409
   `DUPLICATE`; generation skips it). The audit row carries the reason. Rolls stay per enrolment;
   the ID never changes with promotion.
+
+## Leads: the admission CRM (phase 2 item 3)
+
+Enquiries before an application: who asked, about which class, where they heard of the institute,
+how far it got, and when to call next. Decisions: [plans/phase2.md](plans/phase2.md) → P2-3.1 to
+P2-3.11. No SMS, no money, no queue; module CORE.
+
+- **Who:** OWNER/ADMIN see and manage every lead (add, edit, assign a counselor, convert, CSV,
+  report, sources). A counselor is any ACTIVE staff member with a staff profile (else 422
+  `COUNSELOR_NOT_STAFF`); every staff role may open the list and the follow-ups, but sees only the
+  leads assigned to them (another's lead is 404), logs contacts and sets the stage and follow-up,
+  and never reassigns or converts (403).
+- **A lead:** the child's name, the guardian's name (optional) and mobile (`normalizeBdPhone`), a
+  class level and optionally a cycle (one that admits that class, else 422
+  `CYCLE_CLASS_MISMATCH`), a source, the stage, the next follow-up (a Dhaka date, today or later,
+  within a year; an overdue date sent back unchanged is kept, so an overdue lead can still change
+  stage), the counselor and a note. A name whose folded key (lower case can be longer: `İ`) passes
+  120 characters is 422 `NAME_TOO_LONG`. A class level's usage counts its leads (`admissionLeads`),
+  so a class only leads name cannot be deleted (409 `IN_USE`).
+- **Stale copies:** an edit (`PATCH`) and a stage change (`progress`) send the lead's `updatedAt`
+  as read; if the lead changed since, 409 `STALE` (the screen says so and reloads the lead). The
+  dialogs keep the copy they opened on (a refetch meanwhile changes nothing they compare or
+  send) and send only the fields that changed from it.
+- **Stages:** NEW, CONTACTED, VISITED, APPLIED, LOST. APPLIED only by converting (422
+  `APPLIED_BY_CONVERT`) and closed after (409 `LEAD_APPLIED`); LOST needs a reason (422
+  `LOST_REASON_REQUIRED`) and clears the follow-up. A contact moves NEW to CONTACTED (a visit to
+  VISITED) unless a stage is chosen. Back from LOST is a CHANGE on the timeline and the audit log.
+- **Timeline:** append-only (`admission_lead_activities`): contacts (CALL, VISIT, MESSAGE, OTHER,
+  with a note, backdated up to 30 days through the API: 422 `CONTACT_TIME`), CHANGE (a stage or a
+  follow-up set by hand) and CONVERTED. Newest first on the lead's page: the newest 200, with
+  `activitiesTotal`, and the page says when there are more.
+- **Duplicates:** a live lead (not APPLIED or LOST) with the same phone and child name key is 409
+  `LEAD_DUPLICATE`; OWNER/ADMIN get its `leadId`. A per-phone advisory lock and a partial unique
+  index (`admission_leads_live_key`) keep two at once out.
+- **Convert** (`POST /admission/leads/:id/convert`, the walk-in application's body): in an OPEN
+  cycle's open class of the lead's class level (and the lead's cycle if it names one): 422
+  `LEAD_CLASS_MISMATCH` / `LEAD_CYCLE_MISMATCH`, 409 `CYCLE_NOT_OPEN` / `CLASS_CLOSED`. The
+  cycle's lock is taken shared first, then the existing `AdmissionApplicationsService.create`
+  makes the application unchanged (its duplicate and phone-cap rules apply); the lead becomes
+  APPLIED with `application_id`, a CONVERTED activity and an audit row, in one transaction.
+- **Sources:** per institute, seeded on first read with সরাসরি এসেছেন, ফোন কল, ফেসবুক,
+  ওয়েবসাইট, পরিচিতজনের সুপারিশ, পোস্টার বা লিফলেট, অন্যান্য (not for an archived institute).
+  Renamed, reordered, turned off (a new lead cannot use one: 422 `SOURCE_OFF`), never deleted; at
+  most 50 (409 `SOURCES_FULL`), names unique (409 `DUPLICATE`).
+- **API** (`apps/api/src/admission/leads`): `GET /admission/leads` (stage, source, class,
+  counselor or `none`, follow-up `overdue` / `today` / `week` / `none`, search by name or phone
+  with Bangla digits; pages of 50), `GET …/follow-ups` (overdue and today's, and how many have no
+  date), `GET …/:id`, `POST /admission/leads`, `PATCH …/:id`, `POST …/:id/contacts`,
+  `POST …/:id/progress`, `POST …/:id/convert`, `GET …/counselors`, `GET …/report?from&to`
+  (default the last 30 days, or the 30 days up to a lone `to`; at most 366 once the defaults
+  are filled in: totals per source and stage and the conversion rate, each lead counted once at
+  its stage now), `GET /admission/leads/export.csv` (BOM, ASCII phones, the stage by name in the
+  language asked; the oldest 10 000 rows, `X-Rows-Truncated: true` when the filter matched more,
+  and the list screen notes it);
+  `GET|POST /admission/lead-sources`, `PATCH …/:id`, `PUT …/order`.
+- **Web:** `/admission/leads` (filters, search, CSV), `/admission/leads/new` (phone first),
+  `/admission/leads/[id]` (call button, log a contact, stage and follow-up, edit and counselor,
+  convert, timeline), `/admission/follow-ups` (today's calls, tap to call; the menu item
+  "ভর্তি ফলো-আপ / Admission follow-ups" for every staff role), `/admission/leads/report`,
+  `/admission/leads/sources`; converting opens `/admission/applications/new?lead=<id>`
+  pre-filled. An id from the address is used only if it is a UUID (`idParam`, else "not found"
+  with no API call) and goes into paths through `idPart()`; `src/lib/admission-leads.test.ts`
+  scans the lead screens. Texts: `messages/admissions/leads.*.json` (`admissions.leads`).
+- **Database:** [database.md](database.md) → "The admission CRM". Tests:
+  `packages/db/test/admission-leads-rls.test.ts`, `apps/api/test/admission-leads.e2e-spec.ts`,
+  `packages/shared/src/admission-leads.test.ts`, `apps/web/e2e/admission-leads.spec.ts`.

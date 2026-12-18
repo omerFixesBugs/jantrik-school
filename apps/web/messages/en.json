@@ -107,6 +107,7 @@
     "broadcasts": "SMS broadcasts",
     "students": "{student} list",
     "admission": "Admission",
+    "admissionFollowUps": "Admission follow-ups",
     "classesAndSections": "{classLevel} & {section}",
     "attendance": "Attendance",
     "fees": "Fees",

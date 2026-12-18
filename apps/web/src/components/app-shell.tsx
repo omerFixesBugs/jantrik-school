@@ -89,6 +89,8 @@ function NavLinks({
   const pathname = usePathname();
   const navLabel = useNavLabel();
   const visible = NAV_ITEMS.filter((item) => canSee(item, context));
+  // The visible item the page belongs to (the longest match: a follow-up page is not /admission's).
+  const activeKey = navItemForPath(pathname, visible)?.key;
   return (
     <div className="flex flex-col gap-4">
       {NAV_GROUPS.map((group) => {
@@ -113,7 +115,7 @@ function NavLinks({
             </span>
             <ul className="flex flex-col gap-0.5">
               {items.map((item) => {
-                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                const active = item.key === activeKey;
                 const text = navLabel(item.key);
                 return (
                   <li key={item.key}>

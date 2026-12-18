@@ -252,3 +252,86 @@ exam_id, subject_id)`; no policy, grant or function of an existing table changes
 in the query (`?subject=`), since the API's paths name it. The paper's language (bn or en) only
 words its own headings; each question prints in its own. The demo seeds Shapla's class 6 Maths
 bank (no paper), which `apps/web/e2e/question-papers.spec.ts` builds, locks and prints.
+
+## Item 3. Admission CRM: leads, sources, stages, follow-ups, convert
+
+**Tier B, size M.** An enquiry before an application ("lead"): who asked, for which class, from
+where, who follows it up and when, until it becomes an application through the existing walk-in
+form (docs/admission.md). Module CORE, like admission; no SMS, no money, no queue; no table,
+policy, grant or function of admission changes (the link lives on the lead).
+
+**Screens** (v3 kit, bn and en; reached from ভর্তি): `/admission/leads` (the list: filters by
+stage, source, counselor and follow-up, search by name or phone with Bangla digits, CSV, and the
+report by source and stage); `/admission/leads/new` (quick, phone-first);
+`/admission/leads/[id]` (details, the timeline, add a contact, stage and follow-up, assign,
+convert); `/admission/follow-ups` (today's and overdue, tap-to-call); the sources' list on the
+leads page; convert opens `/admission/applications/new?lead=<id>`, pre-filled.
+
+**API** (all `@RequireModule('CORE')`): staff roles (the service narrows a non-admin to the leads
+assigned to them, others 404): `GET /admission/leads`, `GET …/follow-ups`, `GET …/:id`, `POST
+…/:id/contacts`, `POST …/:id/progress {stage?, lostReason?, nextFollowUpOn?}`, `GET
+/admission/lead-sources`. OWNER/ADMIN: `POST /admission/leads`, `PATCH …/:id` (details and the
+counselor), `POST …/:id/convert` (the walk-in body), `GET /admission/leads/export.csv`, `GET
+…/report?from&to`, `GET …/counselors`, `POST`/`PATCH /admission/lead-sources[/:id]`.
+
+**Tables** (one migration; enums `admission_lead_stage`, `admission_lead_activity_kind`):
+
+- `admission_lead_sources`: name (bn, en), order, active. RLS checklist: `tenant_id` NOT NULL, RLS
+  enabled and forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`, indexes leading with
+  `tenant_id`; grants `SELECT, INSERT, UPDATE` (names, order, active), no DELETE; exit `INSTITUTE`.
+- `admission_leads`: child's name and its key, guardian's name, phone (E.164 CHECK), class level
+  and optional cycle (composite keys), source (composite), stage, lost reason, next follow-up
+  date, counselor (composite to `staff_profiles (tenant_id, user_id)`), note, the application
+  (composite, unique), applied at, creator, last contact. CHECKs: APPLIED exactly with an
+  application; a reason exactly when LOST; no follow-up once APPLIED or LOST. Partial unique
+  `(tenant_id, phone, name_key)` while live. Same checklist; grants `SELECT, INSERT` and UPDATE of
+  the changing columns, no DELETE; exit `INSTITUTE` (`name_key` reviewed).
+- `admission_lead_activities`: the lead (composite), kind, when, who, note, stage before and after,
+  the follow-up set. Same checklist; grants `SELECT, INSERT` only (append-only); exit `INSTITUTE`.
+- Isolation test `packages/db/test/admission-leads-rls.test.ts`; audit entities `admission_lead`
+  and `admission_lead_source` (NOT_YET_LISTED).
+
+**Decisions** (pre-approved defaults; refinements say why):
+
+- **P2-3.1 A lead.** Default: the child's name (one field), the guardian's name (optional) and
+  phone (`normalizeBdPhone`), the class level asked about and optionally a cycle, the source, the
+  stage, the next follow-up date (a Dhaka calendar date), the counselor and a free note. Refined:
+  the guardian's name is optional, as a phone enquiry often gives only the phone.
+- **P2-3.2 Sources.** Default: a per-institute list, OWNER/ADMIN add, rename, reorder and turn off
+  (never delete: a lead keeps its source); seeded on first use with walk-in, phone call, Facebook,
+  website, referral, poster/leaflet and other (the comment bank's pattern; not for a read-only
+  institute). No institute-type checks.
+- **P2-3.3 Stages.** Default: fixed NEW, CONTACTED, VISITED, APPLIED (only by converting; 422
+  otherwise), LOST (a reason required, 422). Back from LOST is allowed, audited, and runs the
+  duplicate check again. An APPLIED lead is closed (409 `LEAD_APPLIED`): the application carries
+  on.
+- **P2-3.4 Timeline.** Default: append-only (no UPDATE or DELETE grant). A contact records when
+  (now, or earlier within 30 days), who, how (call, visit, message, other), an outcome note and the
+  next follow-up; it sets the lead's stage (as chosen; else NEW moves to CONTACTED, or VISITED for
+  a visit, and CONTACTED to VISITED for a visit) and follow-up. Refined: a stage or follow-up
+  changed by hand, and the conversion, are timeline rows too (kinds CHANGE and CONVERTED), so the
+  lead's whole story reads in one place.
+- **P2-3.5 Follow-ups.** Default: a follow-up date is today or later when set (422 otherwise);
+  LOST and APPLIED clear it. Filters: overdue (before today), today, this week (today and the
+  next six days), none. "Today" is the institute's calendar (`todayIn`).
+- **P2-3.6 Duplicates.** Default: a new lead (or an edit, or a lead back from LOST) with the phone
+  and child name key (the applications' key) of a live lead (not LOST, not APPLIED) is 409
+  `LEAD_DUPLICATE` with its id; the form offers to open it. A per-phone lock and a partial unique
+  index back it.
+- **P2-3.7 Convert.** Default: OWNER/ADMIN, for an OPEN cycle's open class of the lead's class
+  (and of its cycle, when it names one); 409 `CYCLE_NOT_OPEN`, `CLASS_CLOSED`, 422
+  `LEAD_CLASS_MISMATCH`. The walk-in form opens pre-filled; submitting runs the existing
+  `AdmissionApplicationsService.create` unchanged (duplicate check, phone cap, numbering, audit) in
+  the same transaction, then the lead becomes APPLIED with the link. One lead, one application
+  (row lock plus a unique link).
+- **P2-3.8 Who.** Default: OWNER/ADMIN see and manage everything. A counselor (any active staff
+  role) sees the leads assigned to them and their follow-ups, adds contacts and changes stage and
+  follow-up on those only; another's lead is 404; no create, edit, reassign, convert, CSV or
+  report. A counselor must be an ACTIVE staff member here with a staff profile (422
+  `COUNSELOR_NOT_STAFF`; the composite key backs the profile).
+- **P2-3.9 Report.** Default: leads made in a date range (default the last 30 days, at most 366),
+  per source: the count, the count per current stage, and the conversion rate (APPLIED ÷ all).
+- **P2-3.10 Nav.** Default: the admission page links to the leads; a sidebar entry "ভর্তি ফলো-আপ"
+  for every staff role (like "my payslips"), empty for someone with no leads.
+- **P2-3.11 Kept.** Default: a lead is never deleted (LOST instead); the CSV has a BOM and ASCII
+  digits, at most 10 000 rows. No reminder SMS: the follow-up list is the reminder.

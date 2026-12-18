@@ -325,8 +325,11 @@ export const ROUTE_MESSAGES = {
   newYear: ['promotion'],
   setupWelcome: ['attendanceSettings', 'dashboard', 'onboarding', 'staff'],
   staff: ['setup', 'staff'],
-  /** Admission for staff (sprint 1 P3a): cycles, applications, approval. */
-  admission: ['admission', 'admissions.staff', 'setup'],
+  /**
+   * Admission for staff (sprint 1 P3a): cycles, applications, approval; the enquiries and their
+   * follow-ups (phase 2 item 3).
+   */
+  admission: ['admission', 'admissions.leads', 'admissions.staff', 'setup'],
   /** The public admission form (sprint 1 P3b): no login, no app shell. */
   apply: [
     'admission',

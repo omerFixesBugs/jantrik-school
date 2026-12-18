@@ -255,9 +255,16 @@ export interface SetupClassLevel {
   departmentId: string | null;
   /**
    * Anything > 0 means it cannot be deleted, only deactivated. `boardMarhalas`: the exam board
-   * marhalas (build program item 7) that name it as their class.
+   * marhalas (build program item 7) that name it as their class; `admissionLeads`: the admission
+   * CRM's leads (P2-3) asking about it.
    */
-  usage: { sections: number; subjects: number; enrolments: number; boardMarhalas: number };
+  usage: {
+    sections: number;
+    subjects: number;
+    enrolments: number;
+    boardMarhalas: number;
+    admissionLeads: number;
+  };
 }
 
 /** GET /setup/departments: every staff member reads them; OWNER/ADMIN change them. */

@@ -391,7 +391,13 @@ export class SetupService {
       orderBy: [{ sortOrder: 'asc' }, { nameEn: 'asc' }],
       include: {
         _count: {
-          select: { sections: true, subjects: true, enrolments: true, boardMarhalas: true },
+          select: {
+            sections: true,
+            subjects: true,
+            enrolments: true,
+            boardMarhalas: true,
+            admissionLeads: true,
+          },
         },
       },
     });
@@ -462,7 +468,13 @@ export class SetupService {
       where: { id },
       include: {
         _count: {
-          select: { sections: true, subjects: true, enrolments: true, boardMarhalas: true },
+          select: {
+            sections: true,
+            subjects: true,
+            enrolments: true,
+            boardMarhalas: true,
+            admissionLeads: true,
+          },
         },
       },
     });
@@ -1073,7 +1085,13 @@ function toClassLevel(
       tracksHifz: boolean;
       departmentId: string | null;
     },
-    { sections: number; subjects: number; enrolments: number; boardMarhalas: number }
+    {
+      sections: number;
+      subjects: number;
+      enrolments: number;
+      boardMarhalas: number;
+      admissionLeads: number;
+    }
   >,
 ): SetupClassLevel {
   const { _count, ...rest } = c;
