@@ -2388,7 +2388,8 @@ user_id)`, `note`, `(tenant_id, application_id)` → `admission_applications` (u
   per application), `applied_at`, `last_contact_at`, `created_by_id` → users. Partial unique index
   `admission_leads_live_key (tenant_id, phone, name_key) WHERE stage NOT IN (APPLIED, LOST)`;
   indexes for the follow-ups (stage or counselor, then date), phone search and the report.
-  CHECKs on the texts (child and guardian 1–120, note 1–2000 with line breaks, reason 1–500),
+  CHECKs on the texts (child and guardian 1–120, note 1–2000 with line breaks, reason 1–500;
+  `name_key` 1–120, which the API checks first: 422 `NAME_TOO_LONG`),
   `admission_leads_phone_bd_format`, `admission_leads_applied` (APPLIED exactly with an
   application and its time), `admission_leads_lost` (a reason exactly when LOST),
   `admission_leads_follow_up` (none once APPLIED or LOST). Grants `SELECT, INSERT` and UPDATE of
@@ -2398,6 +2399,8 @@ user_id)`, `note`, `(tenant_id, application_id)` → `admission_applications` (u
   Append-only: grants `SELECT, INSERT`. CHECKs `admission_lead_activities_note` (1–1000),
   `_contact_note` (a contact has a note), `_converted` (CONVERTED exactly when it ends APPLIED,
   never from APPLIED), `_follow_up`.
+- Stale writes: the API compares the lead's `updated_at` under the row lock (409 `STALE`); no
+  version column. `class_levels` usage (the setup screens) counts `admission_leads`.
 - Exit: INSTITUTE (`src/exit/tables.ts`; `name_key` reviewed). Audit entities `admission_lead`
   and `admission_lead_source`, NOT_YET_LISTED in the retention list. Tests:
   `admission-leads-rls.test.ts` (isolation, composite keys, grants, CHECKs, the live index),

@@ -342,15 +342,23 @@ P2-3.11. No SMS, no money, no queue; module CORE.
   leads assigned to them (another's lead is 404), logs contacts and sets the stage and follow-up,
   and never reassigns or converts (403).
 - **A lead:** the child's name, the guardian's name (optional) and mobile (`normalizeBdPhone`), a
-  class level and optionally a cycle (one that admits that class), a source, the stage, the next
-  follow-up (a Dhaka date, today or later, within a year), the counselor and a note.
+  class level and optionally a cycle (one that admits that class, else 422
+  `CYCLE_CLASS_MISMATCH`), a source, the stage, the next follow-up (a Dhaka date, today or later,
+  within a year; an overdue date sent back unchanged is kept, so an overdue lead can still change
+  stage), the counselor and a note. A name whose folded key (lower case can be longer: `İ`) passes
+  120 characters is 422 `NAME_TOO_LONG`. A class level's usage counts its leads (`admissionLeads`),
+  so a class only leads name cannot be deleted (409 `IN_USE`).
+- **Stale copies:** an edit (`PATCH`) and a stage change (`progress`) send the lead's `updatedAt`
+  as read; if the lead changed since, 409 `STALE` (the screen says so and reloads the lead). The
+  dialogs send only the fields that changed.
 - **Stages:** NEW, CONTACTED, VISITED, APPLIED, LOST. APPLIED only by converting (422
   `APPLIED_BY_CONVERT`) and closed after (409 `LEAD_APPLIED`); LOST needs a reason (422
   `LOST_REASON_REQUIRED`) and clears the follow-up. A contact moves NEW to CONTACTED (a visit to
   VISITED) unless a stage is chosen. Back from LOST is a CHANGE on the timeline and the audit log.
 - **Timeline:** append-only (`admission_lead_activities`): contacts (CALL, VISIT, MESSAGE, OTHER,
   with a note, backdated up to 30 days through the API: 422 `CONTACT_TIME`), CHANGE (a stage or a
-  follow-up set by hand) and CONVERTED. Newest first on the lead's page.
+  follow-up set by hand) and CONVERTED. Newest first on the lead's page: the newest 200, with
+  `activitiesTotal`, and the page says when there are more.
 - **Duplicates:** a live lead (not APPLIED or LOST) with the same phone and child name key is 409
   `LEAD_DUPLICATE`; OWNER/ADMIN get its `leadId`. A per-phone advisory lock and a partial unique
   index (`admission_leads_live_key`) keep two at once out.
@@ -369,8 +377,11 @@ P2-3.11. No SMS, no money, no queue; module CORE.
   with Bangla digits; pages of 50), `GET …/follow-ups` (overdue and today's, and how many have no
   date), `GET …/:id`, `POST /admission/leads`, `PATCH …/:id`, `POST …/:id/contacts`,
   `POST …/:id/progress`, `POST …/:id/convert`, `GET …/counselors`, `GET …/report?from&to`
-  (default the last 30 days, at most 366: totals per source and stage and the conversion rate,
-  each lead counted once at its stage now), `GET …/export.csv` (BOM, ASCII phones);
+  (default the last 30 days, or the 30 days up to a lone `to`; at most 366 once the defaults
+  are filled in: totals per source and stage and the conversion rate, each lead counted once at
+  its stage now), `GET /admission/leads/export.csv` (BOM, ASCII phones, the stage by name in the
+  language asked; the oldest 10 000 rows, `X-Rows-Truncated: true` when the filter matched more,
+  and the list screen notes it);
   `GET|POST /admission/lead-sources`, `PATCH …/:id`, `PUT …/order`.
 - **Web:** `/admission/leads` (filters, search, CSV), `/admission/leads/new` (phone first),
   `/admission/leads/[id]` (call button, log a contact, stage and follow-up, edit and counselor,
