@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Injectable, Module, Post } from '@nestjs/common';
+import { Prisma } from '@jantrik/db';
 import {
   isLockableModule,
   moduleTrialRequestSchema,
@@ -19,6 +20,18 @@ import { Db } from '../tenancy/db.service.js';
 class ModuleTrialRequestDto extends zodDto(moduleTrialRequestSchema) {}
 
 const isoDate = (d: Date): IsoDate => d.toISOString().slice(0, 10);
+
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+
+/** 409: this module has an open request already (with its date, when it is known). */
+const alreadyRequested = (requestedAt?: Date) =>
+  apiError(
+    409,
+    'TRIAL_ALREADY_REQUESTED',
+    'A trial of this module is already requested',
+    requestedAt ? { requestedAt: requestedAt.toISOString() } : undefined,
+  );
 
 /**
  * The institute's plan as its owners and admins see it (phase 2 item 1, docs/plans/phase2.md →
@@ -77,25 +90,24 @@ export class PlanService {
       where: { moduleKey: module, status: 'OPEN' },
       select: { createdAt: true },
     });
-    if (open) {
-      throw apiError(
-        409,
-        'TRIAL_ALREADY_REQUESTED',
-        'A trial of this module is already requested',
-        {
-          requestedAt: open.createdAt.toISOString(),
-        },
-      );
-    }
+    if (open) throw alreadyRequested(open.createdAt);
     const principal = this.context.requirePrincipal();
-    const row = await tx.moduleTrialRequest.create({
-      data: {
-        tenantId: this.context.requireTenantId(),
-        moduleKey: module,
-        requestedById: principal.userId,
-      },
-      select: { id: true, createdAt: true },
-    });
+    const row = await tx.moduleTrialRequest
+      .create({
+        data: {
+          tenantId: this.context.requireTenantId(),
+          moduleKey: module,
+          requestedById: principal.userId,
+        },
+        select: { id: true, createdAt: true },
+      })
+      .catch((error: unknown) => {
+        // Two requests at once both passed the check above: the one-open index
+        // (module_trial_requests_one_open, the only unique key a new row can hit) refuses the
+        // later one. The transaction is spoilt, so its date cannot be read back here.
+        if (isUniqueViolation(error)) throw alreadyRequested();
+        throw error;
+      });
     await this.audit.record({
       entity: 'module_trial_request',
       entityId: row.id,
