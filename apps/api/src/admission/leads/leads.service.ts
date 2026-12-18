@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@jantrik/db';
 import {
   ADMISSION_LEAD_LIMITS,
@@ -265,8 +265,17 @@ export class AdmissionLeadsService {
     const tx = this.db.tx;
     const tenant = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
     const today = todayAt(tenant.timezone, this.clock.now());
+    // A missing end is filled in (to: today, or `from` if later; from: the 30 days up to `to`),
+    // then the range is held to 366 days as when both are given (review of #163, N1).
     const to = q.to ?? (q.from && q.from > today ? q.from : today);
-    const from = q.from ?? (to < addDays(today, -29) ? to : addDays(to, -29));
+    const from = q.from ?? addDays(to, -29);
+    if (to > addDays(from, ADMISSION_LEAD_LIMITS.reportDays - 1)) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Validation failed',
+        errors: [{ path: 'from', message: `At most ${ADMISSION_LEAD_LIMITS.reportDays} days` }],
+      });
+    }
     const created = {
       gte: wallClockToUtc(`${from} 00:00:00`, tenant.timezone),
       lt: wallClockToUtc(`${addDays(to, 1)} 00:00:00`, tenant.timezone),
