@@ -44,6 +44,7 @@ import {
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
 import { CalendarController, CalendarService } from './calendar.js';
+import { SetupChecklistController, SetupChecklistService } from './checklist.js';
 import { OnboardingController, OnboardingService } from './onboarding.js';
 import { SetupService } from './setup.service.js';
 
@@ -256,8 +257,13 @@ export class SetupController {
 }
 
 @Module({
-  controllers: [SetupController, OnboardingController, CalendarController],
-  providers: [SetupService, OnboardingService, CalendarService],
+  controllers: [
+    SetupController,
+    OnboardingController,
+    CalendarController,
+    SetupChecklistController,
+  ],
+  providers: [SetupService, OnboardingService, CalendarService, SetupChecklistService],
   exports: [SetupService],
 })
 export class SetupModule {}
