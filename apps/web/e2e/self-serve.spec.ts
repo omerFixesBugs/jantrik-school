@@ -53,8 +53,10 @@ test('the owner: checklist, a locked module, a trial request and the plan page',
   await expect(page.getByTestId('request-trial-DIARY')).toBeVisible();
   const shown = page.getByRole('switch', { name: 'ড্যাশবোর্ডে দেখান' });
   await expect(shown).not.toBeChecked();
-  await shown.check();
-  // Disabled while saving; enabled and still on once the server has it.
+  // A switch that saves at once: click, as the Hifz settings spec does (check() reads the state
+  // before React has rendered the saving value).
+  await shown.click();
+  await expect(page.getByText('সংরক্ষণ করা হয়েছে').first()).toBeVisible();
   await expect(shown).toBeEnabled();
   await expect(shown).toBeChecked();
 
