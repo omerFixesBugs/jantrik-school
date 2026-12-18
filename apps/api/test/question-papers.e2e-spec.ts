@@ -493,13 +493,15 @@ describe('question papers (phase 2 item 2b)', () => {
       .set(bearer(s.tokens.teacher))
       .expect(200)
       .expect('Content-Type', /image\/png/);
-    await code(
-      http(h)
+    // The answer names no paper: the teacher may not be one who reads it.
+    const refused = (
+      await http(h)
         .delete(`/question-bank/questions/${q.id}/picture`)
         .set(bearer(s.tokens.teacher))
-        .expect(409),
-      'IN_LOCKED_PAPER',
-    );
+        .expect(409)
+    ).body as Record<string, unknown>;
+    expect(refused).toMatchObject({ code: 'IN_LOCKED_PAPER', papers: 1 });
+    expect(refused).not.toHaveProperty('title');
     await code(
       http(h)
         .put(`/question-bank/questions/${q.id}/picture`)
@@ -530,6 +532,12 @@ describe('question papers (phase 2 item 2b)', () => {
     );
     const locked = (await lock(await get(p, s.tokens.admin)).expect(200)).body as QuestionPaperView;
     expect(locked.sets).toEqual(['ক', 'খ']);
+    // Once locked, the paper's view shows no answer: only the audited print has the key.
+    for (const token of [s.tokens.admin, s.tokens.teacher]) {
+      const view = await get(locked, token);
+      expect(view.items.map((i) => i.question.answer)).toEqual(view.items.map(() => null));
+    }
+    expect(locked.items.every((i) => i.question.answer === null)).toBe(true);
     const print = (
       await http(h)
         .get(`${paperUrl(locked)}/print?set=খ`)
@@ -548,7 +556,7 @@ describe('question papers (phase 2 item 2b)', () => {
     expect(print.cq.questions.map((q) => q.stem)).toEqual(cqs.slice(0, 8).map((q) => q.stem));
     // Every MCQ once; each printed option list is the question's own, and the key points at the
     // option that was right as written.
-    const byStem = new Map(locked.items.map((i) => [i.question.stem, i.question]));
+    const byStem = new Map(p.items.map((i) => [i.question.stem, i.question]));
     expect(new Set(print.mcq.questions.map((q) => q.stem)).size).toBe(30);
     for (const [i, printed] of print.mcq.questions.entries()) {
       const q = byStem.get(printed.stem)!;
@@ -689,5 +697,252 @@ describe('question papers (phase 2 item 2b)', () => {
       'DELETE',
     ]);
     expect(banglaOf(annual)).toBe(banglaPaper.examSubjectId);
+  });
+
+  it('who, more: a paper under another exam subject or exam 404; class 9’s maths teacher, a staff member and another subject’s teacher 403', async () => {
+    const p = (await create(annual, { title: 'অন্য পথে' }).expect(201)).body as QuestionPaperView;
+    const under = (examId: string, examSubjectId: string) =>
+      `/exams/${examId}/subjects/${examSubjectId}/papers/${p.id}`;
+    for (const url of [
+      under(annual.id, banglaOf(annual)),
+      under(started.id, mathPaperOf(started)),
+      under(started.id, p.examSubjectId),
+    ]) {
+      await http(h).get(url).set(bearer(s.tokens.admin)).expect(404);
+      await http(h)
+        .patch(url)
+        .set(bearer(s.tokens.admin))
+        .send({ title: 'x', coveredParts: ['CQ', 'MCQ'], version: p.version })
+        .expect(404);
+      await http(h)
+        .put(`${url}/items`)
+        .set(bearer(s.tokens.admin))
+        .send({ version: p.version, items: [] })
+        .expect(404);
+      await http(h).get(`${url}/print?set=ক`).set(bearer(s.tokens.admin)).expect(404);
+      await http(h).delete(url).set(bearer(s.tokens.admin)).expect(404);
+    }
+    // Class 9's maths teacher teaches maths, but not class 6's.
+    const nineMath = s.subjects.nine['MATH'];
+    expect(nineMath).toBeDefined();
+    const nine = await addMember(h, s.tenantId, { roles: ['TEACHER'] });
+    await http(h)
+      .put(`/exams/setup/sections/${s.sections.nine}/subject-teachers`)
+      .set(bearer(s.tokens.admin))
+      .send({ assignments: [{ subjectId: nineMath, userIds: [nine.userId] }] })
+      .expect(200);
+    const nineToken = (await otpLogin(h, nine.phone)).accessToken;
+    const staff = await addMember(h, s.tenantId, { roles: ['STAFF'] });
+    const staffToken = (await otpLogin(h, staff.phone)).accessToken;
+    for (const token of [nineToken, staffToken]) {
+      await http(h).get(paperUrl(p)).set(bearer(token)).expect(403);
+      await http(h)
+        .get(papersOf(annual, mathPaperOf(annual)))
+        .set(bearer(token))
+        .expect(403);
+      await create(annual, {}, token).expect(403);
+      await saveItems(p, fullItems(), token).expect(403);
+      await http(h)
+        .get(`${paperUrl(p)}/print?set=ক`)
+        .set(bearer(token))
+        .expect(403);
+    }
+    await code(http(h).get(paperUrl(p)).set(bearer(nineToken)).expect(403), 'NOT_ASSIGNED');
+    // Another subject's teacher changes nothing of it.
+    await code(
+      http(h)
+        .patch(paperUrl(p))
+        .set(bearer(s.tokens.otherTeacher))
+        .send({ title: 'বদল', coveredParts: ['CQ', 'MCQ'], version: p.version })
+        .expect(403),
+      'NOT_ASSIGNED',
+    );
+    await code(saveItems(p, fullItems(), s.tokens.otherTeacher).expect(403), 'NOT_ASSIGNED');
+    await code(
+      http(h)
+        .post(`${paperUrl(p)}/draw`)
+        .set(bearer(s.tokens.otherTeacher))
+        .send({ kind: 'MCQ', count: 1, chapterIds: [] })
+        .expect(403),
+      'NOT_ASSIGNED',
+    );
+    const after = await get(p);
+    expect([after.title, after.version, after.items]).toEqual(['অন্য পথে', p.version, []]);
+  });
+
+  it('a CQ’s marks are its parts’ sum: one that differs is flagged and the paper does not lock', async () => {
+    const p = (await create(annual).expect(201)).body as QuestionPaperView;
+    // Seven CQs whose parts add up to 10 each, saved as 8, 12 and five 10s: 70 in all.
+    const items = [
+      ...cqs.slice(0, 7).map((q, i) => ({ questionId: q.id, marks: [8, 12][i] ?? 10 })),
+      ...mcqs.slice(0, 30).map((q) => ({ questionId: q.id, marks: 1 })),
+    ];
+    const saved = (await saveItems(p, items).expect(200)).body as QuestionPaperView;
+    expect(saved.check.cq).toMatchObject({ target: 70, count: 7, total: 70 });
+    expect(saved.check.problems).toEqual([{ code: 'CQ_MARKS_NOT_PARTS', by: 2 }]);
+    expect(saved.check.ready).toBe(false);
+    await code(lock(await get(saved, s.tokens.admin)).expect(422), 'PAPER_NOT_READY');
+  });
+
+  it('parts: a locked paper’s parts are not changed; parts changed anyway stop the print (409 PARTS_CHANGED)', async () => {
+    const exam = await createExam('2026-11-01', '2026-11-20', 'Parts exam');
+    const es = exam.classes[0]!.subjects.find((x) => x.subject.id === math)!;
+    const p = await readyPaper(exam);
+    const locked = (await lock(await get(p, s.tokens.admin)).expect(200)).body as QuestionPaperView;
+    const setSubject = (components: typeof es.components, examDate = es.examDate) =>
+      http(h).put(`/exams/${exam.id}/subjects/${es.id}`).set(bearer(s.tokens.admin)).send({
+        examDate,
+        startTime: es.startTime,
+        passRule: es.passRule,
+        components,
+        passGroups: es.passGroups,
+      });
+    const marks = (key: string, fullMarks: number) =>
+      es.components.map((c) => (c.key === key ? { ...c, fullMarks } : c));
+    await code(setSubject(marks('MCQ', 25)).expect(409), 'PAPER_LOCKED');
+    await code(
+      setSubject(
+        es.components.map((c) => ({
+          ...c,
+          fullMarks: c.key === 'CQ' ? 75 : c.key === 'MCQ' ? 25 : c.fullMarks,
+        })),
+      ).expect(409),
+      'PAPER_LOCKED',
+    );
+    // The date still moves; a part the paper does not cover is not its business.
+    await setSubject(es.components, '2026-11-05').expect(200);
+    expect((await get(locked, s.tokens.admin)).can.print).toBe(true);
+    // Parts changed another way (a paper locked before this rule): the print is refused.
+    await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const mcq = await tx.examSubjectComponent.findFirstOrThrow({
+        where: { examSubjectId: es.id, key: 'MCQ' },
+      });
+      await tx.examSubjectComponent.delete({ where: { id: mcq.id } });
+      await tx.examSubjectComponent.create({
+        data: {
+          tenantId: mcq.tenantId,
+          examSubjectId: mcq.examSubjectId,
+          key: mcq.key,
+          kind: mcq.kind,
+          nameBn: mcq.nameBn,
+          nameEn: mcq.nameEn,
+          fullMarks: 25,
+          passMarks: mcq.passMarks,
+          sortOrder: mcq.sortOrder,
+        },
+      });
+    });
+    const after = await get(locked, s.tokens.admin);
+    expect(after.check.problems).toEqual([{ code: 'MCQ_OVER', by: 5 }]);
+    expect(after.can).toMatchObject({ print: false, unlock: true });
+    const refused = (
+      await http(h)
+        .get(`${paperUrl(locked)}/print?set=ক`)
+        .set(bearer(s.tokens.admin))
+        .expect(409)
+    ).body as { code: string; check: { ready: boolean } };
+    expect(refused).toMatchObject({ code: 'PARTS_CHANGED', check: { ready: false } });
+    expect(await audits('question_paper_print', locked.id)).toEqual([]);
+  });
+
+  it('re-lock: the same MCQs keep their sets (the seed is kept and audited); other MCQs get new ones', async () => {
+    const exam = await createExam('2026-11-01', '2026-11-20', 'Seed exam');
+    const p = await readyPaper(exam, { setCount: 2 });
+    const printB = async (paper: QuestionPaperView) =>
+      (
+        await http(h)
+          .get(`${paperUrl(paper)}/print?set=খ`)
+          .set(bearer(s.tokens.admin))
+          .expect(200)
+      ).body as QuestionPaperPrint;
+    const lockAudit = async () =>
+      (await audits('question_paper', p.id))
+        .filter((a) => (a.newValues as { status?: string } | null)?.status === 'LOCKED')
+        .at(-1)!.newValues as { seed: string; seedReused: boolean };
+    const unlock = async (paper: QuestionPaperView) =>
+      (
+        await http(h)
+          .post(`${paperUrl(paper)}/unlock`)
+          .set(bearer(s.tokens.admin))
+          .send({ reason: 'একটি সৃজনশীল প্রশ্ন বদলাতে হবে' })
+          .expect(200)
+      ).body as QuestionPaperView;
+    const first = (await lock(await get(p, s.tokens.admin)).expect(200)).body as QuestionPaperView;
+    const one = await lockAudit();
+    expect(one).toMatchObject({ seed: expect.any(String), seedReused: false });
+    const printed = await printB(first);
+    // Unlocked to swap a CQ: the MCQs are the same, so set খ prints as it did.
+    const mcqItems = (from: number) =>
+      mcqs.slice(from, from + 30).map((q) => ({ questionId: q.id, marks: 1 }));
+    const cqItems = [...cqs.slice(0, 7), cqs[8]!].map((q) => ({ questionId: q.id, marks: 10 }));
+    const swapped = (await saveItems(await unlock(first), [...cqItems, ...mcqItems(0)]).expect(200))
+      .body as QuestionPaperView;
+    const second = (await lock(await get(swapped, s.tokens.admin)).expect(200))
+      .body as QuestionPaperView;
+    expect(await lockAudit()).toMatchObject({ seed: one.seed, seedReused: true });
+    const again = await printB(second);
+    expect(again.mcq.questions.map((q) => q.stem)).toEqual(
+      printed.mcq.questions.map((q) => q.stem),
+    );
+    expect(again.mcq.questions.map((q) => q.options)).toEqual(
+      printed.mcq.questions.map((q) => q.options),
+    );
+    expect(again.key).toEqual(printed.key);
+    expect(again.cq.questions.at(-1)!.stem).toBe(cqs[8]!.stem);
+    // Another MCQ list: new sets from a new seed.
+    const other = (await saveItems(await unlock(second), [...cqItems, ...mcqItems(1)]).expect(200))
+      .body as QuestionPaperView;
+    await lock(await get(other, s.tokens.admin)).expect(200);
+    const three = await lockAudit();
+    expect(three.seedReused).toBe(false);
+    expect(three.seed).not.toBe(one.seed);
+  });
+
+  it('unlock is refused from the exam’s first day in Dhaka, though UTC is still the day before', async () => {
+    const exam = await createExam('2026-10-22', '2026-10-30', 'Tomorrow exam');
+    const p = await readyPaper(exam);
+    const locked = (await lock(await get(p, s.tokens.admin)).expect(200)).body as QuestionPaperView;
+    const unlock = () =>
+      http(h)
+        .post(`${paperUrl(locked)}/unlock`)
+        .set(bearer(s.tokens.admin))
+        .send({ reason: 'শেষ মুহূর্তের ভুল' });
+    try {
+      // 00:30 on 22 October in Dhaka (18:30 UTC on the 21st): the exam's first day.
+      clock.set('2026-10-21T18:30:00.000Z');
+      expect((await get(locked, s.tokens.admin)).can.unlock).toBe(false);
+      await code(unlock().expect(409), 'EXAM_STARTED');
+      // 23:30 on 21 October in Dhaka: the day before.
+      clock.set('2026-10-21T17:30:00.000Z');
+      expect((await get(locked, s.tokens.admin)).can.unlock).toBe(true);
+      await unlock().expect(200);
+    } finally {
+      clock.set('2026-10-21T04:00:00.000Z');
+    }
+  });
+
+  it('two heads locking at once: one paper locks; the same paper twice locks once', async () => {
+    const exam = await createExam('2026-11-01', '2026-11-20', 'Race exam');
+    const one = await get(await readyPaper(exam), s.tokens.admin);
+    const two = await get(await readyPaper(exam), s.tokens.admin);
+    const race = await Promise.all([lock(one, s.tokens.admin), lock(two, s.tokens.owner)]);
+    expect(race.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((race.find((r) => r.status === 409)!.body as { code: string }).code).toBe('PART_TAKEN');
+    const winner = race[0]!.status === 200 ? one : two;
+    await http(h)
+      .post(`${paperUrl(winner)}/unlock`)
+      .set(bearer(s.tokens.admin))
+      .send({ reason: 'আবার লক করা হবে' })
+      .expect(200);
+    const fresh = await get(winner, s.tokens.admin);
+    const twice = await Promise.all([lock(fresh, s.tokens.admin), lock(fresh, s.tokens.owner)]);
+    expect(twice.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((twice.find((r) => r.status === 409)!.body as { code: string }).code).toBe(
+      'PAPER_LOCKED',
+    );
+    const locks = (await audits('question_paper', winner.id)).filter(
+      (a) => (a.newValues as { status?: string } | null)?.status === 'LOCKED',
+    );
+    expect(locks).toHaveLength(2);
   });
 });

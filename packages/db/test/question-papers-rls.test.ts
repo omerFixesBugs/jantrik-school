@@ -290,7 +290,7 @@ describe('question papers RLS', () => {
     });
   });
 
-  it('grants: details, status and lock change; the exam subject, subject, creator, question and sets never', async () => {
+  it('grants: details, status, lock and seed change; the exam subject, subject, creator, question and sets never', async () => {
     const paperId = await paper(a);
     const itemId = await item(a, paperId, await question(a));
     const setId = await set(a, paperId);
@@ -311,6 +311,8 @@ describe('question papers RLS', () => {
           lockedById: a.userId,
           updatedById: a.userId,
           version: 2,
+          setSeed: 'a-seed',
+          seedMcqs: 'the-mcqs',
         },
       });
       await tx.questionPaperItem.update({
@@ -360,6 +362,10 @@ describe('question papers RLS', () => {
       ['question_papers_locked', { lockedAt: new Date(), lockedById: a.userId }],
       ['question_papers_locked', { status: 'LOCKED', lockedAt: new Date() }],
       ['question_papers_version', { version: 0 }],
+      ['question_papers_seed', { setSeed: 'a-seed' }],
+      ['question_papers_seed', { seedMcqs: 'the-mcqs' }],
+      ['question_papers_seed', { setSeed: '', seedMcqs: '' }],
+      ['question_papers_seed', { setSeed: 'x'.repeat(201), seedMcqs: 'the-mcqs' }],
     ] as const) {
       await expect(
         add(over as Partial<Prisma.QuestionPaperUncheckedCreateInput>),
@@ -367,6 +373,7 @@ describe('question papers RLS', () => {
       ).rejects.toThrow(CHECK(name));
     }
     await add({ instructions: 'প্রথম লাইন\nদ্বিতীয় লাইন', language: 'en', setCount: 1 });
+    await add({ setSeed: 'a-seed', seedMcqs: 'the-mcqs' });
   });
 
   it('CHECKs: an item and a set', async () => {

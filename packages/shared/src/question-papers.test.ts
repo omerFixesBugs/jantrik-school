@@ -110,6 +110,32 @@ describe('paperCheck (P2-2.15)', () => {
     expect(all.cq).toEqual({ target: 25, count: 2, answerCount: 2, total: 25 });
   });
 
+  it('a CQ carries its parts’ marks: the print shows the parts, so the item may not differ', () => {
+    const check = paperCheck({
+      parts: NCTB,
+      covered: ['CQ'],
+      items: [
+        ...cqs(6).map((c) => ({ ...c, partsMarks: 10 })),
+        { section: 'CQ', marks: 10, partsMarks: 12 },
+        { section: 'CQ', marks: 10, partsMarks: 8 },
+      ],
+      cqAnswerCount: 7,
+    });
+    expect(check.problems).toEqual([{ code: 'CQ_MARKS_NOT_PARTS', by: 2 }]);
+    expect(check.ready).toBe(false);
+    // An MCQ's marks may differ from its one; an item with no parts to read is not flagged.
+    const free = paperCheck({
+      parts: NCTB,
+      covered: ['CQ', 'MCQ'],
+      items: [
+        ...mcqs(15, 2).map((m) => ({ ...m, partsMarks: null })),
+        ...cqs(7).map((c) => ({ ...c, partsMarks: 10 })),
+      ],
+      cqAnswerCount: null,
+    });
+    expect(free.ready).toBe(true);
+  });
+
   it('a paper covers only some parts: 1st paper of a two-paper subject (P2-2.14)', () => {
     const parts: PaperPartRef[] = [
       { key: 'P1_CQ', kind: 'CQ', fullMarks: 70 },
