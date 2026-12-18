@@ -96,6 +96,7 @@ const ON_THEIR_OWN = [
   'components/invitations-banner.tsx',
   'components/exit-notice.tsx',
   'components/billing-notice.tsx',
+  'components/trial-banner.tsx',
   'components/notices/broadcast-alerts.tsx',
   'components/notices/notices-card.tsx',
 ];

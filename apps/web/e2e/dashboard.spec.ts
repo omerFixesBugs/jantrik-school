@@ -48,15 +48,17 @@ test('staff dashboard: Bangla date, student total, getting-started steps', async
   // users.name_bn in the Bangla UI.
   await expect(page.getByRole('heading', { level: 2, name: /আব্দুল করিম/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /মোট শিক্ষার্থী/ })).toContainText('৩০'); // Bangla digits
-  // The seed has a month of past attendance, so only "turn on absent SMS" is left (off by
-  // default); it opens the SMS settings.
+  // The seed has staff, students, a month of past attendance, fees and exams, so the institute
+  // profile (no address yet) and absent SMS (off by default) are left; the next step opens the
+  // profile (phase 2 item 1: the steps are worked out on the server).
   const steps = page.getByTestId('getting-started');
   await expect(steps).toContainText('শুরু করার ধাপ');
-  await expect(steps).toContainText('৬টির মধ্যে ৫টি সম্পন্ন');
+  await expect(steps).toContainText('১০টির মধ্যে ৮টি সম্পন্ন');
+  await expect(steps).toContainText('প্রতিষ্ঠানের প্রোফাইল পূরণ করুন');
   await expect(steps).toContainText('অনুপস্থিতির SMS চালু করুন');
   await expect(steps.getByRole('link', { name: 'খুলুন' })).toHaveAttribute(
     'href',
-    '/attendance/settings#settings-sms',
+    '/setup/profile',
   );
   await page.getByTestId('quick-attendance').click();
   await expect(page).toHaveURL(/\/attendance$/);
