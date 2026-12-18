@@ -16,6 +16,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
 import { errorCode, useCycles } from '@/components/admission/admission-kit';
+import { LeadNotFound } from '@/components/admission/lead-kit';
 import {
   ApplicationFields,
   applicationPayload,
@@ -31,8 +32,10 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { idParam } from '@/lib/admission-leads';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 
@@ -50,9 +53,12 @@ export default function NewApplicationPage() {
   );
 }
 
+/** `?lead=` must be an id, checked before anything is asked: otherwise "not found", no call. */
 function NewApplicationFrom() {
-  const leadId = useSearchParams().get('lead');
-  return leadId ? <FromLead id={leadId} /> : <NewApplication lead={null} />;
+  const raw = useSearchParams().get('lead');
+  if (raw === null) return <NewApplication lead={null} />;
+  const leadId = idParam(raw);
+  return leadId ? <FromLead id={leadId} /> : <LeadNotFound />;
 }
 
 /** The enquiry being converted, read first; an applied one points to its application. */
@@ -62,7 +68,7 @@ function FromLead({ id }: { id: string }) {
   const { client, session } = useAuth();
   const lead = useQuery({
     queryKey: ['admission-lead', session?.tenant?.id, id],
-    queryFn: () => client.api<AdmissionLeadDetail>(`/admission/leads/${id}`),
+    queryFn: () => client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(id)}`),
   });
   if (lead.isPending) return <Skeleton className="h-96 rounded-xl" />;
   if (!lead.data)
@@ -76,7 +82,7 @@ function FromLead({ id }: { id: string }) {
       <div className="bg-card flex flex-col items-start gap-3 rounded-xl border p-6">
         <p>{tc('already')}</p>
         {lead.data.application && (
-          <ButtonLink href={`/admission/applications/${lead.data.application.id}`}>
+          <ButtonLink href={`/admission/applications/${idPart(lead.data.application.id)}`}>
             {tc('openApplication', {
               no: formatIdentifier(lead.data.application.applicationNo),
             })}
@@ -126,10 +132,13 @@ function NewApplication({ lead }: { lead: AdmissionLeadDetail | null }) {
           json,
         });
       }
-      const done = await client.api<AdmissionLeadConverted>(`/admission/leads/${lead.id}/convert`, {
-        method: 'POST',
-        json,
-      });
+      const done = await client.api<AdmissionLeadConverted>(
+        `/admission/leads/${idPart(lead.id)}/convert`,
+        {
+          method: 'POST',
+          json,
+        },
+      );
       return done.application;
     },
     onSuccess: (a) => {
@@ -141,7 +150,7 @@ function NewApplication({ lead }: { lead: AdmissionLeadDetail | null }) {
         void queryClient.invalidateQueries({ queryKey: ['admission-lead-follow-ups'] });
       }
       toast.success(tf('created', { no: formatIdentifier(a.applicationNo) }));
-      router.push(`/admission/applications/${a.id}`);
+      router.push(`/admission/applications/${idPart(a.id)}`);
     },
     onError: (e) => {
       const code = errorCode(e);
@@ -184,7 +193,7 @@ function NewApplication({ lead }: { lead: AdmissionLeadDetail | null }) {
       data-testid="from-lead"
     >
       <Link
-        href={`/admission/leads/${lead.id}`}
+        href={`/admission/leads/${idPart(lead.id)}`}
         className="inline-flex items-center gap-1 underline"
       >
         <ArrowLeftIcon aria-hidden className="size-4" />

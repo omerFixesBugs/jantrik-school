@@ -14,8 +14,10 @@ import { PageGate } from '@/components/page-gate';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { idParam } from '@/lib/admission-leads';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
 
@@ -54,7 +56,8 @@ function NewLead() {
     note: '',
   });
   const [touched, setTouched] = useState(false);
-  const [duplicateId, setDuplicateId] = useState<string | null>(null);
+  // A duplicate's id (OWNER/ADMIN are given it), checked as any id from outside the page is.
+  const [duplicate, setDuplicate] = useState<{ id: string | null } | null>(null);
   const set = (key: keyof typeof v) => (value: string) => setV((old) => ({ ...old, [key]: value }));
 
   const create = useMutation({
@@ -76,12 +79,13 @@ function NewLead() {
     onSuccess: (lead) => {
       void queryClient.invalidateQueries({ queryKey: ['admission-leads'] });
       toast.success(tform('created'));
-      router.push(`/admission/leads/${lead.id}`);
+      router.push(`/admission/leads/${idPart(lead.id)}`);
     },
     onError: (e) => {
       const code = errorCode(e);
       if (code === 'LEAD_DUPLICATE') {
-        setDuplicateId(((e as ApiError).body as { leadId?: string } | null)?.leadId ?? null);
+        const body = (e as ApiError).body as { leadId?: string } | null;
+        setDuplicate({ id: idParam(body?.leadId) });
         return;
       }
       if (code && t.has(`errors.${code}`)) toast.error(t(`errors.${code}`));
@@ -111,7 +115,7 @@ function NewLead() {
       onSubmit={(e) => {
         e.preventDefault();
         setTouched(true);
-        setDuplicateId(null);
+        setDuplicate(null);
         if (Object.keys(problems).length === 0) create.mutate();
       }}
     >
@@ -209,15 +213,19 @@ function NewLead() {
             className="md:col-span-2 xl:col-span-3"
           />
         </FormGrid>
-        {duplicateId !== null && (
+        {duplicate !== null && (
           <div
             className="bg-warning-soft text-warning flex flex-wrap items-center justify-between gap-3 rounded-lg p-3 text-sm"
             role="alert"
             data-testid="lead-duplicate"
           >
             <span>{tform('duplicate')}</span>
-            {duplicateId && (
-              <ButtonLink size="sm" variant="outline" href={`/admission/leads/${duplicateId}`}>
+            {duplicate.id && (
+              <ButtonLink
+                size="sm"
+                variant="outline"
+                href={`/admission/leads/${idPart(duplicate.id)}`}
+              >
                 {tform('openDuplicate')}
               </ButtonLink>
             )}

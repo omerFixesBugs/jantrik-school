@@ -21,8 +21,10 @@ import { Field } from '@/components/form-kit';
 import { Pill, type PillTone } from '@/components/kit/pill';
 import { buttonVariants } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
 import { cn } from '@/lib/utils';
@@ -67,6 +69,16 @@ export function useLeadErrorToast() {
       toast.error(t('form.checkForm'));
     else toast.error(describe(e));
   };
+}
+
+/** An address whose enquiry id is not an id (or not there): said plainly, nothing asked of the API. */
+export function LeadNotFound() {
+  const t = useTranslations('admissions.leads');
+  return (
+    <Alert data-testid="lead-not-found">
+      <AlertDescription>{t('notFound')}</AlertDescription>
+    </Alert>
+  );
 }
 
 /** OWNER or ADMIN: every enquiry, the forms, the CSV and the report. */
@@ -172,7 +184,7 @@ export function LeadCard({
     >
       <div className="flex min-w-0 flex-col gap-1">
         <Link
-          href={`/admission/leads/${lead.id}`}
+          href={`/admission/leads/${idPart(lead.id)}`}
           className="font-medium break-words hover:underline"
         >
           {lead.childName}

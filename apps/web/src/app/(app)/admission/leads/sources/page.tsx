@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { idPart } from '@/lib/documents/ids';
 import { displayName } from '@/lib/names';
 
 /** Where enquiries come from (OWNER/ADMIN, P2-3.2): add, rename, reorder, turn off; never deleted. */
@@ -46,7 +47,7 @@ function Sources() {
   });
   const toggle = useMutation({
     mutationFn: (s: AdmissionLeadSourceView) =>
-      client.api<AdmissionLeadSourceView[]>(`/admission/lead-sources/${s.id}`, {
+      client.api<AdmissionLeadSourceView[]>(`/admission/lead-sources/${idPart(s.id)}`, {
         method: 'PATCH',
         json: { isActive: !s.isActive },
       }),
@@ -152,7 +153,7 @@ function SourceDialog({
   const save = useMutation({
     mutationFn: () =>
       client.api<AdmissionLeadSourceView[]>(
-        source ? `/admission/lead-sources/${source.id}` : '/admission/lead-sources',
+        source ? `/admission/lead-sources/${idPart(source.id)}` : '/admission/lead-sources',
         { method: source ? 'PATCH' : 'POST', json: { nameBn, nameEn: nameEn || null } },
       ),
     onSuccess: onDone,

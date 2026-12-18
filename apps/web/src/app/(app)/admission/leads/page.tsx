@@ -28,6 +28,7 @@ import { PageGate } from '@/components/page-gate';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { idParam } from '@/lib/admission-leads';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { displayName, displayUserName } from '@/lib/names';
 
@@ -45,6 +46,9 @@ export default function LeadsPage() {
   );
 }
 
+const oneOf = (v: string | null, allowed: readonly string[]): string =>
+  v !== null && allowed.includes(v) ? v : '';
+
 function Leads() {
   const t = useTranslations('admissions.leads');
   const tf = useTranslations('admissions.leads.filters');
@@ -54,10 +58,15 @@ function Leads() {
   const admin = useIsAdmissionAdmin();
   const sources = useLeadSources();
   const counselors = useCounselors(admin);
-  const [stage, setStage] = useState(search.get('stage') ?? '');
-  const [sourceId, setSourceId] = useState(search.get('sourceId') ?? '');
-  const [counselorId, setCounselorId] = useState(search.get('counselorId') ?? '');
-  const [followUp, setFollowUp] = useState(search.get('followUp') ?? '');
+  // Filters from the address only as values the API knows (anything else is no filter).
+  const [stage, setStage] = useState(oneOf(search.get('stage'), ADMISSION_LEAD_STAGES));
+  const [sourceId, setSourceId] = useState(idParam(search.get('sourceId')) ?? '');
+  const [counselorId, setCounselorId] = useState(
+    search.get('counselorId') === 'none' ? 'none' : (idParam(search.get('counselorId')) ?? ''),
+  );
+  const [followUp, setFollowUp] = useState(
+    oneOf(search.get('followUp'), ADMISSION_LEAD_FOLLOW_UPS),
+  );
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [csvError, setCsvError] = useState(false);

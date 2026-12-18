@@ -35,6 +35,7 @@ import { useAdmissionOptions, useCycles } from '@/components/admission/admission
 import {
   CallLink,
   FollowUpBadge,
+  LeadNotFound,
   NoteField,
   STAGE_TONE,
   useCounselors,
@@ -51,6 +52,8 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { idParam } from '@/lib/admission-leads';
+import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
 
@@ -75,18 +78,23 @@ const KIND_ICON: Record<AdmissionLeadActivityKind, LucideIcon> = {
   CONVERTED: FileTextIcon,
 };
 
+/** The id in the address, checked first: anything but a UUID is "not found", with no API call. */
 function Lead() {
+  const id = idParam(useParams<{ id: string }>().id);
+  return id ? <LeadView id={id} /> : <LeadNotFound />;
+}
+
+function LeadView({ id }: { id: string }) {
   const t = useTranslations('admissions.leads');
   const td = useTranslations('admissions.leads.detail');
   const locale = useLocale() as Locale;
-  const { id } = useParams<{ id: string }>();
   const describe = useErrorMessage();
   const queryClient = useQueryClient();
   const { client, session } = useAuth();
   const key = ['admission-lead', session?.tenant?.id, id];
   const lead = useQuery({
     queryKey: key,
-    queryFn: () => client.api<AdmissionLeadDetail>(`/admission/leads/${id}`),
+    queryFn: () => client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(id)}`),
   });
   const [progressOpen, setProgressOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -148,7 +156,7 @@ function Lead() {
                 {td('edit')}
               </Button>
               <ButtonLink
-                href={`/admission/applications/new?lead=${l.id}`}
+                href={`/admission/applications/new?lead=${idPart(l.id)}`}
                 data-testid="lead-convert"
               >
                 <ArrowRightIcon aria-hidden />
@@ -169,7 +177,7 @@ function Lead() {
           {l.canManage && (
             <ButtonLink
               variant="outline"
-              href={`/admission/applications/${l.application.id}`}
+              href={`/admission/applications/${idPart(l.application.id)}`}
               data-testid="lead-application"
             >
               <FileTextIcon aria-hidden />
@@ -306,7 +314,7 @@ function ContactForm({
   const after = stage || auto;
   const save = useMutation({
     mutationFn: () =>
-      client.api<AdmissionLeadDetail>(`/admission/leads/${lead.id}/contacts`, {
+      client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(lead.id)}/contacts`, {
         method: 'POST',
         json: {
           kind,
@@ -435,7 +443,7 @@ function ProgressDialog({
   const reasonMissing = stage === 'LOST' && !lostReason.trim();
   const save = useMutation({
     mutationFn: () =>
-      client.api<AdmissionLeadDetail>(`/admission/leads/${lead.id}/progress`, {
+      client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(lead.id)}/progress`, {
         method: 'POST',
         json: {
           stage,
@@ -548,7 +556,7 @@ function EditDialog({
   const shown = touched ? problems : {};
   const save = useMutation({
     mutationFn: () =>
-      client.api<AdmissionLeadDetail>(`/admission/leads/${lead.id}`, {
+      client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(lead.id)}`, {
         method: 'PATCH',
         json: {
           phone: v.phone,

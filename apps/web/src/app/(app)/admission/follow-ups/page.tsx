@@ -43,6 +43,9 @@ function FollowUps() {
   const [counselorId, setCounselorId] = useState('');
   const params = new URLSearchParams();
   if (admin && counselorId) params.set('counselorId', counselorId);
+  // The enquiries with no date, for the same counselor.
+  const noDate = new URLSearchParams(params);
+  noDate.set('followUp', 'none');
   const data = useQuery({
     queryKey: ['admission-lead-follow-ups', session?.tenant?.id, params.toString()],
     queryFn: () => client.api<AdmissionLeadFollowUps>(`/admission/leads/follow-ups?${params}`),
@@ -128,7 +131,7 @@ function FollowUps() {
           {data.data.withoutDate > 0 && (
             <p className="text-muted-foreground text-sm">
               <Link
-                href={`/admission/leads?followUp=none${counselorId ? `&counselorId=${counselorId}` : ''}`}
+                href={`/admission/leads?${noDate}`}
                 className="hover:text-foreground underline underline-offset-4"
               >
                 {tf('withoutDate', { count: formatCount(data.data.withoutDate, locale) })}

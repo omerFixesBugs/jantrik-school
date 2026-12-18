@@ -17,6 +17,7 @@
     "call": "Call {name}: {phone}",
     "unnamed": "(no name)",
     "unassignedShort": "No counselor",
+    "notFound": "This enquiry was not found. It may be in another institute, or the link is wrong.",
     "unassigned": "Not given to anyone",
     "stage": {
       "NEW": "New",

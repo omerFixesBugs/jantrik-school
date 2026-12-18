@@ -59,9 +59,10 @@ function Report({ today }: { today: string }) {
         : to > addDays(from, ADMISSION_LEAD_LIMITS.reportDays - 1)
           ? tr('tooLong', { days: formatCount(ADMISSION_LEAD_LIMITS.reportDays, locale) })
           : null;
+  const range = new URLSearchParams({ from, to });
   const report = useQuery({
     queryKey: ['admission-lead-report', session?.tenant?.id, from, to],
-    queryFn: () => client.api<AdmissionLeadReport>(`/admission/leads/report?from=${from}&to=${to}`),
+    queryFn: () => client.api<AdmissionLeadReport>(`/admission/leads/report?${range}`),
     enabled: problem === null,
     placeholderData: (prev) => prev,
   });
