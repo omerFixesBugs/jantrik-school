@@ -136,6 +136,12 @@ export interface QuestionChapters {
   chapters: QuestionChapterView[];
   /** The subject's questions in no chapter (not archived). */
   unchaptered: number;
+  /**
+   * The list as it is (its ids, names and order, fingerprinted): a PUT sends back the one it
+   * started from, and a list changed meanwhile is refused (409 STALE), so no save drops another
+   * teacher's chapter or brings back an old name (review of #161).
+   */
+  version: string;
 }
 
 export interface QuestionBankSubject {

@@ -158,10 +158,12 @@ export const questionChaptersQuerySchema = z.object({ subjectId: id });
 /**
  * PUT /question-bank/chapters: a subject's chapters as one ordered list. A listed id keeps its
  * chapter (renamed, moved); a new one has no id; a chapter left out is removed, refused while it
- * has questions (409 CHAPTER_IN_USE).
+ * has questions (409 CHAPTER_IN_USE). `version`: the list's, as the GET gave it (409 STALE when
+ * the list changed since).
  */
 export const saveQuestionChaptersSchema = z.strictObject({
   subjectId: id,
+  version: z.string().min(1).max(100),
   chapters: z
     .array(
       z.strictObject({

@@ -87,7 +87,9 @@ interface Row {
 
 /**
  * The chapters as one list: rename, move, add, remove. A chapter still holding questions (archived
- * ones too) is not removed: the API names it (409 CHAPTER_IN_USE) and nothing is saved.
+ * ones too) is not removed: the API names it (409 CHAPTER_IN_USE) and nothing is saved. The save
+ * sends the list's version it started from: when another teacher changed the chapters meanwhile
+ * (409 STALE) the dialog shows their list and says so, and nothing is saved.
  */
 export function ChaptersDialog({
   data,
@@ -100,21 +102,37 @@ export function ChaptersDialog({
   const locale = useLocale() as 'bn' | 'en';
   const { client } = useAuth();
   const next = useRef(data.chapters.length);
+  const rowsOf = (list: QuestionChaptersData) =>
+    list.chapters.map((c) => {
+      next.current += 1;
+      return { key: next.current, id: c.id, name: c.name, count: c.questionCount };
+    });
   const [rows, setRows] = useState<Row[]>(() =>
     data.chapters.map((c, i) => ({ key: i, id: c.id, name: c.name, count: c.questionCount })),
   );
+  // The list's version this edit started from (the current one after a 409 STALE).
+  const [version, setVersion] = useState(data.version);
   const [checked, setChecked] = useState(false);
   const save = useExamMutation(
     (chapters: { id: string | null; name: string }[]) =>
       client.api<QuestionChaptersData>('/question-bank/chapters', {
         method: 'PUT',
-        json: { subjectId: data.subjectId, chapters },
+        json: { subjectId: data.subjectId, version, chapters },
       }),
     {
       success: t('saved'),
       onSuccess: onClose,
       refreshOnError: true,
+      onError: (e) => {
+        const current = e instanceof ApiError && e.code === 'STALE' ? e.body : null;
+        const list = (current as { chapters?: QuestionChaptersData } | null)?.chapters;
+        if (!list) return;
+        setRows(rowsOf(list));
+        setVersion(list.version);
+        setChecked(false);
+      },
       errors: {
+        STALE: t('stale'),
         CHAPTER_IN_USE: (e: ApiError) => {
           const body = e.body as { name?: string; questions?: number } | null;
           const n = body?.questions ?? 0;

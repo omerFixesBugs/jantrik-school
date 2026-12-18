@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, type Role } from '@jantrik/db';
 import {
@@ -147,7 +148,9 @@ export class QuestionBankService {
   /**
    * PUT /question-bank/chapters: the subject's chapters as one ordered list (P2-2.7). A listed id
    * keeps its chapter (renamed, moved); a new one has no id; one left out is removed, refused
-   * while it has questions, archived ones too (409 CHAPTER_IN_USE). Under the subject's lock.
+   * while it has questions, archived ones too (409 CHAPTER_IN_USE). Under the subject's lock,
+   * and only from the list as it is: a save from a list changed meanwhile (another teacher added
+   * or renamed a chapter) is refused, 409 STALE with the current list (review of #161).
    */
   async saveChapters(input: SaveQuestionChapters): Promise<QuestionChapters> {
     const tx = this.db.tx;
@@ -156,8 +159,14 @@ export class QuestionBankService {
     await this.lockSubject(input.subjectId);
     const existing = await tx.questionChapter.findMany({
       where: { subjectId: input.subjectId },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
       select: { id: true, name: true, sortOrder: true },
     });
+    if (chaptersVersion(existing) !== input.version) {
+      throw apiError(409, 'STALE', 'The chapters were changed meanwhile', {
+        chapters: await this.chapterList(input.subjectId),
+      });
+    }
     const byId = new Map(existing.map((c) => [c.id, c]));
     const unknown = input.chapters.find((c) => c.id !== null && !byId.has(c.id));
     if (unknown) {
@@ -544,6 +553,7 @@ export class QuestionBankService {
       subjectId,
       chapters: chapters.map((c) => ({ ...c, questionCount: counts.get(c.id) ?? 0 })),
       unchaptered,
+      version: chaptersVersion(chapters),
     };
   }
 
@@ -605,6 +615,15 @@ export class QuestionBankService {
       };
     });
   }
+}
+
+/**
+ * A subject's chapter list fingerprinted (ids, names and order, in the list's order): what a PUT
+ * must start from. Question counts are not in it (a new question changes no chapter).
+ */
+function chaptersVersion(chapters: { id: string; name: string; sortOrder: number }[]): string {
+  const list = chapters.map((c) => [c.id, c.name, c.sortOrder]);
+  return createHash('sha256').update(JSON.stringify(list)).digest('base64url');
 }
 
 /** The columns a create or an edit writes, by kind (the other kind's are null). */

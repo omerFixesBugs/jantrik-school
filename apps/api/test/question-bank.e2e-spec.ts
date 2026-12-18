@@ -64,14 +64,13 @@ describe('the question bank (phase 2 item 2a)', () => {
   const chapters = (body: Record<string, unknown>, token = s.tokens.teacher) =>
     http(h).put('/question-bank/chapters').set(bearer(token)).send(body);
   /** A subject's chapters with the list's version, which a PUT sends back (review of #161). */
-  type Versioned = QuestionChapters & { version: string };
   const chapterList = async (subjectId: string, token = s.tokens.teacher) =>
     (
       await http(h)
         .get(`/question-bank/chapters?subjectId=${subjectId}`)
         .set(bearer(token))
         .expect(200)
-    ).body as Versioned;
+    ).body as QuestionChapters;
   const audits = (entity: string, entityId?: string) =>
     withTenant(h.prisma, s.tenantId, (tx) =>
       tx.auditLog.findMany({
@@ -157,6 +156,7 @@ describe('the question bank (phase 2 item 2a)', () => {
     const first = (
       await chapters({
         subjectId: math,
+        version: (await chapterList(math)).version,
         chapters: [{ name: 'বাস্তব সংখ্যা' }, { name: 'সেট' }, { name: 'বীজগণিত' }],
       }).expect(200)
     ).body as QuestionChapters;
@@ -170,6 +170,7 @@ describe('the question bank (phase 2 item 2a)', () => {
     const swapped = (
       await chapters({
         subjectId: math,
+        version: first.version,
         chapters: [
           { id: algebra!.id, name: 'বীজগাণিতিক রাশি' },
           { id: real!.id, name: 'সেট' },
@@ -195,25 +196,36 @@ describe('the question bank (phase 2 item 2a)', () => {
       'NOT_ASSIGNED',
     );
     await refused(
-      chapters({ subjectId: math, chapters: [] }, s.tokens.otherTeacher).expect(403),
+      chapters(
+        { subjectId: math, version: swapped.version, chapters: [] },
+        s.tokens.otherTeacher,
+      ).expect(403),
       'NOT_ASSIGNED',
     );
     // Bangla's chapter is not one of Maths'.
     const ban = (
       await chapters(
-        { subjectId: bangla, chapters: [{ name: 'গদ্য' }] },
+        {
+          subjectId: bangla,
+          version: (await chapterList(bangla, s.tokens.otherTeacher)).version,
+          chapters: [{ name: 'গদ্য' }],
+        },
         s.tokens.otherTeacher,
       ).expect(200)
     ).body as QuestionChapters;
     await refused(
       chapters({
         subjectId: math,
+        version: swapped.version,
         chapters: [...swapped.chapters, ban.chapters[0]!].map((c) => ({ id: c.id, name: c.name })),
       }).expect(422),
       'UNKNOWN_CHAPTER',
     );
-    await chapters({ subjectId: math, chapters: [{ name: 'এক' }, { name: 'এক' }] }).expect(400);
-    await chapters({ subjectId: math, chapters: [{ name: 'a\nb' }] }).expect(400);
+    const version = swapped.version;
+    await chapters({ subjectId: math, version, chapters: [{ name: 'এক' }, { name: 'এক' }] }).expect(
+      400,
+    );
+    await chapters({ subjectId: math, version, chapters: [{ name: 'a\nb' }] }).expect(400);
     const created = await audits('question_chapter');
     expect(created.filter((a) => a.action === 'CREATE')).toHaveLength(4);
     expect(created.filter((a) => a.action === 'UPDATE').length).toBeGreaterThanOrEqual(3);
@@ -231,7 +243,7 @@ describe('the question bank (phase 2 item 2a)', () => {
         },
         s.tokens.admin,
       ).expect(200)
-    ).body as Versioned;
+    ).body as QuestionChapters;
     // Renaming from the old list would drop the new chapter: refused, with the list as it is.
     const res = await chapters(
       {
@@ -242,10 +254,9 @@ describe('the question bank (phase 2 item 2a)', () => {
       s.tokens.otherTeacher,
     ).expect(409);
     expect(res.body).toMatchObject({ code: 'STALE', chapters: { version: added.version } });
-    expect((res.body as { chapters: Versioned }).chapters.chapters.map((c) => c.name)).toEqual([
-      'গদ্য',
-      'পদ্য',
-    ]);
+    expect(
+      (res.body as { chapters: QuestionChapters }).chapters.chapters.map((c) => c.name),
+    ).toEqual(['গদ্য', 'পদ্য']);
     // From the current list it saves; without a version it is not read at all.
     await chapters(
       {
@@ -553,6 +564,7 @@ describe('the question bank (phase 2 item 2a)', () => {
     const used = current.chapters.find((c) => c.questionCount > 0)!;
     const res = await chapters({
       subjectId: math,
+      version: current.version,
       chapters: current.chapters
         .filter((c) => c.id !== used.id)
         .map((c) => ({ id: c.id, name: c.name })),

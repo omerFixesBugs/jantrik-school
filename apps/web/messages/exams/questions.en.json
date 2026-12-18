@@ -32,7 +32,8 @@
       "nameTooLong": "At most 100 characters",
       "duplicate": "Two chapters have this name",
       "inUse": "“{name}” still has {n, plural, one {{count} question} other {{count} questions}} (archived ones count too). Move them to another chapter first.",
-      "unknown": "The chapters were changed meanwhile. The current list is shown; try again."
+      "unknown": "The chapters were changed meanwhile. The current list is shown; try again.",
+      "stale": "Someone changed the chapters while you were editing. Their list is shown now; make your change again."
     },
     "filters": {
       "label": "Find questions",
