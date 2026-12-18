@@ -1,11 +1,23 @@
 import { expect, test } from '@playwright/test';
-import { DEMO, passwordLogin } from './helpers';
+import { api, apiLogin, DEMO, passwordLogin } from './helpers';
 
 // Phase 2 item 1, self-serve UX (docs/plans/phase2.md → P2-1): the owner's setup checklist ("x of
 // n", the next step, hidden and shown again), a module the institute does not have (its page says
 // what it does; the owner asks Jantrik for a trial, which switches nothing on) and the plan page.
 // The Alo coaching centre's owner: ATTENDANCE, FEES and EXAMS, so Hifz is not in its plan. One
 // sign-in for the whole file.
+
+// Set once the test has shown the checklist again. Otherwise afterAll shows it through the API
+// (a second sign-in only then), so a failure in between never leaves Alo's checklist hidden for
+// the specs that run later.
+let shownAgain = false;
+test.afterAll(async () => {
+  if (shownAgain) return;
+  await api(await apiLogin(DEMO.aloOwner), '/setup/checklist', {
+    method: 'PUT',
+    json: { hidden: false },
+  });
+});
 
 test('the owner: checklist, a locked module, a trial request and the plan page', async ({
   page,
@@ -59,6 +71,7 @@ test('the owner: checklist, a locked module, a trial request and the plan page',
   await expect(page.getByText('সংরক্ষণ করা হয়েছে').first()).toBeVisible();
   await expect(shown).toBeEnabled();
   await expect(shown).toBeChecked();
+  shownAgain = true;
 
   await page.goto('/dashboard');
   await expect(page.getByTestId('getting-started')).toBeVisible();
