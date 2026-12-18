@@ -149,9 +149,9 @@ describe('createQuestionSchema: text, language and tags (P2-2.3, P2-2.6, P2-2.9)
     const { subjectId: _subject, ...rest } = mcq();
     expect(updateQuestionSchema.safeParse({ ...rest, version: 3 }).success).toBe(true);
     expect(updateQuestionSchema.safeParse(rest).success).toBe(false);
-    expect(updateQuestionSchema.safeParse({ ...rest, version: 1, subjectId: SUBJECT }).success).toBe(
-      false,
-    );
+    expect(
+      updateQuestionSchema.safeParse({ ...rest, version: 1, subjectId: SUBJECT }).success,
+    ).toBe(false);
     const { subjectId: _s, ...cqRest } = cq();
     expect(
       updateQuestionSchema.safeParse({ ...cqRest, version: 1, parts: cqRest.parts.slice(1) })
