@@ -98,6 +98,7 @@
       "CYCLE_NOT_OPEN": "That admission cycle is not open.",
       "CLASS_CLOSED": "That class takes no applications now.",
       "LEAD_CLASS_MISMATCH": "Choose the class the family asked about.",
+      "CYCLE_CLASS_MISMATCH": "That admission cycle does not admit this class. Choose another cycle, or none.",
       "LEAD_CYCLE_MISMATCH": "Choose a class in the enquiry's own admission cycle.",
       "DUPLICATE": "A source with this name is already there.",
       "SOURCES_FULL": "The list is full. Rename or turn off a source instead.",

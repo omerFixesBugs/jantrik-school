@@ -832,6 +832,10 @@ export class AdmissionLeadsService {
     }
   }
 
+  /**
+   * The class level is this institute's; a cycle, when named, is too and admits that class (a
+   * cycle class for it, any group): else 422 CYCLE_CLASS_MISMATCH (review of #163, S3).
+   */
   private async checkClassAndCycle(classLevelId: string, cycleId: string | null): Promise<void> {
     const tx = this.db.tx;
     const level = await tx.classLevel.findUnique({
@@ -845,6 +849,20 @@ export class AdmissionLeadsService {
         select: { id: true },
       });
       if (!cycle) throw new NotFoundException('Admission cycle not found');
+      const admits = await tx.admissionCycleClass.findFirst({
+        where: { cycleId, classLevelId },
+        select: { id: true },
+      });
+      if (!admits) {
+        throw apiError(
+          422,
+          'CYCLE_CLASS_MISMATCH',
+          'This admission cycle does not admit that class',
+          {
+            field: 'cycleId',
+          },
+        );
+      }
     }
   }
 
