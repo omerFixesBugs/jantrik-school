@@ -2367,6 +2367,42 @@ INSERT, DELETE`: a lock makes them, an unlock removes them.
   `question_paper_print`, NOT_YET_LISTED in the retention list. Tests:
   `question-papers-rls.test.ts`, `schema-safety.test.ts` lists the three tables.
 
+### The admission CRM (phase 2 item 3, docs/admission.md → Leads)
+
+One migration, `20261218190100_admission_leads`: the enums `admission_lead_stage` (NEW,
+CONTACTED, VISITED, APPLIED, LOST) and `admission_lead_activity_kind` (CALL, VISIT, MESSAGE,
+OTHER, CHANGE, CONVERTED) and three tenant tables. No policy, grant, column or function of an
+existing table changes: the link to an application lives on the lead. Forced RLS with the wrapped
+`tenant_isolation` policy and `UNIQUE (tenant_id, id)` on all three; every key `ON DELETE
+RESTRICT ON UPDATE RESTRICT`.
+
+- **`admission_lead_sources`**: `name_bn`, `name_en`, `sort_order`, `is_active`; `UNIQUE
+(tenant_id, name_bn)`. CHECKs on the names (1–60 characters, plain text) and `sort_order ≥ 0`.
+  Grants `SELECT, INSERT` and `UPDATE (name_bn, name_en, sort_order, is_active, updated_at)`: never
+  deleted.
+- **`admission_leads`**: `child_name`, `name_key` (the duplicate key), `guardian_name`, `phone`
+  (`+8801…`), `(tenant_id, class_level_id)` → `class_levels`, `(tenant_id, cycle_id)` →
+  `admission_cycles`, `(tenant_id, source_id)` → `admission_lead_sources`, `stage`, `lost_reason`,
+  `next_follow_up_on` (date), `(tenant_id, counselor_user_id)` → `staff_profiles (tenant_id,
+user_id)`, `note`, `(tenant_id, application_id)` → `admission_applications` (unique: one lead
+  per application), `applied_at`, `last_contact_at`, `created_by_id` → users. Partial unique index
+  `admission_leads_live_key (tenant_id, phone, name_key) WHERE stage NOT IN (APPLIED, LOST)`;
+  indexes for the follow-ups (stage or counselor, then date), phone search and the report.
+  CHECKs on the texts (child and guardian 1–120, note 1–2000 with line breaks, reason 1–500),
+  `admission_leads_phone_bd_format`, `admission_leads_applied` (APPLIED exactly with an
+  application and its time), `admission_leads_lost` (a reason exactly when LOST),
+  `admission_leads_follow_up` (none once APPLIED or LOST). Grants `SELECT, INSERT` and UPDATE of
+  the changing columns: never `id`, `tenant_id`, `created_by_id` or `created_at`; no DELETE.
+- **`admission_lead_activities`**: `(tenant_id, lead_id)` → `admission_leads`, `kind`, `at`,
+  `by_user_id` → users, `note`, `stage_before`, `stage_after`, `next_follow_up_on`, `created_at`.
+  Append-only: grants `SELECT, INSERT`. CHECKs `admission_lead_activities_note` (1–1000),
+  `_contact_note` (a contact has a note), `_converted` (CONVERTED exactly when it ends APPLIED,
+  never from APPLIED), `_follow_up`.
+- Exit: INSTITUTE (`src/exit/tables.ts`; `name_key` reviewed). Audit entities `admission_lead`
+  and `admission_lead_source`, NOT_YET_LISTED in the retention list. Tests:
+  `admission-leads-rls.test.ts` (isolation, composite keys, grants, CHECKs, the live index),
+  `schema-safety.test.ts` lists the three tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
