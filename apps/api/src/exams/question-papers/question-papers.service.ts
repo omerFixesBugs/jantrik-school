@@ -91,6 +91,8 @@ const PAPER = {
   cqAnswerCount: true,
   coveredParts: true,
   setCount: true,
+  setSeed: true,
+  seedMcqs: true,
   status: true,
   lockedAt: true,
   lockedById: true,
@@ -514,7 +516,10 @@ export class QuestionPapersService {
   /**
    * POST …/papers/:paperId/lock (OWNER/ADMIN, P2-2.17): a draft that fits its parts, from the
    * version and questions the head reviewed (409 STALE), no other locked paper covering one of
-   * its parts (409 PART_TAKEN). Copies each question into its item and makes the sets.
+   * its parts (409 PART_TAKEN). Copies each question into its item and makes the sets: from the
+   * paper's last seed when its MCQs are the ones that seed was drawn for (P2-2.18: a re-lock after
+   * an unlock that changed no MCQ keeps every set, so printed copies keep their key), else from a
+   * new one. The seed is kept on the paper and audited.
    */
   async lock(
     examId: string,
@@ -524,9 +529,16 @@ export class QuestionPapersService {
   ): Promise<QuestionPaperView> {
     const tx = this.db.tx;
     await this.lockExamSubject(examSubjectId);
+    // The exam's setup changes parts holding its row FOR UPDATE: none changes under this lock, and
+    // once it is in, the setup sees the paper locked (409 PAPER_LOCKED).
+    await tx.$queryRaw`SELECT id FROM exams WHERE id = ${examId}::uuid FOR SHARE`;
     const loaded = await this.load(examId, examSubjectId, paperId, { forUpdate: true });
     assertAdmin(loaded.caller);
     assertEditable(loaded, input.version);
+    // The questions stay as reviewed until their copies are in (no picture is replaced meanwhile).
+    await tx.$queryRaw`
+      SELECT q.id FROM questions q JOIN question_paper_items i ON i.question_id = q.id
+      WHERE i.paper_id = ${paperId}::uuid FOR SHARE OF q`;
     const items = await this.items(paperId);
     if (questionsVersion(items) !== input.questionsVersion) {
       throw apiError(409, 'STALE', 'A question of the paper was changed meanwhile');
@@ -556,10 +568,14 @@ export class QuestionPapersService {
         data: { content: lockedContent(item.question) as unknown as Prisma.InputJsonObject },
       });
     }
-    const mcqs = items
-      .filter((i) => i.section === 'MCQ')
-      .map((i) => ({ id: i.id, answer: i.question.answer ?? 0 }));
-    const sets = paperSets(mcqs, loaded.paper.setCount, randomUUID());
+    const mcqItems = items.filter((i) => i.section === 'MCQ');
+    const mcqs = mcqItems.map((i) => ({ id: i.id, answer: i.question.answer ?? 0 }));
+    // The shuffle reads only the seed and the MCQs' places: the same questions in the same order
+    // under the same seed make the same sets (and keys) again.
+    const seedMcqs = mcqList(mcqItems.map((i) => i.questionId));
+    const seedReused = loaded.paper.setSeed !== null && loaded.paper.seedMcqs === seedMcqs;
+    const seed = seedReused ? loaded.paper.setSeed! : randomUUID();
+    const sets = paperSets(mcqs, loaded.paper.setCount, seed);
     await tx.questionPaperSet.createMany({
       data: sets.map((s) => ({
         tenantId: this.context.requireTenantId(),
@@ -577,6 +593,8 @@ export class QuestionPapersService {
         status: 'LOCKED',
         lockedAt: this.clock.now(),
         lockedById: loaded.caller.userId,
+        setSeed: seed,
+        seedMcqs,
         updatedById: loaded.caller.userId,
         version: { increment: 1 },
       },
@@ -585,13 +603,15 @@ export class QuestionPapersService {
       entity: 'question_paper',
       entityId: paperId,
       action: 'UPDATE',
-      oldValues: { status: 'DRAFT', version: loaded.paper.version },
+      oldValues: { status: 'DRAFT', version: loaded.paper.version, seed: loaded.paper.setSeed },
       newValues: {
         status: 'LOCKED',
         version: loaded.paper.version + 1,
         sets: sets.map((s) => s.setCode),
         mcq: check.mcq.count,
         cq: check.cq.count,
+        seed,
+        seedReused,
       },
     });
     return this.get(examId, examSubjectId, paperId);
@@ -600,7 +620,7 @@ export class QuestionPapersService {
   /**
    * POST …/papers/:paperId/unlock (OWNER/ADMIN, P2-2.18): only before the exam's first day in the
    * institute's calendar (409 EXAM_STARTED), with a reason (audited). The sets and the copies go;
-   * the paper is a draft again.
+   * the paper is a draft again. Its seed stays, for a re-lock of the same MCQs.
    */
   async unlock(
     examId: string,
@@ -654,7 +674,9 @@ export class QuestionPapersService {
 
   /**
    * GET …/papers/:paperId/print?set= (P2-2.20): a locked paper as the set prints, from the copies
-   * the lock made; each opening audited (who, which set, when).
+   * the lock made; each opening audited (who, which set, when). The paper is read FOR SHARE (an
+   * unlock waits for it); one that no longer fits its exam subject's parts does not print (409
+   * PARTS_CHANGED: unlock, fix and lock again).
    */
   async print(
     examId: string,
@@ -663,10 +685,17 @@ export class QuestionPapersService {
     setCode: PaperSetCode,
   ): Promise<QuestionPaperPrint> {
     const tx = this.db.tx;
-    const loaded = await this.load(examId, examSubjectId, paperId);
+    const loaded = await this.load(examId, examSubjectId, paperId, { forShare: true });
     const { paper, es } = loaded;
     if (paper.status !== 'LOCKED' || !paper.lockedAt) {
       throw apiError(409, 'NOT_LOCKED', 'Only a locked paper prints');
+    }
+    const items = await this.items(paperId);
+    const check = this.check(loaded, items);
+    if (!check.ready) {
+      throw apiError(409, 'PARTS_CHANGED', 'The paper no longer fits its subject’s parts', {
+        check,
+      });
     }
     const sets = await tx.questionPaperSet.findMany({
       where: { paperId },
@@ -674,10 +703,8 @@ export class QuestionPapersService {
     });
     const set = sets.find((s) => s.setCode === setCode);
     if (!set) throw apiError(404, 'NO_SUCH_SET', 'The paper has no such set', { setCode });
-    const items = await this.items(paperId);
     const byId = new Map(items.map((i) => [i.id, i]));
     const pictures = await this.pictures(items.map((i) => i.question));
-    const check = this.check(loaded, items);
     const order = set.itemOrder as string[];
     const optionOrders = set.optionOrders as number[][];
     const answers = set.answers as number[];
@@ -816,18 +843,21 @@ export class QuestionPapersService {
     return es;
   }
 
-  /** The paper of this exam subject (404), the row locked for a write. */
+  /** The paper of this exam subject (404), the row locked for a write (or a print). */
   private async load(
     examId: string,
     examSubjectId: string,
     paperId: string,
-    opts: { forUpdate?: boolean } = {},
+    opts: { forUpdate?: boolean; forShare?: boolean } = {},
   ): Promise<Loaded> {
     const caller = await this.caller();
     const es = await this.examSubject(examId, examSubjectId, caller);
     if (opts.forUpdate) {
       await this.db.tx.$queryRaw`
         SELECT id FROM question_papers WHERE id = ${paperId}::uuid FOR UPDATE`;
+    } else if (opts.forShare) {
+      await this.db.tx.$queryRaw`
+        SELECT id FROM question_papers WHERE id = ${paperId}::uuid FOR SHARE`;
     }
     const paper = await this.db.tx.questionPaper.findFirst({
       where: { id: paperId, examSubjectId },
@@ -851,11 +881,22 @@ export class QuestionPapersService {
     });
   }
 
-  private check(loaded: Loaded, items: { section: string; marks: number }[]): PaperCheck {
+  /** The marks check; a CQ's parts are the lock's copy's, else the bank's. */
+  private check(loaded: Loaded, items: ItemRow[]): PaperCheck {
     return paperCheck({
       parts: loaded.es.components,
       covered: loaded.paper.coveredParts,
-      items: items.map((i) => ({ section: i.section as QuestionKind, marks: i.marks })),
+      items: items.map((i) => {
+        const section = i.section as QuestionKind;
+        const parts = i.content
+          ? (i.content as unknown as LockedContent).parts
+          : (i.question.parts as CqPart[] | null);
+        return {
+          section,
+          marks: i.marks,
+          partsMarks: section === 'CQ' ? questionMarks({ kind: 'CQ', parts }) : null,
+        };
+      }),
       cqAnswerCount: loaded.paper.cqAnswerCount,
     });
   }
@@ -922,6 +963,8 @@ export class QuestionPapersService {
           i.question,
           (i.content as LockedContent | null) ?? null,
           pictures.get(i.question.id) ?? null,
+          // Once locked, the key is read only through the audited print (P2-2.20).
+          { answer: draft },
         ),
       })),
       check,
@@ -931,7 +974,7 @@ export class QuestionPapersService {
         edit: draft && open,
         lock: draft && open && caller.isAdmin && check.ready,
         unlock: !draft && open && caller.isAdmin && today < dateFromDb(es.exam.startsOn),
-        print: !draft,
+        print: !draft && check.ready,
         delete: draft && open,
       },
     };
@@ -978,11 +1021,12 @@ function summary(
   };
 }
 
-/** A question as a paper shows it: the copy a lock made, else the bank's. */
+/** A question as a paper shows it: the copy a lock made, else the bank's; the answer if asked. */
 function paperQuestion(
   q: QuestionRow,
   locked: LockedContent | null,
   picture: PaperQuestion['picture'],
+  show: { answer: boolean } = { answer: true },
 ): PaperQuestion {
   const c: LockedContent = locked ?? lockedContent(q);
   return {
@@ -993,7 +1037,7 @@ function paperQuestion(
     stem: c.stem,
     statements: c.statements,
     options: c.options,
-    answer: c.answer,
+    answer: show.answer ? c.answer : null,
     cqTemplate: c.cqTemplate,
     parts: c.parts,
     marks: questionMarks({ kind: c.kind, parts: c.parts }),
@@ -1018,6 +1062,11 @@ function lockedContent(q: QuestionRow): LockedContent {
     difficulty: q.difficulty as QuestionDifficulty,
     version: q.version,
   };
+}
+
+/** What a seed was drawn for: the MCQs' question ids in paper order, digested. */
+function mcqList(questionIds: string[]): string {
+  return createHash('sha256').update(JSON.stringify(questionIds)).digest('base64url');
 }
 
 /** The paper's questions as the caller saw them (ids and versions in order), fingerprinted. */

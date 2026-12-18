@@ -329,11 +329,14 @@ describe('question papers (phase 2 item 2b)', () => {
     expect(short.items.at(-1)!.question.id).toBe(cqs[5]!.id);
     // An old copy is refused.
     await code(saveItems(p, fullItems(), s.tokens.teacher, p.version).expect(409), 'STALE');
-    // Uneven CQ marks with "any 7".
+    // Uneven CQ marks with "any 7" (and a CQ's marks not its parts' sum).
     const uneven = fullItems(30, 8);
     uneven[0] = { ...uneven[0]!, marks: 5 };
     const unevenView = (await saveItems(short, uneven).expect(200)).body as QuestionPaperView;
-    expect(unevenView.check.problems.map((x) => x.code)).toEqual(['CQ_UNEVEN']);
+    expect(unevenView.check.problems).toEqual([
+      { code: 'CQ_UNEVEN' },
+      { code: 'CQ_MARKS_NOT_PARTS', by: 1 },
+    ]);
     const ready = (await saveItems(unevenView, fullItems()).expect(200)).body as QuestionPaperView;
     expect(ready.check).toMatchObject({
       mcq: { target: 30, count: 30, total: 30 },

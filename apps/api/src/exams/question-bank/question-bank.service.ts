@@ -425,6 +425,7 @@ export class QuestionBankService {
     return this.transaction.run(async () => {
       const scope = await this.scope();
       await this.load(id, scope);
+      await this.lockQuestion(id);
       await this.assertPictureFree(id);
       await this.files.lock();
       const tx = this.db.tx;
@@ -453,6 +454,7 @@ export class QuestionBankService {
     const tx = this.db.tx;
     const scope = await this.scope();
     await this.load(id, scope);
+    await this.lockQuestion(id);
     await this.files.lock();
     const before = await tx.question.findUniqueOrThrow({ where: { id }, select: SELECT });
     if (!before.pictureFileId) return (await this.views([before]))[0]!;
@@ -490,15 +492,25 @@ export class QuestionBankService {
   }
 
   /**
+   * The question's row FOR UPDATE, before its picture's check: a paper's lock reads its questions
+   * FOR SHARE, so the check and the lock never pass each other. Taken before the files' lock, as
+   * every picture write does.
+   */
+  private async lockQuestion(id: string): Promise<void> {
+    await this.db.tx.$queryRaw`SELECT id FROM questions WHERE id = ${id}::uuid FOR UPDATE`;
+  }
+
+  /**
    * P2-2.19: a locked paper prints its questions' pictures as they are, so a question's picture is
-   * kept while a locked paper of an exam not yet over holds it (409 IN_LOCKED_PAPER). Its text may
-   * change: the lock copied it into the paper (P2-2.17).
+   * kept while a locked paper of an exam not yet over holds it (409 IN_LOCKED_PAPER, with how many:
+   * the papers are not named, as the question's editor may not read them). Its text may change:
+   * the lock copied it into the paper (P2-2.17).
    */
   private async assertPictureFree(id: string): Promise<void> {
     const tx = this.db.tx;
     const tenant = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
     const today = dateToDb(todayAt(tenant.timezone, this.clock.now()));
-    const held = await tx.questionPaperItem.findFirst({
+    const papers = await tx.questionPaperItem.count({
       where: {
         questionId: id,
         paper: {
@@ -506,17 +518,13 @@ export class QuestionBankService {
           examSubject: { examClass: { exam: { endsOn: { gte: today } } } },
         },
       },
-      select: { paper: { select: { id: true, title: true } } },
     });
-    if (held) {
+    if (papers > 0) {
       throw apiError(
         409,
         'IN_LOCKED_PAPER',
         'A locked paper prints this picture until its exam ends',
-        {
-          paperId: held.paper.id,
-          title: held.paper.title,
-        },
+        { papers },
       );
     }
   }
