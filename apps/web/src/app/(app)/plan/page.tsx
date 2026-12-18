@@ -120,7 +120,8 @@ function ChecklistCard({ owner }: { owner: boolean }) {
           {owner ? (
             <ToggleField
               id="checklist-shown"
-              checked={!q.data.hidden}
+              // While saving it shows the new value; a failed save shows the server's again.
+              checked={hide.isPending ? !hide.variables : !q.data.hidden}
               disabled={hide.isPending}
               onChange={(shown) =>
                 hide.mutate(!shown, {
