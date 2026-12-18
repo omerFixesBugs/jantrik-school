@@ -141,6 +141,17 @@ describe('self-serve UX', () => {
       });
     });
 
+    it('an owner who is also an admin is not "someone besides the owners"', async () => {
+      const { tenantId } = await institute();
+      const both = await addMember(h, tenantId, { roles: ['OWNER', 'ADMIN'] });
+      const token = (await otpLogin(h, both.phone)).accessToken;
+      const staffDone = async () =>
+        (await checklist(token)).steps.find((s) => s.key === 'staff')?.done;
+      expect(await staffDone()).toBe(false);
+      await addMember(h, tenantId, { roles: ['ADMIN'] });
+      expect(await staffDone()).toBe(true);
+    });
+
     it('carries the setup wizard while it is open', async () => {
       const { tenantId, tokens } = await institute();
       // The platform makes this row when it creates an institute (its function, here the owner).
