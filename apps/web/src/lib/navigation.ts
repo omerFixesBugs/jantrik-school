@@ -17,6 +17,7 @@ import {
   MegaphoneIcon,
   MessageSquareTextIcon,
   NotebookPenIcon,
+  PhoneForwardedIcon,
   Settings2Icon,
   TreePalmIcon,
   UserCogIcon,
@@ -32,6 +33,7 @@ export type NavKey =
   | 'broadcasts'
   | 'students'
   | 'admission'
+  | 'admissionFollowUps'
   | 'attendance'
   | 'fees'
   | 'donations'
@@ -133,6 +135,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'academic',
     module: 'CORE',
     roles: ['OWNER', 'ADMIN'],
+  },
+  {
+    // The admission CRM's follow-ups (phase 2 item 3, P2-3.10): every staff role, as a counselor
+    // may be anyone who works here; the API narrows them to the enquiries assigned to them.
+    key: 'admissionFollowUps',
+    href: '/admission/follow-ups',
+    icon: PhoneForwardedIcon,
+    group: 'academic',
+    module: 'CORE',
+    roles: STAFF_ROLES,
   },
   {
     key: 'attendance',
@@ -307,6 +319,19 @@ export function lockedModule(
 
 export const navItem = (key: NavKey): NavItem => NAV_ITEMS.find((i) => i.key === key)!;
 
-/** The nav item a path belongs to (for the top bar title and breadcrumb). */
-export const navItemForPath = (pathname: string): NavItem | undefined =>
-  NAV_ITEMS.find((i) => pathname === i.href || pathname.startsWith(`${i.href}/`));
+/**
+ * The nav item a path belongs to (for the top bar title and breadcrumb, and the sidebar's active
+ * pill): the longest href that is the path or a folder of it, so /admission/follow-ups is its own
+ * item, not /admission's.
+ */
+export function navItemForPath(
+  pathname: string,
+  items: readonly NavItem[] = NAV_ITEMS,
+): NavItem | undefined {
+  let best: NavItem | undefined;
+  for (const i of items) {
+    if (pathname !== i.href && !pathname.startsWith(`${i.href}/`)) continue;
+    if (!best || i.href.length > best.href.length) best = i;
+  }
+  return best;
+}
