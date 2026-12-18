@@ -10,6 +10,7 @@ import {
   type AdmissionLeadReport,
   type AdmissionLeadSourceView,
   type AdmissionLeadsPage,
+  type SetupClassLevel,
 } from '@jantrik/shared';
 import {
   admissionCycle,
@@ -21,7 +22,9 @@ import {
 } from './support/admission.js';
 import {
   addMember,
+  bearer,
   createHarness,
+  http,
   otpLogin,
   randomPhone,
   testToday,
@@ -548,6 +551,29 @@ describe('admission CRM: leads', () => {
       });
       expect(earlier.status).toBe(422);
       expect(earlier.body.code).toBe('FOLLOW_UP_PAST');
+    });
+  });
+
+  describe('a class only a lead names', () => {
+    it('cannot be deleted: 409 IN_USE, its leads counted in its usage', async () => {
+      const cl = (
+        await admin()
+          .post('/setup/class-levels', {
+            code: 'HIFZ-L',
+            nameBn: 'হিফজ (লিড)',
+            nameEn: 'Hifz (lead)',
+          })
+          .expect(201)
+      ).body as SetupClassLevel;
+      await newLead({ classLevelId: cl.id });
+      const refused = await http(h)
+        .delete(`/setup/class-levels/${cl.id}`)
+        .set(bearer(s.tokens.admin))
+        .expect(409);
+      expect(refused.body).toMatchObject({ code: 'IN_USE', usage: { admissionLeads: 1 } });
+      const listed = (await admin().get('/setup/class-levels').expect(200))
+        .body as SetupClassLevel[];
+      expect(listed.find((c) => c.id === cl.id)!.usage).toMatchObject({ admissionLeads: 1 });
     });
   });
 
