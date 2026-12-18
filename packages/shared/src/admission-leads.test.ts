@@ -18,6 +18,8 @@ import {
 } from './admission-leads-schema.js';
 
 const ID = '0193f2a0-1111-7000-8000-000000000001';
+/** The copy an edit or a stage change was made on (review of #163, S2). */
+const SEEN = '2026-10-21T04:30:00.123Z';
 
 describe('lead stages (P2-3.3, P2-3.4)', () => {
   it('a contact moves a new lead on, a visit to VISITED; a chosen stage wins', () => {
@@ -109,10 +111,15 @@ describe('lead schemas', () => {
       createAdmissionLeadSchema.safeParse({ ...lead, nextFollowUpOn: '2027-02-30' }).success,
     ).toBe(false);
     // An edit never sets the stage.
-    expect(updateAdmissionLeadSchema.safeParse({ stage: 'LOST' }).success).toBe(false);
-    expect(updateAdmissionLeadSchema.parse({ counselorUserId: null })).toEqual({
+    expect(updateAdmissionLeadSchema.safeParse({ stage: 'LOST', updatedAt: SEEN }).success).toBe(
+      false,
+    );
+    expect(updateAdmissionLeadSchema.parse({ counselorUserId: null, updatedAt: SEEN })).toEqual({
       counselorUserId: null,
+      updatedAt: SEEN,
     });
+    // Without the copy it was made on, an edit is refused.
+    expect(updateAdmissionLeadSchema.safeParse({ counselorUserId: null }).success).toBe(false);
   });
 
   it('a contact needs a note; LOST needs a reason; APPLIED is never chosen', () => {
@@ -138,12 +145,17 @@ describe('lead schemas', () => {
   });
 
   it('progress changes something; null clears the follow-up; LOST needs a reason', () => {
-    expect(admissionLeadProgressSchema.safeParse({}).success).toBe(false);
-    expect(admissionLeadProgressSchema.parse({ nextFollowUpOn: null })).toMatchObject({
-      nextFollowUpOn: null,
-    });
-    expect(admissionLeadProgressSchema.safeParse({ stage: 'LOST' }).success).toBe(false);
-    expect(admissionLeadProgressSchema.safeParse({ stage: 'APPLIED' }).success).toBe(false);
+    expect(admissionLeadProgressSchema.safeParse({ updatedAt: SEEN }).success).toBe(false);
+    expect(
+      admissionLeadProgressSchema.parse({ nextFollowUpOn: null, updatedAt: SEEN }),
+    ).toMatchObject({ nextFollowUpOn: null });
+    expect(admissionLeadProgressSchema.safeParse({ nextFollowUpOn: null }).success).toBe(false);
+    expect(admissionLeadProgressSchema.safeParse({ stage: 'LOST', updatedAt: SEEN }).success).toBe(
+      false,
+    );
+    expect(
+      admissionLeadProgressSchema.safeParse({ stage: 'APPLIED', updatedAt: SEEN }).success,
+    ).toBe(false);
   });
 
   it('the report range: in order, at most 366 days', () => {
