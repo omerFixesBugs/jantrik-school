@@ -897,5 +897,22 @@ describe('admission CRM: leads', () => {
       expect(before.total).toBe(0);
       await a.get(`/admission/leads/report?from=${addDays(today, -400)}&to=${today}`).expect(400);
     });
+
+    it('the 366-day cap holds once the defaults fill in a missing end', async () => {
+      // `from` alone runs to today: 401 days is too long, as when both are given.
+      const long = await admin().get(`/admission/leads/report?from=${addDays(today, -400)}`);
+      expect(long.status).toBe(400);
+      expect(long.body.errors).toEqual([expect.objectContaining({ path: 'from' })]);
+      await admin()
+        .get(`/admission/leads/report?from=${addDays(today, -365)}`)
+        .expect(200);
+      // A `to` alone takes the 30 days before it.
+      const r = (
+        await admin()
+          .get(`/admission/leads/report?to=${addDays(today, -100)}`)
+          .expect(200)
+      ).body as AdmissionLeadReport;
+      expect(r).toMatchObject({ from: addDays(today, -129), to: addDays(today, -100) });
+    });
   });
 });
