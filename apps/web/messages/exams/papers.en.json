@@ -134,17 +134,20 @@
       "partTaken": "Another paper (“{title}”) for this part is already locked.",
       "questions": "{mcq} multiple choice and {cq} creative questions",
       "sets": "Sets: {sets}",
-      "after": "Later edits in the question bank will not change this paper."
+      "after": "Later edits in the question bank will not change this paper.",
+      "newSets": "Make new sets",
+      "newSetsOffHint": "The MCQs are the same as at the last lock, so every set and its key come back as printed before.",
+      "newSetsOnHint": "Every set is shuffled afresh (for example after a leak). Copies printed before no longer match: print every set again."
     },
     "unlock": {
       "title": "Unlock the paper?",
-      "description": "A paper can be unlocked only before the exam starts ({date}). Locked again with the same MCQs, it gets the same sets.",
+      "description": "A paper can be unlocked only before the exam starts ({date}). Locked again with the same MCQs, it gets the same sets, unless new sets are asked for when locking.",
       "submit": "Unlock",
       "done": "The paper is a draft again",
       "examStarted": "The exam has started, so the paper cannot be unlocked.",
       "reason": "Reason",
       "reasonRequired": "Write why it is unlocked",
-      "printedWarning": "If the MCQs change, copies already printed no longer match the answer key: print every set again after locking."
+      "printedWarning": "If the MCQs change, or a question bank edit reorders an MCQ's options, copies already printed no longer match the answer key: print every set again after locking."
     },
     "delete": {
       "title": "Delete this draft paper?",

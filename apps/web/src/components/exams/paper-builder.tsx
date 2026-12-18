@@ -47,7 +47,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/fees/setup/kit';
-import { Field, SectionCard, SelectField } from '@/components/form-kit';
+import { Field, SectionCard, SelectField, ToggleField } from '@/components/form-kit';
 import { Pill } from '@/components/kit/pill';
 import { SegmentedControl } from '@/components/kit/segmented-control';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -934,11 +934,17 @@ function LockDialog({
   const locale = useLocale() as Locale;
   const { client } = useAuth();
   const sets = view.check.mcq.count > 0 ? PAPER_SET_CODES.slice(0, view.setCount) : ['ক'];
+  // The same MCQs as at the last lock make the same sets again, unless the head asks for new ones.
+  const [newSets, setNewSets] = useState(false);
   const lock = useExamMutation(
     () =>
       client.api<QuestionPaperView>(`${path}/lock`, {
         method: 'POST',
-        json: { version: view.version, questionsVersion: view.questionsVersion },
+        json: {
+          version: view.version,
+          questionsVersion: view.questionsVersion,
+          newSets: view.keepsSets && newSets,
+        },
       }),
     {
       success: t('done'),
@@ -973,6 +979,15 @@ function LockDialog({
         <li>{t('sets', { sets: sets.join(', ') })}</li>
         <li>{t('after')}</li>
       </ul>
+      {view.keepsSets && view.check.mcq.count > 0 && (
+        <ToggleField
+          id="paper-lock-new-sets"
+          checked={newSets}
+          onChange={setNewSets}
+          label={t('newSets')}
+          hint={newSets ? t('newSetsOnHint') : t('newSetsOffHint')}
+        />
+      )}
     </ExamDialog>
   );
 }

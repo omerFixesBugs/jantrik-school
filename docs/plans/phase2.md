@@ -233,11 +233,14 @@ exam_id, subject_id)`; no policy, grant or function of an existing table changes
   first day (`starts_on`, the institute's calendar); the sets go with it. A re-lock of the same
   MCQs (the same questions in the same order) reuses the paper's seed, so every set and key comes
   back as printed; other MCQs get a new seed, and the unlock dialog warns that printed copies then
-  no longer match (review of #162).
+  no longer match (review of #162). Default: reuse; the head can ask for new sets when locking (a
+  "new sets" choice, off by default, audited), for example after a leak.
 - **P2-2.19 Pictures.** Default: a question's picture is not copied; while a locked paper of an
   exam not yet over holds the question, its picture cannot be replaced or removed (409).
 - **P2-2.20 Print.** Default: only a locked paper, by OWNER/ADMIN and the subject's teachers (a
-  locked paper's view shows no answer, so the key is read only through the audited print); A4
+  locked paper's view shows no answer, so the keys of sets খ–ঘ are read only through the audited
+  print; set ক is the builder's order with each question's options as written, so its key is
+  known to the subject's teachers by design, as they can rebuild it from the bank); A4
   portrait, the institute's logo, name and address from its profile (the documents module's data),
   MCQs in two columns, each CQ in one block, the answer key on its own page (it can be left off);
   each opening of a set's print is audited (who, which set, when).
