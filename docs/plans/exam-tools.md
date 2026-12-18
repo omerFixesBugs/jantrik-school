@@ -2,8 +2,8 @@
 
 **Status:** decided by the owner on 17 Dec 2026: every default approved (ET-1 to ET-8 and the
 build order, part 4 first). Built: part 4 (the routine generator, docs/exams.md → "The routine
-generator"); part 1's question bank (phase 2 item 2a, docs/exams.md → "The question bank"); part
-1's papers (2b) and parts 2, 3 and 5 not yet. Builds on the exams module (docs/exams.md): exams,
+generator"); part 1's question bank (phase 2 item 2a, docs/exams.md → "The question bank") and
+papers (2b, docs/exams.md → "Question papers"); parts 2, 3 and 5 not yet. Builds on the exams module (docs/exams.md): exams,
 exam subjects with their parts (CQ, MCQ, practical), marks sheets, the routine columns on exam
 subjects (`exam_date`, `start_time`, used by admit cards), rooms, seat plans and invigilation.
 

@@ -2321,11 +2321,46 @@ chapter_id, subject_id)` → `question_chapters (tenant_id, id, subject_id)`, so
   - **Grants:** `SELECT, INSERT, DELETE` and UPDATE of `chapter_id, language, stem, statements,
 options, answer, explanation, cq_template, parts, picture_file_id, difficulty, tags,
 updated_by_id, archived_at, archived_by_id, version, updated_at`: never the subject, kind or
-    creator. DELETE is for an unused question; 2b's paper items will refer to questions with
+    creator. DELETE is for an unused question; 2b's paper items refer to questions with
     RESTRICT, so a used one is archived instead.
 - Exit: INSTITUTE (`src/exit/tables.ts`). Audit entities `question_chapter` and `question`,
   NOT_YET_LISTED in the retention list. Tests: `question-bank-rls.test.ts`, `files-rls.test.ts`
   (the caps), `schema-safety.test.ts` lists both tables.
+
+### Question papers (phase 2 item 2b, docs/exams.md → Question papers)
+
+One migration, `20261218153000_question_papers`: the enum `question_paper_status` (DRAFT, LOCKED)
+and three tenant tables. No policy, grant, column or function of an existing table changes;
+`exam_subjects` gains `UNIQUE (tenant_id, id, exam_id, subject_id)` and `questions` `UNIQUE
+(tenant_id, id, subject_id, kind)` (their ids are unique already), which the new composite keys
+point at. Forced RLS with the wrapped `tenant_isolation` policy and `UNIQUE (tenant_id, id)` on all
+three; every index leads with `tenant_id`.
+
+- **`question_papers`**: `(tenant_id, exam_subject_id, exam_id, subject_id)` → `exam_subjects`
+  (RESTRICT: an exam subject with papers is not dropped from its exam), `title`, `language` (bn,
+  en), `mcq_minutes`, `cq_minutes`, `instructions`, `cq_answer_count` ("any K", NULL: all),
+  `covered_parts` (text[] of part keys), `set_count` (1–4), `status`, `locked_at`, `locked_by_id`,
+  `created_by_id`, `updated_by_id`, `version`. `UNIQUE (tenant_id, id, subject_id)` for the items'
+  key. CHECKs `question_papers_title` and `_instructions` (the bank's plain text), `_language`,
+  `_minutes` (1–600), `_cq_answer_count` (1–100), `_covered_parts` (1–20 keys, none NULL or empty),
+  `_set_count`, `_locked` (LOCKED exactly with a lock time and its person), `_version`. Grants
+  `SELECT, INSERT, DELETE` and UPDATE of the details, `status`, `locked_at`, `locked_by_id`,
+  `updated_by_id`, `version`, `updated_at`: never the exam subject or the creator.
+- **`question_paper_items`**: `(tenant_id, paper_id, subject_id)` → `question_papers` (CASCADE: a
+  deleted draft takes its items), `(tenant_id, question_id, subject_id, section)` → `questions
+(tenant_id, id, subject_id, kind)` (RESTRICT: a used question is archived, never deleted; the
+  question is always of the paper's subject and of its section's kind), `sort_order` (0–199),
+  `marks` (1–100), `content` (the question as locked, a JSON object; NULL while a draft). `UNIQUE
+(tenant_id, paper_id, question_id)`. Grants `SELECT, INSERT, DELETE` and `UPDATE (marks, content,
+updated_at)`.
+- **`question_paper_sets`**: `(tenant_id, paper_id)` → `question_papers` (CASCADE), `set_code`
+  (ক খ গ ঘ, unique per paper), `seed` (NULL exactly for ক), `item_order`, `option_orders`,
+  `answers` (jsonb arrays of one length: item ids, four-place orders, places 0–3; CHECK
+  `question_paper_sets_shape`, its option-order path in jsonpath's strict mode). Grants `SELECT,
+INSERT, DELETE`: a lock makes them, an unlock removes them.
+- Exit: INSTITUTE (`src/exit/tables.ts`). Audit entities `question_paper` and
+  `question_paper_print`, NOT_YET_LISTED in the retention list. Tests:
+  `question-papers-rls.test.ts`, `schema-safety.test.ts` lists the three tables.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 

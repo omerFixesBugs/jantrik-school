@@ -235,3 +235,8 @@ exam_id, subject_id)`; no policy, grant or function of an existing table changes
 - **P2-2.21 Deleting.** Default: a draft paper may be deleted by whoever may edit it; a paper keeps
   its exam subject, so dropping it from the exam (or deleting the exam) is refused while it has
   papers (409).
+
+**As built** (docs/exams.md → Question papers): the builder and the print carry the exam subject
+in the query (`?subject=`), since the API's paths name it. The paper's language (bn or en) only
+words its own headings; each question prints in its own. The demo seeds Shapla's class 6 Maths
+bank (no paper), which `apps/web/e2e/question-papers.spec.ts` builds, locks and prints.

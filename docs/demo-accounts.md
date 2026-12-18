@@ -79,6 +79,10 @@ they owe from the start month and no admission fee; a student admitted now pays 
     combined rule, a merit tie broken by total marks, and Tasnim's remark. Guardians see it.
   - **Annual exam 2026** (November): open, every sheet locked except **6 ক Bangla** (Nasrin) and
     **9 ক English** (Sharmin), left empty to try marks entry; seated in both rooms.
+  - **Question bank:** class 6 Maths has three chapters, 32 MCQs (one with statements) and 8 NCTB
+    creative questions of 10 marks, written by Nasrin: enough for the annual exam's Maths paper
+    (পরীক্ষা → প্রশ্নপত্র: 30 MCQs, "any 7" of 8 creative questions), which Nasrin builds and the
+    owner or Rafiqul locks and prints. No paper is seeded.
 - **Alo:** Maths and Physics have parts (MCQ 25 + written 25); **Model test 1** is published in
   marks mode, with Sakib and Nusrat tied on marks (the lower roll takes the higher place).
   HSC 1st year's Physics, Chemistry and English have the same parts, and its **Annual exam 2026**
