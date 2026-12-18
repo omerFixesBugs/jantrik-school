@@ -350,7 +350,8 @@ P2-3.11. No SMS, no money, no queue; module CORE.
   so a class only leads name cannot be deleted (409 `IN_USE`).
 - **Stale copies:** an edit (`PATCH`) and a stage change (`progress`) send the lead's `updatedAt`
   as read; if the lead changed since, 409 `STALE` (the screen says so and reloads the lead). The
-  dialogs send only the fields that changed.
+  dialogs keep the copy they opened on (a refetch meanwhile changes nothing they compare or
+  send) and send only the fields that changed from it.
 - **Stages:** NEW, CONTACTED, VISITED, APPLIED, LOST. APPLIED only by converting (422
   `APPLIED_BY_CONVERT`) and closed after (409 `LEAD_APPLIED`); LOST needs a reason (422
   `LOST_REASON_REQUIRED`) and clears the follow-up. A contact moves NEW to CONTACTED (a visit to
