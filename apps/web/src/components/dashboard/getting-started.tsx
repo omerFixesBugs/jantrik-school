@@ -1,25 +1,33 @@
 'use client';
 
 import { formatCount, type MeContext } from '@jantrik/shared';
-import { CheckIcon, ChevronRightIcon } from 'lucide-react';
+import { CheckIcon, ChevronRightIcon, EyeOffIcon } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
-import { ButtonLink } from '@/components/ui/button';
+import { toast } from 'sonner';
+import { Button, ButtonLink } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
+import { useErrorMessage } from '@/lib/hooks';
 import { useSetupChecklist, wizardHref } from '@/lib/setup-checklist';
+import { useHideChecklist } from '@/lib/setup-checklist-data';
 import { cn } from '@/lib/utils';
 
 /**
- * The real setup sequence for a new institute, ticked from data the institute already has.
- * `after`: wait for it (the overview loads its own first screen first). Nothing when all is done;
- * the dashboard loads it on its own (next/dynamic), nothing in its place meanwhile.
+ * The real setup sequence for a new institute, ticked from data the institute already has (the
+ * server works each step out, phase 2 item 1): "x of n done" and a link to the next step.
+ * `after`: wait for it (the overview loads its own first screen first). Nothing until it is in,
+ * when all is done, or once an owner hid it; the dashboard loads it on its own (next/dynamic),
+ * nothing in its place meanwhile.
  */
 export function GettingStarted({ context, after = true }: { context: MeContext; after?: boolean }) {
   const t = useTranslations('dashboard');
   const locale = useLocale() as Locale;
-  const { steps, done, wizard, loading } = useSetupChecklist(context, after);
-  if (!after || (!loading && done === steps.length && !wizard)) return null;
+  const describe = useErrorMessage();
+  const { steps, done, total, hidden, wizard, loading } = useSetupChecklist(context, after);
+  const hide = useHideChecklist();
+  if (!after || loading || total === 0 || hidden || (done === total && !wizard)) return null;
   const nextKey = steps.find((s) => !s.done)?.key;
+  const owner = context.roles.includes('OWNER');
 
   return (
     <section
@@ -30,11 +38,30 @@ export function GettingStarted({ context, after = true }: { context: MeContext; 
       <div className="flex flex-col gap-1">
         <SectionTitle
           aside={
-            <span className="text-muted-foreground shrink-0 text-sm">
-              {t('checklistProgress', {
-                done: formatCount(done, locale),
-                total: formatCount(steps.length, locale),
-              })}
+            <span className="flex shrink-0 items-center gap-2">
+              <span className="text-muted-foreground text-sm" data-testid="checklist-progress">
+                {t('checklistProgress', {
+                  done: formatCount(done, locale),
+                  total: formatCount(total, locale),
+                })}
+              </span>
+              {owner && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={hide.isPending}
+                  onClick={() =>
+                    hide.mutate(true, {
+                      onSuccess: () => toast.success(t('checklistHidden')),
+                      onError: (e) => toast.error(describe(e)),
+                    })
+                  }
+                  data-testid="hide-checklist"
+                >
+                  <EyeOffIcon aria-hidden />
+                  {t('checklistHide')}
+                </Button>
+              )}
             </span>
           }
         >
@@ -55,13 +82,13 @@ export function GettingStarted({ context, after = true }: { context: MeContext; 
           className="bg-muted mt-2 h-2 overflow-hidden rounded-full"
           role="progressbar"
           aria-valuemin={0}
-          aria-valuemax={steps.length}
+          aria-valuemax={total}
           aria-valuenow={done}
           aria-labelledby="getting-started"
         >
           <div
             className="bg-primary h-full rounded-full transition-[width] duration-500"
-            style={{ width: `${(done / steps.length) * 100}%` }}
+            style={{ width: `${(done / total) * 100}%` }}
           />
         </div>
       </div>
@@ -97,8 +124,14 @@ export function GettingStarted({ context, after = true }: { context: MeContext; 
                 <span className="font-medium">{s.title}</span>
                 <span className="text-muted-foreground text-sm">{s.text}</span>
               </span>
-              {s.href && s.key === nextKey && (
-                <ButtonLink size="sm" variant="outline" href={s.href} className="shrink-0">
+              {s.key === nextKey && (
+                <ButtonLink
+                  size="sm"
+                  variant="outline"
+                  href={s.href}
+                  className="shrink-0"
+                  data-testid="checklist-next"
+                >
                   {t('open')}
                 </ButtonLink>
               )}

@@ -42,6 +42,7 @@ import { InstituteProfileModule } from './institute/institute-profile.module.js'
 import { MeModule } from './me/me.module.js';
 import { NoticesModule } from './notices/notices.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
+import { PlanModule } from './plan/plan.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { PromotionModule } from './promotion/promotion.module.js';
 import { LogRetentionModule } from './retention/log-retention.module.js';
@@ -94,6 +95,7 @@ import { TenantContextInterceptor } from './tenancy/tenant-context.interceptor.j
     StudentsModule,
     RosterExportsModule,
     SetupModule,
+    PlanModule,
     StaffModule,
     ImportsModule,
     AdmissionModule,

@@ -329,6 +329,52 @@ API returns nothing about an institute's students, guardians or attendance beyon
     `lib/setup-checklist.ts`) shows "Continue setup", which opens the next open step, until the
     wizard is finished.
 
+## Self-serve: the setup checklist, trial banner and locked modules (phase 2 item 1)
+
+Plan and decisions: [plans/phase2.md](plans/phase2.md), item 1 (P2-1.1 to P2-1.7). Tier B: no
+platform code, no money, no SMS. Tables: [database.md](database.md) → Self-serve UX.
+
+- **The setup checklist** (`GET /setup/checklist`, OWNER and ADMIN, CORE module;
+  `apps/api/src/setup/checklist.ts`): worked out on every read, one existence query per step under
+  RLS. Profile (a phone and an address), the current year, a section in it, an active subject,
+  staff besides the owners (ADMIN, TEACHER, ACCOUNTANT or STAFF, active or invited), a student;
+  with ATTENDANCE a register and the absent SMS switch; with FEES a fee head; with EXAMS an exam.
+  The answer has the steps, `done` and `total`, `nextStep`, `hidden`, and the wizard's next step
+  while the wizard is open. The steps and their order: `setupChecklistStepsFor` in
+  `packages/shared/src/self-serve.ts`.
+- **Hiding** (`PUT /setup/checklist {hidden}`, OWNER): one row per institute in
+  `setup_checklist_states`; audited (`setup_checklist`) only when it changes. The card also goes
+  once every step is done and the wizard is finished. `/plan` shows it again.
+- **Web:** the dashboard's "Getting started" card (`components/dashboard/getting-started.tsx`,
+  `useSetupChecklist` in `lib/setup-checklist.ts`): "x of n done", the next step's link
+  (`CHECKLIST_HREF`), "Continue setup" while the wizard is open, and Hide for an owner.
+- **The trial banner** (`GET /plan/trial`, OWNER and ADMIN): `{trial: null}` unless
+  `tenants.status` is TRIAL and `tenant_subscriptions.trial_ends_on` is set; otherwise `endsOn` and
+  `daysLeft` in the institute's time zone (0 is the last day; negative after it, since a trial past
+  its end stays a trial, decision 6). It reads with the SELECT grants and RLS that exist. Web:
+  `components/trial-banner.tsx` on the dashboard (a warning in the last 7 days) and on `/plan`; no
+  price, no pay button.
+- **Requesting a trial of a module** (`GET /plan/module-requests`, OWNER and ADMIN;
+  `POST /plan/module-requests {module}`, OWNER): one OPEN row per module and off-period in
+  `module_trial_requests`. 409 `MODULE_ALREADY_ON`; 409 `TRIAL_ALREADY_REQUESTED` (with
+  `requestedAt`, except when two requests race: the one that loses gets none); 400 for CORE or an unknown key. Audited (`module_trial_request`, CREATE). It only
+  records the request: the institute's modules do not change, and the institute cannot edit or
+  withdraw it. A request counts only while its module is off and has not been switched since it
+  was made (`module_off_since` equals the module row's `updated_at`; P2-1.7). After a trial on and
+  off the owner may ask again, and a race between two requests also answers
+  `TRIAL_ALREADY_REQUESTED`. The platform's inbox is not built (Tier C, queue item 7b). Until then
+  Jantrik reads the table, and nothing sets a request CLOSED.
+- **The locked-module page** (`components/plan/locked-module.tsx`): `PageGate`
+  (`components/page-gate.tsx`) shows it in place of "Not available" when the page's module is off
+  but the role could open the page (`lockedModule` in `lib/navigation.ts`): the module's name and
+  what it does, "Not in your plan", the owner's request button (others: "ask the owner") and a
+  link to `/plan`. A `ContextGate` shows it only when given `locked`; the sub-pages that use their
+  own `ContextGate` still say "Not available". The sidebar lists no locked module; one "Plan and
+  modules" entry does.
+- **`/plan`** ("Plan and modules", OWNER and ADMIN, CORE): the trial, every module (on, or not in
+  the plan with the request button), and the owner's "Show on the dashboard" switch for the
+  checklist.
+
 ## What remains trusted
 
 - The login functions run before a session exists, and the platform module checks the password

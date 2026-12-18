@@ -37,3 +37,68 @@ owner's (Tier C).
   `apps/api/src/exits`, which is Tier C.
 - **Decision ids** are `P2-<item>.<n>` (for example P2-4.2), so they never clash with older
   plans.
+
+## Item 1. Self-serve UX: setup checklist, trial banner, locked-module page
+
+**Tier B, size S–M.** Reuses the setup wizard (`/onboarding`), the dashboard's "Getting started"
+card and `tenant_subscriptions.trial_ends_on` (docs/plans/self-serve-saas.md, part 1 built; its
+trial lifecycle, prices and `/billing` stay unbuilt). No money, no SMS, no platform code.
+
+**Screens:** the dashboard's "Getting started" card ("x of n done", the next step's link, Hide for
+an owner); a trial banner on the dashboard; a locked-module page wherever a module's page is
+opened without the module; a new page `/plan` ("Plan and modules", OWNER/ADMIN): the trial, every
+module (on, or not in the plan with "Request a trial"), the checklist's dashboard switch.
+
+**API** (all `@RequireModule('CORE')`): `GET /setup/checklist` (OWNER, ADMIN), `PUT
+/setup/checklist {hidden}` (OWNER); `GET /plan/trial` (OWNER, ADMIN); `GET /plan/module-requests`
+(OWNER, ADMIN), `POST /plan/module-requests {module}` (OWNER).
+
+**Tables** (one migration; no policy, grant or function of an existing table changes):
+
+- `setup_checklist_states`: one row per institute, `hidden_at`. RLS checklist: `tenant_id` NOT
+  NULL, RLS enabled and forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`; grants
+  `SELECT, INSERT`, `UPDATE (hidden_at, updated_at)`, no DELETE; exit class `WORKING`.
+- `module_trial_requests`: `module_key` (CHECK not CORE), `status` (OPEN, CLOSED),
+  `requested_by_id` (users; the API takes the signed-in owner), `module_off_since` (P2-1.7). One
+  OPEN row per module and off-period (partial unique). RLS checklist as above; grants `SELECT, INSERT` only; exit class `INSTITUTE`.
+- Both: isolation test `packages/db/test/self-serve-rls.test.ts`; audit entities
+  `setup_checklist` and `module_trial_request` (NOT_YET_LISTED).
+
+**Decisions** (pre-approved defaults; refinements say why):
+
+- **P2-1.1 Checklist steps.** Default: worked out on every read, never stored as ticks: profile
+  (an address and a phone), the current year, a section in it, an active subject, someone besides
+  the owners (invited or active), a student; with ATTENDANCE the first register and absent SMS on;
+  with FEES a fee head; with EXAMS the first exam. One existence check per step in the setup
+  module, one request (the card made five). Refined: "a grading scheme" became "the first exam",
+  because every institute gets its type's grading scheme when it is created (always done); and
+  the checks are read-only queries under RLS, as `/me/context` reads several modules, not calls to
+  each module's list (a full query for a yes or no). No institute-type checks.
+- **P2-1.2 Hiding.** Default: an OWNER hides it for the whole institute (admins too); it comes
+  back from `/plan`. Audited. ADMIN reads it, cannot hide it. It also goes once every step is done.
+- **P2-1.3 Trial banner.** Default: for OWNER and ADMIN while `tenants.status` is TRIAL and
+  `trial_ends_on` is set: "N days left" in the institute's calendar (0 = the last day; after it,
+  "ended on <date>", since a trial past its end stays in trial, decision 6); a warning in the last
+  7 days. No price, no pay button. It reads `tenant_subscriptions` with the SELECT grant and RLS
+  that exist (as the student limit does): no new grant, policy or function.
+- **P2-1.4 Request a trial.** Default: OWNER only; one open request per module; none for a module
+  that is on (409); audited; the owner then sees "requested on <date>". It only records the
+  request: nothing changes the institute's modules, and the institute cannot edit or withdraw it.
+- **P2-1.5 Locked-module page.** Default: a page whose module is off, for someone whose role could
+  open it, shows the module's name, what it does, "Not in your plan", the owner's request button
+  (others: "ask the owner") and a link to `/plan`. Refined: the sidebar does not list each locked
+  module (an NCTB school would see seven, Hifz among them, and rule 2 forbids hiding them by type);
+  one "Plan and modules" entry lists them all.
+- **P2-1.6 Plan page.** Default: `/plan` for OWNER and ADMIN, module CORE.
+- **P2-1.7 The platform's side.** Default: not built (Tier C, the platform super-admin). The
+  platform's inbox of these requests (a grant and policy for `jantrik_platform`, a list, closing a
+  request) comes with the support-tickets draft, queue item 7b. Until then Jantrik reads them from
+  the database, and nothing closes a request. Refined (review round 1): a request no longer counts
+  once its module has been switched since it was made, so after a trial on and off the owner may
+  ask again. `tenant_modules.enabled_at` is cleared when a module goes off, so the rule uses the
+  row's `updated_at`, which only `platform_set_module` changes, and only on a real switch: a request
+  is made only while the module is off, so a later switch means it was switched on. Each request
+  keeps the module's `updated_at` from when it was made (`module_off_since`; the institute's
+  `created_at` for a module without a row). The one-open index includes it, so the old OPEN row
+  does not block a new one, and nothing needs an UPDATE grant. The old row stays OPEN in the table
+  until the platform's inbox (7b) closes it.

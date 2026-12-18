@@ -16,6 +16,9 @@ export const ROUTE_MESSAGES = {
   platform: [
     'comingSoon',
     'dateInput',
+    // Reached through the setup kit's page gate (its locked-module page), never shown here.
+    'modules',
+    'nav',
     'notAvailable',
     'platform',
     'platformBilling',
@@ -32,6 +35,8 @@ export const ROUTE_MESSAGES = {
     'connection',
     'dateInput',
     'enums',
+    // A module the institute does not have: its page says what it does (phase 2 item 1).
+    'modules',
     'nav',
     'navGroups',
     'notAvailable',
@@ -69,6 +74,8 @@ export const ROUTE_MESSAGES = {
     'lessonEval.guardian',
     'notices.board',
     'notices.broadcasts.dashboard',
+    // The trial's days left (phase 2 item 1).
+    'plan.trial',
     'reports',
     'routine.common',
     'routine.dashboard',
@@ -79,6 +86,9 @@ export const ROUTE_MESSAGES = {
     // Students needing attention (workload item d).
     'studentsAttention',
   ],
+
+  /** The institute's plan (phase 2 item 1): the trial, the modules, the checklist's switch. */
+  plan: ['plan', 'setup'],
 
   students: ['students'],
   /** Students needing attention (workload item d); the list's own words come from `students`. */

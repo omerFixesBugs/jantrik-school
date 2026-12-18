@@ -116,3 +116,5 @@ export * from './routine.js';
 export * from './routine-schema.js';
 export * from './roster-exports.js';
 export * from './roster-exports-schema.js';
+export * from './self-serve.js';
+export * from './self-serve-schema.js';

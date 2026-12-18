@@ -2,6 +2,7 @@ import type { MeContext, ModuleKey, Role } from '@jantrik/shared';
 import {
   BanknoteIcon,
   BedDoubleIcon,
+  BlocksIcon,
   BookMarkedIcon,
   BookOpenCheckIcon,
   CalculatorIcon,
@@ -45,6 +46,7 @@ export type NavKey =
   | 'diary'
   | 'documents'
   | 'setup'
+  | 'plan'
   | 'staff';
 
 /** Sidebar groups, in display order. */
@@ -264,6 +266,16 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ['OWNER', 'ADMIN'],
   },
   {
+    // The institute's plan (phase 2 item 1, P2-1.6): the trial's days left, the modules it has and
+    // has not (an owner asks for a trial), and the setup checklist's switch. OWNER/ADMIN.
+    key: 'plan',
+    href: '/plan',
+    icon: BlocksIcon,
+    group: 'admin',
+    module: 'CORE',
+    roles: ['OWNER', 'ADMIN'],
+  },
+  {
     key: 'staff',
     href: '/staff',
     icon: UserCogIcon,
@@ -275,7 +287,22 @@ export const NAV_ITEMS: NavItem[] = [
 
 export function canSee(item: NavItem, ctx: Pick<MeContext, 'modules' | 'roles'>): boolean {
   if (!ctx.modules.includes(item.module)) return false;
-  return !item.roles || item.roles.some((r) => ctx.roles.includes(r));
+  return roleAllowed(item, ctx.roles);
+}
+
+/** The person's roles may open the item (whether or not its module is on). */
+export const roleAllowed = (item: NavItem, roles: Role[]): boolean =>
+  !item.roles || item.roles.some((r) => roles.includes(r));
+
+/**
+ * The module the institute has not got that keeps this person from the item, if that is all that
+ * does (their role may open it): the page says it is not in the plan (phase 2 item 1, P2-1.5).
+ */
+export function lockedModule(
+  item: NavItem,
+  ctx: Pick<MeContext, 'modules' | 'roles'>,
+): ModuleKey | null {
+  return !ctx.modules.includes(item.module) && roleAllowed(item, ctx.roles) ? item.module : null;
 }
 
 export const navItem = (key: NavKey): NavItem => NAV_ITEMS.find((i) => i.key === key)!;

@@ -49,6 +49,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
 import { useOnboarding } from '@/lib/setup-checklist';
+import { forgetSetupChecklist } from '@/lib/setup-checklist-data';
 import { cn } from '@/lib/utils';
 
 /**
@@ -107,6 +108,7 @@ function Wizard() {
     onSuccess: (next) => {
       setFinished(true);
       queryClient.setQueryData(key, next);
+      forgetSetupChecklist(queryClient);
       window.scrollTo({ top: 0 });
     },
     onError: (e) => toast.error(message(e)),
@@ -116,6 +118,7 @@ function Wizard() {
       client.api<Onboarding>(`/onboarding/steps/${step}`, { method: 'PUT', json: { state } }),
     onSuccess: (next, { step }) => {
       queryClient.setQueryData(key, next);
+      forgetSetupChecklist(queryClient);
       // The last open step answered (done or skipped) finishes; otherwise on to the next open one.
       const after = nextOpen(next, step);
       if (after) {

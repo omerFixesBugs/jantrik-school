@@ -172,6 +172,13 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
       module_key: 'which module (ATTENDANCE, FEES…)',
     },
   },
+  // Phase 2 item 1: an owner's requests for a trial of a module the institute does not have.
+  module_trial_requests: {
+    class: 'INSTITUTE',
+    reviewed: {
+      module_key: 'which module was asked for (HIFZ, DIARY…)',
+    },
+  },
   student_settings: institute,
   appearance_settings: institute,
   institute_profiles: {
@@ -513,6 +520,8 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   fee_receipt_counters: working,
   admission_counters: working,
   onboarding_progress: working,
+  // Phase 2 item 1: whether an owner hid the dashboard's setup checklist.
+  setup_checklist_states: working,
   student_imports: working,
   stored_file_usage: working,
   institute_exports: {

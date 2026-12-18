@@ -33,6 +33,9 @@ describe('schema safety net', () => {
         'platform_invoice_lines',
         'platform_payments',
         'onboarding_progress',
+        // Phase 2 item 1: the setup checklist's hidden flag and the module trial requests.
+        'setup_checklist_states',
+        'module_trial_requests',
         'appearance_settings',
         'fee_settings',
         'fee_heads',

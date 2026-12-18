@@ -196,6 +196,10 @@ export const AUDIT_ENTITIES = {
   // Workload item 9: the exam invigilation roster's duties (generated, set by hand, removed;
   // 2 years once listed).
   exam_invigilation: 'NOT_YET_LISTED',
+  // Phase 2 item 1: an owner hid or showed the setup checklist, and asked for a module's trial
+  // (2 years once listed).
+  setup_checklist: 'NOT_YET_LISTED',
+  module_trial_request: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

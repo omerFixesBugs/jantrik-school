@@ -797,6 +797,8 @@ model User {
   routineSubstitutionsCovering RoutineSubstitution[] @relation("RoutineSubstitutionSubstitute")
   routineSubstitutionsAssigned RoutineSubstitution[] @relation("RoutineSubstitutionAssignedBy")
 
+  moduleTrialRequests ModuleTrialRequest[] @relation("ModuleTrialRequestBy")
+
   @@map("users")
 }
 
@@ -1031,6 +1033,10 @@ model Tenant {
 
   examInvigilations    ExamInvigilation[]
   routineSubstitutions RoutineSubstitution[]
+
+  // Self-serve UX (phase 2 item 1, docs/plans/phase2.md → P2-1).
+  setupChecklistState SetupChecklistState?
+  moduleTrialRequests ModuleTrialRequest[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -2773,6 +2779,58 @@ model OnboardingProgress {
 
   @@unique([tenantId, id])
   @@map("onboarding_progress")
+}
+
+/// The dashboard's setup checklist (phase 2 item 1, P2-1.2): whether an owner hid it. One row per
+/// institute, made the first time an owner hides it. The steps themselves are never stored: they
+/// are worked out from the institute's data on every read.
+model SetupChecklistState {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @unique @map("tenant_id") @db.Uuid
+  /// Set while the checklist is hidden; NULL once it is shown again.
+  hiddenAt  DateTime? @map("hidden_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@map("setup_checklist_states")
+}
+
+/// A trial request's state. Only the platform (its inbox, queue item 7b) will close one.
+enum ModuleTrialRequestStatus {
+  OPEN
+  CLOSED
+
+  @@map("module_trial_request_status")
+}
+
+/// An owner's request for a trial of a module the institute does not have (phase 2 item 1,
+/// P2-1.4). It only tells Jantrik: nothing switches a module on. One open request per module.
+model ModuleTrialRequest {
+  id             String                   @id @default(uuid(7)) @db.Uuid
+  tenantId       String                   @map("tenant_id") @db.Uuid
+  /// Never CORE (CHECK module_trial_requests_module).
+  moduleKey      ModuleKey                @map("module_key")
+  status         ModuleTrialRequestStatus @default(OPEN)
+  /// The module's off-period the request belongs to (P2-1.7): when it was last switched (its
+  /// tenant_modules.updated_at) when asked, or the institute's created_at without a row. A request
+  /// counts only while the module is off and not switched since: after a trial on and off, the
+  /// owner may ask again.
+  moduleOffSince DateTime                 @map("module_off_since") @db.Timestamptz(3)
+  /// The owner who asked (global users: the API takes the signed-in owner, never a body field).
+  requestedById  String                   @map("requested_by_id") @db.Uuid
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  requestedBy User   @relation("ModuleTrialRequestBy", fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, moduleKey, moduleOffSince], map: "module_trial_requests_one_open", where: raw("status = 'OPEN'"))
+  @@index([requestedById])
+  @@map("module_trial_requests")
 }
 
 enum InvoiceStatus {

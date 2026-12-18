@@ -26,12 +26,12 @@ test('switching institute in another tab blocks this tab until it reloads', asyn
 });
 
 test('a TENANT_MISMATCH (409) from the API also blocks the page', async ({ page }) => {
-  // The dashboard's own /students requests (the summary, the setup checklist's once the day's
-  // report is in, and Today's work birthdays) finish first: the stale header goes on the students
-  // page's.
+  // The dashboard's own /students requests (the summary and Today's work birthdays) and the setup
+  // checklist, which loads last, once the day's report is in, finish first: the stale header goes
+  // on the students page's.
   const dashboard = Promise.all(
-    ['/students/summary', '/students/filters', '/students?pageSize=1', '/students/birthdays'].map(
-      (path) => page.waitForResponse((r) => r.url().startsWith(`${API_URL}${path}`)),
+    ['/students/summary', '/students/birthdays', '/setup/checklist'].map((path) =>
+      page.waitForResponse((r) => r.url().startsWith(`${API_URL}${path}`)),
     ),
   );
   await passwordLogin(page, DEMO.shaplaOwner);
