@@ -2158,6 +2158,11 @@ model QuestionPaper {
   coveredParts  String[]            @map("covered_parts")
   /// How many MCQ sets the lock makes, 1–4 (P2-2.16).
   setCount      Int                 @default(4) @map("set_count")
+  /// The last lock's seed of its sets (P2-2.16); kept by an unlock, so a re-lock of the same MCQs
+  /// makes the same sets. Both or neither (CHECK).
+  setSeed       String?             @map("set_seed")
+  /// What the MCQs were when `setSeed` was drawn: a digest of their question ids in order.
+  seedMcqs      String?             @map("seed_mcqs")
   status        QuestionPaperStatus @default(DRAFT)
   lockedAt      DateTime?           @map("locked_at") @db.Timestamptz(3)
   lockedById    String?             @map("locked_by_id") @db.Uuid

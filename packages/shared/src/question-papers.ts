@@ -92,7 +92,12 @@ export type PaperProblemCode =
   /** "Answer any K": the CQs carry different marks, so the answered total is not one number. */
   | 'CQ_UNEVEN'
   /** "Answer any K" with fewer than K CQs (`by`: how many more). */
-  | 'CQ_CHOICE_TOO_MANY';
+  | 'CQ_CHOICE_TOO_MANY'
+  /**
+   * `by` CQs carry marks other than their parts' sum: the print shows each part's marks, so the
+   * question's must add up to what the paper counts.
+   */
+  | 'CQ_MARKS_NOT_PARTS';
 
 export interface PaperProblem {
   code: PaperProblemCode;
@@ -133,15 +138,17 @@ export function paperParts<T extends PaperPartRef>(parts: readonly T[]): T[] {
 /**
  * The marks check (P2-2.15): MCQ marks equal the covered MCQ parts' full marks; the CQs a student
  * answers ("any K", else all) add up to the covered CQ and written parts' (with "any K" every CQ
- * carries the same marks, so every choice adds up the same). Pure: the builder shows it live, the
- * API decides the lock with it.
+ * carries the same marks, so every choice adds up the same); each CQ carries its parts' sum, as
+ * the print shows them. Pure: the builder shows it live, the API decides the lock and the print
+ * with it.
  */
 export function paperCheck(input: {
   /** Every part of the exam subject. */
   parts: readonly PaperPartRef[];
   /** The keys the paper covers. */
   covered: readonly string[];
-  items: readonly { section: QuestionKind; marks: number }[];
+  /** `partsMarks`: a CQ's parts' sum (null or left out: not checked). */
+  items: readonly { section: QuestionKind; marks: number; partsMarks?: number | null }[];
   /** "Answer any K"; null: every CQ. */
   cqAnswerCount: number | null;
 }): PaperCheck {
@@ -196,6 +203,8 @@ export function paperCheck(input: {
   if (cqCovered && cqTotal !== null && cqTotal > cqTarget) {
     problems.push({ code: 'CQ_OVER', by: cqTotal - cqTarget });
   }
+  const notParts = cqs.filter((i) => i.partsMarks != null && i.partsMarks !== i.marks).length;
+  if (notParts > 0) problems.push({ code: 'CQ_MARKS_NOT_PARTS', by: notParts });
   return {
     mcq,
     cq: { target: cqTarget, count: cqs.length, answerCount, total: cqTotal },
