@@ -112,10 +112,14 @@ export const drawQuestionsSchema = z.strictObject({
 export type DrawQuestionsInput = z.input<typeof drawQuestionsSchema>;
 export type DrawQuestions = z.output<typeof drawQuestionsSchema>;
 
-/** POST …/papers/:paperId/lock: the paper's version and its questions' as the head reviewed them. */
+/**
+ * POST …/papers/:paperId/lock: the paper's version and its questions' as the head reviewed them;
+ * `newSets` asks for new sets even when the MCQs are the last lock's (P2-2.18: after a leak).
+ */
 export const lockQuestionPaperSchema = z.strictObject({
   version,
   questionsVersion: z.string().min(1).max(100),
+  newSets: z.boolean().default(false),
 });
 export type LockQuestionPaperInput = z.input<typeof lockQuestionPaperSchema>;
 

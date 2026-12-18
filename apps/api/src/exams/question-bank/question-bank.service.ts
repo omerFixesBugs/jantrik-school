@@ -369,7 +369,10 @@ export class QuestionBankService {
    */
   async remove(id: string): Promise<void> {
     const tx = this.db.tx;
-    const row = await this.load(id, await this.scope());
+    await this.load(id, await this.scope());
+    // The row before the files' lock, as a picture's change takes them; read again once held.
+    await this.lockQuestion(id);
+    const row = await tx.question.findUniqueOrThrow({ where: { id }, select: SELECT });
     if (row.pictureFileId) await this.files.lock();
     await tx.question.delete({ where: { id }, select: { id: true } });
     if (row.pictureFileId) await this.files.delete(row.pictureFileId);
@@ -493,8 +496,9 @@ export class QuestionBankService {
 
   /**
    * The question's row FOR UPDATE, before its picture's check: a paper's lock reads its questions
-   * FOR SHARE, so the check and the lock never pass each other. Taken before the files' lock, as
-   * every picture write does.
+   * FOR SHARE, so the check and the lock never pass each other. Every write that takes both this
+   * row and the files' lock (setting or removing the picture, deleting the question) takes the row
+   * first, so two of them never wait on each other.
    */
   private async lockQuestion(id: string): Promise<void> {
     await this.db.tx.$queryRaw`SELECT id FROM questions WHERE id = ${id}::uuid FOR UPDATE`;

@@ -426,10 +426,16 @@ export interface QuestionPaperView extends QuestionPaperSummary {
   /** The locked paper's sets; none while a draft. */
   sets: PaperSetCode[];
   /**
-   * The questions as the caller saw them (each one's id and version), fingerprinted: a lock sends
-   * it back with the paper's version, so the head locks what they reviewed (P2-2.17).
+   * The questions as the caller saw them (each one's id, version, marks and picture),
+   * fingerprinted: a lock sends it back with the paper's version, so the head locks what they
+   * reviewed (P2-2.17).
    */
   questionsVersion: string;
+  /**
+   * A lock now would make the last lock's sets again: its MCQs are the ones that seed was drawn
+   * for (P2-2.18). The head may ask for new sets instead (`newSets`).
+   */
+  keepsSets: boolean;
   can: QuestionPaperActions;
 }
 

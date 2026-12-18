@@ -518,14 +518,15 @@ export class QuestionPapersService {
    * version and questions the head reviewed (409 STALE), no other locked paper covering one of
    * its parts (409 PART_TAKEN). Copies each question into its item and makes the sets: from the
    * paper's last seed when its MCQs are the ones that seed was drawn for (P2-2.18: a re-lock after
-   * an unlock that changed no MCQ keeps every set, so printed copies keep their key), else from a
-   * new one. The seed is kept on the paper and audited.
+   * an unlock that changed no MCQ keeps every set, so printed copies keep their key), else, or
+   * when the head asks for new sets (`newSets`, after a leak), from a new one. The seed is kept on
+   * the paper and audited.
    */
   async lock(
     examId: string,
     examSubjectId: string,
     paperId: string,
-    input: { version: number; questionsVersion: string },
+    input: { version: number; questionsVersion: string; newSets: boolean },
   ): Promise<QuestionPaperView> {
     const tx = this.db.tx;
     await this.lockExamSubject(examSubjectId);
@@ -535,7 +536,8 @@ export class QuestionPapersService {
     const loaded = await this.load(examId, examSubjectId, paperId, { forUpdate: true });
     assertAdmin(loaded.caller);
     assertEditable(loaded, input.version);
-    // The questions stay as reviewed until their copies are in (no picture is replaced meanwhile).
+    // The questions stay as they are until their copies are in; one edited or given another picture
+    // since the head looked is 409 STALE (`questionsVersion` reads both).
     await tx.$queryRaw`
       SELECT q.id FROM questions q JOIN question_paper_items i ON i.question_id = q.id
       WHERE i.paper_id = ${paperId}::uuid FOR SHARE OF q`;
@@ -573,7 +575,7 @@ export class QuestionPapersService {
     // The shuffle reads only the seed and the MCQs' places: the same questions in the same order
     // under the same seed make the same sets (and keys) again.
     const seedMcqs = mcqList(mcqItems.map((i) => i.questionId));
-    const seedReused = loaded.paper.setSeed !== null && loaded.paper.seedMcqs === seedMcqs;
+    const seedReused = !input.newSets && keepsSets(loaded.paper, seedMcqs);
     const seed = seedReused ? loaded.paper.setSeed! : randomUUID();
     const sets = paperSets(mcqs, loaded.paper.setCount, seed);
     await tx.questionPaperSet.createMany({
@@ -612,6 +614,7 @@ export class QuestionPapersService {
         cq: check.cq.count,
         seed,
         seedReused,
+        newSets: input.newSets,
       },
     });
     return this.get(examId, examSubjectId, paperId);
@@ -963,13 +966,20 @@ export class QuestionPapersService {
           i.question,
           (i.content as LockedContent | null) ?? null,
           pictures.get(i.question.id) ?? null,
-          // Once locked, the key is read only through the audited print (P2-2.20).
+          // Once locked, the view shows no key: sets খ–ঘ's come only from the audited print (set
+          // ক's is the builder's order, which the subject's teachers know by design; P2-2.20).
           { answer: draft },
         ),
       })),
       check,
       sets: PAPER_SET_CODES.filter((code) => sets.some((s) => s.setCode === code)),
       questionsVersion: questionsVersion(items),
+      keepsSets:
+        draft &&
+        keepsSets(
+          paper,
+          mcqList(items.filter((i) => i.section === 'MCQ').map((i) => i.questionId)),
+        ),
       can: {
         edit: draft && open,
         lock: draft && open && caller.isAdmin && check.ready,
@@ -1069,9 +1079,22 @@ function mcqList(questionIds: string[]): string {
   return createHash('sha256').update(JSON.stringify(questionIds)).digest('base64url');
 }
 
-/** The paper's questions as the caller saw them (ids and versions in order), fingerprinted. */
+/** A lock now would make the last lock's sets again: its seed was drawn for these MCQs. */
+function keepsSets(paper: PaperRow, mcqs: string): boolean {
+  return paper.setSeed !== null && paper.seedMcqs === mcqs;
+}
+
+/**
+ * The paper's questions as the caller saw them (ids, versions, marks and pictures in order),
+ * fingerprinted. The picture is in it as a picture change does not raise a question's version.
+ */
 function questionsVersion(items: ItemRow[]): string {
-  const list = items.map((i) => [i.questionId, i.question.version, i.marks]);
+  const list = items.map((i) => [
+    i.questionId,
+    i.question.version,
+    i.marks,
+    i.question.pictureFileId,
+  ]);
   return createHash('sha256').update(JSON.stringify(list)).digest('base64url');
 }
 
