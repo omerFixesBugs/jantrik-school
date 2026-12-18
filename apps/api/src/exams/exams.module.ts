@@ -111,6 +111,8 @@ import { ExamAttentionService } from './results/exam-attention.service.js';
 import { ResultSmsProcessor } from './results/result-sms.processor.js';
 import { EXAMS_QUEUE, ResultSmsService } from './results/result-sms.service.js';
 import { ExamInvigilationService } from './invigilation/exam-invigilation.service.js';
+import { QuestionBankController } from './question-bank/question-bank.controller.js';
+import { QuestionBankService } from './question-bank/question-bank.service.js';
 import { RemarkBankService } from './remark-bank/remark-bank.service.js';
 import { ExamRoutineController } from './routine/exam-routine.controller.js';
 import { ExamRoutineService } from './routine/exam-routine.service.js';
@@ -762,6 +764,8 @@ export class ChildResultsController {
     ExamsAdminController,
     // Exam tools part 4: the routine generator (exams/:id/routine/…).
     ExamRoutineController,
+    // Phase 2 item 2a (exam tools part 1): the question bank (question-bank/…).
+    QuestionBankController,
     ChildResultsController,
   ],
   providers: [
@@ -772,6 +776,7 @@ export class ChildResultsController {
     SeatPlanService,
     ExamInvigilationService,
     ExamRoutineService,
+    QuestionBankService,
     RemarkBankService,
     ExamRosterService,
     MarkSheetService,

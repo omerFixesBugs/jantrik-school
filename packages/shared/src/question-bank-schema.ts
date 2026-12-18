@@ -42,6 +42,9 @@ const tagsSchema = z
   .default([])
   .refine((tags) => new Set(tags).size === tags.length, 'Each tag once');
 
+/** An id as the database returns it (lower case), so the API compares it with what it reads. */
+const id = z.uuid().transform((v) => v.toLowerCase());
+
 const nullableText = (max: number) =>
   plain(max, true)
     .nullish()
@@ -50,10 +53,7 @@ const nullableText = (max: number) =>
 /** What every question has, whatever its kind. */
 const content = {
   /** Null: no chapter yet (P2-2.7). */
-  chapterId: z
-    .uuid()
-    .nullish()
-    .transform((v) => v ?? null),
+  chapterId: id.nullish().transform((v) => v ?? null),
   language: z.enum(QUESTION_LANGUAGES),
   /** The MCQ's question, or the CQ's stimulus. */
   stem: plain(L.stem, true),
@@ -110,8 +110,8 @@ function nctbParts(
 /** POST /question-bank/questions: a new question of a subject. */
 export const createQuestionSchema = z
   .discriminatedUnion('kind', [
-    z.strictObject({ subjectId: z.uuid(), ...content, ...mcq }),
-    z.strictObject({ subjectId: z.uuid(), ...content, ...cq }),
+    z.strictObject({ subjectId: id, ...content, ...mcq }),
+    z.strictObject({ subjectId: id, ...content, ...cq }),
   ])
   .superRefine(nctbParts);
 export type CreateQuestionInput = z.input<typeof createQuestionSchema>;
@@ -134,9 +134,9 @@ export type UpdateQuestion = z.output<typeof updateQuestionSchema>;
 
 /** GET /question-bank/questions: the filters; `q` searches the text, `tag` is one exact tag. */
 export const questionListQuerySchema = z.object({
-  subjectId: z.uuid().optional(),
+  subjectId: id.optional(),
   /** A chapter, or `none` for the questions in no chapter. */
-  chapterId: z.union([z.uuid(), z.literal('none')]).optional(),
+  chapterId: z.union([id, z.literal('none')]).optional(),
   kind: z.enum(QUESTION_KINDS).optional(),
   difficulty: z.enum(QUESTION_DIFFICULTIES).optional(),
   tag: tagSchema.optional(),
@@ -153,7 +153,7 @@ export const questionListQuerySchema = z.object({
 export type QuestionListQuery = z.input<typeof questionListQuerySchema>;
 
 /** GET /question-bank/chapters?subjectId=. */
-export const questionChaptersQuerySchema = z.object({ subjectId: z.uuid() });
+export const questionChaptersQuerySchema = z.object({ subjectId: id });
 
 /**
  * PUT /question-bank/chapters: a subject's chapters as one ordered list. A listed id keeps its
@@ -161,14 +161,11 @@ export const questionChaptersQuerySchema = z.object({ subjectId: z.uuid() });
  * has questions (409 CHAPTER_IN_USE).
  */
 export const saveQuestionChaptersSchema = z.strictObject({
-  subjectId: z.uuid(),
+  subjectId: id,
   chapters: z
     .array(
       z.strictObject({
-        id: z
-          .uuid()
-          .nullish()
-          .transform((v) => v ?? null),
+        id: id.nullish().transform((v) => v ?? null),
         name: plain(L.chapterName, false),
       }),
     )
