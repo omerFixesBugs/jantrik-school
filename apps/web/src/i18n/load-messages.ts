@@ -17,6 +17,7 @@ const EXAM_AREAS = [
   'assessments',
   'invigilation',
   'questions',
+  'papers',
 ] as const;
 
 /** Attendance devices likewise: messages/devices/<area>.<locale>.json, merged into `devices`. */

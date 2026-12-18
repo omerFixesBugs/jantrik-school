@@ -1084,6 +1084,68 @@
     margin-bottom: 4mm;
     padding-bottom: 4mm;
   }
+  /* Question papers (components/exams/paper-print.tsx, phase 2 item 2b, P2-2.20): A4 portrait,
+     in the flow with the receipt's isolation; each part (the MCQs, the creative questions, the
+     answer key) starts on a new sheet; an MCQ or a creative question is never split across
+     pages. The paper's own sizes in points, the Bangla type scale's steps (docs/design.md). */
+  @page paper-a4-p {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+  body:has(.paper-print.print-area) :not(:has(.paper-print)):not(.paper-print):not(.paper-print *) {
+    display: none !important;
+  }
+  body:has(.paper-print.print-area) :has(.paper-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.paper-print.print-area) .paper-print.print-area {
+    position: static;
+    display: block;
+    page: paper-a4-p;
+    color: #000;
+    font-size: 11pt;
+    line-height: 1.5;
+  }
+  .paper-print .paper-sheet {
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+    break-before: page;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .paper-print .paper-sheet:first-child {
+    break-before: auto;
+  }
+  .paper-print .paper-sheet .text-xs {
+    font-size: 9pt;
+  }
+  .paper-print .paper-sheet .text-sm {
+    font-size: 10pt;
+  }
+  .paper-print .paper-sheet .text-base {
+    font-size: 12pt;
+  }
+  .paper-print .paper-sheet .text-lg {
+    font-size: 15pt;
+  }
+  .paper-print .paper-mcq,
+  .paper-print .paper-cq,
+  .paper-print .paper-head {
+    break-inside: avoid;
+  }
   /* Report cards and admit cards (components/exams): A4 portrait, one sheet of paper per
      `.exam-page`, with the receipt's isolation (only the print area stays in the flow). */
   @page exam-a4 {

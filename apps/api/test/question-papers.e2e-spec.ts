@@ -102,7 +102,10 @@ describe('question papers (phase 2 item 2b)', () => {
     token = s.tokens.teacher,
     version = p.version,
   ) =>
-    http(h).put(`${paperUrl(p)}/items`).set(bearer(token)).send({ version, items });
+    http(h)
+      .put(`${paperUrl(p)}/items`)
+      .set(bearer(token))
+      .send({ version, items });
   const fullItems = (mcqCount = 30, cqCount = 8) => [
     ...cqs.slice(0, cqCount).map((q) => ({ questionId: q.id, marks: 10 })),
     ...mcqs.slice(0, mcqCount).map((q) => ({ questionId: q.id, marks: 1 })),
@@ -246,7 +249,10 @@ describe('question papers (phase 2 item 2b)', () => {
     const url = paperUrl(locked);
     for (const token of [s.tokens.guardian, s.tokens.otherGuardian]) {
       await http(h).get('/exams/papers').set(bearer(token)).expect(403);
-      await http(h).get(papersOf(annual, mathPaperOf(annual))).set(bearer(token)).expect(403);
+      await http(h)
+        .get(papersOf(annual, mathPaperOf(annual)))
+        .set(bearer(token))
+        .expect(403);
       await http(h)
         .post(papersOf(annual, mathPaperOf(annual)))
         .set(bearer(token))
@@ -263,11 +269,7 @@ describe('question papers (phase 2 item 2b)', () => {
         .set(bearer(token))
         .send({ version: 1, items: [] })
         .expect(403);
-      await http(h)
-        .post(`${url}/unlock`)
-        .set(bearer(token))
-        .send({ reason: 'x' })
-        .expect(403);
+      await http(h).post(`${url}/unlock`).set(bearer(token)).send({ reason: 'x' }).expect(403);
     }
     // Another institute's owner: nothing of this one's exists for them.
     const other = await createTenant(h, { modules: ['EXAMS'] });
@@ -275,7 +277,10 @@ describe('question papers (phase 2 item 2b)', () => {
     const token = (await otpLogin(h, owner.phone)).accessToken;
     await http(h).get(url).set(bearer(token)).expect(404);
     await http(h).get(`${url}/print?set=ক`).set(bearer(token)).expect(404);
-    await http(h).get(papersOf(annual, mathPaperOf(annual))).set(bearer(token)).expect(404);
+    await http(h)
+      .get(papersOf(annual, mathPaperOf(annual)))
+      .set(bearer(token))
+      .expect(404);
     const overview = (await http(h).get('/exams/papers').set(bearer(token)).expect(200))
       .body as QuestionPaperOverview;
     expect(overview.exams).toEqual([]);
@@ -329,8 +334,7 @@ describe('question papers (phase 2 item 2b)', () => {
     uneven[0] = { ...uneven[0]!, marks: 5 };
     const unevenView = (await saveItems(short, uneven).expect(200)).body as QuestionPaperView;
     expect(unevenView.check.problems.map((x) => x.code)).toEqual(['CQ_UNEVEN']);
-    const ready = (await saveItems(unevenView, fullItems()).expect(200))
-      .body as QuestionPaperView;
+    const ready = (await saveItems(unevenView, fullItems()).expect(200)).body as QuestionPaperView;
     expect(ready.check).toMatchObject({
       mcq: { target: 30, count: 30, total: 30 },
       cq: { target: 70, count: 8, answerCount: 7, total: 70 },
@@ -481,8 +485,7 @@ describe('question papers (phase 2 item 2b)', () => {
       .attach('file', png, { filename: 'diagram.png', contentType: 'image/png' })
       .expect(200);
     const p = await readyPaper();
-    const locked = (await lock(await get(p, s.tokens.admin)).expect(200))
-      .body as QuestionPaperView;
+    const locked = (await lock(await get(p, s.tokens.admin)).expect(200)).body as QuestionPaperView;
     const item = locked.items.find((i) => i.question.id === q.id)!;
     expect(item.question.picture).not.toBeNull();
     await http(h)
@@ -519,11 +522,13 @@ describe('question papers (phase 2 item 2b)', () => {
   it('print: only locked; set খ has every MCQ once and its own key; every print audited', async () => {
     const p = await readyPaper(annual, { setCount: 2 });
     await code(
-      http(h).get(`${paperUrl(p)}/print?set=ক`).set(bearer(s.tokens.admin)).expect(409),
+      http(h)
+        .get(`${paperUrl(p)}/print?set=ক`)
+        .set(bearer(s.tokens.admin))
+        .expect(409),
       'NOT_LOCKED',
     );
-    const locked = (await lock(await get(p, s.tokens.admin)).expect(200))
-      .body as QuestionPaperView;
+    const locked = (await lock(await get(p, s.tokens.admin)).expect(200)).body as QuestionPaperView;
     expect(locked.sets).toEqual(['ক', 'খ']);
     const print = (
       await http(h)
@@ -568,22 +573,28 @@ describe('question papers (phase 2 item 2b)', () => {
       first.mcq.questions.map((q) => q.stem),
     );
     await code(
-      http(h).get(`${paperUrl(locked)}/print?set=গ`).set(bearer(s.tokens.admin)).expect(404),
+      http(h)
+        .get(`${paperUrl(locked)}/print?set=গ`)
+        .set(bearer(s.tokens.admin))
+        .expect(404),
       'NO_SUCH_SET',
     );
-    await http(h).get(`${paperUrl(locked)}/print?set=X`).set(bearer(s.tokens.admin)).expect(400);
+    await http(h)
+      .get(`${paperUrl(locked)}/print?set=X`)
+      .set(bearer(s.tokens.admin))
+      .expect(400);
     // Another subject's teacher reads no print.
     await http(h)
       .get(`${paperUrl(locked)}/print?set=খ`)
       .set(bearer(s.tokens.otherTeacher))
       .expect(403);
     const prints = await audits('question_paper_print', locked.id);
-    expect(prints.map((a) => [a.actorUserId, (a.newValues as { setCode: string }).setCode])).toEqual(
-      [
-        [s.userIds.teacher, 'খ'],
-        [s.userIds.admin, 'ক'],
-      ],
-    );
+    expect(
+      prints.map((a) => [a.actorUserId, (a.newValues as { setCode: string }).setCode]),
+    ).toEqual([
+      [s.userIds.teacher, 'খ'],
+      [s.userIds.admin, 'ক'],
+    ]);
     await http(h)
       .post(`${paperUrl(locked)}/unlock`)
       .set(bearer(s.tokens.admin))
@@ -593,10 +604,12 @@ describe('question papers (phase 2 item 2b)', () => {
 
   it('unlock: OWNER/ADMIN with a reason, only before the exam’s first day', async () => {
     const p = await readyPaper();
-    const locked = (await lock(await get(p, s.tokens.admin)).expect(200))
-      .body as QuestionPaperView;
+    const locked = (await lock(await get(p, s.tokens.admin)).expect(200)).body as QuestionPaperView;
     const unlock = (body: Record<string, unknown>, token = s.tokens.admin) =>
-      http(h).post(`${paperUrl(locked)}/unlock`).set(bearer(token)).send(body);
+      http(h)
+        .post(`${paperUrl(locked)}/unlock`)
+        .set(bearer(token))
+        .send(body);
     await unlock({ reason: 'ভুল' }, s.tokens.teacher).expect(403);
     await unlock({ reason: '  ' }).expect(400);
     const draft = (await unlock({ reason: 'একটি প্রশ্নে ভুল আছে' }).expect(200))
@@ -627,18 +640,26 @@ describe('question papers (phase 2 item 2b)', () => {
   it('draw: random questions from chapters, never archived or excluded, nothing saved', async () => {
     const p = (await create(annual).expect(201)).body as QuestionPaperView;
     const draw = async (body: Record<string, unknown>) =>
-      (await http(h).post(`${paperUrl(p)}/draw`).set(bearer(s.tokens.teacher)).send(body).expect(200))
-        .body as DrawnQuestions;
+      (
+        await http(h)
+          .post(`${paperUrl(p)}/draw`)
+          .set(bearer(s.tokens.teacher))
+          .send(body)
+          .expect(200)
+      ).body as DrawnQuestions;
     const two = await draw({ kind: 'MCQ', count: 5, chapterIds: [chapterTwo] });
     expect(two.available).toBe(16);
     expect(two.questions).toHaveLength(5);
     expect(two.questions.every((q) => q.chapterId === chapterTwo && q.kind === 'MCQ')).toBe(true);
     const excluded = mcqs.slice(16, 30).map((q) => q.id);
-    const rest = await draw({ kind: 'MCQ', count: 10, chapterIds: [chapterTwo], exclude: excluded });
+    const rest = await draw({
+      kind: 'MCQ',
+      count: 10,
+      chapterIds: [chapterTwo],
+      exclude: excluded,
+    });
     expect(rest.available).toBe(2);
-    expect(rest.questions.map((q) => q.id).sort()).toEqual(
-      [mcqs[30]!.id, mcqs[31]!.id].sort(),
-    );
+    expect(rest.questions.map((q) => q.id).sort()).toEqual([mcqs[30]!.id, mcqs[31]!.id].sort());
     const none = await draw({ kind: 'CQ', count: 3, chapterIds: ['none'] });
     expect(none).toEqual({ questions: [], available: 0 });
     expect((await get(p)).items).toEqual([]);
