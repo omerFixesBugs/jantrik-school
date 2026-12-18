@@ -15,7 +15,9 @@ export async function seedShaplaQuestionBank(
   ctx: { tenantId: string; teacherId: string; subjectId: string },
 ): Promise<void> {
   const { tenantId, teacherId, subjectId } = ctx;
-  const names = ['স্বাভাবিক সংখ্যা ও ভগ্নাংশ', 'অনুপাত ও শতকরা', 'বীজগাণিতিক রাশি'];
+  // No name holds another's words: question-bank.spec.ts finds its own chapter "স্বাভাবিক সংখ্যা"
+  // by its text.
+  const names = ['ভগ্নাংশ', 'অনুপাত ও শতকরা', 'বীজগাণিতিক রাশি'];
   const chapters: { id: string }[] = [];
   for (const [sortOrder, name] of names.entries()) {
     chapters.push(
