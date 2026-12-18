@@ -18,7 +18,7 @@ import {
   testToday,
   type Harness,
 } from './support/harness.js';
-import { ownerClient } from './support/platform.js';
+import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
 
 // Phase 2 item 1, self-serve UX (docs/plans/phase2.md → P2-1): the setup checklist worked out from
 // the institute's data, hidden by an owner; the trial's days left; an owner's trial request for a
@@ -325,16 +325,11 @@ describe('self-serve UX', () => {
       const { tenantId, tokens } = await institute();
       const first = (await ask(tokens['OWNER']!, { module: 'HIFZ' }).expect(201))
         .body as ModuleTrialRequestView;
-      // Jantrik gives the trial and later ends it (platform_set_module; here the owner role).
-      const hifz = async (enabled: boolean) => {
-        const changed = await withTenant(owner, tenantId, (tx) =>
-          tx.tenantModule.updateMany({
-            where: { moduleKey: 'HIFZ' },
-            data: { enabled, enabledAt: enabled ? new Date() : null },
-          }),
-        );
-        expect(changed.count).toBe(1);
-      };
+      // Jantrik gives the trial and later ends it, through the platform (platform_set_module), so
+      // the test also holds that function to changing tenant_modules.updated_at on a switch.
+      const p = platform(h, await platformAdminCookie(h));
+      const hifz = (enabled: boolean) =>
+        p.put(`/platform/institutes/${tenantId}/modules/HIFZ`).send({ enabled }).expect(200);
       await hifz(true);
       expect(await requests(tokens['OWNER']!)).toEqual([]);
       await hifz(false);
