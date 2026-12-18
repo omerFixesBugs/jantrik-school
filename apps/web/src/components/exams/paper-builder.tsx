@@ -100,14 +100,15 @@ function PaperBuilder({ view, path }: { view: QuestionPaperView; path: string })
   const { client } = useAuth();
   const { isAdmin } = useExamRoles();
   const es = view.examSubject;
-  // The list while it is edited; null shows the saved one.
-  const [draft, setDraft] = useState<DraftItem[] | null>(null);
+  // The list while it is edited, with the version it started from (the save sends that one, so
+  // a list another person saved meanwhile is never overwritten); null shows the saved one.
+  const [draft, setDraft] = useState<{ version: number; items: DraftItem[] } | null>(null);
   // A new key for the marks fields when the list is reset (saved, undone or refreshed).
   const [round, setRound] = useState(0);
   const [step, setStep] = useState<'bank' | 'paper'>('paper');
   const [dialog, setDialog] = useState<'details' | 'lock' | 'unlock' | 'delete' | null>(null);
-  const items = draft ?? draftFrom(view.items);
-  const dirty = draft !== null && changed(draft, view.items);
+  const items = draft?.items ?? draftFrom(view.items);
+  const dirty = draft !== null && changed(draft.items, view.items);
   const check = paperCheck({
     parts: es.parts,
     covered: view.coveredParts,
@@ -118,13 +119,14 @@ function PaperBuilder({ view, path }: { view: QuestionPaperView; path: string })
     setDraft(null);
     setRound((r) => r + 1);
   };
-  const edit = (next: DraftItem[]) => setDraft(next);
+  const edit = (next: DraftItem[]) =>
+    setDraft({ version: draft?.version ?? view.version, items: next });
 
   const save = useExamMutation(
     (body: { questionId: string; marks: number }[]) =>
       client.api<QuestionPaperView>(`${path}/items`, {
         method: 'PUT',
-        json: { version: view.version, items: body },
+        json: { version: draft?.version ?? view.version, items: body },
       }),
     {
       success: t('builder.saved'),
