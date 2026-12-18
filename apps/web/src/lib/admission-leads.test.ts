@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { idParam } from './admission-leads';
+import { idParam, progressChanges } from './admission-leads';
 
 // The admission CRM's screens (phase 2 item 3) take a lead's id from the address (`[id]`,
 // `?lead=`). It goes into API paths and links only as a UUID, through idPart() (lib/documents/ids,
@@ -27,6 +27,40 @@ describe('idParam: only a UUID from the address is an id', () => {
     ]) {
       expect(idParam(bad as string | null), String(bad)).toBeNull();
     }
+  });
+});
+
+describe('progressChanges: the stage dialog sends only what changed (review of #163, S1)', () => {
+  const overdue = { stage: 'CONTACTED' as const, lostReason: null, nextFollowUpOn: '2026-10-01' };
+
+  it('an overdue lead moved on: the stage alone, not its passed date', () => {
+    expect(
+      progressChanges(overdue, { stage: 'VISITED', lostReason: '', nextOn: '2026-10-01' }),
+    ).toEqual({ stage: 'VISITED' });
+  });
+
+  it('a new date alone, a cleared date, or nothing at all', () => {
+    expect(
+      progressChanges(overdue, { stage: 'CONTACTED', lostReason: '', nextOn: '2026-10-25' }),
+    ).toEqual({ nextFollowUpOn: '2026-10-25' });
+    expect(progressChanges(overdue, { stage: 'CONTACTED', lostReason: '', nextOn: '' })).toEqual({
+      nextFollowUpOn: null,
+    });
+    expect(
+      progressChanges(overdue, { stage: 'CONTACTED', lostReason: '', nextOn: '2026-10-01' }),
+    ).toBeNull();
+  });
+
+  it('a loss goes with its reason; a reworded reason resends the stage', () => {
+    expect(
+      progressChanges(overdue, { stage: 'LOST', lostReason: 'দূরে', nextOn: '2026-10-01' }),
+    ).toEqual({ stage: 'LOST', lostReason: 'দূরে' });
+    const lost = { stage: 'LOST' as const, lostReason: 'দূরে', nextFollowUpOn: null };
+    expect(progressChanges(lost, { stage: 'LOST', lostReason: 'দূরে', nextOn: '' })).toBeNull();
+    expect(progressChanges(lost, { stage: 'LOST', lostReason: 'অনেক দূরে', nextOn: '' })).toEqual({
+      stage: 'LOST',
+      lostReason: 'অনেক দূরে',
+    });
   });
 });
 

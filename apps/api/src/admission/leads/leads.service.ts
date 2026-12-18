@@ -505,7 +505,7 @@ export class AdmissionLeadsService {
     const lostReason =
       stage !== 'LOST' ? null : input.stage === 'LOST' ? input.lostReason : old.lostReason;
     this.checkStage(old.stage, stage, lostReason);
-    const followUp = await this.followUpFor(stage, input.nextFollowUpOn);
+    const followUp = await this.followUpFor(stage, input.nextFollowUpOn, old.nextFollowUpOn);
     if (old.stage === 'LOST' && isLiveLeadStage(stage)) {
       await this.checkDuplicate(old.phone, old.nameKey, id, c.isAdmin);
     }
@@ -537,7 +537,7 @@ export class AdmissionLeadsService {
         ? stage === 'LOST'
           ? null
           : keep
-        : await this.followUpFor(stage, input.nextFollowUpOn);
+        : await this.followUpFor(stage, input.nextFollowUpOn, old.nextFollowUpOn);
     if (stage === old.stage && lostReason === old.lostReason && followUp === keep) {
       return this.detail(id);
     }
@@ -743,10 +743,15 @@ export class AdmissionLeadsService {
     }
   }
 
-  /** A follow-up for a lead left in `stage`: none for a lost one; else today or later. */
+  /**
+   * A follow-up for a lead left in `stage`: none for a lost one; else a new or changed date is
+   * today or later. The lead's own date sent back unchanged stays, even once it has passed: an
+   * overdue lead still changes stage (review of #163, S1).
+   */
   private async followUpFor(
     stage: AdmissionLeadStage,
     date: IsoDate | null,
+    current: Date | null,
   ): Promise<IsoDate | null> {
     if (date === null) return null;
     if (!isLiveLeadStage(stage)) {
@@ -754,6 +759,7 @@ export class AdmissionLeadsService {
         field: 'nextFollowUpOn',
       });
     }
+    if (current && date === dateFromDb(current)) return date;
     this.checkFollowUp(date, await this.today());
     return date;
   }

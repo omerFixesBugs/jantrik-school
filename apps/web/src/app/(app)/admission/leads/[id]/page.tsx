@@ -52,7 +52,7 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { idParam } from '@/lib/admission-leads';
+import { idParam, progressChanges } from '@/lib/admission-leads';
 import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage } from '@/lib/hooks';
 import { displayName, displayUserName } from '@/lib/names';
@@ -442,14 +442,10 @@ function ProgressDialog({
   const [touched, setTouched] = useState(false);
   const reasonMissing = stage === 'LOST' && !lostReason.trim();
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (json: NonNullable<ReturnType<typeof progressChanges>>) =>
       client.api<AdmissionLeadDetail>(`/admission/leads/${idPart(lead.id)}/progress`, {
         method: 'POST',
-        json: {
-          stage,
-          lostReason: stage === 'LOST' ? lostReason : null,
-          ...(stage === 'LOST' ? {} : { nextFollowUpOn: nextOn || null }),
-        },
+        json,
       }),
     onSuccess: (l) => {
       onDone(l);
@@ -469,7 +465,11 @@ function ProgressDialog({
       noValidate
       onSubmit={() => {
         setTouched(true);
-        if (!reasonMissing) save.mutate();
+        if (reasonMissing) return;
+        // Only what changed: an overdue date the person left alone is not sent back.
+        const changes = progressChanges(lead, { stage, lostReason, nextOn });
+        if (changes) save.mutate(changes);
+        else onClose();
       }}
     >
       <SelectField
