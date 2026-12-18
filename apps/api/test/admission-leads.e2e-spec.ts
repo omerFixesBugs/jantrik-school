@@ -503,6 +503,45 @@ describe('admission CRM: leads', () => {
     });
   });
 
+  describe('changes made meanwhile', () => {
+    it('an edit or a stage change from a stale copy is 409 STALE and changes nothing', async () => {
+      const lead = await newLead({ counselorUserId: c1.userId });
+      const seen = lead.updatedAt;
+      expect(typeof seen).toBe('string');
+      // B reassigns the lead while A's edit dialog is open on the copy A loaded.
+      await admin()
+        .patch(`/admission/leads/${lead.id}`, { counselorUserId: c2.userId, updatedAt: seen })
+        .expect(200);
+      const edit = await admin().patch(`/admission/leads/${lead.id}`, {
+        note: 'পুরোনো কপি থেকে',
+        updatedAt: seen,
+      });
+      expect(edit.status).toBe(409);
+      expect(edit.body.code).toBe('STALE');
+      const stage = await admin().post(`/admission/leads/${lead.id}/progress`, {
+        stage: 'VISITED',
+        updatedAt: seen,
+      });
+      expect(stage.status).toBe(409);
+      expect(stage.body.code).toBe('STALE');
+      const now = (await admin().get(`/admission/leads/${lead.id}`).expect(200))
+        .body as AdmissionLeadDetail;
+      expect(now).toMatchObject({ counselor: { id: c2.userId }, note: null, stage: 'NEW' });
+      // From the fresh copy both go through.
+      const edited = (
+        await admin()
+          .patch(`/admission/leads/${lead.id}`, { note: 'নতুন কপি থেকে', updatedAt: now.updatedAt })
+          .expect(200)
+      ).body as AdmissionLeadDetail;
+      await admin()
+        .post(`/admission/leads/${lead.id}/progress`, {
+          stage: 'VISITED',
+          updatedAt: edited.updatedAt,
+        })
+        .expect(200);
+    });
+  });
+
   describe('convert to an application', () => {
     it('refused for a closed cycle, a class the lead did not ask about, or another cycle than the lead’s', async () => {
       const closed = await admissionCycle(h, s);
