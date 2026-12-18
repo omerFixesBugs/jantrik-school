@@ -2406,6 +2406,51 @@ user_id)`, `note`, `(tenant_id, application_id)` → `admission_applications` (u
   `admission-leads-rls.test.ts` (isolation, composite keys, grants, CHECKs, the live index),
   `schema-safety.test.ts` lists the three tables.
 
+### The library (phase 2 item 4, docs/library.md)
+
+One migration, `20261218231205_library`: the enums `library_copy_state` (AVAILABLE, ON_LOAN,
+LOST, DAMAGED, WITHDRAWN) and `library_loan_end` (RETURNED, LOST) and six tenant tables. No
+policy, grant, column or function of an existing table changes. Forced RLS with the wrapped
+`tenant_isolation` policy and `UNIQUE (tenant_id, id)` on all six; every key `ON DELETE RESTRICT
+ON UPDATE RESTRICT`; no DELETE grant anywhere (nothing in the library is deleted).
+
+- **`library_settings`**: one row per institute (`UNIQUE (tenant_id)`): `student_loan_days`,
+  `staff_loan_days` (1–365), `student_max_loans`, `staff_max_loans` (1–50), `max_renewals`
+  (0–10), `accession_prefix` (`^[A-Z0-9]{0,8}$`), `last_accession_no` (≥ 0; the counter),
+  `updated_by_id`. Grants `SELECT, INSERT` and UPDATE of those columns and `updated_at`.
+- **`library_categories`**: `name_bn`, `name_en` (1–60, plain), `sort_order`, `is_active`;
+  `UNIQUE (tenant_id, name_bn)`. Grants `SELECT, INSERT` and UPDATE (names, order, on, `updated_at`).
+- **`library_keepers`**: `(tenant_id, user_id)` → `staff_profiles (tenant_id, user_id)`, unique;
+  `added_by_id`, `added_at`, `removed_at` and `removed_by_id` (both or neither, CHECK). Grants
+  `SELECT, INSERT` and UPDATE of the adding and removing columns: a removal is a column.
+- **`library_titles`**: `title` (1–300), `authors` (≤ 300), `publisher` (≤ 200), `edition` (≤ 60),
+  `published_year` (1000–2100), `isbn` (`^([0-9]{9}[0-9X]|97[89][0-9]{10})$`; the check digit is
+  the API's), `(tenant_id, category_id)` → `library_categories`, `language` (bn, en, ar, other),
+  `shelf` (≤ 60), `note` (≤ 1000, line breaks allowed), `created_by_id`. Grants `SELECT, INSERT`
+  and UPDATE of the catalogued fields (never `created_by_id`).
+- **`library_copies`**: `(tenant_id, title_id)` → `library_titles`, `accession_no`
+  (`^[A-Z0-9][A-Z0-9./-]{0,29}$`, `UNIQUE (tenant_id, accession_no)`), `state`, `state_note`
+  (≤ 500), `state_changed_at`, `created_by_id`; `UNIQUE (tenant_id, id, title_id)` for the loans'
+  key. Grants `SELECT, INSERT` and `UPDATE (state, state_note, state_changed_at, updated_at)`: the
+  number and the title never change.
+- **`library_loans`**: `(tenant_id, copy_id, title_id)` → `library_copies (tenant_id, id,
+title_id)` (the title is the copy's), `(tenant_id, student_id)` → `students` or `(tenant_id,
+staff_user_id)` → `staff_profiles` (exactly one, `library_loans_one_member`), `issued_on`,
+  `issued_at`, `issued_by_id`, `due_on` (≥ `issued_on`), `renewals` (0–50, with
+  `last_renewed_at` exactly when > 0), and the closing columns `closed_at`, `closed_on` (≥
+  `issued_on`), `closed_by_id`, `closed_as` (all or none) and `close_note` (≤ 500, only when
+  closed). Partial unique index `library_loans_open_copy (tenant_id, copy_id) WHERE closed_at IS
+NULL` (one open loan per copy) and `library_loans_open_due_idx (tenant_id, due_on) WHERE
+closed_at IS NULL` (the overdue list). Grants `SELECT, INSERT` and UPDATE of `due_on`,
+  `renewals`, `last_renewed_at`, the closing columns and `updated_at` only: who, which copy and
+  when it went out are history.
+- Stale writes: titles and copies compare `updated_at` under the row lock (409 `STALE`).
+- Exit: INSTITUTE (`src/exit/tables.ts`; `library_titles.authors` reviewed: not a secret). Audit
+  entities `library_title`, `library_copy`, `library_loan`, `library_settings`,
+  `library_keeper`, `library_category`, NOT_YET_LISTED in the retention list. Tests:
+  `library-rls.test.ts` (isolation, composite keys, grants, the open-loan index, every CHECK);
+  `schema-safety.test.ts` lists the six tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
