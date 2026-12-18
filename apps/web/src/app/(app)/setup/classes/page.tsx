@@ -221,7 +221,8 @@ export default function ClassesPage() {
                               c.usage.sections +
                                 c.usage.subjects +
                                 c.usage.enrolments +
-                                c.usage.boardMarhalas >
+                                c.usage.boardMarhalas +
+                                c.usage.admissionLeads >
                               0
                             }
                             onEdit={() => setDialog({ kind: 'class', item: c })}
