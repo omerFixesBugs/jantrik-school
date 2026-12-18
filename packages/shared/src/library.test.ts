@@ -162,7 +162,6 @@ describe('request schemas', () => {
       staffMaxLoans: 5,
       maxRenewals: 2,
       accessionPrefix: 'lib',
-      updatedAt: null,
     };
     expect(librarySettingsSchema.parse(base).accessionPrefix).toBe('LIB');
     expect(librarySettingsSchema.safeParse({ ...base, maxRenewals: 11 }).success).toBe(false);

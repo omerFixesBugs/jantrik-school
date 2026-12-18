@@ -273,7 +273,7 @@ export const libraryLabelsQuerySchema = z
   });
 export type LibraryLabelsQuery = z.output<typeof libraryLabelsQuerySchema>;
 
-/** PUT /library/settings (OWNER/ADMIN, P2-4.7), with the `updatedAt` read (null: never saved). */
+/** PUT /library/settings (OWNER/ADMIN, P2-4.7): the whole set; a new prefix numbers new copies. */
 export const librarySettingsSchema = z
   .object({
     studentLoanDays: int(R.loanDays.min, R.loanDays.max),
@@ -286,7 +286,6 @@ export const librarySettingsSchema = z
       .trim()
       .transform((v) => v.toUpperCase())
       .pipe(z.string().regex(/^[A-Z0-9]{0,8}$/, 'invalid_prefix')),
-    updatedAt: seen.nullable(),
   })
   .strict();
 export type LibrarySettingsInput = z.input<typeof librarySettingsSchema>;
