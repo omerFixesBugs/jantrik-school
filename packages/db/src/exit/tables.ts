@@ -334,6 +334,17 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
     },
   },
   admission_lead_activities: institute,
+  // Phase 2 item 4: the library's rules, categories, keepers, catalogue, copies and loans (the
+  // loans link students and staff, kept like attendance_records).
+  library_settings: institute,
+  library_categories: institute,
+  library_keepers: institute,
+  library_titles: {
+    class: 'INSTITUTE',
+    reviewed: { authors: 'the book’s writers, as catalogued' },
+  },
+  library_copies: institute,
+  library_loans: institute,
 
   // ── Promotion (P5) ──
   promotion_runs: institute,

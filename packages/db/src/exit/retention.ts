@@ -213,6 +213,15 @@ export const AUDIT_ENTITIES = {
   // once listed, like the applications' edits).
   admission_lead: 'NOT_YET_LISTED',
   admission_lead_source: 'NOT_YET_LISTED',
+  // Phase 2 item 4: the library's catalogue (titles, copies and their states), loans (issued,
+  // renewed, returned, lost, with any override), its rules, keepers and categories (2 years once
+  // listed: no money and no marks).
+  library_title: 'NOT_YET_LISTED',
+  library_copy: 'NOT_YET_LISTED',
+  library_loan: 'NOT_YET_LISTED',
+  library_settings: 'NOT_YET_LISTED',
+  library_keeper: 'NOT_YET_LISTED',
+  library_category: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

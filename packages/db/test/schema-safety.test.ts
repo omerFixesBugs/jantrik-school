@@ -40,6 +40,13 @@ describe('schema safety net', () => {
         'admission_lead_sources',
         'admission_leads',
         'admission_lead_activities',
+        // Phase 2 item 4: the library.
+        'library_settings',
+        'library_categories',
+        'library_keepers',
+        'library_titles',
+        'library_copies',
+        'library_loans',
         'appearance_settings',
         'fee_settings',
         'fee_heads',

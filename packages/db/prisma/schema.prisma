@@ -810,6 +810,15 @@ model User {
   admissionLeadsCreated   AdmissionLead[]         @relation("AdmissionLeadCreatedBy")
   admissionLeadActivities AdmissionLeadActivity[] @relation("AdmissionLeadActivityBy")
 
+  // The library (phase 2 item 4).
+  libraryTitlesCreated  LibraryTitle[]    @relation("LibraryTitleCreatedBy")
+  libraryCopiesCreated  LibraryCopy[]     @relation("LibraryCopyCreatedBy")
+  libraryLoansIssued    LibraryLoan[]     @relation("LibraryLoanIssuedBy")
+  libraryLoansClosed    LibraryLoan[]     @relation("LibraryLoanClosedBy")
+  libraryKeepersAdded   LibraryKeeper[]   @relation("LibraryKeeperAddedBy")
+  libraryKeepersRemoved LibraryKeeper[]   @relation("LibraryKeeperRemovedBy")
+  librarySettingsSaved  LibrarySettings[] @relation("LibrarySettingsUpdatedBy")
+
   @@map("users")
 }
 
@@ -1060,6 +1069,14 @@ model Tenant {
   admissionLeadSources    AdmissionLeadSource[]
   admissionLeads          AdmissionLead[]
   admissionLeadActivities AdmissionLeadActivity[]
+
+  // The library (phase 2 item 4).
+  librarySettings   LibrarySettings?
+  libraryCategories LibraryCategory[]
+  libraryKeepers    LibraryKeeper[]
+  libraryTitles     LibraryTitle[]
+  libraryCopies     LibraryCopy[]
+  libraryLoans      LibraryLoan[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1541,6 +1558,8 @@ model Student {
   assessmentMarks         AssessmentMark[]
   /// Diary item 11, DI-2: homework checked.
   diaryChecks             DiaryCheck[]
+  /// Phase 2 item 4: library books borrowed.
+  libraryLoans            LibraryLoan[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, studentCode])
@@ -1782,6 +1801,9 @@ model StaffProfile {
   leaveApplications StaffLeaveApplication[]
   /// Phase 2 item 3: the admission leads this person follows up.
   admissionLeads    AdmissionLead[]
+  /// Phase 2 item 4: a library keeper, and the books this person borrowed.
+  libraryKeeper     LibraryKeeper?
+  libraryLoans      LibraryLoan[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -4687,6 +4709,212 @@ model AdmissionLeadActivity {
   @@index([tenantId, leadId, at])
   @@index([byUserId])
   @@map("admission_lead_activities")
+}
+
+// ───────────────────────────── The library (phase 2 item 4) ─────────────────────────────
+// Titles and their copies (each copy's accession number is its barcode), lending to students and
+// staff, returns and renewals (docs/library.md, docs/plans/phase2.md → P2-4). Nothing here is
+// deleted: a copy is withdrawn, a category turned off, a keeper removed by a column, a loan closed.
+
+/// Where a physical copy is (P2-4.5). ON_LOAN only while it has an open loan.
+enum LibraryCopyState {
+  AVAILABLE
+  ON_LOAN
+  LOST
+  DAMAGED
+  WITHDRAWN
+
+  @@map("library_copy_state")
+}
+
+/// How a loan ended: brought back, or the copy marked lost while out (P2-4.5, P2-4.8).
+enum LibraryLoanEnd {
+  RETURNED
+  LOST
+
+  @@map("library_loan_end")
+}
+
+/// The institute's lending rules (P2-4.7): one row, made with the defaults on the first write
+/// (reads fall back to them). Also the accession numbers' counter (P2-4.4).
+model LibrarySettings {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @unique @map("tenant_id") @db.Uuid
+  studentLoanDays Int      @default(14) @map("student_loan_days") @db.SmallInt
+  staffLoanDays   Int      @default(30) @map("staff_loan_days") @db.SmallInt
+  studentMaxLoans Int      @default(2) @map("student_max_loans") @db.SmallInt
+  staffMaxLoans   Int      @default(5) @map("staff_max_loans") @db.SmallInt
+  maxRenewals     Int      @default(2) @map("max_renewals") @db.SmallInt
+  /// Auto-numbered copies are `<prefix>-<6 digits>` (just the digits with no prefix).
+  accessionPrefix String   @default("L") @map("accession_prefix")
+  /// The last number the counter gave (typed-in numbers are skipped, not counted).
+  lastAccessionNo Int      @default(0) @map("last_accession_no")
+  updatedById     String?  @map("updated_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?  @relation("LibrarySettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([updatedById])
+  @@map("library_settings")
+}
+
+/// The institute's own list of categories (P2-4.3): turned off, never deleted.
+model LibraryCategory {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  nameBn    String   @map("name_bn")
+  nameEn    String?  @map("name_en")
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  titles LibraryTitle[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, nameBn])
+  @@map("library_categories")
+}
+
+/// A staff member OWNER/ADMIN named to run the counter (P2-4.2). Removed by `removed_at`.
+model LibraryKeeper {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  /// Composite to staff_profiles (tenant_id, user_id): this institute's staff.
+  userId      String    @map("user_id") @db.Uuid
+  addedById   String    @map("added_by_id") @db.Uuid
+  addedAt     DateTime  @default(now()) @map("added_at") @db.Timestamptz(3)
+  removedAt   DateTime? @map("removed_at") @db.Timestamptz(3)
+  removedById String?   @map("removed_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  staff     StaffProfile @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  addedBy   User         @relation("LibraryKeeperAddedBy", fields: [addedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  removedBy User?        @relation("LibraryKeeperRemovedBy", fields: [removedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId])
+  @@index([addedById])
+  @@index([removedById])
+  @@map("library_keepers")
+}
+
+/// A book as catalogued (P2-4.3); its physical copies are `library_copies`.
+model LibraryTitle {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  title         String
+  authors       String?
+  publisher     String?
+  edition       String?
+  publishedYear Int?     @map("published_year") @db.SmallInt
+  /// ISBN-10 or ISBN-13, ASCII digits (an ISBN-10 may end in X), checksum checked by the API.
+  isbn          String?
+  categoryId    String?  @map("category_id") @db.Uuid
+  /// bn, en, ar or other.
+  language      String   @default("bn")
+  /// Where it stands (shelf, rack).
+  shelf         String?
+  note          String?
+  createdById   String   @map("created_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  category  LibraryCategory? @relation(fields: [tenantId, categoryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User             @relation("LibraryTitleCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  copies    LibraryCopy[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, title])
+  @@index([tenantId, categoryId])
+  @@index([tenantId, isbn])
+  @@index([createdById])
+  @@map("library_titles")
+}
+
+/// One physical copy (P2-4.3): its accession number is its barcode (P2-4.4). Never deleted.
+model LibraryCopy {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  titleId        String           @map("title_id") @db.Uuid
+  /// ASCII, upper case: unique in the institute; what the label's barcode holds.
+  accessionNo    String           @map("accession_no")
+  state          LibraryCopyState @default(AVAILABLE)
+  /// Why it is lost, damaged or withdrawn (or a return's note on damage).
+  stateNote      String?          @map("state_note")
+  stateChangedAt DateTime         @default(now()) @map("state_changed_at") @db.Timestamptz(3)
+  createdById    String           @map("created_by_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  title     LibraryTitle  @relation(fields: [tenantId, titleId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User          @relation("LibraryCopyCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  loans     LibraryLoan[]
+
+  @@unique([tenantId, id])
+  /// So a loan's title is always its copy's.
+  @@unique([tenantId, id, titleId])
+  @@unique([tenantId, accessionNo])
+  @@index([tenantId, titleId])
+  @@index([tenantId, state])
+  @@index([createdById])
+  @@map("library_copies")
+}
+
+/// A copy lent to exactly one student or staff member (P2-4.6, P2-4.8): history, never deleted.
+model LibraryLoan {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  tenantId      String          @map("tenant_id") @db.Uuid
+  copyId        String          @map("copy_id") @db.Uuid
+  /// The copy's title (composite with the copy): the reports count titles.
+  titleId       String          @map("title_id") @db.Uuid
+  studentId     String?         @map("student_id") @db.Uuid
+  /// Composite to staff_profiles (tenant_id, user_id).
+  staffUserId   String?         @map("staff_user_id") @db.Uuid
+  /// The calendar day it went out (the institute's), up to 60 days back for a paper register.
+  issuedOn      DateTime        @map("issued_on") @db.Date
+  issuedAt      DateTime        @default(now()) @map("issued_at") @db.Timestamptz(3)
+  issuedById    String          @map("issued_by_id") @db.Uuid
+  dueOn         DateTime        @map("due_on") @db.Date
+  renewals      Int             @default(0) @db.SmallInt
+  lastRenewedAt DateTime?       @map("last_renewed_at") @db.Timestamptz(3)
+  /// Closed: all four (and maybe a note) or none. Open loans have no closed_at.
+  closedAt      DateTime?       @map("closed_at") @db.Timestamptz(3)
+  closedOn      DateTime?       @map("closed_on") @db.Date
+  closedById    String?         @map("closed_by_id") @db.Uuid
+  closedAs      LibraryLoanEnd? @map("closed_as")
+  closeNote     String?         @map("close_note")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  copy     LibraryCopy   @relation(fields: [tenantId, copyId, titleId], references: [tenantId, id, titleId], onDelete: Restrict, onUpdate: Restrict)
+  student  Student?      @relation(fields: [tenantId, studentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  staff    StaffProfile? @relation(fields: [tenantId, staffUserId], references: [tenantId, userId], onDelete: Restrict, onUpdate: Restrict)
+  issuedBy User          @relation("LibraryLoanIssuedBy", fields: [issuedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  closedBy User?         @relation("LibraryLoanClosedBy", fields: [closedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// One open loan per copy (P2-4.8).
+  @@unique([tenantId, copyId], map: "library_loans_open_copy", where: raw("closed_at IS NULL"))
+  @@index([tenantId, dueOn], map: "library_loans_open_due_idx", where: raw("closed_at IS NULL"))
+  @@index([tenantId, copyId, issuedAt])
+  @@index([tenantId, studentId, issuedAt])
+  @@index([tenantId, staffUserId, issuedAt])
+  @@index([tenantId, titleId, issuedOn])
+  @@index([tenantId, issuedAt])
+  @@index([tenantId, closedAt])
+  @@index([issuedById])
+  @@index([closedById])
+  @@map("library_loans")
 }
 
 // ───────────────────────────── Promotion and new session (sprint 1 P5) ─────────────────────────────
