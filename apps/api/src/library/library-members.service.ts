@@ -10,6 +10,7 @@ import {
   maxLoansFor,
   toAsciiDigits,
   type IsoDate,
+  type LibraryClassOption,
   type LibraryLoanView,
   type LibraryMemberDetail,
   type LibraryMemberHit,
@@ -225,6 +226,27 @@ export class LibraryMembersService {
   /** The `where` of a member's loans. */
   static whereMember(kind: LibraryMemberKind, id: string): Prisma.LibraryLoanWhereInput {
     return kind === 'STUDENT' ? { studentId: id } : { staffUserId: id };
+  }
+
+  /** GET /library/classes (OWNER/ADMIN and keepers): the active classes with this year's sections. */
+  async classes(): Promise<LibraryClassOption[]> {
+    await this.access.requireCirculate();
+    const yearId = await this.yearId();
+    const rows = await this.db.tx.classLevel.findMany({
+      where: { isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        nameBn: true,
+        nameEn: true,
+        sections: {
+          where: { academicYearId: yearId, isActive: true },
+          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+          select: { id: true, name: true },
+        },
+      },
+    });
+    return rows;
   }
 
   // ─────────────────────────── Finding members ───────────────────────────

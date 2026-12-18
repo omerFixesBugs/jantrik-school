@@ -34,6 +34,7 @@ import {
   updateLibraryTitleSchema,
   type LibraryAccess,
   type LibraryCategoryView,
+  type LibraryClassOption,
   type LibraryCopyLookup,
   type LibraryKeeperView,
   type LibraryLabel,
@@ -163,6 +164,11 @@ export class LibraryController {
   }
 
   // ─────────────────────────── Members ───────────────────────────
+
+  @Get('classes')
+  classes(): Promise<LibraryClassOption[]> {
+    return this.members.classes();
+  }
 
   @Get('members')
   findMembers(@Query() q: MembersQueryDto): Promise<LibraryMemberHit[]> {

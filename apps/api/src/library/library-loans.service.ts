@@ -66,8 +66,8 @@ const RECENT = 15;
 const MOST_BORROWED = 20;
 
 const ROLE_LABELS: Record<string, { bn: string; en: string }> = {
-  OWNER: { bn: 'মালিক', en: 'Owner' },
-  ADMIN: { bn: 'অ্যাডমিন', en: 'Admin' },
+  OWNER: { bn: 'প্রতিষ্ঠান প্রধান', en: 'Owner' },
+  ADMIN: { bn: 'প্রশাসক', en: 'Admin' },
   TEACHER: { bn: 'শিক্ষক', en: 'Teacher' },
   ACCOUNTANT: { bn: 'হিসাবরক্ষক', en: 'Accountant' },
   STAFF: { bn: 'কর্মী', en: 'Staff' },

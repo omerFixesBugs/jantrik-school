@@ -460,6 +460,14 @@ export interface LibraryMostBorrowed {
   rows: { title: { id: string; title: string; authors: string | null }; loans: number }[];
 }
 
+/** GET /library/classes: this year's classes and their sections (the filters of the desk). */
+export interface LibraryClassOption {
+  id: string;
+  nameBn: string;
+  nameEn: string | null;
+  sections: { id: string; name: string }[];
+}
+
 /** GET /library/labels: copies to print (not withdrawn). */
 export interface LibraryLabel {
   copyId: string;

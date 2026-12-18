@@ -5,6 +5,7 @@ import {
   type IsoDate,
   type LibraryAccess,
   type LibraryCategoryView,
+  type LibraryClassOption,
   type LibraryCopyLookup,
   type LibraryKeeperView,
   type LibraryLabel,
@@ -666,6 +667,13 @@ describe('library', () => {
       expect(staff.map((m) => [m.kind, m.id])).toEqual([['STAFF', lender.userId]]);
       expect(staff[0]!.roles).toEqual(['TEACHER']);
       await teacher().get('/library/members?q=Borrowing').expect(403);
+      // The desk's class and section filters: this year's sections only.
+      const classes = (await desk().get('/library/classes').expect(200))
+        .body as LibraryClassOption[];
+      expect(classes.find((c) => c.id === s.class6)?.sections).toEqual([
+        { id: sectionId, name: 'ক' },
+      ]);
+      await teacher().get('/library/classes').expect(403);
 
       const page = (await desk().get(`/library/members/students/${pupils[0]!.id}`).expect(200))
         .body as LibraryMemberDetail;
