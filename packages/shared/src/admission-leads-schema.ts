@@ -158,6 +158,7 @@ export const createAdmissionLeadSourceSchema = z
   .object({ nameBn: plain(L.sourceName, false), nameEn: optional(L.sourceName, false) })
   .strict();
 export type CreateAdmissionLeadSourceInput = z.input<typeof createAdmissionLeadSourceSchema>;
+export type CreateAdmissionLeadSource = z.output<typeof createAdmissionLeadSourceSchema>;
 
 /** PATCH /admission/lead-sources/:id (OWNER/ADMIN): rename, or turn off or on (never deleted). */
 export const updateAdmissionLeadSourceSchema = z
@@ -169,6 +170,7 @@ export const updateAdmissionLeadSourceSchema = z
   .partial()
   .strict();
 export type UpdateAdmissionLeadSourceInput = z.input<typeof updateAdmissionLeadSourceSchema>;
+export type UpdateAdmissionLeadSource = z.output<typeof updateAdmissionLeadSourceSchema>;
 
 /** PUT /admission/lead-sources/order (OWNER/ADMIN): every source once, in the new order. */
 export const orderAdmissionLeadSourcesSchema = z
