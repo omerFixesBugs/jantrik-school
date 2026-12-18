@@ -65,14 +65,25 @@ export class SetupChecklistService {
         ),
       subjects: async () =>
         has(await tx.subject.findFirst({ where: { isActive: true }, select: { id: true } })),
-      // Someone who works here besides the owners, invited or already in.
-      staff: async () =>
-        has(
+      // Someone who works here besides the owners, invited or already in: an owner who is also
+      // an admin does not count.
+      staff: async () => {
+        const live = { status: { in: ['ACTIVE' as const, 'INVITED' as const] } };
+        const owners = await tx.membership.findMany({
+          where: { role: 'OWNER', ...live },
+          select: { userId: true },
+        });
+        return has(
           await tx.membership.findFirst({
-            where: { role: { in: [...STAFF_BESIDE_OWNER] }, status: { in: ['ACTIVE', 'INVITED'] } },
+            where: {
+              role: { in: [...STAFF_BESIDE_OWNER] },
+              ...live,
+              userId: { notIn: owners.map((o) => o.userId) },
+            },
             select: { id: true },
           }),
-        ),
+        );
+      },
       students: async () =>
         has(await tx.student.findFirst({ where: { deletedAt: null }, select: { id: true } })),
       attendance: async () => has(await tx.attendanceSession.findFirst({ select: { id: true } })),
