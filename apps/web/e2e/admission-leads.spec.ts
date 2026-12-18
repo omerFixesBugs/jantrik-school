@@ -18,7 +18,7 @@ interface Options {
 test('admission enquiry: office adds → counselor logs a call and a follow-up → office converts', async ({
   browser,
 }, testInfo) => {
-  test.setTimeout(150_000);
+  test.setTimeout(200_000);
   // Its own phone and birth registration number per run (a retry must not be a duplicate).
   const n = String((Date.now() + testInfo.retry) % 1e6).padStart(6, '0');
   const phone = `01913${n}`;
@@ -101,6 +101,14 @@ test('admission enquiry: office adds → counselor logs a call and a follow-up �
     await expect(duplicate).toBeVisible();
     await expect(duplicate.getByRole('link')).toHaveAttribute('href', `/admission/leads/${leadId}`);
 
+    // The office opens the edit dialog and leaves it open while the counselor works the enquiry.
+    await office.goto(`/admission/leads/${leadId}`);
+    await expect(office.getByTestId('lead-stage')).toHaveAttribute('data-stage', 'NEW');
+    const officeReadAt = Date.now();
+    await office.getByTestId('lead-edit').click();
+    const editDialog = office.getByTestId('lead-edit-dialog');
+    await expect(editDialog).toBeVisible();
+
     // The counselor (a teacher): finds it from the menu, without a follow-up date yet.
     const counselor = await counselorContext.newPage();
     await passwordLogin(counselor, DEMO.shaplaTeacher);
@@ -132,6 +140,26 @@ test('admission enquiry: office adds → counselor logs a call and a follow-up �
     const dueToday = counselor.getByTestId('follow-ups-today');
     await expect(dueToday).toContainText(child);
     await expect(dueToday.getByTestId('call-link')).toContainText(shownPhone);
+
+    // Back on the office's open dialog: a reconnect reads the lead again once its copy is stale
+    // (30 s), bringing in the counselor's call. Saving the dialog, made on the older copy, is
+    // 409 STALE (said, and the lead shown again), never a save over the newer one.
+    await office.waitForTimeout(Math.max(0, officeReadAt + 31_000 - Date.now()));
+    const reread = office.waitForResponse(
+      (r) =>
+        r.request().method() === 'GET' &&
+        new URL(r.url()).pathname.endsWith(`/admission/leads/${leadId}`),
+    );
+    await officeContext.setOffline(true);
+    await officeContext.setOffline(false);
+    await reread;
+    await expect(office.getByTestId('lead-stage')).toHaveAttribute('data-stage', 'CONTACTED');
+    await editDialog.locator('#edit-note').fill('বড় ভাই এই প্রতিষ্ঠানে পড়ে।');
+    await editDialog.getByRole('button', { name: 'সংরক্ষণ' }).click();
+    await expect(
+      office.getByText('এর মধ্যে অন্য কেউ এই জিজ্ঞাসাটি বদলেছেন।', { exact: false }),
+    ).toBeVisible();
+    await expect(editDialog).toBeHidden();
 
     // The office converts it: the walk-in form opens pre-filled, only class 6 to choose.
     await office.goto(`/admission/leads/${leadId}`);
