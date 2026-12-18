@@ -457,6 +457,52 @@ describe('admission CRM: leads', () => {
     });
   });
 
+  describe('overdue leads', () => {
+    it('an overdue lead changes stage with its date unchanged (sent again or left out)', async () => {
+      const lead = await newLead({ counselorUserId: c1.userId });
+      const c = api(h, c1.token);
+      await c
+        .post(`/admission/leads/${lead.id}/contacts`, {
+          kind: 'CALL',
+          note: 'কথা হয়েছে',
+          nextFollowUpOn: today,
+        })
+        .expect(201);
+      // The date passed since it was set.
+      const past = addDays(today, -2);
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.admissionLead.update({
+          where: { id: lead.id },
+          data: { nextFollowUpOn: new Date(`${past}T00:00:00Z`) },
+        }),
+      );
+      // The dialog sends the date it showed: the lead's own, unchanged, is no new past date.
+      const visited = (
+        await c
+          .post(`/admission/leads/${lead.id}/progress`, { stage: 'VISITED', nextFollowUpOn: past })
+          .expect(200)
+      ).body as AdmissionLeadDetail;
+      expect(visited).toMatchObject({ stage: 'VISITED', nextFollowUpOn: past });
+      const back = (
+        await c.post(`/admission/leads/${lead.id}/progress`, { stage: 'CONTACTED' }).expect(200)
+      ).body as AdmissionLeadDetail;
+      expect(back).toMatchObject({ stage: 'CONTACTED', nextFollowUpOn: past });
+      // A contact that keeps the date is fine too; a different past date is still refused.
+      await c
+        .post(`/admission/leads/${lead.id}/contacts`, {
+          kind: 'MESSAGE',
+          note: 'বার্তা পাঠানো হয়েছে',
+          nextFollowUpOn: past,
+        })
+        .expect(201);
+      const earlier = await c.post(`/admission/leads/${lead.id}/progress`, {
+        nextFollowUpOn: addDays(today, -3),
+      });
+      expect(earlier.status).toBe(422);
+      expect(earlier.body.code).toBe('FOLLOW_UP_PAST');
+    });
+  });
+
   describe('convert to an application', () => {
     it('refused for a closed cycle, a class the lead did not ask about, or another cycle than the lead’s', async () => {
       const closed = await admissionCycle(h, s);
