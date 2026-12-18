@@ -799,6 +799,10 @@ model User {
 
   moduleTrialRequests ModuleTrialRequest[] @relation("ModuleTrialRequestBy")
 
+  questionsCreated  Question[] @relation("QuestionCreatedBy")
+  questionsUpdated  Question[] @relation("QuestionUpdatedBy")
+  questionsArchived Question[] @relation("QuestionArchivedBy")
+
   @@map("users")
 }
 
@@ -1037,6 +1041,10 @@ model Tenant {
   // Self-serve UX (phase 2 item 1, docs/plans/phase2.md → P2-1).
   setupChecklistState SetupChecklistState?
   moduleTrialRequests ModuleTrialRequest[]
+
+  // The question bank (phase 2 item 2a).
+  questionChapters QuestionChapter[]
+  questions        Question[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -1351,6 +1359,8 @@ model Subject {
   assessmentSchemeAssignments AssessmentSchemeAssignment[]
   assessments                 Assessment[]
   assessmentSchemeOverrides   AssessmentSchemeOverride[]
+  questionChapters            QuestionChapter[]
+  questions                   Question[]
 
   @@unique([tenantId, id])
   /// So rows can carry the class level and be checked against a section's class.
@@ -2002,6 +2012,107 @@ model ExamRemarkSnippet {
   @@unique([tenantId, id])
   @@unique([tenantId, language, text])
   @@map("exam_remark_snippets")
+}
+
+/// A question's kind (phase 2 item 2a, docs/exams.md → The question bank).
+enum QuestionKind {
+  /// Multiple choice: four options, one right (with numbered statements for multiple completion).
+  MCQ
+  /// A creative question (সৃজনশীল): a stimulus and its parts with marks.
+  CQ
+
+  @@map("question_kind")
+}
+
+enum QuestionDifficulty {
+  EASY
+  MEDIUM
+  HARD
+
+  @@map("question_difficulty")
+}
+
+/// A chapter of a subject's question bank (phase 2 item 2a, P2-2.7): typed by the subject's
+/// teachers, in their order. Removed only while no question is in it (RESTRICT).
+model QuestionChapter {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  subjectId String   @map("subject_id") @db.Uuid
+  /// 1–100 plain characters (CHECK), once per subject.
+  name      String
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  subject   Subject    @relation(fields: [tenantId, subjectId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  questions Question[]
+
+  @@unique([tenantId, id])
+  // What a question's chapter key points at: a chapter of the question's own subject.
+  @@unique([tenantId, id, subjectId])
+  @@unique([tenantId, subjectId, name])
+  @@map("question_chapters")
+}
+
+/// A question of a subject's bank (phase 2 item 2a, docs/plans/phase2.md → Item 2): an MCQ or a
+/// CQ, plain text (P2-2.3), shared by the subject's teachers (P2-2.2). Deleted only while no paper
+/// uses it (2b's items refer to it with RESTRICT), archived otherwise. Each kind's shape: CHECKs.
+model Question {
+  id              String             @id @default(uuid(7)) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  /// Never changes (no UPDATE grant).
+  subjectId       String             @map("subject_id") @db.Uuid
+  /// Null: in no chapter yet.
+  chapterId       String?            @map("chapter_id") @db.Uuid
+  /// Never changes (no UPDATE grant).
+  kind            QuestionKind
+  /// bn, en or ar (CHECK, P2-2.6).
+  language        String
+  /// The MCQ's question or the CQ's stimulus: 1–4000 characters, line breaks allowed.
+  stem            String
+  /// MCQ multiple completion: 2–5 numbered statements (a JSON array of strings); else null.
+  statements      Json?
+  /// MCQ: exactly four options (a JSON array of strings); CQ: null.
+  options         Json?
+  /// MCQ: the right option, 0–3; CQ: null.
+  answer          Int?               @db.SmallInt
+  explanation     String?
+  /// CQ: NCTB (four parts of 1-2-3-4 marks) or FREE (P2-2.5); MCQ: null.
+  cqTemplate      String?            @map("cq_template")
+  /// CQ: its parts, a JSON array of { text, marks }; MCQ: null.
+  parts           Json?
+  pictureFileId   String?            @map("picture_file_id") @db.Uuid
+  /// Always QUESTION_IMAGE (CHECK): part of the foreign key, so the file can only be a question's.
+  pictureFileKind StoredFileKind     @default(QUESTION_IMAGE) @map("picture_file_kind")
+  difficulty      QuestionDifficulty @default(MEDIUM)
+  /// Free tags (P2-2.9), the board exam year among them: at most 10.
+  tags            String[]           @default([])
+  /// Never changes (no UPDATE grant).
+  createdById     String             @map("created_by_id") @db.Uuid
+  updatedById     String             @map("updated_by_id") @db.Uuid
+  archivedAt      DateTime?          @map("archived_at") @db.Timestamptz(3)
+  archivedById    String?            @map("archived_by_id") @db.Uuid
+  /// Raised by every edit of the text; an edit from an older copy is refused (P2-2.2).
+  version         Int                @default(1)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  subject    Subject          @relation(fields: [tenantId, subjectId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  // Composite with the subject: the chapter is always one of the question's own subject.
+  chapter    QuestionChapter? @relation(fields: [tenantId, chapterId, subjectId], references: [tenantId, id, subjectId], onDelete: Restrict, onUpdate: Restrict)
+  picture    StoredFile?      @relation("QuestionPicture", fields: [tenantId, pictureFileId, pictureFileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+  createdBy  User             @relation("QuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy  User             @relation("QuestionUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  archivedBy User?            @relation("QuestionArchivedBy", fields: [archivedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // One file is used in one place (also the foreign key's index).
+  @@unique([tenantId, pictureFileId, pictureFileKind])
+  // The list by subject and chapter; also the chapter key's index.
+  @@index([tenantId, subjectId, chapterId])
+  @@map("questions")
 }
 
 /// An exam room (the institute's own list, reused by every exam's seat plan).
@@ -3938,6 +4049,8 @@ enum StoredFileKind {
   BAZAR_MEMO
   /// A photo on a diary entry (diary item 11, DI-1, docs/diary.md → Photos).
   DIARY_IMAGE
+  /// A question's picture, a diagram (phase 2 item 2a, docs/exams.md → The question bank).
+  QUESTION_IMAGE
 
   @@map("stored_file_kind")
 }
@@ -3971,6 +4084,7 @@ model StoredFile {
   examBoardLogo    ExamBoard?             @relation("ExamBoardLogo")
   bazarPhoto       BazarEntryPhoto?       @relation("BazarEntryPhotoFile")
   diaryImage       DiaryEntryImage?       @relation("DiaryEntryImageFile")
+  questionPicture  Question?              @relation("QuestionPicture")
 
   @@unique([tenantId, id])
   // What the kind-bound foreign keys point at.

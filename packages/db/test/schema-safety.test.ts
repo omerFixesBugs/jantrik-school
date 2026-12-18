@@ -59,6 +59,9 @@ describe('schema safety net', () => {
         'exam_rooms',
         // Workload item 10a: the report card comment bank.
         'exam_remark_snippets',
+        // Phase 2 item 2a: the question bank.
+        'question_chapters',
+        'questions',
         'exams',
         'exam_classes',
         'exam_subjects',

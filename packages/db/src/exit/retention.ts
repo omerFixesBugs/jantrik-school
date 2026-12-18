@@ -200,6 +200,10 @@ export const AUDIT_ENTITIES = {
   // (2 years once listed).
   setup_checklist: 'NOT_YET_LISTED',
   module_trial_request: 'NOT_YET_LISTED',
+  // Phase 2 item 2a: the question bank's chapters and questions (setup-like teaching material, so
+  // 2 years once listed).
+  question_chapter: 'NOT_YET_LISTED',
+  question: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

@@ -225,6 +225,10 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   exam_rooms: institute,
   // Workload item 10a: the report card comment bank.
   exam_remark_snippets: institute,
+  // Phase 2 item 2a: the question bank's chapters and questions (a picture is a stored file, under
+  // files/ like the others).
+  question_chapters: institute,
+  questions: institute,
   exams: institute,
   exam_classes: {
     class: 'INSTITUTE',
