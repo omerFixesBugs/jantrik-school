@@ -7,7 +7,8 @@
       "exams": "পরীক্ষা",
       "setup": "সেটআপ",
       "boards": "বোর্ড নিবন্ধন",
-      "assessments": "শ্রেণি পরীক্ষা"
+      "assessments": "শ্রেণি পরীক্ষা",
+      "questions": "প্রশ্নব্যাংক"
     },
     "sheetStatus": {
       "DRAFT": "খসড়া",

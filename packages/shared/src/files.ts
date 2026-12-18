@@ -13,6 +13,7 @@ export const STORED_FILE_KINDS = [
   'DOCUMENT_ASSET',
   'BAZAR_MEMO',
   'DIARY_IMAGE',
+  'QUESTION_IMAGE',
 ] as const;
 export type StoredFileKind = (typeof STORED_FILE_KINDS)[number];
 
@@ -62,6 +63,13 @@ export const FILE_LIMITS: Record<StoredFileKind, FileLimit> = {
     maxBytes: 250 * 1024,
     box: { width: 1600, height: 1600 },
     mimes: ['image/jpeg'],
+  },
+  // A question's picture (phase 2 item 2a, P2-2.3): a diagram printed on a paper. PNG keeps lines
+  // sharp; a photo that will not fit as PNG becomes a JPEG.
+  QUESTION_IMAGE: {
+    maxBytes: 250 * 1024,
+    box: { width: 1600, height: 1600 },
+    mimes: ['image/png', 'image/jpeg'],
   },
 };
 

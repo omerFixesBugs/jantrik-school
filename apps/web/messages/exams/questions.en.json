@@ -1,0 +1,179 @@
+{
+  "questions": {
+    "title": "Question bank",
+    "hint": "Keep your subject's questions by chapter, once. Question papers will be built from them.",
+    "classLabel": "Class",
+    "subjectLabel": "Subject",
+    "subjectOption": "{name} ({count})",
+    "noSubjects": {
+      "teacherTitle": "No subject to write questions for",
+      "teacherText": "You write questions for the subjects you teach this year. Ask the office to assign your subjects in a section.",
+      "adminTitle": "No subjects yet",
+      "adminText": "Add classes and their subjects in setup first; then their questions can be kept here."
+    },
+    "chapters": {
+      "title": "Chapters",
+      "filter": "Show questions of a chapter",
+      "all": "All chapters",
+      "none": "No chapter",
+      "edit": "Edit chapters",
+      "emptyText": "No chapters yet. Add the subject's chapters to group its questions.",
+      "editTitle": "Chapters",
+      "editHint": "Type the chapters in the book's order. A chapter with questions cannot be removed.",
+      "name": "Chapter {n}",
+      "add": "Add a chapter",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "remove": "Remove",
+      "questions": "{n, plural, one {{count} question} other {{count} questions}}",
+      "save": "Save chapters",
+      "saved": "Chapters saved",
+      "nameRequired": "Type the chapter's name",
+      "nameTooLong": "At most 100 characters",
+      "duplicate": "Two chapters have this name",
+      "inUse": "“{name}” still has {n, plural, one {{count} question} other {{count} questions}} (archived ones count too). Move them to another chapter first.",
+      "unknown": "The chapters were changed meanwhile. The current list is shown; try again.",
+      "stale": "Someone changed the chapters while you were editing. Their list is shown now; make your change again."
+    },
+    "filters": {
+      "label": "Find questions",
+      "search": "Search the questions' text",
+      "searchPlaceholder": "Search words in the questions",
+      "kind": "Kind",
+      "kindAll": "All",
+      "kindShort": {
+        "MCQ": "MCQ",
+        "CQ": "CQ"
+      },
+      "difficulty": "Difficulty",
+      "difficultyAll": "Any difficulty",
+      "archived": "In use or archived",
+      "archivedOption": {
+        "false": "In use",
+        "true": "Archived",
+        "all": "In use and archived"
+      },
+      "tag": "Tag",
+      "tagPlaceholder": "Tag, e.g. Dhaka Board 2023",
+      "clear": "Clear filters"
+    },
+    "list": {
+      "title": "Questions",
+      "count": "{n, plural, one {{count} question} other {{count} questions}}",
+      "empty": "No questions yet",
+      "emptyText": "Add the first MCQ or creative question for this subject.",
+      "emptyFiltered": "No question matches these filters",
+      "pages": "Pages",
+      "prev": "Previous",
+      "next": "Next",
+      "page": "Page {page} of {pages}",
+      "marks": "Marks {marks}",
+      "picture": "Picture",
+      "archived": "Archived",
+      "tags": "Tags",
+      "filterTag": "Show questions tagged {tag}"
+    },
+    "actions": {
+      "add": "Add a question",
+      "edit": "Edit",
+      "archive": "Archive",
+      "unarchive": "Bring back",
+      "archived": "Question archived",
+      "unarchived": "Question brought back",
+      "delete": "Delete",
+      "deleteTitle": "Delete this question?",
+      "deleteText": "It is removed for good. A question you may want later can be archived instead.",
+      "deleted": "Question deleted",
+      "inUse": "A question paper uses this question, so it cannot be deleted. Archive it instead."
+    },
+    "kind": {
+      "MCQ": "MCQ",
+      "CQ": "Creative (CQ)"
+    },
+    "difficulty": {
+      "EASY": "Easy",
+      "MEDIUM": "Medium",
+      "HARD": "Hard"
+    },
+    "language": {
+      "bn": "বাংলা",
+      "en": "English",
+      "ar": "العربية"
+    },
+    "template": {
+      "FOUR_LEVELS": "NCTB (1-2-3-4)",
+      "FREE": "Own parts"
+    },
+    "levels": {
+      "KNOWLEDGE": "Knowledge",
+      "COMPREHENSION": "Comprehension",
+      "APPLICATION": "Application",
+      "HIGHER": "Higher ability"
+    },
+    "problems": {
+      "required": "Fill this in",
+      "tooLong": "Too long",
+      "marks": "Marks: a whole number from 1 to 20",
+      "answer": "Choose the right option",
+      "tags": "At most 10 tags",
+      "tagTooLong": "A tag is at most 40 characters"
+    },
+    "preview": {
+      "label": "As printed",
+      "answer": "Answer:"
+    },
+    "editor": {
+      "newTitle": "New question",
+      "editTitle": "Edit question",
+      "save": "Save question",
+      "saved": "Question saved",
+      "fix": "Some fields need attention",
+      "stale": "Someone saved this question while you were editing it.",
+      "staleNote": "Someone saved this question while you were editing it. Load their copy, or keep yours and save it over theirs.",
+      "loadTheirs": "Load their copy",
+      "keepMine": "Keep mine",
+      "unknownChapter": "That chapter was removed meanwhile. Choose another.",
+      "pictureFailed": "The question is saved, but not its picture: {reason}",
+      "kind": "Kind",
+      "language": "Language of the question",
+      "chapter": "Chapter",
+      "difficulty": "Difficulty",
+      "stemMcq": "Question",
+      "stemCq": "Stimulus (the passage the parts ask about)",
+      "picture": "Picture (optional)",
+      "addPicture": "Add a picture",
+      "changePicture": "Change the picture",
+      "removePicture": "Remove the picture",
+      "pictureHint": "A diagram or figure, PNG or JPEG. It is made smaller to fit the paper.",
+      "tooLarge": "This picture is too large. Choose one under 5 MB.",
+      "multi": "Multiple completion (i, ii, iii)",
+      "multiHint": "Numbered statements before the options, as in NCTB's MCQs.",
+      "statements": "Statements",
+      "statement": "Statement {label}",
+      "removeStatement": "Remove statement {label}",
+      "addStatement": "Add a statement",
+      "statementsMissing": "Fill in every statement, or remove the empty ones",
+      "options": "Options",
+      "optionsHint": "Tick the right option.",
+      "option": "Option {label}",
+      "answerIs": "Option {label} is right",
+      "optionsMissing": "Fill in all four options",
+      "template": "Parts",
+      "templateHint": {
+        "FOUR_LEVELS": "Knowledge 1, comprehension 2, application 3, higher ability 4: 10 marks.",
+        "FREE": "Any number of parts (up to 10), each with its own marks."
+      },
+      "parts": "The parts",
+      "part": "Part {label}",
+      "partMarks": "Marks of part {label}",
+      "marksFixed": "{n, plural, one {{marks} mark} other {{marks} marks}}",
+      "removePart": "Remove part {label}",
+      "addPart": "Add a part",
+      "explanation": "Explanation (optional)",
+      "explanationHint": "Why the answer is right, for the teachers. Not printed on the paper.",
+      "tags": "Tags (optional)",
+      "tagsHint": "Separate with commas, e.g. Dhaka Board 2023, important",
+      "preview": "Preview, as printed"
+    }
+  }
+}

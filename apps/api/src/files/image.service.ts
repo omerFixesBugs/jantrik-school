@@ -161,6 +161,10 @@ function encodersFor(kind: StoredFileKind): { flatten: boolean; encoders: Encode
       // A memo's or a board's text must stay readable (BZ-10, HW-8): JPEG, the quality falls
       // before the size does.
       return { flatten: true, encoders: [80, 70, 60, 50, 40].map(jpeg) };
+    case 'QUESTION_IMAGE':
+      // A diagram printed on a paper (phase 2 item 2a, P2-2.3): on white, a PNG keeps its lines
+      // sharp; a photo that will not fit as a PNG becomes a JPEG.
+      return { flatten: true, encoders: [png(256), ...[85, 75, 65, 55, 45].map(jpeg)] };
     case 'DOCUMENT_ASSET':
       // P8 (the document designer) decides how its assets are processed; nothing uploads one yet.
       throw new Error('DOCUMENT_ASSET uploads are not supported yet');

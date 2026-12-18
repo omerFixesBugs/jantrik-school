@@ -336,7 +336,8 @@ export interface SetupSubject {
   /**
    * subjectTeachers / choices: exams (who enters marks, students' elective choices); routine: the
    * class routine's cells (every version); diary: the class diary's entries (withdrawn ones too);
-   * assessments: its class tests, homework… (flexible assessment).
+   * assessments: its class tests, homework… (flexible assessment); questions: its question bank's
+   * chapters and questions (archived ones too; phase 2 item 2a).
    */
   usage: {
     attendance: number;
@@ -345,6 +346,7 @@ export interface SetupSubject {
     routine: number;
     diary: number;
     assessments: number;
+    questions: number;
   };
 }
 

@@ -40,6 +40,15 @@ describe('file limits (docs/files.md, the stored_files CHECKs)', () => {
       mimes: ['image/jpeg'],
     });
   });
+
+  it("a question's picture (phase 2 item 2a, P2-2.3): PNG first, else JPEG, 1600 px, 250 KB", () => {
+    expect(STORED_FILE_KINDS).toContain('QUESTION_IMAGE');
+    expect(FILE_LIMITS.QUESTION_IMAGE).toEqual({
+      maxBytes: 256_000,
+      box: { width: 1600, height: 1600 },
+      mimes: ['image/png', 'image/jpeg'],
+    });
+  });
 });
 
 describe('instituteProfileSchema', () => {

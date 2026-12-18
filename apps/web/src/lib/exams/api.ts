@@ -1,19 +1,26 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
 
-/** GET an exams path, cached per institute; `null` waits. Every key starts with 'exams'. */
-export function useExamQuery<T>(path: string | null, opts: { enabled?: boolean } = {}) {
+/**
+ * GET an exams path, cached per institute; `null` waits. Every key starts with 'exams'.
+ * `keepPrevious`: a filtered list keeps showing the last result while the next one loads.
+ */
+export function useExamQuery<T>(
+  path: string | null,
+  opts: { enabled?: boolean; keepPrevious?: boolean } = {},
+) {
   const { client, session } = useAuth();
   return useQuery({
     queryKey: ['exams', session?.tenant?.id, path],
     queryFn: () => client.api<T>(path!),
     enabled: path !== null && (opts.enabled ?? true),
+    placeholderData: opts.keepPrevious ? keepPreviousData : undefined,
   });
 }
 

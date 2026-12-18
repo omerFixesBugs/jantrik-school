@@ -181,6 +181,35 @@ describe('processImage', () => {
     }
   });
 
+  it("a question's diagram (P2-2.3) stays a sharp PNG on white; a noisy photo becomes a JPEG", async () => {
+    const lines = Array.from(
+      { length: 12 },
+      (_, i) =>
+        `<line x1="${100 + i * 150}" y1="100" x2="${1900 - i * 100}" y2="1400" stroke="#000" stroke-width="6"/>`,
+    ).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1500">${lines}<circle cx="1000" cy="750" r="300" fill="none" stroke="#000" stroke-width="6"/></svg>`;
+    // Transparent around the lines: flattened onto white, as it prints.
+    const diagram = await processImage(
+      'QUESTION_IMAGE',
+      await sharp(Buffer.from(svg)).png().toBuffer(),
+    );
+    expect(diagram.mime).toBe('image/png');
+    expect(diagram.bytes.length).toBeLessThanOrEqual(250 * 1024);
+    expect([diagram.width, diagram.height]).toEqual([1600, 1200]);
+    const corner = await sharp(diagram.bytes)
+      .extract({ left: 0, top: 0, width: 1, height: 1 })
+      .raw()
+      .toBuffer();
+    expect([...corner].slice(0, 3)).toEqual([255, 255, 255]);
+
+    const photo = await processImage(
+      'QUESTION_IMAGE',
+      await noise(3000, 4000, 3).jpeg({ quality: 95 }).toBuffer(),
+    );
+    expect(photo.mime).toBe('image/jpeg');
+    expect(photo.bytes.length).toBeLessThanOrEqual(250 * 1024);
+  });
+
   it('a signature is a PNG within 600 × 240', async () => {
     const out = await processImage('SIGNATURE', await noise(1200, 400).jpeg().toBuffer());
     expect(out.mime).toBe('image/png');

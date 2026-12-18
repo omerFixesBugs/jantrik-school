@@ -160,6 +160,8 @@ export const ROUTE_MESSAGES = {
     'lessonEval.common',
   ],
   examRemarks: ['exams.remarks'],
+  /** The question bank (phase 2 item 2a): chapters, the list, the editor and its preview. */
+  examQuestions: ['exams.questions'],
   /** The invigilation roster and its prints (workload item 9). */
   examInvigilation: ['exams.invigilation'],
   examPrint: ['exams.print', 'fees.common.period', 'fees.common.status', 'fees.reports'],

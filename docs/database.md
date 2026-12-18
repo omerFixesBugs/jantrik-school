@@ -2286,6 +2286,47 @@ they have). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tena
   NOT_YET_LISTED.
 - Tests: `self-serve-rls.test.ts`.
 
+### The question bank (phase 2 item 2a, docs/exams.md → The question bank)
+
+Two migrations: `20261218111041_stored_file_kind_question_image` adds `QUESTION_IMAGE` to
+`stored_file_kind` alone (`ADD VALUE IF NOT EXISTS`); `20261218111151_question_bank` adds the enums
+`question_kind` (MCQ, CQ) and `question_difficulty` (EASY, MEDIUM, HARD) and two tenant tables. No
+policy, grant, column or function of an existing table changes; the `stored_files_mime` and
+`stored_files_size` CHECKs gain `QUESTION_IMAGE` (a PNG or a JPEG of at most 256 000 bytes), every
+other kind's rule word for word, added `NOT VALID` and validated. Forced RLS with the wrapped
+`tenant_isolation` policy and `UNIQUE (tenant_id, id)` on both.
+
+- **`question_chapters`**: `subject_id` → `subjects (tenant_id, id)`, `name`, `sort_order`;
+  `UNIQUE (tenant_id, subject_id, name)` and `UNIQUE (tenant_id, id, subject_id)` (what a
+  question's chapter key points at). CHECKs `question_chapters_name` (1–100 characters, trimmed,
+  something besides spaces, no control or direction-override character) and
+  `question_chapters_sort_order` (≥ 0). Grants `SELECT, INSERT, DELETE` and `UPDATE (name,
+sort_order, updated_at)`: a chapter's subject never changes.
+- **`questions`**: `subject_id` → `subjects`; `chapter_id` (NULL: no chapter) with `(tenant_id,
+chapter_id, subject_id)` → `question_chapters (tenant_id, id, subject_id)`, so the chapter is
+  always one of the question's own subject and a chapter with questions cannot be deleted; `kind`,
+  `language`, `stem`, `statements`, `options`, `answer`, `explanation`, `cq_template`, `parts`
+  (jsonb), the kind-bound picture (`picture_file_id`, `picture_file_kind` always `QUESTION_IMAGE` →
+  `stored_files (tenant_id, id, kind)`, unique: a file used once), `difficulty`, `tags` (text[],
+  NOT NULL), `created_by_id`, `updated_by_id`, `archived_by_id` → users, `archived_at`, `version`;
+  every key `ON DELETE RESTRICT ON UPDATE RESTRICT`. Index `(tenant_id, subject_id, chapter_id)`.
+  - **CHECKs:** `questions_shape` (an MCQ: four string options, `answer` 0–3, no or 2–5 string
+    statements, no template or parts; a CQ: no options, answer or statements, template FOUR_LEVELS or
+    FREE, 1–10 parts of `{ text, marks }` with whole marks 1–20, FOUR_LEVELS exactly `[1, 2, 3, 4]`; wrapped in
+    `COALESCE(…, false)` so a NULL inside fails), `questions_stem` and `questions_explanation`
+    (1–4000 and 1–2000 characters, trimmed, line breaks and tabs allowed, no other control or
+    direction override), `questions_language` (bn, en, ar), `questions_tags` (at most 10, none
+    empty or NULL), `questions_archived` (the time and the person together),
+    `questions_picture_file_kind`, `questions_version` (≥ 1).
+  - **Grants:** `SELECT, INSERT, DELETE` and UPDATE of `chapter_id, language, stem, statements,
+options, answer, explanation, cq_template, parts, picture_file_id, difficulty, tags,
+updated_by_id, archived_at, archived_by_id, version, updated_at`: never the subject, kind or
+    creator. DELETE is for an unused question; 2b's paper items will refer to questions with
+    RESTRICT, so a used one is archived instead.
+- Exit: INSTITUTE (`src/exit/tables.ts`). Audit entities `question_chapter` and `question`,
+  NOT_YET_LISTED in the retention list. Tests: `question-bank-rls.test.ts`, `files-rls.test.ts`
+  (the caps), `schema-safety.test.ts` lists both tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

@@ -33,9 +33,12 @@ export function ExamsTabs() {
   const setup = pathname.startsWith('/exams/setup');
   const boards = pathname.startsWith('/exams/boards');
   const assessments = pathname.startsWith('/exams/assessments');
+  const questions = pathname.startsWith('/exams/questions');
   const tabs = [
-    { key: 'exams', href: '/exams', on: !setup && !boards && !assessments },
+    { key: 'exams', href: '/exams', on: !setup && !boards && !assessments && !questions },
     { key: 'assessments', href: '/exams/assessments', on: assessments },
+    // The question bank (phase 2 item 2a): a teacher's own subjects, every subject for the office.
+    { key: 'questions', href: '/exams/questions', on: questions },
     ...(isAdmin
       ? [
           { key: 'setup', href: '/exams/setup', on: setup },
@@ -147,6 +150,7 @@ export function ExamDialog({
   submitTestId,
   wide,
   destructive,
+  className,
 }: {
   onClose: () => void;
   title: string;
@@ -159,6 +163,8 @@ export function ExamDialog({
   submitTestId?: string;
   wide?: boolean;
   destructive?: boolean;
+  /** The dialog's own size (the question editor's, wider for its preview). */
+  className?: string;
 }) {
   const t = useTranslations('exams.common');
   return (
@@ -167,6 +173,7 @@ export function ExamDialog({
         className={cn(
           'max-h-[calc(100dvh-2rem)] overflow-y-auto',
           wide ? 'sm:max-w-3xl' : 'sm:max-w-lg',
+          className,
         )}
         data-testid={testId}
       >
