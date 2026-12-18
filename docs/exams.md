@@ -708,9 +708,11 @@ are in the plan.
   their question counts (archived ones left out).
 - **Chapters (P2-2.7):** typed per subject (`question_chapters`: name 1–100 characters, unique in
   the subject, up to 100). `GET /question-bank/chapters?subjectId=` lists them in order with
-  counts and the questions in no chapter; `PUT /question-bank/chapters` saves the whole ordered
-  list under the subject's lock: a listed id keeps its chapter (renamed, moved), a new one has no
-  id, one left out is removed. A chapter still holding questions (archived ones too) is not
+  counts, the questions in no chapter and the list's `version`; `PUT /question-bank/chapters`
+  saves the whole ordered list under the subject's lock: a listed id keeps its chapter (renamed,
+  moved), a new one has no id, one left out is removed. The PUT sends the `version` its list came
+  with; if the chapters changed meanwhile it is 409 `STALE` with the current list, which the
+  dialog shows and says why. A chapter still holding questions (archived ones too) is not
   removed: 409 `CHAPTER_IN_USE` with its name and count, and nothing is saved; an id not of the
   subject is 422 `UNKNOWN_CHAPTER`. Each created, renamed or removed chapter and the new order are
   audited (`question_chapter`).
@@ -724,12 +726,17 @@ are in the plan.
   with no institute-type check (ET-2, P2-2.5). Text is plain with line breaks (P2-2.3); each
   question is Bangla, English or Arabic, shown `dir="rtl"` for Arabic (P2-2.6). Difficulty easy,
   medium (default) or hard; up to ten free tags of up to 40 characters, the board exam year among
-  them (P2-2.9). The kind is fixed once saved (422 `KIND_FIXED`); an edit sends the `version` it
+  them (P2-2.9), kept with ASCII digits (typed Bangla digits are converted) and shown with the
+  screen's digits, so "২০২৩" and "2023" are one tag. The kind is fixed once saved (422 `KIND_FIXED`); an edit sends the `version` it
   started from, and an older one is refused, 409 `STALE` with the current question, so nobody
   overwrites another silently. The database CHECKs repeat the shape rules.
 - **The list** filters by subject, chapter (or `none`), kind, difficulty, one tag, archived
   (`false` default, `true`, `all`) and text (`q`: the stem, statements, options, parts and
-  explanation, case-insensitive), newest first, 50 a page.
+  explanation, case-insensitive, Bangla and ASCII digits alike; a control character is 400),
+  newest first, 50 a page. The text search runs in the same query as the other filters and the
+  teacher's subjects, with the count, `LIMIT` and `OFFSET`.
+- **Setup:** a subject's usage counts its chapters and questions, so deleting a subject with a
+  bank is 409 `IN_USE` like its other uses.
 - **Picture (P2-2.3):** one optional diagram per question, `GET/PUT/DELETE
 …/questions/:id/picture`, through the file store as the `QUESTION_IMAGE` kind (docs/files.md):
   PNG or JPEG, at most 1600 px and 250 KB after the server's checks (a diagram stays PNG on white,

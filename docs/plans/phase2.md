@@ -170,3 +170,6 @@ INSERT, DELETE`, `UPDATE (name, sort_order, updated_at)`; exit class `INSTITUTE`
 - **P2-2.10 No bulk import in 2a.** Default: questions are typed one at a time; an import can come
   later.
 - **P2-2.11 Staff only.** Default: no guardian or student route reads the bank.
+- **P2-2.12 Only this year's assignments.** Default: keep that P2-2.1 counts only the current
+  year's sections, so a teacher assigned only to next year's sections writes that subject's
+  questions after the year switch, not before (an OWNER or ADMIN can write them meanwhile).
