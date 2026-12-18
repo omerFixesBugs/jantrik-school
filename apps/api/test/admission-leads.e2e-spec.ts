@@ -551,6 +551,33 @@ describe('admission CRM: leads', () => {
     });
   });
 
+  describe('a long timeline', () => {
+    it('the lead shows its 200 newest activities and how many there are in all', async () => {
+      const lead = await newLead({ counselorUserId: c1.userId });
+      const start = Date.now() - 86_400_000;
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.admissionLeadActivity.createMany({
+          data: Array.from({ length: 205 }, (_, i) => ({
+            tenantId: s.tenantId,
+            leadId: lead.id,
+            kind: 'CALL' as const,
+            at: new Date(start + i * 60_000),
+            byUserId: c1.userId,
+            note: `ফোন ${i}`,
+            stageBefore: 'NEW' as const,
+            stageAfter: 'NEW' as const,
+          })),
+        }),
+      );
+      const d = (await admin().get(`/admission/leads/${lead.id}`).expect(200))
+        .body as AdmissionLeadDetail;
+      expect(d.activities).toHaveLength(200);
+      expect(d.activitiesTotal).toBe(205);
+      expect(d.activities[0]!.note).toBe('ফোন 204');
+      expect(d.activities.at(-1)!.note).toBe('ফোন 5');
+    });
+  });
+
   describe('the cycle and the class', () => {
     it('a lead’s cycle admits its class, on create and on edit; else 422', async () => {
       const only6 = await admissionCycle(h, s, { open: false });
