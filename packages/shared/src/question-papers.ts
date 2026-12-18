@@ -261,7 +261,7 @@ function shuffled<T>(xs: readonly T[], random: () => number): T[] {
   return out;
 }
 
-const OPTION_PLACES = [0, 1, 2, 3] as const;
+const OPTION_PLACES: readonly number[] = [0, 1, 2, 3];
 
 /**
  * One set's MCQs shuffled from a seed (P2-2.16): the questions' order and each one's four options,

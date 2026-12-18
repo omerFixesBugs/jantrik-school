@@ -150,7 +150,7 @@ describe('paperCheck (P2-2.15)', () => {
         paperCheck({
           parts: NCTB,
           covered: ['MCQ'],
-          items: mcqs(30).concat(cqs(1)),
+          items: [...mcqs(30), ...cqs(1)],
           cqAnswerCount: null,
         }),
       ),
