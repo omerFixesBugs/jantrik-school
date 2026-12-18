@@ -123,6 +123,9 @@ transaction sets `app.platform_session` (the session token's hash);
   later either. `jantrik_platform`
   may UPDATE only `tenants (status, suspended_from, suspended_at, updated_at)`.
   `tenants.suspended_from` keeps the status a suspension returns to.
+  A `tenant_modules` row's `updated_at` changes only on a real switch, in `platform_set_module`.
+  `module_trial_requests.module_off_since` relies on this (phase 2 item 1, P2-1.7), so any
+  redefinition of that function must keep it.
 - **Billing** (part 3): `platform_invoices`, `platform_invoice_lines` and `platform_payments`
   are tenant tables. `jantrik_app` may only SELECT its own rows (the owner's overdue notice);
   `jantrik_platform` inserts, and updates invoices only (status, paid amount, void). No DELETE for

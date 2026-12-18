@@ -357,7 +357,7 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
 - **Requesting a trial of a module** (`GET /plan/module-requests`, OWNER and ADMIN;
   `POST /plan/module-requests {module}`, OWNER): one OPEN row per module and off-period in
   `module_trial_requests`. 409 `MODULE_ALREADY_ON`; 409 `TRIAL_ALREADY_REQUESTED` (with
-  `requestedAt`); 400 for CORE or an unknown key. Audited (`module_trial_request`, CREATE). It only
+  `requestedAt`, except when two requests race: the one that loses gets none); 400 for CORE or an unknown key. Audited (`module_trial_request`, CREATE). It only
   records the request: the institute's modules do not change, and the institute cannot edit or
   withdraw it. A request counts only while its module is off and has not been switched since it
   was made (`module_off_since` equals the module row's `updated_at`; P2-1.7). After a trial on and
