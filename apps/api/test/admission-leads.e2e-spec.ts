@@ -888,6 +888,46 @@ describe('admission CRM: leads', () => {
       expect(res.headers['content-type']).toContain('text/csv');
     });
 
+    it('the CSV names the stage in the language asked and says when its 10 000-row cap cut it', async () => {
+      // A fresh institute, so the row count is exactly this test's.
+      const t = await admissionSchool(h);
+      const a = api(h, t.tokens.admin);
+      const src = (await a.get('/admission/lead-sources').expect(200))
+        .body as AdmissionLeadSourceView[];
+      await a
+        .post('/admission/leads', {
+          childName: 'তানহা',
+          phone: randomPhone(),
+          classLevelId: t.class6,
+          sourceId: src[0]!.id,
+        })
+        .expect(201);
+      const en = await a.get('/admission/leads/export.csv?locale=en').expect(200);
+      expect(en.text.split('\r\n')[1]!.split(',')[6]).toBe('New');
+      expect(en.headers['x-rows-truncated']).toBeUndefined();
+      const bnCsv = await a.get('/admission/leads/export.csv?locale=bn').expect(200);
+      expect(bnCsv.text.split('\r\n')[1]!.split(',')[6]).toBe('নতুন');
+
+      const phone = randomPhone();
+      await withTenant(h.prisma, t.tenantId, (tx) =>
+        tx.admissionLead.createMany({
+          data: Array.from({ length: 10_000 }, (_, i) => ({
+            tenantId: t.tenantId,
+            childName: `শিশু ${i}`,
+            nameKey: `শিশু${i}`,
+            phone,
+            classLevelId: t.class6,
+            sourceId: src[0]!.id,
+            createdById: t.userIds.admin,
+          })),
+        }),
+      );
+      const cut = await a.get('/admission/leads/export.csv?locale=en').expect(200);
+      expect(cut.headers['x-rows-truncated']).toBe('true');
+      // The header and the 10 000 oldest rows.
+      expect(cut.text.trimEnd().split('\r\n')).toHaveLength(10_001);
+    });
+
     it('the report counts leads by source and stage in the range, with the conversion rate', async () => {
       // A fresh institute, so the counts are exactly this test's.
       const t = await admissionSchool(h);
