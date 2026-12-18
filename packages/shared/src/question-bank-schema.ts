@@ -141,11 +141,15 @@ export const questionListQuerySchema = z.object({
   kind: z.enum(QUESTION_KINDS).optional(),
   difficulty: z.enum(QUESTION_DIFFICULTIES).optional(),
   tag: tagSchema.optional(),
-  /** Searched with ASCII digits, as the stored text is read (review of #161). */
+  /**
+   * Plain text on one line (a NUL or another control character is 400, never a database error),
+   * searched with ASCII digits as the stored text is read (review of #161).
+   */
   q: z
     .string()
-    .trim()
-    .max(L.search)
+    .refine((v) => isPlainText(v, false), { message: 'invalid_characters' })
+    .transform((v) => v.trim())
+    .refine((v) => v.length <= L.search, { message: `At most ${L.search} characters` })
     .optional()
     .transform((v) => (v ? toAsciiDigits(v) : undefined)),
   /** `false` (default): the live ones; `true`: the archived ones; `all`: both. */

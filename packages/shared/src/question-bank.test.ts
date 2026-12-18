@@ -172,6 +172,10 @@ describe('question list and chapters', () => {
     });
     expect(questionListQuerySchema.safeParse({ chapterId: 'some' }).success).toBe(false);
     expect(questionListQuerySchema.safeParse({ archived: 'yes' }).success).toBe(false);
+    // The search: plain text on one line (review of #161), Bangla digits made ASCII.
+    expect(questionListQuerySchema.safeParse({ q: 'a\u0000b' }).success).toBe(false);
+    expect(questionListQuerySchema.safeParse({ q: 'a\nb' }).success).toBe(false);
+    expect(questionListQuerySchema.parse({ q: ' ঢা. বো. ২০২৩ ' }).q).toBe('ঢা. বো. 2023');
   });
 
   it('a chapter list: names 1–100 once each, an id once, new ones without an id', () => {
