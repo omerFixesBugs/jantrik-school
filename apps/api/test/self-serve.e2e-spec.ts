@@ -310,6 +310,36 @@ describe('self-serve UX', () => {
       expect(await requests(tokens['OWNER']!)).toHaveLength(1);
     });
 
+    it('a request from before its module was switched on and off again no longer counts', async () => {
+      const { tenantId, tokens } = await institute();
+      const first = (await ask(tokens['OWNER']!, { module: 'HIFZ' }).expect(201))
+        .body as ModuleTrialRequestView;
+      // Jantrik gives the trial and later ends it (platform_set_module; here the owner role).
+      const hifz = async (enabled: boolean) => {
+        const changed = await withTenant(owner, tenantId, (tx) =>
+          tx.tenantModule.updateMany({
+            where: { moduleKey: 'HIFZ' },
+            data: { enabled, enabledAt: enabled ? new Date() : null },
+          }),
+        );
+        expect(changed.count).toBe(1);
+      };
+      await hifz(true);
+      expect(await requests(tokens['OWNER']!)).toEqual([]);
+      await hifz(false);
+      expect(await requests(tokens['OWNER']!)).toEqual([]);
+
+      // The owner may ask again; the new request is the one that counts.
+      const second = (await ask(tokens['OWNER']!, { module: 'HIFZ' }).expect(201))
+        .body as ModuleTrialRequestView;
+      expect(second.id).not.toBe(first.id);
+      expect(await requests(tokens['OWNER']!)).toEqual([second]);
+      expect((await ask(tokens['OWNER']!, { module: 'HIFZ' }).expect(409)).body).toMatchObject({
+        code: 'TRIAL_ALREADY_REQUESTED',
+        requestedAt: second.requestedAt,
+      });
+    });
+
     it("another institute never sees an institute's requests", async () => {
       const a = await institute();
       const b = await institute();
