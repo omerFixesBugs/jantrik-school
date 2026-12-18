@@ -246,8 +246,13 @@ describe('the question bank (phase 2 item 2a)', () => {
       ).expect(201)
     ).body as QuestionView;
     expect(multi.statements).toHaveLength(3);
-    const fixed = (await create(cq({ chapterId: chapter.id })).expect(201)).body as QuestionView;
-    expect(nctb).toMatchObject({ kind: 'CQ', cqTemplate: 'FOUR_LEVELS', marks: 10, options: null });
+    const levels = (await create(cq({ chapterId: chapter.id })).expect(201)).body as QuestionView;
+    expect(levels).toMatchObject({
+      kind: 'CQ',
+      cqTemplate: 'FOUR_LEVELS',
+      marks: 10,
+      options: null,
+    });
     const free = (
       await create(
         cq({
