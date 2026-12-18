@@ -554,6 +554,27 @@ describe('admission CRM: leads', () => {
     });
   });
 
+  describe('a name whose lower case is longer', () => {
+    // 'İ' lower-cases to 'i' and a combining dot: 120 of them fold to a 240-character key.
+    const long = 'İ'.repeat(120);
+    it('is refused with 422 NAME_TOO_LONG, made or edited', async () => {
+      const made = await admin()
+        .post('/admission/leads', {
+          childName: long,
+          phone: randomPhone(),
+          classLevelId: s.class6,
+          sourceId: sources[0]!.id,
+        })
+        .expect(422);
+      expect(made.body).toMatchObject({ code: 'NAME_TOO_LONG', field: 'childName' });
+      const lead = await newLead();
+      const edited = await admin()
+        .patch(`/admission/leads/${lead.id}`, { childName: long, updatedAt: lead.updatedAt })
+        .expect(422);
+      expect(edited.body).toMatchObject({ code: 'NAME_TOO_LONG', field: 'childName' });
+    });
+  });
+
   describe('a class only a lead names', () => {
     it('cannot be deleted: 409 IN_USE, its leads counted in its usage', async () => {
       const cl = (
