@@ -54,6 +54,8 @@ test('the owner: checklist, a locked module, a trial request and the plan page',
   const shown = page.getByRole('switch', { name: 'ড্যাশবোর্ডে দেখান' });
   await expect(shown).not.toBeChecked();
   await shown.check();
+  // Disabled while saving; enabled and still on once the server has it.
+  await expect(shown).toBeEnabled();
   await expect(shown).toBeChecked();
 
   await page.goto('/dashboard');
