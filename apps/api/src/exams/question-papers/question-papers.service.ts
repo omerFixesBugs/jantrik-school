@@ -493,11 +493,11 @@ export class QuestionPapersService {
     }
     const where = Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`;
     const tx = this.db.tx;
-    const [drawn, counted] = await Promise.all([
-      tx.$queryRaw<{ id: string }[]>`
-        SELECT id::text AS id FROM questions ${where} ORDER BY random() LIMIT ${input.count}`,
-      tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM questions ${where}`,
-    ]);
+    // One query at a time: the request's transaction holds a single connection.
+    const drawn = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id::text AS id FROM questions ${where} ORDER BY random() LIMIT ${input.count}`;
+    const counted = await tx.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM questions ${where}`;
     const rows = await tx.question.findMany({
       where: { id: { in: drawn.map((d) => d.id) } },
       select: QUESTION,
@@ -894,15 +894,13 @@ export class QuestionPapersService {
   private async view(loaded: Loaded): Promise<QuestionPaperView> {
     const { paper, es, caller } = loaded;
     const items = await this.items(paper.id);
-    const [names, pictures, sets, today] = await Promise.all([
-      this.names([paper]),
-      this.pictures(items.map((i) => i.question)),
-      this.db.tx.questionPaperSet.findMany({
-        where: { paperId: paper.id },
-        select: { setCode: true },
-      }),
-      this.today(),
-    ]);
+    const names = await this.names([paper]);
+    const pictures = await this.pictures(items.map((i) => i.question));
+    const sets = await this.db.tx.questionPaperSet.findMany({
+      where: { paperId: paper.id },
+      select: { setCode: true },
+    });
+    const today = await this.today();
     const check = this.check(loaded, items);
     const draft = paper.status === 'DRAFT';
     const open = es.exam.status !== 'ARCHIVED';
