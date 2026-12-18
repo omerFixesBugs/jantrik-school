@@ -121,7 +121,7 @@ export function QuestionPapers() {
                         <li key={p.id} className="flex flex-wrap items-center gap-2">
                           <Link
                             href={paperHref(exam.id, s.examSubjectId, p.id)}
-                            className="text-primary-ink min-h-(--control-h-xs) font-medium break-words underline-offset-4 hover:underline"
+                            className="text-primary-ink inline-flex min-h-(--control-h) items-center font-medium break-words underline-offset-4 hover:underline"
                             data-testid="papers-paper"
                           >
                             {p.title}
@@ -297,7 +297,7 @@ export function PaperDetailsDialog({
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 text-sm font-medium">{t('covered')}</legend>
           {parts.map((p) => (
-            <label key={p.key} className="flex min-h-(--control-h-xs) items-center gap-2 text-sm">
+            <label key={p.key} className="flex min-h-(--control-h) items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 className="accent-primary size-4"

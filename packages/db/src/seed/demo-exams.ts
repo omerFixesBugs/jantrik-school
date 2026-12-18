@@ -7,6 +7,7 @@ import {
 } from '@jantrik/shared';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { TenantTx } from '../tenancy/context.js';
+import { seedShaplaQuestionBank } from './demo-question-bank.js';
 
 const date = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const phone = (raw: string) => normalizeBdPhone(raw)!;
@@ -198,6 +199,13 @@ export async function seedShaplaExams(tx: TenantTx, ctx: ExamSeedContext): Promi
       });
     }
   }
+
+  // Class 6 Maths' question bank, for the annual exam's paper (phase 2 item 2b).
+  await seedShaplaQuestionBank(tx, {
+    tenantId,
+    teacherId: nasrin,
+    subjectId: await subjectId(class6.id, 'MATH'),
+  });
 }
 
 /** A coaching subject's two parts: MCQ 25 and written 25, each passed at 8. */
