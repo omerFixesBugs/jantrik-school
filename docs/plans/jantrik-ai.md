@@ -3,7 +3,8 @@
 **Status:** parts 0 to 4 decided by the owner on 17 Dec 2026: every default approved, except
 AI-3, which the owner changed (Claude Opus 5.5 for the eval only; see "Decisions for the owner").
 Parts A to H were added on 18 Dec 2026 at the owner's request, with the owner's build order;
-their decisions (AI-14 to AI-25) are defaults **not yet decided**. No code yet. CLAUDE.md keeps
+their decisions (AI-14 to AI-25) were decided by the owner the same day: every default approved,
+with AI-20's subject set to English for classes 6 to 8. No code yet. CLAUDE.md keeps
 the AI tutor out of Phase 1, so under AI-0 nothing here is built before Phase 1 launches, except
 part 0 and the eval set, which may start earlier with no institute using them.
 
@@ -237,7 +238,7 @@ screen that already exists, so the normal validation, permission checks and audi
 The owner asked for these on 18 Dec 2026. They use the same gateway, meter and rules as parts 0
 to 4 (one provider for text, the user's own permissions, drafts that a person saves, Bangla
 first), and all are in the paid module `AI` (AI-1). Their decisions are AI-14 to AI-25, at the
-end, **not yet decided**. Prices in taka use
+end, decided on 18 Dec 2026 (every default approved). Prices in taka use
 the per-use table in "Models and cost notes".
 
 ### A. Report card comments (teacher toolkit)
@@ -411,7 +412,7 @@ the per-use table in "Models and cost notes".
   for a month is about 215 turns a pair: ৳163 per student per month on Opus 5.5, ৳85 on Sonnet
   5.5, ৳6.50 on Haiku 5.5. The club is affordable only on a cheap model or with a tight turn cap
   per session (AI-20); the pilot measures the real figure.
-- **Pilot (AI-20):** one school, one subject, up to 30 students, eight weeks, free for that school,
+- **Pilot (AI-20):** one school, English, classes 6 to 8, up to 30 students, eight weeks, free for that school,
   turned on by a platform admin for that school only.
 - **Tier C** (school devices opened for a session; children's data). **Size L.**
 
@@ -667,7 +668,10 @@ written as decided.
   turned on by a platform admin or, after the self-serve plan's billing ships, by the owner on
   `/billing`.
 
-## New decisions for the owner (parts A to H, added 18 Dec 2026, not yet decided)
+## Decisions for parts A to H (decided 18 Dec 2026)
+
+Every default below was approved by the owner on 18 Dec 2026. For AI-20 the owner picked English,
+classes 6 to 8.
 
 - **AI-14. Report card drafts (A).** Default: drafts only when the class teacher asks, as an
   overnight batch; they fill empty remarks only; at most 300 characters; one strength, one thing
@@ -688,8 +692,8 @@ written as decided.
 - **AI-19. Club devices (E).** Default: the facilitator opens each school device for one session
   with a seat code; a short-lived token for that session's tutor only; pairs share a device; no
   student accounts (AI-12 holds). A new kind of token: Tier C, CTO review.
-- **AI-20. The club pilot (E).** Default: one school, one subject (English, as in the World Bank
-  pilot, or mathematics: the owner picks), up to 30 students of classes 6 to 8, two sessions a
+- **AI-20. The club pilot (E).** Decided: one school, English (as in the World Bank pilot), up to
+  30 students of classes 6 to 8, two sessions a
   week of 75 minutes for eight weeks (three a week if the school asks), at most 30 tutor turns per
   pair per session, free for the pilot school, pre and post tests with a comparison group if the
   school agrees.
