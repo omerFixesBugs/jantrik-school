@@ -122,7 +122,7 @@ test('admission enquiry: office adds → counselor logs a call and a follow-up �
     await counselor.locator('#contact-next').fill(formatDateInput(today, 'bn'));
     await counselor.getByTestId('save-contact').click();
     await expect(counselor.getByTestId('lead-stage')).toHaveAttribute('data-stage', 'CONTACTED');
-    const timeline = counselor.getByTestId('lead-timeline');
+    const timeline = counselor.getByTestId('lead-activities');
     await expect(timeline).toContainText('শনিবার স্কুল দেখতে আসবেন');
     await expect(timeline).toContainText('নাসরিন আক্তার');
     expect(await findLayoutProblems(counselor)).toEqual([]);
@@ -135,7 +135,7 @@ test('admission enquiry: office adds → counselor logs a call and a follow-up �
 
     // The office converts it: the walk-in form opens pre-filled, only class 6 to choose.
     await office.goto(`/admission/leads/${leadId}`);
-    await expect(office.getByTestId('lead-timeline')).toContainText('শনিবার স্কুল দেখতে আসবেন');
+    await expect(office.getByTestId('lead-activities')).toContainText('শনিবার স্কুল দেখতে আসবেন');
     await office.getByTestId('lead-convert').click();
     await expect(office).toHaveURL(new RegExp(`/admission/applications/new\\?lead=${leadId}$`));
     await expect(office.getByTestId('from-lead')).toContainText(child);

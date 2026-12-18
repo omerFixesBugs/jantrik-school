@@ -194,7 +194,7 @@ function LeadView({ id }: { id: string }) {
             {l.activities.length === 0 ? (
               <p className="text-muted-foreground text-sm">{td('noActivity')}</p>
             ) : (
-              <ol className="flex flex-col gap-4" data-testid="lead-timeline">
+              <ol className="flex flex-col gap-4" data-testid="lead-activities">
                 {l.activities.map((a) => {
                   const Icon = KIND_ICON[a.kind];
                   return (
