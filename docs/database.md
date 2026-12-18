@@ -2262,6 +2262,24 @@ sort_order, is_active, updated_at` only: the language never changes and nothing 
   (the defaults are added once, when the institute has no row). Export class `institute`; audit
   entity `exam_remark_snippet` is NOT_YET_LISTED. Tests: `exam-remark-snippets-rls.test.ts`.
 
+### Self-serve UX (phase 2 item 1, docs/platform.md → Self-serve)
+
+One migration, `20261218071954_self_serve`. Two new tenant tables and the enum
+`module_trial_request_status` (OPEN, CLOSED); no policy, grant, column or function of an existing
+table changes (the trial banner reads `tenants` and `tenant_subscriptions` with the SELECT grants
+they have). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tenant_id, id)`.
+
+- **`setup_checklist_states`**: one row per institute (`UNIQUE (tenant_id)`), `hidden_at`. Grants:
+  `SELECT, INSERT`, and UPDATE on `hidden_at, updated_at` only; no DELETE. Export class `working`;
+  audit entity `setup_checklist` is NOT_YET_LISTED.
+- **`module_trial_requests`**: `module_key` (the `module_key` enum, CHECK not CORE), `status`
+  (default OPEN), `requested_by_id` (global `users`, RESTRICT). The partial unique
+  `module_trial_requests_one_open` keeps one OPEN request per module. Grants: `SELECT, INSERT`
+  only: the institute cannot change or withdraw a request (closing one is the platform's, not
+  built). Export class `institute` (`module_key` reviewed); audit entity `module_trial_request` is
+  NOT_YET_LISTED.
+- Tests: `self-serve-rls.test.ts`.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
