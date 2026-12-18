@@ -229,6 +229,11 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   // files/ like the others).
   question_chapters: institute,
   questions: institute,
+  // Phase 2 item 2b: the papers built from the bank, their questions (with the copy each locked
+  // paper keeps) and their MCQ sets with the keys.
+  question_papers: institute,
+  question_paper_items: institute,
+  question_paper_sets: institute,
   exams: institute,
   exam_classes: {
     class: 'INSTITUTE',

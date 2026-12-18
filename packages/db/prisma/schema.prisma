@@ -803,6 +803,10 @@ model User {
   questionsUpdated  Question[] @relation("QuestionUpdatedBy")
   questionsArchived Question[] @relation("QuestionArchivedBy")
 
+  questionPapersCreated QuestionPaper[] @relation("QuestionPaperCreatedBy")
+  questionPapersUpdated QuestionPaper[] @relation("QuestionPaperUpdatedBy")
+  questionPapersLocked  QuestionPaper[] @relation("QuestionPaperLockedBy")
+
   @@map("users")
 }
 
@@ -1042,9 +1046,12 @@ model Tenant {
   setupChecklistState SetupChecklistState?
   moduleTrialRequests ModuleTrialRequest[]
 
-  // The question bank (phase 2 item 2a).
-  questionChapters QuestionChapter[]
-  questions        Question[]
+  // The question bank (phase 2 item 2a) and its papers (2b).
+  questionChapters   QuestionChapter[]
+  questions          Question[]
+  questionPapers     QuestionPaper[]
+  questionPaperItems QuestionPaperItem[]
+  questionPaperSets  QuestionPaperSet[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -2107,12 +2114,136 @@ model Question {
   updatedBy  User             @relation("QuestionUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   archivedBy User?            @relation("QuestionArchivedBy", fields: [archivedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
+  /// The papers using it (2b): RESTRICT, so a used question is archived, never deleted (P2-2.8).
+  paperItems QuestionPaperItem[]
+
   @@unique([tenantId, id])
+  // What a paper item's key points at (2b): a question of the paper's subject, of the item's kind.
+  @@unique([tenantId, id, subjectId, kind])
   // One file is used in one place (also the foreign key's index).
   @@unique([tenantId, pictureFileId, pictureFileKind])
   // The list by subject and chapter; also the chapter key's index.
   @@index([tenantId, subjectId, chapterId])
   @@map("questions")
+}
+
+/// A question paper's state (phase 2 item 2b): built and proposed as a DRAFT by the subject's
+/// teachers, LOCKED by OWNER/ADMIN before printing (ET-4, P2-2.17).
+enum QuestionPaperStatus {
+  DRAFT
+  LOCKED
+
+  @@map("question_paper_status")
+}
+
+/// A question paper of an exam subject (phase 2 item 2b, docs/plans/phase2.md → Item 2 → 2b): built
+/// from its subject's bank, checked against the parts it covers (P2-2.14, P2-2.15), locked by
+/// OWNER/ADMIN before printing (P2-2.17). Staff only: no guardian or student route reads it.
+model QuestionPaper {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  tenantId      String              @map("tenant_id") @db.Uuid
+  examId        String              @map("exam_id") @db.Uuid
+  examSubjectId String              @map("exam_subject_id") @db.Uuid
+  /// The exam subject's subject (part of its key): the bank its questions come from.
+  subjectId     String              @map("subject_id") @db.Uuid
+  title         String
+  /// bn or en: the paper's own printed words (CHECK); its questions keep their languages.
+  language      String              @default("bn")
+  mcqMinutes    Int?                @map("mcq_minutes")
+  cqMinutes     Int?                @map("cq_minutes")
+  instructions  String?
+  /// "Answer any K" of its CQs; null: every one.
+  cqAnswerCount Int?                @map("cq_answer_count")
+  /// The keys of the exam subject's parts it covers (P2-2.14).
+  coveredParts  String[]            @map("covered_parts")
+  /// How many MCQ sets the lock makes, 1–4 (P2-2.16).
+  setCount      Int                 @default(4) @map("set_count")
+  status        QuestionPaperStatus @default(DRAFT)
+  lockedAt      DateTime?           @map("locked_at") @db.Timestamptz(3)
+  lockedById    String?             @map("locked_by_id") @db.Uuid
+  createdById   String              @map("created_by_id") @db.Uuid
+  updatedById   String              @map("updated_by_id") @db.Uuid
+  /// Raised by every write: an edit or a lock from an older copy is refused (409 STALE).
+  version       Int                 @default(1)
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // With its exam and subject: the paper's exam and bank are always its exam subject's.
+  examSubject ExamSubject @relation(fields: [tenantId, examSubjectId, examId, subjectId], references: [tenantId, id, examId, subjectId], onDelete: Restrict, onUpdate: Restrict)
+  lockedBy    User?       @relation("QuestionPaperLockedBy", fields: [lockedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy   User        @relation("QuestionPaperCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy   User        @relation("QuestionPaperUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  items QuestionPaperItem[]
+  sets  QuestionPaperSet[]
+
+  @@unique([tenantId, id])
+  // What an item's key points at: a paper of the item's subject.
+  @@unique([tenantId, id, subjectId])
+  // The exam subject's papers; also the exam subject key's index.
+  @@index([tenantId, examSubjectId])
+  @@map("question_papers")
+}
+
+/// A question on a paper (phase 2 item 2b): its section (the question's kind), its place and its
+/// marks; `content` is the question as it was locked (P2-2.17), null while a draft.
+model QuestionPaperItem {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  tenantId   String       @map("tenant_id") @db.Uuid
+  paperId    String       @map("paper_id") @db.Uuid
+  /// The paper's subject (part of both keys): the question is always of the paper's bank.
+  subjectId  String       @map("subject_id") @db.Uuid
+  questionId String       @map("question_id") @db.Uuid
+  /// MCQ or CQ: the question's kind (part of its key).
+  section    QuestionKind
+  sortOrder  Int          @map("sort_order")
+  /// 1–100: MCQ 1 and CQ its parts' sum by default (P2-2.15).
+  marks      Int
+  /// The question as locked: what the print reads; null while the paper is a draft.
+  content    Json?
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  paper    QuestionPaper @relation(fields: [tenantId, paperId, subjectId], references: [tenantId, id, subjectId], onDelete: Cascade, onUpdate: Restrict)
+  // RESTRICT: a question a paper uses is archived, never deleted (P2-2.8).
+  question Question      @relation(fields: [tenantId, questionId, subjectId, section], references: [tenantId, id, subjectId, kind], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // Each question once on a paper; also the paper key's index.
+  @@unique([tenantId, paperId, questionId])
+  // The papers using a question (the bank's checks); also the question key's index.
+  @@index([tenantId, questionId])
+  @@map("question_paper_items")
+}
+
+/// A locked paper's MCQ set (phase 2 item 2b, P2-2.16): ক keeps the builder's order; খ গ ঘ are
+/// shuffled from `seed` (packages/shared `paperSets`). Made by the lock, gone with an unlock.
+model QuestionPaperSet {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  paperId      String   @map("paper_id") @db.Uuid
+  /// ক, খ, গ or ঘ (CHECK).
+  setCode      String   @map("set_code")
+  /// The shuffle's seed; null for set ক (the builder's order).
+  seed         String?
+  /// The MCQ items' ids in the set's order (a JSON array).
+  itemOrder    Json     @map("item_order")
+  /// Per position, the options as printed (each a permutation of 0–3).
+  optionOrders Json     @map("option_orders")
+  /// Per position, the right option's printed place (0–3): the set's key.
+  answers      Json
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  paper  QuestionPaper @relation(fields: [tenantId, paperId], references: [tenantId, id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  // One of each code per paper; also the paper key's index.
+  @@unique([tenantId, paperId, setCode])
+  @@map("question_paper_sets")
 }
 
 /// An exam room (the institute's own list, reused by every exam's seat plan).
@@ -2246,13 +2377,17 @@ model ExamSubject {
   subject    Subject     @relation(fields: [tenantId, subjectId, classLevelId], references: [tenantId, id, classLevelId], onDelete: Restrict, onUpdate: Restrict)
   studyGroup StudyGroup? @relation(fields: [tenantId, studyGroupId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
 
-  components ExamSubjectComponent[]
-  passGroups ExamSubjectPassGroup[]
-  sheets     ExamMarkSheet[]
-  marks      ExamMark[]
+  components     ExamSubjectComponent[]
+  passGroups     ExamSubjectPassGroup[]
+  sheets         ExamMarkSheet[]
+  marks          ExamMark[]
+  /// Its question papers (phase 2 item 2b): RESTRICT, so it is not dropped while it has papers.
+  questionPapers QuestionPaper[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, examClassId, subjectId])
+  /// So a question paper can be checked against its exam and its subject (phase 2 item 2b).
+  @@unique([tenantId, id, examId, subjectId])
   /// So marks can be checked against their exam.
   @@unique([tenantId, id, examId])
   /// So mark sheets can be checked against their exam and class.

@@ -204,6 +204,10 @@ export const AUDIT_ENTITIES = {
   // 2 years once listed).
   question_chapter: 'NOT_YET_LISTED',
   question: 'NOT_YET_LISTED',
+  // Phase 2 item 2b: a paper's writes (created, details, its list, lock, unlock with the reason,
+  // deleted) and each opening of a set's print (who printed which set, when; P2-2.20).
+  question_paper: 'NOT_YET_LISTED',
+  question_paper_print: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**
