@@ -1033,6 +1033,9 @@ const subjectCounts = {
       assessments: true,
       // A teacher's scheme override of the section's subject (FA3b) holds it too.
       assessmentSchemeOverrides: true,
+      // Its question bank (phase 2 item 2a): chapters and questions, archived ones too.
+      questionChapters: true,
+      questions: true,
     },
   },
 } as const;
@@ -1233,6 +1236,8 @@ function toSubject(
       diaryEntries: number;
       assessments: number;
       assessmentSchemeOverrides: number;
+      questionChapters: number;
+      questions: number;
     }
   >,
 ): SetupSubject {
@@ -1254,6 +1259,7 @@ function toSubject(
       routine: s._count.routineEntries,
       diary: s._count.diaryEntries,
       assessments: s._count.assessments + s._count.assessmentSchemeOverrides,
+      questions: s._count.questionChapters + s._count.questions,
     },
   };
 }

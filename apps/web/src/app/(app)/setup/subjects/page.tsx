@@ -142,7 +142,8 @@ export default function SubjectsPage() {
                         s.usage.choices +
                         s.usage.routine +
                         s.usage.diary +
-                        s.usage.assessments >
+                        s.usage.assessments +
+                        s.usage.questions >
                       0
                     }
                     onEdit={() => setEditing(s)}
