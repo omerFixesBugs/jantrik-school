@@ -48,6 +48,8 @@ export * from './exam-routine-schema.js';
 export * from './exam-routine-values.js';
 export * from './exam-remark-bank.js';
 export * from './exam-remark-bank-schema.js';
+export * from './question-bank.js';
+export * from './question-bank-schema.js';
 export * from './assessment.js';
 export * from './assessment-api.js';
 export * from './assessment-schema.js';
