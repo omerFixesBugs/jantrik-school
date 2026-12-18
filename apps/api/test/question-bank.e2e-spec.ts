@@ -389,6 +389,9 @@ describe('the question bank (phase 2 item 2a)', () => {
     // Without a subject: the teacher's own subjects only; the other teacher sees none of Maths'.
     expect((await list('')).total).toBe(4);
     const theirs = await list('', s.tokens.otherTeacher);
+    // Nor through the text search without a subject (review of #161).
+    expect((await list(`q=${encodeURIComponent('ত্রিভুজ')}`, s.tokens.otherTeacher)).total).toBe(0);
+    expect((await list(`q=${encodeURIComponent('ত্রিভুজ')}`)).total).toBe(1);
     expect(theirs.questions.every((q) => q.subjectId === bangla)).toBe(true);
     await refused(
       http(h)
@@ -455,6 +458,12 @@ describe('the question bank (phase 2 item 2a)', () => {
       'NOT_ASSIGNED',
     );
     // The admin edits it too (P2-2.2: shared within the subject).
+    // Not into another subject's chapter (review of #161).
+    const banChapter = (await chapterList(bangla, s.tokens.admin)).chapters[0]!;
+    await refused(
+      patch({ ...body, chapterId: banChapter.id, version: 2 }).expect(422),
+      'UNKNOWN_CHAPTER',
+    );
     await patch({ ...body, version: 2 }, s.tokens.admin).expect(200);
     const updates = (await audits('question', q.id)).filter((a) => a.action === 'UPDATE');
     expect(updates[0]!.newValues).toMatchObject({
@@ -619,6 +628,24 @@ describe('the question bank (phase 2 item 2a)', () => {
       .expect(404);
     await http(h).get(`/question-bank/chapters?subjectId=${math}`).set(bearer(token)).expect(404);
     await create(mcq(), token).expect(404);
+    // Nor its chapters, nor a question's picture (review of #161).
+    await http(h)
+      .put('/question-bank/chapters')
+      .set(bearer(token))
+      .send({ subjectId: math, version: 'any', chapters: [{ name: 'বাইরের' }] })
+      .expect(404);
+    await http(h).get(`/question-bank/questions/${mine.id}/picture`).set(bearer(token)).expect(404);
+    const png = await sharp({
+      create: { width: 40, height: 40, channels: 3, background: { r: 255, g: 255, b: 255 } },
+    })
+      .png()
+      .toBuffer();
+    await http(h)
+      .put(`/question-bank/questions/${mine.id}/picture`)
+      .set(bearer(token))
+      .attach('file', png, { filename: 'x.png', contentType: 'image/png' })
+      .expect(404);
+    expect((await chapterList(math)).chapters.map((c) => c.name)).not.toContain('বাইরের');
     const subjects = (await http(h).get('/question-bank/subjects').set(bearer(token)).expect(200))
       .body as QuestionBankSubjects;
     expect(subjects.classes.flatMap((c) => c.subjects.map((x) => x.id))).not.toContain(math);
