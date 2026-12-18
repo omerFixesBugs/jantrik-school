@@ -181,6 +181,19 @@ describe('self-serve UX', () => {
       await http(h).get('/setup/checklist').set(bearer(tokens['TEACHER']!)).expect(403);
       await put(tokens['TEACHER']!, true).expect(403);
     });
+
+    it('hidden from two tabs at once the first time: both succeed, one entry', async () => {
+      const { tenantId, tokens } = await institute();
+      const results = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          http(h).put('/setup/checklist').set(bearer(tokens['OWNER']!)).send({ hidden: true }),
+        ),
+      );
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+      expect(results.every((r) => (r.body as SetupChecklist).hidden)).toBe(true);
+      const entries = await audits(tenantId, 'setup_checklist');
+      expect(entries.map((e) => [e.action, e.newValues])).toEqual([['CREATE', { hidden: true }]]);
+    });
   });
 
   describe('the trial', () => {
