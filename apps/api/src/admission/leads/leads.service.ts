@@ -435,7 +435,7 @@ export class AdmissionLeadsService {
     await this.sources.requireActive(input.sourceId);
     if (input.counselorUserId) await this.assertCounselor(input.counselorUserId);
     if (input.nextFollowUpOn) this.checkFollowUp(input.nextFollowUpOn, await this.today());
-    const key = nameKey(input.childName);
+    const key = leadNameKey(input.childName);
     await this.checkDuplicate(input.phone, key, null, true);
     const lead = await tx.admissionLead.create({
       data: {
@@ -488,7 +488,7 @@ export class AdmissionLeadsService {
     }
     if ('sourceId' in next) await this.sources.requireActive(next['sourceId'] as string);
     if (next['counselorUserId']) await this.assertCounselor(next['counselorUserId'] as string);
-    const key = 'childName' in next ? nameKey(next['childName'] as string) : old.nameKey;
+    const key = 'childName' in next ? leadNameKey(next['childName'] as string) : old.nameKey;
     const phone = (next['phone'] as string | undefined) ?? old.phone;
     if (isLiveLeadStage(old.stage) && (key !== old.nameKey || phone !== old.phone)) {
       await this.checkDuplicate(phone, key, id, true);
@@ -935,6 +935,19 @@ export class AdmissionLeadsService {
  * A write from the copy the client last read (review of #163, S2): another person's change made
  * meanwhile (the row is locked first) answers 409 STALE instead of being undone.
  */
+/**
+ * The child's duplicate key. Lower case can be longer than the name ('İ' is 'i' and a combining
+ * dot), so a key past the column's limit is the caller's 422, not the database's CHECK.
+ */
+function leadNameKey(childName: string): string {
+  const key = nameKey(childName);
+  if ([...key].length > ADMISSION_LEAD_LIMITS.name)
+    throw apiError(422, 'NAME_TOO_LONG', 'The child’s name is too long once folded for matching', {
+      field: 'childName',
+    });
+  return key;
+}
+
 function assertFresh(current: Date, seen: string): void {
   if (current.getTime() !== new Date(seen).getTime()) {
     throw apiError(409, 'STALE', 'Someone changed this lead meanwhile: reload and try again');
