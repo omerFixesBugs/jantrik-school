@@ -22,6 +22,7 @@ CREATE TABLE "module_trial_requests" (
     "tenant_id" UUID NOT NULL,
     "module_key" "module_key" NOT NULL,
     "status" "module_trial_request_status" NOT NULL DEFAULT 'OPEN',
+    "module_off_since" TIMESTAMPTZ(3) NOT NULL,
     "requested_by_id" UUID NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -42,7 +43,7 @@ CREATE INDEX "module_trial_requests_requested_by_id_idx" ON "module_trial_reques
 CREATE UNIQUE INDEX "module_trial_requests_tenant_id_id_key" ON "module_trial_requests"("tenant_id", "id");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "module_trial_requests_one_open" ON "module_trial_requests"("tenant_id", "module_key") WHERE (status = 'OPEN');
+CREATE UNIQUE INDEX "module_trial_requests_one_open" ON "module_trial_requests"("tenant_id", "module_key", "module_off_since") WHERE (status = 'OPEN');
 
 -- AddForeignKey
 ALTER TABLE "setup_checklist_states" ADD CONSTRAINT "setup_checklist_states_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -75,6 +76,8 @@ GRANT UPDATE (hidden_at, updated_at) ON setup_checklist_states TO jantrik_app;
 -- the platform's (its inbox, queue item 7b, brings its own grant and policy).
 GRANT SELECT, INSERT ON module_trial_requests TO jantrik_app;
 
--- CORE is always on, so it is never requested.
+-- One open request per module and off-period (module_off_since, P2-1.7): a request from before the
+-- module was switched on and off again no longer blocks a new one. CORE is always on, so it is
+-- never requested.
 ALTER TABLE module_trial_requests
   ADD CONSTRAINT module_trial_requests_module CHECK (module_key <> 'CORE');

@@ -2273,8 +2273,11 @@ they have). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tena
   `SELECT, INSERT`, and UPDATE on `hidden_at, updated_at` only; no DELETE. Export class `working`;
   audit entity `setup_checklist` is NOT_YET_LISTED.
 - **`module_trial_requests`**: `module_key` (the `module_key` enum, CHECK not CORE), `status`
-  (default OPEN), `requested_by_id` (global `users`, RESTRICT). The partial unique
-  `module_trial_requests_one_open` keeps one OPEN request per module. Grants: `SELECT, INSERT`
+  (default OPEN), `requested_by_id` (global `users`, RESTRICT), `module_off_since` (the module's
+  `tenant_modules.updated_at` when asked, or the institute's `created_at` without a row). The
+  partial unique `module_trial_requests_one_open` on `(tenant_id, module_key, module_off_since)`
+  keeps one OPEN request per module and off-period. A request from before the module was switched
+  on and off again does not block a new one, and the API no longer counts it. Grants: `SELECT, INSERT`
   only: the institute cannot change or withdraw a request (closing one is the platform's, not
   built). Export class `institute` (`module_key` reviewed); audit entity `module_trial_request` is
   NOT_YET_LISTED.

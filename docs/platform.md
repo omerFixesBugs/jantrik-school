@@ -355,12 +355,15 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
   `components/trial-banner.tsx` on the dashboard (a warning in the last 7 days) and on `/plan`; no
   price, no pay button.
 - **Requesting a trial of a module** (`GET /plan/module-requests`, OWNER and ADMIN;
-  `POST /plan/module-requests {module}`, OWNER): one OPEN row per module in
+  `POST /plan/module-requests {module}`, OWNER): one OPEN row per module and off-period in
   `module_trial_requests`. 409 `MODULE_ALREADY_ON`; 409 `TRIAL_ALREADY_REQUESTED` (with
   `requestedAt`); 400 for CORE or an unknown key. Audited (`module_trial_request`, CREATE). It only
   records the request: the institute's modules do not change, and the institute cannot edit or
-  withdraw it. The platform's inbox is not built (Tier C, queue item 7b); until then Jantrik reads
-  the table, and a request stays OPEN after its module is switched on.
+  withdraw it. A request counts only while its module is off and has not been switched since it
+  was made (`module_off_since` equals the module row's `updated_at`; P2-1.7). After a trial on and
+  off the owner may ask again, and a race between two requests also answers
+  `TRIAL_ALREADY_REQUESTED`. The platform's inbox is not built (Tier C, queue item 7b). Until then
+  Jantrik reads the table, and nothing sets a request CLOSED.
 - **The locked-module page** (`components/plan/locked-module.tsx`): `PageGate`
   (`components/page-gate.tsx`) shows it in place of "Not available" when the page's module is off
   but the role could open the page (`lockedModule` in `lib/navigation.ts`): the module's name and

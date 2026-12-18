@@ -17,9 +17,17 @@ describe('self-serve RLS', () => {
   let ownerA: string;
   let ownerB: string;
 
-  const request = (tenantId: string, requestedById: string, moduleKey: ModuleKey = 'HIFZ') =>
+  const OFF_SINCE = new Date('2026-10-01T00:00:00Z');
+  const request = (
+    tenantId: string,
+    requestedById: string,
+    moduleKey: ModuleKey = 'HIFZ',
+    moduleOffSince = OFF_SINCE,
+  ) =>
     withTenant(app, tenantId, (tx) =>
-      tx.moduleTrialRequest.create({ data: { tenantId, moduleKey, requestedById } }),
+      tx.moduleTrialRequest.create({
+        data: { tenantId, moduleKey, requestedById, moduleOffSince },
+      }),
     );
 
   beforeAll(async () => {
@@ -83,7 +91,12 @@ describe('self-serve RLS', () => {
     await expect(
       withTenant(app, b, (tx) =>
         tx.moduleTrialRequest.create({
-          data: { tenantId: a, moduleKey: 'DIARY', requestedById: ownerB },
+          data: {
+            tenantId: a,
+            moduleKey: 'DIARY',
+            requestedById: ownerB,
+            moduleOffSince: OFF_SINCE,
+          },
         }),
       ),
     ).rejects.toThrow(RLS);
@@ -105,17 +118,23 @@ describe('self-serve RLS', () => {
     ).rejects.toThrow(DENIED);
   });
 
-  it('one open request per module and institute; never CORE', async () => {
+  it('one open request per module, off-period and institute; never CORE', async () => {
     const t = (await createTenant(app)).id;
     await request(t, ownerA, 'ACCOUNTS');
     await expect(request(t, ownerA, 'ACCOUNTS')).rejects.toThrow(/Unique constraint/i);
-    // Another module, or the same module in another institute, is fine.
+    // Another module, the same module in another institute, or in a later off-period, is fine.
     await request(t, ownerA, 'BOARDING');
     await request(b, ownerB, 'ACCOUNTS');
+    await request(t, ownerA, 'ACCOUNTS', new Date('2026-11-01T00:00:00Z'));
     await expect(
       withTenant(app, t, (tx) =>
         tx.moduleTrialRequest.create({
-          data: { tenantId: t, moduleKey: 'CORE', requestedById: ownerA },
+          data: {
+            tenantId: t,
+            moduleKey: 'CORE',
+            requestedById: ownerA,
+            moduleOffSince: OFF_SINCE,
+          },
         }),
       ),
     ).rejects.toThrow(/check constraint/i);

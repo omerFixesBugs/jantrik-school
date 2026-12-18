@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Injectable, Module, Post } from '@nestjs/common';
-import { Prisma } from '@jantrik/db';
+import { Prisma, type ModuleKey } from '@jantrik/db';
 import {
   isLockableModule,
   moduleTrialRequestSchema,
@@ -60,15 +60,40 @@ export class PlanService {
     return { trial: { endsOn, daysLeft: trialDaysLeft(todayIn(tenant.timezone), endsOn) } };
   }
 
-  /** The open trial requests, oldest first. */
+  /**
+   * Each module's current off-period (P2-1.7): since when it is off, or null while it is on.
+   * After provisioning only platform_set_module changes a tenant_modules row, and only on a real
+   * switch, so a row's updated_at is when the module was last switched (off, since it is off now)
+   * or the row was made. A module without a row was never switched: the institute's created_at
+   * stands in. A request is made only while its module is off, so one from an earlier off-period
+   * has seen the module switched on since: it no longer counts, though it stays OPEN until the
+   * platform's inbox (queue item 7b) closes it.
+   */
+  private async offPeriods(): Promise<(module: ModuleKey) => Date | null> {
+    const tx = this.db.tx;
+    const rows = await tx.tenantModule.findMany({
+      select: { moduleKey: true, enabled: true, updatedAt: true },
+    });
+    const tenant = await tx.tenant.findFirstOrThrow({ select: { createdAt: true } });
+    const byKey = new Map(rows.map((r) => [r.moduleKey, r]));
+    return (module) => {
+      const row = byKey.get(module);
+      if (!row) return tenant.createdAt;
+      return row.enabled ? null : row.updatedAt;
+    };
+  }
+
+  /** The open trial requests that still count, oldest first. */
   async requests(): Promise<ModuleTrialRequestView[]> {
+    const offSince = await this.offPeriods();
     const rows = await this.db.tx.moduleTrialRequest.findMany({
       where: { status: 'OPEN' },
       orderBy: { createdAt: 'asc' },
-      select: { id: true, moduleKey: true, createdAt: true },
+      select: { id: true, moduleKey: true, moduleOffSince: true, createdAt: true },
     });
     return rows.flatMap((r) =>
-      isLockableModule(r.moduleKey)
+      isLockableModule(r.moduleKey) &&
+      offSince(r.moduleKey)?.getTime() === r.moduleOffSince.getTime()
         ? [{ id: r.id, module: r.moduleKey, requestedAt: r.createdAt.toISOString() }]
         : [],
     );
@@ -76,18 +101,15 @@ export class PlanService {
 
   /**
    * An owner asks Jantrik for a trial of a module the institute does not have: one open request
-   * per module (409 TRIAL_ALREADY_REQUESTED), none for a module already on (409 MODULE_ALREADY_ON).
-   * Audited. The institute's modules do not change.
+   * per module and off-period (409 TRIAL_ALREADY_REQUESTED), none for a module already on (409
+   * MODULE_ALREADY_ON). Audited. The institute's modules do not change.
    */
   async request(module: LockableModule): Promise<ModuleTrialRequestView> {
     const tx = this.db.tx;
-    const on = await tx.tenantModule.findFirst({
-      where: { moduleKey: module, enabled: true },
-      select: { id: true },
-    });
-    if (on) throw apiError(409, 'MODULE_ALREADY_ON', 'This module is already on');
+    const offSince = (await this.offPeriods())(module);
+    if (!offSince) throw apiError(409, 'MODULE_ALREADY_ON', 'This module is already on');
     const open = await tx.moduleTrialRequest.findFirst({
-      where: { moduleKey: module, status: 'OPEN' },
+      where: { moduleKey: module, status: 'OPEN', moduleOffSince: offSince },
       select: { createdAt: true },
     });
     if (open) throw alreadyRequested(open.createdAt);
@@ -97,6 +119,7 @@ export class PlanService {
         data: {
           tenantId: this.context.requireTenantId(),
           moduleKey: module,
+          moduleOffSince: offSince,
           requestedById: principal.userId,
         },
         select: { id: true, createdAt: true },

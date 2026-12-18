@@ -59,8 +59,8 @@ module (on, or not in the plan with "Request a trial"), the checklist's dashboar
   NULL, RLS enabled and forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`; grants
   `SELECT, INSERT`, `UPDATE (hidden_at, updated_at)`, no DELETE; exit class `WORKING`.
 - `module_trial_requests`: `module_key` (CHECK not CORE), `status` (OPEN, CLOSED),
-  `requested_by_id` (users; the API takes the signed-in owner). One OPEN row per module (partial
-  unique). RLS checklist as above; grants `SELECT, INSERT` only; exit class `INSTITUTE`.
+  `requested_by_id` (users; the API takes the signed-in owner), `module_off_since` (P2-1.7). One
+  OPEN row per module and off-period (partial unique). RLS checklist as above; grants `SELECT, INSERT` only; exit class `INSTITUTE`.
 - Both: isolation test `packages/db/test/self-serve-rls.test.ts`; audit entities
   `setup_checklist` and `module_trial_request` (NOT_YET_LISTED).
 
@@ -93,4 +93,12 @@ module (on, or not in the plan with "Request a trial"), the checklist's dashboar
 - **P2-1.7 The platform's side.** Default: not built (Tier C, the platform super-admin). The
   platform's inbox of these requests (a grant and policy for `jantrik_platform`, a list, closing a
   request) comes with the support-tickets draft, queue item 7b. Until then Jantrik reads them from
-  the database; a request stays OPEN after its module is switched on.
+  the database, and nothing closes a request. Refined (review round 1): a request no longer counts
+  once its module has been switched since it was made, so after a trial on and off the owner may
+  ask again. `tenant_modules.enabled_at` is cleared when a module goes off, so the rule uses the
+  row's `updated_at`, which only `platform_set_module` changes, and only on a real switch: a request
+  is made only while the module is off, so a later switch means it was switched on. Each request
+  keeps the module's `updated_at` from when it was made (`module_off_since`; the institute's
+  `created_at` for a module without a row). The one-open index includes it, so the old OPEN row
+  does not block a new one, and nothing needs an UPDATE grant. The old row stays OPEN in the table
+  until the platform's inbox (7b) closes it.
