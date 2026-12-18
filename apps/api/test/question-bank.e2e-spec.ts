@@ -63,6 +63,15 @@ describe('the question bank (phase 2 item 2a)', () => {
       .body as QuestionList;
   const chapters = (body: Record<string, unknown>, token = s.tokens.teacher) =>
     http(h).put('/question-bank/chapters').set(bearer(token)).send(body);
+  /** A subject's chapters with the list's version, which a PUT sends back (review of #161). */
+  type Versioned = QuestionChapters & { version: string };
+  const chapterList = async (subjectId: string, token = s.tokens.teacher) =>
+    (
+      await http(h)
+        .get(`/question-bank/chapters?subjectId=${subjectId}`)
+        .set(bearer(token))
+        .expect(200)
+    ).body as Versioned;
   const audits = (entity: string, entityId?: string) =>
     withTenant(h.prisma, s.tenantId, (tx) =>
       tx.auditLog.findMany({
@@ -208,6 +217,45 @@ describe('the question bank (phase 2 item 2a)', () => {
     const created = await audits('question_chapter');
     expect(created.filter((a) => a.action === 'CREATE')).toHaveLength(4);
     expect(created.filter((a) => a.action === 'UPDATE').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('chapters: a save from a list someone changed meanwhile is refused (409 STALE)', async () => {
+    // The admin adds a chapter while the other teacher's dialog still shows the first list.
+    const start = await chapterList(bangla, s.tokens.admin);
+    const added = (
+      await chapters(
+        {
+          subjectId: bangla,
+          version: start.version,
+          chapters: [...start.chapters.map((c) => ({ id: c.id, name: c.name })), { name: 'পদ্য' }],
+        },
+        s.tokens.admin,
+      ).expect(200)
+    ).body as Versioned;
+    // Renaming from the old list would drop the new chapter: refused, with the list as it is.
+    const res = await chapters(
+      {
+        subjectId: bangla,
+        version: start.version,
+        chapters: start.chapters.map((c) => ({ id: c.id, name: 'গদ্যাংশ' })),
+      },
+      s.tokens.otherTeacher,
+    ).expect(409);
+    expect(res.body).toMatchObject({ code: 'STALE', chapters: { version: added.version } });
+    expect((res.body as { chapters: Versioned }).chapters.chapters.map((c) => c.name)).toEqual([
+      'গদ্য',
+      'পদ্য',
+    ]);
+    // From the current list it saves; without a version it is not read at all.
+    await chapters(
+      {
+        subjectId: bangla,
+        version: added.version,
+        chapters: added.chapters.map((c) => ({ id: c.id, name: c.name })),
+      },
+      s.tokens.otherTeacher,
+    ).expect(200);
+    await chapters({ subjectId: bangla, chapters: [] }, s.tokens.otherTeacher).expect(400);
   });
 
   it('questions: an MCQ, a multiple-completion MCQ, an NCTB CQ and a free CQ; the zod rules', async () => {
@@ -357,6 +405,19 @@ describe('the question bank (phase 2 item 2a)', () => {
     expect(ch.unchaptered).toBe(2);
   });
 
+  it('digits: a tag and the text are found with Bangla or ASCII digits (review of #161)', async () => {
+    // Tags are kept with ASCII digits (shown in Bangla digits in bn), whichever were typed.
+    for (const tag of ['ঢা. বো. 2023', 'ঢা. বো. ২০২৩']) {
+      const found = await list(`subjectId=${math}&tag=${encodeURIComponent(tag)}`);
+      expect(found.questions.map((q) => q.tags)).toEqual([['ঢা. বো. 2023']]);
+    }
+    // The option "১৮০°" is found by "180" and by "১৮০".
+    expect((await list(`subjectId=${math}&q=180`)).total).toBe(1);
+    expect((await list(`subjectId=${math}&q=${encodeURIComponent('১৮০')}`)).total).toBe(1);
+    // The same tag typed both ways is one tag, given twice.
+    await create(mcq({ tags: ['ঢা. বো. ২০২৩', 'ঢা. বো. 2023'] })).expect(400);
+  });
+
   it('an edit: the whole content from its version (409 STALE otherwise); the kind is fixed', async () => {
     const q = (await list(`subjectId=${math}&kind=MCQ&difficulty=MEDIUM`)).questions[0]!;
     const patch = (body: Record<string, unknown>, token = s.tokens.teacher) =>
@@ -497,6 +558,33 @@ describe('the question bank (phase 2 item 2a)', () => {
         .map((c) => ({ id: c.id, name: c.name })),
     }).expect(409);
     expect(res.body).toMatchObject({ code: 'CHAPTER_IN_USE', chapterId: used.id });
+  });
+
+  it('a subject with a question bank is in use: deleting it says so (409 IN_USE)', async () => {
+    const subject = (
+      await http(h)
+        .post('/setup/subjects')
+        .set(bearer(s.tokens.admin))
+        .send({ classLevelId: s.class6, code: 'QBANK', nameBn: 'প্রশ্ন', nameEn: 'Questions' })
+        .expect(201)
+    ).body as { id: string };
+    const start = await chapterList(subject.id, s.tokens.admin);
+    await chapters(
+      { subjectId: subject.id, version: start.version, chapters: [{ name: 'এক' }] },
+      s.tokens.admin,
+    ).expect(200);
+    const res = await http(h)
+      .delete(`/setup/subjects/${subject.id}`)
+      .set(bearer(s.tokens.admin))
+      .expect(409);
+    expect(res.body).toMatchObject({ code: 'IN_USE', usage: { questions: 1 } });
+  });
+
+  it('a search with a control character is refused (400), not a server error', async () => {
+    await http(h)
+      .get(`/question-bank/questions?subjectId=${math}&q=a%00b`)
+      .set(bearer(s.tokens.teacher))
+      .expect(400);
   });
 
   it('another institute sees nothing and changes nothing', async () => {
