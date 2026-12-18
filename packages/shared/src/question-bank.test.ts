@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cqPartLevel,
+  formatQuestionNumber,
   newCqParts,
   parseQuestionTags,
   questionDir,
@@ -214,5 +215,11 @@ describe('helpers', () => {
       'مهم',
     ]);
     expect(parseQuestionTags('')).toEqual([]);
+  });
+
+  it("numbers in a question's text: Bangla digits for Bangla, ASCII for English and Arabic", () => {
+    expect(formatQuestionNumber(10, 'bn')).toBe('১০');
+    expect(formatQuestionNumber(10, 'en')).toBe('10');
+    expect(formatQuestionNumber(10, 'ar')).toBe('10');
   });
 });

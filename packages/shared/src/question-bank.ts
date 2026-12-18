@@ -5,6 +5,8 @@
  * browser loads no zod).
  */
 
+import { formatCount } from './format.js';
+
 export const QUESTION_KINDS = ['MCQ', 'CQ'] as const;
 export type QuestionKind = (typeof QUESTION_KINDS)[number];
 
@@ -194,6 +196,17 @@ export const CQ_PART_LABELS: Readonly<Record<QuestionLanguage, readonly string[]
 
 /** The multiple-completion statements' numbers, as NCTB prints them in every version. */
 export const MCQ_STATEMENT_LABELS = ['i', 'ii', 'iii', 'iv', 'v'] as const;
+
+/** The line printed after a multiple-completion MCQ's statements, before its options. */
+export const MCQ_STATEMENTS_PROMPT: Readonly<Record<QuestionLanguage, string>> = {
+  bn: 'নিচের কোনটি সঠিক?',
+  en: 'Which of the following is correct?',
+  ar: 'أيٌّ ممّا يلي صحيح؟',
+};
+
+/** A number in a question's own text (its marks, its place): Bangla digits for Bangla. */
+export const formatQuestionNumber = (n: number, language: QuestionLanguage): string =>
+  formatCount(n, language === 'bn' ? 'bn' : 'en');
 
 /**
  * A tag as stored: trimmed, inner spaces made one. Tags are free text (P2-2.9), the board exam
