@@ -254,7 +254,9 @@ export class QuestionBankService {
 
   /**
    * GET /question-bank/questions: newest first, 50 a page. Without a subject: every subject the
-   * caller writes for (a teacher never sees another subject's questions).
+   * caller writes for (a teacher never sees another subject's questions). One query with every
+   * filter, the text search among them, then the page's rows (review of #161: never a list of
+   * every matching id).
    */
   async list(query: ListQuery): Promise<QuestionList> {
     const tx = this.db.tx;
@@ -268,36 +270,22 @@ export class QuestionBankService {
     }
     const empty = { questions: [], total: 0, page: query.page, pageSize: QUESTION_PAGE_SIZE };
     if (subjectIds?.length === 0) return empty;
-    const where: Prisma.QuestionWhereInput = {
-      ...(subjectIds ? { subjectId: { in: subjectIds } } : {}),
-      ...(query.chapterId === undefined
-        ? {}
-        : { chapterId: query.chapterId === 'none' ? null : query.chapterId }),
-      ...(query.kind ? { kind: query.kind } : {}),
-      ...(query.difficulty ? { difficulty: query.difficulty } : {}),
-      ...(query.tag ? { tags: { has: query.tag } } : {}),
-      ...(query.archived === 'all'
-        ? {}
-        : { archivedAt: query.archived === 'true' ? { not: null } : null }),
-    };
-    if (query.q) {
-      const ids = await this.search(query.q, subjectIds);
-      if (ids.length === 0) return empty;
-      where.id = { in: ids };
-    }
-    const [total, rows] = await Promise.all([
-      tx.question.count({ where }),
-      tx.question.findMany({
-        where,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        skip: (query.page - 1) * QUESTION_PAGE_SIZE,
-        take: QUESTION_PAGE_SIZE,
-        select: SELECT,
-      }),
-    ]);
+    const where = listWhere(query, subjectIds);
+    const counted = await tx.$queryRaw<{ total: number }[]>`
+      SELECT count(*)::int AS total FROM questions ${where}`;
+    const page = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id::text AS id FROM questions ${where}
+      ORDER BY created_at DESC, id DESC
+      LIMIT ${QUESTION_PAGE_SIZE} OFFSET ${(query.page - 1) * QUESTION_PAGE_SIZE}`;
+    const ids = page.map((r) => r.id);
+    const rows =
+      ids.length > 0
+        ? await tx.question.findMany({ where: { id: { in: ids } }, select: SELECT })
+        : [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
     return {
-      questions: await this.views(rows),
-      total,
+      questions: await this.views(ids.flatMap((id) => byId.get(id) ?? [])),
+      total: counted[0]?.total ?? 0,
       page: query.page,
       pageSize: QUESTION_PAGE_SIZE,
     };
@@ -557,28 +545,6 @@ export class QuestionBankService {
     };
   }
 
-  /**
-   * The ids whose text holds `q` (case-insensitive): the stem, the explanation, the statements,
-   * the options and the parts' text. RLS keeps it to the institute; `subjectIds` to the caller's.
-   */
-  private async search(q: string, subjectIds: string[] | null): Promise<string[]> {
-    const like = `%${likeLiteral(q)}%`;
-    const subjects = subjectIds
-      ? Prisma.sql`subject_id = ANY(${subjectIds}::uuid[]) AND`
-      : Prisma.empty;
-    const rows = await this.db.tx.$queryRaw<{ id: string }[]>`
-      SELECT id::text AS id FROM questions
-      WHERE ${subjects} (
-        stem ILIKE ${like}
-        OR explanation ILIKE ${like}
-        OR jsonb_path_query_array(
-             COALESCE(statements, '[]'::jsonb) || COALESCE(options, '[]'::jsonb), '$[*]'
-           )::text ILIKE ${like}
-        OR jsonb_path_query_array(COALESCE(parts, '[]'::jsonb), '$[*].text')::text ILIKE ${like}
-      )`;
-    return rows.map((r) => r.id);
-  }
-
   private async views(rows: Row[]): Promise<QuestionView[]> {
     const tx = this.db.tx;
     const pictures = rows.flatMap((r) => (r.pictureFileId ? [r.pictureFileId] : []));
@@ -615,6 +581,40 @@ export class QuestionBankService {
       };
     });
   }
+}
+
+/**
+ * The list's filters as one WHERE (RLS keeps it to the institute; `subjectIds` to the caller's
+ * subjects). `q` (case-insensitive, `%` and `_` literal) is looked for in the stem, the
+ * explanation, the statements and options and the parts' text.
+ */
+function listWhere(query: ListQuery, subjectIds: string[] | null): Prisma.Sql {
+  const conditions: Prisma.Sql[] = [];
+  if (subjectIds) conditions.push(Prisma.sql`subject_id = ANY(${subjectIds}::uuid[])`);
+  if (query.chapterId === 'none') conditions.push(Prisma.sql`chapter_id IS NULL`);
+  else if (query.chapterId) conditions.push(Prisma.sql`chapter_id = ${query.chapterId}::uuid`);
+  if (query.kind) conditions.push(Prisma.sql`kind = ${query.kind}::question_kind`);
+  if (query.difficulty) {
+    conditions.push(Prisma.sql`difficulty = ${query.difficulty}::question_difficulty`);
+  }
+  if (query.tag) conditions.push(Prisma.sql`${query.tag} = ANY(tags)`);
+  if (query.archived === 'false') conditions.push(Prisma.sql`archived_at IS NULL`);
+  if (query.archived === 'true') conditions.push(Prisma.sql`archived_at IS NOT NULL`);
+  if (query.q) {
+    const like = `%${likeLiteral(query.q)}%`;
+    const matches = (text: Prisma.Sql) => Prisma.sql`${text} ILIKE ${like}`;
+    conditions.push(Prisma.sql`(
+      ${matches(Prisma.sql`stem`)}
+      OR ${matches(Prisma.sql`explanation`)}
+      OR ${matches(Prisma.sql`jsonb_path_query_array(
+           COALESCE(statements, '[]'::jsonb) || COALESCE(options, '[]'::jsonb), '$[*]'
+         )::text`)}
+      OR ${matches(Prisma.sql`jsonb_path_query_array(COALESCE(parts, '[]'::jsonb), '$[*].text')::text`)}
+    )`);
+  }
+  return conditions.length > 0
+    ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
+    : Prisma.empty;
 }
 
 /**
