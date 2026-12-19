@@ -95,7 +95,7 @@ export function MemberView({ kind, id }: { kind: LibraryMemberKind; id: string }
         ) : (
           <ul className="flex flex-col divide-y" data-testid="member-open-list">
             {m.open.map((l) => (
-              <OpenLoan key={l.id} loan={l} manage={access.data!.manage} />
+              <OpenLoan key={l.id} loan={l} manage={access.data!.manage} active={m.active} />
             ))}
           </ul>
         )}
@@ -140,7 +140,16 @@ export function MemberView({ kind, id }: { kind: LibraryMemberKind; id: string }
   );
 }
 
-function OpenLoan({ loan, manage }: { loan: LibraryLoanView; manage: boolean }) {
+/** A book out: return it; renew it while the member still belongs (a member who left only returns). */
+function OpenLoan({
+  loan,
+  manage,
+  active,
+}: {
+  loan: LibraryLoanView;
+  manage: boolean;
+  active: boolean;
+}) {
   const t = useTranslations('library.member');
   const locale = useLocale() as Locale;
   const describe = useLibraryError();
@@ -189,15 +198,17 @@ function OpenLoan({ loan, manage }: { loan: LibraryLoanView; manage: boolean }) 
         )}
       </span>
       <span className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => renew.mutate(lateRenew)}
-          disabled={renew.isPending}
-          data-testid="loan-renew"
-        >
-          {lateRenew ? t('renewAnyway') : t('renew')}
-        </Button>
+        {active && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => renew.mutate(lateRenew)}
+            disabled={renew.isPending}
+            data-testid="loan-renew"
+          >
+            {lateRenew ? t('renewAnyway') : t('renew')}
+          </Button>
+        )}
         <Button
           size="sm"
           onClick={() => back.mutate()}
