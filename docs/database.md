@@ -2516,10 +2516,10 @@ existing table changes (the three deletes it keeps are ordinary module code).
 - **The restrictive policy `recycle_bin_purge_only`** (`AS RESTRICTIVE FOR DELETE`, every role):
   a row may go only once `purge_after <= now()`, or when its institute is `DELETED` (X2b's purge).
   So no request, job or bug removes an item before its 30 days: there is no "delete forever".
-- **The restrictive policy `recycle_bin_restore_once`** (`AS RESTRICTIVE FOR UPDATE TO
-  jantrik_app`, `USING (restored_at IS NULL) WITH CHECK (restored_at IS NOT NULL)`): the app's one
-  update of an item is its restore, so it never clears a restore nor names another restorer (a
-  restored item is out of the app's reach). The owner role is not bound (review round 1 of #168).
+- **The restrictive policy `recycle_bin_restore_once`** (for UPDATE, to `jantrik_app` only):
+  `USING (restored_at IS NULL) WITH CHECK (restored_at IS NOT NULL)`. The app's one update of an
+  item is its restore, so it never clears a restore nor names another restorer (a restored item
+  is out of the app's reach). The owner role is not bound (review round 1 of #168).
 - Exit: INSTITUTE (`src/exit/tables.ts`); every snapshot table is INSTITUTE with no excluded or file
   column (tested), so the export holds nothing a snapshot would not. Audit entity
   `recycle_bin_item`, NOT_YET_LISTED in the retention list. The tables each kind keeps are
