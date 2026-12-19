@@ -40,6 +40,35 @@ import { ownerClient, platform, platformAdminCookie } from './support/platform.j
 // Wednesday 17 June 2026, 10:00 in Dhaka: the annual exam and the routine version are ahead.
 const T0 = '2026-06-17T04:00:00.000Z';
 
+/** An item's snapshot as the database keeps it (bin-rows.ts). */
+interface Snapshot {
+  tables: { table: string; columns: string[]; types: string[]; rows: Record<string, unknown>[] }[];
+}
+
+/** The snapshot as if `from` were renamed `to` in `table` since the delete (rows and columns). */
+function renamed(snapshot: Snapshot, table: string, from: string, to: string): Snapshot {
+  const next = structuredClone(snapshot);
+  const t = next.tables.find((x) => x.table === table)!;
+  expect(t.columns).toContain(from);
+  t.columns = t.columns.map((c) => (c === from ? to : c));
+  t.rows = t.rows.map((r) =>
+    Object.fromEntries(Object.entries(r).map(([k, v]) => [k === from ? to : k, v])),
+  );
+  return next;
+}
+
+/** The snapshot as if `column` of `table` were added since the delete (the snapshot lacks it). */
+function dropped(snapshot: Snapshot, table: string, column: string): Snapshot {
+  const next = structuredClone(snapshot);
+  const t = next.tables.find((x) => x.table === table)!;
+  const i = t.columns.indexOf(column);
+  expect(i).toBeGreaterThanOrEqual(0);
+  t.columns.splice(i, 1);
+  t.types.splice(i, 1);
+  t.rows = t.rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== column)));
+  return next;
+}
+
 describe('the recycle bin (phase 2 item 7a)', () => {
   const clock = new FakeClock(T0);
   let h: Harness;
@@ -90,6 +119,28 @@ describe('the recycle bin (phase 2 item 7a)', () => {
           days,
         ),
       );
+    } finally {
+      await owner.$disconnect();
+    }
+  };
+  /** As the owner role: an item's snapshot, or (with `next`) the snapshot written instead. */
+  const snapshotOf = async (itemId: string, next?: Snapshot): Promise<Snapshot> => {
+    const owner = ownerClient();
+    try {
+      return await withTenant(owner, s.tenantId, async (tx) => {
+        if (next) {
+          await tx.$executeRawUnsafe(
+            'UPDATE recycle_bin_items SET snapshot = $2::jsonb WHERE id = $1::uuid',
+            itemId,
+            JSON.stringify(next),
+          );
+        }
+        const [row] = await tx.$queryRawUnsafe<{ snapshot: Snapshot }[]>(
+          'SELECT snapshot FROM recycle_bin_items WHERE id = $1::uuid',
+          itemId,
+        );
+        return row!.snapshot;
+      });
     } finally {
       await owner.$disconnect();
     }
@@ -524,6 +575,58 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     const refused = await restore(item.id).expect(409);
     expect(refused.body).toMatchObject({ code: 'RESTORE_SCHEMA_CHANGED', table: 'questions' });
     expect(await rows('questions', 'id', q.id)).toEqual([]);
+  });
+
+  it('a column renamed or added since, in any table of any kind: 409 before the kind’s own checks', async () => {
+    const q = await question('নাম বদলানো কলাম');
+    await deleteQuestion(q.id).expect(204);
+    const examSubjectId = exam.classes[0]!.subjects.find((x) => x.subject.id === math)!.id;
+    const paper = (
+      await http(h)
+        .post(`/exams/${exam.id}/subjects/${examSubjectId}/papers`)
+        .set(bearer(s.tokens.teacher))
+        .send({ title: 'কলাম বদলের পত্র', mcqMinutes: 30, cqMinutes: 150 })
+        .expect(201)
+    ).body as QuestionPaperView;
+    await http(h).delete(paperUrl(paper)).set(bearer(s.tokens.teacher)).expect(204);
+    const version = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, validFrom: '2026-09-01' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    await http(h).delete(`/routine/versions/${version.id}`).set(bearer(s.tokens.admin)).expect(204);
+
+    const cases: [entityId: string, change: (x: Snapshot) => Snapshot, table: string][] = [
+      [q.id, (x) => renamed(x, 'questions', 'subject_id', 'subject_ref'), 'questions'],
+      [q.id, (x) => dropped(x, 'questions', 'chapter_id'), 'questions'],
+      [paper.id, (x) => renamed(x, 'question_papers', 'status', 'state'), 'question_papers'],
+      [paper.id, (x) => dropped(x, 'question_papers', 'covered_parts'), 'question_papers'],
+      [paper.id, (x) => dropped(x, 'question_paper_items', 'marks'), 'question_paper_items'],
+      [
+        version.id,
+        (x) => renamed(x, 'routine_versions', 'valid_from', 'starts_on'),
+        'routine_versions',
+      ],
+      [version.id, (x) => dropped(x, 'routine_versions', 'academic_year_id'), 'routine_versions'],
+      [version.id, (x) => renamed(x, 'routine_entries', 'room_id', 'place_id'), 'routine_entries'],
+    ];
+    for (const [entityId, change, table] of cases) {
+      const item = await itemOf(entityId);
+      const kept = await snapshotOf(item.id);
+      await snapshotOf(item.id, change(kept));
+      const refused = await restore(item.id);
+      expect([refused.status, refused.body]).toEqual([
+        409,
+        expect.objectContaining({ code: 'RESTORE_SCHEMA_CHANGED', table }),
+      ]);
+      await snapshotOf(item.id, kept);
+    }
+    // Nothing was written: each comes back whole.
+    for (const entityId of [q.id, paper.id, version.id]) {
+      await restore((await itemOf(entityId)).id).expect(200);
+    }
   });
 
   it('two restores at once: one wins, the other is told it is restored already', async () => {
