@@ -257,9 +257,7 @@ export function RiderMeta({
   }
   if (rider.section) parts.push(rider.section.name);
   if (rider.roll !== null) {
-    parts.push(
-      t('roll', { label: label('roll', t('rollWord')), roll: rollText(rider.roll, locale) }),
-    );
+    parts.push(t('roll', { label: label('roll', t('rollWord')), roll: rollText(rider.roll) }));
   }
   parts.push(rider.studentCode);
   return <span className="text-muted-foreground text-sm">{parts.join(' · ')}</span>;

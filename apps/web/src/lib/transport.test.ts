@@ -3,8 +3,8 @@ import { printedStops, rollText } from './transport';
 
 describe('transport screens', () => {
   it('a roll is always in ASCII digits, as every identifier (CLAUDE.md)', () => {
-    expect(rollText(12, 'bn')).toBe('12');
-    expect(rollText(3, 'en')).toBe('3');
+    expect(rollText(12)).toBe('12');
+    expect(rollText(3)).toBe('3');
   });
 
   it('the print numbers each stop by its place among the active stops, as the page and the CSV', () => {

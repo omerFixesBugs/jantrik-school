@@ -148,7 +148,7 @@ function PrintView() {
                               ? displayName(r.classLevel.nameBn, r.classLevel.nameEn, locale)
                               : '',
                             r.section?.name ?? '',
-                            r.roll !== null ? rollText(r.roll, locale) : '',
+                            r.roll !== null ? rollText(r.roll) : '',
                           ]
                             .filter(Boolean)
                             .join(' · ')}
