@@ -60,6 +60,7 @@
     "RESTORE_TAKEN": "Something made since the delete has its place, so it cannot come back.",
     "RESTORE_TAKEN_validFrom": "Another routine starts on {date} now. Delete that one first, then restore this one.",
     "RESTORE_TOO_LATE": "Its start day ({date}) has come: restoring it would change days already past.",
+    "OUTSIDE_YEAR": "Its start day, {date}, is no longer in its {academicYear}, which now runs from {start} to {end}. Change the year's dates first, then restore.",
     "RESTORE_SCHEMA_CHANGED": "Jantrik has changed how this is kept since it was deleted, so it cannot be restored. Please tell Jantrik support.",
     "MODULE_OFF": "Exams are off for this institute, so this cannot be restored now.",
     "ARCHIVED": "Its exam is archived.",

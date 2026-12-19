@@ -515,6 +515,16 @@ function useBinError() {
           return t(e.code);
         case 'RESTORE_TOO_LATE':
           return t('RESTORE_TOO_LATE', { date });
+        case 'OUTSIDE_YEAR': {
+          const day = (key: string) =>
+            typeof body[key] === 'string' ? formatDate(body[key], locale, 'long') : '';
+          return t('OUTSIDE_YEAR', {
+            date,
+            academicYear: inText('academic_year', 'academic year'),
+            start: day('startDate'),
+            end: day('endDate'),
+          });
+        }
         case 'RESTORE_TAKEN':
           return body['taken'] === 'validFrom'
             ? t('RESTORE_TAKEN_validFrom', { date })

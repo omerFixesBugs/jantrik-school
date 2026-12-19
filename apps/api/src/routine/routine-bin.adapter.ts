@@ -97,9 +97,9 @@ export class RoutineBinAdapter implements RecycleBinAdapter, OnModuleInit {
   }
 
   /**
-   * Back with its bell and cells while its start day is ahead (409 RESTORE_TOO_LATE), no other
-   * version of its year starts that day (409 RESTORE_TAKEN), and its year, shifts, sections,
-   * subjects and rooms are still there (409 RESTORE_PARENT_GONE). Its cells keep their slots: the
+   * Back with its bell and cells while its start day is ahead (409 RESTORE_TOO_LATE) and in its
+   * year (409 OUTSIDE_YEAR), no other version of its year starts that day (409 RESTORE_TAKEN), and
+   * its year, shifts, sections, subjects and rooms are still there (409 RESTORE_PARENT_GONE). Its cells keep their slots: the
    * periods come back under their own ids, so no other version's cell can clash with them.
    */
   async restore(item: LoadedBinItem): Promise<void> {
@@ -121,9 +121,18 @@ export class RoutineBinAdapter implements RecycleBinAdapter, OnModuleInit {
     }
     const year = await tx.academicYear.findUnique({
       where: { id: v.academic_year_id },
-      select: { id: true },
+      select: { startDate: true, endDate: true },
     });
     if (!year) throw parentGone('academicYear');
+    // The create's rule (routine-setup.service.ts): its day in its year, whose dates may have been
+    // edited since the delete (review round 1 of #168, S4). 409: it was valid when made.
+    if (v.valid_from < dateFromDb(year.startDate) || v.valid_from > dateFromDb(year.endDate)) {
+      throw apiError(409, 'OUTSIDE_YEAR', 'Its date is no longer in its academic year', {
+        validFrom: v.valid_from,
+        startDate: dateFromDb(year.startDate),
+        endDate: dateFromDb(year.endDate),
+      });
+    }
     const same = await tx.routineVersion.findFirst({
       where: { academicYearId: v.academic_year_id, validFrom: dateToDb(v.valid_from) },
       select: { id: true },
