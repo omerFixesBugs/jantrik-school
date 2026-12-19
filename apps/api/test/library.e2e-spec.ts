@@ -886,6 +886,58 @@ describe('library', () => {
       expect(again.loan.issuedOn).toBe(today);
       await desk().post('/library/loans/return', { accessionNo: no }).expect(200);
     });
+
+    it('two copies at once to a member one below the limit: exactly one is issued', async () => {
+      const t = await newTitle({ title: 'শিশু ভোলানাথ', copies: 3 });
+      const [a, b, c] = t.copyList.map((x) => x.accessionNo);
+      const pupil = await newPupil('মিম আক্তার');
+      await issue({ accessionNo: a, member: pupil }).expect(201);
+      const both = await Promise.all([
+        issue({ accessionNo: b, member: pupil }),
+        issue({ accessionNo: c, member: pupil }),
+      ]);
+      expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(both.find((r) => r.status === 409)!.body.code).toBe('LOAN_LIMIT');
+      const open = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.libraryLoan.count({ where: { studentId: pupil.id, closedAt: null } }),
+      );
+      expect(open).toBe(2);
+    });
+
+    it('two batches of copies at once take distinct numbers; one typed number twice at once: one 409', async () => {
+      const t = await newTitle({ title: 'ছড়ার বই' });
+      const batches = await Promise.all([
+        desk().post(`/library/titles/${t.id}/copies`, { count: 5 }),
+        desk().post(`/library/titles/${t.id}/copies`, { count: 5 }),
+      ]);
+      expect(batches.map((r) => r.status)).toEqual([201, 201]);
+      const numbers = (await titleOf(t.id)).copyList.map((c) => c.accessionNo);
+      expect(numbers).toHaveLength(10);
+      expect(new Set(numbers).size).toBe(10);
+
+      const typed = await Promise.all([
+        desk().post(`/library/titles/${t.id}/copies`, { accessionNos: ['RACE-1'] }),
+        desk().post(`/library/titles/${t.id}/copies`, { accessionNos: ['RACE-1'] }),
+      ]);
+      expect(typed.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(typed.find((r) => r.status === 409)!.body.code).toBe('ACCESSION_TAKEN');
+      expect((await titleOf(t.id)).copyList).toHaveLength(11);
+    });
+
+    it('a keeper whose staff membership is deactivated is refused', async () => {
+      const m = await addMember(h, s.tenantId, { roles: ['STAFF'], name: 'Leaving Keeper' });
+      const token = (await otpLogin(h, m.phone)).accessToken;
+      await admin().post('/library/keepers', { userId: m.userId }).expect(201);
+      await api(h, token).get('/library/summary').expect(200);
+      await admin().post(`/staff/${m.userId}/deactivate`).expect(200);
+      expect((await api(h, token).get('/library/summary')).status).toBe(403);
+      const scan = await api(h, token).post('/library/loans/return', { accessionNo: 'L-000001' });
+      expect(scan.status).toBe(403);
+      // L-000001 is still out with its borrower.
+      const lookup = (await desk().get('/library/copies/lookup?accessionNo=L-000001').expect(200))
+        .body as LibraryCopyLookup;
+      expect(lookup.state).toBe('ON_LOAN');
+    });
   });
 
   describe('institutes apart', () => {
