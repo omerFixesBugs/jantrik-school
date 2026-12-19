@@ -88,7 +88,7 @@ test('transport: a vehicle → a route with two stops → a student assigned →
   expect(await findLayoutProblems(page)).toEqual([]);
 
   // His page shows the route.
-  await roster.getByRole('link', { name: 'রাফি আহমেদ' }).click();
+  await roster.getByRole('link', { name: 'রাফি আহমেদ', exact: true }).click();
   await expect(page.getByTestId('student-transport')).toContainText(routeName);
   await page.goBack();
 
