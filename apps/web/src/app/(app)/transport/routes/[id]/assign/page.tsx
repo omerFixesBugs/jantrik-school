@@ -195,7 +195,13 @@ function Assign({ route }: { route: TransportRouteDetail }) {
           />
         </div>
       </SectionCard>
-      <SectionCard id="assign-who" title={t('whoTitle')} hint={t('whoHint')}>
+      <SectionCard
+        id="assign-who"
+        title={t('whoTitle')}
+        hint={t('whoHint', {
+          classLevel: label('class_level', t('classWord'), { inText: true }),
+        })}
+      >
         <div className="flex flex-wrap items-end gap-3">
           <SelectField
             id="assign-class"
@@ -251,7 +257,11 @@ function Assign({ route }: { route: TransportRouteDetail }) {
           </form>
         </div>
         {!query ? (
-          <p className="text-muted-foreground text-sm">{t('pickFirst')}</p>
+          <p className="text-muted-foreground text-sm">
+            {t('pickFirst', {
+              classLevel: label('class_level', t('classWord'), { inText: true }),
+            })}
+          </p>
         ) : candidates.isPending ? (
           <Skeleton className="h-40" />
         ) : list.length === 0 ? (

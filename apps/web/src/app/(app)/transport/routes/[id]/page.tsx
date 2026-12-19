@@ -3,6 +3,7 @@
 import { useMutation } from '@tanstack/react-query';
 import {
   TRANSPORT_LIMITS,
+  formatBdPhone,
   formatCount,
   formatDate,
   type IsoDate,
@@ -556,7 +557,13 @@ function RiderRow({
         </span>
       </span>
       <span className="flex flex-wrap items-center gap-2">
-        {r.guardianPhone && <CallLink phone={r.guardianPhone} name={name} />}
+        {r.guardianPhone && (
+          <CallLink
+            phone={r.guardianPhone}
+            name={name}
+            label={t('callGuardian', { name, phone: formatBdPhone(r.guardianPhone) })}
+          />
+        )}
         {onRemove && (
           <Button size="sm" variant="outline" onClick={onRemove} data-testid="remove-rider">
             {t('remove')}

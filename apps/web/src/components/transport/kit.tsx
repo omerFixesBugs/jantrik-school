@@ -180,11 +180,15 @@ export function TransportNotice({ children }: { children: ReactNode }) {
 export function CallLink({
   phone,
   name,
+  label,
   testId,
   className,
 }: {
   phone: string;
+  /** Who is called ("Call {name}: {phone}"), unless `label` says it whole. */
   name: string;
+  /** The button's whole accessible name (e.g. a student's guardian). */
+  label?: string;
   testId?: string;
   className?: string;
 }) {
@@ -198,7 +202,7 @@ export function CallLink({
         size: 'sm',
         className: cn('min-h-11 font-mono sm:min-h-9', className),
       })}
-      aria-label={t('call', { name, phone: shown })}
+      aria-label={label ?? t('call', { name, phone: shown })}
       data-testid={testId}
     >
       <PhoneIcon aria-hidden />

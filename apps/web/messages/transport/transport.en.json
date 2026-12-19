@@ -127,7 +127,8 @@
     "removeHint": "Their history stays. They can be added again later.",
     "removeConfirm": "Take off transport",
     "removeFrom": "No longer rides from",
-    "truncated": "Only the first {rows} students are listed: more ride on this route. The counts are complete."
+    "truncated": "Only the first {rows} students are listed: more ride on this route. The counts are complete.",
+    "callGuardian": "Call {name}'s guardian: {phone}"
   },
   "stopForm": {
     "newTitle": "Add stop",
@@ -156,13 +157,13 @@
     "from": "Rides from",
     "fromHint": "Today or up to {days} days back",
     "whoTitle": "Students",
-    "whoHint": "Choose a class, or search by name or student number. A student on another stop is moved here.",
+    "whoHint": "Choose a {classLevel}, or search by name or student number. A student on another stop is moved here.",
     "classWord": "Class",
     "sectionWord": "Section",
     "allSections": "All",
     "search": "Name or student number",
     "searchGo": "Search",
-    "pickFirst": "Choose a class or search to see the students.",
+    "pickFirst": "Choose a {classLevel} or search to see the students.",
     "none": "No students found.",
     "pickAll": "Select all ({count})",
     "alreadyHere": "Already on this stop",
