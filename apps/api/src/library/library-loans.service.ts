@@ -224,8 +224,8 @@ export class LibraryLoansService {
 
   /**
    * Closes a locked open loan: returned (the copy back on the shelf, or DAMAGED with the note) or
-   * lost (the copy LOST). Audited on the loan and, when its state changes otherwise than to the
-   * shelf, on the copy.
+   * lost (the copy LOST). Audited on the loan and, when the copy does not go back on the shelf, on
+   * the copy.
    */
   private async close(
     copy: LockedCopy,
@@ -270,6 +270,8 @@ export class LibraryLoansService {
         copyState: state,
       },
     });
+    // Off the shelf (damaged or lost): a change of the copy's state, audited on the copy too.
+    if (state !== 'AVAILABLE') await this.recordCopyState(copy, state, stateNote);
     return this.result(loan.id, today);
   }
 
@@ -355,8 +357,8 @@ export class LibraryLoansService {
     if (copy.state === 'ON_LOAN') {
       const loan = await this.lockOpenLoan(copy.id);
       if (loan) {
+        // Closing the loan as lost audits the copy's change too.
         await this.close(copy, loan, me.userId, 'LOST', { note });
-        await this.recordCopyState(copy, 'LOST', note);
         return this.catalogue.detail(copy.titleId);
       }
     }
