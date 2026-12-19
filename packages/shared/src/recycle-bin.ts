@@ -5,13 +5,38 @@
  */
 import type { ModuleKey } from './api.js';
 import type { PersonRef } from './attendance.js';
-import type { IsoDate } from './dates.js';
+import { addDays, todayIn, wallClockToUtc, type IsoDate } from './dates.js';
 
 export const RECYCLE_BIN_KINDS = ['QUESTION', 'QUESTION_PAPER', 'ROUTINE_VERSION'] as const;
 export type RecycleBinKind = (typeof RECYCLE_BIN_KINDS)[number];
 
 /** Days an item is kept after its delete (P2-7a.4): the database's own, `purge_after`. */
 export const RECYCLE_BIN_DAYS = 30;
+
+/**
+ * The nightly purge: the log retention job's run (log-retention.module.ts takes its time from
+ * here), at this hour in this zone. The last day the list shows counts on it.
+ */
+export const RECYCLE_BIN_PURGE_RUN = { hour: 1, timeZone: 'Asia/Dhaka' } as const;
+
+/** The hours a run may take to reach an institute (the check after the purge allows as much). */
+export const RECYCLE_BIN_RUN_HOURS = 1;
+
+/**
+ * The last day, in `timeZone`, an item whose 30 days end at `purgeAfter` can surely be restored
+ * on, to its end (review round 1 of #168, N1): the first nightly run that may find it due (it
+ * starts at 01:00 in Dhaka and reaches every institute within the hour) purges it, so the day
+ * before that run's. An item due between 00:00 and 02:00 in Dhaka shows the day before.
+ */
+export function recycleBinLastDay(purgeAfter: Date, timeZone: string): IsoDate {
+  const { hour, timeZone: zone } = RECYCLE_BIN_PURGE_RUN;
+  const earliest = purgeAfter.getTime() - RECYCLE_BIN_RUN_HOURS * 3_600_000;
+  const runOn = (day: IsoDate) =>
+    wallClockToUtc(`${day} ${String(hour).padStart(2, '0')}:00:00`, zone);
+  let day = todayIn(zone, new Date(earliest));
+  if (runOn(day).getTime() < earliest) day = addDays(day, 1);
+  return addDays(todayIn(timeZone, runOn(day)), -1);
+}
 
 /** Items a page of the list shows (keyset, newest first). */
 export const RECYCLE_BIN_PAGE_SIZE = 50;
@@ -96,7 +121,7 @@ export interface RecycleBinItemView {
   deletedAt: string;
   /** When the daily job may purge it: 30 days after the delete. */
   purgeAfter: string;
-  /** The last day (in the institute's zone) it can be restored on. */
+  /** The last whole day (in the institute's zone) it can be restored on (`recycleBinLastDay`). */
   lastDay: IsoDate;
   restoredAt: string | null;
   restoredBy: PersonRef | null;

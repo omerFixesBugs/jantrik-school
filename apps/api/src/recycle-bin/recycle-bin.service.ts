@@ -3,7 +3,8 @@ import { Prisma, RECYCLE_BIN_TABLES } from '@jantrik/db';
 import {
   RECYCLE_BIN_MODULE,
   RECYCLE_BIN_PAGE_SIZE,
-  todayIn,
+  RECYCLE_BIN_RUN_HOURS,
+  recycleBinLastDay,
   type ModuleKey,
   type RecycleBinItemView,
   type RecycleBinKind,
@@ -32,7 +33,7 @@ import {
 export const BIN_PURGE_BATCH = 200;
 
 /** How far past its 30 days an item must be for the check after the purge to report it. */
-export const BIN_CHECK_MARGIN_HOURS = 1;
+export const BIN_CHECK_MARGIN_HOURS = RECYCLE_BIN_RUN_HOURS;
 
 const VIEW = {
   id: true,
@@ -301,7 +302,7 @@ export class RecycleBinService {
       deletedBy: staffRef(names, r.deletedById),
       deletedAt: r.deletedAt.toISOString(),
       purgeAfter: r.purgeAfter.toISOString(),
-      lastDay: todayIn(timezone, r.purgeAfter),
+      lastDay: recycleBinLastDay(r.purgeAfter, timezone),
       restoredAt: r.restoredAt?.toISOString() ?? null,
       restoredBy: r.restoredById ? staffRef(names, r.restoredById) : null,
     }));

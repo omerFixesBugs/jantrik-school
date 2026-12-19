@@ -43,8 +43,11 @@ table is `INSTITUTE` without excluded or file columns (the bin is exported).
 ## The 30 days (P2-7a.4)
 
 `deleted_at` and `purge_after` are the database's (column defaults the app has no INSERT grant
-for), `purge_after` exactly `deleted_at + 30 days` (CHECK). The list shows the last day in the
-institute's zone (`lastDay`). No "delete forever" and no "empty the bin": the restrictive policy
+for), `purge_after` exactly `deleted_at + 30 days` (CHECK). The list shows the last whole day it
+can surely be restored on, in the institute's zone (`lastDay`, `recycleBinLastDay` in
+`@jantrik/shared`): the day before the nightly run that first finds it due (01:00 in Dhaka,
+reaching every institute within the hour), so an item due between 00:00 and 02:00 in Dhaka shows
+the day before (review round 1 of #168, N1). No "delete forever" and no "empty the bin": the restrictive policy
 `recycle_bin_purge_only` lets no item go before its day, whoever deletes. A restored item stays
 listed, marked restored, until its day; deleting the same row again makes a new item (one live
 item per row: `recycle_bin_items_one_live`).
