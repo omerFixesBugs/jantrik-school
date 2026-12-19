@@ -140,7 +140,7 @@ export function MemberView({ kind, id }: { kind: LibraryMemberKind; id: string }
   );
 }
 
-/** A book out: return it; renew it while the member still belongs (a member who left only returns). */
+/** A book out: return it, or renew it while the member still belongs. */
 function OpenLoan({
   loan,
   manage,
