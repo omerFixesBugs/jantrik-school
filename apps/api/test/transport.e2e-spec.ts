@@ -1,6 +1,7 @@
 import { withTenant } from '@jantrik/db';
 import {
   addDays,
+  dateToDb,
   formatBdPhone,
   type ChildTransport,
   type IsoDate,
@@ -640,6 +641,63 @@ describe('transport', () => {
       for (let i = 1; i < rows.length; i++) {
         expect(rows[i]!.fromDate.getTime()).toBeGreaterThan(rows[i - 1]!.toDate!.getTime());
       }
+    });
+  });
+
+  describe('a long roster', () => {
+    it('the route page and its CSV hold at most 2000 students and say when the list is cut', async () => {
+      const big = await admissionSchool(h);
+      const office = api(h, big.tokens.admin);
+      // A route without a vehicle has no seat limit: 2001 students ride from its one stop.
+      const r = (await office.post('/transport/routes', { name: 'বড় রুট' }).expect(201))
+        .body as TransportRouteListItem;
+      const one = (await office.post(`/transport/routes/${r.id}/stops`, { name: 'এক' }).expect(201))
+        .body as TransportStopView;
+      await withTenant(h.prisma, big.tenantId, async (tx) => {
+        const tenantId = big.tenantId;
+        await tx.student.createMany({
+          data: Array.from({ length: 2001 }, (_, i) => ({
+            tenantId,
+            studentCode: `BIG-${String(i).padStart(4, '0')}`,
+            nameBn: `শিক্ষার্থী ${i}`,
+          })),
+        });
+        const ids = (await tx.student.findMany({ select: { id: true } })).map((x) => x.id);
+        await tx.enrolment.createMany({
+          data: ids.map((studentId, i) => ({
+            tenantId,
+            studentId,
+            academicYearId: big.yearId,
+            classLevelId: big.class6,
+            sectionId: big.sectionThisYear,
+            roll: i + 1,
+          })),
+        });
+        await tx.transportAssignment.createMany({
+          data: ids.map((studentId) => ({
+            tenantId,
+            studentId,
+            routeId: r.id,
+            stopId: one.id,
+            fromDate: dateToDb(today),
+            startedById: big.userIds.admin,
+            startedAt: new Date(),
+          })),
+        });
+      });
+      const d = (await office.get(`/transport/routes/${r.id}`).expect(200))
+        .body as TransportRouteDetail & { truncated?: boolean };
+      expect(d.riders).toBe(2001);
+      expect(d.truncated).toBe(true);
+      expect(d.stops.flatMap((x) => x.students).length + d.left.length).toBe(2000);
+      const csv = await office.get(`/transport/routes/${r.id}/roster.csv`).expect(200);
+      expect(csv.headers['x-rows-truncated']).toBe('true');
+      expect(
+        csv.text
+          .replace(/^\uFEFF/, '')
+          .trimEnd()
+          .split('\r\n'),
+      ).toHaveLength(2001);
     });
   });
 });
