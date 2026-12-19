@@ -44,6 +44,9 @@ export const TRANSPORT_LIMITS = {
   history: 20,
   /** Students the picker lists at once. */
   candidates: 300,
+  /** Students a route's page, its print and its CSV list at most (a route without a vehicle has no
+   * seat limit); `truncated` says when more ride. */
+  rosterRows: 2000,
 } as const;
 
 // ───────────────────────────── Rules ─────────────────────────────
@@ -199,6 +202,8 @@ export interface TransportRouteDetail extends Omit<TransportRouteListItem, 'stop
   left: (TransportRider & { stop: { id: string; name: string } })[];
   /** Whether the guardians' phones are shown (OWNER/ADMIN). */
   phones: boolean;
+  /** More students ride than the page lists (`TRANSPORT_LIMITS.rosterRows`); the counts are whole. */
+  truncated: boolean;
 }
 
 /** One assignment as the student's page and the guardian's card show it. */

@@ -106,6 +106,10 @@ Every staff role: `GET /transport/vehicles`, `GET /transport/routes`, `GET /tran
 `POST /transport/assignments`, `POST /transport/assignments/:id/end`. Guardian:
 `GET /me/children/:id/transport`.
 
+A route's page, its print and its CSV list at most 2000 students (`TRANSPORT_LIMITS.rosterRows`,
+the first to ride kept): `truncated` on the page (a note says the counts are whole) and
+`X-Rows-Truncated: true` on the CSV when more ride.
+
 The CSV: UTF-8 with a BOM, CRLF, stop by stop (stop no., stop, pickup, drop, student, student no.,
 class, section and roll in the institute's words, guardian's phone as 01XXX-XXXXXX, from), cells
 that start like a formula escaped by `toCsv`.

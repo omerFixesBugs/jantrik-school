@@ -104,6 +104,11 @@ function RouteView() {
         title={t('rosterTitle', { count: formatCount(riders, locale) })}
         hint={manages ? t('rosterHintAdmin') : t('rosterHint')}
       >
+        {route.truncated && (
+          <p className="text-muted-foreground text-sm" data-testid="roster-truncated">
+            {t('truncated', { rows: formatCount(TRANSPORT_LIMITS.rosterRows, locale) })}
+          </p>
+        )}
         <Roster route={route} manages={!!manages} onRemove={setRemoving} />
       </SectionCard>
       {route.left.length > 0 && (

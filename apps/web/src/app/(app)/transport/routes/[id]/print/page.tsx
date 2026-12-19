@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  TRANSPORT_LIMITS,
   formatBdPhone,
   formatCount,
   formatDate,
@@ -91,6 +92,11 @@ function PrintView() {
             {t('count', { count: formatCount(riders, locale) })}
           </p>
         </header>
+        {route.truncated && (
+          <p className="text-center text-sm">
+            {t('truncated', { rows: formatCount(TRANSPORT_LIMITS.rosterRows, locale) })}
+          </p>
+        )}
         {riders === 0 ? (
           <p className="text-muted-foreground text-center text-sm">{t('empty')}</p>
         ) : (

@@ -123,8 +123,11 @@ export class TransportRidersService {
     const route = await this.fleet.route(routeId);
     const phones = await this.access.manages();
     const yearId = await this.yearId();
+    // At most `rosterRows` (the first to ride kept); `truncated` when more ride (review round 1 N2).
     const open = await this.db.tx.transportAssignment.findMany({
       where: { routeId, endedAt: null },
+      orderBy: [{ fromDate: 'asc' }, { id: 'asc' }],
+      take: TRANSPORT_LIMITS.rosterRows + 1,
       select: {
         id: true,
         stopId: true,
@@ -132,6 +135,8 @@ export class TransportRidersService {
         student: { select: riderStudentSelect(yearId) },
       },
     });
+    const truncated = open.length > TRANSPORT_LIMITS.rosterRows;
+    if (truncated) open.length = TRANSPORT_LIMITS.rosterRows;
     const riders = open.map((a) => ({
       stopId: a.stopId,
       enrolled: isEnrolled(a.student),
@@ -144,6 +149,7 @@ export class TransportRidersService {
       ...route,
       today: await this.access.today(),
       phones,
+      truncated,
       stops: route.stops.map((s) => ({
         ...s,
         students: riders.filter((r) => r.enrolled && r.stopId === s.id).map((r) => r.rider),
@@ -159,7 +165,10 @@ export class TransportRidersService {
    * with a BOM, ASCII digits, phones as 01XXX-XXXXXX; class, section and roll headed with the
    * institute's own words; cells that start like a formula escaped by `toCsv`).
    */
-  async rosterCsv(routeId: string, locale: 'bn' | 'en'): Promise<string> {
+  async rosterCsv(
+    routeId: string,
+    locale: 'bn' | 'en',
+  ): Promise<{ text: string; truncated: boolean }> {
     const route = await this.detail(routeId);
     const words = await this.labels(locale);
     const bn = locale === 'bn';
@@ -212,7 +221,7 @@ export class TransportRidersService {
           ]);
         }
       });
-    return toCsv(rows);
+    return { text: toCsv(rows), truncated: route.truncated };
   }
 
   /** Class, section and roll as the institute calls them: its own, else its type's. */

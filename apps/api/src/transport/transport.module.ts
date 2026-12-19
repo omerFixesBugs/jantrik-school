@@ -112,7 +112,10 @@ export class TransportController {
     return this.fleet.updateRoute(id, dto);
   }
 
-  /** The roster as CSV (UTF-8 with a BOM, ASCII digits; the guardians' phones). */
+  /**
+   * The roster as CSV (UTF-8 with a BOM, ASCII digits; the guardians' phones); at most
+   * `TRANSPORT_LIMITS.rosterRows` students, with `X-Rows-Truncated: true` when more ride.
+   */
   @Get('routes/:id/roster.csv')
   @Roles('OWNER', 'ADMIN')
   async rosterCsv(
@@ -120,10 +123,11 @@ export class TransportController {
     @Query() q: RosterCsvQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): Promise<string> {
-    const text = await this.riders.rosterCsv(id, q.locale);
+    const { text, truncated } = await this.riders.rosterCsv(id, q.locale);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="transport-roster.csv"');
     res.setHeader('Cache-Control', 'no-store');
+    if (truncated) res.setHeader('X-Rows-Truncated', 'true');
     return text;
   }
 
