@@ -25,9 +25,25 @@ describe('library helpers', () => {
       numbers: ['L-00012', 'L-000013', 'OLD/7', 'L-000012'],
       bad: ['#bad'],
       repeated: [],
+      tooLong: [],
     });
-    expect(parseAccessionList('A1 a1 A1')).toEqual({ numbers: ['A1'], bad: [], repeated: ['A1'] });
-    expect(parseAccessionList('  ')).toEqual({ numbers: [], bad: [], repeated: [] });
+    expect(parseAccessionList('A1 a1 A1')).toEqual({
+      numbers: ['A1'],
+      bad: [],
+      repeated: ['A1'],
+      tooLong: [],
+    });
+    expect(parseAccessionList('  ')).toEqual({ numbers: [], bad: [], repeated: [], tooLong: [] });
+  });
+
+  it('a typed number longer than 18 characters is too long for a label', () => {
+    // 18 is fine; 19 (after reading Bangla digits and lower case) is not.
+    expect(parseAccessionList('old-register-12345 old-register-১২৩৪৫৬')).toEqual({
+      numbers: ['OLD-REGISTER-12345', 'OLD-REGISTER-123456'],
+      bad: [],
+      repeated: [],
+      tooLong: ['OLD-REGISTER-123456'],
+    });
   });
 
   it('fills A4 sheets of 24 after the places already used', () => {
