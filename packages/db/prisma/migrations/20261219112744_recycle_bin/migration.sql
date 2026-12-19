@@ -75,6 +75,15 @@ CREATE POLICY recycle_bin_purge_only ON recycle_bin_items
     )
   );
 
+-- P2-7a.3: a restore is for good (review round 1 of #168, N3). The app's one update of an item is
+-- its restore: only an item not restored yet, and only to restored. So no request or bug clears a
+-- restore (the item would look restorable again over the rows it brought back) or names another
+-- person as the restorer. For the app only: the owner role's maintenance and tests are not bound.
+CREATE POLICY recycle_bin_restore_once ON recycle_bin_items
+  AS RESTRICTIVE FOR UPDATE TO jantrik_app
+  USING (restored_at IS NULL)
+  WITH CHECK (restored_at IS NOT NULL);
+
 -- ───────────────────────────── Grants ─────────────────────────────
 -- An item is written once by a module's delete: never its times or its restore (the database's
 -- time of the delete, and the 30 days from it, are the defaults), so no request can make an item

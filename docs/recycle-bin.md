@@ -50,9 +50,10 @@ can surely be restored on, in the institute's zone (`lastDay`, `recycleBinLastDa
 `@jantrik/shared`): the day before the nightly run that first finds it due (01:00 in Dhaka,
 reaching every institute within the hour), so an item due between 00:00 and 02:00 in Dhaka shows
 the day before (review round 1 of #168, N1). No "delete forever" and no "empty the bin": the
-restrictive policy `recycle_bin_purge_only` lets no item go before its day, whoever deletes. A restored item stays
-listed, marked restored, until its day; deleting the same row again makes a new item (one live
-item per row: `recycle_bin_items_one_live`).
+restrictive policy `recycle_bin_purge_only` lets no item go before its day, whoever deletes. A
+restored item stays listed, marked restored, until its day, and stays restored: the app's one
+update of an item is its restore (the restrictive policy `recycle_bin_restore_once`). Deleting the
+same row again makes a new item (one live item per row: `recycle_bin_items_one_live`).
 
 ## Restore (P2-7a.3)
 
