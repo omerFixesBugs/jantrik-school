@@ -1113,6 +1113,43 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     }
   });
 
+  it('a routine version whose day is no longer in its year (the dates edited since): 409 OUTSIDE_YEAR', async () => {
+    const year = (
+      await http(h)
+        .post('/setup/academic-years')
+        .set(bearer(s.tokens.admin))
+        .send({ name: 'বিন ২০২৮', startDate: '2028-01-01', endDate: '2028-12-31' })
+        .expect(201)
+    ).body as { id: string };
+    const version = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: year.id, validFrom: '2028-01-10' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    await http(h).delete(`/routine/versions/${version.id}`).set(bearer(s.tokens.admin)).expect(204);
+    const item = await itemOf(version.id);
+    const setDates = (startDate: string, endDate: string) =>
+      http(h)
+        .put(`/setup/academic-years/${year.id}`)
+        .set(bearer(s.tokens.admin))
+        .send({ name: 'বিন ২০২৮', startDate, endDate })
+        .expect(200);
+
+    for (const [start, end] of [
+      ['2028-02-01', '2028-12-31'],
+      ['2027-07-01', '2028-01-09'],
+    ]) {
+      await setDates(start!, end!);
+      const refused = await restore(item.id).expect(409);
+      expect(refused.body).toMatchObject({ code: 'OUTSIDE_YEAR', validFrom: '2028-01-10' });
+      expect(await rows('routine_versions', 'id', version.id)).toEqual([]);
+    }
+    await setDates('2028-01-01', '2028-12-31');
+    await restore(item.id).expect(200);
+  });
+
   it('the database’s backstops: a key taken is RESTORE_TAKEN, a row it points at gone RESTORE_PARENT_GONE', async () => {
     const q = await question('ডেটাবেসের পাহারা');
     const jobs = h.app.get(TenantJobRunner);
