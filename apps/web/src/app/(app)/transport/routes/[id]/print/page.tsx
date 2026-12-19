@@ -94,71 +94,73 @@ function PrintView() {
         {riders === 0 ? (
           <p className="text-muted-foreground text-center text-sm">{t('empty')}</p>
         ) : (
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="border-b-2 border-current">
-                <th className="w-8 px-1 py-1 text-start">#</th>
-                <th className="px-1 py-1 text-start">{t('colStudent')}</th>
-                <th className="px-1 py-1 text-start">
-                  {[
-                    label('class_level', t('classWord')),
-                    label('section', t('sectionWord')),
-                    label('roll', t('rollWord')),
-                  ].join(' · ')}
-                </th>
-                {route.phones && <th className="px-1 py-1 text-start">{t('colPhone')}</th>}
-                <th className="w-16 px-1 py-1 text-start">{t('colTick')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stops
-                .filter((s) => s.students.length > 0)
-                .map((s, i) => (
-                  <Fragment key={s.id}>
-                    <tr className="bg-muted print:bg-transparent">
-                      <th
-                        colSpan={route.phones ? 5 : 4}
-                        className="border-b px-1 pt-2 pb-1 text-start font-semibold"
-                        scope="colgroup"
-                      >
-                        {formatCount(i + 1, locale)}. {s.name}
-                        {s.landmark ? ` (${s.landmark})` : ''}
-                        {times(s) ? ` · ${times(s)}` : ''}
-                      </th>
-                    </tr>
-                    {s.students.map((r, j) => (
-                      <tr key={r.assignmentId} className="border-b align-top">
-                        <td className="px-1 py-1 tabular-nums">{formatCount(j + 1, locale)}</td>
-                        <td className="px-1 py-1">
-                          {riderName(r, locale)}
-                          <br />
-                          <span className="font-mono text-xs">
-                            {formatIdentifier(r.studentCode)}
-                          </span>
-                        </td>
-                        <td className="px-1 py-1">
-                          {[
-                            r.classLevel
-                              ? displayName(r.classLevel.nameBn, r.classLevel.nameEn, locale)
-                              : '',
-                            r.section?.name ?? '',
-                            r.roll !== null ? formatCount(r.roll, locale) : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </td>
-                        {route.phones && (
-                          <td className="px-1 py-1 font-mono">
-                            {r.guardianPhone ? formatBdPhone(r.guardianPhone) : ''}
-                          </td>
-                        )}
-                        <td className="px-1 py-1" />
+          <div className="print-unbound overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b-2 border-current">
+                  <th className="w-8 px-1 py-1 text-start">#</th>
+                  <th className="px-1 py-1 text-start">{t('colStudent')}</th>
+                  <th className="px-1 py-1 text-start">
+                    {[
+                      label('class_level', t('classWord')),
+                      label('section', t('sectionWord')),
+                      label('roll', t('rollWord')),
+                    ].join(' · ')}
+                  </th>
+                  {route.phones && <th className="px-1 py-1 text-start">{t('colPhone')}</th>}
+                  <th className="w-16 px-1 py-1 text-start">{t('colTick')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stops
+                  .filter((s) => s.students.length > 0)
+                  .map((s, i) => (
+                    <Fragment key={s.id}>
+                      <tr className="bg-muted print:bg-transparent">
+                        <th
+                          colSpan={route.phones ? 5 : 4}
+                          className="border-b px-1 pt-2 pb-1 text-start font-semibold"
+                          scope="colgroup"
+                        >
+                          {formatCount(i + 1, locale)}. {s.name}
+                          {s.landmark ? ` (${s.landmark})` : ''}
+                          {times(s) ? ` · ${times(s)}` : ''}
+                        </th>
                       </tr>
-                    ))}
-                  </Fragment>
-                ))}
-            </tbody>
-          </table>
+                      {s.students.map((r, j) => (
+                        <tr key={r.assignmentId} className="border-b align-top">
+                          <td className="px-1 py-1 tabular-nums">{formatCount(j + 1, locale)}</td>
+                          <td className="px-1 py-1">
+                            {riderName(r, locale)}
+                            <br />
+                            <span className="font-mono text-xs">
+                              {formatIdentifier(r.studentCode)}
+                            </span>
+                          </td>
+                          <td className="px-1 py-1">
+                            {[
+                              r.classLevel
+                                ? displayName(r.classLevel.nameBn, r.classLevel.nameEn, locale)
+                                : '',
+                              r.section?.name ?? '',
+                              r.roll !== null ? formatCount(r.roll, locale) : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </td>
+                          {route.phones && (
+                            <td className="px-1 py-1 font-mono">
+                              {r.guardianPhone ? formatBdPhone(r.guardianPhone) : ''}
+                            </td>
+                          )}
+                          <td className="px-1 py-1" />
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </article>
     </div>
