@@ -24,6 +24,8 @@ export const ROUTE_MESSAGES = {
     'platformBilling',
     'platformInstitutes',
     'platformSettings',
+    // Support tickets and the trial-request inbox (phase 2 item 7b).
+    'platformSupport',
     'platformUsage',
     'setup',
     'shell',
@@ -233,6 +235,9 @@ export const ROUTE_MESSAGES = {
 
   /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
   assets: ['assets', 'setup'],
+
+  /** Support tickets (phase 2 item 7b): the list, a new ticket, a ticket's thread. */
+  support: ['setup', 'support'],
 
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],

@@ -78,6 +78,10 @@ export default function DashboardPage() {
       {context.roles.includes('OWNER') && <BillingNoticeBanner />}
       {(context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && <TrialBanner />}
       {context.modules.includes('CORE') &&
+        (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && (
+          <SupportReplyNotice />
+        )}
+      {context.modules.includes('CORE') &&
         (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && <BroadcastAlerts />}
       {context.modules.includes('DIARY') &&
         (context.roles.includes('OWNER') || context.roles.includes('ADMIN')) && (
@@ -129,6 +133,11 @@ const BillingNoticeBanner = dynamic(
 const TrialBanner = dynamic(() => import('@/components/trial-banner').then((m) => m.TrialBanner), {
   loading: () => null,
 });
+// A Jantrik support reply unread (phase 2 item 7b): owners and admins.
+const SupportReplyNotice = dynamic(
+  () => import('@/components/support/reply-notice').then((m) => m.SupportReplyNotice),
+  { loading: () => null },
+);
 const BroadcastAlerts = dynamic(
   () => import('@/components/notices/broadcast-alerts').then((m) => m.BroadcastAlerts),
   { loading: () => null },

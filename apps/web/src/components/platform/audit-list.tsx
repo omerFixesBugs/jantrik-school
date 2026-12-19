@@ -38,6 +38,10 @@ const KNOWN_ACTIONS = new Set([
   'PAYMENT_RECORD',
   'INVOICE_VOID',
   'SETTINGS_SMS_COST',
+  // Support tickets and the trial-request inbox (phase 2 item 7b).
+  'SUPPORT_REPLY',
+  'SUPPORT_STATUS',
+  'TRIAL_REQUEST_CLOSED',
 ]);
 const MODULES = new Set<string>(PLATFORM_MODULES);
 

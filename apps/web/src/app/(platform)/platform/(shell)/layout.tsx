@@ -1,16 +1,19 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
+import { formatCount, type PlatformSupportCount } from '@jantrik/shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3Icon,
+  BlocksIcon,
   Building2Icon,
   HistoryIcon,
   LayoutDashboardIcon,
+  LifeBuoyIcon,
   LogOutIcon,
   ReceiptTextIcon,
   SettingsIcon,
 } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
@@ -18,6 +21,7 @@ import { Logo } from '@/components/brand';
 import { LanguageToggle } from '@/components/language-toggle';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { usePlatformMe } from '@/lib/platform/hooks';
 import { DensityProvider } from '@/lib/density';
@@ -29,6 +33,9 @@ const NAV = [
   { href: '/platform', key: 'navOverview', icon: LayoutDashboardIcon },
   { href: '/platform/institutes', key: 'navInstitutes', icon: Building2Icon },
   { href: '/platform/billing', key: 'navBilling', icon: ReceiptTextIcon },
+  // Support tickets and the trial-request inbox (phase 2 item 7b): Support shows the OPEN count.
+  { href: '/platform/support', key: 'navSupport', icon: LifeBuoyIcon },
+  { href: '/platform/trial-requests', key: 'navTrialRequests', icon: BlocksIcon },
   { href: '/platform/usage', key: 'navUsage', icon: BarChart3Icon },
   { href: '/platform/audit', key: 'navAudit', icon: HistoryIcon },
   { href: '/platform/settings', key: 'navSettings', icon: SettingsIcon },
@@ -43,7 +50,15 @@ export default function PlatformShellLayout({ children }: { children: ReactNode 
   const pathname = usePathname();
   const queryClient = useQueryClient();
   const me = usePlatformMe();
+  const locale = useLocale() as Locale;
   const signedOut = me.error instanceof ApiError && me.error.status === 401;
+  // The tickets waiting for Jantrik (P2-7b.6): read again every few minutes and on each visit.
+  const openTickets = useQuery({
+    queryKey: ['platform-support', 'count'],
+    queryFn: () => platformApi<PlatformSupportCount>('/platform/support/count'),
+    enabled: !!me.data,
+    refetchInterval: 5 * 60_000,
+  }).data?.open;
 
   useEffect(() => {
     if (signedOut) router.replace('/platform/login');
@@ -123,6 +138,17 @@ export default function PlatformShellLayout({ children }: { children: ReactNode 
                 >
                   <item.icon aria-hidden className={cn('size-4', active && 'text-chalk-yellow')} />
                   {t(item.key)}
+                  {item.key === 'navSupport' && !!openTickets && (
+                    <span
+                      className="bg-chalk-yellow text-board rounded-full px-1.5 text-xs leading-5 font-semibold tabular-nums"
+                      data-testid="platform-support-count"
+                    >
+                      <span aria-hidden>{formatCount(openTickets, locale)}</span>
+                      <span className="sr-only">
+                        {t('navSupportOpen', { count: formatCount(openTickets, locale) })}
+                      </span>
+                    </span>
+                  )}
                 </Link>
               );
             })}

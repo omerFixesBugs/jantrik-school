@@ -95,6 +95,13 @@ const LIBRARY_AREAS = ['library'] as const;
 /** The asset register (phase 2 item 6) likewise: messages/assets/<area>.<locale>.json, into `assets`. */
 const ASSETS_AREAS = ['assets'] as const;
 
+/**
+ * Support tickets (phase 2 item 7b): messages/support/support.<locale>.json is the institute's
+ * `support`; messages/support/platform.<locale>.json is the platform's `platformSupport`.
+ */
+const SUPPORT_AREAS = ['support'] as const;
+const PLATFORM_SUPPORT_AREAS = ['platform'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -199,6 +206,16 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/assets/${area}.${locale}.json`)).default,
     ),
   );
+  const support = await Promise.all(
+    SUPPORT_AREAS.map(
+      async (area) => (await import(`../../messages/support/${area}.${locale}.json`)).default,
+    ),
+  );
+  const platformSupport = await Promise.all(
+    PLATFORM_SUPPORT_AREAS.map(
+      async (area) => (await import(`../../messages/support/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -221,5 +238,7 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     diary: Object.assign({}, ...diary),
     library: Object.assign({}, ...library),
     assets: Object.assign({}, ...assets),
+    support: Object.assign({}, ...support),
+    platformSupport: Object.assign({}, ...platformSupport),
   };
 }

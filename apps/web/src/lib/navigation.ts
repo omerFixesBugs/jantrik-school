@@ -15,6 +15,7 @@ import {
   IdCardIcon,
   LayoutDashboardIcon,
   LibraryBigIcon,
+  LifeBuoyIcon,
   MegaphoneIcon,
   MessageSquareTextIcon,
   NotebookPenIcon,
@@ -53,6 +54,7 @@ export type NavKey =
   | 'documents'
   | 'setup'
   | 'plan'
+  | 'support'
   | 'staff';
 
 /** Sidebar groups, in display order. */
@@ -307,6 +309,16 @@ export const NAV_ITEMS: NavItem[] = [
     key: 'plan',
     href: '/plan',
     icon: BlocksIcon,
+    group: 'admin',
+    module: 'CORE',
+    roles: ['OWNER', 'ADMIN'],
+  },
+  {
+    // Support tickets (phase 2 item 7b, P2-7b): the institute asks Jantrik and reads its answers.
+    // OWNER/ADMIN; the API's guard is the same.
+    key: 'support',
+    href: '/support',
+    icon: LifeBuoyIcon,
     group: 'admin',
     module: 'CORE',
     roles: ['OWNER', 'ADMIN'],
