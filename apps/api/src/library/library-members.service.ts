@@ -194,6 +194,25 @@ export class LibraryMembersService {
    * `MEMBER_NOT_ACTIVE` for someone who may not borrow.
    */
   async requireActive(member: LibraryMemberInput): Promise<void> {
+    const standing = await this.standing(member);
+    if (standing === 'NONE') {
+      throw new NotFoundException(
+        member.kind === 'STUDENT' ? 'Student not found' : 'Staff member not found',
+      );
+    }
+    if (standing === 'INACTIVE') throw memberNotActive();
+  }
+
+  /**
+   * A loan's member who may still renew (P2-4.8): a member as above; anyone else, who left or
+   * was deleted, is 422 `MEMBER_NOT_ACTIVE`, so their book is only returned or marked lost.
+   */
+  async requireStillActive(member: LibraryMemberInput): Promise<void> {
+    if ((await this.standing(member)) !== 'ACTIVE') throw memberNotActive();
+  }
+
+  /** Whether the person is a member now, here but may not borrow, or not here at all. */
+  private async standing(member: LibraryMemberInput): Promise<'ACTIVE' | 'INACTIVE' | 'NONE'> {
     const tx = this.db.tx;
     if (member.kind === 'STUDENT') {
       const s = await tx.student.findFirst({
@@ -207,20 +226,19 @@ export class LibraryMembersService {
           },
         },
       });
-      if (!s) throw new NotFoundException('Student not found');
-      if (s.status !== 'ACTIVE' || s.enrolments.length === 0) throw memberNotActive();
-      return;
+      if (!s) return 'NONE';
+      return s.status === 'ACTIVE' && s.enrolments.length > 0 ? 'ACTIVE' : 'INACTIVE';
     }
     const profile = await tx.staffProfile.findUnique({
       where: { tenantId_userId: { tenantId: this.access.tenantId, userId: member.id } },
       select: { id: true },
     });
-    if (!profile) throw new NotFoundException('Staff member not found');
+    if (!profile) return 'NONE';
     const active = await tx.membership.findFirst({
       where: { userId: member.id, status: 'ACTIVE', role: { in: [...STAFF_ROLE_VALUES] } },
       select: { id: true },
     });
-    if (!active) throw memberNotActive();
+    return active ? 'ACTIVE' : 'INACTIVE';
   }
 
   /** The `where` of a member's loans. */

@@ -280,13 +280,16 @@ export class LibraryLoansService {
   /**
    * POST /library/loans/:id/renew (P2-4.8): the due date moves on by the loan days, up to the
    * renewals allowed (409 `RENEWAL_LIMIT`); a late loan (409 `LOAN_OVERDUE`) only with an
-   * OWNER/ADMIN's `override`, from today.
+   * OWNER/ADMIN's `override`, from today. A member who left (422 `MEMBER_NOT_ACTIVE`, override or
+   * not) only returns the book, or it is marked lost.
    */
   async renew(id: string, input: RenewLibraryLoan): Promise<LibraryLoanResult> {
     const me = await this.access.requireCirculate();
     if (input.override && !me.manage) throw overrideAdminOnly();
     const { loan } = await this.lockLoanById(id);
     if (loan.closed) throw loanClosed();
+    const kind: LibraryMemberKind = loan.studentId ? 'STUDENT' : 'STAFF';
+    await this.members.requireStillActive({ kind, id: (loan.studentId ?? loan.staffUserId)! });
     const rules = await this.settings.rules();
     if (loan.renewals >= rules.maxRenewals) {
       throw apiError(409, 'RENEWAL_LIMIT', 'This loan was renewed as often as allowed', {
@@ -300,7 +303,6 @@ export class LibraryLoansService {
         dueOn: loan.dueOn,
       });
     }
-    const kind: LibraryMemberKind = loan.studentId ? 'STUDENT' : 'STAFF';
     const dueOn = renewedDueOn(loan.dueOn, today, loanDaysFor(rules, kind));
     await this.db.tx.libraryLoan.update({
       where: { id: loan.id },
