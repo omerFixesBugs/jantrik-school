@@ -499,6 +499,29 @@ describe('asset register', () => {
       expect((await audits(row.id)).map((a) => a.action)).toEqual(['CREATE', 'UPDATE']);
     });
 
+    it('the open problems list is a repair queue: the oldest first', async () => {
+      const fan = (await create({ name: 'সিলিং ফ্যান' })).assets[0]!.id;
+      const report = async (note: string, happenedOn?: IsoDate) =>
+        (
+          (
+            await teacher()
+              .post(`/assets/${fan}/log`, { kind: 'PROBLEM', note, happenedOn })
+              .expect(201)
+          ).body as AssetDetail
+        ).log[0]!.id;
+      const first = await report('ঘোরে না');
+      const earlier = await report('শব্দ করে', addDays(today, -5));
+      const last = await report('বাতাস কম');
+      const rows = ((await teacher().get('/assets/problems').expect(200)).body as AssetProblems)
+        .rows;
+      const at = (entry: string) => rows.findIndex((r) => r.id === entry);
+      expect(at(earlier)).toBeGreaterThanOrEqual(0);
+      expect(at(earlier)).toBeLessThan(at(first));
+      expect(at(first)).toBeLessThan(at(last));
+      const days = rows.map((r) => r.happenedOn);
+      expect(days).toEqual([...days].sort());
+    });
+
     it('two closes of one problem at once: one closes it, the other is PROBLEM_CLOSED', async () => {
       const d = (
         await teacher()
