@@ -241,10 +241,14 @@ export class LibrarySettingsService {
 
   // ─────────────────────────── Categories ───────────────────────────
 
-  /** Every staff role: the list, with the defaults added on its first read (not when archived). */
+  /**
+   * Every staff role reads the list. The defaults are added on OWNER/ADMIN's first read (the
+   * settings page; not when archived) or first change; other staff, who only read, write nothing
+   * and see the list as it is (empty until then).
+   */
   async categories(): Promise<LibraryCategoryView[]> {
     const tx = this.db.tx;
-    if ((await tx.libraryCategory.count()) === 0) {
+    if ((await tx.libraryCategory.count()) === 0 && (await this.access.caller()).manage) {
       const tenant = await tx.tenant.findFirstOrThrow({ select: { status: true } });
       if (tenant.status !== 'ARCHIVED') {
         await this.lockCategories();
