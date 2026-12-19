@@ -11,7 +11,7 @@ import {
   type TransportVehicleFull,
 } from '@jantrik/shared';
 import { SearchIcon, UserPlusIcon } from 'lucide-react';
-import { useParams, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -29,6 +29,9 @@ import {
   useTransportQuery,
   useTransportRefresh,
   vehicleFullOf,
+  RouteLoadFailed,
+  RouteNotFound,
+  useRouteIdParam,
 } from '@/components/transport/kit';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -53,14 +56,17 @@ export default function AssignPage() {
 }
 
 function AssignGate() {
+  const id = useRouteIdParam();
+  return id ? <AssignBody id={id} /> : <RouteNotFound />;
+}
+
+function AssignBody({ id }: { id: string }) {
   const t = useTranslations('transport.assign');
-  const tc = useTranslations('transport.common');
-  const { id } = useParams<{ id: string }>();
   const manages = useTransportManager();
-  const detail = useTransportQuery<TransportRouteDetail>(`/transport/routes/${idPart(id)}`);
+  const detail = useTransportQuery<TransportRouteDetail>(`/transport/routes/${id}`);
   if (manages === null || detail.isPending) return <Skeleton className="h-96 rounded-xl" />;
   if (!manages) return <TransportNotice>{t('adminOnly')}</TransportNotice>;
-  if (!detail.data) return <TransportNotice>{tc('loadFailed')}</TransportNotice>;
+  if (!detail.data) return <RouteLoadFailed error={detail.error} />;
   const route = detail.data;
   const back = <BackLink href={`/transport/routes/${idPart(route.id)}`} label={route.name} />;
   if (!route.isActive) {

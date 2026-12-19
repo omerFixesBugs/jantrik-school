@@ -23,7 +23,7 @@ import {
   UserPlusIcon,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -34,7 +34,6 @@ import {
   BackLink,
   CallLink,
   RiderMeta,
-  TransportNotice,
   riderName,
   useStopTimes,
   useTransportError,
@@ -42,6 +41,9 @@ import {
   useTransportQuery,
   useTransportRefresh,
   useVehicleLine,
+  RouteLoadFailed,
+  RouteNotFound,
+  useRouteIdParam,
 } from '@/components/transport/kit';
 import { RouteDialog } from '@/components/transport/route-dialog';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -66,16 +68,20 @@ export default function TransportRoutePage() {
 }
 
 function RouteView() {
+  const id = useRouteIdParam();
+  return id ? <RouteBody id={id} /> : <RouteNotFound />;
+}
+
+function RouteBody({ id }: { id: string }) {
   const t = useTranslations('transport.route');
   const tc = useTranslations('transport.common');
   const locale = useLocale() as Locale;
-  const { id } = useParams<{ id: string }>();
   const manages = useTransportManager();
-  const detail = useTransportQuery<TransportRouteDetail>(`/transport/routes/${idPart(id)}`);
+  const detail = useTransportQuery<TransportRouteDetail>(`/transport/routes/${id}`);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState<TransportRider | null>(null);
   if (detail.isPending) return <Skeleton className="h-96 rounded-xl" />;
-  if (!detail.data) return <TransportNotice>{tc('loadFailed')}</TransportNotice>;
+  if (!detail.data) return <RouteLoadFailed error={detail.error} />;
   const route = detail.data;
   const riders = route.stops.reduce((n, s) => n + s.students.length, 0);
   return (

@@ -14,6 +14,7 @@ import {
 } from '@jantrik/shared';
 import { ChevronLeftIcon, PhoneIcon } from 'lucide-react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, type ReactNode } from 'react';
 import { ConfirmDialog } from '@/components/setup/setup-kit';
@@ -24,7 +25,7 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
-import { rollText } from '@/lib/transport';
+import { rollText, routeIdParam } from '@/lib/transport';
 import { cn } from '@/lib/utils';
 
 /** Every transport query starts with this key (a write invalidates them all). */
@@ -166,6 +167,28 @@ export function BackLink({ href, label }: { href: string; label: string }) {
       {label}
     </Link>
   );
+}
+
+/** The route's id in the address (`[id]`), or null when it is not an id at all. */
+export function useRouteIdParam(): string | null {
+  return routeIdParam(useParams<{ id: string }>().id);
+}
+
+/** A route that is not there: a broken address, or one this institute does not have. */
+export function RouteNotFound() {
+  const t = useTranslations('transport.common');
+  return (
+    <Alert data-testid="transport-not-found">
+      <AlertDescription>{t('notFound')}</AlertDescription>
+    </Alert>
+  );
+}
+
+/** A route that did not load: not found on a 404, else the load error. */
+export function RouteLoadFailed({ error }: { error: unknown }) {
+  const t = useTranslations('transport.common');
+  if (error instanceof ApiError && error.status === 404) return <RouteNotFound />;
+  return <TransportNotice>{t('loadFailed')}</TransportNotice>;
 }
 
 export function TransportNotice({ children }: { children: ReactNode }) {

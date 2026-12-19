@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { printedStops, rollText } from './transport';
+import { printedStops, rollText, routeIdParam } from './transport';
 
 describe('transport screens', () => {
   it('a roll is always in ASCII digits, as every identifier (CLAUDE.md)', () => {
@@ -19,5 +19,13 @@ describe('transport screens', () => {
       ['b', 2],
       ['d', 4],
     ]);
+  });
+
+  it('an id from the address is a UUID or nothing', () => {
+    const id = '01a28c50-4f2c-738b-8c47-dd3aa070b18a';
+    expect(routeIdParam(id)).toBe(id);
+    expect(routeIdParam('not-a-route')).toBeNull();
+    expect(routeIdParam(undefined)).toBeNull();
+    expect(routeIdParam([id])).toBeNull();
   });
 });

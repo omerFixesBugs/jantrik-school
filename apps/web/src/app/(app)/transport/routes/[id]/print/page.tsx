@@ -9,17 +9,19 @@ import {
   type TransportRouteDetail,
 } from '@jantrik/shared';
 import { PrinterIcon } from 'lucide-react';
-import { useParams } from 'next/navigation';
+
 import { useLocale, useTranslations } from 'next-intl';
 import { Fragment } from 'react';
 import { PageGate } from '@/components/page-gate';
 import {
   BackLink,
-  TransportNotice,
   riderName,
   useStopTimes,
   useTransportQuery,
   useVehicleLine,
+  RouteLoadFailed,
+  RouteNotFound,
+  useRouteIdParam,
 } from '@/components/transport/kit';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -42,6 +44,11 @@ export default function TransportPrintPage() {
 }
 
 function PrintView() {
+  const id = useRouteIdParam();
+  return id ? <PrintBody id={id} /> : <RouteNotFound />;
+}
+
+function PrintBody({ id }: { id: string }) {
   const t = useTranslations('transport.print');
   const tc = useTranslations('transport.common');
   const locale = useLocale() as Locale;
@@ -49,10 +56,9 @@ function PrintView() {
   const times = useStopTimes();
   const vehicleLine = useVehicleLine();
   const { data: context } = useMeContext();
-  const { id } = useParams<{ id: string }>();
-  const detail = useTransportQuery<TransportRouteDetail>(`/transport/routes/${idPart(id)}`);
+  const detail = useTransportQuery<TransportRouteDetail>(`/transport/routes/${id}`);
   if (detail.isPending) return <Skeleton className="h-96 rounded-xl" />;
-  if (!detail.data) return <TransportNotice>{tc('loadFailed')}</TransportNotice>;
+  if (!detail.data) return <RouteLoadFailed error={detail.error} />;
   const route = detail.data;
   const v = route.vehicle;
   const stops = route.stops.filter((s) => s.isActive);

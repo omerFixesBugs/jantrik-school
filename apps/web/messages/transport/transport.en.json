@@ -20,7 +20,8 @@
     "rollWord": "Roll",
     "fullTitle": "More students than seats",
     "fullBody": "This vehicle has {seats} seats and carries {riders} students now. With {adding} more it would carry {total}. Go ahead anyway? This is recorded.",
-    "fullConfirm": "Go ahead"
+    "fullConfirm": "Go ahead",
+    "notFound": "This route was not found."
   },
   "errors": {
     "checkForm": "Check the form: something is missing or not valid.",
