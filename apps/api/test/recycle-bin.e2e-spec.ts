@@ -766,6 +766,80 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     });
   });
 
+  it('300 items with pictures due one night: one lookup and one delete for their files, well inside the job’s time', async () => {
+    const retention = h.app.get(LogRetentionService);
+    await retention.purgeRecycleBin(s.tenantId);
+    const jobs = h.app.get(TenantJobRunner);
+    const store = h.app.get<FileStore>(FILE_STORE);
+    const png = await sharp({
+      create: { width: 4, height: 4, channels: 3, background: { r: 0, g: 0, b: 0 } },
+    })
+      .png()
+      .toBuffer();
+    /** The institute's total and count (none yet when this test runs alone). */
+    const usage = async () => {
+      const row = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.storedFileUsage.findFirst({ select: { bytesUsed: true, fileCount: true } }),
+      );
+      return { bytes: Number(row?.bytesUsed ?? 0), files: row?.fileCount ?? 0 };
+    };
+    const before = await usage();
+    const fileIds: string[] = [];
+    for (let chunk = 0; chunk < 6; chunk++) {
+      await jobs.run(s.tenantId, async () => {
+        for (let i = 0; i < 50; i++) {
+          const file = {
+            kind: 'QUESTION_IMAGE',
+            mime: 'image/png',
+            bytes: png,
+            width: 4,
+            height: 4,
+          };
+          fileIds.push((await store.put(file as const)).id);
+        }
+      });
+    }
+    const client = ownerClient();
+    try {
+      await withTenant(client, s.tenantId, (tx) =>
+        tx.$executeRawUnsafe(
+          `INSERT INTO recycle_bin_items (id, tenant_id, kind, entity_id, label, summary, snapshot,
+                                          held_file_ids, deleted_by_id, deleted_at, purge_after,
+                                          updated_at)
+           SELECT gen_random_uuid(), $1::uuid, 'QUESTION', gen_random_uuid(), 'ছবির প্রশ্ন ' || f.n,
+                  '{}', '{"tables": []}', ARRAY[f.id], $2::uuid, x.at, x.at + interval '30 days',
+                  now()
+           FROM unnest($3::uuid[]) WITH ORDINALITY AS f(id, n),
+                (SELECT now() - interval '31 days' AS at) x`,
+          s.tenantId,
+          s.userIds.admin,
+          fileIds,
+        ),
+      );
+    } finally {
+      await client.$disconnect();
+    }
+    const each = [vi.spyOn(store, 'meta'), vi.spyOn(store, 'delete')];
+
+    const started = performance.now();
+    expect(await retention.purgeRecycleBin(s.tenantId)).toEqual({
+      items: 300,
+      files: 300,
+      leftBehind: 0,
+    });
+    const took = performance.now() - started;
+
+    // No query per file (a night of many could otherwise pass the job's 15 s and never purge).
+    for (const spy of each) expect(spy).not.toHaveBeenCalled();
+    expect(took).toBeLessThan(5_000);
+    expect(await usage()).toEqual(before);
+    expect(
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.storedFile.count({ where: { id: { in: fileIds } } }),
+      ),
+    ).toBe(0);
+  });
+
   it('the nightly sweep runs it for each institute, with a line of its own', async () => {
     const q = await question('রাতের পরিষ্কার');
     await deleteQuestion(q.id).expect(204);
