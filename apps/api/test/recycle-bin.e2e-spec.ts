@@ -636,6 +636,47 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     }
   });
 
+  it('a preview of an item whose table changed since: the same 409, not fields missing', async () => {
+    const q = await question('বদলানো টেবিলের ঝলক');
+    await deleteQuestion(q.id).expect(204);
+    const version = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, validFrom: '2026-12-01' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    await http(h)
+      .put(`/routine/versions/${version.id}/bell`)
+      .set(bearer(s.tokens.admin))
+      .send({
+        periods: [
+          { kind: 'CLASS', label: null, shiftId: null, startTime: '08:00', endTime: '08:40' },
+        ],
+      })
+      .expect(200);
+    await http(h).delete(`/routine/versions/${version.id}`).set(bearer(s.tokens.admin)).expect(204);
+    for (const [entityId, change, table] of [
+      [q.id, (x: Snapshot) => renamed(x, 'questions', 'stem', 'body'), 'questions'],
+      [
+        version.id,
+        (x: Snapshot) => renamed(x, 'routine_periods', 'start_time', 'starts_at'),
+        'routine_periods',
+      ],
+    ] as const) {
+      const item = await itemOf(entityId);
+      const kept = await snapshotOf(item.id);
+      await snapshotOf(item.id, change(kept));
+      const refused = await http(h).get(`/recycle-bin/${item.id}`).set(bearer(s.tokens.admin));
+      expect([refused.status, refused.body]).toEqual([
+        409,
+        expect.objectContaining({ code: 'RESTORE_SCHEMA_CHANGED', table }),
+      ]);
+      await snapshotOf(item.id, kept);
+      await preview(item.id);
+    }
+  });
+
   it('two restores at once: one wins, the other is told it is restored already', async () => {
     const q = await question('একসাথে দুইবার');
     await deleteQuestion(q.id).expect(204);
