@@ -96,8 +96,9 @@ export class LibraryLoansService {
 
   /**
    * POST /library/loans (P2-4.8): the copy must be on the shelf (409 `COPY_NOT_AVAILABLE` with its
-   * state), the member active, the dates allowed (422 `ISSUE_DATE` / `DUE_DATE`); a member with a
-   * late book (409 `MEMBER_OVERDUE`) or at the limit (409 `LOAN_LIMIT`) borrows only with an
+   * state), the member active, the dates allowed (422 `ISSUE_DATE` / `DUE_DATE`; `ISSUE_DATE` with
+   * `returnedOn` for a date before the copy came back from its last loan); a member with a late
+   * book (409 `MEMBER_OVERDUE`) or at the limit (409 `LOAN_LIMIT`) borrows only with an
    * OWNER/ADMIN's `override`, which the audit row records.
    */
   async issue(input: IssueLibraryLoan): Promise<LibraryLoanResult> {
@@ -136,6 +137,19 @@ export class LibraryLoansService {
         field: 'dueOn',
         earliest: defaultDueOn(issuedOn, loanDays),
         latest: addDays(issuedOn, LIBRARY_LIMITS.dueDays),
+      });
+    }
+    // A paper register's loan may not start before the copy came back from its last one.
+    const last = await tx.libraryLoan.findFirst({
+      where: { copyId: copy.id, closedOn: { not: null } },
+      orderBy: [{ closedOn: 'desc' }],
+      select: { closedOn: true },
+    });
+    const returnedOn = last?.closedOn ? dateFromDb(last.closedOn) : null;
+    if (returnedOn && issuedOn < returnedOn) {
+      throw apiError(422, 'ISSUE_DATE', 'The copy came back after this date', {
+        field: 'issuedOn',
+        returnedOn,
       });
     }
 
