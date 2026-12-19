@@ -345,6 +345,13 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   },
   library_copies: institute,
   library_loans: institute,
+  // Phase 2 item 6: the asset register's tag counter, categories, locations, assets and their log
+  // (custodians are staff, kept like the library's keepers). No money.
+  asset_settings: institute,
+  asset_categories: institute,
+  asset_locations: institute,
+  assets: institute,
+  asset_log_entries: institute,
 
   // ── Promotion (P5) ──
   promotion_runs: institute,
