@@ -120,8 +120,12 @@ CREATE POLICY tenant_isolation ON support_ticket_messages
 GRANT SELECT, INSERT ON support_tickets TO jantrik_app;
 GRANT UPDATE (status, last_message_at, last_message_by, institute_seen_at, closed_at, updated_at)
   ON support_tickets TO jantrik_app;
--- Messages are append-only: SELECT and INSERT, no UPDATE or DELETE (for anyone).
-GRANT SELECT, INSERT ON support_ticket_messages TO jantrik_app;
+-- Messages are append-only: SELECT and INSERT, no UPDATE or DELETE (for anyone). Every column but
+-- platform_admin_id: which admin wrote a reply is Jantrik's ("Jantrik support" to the institute,
+-- P2-7b.5), so the institute's role cannot read it (a later column is not readable until granted).
+GRANT SELECT (id, tenant_id, ticket_id, author, author_user_id, body, created_at)
+  ON support_ticket_messages TO jantrik_app;
+GRANT INSERT ON support_ticket_messages TO jantrik_app;
 
 -- The institute opens a ticket as its signed person, and writes INSTITUTE messages only, as its
 -- signed person (restrictive: no other policy can widen them).
@@ -185,6 +189,25 @@ ALTER TABLE support_ticket_messages
     (author = 'INSTITUTE' AND author_user_id IS NOT NULL AND platform_admin_id IS NULL)
     OR (author = 'PLATFORM' AND platform_admin_id IS NOT NULL AND author_user_id IS NULL));
 
+-- A CLOSED ticket is final (P2-7b.4), in the database too and for every role: once CLOSED, an
+-- UPDATE may change only institute_seen_at (reading marks Jantrik's last reply seen) and
+-- updated_at. The API and the platform functions refuse first (TICKET_CLOSED); this is the floor.
+-- Plain plpgsql with a pinned search_path, as staff_leave_applications_update_guard.
+CREATE FUNCTION support_tickets_closed_final() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF OLD.status = 'CLOSED'
+     AND (to_jsonb(NEW) - ARRAY['institute_seen_at', 'updated_at'])
+         IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['institute_seen_at', 'updated_at']) THEN
+    RAISE EXCEPTION 'SUPPORT_TICKET_CLOSED: a closed ticket is final'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION support_tickets_closed_final() FROM PUBLIC;
+CREATE TRIGGER support_tickets_closed_final BEFORE UPDATE ON support_tickets
+  FOR EACH ROW EXECUTE FUNCTION support_tickets_closed_final();
+
 -- ─────────────────────────── Platform functions ───────────────────────────
 -- Created by the owner role; REVOKE/GRANT, then OWNER TO jantrik_platform (the loop at the end),
 -- as 20261022000000_platform_institutes. Each needs a live platform session first.
@@ -240,7 +263,7 @@ BEGIN
   SELECT jsonb_build_object(
     'id', s.id, 'number', s.number, 'subject', s.subject, 'category', s.category,
     'status', s.status, 'createdAt', s.created_at, 'lastMessageAt', s.last_message_at,
-    'lastMessageBy', s.last_message_by, 'closedAt', s.closed_at,
+    'lastMessageBy', s.last_message_by, 'closedAt', s.closed_at, 'updatedAt', s.updated_at,
     'institute', jsonb_build_object('id', t.id, 'name', t.name, 'slug', t.slug,
                                     'status', t.status),
     'openedBy', (SELECT jsonb_build_object('name', sp.name, 'nameBn', sp.name_bn)
@@ -271,27 +294,38 @@ BEGIN
 END $$;
 
 -- Jantrik replies (P2-7b.4): the ticket becomes WAITING (the institute's turn) unless the admin
--- chooses RESOLVED. A CLOSED ticket is final (PLATFORM_TICKET_CLOSED). Under the ticket's row lock.
--- Audited in both logs: the platform's names the admin; the institute's says only "via platform"
--- (the institute sees "Jantrik support", never an admin, P2-7b.5). Returns the message's id.
-CREATE FUNCTION platform_reply_support_ticket(p_id uuid, p_body text, p_status text, p_ip text)
+-- chooses RESOLVED. The body as support_ticket_messages_body takes it (PLATFORM_BODY_REQUIRED,
+-- never a raw CHECK failure). A CLOSED ticket is final (PLATFORM_TICKET_CLOSED). RESOLVED only on
+-- the ticket as the admin's page showed it: p_seen_updated_at must be its updated_at under the row
+-- lock, else PLATFORM_STALE (an institute reply since is never resolved unseen); a WAITING reply
+-- needs no such check. Audited in both logs: the platform's names the admin; the institute's says
+-- only "via platform" (the institute sees "Jantrik support", never an admin, P2-7b.5). Returns the
+-- message's id.
+CREATE FUNCTION platform_reply_support_ticket(p_id uuid, p_body text, p_status text,
+                                              p_seen_updated_at timestamptz, p_ip text)
 RETURNS uuid
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_admin uuid := (SELECT public.app_current_platform_admin_id());
   v_status text := coalesce(p_status, 'WAITING');
-  v_ticket public.support_tickets%ROWTYPE;
+  v_ticket record;
   v_id uuid := gen_random_uuid();
 BEGIN
-  IF p_body IS NULL OR p_body !~ '\S' OR char_length(p_body) > 5000 THEN
+  IF p_body IS NULL OR char_length(p_body) NOT BETWEEN 1 AND 5000
+     OR p_body <> btrim(p_body, E' \t\n') OR p_body !~ '\S'
+     OR p_body ~ '[\u0001-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]' THEN
     RAISE EXCEPTION 'PLATFORM_BODY_REQUIRED';
   END IF;
   IF v_status NOT IN ('WAITING', 'RESOLVED') THEN
     RAISE EXCEPTION 'PLATFORM_BAD_TICKET_STATUS';
   END IF;
-  SELECT * INTO v_ticket FROM public.support_tickets WHERE id = p_id FOR UPDATE;
+  SELECT id, tenant_id, number, status, updated_at INTO v_ticket
+  FROM public.support_tickets WHERE id = p_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
   IF v_ticket.status = 'CLOSED' THEN RAISE EXCEPTION 'PLATFORM_TICKET_CLOSED'; END IF;
+  IF v_status = 'RESOLVED' AND p_seen_updated_at IS DISTINCT FROM v_ticket.updated_at THEN
+    RAISE EXCEPTION 'PLATFORM_STALE';
+  END IF;
   INSERT INTO public.support_ticket_messages (id, tenant_id, ticket_id, author, platform_admin_id,
                                               body, created_at)
   VALUES (v_id, v_ticket.tenant_id, v_ticket.id, 'PLATFORM', v_admin, p_body, now());
@@ -314,23 +348,30 @@ BEGIN
   RETURN v_id;
 END $$;
 
--- Jantrik sets a ticket's status (OPEN, WAITING, RESOLVED or CLOSED). The same status changes
--- nothing (false, no audit entry); a CLOSED ticket is final (PLATFORM_TICKET_CLOSED). Audited in
--- both logs, as the reply.
-CREATE FUNCTION platform_set_support_ticket_status(p_id uuid, p_status text, p_ip text)
+-- Jantrik sets a ticket's status (OPEN, WAITING, RESOLVED or CLOSED). A CLOSED ticket is final,
+-- CLOSED again too (PLATFORM_TICKET_CLOSED). Only on the ticket as the admin's page showed it:
+-- p_seen_updated_at must be its updated_at under the row lock, else PLATFORM_STALE (an institute
+-- reply since is never closed unseen). The same status then changes nothing (false, no audit
+-- entry). Audited in both logs, as the reply.
+CREATE FUNCTION platform_set_support_ticket_status(p_id uuid, p_status text,
+                                                   p_seen_updated_at timestamptz, p_ip text)
 RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_admin uuid := (SELECT public.app_current_platform_admin_id());
-  v_ticket public.support_tickets%ROWTYPE;
+  v_ticket record;
 BEGIN
   IF p_status IS NULL OR p_status NOT IN ('OPEN', 'WAITING', 'RESOLVED', 'CLOSED') THEN
     RAISE EXCEPTION 'PLATFORM_BAD_TICKET_STATUS';
   END IF;
-  SELECT * INTO v_ticket FROM public.support_tickets WHERE id = p_id FOR UPDATE;
+  SELECT id, tenant_id, number, status, updated_at INTO v_ticket
+  FROM public.support_tickets WHERE id = p_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
-  IF v_ticket.status::text = p_status THEN RETURN false; END IF;
   IF v_ticket.status = 'CLOSED' THEN RAISE EXCEPTION 'PLATFORM_TICKET_CLOSED'; END IF;
+  IF p_seen_updated_at IS DISTINCT FROM v_ticket.updated_at THEN
+    RAISE EXCEPTION 'PLATFORM_STALE';
+  END IF;
+  IF v_ticket.status::text = p_status THEN RETURN false; END IF;
   UPDATE public.support_tickets
   SET status = p_status::public.support_ticket_status,
       closed_at = CASE WHEN p_status = 'CLOSED' THEN now() END,
@@ -390,12 +431,13 @@ CREATE FUNCTION platform_close_trial_request(p_id uuid, p_note text, p_ip text) 
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_admin uuid := (SELECT public.app_current_platform_admin_id());
-  v_request public.module_trial_requests%ROWTYPE;
+  v_request record;
 BEGIN
   IF p_note IS NULL OR char_length(btrim(p_note)) < 3 OR char_length(btrim(p_note)) > 500 THEN
     RAISE EXCEPTION 'PLATFORM_NOTE_REQUIRED';
   END IF;
-  SELECT * INTO v_request FROM public.module_trial_requests WHERE id = p_id FOR UPDATE;
+  SELECT id, tenant_id, module_key, status INTO v_request
+  FROM public.module_trial_requests WHERE id = p_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
   IF v_request.status <> 'OPEN' THEN RAISE EXCEPTION 'PLATFORM_TRIAL_REQUEST_CLOSED'; END IF;
   UPDATE public.module_trial_requests SET status = 'CLOSED', updated_at = now()
@@ -421,8 +463,8 @@ BEGIN
     'platform_list_support_tickets(text, text, uuid, timestamptz, uuid, integer)',
     'platform_support_open_count()',
     'platform_get_support_ticket(uuid)',
-    'platform_reply_support_ticket(uuid, text, text, text)',
-    'platform_set_support_ticket_status(uuid, text, text)',
+    'platform_reply_support_ticket(uuid, text, text, timestamptz, text)',
+    'platform_set_support_ticket_status(uuid, text, timestamptz, text)',
     'platform_list_trial_requests(text, timestamptz, uuid, integer)',
     'platform_close_trial_request(uuid, text, text)'
   ] LOOP
