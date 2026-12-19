@@ -121,7 +121,15 @@ test.describe('the browser stays on its own origin (plan C)', () => {
     await expect(page).toHaveURL(/\/platform$/);
     await expect(page.getByTestId('platform-me')).toBeVisible();
 
-    for (const where of ['institutes', 'billing', 'usage', 'settings', 'audit']) {
+    for (const where of [
+      'institutes',
+      'billing',
+      'support',
+      'trial-requests',
+      'usage',
+      'settings',
+      'audit',
+    ]) {
       await page.goto(`/platform/${where}`);
       await expect(page).toHaveURL(new RegExp(`/platform/${where}$`));
       await page.waitForLoadState('networkidle');

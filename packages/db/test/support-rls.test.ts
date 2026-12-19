@@ -79,6 +79,7 @@ describe('support tickets RLS', () => {
           authorUserId: side.userId,
           body: 'Every print comes out blank.',
         },
+        select: { id: true },
       });
       return ticket.id;
     });
@@ -119,7 +120,7 @@ describe('support tickets RLS', () => {
   describe('isolation (both institutes, both directions)', () => {
     it('no context sees nothing', async () => {
       expect(await app.supportTicket.findMany()).toEqual([]);
-      expect(await app.supportTicketMessage.findMany()).toEqual([]);
+      expect(await app.supportTicketMessage.findMany({ select: { id: true } })).toEqual([]);
     });
 
     it('each institute sees only its own tickets and messages', async () => {
@@ -129,7 +130,7 @@ describe('support tickets RLS', () => {
       ] as const) {
         await as(me, async (tx) => {
           expect((await tx.supportTicket.findMany()).map((t) => t.id)).toEqual([me.ticketId]);
-          const messages = await tx.supportTicketMessage.findMany();
+          const messages = await tx.supportTicketMessage.findMany({ select: { ticketId: true } });
           expect(messages.map((m) => m.ticketId)).toEqual([me.ticketId]);
           // The other's rows are neither found nor changed.
           expect(await tx.supportTicket.count({ where: { id: other.ticketId } })).toBe(0);
@@ -171,6 +172,7 @@ describe('support tickets RLS', () => {
               authorUserId: b.userId,
               body: 'Hello',
             },
+            select: { id: true },
           }),
         ),
       ).rejects.toThrow(RLS);
@@ -185,6 +187,7 @@ describe('support tickets RLS', () => {
               authorUserId: b.userId,
               body: 'Hello',
             },
+            select: { id: true },
           }),
         ),
       ).rejects.toThrow(FK);
@@ -221,6 +224,59 @@ describe('support tickets RLS', () => {
       ).rejects.toThrow(DENIED);
     });
 
+    it("reads every message column but platform_admin_id (which admin wrote is Jantrik's)", async () => {
+      await expect(
+        as(a, (tx) => tx.$queryRaw`SELECT platform_admin_id FROM support_ticket_messages`),
+      ).rejects.toThrow(DENIED);
+      await expect(
+        as(a, (tx) => tx.$queryRaw`SELECT * FROM support_ticket_messages`),
+      ).rejects.toThrow(DENIED);
+      const rows = await as(
+        a,
+        (tx) => tx.$queryRaw<{ id: string }[]>`
+          SELECT id, tenant_id, ticket_id, author, author_user_id, body, created_at
+          FROM support_ticket_messages`,
+      );
+      expect(rows.length).toBeGreaterThan(0);
+    });
+
+    it('a CLOSED ticket is final in the database too, but for the seen mark', async () => {
+      const ticketId = await openTicket(a, 4);
+      await as(a, (tx) =>
+        tx.supportTicket.update({
+          where: { id: ticketId },
+          data: { status: 'CLOSED', closedAt: new Date() },
+          select: { id: true },
+        }),
+      );
+      for (const data of [
+        { status: 'OPEN' as const, closedAt: null },
+        { lastMessageAt: new Date(), lastMessageBy: 'INSTITUTE' as const },
+        { closedAt: new Date('2026-01-01T00:00:00Z') },
+      ]) {
+        await expect(
+          as(a, (tx) =>
+            tx.supportTicket.update({ where: { id: ticketId }, data, select: { id: true } }),
+          ),
+        ).rejects.toThrow(/SUPPORT_TICKET_CLOSED/);
+      }
+      // The platform's role is held to it as well (its functions refuse a CLOSED ticket first).
+      await expect(
+        asPlatformOwner(
+          (tx) => tx.$executeRaw`UPDATE support_tickets SET status = 'OPEN', closed_at = NULL
+            WHERE id = ${ticketId}::uuid`,
+        ),
+      ).rejects.toThrow(/SUPPORT_TICKET_CLOSED/);
+      // Reading it still marks Jantrik's replies seen.
+      await as(a, (tx) =>
+        tx.supportTicket.update({
+          where: { id: ticketId },
+          data: { instituteSeenAt: new Date() },
+          select: { id: true },
+        }),
+      );
+    });
+
     it('messages are append-only: no UPDATE or DELETE', async () => {
       await expect(
         as(a, (tx) => tx.supportTicketMessage.updateMany({ data: { body: 'Rewritten' } })),
@@ -247,6 +303,7 @@ describe('support tickets RLS', () => {
               platformAdminId: session.adminId,
               body: 'Pretending to be Jantrik',
             },
+            select: { id: true },
           }),
         ),
       ).rejects.toThrow(RLS);
@@ -261,6 +318,7 @@ describe('support tickets RLS', () => {
               authorUserId: a.otherUserId,
               body: 'In their name',
             },
+            select: { id: true },
           }),
         ),
       ).rejects.toThrow(RLS);
@@ -275,6 +333,7 @@ describe('support tickets RLS', () => {
               authorUserId: a.userId,
               body: 'No person',
             },
+            select: { id: true },
           }),
         ),
       ).rejects.toThrow(RLS);
@@ -288,6 +347,7 @@ describe('support tickets RLS', () => {
             authorUserId: a.otherUserId,
             body: 'The admin adds a line',
           },
+          select: { id: true },
         }),
       );
     });
@@ -374,6 +434,7 @@ describe('support tickets RLS', () => {
             authorUserId: a.userId,
             body,
           },
+          select: { id: true },
         }),
       );
 
@@ -447,8 +508,8 @@ describe('support tickets RLS', () => {
         `SELECT * FROM platform_list_support_tickets(NULL, NULL, NULL, NULL, NULL, 10)`,
         `SELECT platform_support_open_count()`,
         `SELECT platform_get_support_ticket('${id}')`,
-        `SELECT platform_reply_support_ticket('${id}', 'Hello', NULL, NULL)`,
-        `SELECT platform_set_support_ticket_status('${id}', 'CLOSED', NULL)`,
+        `SELECT platform_reply_support_ticket('${id}', 'Hello', NULL, NULL, NULL)`,
+        `SELECT platform_set_support_ticket_status('${id}', 'CLOSED', now(), NULL)`,
         `SELECT * FROM platform_list_trial_requests(NULL, NULL, NULL, 10)`,
         `SELECT platform_close_trial_request('${id}', 'A note', NULL)`,
       ]) {
@@ -488,13 +549,28 @@ describe('support tickets RLS', () => {
 
     it('a reply makes it WAITING (or RESOLVED), audited on both sides without the admin for the institute', async () => {
       const ticketId = await openTicket(a, 20);
-      const reply = (body: string, status: string | null) =>
-        asPlatform(async (tx) => {
+      const updatedAt = async () =>
+        (
+          await withTenant(owner, a.tenantId, (tx) =>
+            tx.supportTicket.findUniqueOrThrow({
+              where: { id: ticketId },
+              select: { updatedAt: true },
+            }),
+          )
+        ).updatedAt;
+      const reply = async (body: string, status: string | null, seen?: Date | null) => {
+        const at = seen === undefined ? await updatedAt() : seen;
+        return asPlatform(async (tx) => {
           const [row] = await tx.$queryRaw<{ id: string }[]>`
-            SELECT platform_reply_support_ticket(${ticketId}::uuid, ${body}, ${status}, '127.0.0.1')::text AS id`;
+            SELECT platform_reply_support_ticket(${ticketId}::uuid, ${body}, ${status},
+              ${at}::timestamptz, '127.0.0.1')::text AS id`;
           return row!.id;
         });
-      await expect(reply('   ', null)).rejects.toThrow(/PLATFORM_BODY_REQUIRED/);
+      };
+      // The body as the CHECK takes it (never a raw CHECK failure).
+      for (const body of ['   ', ' padded ', 'bell\u0007', '\u202Eevil', 'x'.repeat(5001)]) {
+        await expect(reply(body, null)).rejects.toThrow(/PLATFORM_BODY_REQUIRED/);
+      }
       await expect(reply('Hi', 'CLOSED')).rejects.toThrow(/PLATFORM_BAD_TICKET_STATUS/);
       const first = await reply('We are looking into it.', null);
       const statusOf = () =>
@@ -505,10 +581,27 @@ describe('support tickets RLS', () => {
           }),
         );
       expect(await statusOf()).toEqual({ status: 'WAITING', lastMessageBy: 'PLATFORM' });
+      // RESOLVED only on the ticket as the admin saw it: an institute reply since is not
+      // resolved unseen (PLATFORM_STALE). A plain reply needs no such check.
+      const seen = await updatedAt();
+      await as(a, (tx) =>
+        tx.supportTicket.update({
+          where: { id: ticketId },
+          data: { status: 'OPEN', lastMessageAt: new Date(), lastMessageBy: 'INSTITUTE' },
+          select: { id: true },
+        }),
+      );
+      await expect(reply('Fixed: please check again.', 'RESOLVED', seen)).rejects.toThrow(
+        /PLATFORM_STALE/,
+      );
+      await expect(reply('Fixed: please check again.', 'RESOLVED', null)).rejects.toThrow(
+        /PLATFORM_STALE/,
+      );
+      await reply('Still looking.', 'WAITING', seen);
       await reply('Fixed: please check again.', 'RESOLVED');
       expect((await statusOf()).status).toBe('RESOLVED');
 
-      const message = await as(a, (tx) =>
+      const message = await withTenant(owner, a.tenantId, (tx) =>
         tx.supportTicketMessage.findUniqueOrThrow({ where: { id: first } }),
       );
       expect(message).toMatchObject({
@@ -521,6 +614,7 @@ describe('support tickets RLS', () => {
         orderBy: { createdAt: 'asc' },
       });
       expect(platformLogs.map((l) => [l.adminId, l.entity, l.details])).toEqual([
+        [session.adminId, 'support_message', expect.objectContaining({ to: 'WAITING' })],
         [session.adminId, 'support_message', expect.objectContaining({ to: 'WAITING' })],
         [session.adminId, 'support_message', expect.objectContaining({ to: 'RESOLVED' })],
       ]);
@@ -540,22 +634,46 @@ describe('support tickets RLS', () => {
 
     it('a status change is audited on both sides; the same status changes nothing; CLOSED is final', async () => {
       const ticketId = await openTicket(a, 30);
-      const set = (status: string) =>
-        asPlatform(async (tx) => {
+      const updatedAt = async () =>
+        (
+          await withTenant(owner, a.tenantId, (tx) =>
+            tx.supportTicket.findUniqueOrThrow({
+              where: { id: ticketId },
+              select: { updatedAt: true },
+            }),
+          )
+        ).updatedAt;
+      const set = async (status: string, seen?: Date | null) => {
+        const at = seen === undefined ? await updatedAt() : seen;
+        return asPlatform(async (tx) => {
           const [row] = await tx.$queryRaw<{ changed: boolean }[]>`
-            SELECT platform_set_support_ticket_status(${ticketId}::uuid, ${status}, NULL) AS changed`;
+            SELECT platform_set_support_ticket_status(${ticketId}::uuid, ${status},
+              ${at}::timestamptz, NULL) AS changed`;
           return row!.changed;
         });
+      };
       await expect(set('LOST')).rejects.toThrow(/PLATFORM_BAD_TICKET_STATUS/);
       expect(await set('OPEN')).toBe(false);
       expect(await set('RESOLVED')).toBe(true);
+      // Only on the ticket as the admin saw it: an institute reply since is never closed unseen.
+      const seen = await updatedAt();
+      await as(a, (tx) =>
+        tx.supportTicket.update({
+          where: { id: ticketId },
+          data: { status: 'OPEN', lastMessageAt: new Date(), lastMessageBy: 'INSTITUTE' },
+          select: { id: true },
+        }),
+      );
+      await expect(set('CLOSED', seen)).rejects.toThrow(/PLATFORM_STALE/);
+      await expect(set('CLOSED', null)).rejects.toThrow(/PLATFORM_STALE/);
       expect(await set('CLOSED')).toBe(true);
-      expect(await set('CLOSED')).toBe(false);
+      // CLOSED is final, CLOSED again too.
+      await expect(set('CLOSED')).rejects.toThrow(/PLATFORM_TICKET_CLOSED/);
       await expect(set('OPEN')).rejects.toThrow(/PLATFORM_TICKET_CLOSED/);
       await expect(
         asPlatform(
           (tx) =>
-            tx.$queryRaw`SELECT platform_reply_support_ticket(${ticketId}::uuid, 'Late', NULL, NULL)`,
+            tx.$queryRaw`SELECT platform_reply_support_ticket(${ticketId}::uuid, 'Late', NULL, NULL, NULL)`,
         ),
       ).rejects.toThrow(/PLATFORM_TICKET_CLOSED/);
       const closed = await as(a, (tx) =>
@@ -568,7 +686,7 @@ describe('support tickets RLS', () => {
       });
       expect(platformLogs.map((l) => l.details)).toEqual([
         expect.objectContaining({ from: 'OPEN', to: 'RESOLVED' }),
-        expect.objectContaining({ from: 'RESOLVED', to: 'CLOSED' }),
+        expect.objectContaining({ from: 'OPEN', to: 'CLOSED' }),
       ]);
       const own = await as(a, (tx) =>
         tx.auditLog.findMany({

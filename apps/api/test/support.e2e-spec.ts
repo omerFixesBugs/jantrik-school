@@ -60,6 +60,15 @@ describe('support tickets', () => {
   const unread = async (token: string) =>
     ((await http(h).get('/support/unread').set(bearer(token)).expect(200)).body as SupportUnread)
       .tickets;
+  const close = (token: string, ticket: { id: string; updatedAt: string }) =>
+    http(h)
+      .post(`/support/tickets/${ticket.id}/close`)
+      .set(bearer(token))
+      .send({ updatedAt: ticket.updatedAt });
+  /** The platform's view of a ticket (its updatedAt is what a staleness check compares). */
+  const seenByPlatform = async (id: string) =>
+    (await p().get(`/platform/support/tickets/${id}`).expect(200))
+      .body as PlatformSupportTicketDetail;
   const audits = (tenantId: string, entity: string) =>
     withTenant(h.prisma, tenantId, (tx) =>
       tx.auditLog.findMany({ where: { entity }, orderBy: { createdAt: 'asc' } }),
@@ -149,7 +158,7 @@ describe('support tickets', () => {
         .set(bearer(other))
         .send({ body: 'Hello' })
         .expect(404);
-      await http(h).post(`/support/tickets/${ticket.id}/close`).set(bearer(other)).expect(404);
+      await close(other, ticket).expect(404);
       expect((await list(other)).items).toEqual([]);
     });
 
@@ -186,12 +195,14 @@ describe('support tickets', () => {
     it('the institute closes a ticket: final for a reply and a second close', async () => {
       const a = await institute(['OWNER', 'ADMIN']);
       const ticket = (await openTicket(a.tokens['OWNER']!).expect(201)).body as SupportTicketDetail;
-      const closed = (
-        await http(h)
-          .post(`/support/tickets/${ticket.id}/close`)
-          .set(bearer(a.tokens['ADMIN']!))
-          .expect(200)
-      ).body as SupportTicketDetail;
+      expect(ticket.updatedAt).toEqual(expect.any(String));
+      // The close names the ticket as the page showed it.
+      await http(h)
+        .post(`/support/tickets/${ticket.id}/close`)
+        .set(bearer(a.tokens['ADMIN']!))
+        .expect(400);
+      const closed = (await close(a.tokens['ADMIN']!, ticket).expect(200))
+        .body as SupportTicketDetail;
       expect(closed).toMatchObject({ status: 'CLOSED', closedAt: expect.any(String) });
       const reply = await http(h)
         .post(`/support/tickets/${ticket.id}/messages`)
@@ -199,10 +210,8 @@ describe('support tickets', () => {
         .send({ body: 'One more thing' })
         .expect(409);
       expect(reply.body).toMatchObject({ code: 'TICKET_CLOSED' });
-      await http(h)
-        .post(`/support/tickets/${ticket.id}/close`)
-        .set(bearer(a.tokens['OWNER']!))
-        .expect(409);
+      const again = await close(a.tokens['OWNER']!, closed).expect(409);
+      expect(again.body).toMatchObject({ code: 'TICKET_CLOSED' });
       const log = await audits(a.tenantId, 'support_ticket');
       expect(log.at(-1)).toMatchObject({
         action: 'UPDATE',
@@ -210,6 +219,43 @@ describe('support tickets', () => {
         oldValues: { status: 'OPEN' },
         newValues: { number: 1, status: 'CLOSED' },
       });
+    });
+
+    it('a close on a page older than the ticket changes nothing (409 STALE)', async () => {
+      const a = await institute(['OWNER', 'ADMIN']);
+      const ticket = (await openTicket(a.tokens['OWNER']!).expect(201)).body as SupportTicketDetail;
+      // Jantrik answers after the owner's page loaded: the owner has not read it yet.
+      await p()
+        .post(`/platform/support/tickets/${ticket.id}/messages`)
+        .send({ body: 'Could you send a photo of the page?' })
+        .expect(201);
+      const stale = await close(a.tokens['OWNER']!, ticket).expect(409);
+      expect(stale.body).toMatchObject({ code: 'STALE' });
+      await close(a.tokens['OWNER']!, { id: ticket.id, updatedAt: 'yesterday' }).expect(400);
+      const fresh = await get(a.tokens['OWNER']!, ticket.id);
+      expect(fresh).toMatchObject({ status: 'WAITING', messageCount: 2 });
+      // Reading it marks the reply seen without making the page stale.
+      await close(a.tokens['OWNER']!, fresh).expect(200);
+    });
+
+    it('a suspended institute is refused (403)', async () => {
+      const a = await institute();
+      const t = a.tokens['OWNER']!;
+      const ticket = (await openTicket(t).expect(201)).body as SupportTicketDetail;
+      await p()
+        .post(`/platform/institutes/${a.tenantId}/suspend`)
+        .send({ reason: 'invoice unpaid' })
+        .expect(200);
+      for (const path of ['/support/tickets', '/support/unread', `/support/tickets/${ticket.id}`]) {
+        await http(h).get(path).set(bearer(t)).expect(403);
+      }
+      await openTicket(t, 'While suspended').expect(403);
+      await http(h)
+        .post(`/support/tickets/${ticket.id}/messages`)
+        .set(bearer(t))
+        .send({ body: 'Hello?' })
+        .expect(403);
+      await close(t, ticket).expect(403);
     });
   });
 
@@ -290,10 +336,19 @@ describe('support tickets', () => {
       expect(back).toMatchObject({ status: 'OPEN', messageCount: 3 });
       expect(back.messages.at(-1)).toMatchObject({ authorName: 'The ADMIN' });
 
-      // Jantrik resolves it in its reply; an institute reply reopens it.
+      // Jantrik resolves it in its reply (on the ticket as its page shows it); an institute reply
+      // reopens it.
       await p()
         .post(`/platform/support/tickets/${ticket.id}/messages`)
         .send({ body: 'Fixed now.', status: 'RESOLVED' })
+        .expect(400);
+      await p()
+        .post(`/platform/support/tickets/${ticket.id}/messages`)
+        .send({
+          body: 'Fixed now.',
+          status: 'RESOLVED',
+          updatedAt: (await seenByPlatform(ticket.id)).updatedAt,
+        })
         .expect(201);
       expect((await get(a.tokens['OWNER']!, ticket.id)).status).toBe('RESOLVED');
       await http(h)
@@ -307,7 +362,21 @@ describe('support tickets', () => {
       await p()
         .post(`/platform/support/tickets/${ticket.id}/status`)
         .send({ status: 'CLOSED' })
+        .expect(400);
+      const before = (await seenByPlatform(ticket.id)).updatedAt;
+      await p()
+        .post(`/platform/support/tickets/${ticket.id}/status`)
+        .send({ status: 'CLOSED', updatedAt: before })
         .expect(200);
+      const closed = await seenByPlatform(ticket.id);
+      expect(closed).toMatchObject({ status: 'CLOSED', closedAt: expect.any(String) });
+      expect(closed.updatedAt).not.toBe(before);
+      // CLOSED again is no quiet success.
+      const twice = await p()
+        .post(`/platform/support/tickets/${ticket.id}/status`)
+        .send({ status: 'CLOSED', updatedAt: closed.updatedAt })
+        .expect(409);
+      expect(twice.body).toMatchObject({ code: 'TICKET_CLOSED' });
       const late = await p()
         .post(`/platform/support/tickets/${ticket.id}/messages`)
         .send({ body: 'Late' })
@@ -315,7 +384,7 @@ describe('support tickets', () => {
       expect(late.body).toMatchObject({ code: 'TICKET_CLOSED' });
       await p()
         .post(`/platform/support/tickets/${ticket.id}/status`)
-        .send({ status: 'OPEN' })
+        .send({ status: 'OPEN', updatedAt: closed.updatedAt })
         .expect(409);
       await http(h)
         .post(`/support/tickets/${ticket.id}/messages`)
@@ -349,6 +418,90 @@ describe('support tickets', () => {
         actorUserId: null,
         newValues: { status: 'CLOSED', via: 'platform' },
       });
+    });
+
+    it('a page older than the ticket closes or resolves nothing (409 STALE); a plain reply still lands', async () => {
+      const a = await institute();
+      const t = a.tokens['OWNER']!;
+      const ticket = (await openTicket(t).expect(201)).body as SupportTicketDetail;
+      const page = await seenByPlatform(ticket.id);
+      expect(page.updatedAt).toEqual(expect.any(String));
+      // The institute writes more after the admin's page loaded.
+      await http(h)
+        .post(`/support/tickets/${ticket.id}/messages`)
+        .set(bearer(t))
+        .send({ body: 'Now the attendance report is blank too.' })
+        .expect(201);
+      for (const status of ['CLOSED', 'RESOLVED', 'WAITING']) {
+        const res = await p()
+          .post(`/platform/support/tickets/${ticket.id}/status`)
+          .send({ status, updatedAt: page.updatedAt })
+          .expect(409);
+        expect(res.body).toMatchObject({ code: 'STALE' });
+      }
+      const resolved = await p()
+        .post(`/platform/support/tickets/${ticket.id}/messages`)
+        .send({ body: 'Fixed now.', status: 'RESOLVED', updatedAt: page.updatedAt })
+        .expect(409);
+      expect(resolved.body).toMatchObject({ code: 'STALE' });
+      // Nothing changed: still OPEN, two messages.
+      expect(await seenByPlatform(ticket.id)).toMatchObject({ status: 'OPEN', messageCount: 2 });
+      // A reply that leaves it WAITING needs no such check.
+      await p()
+        .post(`/platform/support/tickets/${ticket.id}/messages`)
+        .send({ body: 'Looking at both.', updatedAt: page.updatedAt })
+        .expect(201);
+      expect(await seenByPlatform(ticket.id)).toMatchObject({ status: 'WAITING', messageCount: 3 });
+    });
+
+    it('an institute reply racing a platform close: one lands, the other is refused', async () => {
+      for (let round = 0; round < 3; round++) {
+        const a = await institute();
+        const t = a.tokens['OWNER']!;
+        const ticket = (await openTicket(t).expect(201)).body as SupportTicketDetail;
+        const page = await seenByPlatform(ticket.id);
+        const [reply, closing] = await Promise.all([
+          http(h)
+            .post(`/support/tickets/${ticket.id}/messages`)
+            .set(bearer(t))
+            .send({ body: 'One more detail.' }),
+          p()
+            .post(`/platform/support/tickets/${ticket.id}/status`)
+            .send({ status: 'CLOSED', updatedAt: page.updatedAt }),
+        ]);
+        const after = await seenByPlatform(ticket.id);
+        if (reply.status === 201) {
+          // The reply went first: the close was made on an older page.
+          expect(closing.status).toBe(409);
+          expect(closing.body).toMatchObject({ code: 'STALE' });
+          expect(after).toMatchObject({ status: 'OPEN', messageCount: 2 });
+        } else {
+          // The close went first: the reply finds it CLOSED.
+          expect(closing.status).toBe(200);
+          expect(reply.status).toBe(409);
+          expect(reply.body).toMatchObject({ code: 'TICKET_CLOSED' });
+          expect(after).toMatchObject({ status: 'CLOSED', messageCount: 1 });
+        }
+      }
+    });
+
+    it('a reply body the CHECK would refuse is a 400, never a 500', async () => {
+      const a = await institute();
+      const ticket = (await openTicket(a.tokens['OWNER']!).expect(201)).body as SupportTicketDetail;
+      for (const body of [
+        '   ',
+        '\n\t ',
+        'bell\u0007',
+        'nul\u0000',
+        '\u202Eevil',
+        'x'.repeat(5001),
+      ]) {
+        const res = await p()
+          .post(`/platform/support/tickets/${ticket.id}/messages`)
+          .send({ body });
+        expect([res.status, body]).toEqual([400, body]);
+      }
+      expect(await seenByPlatform(ticket.id)).toMatchObject({ messageCount: 1 });
     });
 
     it('the platform routes need a platform session and check what they are given', async () => {
@@ -424,11 +577,8 @@ describe('support tickets', () => {
         .set(bearer(t))
         .send({ body: 'Thanks, one more question.' })
         .expect(201);
-      const close = await http(h)
-        .post(`/support/tickets/${before.id}/close`)
-        .set(bearer(t))
-        .expect(403);
-      expect(close.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
+      const closing = await close(t, await get(t, before.id)).expect(403);
+      expect(closing.body).toMatchObject({ code: 'INSTITUTE_READ_ONLY' });
     });
   });
 
@@ -460,7 +610,15 @@ describe('support tickets', () => {
           institute: expect.objectContaining({ slug: a.slug, status: 'ACTIVE' }),
         }),
       ]);
-      await p().post(`/platform/trial-requests/${asked.id}/close`).send({ note: 'no' }).expect(400);
+      for (const note of [
+        'no',
+        'Called\u0000 the owner',
+        'Called \u0007the owner',
+        '\u202Eevil note',
+      ]) {
+        const res = await p().post(`/platform/trial-requests/${asked.id}/close`).send({ note });
+        expect([res.status, note]).toEqual([400, note]);
+      }
       await p()
         .post(`/platform/trial-requests/${asked.id}/close`)
         .send({ note: 'Called the owner: a trial from next month' })

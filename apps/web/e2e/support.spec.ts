@@ -60,6 +60,13 @@ test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async 
   const jantrik = await browser.newContext({ baseURL: PLATFORM_URL });
   await jantrik.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: PLATFORM_URL }]);
   const admin = await jantrik.newPage();
+  // A clock of the test's own: an idle platform page must make no request on a timer (each one
+  // renews the 30-minute idle time, docs/platform.md → Session).
+  await admin.clock.install();
+  const countReads: string[] = [];
+  admin.on('request', (r) => {
+    if (r.url().includes('/platform/support/count')) countReads.push(r.url());
+  });
   await admin.goto('/platform/login');
   await admin.getByLabel('Mobile number or email').fill(ADMIN_PHONE);
   await admin.getByLabel('Password', { exact: true }).fill(DEMO.password);
@@ -73,7 +80,16 @@ test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async 
 
   // The inbox: the OPEN count on the nav, the ticket with its institute; the reply.
   await expect(admin.getByTestId('platform-support-count')).toBeVisible();
+  await admin.waitForLoadState('networkidle');
+  // Eleven idle minutes: the count is not read again (no poll keeps the session alive).
+  countReads.length = 0;
+  await admin.clock.fastForward('11:00');
+  await admin.waitForTimeout(1_500);
+  expect(countReads).toEqual([]);
+  // A visit to another page reads it again.
+  const reread = admin.waitForRequest(/\/platform\/support\/count/);
   await admin.getByRole('link', { name: /^Support/ }).click();
+  await reread;
   await expect(admin).toHaveURL(/\/platform\/support$/);
   const row = admin.getByTestId('platform-support-row').filter({ hasText: SUBJECT });
   await expect(row).toContainText(DEMO.shaplaName);
