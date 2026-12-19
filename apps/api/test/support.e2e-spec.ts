@@ -377,9 +377,7 @@ describe('support tickets', () => {
           await p()
             .get(
               `/platform/support/tickets?institute=${a.tenantId}&limit=2${
-                after
-                  ? `&after=${encodeURIComponent(after.lastMessageAt)}&afterId=${after.id}`
-                  : ''
+                after ? `&after=${encodeURIComponent(after.lastMessageAt)}&afterId=${after.id}` : ''
               }`,
             )
             .expect(200)
@@ -462,10 +460,7 @@ describe('support tickets', () => {
           institute: expect.objectContaining({ slug: a.slug, status: 'ACTIVE' }),
         }),
       ]);
-      await p()
-        .post(`/platform/trial-requests/${asked.id}/close`)
-        .send({ note: 'no' })
-        .expect(400);
+      await p().post(`/platform/trial-requests/${asked.id}/close`).send({ note: 'no' }).expect(400);
       await p()
         .post(`/platform/trial-requests/${asked.id}/close`)
         .send({ note: 'Called the owner: a trial from next month' })

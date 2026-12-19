@@ -359,10 +359,12 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   support_ticket_messages: {
     class: 'INSTITUTE',
     exclude: {
-      platform_admin_id: "which Jantrik staff member wrote a reply (Jantrik's, not the institute's)",
+      platform_admin_id:
+        "which Jantrik staff member wrote a reply (Jantrik's, not the institute's)",
     },
     reviewed: {
-      ticket_id: 'the support ticket the message belongs to (a support ticket, not an access ticket)',
+      ticket_id:
+        'the support ticket the message belongs to (a support ticket, not an access ticket)',
       author: 'who wrote it: the institute or Jantrik (INSTITUTE, PLATFORM)',
       author_user_id: 'the institute member who wrote it (a person, not an authentication value)',
     },

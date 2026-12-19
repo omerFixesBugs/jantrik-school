@@ -194,7 +194,10 @@ function CloseDialog({ request, onDone }: { request: PlatformTrialRequest; onDon
     <FormDialog
       open
       onOpenChange={(open) => !open && onDone()}
-      title={t('closeTitle', { module: moduleName(request.module), institute: request.institute.name })}
+      title={t('closeTitle', {
+        module: moduleName(request.module),
+        institute: request.institute.name,
+      })}
       description={t('closeText')}
       pending={close.isPending}
       submitLabel={t('closeConfirm')}

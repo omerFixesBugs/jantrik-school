@@ -132,8 +132,7 @@ function Ticket({ id }: { id: string }) {
   const d = q.data;
   const closed = d.status === 'CLOSED';
   const opener =
-    (locale === 'bn' ? (d.openedBy?.nameBn ?? d.openedBy?.name) : d.openedBy?.name) ??
-    t('someone');
+    (locale === 'bn' ? (d.openedBy?.nameBn ?? d.openedBy?.name) : d.openedBy?.name) ?? t('someone');
   const bodyError = checked && body.trim() === '' ? t('errorBody') : null;
   const send = (e: FormEvent) => {
     e.preventDefault();

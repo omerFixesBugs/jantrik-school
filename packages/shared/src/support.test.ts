@@ -18,9 +18,7 @@ describe('support tickets', () => {
     expect(hasNewReply({ ...last, instituteSeenAt: null })).toBe(true);
     expect(hasNewReply({ ...last, instituteSeenAt: at('2027-01-02T09:00:00Z') })).toBe(true);
     expect(hasNewReply({ ...last, instituteSeenAt: at('2027-01-02T10:00:00Z') })).toBe(false);
-    expect(
-      hasNewReply({ ...last, lastMessageBy: 'INSTITUTE', instituteSeenAt: null }),
-    ).toBe(false);
+    expect(hasNewReply({ ...last, lastMessageBy: 'INSTITUTE', instituteSeenAt: null })).toBe(false);
   });
 
   it('an institute reply makes it Jantrik’s turn; a closed ticket takes none', () => {
@@ -40,8 +38,7 @@ describe('support tickets', () => {
     expect(parse('two\nlines').success).toBe(false);
     expect(parse('\u202Eevil').success).toBe(false);
     expect(
-      createSupportTicketSchema.safeParse({ subject: 'Fine', category: 'NOPE', body: 'x' })
-        .success,
+      createSupportTicketSchema.safeParse({ subject: 'Fine', category: 'NOPE', body: 'x' }).success,
     ).toBe(false);
   });
 

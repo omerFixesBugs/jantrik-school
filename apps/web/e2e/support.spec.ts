@@ -1,0 +1,110 @@
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { expect, test } from '@playwright/test';
+import { PLATFORM_URL } from '../playwright.config';
+import { DEMO, passwordLogin, totpNow } from './helpers';
+
+// Phase 2 item 7b, support tickets (docs/plans/phase2.md → P2-7b): the owner opens a ticket,
+// Jantrik replies from the platform, the owner sees "Jantrik support"'s reply (a dashboard notice
+// until it is read, never the admin's name). Shapla's owner by password; a platform admin of this
+// spec's own (platform.spec enrols the seeded one first), made with the operator's CLI.
+
+const ADMIN_PHONE = '01700000079';
+const ADMIN_NAME = 'Support Spec Admin';
+const SUBJECT = 'ফি রিপোর্ট খালি দেখাচ্ছে';
+const QUESTION = 'আজ সকাল থেকে মাসিক ফি রিপোর্টে কিছুই আসছে না।';
+const ANSWER = 'We fixed the report. Please check again.';
+
+test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(150_000);
+
+  // The owner opens a ticket.
+  await passwordLogin(page, DEMO.shaplaOwner);
+  await expect(page.getByTestId('institute-name')).toHaveText(DEMO.shaplaName);
+  await page.goto('/support');
+  await page.getByTestId('support-new').click();
+  await expect(page).toHaveURL(/\/support\/new$/);
+  await page.locator('#support-subject').fill(SUBJECT);
+  await page.locator('#support-category').selectOption('PROBLEM');
+  await page.locator('#support-body').fill(QUESTION);
+  await page.getByTestId('support-send').click();
+  await expect(page).toHaveURL(/\/support\/[0-9a-f-]{36}$/);
+  await expect(page.getByTestId('support-subject')).toHaveText(SUBJECT);
+  await expect(page.getByTestId('support-status')).toHaveAttribute('data-status', 'OPEN');
+  await expect(page.getByTestId('support-message')).toHaveCount(1);
+  const ticketUrl = page.url();
+
+  // Jantrik: a platform admin of its own, signed in with the authenticator app.
+  const root = path.resolve(import.meta.dirname, '../../..');
+  execFileSync(
+    process.execPath,
+    [
+      'packages/db/dist/cli/main.js',
+      'create',
+      '--phone',
+      ADMIN_PHONE,
+      '--name',
+      ADMIN_NAME,
+      '--password-stdin',
+    ],
+    {
+      cwd: root,
+      input: DEMO.password,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, DATABASE_MIGRATION_URL: process.env['DATABASE_MIGRATION_URL_E2E'] },
+    },
+  );
+  const jantrik = await browser.newContext({ baseURL: PLATFORM_URL });
+  await jantrik.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: PLATFORM_URL }]);
+  const admin = await jantrik.newPage();
+  await admin.goto('/platform/login');
+  await admin.getByLabel('Mobile number or email').fill(ADMIN_PHONE);
+  await admin.getByLabel('Password', { exact: true }).fill(DEMO.password);
+  await admin.getByRole('button', { name: 'Next' }).click();
+  const secret = (await admin.getByTestId('platform-secret').innerText()).replace(/\s/g, '');
+  await admin.getByLabel('6-digit code').pressSequentially(totpNow(secret));
+  await expect(admin.getByTestId('platform-backup-codes')).toBeVisible();
+  await admin.getByTestId('platform-backup-saved').check();
+  await admin.getByTestId('platform-continue').click();
+  await expect(admin).toHaveURL(/\/platform$/);
+
+  // The inbox: the OPEN count on the nav, the ticket with its institute; the reply.
+  await expect(admin.getByTestId('platform-support-count')).toBeVisible();
+  await admin.getByRole('link', { name: /^Support/ }).click();
+  await expect(admin).toHaveURL(/\/platform\/support$/);
+  const row = admin.getByTestId('platform-support-row').filter({ hasText: SUBJECT });
+  await expect(row).toContainText(DEMO.shaplaName);
+  await row.getByRole('link').click();
+  await expect(admin.getByTestId('platform-messages')).toContainText(QUESTION);
+  await admin.locator('#platform-reply-body').fill(ANSWER);
+  await admin.getByTestId('platform-reply-send').click();
+  await expect(admin.getByTestId('ticket-status')).toHaveAttribute('data-status', 'WAITING');
+  await expect(admin.getByTestId('platform-message').last()).toContainText(ADMIN_NAME);
+  await jantrik.close();
+
+  // The owner: a notice on the dashboard, the "new reply" mark, then the thread.
+  await page.goto('/dashboard');
+  const notice = page.getByTestId('support-reply-notice');
+  await expect(notice).toContainText('যন্ত্রিক সহায়তা আপনার টিকিটের উত্তর দিয়েছে');
+  await notice.getByRole('link').click();
+  await expect(page).toHaveURL(/\/support$/);
+  const mine = page.getByTestId('support-row').filter({ hasText: SUBJECT });
+  await expect(mine.getByTestId('support-new-reply')).toBeVisible();
+  await mine.click();
+  await expect(page).toHaveURL(ticketUrl);
+  const reply = page.getByTestId('support-message').last();
+  await expect(reply).toHaveAttribute('data-author', 'PLATFORM');
+  await expect(reply).toContainText('যন্ত্রিক সহায়তা');
+  await expect(reply).toContainText(ANSWER);
+  await expect(page.getByTestId('support-messages')).not.toContainText(ADMIN_NAME);
+  await expect(page.getByTestId('support-status')).toHaveAttribute('data-status', 'WAITING');
+
+  // Read: the notice is gone.
+  await page.goto('/dashboard');
+  await expect(page.getByTestId('institute-name')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('support-reply-notice')).toHaveCount(0);
+});

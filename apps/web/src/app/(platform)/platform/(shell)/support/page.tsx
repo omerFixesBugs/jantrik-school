@@ -52,9 +52,7 @@ export default function PlatformSupportPage() {
         }`,
       ),
     getNextPageParam: (last) =>
-      last.length === PAGE
-        ? { after: last.at(-1)!.lastMessageAt, afterId: last.at(-1)!.id }
-        : null,
+      last.length === PAGE ? { after: last.at(-1)!.lastMessageAt, afterId: last.at(-1)!.id } : null,
   });
   const items = list.data?.pages.flat() ?? [];
 

@@ -554,7 +554,8 @@ describe('support tickets RLS', () => {
       await expect(set('OPEN')).rejects.toThrow(/PLATFORM_TICKET_CLOSED/);
       await expect(
         asPlatform(
-          (tx) => tx.$queryRaw`SELECT platform_reply_support_ticket(${ticketId}::uuid, 'Late', NULL, NULL)`,
+          (tx) =>
+            tx.$queryRaw`SELECT platform_reply_support_ticket(${ticketId}::uuid, 'Late', NULL, NULL)`,
         ),
       ).rejects.toThrow(/PLATFORM_TICKET_CLOSED/);
       const closed = await as(a, (tx) =>
@@ -606,9 +607,9 @@ describe('support tickets RLS', () => {
       const first = await page(null);
       expect(first.map((r) => r.number)).toEqual([1, 2]);
       const last = first.at(-1)!;
-      expect((await page({ at: last.last_message_at, id: last.id })).map((r) => r.number)).toEqual(
-        [3],
-      );
+      expect((await page({ at: last.last_message_at, id: last.id })).map((r) => r.number)).toEqual([
+        3,
+      ]);
     });
   });
 
@@ -666,16 +667,17 @@ describe('support tickets RLS', () => {
       const stale = await request(t, 'HIFZ', new Date('2020-01-01T00:00:00Z'));
       const list = (status: string | null) =>
         asPlatform(
-          (tx) => tx.$queryRaw<
-            {
-              id: string;
-              tenant_id: string;
-              module_key: string;
-              requested_by_name: string | null;
-              module_on: boolean;
-              switched_since: boolean;
-            }[]
-          >`SELECT * FROM platform_list_trial_requests(${status}, NULL, NULL, 100)`,
+          (tx) =>
+            tx.$queryRaw<
+              {
+                id: string;
+                tenant_id: string;
+                module_key: string;
+                requested_by_name: string | null;
+                module_on: boolean;
+                switched_since: boolean;
+              }[]
+            >`SELECT * FROM platform_list_trial_requests(${status}, NULL, NULL, 100)`,
         );
       const mine = (await list(null)).filter((r) => r.tenant_id === t.tenantId);
       expect(mine).toEqual([
@@ -691,7 +693,8 @@ describe('support tickets RLS', () => {
 
       const close = (id: string, note: string) =>
         asPlatform(
-          (tx) => tx.$executeRaw`SELECT platform_close_trial_request(${id}::uuid, ${note}, '127.0.0.1')`,
+          (tx) =>
+            tx.$executeRaw`SELECT platform_close_trial_request(${id}::uuid, ${note}, '127.0.0.1')`,
         );
       await expect(close(fresh.id, 'no')).rejects.toThrow(/PLATFORM_NOTE_REQUIRED/);
       await expect(close(randomUUID(), 'Called the owner')).rejects.toThrow(/PLATFORM_NOT_FOUND/);

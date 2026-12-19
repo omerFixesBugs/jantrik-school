@@ -104,8 +104,7 @@ function Ticket({ id }: { id: string }) {
     },
   });
   const close = useMutation({
-    mutationFn: () =>
-      client.api<SupportTicketDetail>(`${path}/close`, { method: 'POST' }),
+    mutationFn: () => client.api<SupportTicketDetail>(`${path}/close`, { method: 'POST' }),
     onSuccess: () => {
       setClosing(false);
       refresh();
