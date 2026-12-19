@@ -6,12 +6,13 @@ import { findLayoutProblems } from './layout-check';
 // Phase 2 item 4 (the library, docs/library.md): the office adds a title with two copies and opens
 // its labels, issues one copy by typing its accession number (Enter, as a scanner does) to a
 // student, issues the other as from a paper register 20 days back and finds it on the overdue
-// list, takes it back and sees the home page's counts move. One sign-in (the Shapla owner).
+// list, takes both back by two quick scans and sees the home page's counts move. One sign-in (the
+// Shapla owner).
 
 const count = async (page: Page, testId: string): Promise<number> =>
   Number(await page.getByTestId(testId).getAttribute('data-value'));
 
-test('library: a new title with two copies → labels → issue by number → late issue on the overdue list → return', async ({
+test('library: a new title with two copies → labels → issue by number → late issue on the overdue list → two quick returns', async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -86,14 +87,22 @@ test('library: a new title with two copies → labels → issue by number → la
   );
   await expect(page.getByTestId('count-on-loan')).toHaveAttribute('data-value', String(onLoan + 2));
 
-  // Back by its number: closed, late by six days; the counts move back.
+  // Both back by their numbers, scanned one right after the other (the second while the first
+  // may still be on its way): neither is lost or glued to the other. The late one says how late;
+  // the counts move back.
   await page.getByTestId('library-return').click();
-  await page.locator('#return-accession').fill(second);
-  await page.locator('#return-accession').press('Enter');
+  const scan = page.locator('#return-accession');
+  await scan.fill(second);
+  await scan.press('Enter');
+  await scan.fill(first);
+  await scan.press('Enter');
   await expect(page.getByTestId('return-done-list')).toContainText(second);
+  await expect(page.getByTestId('return-done-list')).toContainText(first);
+  await expect(scan).toHaveValue('');
+  await expect(page.getByTestId('returned-late')).toHaveCount(1);
   await expect(page.getByTestId('returned-late')).toContainText(toBanglaDigits('6'));
 
   await page.goto('/library');
   await expect(page.getByTestId('count-overdue')).toHaveAttribute('data-value', String(overdue));
-  await expect(page.getByTestId('count-on-loan')).toHaveAttribute('data-value', String(onLoan + 1));
+  await expect(page.getByTestId('count-on-loan')).toHaveAttribute('data-value', String(onLoan));
 });
