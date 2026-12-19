@@ -460,13 +460,15 @@ export class LibraryLoansService {
 
   /**
    * GET /library/overdue.csv: the same list as CSV (UTF-8 with a BOM, ASCII digits, phones as
-   * 01XXXXXXXXX; cells that start like a formula are escaped by `toCsv`).
+   * 01XXX-XXXXXX; class, section and roll headed with the institute's own words; cells that start
+   * like a formula are escaped by `toCsv`).
    */
   async overdueCsv(
     q: LibraryOverdueQuery,
     locale: 'bn' | 'en',
   ): Promise<{ text: string; truncated: boolean }> {
     const list = await this.overdue(q);
+    const words = await this.labels(locale);
     const header =
       locale === 'bn'
         ? [
@@ -475,9 +477,9 @@ export class LibraryLoansService {
             'সদস্য',
             'ধরন',
             'শিক্ষার্থী নম্বর',
-            'শ্রেণি',
-            'শাখা',
-            'রোল',
+            words['class_level'] ?? 'শ্রেণি',
+            words['section'] ?? 'শাখা',
+            words['roll'] ?? 'রোল',
             'অভিভাবকের মোবাইল',
             'বই',
             'অ্যাক্সেশন নম্বর',
@@ -489,9 +491,9 @@ export class LibraryLoansService {
             'Member',
             'Kind',
             'Student no.',
-            'Class',
-            'Section',
-            'Roll',
+            words['class_level'] ?? 'Class',
+            words['section'] ?? 'Section',
+            words['roll'] ?? 'Roll',
             'Guardian phone',
             'Book',
             'Accession no.',
@@ -526,6 +528,25 @@ export class LibraryLoansService {
       }),
     ]);
     return { text, truncated: list.truncated };
+  }
+
+  /** Class, section and roll as the institute calls them: its own, else its type's (as routine). */
+  private async labels(locale: 'bn' | 'en'): Promise<Record<string, string>> {
+    const tx = this.db.tx;
+    const keys = ['class_level', 'section', 'roll'];
+    const tenant = await tx.tenant.findFirstOrThrow({ select: { instituteTypeId: true } });
+    const [own, defaults] = await Promise.all([
+      tx.tenantLabel.findMany({ where: { key: { in: keys } } }),
+      tx.templateLabel.findMany({
+        where: { instituteTypeId: tenant.instituteTypeId, key: { in: keys } },
+      }),
+    ]);
+    const out: Record<string, string> = {};
+    for (const key of keys) {
+      const row = own.find((x) => x.key === key) ?? defaults.find((x) => x.key === key);
+      if (row) out[key] = locale === 'bn' ? row.valueBn : row.valueEn;
+    }
+    return out;
   }
 
   // ─────────────────────────── The home page ───────────────────────────
