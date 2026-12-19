@@ -15,7 +15,7 @@ import {
   type RoutineVersionView,
 } from '@jantrik/shared';
 import sharp from 'sharp';
-import { FILE_STORE, type FileStore } from '../src/files/file-store.js';
+import { FILE_STORE, type FileStore, type PutFile } from '../src/files/file-store.js';
 import { restoreTable, snapshotTable, type BinTable } from '../src/recycle-bin/bin-rows.js';
 import { LogRetentionService } from '../src/retention/log-retention.service.js';
 import { Db } from '../src/tenancy/db.service.js';
@@ -788,14 +788,14 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     for (let chunk = 0; chunk < 6; chunk++) {
       await jobs.run(s.tenantId, async () => {
         for (let i = 0; i < 50; i++) {
-          const file = {
+          const file: PutFile = {
             kind: 'QUESTION_IMAGE',
             mime: 'image/png',
             bytes: png,
             width: 4,
             height: 4,
           };
-          fileIds.push((await store.put(file as const)).id);
+          fileIds.push((await store.put(file)).id);
         }
       });
     }
