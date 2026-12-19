@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { recycleBinListQuerySchema } from './recycle-bin-schema.js';
-import { RECYCLE_BIN_LABEL_MAX, recycleBinLabel, recycleBinLastDay } from './recycle-bin.js';
+import { addDays, wallClockToUtc } from './dates.js';
+import {
+  RECYCLE_BIN_LABEL_MAX,
+  recycleBinLabel,
+  recycleBinLastDay,
+  recycleBinPurgeCutoff,
+} from './recycle-bin.js';
 
 // The list's one line (phase 2 item 7a): what the table's CHECK recycle_bin_items_label takes.
 const CHECK = (v: string) =>
@@ -72,5 +78,64 @@ describe('recycleBinLastDay', () => {
     // The run that purges it: 01:00 in Dhaka on 18 July = 19:00 UTC on 17 July, 00:30 in Kolkata.
     expect(at('2026-07-17T04:00:00.000Z', 'Asia/Kolkata')).toBe('2026-07-17');
     expect(at('2026-07-17T04:00:00.000Z', 'UTC')).toBe('2026-07-16');
+  });
+});
+
+// The purge keeps the promise (review round 2 of #168): a run at any time, late or long, takes an
+// item only when its purge_after is at most the run's time and its cutoff, and then the last day
+// the list shows has ended, in any zone.
+describe('recycleBinPurgeCutoff', () => {
+  const dhaka = (wall: string) => wallClockToUtc(wall, 'Asia/Dhaka');
+
+  it('is the run window’s start (01:00 in Dhaka, the latest at or before the run) plus its hour', () => {
+    const cutoff = dhaka('2026-07-17 02:00:00').toISOString();
+    for (const run of ['01:00:00', '01:05:00', '03:30:00', '09:00:00', '23:59:59']) {
+      expect(recycleBinPurgeCutoff(dhaka(`2026-07-17 ${run}`)).toISOString(), run).toBe(cutoff);
+    }
+    // Before 01:00: the window of the night before.
+    expect(recycleBinPurgeCutoff(dhaka('2026-07-17 00:59:59')).toISOString()).toBe(
+      dhaka('2026-07-16 02:00:00').toISOString(),
+    );
+  });
+
+  it('a late run (09:00 on the last day) takes nothing whose last day is today', () => {
+    // Deleted 04:00 on 17 June: last day 17 July.
+    const due = dhaka('2026-07-17 04:00:00');
+    expect(recycleBinLastDay(due, 'Asia/Dhaka')).toBe('2026-07-17');
+    expect(due > recycleBinPurgeCutoff(dhaka('2026-07-17 09:00:00'))).toBe(true);
+    expect(due <= recycleBinPurgeCutoff(dhaka('2026-07-18 01:00:00'))).toBe(true);
+  });
+
+  it('never before the end of the last day shown, whatever time the run is, in any zone', () => {
+    const start = dhaka('2026-07-15 00:00:00').getTime();
+    const step = 15 * 60_000;
+    const zones = ['Asia/Dhaka', 'Asia/Kolkata', 'UTC', 'America/New_York'];
+    // When each due time's last day ends, by zone (a due time on the grid is met many times).
+    const ends = new Map<string, number>();
+    const over = (due: number, zone: string) => {
+      const key = `${due} ${zone}`;
+      if (!ends.has(key)) {
+        const lastDay = recycleBinLastDay(new Date(due), zone);
+        ends.set(key, wallClockToUtc(`${addDays(lastDay, 1)} 00:00:00`, zone).getTime());
+      }
+      return ends.get(key)!;
+    };
+    let checked = 0;
+    for (let run = start; run < start + 3 * 86_400_000; run += step) {
+      const limit = Math.min(run, recycleBinPurgeCutoff(new Date(run)).getTime());
+      // The due times a run takes, back a day and a half from its limit (earlier ones end sooner).
+      for (let due = start - 2 * 86_400_000; due <= limit; due += step) {
+        if (due < limit - 36 * 3_600_000) continue;
+        for (const zone of zones) {
+          checked++;
+          if (run < over(due, zone)) {
+            throw new Error(
+              `${new Date(due).toISOString()} taken at ${new Date(run).toISOString()} (${zone})`,
+            );
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(10_000);
   });
 });

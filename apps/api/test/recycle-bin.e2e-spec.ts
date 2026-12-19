@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { Prisma, withTenant } from '@jantrik/db';
 import {
+  addDays,
   recycleBinLabel,
+  todayIn,
+  wallClockToUtc,
   type ExamDetail,
   type QuestionChapters,
   type QuestionPaperView,
@@ -838,6 +841,53 @@ describe('the recycle bin (phase 2 item 7a)', () => {
         tx.storedFile.count({ where: { id: { in: fileIds } } }),
       ),
     ).toBe(0);
+  });
+
+  it('a late or long run never purges an item on the last day the list shows; the next night’s does', async () => {
+    // A day three days back (the database's times are real; the run's time is given).
+    const day = todayIn('Asia/Dhaka', new Date(Date.now() - 3 * 86_400_000));
+    const dhaka = (d: string, time: string) => wallClockToUtc(`${d} ${time}`, 'Asia/Dhaka');
+    /** A deleted question's item, as if its 30 days ended at `due`. */
+    const dueAt = async (stem: string, due: Date) => {
+      const q = await question(stem);
+      await deleteQuestion(q.id).expect(204);
+      const item = await itemOf(q.id);
+      const owner = ownerClient();
+      try {
+        await withTenant(owner, s.tenantId, (tx) =>
+          tx.$executeRawUnsafe(
+            `UPDATE recycle_bin_items
+             SET deleted_at = $2::timestamptz - interval '30 days', purge_after = $2::timestamptz
+             WHERE id = $1::uuid`,
+            item.id,
+            due.toISOString(),
+          ),
+        );
+      } finally {
+        await owner.$disconnect();
+      }
+      return item.id;
+    };
+    // Deleted at 04:00 thirty days before: its last day is `day`.
+    const lastDayToday = await dueAt('শেষ দিনে দেরির কাজ', dhaka(day, '04:00:00'));
+    // Due at 01:30 that day: its last day was the day before.
+    const lastDayGone = await dueAt('আগের দিন শেষ', dhaka(day, '01:30:00'));
+    const shown = (await list()).items;
+    expect(shown.find((i) => i.id === lastDayToday)!.lastDay).toBe(day);
+    expect(shown.find((i) => i.id === lastDayGone)!.lastDay).toBe(addDays(day, -1));
+
+    const retention = h.app.get(LogRetentionService);
+    const left = async () => (await list()).items.map((i) => i.id);
+    // The worker down from 01:00 to 09:00, or a sweep reaching the institute at 03:30: too late
+    // for an item on its last day, never too late for one whose last day is over.
+    for (const late of ['03:30:00', '09:00:00']) {
+      await retention.purgeRecycleBin(s.tenantId, undefined, dhaka(day, late));
+      expect(await left(), late).toContain(lastDayToday);
+      expect(await left(), late).not.toContain(lastDayGone);
+    }
+    // The next night's run, on time.
+    await retention.purgeRecycleBin(s.tenantId, undefined, dhaka(addDays(day, 1), '01:05:00'));
+    expect(await left()).not.toContain(lastDayToday);
   });
 
   it('the nightly sweep runs it for each institute, with a line of its own', async () => {
