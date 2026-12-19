@@ -16,6 +16,7 @@ import {
   createSupportTicketSchema,
   hasNewReply,
   statusAfterInstituteReply,
+  supportCloseSchema,
   supportReplySchema,
   supportTicketListQuerySchema,
   type CreateSupportTicketInput,
@@ -34,10 +35,12 @@ import { Db } from '../tenancy/db.service.js';
 class ListQueryDto extends zodDto(supportTicketListQuerySchema) {}
 class CreateTicketDto extends zodDto(createSupportTicketSchema) {}
 class ReplyDto extends zodDto(supportReplySchema) {}
+class CloseDto extends zodDto(supportCloseSchema) {}
 
 const notFound = () => new NotFoundException('Ticket not found');
 const closed = () =>
   apiError(409, 'TICKET_CLOSED', 'This ticket is closed: open a new one to write again');
+const stale = () => apiError(409, 'STALE', 'Someone changed this meanwhile: reload and try again');
 
 /**
  * Support tickets, the institute's side (phase 2 item 7b, docs/plans/phase2.md → P2-7b;
@@ -184,6 +187,7 @@ export class SupportService {
         lastMessageBy: true,
         instituteSeenAt: true,
         closedAt: true,
+        updatedAt: true,
         openedById: true,
       },
     });
@@ -226,6 +230,7 @@ export class SupportService {
       createdAt: ticket.createdAt.toISOString(),
       lastMessageAt: ticket.lastMessageAt.toISOString(),
       closedAt: ticket.closedAt?.toISOString() ?? null,
+      updatedAt: ticket.updatedAt.toISOString(),
       openedBy: nameOf(ticket.openedById),
       messages: newest.reverse().map((m) => {
         const who = m.author === 'INSTITUTE' ? nameOf(m.authorUserId) : null;
@@ -243,9 +248,14 @@ export class SupportService {
   }
 
   /** The ticket's row lock, then its state: 404 when it is not this institute's. */
-  private async lock(id: string): Promise<{ number: number; status: SupportStatus }> {
-    const [row] = await this.db.tx.$queryRaw<{ number: number; status: SupportStatus }[]>`
-      SELECT number, status::text AS status FROM public.support_tickets
+  private async lock(
+    id: string,
+  ): Promise<{ number: number; status: SupportStatus; updatedAt: Date }> {
+    const [row] = await this.db.tx.$queryRaw<
+      { number: number; status: SupportStatus; updatedAt: Date }[]
+    >`
+      SELECT number, status::text AS status, updated_at AS "updatedAt"
+      FROM public.support_tickets
       WHERE id = ${id}::uuid FOR UPDATE`;
     if (!row) throw notFound();
     return row;
@@ -285,10 +295,15 @@ export class SupportService {
     return this.detail(id);
   }
 
-  /** The institute closes a ticket: final for both sides (P2-7b.4). */
-  async close(id: string): Promise<SupportTicketDetail> {
+  /**
+   * The institute closes a ticket: final for both sides (P2-7b.4). Only the ticket as the page
+   * showed it (`updatedAt`, compared under the row lock): a reply since, Jantrik's or a
+   * colleague's, is never closed unseen (409 STALE).
+   */
+  async close(id: string, seenUpdatedAt: string): Promise<SupportTicketDetail> {
     const ticket = await this.lock(id);
     if (ticket.status === 'CLOSED') throw closed();
+    if (ticket.updatedAt.getTime() !== Date.parse(seenUpdatedAt)) throw stale();
     await this.db.tx.$executeRaw`
       UPDATE public.support_tickets
       SET status = 'CLOSED', closed_at = now(), updated_at = now()
@@ -347,8 +362,8 @@ export class SupportController {
 
   @Post('tickets/:id/close')
   @HttpCode(200)
-  close(@Id() id: string): Promise<SupportTicketDetail> {
-    return this.support.close(id);
+  close(@Id() id: string, @Body() dto: CloseDto): Promise<SupportTicketDetail> {
+    return this.support.close(id, dto.updatedAt);
   }
 }
 

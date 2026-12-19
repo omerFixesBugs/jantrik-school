@@ -46,6 +46,16 @@ export type CreateSupportTicketInput = z.infer<typeof createSupportTicketSchema>
 export const supportReplySchema = z.strictObject({ body });
 export type SupportReplyInput = z.infer<typeof supportReplySchema>;
 
+/**
+ * The ticket's `updatedAt` as the page showed it: a close or a status change on a ticket changed
+ * since (a reply meanwhile) is refused with 409 STALE, never made unseen.
+ */
+const seenUpdatedAt = z.iso.datetime({ offset: true });
+
+/** POST /support/tickets/:id/close (OWNER/ADMIN). */
+export const supportCloseSchema = z.strictObject({ updatedAt: seenUpdatedAt });
+export type SupportCloseInput = z.infer<typeof supportCloseSchema>;
+
 /** Keyset paging of the platform's lists: the last row's time and id. */
 const keyset = {
   after: z.iso.datetime({ offset: true }).optional(),
@@ -62,15 +72,29 @@ export const platformSupportListQuerySchema = z.object({
 });
 export type PlatformSupportListQuery = z.infer<typeof platformSupportListQuerySchema>;
 
-/** POST /platform/support/tickets/:id/messages: Jantrik's reply, WAITING unless RESOLVED. */
-export const platformSupportReplySchema = z.strictObject({
-  body,
-  status: z.enum(SUPPORT_REPLY_STATUSES).default('WAITING'),
-});
+/**
+ * POST /platform/support/tickets/:id/messages: Jantrik's reply, WAITING unless RESOLVED. RESOLVED
+ * takes the page's `updatedAt` (409 STALE when the institute wrote since); a WAITING reply does
+ * not need it.
+ */
+export const platformSupportReplySchema = z
+  .strictObject({
+    body,
+    status: z.enum(SUPPORT_REPLY_STATUSES).default('WAITING'),
+    updatedAt: seenUpdatedAt.optional(),
+  })
+  .refine((v) => v.status !== 'RESOLVED' || v.updatedAt !== undefined, {
+    message: 'Required to resolve',
+    path: ['updatedAt'],
+  });
 export type PlatformSupportReplyInput = z.infer<typeof platformSupportReplySchema>;
 
-/** POST /platform/support/tickets/:id/status. */
-export const platformSupportStatusSchema = z.strictObject({ status: z.enum(SUPPORT_STATUSES) });
+/** POST /platform/support/tickets/:id/status, with the page's `updatedAt` (409 STALE). */
+export const platformSupportStatusSchema = z.strictObject({
+  status: z.enum(SUPPORT_STATUSES),
+  updatedAt: seenUpdatedAt,
+});
+export type PlatformSupportStatusInput = z.infer<typeof platformSupportStatusSchema>;
 
 /** GET /platform/trial-requests: OPEN by default (closed ones under the filter), oldest first. */
 export const platformTrialRequestQuerySchema = z.object({
@@ -78,7 +102,10 @@ export const platformTrialRequestQuerySchema = z.object({
   ...keyset,
 });
 
-/** POST /platform/trial-requests/:id/close: a note (3–500), in both audit logs. */
+/**
+ * POST /platform/trial-requests/:id/close: a note (3–500), in both audit logs. Plain text as the
+ * messages' (no control character, NUL included, which the database refuses outright).
+ */
 export const platformCloseTrialRequestSchema = z.strictObject({
-  note: z.string().trim().min(L.noteMin).max(L.note),
+  note: plain(L.noteMin, L.note, true),
 });

@@ -18,12 +18,13 @@ import {
   platformTrialRequestQuerySchema,
   type PlatformSupportCount,
   type PlatformSupportListQuery,
+  type PlatformSupportReplyInput,
+  type PlatformSupportStatusInput,
   type PlatformSupportTicketDetail,
   type PlatformSupportTicketItem,
   type PlatformTrialRequest,
   type SupportAuthor,
   type SupportCategory,
-  type SupportReplyStatus,
   type SupportStatus,
   type TrialRequestStatus,
 } from '@jantrik/shared';
@@ -56,11 +57,12 @@ interface TicketRow {
 
 interface RawTicket extends Omit<
   PlatformSupportTicketDetail,
-  'createdAt' | 'lastMessageAt' | 'closedAt' | 'messages'
+  'createdAt' | 'lastMessageAt' | 'closedAt' | 'updatedAt' | 'messages'
 > {
   createdAt: string;
   lastMessageAt: string;
   closedAt: string | null;
+  updatedAt: string;
   messages: (Omit<PlatformSupportTicketDetail['messages'][number], 'createdAt'> & {
     createdAt: string;
   })[];
@@ -129,30 +131,32 @@ export class PlatformSupportService {
       createdAt: iso(v.createdAt),
       lastMessageAt: iso(v.lastMessageAt),
       closedAt: v.closedAt ? iso(v.closedAt) : null,
+      updatedAt: iso(v.updatedAt),
       messageCount: Number(v.messageCount),
       messages: v.messages.map((m) => ({ ...m, createdAt: iso(m.createdAt) })),
     };
   }
 
-  /** Jantrik's reply: WAITING (the institute's turn) unless the admin chooses RESOLVED. */
+  /**
+   * Jantrik's reply: WAITING (the institute's turn) unless the admin chooses RESOLVED, which only
+   * the ticket as the page showed it takes (`updatedAt`, 409 STALE).
+   */
   async reply(
     id: string,
-    body: string,
-    status: SupportReplyStatus,
+    input: PlatformSupportReplyInput,
     ip: string,
   ): Promise<PlatformSupportTicketDetail> {
     await this.db.tx.$queryRaw`
-      SELECT platform_reply_support_ticket(${id}::uuid, ${body}, ${status}, ${ip})::text AS id`.catch(
-      platformDbError,
-    );
+      SELECT platform_reply_support_ticket(${id}::uuid, ${input.body}, ${input.status},
+        ${input.updatedAt ?? null}::timestamptz, ${ip})::text AS id`.catch(platformDbError);
     return this.detail(id);
   }
 
-  async setStatus(id: string, status: SupportStatus, ip: string) {
+  /** A status change on the ticket as the page showed it (`updatedAt`, 409 STALE). */
+  async setStatus(id: string, input: PlatformSupportStatusInput, ip: string) {
     await this.db.tx.$queryRaw`
-      SELECT platform_set_support_ticket_status(${id}::uuid, ${status}, ${ip}) AS changed`.catch(
-      platformDbError,
-    );
+      SELECT platform_set_support_ticket_status(${id}::uuid, ${input.status},
+        ${input.updatedAt}::timestamptz, ${ip}) AS changed`.catch(platformDbError);
     return this.detail(id);
   }
 
@@ -220,7 +224,7 @@ export class PlatformSupportController {
     @Body() dto: ReplyDto,
     @Req() req: Request,
   ): Promise<PlatformSupportTicketDetail> {
-    return this.support.reply(id, dto.body, dto.status, ipOf(req));
+    return this.support.reply(id, dto, ipOf(req));
   }
 
   @Post('support/tickets/:id/status')
@@ -230,7 +234,7 @@ export class PlatformSupportController {
     @Body() dto: StatusDto,
     @Req() req: Request,
   ): Promise<PlatformSupportTicketDetail> {
-    return this.support.setStatus(id, dto.status, ipOf(req));
+    return this.support.setStatus(id, dto, ipOf(req));
   }
 
   @Get('trial-requests')

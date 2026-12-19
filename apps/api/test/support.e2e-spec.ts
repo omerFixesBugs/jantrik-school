@@ -342,13 +342,10 @@ describe('support tickets', () => {
         .post(`/platform/support/tickets/${ticket.id}/messages`)
         .send({ body: 'Fixed now.', status: 'RESOLVED' })
         .expect(400);
+      const shown = (await seenByPlatform(ticket.id)).updatedAt;
       await p()
         .post(`/platform/support/tickets/${ticket.id}/messages`)
-        .send({
-          body: 'Fixed now.',
-          status: 'RESOLVED',
-          updatedAt: (await seenByPlatform(ticket.id)).updatedAt,
-        })
+        .send({ body: 'Fixed now.', status: 'RESOLVED', updatedAt: shown })
         .expect(201);
       expect((await get(a.tokens['OWNER']!, ticket.id)).status).toBe('RESOLVED');
       await http(h)

@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { TenantTx } from '@jantrik/db';
 import { apiError } from '../common/api-error.js';
 import { RequestContext } from '../common/request-context.js';
+import { databaseError } from '../common/startup-check.js';
 
 /** The platform request's transaction (app.platform_session set by PlatformContextInterceptor). */
 @Injectable()
@@ -70,7 +71,15 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   PLATFORM_BODY_REQUIRED: [422, 'BODY_REQUIRED', 'Write a message', 'body'],
   PLATFORM_NOTE_REQUIRED: [422, 'NOTE_REQUIRED', 'A note of 3 to 500 characters', 'note'],
   PLATFORM_TRIAL_REQUEST_CLOSED: [409, 'TRIAL_REQUEST_CLOSED', 'The request is already closed'],
+  PLATFORM_STALE: [409, 'STALE', 'Someone changed this meanwhile: reload and try again'],
 };
+
+/**
+ * Input the database refused as a value: a CHECK (23514), a character text cannot hold (22021, a
+ * NUL) or an untranslatable one (22P05). The request schemas refuse these first; this keeps a gap
+ * a 400 rather than a 500. The message is never echoed (a CHECK's detail repeats the row).
+ */
+const BAD_INPUT = new Set(['23514', '22021', '22P05']);
 
 export function platformDbError(error: unknown): never {
   const message = error instanceof Error ? error.message : '';
@@ -80,6 +89,10 @@ export function platformDbError(error: unknown): never {
   if (known) {
     const [status, code, text, field] = known;
     throw apiError(status, code, text, field ? { field } : undefined);
+  }
+  const code = databaseError(error)?.code;
+  if (typeof code === 'string' && BAD_INPUT.has(code)) {
+    throw new BadRequestException({ statusCode: 400, message: 'Validation failed', errors: [] });
   }
   throw error;
 }

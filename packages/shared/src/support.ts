@@ -92,6 +92,11 @@ export interface SupportTicketDetail {
   createdAt: string;
   lastMessageAt: string;
   closedAt: string | null;
+  /**
+   * When anything of the ticket last changed (a message, a status), not the seen mark: a close
+   * sends it back, and a ticket changed since is not closed unseen (409 STALE).
+   */
+  updatedAt: string;
   openedBy: { name: string | null; nameBn: string | null };
   /** The newest SUPPORT_LIMITS.thread messages, oldest first. */
   messages: SupportMessageView[];
@@ -147,6 +152,8 @@ export interface PlatformSupportTicketDetail {
   lastMessageAt: string;
   lastMessageBy: SupportAuthor;
   closedAt: string | null;
+  /** As the institute's: a status change or a RESOLVED reply sends it back (409 STALE). */
+  updatedAt: string;
   institute: PlatformSupportInstitute & { status: string };
   openedBy: { name: string | null; nameBn: string | null } | null;
   messages: PlatformSupportMessage[];
