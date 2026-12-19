@@ -38,7 +38,7 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage, useLabel } from '@/lib/hooks';
-import { binName, RECYCLE_BIN_KEY, restoredHref } from '@/lib/recycle-bin';
+import { binName, RECYCLE_BIN_KEY, RESTORED_QUERY_ROOT, restoredHref } from '@/lib/recycle-bin';
 
 type Filter = 'ALL' | RecycleBinKind;
 
@@ -91,6 +91,7 @@ function RecycleBin() {
         method: 'POST',
       }),
     onSuccess: (done) => {
+      void queryClient.invalidateQueries({ queryKey: [RESTORED_QUERY_ROOT[done.kind]] });
       setOutcome({ id: done.id, ok: true, label: itemTitle(done), href: restoredHref(done) });
       setViewing(null);
     },
