@@ -210,6 +210,29 @@ describe('recycle bin RLS', () => {
     expect(grants!.table).toEqual(['DELETE', 'SELECT']);
   });
 
+  it('a restore is for good: the app never clears, rewrites or skips it (recycle_bin_restore_once)', async () => {
+    const row = await item(a);
+    const update = (data: Record<string, unknown>) =>
+      withTenant(app, a.tenantId, (tx) =>
+        tx.recycleBinItem.updateMany({ where: { id: row.id }, data }),
+      );
+    // Not restored yet: the app's one update is the restore.
+    await expect(update({ updatedAt: new Date() })).rejects.toThrow(RLS);
+    expect(await update({ restoredAt: new Date(), restoredById: a.userId })).toEqual({ count: 1 });
+    // Restored: no update of the app reaches it, to clear it or to name another person.
+    expect(await update({ restoredAt: null, restoredById: null })).toEqual({ count: 0 });
+    expect(await update({ restoredById: b.userId })).toEqual({ count: 0 });
+    expect(await update({ updatedAt: new Date() })).toEqual({ count: 0 });
+    const kept = await withTenant(app, a.tenantId, (tx) =>
+      tx.recycleBinItem.findUniqueOrThrow({
+        where: { id: row.id },
+        select: { restoredAt: true, restoredById: true },
+      }),
+    );
+    expect(kept.restoredAt).not.toBeNull();
+    expect(kept.restoredById).toBe(a.userId);
+  });
+
   it('recycle_bin_purge_only: an item goes at 30 days, not before, for the app and the owner', async () => {
     // To the millisecond, as the owner (the exit's purge runs as the owner) in one transaction, so
     // now() is the same for the insert and the delete (the columns keep milliseconds).
@@ -285,7 +308,7 @@ describe('recycle bin RLS', () => {
     ).toEqual({ count: 0 });
   });
 
-  it('the policy is restrictive, for DELETE, for every role', async () => {
+  it('the policies: purge-only for DELETE by every role; restore-once for the app’s UPDATE', async () => {
     const policies = await owner.$queryRaw<
       { policyname: string; permissive: string; cmd: string; roles: string[] }[]
     >`
@@ -297,6 +320,12 @@ describe('recycle bin RLS', () => {
         permissive: 'RESTRICTIVE',
         cmd: 'DELETE',
         roles: ['public'],
+      },
+      {
+        policyname: 'recycle_bin_restore_once',
+        permissive: 'RESTRICTIVE',
+        cmd: 'UPDATE',
+        roles: ['jantrik_app'],
       },
       { policyname: 'tenant_isolation', permissive: 'PERMISSIVE', cmd: 'ALL', roles: ['public'] },
     ]);
