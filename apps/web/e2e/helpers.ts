@@ -19,7 +19,7 @@ export const DEMO = {
   shaplaGuardian2: '01811000102',
   // Guardians that only the exams spec logs in, so the specs above keep their OTP budget (each
   // phone: one code a minute, 5 per 15 minutes): Arif (6 ক, roll 2), Sumaiya (6 ক, roll 3) and
-  // Rafi (9 ক, roll 2).
+  // Rafi (9 ক, roll 2). transport.spec signs in as Rafi's guardian once too (phase 2 item 5).
   arifGuardian: '01811000702',
   sumaiyaGuardian: '01811000703',
   rafiGuardian: '01611000301',
