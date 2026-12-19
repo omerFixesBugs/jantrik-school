@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useMeContext } from '@/lib/hooks';
+import { useLabel, useMeContext } from '@/lib/hooks';
 import { memberName } from '@/lib/library';
 import { displayName } from '@/lib/names';
 
@@ -59,6 +59,7 @@ function Overdue() {
   const t = useTranslations('library.overdue');
   const tc = useTranslations('library.common');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const describe = useLibraryError();
   const { client } = useAuth();
   const { data: context } = useMeContext();
@@ -130,13 +131,15 @@ function Overdue() {
           <>
             <SelectField
               id="overdue-class"
-              label={t('classLevel')}
+              label={label('class_level', 'Class')}
               value={classLevelId}
               onChange={(v) => {
                 setClassLevelId(v);
                 setSectionId('');
               }}
-              placeholder={t('anyClass')}
+              placeholder={t('anyClass', {
+                classLevel: label('class_level', 'Class', { inText: true }),
+              })}
               options={(classes.data ?? []).map((c) => ({
                 value: c.id,
                 label: displayName(c.nameBn, c.nameEn, locale),
@@ -144,10 +147,12 @@ function Overdue() {
             />
             <SelectField
               id="overdue-section"
-              label={t('section')}
+              label={label('section', 'Section')}
               value={sectionId}
               onChange={setSectionId}
-              placeholder={t('anySection')}
+              placeholder={t('anySection', {
+                section: label('section', 'Section', { inText: true }),
+              })}
               options={sections.map((s) => ({ value: s.id, label: s.name }))}
               disabled={sections.length === 0}
             />

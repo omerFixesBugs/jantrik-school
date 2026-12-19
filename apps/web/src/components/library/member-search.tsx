@@ -13,7 +13,7 @@ import {
   useLibraryQuery,
 } from '@/components/library/kit';
 import type { Locale } from '@/i18n/config';
-import { useDebounced } from '@/lib/hooks';
+import { useDebounced, useLabel } from '@/lib/hooks';
 import { memberHref, memberName } from '@/lib/library';
 import { displayName } from '@/lib/names';
 
@@ -33,6 +33,7 @@ export function MemberSearch({
 }) {
   const t = useTranslations('library.desk');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const describe = useLibraryError();
   const classes = useLibraryClasses(byClass);
   const [q, setQ] = useState('');
@@ -84,13 +85,15 @@ export function MemberSearch({
           <>
             <SelectField
               id={`${id}-class`}
-              label={t('classLevel')}
+              label={label('class_level', 'Class')}
               value={classLevelId}
               onChange={(v) => {
                 setClassLevelId(v);
                 setSectionId('');
               }}
-              placeholder={t('anyClass')}
+              placeholder={t('anyClass', {
+                classLevel: label('class_level', 'Class', { inText: true }),
+              })}
               options={(classes.data ?? []).map((c) => ({
                 value: c.id,
                 label: displayName(c.nameBn, c.nameEn, locale),
@@ -98,16 +101,18 @@ export function MemberSearch({
             />
             <SelectField
               id={`${id}-section`}
-              label={t('section')}
+              label={label('section', 'Section')}
               value={sectionId}
               onChange={setSectionId}
-              placeholder={t('anySection')}
+              placeholder={t('anySection', {
+                section: label('section', 'Section', { inText: true }),
+              })}
               options={sections.map((s) => ({ value: s.id, label: s.name }))}
               disabled={sections.length === 0}
             />
             <TextField
               id={`${id}-roll`}
-              label={t('roll')}
+              label={label('roll', 'Roll')}
               value={roll}
               onChange={setRoll}
               inputMode="numeric"

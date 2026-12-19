@@ -24,7 +24,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useErrorMessage } from '@/lib/hooks';
+import { useErrorMessage, useLabel } from '@/lib/hooks';
 import { LIBRARY_KEY, STATE_TONE, memberHref, memberName } from '@/lib/library';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
@@ -93,17 +93,25 @@ export function StatePill({ state }: { state: LibraryCopyState }) {
   );
 }
 
-/** "ষষ্ঠ শ্রেণি · ক · রোল ৩" for a student, "শিক্ষক" for staff (`roles` when known). */
+/**
+ * "ষষ্ঠ শ্রেণি · ক · রোল ৩" for a student (roll in the institute's word), "শিক্ষক" for staff
+ * (`roles` when known).
+ */
 export function MemberMeta({ member, roles }: { member: LibraryMemberRef; roles?: string[] }) {
   const t = useTranslations('library.common');
   const tr = useTranslations('roles');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const parts: string[] = [];
   if (member.kind === 'STUDENT') {
     if (member.classLevel)
       parts.push(displayName(member.classLevel.nameBn, member.classLevel.nameEn, locale));
     if (member.section) parts.push(member.section.name);
-    if (member.roll !== null) parts.push(t('roll', { roll: formatCount(member.roll, locale) }));
+    if (member.roll !== null) {
+      parts.push(
+        t('roll', { label: label('roll', 'Roll'), roll: formatCount(member.roll, locale) }),
+      );
+    }
     if (member.studentCode) parts.push(member.studentCode);
   } else {
     parts.push(
