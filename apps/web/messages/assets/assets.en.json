@@ -193,7 +193,7 @@
   },
   "problems": {
     "none": "No open problems",
-    "cut": "The oldest {shown} open problems",
+    "cut": "The {shown} oldest open problems: the rest show as these are closed",
     "reported": "{name}, {date}",
     "close": "Close"
   },

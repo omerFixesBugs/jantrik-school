@@ -89,7 +89,8 @@ are seeded only for OWNER/ADMIN. `GET /assets/access` says `manage` and the inst
   already used on the first sheet can be skipped. At most 480 labels, saying when cut.
 - `/assets/summary`: totals, open problems and service due (links), by status, by condition, by
   category and by location (on hand); a location links to its page.
-- `/assets/service`, `/assets/problems`: the two lists (at most 500 rows each, saying when cut).
+- `/assets/service` (the earliest service first) and `/assets/problems` (a repair queue: the
+  oldest problem first, by the day reported): at most 500 rows each, saying when cut.
 - `/assets/locations/[id]`: a room's list (tag, name, custodian, condition, status) and its print
   (A4).
 - `/assets/settings` (OWNER/ADMIN): the tag prefix (the next tag shown), locations, categories.

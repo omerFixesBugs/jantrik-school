@@ -71,14 +71,17 @@ export class AssetsLogService {
     return this.assets.detail(assetId);
   }
 
-  /** GET /assets/problems (every staff role): the open problems, the newest first. */
+  /**
+   * GET /assets/problems (every staff role): the open problems as a repair queue, the oldest
+   * first (by the day reported, then when written); at most `listRows`.
+   */
   async problems(): Promise<AssetProblems> {
     const tx = this.db.tx;
     const where = { kind: 'PROBLEM' as const, closedAt: null };
     const total = await tx.assetLogEntry.count({ where });
     const rows = await tx.assetLogEntry.findMany({
       where,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ happenedOn: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
       take: ASSET_LIMITS.listRows,
       select: {
         id: true,
