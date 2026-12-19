@@ -135,7 +135,13 @@ function Issue({ manage }: { manage: boolean }) {
       setDueOn('');
       setBlocked(null);
       setOverride(false);
-      if (member) setMember({ ...member, openLoans: member.openLoans + 1 });
+      if (member) {
+        setMember({
+          ...member,
+          openLoans: member.openLoans + 1,
+          overdueLoans: member.overdueLoans + (r.loan.daysOverdue > 0 ? 1 : 0),
+        });
+      }
       toast.success(t('issued', { title: r.loan.title.title }));
     },
     onError: (e) => {
