@@ -36,6 +36,7 @@ import {
   seedStaffLeaveTypes,
   type StaffLeaveSeedResult,
 } from './demo-staff-leave.js';
+import { seedShaplaLibrary, type LibrarySeedResult } from './demo-library.js';
 import { seedPastAttendance } from './past-attendance.js';
 
 // Four demo tenants for local development (the Qawmi madrasa since the madrasa pack, 1a; the Aliya
@@ -137,6 +138,8 @@ interface DemoTenant {
   routine?: (tx: TenantTx, ctx: DemoContext) => Promise<RoutineSeedResult>;
   /** Leave types, and in Shapla a few applications (build program item 10a, SL-21). */
   staffLeave?: (tx: TenantTx, ctx: DemoContext) => Promise<StaffLeaveSeedResult>;
+  /** The library's titles, copies, a keeper and a few loans (phase 2 item 4): docs/library.md. */
+  library?: (tx: TenantTx, ctx: DemoContext) => Promise<LibrarySeedResult>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -327,6 +330,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     onlinePayments: true,
     routine: seedShaplaRoutine,
     staffLeave: seedShaplaStaffLeave,
+    library: seedShaplaLibrary,
     sectionTeachers: [
       { phone: '01711000002', section: 'CLASS_6/ক', classTeacher: true },
       { phone: '01911000999', section: 'CLASS_9/ক', classTeacher: true },
@@ -888,6 +892,10 @@ async function seedTenantData(
     notes.push(
       `${l.types} leave types${l.applications ? ` and ${l.applications} leave applications` : ''}`,
     );
+  }
+  if (def.library) {
+    const l = await def.library(tx, ctx);
+    notes.push(`a library of ${l.titles} titles, ${l.copies} copies and ${l.loans} loans`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {

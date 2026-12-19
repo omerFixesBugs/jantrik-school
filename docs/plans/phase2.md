@@ -335,3 +335,115 @@ counselor), `POST …/:id/convert` (the walk-in body), `GET /admission/leads/exp
   for every staff role (like "my payslips"), empty for someone with no leads.
 - **P2-3.11 Kept.** Default: a lead is never deleted (LOST instead); the CSV has a BOM and ASCII
   digits, at most 10 000 rows. No reminder SMS: the follow-up list is the reminder.
+
+## Item 4. Library: books with barcodes, members, issue and return, overdue list
+
+**Tier B, size M–L.** A school library's catalogue (titles and their physical copies, each with an
+accession number that is its barcode), lending to students and staff, returns, renewals, the
+overdue list, labels to print and a home with counts. Module CORE; no fines (money), no SMS, no
+queue; no table, policy, grant or function of an existing table changes.
+
+**Screens** (v3 kit, bn and en; one sidebar item "লাইব্রেরি" for every staff role):
+`/library` (counts, quick actions, recent activity, most borrowed); `/library/catalogue` (search
+by title, author, ISBN or accession number; category filter), `…/new` (a title with N copies),
+`…/[id]` (details, copies and their states, add copies, labels); `/library/labels` (A4 sheets of
+Code 128 labels); `/library/issue` and `/library/return` (a typed or scanned accession number,
+Enter submits); `/library/overdue` (filters, CSV, print); `/library/members` (find a student or
+staff member) and `…/student/[id]`, `…/staff/[id]` (current loans and history);
+`/library/settings` (loan rules, keepers, categories).
+
+**API** (all `@RequireModule('CORE')`, every staff role; the service narrows): every staff role:
+`GET /library/access`, `GET /library/titles`, `GET …/titles/:id`, `GET /library/categories`.
+OWNER/ADMIN and keepers: `GET /library/summary`, `GET …/most-borrowed`, `GET /library/copies/lookup`,
+`POST …/titles/:id/copies`, `POST …/copies/:id/state`, `GET /library/labels`, `GET /library/members`,
+`GET …/members/students/:id`, `GET …/members/staff/:userId`, `POST /library/loans` (issue),
+`POST …/loans/return` (by accession number), `POST …/loans/:id/return`, `POST …/loans/:id/renew`,
+`GET /library/overdue`, `GET …/overdue.csv`, `GET /library/settings`. OWNER/ADMIN:
+`POST|PATCH /library/titles[/:id]`, `PUT /library/settings`, `GET|POST /library/keepers`,
+`GET …/keepers/candidates`, `POST …/keepers/:userId/remove`, `POST|PATCH /library/categories[/:id]`,
+`PUT …/categories/order`.
+
+**Tables** (one migration; enums `library_copy_state`, `library_loan_end`). Each: `tenant_id` NOT
+NULL, RLS enabled and forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`, indexes leading
+with `tenant_id`, composite keys, no DELETE grant (nothing in the library is deleted), exit class
+`INSTITUTE` (as `attendance_records`, the student-linked history tables are), isolation test
+`packages/db/test/library-rls.test.ts`, listed in `schema-safety.test.ts`:
+
+- `library_settings`: one row per institute (unique `tenant_id`): loan days and most at once per
+  member kind, renewals, the accession prefix and its counter (`last_accession_no`). Grants
+  `SELECT, INSERT`, UPDATE of those columns.
+- `library_categories`: names (bn, en), order, on or off. Grants `SELECT, INSERT`, UPDATE (names,
+  order, on, `updated_at`).
+- `library_keepers`: the staff member (composite to `staff_profiles (tenant_id, user_id)`), who
+  added them, `removed_at` and by whom (a removal is a column, not a DELETE). Grants `SELECT,
+INSERT`, UPDATE of the adding and removing columns.
+- `library_titles`: title, authors, publisher, edition, year, ISBN, category (composite), language,
+  shelf, note, creator. Grants `SELECT, INSERT`, UPDATE of the editable columns (never the creator).
+- `library_copies`: the title (composite), `accession_no` (unique per institute, ASCII CHECK), state,
+  the state's note and time, creator. Grants `SELECT, INSERT`, UPDATE (state, its note and time).
+- `library_loans`: the copy with its title (composite `(tenant_id, copy_id, title_id)`), exactly one
+  of a student (composite) or a staff member (composite to `staff_profiles`; CHECK), issue date and
+  time, due date, issuer, renewals, the closing columns (when, the day, who, RETURNED or LOST, a
+  note; all or none, CHECK). Partial unique `library_loans_open_copy (tenant_id, copy_id) WHERE
+closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewals and the closing
+  columns only: history.
+- Audit entities `library_title`, `library_copy`, `library_loan`, `library_settings`,
+  `library_keeper`, `library_category` (NOT_YET_LISTED).
+
+**Decisions** (pre-approved defaults; refinements say why):
+
+- **P2-4.1 Module.** Default: the routes and pages are under module CORE. A LIBRARY module key
+  would be a `module_key` value and the platform's switch: Tier C (as DIARY was added, 0f59b353),
+  so moving the library to its own module later is the owner's.
+- **P2-4.2 Who.** Default: OWNER/ADMIN manage everything (catalogue, settings, keepers,
+  circulation). They name keepers: any ACTIVE staff member with a staff profile (422
+  `KEEPER_NOT_STAFF`, the counselor check of the leads). Keepers issue, return and renew, see the
+  catalogue and the overdue list, add copies and mark a copy lost or damaged; not settings,
+  keepers, titles or withdrawing (403). Other staff search the catalogue read-only. No guardian or
+  student screens (left).
+- **P2-4.3 Catalogue.** Default: a title (one field, Bangla or English), authors, publisher,
+  edition, year, ISBN (optional; ISBN-10 or 13 with its checksum, stored as ASCII digits, an
+  ISBN-10's last `X` kept), category (a per-institute list like the lead sources: add, rename,
+  reorder, turn off, never delete; seeded on first read with ten general categories), language
+  (bn, en, ar, other), shelf, note. Each physical copy is its own row.
+- **P2-4.4 Barcodes.** Default: the accession number is ASCII (upper case, digits, `-`, `.`,
+  `/`, at most 30), unique per institute; auto-numbered `<prefix>-<6 digits>` (prefix `L`, e.g.
+  `L-000123`) from the settings' counter, skipping numbers already typed in; or typed in for
+  libraries with labels. Labels: Code 128 (own encoder in `packages/shared`, code sets B and C, unit
+  tests, no dependency), the title shortened and the number in text, A4 sheets of 3 × 8. Scanning:
+  a USB scanner types into the focused field; Enter submits; Bangla digits and lower case are
+  normalised (`toAsciiDigits`, upper case).
+- **P2-4.5 Copy states.** Default: AVAILABLE, ON_LOAN (only through a loan), LOST, DAMAGED,
+  WITHDRAWN; never deleted (withdrawing is the way out); every change audited. "Mark lost" on a
+  copy out on loan closes the loan as LOST. No money, no fine. Refined: a copy on loan changes only
+  by its return or "lost" (409 `COPY_ON_LOAN`); withdrawing and bringing a withdrawn copy back are
+  OWNER/ADMIN's.
+- **P2-4.6 Members.** Default: every ACTIVE student with a current-year enrolment and every ACTIVE
+  staff member with a staff profile; no sign-up. A loan points at exactly one (composite keys and a
+  CHECK); staff are checked in the service for an ACTIVE membership. Found by name, student number
+  or class, section and roll (Bangla digits accepted). A member's page shows current loans and
+  history.
+- **P2-4.7 Settings.** Default: one row per institute, created with defaults on first write
+  (reads fall back to the defaults): loan days student 14, staff 30; most at once student 2, staff
+  5; renewals 2; prefix `L`. Over the limit is 409 `LOAN_LIMIT`; a member with an overdue book
+  cannot borrow (409 `MEMBER_OVERDUE`), unless OWNER/ADMIN override, audited. Refined: the override
+  covers the limit too, so a head can lend one more book for a project without changing everyone's
+  limit.
+- **P2-4.8 Issue, return, renew.** Default: issue an AVAILABLE copy (else 409
+  `COPY_NOT_AVAILABLE` with its state); one open loan per copy (the partial unique index and a row
+  lock on the copy). The issue date is today (`todayIn`) or up to 60 days earlier (a paper
+  register carried over), never later (422 `ISSUE_DATE`); due is the issue date plus the loan days,
+  or a later date (422 `DUE_DATE`). Return closes the loan with an optional note; "damaged" makes
+  the copy DAMAGED. Renew: due (or today, when an OWNER/ADMIN renews an overdue one) plus the loan
+  days, at most the renewals allowed (409 `RENEWAL_LIMIT`), not when overdue (409 `LOAN_OVERDUE`)
+  unless OWNER/ADMIN override. Row locks on the copy and the loan make stale or concurrent writes
+  safe (409 `LOAN_CLOSED`, `NOT_ON_LOAN`).
+- **P2-4.9 Overdue list.** Default: open loans past due (Dhaka date) with days overdue, the member
+  (class, section and roll, or staff role), the primary guardian's phone (tap to call), the book and
+  accession number; filters class, section, member kind; a CSV (BOM, formula-safe `toCsv`) and a
+  print view. No fines and no SMS (left: fines are money, Tier C later; SMS needs the owner).
+- **P2-4.10 Home and reports.** Default: counts (titles, copies by state, on loan, overdue, due
+  today), the recent issues and returns, and the most borrowed titles in a range (default 30
+  days, at most 366).
+- **P2-4.11 Bulk entry.** Default: a new title (or "add copies") takes N copies at once (at most
+  200), each auto-numbered. CSV catalogue import is left.
