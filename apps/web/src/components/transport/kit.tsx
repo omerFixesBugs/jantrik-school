@@ -74,6 +74,20 @@ export function useTransportError() {
     (e: unknown): string => {
       const code = transportErrorCode(e);
       const body = e instanceof ApiError ? (e.body as Record<string, unknown> | null) : null;
+      // Students whose earlier ride ends too late for the date (review round 1 S1).
+      if (code === 'START_DATE' && Array.isArray(body?.['studentIds'])) {
+        return t('START_DATE_STUDENTS', {
+          students: formatCount(body['studentIds'].length, locale),
+          earliest:
+            typeof body['earliest'] === 'string'
+              ? formatDate(body['earliest'] as IsoDate, locale, 'medium')
+              : '',
+          latest:
+            typeof body['latest'] === 'string'
+              ? formatDate(body['latest'] as IsoDate, locale, 'medium')
+              : '',
+        });
+      }
       if (code && t.has(code)) {
         const count = (key: string) =>
           typeof body?.[key] === 'number' ? formatCount(body[key], locale) : '';

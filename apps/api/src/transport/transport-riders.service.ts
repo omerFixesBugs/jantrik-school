@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { searchStudentIds, type Prisma } from '@jantrik/db';
 import {
   TRANSPORT_LIMITS,
+  addDays,
   changeDateProblem,
   dateFromDb,
   dateToDb,
@@ -36,6 +37,9 @@ import {
 } from './transport-fleet.service.js';
 
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/** The first day after `date` (a closed ride's last day): the earliest a new ride may start. */
+const dayAfter = (date: IsoDate): IsoDate => addDays(date, 1);
 
 /** An assignment as the student's page and the guardian's card show it. */
 const ASSIGNMENT_SELECT = {
@@ -236,7 +240,8 @@ export class TransportRidersService {
    * POST /transport/assignments (OWNER/ADMIN, P2-5.5, P2-5.6): students to one stop from a date.
    * Each must be enrolled this year (422 `NOT_ENROLLED` with the ids); one on another stop is
    * moved (the old assignment ends the day before; never before its own start, 422
-   * `START_DATE`); one already on this stop is left as is. A vehicle that would carry more than
+   * `START_DATE`); one already on this stop is left as is. A new ride never starts on or before
+   * the last day of one of the student's closed rides (422 `START_DATE` with the students). A vehicle that would carry more than
    * its seats is 409 `VEHICLE_FULL` unless confirmed, which the audit rows record.
    */
   async assign(input: AssignTransport): Promise<TransportAssignResult> {
@@ -280,17 +285,31 @@ export class TransportRidersService {
     });
     const unchanged = open.filter((o) => o.stopId === stop.id);
     const moving = open.filter((o) => o.stopId !== stop.id);
-    const early = moving.filter((o) => fromDate < dateFromDb(o.fromDate));
-    if (early.length > 0) {
-      const earliest = early.map((o) => dateFromDb(o.fromDate)).sort()[early.length - 1]!;
-      throw startDate(
-        earliest,
-        today,
-        early.map((o) => o.studentId),
-      );
-    }
     const staying = new Set(unchanged.map((o) => o.studentId));
     const coming = ids.filter((id) => !staying.has(id));
+
+    // A new ride starts on or after the open one's first day (it is moved) and after the last day
+    // of every closed one (rides never overlap, review round 1 S1). Read under the students' locks.
+    const firstFree = new Map<string, IsoDate>();
+    for (const o of moving) firstFree.set(o.studentId, dateFromDb(o.fromDate));
+    const closed = coming.length
+      ? await tx.transportAssignment.groupBy({
+          by: ['studentId'],
+          where: { studentId: { in: coming }, endedAt: { not: null } },
+          _max: { toDate: true },
+        })
+      : [];
+    for (const c of closed) {
+      if (!c._max.toDate) continue;
+      const after = dayAfter(dateFromDb(c._max.toDate));
+      const was = firstFree.get(c.studentId);
+      if (!was || after > was) firstFree.set(c.studentId, after);
+    }
+    const early = [...firstFree].filter(([, first]) => fromDate < first);
+    if (early.length > 0) {
+      const earliest = early.map(([, first]) => first).sort()[early.length - 1]!;
+      throw startDate(earliest, today, early.map(([studentId]) => studentId).sort());
+    }
 
     let over: { vehicleId: string; seats: number; riders: number; adding: number } | null = null;
     if (stop.vehicleId && coming.length > 0) {

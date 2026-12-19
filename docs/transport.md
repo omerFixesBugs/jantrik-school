@@ -44,7 +44,9 @@ route, driver contact. No fees link yet."
 ## The rules
 
 - **Dates (P2-5.5):** an assignment, a move or a removal takes effect today or up to 30 days back
-  (422 `START_DATE` with the window), never before the open assignment's first day.
+  (422 `START_DATE` with the window), never before the open assignment's first day, and a new
+  ride never before the day after the last day of the student's closed rides, so rides never
+  overlap (422 `START_DATE` with the students, alone or in a batch).
 - **Who rides (P2-5.5):** only students enrolled this year and still here (ACTIVE) are assigned
   (422 `NOT_ENROLLED` with their ids). At most 100 at once, all to one stop. A student already on
   that stop is left as is; one on another stop is moved.

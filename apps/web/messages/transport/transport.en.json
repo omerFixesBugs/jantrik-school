@@ -35,6 +35,7 @@
     "STOP_ORDER": "The stops changed meanwhile: reload the page and try again",
     "TOO_MANY_STOPS": "A route has at most {limit} stops",
     "START_DATE": "Choose a date from {earliest} to {latest}",
+    "START_DATE_STUDENTS": "{students} of these students have an earlier ride on those days: choose a date from {earliest} to {latest}",
     "NOT_ENROLLED": "Only students enrolled this year can ride ({students} are not)",
     "ASSIGNMENT_CLOSED": "This student was moved or removed already"
   },
