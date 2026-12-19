@@ -60,28 +60,48 @@ export async function snapshotTable(
 }
 
 /**
- * Writes a snapshot table's rows back, each under its own id with every column as it was but
- * `updated_at` (now), in one INSERT (P2-7a.3). Refused with nothing written: 409
- * RESTORE_SCHEMA_CHANGED when the table's columns are not those of the snapshot; a unique key now
- * taken, 409 RESTORE_TAKEN; a row it points at gone, 409 RESTORE_PARENT_GONE (the adapters check
- * their parents first and name them; these are the database's backstops). Returns the rows written.
+ * 409 RESTORE_SCHEMA_CHANGED unless the table's columns and their types are now those of the
+ * snapshot, and each row has exactly those columns. The service checks every table of an item
+ * before its kind's code reads a row (review round 1 of #168, S1: a column renamed or added since
+ * would otherwise reach that code as undefined). Returns the table's columns.
  */
-export async function restoreTable(tx: TenantTx, t: BinTable): Promise<number> {
+export async function assertShape(tx: TenantTx, t: BinTable): Promise<string[]> {
   const live = await tableShape(tx, t.table);
-  if (
-    live.columns.length !== t.columns.length ||
-    live.columns.some((c, i) => c !== t.columns[i] || live.types[i] !== t.types[i])
-  ) {
+  const same =
+    Array.isArray(t.columns) &&
+    Array.isArray(t.types) &&
+    Array.isArray(t.rows) &&
+    live.columns.length === t.columns.length &&
+    live.columns.every((c, i) => c === t.columns[i] && live.types[i] === t.types[i]) &&
+    t.rows.every(
+      (r) =>
+        Object.keys(r).length === live.columns.length &&
+        live.columns.every((c) => Object.hasOwn(r, c)),
+    );
+  if (!same) {
     throw apiError(409, 'RESTORE_SCHEMA_CHANGED', 'The table changed since the delete', {
       table: t.table,
     });
   }
+  return live.columns;
+}
+
+/**
+ * Writes a snapshot table's rows back, each under its own id with every column as it was but
+ * `updated_at` (now), in one INSERT (P2-7a.3). Refused with nothing written: 409
+ * RESTORE_SCHEMA_CHANGED when the table is not as the snapshot has it (`assertShape`, again); a
+ * unique key now taken, 409 RESTORE_TAKEN; a row it points at gone, 409 RESTORE_PARENT_GONE (the
+ * adapters check their parents first and name them; these are the database's backstops). Returns
+ * the rows written.
+ */
+export async function restoreTable(tx: TenantTx, t: BinTable): Promise<number> {
+  const liveColumns = await assertShape(tx, t);
   if (t.rows.length === 0) return 0;
-  if (live.columns.some((c) => !IDENT.test(c))) throw new Error(`Odd column in ${t.table}`);
+  if (liveColumns.some((c) => !IDENT.test(c))) throw new Error(`Odd column in ${t.table}`);
   const table = tableSql(t.table);
-  const columns = Prisma.raw(live.columns.map((c) => `"${c}"`).join(', '));
+  const columns = Prisma.raw(liveColumns.map((c) => `"${c}"`).join(', '));
   const values = Prisma.raw(
-    live.columns.map((c) => (c === 'updated_at' ? 'now()' : `r."${c}"`)).join(', '),
+    liveColumns.map((c) => (c === 'updated_at' ? 'now()' : `r."${c}"`)).join(', '),
   );
   try {
     return await tx.$executeRaw`

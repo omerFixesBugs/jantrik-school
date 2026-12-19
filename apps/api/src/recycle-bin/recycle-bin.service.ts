@@ -18,7 +18,7 @@ import { RequestContext } from '../common/request-context.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
-import type { BinSnapshot } from './bin-rows.js';
+import { assertShape, type BinSnapshot } from './bin-rows.js';
 import {
   RecycleBinRegistry,
   type BinItemDraft,
@@ -122,8 +122,9 @@ export class RecycleBinService {
 
   /**
    * POST /recycle-bin/:id/restore (P2-7a.3): under the item's row lock (a second restore, or the
-   * purge, waits and then finds it restored or gone), with the kind's module on; its adapter
-   * writes the rows back or refuses with nothing changed. Audited: the item's UPDATE here, the
+   * purge, waits and then finds it restored or gone), with the kind's module on and its tables as
+   * the snapshot has them (409 RESTORE_SCHEMA_CHANGED); its adapter writes the rows back or
+   * refuses with nothing changed. Audited: the item's UPDATE here, the
    * entity's CREATE with `restoredFrom` by the adapter.
    */
   async restore(id: string): Promise<RecycleBinItemView> {
@@ -148,6 +149,8 @@ export class RecycleBinService {
     if (tables.length !== expected.length || tables.some((t, i) => t !== expected[i])) {
       throw apiError(409, 'RESTORE_SCHEMA_CHANGED', 'The bin keeps this kind differently now');
     }
+    // Every table as the snapshot has it before the kind's code reads a row (S1).
+    for (const table of item.snapshot.tables) await assertShape(tx, table);
     await this.registry.get(item.kind).restore(item);
     // The database's time: never before the delete's (CHECK recycle_bin_items_restored).
     await tx.$executeRaw`
