@@ -105,16 +105,21 @@ function Issue({ manage }: { manage: boolean }) {
       client.api<LibraryCopyLookup>(
         `/library/copies/lookup?accessionNo=${encodeURIComponent(accessionNo)}`,
       ),
-    onSuccess: (c) => {
-      setCopy(c);
-      setBlocked(null);
-      setOverride(false);
-    },
-    onError: (e) => {
-      setCopy(null);
-      toast.error(describe(e));
-    },
   });
+  // A scan while the one before is still being looked up: the latest wins (a mutate call's own
+  // callbacks run for the last call only), so an earlier, slower answer never replaces it.
+  const find = (accessionNo: string) =>
+    lookup.mutate(accessionNo, {
+      onSuccess: (c) => {
+        setCopy(c);
+        setBlocked(null);
+        setOverride(false);
+      },
+      onError: (e) => {
+        setCopy(null);
+        toast.error(describe(e));
+      },
+    });
 
   const issue = useMutation({
     mutationFn: () =>
@@ -165,7 +170,7 @@ function Issue({ manage }: { manage: boolean }) {
           id="issue-accession"
           label={t('accession')}
           submitLabel={t('find')}
-          onNumber={(n) => lookup.mutate(n)}
+          onNumber={find}
           pending={lookup.isPending}
         />
         {copy && (

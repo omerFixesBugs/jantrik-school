@@ -165,6 +165,8 @@ export function CallButton({ phone, name }: { phone: string; name: string }) {
 /**
  * The accession number box (P2-4.4): a scanner types the label and presses Enter, which submits;
  * Bangla digits and lower case are read as the number. `onNumber` gets the normalised number.
+ * The box is emptied and focused again at once, and stays submittable while an earlier number is
+ * on its way (`pending` only shows it): a fast second scan is neither lost nor glued to the first.
  */
 export function AccessionForm({
   id,
@@ -199,6 +201,7 @@ export function AccessionForm({
         }
         setError(null);
         setValue('');
+        document.getElementById(id)?.focus();
         onNumber(n);
       }}
     >
@@ -217,7 +220,7 @@ export function AccessionForm({
           enterKeyHint="go"
           className="min-w-56 flex-1 font-mono"
         />
-        <Button type="submit" disabled={pending} data-testid={`${id}-go`}>
+        <Button type="submit" aria-busy={pending || undefined} data-testid={`${id}-go`}>
           <ScanBarcodeIcon aria-hidden />
           {submitLabel}
         </Button>

@@ -25,7 +25,9 @@ import { useAuth } from '@/lib/auth/auth-provider';
 
 /**
  * Return (P2-4.8): scan or type the copy's number, Enter takes it back at once (its open loan
- * closed). "Damaged" keeps the copy off the shelf with the note. Late returns say how late.
+ * closed). "Damaged" keeps the copy off the shelf with the note. Late returns say how late. Each
+ * scan goes with the damaged switch and note as they were when it was scanned; the next scan need
+ * not wait for the one before.
  */
 export default function ReturnPage() {
   return (
@@ -55,20 +57,28 @@ function Return() {
   const [done, setDone] = useState<LibraryLoanResult[]>([]);
 
   const back = useMutation({
-    mutationFn: (accessionNo: string) =>
-      client.api<LibraryLoanResult>('/library/loans/return', {
-        method: 'POST',
-        json: { accessionNo, damaged, note: note.trim() || null },
-      }),
+    mutationFn: (v: { accessionNo: string; damaged: boolean; note: string | null }) =>
+      client.api<LibraryLoanResult>('/library/loans/return', { method: 'POST', json: v }),
     onSuccess: (r) => {
       refresh();
       setDone((old) => [r, ...old]);
-      setDamaged(false);
-      setNote('');
       toast.success(t('returned', { title: r.loan.title.title }));
     },
-    onError: (e) => toast.error(describe(e)),
+    onError: (e, v) => {
+      // Not taken back: its damaged switch and note come back, unless the next scan has its own.
+      if (v.damaged) {
+        setDamaged(true);
+        setNote((now) => now || (v.note ?? ''));
+      }
+      toast.error(describe(e));
+    },
   });
+
+  function takeBack(accessionNo: string) {
+    back.mutate({ accessionNo, damaged, note: damaged ? note.trim() || null : null });
+    setDamaged(false);
+    setNote('');
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -78,7 +88,7 @@ function Return() {
           id="return-accession"
           label={t('accession')}
           submitLabel={t('takeBackNow')}
-          onNumber={(n) => back.mutate(n)}
+          onNumber={takeBack}
           pending={back.isPending}
         >
           <ToggleField
