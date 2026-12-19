@@ -46,6 +46,11 @@
     "syncRetrying": "Not sent; trying again in {seconds} s",
     "syncRetryingSoon": "Not sent; trying again now",
     "retryNow": "Send now",
+    "onDemand": {
+      "loading": "Loading…",
+      "failed": "Couldn't load. Check the connection and try again.",
+      "retry": "Try again"
+    },
     "import": {
       "open": "Marks from Excel",
       "hint": "1) Download this section's blank sheet, 2) type the marks in Excel (a for absent), 3) choose the filled file. Nothing changes before you press Fill; then the marks become a draft like typing, to check and submit.",

@@ -1092,6 +1092,76 @@
   .library-print-overdue tr {
     break-inside: avoid;
   }
+  /* The asset register's prints (app/(app)/assets, phase 2 item 6): QR label sheets on A4
+     portrait with no margin (3 × 8 labels of 70 × 37 mm, as the library's), and a room's list on
+     A4 portrait in the flow; both with the receipt's isolation. */
+  @page assets-labels {
+    size: A4 portrait;
+    margin: 0;
+  }
+  @page assets-a4 {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body:has(.assets-print.print-area)
+    :not(:has(.assets-print)):not(.assets-print):not(.assets-print *) {
+    display: none !important;
+  }
+  body:has(.assets-print.print-area) :has(.assets-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.assets-print.print-area) .assets-print.print-area {
+    position: static;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .assets-print-labels .assets-sheet {
+    page: assets-labels;
+    display: grid !important;
+    grid-template-columns: repeat(3, 70mm);
+    grid-auto-rows: 37.125mm;
+    width: 210mm;
+    height: 297mm;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    break-after: page;
+    break-inside: avoid;
+  }
+  .assets-print-labels .assets-label {
+    border: 0 !important;
+    padding: 3mm 3mm 3mm 4mm !important;
+    overflow: hidden;
+  }
+  .assets-print-labels .assets-qr {
+    width: 27mm !important;
+    height: 27mm !important;
+  }
+  .assets-print-room {
+    page: assets-a4;
+    font-size: 9.5pt;
+  }
+  .assets-print-room th,
+  .assets-print-room td {
+    border-color: #777 !important;
+  }
+  .assets-print-room thead {
+    display: table-header-group;
+  }
+  .assets-print-room tr {
+    break-inside: avoid;
+  }
   /* Fee receipts (components/fees/receipt.tsx) print on their own page size: named pages leave
      the A4 landscape register above as it is. Thermal printers may ignore the height; the
      receipt fits 80 mm by width alone. */

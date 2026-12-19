@@ -17,7 +17,7 @@ import { SelectField, TextField } from '@/components/form-kit';
 import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { useExamMutation, useExamQuery } from '@/lib/exams/api';
+import { sheetViewPath, useExamMutation, useExamQuery } from '@/lib/exams/api';
 import { ExamDialog, useName } from './kit';
 
 type Dialog = 'return' | 'lock' | 'unlock' | 'correct' | 'history' | null;
@@ -34,9 +34,7 @@ export function SheetAdminActions({
 }) {
   const t = useTranslations('exams.sheetAdmin');
   const { client } = useAuth();
-  const { data } = useExamQuery<MarkSheetView>(
-    `/exams/sheets?examSubjectId=${examSubjectId}&sectionId=${sectionId}`,
-  );
+  const { data } = useExamQuery<MarkSheetView>(sheetViewPath(examSubjectId, sectionId));
   const [open, setOpen] = useState<Dialog>(null);
   const [text, setText] = useState('');
   const sheet = data?.sheet;

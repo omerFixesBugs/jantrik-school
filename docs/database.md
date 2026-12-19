@@ -2452,6 +2452,45 @@ closed_at IS NULL` (the overdue list). Grants `SELECT, INSERT` and UPDATE of `du
   `library-rls.test.ts` (isolation, composite keys, grants, the open-loan index, every CHECK);
   `schema-safety.test.ts` lists the six tables.
 
+### The asset register (phase 2 item 6, docs/assets.md)
+
+One migration, `20261219063617_assets`: the enums `asset_condition` (GOOD, FAIR, POOR, BROKEN),
+`asset_status` (IN_USE, IN_STORE, IN_REPAIR, LOST, DISPOSED) and `asset_log_kind` (NOTE, PROBLEM,
+INSPECTION, SERVICE, REPAIR, CHANGE, RESOLVED) and five tenant tables. No policy, grant, column or
+function of an existing table changes. Forced RLS with the wrapped `tenant_isolation` policy and
+`UNIQUE (tenant_id, id)` on all five; every key `ON DELETE RESTRICT ON UPDATE RESTRICT`; no DELETE
+grant anywhere (nothing in the register is deleted).
+
+- **`asset_settings`**: one row per institute (`UNIQUE (tenant_id)`): `tag_prefix`
+  (`^[A-Z0-9]{0,8}$`), `last_tag_no` (≥ 0; the counter), `updated_by_id`. Grants `SELECT, INSERT`
+  and UPDATE of those columns and `updated_at`.
+- **`asset_categories`**, **`asset_locations`**: `name_bn`, `name_en` (1–60, plain),
+  `sort_order` (≥ 0), `is_active`; `UNIQUE (tenant_id, name_bn)`. Grants `SELECT, INSERT` and
+  UPDATE (names, order, on, `updated_at`).
+- **`assets`**: `tag_code` (`^[A-Z0-9][A-Z0-9.-]{0,17}$`: no `/`, it sits in the QR's path;
+  `UNIQUE (tenant_id, tag_code)`), `name` (1–120, plain), `(tenant_id, category_id)` →
+  `asset_categories`, `(tenant_id, location_id)` → `asset_locations`, `brand_model` (≤ 120),
+  `serial_no` (printable ASCII, ≤ 60, no space at either end), `acquired_on` (≥ 1900-01-01),
+  `(tenant_id, custodian_user_id)` → `staff_profiles (tenant_id, user_id)`, `note` (≤ 1000, line
+  breaks allowed), `condition`, `status`, `next_service_on` (2000–2100), `created_by_id`. Indexes
+  on the tenant with the name, category, location, custodian, status and next service. Grants
+  `SELECT, INSERT` and UPDATE of the editable columns: never `tag_code` or `created_by_id`.
+- **`asset_log_entries`**: `(tenant_id, asset_id)` → `assets`, `kind`, `happened_on`,
+  `by_user_id`, `note` (≤ 1000; required but for CHANGE), `changes` (a JSON object exactly for
+  CHANGE), `problem_id` (exactly for RESOLVED, not itself; `(tenant_id, asset_id, problem_id)` →
+  `asset_log_entries (tenant_id, asset_id, id)`, so the problem is the same asset's), `closed_at`
+  and `closed_by_id` (both or neither, PROBLEM only). Partial unique index
+  `asset_log_entries_one_resolution (tenant_id, problem_id) WHERE problem_id IS NOT NULL` (a
+  problem is closed once) and `asset_log_entries_open_problems_idx (tenant_id, created_at) WHERE
+kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INSERT` and
+  `UPDATE (closed_at, closed_by_id, updated_at)` only: the log is history.
+- Stale writes: assets, categories and locations compare `updated_at` under the row or list lock
+  (409 `STALE`). The counter is the settings row's lock (`SELECT … FOR UPDATE`).
+- Exit: INSTITUTE (`src/exit/tables.ts`). Audit entities `asset`, `asset_log_entry`,
+  `asset_settings`, `asset_category`, `asset_location`, NOT_YET_LISTED in the retention list.
+  Tests: `assets-rls.test.ts` (isolation, composite keys, grants, the one-resolution index, every
+  CHECK); `schema-safety.test.ts` lists the five tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

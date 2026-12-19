@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl';
 import { PageGate } from '@/components/page-gate';
-import { BackLink } from '@/components/documents/leaving-forms';
+import { BackLink } from '@/components/documents/back-link';
 import { RequestFeesCard } from '@/components/documents/request-fees';
 import { OfficeDocumentRequests } from '@/components/documents/requests';
 

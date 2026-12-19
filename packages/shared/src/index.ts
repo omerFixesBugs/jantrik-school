@@ -118,6 +118,9 @@ export * from './demo.js';
 export * from './payroll.js';
 export * from './payroll-api.js';
 export * from './board-registration.js';
+// Phase 2 item 6: the asset register.
+export * from './assets.js';
+export * from './assets-schema.js';
 export * from './board-registration-schema.js';
 export * from './routine.js';
 export * from './routine-schema.js';

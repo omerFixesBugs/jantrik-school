@@ -447,3 +447,91 @@ closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewal
   days, at most 366).
 - **P2-4.11 Bulk entry.** Default: a new title (or "add copies") takes N copies at once (at most
   200), each auto-numbered. CSV catalogue import is left.
+
+## Item 6. Asset register: QR labels, location, condition, maintenance notes
+
+**Tier B, size M.** The institute's furniture, equipment and other things it owns: each asset with
+a tag code printed as a QR label, where it is, its condition and status, who looks after it, and
+a log of notes, problems and service. Module CORE; no money (no price, no costs, no depreciation),
+no SMS, no queue; no table, policy, grant or function of an existing table changes.
+
+**Screens** (v3 kit, bn and en; one sidebar item "সম্পদ" / "Assets", module CORE, every staff role):
+`/assets` (the register: filters by category, location, condition, status and custodian, search
+by tag, name or serial with Bangla digits, CSV, select for labels); `/assets/new` (OWNER/ADMIN: one
+asset or N alike); `/assets/[id]` (details, the log, add a note or problem, edit, close a
+problem); `/assets/tag/[code]` (what a scanned QR opens: the asset, or "not in this institute");
+`/assets/labels?ids=` (A4 sheets of QR labels); `/assets/summary` (counts, with links to
+`/assets/service` and `/assets/problems`); `/assets/locations/[id]` (a room's inventory and its
+print); `/assets/settings` (OWNER/ADMIN: the tag prefix, categories, locations).
+
+**API** (all `@RequireModule('CORE')`, every staff role; the service narrows): every staff role:
+`GET /assets/access`, `GET /assets` (filters, at most 500 rows with `truncated`), `GET
+/assets/:id`, `GET /assets/tag/:code`, `GET /assets/summary`, `GET /assets/service-due`, `GET
+/assets/problems`, `GET /assets/categories`, `GET /assets/locations`, `GET /assets/custodians`,
+`POST /assets/:id/log` (NOTE or PROBLEM; OWNER/ADMIN also INSPECTION, SERVICE, REPAIR).
+OWNER/ADMIN: `POST /assets` (with `count` or a typed `tagCode`), `PATCH /assets/:id`, `GET
+/assets/export.csv`, `POST /assets/problems/:entryId/close`, `GET|PUT /assets/settings`,
+`POST|PATCH /assets/categories[/:id]`, `PUT …/categories/order`, the same for `locations`.
+
+**Tables** (one migration; enums `asset_condition`, `asset_status`, `asset_log_kind`). Each:
+`tenant_id` NOT NULL, RLS enabled and forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id,
+id)`, indexes leading with `tenant_id`, composite keys, no DELETE grant (nothing is deleted), exit
+class `INSTITUTE`, isolation test `packages/db/test/assets-rls.test.ts`, listed in
+`schema-safety.test.ts`:
+
+- `asset_settings`: one row per institute: `tag_prefix` and the counter `last_tag_no`. Grants
+  `SELECT, INSERT`, UPDATE of those, `updated_by_id`, `updated_at`.
+- `asset_categories`, `asset_locations`: names (bn, en), order, on or off; `UNIQUE (tenant_id,
+name_bn)`. Grants `SELECT, INSERT`, UPDATE (names, order, on, `updated_at`).
+- `assets`: `tag_code` (unique per institute, ASCII CHECK), name, category and location
+  (composite), brand or model, serial (ASCII), acquired on, custodian (composite to
+  `staff_profiles (tenant_id, user_id)`), note, condition, status, next service date, creator.
+  Grants `SELECT, INSERT`, UPDATE of the editable columns (never the tag or the creator).
+- `asset_log_entries`: the asset (composite), kind, the day, who, note, `changes` (CHANGE only),
+  the problem it closes (RESOLVED only; composite with the asset), and a problem's `closed_at`,
+  `closed_by_id`. Grants `SELECT, INSERT`, `UPDATE (closed_at, closed_by_id, updated_at)` only.
+- Audit entities `asset`, `asset_log_entry`, `asset_settings`, `asset_category`,
+  `asset_location` (NOT_YET_LISTED).
+
+**Decisions** (pre-approved defaults; refinements say why):
+
+- **P2-6.1 Module.** Default: CORE. An ASSETS module key would be a `module_key` value and the
+  platform's switch: Tier C, so moving the register to its own module later is the owner's.
+- **P2-6.2 Who.** Default: OWNER/ADMIN manage everything. Every other staff role finds and views
+  assets (search, the list, the summary, a location's page, the asset page a scanned QR opens)
+  and adds a NOTE or a PROBLEM to an asset's log (a teacher scanning a broken projector); not
+  INSPECTION, SERVICE or REPAIR, edits, labels or the CSV (403 `ASSETS_ADMIN_ONLY`). Guardians and
+  students see nothing (the routes' roles refuse them).
+- **P2-6.3 An asset.** Default: a tag code (the label), name, category (a per-institute list like
+  the library's: add, rename, reorder, turn off, never delete; seeded on OWNER/ADMIN's first read
+  or change with furniture, electronics, lab equipment, sports, other), location (a per-institute
+  list of rooms and places, managed the same way, not seeded), brand or model, serial number
+  (ASCII), acquired on (optional, no price), a custodian (optional; an ACTIVE staff member with a
+  staff profile, 422 `CUSTODIAN_NOT_STAFF`, as the library's keepers), a note. Condition GOOD,
+  FAIR, POOR or BROKEN; status IN_USE, IN_STORE, IN_REPAIR, LOST or DISPOSED. Nothing is deleted
+  (deleting data is Tier C); every change is audited. Every edit sends only the fields changed and
+  the `updatedAt` it opened on (409 `STALE`).
+- **P2-6.4 Tags and QR labels.** Default: ASCII, unique per institute, auto-numbered
+  `<prefix>-<6 digits>` (prefix `A`, `A-000123`) from the settings' counter under its row lock,
+  skipping codes already typed in; or an existing code typed in, at most 18 characters, unique
+  (409 `TAG_TAKEN`). The QR holds the app's own address `/assets/tag/<code>`, no tenant id and no
+  secret; the page resolves it in the signed-in institute. Labels: the QR, the code in text, the
+  name shortened and the institute's short name, on A4 sheets (the library's print CSS). Refined:
+  a tag has no `/` (it sits in the QR's path; upper-case letters, digits, `-` and `.`), and it
+  never changes once printed (as a library copy's number).
+- **P2-6.5 Bulk add.** Default: a new asset may be N alike at once (1–200), each with its own auto
+  tag (40 chairs); a typed tag is for one. CSV import is left.
+- **P2-6.6 Maintenance log.** Default: append-only. An entry has a day (today by default, up to 60
+  days back, the institute's calendar), a kind (NOTE, PROBLEM, INSPECTION, SERVICE, REPAIR), the
+  person and a note. A change of location, condition, status or custodian writes a CHANGE entry
+  (from → to). The optional next service date feeds "service due" (within 7 days or overdue, not
+  for LOST or DISPOSED); "problems" lists open PROBLEM entries. OWNER/ADMIN close a problem with a
+  note: a RESOLVED entry pointing at it, and the problem's own `closed_at`, `closed_by_id` (the only
+  UPDATE grant; 409 `PROBLEM_CLOSED` when already closed, under the row lock). No costs.
+- **P2-6.7 Lists and reports.** Default: the list's filters and search (Bangla digits), at most
+  500 rows on screen and 5000 in the CSV (BOM, formula-safe `toCsv`), each saying when it was
+  cut. The summary counts assets on hand (not LOST or DISPOSED) by category, location and
+  condition, every asset by status, plus service due and open problems. Each location's page is
+  its room inventory, with a print view.
+- **P2-6.8 Left.** Default: purchase price and depreciation (money, Tier C), CSV import,
+  check-out or lending of assets, photos of assets, stock of consumables.
