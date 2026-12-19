@@ -33,6 +33,11 @@ const ChildDiaryLine = dynamic(
   () => import('@/components/diary/child-line').then((m) => m.ChildDiaryLine),
   { loading: () => null },
 );
+// The child's bus or van (phase 2 item 5): likewise, nothing for a child who does not ride.
+const ChildTransportLine = dynamic(
+  () => import('@/components/transport/child-line').then((m) => m.ChildTransportLine),
+  { loading: () => null },
+);
 
 export function ChildCards({
   items,
@@ -142,6 +147,7 @@ function ChildCard({
       {showFees && <ChildFeesSummary childId={child.id} />}
       {showExams && <ChildResultsSummary childId={child.id} />}
       <ChildRoutineLine childId={child.id} />
+      <ChildTransportLine childId={child.id} />
       {showHifz && <ChildHifzLine childId={child.id} />}
       {showLessonEval && <ChildLessonEvalLine childId={child.id} />}
       {showDiary && <ChildDiaryLine childId={child.id} />}

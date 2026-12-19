@@ -1092,6 +1092,46 @@
   .library-print-overdue tr {
     break-inside: avoid;
   }
+  /* The transport driver's list (app/(app)/transport/routes/[id]/print, phase 2 item 5): A4
+     portrait in the flow, with the receipt's isolation. */
+  @page transport-a4 {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body:has(.transport-print.print-area)
+    :not(:has(.transport-print)):not(.transport-print):not(.transport-print *) {
+    display: none !important;
+  }
+  body:has(.transport-print.print-area) :has(.transport-print) {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+  body:has(.transport-print.print-area) .transport-print.print-area {
+    page: transport-a4;
+    position: static;
+    display: flex;
+    flex-direction: column;
+    font-size: 9.5pt;
+  }
+  .transport-print th,
+  .transport-print td {
+    border-color: #777 !important;
+  }
+  .transport-print thead {
+    display: table-header-group;
+  }
+  .transport-print tr {
+    break-inside: avoid;
+  }
   /* Fee receipts (components/fees/receipt.tsx) print on their own page size: named pages leave
      the A4 landscape register above as it is. Thermal printers may ignore the height; the
      receipt fits 80 mm by width alone. */
