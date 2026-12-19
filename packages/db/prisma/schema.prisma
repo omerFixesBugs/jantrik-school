@@ -825,6 +825,10 @@ model User {
   assetProblemsClosed AssetLogEntry[] @relation("AssetProblemClosedBy")
   assetSettingsSaved  AssetSettings[] @relation("AssetSettingsUpdatedBy")
 
+  // The recycle bin (phase 2 item 7a).
+  recycleBinDeleted  RecycleBinItem[] @relation("RecycleBinItemDeletedBy")
+  recycleBinRestored RecycleBinItem[] @relation("RecycleBinItemRestoredBy")
+
   @@map("users")
 }
 
@@ -1090,6 +1094,9 @@ model Tenant {
   assetLocations  AssetLocation[]
   assets          Asset[]
   assetLogEntries AssetLogEntry[]
+
+  // The recycle bin (phase 2 item 7a).
+  recycleBinItems RecycleBinItem[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -8931,4 +8938,62 @@ model DiaryRead {
   @@unique([tenantId, entryId, userId])
   @@index([tenantId, userId])
   @@map("diary_reads")
+}
+
+// ───────────────────────────── The recycle bin (phase 2 item 7a) ─────────────────────────────
+
+/// What the recycle bin holds (phase 2 item 7a, docs/recycle-bin.md): deletes that lose more than
+/// a minute of typing and come back cleanly.
+enum RecycleBinKind {
+  QUESTION
+  QUESTION_PAPER
+  ROUTINE_VERSION
+
+  @@map("recycle_bin_kind")
+}
+
+/// A deleted piece of work, kept 30 days (phase 2 item 7a, P2-7a.1): its rows as they were
+/// (`snapshot`), so OWNER/ADMIN can restore it; then purged by the daily log retention job
+/// (P2-7a.5). The restrictive policy `recycle_bin_purge_only` lets no row go before
+/// `purge_after`, unless the institute is DELETED (the exit's purge, X2b).
+model RecycleBinItem {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  tenantId     String         @map("tenant_id") @db.Uuid
+  kind         RecycleBinKind
+  /// The deleted root row's id (a question, a paper, a routine version).
+  entityId     String         @map("entity_id") @db.Uuid
+  /// What the list shows: a question's first line, a paper's title, a routine's start date.
+  label        String
+  /// The list's counts and names, by kind (a JSON object).
+  summary      Json
+  /// Each table's rows as `to_jsonb`, parents first, with each table's column list.
+  snapshot     Json
+  /// Stored files the item keeps (a question's picture): deleted at the purge unless restored.
+  heldFileIds  String[]       @default([]) @map("held_file_ids") @db.Uuid
+  deletedById  String         @map("deleted_by_id") @db.Uuid
+  /// The database's time of the delete; the app cannot write it (no INSERT grant). A database
+  /// default (`transaction_timestamp()`, which is `now()`; Prisma fills `@default(now())` in
+  /// itself), so a create never sends it.
+  deletedAt    DateTime       @default(dbgenerated("transaction_timestamp()")) @map("deleted_at") @db.Timestamptz(3)
+  /// Always `deleted_at` + 30 days (CHECK); the app cannot write it.
+  purgeAfter   DateTime       @default(dbgenerated("(now() + '30 days'::interval)")) @map("purge_after") @db.Timestamptz(3)
+  restoredAt   DateTime?      @map("restored_at") @db.Timestamptz(3)
+  restoredById String?        @map("restored_by_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deletedBy  User   @relation("RecycleBinItemDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  restoredBy User?  @relation("RecycleBinItemRestoredBy", fields: [restoredById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  /// One item not restored per deleted row.
+  @@unique([tenantId, kind, entityId], map: "recycle_bin_items_one_live", where: raw("restored_at IS NULL"))
+  /// The list, newest first (keyset on the time and id).
+  @@index([tenantId, deletedAt, id])
+  /// The purge (P2-7a.5).
+  @@index([tenantId, purgeAfter])
+  @@index([deletedById])
+  @@index([restoredById])
+  @@map("recycle_bin_items")
 }

@@ -352,6 +352,9 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   asset_locations: institute,
   assets: institute,
   asset_log_entries: institute,
+  // Phase 2 item 7a: the recycle bin. A deleted question, draft paper or routine version is still
+  // the institute's work for its 30 days (P2-7a.1): the snapshot is exported with the item.
+  recycle_bin_items: institute,
 
   // ── Promotion (P5) ──
   promotion_runs: institute,

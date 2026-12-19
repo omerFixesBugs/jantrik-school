@@ -229,6 +229,9 @@ export const AUDIT_ENTITIES = {
   asset_settings: 'NOT_YET_LISTED',
   asset_category: 'NOT_YET_LISTED',
   asset_location: 'NOT_YET_LISTED',
+  // Phase 2 item 7a: the recycle bin's items (restored, or purged after their 30 days; the
+  // deletes themselves are their modules' entries). No money and no marks: 2 years once listed.
+  recycle_bin_item: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**
