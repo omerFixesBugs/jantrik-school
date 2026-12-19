@@ -1,0 +1,721 @@
+import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
+import { withTenant } from '@jantrik/db';
+import {
+  recycleBinLabel,
+  type ExamDetail,
+  type QuestionChapters,
+  type QuestionPaperView,
+  type QuestionView,
+  type RecycleBinItemView,
+  type RecycleBinList,
+  type RecycleBinPreview,
+  type RoutineBellResponse,
+  type RoutineEditor,
+  type RoutineVersionView,
+} from '@jantrik/shared';
+import sharp from 'sharp';
+import { LogRetentionService } from '../src/retention/log-retention.service.js';
+import { FakeClock } from './support/clock.js';
+import { examsSchool, type ExamsSchool } from './support/exams.js';
+import {
+  addMember,
+  bearer,
+  createHarness,
+  createTenant,
+  http,
+  otpLogin,
+  type Harness,
+} from './support/harness.js';
+import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
+
+// Phase 2 item 7a (docs/plans/phase2.md → Item 7a; docs/recycle-bin.md): a deleted question, draft
+// paper or upcoming routine version is kept 30 days. OWNER/ADMIN list, preview and restore it
+// (P2-7a.2–P2-7a.4): the rows come back as they were (but `updated_at`), or a 409 says why not
+// (restored already, its place taken, what it belonged to gone, too late, the table changed),
+// with nothing written. Its module off: 403 MODULE_OFF; read-only: 403. The nightly purge
+// (P2-7a.5) removes items past their 30 days with their held files (P2-7a.6), never a restored
+// item's file, and skips a read-only institute. Two restores at once: one wins (the row lock).
+
+// Wednesday 17 June 2026, 10:00 in Dhaka: the annual exam and the routine version are ahead.
+const T0 = '2026-06-17T04:00:00.000Z';
+
+describe('the recycle bin (phase 2 item 7a)', () => {
+  const clock = new FakeClock(T0);
+  let h: Harness;
+  let s: ExamsSchool;
+  let math: string;
+  let exam: ExamDetail;
+  /** The bank's chapter of the questions here. */
+  let chapter: string;
+
+  const code = async (res: Promise<{ body: unknown }>, expected: string) =>
+    expect(((await res).body as { code?: string }).code).toBe(expected);
+  const list = async (query = '', token = s.tokens.admin) =>
+    (await http(h).get(`/recycle-bin${query}`).set(bearer(token)).expect(200))
+      .body as RecycleBinList;
+  const preview = async (id: string, token = s.tokens.admin) =>
+    (await http(h).get(`/recycle-bin/${id}`).set(bearer(token)).expect(200))
+      .body as RecycleBinPreview;
+  const restore = (id: string, token = s.tokens.admin) =>
+    http(h).post(`/recycle-bin/${id}/restore`).set(bearer(token));
+  /** The live item of one deleted row (its newest). */
+  const itemOf = async (entityId: string) =>
+    (await list()).items.find((i) => i.entityId === entityId && i.restoredAt === null)!;
+  const audits = (entity: string, entityId: string) =>
+    withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.auditLog.findMany({ where: { entity, entityId }, orderBy: { createdAt: 'asc' } }),
+    );
+  /** A table's rows as the database has them, every column but `updated_at`, in id order. */
+  const rows = (table: string, column: string, id: string) =>
+    withTenant(h.prisma, s.tenantId, async (tx) =>
+      (
+        await tx.$queryRawUnsafe<{ row: Record<string, unknown> }[]>(
+          `SELECT to_jsonb(t) - 'updated_at' AS row FROM ${table} t WHERE ${column} = $1::uuid ORDER BY id`,
+          id,
+        )
+      ).map((r) => r.row),
+    );
+  /** As the owner role: the bin's times moved back by `days` (the CHECKs kept). */
+  const age = async (itemId: string, days: number) => {
+    const owner = ownerClient();
+    try {
+      await withTenant(owner, s.tenantId, (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE recycle_bin_items
+           SET deleted_at = deleted_at - make_interval(days => $2),
+               purge_after = (deleted_at - make_interval(days => $2)) + interval '30 days'
+           WHERE id = $1::uuid`,
+          itemId,
+          days,
+        ),
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+  };
+  const pictureFiles = () =>
+    withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.storedFile.count({ where: { kind: 'QUESTION_IMAGE' } }),
+    );
+
+  const question = async (stem: string, kind: 'MCQ' | 'CQ' = 'MCQ') =>
+    (
+      await http(h)
+        .post('/question-bank/questions')
+        .set(bearer(s.tokens.teacher))
+        .send(
+          kind === 'MCQ'
+            ? {
+                subjectId: math,
+                chapterId: chapter,
+                kind,
+                language: 'bn',
+                stem,
+                options: ['এক', 'দুই', 'তিন', 'চার'],
+                answer: 2,
+              }
+            : {
+                subjectId: math,
+                chapterId: chapter,
+                kind,
+                language: 'bn',
+                stem,
+                cqTemplate: 'FOUR_LEVELS',
+                parts: [1, 2, 3, 4].map((marks) => ({ text: `অংশ ${marks}`, marks })),
+              },
+        )
+        .expect(201)
+    ).body as QuestionView;
+  const deleteQuestion = (id: string, token = s.tokens.teacher) =>
+    http(h).delete(`/question-bank/questions/${id}`).set(bearer(token));
+  const withPicture = async (id: string) => {
+    const png = await sharp({
+      create: { width: 300, height: 200, channels: 3, background: { r: 255, g: 255, b: 255 } },
+    })
+      .png()
+      .toBuffer();
+    await http(h)
+      .put(`/question-bank/questions/${id}/picture`)
+      .set(bearer(s.tokens.teacher))
+      .attach('file', png, { filename: 'figure.png', contentType: 'image/png' })
+      .expect(200);
+  };
+  const paperUrl = (p: { examId: string; examSubjectId: string; id: string }) =>
+    `/exams/${p.examId}/subjects/${p.examSubjectId}/papers/${p.id}`;
+
+  beforeAll(async () => {
+    h = await createHarness({ clock });
+    s = await examsSchool(h);
+    math = s.subjects.six['MATH']!;
+    await http(h)
+      .put(`/exams/setup/sections/${s.sections.six}/subject-teachers`)
+      .set(bearer(s.tokens.admin))
+      .send({ assignments: [{ subjectId: math, userIds: [s.userIds.teacher] }] })
+      .expect(200);
+    const chapters = (
+      await http(h)
+        .get(`/question-bank/chapters?subjectId=${math}`)
+        .set(bearer(s.tokens.teacher))
+        .expect(200)
+    ).body as QuestionChapters;
+    chapter = (
+      (
+        await http(h)
+          .put('/question-bank/chapters')
+          .set(bearer(s.tokens.teacher))
+          .send({ subjectId: math, version: chapters.version, chapters: [{ name: 'সেট' }] })
+          .expect(200)
+      ).body as QuestionChapters
+    ).chapters[0]!.id;
+    const created = (
+      await http(h)
+        .post('/exams')
+        .set(bearer(s.tokens.admin))
+        .send({
+          academicYearId: s.yearId,
+          kind: 'ANNUAL',
+          nameBn: 'বার্ষিক পরীক্ষা',
+          nameEn: 'Annual exam',
+          startsOn: '2026-11-01',
+          endsOn: '2026-11-20',
+          resultMode: 'GPA',
+        })
+        .expect(201)
+    ).body as ExamDetail;
+    exam = (
+      await http(h)
+        .put(`/exams/${created.id}/classes`)
+        .set(bearer(s.tokens.admin))
+        .send({ classLevelIds: [s.class6] })
+        .expect(200)
+    ).body as ExamDetail;
+  });
+  afterAll(() => h.close());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clock.set(T0);
+  });
+
+  it('a question: kept with its picture, listed and previewed by OWNER/ADMIN only, restored as it was', async () => {
+    const q = await question('একটি ত্রিভুজের\nতিন কোণের সমষ্টি কত?');
+    await withPicture(q.id);
+    const before = await rows('questions', 'id', q.id);
+    expect(before).toHaveLength(1);
+    await deleteQuestion(q.id).expect(204);
+    const [deleted] = await audits('question', q.id).then((a) =>
+      a.filter((x) => x.action === 'DELETE'),
+    );
+    // The picture's file stays with the item (P2-7a.6).
+    expect(await pictureFiles()).toBe(1);
+
+    const item = await itemOf(q.id);
+    expect(deleted!.newValues).toEqual({ binItemId: item.id });
+    expect(item).toMatchObject({
+      kind: 'QUESTION',
+      entityId: q.id,
+      label: 'একটি ত্রিভুজের',
+      summary: { kind: 'QUESTION', subjectId: math, questionKind: 'MCQ', marks: 1, picture: true },
+      deletedBy: { id: s.userIds.teacher },
+      restoredAt: null,
+      restoredBy: null,
+    });
+    // The database's times: 30 days to the millisecond; the last day on the institute's calendar.
+    expect(Date.parse(item.purgeAfter) - Date.parse(item.deletedAt)).toBe(30 * 86_400_000);
+    expect(item.lastDay).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const shown = await preview(item.id, s.tokens.owner);
+    expect(shown.item.id).toBe(item.id);
+    expect(shown.body).toMatchObject({
+      kind: 'QUESTION',
+      stem: 'একটি ত্রিভুজের\nতিন কোণের সমষ্টি কত?',
+      options: ['এক', 'দুই', 'তিন', 'চার'],
+    });
+
+    // Staff of other roles and guardians: refused on every route.
+    for (const token of [s.tokens.teacher, s.tokens.accountant, s.tokens.guardian]) {
+      await http(h).get('/recycle-bin').set(bearer(token)).expect(403);
+      await http(h).get(`/recycle-bin/${item.id}`).set(bearer(token)).expect(403);
+      await restore(item.id, token).expect(403);
+    }
+    // A malformed id: 400; one that is not there: 404.
+    await http(h).get('/recycle-bin/not-a-uuid').set(bearer(s.tokens.admin)).expect(400);
+    await http(h).get(`/recycle-bin/${randomUUID()}`).set(bearer(s.tokens.admin)).expect(404);
+    await restore(randomUUID()).expect(404);
+
+    const back = (await restore(item.id).expect(200)).body as RecycleBinItemView;
+    expect(back).toMatchObject({ id: item.id, restoredBy: { id: s.userIds.admin } });
+    expect(back.restoredAt).not.toBeNull();
+    expect(await rows('questions', 'id', q.id)).toEqual(before);
+    const again = (
+      await http(h)
+        .get(`/question-bank/questions/${q.id}`)
+        .set(bearer(s.tokens.teacher))
+        .expect(200)
+    ).body as QuestionView;
+    expect(again.picture).toMatchObject({ width: 300, height: 200 });
+    await http(h)
+      .get(`/question-bank/questions/${q.id}/picture`)
+      .set(bearer(s.tokens.teacher))
+      .expect(200);
+    await code(restore(item.id).expect(409), 'ALREADY_RESTORED');
+
+    const created = (await audits('question', q.id)).filter((a) => a.action === 'CREATE');
+    expect(created.at(-1)!.newValues).toMatchObject({ restoredFrom: item.id });
+    // The question's text is never in the audit (docs/exams.md → The question bank).
+    expect(JSON.stringify(created.at(-1)!.newValues)).not.toContain('ত্রিভুজ');
+    expect((await audits('recycle_bin_item', item.id)).map((a) => [a.action, a.newValues])).toEqual(
+      [['UPDATE', { kind: 'QUESTION', entityId: q.id, restored: true }]],
+    );
+    // Deleted again: a second item (the first stays, restored).
+    await deleteQuestion(q.id).expect(204);
+    const items = (await list('?kind=QUESTION')).items.filter((i) => i.entityId === q.id);
+    expect(items.map((i) => i.restoredAt === null)).toEqual([true, false]);
+    await restore(items[0]!.id).expect(200);
+  });
+
+  it('a question whose chapter is gone since: 409 RESTORE_PARENT_GONE, nothing written', async () => {
+    const chapters = (
+      await http(h)
+        .get(`/question-bank/chapters?subjectId=${math}`)
+        .set(bearer(s.tokens.teacher))
+        .expect(200)
+    ).body as QuestionChapters;
+    const saved = (
+      await http(h)
+        .put('/question-bank/chapters')
+        .set(bearer(s.tokens.teacher))
+        .send({
+          subjectId: math,
+          version: chapters.version,
+          chapters: [
+            ...chapters.chapters.map((c) => ({ id: c.id, name: c.name })),
+            { name: 'বীজগণিত' },
+          ],
+        })
+        .expect(200)
+    ).body as QuestionChapters;
+    const algebra = saved.chapters.find((c) => c.name === 'বীজগণিত')!.id;
+    const q = (
+      await http(h)
+        .post('/question-bank/questions')
+        .set(bearer(s.tokens.teacher))
+        .send({
+          subjectId: math,
+          chapterId: algebra,
+          kind: 'MCQ',
+          language: 'bn',
+          stem: 'x + 1 = 3 হলে x কত?',
+          options: ['১', '২', '৩', '৪'],
+          answer: 1,
+        })
+        .expect(201)
+    ).body as QuestionView;
+    await deleteQuestion(q.id).expect(204);
+    // The chapter has no question now, so it can go.
+    await http(h)
+      .put('/question-bank/chapters')
+      .set(bearer(s.tokens.teacher))
+      .send({
+        subjectId: math,
+        version: saved.version,
+        chapters: saved.chapters
+          .filter((c) => c.id !== algebra)
+          .map((c) => ({ id: c.id, name: c.name })),
+      })
+      .expect(200);
+    const item = await itemOf(q.id);
+    const refused = await restore(item.id).expect(409);
+    expect(refused.body).toMatchObject({ code: 'RESTORE_PARENT_GONE', parent: 'chapter' });
+    expect(await rows('questions', 'id', q.id)).toEqual([]);
+    expect((await itemOf(q.id)).restoredAt).toBeNull();
+  });
+
+  it('a draft paper: its question in the bin is named ("restore it first"); then back as it was', async () => {
+    const mcqs = [await question('২ + ২ = কত?'), await question('৩ × ৩ = কত?')];
+    const cq = await question('একটি আয়তক্ষেত্রের দৈর্ঘ্য ১২ মিটার।', 'CQ');
+    const examSubjectId = exam.classes[0]!.subjects.find((x) => x.subject.id === math)!.id;
+    const created = (
+      await http(h)
+        .post(`/exams/${exam.id}/subjects/${examSubjectId}/papers`)
+        .set(bearer(s.tokens.teacher))
+        .send({ title: 'বার্ষিক পরীক্ষা — গণিত', mcqMinutes: 30, cqMinutes: 150 })
+        .expect(201)
+    ).body as QuestionPaperView;
+    const paper = (
+      await http(h)
+        .put(`${paperUrl(created)}/items`)
+        .set(bearer(s.tokens.teacher))
+        .send({
+          version: created.version,
+          items: [
+            { questionId: cq.id, marks: 10 },
+            ...mcqs.map((q) => ({ questionId: q.id, marks: 1 })),
+          ],
+        })
+        .expect(200)
+    ).body as QuestionPaperView;
+    const before = {
+      paper: await rows('question_papers', 'id', paper.id),
+      items: await rows('question_paper_items', 'paper_id', paper.id),
+    };
+    expect(before.items).toHaveLength(3);
+    await http(h).delete(paperUrl(paper)).set(bearer(s.tokens.teacher)).expect(204);
+    // Unused now, a question of it can be deleted too.
+    await deleteQuestion(mcqs[1]!.id).expect(204);
+    const item = await itemOf(paper.id);
+    const questionItem = await itemOf(mcqs[1]!.id);
+    expect(item).toMatchObject({
+      kind: 'QUESTION_PAPER',
+      label: 'বার্ষিক পরীক্ষা — গণিত',
+      summary: { examId: exam.id, examSubjectId, mcq: 2, cq: 1 },
+    });
+    const shown = await preview(item.id);
+    expect(shown.body).toMatchObject({
+      kind: 'QUESTION_PAPER',
+      title: 'বার্ষিক পরীক্ষা — গণিত',
+      more: 0,
+    });
+    expect(
+      (shown.body as Extract<RecycleBinPreview['body'], { kind: 'QUESTION_PAPER' }>).questions.map(
+        (x) => [x.section, x.line, x.inBin],
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        ['MCQ', '২ + ২ = কত?', false],
+        ['MCQ', '৩ × ৩ = কত?', true],
+      ]),
+    );
+
+    const refused = await restore(item.id).expect(409);
+    expect(refused.body).toMatchObject({
+      code: 'RESTORE_PARENT_GONE',
+      parent: 'question',
+      missing: 1,
+      inBin: [{ binItemId: questionItem.id, label: '৩ × ৩ = কত?' }],
+    });
+    expect(await rows('question_papers', 'id', paper.id)).toEqual([]);
+    await restore(questionItem.id).expect(200);
+    await restore(item.id).expect(200);
+    expect(await rows('question_papers', 'id', paper.id)).toEqual(before.paper);
+    expect(await rows('question_paper_items', 'paper_id', paper.id)).toEqual(before.items);
+    await http(h).get(paperUrl(paper)).set(bearer(s.tokens.teacher)).expect(200);
+    const trail = await audits('question_paper', paper.id);
+    expect(trail.slice(-2).map((a) => [a.action, a.newValues])).toEqual([
+      ['DELETE', { binItemId: item.id }],
+      ['CREATE', expect.objectContaining({ restoredFrom: item.id, items: 3 })],
+    ]);
+  });
+
+  it('an upcoming routine version: back with its bell and cells; its date taken or come: 409', async () => {
+    const created = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, validFrom: '2026-08-01', note: 'শীতের রুটিন' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    const bell = (
+      await http(h)
+        .put(`/routine/versions/${created.id}/bell`)
+        .set(bearer(s.tokens.admin))
+        .send({
+          periods: [
+            { kind: 'CLASS', label: null, shiftId: null, startTime: '08:00', endTime: '08:40' },
+            { kind: 'BREAK', label: 'টিফিন', shiftId: null, startTime: '08:40', endTime: '09:00' },
+          ],
+        })
+        .expect(200)
+    ).body as RoutineBellResponse;
+    const editor = (
+      await http(h)
+        .get(`/routine/versions/${created.id}/editor?sectionId=${s.sections.six}`)
+        .set(bearer(s.tokens.admin))
+        .expect(200)
+    ).body as RoutineEditor;
+    await http(h)
+      .put(`/routine/versions/${created.id}/sections/${s.sections.six}`)
+      .set(bearer(s.tokens.admin))
+      .send({
+        revision: editor.revision,
+        cells: [
+          {
+            weekday: 6,
+            periodId: bell.periods[0]!.id,
+            subjectId: math,
+            teacherId: null,
+            roomId: null,
+            note: null,
+          },
+        ],
+      })
+      .expect(200);
+    const before = {
+      version: await rows('routine_versions', 'id', created.id),
+      periods: await rows('routine_periods', 'version_id', created.id),
+      entries: await rows('routine_entries', 'version_id', created.id),
+    };
+    expect(before.periods).toHaveLength(2);
+    expect(before.entries).toHaveLength(1);
+    await http(h).delete(`/routine/versions/${created.id}`).set(bearer(s.tokens.admin)).expect(204);
+    const item = await itemOf(created.id);
+    expect(item).toMatchObject({
+      kind: 'ROUTINE_VERSION',
+      label: '2026-08-01',
+      summary: { validFrom: '2026-08-01', note: 'শীতের রুটিন', periods: 2, cells: 1 },
+    });
+    expect((await preview(item.id)).body).toEqual({
+      kind: 'ROUTINE_VERSION',
+      periods: [
+        { kind: 'CLASS', label: null, startTime: '08:00', endTime: '08:40' },
+        { kind: 'BREAK', label: 'টিফিন', startTime: '08:40', endTime: '09:00' },
+      ],
+      sections: 1,
+    });
+
+    // Another version from that day since: its date is taken.
+    const other = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, validFrom: '2026-08-01' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    const taken = await restore(item.id).expect(409);
+    expect(taken.body).toMatchObject({ code: 'RESTORE_TAKEN', taken: 'validFrom' });
+    await http(h).delete(`/routine/versions/${other.id}`).set(bearer(s.tokens.admin)).expect(204);
+
+    // Its start day come: too late (it would rewrite days past).
+    clock.set('2026-08-01T04:00:00.000Z');
+    await code(restore(item.id).expect(409), 'RESTORE_TOO_LATE');
+    clock.set(T0);
+    await restore(item.id).expect(200);
+    expect(await rows('routine_versions', 'id', created.id)).toEqual(before.version);
+    expect(await rows('routine_periods', 'version_id', created.id)).toEqual(before.periods);
+    expect(await rows('routine_entries', 'version_id', created.id)).toEqual(before.entries);
+    const audit = (
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.auditLog.findMany({
+          where: { entity: 'routine_version', entityId: created.id },
+          orderBy: { createdAt: 'asc' },
+        }),
+      )
+    ).map((a) => a.action);
+    expect(audit.at(-1)).toBe('CREATE');
+  });
+
+  it('a table changed since the delete: 409 RESTORE_SCHEMA_CHANGED', async () => {
+    const q = await question('পরিবর্তিত টেবিল');
+    await deleteQuestion(q.id).expect(204);
+    const item = await itemOf(q.id);
+    // As if a migration changed a column's type since: the snapshot says another.
+    const owner = ownerClient();
+    try {
+      await withTenant(owner, s.tenantId, (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE recycle_bin_items
+           SET snapshot = jsonb_set(snapshot, '{tables,0,types,0}', '"text"')
+           WHERE id = $1::uuid`,
+          item.id,
+        ),
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+    const refused = await restore(item.id).expect(409);
+    expect(refused.body).toMatchObject({ code: 'RESTORE_SCHEMA_CHANGED', table: 'questions' });
+    expect(await rows('questions', 'id', q.id)).toEqual([]);
+  });
+
+  it('two restores at once: one wins, the other is told it is restored already', async () => {
+    const q = await question('একসাথে দুইবার');
+    await deleteQuestion(q.id).expect(204);
+    const item = await itemOf(q.id);
+    const [a, b] = await Promise.all([restore(item.id), restore(item.id, s.tokens.owner)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect([a, b].find((r) => r.status === 409)!.body).toMatchObject({ code: 'ALREADY_RESTORED' });
+    expect(await rows('questions', 'id', q.id)).toHaveLength(1);
+  });
+
+  it('the module off: 403 MODULE_OFF (the bin itself stays open)', async () => {
+    const q = await question('মডিউল বন্ধ');
+    await deleteQuestion(q.id).expect(204);
+    const item = await itemOf(q.id);
+    const p = platform(h, await platformAdminCookie(h));
+    await p
+      .put(`/platform/institutes/${s.tenantId}/modules/EXAMS`)
+      .send({ enabled: false })
+      .expect(200);
+    try {
+      expect((await list('?kind=QUESTION')).items.map((i) => i.id)).toContain(item.id);
+      const refused = await restore(item.id).expect(403);
+      expect(refused.body).toMatchObject({ code: 'MODULE_OFF', module: 'EXAMS' });
+    } finally {
+      await p
+        .put(`/platform/institutes/${s.tenantId}/modules/EXAMS`)
+        .send({ enabled: true })
+        .expect(200);
+    }
+    await restore(item.id).expect(200);
+  });
+
+  it('another institute: nothing listed, its items 404', async () => {
+    const q = await question('অন্য প্রতিষ্ঠান');
+    await deleteQuestion(q.id).expect(204);
+    const item = await itemOf(q.id);
+    const other = await createTenant(h, { modules: ['EXAMS'] });
+    const admin = await addMember(h, other.id, { roles: ['ADMIN'] });
+    const token = (await otpLogin(h, admin.phone)).accessToken;
+    expect((await list('', token)).items).toEqual([]);
+    await http(h).get(`/recycle-bin/${item.id}`).set(bearer(token)).expect(404);
+    await restore(item.id, token).expect(404);
+    await restore(item.id).expect(200);
+  });
+
+  it('read-only: the owner lists; a restore is refused; the purge skips the institute', async () => {
+    const t = await createTenant(h, { status: 'ARCHIVED', modules: ['EXAMS'] });
+    const owner = await addMember(h, t.id, { roles: ['OWNER'] });
+    const token = (await otpLogin(h, owner.phone)).accessToken;
+    const itemId = randomUUID();
+    const client = ownerClient();
+    try {
+      await withTenant(client, t.id, (tx) =>
+        tx.$executeRawUnsafe(
+          `INSERT INTO recycle_bin_items (id, tenant_id, kind, entity_id, label, summary, snapshot,
+                                          deleted_by_id, deleted_at, purge_after, updated_at)
+           SELECT $1::uuid, $2::uuid, 'QUESTION', gen_random_uuid(), 'পুরনো প্রশ্ন', '{}',
+                  '{"tables": []}', $3::uuid, x.at, x.at + interval '30 days', now()
+           FROM (SELECT now() - interval '40 days' AS at) x`,
+          itemId,
+          t.id,
+          owner.userId,
+        ),
+      );
+    } finally {
+      await client.$disconnect();
+    }
+    expect((await list('', token)).items.map((i) => i.id)).toEqual([itemId]);
+    await code(restore(itemId, token).expect(403), 'INSTITUTE_READ_ONLY');
+    const retention = h.app.get(LogRetentionService);
+    expect(await retention.purgeRecycleBin(t.id)).toBeNull();
+    expect((await list('', token)).items.map((i) => i.id)).toEqual([itemId]);
+  });
+
+  it('the purge: items past their 30 days go with their held files, a restored one’s file stays', async () => {
+    const kept = await question('ফেরত আনা ছবির প্রশ্ন');
+    await withPicture(kept.id);
+    await deleteQuestion(kept.id).expect(204);
+    const restored = await itemOf(kept.id);
+    await restore(restored.id).expect(200);
+    const gone = await question('মুছে যাওয়া ছবির প্রশ্ন');
+    await withPicture(gone.id);
+    await deleteQuestion(gone.id).expect(204);
+    const purged = await itemOf(gone.id);
+    const fresh = await question('নতুন মোছা প্রশ্ন');
+    await deleteQuestion(fresh.id).expect(204);
+    const young = await itemOf(fresh.id);
+    const files = await pictureFiles();
+    // 29 days: kept; 31 days: past.
+    await age(young.id, 29);
+    await age(restored.id, 31);
+    await age(purged.id, 31);
+
+    const retention = h.app.get(LogRetentionService);
+    expect(await retention.purgeRecycleBin(s.tenantId)).toEqual({
+      items: 2,
+      files: 1,
+      leftBehind: 0,
+    });
+    const left = (await list()).items.map((i) => i.id);
+    expect(left).toContain(young.id);
+    expect(left).not.toContain(restored.id);
+    expect(left).not.toContain(purged.id);
+    expect(await pictureFiles()).toBe(files - 1);
+    // The restored question keeps its picture.
+    await http(h)
+      .get(`/question-bank/questions/${kept.id}/picture`)
+      .set(bearer(s.tokens.teacher))
+      .expect(200);
+    await http(h).get(`/recycle-bin/${purged.id}`).set(bearer(s.tokens.admin)).expect(404);
+    const [entry] = await audits('recycle_bin_item', purged.id).then((a) =>
+      a.filter((x) => x.action === 'DELETE'),
+    );
+    expect(entry).toMatchObject({
+      actorUserId: null,
+      oldValues: {
+        kind: 'QUESTION',
+        entityId: gone.id,
+        labelLength: [...recycleBinLabel('মুছে যাওয়া ছবির প্রশ্ন')].length,
+        restored: false,
+        files: 1,
+      },
+      newValues: { purged: true },
+    });
+    expect(JSON.stringify(entry!.oldValues)).not.toContain('ছবির');
+    // Nothing more the second time.
+    expect(await retention.purgeRecycleBin(s.tenantId)).toEqual({
+      items: 0,
+      files: 0,
+      leftBehind: 0,
+    });
+  });
+
+  it('the nightly sweep runs it for each institute, with a line of its own', async () => {
+    const q = await question('রাতের পরিষ্কার');
+    await deleteQuestion(q.id).expect(204);
+    const item = await itemOf(q.id);
+    await age(item.id, 31);
+    const closed = await createTenant(h, { status: 'ARCHIVED' });
+    const retention = h.app.get(LogRetentionService);
+    vi.spyOn(retention, 'institutes').mockResolvedValue([s.tenantId, closed.id]);
+    const info = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await retention.sweep();
+
+    expect(errors).not.toHaveBeenCalled();
+    const lines = info.mock.calls.map((c) => c[0]);
+    expect(lines).toContain(`Recycle bin for ${s.tenantId}: 1 items purged, 0 files deleted`);
+    expect(lines).toContain(
+      'Recycle bin purge: 2 institutes, 1 items purged, 0 files deleted, 1 read-only skipped, 0 failures',
+    );
+    await http(h).get(`/recycle-bin/${item.id}`).set(bearer(s.tokens.admin)).expect(404);
+  });
+
+  it('the list: newest first, by kind, 50 a page with the next page’s key', async () => {
+    const all = await list();
+    expect(all.items.length).toBeGreaterThan(0);
+    const ids = all.items.map((i) => i.id);
+    expect([...ids].sort().reverse()).toEqual(ids);
+    expect(
+      (await list('?kind=ROUTINE_VERSION')).items.every((i) => i.kind === 'ROUTINE_VERSION'),
+    ).toBe(true);
+    await http(h).get('/recycle-bin?kind=STUDENT').set(bearer(s.tokens.admin)).expect(400);
+    // Past the page: the next key, then the rest (made by the owner role, beyond 50).
+    const client = ownerClient();
+    try {
+      await withTenant(client, s.tenantId, (tx) =>
+        tx.$executeRawUnsafe(
+          `INSERT INTO recycle_bin_items (id, tenant_id, kind, entity_id, label, summary, snapshot,
+                                          deleted_by_id, updated_at)
+           SELECT gen_random_uuid(), $1::uuid, 'QUESTION', gen_random_uuid(), 'প্রশ্ন ' || n, '{}',
+                  '{"tables": []}', $2::uuid, now()
+           FROM generate_series(1, 50) n`,
+          s.tenantId,
+          s.userIds.admin,
+        ),
+      );
+    } finally {
+      await client.$disconnect();
+    }
+    const first = await list();
+    expect(first.items).toHaveLength(50);
+    expect(first.next).toBe(first.items.at(-1)!.id);
+    const second = await list(`?before=${first.next}`);
+    expect(second.items.length).toBe(all.items.length);
+    expect(second.next).toBeNull();
+    expect(new Set([...first.items, ...second.items].map((i) => i.id)).size).toBe(
+      50 + all.items.length,
+    );
+  });
+});
