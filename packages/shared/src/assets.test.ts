@@ -144,6 +144,35 @@ describe('request schemas', () => {
     expect(createAssetSchema.safeParse({ name: 'x', serialNo: 'এসএন' }).success).toBe(false);
   });
 
+  it('dates inside the CHECKs: came on from 1900, next service 2000 to 2100 (a typo is a 400)', () => {
+    const fails = (body: Record<string, unknown>) => {
+      const r = createAssetSchema.safeParse({ name: 'x', ...body });
+      return r.success ? null : r.error.issues.map((i) => i.path.join('.'));
+    };
+    expect(fails({ acquiredOn: '1899-12-31' })).toEqual(['acquiredOn']);
+    expect(fails({ acquiredOn: '0202-01-01' })).toEqual(['acquiredOn']);
+    expect(fails({ acquiredOn: '1900-01-01' })).toBeNull();
+    expect(fails({ nextServiceOn: '1999-12-31' })).toEqual(['nextServiceOn']);
+    expect(fails({ nextServiceOn: '2101-01-01' })).toEqual(['nextServiceOn']);
+    expect(fails({ nextServiceOn: '2150-06-01' })).toEqual(['nextServiceOn']);
+    expect(fails({ nextServiceOn: '2000-01-01' })).toBeNull();
+    expect(fails({ nextServiceOn: '2100-12-31' })).toBeNull();
+    for (const body of [
+      { acquiredOn: '1899-12-31' },
+      { nextServiceOn: '1999-12-31' },
+      { nextServiceOn: '২১০১-০১-০১' },
+    ]) {
+      expect(updateAssetSchema.safeParse({ ...body, updatedAt: SEEN }).success).toBe(false);
+    }
+    expect(
+      updateAssetSchema.safeParse({
+        acquiredOn: '1900-01-01',
+        nextServiceOn: '2100-12-31',
+        updatedAt: SEEN,
+      }).success,
+    ).toBe(true);
+  });
+
   it('an edit: only the fields sent (absent stays absent, null clears), with updatedAt', () => {
     expect(updateAssetSchema.parse({ locationId: ID, updatedAt: SEEN })).toEqual({
       locationId: ID,

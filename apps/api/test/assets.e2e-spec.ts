@@ -356,6 +356,43 @@ describe('asset register', () => {
         .expect(403);
     });
 
+    it('dates outside the CHECKs are a 400 naming the field, on a new asset and an edit (never a 500)', async () => {
+      const refused = async (res: { status: number; body: { errors?: { path: string }[] } }) => {
+        expect(res.status).toBe(400);
+        return (res.body.errors ?? []).map((e) => e.path);
+      };
+      for (const [field, value] of [
+        ['acquiredOn', '1899-12-31'],
+        ['acquiredOn', '0202-01-01'],
+        ['nextServiceOn', '1999-12-31'],
+        ['nextServiceOn', '2101-01-01'],
+        ['nextServiceOn', '2150-01-01'],
+      ] as const) {
+        expect(await refused(await admin().post('/assets', { name: 'x', [field]: value }))).toEqual(
+          [field],
+        );
+        const d = await detail(id);
+        expect(
+          await refused(
+            await admin().patch(`/assets/${id}`, { [field]: value, updatedAt: d.updatedAt }),
+          ),
+        ).toEqual([field]);
+      }
+      const edge = await create({
+        name: 'পুরোনো ঘড়ি',
+        acquiredOn: '1900-01-01',
+        nextServiceOn: '2100-12-31',
+      });
+      const e = await detail(edge.assets[0]!.id);
+      expect(e).toMatchObject({ acquiredOn: '1900-01-01', nextServiceOn: '2100-12-31' });
+      const saved = (
+        await admin()
+          .patch(`/assets/${e.id}`, { nextServiceOn: '2000-01-01', updatedAt: e.updatedAt })
+          .expect(200)
+      ).body as AssetDetail;
+      expect(saved.nextServiceOn).toBe('2000-01-01');
+    });
+
     it('two edits from one copy at once: one saves, the other is STALE (the row lock)', async () => {
       const d = await detail(id);
       const [a, b] = await Promise.all([

@@ -99,4 +99,16 @@ describe('the asset form', () => {
     ).toEqual({ name: 'required', serialNo: 'serial', acquiredOn: 'future' });
     expect(assetProblems({ ...EMPTY_ASSET_FORM, name: 'Desk' }, '2026-12-19')).toEqual({});
   });
+
+  it('dates inside the CHECKs: came on from 1900, next service 2000 to 2100', () => {
+    const at = (f: Partial<typeof EMPTY_ASSET_FORM>) =>
+      assetProblems({ ...EMPTY_ASSET_FORM, name: 'Desk', ...f }, '2026-12-19');
+    expect(at({ acquiredOn: '1899-12-31' })).toEqual({ acquiredOn: 'acquiredRange' });
+    expect(at({ acquiredOn: '0202-01-01' })).toEqual({ acquiredOn: 'acquiredRange' });
+    expect(at({ acquiredOn: '1900-01-01' })).toEqual({});
+    expect(at({ nextServiceOn: '1999-12-31' })).toEqual({ nextServiceOn: 'serviceRange' });
+    expect(at({ nextServiceOn: '2101-01-01' })).toEqual({ nextServiceOn: 'serviceRange' });
+    expect(at({ nextServiceOn: '2000-01-01', acquiredOn: '2026-12-19' })).toEqual({});
+    expect(at({ nextServiceOn: '2100-12-31' })).toEqual({});
+  });
 });
