@@ -2699,6 +2699,13 @@ opens (`packages/db/src/tenancy/isolation.ts`):
 - **SMS dedupe:** `sms_logs` has a partial unique index on `(tenant_id, dedupe_key)`, so one key
   (e.g. `absent:<student_id>:<date>`) can produce at most one SMS per tenant, ever. Rows held back
   by the daily cap keep their key too.
+- **A column change on a recycle bin table** (phase 2 item 7a, docs/recycle-bin.md): adding,
+  renaming or dropping a column of any of the 7 snapshot tables (`RECYCLE_BIN_TABLES`:
+  `questions`, `question_papers`, `question_paper_items`, `question_paper_sets`,
+  `routine_versions`, `routine_periods`, `routine_entries`), or changing its type, makes the bin's
+  items of that kind unrestorable (409 `RESTORE_SCHEMA_CHANGED`) until they are purged, for up to
+  30 days. Plan such a change (when the bin holds few of them, and say so to the institutes), or
+  add a snapshot upgrader for the kind in the same change.
 - CHECK constraints, RLS, grants and functions live in hand-written SQL migrations. Partial unique
   indexes are declared in the Prisma schema (`partialIndexes` preview feature), so Prisma knows
   about them and won't try to drop them.

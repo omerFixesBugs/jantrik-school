@@ -33,7 +33,9 @@ snapshot of any other list (500), and a restore of an item kept under another li
 `RESTORE_SCHEMA_CHANGED`). Each module reads and writes back only its own tables through its
 adapter, registered with `RecycleBinRegistry` at start (rule 4). The reads of exams and the
 routine are unchanged: no `deleted_at` filter anywhere, and a deleted routine's date is free at
-once.
+once. A column added, renamed or dropped on one of these tables since makes the kind's items in
+the bin unrestorable (409 `RESTORE_SCHEMA_CHANGED`) until their purge: plan such a migration, or
+add a snapshot upgrader with it ([database.md](database.md) → Other conventions).
 
 **Nothing lost silently** (P2-7a.2, `packages/db/test/recycle-bin-rls.test.ts`): every foreign key
 that cascades or sets NULL from a snapshot table must come from a table of that kind's list, so a
@@ -47,8 +49,8 @@ for), `purge_after` exactly `deleted_at + 30 days` (CHECK). The list shows the l
 can surely be restored on, in the institute's zone (`lastDay`, `recycleBinLastDay` in
 `@jantrik/shared`): the day before the nightly run that first finds it due (01:00 in Dhaka,
 reaching every institute within the hour), so an item due between 00:00 and 02:00 in Dhaka shows
-the day before (review round 1 of #168, N1). No "delete forever" and no "empty the bin": the restrictive policy
-`recycle_bin_purge_only` lets no item go before its day, whoever deletes. A restored item stays
+the day before (review round 1 of #168, N1). No "delete forever" and no "empty the bin": the
+restrictive policy `recycle_bin_purge_only` lets no item go before its day, whoever deletes. A restored item stays
 listed, marked restored, until its day; deleting the same row again makes a new item (one live
 item per row: `recycle_bin_items_one_live`).
 
