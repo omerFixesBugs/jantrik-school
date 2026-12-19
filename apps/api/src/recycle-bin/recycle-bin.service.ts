@@ -117,9 +117,13 @@ export class RecycleBinService {
     };
   }
 
-  /** GET /recycle-bin/:id: the item and what it holds, in words. */
+  /**
+   * GET /recycle-bin/:id: the item and what it holds, in words; 409 RESTORE_SCHEMA_CHANGED, as
+   * the restore, when its tables are no longer as the snapshot has them.
+   */
   async preview(id: string): Promise<RecycleBinPreview> {
     const item = await this.load(id);
+    await this.assertKept(item);
     const [view] = await this.views([await this.viewRow(id)]);
     return { item: view!, body: await this.registry.get(item.kind).preview(item) };
   }
@@ -148,13 +152,7 @@ export class RecycleBinService {
     if (!(await this.moduleOn(module))) {
       throw apiError(403, 'MODULE_OFF', 'Its module is off for this institute', { module });
     }
-    const expected: readonly string[] = RECYCLE_BIN_TABLES[item.kind];
-    const tables = item.snapshot.tables.map((t) => t.table);
-    if (tables.length !== expected.length || tables.some((t, i) => t !== expected[i])) {
-      throw apiError(409, 'RESTORE_SCHEMA_CHANGED', 'The bin keeps this kind differently now');
-    }
-    // Every table as the snapshot has it before the kind's code reads a row (S1).
-    for (const table of item.snapshot.tables) await assertShape(tx, table);
+    await this.assertKept(item);
     await this.registry.get(item.kind).restore(item);
     // The database's time: never before the delete's (CHECK recycle_bin_items_restored). The
     // trigger recycle_bin_items_update_guard refuses any later change of a restored item; the
@@ -265,6 +263,19 @@ export class RecycleBinService {
   }
 
   // ─────────────────────────── Helpers ───────────────────────────
+
+  /**
+   * 409 RESTORE_SCHEMA_CHANGED unless the item keeps its kind's tables and each is still as the
+   * snapshot has it: checked before the kind's code reads a row (a restore or a preview).
+   */
+  private async assertKept(item: LoadedBinItem): Promise<void> {
+    const expected: readonly string[] = RECYCLE_BIN_TABLES[item.kind];
+    const tables = item.snapshot.tables.map((t) => t.table);
+    if (tables.length !== expected.length || tables.some((t, i) => t !== expected[i])) {
+      throw apiError(409, 'RESTORE_SCHEMA_CHANGED', 'The bin keeps this kind differently now');
+    }
+    for (const table of item.snapshot.tables) await assertShape(this.db.tx, table);
+  }
 
   private async moduleOn(moduleKey: ModuleKey): Promise<boolean> {
     return (await this.db.tx.tenantModule.count({ where: { moduleKey, enabled: true } })) > 0;
