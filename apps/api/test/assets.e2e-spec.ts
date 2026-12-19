@@ -1,12 +1,14 @@
 import { withTenant } from '@jantrik/db';
 import {
   addDays,
+  dateToDb,
   type AssetAccess,
   type AssetCreated,
   type AssetDetail,
   type AssetLabels,
   type AssetList,
   type AssetListNameView,
+  type AssetLogEntryView,
   type AssetProblems,
   type AssetServiceDue,
   type AssetSettingsView,
@@ -520,6 +522,47 @@ describe('asset register', () => {
       expect(at(first)).toBeLessThan(at(last));
       const days = rows.map((r) => r.happenedOn);
       expect(days).toEqual([...days].sort());
+    });
+
+    it('a busy asset lists every open problem, the oldest first, beyond the newest 200 log entries', async () => {
+      const busy = (await create({ name: 'জেনারেটর' })).assets[0]!.id;
+      // Written over the last six hours (the rows' own clock is the database's).
+      const at = (minutes: number) => new Date(Date.now() - 6 * 3_600_000 + minutes * 60_000);
+      const day = dateToDb(today);
+      const entry = (kind: 'PROBLEM' | 'NOTE', note: string, minutes: number) => ({
+        tenantId: s.tenantId,
+        assetId: busy,
+        kind,
+        happenedOn: day,
+        byUserId: s.adminId,
+        note,
+        createdAt: at(minutes),
+      });
+      const [old] = await withTenant(h.prisma, s.tenantId, async (tx) => {
+        const first = await tx.assetLogEntry.create({
+          data: entry('PROBLEM', 'তেল চুইয়ে পড়ে', 0),
+          select: { id: true },
+        });
+        await tx.assetLogEntry.createMany({
+          data: Array.from({ length: 200 }, (_, i) => entry('NOTE', `চালানো হলো ${i}`, 10 + i)),
+        });
+        return [first.id];
+      });
+      const newer = (
+        (
+          await teacher()
+            .post(`/assets/${busy}/log`, { kind: 'PROBLEM', note: 'স্টার্ট নেয় না' })
+            .expect(201)
+        ).body as AssetDetail
+      ).log[0]!.id;
+      const d = await detail(busy, teacher());
+      expect(d.logTotal).toBe(202);
+      expect(d.log).toHaveLength(200);
+      expect(d.log.map((e) => e.id)).not.toContain(old);
+      expect(d.openProblems).toBe(2);
+      const open = (d as AssetDetail & { problems?: AssetLogEntryView[] }).problems ?? [];
+      expect(open.map((e) => e.id)).toEqual([old, newer]);
+      expect(open[0]).toMatchObject({ kind: 'PROBLEM', note: 'তেল চুইয়ে পড়ে', closedAt: null });
     });
 
     it('two closes of one problem at once: one closes it, the other is PROBLEM_CLOSED', async () => {
