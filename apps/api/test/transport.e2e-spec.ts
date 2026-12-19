@@ -642,6 +642,21 @@ describe('transport', () => {
         expect(rows[i]!.fromDate.getTime()).toBeGreaterThan(rows[i - 1]!.toDate!.getTime());
       }
     });
+
+    it('races: a batch and a single assign of the same student at once leave one open ride', async () => {
+      // Pupils 8 and 9 ride from the walking route's stop since today (the test above).
+      const [batch, single] = await Promise.all([
+        assign({ stopId: b.id, studentIds: [pupil(8), pupil(9)], confirmOverCapacity: true }),
+        assign({ stopId: a.id, studentIds: [pupil(9)], confirmOverCapacity: true }),
+      ]);
+      expect([batch.status, single.status]).toEqual([200, 200]);
+      expect(await openCount(pupil(9))).toBe(1);
+      expect(await openCount(pupil(8))).toBe(1);
+      const open = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.transportAssignment.findFirstOrThrow({ where: { studentId: pupil(9), endedAt: null } }),
+      );
+      expect([a.id, b.id]).toContain(open.stopId);
+    });
   });
 
   describe('a long roster', () => {
