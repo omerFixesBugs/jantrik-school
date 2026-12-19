@@ -7,6 +7,7 @@ import {
   SMS_TEXT_DAYS,
   SMS_TEXT_REMOVED,
 } from '@jantrik/db';
+import { recycleBinPurgeCutoff } from '@jantrik/shared';
 import {
   BIN_PURGE_BATCH,
   RecycleBinService,
@@ -63,6 +64,14 @@ export class LogRetentionService {
     private readonly bin: RecycleBinService,
   ) {}
 
+  /** The database's time (the bin's times are the database's, so is the run's). */
+  private async databaseNow(): Promise<Date> {
+    const [row] = await this.jobs.runWithoutContext(
+      (tx) => tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`,
+    );
+    return row!.now;
+  }
+
   /** Every institute's id (retention_institutes, outside any context). */
   async institutes(): Promise<string[]> {
     const rows = await this.jobs.runWithoutContext(
@@ -79,10 +88,12 @@ export class LogRetentionService {
    */
   async sweep(batch = RETENTION_BATCH, binBatch = BIN_PURGE_BATCH): Promise<void> {
     const institutes = await this.institutes();
+    // One time for the whole run: the bin's cutoff is its window's, however long the sweep takes.
+    const runAt = await this.databaseNow();
     const total = { textsRemoved: 0, smsDeleted: 0, auditDeleted: 0, failures: 0 };
     const bin = { items: 0, files: 0, readOnly: 0, failures: 0 };
     for (const tenantId of institutes) {
-      await this.binStep(tenantId, binBatch, bin);
+      await this.binStep(tenantId, binBatch, runAt, bin);
       try {
         const done = await this.runInstitute(tenantId, batch);
         total.textsRemoved += done.textsRemoved;
@@ -115,10 +126,11 @@ export class LogRetentionService {
   private async binStep(
     tenantId: string,
     batch: number,
+    runAt: Date,
     total: { items: number; files: number; readOnly: number; failures: number },
   ): Promise<void> {
     try {
-      const done = await this.purgeRecycleBin(tenantId, batch);
+      const done = await this.purgeRecycleBin(tenantId, batch, runAt);
       if (!done) {
         total.readOnly++;
         return;
@@ -145,24 +157,27 @@ export class LogRetentionService {
   /**
    * The recycle bin's items past their 30 days in one institute (P2-7a.5), BIN_PURGE_BATCH a
    * transaction in its own signed context, again while a call takes a whole batch; then what is
-   * still past them (more than an hour). A read-only institute is skipped (null): nothing is
-   * deleted in read-only (X2.2), and its bin is in its export; the job runner refuses it (not
-   * `allowClosed`) before anything runs.
+   * still past them (more than an hour). Only items whose last day is over for a run at `runAt`
+   * (the sweep's start, by the database's clock; `recycleBinPurgeCutoff`), however late it runs.
+   * A read-only institute is skipped (null): nothing is deleted in read-only (X2.2), and its bin
+   * is in its export; the job runner refuses it (not `allowClosed`) before anything runs.
    */
   async purgeRecycleBin(
     tenantId: string,
     batch = BIN_PURGE_BATCH,
+    runAt?: Date,
   ): Promise<InstituteBinPurge | null> {
     try {
+      const cutoff = recycleBinPurgeCutoff(runAt ?? (await this.databaseNow()));
       let items = 0;
       let files = 0;
       let done: BinPurged;
       do {
-        done = await this.jobs.run(tenantId, () => this.bin.purgeDue(batch));
+        done = await this.jobs.run(tenantId, () => this.bin.purgeDue(cutoff, batch));
         items += done.items;
         files += done.files;
       } while (done.items >= batch);
-      const leftBehind = await this.jobs.run(tenantId, () => this.bin.pastDue());
+      const leftBehind = await this.jobs.run(tenantId, () => this.bin.pastDue(cutoff));
       return { items, files, leftBehind };
     } catch (error) {
       if (isInstituteClosed(error)) return null;

@@ -602,20 +602,20 @@ owner's rule: **nothing is removed before its period ends.**
   logged by its id and the error's name (never the message: it can hold row values) and stops none
   of the rest. Each run ends with one line, `Log retention: <n> institutes, <n> SMS texts removed,
 <n> SMS deleted, <n> audit entries deleted, <n> failures` (deploy.md → Monitoring).
-- **The recycle bin's purge** (phase 2 item 7a, P2-7a.5; [recycle-bin.md](recycle-bin.md)): a
-  step of this job, run for each listed institute before its logs, and failing or skipped on its
-  own. In the institute's own signed context **without** `allowClosed`, so a read-only institute
-  is skipped (counted, not logged per institute). Items past `purge_after`, oldest first, at most
-  200 a transaction under their row locks, again while a call takes a whole batch; the items not
-  restored give their held files back to the file store first, in one delete (the institute's
-  total kept in step; no query per file);
-  one audit entry per item (`recycle_bin_item` DELETE, no actor, `purged: true`). The restrictive
-  policy `recycle_bin_purge_only` lets no item go earlier, whoever deletes. After it the step
-  counts items still more than an hour past their day: an error
-  (`Recycle bin for <id> left <n> items past their 30 days`); a failure is logged by id and error
-  name (`Recycle bin purge failed for <id>: <name>`). Its own run line,
-  `Recycle bin purge: <n> institutes, <n> items purged, <n> files deleted, <n> read-only skipped,
-<n> failures`; X3's line above is unchanged (deploy.md → Monitoring).
+- **The recycle bin's purge** (phase 2 item 7a, P2-7a.5; [recycle-bin.md](recycle-bin.md)): a step
+  of this job, run for each listed institute before its logs, and failing or skipped on its own. In
+  the institute's own signed context **without** `allowClosed`, so a read-only institute is skipped
+  (counted, not logged per institute). Items past `purge_after` and the run's cutoff
+  (`recycleBinPurgeCutoff`: never one on the last day the list shows, however late the run), oldest
+  first, at most 200 a transaction under their row locks, again while a call takes a whole batch;
+  the items not restored give their held files back to the file store first, in one delete (the
+  institute's total kept in step; no query per file); one audit entry per item (`recycle_bin_item`
+  DELETE, no actor, `purged: true`). The restrictive policy `recycle_bin_purge_only` lets no item go
+  earlier, whoever deletes. After it the step counts items still more than an hour past their day:
+  an error (`Recycle bin for <id> left <n> items past their 30 days`); a failure is logged by id and
+  error name (`Recycle bin purge failed for <id>: <name>`). Its own run line (X3's line above is
+  unchanged; deploy.md → Monitoring):
+  `Recycle bin purge: <n> institutes, <n> items purged, <n> files deleted, <n> read-only skipped, <n> failures`.
 - **Who may delete** (decision X3-a): the limits are fixed inside four `jantrik_auth` definer
   functions that `jantrik_app` runs (`retention_sms_redact`, `retention_sms_delete`,
   `retention_audit_delete`, each for the signed institute only, and `retention_institutes`), so no

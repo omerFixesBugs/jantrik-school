@@ -38,6 +38,23 @@ export function recycleBinLastDay(purgeAfter: Date, timeZone: string): IsoDate {
   return addDays(todayIn(timeZone, runOn(day)), -1);
 }
 
+/**
+ * The latest `purge_after` a purge run at `runAt` may take (review round 2 of #168): the start of
+ * the run's window (the latest 01:00 in Dhaka at or before it) plus the run's hour. A run takes an
+ * item only when its `purge_after` is at most both `runAt` and this, and then the last day the list
+ * shows (`recycleBinLastDay`) has ended in any zone, however late or long the run: the worker down
+ * at 01:00 and the job run at 09:00, or a sweep reaching an institute after 02:00, takes nothing
+ * whose last day is today.
+ */
+export function recycleBinPurgeCutoff(runAt: Date): Date {
+  const { hour, timeZone: zone } = RECYCLE_BIN_PURGE_RUN;
+  const runOn = (day: IsoDate) =>
+    wallClockToUtc(`${day} ${String(hour).padStart(2, '0')}:00:00`, zone);
+  const today = todayIn(zone, runAt);
+  const start = runOn(today) <= runAt ? runOn(today) : runOn(addDays(today, -1));
+  return new Date(start.getTime() + RECYCLE_BIN_RUN_HOURS * 3_600_000);
+}
+
 /** Items a page of the list shows (keyset, newest first). */
 export const RECYCLE_BIN_PAGE_SIZE = 50;
 

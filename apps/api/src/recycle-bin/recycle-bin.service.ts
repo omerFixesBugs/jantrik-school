@@ -191,12 +191,14 @@ export class RecycleBinService {
 
   /**
    * The purge (P2-7a.5), in a job's signed context of one institute: at most `max` items past
-   * their 30 days (the policy lets no other go), oldest first, each under its row lock; the items
+   * their 30 days (the policy lets no other go) and at most `cutoff` (`recycleBinPurgeCutoff` of
+   * the run: none on the last day the list shows, however late the run), oldest first, each under
+   * its row lock; the items
    * not restored give their held files back to the file store first, all in one delete (the
    * institute's total kept in step; no query per file, so a night of many fits the job's time);
    * one audit entry per item, no actor, `purged: true`. A fixed number of statements a call.
    */
-  async purgeDue(max = BIN_PURGE_BATCH): Promise<BinPurged> {
+  async purgeDue(cutoff: Date, max = BIN_PURGE_BATCH): Promise<BinPurged> {
     const tx = this.db.tx;
     const rows = await tx.$queryRaw<
       {
@@ -211,7 +213,7 @@ export class RecycleBinService {
       SELECT id::text AS id, kind::text AS kind, entity_id::text AS entity_id, label,
              held_file_ids::text[] AS held, restored_at IS NOT NULL AS restored
       FROM recycle_bin_items
-      WHERE purge_after <= now()
+      WHERE purge_after <= LEAST(now(), ${cutoff}::timestamptz)
       ORDER BY purge_after, id
       LIMIT ${max}
       FOR UPDATE`;
@@ -250,11 +252,15 @@ export class RecycleBinService {
     return { items: rows.length, files };
   }
 
-  /** Items still more than BIN_CHECK_MARGIN_HOURS past their 30 days (the check after a purge). */
-  async pastDue(): Promise<number> {
+  /**
+   * Items the purge with this `cutoff` should have taken, still there more than
+   * BIN_CHECK_MARGIN_HOURS after their time (the check after a purge).
+   */
+  async pastDue(cutoff: Date): Promise<number> {
     const [row] = await this.db.tx.$queryRaw<{ n: number }[]>`
       SELECT count(*)::int AS n FROM recycle_bin_items
-      WHERE purge_after <= now() - make_interval(hours => ${BIN_CHECK_MARGIN_HOURS}::int)`;
+      WHERE purge_after <= LEAST(now() - make_interval(hours => ${BIN_CHECK_MARGIN_HOURS}::int),
+                                 ${cutoff}::timestamptz)`;
     return row!.n;
   }
 

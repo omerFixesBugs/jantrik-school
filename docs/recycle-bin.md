@@ -44,16 +44,20 @@ table is `INSTITUTE` without excluded or file columns (the bin is exported).
 
 ## The 30 days (P2-7a.4)
 
-`deleted_at` and `purge_after` are the database's (column defaults the app has no INSERT grant
-for), `purge_after` exactly `deleted_at + 30 days` (CHECK). The list shows the last whole day it
-can surely be restored on, in the institute's zone (`lastDay`, `recycleBinLastDay` in
-`@jantrik/shared`): the day before the nightly run that first finds it due (01:00 in Dhaka,
-reaching every institute within the hour), so an item due between 00:00 and 02:00 in Dhaka shows
-the day before (review round 1 of #168, N1). No "delete forever" and no "empty the bin": the
-restrictive policy `recycle_bin_purge_only` lets no item go before its day, whoever deletes. A
-restored item stays listed, marked restored, until its day, and stays restored: the app's one
-update of an item is its restore, and a restored item never changes (the trigger
-`recycle_bin_items_update_guard`). Deleting the same row again makes a new item (one live item per row: `recycle_bin_items_one_live`).
+`deleted_at` and `purge_after` are the database's (column defaults the app has no INSERT grant for),
+`purge_after` exactly `deleted_at + 30 days` (CHECK). The list shows the last whole day it can
+surely be restored on, in the institute's zone (`lastDay`, `recycleBinLastDay` in
+`@jantrik/shared`): the day before the nightly run that first finds it due (01:00 in Dhaka, reaching
+every institute within the hour), so an item due between 00:00 and 02:00 in Dhaka shows the day
+before (review round 1 of #168, N1). The purge keeps that promise whatever time it runs (review
+round 2): it takes only items due by the run's time and by the start of its window (the latest 01:00
+in Dhaka) plus the hour (`recycleBinPurgeCutoff`, the sweep's start by the database's clock), so a
+late run (the worker down at 01:00, the job run at 09:00) or a long sweep never takes an item on its
+last day; the next night's run does. No "delete forever" and no "empty the bin": the restrictive
+policy `recycle_bin_purge_only` lets no item go before its day, whoever deletes. A restored item
+stays listed, marked restored, until its day, and stays restored: the app's one update of an item is
+its restore, and a restored item never changes (the trigger `recycle_bin_items_update_guard`).
+Deleting the same row again makes a new item (one live item per row: `recycle_bin_items_one_live`).
 
 ## Restore (P2-7a.3)
 
@@ -95,10 +99,11 @@ setup), or the refusal in words.
 ## The purge (P2-7a.5, P2-7a.6)
 
 A step of the daily log retention job (`log-retention`, `expire-logs`, 01:00 Dhaka; no new queue),
-for each institute before its logs: items past `purge_after`, 200 a transaction, their held files
-deleted through the file store unless the item was restored (`deleteMany`: one statement and one
-update of the total for all of them, no query per file, so a night of many fits the job's 15 s),
-then the items, one audit entry each (no actor, `purged: true`). Read-only institutes are skipped. Its log lines and checks:
+for each institute before its logs: items past `purge_after` and the run's cutoff (their last day
+over, above), 200 a transaction, their held files deleted through the file store unless the item
+was restored (`deleteMany`: one statement and one update of the total for all of them, no query per
+file, so a night of many fits the job's 15 s), then the items, one audit entry each (no actor,
+`purged: true`). Read-only institutes are skipped. Its log lines and checks:
 [exit.md](exit.md) → Retention, [deploy.md](deploy.md) → Monitoring. A held picture still counts in
 the institute's file total until the purge.
 
