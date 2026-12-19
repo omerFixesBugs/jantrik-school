@@ -1171,6 +1171,34 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     });
   });
 
+  it('the last day shown is the last whole day before the nightly run that purges it', async () => {
+    const q = await question('শেষ দিন');
+    await deleteQuestion(q.id).expect(204);
+    const item = await itemOf(q.id);
+    /** As the owner role: the item as if deleted at `deletedAt`. */
+    const deletedAt = async (iso: string) => {
+      const owner = ownerClient();
+      try {
+        await withTenant(owner, s.tenantId, (tx) =>
+          tx.$executeRawUnsafe(
+            `UPDATE recycle_bin_items
+             SET deleted_at = $2::timestamptz, purge_after = $2::timestamptz + interval '30 days'
+             WHERE id = $1::uuid`,
+            item.id,
+            iso,
+          ),
+        );
+      } finally {
+        await owner.$disconnect();
+      }
+      return (await list()).items.find((i) => i.id === item.id)!.lastDay;
+    };
+    // 10:00 in Dhaka on 17 June: all of 17 July (the 01:00 run on the 18th purges it).
+    expect(await deletedAt('2026-06-17T04:00:00.000Z')).toBe('2026-07-17');
+    // 00:30 in Dhaka on 17 June: the 01:00 run on 17 July purges it, so 16 July.
+    expect(await deletedAt('2026-06-16T18:30:00.000Z')).toBe('2026-07-16');
+  });
+
   it('the list: newest first, by kind, 50 a page with the next page’s key', async () => {
     const all = await list();
     expect(all.items.length).toBeGreaterThan(0);
