@@ -973,6 +973,24 @@ describe('library', () => {
         .expect(404)
         .expect((r) => expect(r.body.code).toBe('COPY_NOT_FOUND'));
     });
+
+    it('a copy’s damaged or lost note is the desk’s business, like who holds it', async () => {
+      const t = await newTitle({ title: 'ছেঁড়া পাতার বই', copies: 1 });
+      const c = t.copyList[0]!;
+      await desk()
+        .post(`/library/copies/${c.id}/state`, {
+          state: 'DAMAGED',
+          note: 'পাতা ছেঁড়া',
+          updatedAt: c.updatedAt,
+        })
+        .expect(200);
+      const forDesk = (await desk().get(`/library/titles/${t.id}`).expect(200))
+        .body as LibraryTitleDetail;
+      expect(forDesk.copyList[0]).toMatchObject({ state: 'DAMAGED', stateNote: 'পাতা ছেঁড়া' });
+      const forTeacher = (await teacher().get(`/library/titles/${t.id}`).expect(200))
+        .body as LibraryTitleDetail;
+      expect(forTeacher.copyList[0]).toMatchObject({ state: 'DAMAGED', stateNote: null });
+    });
   });
 
   describe('institutes apart', () => {
