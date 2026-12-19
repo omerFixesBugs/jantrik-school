@@ -79,5 +79,13 @@
       "room": "মোছার পর সরানো কক্ষ: {count}টি।",
       "other": "মোছার পর এটি যার অংশ ছিল তা সরানো হয়েছে।"
     }
+  },
+  "format": {
+    "detail": "{before} · {after}",
+    "list": "{before}, {after}",
+    "quoted": "“{text}”",
+    "numbered": "{label}. {text}",
+    "time": "{start}–{end}",
+    "previewOf": "{kind} · {what}"
   }
 }

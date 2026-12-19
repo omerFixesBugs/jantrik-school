@@ -271,6 +271,7 @@ function BinRow({
 /** The kind's own line: a question's subject and class, a paper's exam, a routine's year. */
 function Summary({ item }: { item: RecycleBinItemView }) {
   const t = useTranslations('recycleBin.summary');
+  const joined = useJoined();
   const locale = useLocale() as Locale;
   const n = (v: number) => formatCount(v, locale);
   const s = item.summary;
@@ -282,13 +283,11 @@ function Summary({ item }: { item: RecycleBinItemView }) {
           subject: binName(s.subject, locale),
           classLevel: binName(s.classLevel, locale),
         }),
-        [
+        joined('detail', [
           s.questionKind === 'MCQ' ? t('MCQ') : t('CQ', { marks: n(s.marks) }),
           s.chapter ? t('chapter', { chapter: s.chapter }) : null,
           s.picture ? t('picture') : null,
-        ]
-          .filter(Boolean)
-          .join(' · '),
+        ]),
       );
       break;
     case 'QUESTION_PAPER':
@@ -303,7 +302,7 @@ function Summary({ item }: { item: RecycleBinItemView }) {
       break;
     case 'ROUTINE_VERSION':
       lines.push(
-        [t('routine', { year: s.year }), s.note].filter(Boolean).join(' · '),
+        joined('detail', [t('routine', { year: s.year }), s.note]),
         t('routineCounts', { periods: n(s.periods), cells: n(s.cells) }),
       );
       break;
@@ -349,7 +348,7 @@ function PreviewDialog({
         <DialogHeader>
           <DialogTitle className="break-words">{title}</DialogTitle>
           <DialogDescription>
-            {t(`kind.${item.kind}`)} · {t('preview.title')}
+            {t('format.previewOf', { kind: t(`kind.${item.kind}`), what: t('preview.title') })}
           </DialogDescription>
         </DialogHeader>
         {preview.isError ? (
@@ -380,6 +379,7 @@ function PreviewDialog({
 /** Counts and first lines, in words: never the kept rows themselves. */
 function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
   const t = useTranslations('recycleBin.preview');
+  const f = useTranslations('recycleBin.format');
   const locale = useLocale() as Locale;
   const label = useLabel();
   const n = (v: number) => formatCount(v, locale);
@@ -395,7 +395,7 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
               <ol className="flex flex-col gap-1">
                 {body.options.map((o, i) => (
                   <li key={i} className="break-words">
-                    {MCQ_OPTION_LABELS[locale][i] ?? n(i + 1)}. {o}
+                    {f('numbered', { label: MCQ_OPTION_LABELS[locale][i] ?? n(i + 1), text: o })}
                   </li>
                 ))}
               </ol>
@@ -408,7 +408,10 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
                 {body.parts.map((p, i) => (
                   <li key={i} className="flex justify-between gap-3 break-words">
                     <span>
-                      {CQ_PART_LABELS[locale][i] ?? n(i + 1)}. {p.text}
+                      {f('numbered', {
+                        label: CQ_PART_LABELS[locale][i] ?? n(i + 1),
+                        text: p.text,
+                      })}
                     </span>
                     <span className="text-muted-foreground shrink-0 text-sm tabular-nums">
                       {t('marks', { marks: n(p.marks) })}
@@ -469,7 +472,10 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
                 {body.periods.map((p, i) => (
                   <li key={i} className="flex justify-between gap-3">
                     <span className="tabular-nums">
-                      {formatWallClock(p.startTime, locale)}–{formatWallClock(p.endTime, locale)}
+                      {f('time', {
+                        start: formatWallClock(p.startTime, locale),
+                        end: formatWallClock(p.endTime, locale),
+                      })}
                     </span>
                     <span className="text-muted-foreground break-words">
                       {p.kind === 'BREAK' ? (p.label ?? t('break')) : (p.label ?? t('class'))}
@@ -492,9 +498,26 @@ function personName(p: { name: string; nameBn: string | null }, locale: Locale):
   return (locale === 'bn' && p.nameBn) || p.name;
 }
 
+/**
+ * Parts in one line, joined as the language joins them (recycleBin.format: `detail` " · ", `list`
+ * ", "); empty parts are left out.
+ */
+function useJoined() {
+  const f = useTranslations('recycleBin.format');
+  return useCallback(
+    (how: 'detail' | 'list', parts: (string | null | undefined)[]): string =>
+      parts
+        .filter((x): x is string => Boolean(x))
+        .reduce((before, after) => (before ? f(how, { before, after }) : after), ''),
+    [f],
+  );
+}
+
 /** A restore's or a read's refusal in words (P2-7a.3), with what the answer names. */
 function useBinError() {
   const t = useTranslations('recycleBin.errors');
+  const f = useTranslations('recycleBin.format');
+  const joined = useJoined();
   const locale = useLocale() as Locale;
   const label = useLabel();
   const fallback = useErrorMessage();
@@ -533,13 +556,13 @@ function useBinError() {
           const parent = body['parent'];
           const inBin = Array.isArray(body['inBin'])
             ? (body['inBin'] as { label?: unknown }[]).flatMap((b) =>
-                typeof b.label === 'string' ? [`“${b.label}”`] : [],
+                typeof b.label === 'string' ? [f('quoted', { text: b.label })] : [],
               )
             : [];
           switch (parent) {
             case 'question':
               return inBin.length > 0
-                ? t('gone.questionInBin', { labels: inBin.join(', ') })
+                ? t('gone.questionInBin', { labels: joined('list', inBin) })
                 : t('gone.question', { count });
             case 'chapter':
               return typeof body['name'] === 'string'
@@ -569,6 +592,6 @@ function useBinError() {
       if (e.status === 404) return t('notFound');
       return fallback(e);
     },
-    [t, locale, label, fallback],
+    [t, f, joined, locale, label, fallback],
   );
 }

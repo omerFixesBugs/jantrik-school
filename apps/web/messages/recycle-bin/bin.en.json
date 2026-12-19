@@ -79,5 +79,13 @@
       "room": "Rooms removed since the delete: {count}.",
       "other": "Something it belongs to was removed after the delete."
     }
+  },
+  "format": {
+    "detail": "{before} · {after}",
+    "list": "{before}, {after}",
+    "quoted": "“{text}”",
+    "numbered": "{label}. {text}",
+    "time": "{start}–{end}",
+    "previewOf": "{kind} · {what}"
   }
 }
