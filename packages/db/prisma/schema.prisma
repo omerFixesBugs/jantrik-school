@@ -825,6 +825,10 @@ model User {
   assetProblemsClosed AssetLogEntry[] @relation("AssetProblemClosedBy")
   assetSettingsSaved  AssetSettings[] @relation("AssetSettingsUpdatedBy")
 
+  // Support tickets (phase 2 item 7b).
+  supportTicketsOpened  SupportTicket[]        @relation("SupportTicketOpenedBy")
+  supportTicketMessages SupportTicketMessage[] @relation("SupportTicketMessageBy")
+
   @@map("users")
 }
 
@@ -1090,6 +1094,10 @@ model Tenant {
   assetLocations  AssetLocation[]
   assets          Asset[]
   assetLogEntries AssetLogEntry[]
+
+  // Support tickets (phase 2 item 7b).
+  supportTickets        SupportTicket[]
+  supportTicketMessages SupportTicketMessage[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -2888,6 +2896,7 @@ model PlatformAdmin {
   exitsRequested   TenantExit[]              @relation("TenantExitRequestedBy")
   exitsCancelled   TenantExit[]              @relation("TenantExitCancelledBy")
   exitsDeleted     TenantExit[]              @relation("TenantExitDeletedBy")
+  supportMessages  SupportTicketMessage[]
 
   @@map("platform_admins")
 }
@@ -5113,6 +5122,105 @@ model AssetLogEntry {
   @@index([byUserId])
   @@index([closedById])
   @@map("asset_log_entries")
+}
+
+// ───────────────────────────── Support tickets (phase 2 item 7b) ─────────────────────────────
+// An institute asks, Jantrik answers (docs/plans/phase2.md → Item 7b, docs/platform.md → Support).
+// Tenant tables: the institute's own record (RLS, its export); the platform reads and answers
+// through its platform_* functions only (P2-7b.1, P2-7b.2).
+
+/// What a ticket is about (P2-7b).
+enum SupportTicketCategory {
+  QUESTION
+  PROBLEM
+  DATA_FIX
+  BILLING
+  IDEA
+  OTHER
+
+  @@map("support_ticket_category")
+}
+
+/// P2-7b.4: OPEN (Jantrik's turn), WAITING (the institute's turn), RESOLVED (Jantrik says done; an
+/// institute reply reopens it), CLOSED (by either side; final).
+enum SupportTicketStatus {
+  OPEN
+  WAITING
+  RESOLVED
+  CLOSED
+
+  @@map("support_ticket_status")
+}
+
+/// Who wrote a message: the institute (one of its OWNER/ADMIN) or Jantrik.
+enum SupportMessageAuthor {
+  INSTITUTE
+  PLATFORM
+
+  @@map("support_message_author")
+}
+
+/// A ticket: numbered per institute from 1 (under the institute's advisory lock), one shared
+/// thread for the institute's OWNER/ADMIN.
+model SupportTicket {
+  id              String                @id @default(uuid(7)) @db.Uuid
+  tenantId        String                @map("tenant_id") @db.Uuid
+  /// 1, 2, 3, … per institute (UNIQUE with the institute).
+  number          Int
+  /// 3–150 characters (CHECK).
+  subject         String
+  category        SupportTicketCategory
+  status          SupportTicketStatus   @default(OPEN)
+  /// The signed-in OWNER/ADMIN who opened it (global users; a policy holds it to the signed person).
+  openedById      String                @map("opened_by_id") @db.Uuid
+  lastMessageAt   DateTime              @map("last_message_at") @db.Timestamptz(3)
+  lastMessageBy   SupportMessageAuthor  @map("last_message_by")
+  /// When the institute last read the thread ("new reply": a Jantrik message after it).
+  instituteSeenAt DateTime?             @map("institute_seen_at") @db.Timestamptz(3)
+  /// Set exactly when CLOSED (CHECK).
+  closedAt        DateTime?             @map("closed_at") @db.Timestamptz(3)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  openedBy User                   @relation("SupportTicketOpenedBy", fields: [openedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  messages SupportTicketMessage[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, number])
+  @@index([tenantId, status, lastMessageAt])
+  /// The platform's inbox across institutes: by status, waiting longest first.
+  @@index([status, lastMessageAt, id])
+  @@index([openedById])
+  @@map("support_tickets")
+}
+
+/// One message of a ticket's thread: append-only (nobody updates or deletes one). Exactly one
+/// author column, matching `author` (CHECK); jantrik_app writes INSTITUTE rows only, the platform
+/// PLATFORM rows only (policies).
+model SupportTicketMessage {
+  id              String               @id @default(uuid(7)) @db.Uuid
+  tenantId        String               @map("tenant_id") @db.Uuid
+  ticketId        String               @map("ticket_id") @db.Uuid
+  author          SupportMessageAuthor
+  /// INSTITUTE: the signed-in OWNER/ADMIN who wrote it.
+  authorUserId    String?              @map("author_user_id") @db.Uuid
+  /// PLATFORM: the Jantrik admin who wrote it (never shown to the institute: "Jantrik support").
+  platformAdminId String?              @map("platform_admin_id") @db.Uuid
+  /// 1–5000 characters (CHECK).
+  body            String
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ticket        SupportTicket  @relation(fields: [tenantId, ticketId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  authorUser    User?          @relation("SupportTicketMessageBy", fields: [authorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  platformAdmin PlatformAdmin? @relation(fields: [platformAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, ticketId, createdAt])
+  @@index([authorUserId])
+  @@index([platformAdminId])
+  @@map("support_ticket_messages")
 }
 
 // ───────────────────────────── Promotion and new session (sprint 1 P5) ─────────────────────────────

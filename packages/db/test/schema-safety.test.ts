@@ -53,6 +53,9 @@ describe('schema safety net', () => {
         'asset_locations',
         'assets',
         'asset_log_entries',
+        // Phase 2 item 7b: support tickets (Tier C).
+        'support_tickets',
+        'support_ticket_messages',
         'appearance_settings',
         'fee_settings',
         'fee_heads',
@@ -696,6 +699,32 @@ describe('schema safety net', () => {
       (r) => r.fn !== 'app_current_platform_admin_id' && !PRE_SESSION_PLATFORM.includes(r.fn),
     );
     expect(needSession.filter((r) => !r.scoped)).toEqual([]);
+  });
+
+  // Phase 2 item 7b (Tier C): the support and trial-request functions are platform functions like
+  // the others (so the checks above and below cover them); pinned here by name, so a later
+  // migration cannot drop one into another owner or past the session check unnoticed.
+  it('the support functions (7b) are owned by jantrik_platform, pinned and need a session', async () => {
+    const SUPPORT = [
+      'platform_close_trial_request',
+      'platform_get_support_ticket',
+      'platform_list_support_tickets',
+      'platform_list_trial_requests',
+      'platform_reply_support_ticket',
+      'platform_set_support_ticket_status',
+      'platform_support_open_count',
+    ];
+    const rows = await app.$queryRaw<{ fn: string; ok: boolean }[]>`
+      SELECT p.proname AS fn,
+             (p.proowner = 'jantrik_platform'::regrole AND p.prosecdef
+              AND p.prosrc LIKE '%(SELECT public.app_current_platform_admin_id())%'
+              AND 'search_path=pg_catalog, public, pg_temp' = ANY(p.proconfig)
+              AND has_function_privilege('jantrik_platform_app', p.oid, 'EXECUTE')
+              AND NOT has_function_privilege('jantrik_app', p.oid, 'EXECUTE')) AS ok
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY(${SUPPORT})
+      ORDER BY 1`;
+    expect(rows).toEqual(SUPPORT.map((fn) => ({ fn, ok: true })));
   });
 
   // By owner, not by name: a new platform function whose migration copies an old

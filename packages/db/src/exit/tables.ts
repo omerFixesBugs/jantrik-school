@@ -352,6 +352,21 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
   asset_locations: institute,
   assets: institute,
   asset_log_entries: institute,
+  // Phase 2 item 7b: the institute's support tickets and their threads (what it asked Jantrik and
+  // Jantrik's answers). Which Jantrik admin wrote a reply is Jantrik's staff, not the institute's
+  // data: the institute sees "Jantrik support" (P2-7b.5).
+  support_tickets: institute,
+  support_ticket_messages: {
+    class: 'INSTITUTE',
+    exclude: {
+      platform_admin_id: "which Jantrik staff member wrote a reply (Jantrik's, not the institute's)",
+    },
+    reviewed: {
+      ticket_id: 'the support ticket the message belongs to (a support ticket, not an access ticket)',
+      author: 'who wrote it: the institute or Jantrik (INSTITUTE, PLATFORM)',
+      author_user_id: 'the institute member who wrote it (a person, not an authentication value)',
+    },
+  },
 
   // ── Promotion (P5) ──
   promotion_runs: institute,

@@ -205,6 +205,58 @@ describe('platform institute functions', () => {
     expect(row!.denied).toEqual([]);
   });
 
+  // Phase 2 item 7b (P2-7b.3): the platform now also reads a ticket's metadata, subject and messages,
+  // which the institute wrote to Jantrik on purpose, and the trial requests. Nothing else widens:
+  // these are the only institute tables it has any right on.
+  it('support (7b): reads tickets, their messages and trial requests; no other institute table gains a right', async () => {
+    const [row] = await owner.$queryRaw<{ tables: string[]; support: string[] }[]>`
+      SELECT
+        ARRAY(SELECT c.relname::text FROM pg_class c
+              WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+                AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid
+                            AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+                AND (has_any_column_privilege('jantrik_platform', c.oid, 'SELECT')
+                     OR has_any_column_privilege('jantrik_platform', c.oid, 'INSERT')
+                     OR has_any_column_privilege('jantrik_platform', c.oid, 'UPDATE'))
+              ORDER BY 1) AS tables,
+        ARRAY(SELECT tbl || '.' || col FROM (VALUES
+                ('support_tickets', 'subject'), ('support_tickets', 'status'),
+                ('support_ticket_messages', 'body'), ('support_ticket_messages', 'author'),
+                ('module_trial_requests', 'module_key'), ('module_trial_requests', 'requested_by_id'))
+                AS c(tbl, col)
+              WHERE has_column_privilege('jantrik_platform', tbl, col, 'SELECT')) AS support`;
+    expect(row!.tables).toEqual([
+      'attendance_sessions',
+      'audit_logs',
+      'institute_exports',
+      'memberships',
+      'module_trial_requests',
+      'platform_invoice_lines',
+      'platform_invoices',
+      'platform_payments',
+      'sms_logs',
+      'staff_profiles',
+      'student_imports',
+      'students',
+      'support_ticket_messages',
+      'support_tickets',
+      'tenant_modules',
+      'tenant_subscriptions',
+    ]);
+    expect(row!.support).toHaveLength(6);
+    // It closes a request (status) and changes a ticket's status and last message: never what the
+    // institute wrote, never a message.
+    const [writes] = await owner.$queryRaw<{ granted: string[] }[]>`
+      SELECT ARRAY(SELECT tbl || '.' || col FROM (VALUES
+          ('support_tickets', 'subject'), ('support_tickets', 'number'),
+          ('support_tickets', 'institute_seen_at'), ('support_tickets', 'opened_by_id'),
+          ('support_ticket_messages', 'body'), ('module_trial_requests', 'module_key'),
+          ('module_trial_requests', 'requested_by_id'), ('module_trial_requests', 'module_off_since'))
+          AS c(tbl, col)
+        WHERE has_column_privilege('jantrik_platform', tbl, col, 'UPDATE')) AS granted`;
+    expect(writes!.granted).toEqual([]);
+  });
+
   it('lists with search (wildcards are literal), filters, the owner and counts', async () => {
     const token = randomUUID().slice(0, 8);
     const plain = await createTenant(app, { name: `AxB ${token}` });
