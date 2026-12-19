@@ -1,5 +1,6 @@
 import { Prisma, RECYCLE_BIN_TABLE_NAMES, type RecycleBinTable, type TenantTx } from '@jantrik/db';
 import { apiError } from '../common/api-error.js';
+import { databaseError } from '../common/startup-check.js';
 
 /**
  * One table's rows in a recycle bin snapshot (phase 2 item 7a, P2-7a.1): every column of each row
@@ -124,25 +125,17 @@ export async function restoreTable(tx: TenantTx, t: BinTable): Promise<number> {
   }
 }
 
-/** The PostgreSQL error code of a failed query, through Prisma's or the pg adapter's wrapping. */
+/**
+ * The PostgreSQL error code of a failed write, as the pg adapter gives it (`databaseError`, the
+ * start-up check's reading); without it, Prisma's unique and foreign key errors.
+ */
 export function pgCode(error: unknown): string | null {
+  const code = databaseError(error)?.code;
+  if (typeof code === 'string') return code;
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    const meta = error.meta as
-      | {
-          code?: unknown;
-          driverAdapterError?: { cause?: { originalCode?: unknown; code?: unknown } };
-        }
-      | undefined;
-    const cause = meta?.driverAdapterError?.cause;
-    for (const c of [cause?.originalCode, meta?.code, cause?.code]) {
-      if (typeof c === 'string' && /^[0-9A-Z]{5}$/.test(c)) return c;
-    }
     if (error.code === 'P2002') return '23505';
     if (error.code === 'P2003') return '23503';
   }
-  const message = error instanceof Error ? error.message : '';
-  if (/duplicate key value|unique constraint/i.test(message)) return '23505';
-  if (/foreign key constraint/i.test(message)) return '23503';
   return null;
 }
 
