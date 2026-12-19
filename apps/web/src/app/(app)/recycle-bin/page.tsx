@@ -1,0 +1,558 @@
+'use client';
+
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CQ_PART_LABELS,
+  formatCount,
+  formatDate,
+  formatTime,
+  formatWallClock,
+  MCQ_OPTION_LABELS,
+  RECYCLE_BIN_KINDS,
+  type RecycleBinItemView,
+  type RecycleBinKind,
+  type RecycleBinList,
+  type RecycleBinPreview,
+  type RecycleBinPreviewBody,
+} from '@jantrik/shared';
+import { ArrowRightIcon, RotateCcwIcon } from 'lucide-react';
+import Link from 'next/link';
+import { useLocale, useTranslations } from 'next-intl';
+import { useCallback, useState } from 'react';
+import { Pill } from '@/components/kit/pill';
+import { SegmentedControl } from '@/components/kit/segmented-control';
+import { PageGate } from '@/components/page-gate';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Skeleton } from '@/components/ui/skeleton';
+import type { Locale } from '@/i18n/config';
+import { ApiError } from '@/lib/api/errors';
+import { useAuth } from '@/lib/auth/auth-provider';
+import { idPart } from '@/lib/documents/ids';
+import { useErrorMessage, useLabel } from '@/lib/hooks';
+import { binName, RECYCLE_BIN_KEY, restoredHref } from '@/lib/recycle-bin';
+
+type Filter = 'ALL' | RecycleBinKind;
+
+/** What a restore answered, shown under its item: a link to the work, or why not in words. */
+type Outcome =
+  | { id: string; ok: true; label: string; href: string }
+  | { id: string; ok: false; message: string };
+
+/**
+ * The recycle bin (phase 2 item 7a, docs/recycle-bin.md): deleted questions, draft papers and
+ * routine versions not yet in force, newest first, kept 30 days; OWNER/ADMIN preview one (its
+ * counts and first lines) and restore it, answered with a link to it or the conflict in words.
+ */
+export default function RecycleBinPage() {
+  return (
+    <PageGate page="recycleBin">
+      <RecycleBin />
+    </PageGate>
+  );
+}
+
+function RecycleBin() {
+  const t = useTranslations('recycleBin');
+  const locale = useLocale() as Locale;
+  const { client, session } = useAuth();
+  const queryClient = useQueryClient();
+  const describe = useBinError();
+  const [filter, setFilter] = useState<Filter>('ALL');
+  const [viewing, setViewing] = useState<RecycleBinItemView | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const itemTitle = (item: RecycleBinItemView) =>
+    item.summary.kind === 'ROUTINE_VERSION'
+      ? t('routineFrom', { date: formatDate(item.summary.validFrom, locale, 'long') })
+      : item.label;
+  const list = useInfiniteQuery({
+    queryKey: [RECYCLE_BIN_KEY, session?.tenant?.id, 'list', filter],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const query = new URLSearchParams();
+      if (filter !== 'ALL') query.set('kind', filter);
+      if (pageParam) query.set('before', idPart(pageParam));
+      const qs = query.toString();
+      return client.api<RecycleBinList>(`/recycle-bin${qs ? `?${qs}` : ''}`);
+    },
+    getNextPageParam: (last) => last.next,
+  });
+  const restore = useMutation({
+    mutationFn: (item: RecycleBinItemView) =>
+      client.api<RecycleBinItemView>(`/recycle-bin/${idPart(item.id)}/restore`, {
+        method: 'POST',
+      }),
+    onSuccess: (done) => {
+      setOutcome({ id: done.id, ok: true, label: itemTitle(done), href: restoredHref(done) });
+      setViewing(null);
+    },
+    onError: (e, item) => {
+      setOutcome({ id: item.id, ok: false, message: describe(e) });
+      setViewing(null);
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: [RECYCLE_BIN_KEY] }),
+  });
+  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const options = [
+    { value: 'ALL' as const, label: t('all') },
+    ...RECYCLE_BIN_KINDS.map((k) => ({ value: k, label: t(`kinds.${k}`) })),
+  ];
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-muted-foreground max-w-prose">{t('intro')}</p>
+      <SegmentedControl
+        value={filter}
+        onChange={(v) => {
+          setFilter(v);
+          setOutcome(null);
+        }}
+        options={options}
+        label={t('filter')}
+        className="self-start"
+        testId="bin-filter"
+      />
+      {list.isError ? (
+        <Alert>
+          <AlertDescription>{describe(list.error)}</AlertDescription>
+        </Alert>
+      ) : !list.data ? (
+        <Skeleton className="h-64 rounded-xl" />
+      ) : items.length === 0 ? (
+        <p className="bg-card text-muted-foreground rounded-xl border p-6 text-center">
+          {filter === 'ALL' ? t('empty') : t('emptyKind', { kind: t(`kinds.${filter}`) })}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-2" data-testid="bin-list">
+          {items.map((item) => (
+            <BinRow
+              key={item.id}
+              item={item}
+              title={itemTitle(item)}
+              outcome={outcome?.id === item.id ? outcome : null}
+              restoring={restore.isPending && restore.variables?.id === item.id}
+              onView={() => setViewing(item)}
+              onRestore={() => restore.mutate(item)}
+            />
+          ))}
+        </ul>
+      )}
+      {list.hasNextPage && (
+        <Button
+          variant="outline"
+          className="self-start"
+          disabled={list.isFetchingNextPage}
+          onClick={() => void list.fetchNextPage()}
+          data-testid="bin-more"
+        >
+          {t('more')}
+        </Button>
+      )}
+      {viewing && (
+        <PreviewDialog
+          item={viewing}
+          title={itemTitle(viewing)}
+          restoring={restore.isPending}
+          onRestore={() => restore.mutate(viewing)}
+          onClose={() => setViewing(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function BinRow({
+  item,
+  title,
+  outcome,
+  restoring,
+  onView,
+  onRestore,
+}: {
+  item: RecycleBinItemView;
+  title: string;
+  outcome: Outcome | null;
+  restoring: boolean;
+  onView: () => void;
+  onRestore: () => void;
+}) {
+  const t = useTranslations('recycleBin');
+  const locale = useLocale() as Locale;
+  const restored = item.restoredAt !== null;
+  return (
+    <li
+      className="bg-card flex flex-col gap-2 rounded-xl border p-3 shadow-xs"
+      data-testid="bin-item"
+      data-kind={item.kind}
+      data-entity={item.entityId}
+      data-restored={restored}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <span className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <Pill tone="neutral">{t(`kind.${item.kind}`)}</Pill>
+            {restored && <Pill tone="success">{t('restoredPill')}</Pill>}
+          </span>
+          <span className="font-medium break-words" data-testid="bin-label">
+            {title}
+          </span>
+          <Summary item={item} />
+          <span className="text-muted-foreground text-sm">
+            {item.deletedBy.id
+              ? t('deleted', {
+                  name: personName(item.deletedBy, locale),
+                  date: formatDate(item.deletedAt, locale, 'medium'),
+                  time: formatTime(item.deletedAt, locale),
+                })
+              : t('deletedNoName', {
+                  date: formatDate(item.deletedAt, locale, 'medium'),
+                  time: formatTime(item.deletedAt, locale),
+                })}
+          </span>
+          <span className="text-muted-foreground text-sm">
+            {restored && item.restoredBy
+              ? t('restoredOn', {
+                  name: personName(item.restoredBy, locale),
+                  date: formatDate(item.restoredAt!, locale, 'medium'),
+                })
+              : t('until', { date: formatDate(item.lastDay, locale, 'long') })}
+          </span>
+        </span>
+        <span className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={onView} data-testid="bin-view">
+            {t('view')}
+          </Button>
+          {!restored && (
+            <Button size="sm" onClick={onRestore} disabled={restoring} data-testid="bin-restore">
+              <RotateCcwIcon aria-hidden />
+              {restoring ? t('restoring') : t('restore')}
+            </Button>
+          )}
+        </span>
+      </div>
+      {outcome && (
+        <Alert variant={outcome.ok ? 'default' : 'destructive'} data-testid="bin-outcome">
+          <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {outcome.ok ? (
+              <>
+                <span>{t('restoredText', { label: outcome.label })}</span>
+                <Link
+                  href={outcome.href}
+                  className="inline-flex min-h-11 items-center gap-1 font-medium underline underline-offset-3"
+                  data-testid="bin-open"
+                >
+                  {t('open')}
+                  <ArrowRightIcon aria-hidden className="size-4 rtl:rotate-180" />
+                </Link>
+              </>
+            ) : (
+              <span>{outcome.message}</span>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+    </li>
+  );
+}
+
+/** The kind's own line: a question's subject and class, a paper's exam, a routine's year. */
+function Summary({ item }: { item: RecycleBinItemView }) {
+  const t = useTranslations('recycleBin.summary');
+  const locale = useLocale() as Locale;
+  const n = (v: number) => formatCount(v, locale);
+  const s = item.summary;
+  const lines: string[] = [];
+  switch (s.kind) {
+    case 'QUESTION':
+      lines.push(
+        t('question', {
+          subject: binName(s.subject, locale),
+          classLevel: binName(s.classLevel, locale),
+        }),
+        [
+          s.questionKind === 'MCQ' ? t('MCQ') : t('CQ', { marks: n(s.marks) }),
+          s.chapter ? t('chapter', { chapter: s.chapter }) : null,
+          s.picture ? t('picture') : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      );
+      break;
+    case 'QUESTION_PAPER':
+      lines.push(
+        t('paper', {
+          exam: binName(s.exam, locale),
+          subject: binName(s.subject, locale),
+          classLevel: binName(s.classLevel, locale),
+        }),
+        t('paperCounts', { mcq: n(s.mcq), cq: n(s.cq) }),
+      );
+      break;
+    case 'ROUTINE_VERSION':
+      lines.push(
+        [t('routine', { year: s.year }), s.note].filter(Boolean).join(' · '),
+        t('routineCounts', { periods: n(s.periods), cells: n(s.cells) }),
+      );
+      break;
+  }
+  return (
+    <>
+      {lines.map((line) => (
+        <span key={line} className="text-sm break-words">
+          {line}
+        </span>
+      ))}
+    </>
+  );
+}
+
+function PreviewDialog({
+  item,
+  title,
+  restoring,
+  onRestore,
+  onClose,
+}: {
+  item: RecycleBinItemView;
+  title: string;
+  restoring: boolean;
+  onRestore: () => void;
+  onClose: () => void;
+}) {
+  const t = useTranslations('recycleBin');
+  const tc = useTranslations('common');
+  const { client, session } = useAuth();
+  const describe = useBinError();
+  const preview = useQuery({
+    queryKey: [RECYCLE_BIN_KEY, session?.tenant?.id, 'preview', item.id],
+    queryFn: () => client.api<RecycleBinPreview>(`/recycle-bin/${idPart(item.id)}`),
+  });
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
+        data-testid="bin-preview"
+      >
+        <DialogHeader>
+          <DialogTitle className="break-words">{title}</DialogTitle>
+          <DialogDescription>
+            {t(`kind.${item.kind}`)} · {t('preview.title')}
+          </DialogDescription>
+        </DialogHeader>
+        {preview.isError ? (
+          <Alert>
+            <AlertDescription>{describe(preview.error)}</AlertDescription>
+          </Alert>
+        ) : !preview.data ? (
+          <Skeleton className="h-40 rounded-lg" />
+        ) : (
+          <PreviewBody body={preview.data.body} />
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {tc('close')}
+          </Button>
+          {item.restoredAt === null && (
+            <Button onClick={onRestore} disabled={restoring} data-testid="bin-preview-restore">
+              <RotateCcwIcon aria-hidden />
+              {restoring ? t('restoring') : t('restore')}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Counts and first lines, in words: never the kept rows themselves. */
+function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
+  const t = useTranslations('recycleBin.preview');
+  const locale = useLocale() as Locale;
+  const label = useLabel();
+  const n = (v: number) => formatCount(v, locale);
+  const heading = 'text-muted-foreground text-sm font-medium';
+  switch (body.kind) {
+    case 'QUESTION':
+      return (
+        <div className="flex flex-col gap-3">
+          <p className="break-words whitespace-pre-wrap">{body.stem}</p>
+          {body.options && (
+            <div className="flex flex-col gap-1">
+              <span className={heading}>{t('options')}</span>
+              <ol className="flex flex-col gap-1">
+                {body.options.map((o, i) => (
+                  <li key={i} className="break-words">
+                    {MCQ_OPTION_LABELS[locale][i] ?? n(i + 1)}. {o}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+          {body.parts && (
+            <div className="flex flex-col gap-1">
+              <span className={heading}>{t('parts')}</span>
+              <ol className="flex flex-col gap-1">
+                {body.parts.map((p, i) => (
+                  <li key={i} className="flex justify-between gap-3 break-words">
+                    <span>
+                      {CQ_PART_LABELS[locale][i] ?? n(i + 1)}. {p.text}
+                    </span>
+                    <span className="text-muted-foreground shrink-0 text-sm tabular-nums">
+                      {t('marks', { marks: n(p.marks) })}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </div>
+      );
+    case 'QUESTION_PAPER':
+      return (
+        <div className="flex flex-col gap-3">
+          <p className="font-medium break-words">{body.title}</p>
+          {body.instructions && (
+            <div className="flex flex-col gap-1">
+              <span className={heading}>{t('instructions')}</span>
+              <p className="break-words whitespace-pre-wrap">{body.instructions}</p>
+            </div>
+          )}
+          <div className="flex flex-col gap-1">
+            <span className={heading}>{t('questions')}</span>
+            {body.questions.length === 0 ? (
+              <p className="text-muted-foreground">{t('noQuestions')}</p>
+            ) : (
+              <ol className="flex flex-col gap-1.5" data-testid="bin-preview-questions">
+                {body.questions.map((q, i) => (
+                  <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span className="min-w-0 break-words">{q.line}</span>
+                    <span className="flex items-center gap-2">
+                      {q.inBin && <Pill tone="warning">{t('inBin')}</Pill>}
+                      <span className="text-muted-foreground text-sm tabular-nums">
+                        {t('marks', { marks: n(q.marks) })}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {body.more > 0 && (
+              <p className="text-muted-foreground text-sm">
+                {t('moreQuestions', { count: n(body.more) })}
+              </p>
+            )}
+          </div>
+        </div>
+      );
+    case 'ROUTINE_VERSION':
+      return (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <span className={heading}>{t('bell')}</span>
+            {body.periods.length === 0 ? (
+              <p className="text-muted-foreground">{t('noBell')}</p>
+            ) : (
+              <ol className="flex flex-col gap-1">
+                {body.periods.map((p, i) => (
+                  <li key={i} className="flex justify-between gap-3">
+                    <span className="tabular-nums">
+                      {formatWallClock(p.startTime, locale)}–{formatWallClock(p.endTime, locale)}
+                    </span>
+                    <span className="text-muted-foreground break-words">
+                      {p.kind === 'BREAK' ? (p.label ?? t('break')) : (p.label ?? t('class'))}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+          <p className="text-sm">
+            {t('sections', { section: label('section', 'Section'), count: n(body.sections) })}
+          </p>
+        </div>
+      );
+  }
+}
+
+/** A person as the bin names them: the Bangla name in Bangla when there is one. */
+function personName(p: { name: string; nameBn: string | null }, locale: Locale): string {
+  return (locale === 'bn' && p.nameBn) || p.name;
+}
+
+/** A restore's or a read's refusal in words (P2-7a.3), with what the answer names. */
+function useBinError() {
+  const t = useTranslations('recycleBin.errors');
+  const locale = useLocale() as Locale;
+  const label = useLabel();
+  const fallback = useErrorMessage();
+  return useCallback(
+    (e: unknown): string => {
+      if (!(e instanceof ApiError)) return fallback(e);
+      const body = (e.body ?? {}) as Record<string, unknown>;
+      const count = typeof body['missing'] === 'number' ? formatCount(body['missing'], locale) : '';
+      const date =
+        typeof body['validFrom'] === 'string' ? formatDate(body['validFrom'], locale, 'long') : '';
+      const inText = (key: string, fallbackWord: string) =>
+        label(key, fallbackWord, { inText: true });
+      switch (e.code) {
+        case 'ALREADY_RESTORED':
+        case 'RESTORE_SCHEMA_CHANGED':
+        case 'MODULE_OFF':
+        case 'ARCHIVED':
+          return t(e.code);
+        case 'RESTORE_TOO_LATE':
+          return t('RESTORE_TOO_LATE', { date });
+        case 'RESTORE_TAKEN':
+          return body['taken'] === 'validFrom'
+            ? t('RESTORE_TAKEN_validFrom', { date })
+            : t('RESTORE_TAKEN');
+        case 'RESTORE_PARENT_GONE': {
+          const parent = body['parent'];
+          const inBin = Array.isArray(body['inBin'])
+            ? (body['inBin'] as { label?: unknown }[]).flatMap((b) =>
+                typeof b.label === 'string' ? [`“${b.label}”`] : [],
+              )
+            : [];
+          switch (parent) {
+            case 'question':
+              return inBin.length > 0
+                ? t('gone.questionInBin', { labels: inBin.join(', ') })
+                : t('gone.question', { count });
+            case 'chapter':
+              return typeof body['name'] === 'string'
+                ? t('gone.chapter', { name: body['name'] })
+                : t('gone.chapterNoName');
+            case 'subject':
+            case 'examSubject':
+            case 'part':
+              return t(`gone.${parent}`, { subject: inText('subject', 'subject') });
+            case 'academicYear':
+              return t('gone.academicYear', {
+                academicYear: inText('academic_year', 'academic year'),
+              });
+            case 'shift':
+              return t('gone.shift', { shift: label('shift', 'Shift'), count });
+            case 'section':
+              return t('gone.section', { section: label('section', 'Section'), count });
+            case 'room':
+              return t('gone.room', { count });
+            case 'picture':
+              return t('gone.picture');
+            default:
+              return t('gone.other');
+          }
+        }
+      }
+      if (e.status === 404) return t('notFound');
+      return fallback(e);
+    },
+    [t, locale, label, fallback],
+  );
+}

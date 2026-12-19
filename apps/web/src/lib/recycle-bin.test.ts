@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { binName, restoredHref } from './recycle-bin';
+
+const ID = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+const OTHER = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
+const THIRD = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5d';
+const name = { nameBn: 'গণিত', nameEn: 'Mathematics' };
+
+describe('the recycle bin: where restored work is', () => {
+  it('a question: its subject’s bank; a paper: its builder; a routine: the setup', () => {
+    expect(
+      restoredHref({
+        entityId: ID,
+        summary: {
+          kind: 'QUESTION',
+          subjectId: OTHER,
+          subject: name,
+          classLevel: name,
+          chapter: null,
+          questionKind: 'MCQ',
+          marks: 1,
+          picture: false,
+        },
+      }),
+    ).toBe(`/exams/questions?subject=${OTHER}`);
+    expect(
+      restoredHref({
+        entityId: ID,
+        summary: {
+          kind: 'QUESTION_PAPER',
+          examId: OTHER,
+          examSubjectId: THIRD,
+          exam: name,
+          subject: name,
+          classLevel: name,
+          mcq: 0,
+          cq: 0,
+        },
+      }),
+    ).toBe(`/exams/${OTHER}/papers/${ID}?subject=${THIRD}`);
+    expect(
+      restoredHref({
+        entityId: ID,
+        summary: {
+          kind: 'ROUTINE_VERSION',
+          academicYearId: OTHER,
+          year: '2026',
+          validFrom: '2026-08-01',
+          note: null,
+          periods: 0,
+          cells: 0,
+        },
+      }),
+    ).toBe('/routine/setup');
+  });
+
+  it('never builds a link from something that is not an id', () => {
+    expect(() =>
+      restoredHref({
+        entityId: '../../platform',
+        summary: {
+          kind: 'QUESTION_PAPER',
+          examId: OTHER,
+          examSubjectId: THIRD,
+          exam: name,
+          subject: name,
+          classLevel: name,
+          mcq: 0,
+          cq: 0,
+        },
+      }),
+    ).toThrow();
+  });
+
+  it('a kept name in the reader’s language, or the other one', () => {
+    expect(binName(name, 'bn')).toBe('গণিত');
+    expect(binName(name, 'en')).toBe('Mathematics');
+    expect(binName({ nameBn: '', nameEn: 'Maths' }, 'bn')).toBe('Maths');
+  });
+});

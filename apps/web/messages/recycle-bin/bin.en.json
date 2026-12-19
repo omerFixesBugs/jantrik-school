@@ -1,0 +1,81 @@
+{
+  "intro": "Deleted questions, draft question papers and class routines not yet in force stay here for 30 days. Restore one to bring it back as it was; after 30 days it is removed for good.",
+  "filter": "Show",
+  "all": "All",
+  "kinds": {
+    "QUESTION": "Questions",
+    "QUESTION_PAPER": "Question papers",
+    "ROUTINE_VERSION": "Class routines"
+  },
+  "kind": {
+    "QUESTION": "Question",
+    "QUESTION_PAPER": "Question paper",
+    "ROUTINE_VERSION": "Class routine"
+  },
+  "routineFrom": "From {date}",
+  "empty": "Nothing deleted in the last 30 days.",
+  "emptyKind": "No {kind} deleted in the last 30 days.",
+  "deleted": "Deleted by {name}, {date} at {time}",
+  "deletedNoName": "Deleted {date} at {time}",
+  "until": "Can be restored until {date}",
+  "restoredOn": "Restored by {name}, {date}",
+  "restoredPill": "Restored",
+  "more": "Show more",
+  "view": "View",
+  "restore": "Restore",
+  "restoring": "Restoring…",
+  "open": "Open it",
+  "restoredText": "“{label}” is back as it was.",
+  "summary": {
+    "question": "{subject}, {classLevel}",
+    "chapter": "Chapter: {chapter}",
+    "MCQ": "MCQ",
+    "CQ": "Creative question, {marks} marks",
+    "picture": "with a picture",
+    "paper": "{exam} · {subject}, {classLevel}",
+    "paperCounts": "{mcq} MCQs, {cq} creative questions",
+    "routine": "Year {year}",
+    "routineCounts": "{periods} periods, {cells} classes"
+  },
+  "preview": {
+    "title": "What it holds",
+    "options": "Options",
+    "parts": "Parts",
+    "marks": "{marks} marks",
+    "instructions": "Instructions",
+    "questions": "Questions",
+    "inBin": "In the recycle bin",
+    "moreQuestions": "and {count} more",
+    "noQuestions": "No questions on it yet.",
+    "bell": "The bell",
+    "noBell": "No periods set.",
+    "break": "Break",
+    "class": "Class",
+    "sections": "{section} with classes set: {count}"
+  },
+  "errors": {
+    "notFound": "It is no longer in the recycle bin.",
+    "ALREADY_RESTORED": "It was restored already.",
+    "RESTORE_TAKEN": "Something made since the delete has its place, so it cannot come back.",
+    "RESTORE_TAKEN_validFrom": "Another routine starts on {date} now. Delete that one first, then restore this one.",
+    "RESTORE_TOO_LATE": "Its start day ({date}) has come: restoring it would change days already past.",
+    "RESTORE_SCHEMA_CHANGED": "Jantrik has changed how this is kept since it was deleted, so it cannot be restored. Please tell Jantrik support.",
+    "MODULE_OFF": "Exams are off for this institute, so this cannot be restored now.",
+    "ARCHIVED": "Its exam is archived.",
+    "gone": {
+      "subject": "Its {subject} was removed after the delete.",
+      "chapter": "Its chapter “{name}” was removed after the delete. Add the chapter again, then restore.",
+      "chapterNoName": "Its chapter was removed after the delete. Add the chapter again, then restore.",
+      "picture": "Its picture is gone.",
+      "examSubject": "Its {subject} is no longer in the exam (or the exam is gone).",
+      "part": "The {subject} no longer has a part this paper covers.",
+      "question": "Questions of it no longer in the question bank: {count}.",
+      "questionInBin": "Some of its questions are in the recycle bin. Restore them first: {labels}",
+      "academicYear": "Its {academicYear} was removed.",
+      "shift": "{shift} removed since the delete: {count}. Restoring would leave its periods without them.",
+      "section": "{section} removed since the delete: {count}. Restoring would leave its classes without them.",
+      "room": "Rooms removed since the delete: {count}.",
+      "other": "Something it belongs to was removed after the delete."
+    }
+  }
+}
