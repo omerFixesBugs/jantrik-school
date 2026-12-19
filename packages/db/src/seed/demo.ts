@@ -36,6 +36,7 @@ import {
   seedStaffLeaveTypes,
   type StaffLeaveSeedResult,
 } from './demo-staff-leave.js';
+import { seedShaplaAssets, type AssetSeedResult } from './demo-assets.js';
 import { seedShaplaLibrary, type LibrarySeedResult } from './demo-library.js';
 import { seedPastAttendance } from './past-attendance.js';
 
@@ -140,6 +141,8 @@ interface DemoTenant {
   staffLeave?: (tx: TenantTx, ctx: DemoContext) => Promise<StaffLeaveSeedResult>;
   /** The library's titles, copies, a keeper and a few loans (phase 2 item 4): docs/library.md. */
   library?: (tx: TenantTx, ctx: DemoContext) => Promise<LibrarySeedResult>;
+  /** The asset register: locations, assets and a few log entries (phase 2 item 6): docs/assets.md. */
+  assets?: (tx: TenantTx, ctx: DemoContext) => Promise<AssetSeedResult>;
 }
 
 /** National holidays (same for every demo tenant). */
@@ -331,6 +334,7 @@ const DEMO_TENANTS: DemoTenant[] = [
     routine: seedShaplaRoutine,
     staffLeave: seedShaplaStaffLeave,
     library: seedShaplaLibrary,
+    assets: seedShaplaAssets,
     sectionTeachers: [
       { phone: '01711000002', section: 'CLASS_6/ক', classTeacher: true },
       { phone: '01911000999', section: 'CLASS_9/ক', classTeacher: true },
@@ -896,6 +900,10 @@ async function seedTenantData(
   if (def.library) {
     const l = await def.library(tx, ctx);
     notes.push(`a library of ${l.titles} titles, ${l.copies} copies and ${l.loans} loans`);
+  }
+  if (def.assets) {
+    const a = await def.assets(tx, ctx);
+    notes.push(`${a.assets} assets in ${a.locations} locations, with ${a.entries} log entries`);
   }
   const punches = def.devices
     ? await seedDemoDevices(tx, {
