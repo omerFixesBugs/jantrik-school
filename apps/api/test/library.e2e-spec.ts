@@ -303,10 +303,15 @@ describe('library', () => {
       expect(
         (await admin().post('/library/titles', { title: 'x', accessionNos: ['#1'] })).status,
       ).toBe(400);
-      expect((await audits(first.id)).map((a) => [a.entity, a.action])).toEqual([
-        ['library_title', 'CREATE'],
-        ['library_copy', 'CREATE'],
-        ['library_copy', 'CREATE'],
+      // A batch of copies is one row on its title, with the numbers.
+      expect((await audits(first.id)).map((a) => [a.entity, a.action, a.newValues])).toEqual([
+        ['library_title', 'CREATE', expect.objectContaining({ title: 'আম আঁটির ভেঁপু' })],
+        [
+          'library_title',
+          'UPDATE',
+          { copiesAdded: 3, accessionNos: ['L-000001', 'L-000002', 'L-000003'] },
+        ],
+        ['library_title', 'UPDATE', { copiesAdded: 2, accessionNos: ['L-000005', 'L-000006'] }],
       ]);
     });
 
