@@ -2429,7 +2429,8 @@ ON UPDATE RESTRICT`; no DELETE grant anywhere (nothing in the library is deleted
   `shelf` (≤ 60), `note` (≤ 1000, line breaks allowed), `created_by_id`. Grants `SELECT, INSERT`
   and UPDATE of the catalogued fields (never `created_by_id`).
 - **`library_copies`**: `(tenant_id, title_id)` → `library_titles`, `accession_no`
-  (`^[A-Z0-9][A-Z0-9./-]{0,29}$`, `UNIQUE (tenant_id, accession_no)`), `state`, `state_note`
+  (`^[A-Z0-9][A-Z0-9./-]{0,29}$`, the app types at most 18 for a new copy,
+  `UNIQUE (tenant_id, accession_no)`), `state`, `state_note`
   (≤ 500), `state_changed_at`, `created_by_id`; `UNIQUE (tenant_id, id, title_id)` for the loans'
   key. Grants `SELECT, INSERT` and `UPDATE (state, state_note, state_changed_at, updated_at)`: the
   number and the title never change.

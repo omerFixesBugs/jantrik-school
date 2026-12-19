@@ -22,37 +22,45 @@ overdue list. No fines money yet."
   which is its barcode. Copies are never deleted: WITHDRAWN is the way out.
 - **Accession numbers** are ASCII (upper case, digits, `-`, `.`, `/`, at most 30), unique per
   institute. Numbered by the counter, `<prefix>-<6 digits>` (`L-000123`; just the digits with no
-  prefix), or typed in for books that already carry labels. The counter
-  (`library_settings.last_accession_no`) moves under the settings row's lock and skips numbers
-  already typed in; typed numbers already used are refused (409 `ACCESSION_TAKEN` with the list).
-  A new prefix numbers new copies only.
+  prefix), or typed in for books that already carry labels. A number typed in for a new copy is
+  at most 18 characters (`LIBRARY_LIMITS.typedAccessionNo`; 422 `ACCESSION_TOO_LONG` with the
+  numbers and the limit, and the forms say so before saving): longer, its Code 128 bars are too
+  thin to print or scan on the 62 mm label. Auto numbers are shorter; looking a copy up still
+  takes up to 30. The counter (`library_settings.last_accession_no`) moves under the settings
+  row's lock and skips numbers already typed in; typed numbers already used are refused (409
+  `ACCESSION_TAKEN` with the list). A new prefix numbers new copies only. A batch of new copies
+  is one audit row on its title (`library_title`, `copiesAdded` and the numbers).
 - **Copy states:** AVAILABLE (on the shelf), ON_LOAN (only through a loan), LOST, DAMAGED,
   WITHDRAWN. A copy out changes by hand only to LOST, which closes its loan as LOST; anything else
   while out is 409 `COPY_ON_LOAN` (take it back first). Withdrawing, and bringing a withdrawn copy
-  back, is OWNER/ADMIN's. Every change is audited (`library_copy`); a stale screen is 409 `STALE`.
+  back, is OWNER/ADMIN's. Every change is audited (`library_copy`), a return marked damaged and a
+  copy lost while out included; a stale screen is 409 `STALE`. A damaged or lost copy's note is
+  shown only to OWNER/ADMIN and the keepers, as who has a copy is.
 - **Members:** every ACTIVE student enrolled in the current academic year, and every staff member
   with an ACTIVE staff role and a staff profile (P2-4.6). A loan names exactly one of them
-  (composite keys and a CHECK). Someone who left keeps their history; they cannot borrow (422
-  `MEMBER_NOT_ACTIVE`).
+  (composite keys and a CHECK). Someone who left keeps their history; they cannot borrow or renew
+  (422 `MEMBER_NOT_ACTIVE`, override or not): a book they still have is returned or marked lost.
 - **A loan** (`library_loans`): a copy (with its title), a member, the issue date and time, who
   issued it, the due date, renewals, and its closing (when, the day, who, RETURNED or LOST, a
   note). One open loan per copy (a partial unique index, and the copy's row lock). Loans are
   history: the app may only change the due date, the renewals and the closing columns; nothing is
   deleted.
 - **Categories** (`library_categories`): a per-institute list like the lead sources, seeded with
-  ten on its first read (পাঠ্যবই, গল্প ও উপন্যাস, কবিতা, বিজ্ঞান, ইতিহাস, জীবনী, ধর্ম, অভিধান ও
-  রেফারেন্স, শিশু-কিশোর, অন্যান্য); added, renamed, ordered, turned off; never deleted.
+  ten on OWNER/ADMIN's first read (the settings page) or first change (পাঠ্যবই, গল্প ও উপন্যাস,
+  কবিতা, বিজ্ঞান, ইতিহাস, জীবনী, ধর্ম, অভিধান ও রেফারেন্স, শিশু-কিশোর, অন্যান্য); added, renamed,
+  ordered, turned off; never deleted. Other staff, the keepers too, only read it: their reads
+  write nothing (an empty list until then).
 
 ## Who may do what
 
-| What                                                                   | Who                                |
-| ---------------------------------------------------------------------- | ---------------------------------- |
-| Search the catalogue, open a title (who has a copy is hidden)          | every staff role                   |
-| Issue, return, renew; members; the overdue list and its CSV; labels    | OWNER, ADMIN and the keepers       |
-| Add copies; mark a copy lost or damaged, or back on the shelf          | OWNER, ADMIN and the keepers       |
-| Add and edit titles; withdraw a copy or bring it back                  | OWNER, ADMIN                       |
-| Lend past the limit or to a member with a late book; renew a late loan | OWNER, ADMIN (`override`, audited) |
-| The rules, the keepers, the categories                                 | OWNER, ADMIN                       |
+| What                                                                      | Who                                |
+| ------------------------------------------------------------------------- | ---------------------------------- |
+| Search the catalogue, open a title (who has a copy, and its note, hidden) | every staff role                   |
+| Issue, return, renew; members; the overdue list and its CSV; labels       | OWNER, ADMIN and the keepers       |
+| Add copies; mark a copy lost or damaged, or back on the shelf             | OWNER, ADMIN and the keepers       |
+| Add and edit titles; withdraw a copy or bring it back                     | OWNER, ADMIN                       |
+| Lend past the limit or to a member with a late book; renew a late loan    | OWNER, ADMIN (`override`, audited) |
+| The rules, the keepers, the categories                                    | OWNER, ADMIN                       |
 
 **Keepers** (`library_keepers`) are named by OWNER/ADMIN from the active staff with a staff
 profile (422 `KEEPER_NOT_STAFF`). Removing one sets `removed_at` (and who); adding them again
@@ -71,7 +79,9 @@ The settings row is made on its first write; until then the defaults apply.
 | Accession prefix                | `L`     | 0–8 of A–Z, 0–9 |
 
 - **Issue:** the copy must be AVAILABLE (409 `COPY_NOT_AVAILABLE` with its state). The issue date
-  is today, or up to 60 days back for a paper register (422 `ISSUE_DATE`); never ahead. The due
+  is today, or up to 60 days back for a paper register (422 `ISSUE_DATE`); never ahead, and never
+  before the day the copy came back from its last loan (422 `ISSUE_DATE` with `returnedOn`, so two
+  loans of a copy never overlap; the day itself is fine). The due
   date is the issue date plus the member's loan days, or later (at most a year after the issue;
   422 `DUE_DATE`). A member with a late book (409 `MEMBER_OVERDUE`) or at the limit (409
   `LOAN_LIMIT`) borrows only with an OWNER/ADMIN's override, which the audit row records
@@ -81,7 +91,8 @@ The settings row is made on its first write; until then the defaults apply.
   on the shelf. A late return says how late; there is no fine.
 - **Renew:** the due date plus the loan days, up to the renewals allowed (409 `RENEWAL_LIMIT`). A
   late loan is returned, not renewed (409 `LOAN_OVERDUE`), unless an OWNER/ADMIN overrides: then
-  the new due date counts from today.
+  the new due date counts from today. Only for a member who still belongs (422
+  `MEMBER_NOT_ACTIVE`, no override; the member's page shows no renew button for them).
 - **Locks:** a copy's row first, then its loan's, then the member's advisory lock, always in that
   order.
 
@@ -104,12 +115,17 @@ One sidebar item, **লাইব্রেরি / Library** (group academic, mod
   skipped.
 - `/library/issue` and `/library/return`: a USB scanner types the label into the focused field
   and presses Enter, which submits; typed numbers in Bangla digits or lower case work too
-  (`normalizeAccessionNo`). Issue finds the member by name or student number; a member's page
-  links here with the member chosen (`?student=` or `?staff=`). Return takes the book back at
-  once.
+  (`normalizeAccessionNo`). The field is emptied and focused at once and stays submittable while
+  the number before is on its way, so a fast second scan is neither lost nor glued to the first
+  (return: each scan goes with the damaged switch and note as they were; issue: the latest scan's
+  copy is shown). Issue finds the member by name or student number; a member's page links here
+  with the member chosen (`?student=` or `?staff=`). Return takes the book back at once.
 - `/library/overdue`: late books, the latest first, with days late, class and section (or role),
   the guardian's phone (tap to call); by member kind, class and section; CSV (UTF-8 with a BOM,
-  ASCII digits, phones as `01XXX-XXXXXX`, formula-safe through `toCsv`) and a printed list on A4.
+  ASCII digits, phones as `01XXX-XXXXXX`, formula-safe through `toCsv`; class, section and roll
+  headed with the institute's own words, else its type's, as the routine's CSV) and a printed
+  list on A4. On every screen class, section and roll are the institute's words
+  (`label('class_level' | 'section' | 'roll')`), never fixed ones.
 - `/library/members`: find by name, student number, or class, section and roll.
   `…/student/[id]` and `…/staff/[id]`: books out (return, renew), what they borrowed before (the
   newest 200), limits, the guardian's phone.
@@ -144,12 +160,25 @@ issued 20 days before the seed day).
   encoder against known patterns and checksums.
 - `packages/db/test/library-rls.test.ts`: isolation, composite keys, grants (no DELETE; loan
   history columns), the open-loan index, every CHECK.
-- `apps/api/test/library.e2e-spec.ts`: who may do what, categories, numbering, limits and dates,
-  two desks at once, return, renew, lost, the overdue list and CSV, members, the home page,
-  institutes apart.
-- `apps/web/src/lib/library.test.ts`: typed number lists, label sheets, the title form.
+- `apps/api/test/library.e2e-spec.ts`: who may do what, categories (no writes for other staff),
+  numbering, limits and dates, return, renew, lost, the audit rows, the overdue list and CSV (the
+  institute's words), members, the home page, institutes apart; members who left (no renew), an
+  issue date before the copy's last return, typed numbers over 18, a copy's note hidden from
+  other staff; the races: two desks issuing one copy, two copies at once to a member one below
+  the limit, two batches of copies and one typed number twice at once, a deactivated keeper.
+- `apps/web/src/lib/library.test.ts`: typed number lists (too long ones too), label sheets, the
+  title form.
 - `apps/web/e2e/library.spec.ts`: a title with two copies → labels → issue by number → a late
-  issue on the overdue list → return, with the counts.
+  issue on the overdue list → both returned by two quick scans, with the counts.
+
+## Kept as they are
+
+- **Last writer wins** on the settings and the categories: two OWNER/ADMINs saving at once do not
+  see each other's change (each save is whole under its lock; there is no `STALE` check, unlike
+  a title or a copy). Rare, and the audit log shows both.
+- **Copying a paper register:** a keeper is stopped by a member's late book (409
+  `MEMBER_OVERDUE`) when entering that member's other old loans, as on any issue; an OWNER/ADMIN
+  enters them with the override (audited).
 
 ## Left for later
 
