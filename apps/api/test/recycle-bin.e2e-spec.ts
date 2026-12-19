@@ -20,6 +20,7 @@ import {
 import sharp from 'sharp';
 import { FILE_STORE, type FileStore, type PutFile } from '../src/files/file-store.js';
 import { restoreTable, snapshotTable, type BinTable } from '../src/recycle-bin/bin-rows.js';
+import { BIN_PURGE_BATCH } from '../src/recycle-bin/recycle-bin.service.js';
 import { LogRetentionService } from '../src/retention/log-retention.service.js';
 import { Db } from '../src/tenancy/db.service.js';
 import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
@@ -810,7 +811,7 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     });
   });
 
-  it('300 items with pictures due one night: one lookup and one delete for their files, well inside the job’s time', async () => {
+  it('300 items with pictures due one night: one delete for each batch’s files, no query per file', async () => {
     const retention = h.app.get(LogRetentionService);
     await retention.purgeRecycleBin(s.tenantId);
     const jobs = h.app.get(TenantJobRunner);
@@ -864,18 +865,19 @@ describe('the recycle bin (phase 2 item 7a)', () => {
       await client.$disconnect();
     }
     const each = [vi.spyOn(store, 'meta'), vi.spyOn(store, 'delete')];
+    const batched = vi.spyOn(store, 'deleteMany');
 
-    const started = performance.now();
     expect(await retention.purgeRecycleBin(s.tenantId)).toEqual({
       items: 300,
       files: 300,
       leftBehind: 0,
     });
-    const took = performance.now() - started;
 
-    // No query per file (a night of many could otherwise pass the job's 15 s and never purge).
+    // No query per file (a night of many could otherwise pass the job's 15 s and never purge):
+    // one delete for each batch's files.
     for (const spy of each) expect(spy).not.toHaveBeenCalled();
-    expect(took).toBeLessThan(5_000);
+    expect(batched.mock.calls.length).toBe(Math.ceil(300 / BIN_PURGE_BATCH));
+    expect(batched.mock.calls.flatMap(([ids]) => ids).sort()).toEqual([...fileIds].sort());
     expect(await usage()).toEqual(before);
     expect(
       await withTenant(h.prisma, s.tenantId, (tx) =>
