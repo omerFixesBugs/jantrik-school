@@ -200,12 +200,20 @@ describe('library', () => {
   });
 
   describe('categories and settings', () => {
-    it('the first read adds ten categories once; OWNER/ADMIN add, rename and turn one off', async () => {
-      const list = (await teacher().get('/library/categories').expect(200))
+    it('OWNER/ADMIN’s first read adds ten categories once (other staff write nothing); they add, rename and turn one off', async () => {
+      // Other staff, the keeper too, only read: nothing is written for them.
+      expect((await teacher().get('/library/categories').expect(200)).body).toEqual([]);
+      expect((await desk().get('/library/categories').expect(200)).body).toEqual([]);
+      const written = await withTenant(h.prisma, s.tenantId, async (tx) => ({
+        rows: await tx.libraryCategory.count(),
+        audits: await tx.auditLog.count({ where: { entity: 'library_category' } }),
+      }));
+      expect(written).toEqual({ rows: 0, audits: 0 });
+      const list = (await admin().get('/library/categories').expect(200))
         .body as LibraryCategoryView[];
       expect(list).toHaveLength(10);
       expect(list[0]).toMatchObject({ nameBn: 'পাঠ্যবই', nameEn: 'Textbooks', isActive: true });
-      const again = (await admin().get('/library/categories').expect(200))
+      const again = (await teacher().get('/library/categories').expect(200))
         .body as LibraryCategoryView[];
       expect(again.map((c) => c.id)).toEqual(list.map((c) => c.id));
       const theirs = (await api(h, other.tokens.admin).get('/library/categories').expect(200))
