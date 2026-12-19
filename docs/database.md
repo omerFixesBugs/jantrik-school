@@ -2512,13 +2512,16 @@ policy and `UNIQUE (tenant_id, id)` on both; no DELETE grant anywhere.
   inbox). `jantrik_app`: `SELECT, INSERT` and `UPDATE (status, last_message_at, last_message_by,
 institute_seen_at, closed_at, updated_at)`; restrictive `institute_opener` (INSERT: the opener
   is the signed-in person). `jantrik_platform`: column SELECT, `UPDATE (status, last_message_at,
-last_message_by, closed_at, updated_at)`, `platform_read` and `platform_update`.
+last_message_by, closed_at, updated_at)`, `platform_read` and `platform_update`. Trigger
+  `support_tickets_closed_final` (BEFORE UPDATE, every role; plain plpgsql, `search_path` pinned,
+  EXECUTE revoked from PUBLIC): a CLOSED ticket may change only `institute_seen_at` and
+  `updated_at` (`SUPPORT_TICKET_CLOSED`, check_violation).
 - **`support_ticket_messages`** (append-only: `created_at` only, no UPDATE grant for anyone):
   `(tenant_id, ticket_id)` → `support_tickets`, `author`, `author_user_id` (INSTITUTE) or
   `platform_admin_id` (PLATFORM): CHECK `support_ticket_messages_author`, exactly the one the
   author names; `body` (1–5000, line breaks and tabs allowed, no other control character).
-  `jantrik_app`: `SELECT, INSERT`, restrictive `institute_author` (INSTITUTE, no admin, the
-  signed-in person). `jantrik_platform`: column SELECT and INSERT, `platform_read`,
+  `jantrik_app`: column SELECT of every column but `platform_admin_id` (which admin wrote is
+  Jantrik's), INSERT, restrictive `institute_author` (INSTITUTE, no admin, the signed-in person). `jantrik_platform`: column SELECT and INSERT, `platform_read`,
   `platform_insert` and restrictive `platform_author` (PLATFORM, an admin, no user).
 - **`module_trial_requests`** (phase 2 item 1): `jantrik_platform` gains column SELECT,
   `UPDATE (status, updated_at)`, `platform_read`, and `platform_update` (`WITH CHECK (status =
@@ -2528,7 +2531,9 @@ last_message_by, closed_at, updated_at)`, `platform_read` and `platform_update`.
   `platform_list_support_tickets`, `platform_support_open_count`, `platform_get_support_ticket`,
   `platform_reply_support_ticket`, `platform_set_support_ticket_status`,
   `platform_list_trial_requests`, `platform_close_trial_request`. Each write audits in both logs
-  in its transaction.
+  in its transaction. The reply and the status change take the `updated_at` the admin's page
+  showed and raise `PLATFORM_STALE` when it differs under the row lock (a status change always, a
+  reply when it resolves); the reply checks its body as the CHECK does.
 - Exit: both INSTITUTE (`src/exit/tables.ts`; `platform_admin_id` excluded: which Jantrik staff
   member wrote is Jantrik's). Audit entities `support_ticket`, `support_message` NOT_YET_LISTED.
   Tests: `support-rls.test.ts` (isolation, grants, append-only, the author policies, every CHECK,

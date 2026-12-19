@@ -83,6 +83,9 @@ guardians or attendance beyond counts, and what the institute itself wrote in a 
 - **Short:** 30 minutes idle, 8 hours at most.
   - Every request checks the session in the database and renews the idle time, never past the
     8-hour end.
+  - So the platform UI never polls: no request on a timer, or an open tab would never go idle
+    (the nav's OPEN-ticket count is read on each page, on window focus and after a ticket write;
+    `apps/web/src/lib/platform/support.ts`, and a `page.clock` check in `e2e/support.spec.ts`).
   - Logging out, `disable`, `password` and `reset-2fa` end sessions at once.
 - **Separate in both directions:**
   - Institute bearer tokens are ignored on `/platform/*` (401).
@@ -147,8 +150,8 @@ guardians or attendance beyond counts, and what the institute itself wrote in a 
     - Support (phase 2 item 7b, "Support tickets" below):
       `platform_list_support_tickets(status, category, tenant_id, after_at, after_id, limit)`,
       `platform_support_open_count()`, `platform_get_support_ticket(id)`,
-      `platform_reply_support_ticket(id, body, status, ip)`,
-      `platform_set_support_ticket_status(id, status, ip)`,
+      `platform_reply_support_ticket(id, body, status, seen_updated_at, ip)`,
+      `platform_set_support_ticket_status(id, status, seen_updated_at, ip)`,
       `platform_list_trial_requests(status, after_at, after_id, limit)`,
       `platform_close_trial_request(id, note, ip)`
 - **What `jantrik_platform` may read** (column grants, so a function body cannot read more):
@@ -398,10 +401,10 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
   signed-in person): `GET /support/tickets?status` (the latest activity first, at most 200, `cut`
   past it, a `newReply` mark), `POST /support/tickets {subject, category, body}`,
   `GET /support/tickets/:id` (the newest 300 messages and `messageCount`; marks Jantrik's replies
-  seen), `POST /support/tickets/:id/messages {body}`, `POST /support/tickets/:id/close`,
-  `GET /support/unread` (the dashboard notice). Categories: QUESTION, PROBLEM, DATA_FIX, BILLING,
-  IDEA, OTHER. Subject 3 to 150 characters on one line, a message 1 to 5000 (the CHECKs; a 400
-  otherwise).
+  seen), `POST /support/tickets/:id/messages {body}`,
+  `POST /support/tickets/:id/close {updatedAt}`, `GET /support/unread` (the dashboard notice).
+  Categories: QUESTION, PROBLEM, DATA_FIX, BILLING, IDEA, OTHER. Subject 3 to 150 characters on
+  one line, a message 1 to 5000 (the CHECKs; a 400 otherwise).
 - **Numbers and the limit:** a ticket's number is the institute's next (`max + 1`), and at most 10
   tickets a day are opened per institute (its own day, 429 `TICKET_LIMIT` with `limit`); both are
   worked out in one query inside the transaction, under the institute's advisory lock
@@ -409,10 +412,23 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
   racing one is refused (race tests in `support.e2e-spec.ts`).
 - **Status** (P2-7b.4): OPEN (Jantrik's turn), WAITING (Jantrik replied), RESOLVED, CLOSED. An
   institute reply makes it OPEN (also from RESOLVED); Jantrik's reply sets WAITING unless it chooses
-  RESOLVED; either side may close; CLOSED is final (409 `TICKET_CLOSED` for a reply or a change).
-- **"Jantrik support":** the institute never sees which admin wrote: its view of a Jantrik
-  message has no name and no id, and its audit entries of Jantrik's actions carry no admin id
-  (`via: "platform"`); the platform's audit log names the admin.
+  RESOLVED; either side may close; CLOSED is final (409 `TICKET_CLOSED` for a reply or a change,
+  CLOSED again included). The database holds it too: `support_tickets_closed_final`, a trigger for
+  every role, lets a CLOSED ticket change only its seen mark.
+- **Stale pages** (409 `STALE`): a close (either side), a platform status change and a RESOLVED
+  reply send the ticket's `updatedAt` as the page showed it, compared under the ticket's row lock
+  (the platform functions raise `PLATFORM_STALE`). A reply since, the institute's, Jantrik's or a
+  colleague's, is never closed or resolved unseen: the page reads the ticket again and says so. A
+  plain reply needs no check (it adds to the thread). `updatedAt` changes with a message, a status
+  or a close, not with the seen mark.
+- **"Jantrik support":** the institute never sees which admin wrote a reply: its view of a Jantrik
+  message has no name and no id, `jantrik_app` cannot read
+  `support_ticket_messages.platform_admin_id` (column grants), and the institute's audit entries of
+  a reply or a status change carry no admin id (`via: "platform"`); the platform's audit log names
+  the admin. The trial-request close is different today: its institute entry names the admin
+  (`platformAdminId`), as the institute entries of the other platform functions do (status,
+  modules, limits, billing, exports, exits). Whether the institute's log (and its export) should
+  keep that id is an open question for the owner.
 - **Seen:** a Jantrik reply counts as new while `last_message_by` is PLATFORM and
   `institute_seen_at` is before `last_message_at`; reading the ticket sets `institute_seen_at` to
   the `last_message_at` it read (never later, so a reply that lands meanwhile stays new). The
@@ -427,17 +443,20 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
   `GET /platform/support/tickets?status&category&institute&after&afterId&limit` (the one waiting
   longest first: `last_message_at`, then id; keyset paging), `GET /platform/support/count` (OPEN
   tickets, the nav's count), `GET /platform/support/tickets/:id`,
-  `POST /platform/support/tickets/:id/messages {body, status}` (status WAITING by default, or
-  RESOLVED), `POST /platform/support/tickets/:id/status {status}`.
+  `POST /platform/support/tickets/:id/messages {body, status, updatedAt}` (status WAITING by
+  default, or RESOLVED, which needs `updatedAt`),
+  `POST /platform/support/tickets/:id/status {status, updatedAt}`. A body the CHECK would refuse
+  is a 400 (the function's own check is the CHECK's; `platformDbError` answers a CHECK failure or
+  a NUL with 400, never 500).
 - **The trial-request inbox** (P2-7b.8): `GET /platform/trial-requests?status&after&afterId&limit`
   (OPEN by default, the oldest first; who asked, the module on now, "switched since" the request)
-  and `POST /platform/trial-requests/:id/close {note}` (3 to 500 characters; 409
+  and `POST /platform/trial-requests/:id/close {note}` (3 to 500 characters of plain text; 409
   `TRIAL_REQUEST_CLOSED` when closed already). Closing switches nothing (the institute page's
   switch stays the way) and frees the module for a new request.
 - **Audit:** institute side `support_ticket` (CREATE, the close or a platform status change as
   UPDATE) and `support_message` (CREATE); platform side `SUPPORT_REPLY`, `SUPPORT_STATUS` and
-  `TRIAL_REQUEST_CLOSED` (with the note; its institute entry, `module_trial_request` UPDATE, names
-  the admin as Jantrik's decision on the owner's request).
+  `TRIAL_REQUEST_CLOSED` (with the note; its institute entry, `module_trial_request` UPDATE, also
+  carries the note and `platformAdminId`, see "Jantrik support" above).
 - **Web:** institute `/support`, `/support/new`, `/support/[id]` (sidebar "Support", admin group)
   and the dashboard notice (`components/support/reply-notice.tsx`); platform `/platform/support`,
   `/platform/support/[id]` and `/platform/trial-requests`, with the OPEN count on the nav.
