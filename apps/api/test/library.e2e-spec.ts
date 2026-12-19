@@ -864,6 +864,28 @@ describe('library', () => {
         [0, 'RETURNED'],
       ]);
     });
+
+    it('a back-dated issue may not start before the copy came back from its last loan', async () => {
+      const t = await newTitle({ title: 'গীতাঞ্জলি', copies: 1 });
+      const no = t.copyList[0]!.accessionNo;
+      const reader = await addMember(h, s.tenantId, { roles: ['TEACHER'], name: 'Reading Teacher' });
+      const member = { kind: 'STAFF', id: reader.userId };
+      await issue({ accessionNo: no, member, issuedOn: addDays(today, -10) }).expect(201);
+      // Back today: a loan from 3 days ago would overlap the one just closed.
+      await desk().post('/library/loans/return', { accessionNo: no }).expect(200);
+      const overlap = await issue({ accessionNo: no, member, issuedOn: addDays(today, -3) });
+      expect(overlap.status).toBe(422);
+      expect(overlap.body).toMatchObject({
+        code: 'ISSUE_DATE',
+        field: 'issuedOn',
+        returnedOn: today,
+      });
+      // From the day it came back on, it may.
+      const again = (await issue({ accessionNo: no, member, issuedOn: today }).expect(201))
+        .body as LibraryLoanResult;
+      expect(again.loan.issuedOn).toBe(today);
+      await desk().post('/library/loans/return', { accessionNo: no }).expect(200);
+    });
   });
 
   describe('institutes apart', () => {
