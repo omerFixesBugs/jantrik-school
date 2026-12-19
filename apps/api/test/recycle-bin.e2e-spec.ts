@@ -1206,6 +1206,110 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     }
   });
 
+  it('its id used again since, for each kind: 409 RESTORE_TAKEN (taken: id), nothing written', async () => {
+    const q = await question('যার আইডি আবার নেওয়া');
+    await deleteQuestion(q.id).expect(204);
+    const examSubjectId = exam.classes[0]!.subjects.find((x) => x.subject.id === math)!.id;
+    const paper = (
+      await http(h)
+        .post(`/exams/${exam.id}/subjects/${examSubjectId}/papers`)
+        .set(bearer(s.tokens.teacher))
+        .send({ title: 'আইডি নেওয়া পত্র', mcqMinutes: 30, cqMinutes: 150 })
+        .expect(201)
+    ).body as QuestionPaperView;
+    await http(h).delete(paperUrl(paper)).set(bearer(s.tokens.teacher)).expect(204);
+    const version = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, validFrom: '2026-12-15' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    await http(h).delete(`/routine/versions/${version.id}`).set(bearer(s.tokens.admin)).expect(204);
+    const jobs = h.app.get(TenantJobRunner);
+    const db = h.app.get(Db);
+    for (const [entityId, table] of [
+      [q.id, 'questions'],
+      [paper.id, 'question_papers'],
+      [version.id, 'routine_versions'],
+    ] as const) {
+      const item = await itemOf(entityId);
+      // Its row made again under its id (as only a bug or a restore elsewhere could).
+      const root = (await snapshotOf(item.id)).tables[0]! as BinTable;
+      expect(root.table).toBe(table);
+      await jobs.run(s.tenantId, () => restoreTable(db.tx, root));
+      const refused = await restore(item.id).expect(409);
+      expect(refused.body, table).toMatchObject({ code: 'RESTORE_TAKEN', taken: 'id' });
+      // The item stays to restore once the id is free again.
+      expect((await itemOf(entityId)).id).toBe(item.id);
+    }
+  });
+
+  it('a routine version whose subject is gone since: 409 RESTORE_PARENT_GONE naming it', async () => {
+    const subject = (
+      await http(h)
+        .post('/setup/subjects')
+        .set(bearer(s.tokens.admin))
+        .send({
+          classLevelId: s.class6,
+          code: 'BIN_ROUTINE',
+          nameBn: 'রুটিনের বিষয়',
+          nameEn: 'Routine subject',
+        })
+        .expect(201)
+    ).body as { id: string };
+    const version = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, validFrom: '2026-12-20' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    const bell = (
+      await http(h)
+        .put(`/routine/versions/${version.id}/bell`)
+        .set(bearer(s.tokens.admin))
+        .send({
+          periods: [
+            { kind: 'CLASS', label: null, shiftId: null, startTime: '08:00', endTime: '08:40' },
+          ],
+        })
+        .expect(200)
+    ).body as RoutineBellResponse;
+    const editor = (
+      await http(h)
+        .get(`/routine/versions/${version.id}/editor?sectionId=${s.sections.six}`)
+        .set(bearer(s.tokens.admin))
+        .expect(200)
+    ).body as RoutineEditor;
+    await http(h)
+      .put(`/routine/versions/${version.id}/sections/${s.sections.six}`)
+      .set(bearer(s.tokens.admin))
+      .send({
+        revision: editor.revision,
+        cells: [
+          {
+            weekday: 6,
+            periodId: bell.periods[0]!.id,
+            subjectId: subject.id,
+            teacherId: null,
+            roomId: null,
+            note: null,
+          },
+        ],
+      })
+      .expect(200);
+    await http(h).delete(`/routine/versions/${version.id}`).set(bearer(s.tokens.admin)).expect(204);
+    await http(h).delete(`/setup/subjects/${subject.id}`).set(bearer(s.tokens.admin)).expect(204);
+    const refused = await restore((await itemOf(version.id)).id).expect(409);
+    expect(refused.body).toMatchObject({
+      code: 'RESTORE_PARENT_GONE',
+      parent: 'subject',
+      missing: 1,
+    });
+    expect(await rows('routine_versions', 'id', version.id)).toEqual([]);
+  });
+
   it('a routine version whose day is no longer in its year (the dates edited since): 409 OUTSIDE_YEAR', async () => {
     const year = (
       await http(h)
