@@ -67,6 +67,7 @@
     "location": "অবস্থান",
     "condition": "অবস্থা",
     "status": "স্ট্যাটাস",
+    "custodian": "দায়িত্বে",
     "all": "সব",
     "count": "{count, plural, other {{shown}টি সম্পদ}}",
     "cut": "{total}টির প্রথম {shown}টি দেখানো হলো: বাকিগুলো দেখতে খোঁজ ছোট করুন",

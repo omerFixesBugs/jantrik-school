@@ -67,6 +67,7 @@
     "location": "Location",
     "condition": "Condition",
     "status": "Status",
+    "custodian": "In the care of",
     "all": "All",
     "count": "{count, plural, one {{shown} asset} other {{shown} assets}}",
     "cut": "The first {shown} of {total} assets: narrow the search to see the rest",

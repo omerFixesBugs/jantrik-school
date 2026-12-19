@@ -29,6 +29,7 @@ import {
   ServicePill,
   StatusPill,
   useAssetCategories,
+  useAssetCustodians,
   useAssetLocations,
   useAssetsAccess,
   useAssetsError,
@@ -47,7 +48,7 @@ import { useUrlParams } from '@/lib/view-state';
 
 /**
  * The register (P2-6.7): every staff member finds an asset by tag, name or serial number (a
- * scanned label's tag too) and filters by category, location, condition and status, kept in the
+ * scanned label's tag too) and filters by category, location, condition, status and custodian, kept in the
  * address; OWNER/ADMIN add assets, print labels and take the CSV.
  */
 export default function AssetsPage() {
@@ -69,6 +70,7 @@ function Register() {
   const access = useAssetsAccess();
   const categories = useAssetCategories();
   const locations = useAssetLocations();
+  const staff = useAssetCustodians();
   const start = assetQuery(useSearchParams());
   const { set } = useUrlParams();
   const [q, setQ] = useState(start.get('q') ?? '');
@@ -77,6 +79,7 @@ function Register() {
     locationId: start.get('locationId') ?? '',
     condition: start.get('condition') ?? '',
     status: start.get('status') ?? '',
+    custodianUserId: start.get('custodianUserId') ?? '',
   });
   const [chosen, setChosen] = useState<string[]>([]);
   const [csvError, setCsvError] = useState(false);
@@ -199,6 +202,17 @@ function Register() {
           onChange={filter('status')}
           placeholder={t('all')}
           options={ASSET_STATUSES.map((s) => ({ value: s, label: tc(`status.${s}`) }))}
+        />
+        <SelectField
+          id="assets-custodian"
+          label={t('custodian')}
+          value={filters.custodianUserId}
+          onChange={filter('custodianUserId')}
+          placeholder={t('all')}
+          options={(staff.data ?? []).map((p) => ({
+            value: p.userId,
+            label: (locale === 'bn' ? (p.nameBn ?? p.name) : p.name) || '—',
+          }))}
         />
       </div>
 

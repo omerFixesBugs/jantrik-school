@@ -47,19 +47,17 @@ export const personName = (p: PersonRef | null | undefined, locale: Locale): str
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The list's filters (in the page's address), each one the API takes. */
-export const LIST_FILTERS = ['q', 'categoryId', 'locationId', 'condition', 'status'] as const;
-export type ListFilter = (typeof LIST_FILTERS)[number];
-
 /**
  * The list's query for the API from the page's address: only well-formed values pass (a hand-made
- * address never turns into a 400): `q` up to 100 characters, ids as UUIDs, condition and status
+ * address never turns into a 400): `q` up to 100 characters, ids as UUIDs (category, location,
+ * custodian), condition and status
  * from their lists, and `ids` (a selection's labels) as up to 200 UUIDs.
  */
 export function assetQuery(params: URLSearchParams): URLSearchParams {
   const out = new URLSearchParams();
   const q = params.get('q')?.trim();
   if (q) out.set('q', [...q].slice(0, 100).join(''));
-  for (const key of ['categoryId', 'locationId'] as const) {
+  for (const key of ['categoryId', 'locationId', 'custodianUserId'] as const) {
     const v = params.get(key);
     if (v && UUID.test(v)) out.set(key, v.toLowerCase());
   }
