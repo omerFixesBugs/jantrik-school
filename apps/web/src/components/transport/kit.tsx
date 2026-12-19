@@ -24,6 +24,7 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
+import { rollText } from '@/lib/transport';
 import { cn } from '@/lib/utils';
 
 /** Every transport query starts with this key (a write invalidates them all). */
@@ -257,7 +258,7 @@ export function RiderMeta({
   if (rider.section) parts.push(rider.section.name);
   if (rider.roll !== null) {
     parts.push(
-      t('roll', { label: label('roll', t('rollWord')), roll: formatCount(rider.roll, locale) }),
+      t('roll', { label: label('roll', t('rollWord')), roll: rollText(rider.roll, locale) }),
     );
   }
   parts.push(rider.studentCode);

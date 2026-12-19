@@ -27,6 +27,7 @@ import type { Locale } from '@/i18n/config';
 import { idPart } from '@/lib/documents/ids';
 import { useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
+import { printedStops, rollText } from '@/lib/transport';
 
 /**
  * The driver's list (phase 2 item 5, P2-5.7): the route, its vehicle and crew, and stop by stop
@@ -118,52 +119,50 @@ function PrintView() {
                 </tr>
               </thead>
               <tbody>
-                {stops
-                  .filter((s) => s.students.length > 0)
-                  .map((s, i) => (
-                    <Fragment key={s.id}>
-                      <tr className="bg-muted print:bg-transparent">
-                        <th
-                          colSpan={route.phones ? 5 : 4}
-                          className="border-b px-1 pt-2 pb-1 text-start font-semibold"
-                          scope="colgroup"
-                        >
-                          {formatCount(i + 1, locale)}. {s.name}
-                          {s.landmark ? ` (${s.landmark})` : ''}
-                          {times(s) ? ` · ${times(s)}` : ''}
-                        </th>
+                {printedStops(route.stops).map(({ stop: s, no }) => (
+                  <Fragment key={s.id}>
+                    <tr className="bg-muted print:bg-transparent">
+                      <th
+                        colSpan={route.phones ? 5 : 4}
+                        className="border-b px-1 pt-2 pb-1 text-start font-semibold"
+                        scope="colgroup"
+                      >
+                        {formatCount(no, locale)}. {s.name}
+                        {s.landmark ? ` (${s.landmark})` : ''}
+                        {times(s) ? ` · ${times(s)}` : ''}
+                      </th>
+                    </tr>
+                    {s.students.map((r, j) => (
+                      <tr key={r.assignmentId} className="border-b align-top">
+                        <td className="px-1 py-1 tabular-nums">{formatCount(j + 1, locale)}</td>
+                        <td className="px-1 py-1">
+                          {riderName(r, locale)}
+                          <br />
+                          <span className="font-mono text-xs">
+                            {formatIdentifier(r.studentCode)}
+                          </span>
+                        </td>
+                        <td className="px-1 py-1">
+                          {[
+                            r.classLevel
+                              ? displayName(r.classLevel.nameBn, r.classLevel.nameEn, locale)
+                              : '',
+                            r.section?.name ?? '',
+                            r.roll !== null ? rollText(r.roll, locale) : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </td>
+                        {route.phones && (
+                          <td className="px-1 py-1 font-mono">
+                            {r.guardianPhone ? formatBdPhone(r.guardianPhone) : ''}
+                          </td>
+                        )}
+                        <td className="px-1 py-1" />
                       </tr>
-                      {s.students.map((r, j) => (
-                        <tr key={r.assignmentId} className="border-b align-top">
-                          <td className="px-1 py-1 tabular-nums">{formatCount(j + 1, locale)}</td>
-                          <td className="px-1 py-1">
-                            {riderName(r, locale)}
-                            <br />
-                            <span className="font-mono text-xs">
-                              {formatIdentifier(r.studentCode)}
-                            </span>
-                          </td>
-                          <td className="px-1 py-1">
-                            {[
-                              r.classLevel
-                                ? displayName(r.classLevel.nameBn, r.classLevel.nameEn, locale)
-                                : '',
-                              r.section?.name ?? '',
-                              r.roll !== null ? formatCount(r.roll, locale) : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </td>
-                          {route.phones && (
-                            <td className="px-1 py-1 font-mono">
-                              {r.guardianPhone ? formatBdPhone(r.guardianPhone) : ''}
-                            </td>
-                          )}
-                          <td className="px-1 py-1" />
-                        </tr>
-                      ))}
-                    </Fragment>
-                  ))}
+                    ))}
+                  </Fragment>
+                ))}
               </tbody>
             </table>
           </div>
