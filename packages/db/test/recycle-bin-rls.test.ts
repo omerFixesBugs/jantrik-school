@@ -210,7 +210,7 @@ describe('recycle bin RLS', () => {
     expect(grants!.table).toEqual(['DELETE', 'SELECT']);
   });
 
-  it('a restore is for good: the app never clears, rewrites or skips it (recycle_bin_restore_once)', async () => {
+  it('a restore is for good: the app never clears or skips it (recycle_bin_restore_once)', async () => {
     const row = await item(a);
     const update = (data: Record<string, unknown>) =>
       withTenant(app, a.tenantId, (tx) =>
@@ -219,10 +219,20 @@ describe('recycle bin RLS', () => {
     // Not restored yet: the app's one update is the restore.
     await expect(update({ updatedAt: new Date() })).rejects.toThrow(RLS);
     expect(await update({ restoredAt: new Date(), restoredById: a.userId })).toEqual({ count: 1 });
-    // Restored: no update of the app reaches it, to clear it or to name another person.
-    expect(await update({ restoredAt: null, restoredById: null })).toEqual({ count: 0 });
-    expect(await update({ restoredById: b.userId })).toEqual({ count: 0 });
-    expect(await update({ updatedAt: new Date() })).toEqual({ count: 0 });
+    // Restored: never cleared, in either column or both.
+    for (const data of [{ restoredAt: null, restoredById: null }, { restoredAt: null }]) {
+      await expect(update(data), JSON.stringify(data)).rejects.toThrow(RLS);
+    }
+    // A row lock still reaches it (the purge locks restored items too).
+    expect(
+      await withTenant(
+        app,
+        a.tenantId,
+        (tx) =>
+          tx.$queryRaw<{ id: string }[]>`
+          SELECT id::text AS id FROM recycle_bin_items WHERE id = ${row.id}::uuid FOR UPDATE`,
+      ),
+    ).toEqual([{ id: row.id }]);
     const kept = await withTenant(app, a.tenantId, (tx) =>
       tx.recycleBinItem.findUniqueOrThrow({
         where: { id: row.id },

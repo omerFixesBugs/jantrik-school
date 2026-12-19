@@ -75,13 +75,14 @@ CREATE POLICY recycle_bin_purge_only ON recycle_bin_items
     )
   );
 
--- P2-7a.3: a restore is for good (review round 1 of #168, N3). The app's one update of an item is
--- its restore: only an item not restored yet, and only to restored. So no request or bug clears a
--- restore (the item would look restorable again over the rows it brought back) or names another
--- person as the restorer. For the app only: the owner role's maintenance and tests are not bound.
+-- P2-7a.3: a restore is for good (review round 1 of #168, N3). Whatever the app updates, the item
+-- is restored after it: so its one update is the restore, and no request or bug clears a restore
+-- (the item would look restorable again over the rows it brought back). USING stays true: a row
+-- lock (the purge's and the restore's SELECT … FOR UPDATE) must still reach a restored item. For
+-- the app only: the owner role's maintenance and tests are not bound.
 CREATE POLICY recycle_bin_restore_once ON recycle_bin_items
   AS RESTRICTIVE FOR UPDATE TO jantrik_app
-  USING (restored_at IS NULL)
+  USING (true)
   WITH CHECK (restored_at IS NOT NULL);
 
 -- ───────────────────────────── Grants ─────────────────────────────
