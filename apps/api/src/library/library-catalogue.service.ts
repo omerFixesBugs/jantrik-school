@@ -317,7 +317,8 @@ export class LibraryCatalogueService {
 
   /**
    * Writes the copies under the counter's lock (P2-4.4): typed numbers must be free (409
-   * `ACCESSION_TAKEN` with the taken ones); auto numbers skip any taken. One audit row for the batch.
+   * `ACCESSION_TAKEN` with the taken ones); auto numbers skip any taken. One audit row for the batch,
+   * on the title.
    */
   private async addCopiesTo(
     titleId: string,
@@ -346,11 +347,12 @@ export class LibraryCatalogueService {
     await tx.libraryCopy.createMany({
       data: numbers.map((accessionNo) => ({ tenantId, titleId, accessionNo, createdById: userId })),
     });
+    // One row on the title for the batch (like exam_candidates on its exam): how many and which.
     await this.audit.record({
-      entity: 'library_copy',
+      entity: 'library_title',
       entityId: titleId,
-      action: 'CREATE',
-      newValues: { titleId, accessionNos: numbers },
+      action: 'UPDATE',
+      newValues: { copiesAdded: numbers.length, accessionNos: numbers },
     });
   }
 
