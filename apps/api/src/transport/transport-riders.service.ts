@@ -229,12 +229,10 @@ export class TransportRidersService {
     const tx = this.db.tx;
     const keys = ['class_level', 'section', 'roll'];
     const tenant = await tx.tenant.findFirstOrThrow({ select: { instituteTypeId: true } });
-    const [own, defaults] = await Promise.all([
-      tx.tenantLabel.findMany({ where: { key: { in: keys } } }),
-      tx.templateLabel.findMany({
-        where: { instituteTypeId: tenant.instituteTypeId, key: { in: keys } },
-      }),
-    ]);
+    const own = await tx.tenantLabel.findMany({ where: { key: { in: keys } } });
+    const defaults = await tx.templateLabel.findMany({
+      where: { instituteTypeId: tenant.instituteTypeId, key: { in: keys } },
+    });
     const out: Record<string, string> = {};
     for (const key of keys) {
       const row = own.find((x) => x.key === key) ?? defaults.find((x) => x.key === key);
@@ -581,18 +579,17 @@ export class TransportRidersService {
     const tx = this.db.tx;
     const exists = await tx.student.findUnique({ where: { id: studentId }, select: { id: true } });
     if (!exists) throw new NotFoundException('Student not found');
-    const [current, history] = await Promise.all([
-      tx.transportAssignment.findFirst({
-        where: { studentId, endedAt: null },
-        select: ASSIGNMENT_SELECT,
-      }),
-      tx.transportAssignment.findMany({
-        where: { studentId, endedAt: { not: null } },
-        orderBy: [{ fromDate: 'desc' }, { endedAt: 'desc' }, { id: 'desc' }],
-        take: TRANSPORT_LIMITS.history,
-        select: ASSIGNMENT_SELECT,
-      }),
-    ]);
+    // One query after another: the request's transaction is one connection (review round 1 N5).
+    const current = await tx.transportAssignment.findFirst({
+      where: { studentId, endedAt: null },
+      select: ASSIGNMENT_SELECT,
+    });
+    const history = await tx.transportAssignment.findMany({
+      where: { studentId, endedAt: { not: null } },
+      orderBy: [{ fromDate: 'desc' }, { endedAt: 'desc' }, { id: 'desc' }],
+      take: TRANSPORT_LIMITS.history,
+      select: ASSIGNMENT_SELECT,
+    });
     return {
       today: await this.access.today(),
       current: current ? assignmentView(current) : null,

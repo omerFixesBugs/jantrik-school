@@ -117,22 +117,21 @@ export class TransportFleetService {
 
   /** GET /transport/vehicles: active first, by number, with their active routes and riders. */
   async vehicles(where: Prisma.TransportVehicleWhereInput = {}): Promise<TransportVehicleView[]> {
-    const [rows, counts] = await Promise.all([
-      this.db.tx.transportVehicle.findMany({
-        where,
-        orderBy: [{ isActive: 'desc' }, { registrationNo: 'asc' }, { id: 'asc' }],
-        select: {
-          ...VEHICLE_REF_SELECT,
-          note: true,
-          routes: {
-            where: { isActive: true },
-            orderBy: [{ name: 'asc' }, { id: 'asc' }],
-            select: { id: true, name: true, code: true },
-          },
+    // One query after another: the request's transaction is one connection (review round 1 N5).
+    const rows = await this.db.tx.transportVehicle.findMany({
+      where,
+      orderBy: [{ isActive: 'desc' }, { registrationNo: 'asc' }, { id: 'asc' }],
+      select: {
+        ...VEHICLE_REF_SELECT,
+        note: true,
+        routes: {
+          where: { isActive: true },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          select: { id: true, name: true, code: true },
         },
-      }),
-      this.riderCounts(),
-    ]);
+      },
+    });
+    const counts = await this.riderCounts();
     return rows.map((v) => ({
       ...v,
       riders: v.routes.reduce((sum, r) => sum + (counts.byRoute.get(r.id) ?? 0), 0),
@@ -243,14 +242,12 @@ export class TransportFleetService {
 
   /** GET /transport/routes: active first, by name, with vehicle, stops and counts. */
   async routes(where: Prisma.TransportRouteWhereInput = {}): Promise<TransportRouteListItem[]> {
-    const [rows, counts] = await Promise.all([
-      this.db.tx.transportRoute.findMany({
-        where,
-        orderBy: [{ isActive: 'desc' }, { name: 'asc' }, { id: 'asc' }],
-        select: ROUTE_SELECT,
-      }),
-      this.riderCounts(),
-    ]);
+    const rows = await this.db.tx.transportRoute.findMany({
+      where,
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }, { id: 'asc' }],
+      select: ROUTE_SELECT,
+    });
+    const counts = await this.riderCounts();
     const vehicleIds = [...new Set(rows.flatMap((r) => (r.vehicle ? [r.vehicle.id] : [])))];
     const onVehicle = await this.ridersByVehicle(vehicleIds, counts);
     return rows.map((r) => this.routeItem(r, counts, onVehicle));
