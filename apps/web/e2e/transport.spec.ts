@@ -21,6 +21,12 @@ test('transport: a vehicle → a route with two stops → a student assigned →
   await passwordLogin(page, DEMO.shaplaOwner);
   await expect(page).toHaveURL(/\/dashboard$/);
 
+  // A broken address (not an id) says "not found" on each route page, not the error page.
+  for (const path of ['', '/assign', '/print']) {
+    await page.goto(`/transport/routes/not-a-route${path}`);
+    await expect(page.getByTestId('transport-not-found')).toBeVisible();
+  }
+
   // The routes the demo seed made.
   await page.goto('/transport');
   await expect(page.getByTestId('route-list')).toContainText('মিরপুর রুট');
