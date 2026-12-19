@@ -838,7 +838,10 @@ describe('library', () => {
       expect(overridden.body.code).toBe('MEMBER_NOT_ACTIVE');
       await desk().post(`/library/loans/${hers.loan.id}/return`).expect(200);
 
-      const leaving = await addMember(h, s.tenantId, { roles: ['TEACHER'], name: 'Leaving Teacher' });
+      const leaving = await addMember(h, s.tenantId, {
+        roles: ['TEACHER'],
+        name: 'Leaving Teacher',
+      });
       const his = (
         await issue({
           accessionNo: b!.accessionNo,
@@ -868,7 +871,10 @@ describe('library', () => {
     it('a back-dated issue may not start before the copy came back from its last loan', async () => {
       const t = await newTitle({ title: 'গীতাঞ্জলি', copies: 1 });
       const no = t.copyList[0]!.accessionNo;
-      const reader = await addMember(h, s.tenantId, { roles: ['TEACHER'], name: 'Reading Teacher' });
+      const reader = await addMember(h, s.tenantId, {
+        roles: ['TEACHER'],
+        name: 'Reading Teacher',
+      });
       const member = { kind: 'STAFF', id: reader.userId };
       await issue({ accessionNo: no, member, issuedOn: addDays(today, -10) }).expect(201);
       // Back today: a loan from 3 days ago would overlap the one just closed.
@@ -964,7 +970,9 @@ describe('library', () => {
       );
       expect(titles).toBe(0);
       const added = (
-        await desk().post(`/library/titles/${t.id}/copies`, { accessionNos: [long] }).expect(201)
+        await desk()
+          .post(`/library/titles/${t.id}/copies`, { accessionNos: [long] })
+          .expect(201)
       ).body as LibraryTitleDetail;
       expect(added.copyList.map((c) => c.accessionNo)).toEqual([long]);
       // Scanning a longer number is still a lookup (up to 30), not a bad request: none has it.
