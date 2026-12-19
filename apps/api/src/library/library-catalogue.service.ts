@@ -112,7 +112,10 @@ export class LibraryCatalogueService {
     };
   }
 
-  /** GET /library/titles/:id (every staff role): its copies; a copy out names its borrower to keepers. */
+  /**
+   * GET /library/titles/:id (every staff role): its copies. Who has a copy out, and a damaged or
+   * lost copy's note, are for OWNER/ADMIN and the keepers only.
+   */
   async detail(id: string): Promise<LibraryTitleDetail> {
     const tx = this.db.tx;
     const c = await this.access.caller();
@@ -145,7 +148,7 @@ export class LibraryCatalogueService {
       },
     });
     if (!row) throw new NotFoundException('Title not found');
-    // Who has a copy is the keepers' business, not every teacher's.
+    // Who has a copy, and what happened to it, is the keepers' business, not every teacher's.
     const loans = c.circulate ? row.copies.flatMap((x) => x.loans) : [];
     const refs = await this.members.refs(loans, [row.createdById]);
     const counts = await this.copyCounts([row.id]);
@@ -163,7 +166,7 @@ export class LibraryCatalogueService {
           id: x.id,
           accessionNo: x.accessionNo,
           state: x.state,
-          stateNote: x.stateNote,
+          stateNote: c.circulate ? x.stateNote : null,
           stateChangedAt: x.stateChangedAt.toISOString(),
           updatedAt: x.updatedAt.toISOString(),
           loan: l
