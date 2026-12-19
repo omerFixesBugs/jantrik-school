@@ -991,6 +991,23 @@ describe('library', () => {
         .body as LibraryTitleDetail;
       expect(forTeacher.copyList[0]).toMatchObject({ state: 'DAMAGED', stateNote: null });
     });
+
+    it('the overdue CSV calls class, section and roll what the institute calls them', async () => {
+      await admin()
+        .put('/setup/labels', {
+          labels: [
+            { key: 'section', bn: 'ব্যাচ', en: 'Batch' },
+            { key: 'roll', bn: 'আইডি', en: 'ID' },
+          ],
+        })
+        .expect(200);
+      const en = await desk().get('/library/overdue.csv?locale=en').expect(200);
+      expect(en.text.replace(/^\uFEFF/, '').split('\r\n')[0]).toBe(
+        'Days overdue,Due,Member,Kind,Student no.,Class,Batch,ID,Guardian phone,Book,Accession no.,Issued',
+      );
+      const bnCsv = await desk().get('/library/overdue.csv?locale=bn').expect(200);
+      expect(bnCsv.text.split('\r\n')[0]).toContain(',শ্রেণি,ব্যাচ,আইডি,');
+    });
   });
 
   describe('institutes apart', () => {
