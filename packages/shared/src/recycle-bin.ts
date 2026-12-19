@@ -3,7 +3,6 @@
  * question, draft question paper or routine version not yet in force is kept 30 days; OWNER/ADMIN
  * see the bin and restore. Its views and request schema.
  */
-import { z } from 'zod';
 import type { ModuleKey } from './api.js';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
@@ -144,13 +143,3 @@ export interface RecycleBinPreview {
   item: RecycleBinItemView;
   body: RecycleBinPreviewBody;
 }
-
-/** GET /recycle-bin?kind&before. */
-export const recycleBinListQuerySchema = z.object({
-  kind: z.enum(RECYCLE_BIN_KINDS).optional(),
-  before: z
-    .uuid()
-    .transform((v) => v.toLowerCase())
-    .optional(),
-});
-export type RecycleBinListQuery = z.output<typeof recycleBinListQuerySchema>;

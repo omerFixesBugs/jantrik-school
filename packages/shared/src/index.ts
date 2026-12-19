@@ -132,3 +132,4 @@ export * from './library.js';
 export * from './library-schema.js';
 export * from './code128.js';
 export * from './recycle-bin.js';
+export * from './recycle-bin-schema.js';

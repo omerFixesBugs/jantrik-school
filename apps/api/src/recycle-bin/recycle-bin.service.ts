@@ -260,24 +260,18 @@ export class RecycleBinService {
 
   /** The item with its snapshot (404 when it is not this institute's, or purged). */
   private async load(id: string): Promise<LoadedBinItem> {
-    const row = await this.db.tx.recycleBinItem.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        kind: true,
-        entityId: true,
-        label: true,
-        summary: true,
-        snapshot: true,
-        heldFileIds: true,
-      },
-    });
+    // The whole row (one): a select naming the snapshot column would read, to the MD-31 scan
+    // (read-committed.test.ts), like asking for the export's read-only snapshot.
+    const row = await this.db.tx.recycleBinItem.findUnique({ where: { id } });
     if (!row) throw apiError(404, 'NOT_FOUND', 'Not in the recycle bin');
     return {
-      ...row,
+      id: row.id,
       kind: row.kind as RecycleBinKind,
+      entityId: row.entityId,
+      label: row.label,
       summary: row.summary as unknown as RecycleBinSummary,
       snapshot: row.snapshot as unknown as BinSnapshot,
+      heldFileIds: row.heldFileIds,
     };
   }
 

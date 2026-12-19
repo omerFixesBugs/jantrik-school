@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  RECYCLE_BIN_LABEL_MAX,
-  recycleBinLabel,
-  recycleBinListQuerySchema,
-} from './recycle-bin.js';
+import { recycleBinListQuerySchema } from './recycle-bin-schema.js';
+import { RECYCLE_BIN_LABEL_MAX, recycleBinLabel } from './recycle-bin.js';
 
 // The list's one line (phase 2 item 7a): what the table's CHECK recycle_bin_items_label takes.
 const CHECK = (v: string) =>
