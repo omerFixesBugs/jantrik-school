@@ -7,8 +7,13 @@ import {
   SMS_TEXT_DAYS,
   SMS_TEXT_REMOVED,
 } from '@jantrik/db';
+import {
+  BIN_PURGE_BATCH,
+  RecycleBinService,
+  type BinPurged,
+} from '../recycle-bin/recycle-bin.service.js';
 import { Db } from '../tenancy/db.service.js';
-import { TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
+import { isInstituteClosed, TenantJobRunner } from '../tenancy/tenant-job-runner.service.js';
 import { RETENTION_BATCH, type RetentionStep } from './log-retention.constants.js';
 
 /**
@@ -34,6 +39,12 @@ export interface InstituteRetention {
   leftBehind: number;
 }
 
+/** What the recycle bin's purge did in one institute (phase 2 item 7a, P2-7a.5). */
+export interface InstituteBinPurge extends BinPurged {
+  /** Items still past their 30 days after the purge: never expected, an error when not 0. */
+  leftBehind: number;
+}
+
 /**
  * Retention of the SMS log and the audit log (institute exit X3; decisions X-J and X-K; docs/exit.md
  * → Retention). The limits live in the database functions (migration 20261130220000_log_retention):
@@ -49,6 +60,7 @@ export class LogRetentionService {
   constructor(
     private readonly jobs: TenantJobRunner,
     private readonly db: Db,
+    private readonly bin: RecycleBinService,
   ) {}
 
   /** Every institute's id (retention_institutes, outside any context). */
@@ -60,11 +72,17 @@ export class LogRetentionService {
     return rows.map((r) => r.id);
   }
 
-  /** The daily job: every institute, one after the other; one failing stops none of the rest. */
-  async sweep(batch = RETENTION_BATCH): Promise<void> {
+  /**
+   * The daily job: every institute, one after the other; one failing stops none of the rest. Then,
+   * for each, the recycle bin's purge (phase 2 item 7a, P2-7a.5), a step of its own: it fails or
+   * is skipped (read-only) on its own, and has its own run line, so X3's line stays as it was.
+   */
+  async sweep(batch = RETENTION_BATCH, binBatch = BIN_PURGE_BATCH): Promise<void> {
     const institutes = await this.institutes();
     const total = { textsRemoved: 0, smsDeleted: 0, auditDeleted: 0, failures: 0 };
+    const bin = { items: 0, files: 0, readOnly: 0, failures: 0 };
     for (const tenantId of institutes) {
+      await this.binStep(tenantId, binBatch, bin);
       try {
         const done = await this.runInstitute(tenantId, batch);
         total.textsRemoved += done.textsRemoved;
@@ -87,6 +105,69 @@ export class LogRetentionService {
         `${total.smsDeleted} SMS deleted, ${total.auditDeleted} audit entries deleted, ` +
         `${total.failures} failures`,
     );
+    this.logger.log(
+      `Recycle bin purge: ${institutes.length} institutes, ${bin.items} items purged, ` +
+        `${bin.files} files deleted, ${bin.readOnly} read-only skipped, ${bin.failures} failures`,
+    );
+  }
+
+  /** One institute's purge inside the sweep, its outcome counted and logged (never the message). */
+  private async binStep(
+    tenantId: string,
+    batch: number,
+    total: { items: number; files: number; readOnly: number; failures: number },
+  ): Promise<void> {
+    try {
+      const done = await this.purgeRecycleBin(tenantId, batch);
+      if (!done) {
+        total.readOnly++;
+        return;
+      }
+      total.items += done.items;
+      total.files += done.files;
+      if (done.items > 0) {
+        this.logger.log(
+          `Recycle bin for ${tenantId}: ${done.items} items purged, ${done.files} files deleted`,
+        );
+      }
+      if (done.leftBehind > 0) {
+        total.failures++;
+        this.logger.error(
+          `Recycle bin for ${tenantId} left ${done.leftBehind} items past their 30 days`,
+        );
+      }
+    } catch (error) {
+      total.failures++;
+      this.logger.error(`Recycle bin purge failed for ${tenantId}: ${(error as Error).name}`);
+    }
+  }
+
+  /**
+   * The recycle bin's items past their 30 days in one institute (P2-7a.5), BIN_PURGE_BATCH a
+   * transaction in its own signed context, again while a call takes a whole batch; then what is
+   * still past them (more than an hour). A read-only institute is skipped (null): nothing is
+   * deleted in read-only (X2.2), and its bin is in its export; the job runner refuses it (not
+   * `allowClosed`) before anything runs.
+   */
+  async purgeRecycleBin(
+    tenantId: string,
+    batch = BIN_PURGE_BATCH,
+  ): Promise<InstituteBinPurge | null> {
+    try {
+      let items = 0;
+      let files = 0;
+      let done: BinPurged;
+      do {
+        done = await this.jobs.run(tenantId, () => this.bin.purgeDue(batch));
+        items += done.items;
+        files += done.files;
+      } while (done.items >= batch);
+      const leftBehind = await this.jobs.run(tenantId, () => this.bin.pastDue());
+      return { items, files, leftBehind };
+    } catch (error) {
+      if (isInstituteClosed(error)) return null;
+      throw error;
+    }
   }
 
   /** One institute: rows deleted before texts replaced (no text is replaced in a row going). */

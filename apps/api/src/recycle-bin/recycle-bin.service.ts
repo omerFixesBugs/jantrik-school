@@ -1,0 +1,310 @@
+import { Inject, Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Prisma, RECYCLE_BIN_TABLES } from '@jantrik/db';
+import {
+  RECYCLE_BIN_MODULE,
+  RECYCLE_BIN_PAGE_SIZE,
+  todayIn,
+  type ModuleKey,
+  type RecycleBinItemView,
+  type RecycleBinKind,
+  type RecycleBinList,
+  type RecycleBinListQuery,
+  type RecycleBinPreview,
+  type RecycleBinSummary,
+} from '@jantrik/shared';
+import { AuditService, type AuditEntry } from '../audit/audit.module.js';
+import { apiError } from '../common/api-error.js';
+import { RequestContext } from '../common/request-context.js';
+import { FILE_STORE, type FileStore } from '../files/file-store.js';
+import { staffNames, staffRef } from '../staff/staff.module.js';
+import { Db } from '../tenancy/db.service.js';
+import type { BinSnapshot } from './bin-rows.js';
+import { RecycleBinRegistry, type BinItemDraft, type LoadedBinItem } from './recycle-bin.registry.js';
+
+/** Items a purge call removes, each call its own transaction (P2-7a.5). */
+export const BIN_PURGE_BATCH = 500;
+
+/** How far past its 30 days an item must be for the check after the purge to report it. */
+export const BIN_CHECK_MARGIN_HOURS = 1;
+
+const VIEW = {
+  id: true,
+  kind: true,
+  entityId: true,
+  label: true,
+  summary: true,
+  deletedById: true,
+  deletedAt: true,
+  purgeAfter: true,
+  restoredAt: true,
+  restoredById: true,
+} as const satisfies Prisma.RecycleBinItemSelect;
+
+type ViewRow = Prisma.RecycleBinItemGetPayload<{ select: typeof VIEW }>;
+
+/** What a purge call did. */
+export interface BinPurged {
+  items: number;
+  files: number;
+}
+
+/**
+ * The recycle bin (phase 2 item 7a, docs/recycle-bin.md): a module's delete writes its item first
+ * (`put`, in the same transaction); OWNER/ADMIN list, preview and restore (the routes); the daily
+ * log retention job purges items past their 30 days (`purgeDue`, P2-7a.5). The rows themselves are
+ * read and written back only by each kind's adapter in its own module (RecycleBinRegistry).
+ */
+@Injectable()
+export class RecycleBinService {
+  constructor(
+    private readonly db: Db,
+    private readonly context: RequestContext,
+    private readonly audit: AuditService,
+    private readonly registry: RecycleBinRegistry,
+    @Inject(FILE_STORE) private readonly files: FileStore,
+  ) {}
+
+  /**
+   * Keeps a deleted root row and its children (the module's delete calls this before it deletes,
+   * in its transaction; a refused delete rolls the item back with it). Returns the item's id, for
+   * the module's DELETE audit entry (`binItemId`).
+   */
+  async put(draft: BinItemDraft): Promise<string> {
+    const expected: readonly string[] = RECYCLE_BIN_TABLES[draft.kind];
+    const got = draft.snapshot.tables.map((t) => t.table);
+    if (got.length !== expected.length || got.some((t, i) => t !== expected[i])) {
+      throw new InternalServerErrorException(`A ${draft.kind} snapshot of ${got.join(', ')}`);
+    }
+    const row = await this.db.tx.recycleBinItem.create({
+      data: {
+        tenantId: this.context.requireTenantId(),
+        kind: draft.kind,
+        entityId: draft.entityId,
+        label: draft.label,
+        summary: draft.summary as unknown as Prisma.InputJsonObject,
+        snapshot: draft.snapshot as unknown as Prisma.InputJsonObject,
+        heldFileIds: draft.heldFileIds,
+        deletedById: this.context.requirePrincipal().userId,
+      },
+      select: { id: true },
+    });
+    return row.id;
+  }
+
+  /** GET /recycle-bin: newest first, RECYCLE_BIN_PAGE_SIZE a page, after `before` (keyset). */
+  async list(query: RecycleBinListQuery): Promise<RecycleBinList> {
+    const rows = await this.db.tx.recycleBinItem.findMany({
+      where: {
+        ...(query.kind ? { kind: query.kind } : {}),
+        ...(query.before ? { id: { lt: query.before } } : {}),
+      },
+      orderBy: { id: 'desc' },
+      take: RECYCLE_BIN_PAGE_SIZE + 1,
+      select: VIEW,
+    });
+    const page = rows.slice(0, RECYCLE_BIN_PAGE_SIZE);
+    return {
+      items: await this.views(page),
+      next: rows.length > RECYCLE_BIN_PAGE_SIZE ? page.at(-1)!.id : null,
+    };
+  }
+
+  /** GET /recycle-bin/:id: the item and what it holds, in words. */
+  async preview(id: string): Promise<RecycleBinPreview> {
+    const item = await this.load(id);
+    const [view] = await this.views([await this.viewRow(id)]);
+    return { item: view!, body: await this.registry.get(item.kind).preview(item) };
+  }
+
+  /**
+   * POST /recycle-bin/:id/restore (P2-7a.3): under the item's row lock (a second restore, or the
+   * purge, waits and then finds it restored or gone), with the kind's module on; its adapter
+   * writes the rows back or refuses with nothing changed. Audited: the item's UPDATE here, the
+   * entity's CREATE with `restoredFrom` by the adapter.
+   */
+  async restore(id: string): Promise<RecycleBinItemView> {
+    const tx = this.db.tx;
+    await tx.$queryRaw`SELECT id FROM recycle_bin_items WHERE id = ${id}::uuid FOR UPDATE`;
+    const item = await this.load(id);
+    const state = await tx.recycleBinItem.findUniqueOrThrow({
+      where: { id },
+      select: { restoredAt: true },
+    });
+    if (state.restoredAt) {
+      throw apiError(409, 'ALREADY_RESTORED', 'This item was restored already', {
+        restoredAt: state.restoredAt.toISOString(),
+      });
+    }
+    const module = RECYCLE_BIN_MODULE[item.kind];
+    if (!(await this.moduleOn(module))) {
+      throw apiError(403, 'MODULE_OFF', 'Its module is off for this institute', { module });
+    }
+    const expected: readonly string[] = RECYCLE_BIN_TABLES[item.kind];
+    const tables = item.snapshot.tables.map((t) => t.table);
+    if (tables.length !== expected.length || tables.some((t, i) => t !== expected[i])) {
+      throw apiError(409, 'RESTORE_SCHEMA_CHANGED', 'The bin keeps this kind differently now');
+    }
+    await this.registry.get(item.kind).restore(item);
+    // The database's time: never before the delete's (CHECK recycle_bin_items_restored).
+    await tx.$executeRaw`
+      UPDATE recycle_bin_items
+      SET restored_at = now(), restored_by_id = ${this.context.requirePrincipal().userId}::uuid,
+          updated_at = now()
+      WHERE id = ${id}::uuid`;
+    await this.audit.record({
+      entity: 'recycle_bin_item',
+      entityId: id,
+      action: 'UPDATE',
+      newValues: { kind: item.kind, entityId: item.entityId, restored: true },
+    });
+    const [view] = await this.views([await this.viewRow(id)]);
+    return view!;
+  }
+
+  /**
+   * The live (not restored) items of a kind for these rows: a paper's restore names a question
+   * that is itself in the bin ("restore it first").
+   */
+  async liveItems(
+    kind: RecycleBinKind,
+    entityIds: string[],
+  ): Promise<{ id: string; entityId: string; label: string }[]> {
+    if (entityIds.length === 0) return [];
+    return this.db.tx.recycleBinItem.findMany({
+      where: { kind, entityId: { in: entityIds }, restoredAt: null },
+      select: { id: true, entityId: true, label: true },
+    });
+  }
+
+  /**
+   * The purge (P2-7a.5), in a job's signed context of one institute: at most `max` items past
+   * their 30 days (the policy lets no other go), oldest first, each under its row lock; an item
+   * not restored gives its held files back to the file store first (the institute's total kept in
+   * step); one audit entry per item, no actor, `purged: true`.
+   */
+  async purgeDue(max = BIN_PURGE_BATCH): Promise<BinPurged> {
+    const tx = this.db.tx;
+    const rows = await tx.$queryRaw<
+      { id: string; kind: RecycleBinKind; entity_id: string; label: string; held: string[]; restored: boolean }[]
+    >`
+      SELECT id::text AS id, kind::text AS kind, entity_id::text AS entity_id, label,
+             held_file_ids::text[] AS held, restored_at IS NOT NULL AS restored
+      FROM recycle_bin_items
+      WHERE purge_after <= now()
+      ORDER BY purge_after, id
+      LIMIT ${max}
+      FOR UPDATE`;
+    let files = 0;
+    const entries: AuditEntry[] = [];
+    for (const r of rows) {
+      let deleted = 0;
+      if (!r.restored) {
+        for (const fileId of r.held) {
+          if (!(await this.files.meta(fileId))) continue;
+          await this.files.delete(fileId);
+          deleted++;
+        }
+      }
+      files += deleted;
+      entries.push({
+        entity: 'recycle_bin_item',
+        entityId: r.id,
+        action: 'DELETE',
+        oldValues: {
+          kind: r.kind,
+          entityId: r.entity_id,
+          ...auditLabel(r.kind, r.label),
+          restored: r.restored,
+          files: deleted,
+        },
+        newValues: { purged: true },
+      });
+    }
+    if (rows.length > 0) {
+      const { count } = await tx.recycleBinItem.deleteMany({
+        where: { id: { in: rows.map((r) => r.id) } },
+      });
+      // The policy (recycle_bin_purge_only) refusing a row would leave it silently: never expected.
+      if (count !== rows.length) {
+        throw new InternalServerErrorException(`Purged ${count} of ${rows.length} items`);
+      }
+      await this.audit.recordMany(entries);
+    }
+    return { items: rows.length, files };
+  }
+
+  /** Items still more than BIN_CHECK_MARGIN_HOURS past their 30 days (the check after a purge). */
+  async pastDue(): Promise<number> {
+    const [row] = await this.db.tx.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM recycle_bin_items
+      WHERE purge_after <= now() - make_interval(hours => ${BIN_CHECK_MARGIN_HOURS}::int)`;
+    return row!.n;
+  }
+
+  // ─────────────────────────── Helpers ───────────────────────────
+
+  private async moduleOn(moduleKey: ModuleKey): Promise<boolean> {
+    return (
+      (await this.db.tx.tenantModule.count({ where: { moduleKey, enabled: true } })) > 0
+    );
+  }
+
+  /** The item with its snapshot (404 when it is not this institute's, or purged). */
+  private async load(id: string): Promise<LoadedBinItem> {
+    const row = await this.db.tx.recycleBinItem.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        kind: true,
+        entityId: true,
+        label: true,
+        summary: true,
+        snapshot: true,
+        heldFileIds: true,
+      },
+    });
+    if (!row) throw apiError(404, 'NOT_FOUND', 'Not in the recycle bin');
+    return {
+      ...row,
+      kind: row.kind as RecycleBinKind,
+      summary: row.summary as unknown as RecycleBinSummary,
+      snapshot: row.snapshot as unknown as BinSnapshot,
+    };
+  }
+
+  private viewRow(id: string): Promise<ViewRow> {
+    return this.db.tx.recycleBinItem.findUniqueOrThrow({ where: { id }, select: VIEW });
+  }
+
+  private async views(rows: ViewRow[]): Promise<RecycleBinItemView[]> {
+    const tx = this.db.tx;
+    if (rows.length === 0) return [];
+    const people = [
+      ...new Set(rows.flatMap((r) => (r.restoredById ? [r.deletedById, r.restoredById] : [r.deletedById]))),
+    ];
+    const names = await staffNames(tx, people);
+    const { timezone } = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind as RecycleBinKind,
+      entityId: r.entityId,
+      label: r.label,
+      summary: r.summary as unknown as RecycleBinSummary,
+      deletedBy: staffRef(names, r.deletedById),
+      deletedAt: r.deletedAt.toISOString(),
+      purgeAfter: r.purgeAfter.toISOString(),
+      lastDay: todayIn(timezone, r.purgeAfter),
+      restoredAt: r.restoredAt?.toISOString() ?? null,
+      restoredBy: r.restoredById ? staffRef(names, r.restoredById) : null,
+    }));
+  }
+}
+
+/**
+ * What the audit keeps of an item's label: a paper's title and a routine's date are in their own
+ * modules' entries already; a question's text never is (docs/exams.md → The question bank), so
+ * only its length.
+ */
+export function auditLabel(kind: RecycleBinKind, label: string): Record<string, unknown> {
+  return kind === 'QUESTION' ? { labelLength: [...label].length } : { label };
+}

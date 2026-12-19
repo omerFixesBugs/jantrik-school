@@ -1,0 +1,68 @@
+import {
+  Controller,
+  Get,
+  HttpCode,
+  Module,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  recycleBinListQuerySchema,
+  type RecycleBinItemView,
+  type RecycleBinList,
+  type RecycleBinPreview,
+} from '@jantrik/shared';
+import { RequireModule, Roles } from '../common/decorators.js';
+import { zodDto } from '../common/zod.js';
+import { RecycleBinRegistry } from './recycle-bin.registry.js';
+import { RecycleBinService } from './recycle-bin.service.js';
+
+class RecycleBinListQueryDto extends zodDto(recycleBinListQuerySchema) {}
+
+const Id = () => Param('id', ParseUUIDPipe);
+
+/**
+ * The recycle bin (phase 2 item 7a, docs/recycle-bin.md): OWNER/ADMIN only (P2-7a.9), module CORE;
+ * restoring a kind also needs its own module on (P2-7a.3). Deleting stays in each module's own
+ * routes, which write the item first.
+ */
+@Controller('recycle-bin')
+@RequireModule('CORE')
+@Roles('OWNER', 'ADMIN')
+export class RecycleBinController {
+  constructor(private readonly bin: RecycleBinService) {}
+
+  @Get()
+  list(@Query() query: RecycleBinListQueryDto): Promise<RecycleBinList> {
+    return this.bin.list(query);
+  }
+
+  @Get(':id')
+  preview(@Id() id: string): Promise<RecycleBinPreview> {
+    return this.bin.preview(id);
+  }
+
+  /**
+   * 409 ALREADY_RESTORED, RESTORE_TAKEN, RESTORE_PARENT_GONE (with `parent`), RESTORE_TOO_LATE,
+   * RESTORE_SCHEMA_CHANGED; 403 MODULE_OFF; 403 INSTITUTE_READ_ONLY like every write.
+   */
+  @Post(':id/restore')
+  @HttpCode(200)
+  restore(@Id() id: string): Promise<RecycleBinItemView> {
+    return this.bin.restore(id);
+  }
+}
+
+/**
+ * The bin's service and adapters' registry. Modules whose deletes keep their work (the exams'
+ * question bank and papers, the routine) import this and register their kind's adapter at
+ * start-up; it imports none of them. The log retention job imports it for the purge.
+ */
+@Module({
+  controllers: [RecycleBinController],
+  providers: [RecycleBinService, RecycleBinRegistry],
+  exports: [RecycleBinService, RecycleBinRegistry],
+})
+export class RecycleBinModule {}

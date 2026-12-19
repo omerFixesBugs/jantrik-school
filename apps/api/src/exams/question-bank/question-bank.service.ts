@@ -32,6 +32,7 @@ import { staffNames, staffRef } from '../../staff/staff.module.js';
 import { Db } from '../../tenancy/db.service.js';
 import { RequestTransaction } from '../../tenancy/request-transaction.service.js';
 import { ExamAccessService } from '../exam-access.service.js';
+import { QuestionBinAdapter } from './question-bin.adapter.js';
 
 /** Who writes the bank (the routes' @Roles), checked again when a picture is stored. */
 export const QUESTION_BANK_ROLES = ['OWNER', 'ADMIN', 'TEACHER'] as const satisfies readonly Role[];
@@ -86,6 +87,7 @@ export class QuestionBankService {
     private readonly uploads: ImageUploads,
     private readonly transaction: RequestTransaction,
     private readonly clock: Clock,
+    private readonly bin: QuestionBinAdapter,
     @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
@@ -365,22 +367,22 @@ export class QuestionBankService {
   /**
    * DELETE /question-bank/questions/:id: only while no paper uses it (P2-2.8; 2b's paper items
    * refer to it with RESTRICT, so a used one answers 409 REFERENCE_CONFLICT and is archived
-   * instead). Its picture's file goes with it.
+   * instead). Kept in the recycle bin first, in this transaction (phase 2 item 7a): its picture's
+   * file stays, held by the bin's item until its purge (P2-7a.6).
    */
   async remove(id: string): Promise<void> {
     const tx = this.db.tx;
     await this.load(id, await this.scope());
-    // The row before the files' lock, as a picture's change takes them; read again once held.
     await this.lockQuestion(id);
     const row = await tx.question.findUniqueOrThrow({ where: { id }, select: SELECT });
-    if (row.pictureFileId) await this.files.lock();
+    const binItemId = await this.bin.keep(id);
     await tx.question.delete({ where: { id }, select: { id: true } });
-    if (row.pictureFileId) await this.files.delete(row.pictureFileId);
     await this.audit.record({
       entity: 'question',
       entityId: id,
       action: 'DELETE',
       oldValues: summary(row),
+      newValues: { binItemId },
     });
   }
 
@@ -497,8 +499,9 @@ export class QuestionBankService {
   /**
    * The question's row FOR UPDATE, before its picture's check: a paper's lock reads its questions
    * FOR SHARE, so the check and the lock never pass each other. Every write that takes both this
-   * row and the files' lock (setting or removing the picture, deleting the question) takes the row
-   * first, so two of them never wait on each other.
+   * row and the files' lock (setting or removing the picture) takes the row first, so two of them
+   * never wait on each other. Deleting the question takes no file lock: its picture stays, held by
+   * its recycle bin item (P2-7a.6).
    */
   private async lockQuestion(id: string): Promise<void> {
     await this.db.tx.$queryRaw`SELECT id FROM questions WHERE id = ${id}::uuid FOR UPDATE`;
