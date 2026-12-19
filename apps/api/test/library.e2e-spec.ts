@@ -797,6 +797,75 @@ describe('library', () => {
     });
   });
 
+  describe('members who left, dates, races and who sees what', () => {
+    /** A new pupil in class 6 ক this year, with a roll of their own. */
+    let nextRoll = 10;
+    const newPupil = async (nameBn: string) => {
+      const roll = nextRoll++;
+      const id = await withTenant(h.prisma, s.tenantId, async (tx) => {
+        const st = await tx.student.create({
+          data: { tenantId: s.tenantId, studentCode: `LIB-${s.year}-${roll}`, nameBn },
+        });
+        await tx.enrolment.create({
+          data: {
+            tenantId: s.tenantId,
+            studentId: st.id,
+            academicYearId: s.yearId,
+            classLevelId: s.class6,
+            sectionId: s.sectionThisYear,
+            roll,
+          },
+        });
+        return st.id;
+      });
+      return { kind: 'STUDENT', id };
+    };
+    it('renewing needs a member who still belongs: one who left only returns the book or loses it', async () => {
+      const t = await newTitle({ title: 'সঞ্চয়িতা', copies: 2 });
+      const [a, b] = t.copyList;
+      const pupil = await newPupil('রিয়া সরকার');
+      const hers = (await issue({ accessionNo: a!.accessionNo, member: pupil }).expect(201))
+        .body as LibraryLoanResult;
+      await admin().post(`/students/${pupil.id}/deactivate`).expect(200);
+      const refused = await desk().post(`/library/loans/${hers.loan.id}/renew`);
+      expect(refused.status).toBe(422);
+      expect(refused.body.code).toBe('MEMBER_NOT_ACTIVE');
+      // Not even with an OWNER/ADMIN's override.
+      const overridden = await admin().post(`/library/loans/${hers.loan.id}/renew`, {
+        override: true,
+      });
+      expect(overridden.status).toBe(422);
+      expect(overridden.body.code).toBe('MEMBER_NOT_ACTIVE');
+      await desk().post(`/library/loans/${hers.loan.id}/return`).expect(200);
+
+      const leaving = await addMember(h, s.tenantId, { roles: ['TEACHER'], name: 'Leaving Teacher' });
+      const his = (
+        await issue({
+          accessionNo: b!.accessionNo,
+          member: { kind: 'STAFF', id: leaving.userId },
+        }).expect(201)
+      ).body as LibraryLoanResult;
+      await admin().post(`/staff/${leaving.userId}/deactivate`).expect(200);
+      const staffRefused = await desk().post(`/library/loans/${his.loan.id}/renew`);
+      expect(staffRefused.status).toBe(422);
+      expect(staffRefused.body.code).toBe('MEMBER_NOT_ACTIVE');
+      const copy = (await titleOf(t.id)).copyList.find((c) => c.id === b!.id)!;
+      await desk()
+        .post(`/library/copies/${b!.id}/state`, { state: 'LOST', updatedAt: copy.updatedAt })
+        .expect(200);
+      const loans = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.libraryLoan.findMany({
+          where: { id: { in: [hers.loan.id, his.loan.id] } },
+          select: { renewals: true, closedAs: true },
+        }),
+      );
+      expect(loans.map((l) => [l.renewals, l.closedAs]).sort()).toEqual([
+        [0, 'LOST'],
+        [0, 'RETURNED'],
+      ]);
+    });
+  });
+
   describe('institutes apart', () => {
     it('another institute sees none of this one’s books, copies, members or loans', async () => {
       const mine = (await admin().get('/library/titles').expect(200)).body as LibraryTitlesPage;
