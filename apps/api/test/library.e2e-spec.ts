@@ -531,6 +531,14 @@ describe('library', () => {
       ).body as LibraryLoanResult;
       expect(torn.copyState).toBe('DAMAGED');
       expect(torn.loan.daysOverdue).toBe(6);
+      // The copy's change of state is audited on the copy, as a change by hand is.
+      expect((await audits(lookup.id)).map((a) => [a.entity, a.action, a.newValues])).toEqual([
+        [
+          'library_copy',
+          'UPDATE',
+          expect.objectContaining({ state: 'DAMAGED', stateNote: 'মলাট ছেঁড়া' }),
+        ],
+      ]);
       const closed = await desk().post(`/library/loans/${lookup.loan!.id}/return`, {});
       expect(closed.status).toBe(409);
       expect(closed.body.code).toBe('LOAN_CLOSED');
