@@ -222,6 +222,12 @@ export const AUDIT_ENTITIES = {
   library_settings: 'NOT_YET_LISTED',
   library_keeper: 'NOT_YET_LISTED',
   library_category: 'NOT_YET_LISTED',
+  // Phase 2 item 5: transport's vehicles, routes, stops and assignments (assigned, moved,
+  // removed, with any capacity override; 2 years once listed: no money and no marks).
+  transport_vehicle: 'NOT_YET_LISTED',
+  transport_route: 'NOT_YET_LISTED',
+  transport_stop: 'NOT_YET_LISTED',
+  transport_assignment: 'NOT_YET_LISTED',
 
   // ── Read back by the app: 7 years (they decide something) ──
   /**

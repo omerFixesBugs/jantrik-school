@@ -92,6 +92,9 @@ const DIARY_AREAS = ['diary'] as const;
 /** The library (phase 2 item 4) likewise: messages/library/<area>.<locale>.json, into `library`. */
 const LIBRARY_AREAS = ['library'] as const;
 
+/** Transport (phase 2 item 5) likewise: messages/transport/<area>.<locale>.json, into `transport`. */
+const TRANSPORT_AREAS = ['transport'] as const;
+
 /** Every message of a language (server side; the browser gets each route's part). */
 export async function loadMessages(locale: Locale): Promise<Record<string, unknown>> {
   const base = (await import(`../../messages/${locale}.json`)).default;
@@ -191,6 +194,11 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
       async (area) => (await import(`../../messages/library/${area}.${locale}.json`)).default,
     ),
   );
+  const transport = await Promise.all(
+    TRANSPORT_AREAS.map(
+      async (area) => (await import(`../../messages/transport/${area}.${locale}.json`)).default,
+    ),
+  );
   return {
     ...base,
     admissions: Object.assign({}, ...admissions),
@@ -212,5 +220,6 @@ export async function loadMessages(locale: Locale): Promise<Record<string, unkno
     staffLeave: Object.assign({}, ...staffLeave),
     diary: Object.assign({}, ...diary),
     library: Object.assign({}, ...library),
+    transport: Object.assign({}, ...transport),
   };
 }
