@@ -75,6 +75,24 @@ async function newPage(browser: Browser, baseURL: string | undefined, device: ob
   return context.newPage();
 }
 
+/**
+ * Makes the JavaScript file holding `testId` (a part of a page loaded on demand) fail to load, as
+ * a lost connection or a deploy while the page is open would. Returns the call that lets it
+ * through again.
+ */
+async function failChunk(page: Page, testId: string): Promise<() => Promise<void>> {
+  const holds = new RegExp(`["'\`]${testId}["'\`]`);
+  const chunks = (url: URL) =>
+    url.pathname.startsWith('/_next/static/chunks/') && url.pathname.endsWith('.js');
+  await page.route(chunks, async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    if (holds.test(body)) await route.abort('internetdisconnected');
+    else await route.fulfill({ response, body });
+  });
+  return () => page.unroute(chunks);
+}
+
 /** The open annual exam and the ids a case needs (read as the owner, through the API). */
 async function annualFor(classCode: string, subjectCode: string, otherCode: string | null) {
   const owner = await apiLogin(DEMO.shaplaOwner);
@@ -137,6 +155,7 @@ for (const c of CASES) {
     if (c.twoInstitutes) await teacher.getByRole('button', { name: DEMO.shaplaName }).click();
     await expect(teacher).toHaveURL(/\/dashboard$/);
     await useLanguage(teacher, c.lang);
+    const letImportThrough = await failChunk(teacher, 'marks-import-template');
     await teacher.goto('/exams');
     await teacher
       .locator(`a[data-testid="my-sheet"][href*="subject=${ids.subjectId}"]`)
@@ -153,10 +172,24 @@ for (const c of CASES) {
     const partCount = (await parts.count()) || 1;
     const value = (i: number) => digits(20 + (i % 9), c.lang);
 
-    // The import panel loads on demand: it opens and closes.
+    // Marks from Excel loads on demand. If its file cannot load (no connection, or a deploy while
+    // the sheet was open), the sheet keeps working with a note; trying again opens it, no reload.
     const importOpen = teacher.getByTestId('marks-import-open');
     await importOpen.click();
+    await expect(teacher.getByTestId('marks-import-failed')).toBeVisible();
+    await expect(rows.first()).toBeVisible();
+    await letImportThrough();
+    await teacher.getByTestId('marks-import-failed').getByRole('button').click();
     await expect(teacher.getByTestId('marks-import-template')).toBeVisible();
+    // A preview (here of the blank sheet itself) is kept while the panel is closed and reopened.
+    const blank = teacher.waitForEvent('download');
+    await teacher.getByTestId('marks-import-template').click();
+    await teacher.getByTestId('marks-import-file').setInputFiles((await (await blank).path())!);
+    await expect(teacher.getByTestId('marks-import-preview')).toBeVisible();
+    await importOpen.click();
+    await expect(teacher.getByTestId('marks-import')).toHaveCount(0);
+    await importOpen.click();
+    await expect(teacher.getByTestId('marks-import-preview')).toBeVisible();
     await importOpen.click();
     await expect(teacher.getByTestId('marks-import')).toHaveCount(0);
 
@@ -229,6 +262,17 @@ for (const c of CASES) {
     await passwordLogin(admin, DEMO.shaplaOwner);
     await expect(admin).toHaveURL(/\/dashboard$/);
     await useLanguage(admin, c.lang);
+    // The office's actions on the sheet load apart. If they cannot load, the sheet still shows,
+    // with a note in their place, and trying again brings them.
+    const letActionsThrough = await failChunk(admin, 'sheet-lock');
+    await admin.goto(
+      `/exams/${ids.annualId}/sheet?subject=${ids.subjectId}&section=${ids.sectionId}`,
+    );
+    await expect(admin.getByTestId('sheet-admin-failed')).toBeVisible();
+    await expect(admin.getByTestId('sheet-row').first()).toBeVisible();
+    await letActionsThrough();
+    await admin.getByTestId('sheet-admin-failed').getByRole('button').click();
+    await expect(admin.getByTestId('sheet-lock')).toBeVisible();
     await admin.goto(`/exams/${ids.annualId}`);
     await admin.getByTestId(`lock-all-${c.classCode}`).click();
     await expect(admin.getByTestId(`lock-all-${c.classCode}`)).toBeDisabled();
