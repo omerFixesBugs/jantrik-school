@@ -32,6 +32,7 @@ export function useSupportError() {
         return t('errors.TICKET_LIMIT', { limit: formatCount(limit, locale) });
       }
       if (code === 'TICKET_CLOSED') return t('errors.TICKET_CLOSED');
+      if (code === 'STALE') return t('errors.STALE');
       if (e instanceof ApiError && e.status === 404) return t('notFound');
       if (e instanceof ApiError && (e.status === 400 || e.status === 422)) return t('checkForm');
       return describe(e);

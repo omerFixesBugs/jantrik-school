@@ -37,6 +37,7 @@ export function useSupportPlatformError() {
           BODY_REQUIRED: t('errorBody'),
           NOTE_REQUIRED: t('trial.errorNote'),
           TRIAL_REQUEST_CLOSED: t('trial.errorClosed'),
+          STALE: t('errorStale'),
         };
         if (e.code && known[e.code]) return known[e.code]!;
         if (e.status === 404) return t('notFound');

@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { platformApi } from '@/lib/platform/platform-api';
+import { uniqueById } from '@/lib/platform/support';
 
 const PAGE = 50;
 
@@ -54,7 +55,8 @@ export default function PlatformSupportPage() {
     getNextPageParam: (last) =>
       last.length === PAGE ? { after: last.at(-1)!.lastMessageAt, afterId: last.at(-1)!.id } : null,
   });
-  const items = list.data?.pages.flat() ?? [];
+  // A ticket answered while paging moves later and may come again: each one once.
+  const items = uniqueById(list.data?.pages);
 
   return (
     <div className="flex flex-col gap-5">

@@ -28,6 +28,7 @@ import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { idParam } from '@/lib/admission-leads';
+import { ApiError } from '@/lib/api/errors';
 import { platformApi } from '@/lib/platform/platform-api';
 import { cn } from '@/lib/utils';
 
@@ -93,29 +94,41 @@ function Ticket({ id }: { id: string }) {
     });
     toast.success(message);
   };
+  // The institute wrote since this page loaded (409 STALE): read the ticket again; the admin
+  // decides on what is there now. The reply's text stays in the box.
+  const reloadIfStale = (e: unknown) => {
+    if (e instanceof ApiError && e.code === 'STALE') {
+      void queryClient.invalidateQueries({ queryKey: ['platform-support'] });
+    }
+  };
+  // A status change and a RESOLVED reply name the ticket as this page shows it (`updatedAt`).
   const reply = useMutation({
     mutationFn: () =>
       platformApi<PlatformSupportTicketDetail>(`/platform/support/tickets/${id}/messages`, {
         method: 'POST',
-        json: { body: body.trim(), status: after },
+        json: { body: body.trim(), status: after, updatedAt: q.data?.updatedAt },
       }),
     onSuccess: (detail) => {
       setBody('');
       setChecked(false);
       done(detail, t('sent'));
     },
+    onError: reloadIfStale,
   });
   const change = useMutation({
     mutationFn: (next: SupportStatus) =>
       platformApi<PlatformSupportTicketDetail>(`/platform/support/tickets/${id}/status`, {
         method: 'POST',
-        json: { status: next },
+        json: { status: next, updatedAt: q.data?.updatedAt },
       }),
     onSuccess: (detail) => {
       setStatus('');
       done(detail, t('statusSaved'));
     },
-    onError: (e) => toast.error(explain(e)),
+    onError: (e) => {
+      reloadIfStale(e);
+      toast.error(explain(e));
+    },
   });
 
   if (q.isPending) return <Skeleton className="h-96 rounded-xl" />;

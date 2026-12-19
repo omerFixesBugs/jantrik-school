@@ -22,6 +22,7 @@ import {
   SupportBackLink,
   SupportNotice,
   SupportStatusPill,
+  supportErrorCode,
   useSupportError,
   useSupportQuery,
   useSupportRefresh,
@@ -103,8 +104,11 @@ function Ticket({ id }: { id: string }) {
       toast.success(t('sent'));
     },
   });
+  // The close names the ticket as this page shows it: a reply since (Jantrik's or a colleague's)
+  // is never closed unseen (409 STALE: the ticket is read again).
   const close = useMutation({
-    mutationFn: () => client.api<SupportTicketDetail>(`${path}/close`, { method: 'POST' }),
+    mutationFn: (updatedAt: string) =>
+      client.api<SupportTicketDetail>(`${path}/close`, { method: 'POST', json: { updatedAt } }),
     onSuccess: () => {
       setClosing(false);
       refresh();
@@ -112,6 +116,7 @@ function Ticket({ id }: { id: string }) {
     },
     onError: (e) => {
       setClosing(false);
+      if (supportErrorCode(e) === 'STALE') refresh();
       toast.error(describe(e));
     },
   });
@@ -231,7 +236,7 @@ function Ticket({ id }: { id: string }) {
         body={t('closeText')}
         confirmLabel={t('closeConfirm')}
         pending={close.isPending}
-        onConfirm={() => close.mutate()}
+        onConfirm={() => close.mutate(ticket.updatedAt)}
       />
     </div>
   );

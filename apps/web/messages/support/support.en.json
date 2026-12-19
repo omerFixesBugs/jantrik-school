@@ -23,7 +23,8 @@
     },
     "errors": {
       "TICKET_LIMIT": "Your institute has opened {limit} tickets today, the most for one day. Write in an open ticket, or open a new one tomorrow.",
-      "TICKET_CLOSED": "This ticket is closed. Open a new ticket if you need more help."
+      "TICKET_CLOSED": "This ticket is closed. Open a new ticket if you need more help.",
+      "STALE": "Someone wrote in this ticket since you opened it. Read the latest, then close it if you still want to."
     }
   },
   "list": {
