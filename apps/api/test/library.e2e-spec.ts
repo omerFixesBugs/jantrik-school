@@ -938,6 +938,41 @@ describe('library', () => {
         .body as LibraryCopyLookup;
       expect(lookup.state).toBe('ON_LOAN');
     });
+
+    it('a typed number is at most 18 characters, so its bars still print on a label (422)', async () => {
+      const t = await newTitle({ title: 'পুরোনো লেবেল' });
+      const long = 'OLD-REGISTER-12345'; // 18
+      const tooLong = `${long}6`; // 19
+      const refused = await desk().post(`/library/titles/${t.id}/copies`, {
+        accessionNos: ['OLD-1', tooLong],
+      });
+      expect(refused.status).toBe(422);
+      expect(refused.body).toMatchObject({
+        code: 'ACCESSION_TOO_LONG',
+        field: 'accessionNos',
+        accessionNos: [tooLong],
+        max: 18,
+      });
+      const newOne = await admin().post('/library/titles', {
+        title: 'লম্বা নম্বরের বই',
+        accessionNos: [tooLong],
+      });
+      expect(newOne.status).toBe(422);
+      expect(newOne.body.code).toBe('ACCESSION_TOO_LONG');
+      const titles = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.libraryTitle.count({ where: { title: 'লম্বা নম্বরের বই' } }),
+      );
+      expect(titles).toBe(0);
+      const added = (
+        await desk().post(`/library/titles/${t.id}/copies`, { accessionNos: [long] }).expect(201)
+      ).body as LibraryTitleDetail;
+      expect(added.copyList.map((c) => c.accessionNo)).toEqual([long]);
+      // Scanning a longer number is still a lookup (up to 30), not a bad request: none has it.
+      await desk()
+        .get(`/library/copies/lookup?accessionNo=${tooLong}`)
+        .expect(404)
+        .expect((r) => expect(r.body.code).toBe('COPY_NOT_FOUND'));
+    });
   });
 
   describe('institutes apart', () => {
