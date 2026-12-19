@@ -106,7 +106,9 @@
     "problem": {
       "required": "Write this",
       "serial": "English letters, digits and signs only",
-      "future": "This date is ahead of today"
+      "future": "This date is ahead of today",
+      "acquiredRange": "On or after {from}",
+      "serviceRange": "From {from} to {to}"
     },
     "tagsTitle": "Tags",
     "tagsHint": "Each asset gets a tag of its own, printed on its QR label",

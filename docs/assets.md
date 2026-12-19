@@ -62,6 +62,9 @@ are seeded only for OWNER/ADMIN. `GET /assets/access` says `manage` and the inst
   the row lock (409 `STALE`); the edit dialog keeps the copy it opened on. A custodian must be
   active staff with a staff profile (422 `CUSTODIAN_NOT_STAFF`; one who left stays shown until
   changed). The day it came is not ahead of today (422 `ACQUIRED_DATE`).
+- **Dates inside the CHECKs**: the day it came is on or after 1900-01-01 and the next service
+  from 2000-01-01 to 2100-12-31 (`ASSET_LIMITS`); the schema refuses others (400 naming the
+  field, `date_range`) and the form says so, so a typed year like 0202 or 2150 is never a 500.
 - **Closing a problem** takes the problem's row lock: closed once (409 `PROBLEM_CLOSED`), backed by
   a partial unique index on the RESOLVED entries.
 - **Audit**: every write (`asset`, `asset_log_entry`, `asset_settings`, `asset_category`,

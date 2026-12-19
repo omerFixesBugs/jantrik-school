@@ -8,6 +8,8 @@ import {
   ASSET_LIMITS as L,
   ASSET_STATUSES,
   ASSET_WRITTEN_KINDS,
+  isAcquiredOnInRange,
+  isNextServiceInRange,
   isSerialNo,
   normalizeAssetTag,
   normalizeSerialNo,
@@ -44,10 +46,13 @@ const date = z.preprocess(
   (v) => (typeof v === 'string' ? toAsciiDigits(v.trim()) : v),
   isoDateSchema,
 );
-const optionalDate = z
-  .union([z.literal(''), z.null(), date])
-  .optional()
-  .transform((v) => v || null);
+/** An optional date inside the asset CHECK's range (`inRange`): out of it is `date_range`. */
+const optionalDate = (inRange: (on: string) => boolean) =>
+  z
+    .union([z.literal(''), z.null(), date])
+    .optional()
+    .transform((v) => v || null)
+    .refine((v) => v === null || inRange(v), { message: 'date_range' });
 
 /** A whole number typed with Bangla digits too. */
 const int = (min: number, max: number) =>
@@ -89,12 +94,12 @@ const assetFields = {
   locationId: optionalId,
   brandModel: optional(L.brandModel, false),
   serialNo,
-  acquiredOn: optionalDate,
+  acquiredOn: optionalDate(isAcquiredOnInRange),
   custodianUserId: optionalId,
   note: optional(L.note, true),
   condition: z.enum(ASSET_CONDITIONS),
   status: z.enum(ASSET_STATUSES),
-  nextServiceOn: optionalDate,
+  nextServiceOn: optionalDate(isNextServiceInRange),
 };
 
 /**

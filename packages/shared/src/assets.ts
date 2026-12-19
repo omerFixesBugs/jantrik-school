@@ -76,7 +76,19 @@ export const ASSET_LIMITS = {
   ids: 200,
   /** Labels printed at once. */
   labels: 480,
+  /** The day an asset came: on or after this (the CHECK `assets_acquired_on`). */
+  acquiredFrom: '1900-01-01',
+  /** The next service: within these days (the CHECK `assets_next_service_on`). */
+  serviceFrom: '2000-01-01',
+  serviceTo: '2100-12-31',
 } as const;
+
+/** A date the asset CHECKs take for the day it came (not after today is the API's own rule). */
+export const isAcquiredOnInRange = (on: string): boolean => on >= ASSET_LIMITS.acquiredFrom;
+
+/** A next service day the asset CHECKs take. */
+export const isNextServiceInRange = (on: string): boolean =>
+  on >= ASSET_LIMITS.serviceFrom && on <= ASSET_LIMITS.serviceTo;
 
 /** The tag prefix an institute starts with (P2-6.4), until OWNER/ADMIN save their own. */
 export const ASSET_DEFAULT_TAG_PREFIX = 'A';

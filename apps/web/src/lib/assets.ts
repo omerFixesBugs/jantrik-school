@@ -2,6 +2,8 @@ import {
   ASSET_CONDITIONS,
   ASSET_LIMITS,
   ASSET_STATUSES,
+  isAcquiredOnInRange,
+  isNextServiceInRange,
   isSerialNo,
   normalizeSerialNo,
   toAsciiDigits,
@@ -183,7 +185,7 @@ export function assetEdits(was: AssetForm, now: AssetForm): Record<string, strin
   return Object.keys(out).length ? out : null;
 }
 
-export type AssetFormProblem = 'required' | 'serial' | 'future';
+export type AssetFormProblem = 'required' | 'serial' | 'future' | 'acquiredRange' | 'serviceRange';
 
 /** What is wrong with the form, by field (the API checks again). */
 export function assetProblems(
@@ -194,6 +196,11 @@ export function assetProblems(
   if (!f.name.trim()) out.name = 'required';
   const serial = normalizeSerialNo(f.serialNo);
   if (serial !== null && !isSerialNo(serial)) out.serialNo = 'serial';
-  if (f.acquiredOn && f.acquiredOn > today) out.acquiredOn = 'future';
+  if (f.acquiredOn && !isAcquiredOnInRange(f.acquiredOn)) out.acquiredOn = 'acquiredRange';
+  else if (f.acquiredOn && f.acquiredOn > today) out.acquiredOn = 'future';
+  // The CHECKs' bounds (a typed year like 0202 or 2150 is a typo, never a 500).
+  if (f.nextServiceOn && !isNextServiceInRange(f.nextServiceOn)) {
+    out.nextServiceOn = 'serviceRange';
+  }
   return out;
 }

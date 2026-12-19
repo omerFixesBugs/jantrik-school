@@ -4,6 +4,7 @@ import {
   ASSET_CONDITIONS,
   ASSET_LIMITS,
   ASSET_STATUSES,
+  formatDate,
   type AssetListNameView,
   type AssetStaffOption,
   type IsoDate,
@@ -78,7 +79,14 @@ export function AssetFields({
   const locations = useAssetLocations();
   const staff = useAssetCustodians();
   const L = ASSET_LIMITS;
-  const problem = (key: keyof AssetForm) => (problems[key] ? t(`problem.${problems[key]}`) : null);
+  const day = (on: string) => formatDate(on, locale, 'medium');
+  const problem = (key: keyof AssetForm) =>
+    problems[key]
+      ? t(`problem.${problems[key]}`, {
+          from: day(problems[key] === 'acquiredRange' ? L.acquiredFrom : L.serviceFrom),
+          to: day(L.serviceTo),
+        })
+      : null;
   return (
     <FormGrid>
       <TextField
@@ -158,7 +166,7 @@ export function AssetFields({
         value={v.acquiredOn}
         onChange={set('acquiredOn')}
         error={problem('acquiredOn')}
-        min="1900-01-01"
+        min={L.acquiredFrom}
         max={today}
       />
       <TextField
@@ -168,8 +176,9 @@ export function AssetFields({
         hint={t('nextServiceHint')}
         value={v.nextServiceOn}
         onChange={set('nextServiceOn')}
-        min="2000-01-01"
-        max="2100-12-31"
+        error={problem('nextServiceOn')}
+        min={L.serviceFrom}
+        max={L.serviceTo}
       />
       <TextArea
         id="asset-note"
