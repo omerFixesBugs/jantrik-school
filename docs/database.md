@@ -2491,6 +2491,42 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
   Tests: `assets-rls.test.ts` (isolation, composite keys, grants, the one-resolution index, every
   CHECK); `schema-safety.test.ts` lists the five tables.
 
+### The recycle bin (phase 2 item 7a, docs/recycle-bin.md)
+
+One migration, `20261219112744_recycle_bin`: the enum `recycle_bin_kind` (QUESTION,
+QUESTION_PAPER, ROUTINE_VERSION) and one tenant table. No policy, grant, column or function of an
+existing table changes (the three deletes it keeps are ordinary module code).
+
+- **`recycle_bin_items`**: one deleted piece of work, kept 30 days. `kind`, `entity_id` (the
+  deleted root row: it comes back under its own id), `label` (1–200, trimmed, one line, no control
+  or direction-override characters), `summary` (a JSON object: the list's names and counts),
+  `snapshot` (a JSON object whose `tables` is an array: each table's rows as `to_jsonb`, parents
+  first, with the table's columns and their types at the delete), `held_file_ids` (uuid[], at most
+  10, no NULL: a question's picture), `deleted_by_id`, `deleted_at` (default
+  `transaction_timestamp()`), `purge_after` (default `now() + 30 days`; CHECK exactly
+  `deleted_at + 30 days`), `restored_at` and `restored_by_id` (both or neither, CHECK; never before
+  the delete). Forced RLS with the wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)` (also the
+  list's index: keyset by UUIDv7 id, newest first); partial unique `recycle_bin_items_one_live
+(tenant_id, kind, entity_id) WHERE restored_at IS NULL` (one live item per deleted row); indexes
+  `(tenant_id, purge_after)` (the purge) and on both user keys. Keys `ON DELETE RESTRICT`.
+- **Grants:** `SELECT, DELETE`; INSERT of every column **but** `deleted_at`, `purge_after`,
+  `restored_at` and `restored_by_id`, so the app cannot write an item's times (they are the
+  database's) nor insert one already restored; `UPDATE (restored_at, restored_by_id, updated_at)`
+  only.
+- **The restrictive policy `recycle_bin_purge_only`** (`AS RESTRICTIVE FOR DELETE`, every role):
+  a row may go only once `purge_after <= now()`, or when its institute is `DELETED` (X2b's purge).
+  So no request, job or bug removes an item before its 30 days: there is no "delete forever".
+- Exit: INSTITUTE (`src/exit/tables.ts`); every snapshot table is INSTITUTE with no excluded or file
+  column (tested), so the export holds nothing a snapshot would not. Audit entity
+  `recycle_bin_item`, NOT_YET_LISTED in the retention list. The tables each kind keeps are
+  `RECYCLE_BIN_TABLES` (`src/recycle-bin/tables.ts`).
+- Tests: `recycle-bin-rls.test.ts` (isolation, the database's times, the exact grants, the policy
+  at 30 days ± 1 ms in one transaction and at 29 and 31 days as the app, a restored item kept to
+  its day, a DELETED institute's items deletable at once and an ARCHIVED one's not, the one-live
+  index, every CHECK; P2-7a.2: every key that cascades or sets NULL from a snapshot table comes
+  from a table of that kind's list, parents first, all INSTITUTE without excluded columns);
+  `schema-safety.test.ts` lists the table.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

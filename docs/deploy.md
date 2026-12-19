@@ -656,6 +656,10 @@ deleted, <n> audit entries deleted, <n> failures` once a day (01:00 Asia/Dhaka) 
   log: alert when it is missing for two days or reports failures (an institute whose old SMS or
   audit rows were not removed: the lines before it name the institute), ([exit.md](exit.md) →
   Retention).
+- **The recycle bin's purge** (the same job) logs `Recycle bin purge: <n> institutes, <n> items
+purged, <n> files deleted, <n> read-only skipped, <n> failures` right after it: alert when it
+  is missing or reports failures (the lines before it name the institute: an item left past its
+  30 days, or a purge that failed) ([recycle-bin.md](recycle-bin.md)).
 - **The worker** has no HTTP: watch `deploy/compose.sh logs --tail 100 worker` for errors, and
   queue growth in Redis (`deploy/compose.sh exec redis redis-cli --scan --pattern 'jantrik:*:wait'`
   then `LLEN` of each).
