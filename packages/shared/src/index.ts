@@ -131,3 +131,6 @@ export * from './self-serve-schema.js';
 export * from './library.js';
 export * from './library-schema.js';
 export * from './code128.js';
+// Phase 2 item 7b: support tickets.
+export * from './support.js';
+export * from './support-schema.js';
