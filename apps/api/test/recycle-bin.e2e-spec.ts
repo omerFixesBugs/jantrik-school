@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
-import { withTenant } from '@jantrik/db';
+import { Prisma, withTenant } from '@jantrik/db';
 import {
   recycleBinLabel,
   type ExamDetail,
@@ -15,7 +15,11 @@ import {
   type RoutineVersionView,
 } from '@jantrik/shared';
 import sharp from 'sharp';
+import { FILE_STORE, type FileStore } from '../src/files/file-store.js';
+import { restoreTable, snapshotTable, type BinTable } from '../src/recycle-bin/bin-rows.js';
 import { LogRetentionService } from '../src/retention/log-retention.service.js';
+import { Db } from '../src/tenancy/db.service.js';
+import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { FakeClock } from './support/clock.js';
 import { examsSchool, type ExamsSchool } from './support/exams.js';
 import {
@@ -783,6 +787,277 @@ describe('the recycle bin (phase 2 item 7a)', () => {
       'Recycle bin purge: 2 institutes, 1 items purged, 0 files deleted, 1 read-only skipped, 0 failures',
     );
     await http(h).get(`/recycle-bin/${item.id}`).set(bearer(s.tokens.admin)).expect(404);
+  });
+
+  it('a question whose subject or picture is gone since: 409 RESTORE_PARENT_GONE naming it', async () => {
+    const subject = (
+      await http(h)
+        .post('/setup/subjects')
+        .set(bearer(s.tokens.admin))
+        .send({
+          classLevelId: s.class6,
+          code: 'BIN_GONE',
+          nameBn: 'বিন বিষয়',
+          nameEn: 'Bin subject',
+        })
+        .expect(201)
+    ).body as { id: string };
+    const lone = (
+      await http(h)
+        .post('/question-bank/questions')
+        .set(bearer(s.tokens.admin))
+        .send({
+          subjectId: subject.id,
+          kind: 'MCQ',
+          language: 'bn',
+          stem: 'যে বিষয় নেই',
+          options: ['এক', 'দুই', 'তিন', 'চার'],
+          answer: 1,
+        })
+        .expect(201)
+    ).body as QuestionView;
+    await deleteQuestion(lone.id, s.tokens.admin).expect(204);
+    await http(h).delete(`/setup/subjects/${subject.id}`).set(bearer(s.tokens.admin)).expect(204);
+    const orphan = await itemOf(lone.id);
+    const refused = await restore(orphan.id).expect(409);
+    expect(refused.body).toMatchObject({ code: 'RESTORE_PARENT_GONE', parent: 'subject' });
+    expect(await rows('questions', 'id', lone.id)).toEqual([]);
+
+    // The picture it held, gone another way (never by the bin while it holds it).
+    const pictured = await question('যে ছবি নেই');
+    await withPicture(pictured.id);
+    await deleteQuestion(pictured.id).expect(204);
+    const item = await itemOf(pictured.id);
+    const fileId = (await snapshotOf(item.id)).tables[0]!.rows[0]!['picture_file_id'] as string;
+    await h.app
+      .get(TenantJobRunner)
+      .run(s.tenantId, () => h.app.get<FileStore>(FILE_STORE).delete(fileId));
+    const noPicture = await restore(item.id).expect(409);
+    expect(noPicture.body).toMatchObject({ code: 'RESTORE_PARENT_GONE', parent: 'picture' });
+    expect(await rows('questions', 'id', pictured.id)).toEqual([]);
+  });
+
+  it('a draft paper whose exam subject or part is gone, or whose exam is archived: 409', async () => {
+    const created = (
+      await http(h)
+        .post('/exams')
+        .set(bearer(s.tokens.admin))
+        .send({
+          academicYearId: s.yearId,
+          kind: 'HALF_YEARLY',
+          nameBn: 'অর্ধ-বার্ষিক পরীক্ষা',
+          nameEn: 'Half-yearly exam',
+          startsOn: '2026-09-01',
+          endsOn: '2026-09-15',
+          resultMode: 'GPA',
+        })
+        .expect(201)
+    ).body as ExamDetail;
+    const setClass = async () =>
+      (
+        await http(h)
+          .put(`/exams/${created.id}/classes`)
+          .set(bearer(s.tokens.admin))
+          .send({ classLevelIds: [s.class6] })
+          .expect(200)
+      ).body as ExamDetail;
+    let half = await setClass();
+    const examClass = half.classes[0]!;
+    const subjectIds = examClass.subjects.map((x) => x.subject.id);
+    const mathOf = (e: ExamDetail) => e.classes[0]!.subjects.find((x) => x.subject.id === math)!.id;
+    /** A draft paper of the exam's maths, deleted at once; its bin item. */
+    const binnedPaper = async (title: string) => {
+      const paper = (
+        await http(h)
+          .post(`/exams/${half.id}/subjects/${mathOf(half)}/papers`)
+          .set(bearer(s.tokens.teacher))
+          .send({ title, mcqMinutes: 30, cqMinutes: 150 })
+          .expect(201)
+      ).body as QuestionPaperView;
+      await http(h).delete(paperUrl(paper)).set(bearer(s.tokens.teacher)).expect(204);
+      return { paper, item: await itemOf(paper.id) };
+    };
+    const setSubjects = async (ids: string[]) =>
+      (
+        await http(h)
+          .put(`/exams/${half.id}/classes/${examClass.id}/subjects`)
+          .set(bearer(s.tokens.admin))
+          .send({ subjectIds: ids })
+          .expect(200)
+      ).body as ExamDetail;
+
+    // Its exam subject: maths dropped from the exam (and added again: another exam subject).
+    const dropped = await binnedPaper('বাদ পড়া বিষয়ের পত্র');
+    await setSubjects(subjectIds.filter((id) => id !== math));
+    half = await setSubjects(subjectIds);
+    const gone = await restore(dropped.item.id).expect(409);
+    expect(gone.body).toMatchObject({ code: 'RESTORE_PARENT_GONE', parent: 'examSubject' });
+    expect(await rows('question_papers', 'id', dropped.paper.id)).toEqual([]);
+
+    // A part it covers: the MCQ part made again (another way than the setup, as in
+    // question-papers.e2e-spec.ts) is there; gone, the restore names it.
+    const parted = await binnedPaper('যে অংশ নেই');
+    const mcq = await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const row = await tx.examSubjectComponent.findFirstOrThrow({
+        where: { examSubjectId: mathOf(half), key: 'MCQ' },
+      });
+      await tx.examSubjectComponent.delete({ where: { id: row.id } });
+      return row;
+    });
+    const noPart = await restore(parted.item.id).expect(409);
+    expect(noPart.body).toMatchObject({ code: 'RESTORE_PARENT_GONE', parent: 'part', key: 'MCQ' });
+    await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.examSubjectComponent.create({
+        data: {
+          tenantId: mcq.tenantId,
+          examSubjectId: mcq.examSubjectId,
+          key: mcq.key,
+          kind: mcq.kind,
+          nameBn: mcq.nameBn,
+          nameEn: mcq.nameEn,
+          fullMarks: mcq.fullMarks,
+          passMarks: mcq.passMarks,
+          sortOrder: mcq.sortOrder,
+        },
+      }),
+    );
+
+    // Its exam archived: nothing comes back into it.
+    const archived = await binnedPaper('আর্কাইভ করা পরীক্ষার পত্র');
+    await http(h).post(`/exams/${half.id}/open`).set(bearer(s.tokens.admin)).expect(200);
+    await http(h).post(`/exams/${half.id}/archive`).set(bearer(s.tokens.admin)).expect(200);
+    await code(restore(archived.item.id).expect(409), 'ARCHIVED');
+    expect(await rows('question_papers', 'id', archived.paper.id)).toEqual([]);
+    await http(h).post(`/exams/${half.id}/reopen`).set(bearer(s.tokens.admin)).expect(200);
+    // Each refusal wrote nothing: both come back now.
+    await restore(parted.item.id).expect(200);
+    await restore(archived.item.id).expect(200);
+  });
+
+  it('a routine version whose year, shift, section or room is gone since: 409 naming it', async () => {
+    // Its academic year: a year of its own, deleted once the version is.
+    const year = (
+      await http(h)
+        .post('/setup/academic-years')
+        .set(bearer(s.tokens.admin))
+        .send({ name: 'বিন ২০২৭', startDate: '2027-01-01', endDate: '2027-12-31' })
+        .expect(201)
+    ).body as { id: string };
+    const yearVersion = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: year.id, validFrom: '2027-01-05' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    await http(h)
+      .delete(`/routine/versions/${yearVersion.id}`)
+      .set(bearer(s.tokens.admin))
+      .expect(204);
+    await http(h)
+      .delete(`/setup/academic-years/${year.id}`)
+      .set(bearer(s.tokens.admin))
+      .expect(204);
+    const noYear = await restore((await itemOf(yearVersion.id)).id).expect(409);
+    expect(noYear.body).toMatchObject({ code: 'RESTORE_PARENT_GONE', parent: 'academicYear' });
+
+    // Its shift, section and room: made for it, then deleted one by one (the checks' order is
+    // shift, section, subject, room, so each refusal names the one just gone).
+    const shift = (
+      await http(h)
+        .post('/setup/shifts')
+        .set(bearer(s.tokens.admin))
+        .send({ nameBn: 'বিন দিবা', nameEn: 'Bin day', startTime: '12:00', endTime: '17:00' })
+        .expect(201)
+    ).body as { id: string };
+    const section = (
+      await http(h)
+        .post('/setup/sections')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, classLevelId: s.class6, name: 'বিন', shiftId: shift.id })
+        .expect(201)
+    ).body as { id: string };
+    const room = (
+      await http(h)
+        .post('/routine/rooms')
+        .set(bearer(s.tokens.admin))
+        .send({ name: 'বিন কক্ষ' })
+        .expect(201)
+    ).body as { id: string };
+    const version = (
+      await http(h)
+        .post('/routine/versions')
+        .set(bearer(s.tokens.admin))
+        .send({ academicYearId: s.yearId, validFrom: '2026-10-01' })
+        .expect(201)
+    ).body as RoutineVersionView;
+    const bell = (
+      await http(h)
+        .put(`/routine/versions/${version.id}/bell`)
+        .set(bearer(s.tokens.admin))
+        .send({
+          periods: [
+            { kind: 'CLASS', label: null, shiftId: shift.id, startTime: '12:00', endTime: '12:40' },
+          ],
+        })
+        .expect(200)
+    ).body as RoutineBellResponse;
+    const editor = (
+      await http(h)
+        .get(`/routine/versions/${version.id}/editor?sectionId=${section.id}`)
+        .set(bearer(s.tokens.admin))
+        .expect(200)
+    ).body as RoutineEditor;
+    await http(h)
+      .put(`/routine/versions/${version.id}/sections/${section.id}`)
+      .set(bearer(s.tokens.admin))
+      .send({
+        revision: editor.revision,
+        cells: [
+          {
+            weekday: 6,
+            periodId: bell.periods[0]!.id,
+            subjectId: math,
+            teacherId: null,
+            roomId: room.id,
+            note: null,
+          },
+        ],
+      })
+      .expect(200);
+    await http(h).delete(`/routine/versions/${version.id}`).set(bearer(s.tokens.admin)).expect(204);
+    const item = await itemOf(version.id);
+    for (const [url, parent] of [
+      [`/routine/rooms/${room.id}`, 'room'],
+      [`/setup/sections/${section.id}`, 'section'],
+      [`/setup/shifts/${shift.id}`, 'shift'],
+    ] as const) {
+      await http(h).delete(url).set(bearer(s.tokens.admin)).expect(204);
+      const refused = await restore(item.id).expect(409);
+      expect(refused.body).toMatchObject({ code: 'RESTORE_PARENT_GONE', parent, missing: 1 });
+      expect(await rows('routine_versions', 'id', version.id)).toEqual([]);
+    }
+  });
+
+  it('the database’s backstops: a key taken is RESTORE_TAKEN, a row it points at gone RESTORE_PARENT_GONE', async () => {
+    const q = await question('ডেটাবেসের পাহারা');
+    const jobs = h.app.get(TenantJobRunner);
+    const db = h.app.get(Db);
+    const table = await jobs.run(s.tenantId, () =>
+      snapshotTable(db.tx, 'questions', Prisma.sql`id = ${q.id}::uuid`),
+    );
+    // The row is still there: its id is taken.
+    await expect(jobs.run(s.tenantId, () => restoreTable(db.tx, table))).rejects.toMatchObject({
+      response: { code: 'RESTORE_TAKEN', table: 'questions' },
+    });
+    // Under a new id, with a subject that is not there.
+    const stray: BinTable = {
+      ...table,
+      rows: table.rows.map((r) => ({ ...r, id: randomUUID(), subject_id: randomUUID() })),
+    };
+    await expect(jobs.run(s.tenantId, () => restoreTable(db.tx, stray))).rejects.toMatchObject({
+      response: { code: 'RESTORE_PARENT_GONE', table: 'questions', parent: null },
+    });
   });
 
   it('the list: newest first, by kind, 50 a page with the next page’s key', async () => {
