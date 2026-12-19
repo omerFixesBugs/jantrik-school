@@ -26,9 +26,9 @@ import {
   type TestimonialRequestDetails,
   type DocumentRequestView,
 } from '@jantrik/shared';
-import { ChevronLeftIcon, TriangleAlertIcon } from 'lucide-react';
+import { TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 import { MarksheetReprint } from '@/components/exams/report-card';
@@ -42,6 +42,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { documentKeys, useDocumentError } from '@/lib/documents/api';
 import { useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
+import { BackLink } from './back-link';
 import { PaperPrint } from './paper-print';
 
 // Transfer certificates and testimonials in the web app (sprint 1 P9b, docs/documents.md): the TC
@@ -53,20 +54,6 @@ export const registerKey = (tenantId: string | undefined) => [
   ...documentKeys.all(tenantId),
   'register',
 ];
-
-export function BackLink({ label }: { label: string }) {
-  const router = useRouter();
-  return (
-    <button
-      type="button"
-      onClick={() => router.back()}
-      className="text-muted-foreground hover:text-foreground inline-flex min-h-(--control-h) items-center gap-1 self-start text-sm"
-    >
-      <ChevronLeftIcon aria-hidden className="size-4 rtl:rotate-180" />
-      {label}
-    </button>
-  );
-}
 
 export function DraftNote() {
   const t = useTranslations('documents.leaving');

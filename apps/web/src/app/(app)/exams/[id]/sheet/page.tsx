@@ -1,14 +1,21 @@
 'use client';
 
 import { ChevronLeftIcon, PrinterIcon } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { MarkEntry } from '@/components/exams/mark-entry';
-import { SheetAdminActions } from '@/components/exams/sheet-admin-actions';
 import { PageGate } from '@/components/page-gate';
 import { useExamRoles } from '@/lib/exams/api';
+
+// The office's actions (return, lock, correct, history) load only for OWNER/ADMIN: a teacher's
+// marks sheet carries none of them.
+const SheetAdminActions = dynamic(
+  () => import('@/components/exams/sheet-admin-actions').then((m) => m.SheetAdminActions),
+  { ssr: false },
+);
 
 /** Entering one subject's marks for one section (phone-first); admins also return, lock, correct. */
 export default function SheetPage() {

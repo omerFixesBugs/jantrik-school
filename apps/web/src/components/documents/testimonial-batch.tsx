@@ -31,8 +31,8 @@ import { documentKeys, useDocumentError } from '@/lib/documents/api';
 import { useLabel } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
 import { cn } from '@/lib/utils';
+import { BackLink } from './back-link';
 import {
-  BackLink,
   DraftNote,
   NoTemplate,
   TemplatePicker,

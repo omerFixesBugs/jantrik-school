@@ -153,6 +153,13 @@ for (const c of CASES) {
     const partCount = (await parts.count()) || 1;
     const value = (i: number) => digits(20 + (i % 9), c.lang);
 
+    // The import panel loads on demand: it opens and closes.
+    const importOpen = teacher.getByTestId('marks-import-open');
+    await importOpen.click();
+    await expect(teacher.getByTestId('marks-import-template')).toBeVisible();
+    await importOpen.click();
+    await expect(teacher.getByTestId('marks-import')).toHaveCount(0);
+
     // Enter moves down the list; Bangla digits are accepted.
     await cell(0).fill(value(0));
     await cell(0).press('Enter');
