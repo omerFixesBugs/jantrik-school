@@ -254,6 +254,11 @@ application with its decision, cancel request and end, refused and cancelled one
 **Classified with build program item 10b** (8 Dec 2026, the class diary): `INSTITUTE`:
 `diary_entries` (withdrawn entries with their reasons too).
 
+**Classified with phase 2 item 7b** (19 Dec 2026, support tickets): `INSTITUTE`:
+`support_tickets` (every ticket, closed ones too) and `support_ticket_messages` (both sides of the
+thread), `platform_admin_id` excluded: which Jantrik staff member wrote a reply is Jantrik's, not
+the institute's (the message still says it came from Jantrik).
+
 ## Delivery and storage (decision X-E)
 
 - **Encrypted at rest.** Each export has its own AES-256 key, derived by HKDF-SHA256 from
@@ -429,8 +434,11 @@ else, and nothing runs for it (decisions X-B, X-N, X-O, X-P). **Nothing is delet
   GET (and HEAD) passes; every other method answers **403 `INSTITUTE_READ_ONLY`**, checked in one
   place, the request transaction's institute check (`assertTenantAccess`), which every institute
   request passes, uploads included. Allowed writes (`@AllowedWhenReadOnly()`): starting the
-  export and its download link (`/institute/exports`), and the person's own password code and set
-  (`/me/password`; an owner who signs in with a code needs a password to export). The download
+  export and its download link (`/institute/exports`), the person's own password code and set
+  (`/me/password`; an owner who signs in with a code needs a password to export), and asking
+  Jantrik: opening a support ticket and replying in one (`POST /support/tickets` and
+  `POST /support/tickets/:id/messages`, phase 2 item 7b, P2-7b.7; closing one is refused). Reading
+  a ticket still marks Jantrik's replies seen (one column of the institute's own ticket). The download
   link accepts an `ARCHIVED` institute. GETs that tidy up as they read (a lost export failed as
   STALE, an import's expired raw rows cleared) still do.
 - **No SMS and no jobs** (X-N): `TenantJobRunner` refuses a job of an `ARCHIVED` or `DELETED`

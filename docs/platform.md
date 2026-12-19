@@ -1,10 +1,11 @@
 # Platform area (Jantrik's own admins)
 
 The platform area (`/platform` on the web, `/platform/*` on the API) is for Jantrik's own staff:
-they onboard institutes, manage plans and invoices, and watch usage. Platform admins are **not**
-institute users. They have their own table, login, session, guard and audit log, and the platform
-API returns nothing about an institute's students, guardians or attendance beyond counts (see
-"Database" below for what enforces that, and what is enforced only by code).
+they onboard institutes, manage plans and invoices, watch usage and answer the institutes'
+support tickets. Platform admins are **not** institute users. They have their own table, login,
+session, guard and audit log, and the platform API returns nothing about an institute's students,
+guardians or attendance beyond counts, and what the institute itself wrote in a support ticket
+(see "Database" below for what enforces that, and what is enforced only by code).
 
 ## Identity and login
 
@@ -143,6 +144,13 @@ API returns nothing about an institute's students, guardians or attendance beyon
       `platform_set_limits(...)`
     - An institute's exit (X2a, [exit.md](exit.md)): `platform_record_exit(...)`,
       `platform_cancel_exit(id, reason, ip)`, `platform_institute_exits(id)`
+    - Support (phase 2 item 7b, "Support tickets" below):
+      `platform_list_support_tickets(status, category, tenant_id, after_at, after_id, limit)`,
+      `platform_support_open_count()`, `platform_get_support_ticket(id)`,
+      `platform_reply_support_ticket(id, body, status, ip)`,
+      `platform_set_support_ticket_status(id, status, ip)`,
+      `platform_list_trial_requests(status, after_at, after_id, limit)`,
+      `platform_close_trial_request(id, note, ip)`
 - **What `jantrik_platform` may read** (column grants, so a function body cannot read more):
   - Institute metadata: `tenants`, `institute_types`, `tenant_modules`, `tenant_subscriptions`.
   - Owner names and phones: `staff_profiles (name, name_bn, phone)` and
@@ -154,14 +162,20 @@ API returns nothing about an institute's students, guardians or attendance beyon
     `audit_logs (created_at)`.
   - Its own: `platform_settings`, the billing tables (`platform_invoices`, `_lines`,
     `_payments`).
-  - **Never** a student's or guardian's name, phone or address, an SMS text, import rows or
-    attendance records: there is no grant on those columns or tables (`platform-institutes.test.ts`
-    checks it).
+  - Support (phase 2 item 7b, P2-7b.3): `support_tickets` and `support_ticket_messages` (what the
+    institute wrote to Jantrik on purpose: a ticket's subject and messages), and
+    `module_trial_requests` (the trial-request inbox).
+  - **Never** a student's or guardian's name, phone or address, unless the institute wrote it in a
+    ticket; never an SMS text, import rows or attendance records: there is no grant on those
+    columns or tables (`platform-institutes.test.ts` pins the list of institute tables it may
+    read).
 - **What it may write:** `tenant_exits` (insert; the cancel's columns),
   `tenants (status, suspended_from, suspended_at, updated_at)`,
   `tenant_modules`, `tenant_subscriptions`, `platform_settings`, the billing tables (an invoice's
-  status, paid amount and void only), and audit entries (`platform_audit_logs`; `audit_logs` without an
-  actor).
+  status, paid amount and void only), support (a PLATFORM message, and a ticket's
+  `status, last_message_at, last_message_by, closed_at, updated_at`), a trial request's
+  `status, updated_at` (only to CLOSED), and audit entries (`platform_audit_logs`; `audit_logs`
+  without an actor).
 - **`schema-safety.test.ts`:**
   - It checks that every `platform_*` function is owned by `jantrik_platform`, and that all but
     the four login functions call `app_current_platform_admin_id()`.
@@ -362,8 +376,8 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
   withdraw it. A request counts only while its module is off and has not been switched since it
   was made (`module_off_since` equals the module row's `updated_at`; P2-1.7). After a trial on and
   off the owner may ask again, and a race between two requests also answers
-  `TRIAL_ALREADY_REQUESTED`. The platform's inbox is not built (Tier C, queue item 7b). Until then
-  Jantrik reads the table, and nothing sets a request CLOSED.
+  `TRIAL_ALREADY_REQUESTED`. Jantrik reads and closes requests in the platform's inbox
+  (`/platform/trial-requests`, phase 2 item 7b: "Support tickets" below).
 - **The locked-module page** (`components/plan/locked-module.tsx`): `PageGate`
   (`components/page-gate.tsx`) shows it in place of "Not available" when the page's module is off
   but the role could open the page (`lockedModule` in `lib/navigation.ts`): the module's name and
@@ -374,6 +388,59 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
 - **`/plan`** ("Plan and modules", OWNER and ADMIN, CORE): the trial, every module (on, or not in
   the plan with the request button), and the owner's "Show on the dashboard" switch for the
   checklist.
+
+## Support tickets (phase 2 item 7b)
+
+Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7b.8). Tables:
+[database.md](database.md) → Support tickets. In-app only: no SMS, no email, no attachments.
+
+- **The institute** (OWNER and ADMIN, CORE module; `apps/api/src/support`, under RLS as the
+  signed-in person): `GET /support/tickets?status` (the latest activity first, at most 200, `cut`
+  past it, a `newReply` mark), `POST /support/tickets {subject, category, body}`,
+  `GET /support/tickets/:id` (the newest 300 messages and `messageCount`; marks Jantrik's replies
+  seen), `POST /support/tickets/:id/messages {body}`, `POST /support/tickets/:id/close`,
+  `GET /support/unread` (the dashboard notice). Categories: QUESTION, PROBLEM, DATA_FIX, BILLING,
+  IDEA, OTHER. Subject 3 to 150 characters on one line, a message 1 to 5000 (the CHECKs; a 400
+  otherwise).
+- **Numbers and the limit:** a ticket's number is the institute's next (`max + 1`), and at most 10
+  tickets a day are opened per institute (its own day, 429 `TICKET_LIMIT` with `limit`); both are
+  worked out in one query inside the transaction, under the institute's advisory lock
+  (`support-tickets:<institute>`), so two tickets opened at once get two numbers and an eleventh
+  racing one is refused (race tests in `support.e2e-spec.ts`).
+- **Status** (P2-7b.4): OPEN (Jantrik's turn), WAITING (Jantrik replied), RESOLVED, CLOSED. An
+  institute reply makes it OPEN (also from RESOLVED); Jantrik's reply sets WAITING unless it chooses
+  RESOLVED; either side may close; CLOSED is final (409 `TICKET_CLOSED` for a reply or a change).
+- **"Jantrik support":** the institute never sees which admin wrote: its view of a Jantrik
+  message has no name and no id, and its audit entries of Jantrik's actions carry no admin id
+  (`via: "platform"`); the platform's audit log names the admin.
+- **Seen:** a Jantrik reply counts as new while `last_message_by` is PLATFORM and
+  `institute_seen_at` is before `last_message_at`; reading the ticket sets `institute_seen_at` to
+  the `last_message_at` it read (never later, so a reply that lands meanwhile stays new). The
+  mark is kept in read-only too (it writes one column of the institute's own ticket; the reads of
+  read-only staff otherwise never write).
+- **Read-only** (an institute leaving, [exit.md](exit.md)): its owners may still open a ticket and
+  reply (`@AllowedWhenReadOnly()`), not close one.
+- **Messages are append-only:** neither `jantrik_app` nor `jantrik_platform` may UPDATE or DELETE
+  one; an institute message must name the signed-in person, a Jantrik one an admin and no user
+  (restrictive policies and a CHECK).
+- **The platform** (`apps/api/src/platform/platform-support.ts`, one function each):
+  `GET /platform/support/tickets?status&category&institute&after&afterId&limit` (the one waiting
+  longest first: `last_message_at`, then id; keyset paging), `GET /platform/support/count` (OPEN
+  tickets, the nav's count), `GET /platform/support/tickets/:id`,
+  `POST /platform/support/tickets/:id/messages {body, status}` (status WAITING by default, or
+  RESOLVED), `POST /platform/support/tickets/:id/status {status}`.
+- **The trial-request inbox** (P2-7b.8): `GET /platform/trial-requests?status&after&afterId&limit`
+  (OPEN by default, the oldest first; who asked, the module on now, "switched since" the request)
+  and `POST /platform/trial-requests/:id/close {note}` (3 to 500 characters; 409
+  `TRIAL_REQUEST_CLOSED` when closed already). Closing switches nothing (the institute page's
+  switch stays the way) and frees the module for a new request.
+- **Audit:** institute side `support_ticket` (CREATE, the close or a platform status change as
+  UPDATE) and `support_message` (CREATE); platform side `SUPPORT_REPLY`, `SUPPORT_STATUS` and
+  `TRIAL_REQUEST_CLOSED` (with the note; its institute entry, `module_trial_request` UPDATE, names
+  the admin as Jantrik's decision on the owner's request).
+- **Web:** institute `/support`, `/support/new`, `/support/[id]` (sidebar "Support", admin group)
+  and the dashboard notice (`components/support/reply-notice.tsx`); platform `/platform/support`,
+  `/platform/support/[id]` and `/platform/trial-requests`, with the OPEN count on the nav.
 
 ## What remains trusted
 
@@ -395,8 +462,9 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
 | `ADMIN_CREATE`, `ADMIN_PASSWORD`, `ADMIN_DISABLE`, `ADMIN_ENABLE`, `ADMIN_RESET_2FA`       | the CLI (`actor = CLI`, with the OS user and host) |
 
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
-modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`) writes its audit
-entries, platform and institute side, in the same transaction. The move to read-only at
+modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`; support:
+`SUPPORT_REPLY`, `SUPPORT_STATUS`, `TRIAL_REQUEST_CLOSED`) writes its audit entries, platform and
+institute side, in the same transaction. The move to read-only at
 `access_ends_on` is no admin's action: it is audited in the institute's log only (no actor, the
 counts and revoked sessions), and the platform page shows when it happened.
 Creating an institute runs in two steps (see "Database"): the institute, its owner invitation and

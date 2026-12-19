@@ -31,7 +31,7 @@ the template.
 | `jantrik_app`          | API runtime, demo seed (`DATABASE_URL`)                          | `NOSUPERUSER NOBYPASSRLS`, owns nothing. Gets only the grants written in migrations.                                                                                                                                                                                                                                                                                                                                                                                               |
 | `jantrik_auth`         | Owner of the auth `SECURITY DEFINER` functions                   | `NOLOGIN`, **not** BYPASSRLS: sees rows only through explicit `TO jantrik_auth` policies on users, memberships, tenants, sessions, refresh_tokens. In an institute's signed context it also deletes or clears that institute's SMS and audit rows past their retention period, nothing else (restrictive policies, Institute exit X3). `jantrik_owner` may `SET ROLE` to it but does **not inherit** it (otherwise those policies would let the owner see everything).             |
 | `jantrik_search`       | Owner of `search_student_ids()`                                  | Same rules as `jantrik_auth`, with SELECT-only `TO jantrik_search` policies on students, guardians, student_guardians. See "Student search" below.                                                                                                                                                                                                                                                                                                                                 |
-| `jantrik_platform`     | Owner of the `platform_*` functions (Jantrik's own admins)       | Same rules as `jantrik_auth`. Grants on the platform tables and explicit `TO jantrik_platform` policies for institute metadata only, never student/guardian/attendance rows. See [platform.md](platform.md).                                                                                                                                                                                                                                                                       |
+| `jantrik_platform`     | Owner of the `platform_*` functions (Jantrik's own admins)       | Same rules as `jantrik_auth`. Grants on the platform tables and explicit `TO jantrik_platform` policies for institute metadata only (and support tickets, which the institute writes to Jantrik), never student/guardian/attendance rows. See [platform.md](platform.md).                                                                                                                                                                                                          |
 | `jantrik_platform_app` | The API's platform module (`DATABASE_PLATFORM_URL`)              | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the `platform_*` functions (`jantrik_app` has none), and that is all it has: not a member of `jantrik_app`, no table grants, so it never reads an institute's rows.                                                                                                                                                                                                                               |
 | `jantrik_ingest`       | Owner of the `ingest_*` functions (the ZKTeco device receiver)   | Same rules as `jantrik_auth`, with `TO jantrik_ingest` policies on the device tables and by column on tenants, modules and attendance settings. See "Devices (step 11)" below.                                                                                                                                                                                                                                                                                                     |
 | `jantrik_ingest_app`   | The device receiver (`DATABASE_INGEST_URL`)                      | LOGIN, NOSUPERUSER, NOBYPASSRLS, owns nothing. The **only** role with EXECUTE on the four `ingest_*` functions (`jantrik_app` has none), and that is all it has: a member of no role, no table, column or sequence grants. Its statements stop after 5 s (`statement_timeout`, decision #79): set on the role and sent by the receiver's pool.                                                                                                                                     |
@@ -141,7 +141,8 @@ transaction sets `app.platform_session` (the session token's hash);
   the six step names and whose values are `'done'` or `'skipped'` (CHECK
   `onboarding_progress_steps`).
 - **`jantrik_platform` reads institute tables by column** (counts, owner names and phones), never
-  a student's, guardian's or SMS's content; see [platform.md](platform.md).
+  a student's, guardian's or SMS's content, but for what the institute wrote in a support ticket
+  (phase 2 item 7b); see [platform.md](platform.md).
 - Tests that suspend an institute or switch a module go through the platform API
   (`platformAdminCookie` in `apps/api/test/support/platform.ts`).
 
@@ -2281,8 +2282,10 @@ they have). Forced RLS with the wrapped `tenant_isolation` policy, `UNIQUE (tena
   partial unique `module_trial_requests_one_open` on `(tenant_id, module_key, module_off_since)`
   keeps one OPEN request per module and off-period. A request from before the module was switched
   on and off again does not block a new one, and the API no longer counts it. Grants: `SELECT, INSERT`
-  only: the institute cannot change or withdraw a request (closing one is the platform's, not
-  built). Export class `institute` (`module_key` reviewed); audit entity `module_trial_request` is
+  only: the institute cannot change or withdraw a request (closing one is the platform's: phase 2
+  item 7b gives `jantrik_platform` column SELECT, `UPDATE (status, updated_at)` and the policies
+  `platform_read` and `platform_update`, whose check allows only CLOSED; see Support tickets).
+  Export class `institute` (`module_key` reviewed); audit entity `module_trial_request` is
   NOT_YET_LISTED.
 - Tests: `self-serve-rls.test.ts`.
 
@@ -2490,6 +2493,47 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
   `asset_settings`, `asset_category`, `asset_location`, NOT_YET_LISTED in the retention list.
   Tests: `assets-rls.test.ts` (isolation, composite keys, grants, the one-resolution index, every
   CHECK); `schema-safety.test.ts` lists the five tables.
+
+### Support tickets (phase 2 item 7b, docs/platform.md → Support tickets)
+
+One migration, `20261219211115_support_tickets` (Tier C): the enums `support_ticket_category`
+(QUESTION, PROBLEM, DATA_FIX, BILLING, IDEA, OTHER), `support_ticket_status` (OPEN, WAITING,
+RESOLVED, CLOSED) and `support_message_author` (INSTITUTE, PLATFORM), two tenant tables, seven
+`platform_*` functions, and grants and policies for `jantrik_platform` on the two tables and on
+`module_trial_requests`. No other existing table gains a grant or policy
+(`platform-institutes.test.ts` pins the list). Forced RLS with the wrapped `tenant_isolation`
+policy and `UNIQUE (tenant_id, id)` on both; no DELETE grant anywhere.
+
+- **`support_tickets`**: `number` (≥ 1, `UNIQUE (tenant_id, number)`: the institute's next under
+  its advisory lock), `subject` (3–150, one line, trimmed, no control or direction character),
+  `category`, `status` (default OPEN), `opened_by_id` (global `users`), `last_message_at`,
+  `last_message_by`, `institute_seen_at`, `closed_at` (CHECK: set exactly when CLOSED). Indexes
+  `(tenant_id, status, last_message_at)` and `(status, last_message_at, id)` (the platform's
+  inbox). `jantrik_app`: `SELECT, INSERT` and `UPDATE (status, last_message_at, last_message_by,
+institute_seen_at, closed_at, updated_at)`; restrictive `institute_opener` (INSERT: the opener
+  is the signed-in person). `jantrik_platform`: column SELECT, `UPDATE (status, last_message_at,
+last_message_by, closed_at, updated_at)`, `platform_read` and `platform_update`.
+- **`support_ticket_messages`** (append-only: `created_at` only, no UPDATE grant for anyone):
+  `(tenant_id, ticket_id)` → `support_tickets`, `author`, `author_user_id` (INSTITUTE) or
+  `platform_admin_id` (PLATFORM): CHECK `support_ticket_messages_author`, exactly the one the
+  author names; `body` (1–5000, line breaks and tabs allowed, no other control character).
+  `jantrik_app`: `SELECT, INSERT`, restrictive `institute_author` (INSTITUTE, no admin, the
+  signed-in person). `jantrik_platform`: column SELECT and INSERT, `platform_read`,
+  `platform_insert` and restrictive `platform_author` (PLATFORM, an admin, no user).
+- **`module_trial_requests`** (phase 2 item 1): `jantrik_platform` gains column SELECT,
+  `UPDATE (status, updated_at)`, `platform_read`, and `platform_update` (`WITH CHECK (status =
+'CLOSED')`).
+- **Functions** (owned by `jantrik_platform`, EXECUTE for `jantrik_platform_app` only, each
+  calling `(SELECT app_current_platform_admin_id())` first, `search_path` pinned, keyset paging):
+  `platform_list_support_tickets`, `platform_support_open_count`, `platform_get_support_ticket`,
+  `platform_reply_support_ticket`, `platform_set_support_ticket_status`,
+  `platform_list_trial_requests`, `platform_close_trial_request`. Each write audits in both logs
+  in its transaction.
+- Exit: both INSTITUTE (`src/exit/tables.ts`; `platform_admin_id` excluded: which Jantrik staff
+  member wrote is Jantrik's). Audit entities `support_ticket`, `support_message` NOT_YET_LISTED.
+  Tests: `support-rls.test.ts` (isolation, grants, append-only, the author policies, every CHECK,
+  `jantrik_platform_app` reads no table, the functions); `schema-safety.test.ts` lists the two
+  tables and checks the seven functions.
 
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
