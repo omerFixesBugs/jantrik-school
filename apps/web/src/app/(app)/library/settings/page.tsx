@@ -4,6 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import {
   LIBRARY_LIMITS,
   LIBRARY_SETTING_RANGES,
+  formatCount,
   formatDate,
   toAsciiDigits,
   type LibraryCategoryView,
@@ -106,7 +107,10 @@ function RulesForm({ saved }: { saved: LibrarySettingsView }) {
   for (const r of RULES) {
     const n = num(v[r.key]);
     if (!v[r.key].trim() || !Number.isInteger(n) || n < r.range.min || n > r.range.max) {
-      problems[r.key] = t('range', { min: r.range.min, max: r.range.max });
+      problems[r.key] = t('range', {
+        min: formatCount(r.range.min, locale),
+        max: formatCount(r.range.max, locale),
+      });
     }
   }
   if (!/^[A-Z0-9]{0,8}$/.test(v.accessionPrefix.trim().toUpperCase())) {
