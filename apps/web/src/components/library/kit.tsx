@@ -6,6 +6,7 @@ import {
   formatCount,
   formatDate,
   normalizeAccessionNo,
+  type IsoDate,
   type LibraryAccess,
   type LibraryCategoryView,
   type LibraryClassOption,
@@ -71,11 +72,23 @@ export function useLibraryError() {
     (e: unknown): string => {
       const code = libraryErrorCode(e);
       const body = e instanceof ApiError ? (e.body as Record<string, unknown> | null) : null;
+      // A back-dated issue before the copy's last return says when it came back.
+      if (code === 'ISSUE_DATE' && typeof body?.['returnedOn'] === 'string') {
+        return t('ISSUE_BEFORE_RETURN', {
+          date: formatDate(body['returnedOn'] as IsoDate, locale, 'medium'),
+        });
+      }
       if (code && t.has(code)) {
         const state = typeof body?.['state'] === 'string' ? body['state'] : '';
         const list = Array.isArray(body?.['accessionNos']) ? body['accessionNos'].join(', ') : '';
-        const limit = typeof body?.['limit'] === 'number' ? formatCount(body['limit'], locale) : '';
-        return t(code, { state: state ? tc(`state.${state}`) : '', list, limit });
+        const count = (key: string) =>
+          typeof body?.[key] === 'number' ? formatCount(body[key], locale) : '';
+        return t(code, {
+          state: state ? tc(`state.${state}`) : '',
+          list,
+          limit: count('limit'),
+          max: count('max'),
+        });
       }
       if (e instanceof ApiError && (e.status === 400 || e.status === 422)) return t('checkForm');
       return describe(e);

@@ -296,11 +296,16 @@ function AddCopies({ title, onClose }: { title: LibraryTitleDetail; onClose: () 
         ? t('badNumbers', { list: list.bad.join(', ') })
         : list.repeated.length
           ? t('repeatedNumbers', { list: list.repeated.join(', ') })
-          : list.numbers.length === 0
-            ? t('typeNumbers')
-            : list.numbers.length > LIBRARY_LIMITS.copiesAtOnce
-              ? t('tooMany', { max })
-              : null;
+          : list.tooLong.length
+            ? t('longNumbers', {
+                list: list.tooLong.join(', '),
+                max: formatCount(LIBRARY_LIMITS.typedAccessionNo, locale),
+              })
+            : list.numbers.length === 0
+              ? t('typeNumbers')
+              : list.numbers.length > LIBRARY_LIMITS.copiesAtOnce
+                ? t('tooMany', { max })
+                : null;
   return (
     <FormDialog
       open

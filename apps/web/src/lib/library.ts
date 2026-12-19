@@ -37,12 +37,15 @@ export const memberHref = (m: Pick<LibraryMemberRef, 'kind' | 'id'>): string =>
 /**
  * Accession numbers typed or scanned into one box (P2-4.4): split at spaces, commas, semicolons
  * and line breaks, each normalised (Bangla digits, upper case). `bad` are not numbers at all;
- * `repeated` came twice (kept once in `numbers`).
+ * `repeated` came twice (kept once in `numbers`); `tooLong` are over
+ * `LIBRARY_LIMITS.typedAccessionNo`, too long for a label's bars (the API's 422
+ * `ACCESSION_TOO_LONG`).
  */
 export function parseAccessionList(text: string): {
   numbers: string[];
   bad: string[];
   repeated: string[];
+  tooLong: string[];
 } {
   const numbers: string[] = [];
   const bad: string[] = [];
@@ -55,7 +58,8 @@ export function parseAccessionList(text: string): {
       if (!repeated.includes(n)) repeated.push(n);
     } else numbers.push(n);
   }
-  return { numbers, bad, repeated };
+  const tooLong = numbers.filter((n) => n.length > LIBRARY_LIMITS.typedAccessionNo);
+  return { numbers, bad, repeated, tooLong };
 }
 
 /** Labels on an A4 sheet: 3 across, 8 down. */

@@ -89,9 +89,14 @@ function NewTitle() {
       ? t('badNumbers', { list: list.bad.join(', ') })
       : list.repeated.length > 0
         ? t('repeatedNumbers', { list: list.repeated.join(', ') })
-        : list.numbers.length > LIBRARY_LIMITS.copiesAtOnce
-          ? t('tooMany', { max: formatCount(LIBRARY_LIMITS.copiesAtOnce, locale) })
-          : null;
+        : list.tooLong.length > 0
+          ? t('longNumbers', {
+              list: list.tooLong.join(', '),
+              max: formatCount(LIBRARY_LIMITS.typedAccessionNo, locale),
+            })
+          : list.numbers.length > LIBRARY_LIMITS.copiesAtOnce
+            ? t('tooMany', { max: formatCount(LIBRARY_LIMITS.copiesAtOnce, locale) })
+            : null;
   const copiesProblem =
     mode === 'auto'
       ? countOk
