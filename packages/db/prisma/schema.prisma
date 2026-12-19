@@ -8986,11 +8986,10 @@ model RecycleBinItem {
   deletedBy  User   @relation("RecycleBinItemDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   restoredBy User?  @relation("RecycleBinItemRestoredBy", fields: [restoredById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
+  /// Also the list's index: newest first by id (UUIDv7, so by the time of the delete), keyset.
   @@unique([tenantId, id])
   /// One item not restored per deleted row.
   @@unique([tenantId, kind, entityId], map: "recycle_bin_items_one_live", where: raw("restored_at IS NULL"))
-  /// The list, newest first (keyset on the time and id).
-  @@index([tenantId, deletedAt, id])
   /// The purge (P2-7a.5).
   @@index([tenantId, purgeAfter])
   @@index([deletedById])

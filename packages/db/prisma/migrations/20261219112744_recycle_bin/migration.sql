@@ -30,9 +30,6 @@ CREATE TABLE "recycle_bin_items" (
 );
 
 -- CreateIndex
-CREATE INDEX "recycle_bin_items_tenant_id_deleted_at_id_idx" ON "recycle_bin_items"("tenant_id", "deleted_at", "id");
-
--- CreateIndex
 CREATE INDEX "recycle_bin_items_tenant_id_purge_after_idx" ON "recycle_bin_items"("tenant_id", "purge_after");
 
 -- CreateIndex
