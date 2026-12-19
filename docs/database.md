@@ -2452,6 +2452,43 @@ closed_at IS NULL` (the overdue list). Grants `SELECT, INSERT` and UPDATE of `du
   `library-rls.test.ts` (isolation, composite keys, grants, the open-loan index, every CHECK);
   `schema-safety.test.ts` lists the six tables.
 
+### Transport (phase 2 item 5, docs/transport.md)
+
+One migration, `20261219022946_transport`: the enums `transport_vehicle_kind` (BUS, MINIBUS,
+MICROBUS, VAN, CNG, OTHER) and `transport_assignment_end` (MOVED, REMOVED) and four tenant tables.
+No policy, grant, column or function of an existing table changes. Forced RLS with the wrapped
+`tenant_isolation` policy and `UNIQUE (tenant_id, id)` on all four; every key `ON DELETE RESTRICT
+ON UPDATE RESTRICT`; no DELETE grant anywhere (nothing in transport is deleted).
+
+- **`transport_vehicles`**: `registration_no` (1–40, plain) and `registration_key` (its match
+  key: no lower case, spaces, dots, hyphens or Bangla digits, CHECK; `UNIQUE (tenant_id,
+registration_key)`), `kind`, `seats` (1–100), `driver_name` (1–100), `driver_phone` (E.164
+  `^\+8801[3-9][0-9]{8}$`), `helper_name`, `helper_phone` (optional, the same CHECKs), `note`
+  (≤ 500, line breaks allowed), `is_active`, `created_by_id`. Grants `SELECT, INSERT` and UPDATE
+  of the details, `is_active` and `updated_at` (never the creator).
+- **`transport_routes`**: `name` (1–100; partial unique index `transport_routes_active_name
+(tenant_id, name) WHERE is_active`), `code` (1–20), `(tenant_id, vehicle_id)` →
+  `transport_vehicles` (optional), `note`, `is_active`, `created_by_id`. Grants `SELECT, INSERT`
+  and UPDATE of `name`, `code`, `vehicle_id`, `note`, `is_active`, `updated_at`.
+- **`transport_stops`**: `(tenant_id, route_id)` → `transport_routes`, `name` (1–100),
+  `landmark` (≤ 200), `pickup_time`, `drop_time` (`HH:MM`, CHECK), `sort_order` (≥ 0),
+  `is_active`; `UNIQUE (tenant_id, id, route_id)` for the assignments' key. Grants `SELECT,
+INSERT` and UPDATE of all but the route.
+- **`transport_assignments`**: `(tenant_id, student_id)` → `students`, `(tenant_id, route_id)` →
+  `transport_routes` and `(tenant_id, stop_id, route_id)` → `transport_stops (tenant_id, id,
+route_id)` (the route is the stop's), `from_date`, `started_by_id`, `started_at`, and the closing
+  columns `to_date` (≥ `from_date` − 1), `ended_at`, `ended_by_id`, `end_reason` (all or none,
+  `transport_assignments_closed`). Partial unique index `transport_assignments_open_student
+(tenant_id, student_id) WHERE ended_at IS NULL` (one open assignment per student) and
+  `transport_assignments_open_route_idx (tenant_id, route_id) WHERE ended_at IS NULL` (rosters and
+  capacity). Grants `SELECT, INSERT` and UPDATE of the closing columns and `updated_at` only: who,
+  which stop and from when are history.
+- Exit: INSTITUTE (`src/exit/tables.ts`; `transport_vehicles.registration_key` reviewed: the
+  number written plainly, not a key). Audit entities `transport_vehicle`, `transport_route`,
+  `transport_stop`, `transport_assignment`, NOT_YET_LISTED in the retention list. Tests:
+  `transport-rls.test.ts` (isolation, composite keys, grants, the open-assignment index, active
+  route names, vehicle numbers, every CHECK); `schema-safety.test.ts` lists the four tables.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
