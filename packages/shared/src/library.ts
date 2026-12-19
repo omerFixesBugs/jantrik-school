@@ -48,6 +48,11 @@ export const LIBRARY_LIMITS = {
   categoryName: 60,
   categories: 50,
   accessionNo: 30,
+  /**
+   * A number typed in for a new copy: at most this long, so its Code 128 bars stay wide enough to
+   * print and scan on a 62 mm label. Auto numbers are shorter; lookups still take up to 30.
+   */
+  typedAccessionNo: 18,
   accessionPrefix: 8,
   /** Copies added at once (P2-4.11). */
   copiesAtOnce: 200,

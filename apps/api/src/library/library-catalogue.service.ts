@@ -253,6 +253,7 @@ export class LibraryCatalogueService {
     const tx = this.db.tx;
     if (input.categoryId) await this.settings.requireActiveCategory(input.categoryId);
     const { copies: count, accessionNos, ...fields } = input;
+    if (accessionNos) checkTypedNumbers(accessionNos);
     const title = await tx.libraryTitle.create({
       data: { tenantId: this.access.tenantId, ...fields, createdById: me.userId },
       select: { id: true },
@@ -316,9 +317,9 @@ export class LibraryCatalogueService {
   }
 
   /**
-   * Writes the copies under the counter's lock (P2-4.4): typed numbers must be free (409
-   * `ACCESSION_TAKEN` with the taken ones); auto numbers skip any taken. One audit row for the batch,
-   * on the title.
+   * Writes the copies under the counter's lock (P2-4.4): typed numbers must be short enough for a
+   * label (422 `ACCESSION_TOO_LONG`) and free (409 `ACCESSION_TAKEN` with the taken ones); auto
+   * numbers skip any taken. One audit row for the batch, on the title.
    */
   private async addCopiesTo(
     titleId: string,
@@ -328,6 +329,7 @@ export class LibraryCatalogueService {
     const tx = this.db.tx;
     let numbers: string[];
     if (input.accessionNos) {
+      checkTypedNumbers(input.accessionNos);
       await this.settings.lockCounter();
       numbers = input.accessionNos;
       const taken = await tx.libraryCopy.findMany({
@@ -380,6 +382,19 @@ export class LibraryCatalogueService {
 
 export function copyNotFound(accessionNo: string) {
   return apiError(404, 'COPY_NOT_FOUND', 'No copy has this number', { accessionNo });
+}
+
+/** Typed numbers for new copies: at most `typedAccessionNo` long (422 `ACCESSION_TOO_LONG`). */
+function checkTypedNumbers(numbers: string[]): void {
+  const max = LIBRARY_LIMITS.typedAccessionNo;
+  const long = numbers.filter((n) => n.length > max);
+  if (long.length > 0) {
+    throw apiError(422, 'ACCESSION_TOO_LONG', `A typed number is at most ${max} characters`, {
+      field: 'accessionNos',
+      accessionNos: long,
+      max,
+    });
+  }
 }
 
 function listItem(
