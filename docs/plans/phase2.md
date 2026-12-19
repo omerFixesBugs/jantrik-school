@@ -535,3 +535,319 @@ name_bn)`. Grants `SELECT, INSERT`, UPDATE (names, order, on, `updated_at`).
   its room inventory, with a print view.
 - **P2-6.8 Left.** Default: purchase price and depreciation (money, Tier C), CSV import,
   check-out or lending of assets, photos of assets, stock of consumables.
+
+## Item 7a. Recycle bin: deleted work kept 30 days, then purged
+
+**Tier C (draft; the owner merges), size L.** Tier C because it is **deleting data** (the purge,
+and a restrictive DELETE policy that decides when a row may go), it adds a step to the **log
+retention job** (X3, docs/exit.md → Retention) and it sets how the bin behaves in **read-only and
+the exit's purge** (X2.2, X2b), all written into **docs/exit.md**. No auth, money, platform, `.env`
+or new queue; the exams and routine deletes it changes are ordinary module code.
+
+**What deletes today** (read on 19 Dec 2026): `jantrik_app` has DELETE on 71 tables. Most of it is
+no person's "delete" click: lists rewritten by an edit (section and subject teachers, notice and
+broadcast targets, subject choices, components, pass groups, routine cells), retention (device
+punches and commands; the SMS and audit logs through X3's functions), memberships (roles and
+invitations: auth), replaced files, recomputed rows (exam results, assessment uses), promotion
+undo. The 36 `@Delete` routes are hard deletes of institute data, each already guarded: setup rows
+(years, classes, sections, subjects, shifts, departments, study groups) and chart accounts only
+while unused (409 `IN_USE`); an exam only in SETUP; an assessment column only without marks; a
+routine version only before it starts; a question only while no paper uses it; a draft paper;
+holidays, rooms, substitutes, invigilation duties, meal absences, payslip lines, fee terms, board
+years and candidates, a student's photo or guardian link. **Soft delete exists once:**
+`students.deleted_at`, set by "Deactivate" (with INACTIVE, the current rolls released), which has
+no way back today. Elsewhere history is kept by state (archived, void, `removed_at`, withdrawn).
+
+**First scope** (deletes that lose more than a minute of typing and come back cleanly):
+
+| Kind              | The snapshot holds                                | Deleted by (unchanged)    |
+| ----------------- | ------------------------------------------------- | ------------------------- |
+| `QUESTION`        | the question; its picture's file held             | its teachers, OWNER/ADMIN |
+| `QUESTION_PAPER`  | a draft paper and its items                       | its editors (P2-2.21)     |
+| `ROUTINE_VERSION` | a version not in force yet, its periods and cells | OWNER/ADMIN               |
+
+**Out of scope, and why:** money (accounts and groups, fee terms and amounts, payslips and lines,
+document request fees, meal absences, which make dues: Tier C and the books' own rules); history
+and system rows (device retention, recomputed results, promotion runs and their undo, lists
+rewritten by an edit); auth (memberships; a guardian's link to a child, whose restore re-grants
+access); files alone (photos, logos, diary pictures: uploaded again); setup rows deletable only
+while unused (one line to type again); exams in setup, assessment columns, board registrations,
+holidays and rooms (a second step once this has run: an exam's delete cascades through several
+tables); students (P2-7a.8); anything the exits code deletes (X2b's purge, X3's logs).
+
+**Screens** (v3 kit, bn and en): `/recycle-bin` ("রিসাইকেল বিন", OWNER/ADMIN, module CORE, the
+sidebar's admin group): the items newest first with kind, name (a question's first line, a paper's
+title, a routine's start date), who deleted it and when, "can be restored until <date>"; a filter by
+kind; a preview (counts and first lines, never raw JSON); Restore, answered with a link to the
+restored item or the conflict in words. The three delete dialogs say "It stays in the recycle bin
+for 30 days; an owner or admin can restore it".
+
+**API** (`@RequireModule('CORE')`, `@Roles('OWNER', 'ADMIN')`): `GET /recycle-bin?kind&before`
+(keyset, 50 a page), `GET /recycle-bin/:id` (the preview), `POST /recycle-bin/:id/restore`. The
+three DELETE routes keep their paths, roles and guards; each writes its bin item first, in the same
+transaction, and its module's DELETE audit entry gains `binItemId`.
+
+**Table** (one migration; enum `recycle_bin_kind`):
+
+- `recycle_bin_items`: kind, `entity_id` (the deleted root row), `label`, `summary` (the list's
+  counts), `snapshot` (jsonb: each table's rows as `to_jsonb`, parents first, with each table's
+  column list), `held_file_ids` (uuid[]), `deleted_by_id`, `deleted_at`, `purge_after` (CHECK:
+  `deleted_at` + 30 days), `restored_at`, `restored_by_id` (both or neither, CHECK). Partial unique
+  `(tenant_id, kind, entity_id) WHERE restored_at IS NULL`; index `(tenant_id, purge_after)`. RLS
+  checklist: `tenant_id` NOT NULL, RLS enabled and forced, wrapped `tenant_isolation`,
+  `UNIQUE (tenant_id, id)`, indexes leading with `tenant_id`; grants `SELECT, INSERT`,
+  `UPDATE (restored_at, restored_by_id)` and DELETE, held by the restrictive policy
+  `recycle_bin_purge_only` (`purge_after <= now()`, or the institute DELETED, for X2b); exit class
+  `INSTITUTE` (the owners' deleted work is still theirs for 30 days); isolation test
+  `packages/db/test/recycle-bin-rls.test.ts`; listed in `schema-safety.test.ts`; audit entity
+  `recycle_bin_item` (NOT_YET_LISTED).
+
+**Decisions** (defaults; the owner confirms them with the draft):
+
+- **P2-7a.1 Mechanism.** Default: one snapshot table, not `deleted_at` columns. Each delete in scope
+  is already a guarded hard delete in one service transaction. A `deleted_at` on questions, papers,
+  routine versions and their child tables would need every read in exams and the routine (lists,
+  counts, the paper builder, "the routine in force", the export) to filter it, and unique keys such
+  as a routine's `(year, valid_from)` to become partial: one missed filter shows deleted work. The
+  snapshot leaves those reads alone and frees the unique key at once (the work can be made again).
+  Each module owns its kind's adapter (`snapshot(tx, id)`, `restore(tx, snapshot)`), registered with
+  the bin, so no module reads another's tables (rule 4).
+- **P2-7a.2 Nothing lost silently.** Default: a DB test lists every foreign key that cascades or
+  sets NULL from a table in scope and fails unless that kind's snapshot holds the child table, so a
+  table added later cannot vanish on restore; another fails if a snapshot table has a column that
+  `EXIT_TABLES` excludes from the export (the bin is exported).
+- **P2-7a.3 Restore.** Default: OWNER/ADMIN, one transaction under the item's row lock: every row
+  back under its own id with every column as it was (`updated_at` now), parents first, held files
+  linked again, the item marked restored; audited (`recycle_bin_item` UPDATE, and the entity's own
+  CREATE with `restoredFrom`). Refused with nothing changed: 409 `RESTORE_TAKEN` (a unique key now
+  used: another routine from that day), `RESTORE_PARENT_GONE` naming it (a subject, chapter, exam
+  subject, section, room; a question a paper needs that is itself in the bin says "restore it
+  first"), `RESTORE_TOO_LATE` (a routine version whose start day has come: it would rewrite days
+  already past), `RESTORE_SCHEMA_CHANGED` (a table's columns changed since the delete),
+  `ALREADY_RESTORED`; 403 while the kind's module is off (EXAMS for questions and papers). A paper
+  comes back as a DRAFT under the checks of making a new one in that exam subject.
+- **P2-7a.4 The 30 days.** Default: `purge_after` is the database's time of the delete plus 30
+  days; the list shows the last day in Dhaka. No "delete forever" and no "empty the bin": the policy
+  lets no item go earlier, so any delete can be undone for 30 days. A restored item stays listed,
+  marked restored, until its day.
+- **P2-7a.5 The purge, without a new queue.** Default: a step of the daily log retention job (queue
+  `log-retention`, job `expire-logs`, 01:00 Dhaka, already in `KEPT_QUEUES`): per institute in its
+  own signed context, items past `purge_after` in batches of 500; each item's held files deleted
+  through the file store (the institute's total kept in step) unless it was restored, then the item;
+  one audit entry per item (no actor, `purged: true`); counted in the run's log line. Read-only
+  institutes are skipped (X2.2: nothing is deleted in read-only, and the bin is in their export);
+  deleted ones are never listed.
+- **P2-7a.6 Files.** Default: a deleted question's picture stays in `stored_files`, held by the
+  item, and goes at the purge. It still counts in the institute's total, so for 30 days a bin of
+  pictures can bring the upload cap nearer.
+- **P2-7a.7 Exits and logs.** Default: restore in read-only is refused like every write (403
+  `INSTITUTE_READ_ONLY`); X2b's purge deletes the bin by its class (the policy lets a DELETED
+  institute's rows go). The snapshot is never copied into the audit log, so log retention needs no
+  change for it; after the purge only the audit entries remain (who deleted what, when, the label),
+  kept for their entities' periods.
+- **P2-7a.8 Students.** Default: not in the bin. "Deactivate" says "Nothing is deleted": it is a
+  state, and bringing a student back is a students-module change (rolls, dues again, the student
+  limit), asked below.
+- **P2-7a.9 Who.** Default: deleting stays as each module has it; only OWNER/ADMIN see the bin and
+  restore.
+
+**Tests:** the isolation test (grants, the policy at 29 and 31 days on rows made old, X3-g's way),
+the two tests of P2-7a.2, API e2e per kind (delete, list, restore equal to the row before, every
+409, roles, module off, read-only, the purge with its file, a restored item's file kept), one
+Playwright spec (a question deleted and restored).
+
+**Open questions for the owner:**
+
+- May a teacher see and restore the questions and papers they deleted themselves? Default: no,
+  OWNER/ADMIN only.
+- Should a deactivated student get "Activate again" (the students module: rolls, dues, the student
+  limit), and for how long after?
+
+## Item 7b. Support tickets: an institute asks, Jantrik answers
+
+**Tier C (draft; the owner merges), size L.** Tier C because of the **platform super-admin**
+(`apps/api/src/platform`, new `platform_*` definer functions, `/platform` pages), **grants and RLS
+policies for a database role** (`jantrik_platform` on the new tables, and on the existing
+`module_trial_requests`) and the exits' **read-only allow-list** (P2-7b.7, docs/exit.md). No money,
+no SMS, no `.env`, no queue.
+
+**How the platform reads today** (docs/platform.md → Database access): the platform module connects
+as `jantrik_platform_app`, which may only run `platform_*` functions. They are `SECURITY DEFINER`,
+owned by `jantrik_platform` (NOLOGIN, NOBYPASSRLS), each calls `app_current_platform_admin_id()`,
+and they read tenant tables through `platform_read` policies (`USING (true)`) and column grants:
+metadata and counts, never a student's name or an SMS text. P2-1.7 left the trial-request inbox to
+this item: `module_trial_requests` has no grant or policy for `jantrik_platform`, and nothing
+closes a request.
+
+**Screens.** Institute (v3 kit, bn and en; OWNER/ADMIN; sidebar "সহায়তা" / "Support", admin group,
+module CORE): `/support` (the institute's tickets: number, subject, category, status, last reply, a
+"new reply" mark; "New ticket"); `/support/new` (subject, category, message); `/support/[id]` (the
+thread, reply, close); a dashboard notice while a Jantrik reply is unread (the billing notice's
+pattern). Platform: `/platform/support` (every institute's tickets; filters status, category,
+institute; waiting longest first; a count on the platform nav), `/platform/support/[id]` (the
+institute and its status, the thread, reply with a status, change the status),
+`/platform/trial-requests` (open requests with institute, module, who asked and when, "module
+switched since" flagged; close with a note; a link to the institute page's module switch).
+
+**API.** Institute (`@RequireModule('CORE')`, OWNER/ADMIN): `GET /support/tickets?status`,
+`POST /support/tickets {subject, category, body}`, `GET /support/tickets/:id` (marks replies seen),
+`POST /support/tickets/:id/messages {body}`, `POST /support/tickets/:id/close`,
+`GET /support/unread`. Platform (the platform guard; one function each):
+`GET /platform/support/tickets?status&category&institute&before`,
+`GET /platform/support/tickets/:id`, `POST /platform/support/tickets/:id/messages {body, status}`,
+`POST /platform/support/tickets/:id/status {status}`, `GET /platform/trial-requests?status`,
+`POST /platform/trial-requests/:id/close {note}`.
+
+**Tables** (one migration; enums `support_ticket_category`, `support_ticket_status`,
+`support_message_author`):
+
+- `support_tickets`: `number` (per institute from 1, under the institute's advisory lock; unique),
+  subject (3–150), category (QUESTION, PROBLEM, DATA_FIX, BILLING, IDEA, OTHER), status,
+  `opened_by_id` (the signed-in person), `last_message_at`, `last_message_by` (INSTITUTE or
+  PLATFORM), `institute_seen_at`, `closed_at`. RLS checklist: `tenant_id` NOT NULL, RLS enabled and
+  forced, wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`, indexes leading with `tenant_id`;
+  `jantrik_app`: `SELECT, INSERT`, UPDATE of status and the last-message, seen and closed columns,
+  no DELETE; `jantrik_platform`: `platform_read`, `platform_update` with UPDATE of status and the
+  last-message and closed columns; exit class `INSTITUTE`.
+- `support_ticket_messages`: the ticket (composite), author INSTITUTE (`author_user_id`) or
+  PLATFORM (`platform_admin_id`; CHECK exactly one), body (1–5000), `created_at`. Same checklist;
+  append-only: `jantrik_app` `SELECT, INSERT` with a policy holding its rows to INSTITUTE,
+  `jantrik_platform` `platform_read` and `platform_insert` held to PLATFORM, no UPDATE or DELETE for
+  anyone; exit class `INSTITUTE`, `platform_admin_id` excluded (Jantrik's staff, not the
+  institute's data).
+- `module_trial_requests` (existing): `platform_read` and `platform_update` policies, SELECT of its
+  columns and `UPDATE (status, updated_at)` for `jantrik_platform`. No new column: who closed it and
+  the note are in both audit logs.
+- Isolation test `packages/db/test/support-rls.test.ts` (two institutes; `jantrik_platform_app`
+  reads no table, only the functions); `schema-safety.test.ts` (each new function calls
+  `app_current_platform_admin_id()`); `platform-institutes.test.ts` (what the platform may read);
+  audit entities `support_ticket`, `support_message` (NOT_YET_LISTED); platform audit actions
+  `SUPPORT_REPLY`, `SUPPORT_STATUS`, `TRIAL_REQUEST_CLOSED`, each written on both sides.
+
+**Decisions** (defaults; the owner confirms them with the draft):
+
+- **P2-7b.1 Where the tables live.** Default: tenant tables (the institute's own record: RLS, its
+  export) with a platform read path, not platform tables the institute reaches through functions.
+  The institute side is then ordinary module code under RLS; only the platform side is definer
+  functions.
+- **P2-7b.2 Reading across institutes.** Default: new `platform_*` definer functions owned by
+  `jantrik_platform` (list and get tickets, reply, set a status, list and close trial requests),
+  each calling `app_current_platform_admin_id()`, keyset paging; the platform module still never
+  opens an institute's context (`platform-isolation.spec.ts`). That is Tier C three ways: definer
+  functions, grants and policies for a role, the platform super-admin.
+- **P2-7b.3 What the platform may read now.** Default: a ticket's subject and messages, which the
+  institute wrote to Jantrik on purpose; docs/platform.md's "never a student's name" becomes "never
+  one the institute did not write in a ticket". Nothing else widens.
+- **P2-7b.4 Status.** Default: OPEN (new, or the institute replied: Jantrik's turn), WAITING
+  (Jantrik replied: the institute's turn), RESOLVED (Jantrik says done; an institute reply reopens
+  it to OPEN), CLOSED (by either side; final: a reply is 409 `TICKET_CLOSED`, open a new ticket).
+  Jantrik's reply sets WAITING unless it chooses RESOLVED. Nothing closes a ticket by itself (no
+  job).
+- **P2-7b.5 Who.** Default: the institute's OWNER and ADMIN open, read and reply to all its tickets
+  (one shared thread, each message with its writer's name); no other role. Jantrik's messages say
+  "Jantrik support", never the admin's name. At most 10 new tickets per institute a day (429
+  `TICKET_LIMIT`).
+- **P2-7b.6 Notifications.** Default: in-app only, no SMS or email: the institute's dashboard notice
+  and "new reply" mark (`last_message_by` PLATFORM after `institute_seen_at`); the platform nav's
+  count of OPEN tickets.
+- **P2-7b.7 Read-only and suspended.** Default: the owners of a read-only institute (exit, X2.2) may
+  still open and reply (`@AllowedWhenReadOnly()` on those two routes, added to docs/exit.md's
+  allowed writes: the export window is when they most need help); a suspended institute reaches no
+  route at all, so Jantrik calls it.
+- **P2-7b.8 Trial requests.** Default: the inbox lists OPEN requests (closed ones under a filter);
+  closing takes a note and is audited on both sides; it never switches the module (the institute
+  page's switch stays the way, audited as today). A closed request frees its module for a new one
+  (the one-open index); `/plan` shows open requests only, as today.
+
+**Tests:** the isolation test (both roles, both directions, the author policies), API e2e (the
+institute's routes, roles, the limit, read-only; the platform's routes through a platform session,
+status rules, both audit logs, closing a trial request), one Playwright spec (an owner opens a
+ticket, a platform admin replies, the owner sees the reply).
+
+**Open question for the owner:**
+
+- Attachments (screenshots)? The files module fits (a new file kind and its CHECKs), but the
+  platform would then read an institute's files, which it never does today, and a screenshot of a
+  list shows students' names. Default: none in the draft; the institute writes what it sees.
+
+## Item 7c. Balance sheet and cash flow from the books
+
+**Tier C (draft; the owner merges), size M.** Tier C because it is **money**: two reports of the
+books (module ACCOUNTS) and one new column on the existing `accounts` table with its UPDATE grant.
+Otherwise read-only: no voucher, posting, fund rule or existing report changes. The balance sheet
+alone needs no schema change; only cash flow's classification does.
+
+**What the books carry** (docs/accounts.md, `apps/api/src/accounts`): accounts of five kinds (ASSET,
+LIABILITY, EQUITY "funds and opening balances", INCOME, EXPENSE), each in an optional group of its
+kind; `book` (CASH or BANK, mobile money included) marks the money accounts; `system_key` names the
+default chart's 26 (`packages/db/src/reference-data/accounts-chart.ts`: no fixed assets or loans,
+"later" in plans/accounts.md). Every line names a fund and every voucher balances per fund (a
+database trigger), so each fund's books stand alone. No year-end closing (a July–June year is later
+work, AC-5): income and expense add up from the books' start. Reports today: ledger with the cash
+and bank books, day book, trial balance (as of, one fund or all), income and expense (a column per
+fund), fund statement, overview; each runs the short posting first and carries the posting banner.
+
+**Screens** (v3 kit, bn and en; in the reports list; print and CSV like the others):
+`/accounts/reports/balance-sheet?asOf[&fund]` and `/accounts/reports/cash-flow?from&to[&fund]`.
+The chart in setup gains a "Cash flow" choice on each account without a book (OWNER/ADMIN):
+"Default (…)", Operating, Investing, Financing.
+
+**API** (`@RequireModule('ACCOUNTS')`, OWNER/ADMIN/ACCOUNTANT as every report, the posting-first
+guard): `GET /accounts/reports/balance-sheet?asOf[&fundId]` and its `/csv`,
+`GET /accounts/reports/cash-flow?from&to[&fundId]` and its `/csv`; `PATCH /accounts/chart/:id`
+(OWNER/ADMIN, as today) takes `cashFlowClass` (a class, or null for the default), audited
+(`account`).
+
+**Table change** (one migration): `accounts.cash_flow_class` (enum `cash_flow_class`: OPERATING,
+INVESTING, FINANCING; NULL is the default rule), CHECK NULL for a book account and for the opening
+balance and fund transfers accounts; `GRANT UPDATE (cash_flow_class) ON accounts TO jantrik_app`.
+RLS, policies and every other grant unchanged; exported with its table (already `INSTITUTE`; the
+name trips no secret check). `accounts-rls.test.ts`: the CHECK and the grant.
+
+**Decisions** (defaults; the owner confirms them with the draft):
+
+- **P2-7c.1 Balance sheet.** Default: as of a day from the books' start to today, each account's
+  balance on live vouchers to that day, the opening journal included. **Assets** (ASSET, debit
+  balances, by group, cash and bank first); **liabilities** (LIABILITY, credit balances); **funds**
+  (EQUITY: opening balances, fund transfers, any other) plus the **surplus (deficit) to date**
+  (INCOME less EXPENSE from the books' start, linked to the income and expense report). Assets =
+  liabilities + funds + surplus, in total and in each fund: a column per fund and the total, as
+  income and expense does; one fund with `fundId`.
+- **P2-7c.2 Odd balances.** Default: each account stays where its kind puts it, never moved or
+  hidden: an asset with a credit balance (an overdrawn bank, AC-27) or a liability with a debit
+  balance shows negative and marked; an account with no group sits under "Other assets" ("Other
+  liabilities", …); zero balances are left out (a closed asset, liability or equity account is
+  always zero). If the two sides ever differ, the report shows the difference in red and the API
+  logs an error: never a balancing figure.
+- **P2-7c.3 Cash flow.** Default: for a period of at most 366 days (as the others): opening cash
+  (the book accounts before `from`, the opening journal folded in), the flows, closing cash.
+  Direct, by counter-account: in each live voucher with cash lines, each non-cash line's amount,
+  sign reversed, is cash in or out for that line's account, so a voucher's flows add up exactly to
+  its cash change. A contra (cash to bank) and the opening journal are no flow; a fund transfer
+  nets to zero in total and shows as "transfers between funds" in one fund's view. Flows by class,
+  then by account.
+- **P2-7c.4 Classification.** Default for NULL: INCOME and EXPENSE operating; the default chart's
+  ADVANCES and PAYABLES groups (staff advances, payables, salaries payable) operating; any other
+  ASSET without a book (land, building, furniture, a fixed deposit) investing; any other LIABILITY
+  (a loan) and EQUITY financing. The chart cannot tell these apart by itself (a furniture account
+  and a receivable are both an ASSET without a book), hence the column, set per account by
+  OWNER/ADMIN. The report marks a non-operating line classified by default, so a wrong default
+  shows.
+- **P2-7c.5 Format.** Default: OWNER, ADMIN and ACCOUNTANT read both; Bangla digits, dates and taka
+  through the shared formatters (`formatTaka`, `formatDate`); A4 print with the income and expense
+  report's signature lines; CSV with BOM, taka with two decimals, formula-safe `toCsv`.
+- **P2-7c.6 The proofs.** Default: pure functions in `packages/shared` (`balanceSheet`, `cashFlow`)
+  with unit tests and the existing property test extended (random balanced vouchers: the sheet
+  balances in total and per fund; opening cash + flows = closing cash, in total and per fund; a
+  contra and the opening journal give no flow); `accounts.e2e-spec.ts` with both reports' numbers
+  typed for its known data set, the CSVs, roles (TEACHER 403) and the module off; on the demo
+  madrasa's books (opening balances, receipts, payments, a contra, salaries owed) the Playwright
+  accounts spec sees the sheet balance and the cash flow's closing equal the cash and bank books'.
+
+**Open questions for the owner:**
+
+- Direct method (the default: receipts and payments by account, what a committee reads), or the
+  indirect one (the surplus adjusted for changes in advances and payables) that an auditor's format
+  may ask for, or both?
+- The surplus as one line from the books' start (the default), or split at a financial year
+  (July–June, or the academic year), which needs a year-end the books do not have yet?
