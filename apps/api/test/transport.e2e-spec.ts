@@ -34,7 +34,7 @@ describe('transport', () => {
   let s: AdmissionSchool;
   let other: AdmissionSchool;
   let today: IsoDate;
-  /** Class 6 ক this year: rolls 1–8; `gone` is not enrolled this year. */
+  /** Class 6 ক this year: rolls 1–10; `gone` is not enrolled this year. */
   let pupils: { id: string; nameBn: string }[];
   let gone: string;
   let guardianPhone: string;
@@ -90,6 +90,8 @@ describe('transport', () => {
         'ফাহিম রহমান',
         'জান্নাতুল ফেরদৌস',
         'সাকিব আহমেদ',
+        'তাসলিমা আক্তার',
+        'মেহরাব হোসেন',
       ];
       for (let i = 0; i < names.length; i++) {
         const st = await tx.student.create({
@@ -590,6 +592,54 @@ describe('transport', () => {
         tx.transportAssignment.count({ where: { routeId: tiny.id, endedAt: null } }),
       );
       expect(riders).toBe(1);
+    });
+
+    it('a ride after a removal starts after the removed one ended, alone or in a batch', async () => {
+      // Pupil 8 rode from 5 days ago and stops riding today: their last day was yesterday.
+      await assign({
+        stopId: walk.id,
+        studentIds: [pupil(8)],
+        fromDate: addDays(today, -5),
+      }).expect(200);
+      const view = await studentView(pupil(8));
+      await admin().post(`/transport/assignments/${view.current!.id}/end`, {}).expect(200);
+      // Back from 30 days ago would cover the days of the removed ride: refused.
+      const alone = await assign({
+        stopId: walk.id,
+        studentIds: [pupil(8)],
+        fromDate: addDays(today, -30),
+      }).expect(422);
+      expect(alone.body).toMatchObject({
+        code: 'START_DATE',
+        earliest: today,
+        latest: today,
+        studentIds: [pupil(8)],
+      });
+      // In a batch with a student who never rode: the batch is refused, naming pupil 8.
+      const batch = await assign({
+        stopId: walk.id,
+        studentIds: [pupil(9), pupil(8)],
+        fromDate: addDays(today, -1),
+      }).expect(422);
+      expect(batch.body).toMatchObject({
+        code: 'START_DATE',
+        earliest: today,
+        studentIds: [pupil(8)],
+      });
+      expect(await openCount(pupil(9))).toBe(0);
+      // From the day after the removed ride's last day: fine.
+      await assign({ stopId: walk.id, studentIds: [pupil(9), pupil(8)], fromDate: today }).expect(
+        200,
+      );
+      const rows = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.transportAssignment.findMany({
+          where: { studentId: pupil(8) },
+          orderBy: { fromDate: 'asc' },
+        }),
+      );
+      for (let i = 1; i < rows.length; i++) {
+        expect(rows[i]!.fromDate.getTime()).toBeGreaterThan(rows[i - 1]!.toDate!.getTime());
+      }
     });
   });
 });
