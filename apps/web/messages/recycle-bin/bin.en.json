@@ -19,6 +19,7 @@
   "deletedNoName": "Deleted {date} at {time}",
   "until": "Can be restored until {date}",
   "restoredOn": "Restored by {name}, {date}",
+  "restoredNoName": "Restored {date}",
   "restoredPill": "Restored",
   "more": "Show more",
   "view": "View",

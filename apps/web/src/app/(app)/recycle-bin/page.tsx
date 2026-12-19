@@ -187,6 +187,9 @@ function BinRow({
   const t = useTranslations('recycleBin');
   const locale = useLocale() as Locale;
   const restored = item.restoredAt !== null;
+  // A name the institute knows (a staff profile); an account without one is left unnamed.
+  const deletedBy = personName(item.deletedBy, locale);
+  const restoredBy = item.restoredBy ? personName(item.restoredBy, locale) : '';
   return (
     <li
       className="bg-card flex flex-col gap-2 rounded-xl border p-3 shadow-xs"
@@ -206,9 +209,9 @@ function BinRow({
           </span>
           <Summary item={item} />
           <span className="text-muted-foreground text-sm">
-            {item.deletedBy.id
+            {deletedBy
               ? t('deleted', {
-                  name: personName(item.deletedBy, locale),
+                  name: deletedBy,
                   date: formatDate(item.deletedAt, locale, 'medium'),
                   time: formatTime(item.deletedAt, locale),
                 })
@@ -218,12 +221,14 @@ function BinRow({
                 })}
           </span>
           <span className="text-muted-foreground text-sm">
-            {restored && item.restoredBy
-              ? t('restoredOn', {
-                  name: personName(item.restoredBy, locale),
-                  date: formatDate(item.restoredAt!, locale, 'medium'),
-                })
-              : t('until', { date: formatDate(item.lastDay, locale, 'long') })}
+            {!item.restoredAt
+              ? t('until', { date: formatDate(item.lastDay, locale, 'long') })
+              : restoredBy
+                ? t('restoredOn', {
+                    name: restoredBy,
+                    date: formatDate(item.restoredAt, locale, 'medium'),
+                  })
+                : t('restoredNoName', { date: formatDate(item.restoredAt, locale, 'medium') })}
           </span>
         </span>
         <span className="flex flex-wrap gap-2">

@@ -19,6 +19,7 @@
   "deletedNoName": "মোছা হয়েছে {date} {time}",
   "until": "{date} পর্যন্ত ফিরিয়ে আনা যাবে",
   "restoredOn": "ফিরিয়ে এনেছেন {name}, {date}",
+  "restoredNoName": "ফিরিয়ে আনা হয়েছে {date}",
   "restoredPill": "ফিরিয়ে আনা হয়েছে",
   "more": "আরও দেখুন",
   "view": "দেখুন",
