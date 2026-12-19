@@ -22,6 +22,7 @@ import { PlatformBillingController, PlatformBillingService } from './platform-bi
 import { PlatformDb } from './platform-db.js';
 import { PlatformInstitutesController, PlatformInstitutesService } from './platform-institutes.js';
 import { PlatformPrismaService } from './platform-prisma.service.js';
+import { PlatformSupportController, PlatformSupportService } from './platform-support.js';
 import { PlatformUsageController, PlatformUsageService } from './platform-usage.js';
 import { PLATFORM_COOKIE, PLATFORM_COOKIE_PATH, PLATFORM_MAX_SEC } from './platform.constants.js';
 
@@ -113,6 +114,7 @@ export class PlatformController {
     PlatformInstitutesController,
     PlatformBillingController,
     PlatformUsageController,
+    PlatformSupportController,
   ],
   providers: [
     PlatformAuthService,
@@ -121,6 +123,7 @@ export class PlatformController {
     PlatformInstitutesService,
     PlatformBillingService,
     PlatformUsageService,
+    PlatformSupportService,
   ],
   // The global PlatformAuthGuard and PlatformContextInterceptor (registered in AppModule) need it.
   exports: [PlatformDb, PlatformPrismaService],

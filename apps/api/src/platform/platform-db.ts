@@ -64,6 +64,12 @@ const KNOWN: Record<string, [status: number, code: string, message: string, fiel
   ],
   PLATFORM_NO_OPEN_EXIT: [409, 'NO_OPEN_EXIT', 'The institute has no exit to cancel'],
   PLATFORM_EXIT_PURGED: [409, 'EXIT_PURGED', 'The institute’s data was already deleted'],
+  // Support tickets and the trial-request inbox (phase 2 item 7b).
+  PLATFORM_TICKET_CLOSED: [409, 'TICKET_CLOSED', 'This ticket is closed'],
+  PLATFORM_BAD_TICKET_STATUS: [422, 'BAD_TICKET_STATUS', 'Not a status for this', 'status'],
+  PLATFORM_BODY_REQUIRED: [422, 'BODY_REQUIRED', 'Write a message', 'body'],
+  PLATFORM_NOTE_REQUIRED: [422, 'NOTE_REQUIRED', 'A note of 3 to 500 characters', 'note'],
+  PLATFORM_TRIAL_REQUEST_CLOSED: [409, 'TRIAL_REQUEST_CLOSED', 'The request is already closed'],
 };
 
 export function platformDbError(error: unknown): never {
