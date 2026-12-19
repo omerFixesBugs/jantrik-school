@@ -307,6 +307,11 @@ export interface AssetDetail extends AssetListItem {
   /** Newest first: the newest `logEntries` at most. */
   log: AssetLogEntryView[];
   logTotal: number;
+  /**
+   * The open problems, the oldest first (at most `listRows`; `openProblems` counts them all),
+   * whatever their place in the log: a busy asset's old problem is listed too.
+   */
+  problems: AssetLogEntryView[];
   today: IsoDate;
 }
 

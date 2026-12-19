@@ -8,7 +8,6 @@ import {
   type AssetLabels,
   type AssetList,
   type AssetListNameView,
-  type AssetLogEntryView,
   type AssetProblems,
   type AssetServiceDue,
   type AssetSettingsView,
@@ -560,9 +559,12 @@ describe('asset register', () => {
       expect(d.log).toHaveLength(200);
       expect(d.log.map((e) => e.id)).not.toContain(old);
       expect(d.openProblems).toBe(2);
-      const open = (d as AssetDetail & { problems?: AssetLogEntryView[] }).problems ?? [];
-      expect(open.map((e) => e.id)).toEqual([old, newer]);
-      expect(open[0]).toMatchObject({ kind: 'PROBLEM', note: 'তেল চুইয়ে পড়ে', closedAt: null });
+      expect(d.problems.map((e) => e.id)).toEqual([old, newer]);
+      expect(d.problems[0]).toMatchObject({
+        kind: 'PROBLEM',
+        note: 'তেল চুইয়ে পড়ে',
+        closedAt: null,
+      });
     });
 
     it('two closes of one problem at once: one closes it, the other is PROBLEM_CLOSED', async () => {

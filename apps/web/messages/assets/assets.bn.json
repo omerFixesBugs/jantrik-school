@@ -142,6 +142,7 @@
     "added": "যোগ করেছেন",
     "addedBy": "{name}, {date}",
     "openProblems": "খোলা সমস্যা",
+    "problemsCut": "{total}টির সবচেয়ে পুরোনো {shown}টি খোলা সমস্যা",
     "reported": "{name}, {date}",
     "closeProblem": "সমস্যা মিটেছে",
     "whatWasDone": "কী করা হয়েছে",

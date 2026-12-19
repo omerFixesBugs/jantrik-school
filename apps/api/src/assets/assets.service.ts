@@ -154,11 +154,18 @@ export class AssetsService {
       take: ASSET_LIMITS.logEntries,
     });
     const logTotal = await tx.assetLogEntry.count({ where: { assetId: id } });
+    // Every open problem, the oldest first, wherever it sits in the log.
+    const open = await tx.assetLogEntry.findMany({
+      where: { assetId: id, kind: 'PROBLEM', closedAt: null },
+      orderBy: [{ happenedOn: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      take: ASSET_LIMITS.listRows,
+    });
     const changes = entries.map((e) => (e.changes ?? null) as AssetStoredChanges | null);
     const people = await namesOf(tx, [
       row.createdById,
       row.custodianUserId,
       ...entries.flatMap((e) => [e.byUserId, e.closedById]),
+      ...open.map((e) => e.byUserId),
       ...changes.flatMap((c) => [c?.custodian?.from, c?.custodian?.to]),
     ]);
     const placeIds = [
@@ -179,6 +186,21 @@ export class AssetsService {
         : [],
     );
     const [item] = await this.items([row], people);
+    const view = (
+      e: (typeof entries)[number],
+      stored: AssetStoredChanges | null,
+    ): AssetLogEntryView => ({
+      id: e.id,
+      kind: e.kind,
+      happenedOn: dateFromDb(e.happenedOn),
+      by: staffRef(people, e.byUserId),
+      at: e.createdAt.toISOString(),
+      note: e.note,
+      changes: changeViews(stored, people, places),
+      problemId: e.problemId,
+      closedAt: e.closedAt?.toISOString() ?? null,
+      closedBy: e.closedById ? staffRef(people, e.closedById) : null,
+    });
     return {
       ...item!,
       acquiredOn: row.acquiredOn ? dateFromDb(row.acquiredOn) : null,
@@ -186,19 +208,9 @@ export class AssetsService {
       createdBy: staffRef(people, row.createdById),
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      log: entries.map((e, i): AssetLogEntryView => ({
-        id: e.id,
-        kind: e.kind,
-        happenedOn: dateFromDb(e.happenedOn),
-        by: staffRef(people, e.byUserId),
-        at: e.createdAt.toISOString(),
-        note: e.note,
-        changes: changeViews(changes[i] ?? null, people, places),
-        problemId: e.problemId,
-        closedAt: e.closedAt?.toISOString() ?? null,
-        closedBy: e.closedById ? staffRef(people, e.closedById) : null,
-      })),
+      log: entries.map((e, i) => view(e, changes[i] ?? null)),
       logTotal,
+      problems: open.map((e) => view(e, null)),
       today: await this.access.today(),
     };
   }

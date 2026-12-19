@@ -99,7 +99,6 @@ function AssetView({ id }: { id: string }) {
   if (!q.data) return <Skeleton className="h-96 rounded-xl" />;
   const a = q.data;
   const manage = access.data?.manage ?? false;
-  const open = a.log.filter((e) => e.kind === 'PROBLEM' && e.closedAt === null);
   const row = (label: string, value: ReactNode) =>
     value ? (
       <div className="flex flex-col">
@@ -182,10 +181,21 @@ function AssetView({ id }: { id: string }) {
         </dl>
       </SectionCard>
 
-      {open.length > 0 && (
-        <SectionCard id="asset-open-problems" title={t('openProblems')}>
+      {a.problems.length > 0 && (
+        <SectionCard
+          id="asset-open-problems"
+          title={t('openProblems')}
+          hint={
+            a.openProblems > a.problems.length
+              ? t('problemsCut', {
+                  shown: formatCount(a.problems.length, locale),
+                  total: formatCount(a.openProblems, locale),
+                })
+              : undefined
+          }
+        >
           <ul className="flex flex-col divide-y">
-            {open.map((e) => (
+            {a.problems.map((e) => (
               <li
                 key={e.id}
                 className="flex flex-wrap items-start justify-between gap-3 py-3"

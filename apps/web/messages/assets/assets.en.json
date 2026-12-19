@@ -142,6 +142,7 @@
     "added": "Added",
     "addedBy": "{name}, {date}",
     "openProblems": "Open problems",
+    "problemsCut": "The {shown} oldest of {total} open problems",
     "reported": "{name}, {date}",
     "closeProblem": "Close the problem",
     "whatWasDone": "What was done",

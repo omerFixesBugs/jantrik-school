@@ -79,8 +79,10 @@ are seeded only for OWNER/ADMIN. `GET /assets/access` says `manage` and the inst
   filter matches more).
 - `/assets/new`: the details once, then "New tags" with how many (1–200; several open their label
   page next) or "A label it already has" with its tag.
-- `/assets/[id]`: tag, name, pills (condition, status, service, open problems), details, open
-  problems (OWNER/ADMIN close each with what was done), the log (newest 200, saying when cut). Every
+- `/assets/[id]`: tag, name, pills (condition, status, service, open problems), details, every
+  open problem (the oldest first, from the API apart from the log, so a busy asset's old problem
+  is listed too; OWNER/ADMIN close each with what was done), the log (newest 200, saying when
+  cut). Every
   staff member: "Add a note or a problem". OWNER/ADMIN: edit, the label.
 - `/assets/tag/[code]`: what a scanned QR opens. It looks the tag up in the signed-in institute
   and replaces itself with the asset's page; otherwise "no asset of this institute has the tag".
