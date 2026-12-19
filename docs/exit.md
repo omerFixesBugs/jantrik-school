@@ -606,8 +606,9 @@ owner's rule: **nothing is removed before its period ends.**
   step of this job, run for each listed institute before its logs, and failing or skipped on its
   own. In the institute's own signed context **without** `allowClosed`, so a read-only institute
   is skipped (counted, not logged per institute). Items past `purge_after`, oldest first, at most
-  500 a transaction under their row locks, again while a call takes a whole batch; an item not
-  restored gives its held files back to the file store first (the institute's total kept in step);
+  200 a transaction under their row locks, again while a call takes a whole batch; the items not
+  restored give their held files back to the file store first, in one delete (the institute's
+  total kept in step; no query per file);
   one audit entry per item (`recycle_bin_item` DELETE, no actor, `purged: true`). The restrictive
   policy `recycle_bin_purge_only` lets no item go earlier, whoever deletes. After it the step
   counts items still more than an hour past their day: an error

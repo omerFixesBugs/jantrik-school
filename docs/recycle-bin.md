@@ -88,9 +88,10 @@ setup), or the refusal in words.
 ## The purge (P2-7a.5, P2-7a.6)
 
 A step of the daily log retention job (`log-retention`, `expire-logs`, 01:00 Dhaka; no new queue),
-for each institute before its logs: items past `purge_after`, 500 a transaction, their held files
-deleted through the file store unless the item was restored, then the items, one audit entry each
-(no actor, `purged: true`). Read-only institutes are skipped. Its log lines and checks:
+for each institute before its logs: items past `purge_after`, 200 a transaction, their held files
+deleted through the file store unless the item was restored (`deleteMany`: one statement and one
+update of the total for all of them, no query per file, so a night of many fits the job's 15 s),
+then the items, one audit entry each (no actor, `purged: true`). Read-only institutes are skipped. Its log lines and checks:
 [exit.md](exit.md) → Retention, [deploy.md](deploy.md) → Monitoring. A held picture still counts in
 the institute's file total until the purge.
 

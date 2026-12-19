@@ -25,8 +25,11 @@ import {
   type LoadedBinItem,
 } from './recycle-bin.registry.js';
 
-/** Items a purge call removes, each call its own transaction (P2-7a.5). */
-export const BIN_PURGE_BATCH = 500;
+/**
+ * Items a purge call removes, each call its own transaction (P2-7a.5): with at most 10 held files
+ * each, a call deletes at most 2,000 files, in one statement (review round 1 of #168, S3).
+ */
+export const BIN_PURGE_BATCH = 200;
 
 /** How far past its 30 days an item must be for the check after the purge to report it. */
 export const BIN_CHECK_MARGIN_HOURS = 1;
@@ -185,9 +188,10 @@ export class RecycleBinService {
 
   /**
    * The purge (P2-7a.5), in a job's signed context of one institute: at most `max` items past
-   * their 30 days (the policy lets no other go), oldest first, each under its row lock; an item
-   * not restored gives its held files back to the file store first (the institute's total kept in
-   * step); one audit entry per item, no actor, `purged: true`.
+   * their 30 days (the policy lets no other go), oldest first, each under its row lock; the items
+   * not restored give their held files back to the file store first, all in one delete (the
+   * institute's total kept in step; no query per file, so a night of many fits the job's time);
+   * one audit entry per item, no actor, `purged: true`. A fixed number of statements a call.
    */
   async purgeDue(max = BIN_PURGE_BATCH): Promise<BinPurged> {
     const tx = this.db.tx;
@@ -208,17 +212,13 @@ export class RecycleBinService {
       ORDER BY purge_after, id
       LIMIT ${max}
       FOR UPDATE`;
+    const gone = new Set(
+      await this.files.deleteMany(rows.flatMap((r) => (r.restored ? [] : r.held))),
+    );
     let files = 0;
     const entries: AuditEntry[] = [];
     for (const r of rows) {
-      let deleted = 0;
-      if (!r.restored) {
-        for (const fileId of r.held) {
-          if (!(await this.files.meta(fileId))) continue;
-          await this.files.delete(fileId);
-          deleted++;
-        }
-      }
+      const deleted = r.restored ? 0 : r.held.filter((id) => gone.has(id)).length;
       files += deleted;
       entries.push({
         entity: 'recycle_bin_item',
