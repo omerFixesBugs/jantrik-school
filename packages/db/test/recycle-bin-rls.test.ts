@@ -210,18 +210,30 @@ describe('recycle bin RLS', () => {
     expect(grants!.table).toEqual(['DELETE', 'SELECT']);
   });
 
-  it('a restore is for good: the app never clears or skips it (recycle_bin_restore_once)', async () => {
+  it('a restore is for good: the app restores once, never clears or rewrites it (the update guard)', async () => {
     const row = await item(a);
     const update = (data: Record<string, unknown>) =>
       withTenant(app, a.tenantId, (tx) =>
         tx.recycleBinItem.updateMany({ where: { id: row.id }, data }),
       );
     // Not restored yet: the app's one update is the restore.
-    await expect(update({ updatedAt: new Date() })).rejects.toThrow(RLS);
+    await expect(update({ updatedAt: new Date() })).rejects.toThrow(/RECYCLE_BIN_RESTORE_ONLY/);
     expect(await update({ restoredAt: new Date(), restoredById: a.userId })).toEqual({ count: 1 });
-    // Restored: never cleared, in either column or both.
-    for (const data of [{ restoredAt: null, restoredById: null }, { restoredAt: null }]) {
-      await expect(update(data), JSON.stringify(data)).rejects.toThrow(RLS);
+    const first = await withTenant(app, a.tenantId, (tx) =>
+      tx.recycleBinItem.findUniqueOrThrow({
+        where: { id: row.id },
+        select: { restoredAt: true, restoredById: true },
+      }),
+    );
+    // Restored: never cleared, nor its person or time rewritten, nor touched at all.
+    for (const data of [
+      { restoredAt: null, restoredById: null },
+      { restoredAt: null },
+      { restoredById: b.userId },
+      { restoredAt: new Date(Date.now() + 60_000) },
+      { updatedAt: new Date() },
+    ]) {
+      await expect(update(data), JSON.stringify(data)).rejects.toThrow(/RECYCLE_BIN_RESTORED/);
     }
     // A row lock still reaches it (the purge locks restored items too).
     expect(
@@ -239,8 +251,37 @@ describe('recycle bin RLS', () => {
         select: { restoredAt: true, restoredById: true },
       }),
     );
-    expect(kept.restoredAt).not.toBeNull();
+    expect(kept).toEqual(first);
     expect(kept.restoredById).toBe(a.userId);
+    // The table's owner is not bound (migrations; tests that age an item).
+    expect(
+      await withTenant(owner, a.tenantId, (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE recycle_bin_items
+           SET deleted_at = deleted_at - interval '1 day', purge_after = purge_after - interval '1 day'
+           WHERE id = $1::uuid`,
+          row.id,
+        ),
+      ),
+    ).toBe(1);
+  });
+
+  it('the update guard: a plain plpgsql trigger, not a definer, with its search_path pinned', async () => {
+    const [fn] = await owner.$queryRaw<
+      { definer: boolean; config: string[] | null; public_exec: boolean; trigger: string }[]
+    >`
+      SELECT p.prosecdef AS definer, p.proconfig AS config,
+             has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
+             (SELECT t.tgname::text FROM pg_trigger t
+              WHERE t.tgfoid = p.oid AND t.tgrelid = 'public.recycle_bin_items'::regclass) AS trigger
+      FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'recycle_bin_items_update_guard'`;
+    expect(fn).toEqual({
+      definer: false,
+      config: ['search_path=pg_catalog, public, pg_temp'],
+      public_exec: false,
+      trigger: 'recycle_bin_items_update_guard',
+    });
   });
 
   it('recycle_bin_purge_only: an item goes at 30 days, not before, for the app and the owner', async () => {
@@ -318,7 +359,7 @@ describe('recycle bin RLS', () => {
     ).toEqual({ count: 0 });
   });
 
-  it('the policies: purge-only for DELETE by every role; restore-once for the app’s UPDATE', async () => {
+  it('the policy is restrictive, for DELETE, for every role', async () => {
     const policies = await owner.$queryRaw<
       { policyname: string; permissive: string; cmd: string; roles: string[] }[]
     >`
@@ -330,12 +371,6 @@ describe('recycle bin RLS', () => {
         permissive: 'RESTRICTIVE',
         cmd: 'DELETE',
         roles: ['public'],
-      },
-      {
-        policyname: 'recycle_bin_restore_once',
-        permissive: 'RESTRICTIVE',
-        cmd: 'UPDATE',
-        roles: ['jantrik_app'],
       },
       { policyname: 'tenant_isolation', permissive: 'PERMISSIVE', cmd: 'ALL', roles: ['public'] },
     ]);

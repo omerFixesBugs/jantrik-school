@@ -156,7 +156,9 @@ export class RecycleBinService {
     // Every table as the snapshot has it before the kind's code reads a row (S1).
     for (const table of item.snapshot.tables) await assertShape(tx, table);
     await this.registry.get(item.kind).restore(item);
-    // The database's time: never before the delete's (CHECK recycle_bin_items_restored).
+    // The database's time: never before the delete's (CHECK recycle_bin_items_restored). The
+    // trigger recycle_bin_items_update_guard refuses any later change of a restored item; the
+    // ALREADY_RESTORED check above, under the row lock, answers first, so it is never reached.
     await tx.$executeRaw`
       UPDATE recycle_bin_items
       SET restored_at = now(), restored_by_id = ${this.context.requirePrincipal().userId}::uuid,

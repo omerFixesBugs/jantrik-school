@@ -2516,20 +2516,25 @@ existing table changes (the three deletes it keeps are ordinary module code).
 - **The restrictive policy `recycle_bin_purge_only`** (`AS RESTRICTIVE FOR DELETE`, every role):
   a row may go only once `purge_after <= now()`, or when its institute is `DELETED` (X2b's purge).
   So no request, job or bug removes an item before its 30 days: there is no "delete forever".
-- **The restrictive policy `recycle_bin_restore_once`** (for UPDATE, to `jantrik_app` only):
-  `USING (true) WITH CHECK (restored_at IS NOT NULL)`. Whatever the app updates, the item is
-  restored after it, so its one update is the restore and it never clears one. `USING` stays true
-  because a row lock (`SELECT … FOR UPDATE`, the purge's and the restore's) is checked against
-  UPDATE policies too: the purge must still lock a restored item. The owner role is not bound
-  (review round 1 of #168).
+- **The trigger `recycle_bin_items_update_guard`** (BEFORE UPDATE; plain plpgsql, not a definer,
+  `search_path` pinned, no EXECUTE for PUBLIC): an item's one update is its restore. A restored
+  item never changes again (`RECYCLE_BIN_RESTORED`); an update of one not restored must restore
+  it and change nothing but `restored_at`, `restored_by_id` and `updated_at`
+  (`RECYCLE_BIN_RESTORE_ONLY`). So no request or bug clears a restore or rewrites who restored it
+  and when. A trigger, not a restrictive UPDATE policy: a row lock (`SELECT … FOR UPDATE`, the
+  purge's and the restore's) is checked against UPDATE policies too, and the purge must still lock
+  a restored item. The table's owner (migrations; tests that age an item) is not bound (review
+  round 1 of #168). The restore's own check (`ALREADY_RESTORED`, under the row lock) comes first,
+  so a request never reaches the trigger's error.
 - Exit: INSTITUTE (`src/exit/tables.ts`); every snapshot table is INSTITUTE with no excluded or file
   column (tested), so the export holds nothing a snapshot would not. Audit entity
   `recycle_bin_item`, NOT_YET_LISTED in the retention list. The tables each kind keeps are
   `RECYCLE_BIN_TABLES` (`src/recycle-bin/tables.ts`).
 - Tests: `recycle-bin-rls.test.ts` (isolation, the database's times, the exact grants, the policy
   at 30 days ± 1 ms in one transaction and at 29 and 31 days as the app, a restored item kept to
-  its day, a restore the app can neither skip nor clear (a restored item still lockable), the
-  exact policies, a DELETED institute's items deletable at once and an ARCHIVED one's not, the
+  its day, the update guard (a restore the app can neither skip, clear nor rewrite; a restored
+  item still lockable; the owner not bound; not a definer, its search_path pinned), the exact
+  policies, a DELETED institute's items deletable at once and an ARCHIVED one's not, the
   one-live index, every CHECK; P2-7a.2: every key that cascades or sets NULL from a snapshot table comes
   from a table of that kind's list, parents first, all INSTITUTE without excluded columns);
   `schema-safety.test.ts` lists the table.

@@ -75,15 +75,38 @@ CREATE POLICY recycle_bin_purge_only ON recycle_bin_items
     )
   );
 
--- P2-7a.3: a restore is for good (review round 1 of #168, N3). Whatever the app updates, the item
--- is restored after it: so its one update is the restore, and no request or bug clears a restore
--- (the item would look restorable again over the rows it brought back). USING stays true: a row
--- lock (the purge's and the restore's SELECT … FOR UPDATE) must still reach a restored item. For
--- the app only: the owner role's maintenance and tests are not bound.
-CREATE POLICY recycle_bin_restore_once ON recycle_bin_items
-  AS RESTRICTIVE FOR UPDATE TO jantrik_app
-  USING (true)
-  WITH CHECK (restored_at IS NOT NULL);
+-- P2-7a.3: a restore is for good (review round 1 of #168, N3). An item's one update is its restore:
+-- one not restored yet, to restored, changing nothing but the restore's two columns and
+-- updated_at; a restored item never changes again, so no request or bug clears a restore (the item
+-- would look restorable again over the rows it brought back) or rewrites who restored it and when.
+-- A trigger, not a policy: a row lock (the purge's and the restore's SELECT … FOR UPDATE) is checked
+-- against UPDATE policies too and must still reach a restored item. Plain plpgsql, not a definer.
+-- The table's owner (migrations; tests that age an item) is not bound: it could drop the trigger.
+CREATE FUNCTION recycle_bin_items_update_guard() RETURNS trigger
+  LANGUAGE plpgsql
+  SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+  IF current_user = (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) THEN
+    RETURN NEW;
+  END IF;
+  IF OLD.restored_at IS NOT NULL THEN
+    RAISE EXCEPTION 'RECYCLE_BIN_RESTORED: a restored item never changes'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.restored_at IS NULL
+     OR to_jsonb(NEW) - ARRAY['restored_at', 'restored_by_id', 'updated_at']
+        IS DISTINCT FROM to_jsonb(OLD) - ARRAY['restored_at', 'restored_by_id', 'updated_at'] THEN
+    RAISE EXCEPTION 'RECYCLE_BIN_RESTORE_ONLY: an item''s one update is its restore'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION recycle_bin_items_update_guard() FROM PUBLIC;
+CREATE TRIGGER recycle_bin_items_update_guard
+  BEFORE UPDATE ON recycle_bin_items
+  FOR EACH ROW EXECUTE FUNCTION recycle_bin_items_update_guard();
 
 -- ───────────────────────────── Grants ─────────────────────────────
 -- An item is written once by a module's delete: never its times or its restore (the database's
