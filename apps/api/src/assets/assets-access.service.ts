@@ -7,7 +7,7 @@ import { Db } from '../tenancy/db.service.js';
 import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 
 /** The signed-in person's part in the register (P2-6.2). */
-export interface AssetCaller extends AssetAccess {
+export interface AssetCaller extends Pick<AssetAccess, 'manage'> {
   userId: string;
 }
 

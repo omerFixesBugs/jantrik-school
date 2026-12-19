@@ -204,6 +204,8 @@ export interface AssetNamed {
 export interface AssetAccess {
   /** OWNER/ADMIN: everything; others find, view and add a note or a problem. */
   manage: boolean;
+  /** The institute's calendar day (the forms' date limits). */
+  today: IsoDate;
 }
 
 /** A category or location in its list (GET /assets/categories, /assets/locations). */

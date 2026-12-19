@@ -98,8 +98,11 @@ describe('asset register', () => {
     it('staff who only read see the categories as they are and write nothing', async () => {
       expect((await teacher().get('/assets/access').expect(200)).body as AssetAccess).toEqual({
         manage: false,
+        today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) as unknown,
       });
-      expect((await admin().get('/assets/access').expect(200)).body).toEqual({ manage: true });
+      expect((await admin().get('/assets/access').expect(200)).body).toMatchObject({
+        manage: true,
+      });
       expect((await teacher().get('/assets/categories').expect(200)).body).toEqual([]);
       const rows = await withTenant(h.prisma, s.tenantId, (tx) => tx.assetCategory.count());
       expect(rows).toBe(0);

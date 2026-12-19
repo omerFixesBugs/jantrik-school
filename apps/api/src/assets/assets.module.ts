@@ -81,7 +81,8 @@ export class AssetsController {
   /** What the signed-in person may do here (the screens hide what they may not). */
   @Get('access')
   async myAccess(): Promise<AssetAccess> {
-    return { manage: (await this.access.caller()).manage };
+    const { manage } = await this.access.caller();
+    return { manage, today: await this.access.today() };
   }
 
   @Get()
