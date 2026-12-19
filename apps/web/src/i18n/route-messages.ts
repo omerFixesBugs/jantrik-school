@@ -231,6 +231,9 @@ export const ROUTE_MESSAGES = {
   /** The library (phase 2 item 4): home, catalogue, labels, desk, members, overdue, settings. */
   library: ['library', 'setup'],
 
+  /** The asset register (phase 2 item 6): the list, an asset, labels, summary, settings. */
+  assets: ['assets', 'setup'],
+
   /** Daily lesson evaluation (build program item 2): the sheet and its print. */
   lessonEval: ['lessonEval.common', 'lessonEval.print', 'lessonEval.sheet'],
 
