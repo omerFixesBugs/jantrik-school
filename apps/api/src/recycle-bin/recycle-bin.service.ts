@@ -19,7 +19,11 @@ import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
 import type { BinSnapshot } from './bin-rows.js';
-import { RecycleBinRegistry, type BinItemDraft, type LoadedBinItem } from './recycle-bin.registry.js';
+import {
+  RecycleBinRegistry,
+  type BinItemDraft,
+  type LoadedBinItem,
+} from './recycle-bin.registry.js';
 
 /** Items a purge call removes, each call its own transaction (P2-7a.5). */
 export const BIN_PURGE_BATCH = 500;
@@ -185,7 +189,14 @@ export class RecycleBinService {
   async purgeDue(max = BIN_PURGE_BATCH): Promise<BinPurged> {
     const tx = this.db.tx;
     const rows = await tx.$queryRaw<
-      { id: string; kind: RecycleBinKind; entity_id: string; label: string; held: string[]; restored: boolean }[]
+      {
+        id: string;
+        kind: RecycleBinKind;
+        entity_id: string;
+        label: string;
+        held: string[];
+        restored: boolean;
+      }[]
     >`
       SELECT id::text AS id, kind::text AS kind, entity_id::text AS entity_id, label,
              held_file_ids::text[] AS held, restored_at IS NOT NULL AS restored
@@ -244,9 +255,7 @@ export class RecycleBinService {
   // ─────────────────────────── Helpers ───────────────────────────
 
   private async moduleOn(moduleKey: ModuleKey): Promise<boolean> {
-    return (
-      (await this.db.tx.tenantModule.count({ where: { moduleKey, enabled: true } })) > 0
-    );
+    return (await this.db.tx.tenantModule.count({ where: { moduleKey, enabled: true } })) > 0;
   }
 
   /** The item with its snapshot (404 when it is not this institute's, or purged). */
@@ -280,7 +289,9 @@ export class RecycleBinService {
     const tx = this.db.tx;
     if (rows.length === 0) return [];
     const people = [
-      ...new Set(rows.flatMap((r) => (r.restoredById ? [r.deletedById, r.restoredById] : [r.deletedById]))),
+      ...new Set(
+        rows.flatMap((r) => (r.restoredById ? [r.deletedById, r.restoredById] : [r.deletedById])),
+      ),
     ];
     const names = await staffNames(tx, people);
     const { timezone } = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });

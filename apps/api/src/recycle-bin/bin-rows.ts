@@ -108,7 +108,10 @@ export async function restoreTable(tx: TenantTx, t: BinTable): Promise<number> {
 export function pgCode(error: unknown): string | null {
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     const meta = error.meta as
-      | { code?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown; code?: unknown } } }
+      | {
+          code?: unknown;
+          driverAdapterError?: { cause?: { originalCode?: unknown; code?: unknown } };
+        }
       | undefined;
     const cause = meta?.driverAdapterError?.cause;
     for (const c of [cause?.originalCode, meta?.code, cause?.code]) {

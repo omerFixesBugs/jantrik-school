@@ -4,12 +4,7 @@ import { dateFromDb, dateToDb, todayAt, type RecycleBinPreviewBody } from '@jant
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
 import { Clock } from '../common/clock.js';
-import {
-  parentGone,
-  restoreTable,
-  restoreTaken,
-  snapshotTable,
-} from '../recycle-bin/bin-rows.js';
+import { parentGone, restoreTable, restoreTaken, snapshotTable } from '../recycle-bin/bin-rows.js';
 import {
   RecycleBinRegistry,
   type LoadedBinItem,
@@ -68,7 +63,12 @@ export class RoutineBinAdapter implements RecycleBinAdapter, OnModuleInit {
     const tx = this.db.tx;
     const version = await tx.routineVersion.findUniqueOrThrow({
       where: { id: versionId },
-      select: { academicYearId: true, validFrom: true, note: true, academicYear: { select: { name: true } } },
+      select: {
+        academicYearId: true,
+        validFrom: true,
+        note: true,
+        academicYear: { select: { name: true } },
+      },
     });
     const of = Prisma.sql`version_id = ${versionId}::uuid`;
     const tables = [
@@ -107,9 +107,14 @@ export class RoutineBinAdapter implements RecycleBinAdapter, OnModuleInit {
     const v = this.version(item);
     const { timezone } = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
     if (v.valid_from <= todayAt(timezone, this.clock.now())) {
-      throw apiError(409, 'RESTORE_TOO_LATE', 'Its start day has come: it would rewrite days past', {
-        validFrom: v.valid_from,
-      });
+      throw apiError(
+        409,
+        'RESTORE_TOO_LATE',
+        'Its start day has come: it would rewrite days past',
+        {
+          validFrom: v.valid_from,
+        },
+      );
     }
     if (await tx.routineVersion.findUnique({ where: { id: v.id }, select: { id: true } })) {
       throw restoreTaken('id');
@@ -126,17 +131,25 @@ export class RoutineBinAdapter implements RecycleBinAdapter, OnModuleInit {
     if (same) throw restoreTaken('validFrom', { validFrom: v.valid_from });
     const periods = (item.snapshot.tables[1]?.rows ?? []) as unknown as PeriodRow[];
     const entries = (item.snapshot.tables[2]?.rows ?? []) as unknown as EntryRow[];
-    await this.assertAll('shift', periods.flatMap((p) => (p.shift_id ? [p.shift_id] : [])), (ids) =>
-      tx.shift.count({ where: { id: { in: ids } } }),
+    await this.assertAll(
+      'shift',
+      periods.flatMap((p) => (p.shift_id ? [p.shift_id] : [])),
+      (ids) => tx.shift.count({ where: { id: { in: ids } } }),
     );
-    await this.assertAll('section', entries.map((e) => e.section_id), (ids) =>
-      tx.section.count({ where: { id: { in: ids } } }),
+    await this.assertAll(
+      'section',
+      entries.map((e) => e.section_id),
+      (ids) => tx.section.count({ where: { id: { in: ids } } }),
     );
-    await this.assertAll('subject', entries.flatMap((e) => (e.subject_id ? [e.subject_id] : [])), (ids) =>
-      tx.subject.count({ where: { id: { in: ids } } }),
+    await this.assertAll(
+      'subject',
+      entries.flatMap((e) => (e.subject_id ? [e.subject_id] : [])),
+      (ids) => tx.subject.count({ where: { id: { in: ids } } }),
     );
-    await this.assertAll('room', entries.flatMap((e) => (e.room_id ? [e.room_id] : [])), (ids) =>
-      tx.classRoom.count({ where: { id: { in: ids } } }),
+    await this.assertAll(
+      'room',
+      entries.flatMap((e) => (e.room_id ? [e.room_id] : [])),
+      (ids) => tx.classRoom.count({ where: { id: { in: ids } } }),
     );
     for (const table of item.snapshot.tables) await restoreTable(tx, table);
     await this.audit.record({

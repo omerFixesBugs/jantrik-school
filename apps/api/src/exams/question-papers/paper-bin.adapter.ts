@@ -127,7 +127,9 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
       select: {
         subjectId: true,
         examClass: { select: { exam: { select: { status: true } } } },
-        components: { select: { key: true, kind: true, nameBn: true, nameEn: true, fullMarks: true } },
+        components: {
+          select: { key: true, kind: true, nameBn: true, nameEn: true, fullMarks: true },
+        },
       },
     });
     if (!es || es.subjectId !== p.subject_id) throw parentGone('examSubject');
@@ -182,10 +184,12 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
       ).map((q) => [q.id, recycleBinLabel(q.stem)]),
     );
     const binned = new Map(
-      (await this.bin.liveItems('QUESTION', ids.filter((id) => !stems.has(id)))).map((b) => [
-        b.entityId,
-        b.label,
-      ]),
+      (
+        await this.bin.liveItems(
+          'QUESTION',
+          ids.filter((id) => !stems.has(id)),
+        )
+      ).map((b) => [b.entityId, b.label]),
     );
     return {
       kind: 'QUESTION_PAPER',

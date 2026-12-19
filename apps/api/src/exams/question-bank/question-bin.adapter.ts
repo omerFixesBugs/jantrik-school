@@ -76,7 +76,11 @@ export class QuestionBinAdapter implements RecycleBinAdapter, OnModuleInit {
         parts: true,
         pictureFileId: true,
         subject: {
-          select: { nameBn: true, nameEn: true, classLevel: { select: { nameBn: true, nameEn: true } } },
+          select: {
+            nameBn: true,
+            nameEn: true,
+            classLevel: { select: { nameBn: true, nameEn: true } },
+          },
         },
         chapter: { select: { name: true } },
       },

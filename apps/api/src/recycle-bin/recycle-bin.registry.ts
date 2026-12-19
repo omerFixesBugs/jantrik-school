@@ -1,9 +1,5 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import type {
-  RecycleBinKind,
-  RecycleBinPreviewBody,
-  RecycleBinSummary,
-} from '@jantrik/shared';
+import type { RecycleBinKind, RecycleBinPreviewBody, RecycleBinSummary } from '@jantrik/shared';
 import type { BinSnapshot } from './bin-rows.js';
 
 /** What a module's delete hands the bin, in its transaction, before its delete (P2-7a.1). */
