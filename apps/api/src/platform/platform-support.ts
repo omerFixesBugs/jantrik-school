@@ -172,7 +172,8 @@ export class PlatformSupportService {
       },
       module: r.module_key,
       status: r.status,
-      requestedBy: { name: r.requested_by_name, nameBn: r.requested_by_name_bn },
+      // The institute's staff profile of who asked (never the global users row).
+      requestedBy: staffName(r.requested_by_name, r.requested_by_name_bn),
       requestedAt: r.requested_at.toISOString(),
       updatedAt: r.updated_at.toISOString(),
       moduleOn: r.module_on,
@@ -186,6 +187,8 @@ export class PlatformSupportService {
       SELECT platform_close_trial_request(${id}::uuid, ${note}, ${ip})`.catch(platformDbError);
   }
 }
+
+const staffName = (name: string | null, nameBn: string | null) => ({ name, nameBn });
 
 const ipOf = (req: Request) => req.ip ?? 'unknown';
 const Id = () => Param('id', ParseUUIDPipe);
