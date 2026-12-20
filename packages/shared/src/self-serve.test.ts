@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PLATFORM_MODULES } from './platform.js';
+import { PLATFORM_MODULES, UNPRICED_MODULES } from './platform.js';
 import {
   LOCKABLE_MODULES,
   isLockableModule,
@@ -55,15 +55,27 @@ describe('the trial', () => {
 });
 
 describe('modules not in the plan', () => {
-  it('are the platform switches: every module but CORE', () => {
-    expect([...LOCKABLE_MODULES]).toEqual([...PLATFORM_MODULES]);
+  it('are the platform switches: every module but CORE, and TRANSPORT until its pages exist (P2-MK.5)', () => {
+    expect([...LOCKABLE_MODULES]).toEqual(PLATFORM_MODULES.filter((m) => m !== 'TRANSPORT'));
+    // The four keys of the owner's decision of 20 Dec 2026: switches, free until the S3 change.
+    for (const list of [PLATFORM_MODULES, UNPRICED_MODULES]) {
+      expect(list).toEqual(
+        expect.arrayContaining(['ADMISSION_CRM', 'LIBRARY', 'TRANSPORT', 'ASSETS']),
+      );
+    }
     expect(isLockableModule('HIFZ')).toBe(true);
+    for (const m of ['ADMISSION_CRM', 'LIBRARY', 'ASSETS']) expect(isLockableModule(m)).toBe(true);
+    expect(isLockableModule('TRANSPORT')).toBe(false);
     expect(isLockableModule('CORE')).toBe(false);
   });
 
   it('a trial request names one of them', () => {
     expect(moduleTrialRequestSchema.safeParse({ module: 'HIFZ' }).success).toBe(true);
+    for (const module of ['ADMISSION_CRM', 'LIBRARY', 'ASSETS']) {
+      expect(moduleTrialRequestSchema.safeParse({ module }).success).toBe(true);
+    }
     expect(moduleTrialRequestSchema.safeParse({ module: 'CORE' }).success).toBe(false);
+    // Transport's pages are not on main yet (#165): nobody asks for a module they cannot open.
     expect(moduleTrialRequestSchema.safeParse({ module: 'TRANSPORT' }).success).toBe(false);
     expect(moduleTrialRequestSchema.safeParse({}).success).toBe(false);
   });
