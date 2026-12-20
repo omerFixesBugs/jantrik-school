@@ -202,12 +202,13 @@ the books start; a day after today is 422 `FUTURE_DATE`, a day before the start 
   `balanceSheet` counts that part of the income and expense accounts as the earlier surplus. The
   answer keeps `surplusByFund`/`surplusPaisa` (their sum) and adds `financialYear`, `yearFrom`,
   `earlierSurplus…` and `yearSurplus…`. The **start month** is set in setup ("The books' dates",
-  OWNER/ADMIN): `PATCH /accounts/setup` with `financialYearStartMonth` and the settings'
-  `updatedAt` (required with the month: #175's version check, the row locked first, 409 `STALE`
-  from an older copy, only the changed fields written and audited as `accounts_settings`,
-  `updated_at` moving on with each write; 1–12, else 400). The start and the lock date are still
-  taken without `updatedAt` (checked when sent); they too are now written and audited only when
-  they change. "Liabilities, funds and surplus" equals the assets, in total and in each fund: a
+  OWNER/ADMIN): `PATCH /accounts/setup` with `financialYearStartMonth` (1–12, else 400). Every
+  settings write, the start and the lock date included, carries the settings' `updatedAt` (else
+  400; review round 2 of #170): #175's version check, the row always locked first and then read,
+  409 `STALE` from an older copy, only the changed fields written and audited as
+  `accounts_settings`, `updated_at` moving on with each write. The setup page's start month and
+  the lock date's Save and Remove send it, one settings write at a time, and say "not saved,
+  Reload" on 409 STALE. (The books' first start is `POST setup/start`, with no row to compare.) "Liabilities, funds and surplus" equals the assets, in total and in each fund: a
   column per fund (only the funds with a figure) and the total for all funds, one column for one
   fund. Odd balances stay where the kind puts them, negative and marked ("credit balance" on an
   asset such as an overdrawn bank, "debit balance" on a liability); an account with no group sits
@@ -456,8 +457,8 @@ set):
 today), `GET funds`, `GET vouchers?from&to[&type]&page&pageSize`, `GET vouchers/:id`,
 `POST vouchers`, `POST fund-transfers`, `GET reports/{ledger,day-book,trial-balance,
 income-expense,funds,balance-sheet,cash-flow}[/csv]` (the last two: phase 2 item 7c); OWNER/ADMIN: `POST setup/start`, `PATCH setup` (start date while
-nothing is live; lock date OWNER only; 7c: the financial year's start month with the settings'
-`updatedAt`, else 400, 409 `STALE` from an older copy), `POST|PATCH|DELETE chart/:id` (`PATCH` with the
+nothing is live; lock date OWNER only; 7c: the financial year's start month; every write with the
+settings' `updatedAt`, else 400, 409 `STALE` from an older copy), `POST|PATCH|DELETE chart/:id` (`PATCH` with the
 account's `updatedAt`, else 409 `STALE`; 7c: it takes `cashFlowClass`), `POST|PATCH|DELETE
 groups/:id`, `POST|PATCH funds/:id` (4c: `paysSalaries`), `PUT opening`, `POST vouchers/:id/void`. Posting (3b):
 `GET postings` (what waits, the held ones), `POST postings/sync`, `GET postings/maps`; OWNER/ADMIN
@@ -522,18 +523,22 @@ CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of
   (`financialYearOf` at 30 June and 1 July, 29 February, start months 1 and 12, the century, a bad
   month; `financialYearSplit` with the books started in an earlier year and in the middle of one;
   the label and month names in Bangla digits); `accounts-statements.test.ts` (the split on known
-  books) and the property test in `accounts.test.ts` (40 seeds, a random start month: the two
-  parts add up to the old line, each the income less expense of its own days, the sheet balanced,
+  books) and the property test in `accounts.test.ts` (40 seeds, vouchers over 500 days, every
+  start month on two days, each month's earlier part not zero on some day: the two parts add up
+  to the old line, each the income less expense of its own days, the sheet balanced,
   in total and in each fund); `packages/shared/src/csv.test.ts` (`-120.00`, `-5` written as
   numbers; `-1+1`, `-cmd`, `=1`, `+1`, `@x`, `-1e5`, `- 5` and more still escaped);
   `apps/api/test/accounts.e2e-spec.ts` → "the surplus by financial year" (the settings' month and
-  `updatedAt`, roles, bounds, 409 STALE, two at once, the audit; the sheet's two parts per fund,
+  `updatedAt`, roles, bounds, 409 STALE, two at once, the audit; "Remove the lock" waiting for
+  another session's uncommitted lock date, then 409 STALE; the sheet's two parts per fund,
   on the year's first day and the day before; the CSV's lines in bn and en), "CSV: a negative is a
   plain number" (the ledger's credit balance, a deficit in income and expense) and the balance
   sheet's and cash flow's CSV negatives; "two admins editing one account" → a rename and a cash
   flow class from the old copy (409 STALE, nothing lost); `apps/web/src/lib/accounts-chart.test.ts`
-  (the cash flow choice's body) and `accounts-settings.test.ts` (the start month's body);
-  `apps/web/e2e/accounts.spec.ts` (the 2026–27 line; January makes it the calendar year).
+  (the cash flow choice's body) and `accounts-settings.test.ts` (the start month's and the lock
+  date's bodies); `apps/web/e2e/accounts.spec.ts` (the 2026–27 line; January makes it the
+  calendar year; a lock saved and removed). A settings PATCH without `updatedAt` is 400
+  (`accounts.test.ts` schemas, "the lock date" e2e).
 - 3b: `packages/shared/src/accounts-posting.test.ts` (keys, default maps, receipt and reversed
   lines); `packages/db/test/accounts-posting-rls.test.ts` (forced RLS, grants, the status checks,
   final rows, the maps' shape and fixed fund link, a posted transfer's reversal out of a restricted
