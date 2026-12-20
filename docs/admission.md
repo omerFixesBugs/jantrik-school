@@ -90,7 +90,9 @@ createNew?}` runs in the staff member's request transaction: the application row
   meanwhile is skipped). A guardian choice or a duplicate birth registration number is recorded on that
   application (`approval_problem`) and skipped; the student limit, a full section or a deactivated
   class or section stops the run and marks the rest. A re-run picks up what is left. `GET` the same
-  path for `{running, admitted, problems}`.
+  path for `{running, admitted, problems}`: it asks the queue before it counts, so `running: false`
+  always comes with the final count (counted first, a run's last approval could commit and the run
+  end between the two reads: CI saw 27 of 28).
 
 ## Dues for a December admission (review focus 5)
 

@@ -279,6 +279,7 @@ export class AccountsService {
         isActive: a.isActive,
         allowOverdraft: a.allowOverdraft,
         used: usedIds.has(a.id),
+        updatedAt: a.updatedAt.toISOString(),
       })),
       funds,
       openingVoucherId: opening?.id ?? null,
@@ -407,10 +408,23 @@ export class AccountsService {
     return this.setup();
   }
 
+  /**
+   * An account's edit, from the copy the chart showed (its `updatedAt`; review of #170). The
+   * account is locked first, then read: two edits of it queue, and one from a copy another
+   * person changed meanwhile answers 409 STALE instead of undoing that change. FOR NO KEY UPDATE
+   * (as the write itself takes): a voucher writing into it holds it FOR SHARE until its commit,
+   * while a voucher line's foreign key check (KEY SHARE) still passes. Only the fields that differ
+   * are written and audited, and `updated_at` always moves on.
+   */
   async updateAccount(id: string, input: UpdateAccountInput): Promise<AccountsSetup> {
     const tx = this.db.tx;
-    const account = await tx.account.findUnique({ where: { id } });
-    if (!account) throw new NotFoundException('Account not found');
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id::text AS id FROM public.accounts WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
+    if (locked.length === 0) throw new NotFoundException('Account not found');
+    const account = await tx.account.findUniqueOrThrow({ where: { id } });
+    if (account.updatedAt.getTime() !== new Date(input.updatedAt).getTime()) {
+      throw apiError(409, 'STALE', 'Someone changed this account meanwhile: reload and try again');
+    }
     if (input.code !== undefined) await this.assertCodeFree(input.code, id);
     const groupId =
       input.groupId === undefined
@@ -433,10 +447,7 @@ export class AccountsService {
     ) {
       throw apiError(422, 'OVERDRAFT_BANK_ONLY', 'Only a bank account may be allowed an overdraft');
     }
-    if ((closing && balanceSheet) || overdraftOff) {
-      // Locked (a voucher writing into it holds it FOR SHARE until its commit), then its money.
-      await tx.$executeRaw`UPDATE public.accounts SET updated_at = updated_at WHERE id = ${id}::uuid`;
-    }
+    // Its money is read under the lock taken above.
     if (closing && balanceSheet) {
       // An asset, liability or equity account closes only at 0 (review round 2: a closed one's
       // vouchers are not voided, so its balance would be stranded); income and expense close.
@@ -464,7 +475,15 @@ export class AccountsService {
         });
       }
     }
-    const data = {
+    const before = {
+      code: account.code,
+      nameBn: account.nameBn,
+      nameEn: account.nameEn,
+      groupId: account.groupId,
+      isActive: account.isActive,
+      allowOverdraft: account.allowOverdraft,
+    };
+    const after: typeof before = {
       code: input.code ?? account.code,
       nameBn: input.nameBn ?? account.nameBn,
       nameEn: input.nameEn === undefined ? account.nameEn : input.nameEn,
@@ -472,19 +491,23 @@ export class AccountsService {
       isActive: input.isActive ?? account.isActive,
       allowOverdraft: input.allowOverdraft ?? account.allowOverdraft,
     };
-    await tx.account.update({ where: { id }, data });
+    const data: Partial<typeof before> = {};
+    const old: Partial<typeof before> = {};
+    for (const key of Object.keys(after) as (keyof typeof before)[]) {
+      if (after[key] === before[key]) continue;
+      Object.assign(data, { [key]: after[key] });
+      Object.assign(old, { [key]: before[key] });
+    }
+    if (Object.keys(data).length === 0) return this.setup();
+    // Always later than the copy it replaces (the version an edit compares), even if two servers'
+    // clocks differ by a moment.
+    const updatedAt = new Date(Math.max(Date.now(), account.updatedAt.getTime() + 1));
+    await tx.account.update({ where: { id }, data: { ...data, updatedAt } });
     await this.audit.record({
       entity: 'account',
       entityId: id,
       action: 'UPDATE',
-      oldValues: {
-        code: account.code,
-        nameBn: account.nameBn,
-        nameEn: account.nameEn,
-        groupId: account.groupId,
-        isActive: account.isActive,
-        allowOverdraft: account.allowOverdraft,
-      },
+      oldValues: old,
       newValues: data,
     });
     return this.setup();

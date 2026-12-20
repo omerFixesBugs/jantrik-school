@@ -44,6 +44,16 @@ equity account (cash, bank, advances, payables, …) closes only when its balanc
 `ACCOUNT_NOT_EMPTY`, with the balance; the database too); an income or expense account closes with
 its balance (AC-29).
 
+Two admins never undo each other's edit of an account (review of #170): the chart lists each
+account's `updatedAt`, and `PATCH chart/:id` sends it back with only the fields changed (a UTC
+instant, `…Z`; a missing or malformed one is a 400). The account is locked first (`FOR NO KEY
+UPDATE`, so a voucher line's foreign key check still passes), then compared: a change made
+meanwhile answers 409 `STALE`. Only the fields that differ are written and audited, and
+`updated_at` moves on with each write. The setup page sends only what changed, from the copy the
+rename form opened on; on `STALE` the form keeps what was typed and offers a reload, and a row's
+switch (close, overdraft) refreshes the chart. Groups and funds are edited as before (no version
+check yet).
+
 ## Funds
 
 Every line of every voucher names a fund. The **General fund** always exists, stays open and is
@@ -347,7 +357,8 @@ set):
 today), `GET funds`, `GET vouchers?from&to[&type]&page&pageSize`, `GET vouchers/:id`,
 `POST vouchers`, `POST fund-transfers`, `GET reports/{ledger,day-book,trial-balance,
 income-expense,funds}[/csv]`; OWNER/ADMIN: `POST setup/start`, `PATCH setup` (start date while
-nothing is live; lock date OWNER only), `POST|PATCH|DELETE chart/:id`, `POST|PATCH|DELETE
+nothing is live; lock date OWNER only), `POST|PATCH|DELETE chart/:id` (`PATCH` with the
+account's `updatedAt`, else 409 `STALE`), `POST|PATCH|DELETE
 groups/:id`, `POST|PATCH funds/:id` (4c: `paysSalaries`), `PUT opening`, `POST vouchers/:id/void`. Posting (3b):
 `GET postings` (what waits, the held ones), `POST postings/sync`, `GET postings/maps`; OWNER/ADMIN
 `PUT postings/maps` (one map: a method, a fee head, the fines or a donation fund; 4c: a payroll

@@ -52,6 +52,17 @@ const SETS: ExamRoutinePaperSet[] = [
   { paperIds: ['ban9', 'acc9'], students: 8 },
 ];
 
+/**
+ * The CPU time this test process has used so far, in ms: Node's `process.cpuUsage()` (this
+ * package has no Node types; the tests run in Node).
+ */
+const cpuMs = (): number => {
+  const { user, system } = (
+    globalThis as unknown as { process: { cpuUsage(): { user: number; system: number } } }
+  ).process.cpuUsage();
+  return (user + system) / 1000;
+};
+
 /** A fresh uuid-shaped id for the schema checks. */
 let uuids = 0;
 const randomUUID = () => `00000000-0000-4000-8000-${String(++uuids).padStart(12, '0')}`;
@@ -582,9 +593,13 @@ describe('draftExamRoutine', () => {
       papersPerDay: 3,
       gaps: papers.slice(0, 200).map((p) => ({ paperId: p.id, days: 3 })),
     });
-    const started = Date.now();
+    // The CPU time the draft costs, not the time that passed: on a busy runner the other test
+    // processes take turns on the cores, and the time that passed grows with them (CI once took
+    // 2.54 s for what a quiet run does in 0.9 s; here 2.2 s against 1.1 s of CPU with every core
+    // busy). A slower draft, or one that does far more work, still costs more CPU time.
+    const started = cpuMs();
     const draft = draftExamRoutine(big, r);
-    const took = Date.now() - started;
+    const took = cpuMs() - started;
     const reasons = new Map<string, number>();
     for (const u of draft.unplaced) reasons.set(u.reason, (reasons.get(u.reason) ?? 0) + 1);
     // The same draft as before the speed-up: how many placed, why the rest were not, and a
@@ -596,7 +611,8 @@ describe('draftExamRoutine', () => {
       reasons: Object.fromEntries(reasons),
       hash: (hash >>> 0).toString(16),
     }).toEqual({ placed: 536, reasons: { WINDOW_FULL: 35, GAP_TOO_LONG: 4 }, hash: '8c1e6247' });
-    // About 4 s before the speed-up, about 0.5 s after (a laptop); generous for a busy runner.
+    // About 4 s before the speed-up, 0.6-0.8 s of CPU after (a laptop; 1.1 s with every core
+    // busy); generous for a slower runner.
     expect(took).toBeLessThan(2500);
   }, 30_000);
 });

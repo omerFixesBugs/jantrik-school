@@ -932,20 +932,20 @@ describe('admission CRM: leads', () => {
       const bnCsv = await a.get('/admission/leads/export.csv?locale=bn').expect(200);
       expect(bnCsv.text.split('\r\n')[1]!.split(',')[6]).toBe('নতুন');
 
+      // 10 000 more in one statement the database runs itself: as 10 000 rows sent by createMany
+      // they took 5-6.6 s on a busy PC, past the 5 s a transaction may stay open.
       const phone = randomPhone();
-      await withTenant(h.prisma, t.tenantId, (tx) =>
-        tx.admissionLead.createMany({
-          data: Array.from({ length: 10_000 }, (_, i) => ({
-            tenantId: t.tenantId,
-            childName: `শিশু ${i}`,
-            nameKey: `শিশু${i}`,
-            phone,
-            classLevelId: t.class6,
-            sourceId: src[0]!.id,
-            createdById: t.userIds.admin,
-          })),
-        }),
+      const added = await withTenant(
+        h.prisma,
+        t.tenantId,
+        (tx) => tx.$executeRaw`
+          INSERT INTO admission_leads
+            (id, tenant_id, child_name, name_key, phone, class_level_id, source_id, created_by_id)
+          SELECT gen_random_uuid(), ${t.tenantId}::uuid, concat('শিশু ', i), concat('শিশু', i),
+                 ${phone}, ${t.class6}::uuid, ${src[0]!.id}::uuid, ${t.userIds.admin}::uuid
+          FROM generate_series(0, 9999) AS i`,
       );
+      expect(added).toBe(10_000);
       const cut = await a.get('/admission/leads/export.csv?locale=en').expect(200);
       expect(cut.headers['x-rows-truncated']).toBe('true');
       // The header and the 10 000 oldest rows.
