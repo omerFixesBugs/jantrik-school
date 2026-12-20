@@ -68,7 +68,8 @@
     "ACCOUNT_OVERDRAWN": "The account is at {balance} on {date}, below zero; the overdraft is turned off only once it is at zero or more on every day.",
     "OVERDRAFT_BANK_ONLY": "Only a bank account may have an overdraft; cash in hand and mobile money never go below zero.",
     "MAP_GENERAL": "A donation fund has a fund of its own in the books, never the General fund.",
-    "FUND_MIXED": "A fund in the books holds either a donation fund's money or fees, never both."
+    "FUND_MIXED": "A fund in the books holds either a donation fund's money or fees, never both.",
+    "STALE": "Someone changed this account meanwhile. The chart shows it as it is now: check it and try again."
   },
   "tabs": {
     "label": "Accounts sections",
@@ -345,7 +346,9 @@
     "paysSalaries": "pays salaries",
     "donationLinked": "a donation fund's",
     "paySalaries": "Let it pay salaries",
-    "stopSalaries": "Stop paying salaries"
+    "stopSalaries": "Stop paying salaries",
+    "staleEdit": "Someone changed this account since you opened it. What you typed is kept: reload to see the latest, then save again.",
+    "reload": "Reload"
   },
   "opening": {
     "title": "Opening balances, {date}",

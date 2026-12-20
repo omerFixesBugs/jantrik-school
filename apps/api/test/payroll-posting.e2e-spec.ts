@@ -559,9 +559,9 @@ describe('payroll posting into the books', () => {
       { componentId: component('BASIC'), amountPaisa: 700_000 },
     ]);
     // As if the chart were made before 4c: its 2002 is closed and no map points anywhere.
-    await admin
-      .patch(`/accounts/chart/${ids.acc.SALARIES_PAYABLE}`, { isActive: false })
-      .expect(200);
+    await accountsApi(h, s.tokens.admin).editAccount(ids.acc.SALARIES_PAYABLE!, {
+      isActive: false,
+    });
     let run = (
       await accountant.post('/payroll/runs', { kind: 'MONTHLY', month: s.month }).expect(201)
     ).body as PayrollRunView;
@@ -1334,9 +1334,10 @@ describe('payroll posting into the books', () => {
   it('books started before 4c: payroll’s payable made and mapped in one request; an account of that code already there is picked, or refused while closed', async () => {
     const { s, admin, accountant, ids } = await school();
     // As if the chart were made before 4c: no account 2002 (the default one renumbered, closed).
-    await admin
-      .patch(`/accounts/chart/${ids.acc.SALARIES_PAYABLE}`, { code: '2992', isActive: false })
-      .expect(200);
+    await accountsApi(h, s.tokens.admin).editAccount(ids.acc.SALARIES_PAYABLE!, {
+      code: '2992',
+      isActive: false,
+    });
     const maps = async () =>
       ((await accountant.get('/accounts/postings/maps').expect(200)).body as PostingMapsView)
         .payroll.accounts;
@@ -1367,13 +1368,13 @@ describe('payroll posting into the books', () => {
       (await accountsApi(h, s.tokens.accountant).setup()).accounts.filter((a) => a.code === '2002'),
     ).toHaveLength(1);
     // A closed 4302 is never made again or picked: reopen it (or pick another).
-    await admin
-      .patch(`/accounts/chart/${ids.acc.SALARY_DEDUCTIONS}`, { isActive: false })
-      .expect(200);
+    await accountsApi(h, s.tokens.admin).editAccount(ids.acc.SALARY_DEDUCTIONS!, {
+      isActive: false,
+    });
     expect((await make('PAYROLL_DEDUCTIONS', 409)).body.code).toBe('CODE_TAKEN');
-    await admin
-      .patch(`/accounts/chart/${ids.acc.SALARY_DEDUCTIONS}`, { isActive: true })
-      .expect(200);
+    await accountsApi(h, s.tokens.admin).editAccount(ids.acc.SALARY_DEDUCTIONS!, {
+      isActive: true,
+    });
     const picked = (await make('PAYROLL_DEDUCTIONS', 201)).body as PostingMapsView;
     expect(picked.payroll.accounts.find((a) => a.kind === 'PAYROLL_DEDUCTIONS')).toMatchObject({
       accountId: ids.acc.SALARY_DEDUCTIONS,
@@ -1383,9 +1384,10 @@ describe('payroll posting into the books', () => {
 
   it('two "create 2002" at the same moment: the one that comes second picks the account the first made, never an error (PB-84)', async () => {
     const { s, admin, owner, ids } = await school();
-    await admin
-      .patch(`/accounts/chart/${ids.acc.SALARIES_PAYABLE}`, { code: '2992', isActive: false })
-      .expect(200);
+    await accountsApi(h, s.tokens.admin).editAccount(ids.acc.SALARIES_PAYABLE!, {
+      code: '2992',
+      isActive: false,
+    });
     const key = `accounts-posting:${s.tenantId}`;
     /** How many wait for the posting lock, and how many for another transaction to end. */
     const waiting = async () => {

@@ -24,6 +24,7 @@ import {
   type AccountsSchool,
 } from './support/accounts.js';
 import { createHarness, type Harness } from './support/harness.js';
+import { ownerClient } from './support/platform.js';
 
 /**
  * The books (build program item 3a, docs/accounts.md) through the API: who may, starting the
@@ -651,7 +652,7 @@ describe('accounts', () => {
       await accountant.voucher('PAYMENT', s.today, [dr(misc.id, G, 500), cr(acc.CASH!, G, 500)]);
       const inUse = await admin.delete(`/accounts/chart/${misc.id}`).expect(409);
       expect(inUse.body.code).toBe('IN_USE');
-      await admin.patch(`/accounts/chart/${misc.id}`, { isActive: false }).expect(200);
+      await admin.editAccount(misc.id, { isActive: false });
       const inactive = await accountant.voucher(
         'PAYMENT',
         s.today,
@@ -661,9 +662,7 @@ describe('accounts', () => {
       expect(inactive.code).toBe('ACCOUNT_INACTIVE');
       const system = await admin.delete(`/accounts/chart/${acc.RENT}`).expect(422);
       expect(system.body.code).toBe('SYSTEM_ACCOUNT');
-      const opening = await admin
-        .patch(`/accounts/chart/${acc.OPENING_BALANCE}`, { isActive: false })
-        .expect(422);
+      const opening = await admin.editAccount(acc.OPENING_BALANCE!, { isActive: false }, 422);
       expect(opening.body.code).toBe('SYSTEM_ACCOUNT');
       const unused = (
         await admin
@@ -827,20 +826,14 @@ describe('accounts', () => {
       );
       expect(mobile).toMatchObject({ code: 'BOOK_BELOW_ZERO', balancePaisa: 0 });
       // An accountant may not allow it; a cash account never has one.
-      await accountsApi(h, t.tokens.accountant)
-        .patch(`/accounts/chart/${a.BANK}`, { allowOverdraft: true })
-        .expect(403);
+      await accountsApi(h, t.tokens.accountant).editAccount(a.BANK!, { allowOverdraft: true }, 403);
       // Nor mobile money (a bKash number at 0 cannot pay), nor an account with no book.
       for (const account of [a.CASH!, a.MOBILE!, a.FEE_INCOME!, a.PAYABLES!]) {
-        const refusedFlag = await o
-          .patch(`/accounts/chart/${account}`, { allowOverdraft: true })
-          .expect(422);
+        const refusedFlag = await o.editAccount(account, { allowOverdraft: true }, 422);
         expect(refusedFlag.body.code).toBe('OVERDRAFT_BANK_ONLY');
       }
       // The owner allows the bank one: the payment goes through, the bank at −2 000.
-      const setup = (
-        await o.patch(`/accounts/chart/${a.BANK}`, { allowOverdraft: true }).expect(200)
-      ).body as AccountsSetup;
+      const setup = (await o.editAccount(a.BANK!, { allowOverdraft: true })).body as AccountsSetup;
       expect(setup.accounts.find((x) => x.id === a.BANK)).toMatchObject({ allowOverdraft: true });
       expect(setup.accounts.find((x) => x.id === a.CASH)).toMatchObject({ allowOverdraft: false });
       await o.voucher('PAYMENT', d(10), big);
@@ -855,7 +848,7 @@ describe('accounts', () => {
         }),
       );
       // Not taken back while the bank is below zero.
-      const off = await o.patch(`/accounts/chart/${a.BANK}`, { allowOverdraft: false }).expect(409);
+      const off = await o.editAccount(a.BANK!, { allowOverdraft: false }, 409);
       expect(off.body).toMatchObject({
         code: 'ACCOUNT_OVERDRAWN',
         balancePaisa: -2_000,
@@ -903,18 +896,167 @@ describe('accounts', () => {
       expect(voided.body.code).toBe('VOID_CLOSED');
       // A cash or bank account closes only at a balance of 0.
       await o.voucher('RECEIPT', d(9), [dr(a.MOBILE!, g, 700), cr(a.FEE_INCOME!, g, 700)]);
-      const closing = await o.patch(`/accounts/chart/${a.MOBILE}`, { isActive: false }).expect(422);
+      const closing = await o.editAccount(a.MOBILE!, { isActive: false }, 422);
       expect(closing.body).toMatchObject({ code: 'ACCOUNT_NOT_EMPTY', balancePaisa: 700 });
       // Review round 2 of #78: any balance-sheet account (a payable holding 5 000); an income
       // account closes with a balance.
       await o.voucher('RECEIPT', d(12), [dr(a.CASH!, g, 5_000), cr(a.PAYABLES!, g, 5_000)]);
-      const payable = await o
-        .patch(`/accounts/chart/${a.PAYABLES}`, { isActive: false })
-        .expect(422);
+      const payable = await o.editAccount(a.PAYABLES!, { isActive: false }, 422);
       expect(payable.body).toMatchObject({ code: 'ACCOUNT_NOT_EMPTY', balancePaisa: 5_000 });
       await o.voucher('RECEIPT', d(12), [dr(a.CASH!, g, 800), cr(a.EVENT_INCOME!, g, 800)]);
-      await o.patch(`/accounts/chart/${a.EVENT_INCOME}`, { isActive: false }).expect(200);
-      await o.patch(`/accounts/chart/${a.EVENT_INCOME}`, { isActive: true }).expect(200);
+      await o.editAccount(a.EVENT_INCOME!, { isActive: false });
+      await o.editAccount(a.EVENT_INCOME!, { isActive: true });
+    });
+  });
+
+  /**
+   * Review of #170: two admins editing one account never undo each other's change. An edit
+   * carries the `updatedAt` its form showed; the account is locked first, and a change made
+   * meanwhile answers 409 STALE (its own institute; the books need not be started).
+   */
+  describe('two admins editing one account (the version check)', () => {
+    let t: AccountsSchool;
+    let o: ReturnType<typeof accountsApi>;
+    let ad: ReturnType<typeof accountsApi>;
+    let a: Record<string, string>;
+    const account = async (id: string) => (await o.setup()).accounts.find((x) => x.id === id)!;
+
+    beforeAll(async () => {
+      t = await accountsSchool(h);
+      o = accountsApi(h, t.tokens.owner);
+      ad = accountsApi(h, t.tokens.admin);
+      a = chartIds(await o.setup()).acc;
+    });
+
+    it('the second edit from the same copy is 409 STALE: the first one’s change stays; only what changed is written and audited', async () => {
+      const id = a.FOOD!;
+      const seen = await account(id);
+      expect(seen.updatedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+      const first = (
+        await o
+          .patch(`/accounts/chart/${id}`, { nameBn: 'খাবার খরচ', updatedAt: seen.updatedAt })
+          .expect(200)
+      ).body as AccountsSetup;
+      const after = first.accounts.find((x) => x.id === id)!;
+      expect(after).toMatchObject({ nameBn: 'খাবার খরচ', nameEn: 'Food and bazar' });
+      expect(after.updatedAt > seen.updatedAt).toBe(true);
+      // The other admin's form showed the old copy (and sends both names, as the form did).
+      const second = await ad
+        .patch(`/accounts/chart/${id}`, {
+          nameBn: seen.nameBn,
+          nameEn: 'Food',
+          updatedAt: seen.updatedAt,
+        })
+        .expect(409);
+      expect(second.body.code).toBe('STALE');
+      expect(await account(id)).toEqual(after);
+      // From the copy as it is now it goes through.
+      await ad
+        .patch(`/accounts/chart/${id}`, { nameEn: 'Food', updatedAt: after.updatedAt })
+        .expect(200);
+      expect(await account(id)).toMatchObject({ nameBn: 'খাবার খরচ', nameEn: 'Food' });
+      const audits = await withTenant(h.prisma, t.tenantId, (tx) =>
+        tx.auditLog.findMany({
+          where: { entity: 'account', entityId: id },
+          orderBy: { createdAt: 'asc' },
+        }),
+      );
+      expect(audits.map((x) => [x.action, x.oldValues, x.newValues])).toEqual([
+        ['UPDATE', { nameBn: 'খাবার ও বাজার' }, { nameBn: 'খাবার খরচ' }],
+        ['UPDATE', { nameEn: 'Food and bazar' }, { nameEn: 'Food' }],
+      ]);
+    });
+
+    it('a stale edit after another field changed is refused too, never undoing it; an edit that changes nothing writes nothing', async () => {
+      const id = a.STATIONERY!;
+      const seen = await account(id);
+      await o
+        .patch(`/accounts/chart/${id}`, { isActive: false, updatedAt: seen.updatedAt })
+        .expect(200);
+      const rename = await ad
+        .patch(`/accounts/chart/${id}`, { nameBn: 'কাগজ-কলম', updatedAt: seen.updatedAt })
+        .expect(409);
+      expect(rename.body.code).toBe('STALE');
+      const now = await account(id);
+      expect(now).toMatchObject({ isActive: false, nameBn: seen.nameBn });
+      await ad
+        .patch(`/accounts/chart/${id}`, { isActive: false, updatedAt: now.updatedAt })
+        .expect(200);
+      expect(await account(id)).toEqual(now);
+    });
+
+    it('two edits at once from one copy: exactly one goes through, the other is 409 STALE (the account is locked first)', async () => {
+      const id = a.RENT!;
+      const seen = await account(id);
+      // Both wait at the account's lock (held here a moment), then run one after the other.
+      const holder = withTenant(h.prisma, t.tenantId, async (tx) => {
+        await tx.$queryRaw`SELECT 1 AS one FROM public.accounts WHERE id = ${id}::uuid FOR UPDATE`;
+        await tx.$queryRaw`SELECT 1 AS one FROM pg_sleep(0.6)`;
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const [close, rename] = await Promise.all([
+        o.patch(`/accounts/chart/${id}`, { isActive: false, updatedAt: seen.updatedAt }),
+        ad.patch(`/accounts/chart/${id}`, { nameBn: 'ঘর ভাড়া', updatedAt: seen.updatedAt }),
+        holder,
+      ]);
+      expect([close.status, rename.status].sort()).toEqual([200, 409]);
+      expect([close, rename].find((r) => r.status === 409)!.body.code).toBe('STALE');
+      // Exactly the winner's change: the other one's is not written, and the winner's not undone.
+      expect(await account(id)).toMatchObject(
+        close.status === 200
+          ? { isActive: false, nameBn: seen.nameBn }
+          : { isActive: true, nameBn: 'ঘর ভাড়া' },
+      );
+    });
+
+    it('a missing, malformed or non-UTC updatedAt is 400, never a 500', async () => {
+      const id = a.UTILITIES!;
+      for (const updatedAt of [
+        undefined,
+        'yesterday',
+        '2026-02-30T00:00:00.000Z',
+        '2026-12-20T10:00:00.000+06:00',
+        '0001-01-01T00:00:00.000Z',
+        12_345,
+      ]) {
+        const res = await o.patch(`/accounts/chart/${id}`, {
+          nameEn: 'Power',
+          ...(updatedAt === undefined ? {} : { updatedAt }),
+        });
+        expect(res.status, String(updatedAt)).toBe(400);
+      }
+      expect((await account(id)).nameEn).toBe('Utilities');
+    });
+
+    it('who may, as before: an accountant or a teacher never, even from the copy as it is now', async () => {
+      const id = a.REPAIRS!;
+      const seen = await account(id);
+      for (const token of [t.tokens.accountant, t.tokens.teacher, t.tokens.guardian]) {
+        await accountsApi(h, token)
+          .patch(`/accounts/chart/${id}`, { nameEn: 'Fixes', updatedAt: seen.updatedAt })
+          .expect(403);
+      }
+      expect(await account(id)).toEqual(seen);
+    });
+
+    it('a read-only institute (ARCHIVED) refuses the edit as before (403 INSTITUTE_READ_ONLY)', async () => {
+      const gone = await accountsSchool(h);
+      const api = accountsApi(h, gone.tokens.owner);
+      const id = chartIds(await api.setup()).acc.RENT!;
+      const seen = (await api.setup()).accounts.find((x) => x.id === id)!;
+      const db = ownerClient();
+      try {
+        await withTenant(db, gone.tenantId, (tx) =>
+          tx.tenant.update({ where: { id: gone.tenantId }, data: { status: 'ARCHIVED' } }),
+        );
+      } finally {
+        await db.$disconnect();
+      }
+      const res = await api
+        .patch(`/accounts/chart/${id}`, { nameEn: 'Rent paid', updatedAt: seen.updatedAt })
+        .expect(403);
+      expect(res.body.code).toBe('INSTITUTE_READ_ONLY');
+      expect((await api.setup()).accounts.find((x) => x.id === id)).toEqual(seen);
     });
   });
 });
