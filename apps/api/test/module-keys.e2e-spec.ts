@@ -174,7 +174,9 @@ describe('module keys: ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS', () => {
   it('LIBRARY: off refuses every route, the scan desk’s lookup and return included; on, the catalogue is back', async () => {
     const owner = s.tokens.owner;
     const title = (
-      await call(owner, 'post', '/library/titles', { title: 'চাঁদের পাহাড়', copies: 1 }).expect(201)
+      await call(owner, 'post', '/library/titles', { title: 'চাঁদের পাহাড়', copies: 1 }).expect(
+        201,
+      )
     ).body as LibraryTitleDetail;
     const accessionNo = title.copyList[0]!.accessionNo;
 
@@ -260,8 +262,9 @@ describe('module keys: ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS', () => {
 
     await switchModule('ASSETS', true);
     expect(await modulesOf(admin)).toContain('ASSETS');
-    const scanned = (await call(s.tokens.teacher, 'get', `/assets/tag/${asset.tagCode}`).expect(200))
-      .body as AssetTagLookup;
+    const scanned = (
+      await call(s.tokens.teacher, 'get', `/assets/tag/${asset.tagCode}`).expect(200)
+    ).body as AssetTagLookup;
     expect(scanned.id).toBe(asset.id);
   });
 
