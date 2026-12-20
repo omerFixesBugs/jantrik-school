@@ -1484,7 +1484,11 @@
       "LESSON_EVAL": "Lesson evaluation",
       "ACCOUNTS": "Accounts",
       "PAYROLL": "Payroll",
-      "DIARY": "Diary"
+      "DIARY": "Diary",
+      "ADMISSION_CRM": "Admission enquiries (CRM)",
+      "LIBRARY": "Library",
+      "TRANSPORT": "Transport",
+      "ASSETS": "Assets"
     },
     "alwaysOn": "Always on",
     "ownerTitle": "Owner",

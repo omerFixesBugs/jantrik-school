@@ -1484,7 +1484,11 @@
       "LESSON_EVAL": "পাঠ মূল্যায়ন",
       "ACCOUNTS": "হিসাব (অ্যাকাউন্টস)",
       "PAYROLL": "বেতন",
-      "DIARY": "ডায়েরি"
+      "DIARY": "ডায়েরি",
+      "ADMISSION_CRM": "ভর্তি জিজ্ঞাসা (CRM)",
+      "LIBRARY": "লাইব্রেরি",
+      "TRANSPORT": "পরিবহন",
+      "ASSETS": "সম্পদ"
     },
     "alwaysOn": "সবসময় চালু",
     "ownerTitle": "প্রতিষ্ঠান প্রধান",
