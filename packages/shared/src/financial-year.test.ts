@@ -4,7 +4,7 @@ import {
   financialYearOf,
   financialYearSplit,
 } from './financial-year.js';
-import { formatFinancialYear } from './format.js';
+import { formatFinancialYear, formatMonthName } from './format.js';
 
 describe('financialYearOf (the owner, 20 Dec 2026: July–June by default)', () => {
   it('July by default: 30 June closes a year, 1 July opens the next', () => {
@@ -122,5 +122,14 @@ describe('formatFinancialYear: the label through the shared formatters', () => {
     expect(formatFinancialYear('2026–27', 'en')).toBe('2026–27');
     expect(formatFinancialYear('2026', 'bn')).toBe('২০২৬');
     expect(formatFinancialYear(financialYearOf('2100-03-01', 7).label, 'bn')).toBe('২০৯৯–০০');
+  });
+});
+
+describe('formatMonthName: the start month in the settings', () => {
+  it('a month’s name alone, in the UI language', () => {
+    expect(formatMonthName(7, 'en')).toBe('July');
+    expect(formatMonthName(12, 'en')).toBe('December');
+    expect(formatMonthName(7, 'bn')).toBe('জুলাই');
+    expect(formatMonthName(12, 'bn')).toBe('ডিসেম্বর');
   });
 });
