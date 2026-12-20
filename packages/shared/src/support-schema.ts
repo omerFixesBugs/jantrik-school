@@ -47,10 +47,20 @@ export const supportReplySchema = z.strictObject({ body });
 export type SupportReplyInput = z.infer<typeof supportReplySchema>;
 
 /**
- * The ticket's `updatedAt` as the page showed it: a close or a status change on a ticket changed
- * since (a reply meanwhile) is refused with 409 STALE, never made unseen.
+ * An instant as the API gives it: UTC (`Z`, no offset), between 2000 and 2100. Anything else is a
+ * 400 here; the database would refuse a year 0000 or a +23:59 offset with a 500.
  */
-const seenUpdatedAt = z.iso.datetime({ offset: true });
+const instant = z.iso
+  .datetime()
+  .refine((v) => Date.parse(v) >= Date.UTC(2000, 0, 1) && Date.parse(v) < Date.UTC(2100, 0, 1), {
+    message: 'Out of range',
+  });
+
+/**
+ * The ticket's `updatedAt` as the page showed it: a close, a status change or a platform reply on
+ * a ticket changed since (a message meanwhile) is refused with 409 STALE, never made unseen.
+ */
+const seenUpdatedAt = instant;
 
 /** POST /support/tickets/:id/close (OWNER/ADMIN). */
 export const supportCloseSchema = z.strictObject({ updatedAt: seenUpdatedAt });
@@ -58,7 +68,7 @@ export type SupportCloseInput = z.infer<typeof supportCloseSchema>;
 
 /** Keyset paging of the platform's lists: the last row's time and id. */
 const keyset = {
-  after: z.iso.datetime({ offset: true }).optional(),
+  after: instant.optional(),
   afterId: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 };
@@ -73,20 +83,15 @@ export const platformSupportListQuerySchema = z.object({
 export type PlatformSupportListQuery = z.infer<typeof platformSupportListQuerySchema>;
 
 /**
- * POST /platform/support/tickets/:id/messages: Jantrik's reply, WAITING unless RESOLVED. RESOLVED
- * takes the page's `updatedAt` (409 STALE when the institute wrote since); a WAITING reply does
- * not need it.
+ * POST /platform/support/tickets/:id/messages: Jantrik's reply, WAITING unless RESOLVED, with the
+ * page's `updatedAt` (409 STALE when the institute wrote since: a WAITING reply written before
+ * the institute's new message would take it off Jantrik's queue unseen).
  */
-export const platformSupportReplySchema = z
-  .strictObject({
-    body,
-    status: z.enum(SUPPORT_REPLY_STATUSES).default('WAITING'),
-    updatedAt: seenUpdatedAt.optional(),
-  })
-  .refine((v) => v.status !== 'RESOLVED' || v.updatedAt !== undefined, {
-    message: 'Required to resolve',
-    path: ['updatedAt'],
-  });
+export const platformSupportReplySchema = z.strictObject({
+  body,
+  status: z.enum(SUPPORT_REPLY_STATUSES).default('WAITING'),
+  updatedAt: seenUpdatedAt,
+});
 export type PlatformSupportReplyInput = z.infer<typeof platformSupportReplySchema>;
 
 /** POST /platform/support/tickets/:id/status, with the page's `updatedAt` (409 STALE). */

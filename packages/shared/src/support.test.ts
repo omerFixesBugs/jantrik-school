@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   createSupportTicketSchema,
   platformCloseTrialRequestSchema,
+  platformSupportListQuerySchema,
   platformSupportReplySchema,
+  platformSupportStatusSchema,
+  supportCloseSchema,
   supportReplySchema,
 } from './support-schema.js';
 import { SUPPORT_LIMITS, hasNewReply, statusAfterInstituteReply } from './support.js';
@@ -51,11 +54,34 @@ describe('support tickets', () => {
     expect(supportReplySchema.safeParse({ body: 'x', extra: 1 }).success).toBe(false);
   });
 
-  it('Jantrik replies WAITING unless RESOLVED; a note closes a trial request', () => {
-    expect(platformSupportReplySchema.parse({ body: 'Done' }).status).toBe('WAITING');
-    expect(platformSupportReplySchema.safeParse({ body: 'x', status: 'CLOSED' }).success).toBe(
-      false,
-    );
+  it('Jantrik replies WAITING unless RESOLVED, from the page it read; a note closes a trial request', () => {
+    const updatedAt = '2026-12-20T10:00:00.123Z';
+    expect(platformSupportReplySchema.parse({ body: 'Done', updatedAt }).status).toBe('WAITING');
+    expect(platformSupportReplySchema.safeParse({ body: 'Done' }).success).toBe(false);
+    expect(
+      platformSupportReplySchema.safeParse({ body: 'x', status: 'CLOSED', updatedAt }).success,
+    ).toBe(false);
+    // A time as the API gives it: UTC, between 2000 and 2100 (the database refuses a year 0000
+    // or a +23:59 offset outright).
+    for (const bad of [
+      '0000-01-01T00:00:00Z',
+      '1800-01-01T00:00:00Z',
+      '2100-01-01T00:00:00Z',
+      '2026-12-20T10:00:00+23:59',
+      '2026-12-20T10:00:00+06:00',
+      'yesterday',
+    ]) {
+      expect([
+        bad,
+        platformSupportStatusSchema.safeParse({ status: 'OPEN', updatedAt: bad }).success,
+      ]).toEqual([bad, false]);
+      expect([bad, supportCloseSchema.safeParse({ updatedAt: bad }).success]).toEqual([bad, false]);
+      expect([bad, platformSupportListQuerySchema.safeParse({ after: bad }).success]).toEqual([
+        bad,
+        false,
+      ]);
+    }
+    expect(platformSupportStatusSchema.safeParse({ status: 'OPEN', updatedAt }).success).toBe(true);
     expect(platformCloseTrialRequestSchema.safeParse({ note: 'no' }).success).toBe(false);
     expect(platformCloseTrialRequestSchema.safeParse({ note: 'Called them' }).success).toBe(true);
   });

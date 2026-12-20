@@ -32,7 +32,7 @@ import type { Request } from 'express';
 import type { z } from 'zod';
 import { PlatformRoute } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
-import { PlatformDb, platformDbError } from './platform-db.js';
+import { PlatformDb, supportDbError } from './platform-db.js';
 
 class ListQueryDto extends zodDto(platformSupportListQuerySchema) {}
 class ReplyDto extends zodDto(platformSupportReplySchema) {}
@@ -101,7 +101,7 @@ export class PlatformSupportService {
     const rows = await this.db.tx.$queryRaw<TicketRow[]>`
       SELECT * FROM platform_list_support_tickets(${q.status ?? null}, ${q.category ?? null},
         ${q.institute ?? null}::uuid, ${q.after ?? null}::timestamptz, ${q.afterId ?? null}::uuid,
-        ${q.limit}::int)`;
+        ${q.limit}::int)`.catch(supportDbError);
     return rows.map((r) => ({
       id: r.id,
       number: r.number,
@@ -118,13 +118,13 @@ export class PlatformSupportService {
 
   async count(): Promise<PlatformSupportCount> {
     const [row] = await this.db.tx.$queryRaw<{ n: number }[]>`
-      SELECT platform_support_open_count() AS n`;
+      SELECT platform_support_open_count() AS n`.catch(supportDbError);
     return { open: row?.n ?? 0 };
   }
 
   async detail(id: string): Promise<PlatformSupportTicketDetail> {
     const [row] = await this.db.tx.$queryRaw<{ v: RawTicket }[]>`
-      SELECT platform_get_support_ticket(${id}::uuid) AS v`.catch(platformDbError);
+      SELECT platform_get_support_ticket(${id}::uuid) AS v`.catch(supportDbError);
     const v = row!.v;
     return {
       ...v,
@@ -138,8 +138,9 @@ export class PlatformSupportService {
   }
 
   /**
-   * Jantrik's reply: WAITING (the institute's turn) unless the admin chooses RESOLVED, which only
-   * the ticket as the page showed it takes (`updatedAt`, 409 STALE).
+   * Jantrik's reply: WAITING (the institute's turn) unless the admin chooses RESOLVED; only on the
+   * ticket as the page showed it (`updatedAt`, 409 STALE), so a message the institute wrote since
+   * is never resolved unseen or taken off Jantrik's queue.
    */
   async reply(
     id: string,
@@ -148,7 +149,7 @@ export class PlatformSupportService {
   ): Promise<PlatformSupportTicketDetail> {
     await this.db.tx.$queryRaw`
       SELECT platform_reply_support_ticket(${id}::uuid, ${input.body}, ${input.status},
-        ${input.updatedAt ?? null}::timestamptz, ${ip})::text AS id`.catch(platformDbError);
+        ${input.updatedAt}::timestamptz, ${ip})::text AS id`.catch(supportDbError);
     return this.detail(id);
   }
 
@@ -156,7 +157,7 @@ export class PlatformSupportService {
   async setStatus(id: string, input: PlatformSupportStatusInput, ip: string) {
     await this.db.tx.$queryRaw`
       SELECT platform_set_support_ticket_status(${id}::uuid, ${input.status},
-        ${input.updatedAt}::timestamptz, ${ip}) AS changed`.catch(platformDbError);
+        ${input.updatedAt}::timestamptz, ${ip}) AS changed`.catch(supportDbError);
     return this.detail(id);
   }
 
@@ -165,7 +166,7 @@ export class PlatformSupportService {
   ): Promise<PlatformTrialRequest[]> {
     const rows = await this.db.tx.$queryRaw<TrialRow[]>`
       SELECT * FROM platform_list_trial_requests(${q.status}, ${q.after ?? null}::timestamptz,
-        ${q.afterId ?? null}::uuid, ${q.limit}::int)`;
+        ${q.afterId ?? null}::uuid, ${q.limit}::int)`.catch(supportDbError);
     return rows.map((r) => ({
       id: r.id,
       institute: {
@@ -188,7 +189,7 @@ export class PlatformSupportService {
   /** Closes a request with a note; it never switches the module (P2-7b.8). */
   async closeTrialRequest(id: string, note: string, ip: string): Promise<void> {
     await this.db.tx.$executeRaw`
-      SELECT platform_close_trial_request(${id}::uuid, ${note}, ${ip})`.catch(platformDbError);
+      SELECT platform_close_trial_request(${id}::uuid, ${note}, ${ip})`.catch(supportDbError);
   }
 }
 
