@@ -55,8 +55,9 @@ export default function NewApplicationPage() {
 }
 
 /**
- * `?lead=` must be an id, checked before anything is asked: otherwise "not found", no call. Converting
- * an enquiry is the admission CRM's (module ADMISSION_CRM): while it is off, the locked-module page.
+ * `?lead=` must be an id, checked before anything is asked: otherwise "not found", no call.
+ * Converting an enquiry is the admission CRM's (module ADMISSION_CRM): while it is off, the
+ * locked-module page.
  */
 function NewApplicationFrom() {
   const raw = useSearchParams().get('lead');
