@@ -383,7 +383,9 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
   `lib/navigation.ts`) gates an OWNER/ADMIN page under an item more roles open (the admission
   CRM's new, report and sources pages, and `?lead=` on the walk-in form): the item's module and a
   manager; a manager without the module gets the locked-module page. The sidebar lists no locked
-  module; one "Plan and modules" entry does.
+  module; one "Plan and modules" entry does. This page and `/plan` name a module as its sidebar
+  item does, except the CRM: its item is the follow-ups, so they use the platform's name for the
+  module, "Admission enquiries (CRM)" (`OWN_NAME` and `modules.name.*` in `lib/plan.ts`).
 - **`/plan`** ("Plan and modules", OWNER and ADMIN, CORE): the trial, every module (on, or not in
   the plan with the request button), and the owner's "Show on the dashboard" switch for the
   checklist.
