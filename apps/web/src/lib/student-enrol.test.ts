@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { yearToEnrol } from './student-enrol';
+import { ApiError } from '@/lib/api/errors';
+import { alreadyEnrolled, enrolProblems, yearToEnrol } from './student-enrol';
 
 const current = { id: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', name: '2027' };
 const enrolment = (year: { id: string; name: string }, isCurrent: boolean) => ({
@@ -41,5 +42,27 @@ describe('the year a student is added to from the profile', () => {
     expect(
       yearToEnrol({ status: 'ACTIVE', deletedAt: null, enrolments: [lastYear] }, null),
     ).toBeNull();
+  });
+});
+
+// Re-review of round 3: the "Add to <year>" form said nothing when sent without a class, and a 409
+// ALREADY_ENROLLED (field academicYearId, which has no input) read "fix the fields marked in red".
+describe('the "Add to <year>" form', () => {
+  it('needs a class before it is sent', () => {
+    expect(enrolProblems({ classLevelId: '' })).toEqual({ classLevelId: 'required' });
+    expect(enrolProblems({ classLevelId: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5d' })).toEqual({});
+  });
+
+  it('tells "already in that year" apart from form problems', () => {
+    const body = { code: 'ALREADY_ENROLLED', field: 'academicYearId' };
+    expect(alreadyEnrolled(new ApiError(409, 'ALREADY_ENROLLED', 'Already', undefined, body))).toBe(
+      true,
+    );
+    expect(alreadyEnrolled(new ApiError(409, 'ROLL_TAKEN', 'Taken', undefined, {}))).toBe(false);
+    expect(alreadyEnrolled(new ApiError(422, 'ALREADY_ENROLLED', 'Other', undefined, {}))).toBe(
+      false,
+    );
+    expect(alreadyEnrolled(new Error('Network error'))).toBe(false);
+    expect(alreadyEnrolled(null)).toBe(false);
   });
 });
