@@ -431,7 +431,8 @@
       "FINANCING": "Financing"
     },
     "staleEdit": "Someone changed this account since you opened it. What you typed is kept: reload to see the latest, then save again.",
-    "reload": "Reload"
+    "reload": "Reload",
+    "staleCashFlow": "Someone changed this account meanwhile, so your cash flow choice was not saved. Reload to see the latest, then choose again."
   },
   "opening": {
     "title": "Opening balances, {date}",

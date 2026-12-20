@@ -34,6 +34,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import {
   accountEdit,
+  cashFlowChoice,
   closedRename,
   renameReducer,
   type AccountEditForm,
@@ -461,6 +462,16 @@ function Chart({ setup }: { setup: AccountsSetup }) {
   // of #175).
   const pending = useRef(new Set<string>());
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  // Rows whose "Cash flow" choice was 409 STALE (phase 2 item 7c): the message and Reload stay
+  // until Reload or a choice that goes through, so a refused choice is never silent.
+  const [cashFlowStale, setCashFlowStale] = useState<ReadonlySet<string>>(() => new Set());
+  const markCashFlowStale = (id: string, stale: boolean) =>
+    setCashFlowStale((was) => {
+      const next = new Set(was);
+      if (stale) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const [code, setCode] = useState('');
   const [nameBn, setNameBn] = useState('');
   const [nameEn, setNameEn] = useState('');
@@ -627,19 +638,42 @@ function Chart({ setup }: { setup: AccountsSetup }) {
           className="max-w-xs"
           value={a.cashFlowClass ?? ''}
           disabled={busy.has(a.id)}
+          // Only the class, with the row's updatedAt (#175's version check): 409 STALE says so here.
           onChange={(v) =>
-            void rowWrite(a.id, () =>
-              write(`/accounts/chart/${a.id}`, 'PATCH', {
-                cashFlowClass: v || null,
-                updatedAt: a.updatedAt,
-              }),
-            )
+            void rowWrite(a.id, async () => {
+              const saved = await edit(a, { cashFlowClass: cashFlowChoice(v) }, () =>
+                markCashFlowStale(a.id, true),
+              );
+              if (saved) markCashFlowStale(a.id, false);
+              return saved;
+            })
           }
           placeholder={t('cashFlowDefault', {
             name: t(`cashFlowClass.${defaultClassOf(a)}`),
           })}
           options={CASH_FLOW_CLASSES.map((c) => ({ value: c, label: t(`cashFlowClass.${c}`) }))}
         />
+      )}
+      {cashFlowStale.has(a.id) && (
+        <Alert data-testid={`account-${a.id}-cash-flow-stale`} className="my-1 max-w-xl">
+          <AlertDescription className="text-foreground">{t('staleCashFlow')}</AlertDescription>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-1 w-fit"
+            disabled={busy.has(a.id)}
+            onClick={() =>
+              void rowWrite(a.id, async () => {
+                await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+                markCashFlowStale(a.id, false);
+                return true;
+              })
+            }
+          >
+            {t('reload')}
+          </Button>
+        </Alert>
       )}
       {rename.form?.base.id === a.id && renameEditor(rename.form)}
     </li>
