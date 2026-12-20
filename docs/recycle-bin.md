@@ -90,7 +90,12 @@ restore questions and papers (`RECYCLE_BIN_TEACHER_KINDS`); an item of another k
 rule for them is checked again by the adapter: a question's subject they still teach in an active
 section of the current year, a paper's in a section of its exam's year (403 `NOT_ASSIGNED`, as for
 making one; `exams/question-bank/question-teachers.ts`, `exams/question-papers/paper-teachers.ts`,
-shared with the services). OWNER/ADMIN see and restore everyone's.
+shared with the services), for the preview too (review round 2 of #168): a teacher taken off the
+subject neither restores nor reads their own deleted question or paper of it. A teacher never
+learns of another person's item through their own: a paper's question in someone else's item is
+counted (`inBinNotYours` in the preview and in the 409), never named or linked, and "an owner or
+admin must restore it first"; their own items are named with their ids, as for an admin
+(`RecycleBinService.liveItems` takes the caller). OWNER/ADMIN see and restore everyone's.
 
 ## Restore (P2-7a.3)
 
@@ -105,7 +110,14 @@ work belongs to, then every row comes back under its own id with every column as
 `updated_at`, in one `INSERT … SELECT FROM jsonb_populate_recordset`, after the table's columns and
 types are compared with the snapshot's. Audited: the item's `recycle_bin_item` UPDATE (`restored:
 true`) and the entity's own CREATE with `restoredFrom` (a question's: its text's length, never its
-text). The answer is the item with `rollsLeftOut` (`RecycleBinRestored`; empty but for a student).
+text). The answer is the item with `rollsLeftOut` and `notEnrolledIn` (`RecycleBinRestored`; empty
+and null but for a student).
+
+**"Within 30 days" binds owners and admins too** (a change made with the owner's decision of 20 Dec
+2026; before it an OWNER/ADMIN could restore an item until the nightly purge took it). So an item
+whose last day passed while the purge was late or failing, or while the institute was read-only
+(the purge skips it then, and a restore is 403), can no longer be restored once the institute is
+back; it waits for the next night's purge. The screen shows no Restore button after the last day.
 
 **A student** comes back under the student's row lock only if still as the deactivation left them
 (INACTIVE with its `deleted_at`), else 409 `STUDENT_CHANGED` (nothing else can change a deactivated
@@ -119,21 +131,29 @@ could be given to someone else, and the student is not kept out for it (a 409 wo
 way back). A roll taken by a write committing at that moment is 409 `RESTORE_TAKEN` (`taken:
 'roll'`) with nothing changed; a retry leaves it out. Audited as the student's UPDATE
 (`oldValues` INACTIVE and `deletedAt`, `newValues` the status, `softDeleted: false`, the rolls back
-and left out, `restoredFrom`). Fees: nothing changes; an ACTIVE student is billed as any other, as
-after a return.
+and left out, `notEnrolledIn`, `restoredFrom`). Fees: nothing changes; an ACTIVE student is billed
+as any other, as after a return. The restore makes no enrolment and marks no attendance: the days
+while deactivated stay unmarked in the registers. **A student deactivated before a new year began**
+(review round 2 of #168): the promotion's apply skipped them (`SKIPPED_DEACTIVATED`), so they come
+back with no enrolment in the current year, which puts them in no register, device roster or due
+list of it (the dues need an enrolment), and their released roll goes back on the year it was
+taken from (now last year's). The preview and the answer name that year (`notEnrolledIn`, when they
+come back ACTIVE without a class in it), and the profile's "Add to <year>" (`POST
+/students/:id/enrolments`, OWNER/ADMIN, the admission's checks) puts them in a class, section and
+roll of it; from then on they are in the registers and dues again.
 
 Refused with nothing changed (409, each with what the screen needs to say it):
 
-| Code                     | When                                                                                                                                                                                                                                                                                                                    |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALREADY_RESTORED`       | the item was restored                                                                                                                                                                                                                                                                                                   |
-| `RESTORE_TAKEN`          | its id is used again (`taken: 'id'`), or another routine version of its year starts that day (`taken: 'validFrom'`); any unique key hit                                                                                                                                                                                 |
-| `RESTORE_PARENT_GONE`    | `parent`: `subject`, `chapter` (with its name), `picture`, `examSubject`, `part` (a part the paper covers), `question` (with `missing` and `inBin`: those in the bin, "restore them first"), `academicYear`, `shift`, `section`, `subject`, `room` (with `missing`); `null` from a foreign key the adapter did not name |
-| `RESTORE_TOO_LATE`       | its last day is over (`lastDay`, any kind); a routine version whose start day has come (it would rewrite days past), by the institute's today (`validFrom`)                                                                                                                                                             |
-| `STUDENT_CHANGED`        | a student no longer as the deactivation left them                                                                                                                                                                                                                                                                       |
-| `OUTSIDE_YEAR`           | a routine version whose start day is no longer in its academic year (the year's dates edited since; the create's rule), with `validFrom`, `startDate`, `endDate`                                                                                                                                                        |
-| `RESTORE_SCHEMA_CHANGED` | a table's columns or types differ from the snapshot's, a row's keys from its columns, or the kind's table list changed; checked for every table before the kind's own checks, and for a preview (`GET /recycle-bin/:id`) too                                                                                            |
-| `ARCHIVED`               | a paper whose exam is archived                                                                                                                                                                                                                                                                                          |
+| Code                     | When                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALREADY_RESTORED`       | the item was restored                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `RESTORE_TAKEN`          | its id is used again (`taken: 'id'`), or another routine version of its year starts that day (`taken: 'validFrom'`); any unique key hit                                                                                                                                                                                                                                                                                |
+| `RESTORE_PARENT_GONE`    | `parent`: `subject`, `chapter` (with its name), `picture`, `examSubject`, `part` (a part the paper covers), `question` (with `missing`, `inBin`: those in the bin the caller may restore, "restore them first", and `inBinNotYours`: how many are another person's, for an owner or admin), `academicYear`, `shift`, `section`, `subject`, `room` (with `missing`); `null` from a foreign key the adapter did not name |
+| `RESTORE_TOO_LATE`       | its last day is over (`lastDay`, any kind); a routine version whose start day has come (it would rewrite days past), by the institute's today (`validFrom`)                                                                                                                                                                                                                                                            |
+| `STUDENT_CHANGED`        | a student no longer as the deactivation left them                                                                                                                                                                                                                                                                                                                                                                      |
+| `OUTSIDE_YEAR`           | a routine version whose start day is no longer in its academic year (the year's dates edited since; the create's rule), with `validFrom`, `startDate`, `endDate`                                                                                                                                                                                                                                                       |
+| `RESTORE_SCHEMA_CHANGED` | a table's columns or types differ from the snapshot's, a row's keys from its columns, or the kind's table list changed; checked for every table before the kind's own checks, and for a preview (`GET /recycle-bin/:id`) too                                                                                                                                                                                           |
+| `ARCHIVED`               | a paper whose exam is archived                                                                                                                                                                                                                                                                                                                                                                                         |
 
 A paper comes back as the DRAFT it was, under the checks of making a new one in that exam subject.
 A question's picture is still in `stored_files` (held), so it simply points at it again.
@@ -146,13 +166,18 @@ the restore button only on kinds they restore, else "only an owner or admin can 
 newest first (keyset by UUIDv7 id, 50 a page, "Show more"), filtered by kind; each with its kind,
 its name (a question's first line, a paper's title, a routine's start date), its subject, exam or
 year with counts, a student's code, class, section, roll and status before, who deleted it and
-when, and "Can be restored until <day>" (or who restored it). "View" opens the preview: the
-question with its options or parts, a paper's title, instructions and first ten questions' first
-lines (a question in the bin is marked), a routine's bell and how many sections have classes, a
-student's status to come back as and each roll given back or not (and a warning when changed
-since). Never the kept rows. "Restore" answers under the item: a link to the restored work (a
-question: its subject's bank; a paper: its builder; a routine: the routine setup; a student: the
-profile, with each roll left out in words), or the refusal in words.
+when, and "Can be restored until <day>" (or who restored it; after the last day, in the
+institute's today, no Restore button but "it can no longer be restored"). "View" opens the preview:
+the question with its options or parts, a paper's title, instructions and first ten questions'
+first lines (a question in the bin is marked; to a teacher, one in another person's item has no
+line and says only an owner or admin restores it), a routine's bell and how many sections have
+classes, a student's status to come back as, each roll given back or not, a warning when changed
+since and when they would have no class in the current year. Never the kept rows. "Restore"
+answers under the item: a link to the restored work (a question: its subject's bank; a paper: its
+builder; a routine: the routine setup; a student: the profile, with each roll left out and the
+missing class of the current year in words), or the refusal in words. The intros say a deactivated
+student is not removed after the 30 days (they stay deactivated); a teacher's speaks of anything
+they deleted (a former admin may have a routine or a student there).
 
 ## The purge (P2-7a.5, P2-7a.6)
 
@@ -180,11 +205,14 @@ the institute. The exit's purge (X2b, not built) deletes the bin by its class; t
 (each kind deleted, listed, previewed and restored equal to the rows before; every 409; roles;
 module off; read-only; another institute; two restores at once; the purge with its file, a
 restored item's file kept; the sweep's line), `apps/api/test/recycle-bin-people.e2e-spec.ts` (the
-owner's decisions of 20 Dec 2026: a teacher's own items only, 404 for another's, `NOT_ASSIGNED`,
-`RESTORE_TOO_LATE` at 31 days for a teacher and an admin; a student deactivated, previewed and
-restored with the roll, a leaver back as a leaver, a roll given away left out, `STUDENT_CHANGED`,
-two deactivations at once, `STUDENT_LIMIT`, a teacher's 403/404, the purge leaving the student,
-read-only), `apps/web/src/lib/recycle-bin.test.ts` (the links, the role helpers),
+owner's decisions of 20 Dec 2026: a teacher's own items only, 404 for another's, `NOT_ASSIGNED` on
+the preview and the restore, a teacher's paper with their own and an admin's question in the bin
+(only their own named), `RESTORE_TOO_LATE` at 31 days for a teacher and an admin; a student
+deactivated, previewed and restored with the roll, one with no class in the current year
+(`notEnrolledIn`), a leaver back as a leaver, a roll given away left out, `STUDENT_CHANGED`, two
+deactivations at once, `STUDENT_LIMIT`, a teacher's 403/404, the purge leaving the student,
+read-only), `apps/web/src/lib/recycle-bin.test.ts` (the links, the role helpers, no Restore after
+the last day), `apps/web/src/lib/student-enrol.test.ts` (the profile's "Add to <year>"),
 `apps/web/e2e/recycle-bin.spec.ts` (a question deleted and restored on a phone by the owner and by
 a teacher in "Items you deleted"), `apps/web/e2e/students.spec.ts` (a student deactivated and
 restored with the roll).
