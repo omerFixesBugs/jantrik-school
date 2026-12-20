@@ -255,6 +255,11 @@ export class AdmissionApprovalService {
       select: { id: true },
     });
     if (!cc) throw new NotFoundException('Admission class not found');
+    // The queue first, then the counts: a run ends (its job removed) only after its last approval
+    // committed, and each read here sees what committed before it (READ COMMITTED), so "not
+    // running" comes with the final count. Counted first, the last approval could commit and the
+    // run end between the two reads: not running, one short (the page stops polling on that).
+    const running = await this.running(cycleClassId);
     const [admitted, problems] = await Promise.all([
       tx.admissionApplication.count({ where: { cycleClassId, status: 'ADMITTED' } }),
       tx.admissionApplication.findMany({
@@ -269,7 +274,7 @@ export class AdmissionApprovalService {
       }),
     ]);
     return {
-      running: await this.running(cycleClassId),
+      running,
       admitted,
       problems: problems.map((p) => ({
         applicationId: p.id,
