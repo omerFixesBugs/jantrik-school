@@ -19,7 +19,9 @@ import { FeeUsage } from '../fees/fee-usage.js';
 import { Db } from '../tenancy/db.service.js';
 import { GuardianLinker } from './guardian-linker.service.js';
 import { StudentAccess } from './student-access.service.js';
+import { StudentBinAdapter } from './student-bin.adapter.js';
 import { StudentCodesService } from './student-codes.service.js';
+import { assertStudentLimit } from './student-limit.js';
 import { StudentReturnHooks } from './student-return-hooks.js';
 
 export interface StudentFieldsInput {
@@ -75,9 +77,6 @@ export type AdmissionData = StudentFieldsInput & {
   enrolment: EnrolmentInput;
 };
 
-/** pg_advisory_xact_lock class for the per-institute student limit (with hashtext(tenant id)). */
-const STUDENT_LIMIT_LOCK = 4201;
-
 const STUDENT_COLUMNS = [
   'nameBn',
   'nameEn',
@@ -114,6 +113,7 @@ export class StudentAdminService {
     private readonly examUsage: ExamUsage,
     private readonly feeUsage: FeeUsage,
     private readonly returnHooks: StudentReturnHooks,
+    private readonly bin: StudentBinAdapter,
   ) {}
 
   private get tenantId(): string {
@@ -202,16 +202,7 @@ export class StudentAdminService {
    * item e).
    */
   async assertStudentLimit(adding = 1): Promise<void> {
-    const tx = this.db.tx;
-    const plan = await tx.tenantSubscription.findFirst({ select: { studentLimit: true } });
-    if (plan?.studentLimit == null) return;
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${STUDENT_LIMIT_LOCK}::int, hashtext(${this.tenantId}))`;
-    const active = await tx.student.count({ where: { status: 'ACTIVE', deletedAt: null } });
-    if (active + adding > plan.studentLimit) {
-      throw apiError(422, 'STUDENT_LIMIT', 'The institute has reached its student limit', {
-        limit: plan.studentLimit,
-      });
-    }
+    await assertStudentLimit(this.db.tx, this.tenantId, adding);
   }
 
   /** The plan's student limit and the ACTIVE students now (no lock: for a preview), or null. */
@@ -662,19 +653,44 @@ export class StudentAdminService {
 
   /**
    * Soft delete: deleted_at + INACTIVE. Rolls are released (set to NULL) so the numbers can be
-   * given to others; the old rolls stay in the audit log.
+   * given to others; the old rolls stay in the audit log. Kept in the recycle bin first, in this
+   * transaction (the owner's decision of 20 Dec 2026, 7a): an item with the status before and the
+   * released rolls, so OWNER/ADMIN can restore the student for 30 days (StudentBinAdapter). The
+   * student's row is locked first: two deactivations at once, the second waits and answers 409
+   * DEACTIVATED (one item), and a restore from the bin waits for it.
    */
   async deactivate(studentId: string): Promise<StudentProfile> {
     const tx = this.db.tx;
+    await tx.$queryRaw`SELECT id FROM students WHERE id = ${studentId}::uuid FOR UPDATE`;
     const before = await this.active(studentId);
+    // Current year only: past years' rolls stay on their records. Read under their row locks, so
+    // the item records exactly what this releases.
+    const released = await tx.$queryRaw<
+      { enrolment_id: string; section_id: string; roll: number }[]
+    >`
+      SELECT e.id::text AS enrolment_id, e.section_id::text AS section_id, e.roll
+      FROM enrolments e JOIN academic_years y ON y.id = e.academic_year_id
+      WHERE e.student_id = ${studentId}::uuid AND e.roll IS NOT NULL AND y.is_current
+      ORDER BY e.id
+      FOR UPDATE OF e`;
+    const deletedAt = new Date();
     await tx.student.update({
       where: { id: studentId },
-      data: { deletedAt: new Date(), status: 'INACTIVE' },
+      data: { deletedAt, status: 'INACTIVE' },
     });
-    // Current year only: past years' rolls stay on their records.
-    await tx.enrolment.updateMany({
-      where: { studentId, roll: { not: null }, academicYear: { isCurrent: true } },
-      data: { roll: null },
+    if (released.length > 0) {
+      await tx.enrolment.updateMany({
+        where: { id: { in: released.map((r) => r.enrolment_id) } },
+        data: { roll: null },
+      });
+    }
+    const binItemId = await this.bin.keep(before, {
+      deletedAt,
+      rolls: released.map((r) => ({
+        enrolmentId: r.enrolment_id,
+        sectionId: r.section_id,
+        roll: r.roll,
+      })),
     });
     await this.audit.record({
       entity: 'student',
@@ -688,7 +704,7 @@ export class StudentAdminService {
           roll: e.roll,
         })),
       },
-      newValues: { status: 'INACTIVE', softDeleted: true },
+      newValues: { status: 'INACTIVE', softDeleted: true, binItemId },
     });
     return this.profile(studentId);
   }

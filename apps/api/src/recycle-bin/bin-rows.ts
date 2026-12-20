@@ -17,6 +17,11 @@ export interface BinTable {
 /** A kind's rows, parents first (RECYCLE_BIN_TABLES). */
 export interface BinSnapshot {
   tables: BinTable[];
+  /**
+   * What the delete changed, for a kind that keeps no rows (a deactivated student: the row stays),
+   * in its adapter's own shape: only that adapter reads it.
+   */
+  undo?: Record<string, unknown>;
 }
 
 const IDENT = /^[a-z_][a-z0-9_]*$/;

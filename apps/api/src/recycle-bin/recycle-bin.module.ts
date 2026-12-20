@@ -10,9 +10,9 @@ import {
 } from '@nestjs/common';
 import {
   recycleBinListQuerySchema,
-  type RecycleBinItemView,
   type RecycleBinList,
   type RecycleBinPreview,
+  type RecycleBinRestored,
 } from '@jantrik/shared';
 import { RequireModule, Roles } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
@@ -53,7 +53,7 @@ export class RecycleBinController {
    */
   @Post(':id/restore')
   @HttpCode(200)
-  restore(@Id() id: string): Promise<RecycleBinItemView> {
+  restore(@Id() id: string): Promise<RecycleBinRestored> {
     return this.bin.restore(id);
   }
 }

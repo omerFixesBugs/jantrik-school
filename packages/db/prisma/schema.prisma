@@ -8948,6 +8948,9 @@ enum RecycleBinKind {
   QUESTION
   QUESTION_PAPER
   ROUTINE_VERSION
+  /// A deactivated student (the owner, 20 Dec 2026): what "Deactivate" changed, never the
+  /// student's rows (the row stays).
+  STUDENT
 
   @@map("recycle_bin_kind")
 }
@@ -8960,7 +8963,8 @@ model RecycleBinItem {
   id           String         @id @default(uuid(7)) @db.Uuid
   tenantId     String         @map("tenant_id") @db.Uuid
   kind         RecycleBinKind
-  /// The deleted root row's id (a question, a paper, a routine version).
+  /// The deleted root row's id (a question, a paper, a routine version), or the deactivated
+  /// student's.
   entityId     String         @map("entity_id") @db.Uuid
   /// What the list shows: a question's first line, a paper's title, a routine's start date.
   label        String

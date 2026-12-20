@@ -1,14 +1,19 @@
 /**
  * The recycle bin (phase 2 item 7a, docs/plans/phase2.md → Item 7a, docs/recycle-bin.md): a deleted
- * question, draft question paper or routine version not yet in force is kept 30 days; OWNER/ADMIN
- * see the bin and restore, a teacher the items they deleted (the owner, 20 Dec 2026). Its views
- * and request schema.
+ * question, draft question paper or routine version not yet in force is kept 30 days, and so is a
+ * deactivated student (what the deactivation changed); OWNER/ADMIN see the bin and restore, a
+ * teacher the items they deleted (the owner, 20 Dec 2026). Its views and request schema.
  */
-import type { ModuleKey } from './api.js';
+import type { ModuleKey, StudentStatus } from './api.js';
 import type { PersonRef } from './attendance.js';
 import { addDays, todayIn, wallClockToUtc, type IsoDate } from './dates.js';
 
-export const RECYCLE_BIN_KINDS = ['QUESTION', 'QUESTION_PAPER', 'ROUTINE_VERSION'] as const;
+export const RECYCLE_BIN_KINDS = [
+  'QUESTION',
+  'QUESTION_PAPER',
+  'ROUTINE_VERSION',
+  'STUDENT',
+] as const;
 export type RecycleBinKind = (typeof RECYCLE_BIN_KINDS)[number];
 
 /** Days an item is kept after its delete (P2-7a.4): the database's own, `purge_after`. */
@@ -64,6 +69,7 @@ export const RECYCLE_BIN_MODULE: Readonly<Record<RecycleBinKind, ModuleKey>> = {
   QUESTION: 'EXAMS',
   QUESTION_PAPER: 'EXAMS',
   ROUTINE_VERSION: 'CORE',
+  STUDENT: 'CORE',
 };
 
 /**
@@ -137,6 +143,19 @@ export type RecycleBinSummary =
       note: string | null;
       periods: number;
       cells: number;
+    }
+  | {
+      kind: 'STUDENT';
+      studentCode: string;
+      /** Each empty when the student has no name in that language. */
+      name: BinName;
+      /** The status the deactivation replaced (a restore brings it back). */
+      statusBefore: StudentStatus;
+      /** The placement at the deactivation: the current year's, else the latest (none: null). */
+      year: string | null;
+      classLevel: BinName | null;
+      section: string | null;
+      roll: number | null;
     };
 
 export interface RecycleBinItemView {
@@ -188,6 +207,14 @@ export type RecycleBinPreviewBody =
         endTime: string;
       }[];
       sections: number;
+    }
+  | {
+      kind: 'STUDENT';
+      statusBefore: StudentStatus;
+      /** Changed since the deactivation (no longer as it left them): a restore is 409. */
+      changed: boolean;
+      /** The rolls the deactivation released; `free` when a restore can give each back now. */
+      rolls: { year: string; section: string; roll: number; free: boolean }[];
     };
 
 /** Questions a paper's preview lists. */
@@ -196,4 +223,17 @@ export const RECYCLE_BIN_PREVIEW_QUESTIONS = 10;
 export interface RecycleBinPreview {
   item: RecycleBinItemView;
   body: RecycleBinPreviewBody;
+}
+
+/** A roll a deactivation released that another student has since: the restore leaves it out. */
+export interface RecycleBinRollLeftOut {
+  year: string;
+  section: string;
+  roll: number;
+}
+
+/** POST /recycle-bin/:id/restore: the item, restored, and what did not come back with it. */
+export interface RecycleBinRestored extends RecycleBinItemView {
+  /** A student's rolls given to someone else meanwhile (they came back without them); else empty. */
+  rollsLeftOut: RecycleBinRollLeftOut[];
 }

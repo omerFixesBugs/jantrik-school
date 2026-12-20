@@ -4,11 +4,16 @@
 // foreign key that cascades or sets NULL from one of these tables comes from a table not in the
 // kind's list (it would vanish, or lose its link, on a restore: P2-7a.2), and when a table here
 // has a column the export leaves out (the bin is exported: X1).
+//
+// A deactivated student (STUDENT, the owner's decision of 20 Dec 2026) keeps no rows: the student
+// row stays, deactivated, and the item holds only what the deactivation changed (the status before
+// and the released rolls), so a restore undoes it and the purge removes only the item.
 
 export const RECYCLE_BIN_TABLES = {
   QUESTION: ['questions'],
   QUESTION_PAPER: ['question_papers', 'question_paper_items', 'question_paper_sets'],
   ROUTINE_VERSION: ['routine_versions', 'routine_periods', 'routine_entries'],
+  STUDENT: [],
 } as const satisfies Record<string, readonly string[]>;
 
 export type RecycleBinTableKind = keyof typeof RECYCLE_BIN_TABLES;

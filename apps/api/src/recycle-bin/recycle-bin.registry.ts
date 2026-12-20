@@ -1,5 +1,10 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import type { RecycleBinKind, RecycleBinPreviewBody, RecycleBinSummary } from '@jantrik/shared';
+import type {
+  RecycleBinKind,
+  RecycleBinPreviewBody,
+  RecycleBinRollLeftOut,
+  RecycleBinSummary,
+} from '@jantrik/shared';
 import type { BinSnapshot } from './bin-rows.js';
 
 /** What a module's delete hands the bin, in its transaction, before its delete (P2-7a.1). */
@@ -33,6 +38,11 @@ export interface BinCaller {
   isAdmin: boolean;
 }
 
+/** What a restore could not bring back, said in its answer (a student's rolls taken since). */
+export interface BinRestoreNote {
+  rollsLeftOut: RecycleBinRollLeftOut[];
+}
+
 /**
  * A kind's own code, in the module that owns its tables (rule 4: the bin never reads them). Each
  * runs in the request's transaction, under the item's row lock.
@@ -43,9 +53,10 @@ export interface RecycleBinAdapter {
    * Writes the rows back (restoreTable, parents first) after checking what they point at, so a
    * refusal names it; audits the entity's own CREATE with `restoredFrom` (P2-7a.3). A teacher
    * (`caller.isAdmin` false) is held to the module's own rule for a teacher's create or edit of
-   * that work today (403 with its code, e.g. NOT_ASSIGNED).
+   * that work today (403 with its code, e.g. NOT_ASSIGNED). A kind that keeps no rows (a
+   * deactivated student) undoes what its delete changed instead, and may say what it left out.
    */
-  restore(item: LoadedBinItem, caller: BinCaller): Promise<void>;
+  restore(item: LoadedBinItem, caller: BinCaller): Promise<BinRestoreNote | void>;
   /** Counts and first lines from the snapshot (never raw rows). */
   preview(item: LoadedBinItem): Promise<RecycleBinPreviewBody>;
 }
