@@ -24,7 +24,9 @@
     "errors": {
       "TICKET_LIMIT": "Your institute has opened {limit} tickets today, the most for one day. Write in an open ticket, or open a new one tomorrow.",
       "TICKET_CLOSED": "This ticket is closed. Open a new ticket if you need more help.",
-      "STALE": "This ticket changed since you opened it. Read the latest, then close it if you still want to."
+      "STALE": "This ticket changed since you opened it. Read the latest, then close it if you still want to.",
+      "SCREENSHOT_LIMIT": "A ticket can have at most {limit} screenshots, and this one has no room for these. Send the message without them, or with fewer.",
+      "SCREENSHOT_TOO_LARGE": "Each screenshot can be at most {mb} MB. Choose a smaller image."
     }
   },
   "list": {
@@ -66,5 +68,21 @@
     "closed": "Ticket closed",
     "closedNote": "Closed on {date}. Open a new ticket if you need more help.",
     "at": "{date}, {time}"
+  },
+  "screenshots": {
+    "label": "Screenshots",
+    "add": "Add screenshots",
+    "hint": "Optional: up to {limit} images a ticket (PNG, JPEG or WebP), {mb} MB each. {left} more can be added. Only your institute's owners and admins and Jantrik support see them.",
+    "full": "This ticket has {limit} screenshots, the most it can have.",
+    "remove": "Remove {name}",
+    "problem": {
+      "limit": "A ticket can have at most {limit} screenshots.",
+      "tooLarge": "Each screenshot can be at most {mb} MB.",
+      "notImage": "Only images can be attached: PNG, JPEG or WebP."
+    },
+    "open": "Open screenshot {n}",
+    "title": "Screenshot {n}",
+    "loading": "Loading the screenshot…",
+    "failed": "The screenshot could not be loaded."
   }
 }

@@ -42,6 +42,8 @@ const KNOWN_ACTIONS = new Set([
   'SUPPORT_REPLY',
   'SUPPORT_STATUS',
   'TRIAL_REQUEST_CLOSED',
+  // A ticket's screenshot opened (the owner's decision of 20 Dec 2026: each view is audited).
+  'SUPPORT_SCREENSHOT_VIEW',
 ]);
 const MODULES = new Set<string>(PLATFORM_MODULES);
 

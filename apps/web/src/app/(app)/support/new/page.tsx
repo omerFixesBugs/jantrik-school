@@ -22,12 +22,17 @@ import {
   useSupportError,
   useSupportRefresh,
 } from '@/components/support/kit';
+import { ScreenshotPicker } from '@/components/support/screenshots';
 import { Button } from '@/components/ui/button';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { idPart } from '@/lib/documents/ids';
+import { screenshotForm } from '@/lib/support-screenshots';
 
-/** A new ticket (P2-7b): subject, kind and the first message; then its thread. */
+/**
+ * A new ticket (P2-7b): subject, kind, the first message and up to 3 screenshots (the owner's
+ * decision of 20 Dec 2026); then its thread. Without screenshots it is sent as JSON.
+ */
 export default function NewSupportTicketPage() {
   return (
     <PageGate page="support">
@@ -49,14 +54,19 @@ function NewTicket() {
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState<SupportCategory>('QUESTION');
   const [body, setBody] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
   const [checked, setChecked] = useState(false);
 
   const open = useMutation({
-    mutationFn: () =>
-      client.api<SupportTicketDetail>('/support/tickets', {
-        method: 'POST',
-        json: { subject: subject.trim(), category, body: body.trim() },
-      }),
+    mutationFn: () => {
+      const fields = { subject: subject.trim(), category, body: body.trim() };
+      return client.api<SupportTicketDetail>(
+        '/support/tickets',
+        files.length > 0
+          ? { method: 'POST', body: screenshotForm(fields, files) }
+          : { method: 'POST', json: fields },
+      );
+    },
     onSuccess: (ticket) => {
       refresh();
       toast.success(t('sent'));
@@ -112,6 +122,12 @@ function NewTicket() {
             error={bodyError}
             rows={7}
             required
+          />
+          <ScreenshotPicker
+            files={files}
+            onChange={setFiles}
+            attached={0}
+            disabled={open.isPending}
           />
           {open.isError && <SupportNotice>{describe(open.error)}</SupportNotice>}
           <Button

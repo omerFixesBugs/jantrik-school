@@ -14,27 +14,31 @@ import {
   type SupportStatus,
 } from '@jantrik/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftIcon, Building2Icon, LifeBuoyIcon, SendIcon } from 'lucide-react';
+import { ArrowLeftIcon, Building2Icon, ImageIcon, LifeBuoyIcon, SendIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { Field, SectionCard, SelectField } from '@/components/form-kit';
 import { InstituteStatusBadge } from '@/components/platform/institute-kit';
 import { TicketStatusBadge, useSupportPlatformError } from '@/components/platform/support-kit';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { idParam } from '@/lib/admission-leads';
 import { ApiError } from '@/lib/api/errors';
-import { platformApi } from '@/lib/platform/platform-api';
+import { idPart } from '@/lib/documents/ids';
+import { platformApi, platformBlob } from '@/lib/platform/platform-api';
 import { cn } from '@/lib/utils';
 
 /**
  * One ticket for Jantrik (P2-7b): the institute and its status, the thread, a reply with the
- * status after it (WAITING, or RESOLVED), and a status change (CLOSED is final).
+ * status after it (WAITING, or RESOLVED), and a status change (CLOSED is final). A message's
+ * screenshots open one at a time on request (each view is audited, so none loads by itself);
+ * Jantrik's replies are text only.
  */
 export default function PlatformSupportTicketPage() {
   const t = useTranslations('platformSupport');
@@ -188,7 +192,7 @@ function Ticket({ id }: { id: string }) {
           >
             <ol className="flex flex-col gap-3" data-testid="platform-messages">
               {d.messages.map((m) => (
-                <Message key={m.id} message={m} />
+                <Message key={m.id} ticketId={d.id} message={m} />
               ))}
             </ol>
           </SectionCard>
@@ -297,7 +301,7 @@ function Ticket({ id }: { id: string }) {
   );
 }
 
-function Message({ message: m }: { message: PlatformSupportMessage }) {
+function Message({ ticketId, message: m }: { ticketId: string; message: PlatformSupportMessage }) {
   const t = useTranslations('platformSupport');
   const locale = useLocale() as Locale;
   const jantrik = m.author === 'PLATFORM';
@@ -321,6 +325,98 @@ function Message({ message: m }: { message: PlatformSupportMessage }) {
       <p className="break-words whitespace-pre-wrap" dir="auto">
         {m.body}
       </p>
+      <Screenshots ticketId={ticketId} shots={m.screenshots} />
     </li>
+  );
+}
+
+/** A message's screenshots, as buttons: each opens one through the platform's audited route. */
+function Screenshots({ ticketId, shots }: { ticketId: string; shots: { id: string }[] }) {
+  const t = useTranslations('platformSupport');
+  const locale = useLocale() as Locale;
+  const [open, setOpen] = useState<number | null>(null);
+  if (shots.length === 0) return null;
+  const shown = open === null ? undefined : shots[open];
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="platform-message-screenshots">
+      <div className="flex flex-wrap gap-2">
+        {shots.map((s, i) => (
+          <Button
+            key={s.id}
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setOpen(i)}
+            data-testid="platform-screenshot-open"
+          >
+            <ImageIcon aria-hidden />
+            {t('screenshot', { n: formatCount(i + 1, locale) })}
+          </Button>
+        ))}
+      </div>
+      <p className="text-muted-foreground text-xs">{t('screenshotAudited')}</p>
+      {shown && open !== null && (
+        <ScreenshotDialog
+          path={`/platform/support/tickets/${idPart(ticketId)}/screenshots/${idPart(shown.id)}`}
+          title={t('screenshot', { n: formatCount(open + 1, locale) })}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** One screenshot, read once when the dialog opens (one audit entry), dropped when it closes. */
+function ScreenshotDialog({
+  path,
+  title,
+  onClose,
+}: {
+  path: string;
+  title: string;
+  onClose: () => void;
+}) {
+  const t = useTranslations('platformSupport');
+  const explain = useSupportPlatformError();
+  const [shown, setShown] = useState<{ url: string } | { error: unknown } | null>(null);
+  // Only the path: one read (one audit entry) for the dialog, never again on a re-render.
+  useEffect(() => {
+    let live = true;
+    let url: string | null = null;
+    platformBlob(path).then(
+      (blob) => {
+        url = URL.createObjectURL(blob);
+        if (live) setShown({ url });
+        else URL.revokeObjectURL(url);
+      },
+      (error: unknown) => {
+        if (live) setShown({ error });
+      },
+    );
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [path]);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-3xl" data-testid="platform-screenshot-dialog">
+        <DialogHeader className="pe-8">
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        {shown && 'url' in shown ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a blob URL read with the session
+          <img
+            src={shown.url}
+            alt={title}
+            className="h-auto max-h-[75vh] w-full rounded-md object-contain"
+          />
+        ) : (
+          <p className="text-muted-foreground text-sm">
+            {shown && 'error' in shown ? explain(shown.error) : t('screenshotLoading')}
+          </p>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

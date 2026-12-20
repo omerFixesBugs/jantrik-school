@@ -14,6 +14,12 @@ const ADMIN_NAME = 'Support Spec Admin';
 const SUBJECT = 'ফি রিপোর্ট খালি দেখাচ্ছে';
 const QUESTION = 'আজ সকাল থেকে মাসিক ফি রিপোর্টে কিছুই আসছে না।';
 const ANSWER = 'We fixed the report. Please check again.';
+/** A real PNG (1×1): the server reads its bytes, re-encodes it and keeps it private. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+const shot = (name: string) => ({ name, mimeType: 'image/png', buffer: PNG });
 
 test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async ({
   page,
@@ -30,11 +36,25 @@ test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async 
   await page.locator('#support-subject').fill(SUBJECT);
   await page.locator('#support-category').selectOption('PROBLEM');
   await page.locator('#support-body').fill(QUESTION);
+  // Screenshots (the owner's decision of 20 Dec 2026): 3 a ticket at most, said in words here
+  // before anything is sent; one goes with the ticket.
+  const screenshots = page.getByTestId('support-screenshots-input');
+  await screenshots.setInputFiles(['a', 'b', 'c', 'd'].map((n) => shot(`${n}.png`)));
+  await expect(page.getByTestId('support-screenshots-problem')).toContainText(
+    'স্ক্রিনশট দেওয়া যায়',
+  );
+  await expect(page.getByTestId('support-screenshots-chosen')).toHaveCount(0);
+  await screenshots.setInputFiles([shot('report.png')]);
+  await expect(page.getByTestId('support-screenshots-chosen')).toContainText('report.png');
   await page.getByTestId('support-send').click();
   await expect(page).toHaveURL(/\/support\/[0-9a-f-]{36}$/);
   await expect(page.getByTestId('support-subject')).toHaveText(SUBJECT);
   await expect(page.getByTestId('support-status')).toHaveAttribute('data-status', 'OPEN');
   await expect(page.getByTestId('support-message')).toHaveCount(1);
+  // Its thumbnail opens the image (read with the token; no public address).
+  await page.getByTestId('support-screenshot-thumb').click();
+  await expect(page.getByTestId('support-screenshot-dialog').locator('img')).toBeVisible();
+  await page.keyboard.press('Escape');
   const ticketUrl = page.url();
 
   // Jantrik: a platform admin of its own, signed in with the authenticator app.
@@ -96,6 +116,10 @@ test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async 
   await expect(row).toContainText(DEMO.shaplaName);
   await row.getByRole('link').click();
   await expect(admin.getByTestId('platform-messages')).toContainText(QUESTION);
+  // The screenshot opens on request only (each view is in the platform's audit log).
+  await admin.getByTestId('platform-screenshot-open').click();
+  await expect(admin.getByTestId('platform-screenshot-dialog').locator('img')).toBeVisible();
+  await admin.keyboard.press('Escape');
   await admin.locator('#platform-reply-body').fill(ANSWER);
   await admin.getByTestId('platform-reply-send').click();
   await expect(admin.getByTestId('ticket-status')).toHaveAttribute('data-status', 'WAITING');

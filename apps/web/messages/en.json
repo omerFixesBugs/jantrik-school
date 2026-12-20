@@ -1433,6 +1433,7 @@
     "action_SETTINGS_SMS_COST": "SMS rate changed",
     "action_SUPPORT_REPLY": "Replied to a support ticket",
     "action_SUPPORT_STATUS": "Support ticket status changed",
+    "action_SUPPORT_SCREENSHOT_VIEW": "Opened a support ticket's screenshot",
     "action_TRIAL_REQUEST_CLOSED": "Trial request closed",
     "skipToContent": "Skip to content"
   },

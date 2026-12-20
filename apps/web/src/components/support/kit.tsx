@@ -1,6 +1,6 @@
 'use client';
 
-import { formatCount, type SupportStatus } from '@jantrik/shared';
+import { SUPPORT_LIMITS, formatCount, type SupportStatus } from '@jantrik/shared';
 import { ChevronLeftIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
@@ -10,6 +10,7 @@ import { Pill, type PillTone } from '@/components/kit/pill';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
+import { useImageErrorMessage } from '@/lib/authed-image';
 import { useErrorMessage } from '@/lib/hooks';
 
 export { SUPPORT_KEY, useSupportPut, useSupportQuery, useSupportRefresh } from '@/lib/support';
@@ -18,10 +19,23 @@ export { SUPPORT_KEY, useSupportPut, useSupportQuery, useSupportRefresh } from '
 export const supportErrorCode = (e: unknown): string | null =>
   e instanceof ApiError ? ((e.body as { code?: string } | null)?.code ?? e.code ?? null) : null;
 
-/** An API error in words: support's own codes, then the app's (read-only, forbidden, network …). */
+/** The image codes a screenshot may get (said as for every image upload). */
+const IMAGE_CODES = new Set([
+  'IMAGE_INVALID',
+  'IMAGE_TOO_BIG',
+  'IMAGE_CANNOT_SHRINK',
+  'STORAGE_FULL',
+  'IMAGE_BUSY',
+]);
+
+/**
+ * An API error in words: support's own codes (screenshots too), then the image codes, then the
+ * app's (read-only, forbidden, network …).
+ */
 export function useSupportError() {
   const t = useTranslations('support.common');
   const describe = useErrorMessage();
+  const image = useImageErrorMessage();
   const locale = useLocale() as Locale;
   return useCallback(
     (e: unknown): string => {
@@ -33,11 +47,21 @@ export function useSupportError() {
       }
       if (code === 'TICKET_CLOSED') return t('errors.TICKET_CLOSED');
       if (code === 'STALE') return t('errors.STALE');
+      if (code === 'SCREENSHOT_LIMIT') {
+        const limit =
+          typeof body?.['limit'] === 'number' ? body['limit'] : SUPPORT_LIMITS.screenshots;
+        return t('errors.SCREENSHOT_LIMIT', { limit: formatCount(limit, locale) });
+      }
+      if (code === 'SCREENSHOT_TOO_LARGE') {
+        const mb = SUPPORT_LIMITS.screenshotBytes / 1024 / 1024;
+        return t('errors.SCREENSHOT_TOO_LARGE', { mb: formatCount(mb, locale) });
+      }
+      if (code && IMAGE_CODES.has(code)) return image(e);
       if (e instanceof ApiError && e.status === 404) return t('notFound');
       if (e instanceof ApiError && (e.status === 400 || e.status === 422)) return t('checkForm');
       return describe(e);
     },
-    [t, describe, locale],
+    [t, describe, image, locale],
   );
 }
 

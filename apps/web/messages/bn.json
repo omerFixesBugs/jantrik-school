@@ -1433,6 +1433,7 @@
     "action_SETTINGS_SMS_COST": "SMS রেট বদলেছে",
     "action_SUPPORT_REPLY": "সহায়তা টিকিটে উত্তর দেওয়া হয়েছে",
     "action_SUPPORT_STATUS": "সহায়তা টিকিটের অবস্থা বদলেছে",
+    "action_SUPPORT_SCREENSHOT_VIEW": "সহায়তা টিকিটের স্ক্রিনশট খোলা হয়েছে",
     "action_TRIAL_REQUEST_CLOSED": "ট্রায়ালের অনুরোধ বন্ধ করা হয়েছে",
     "skipToContent": "মূল অংশে যান"
   },

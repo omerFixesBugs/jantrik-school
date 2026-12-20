@@ -28,6 +28,7 @@ import {
   useSupportQuery,
   useSupportRefresh,
 } from '@/components/support/kit';
+import { ScreenshotPicker, ScreenshotThumbs } from '@/components/support/screenshots';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
@@ -35,10 +36,12 @@ import { idParam } from '@/lib/admission-leads';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { idPart } from '@/lib/documents/ids';
 import { useMeContext } from '@/lib/hooks';
+import { screenshotForm } from '@/lib/support-screenshots';
 import { cn } from '@/lib/utils';
 
 /**
- * One ticket (P2-7b): the thread (Jantrik's messages as "Jantrik support"), a reply and closing.
+ * One ticket (P2-7b): the thread (Jantrik's messages as "Jantrik support"; screenshots as
+ * thumbnails that open the image), a reply with up to the ticket's screenshots left, and closing.
  * Reading marks Jantrik's replies seen (the API), so the list and the dashboard are read again.
  * A read-only institute's owners may reply but not close (docs/exit.md → Read-only).
  */
@@ -81,6 +84,7 @@ function Ticket({ id }: { id: string }) {
   const path = `/support/tickets/${idPart(id)}`;
   const q = useSupportQuery<SupportTicketDetail>(path);
   const [body, setBody] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
   const [checked, setChecked] = useState(false);
   const [closing, setClosing] = useState(false);
 
@@ -95,18 +99,25 @@ function Ticket({ id }: { id: string }) {
 
   const reply = useMutation({
     mutationFn: () =>
-      client.api<SupportTicketDetail>(`${path}/messages`, {
-        method: 'POST',
-        json: { body: body.trim() },
-      }),
+      client.api<SupportTicketDetail>(
+        `${path}/messages`,
+        files.length > 0
+          ? { method: 'POST', body: screenshotForm({ body: body.trim() }, files) }
+          : { method: 'POST', json: { body: body.trim() } },
+      ),
     // The answer is the ticket as the reply left it (its new updatedAt): a close right after
     // names that, not the page's first read (no false STALE).
     onSuccess: (detail) => {
       setBody('');
+      setFiles([]);
       setChecked(false);
       put(path, detail);
       refresh(path);
       toast.success(t('sent'));
+    },
+    // A colleague's screenshots since: the ticket is read again, so what is left is right.
+    onError: (e) => {
+      if (supportErrorCode(e) === 'SCREENSHOT_LIMIT') refresh();
     },
   });
   // The close names the ticket as this page shows it: a reply since (Jantrik's or a colleague's)
@@ -194,7 +205,7 @@ function Ticket({ id }: { id: string }) {
       >
         <ol className="flex flex-col gap-3" data-testid="support-messages">
           {ticket.messages.map((m) => (
-            <Message key={m.id} message={m} />
+            <Message key={m.id} ticketId={ticket.id} message={m} />
           ))}
         </ol>
       </SectionCard>
@@ -220,6 +231,12 @@ function Ticket({ id }: { id: string }) {
               maxLength={SUPPORT_LIMITS.body}
               error={bodyError}
               required
+            />
+            <ScreenshotPicker
+              files={files}
+              onChange={setFiles}
+              attached={ticket.screenshotCount}
+              disabled={reply.isPending}
             />
             {reply.isError && <SupportNotice>{describe(reply.error)}</SupportNotice>}
             <Button
@@ -248,7 +265,7 @@ function Ticket({ id }: { id: string }) {
   );
 }
 
-function Message({ message: m }: { message: SupportMessageView }) {
+function Message({ ticketId, message: m }: { ticketId: string; message: SupportMessageView }) {
   const t = useTranslations('support.ticket');
   const tc = useTranslations('support.common');
   const locale = useLocale() as Locale;
@@ -273,6 +290,7 @@ function Message({ message: m }: { message: SupportMessageView }) {
       <p className="break-words whitespace-pre-wrap" dir="auto">
         {m.body}
       </p>
+      <ScreenshotThumbs ticketId={ticketId} shots={m.screenshots} />
     </li>
   );
 }
