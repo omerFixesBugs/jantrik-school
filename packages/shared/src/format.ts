@@ -7,7 +7,7 @@
  *
  * Use these formatters instead of calling Intl / toLocaleString directly.
  */
-import { toAsciiDigits } from './digits.js';
+import { toAsciiDigits, toBanglaDigits } from './digits.js';
 
 export type UiLocale = 'bn' | 'en';
 
@@ -185,6 +185,14 @@ export function formatWallClock(hhmm: string, locale: UiLocale): string {
 /** A calendar year, without grouping: "২০২৬" / "2026" (never "২,০২৬"). */
 export function formatYear(year: number, locale: UiLocale): string {
   return new Intl.NumberFormat(intlLocale(locale), { useGrouping: false }).format(year);
+}
+
+/**
+ * A financial year's label (`financialYearOf`, "2026–27" or "2026"): "২০২৬–২৭" / "2026–27". A
+ * label of years, so no grouping, like `formatYear`.
+ */
+export function formatFinancialYear(label: string, locale: UiLocale): string {
+  return locale === 'bn' ? toBanglaDigits(label) : label;
 }
 
 /**
