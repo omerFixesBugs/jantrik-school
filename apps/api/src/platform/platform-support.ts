@@ -9,6 +9,8 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import {
   platformCloseTrialRequestSchema,
@@ -28,7 +30,7 @@ import {
   type SupportStatus,
   type TrialRequestStatus,
 } from '@jantrik/shared';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { z } from 'zod';
 import { PlatformRoute } from '../common/decorators.js';
 import { zodDto } from '../common/zod.js';
@@ -186,6 +188,24 @@ export class PlatformSupportService {
     }));
   }
 
+  /**
+   * One screenshot of a ticket (the owner's decision of 20 Dec 2026), through
+   * platform_get_support_screenshot only: its bytes when the file is attached to a message of this
+   * ticket, else 404 (any other file of any institute). The function writes the view to the
+   * platform's audit log in this transaction, before anything is sent.
+   */
+  async screenshot(
+    id: string,
+    fileId: string,
+    ip: string,
+  ): Promise<{ mime: string; bytes: Buffer }> {
+    const [row] = await this.db.tx.$queryRaw<{ mime: string; bytes: Uint8Array }[]>`
+      SELECT * FROM platform_get_support_screenshot(${id}::uuid, ${fileId}::uuid, ${ip})`.catch(
+      supportDbError,
+    );
+    return { mime: row!.mime, bytes: Buffer.from(row!.bytes) };
+  }
+
   /** Closes a request with a note; it never switches the module (P2-7b.8). */
   async closeTrialRequest(id: string, note: string, ip: string): Promise<void> {
     await this.db.tx.$executeRaw`
@@ -217,6 +237,24 @@ export class PlatformSupportController {
   @Get('support/tickets/:id')
   detail(@Id() id: string): Promise<PlatformSupportTicketDetail> {
     return this.support.detail(id);
+  }
+
+  /**
+   * A screenshot as stored (PNG or JPEG, its own type; helmet's nosniff on every answer), never
+   * kept by the browser (`no-store`): each view is audited. Sent once the audit entry committed
+   * (the platform interceptor returns the value after its transaction).
+   */
+  @Get('support/tickets/:id/screenshots/:fileId')
+  async screenshot(
+    @Id() id: string,
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const shot = await this.support.screenshot(id, fileId, ipOf(req));
+    res.type(shot.mime);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return new StreamableFile(shot.bytes, { length: shot.bytes.length });
   }
 
   @Post('support/tickets/:id/messages')

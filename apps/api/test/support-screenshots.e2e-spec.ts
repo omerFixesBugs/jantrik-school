@@ -60,10 +60,7 @@ describe('support screenshots', () => {
     sharp({ create: { width: w, height: hgt, channels: 3, background } })
       [format]()
       .toBuffer();
-  const as = async (
-    format: 'png' | 'jpeg' | 'webp',
-    background?: string,
-  ): Promise<Upload> => ({
+  const as = async (format: 'png' | 'jpeg' | 'webp', background?: string): Promise<Upload> => ({
     bytes: await image(format, background),
     name: `screen.${format === 'jpeg' ? 'jpg' : format}`,
     type: `image/${format}`,
@@ -81,10 +78,7 @@ describe('support screenshots', () => {
     return r;
   };
   const replyWith = (token: string, id: string, files: Upload[], body = 'One more.') => {
-    let r = http(h)
-      .post(`/support/tickets/${id}/messages`)
-      .set(bearer(token))
-      .field('body', body);
+    let r = http(h).post(`/support/tickets/${id}/messages`).set(bearer(token)).field('body', body);
     for (const f of files) {
       r = r.attach('screenshots', f.bytes, { filename: f.name, contentType: f.type });
     }
@@ -204,7 +198,10 @@ describe('support screenshots', () => {
         ],
         'IMAGE_INVALID',
       ],
-      [[{ bytes: Buffer.from('GIF89a\x01\x00\x01\x00'), name: 'a.gif', type: 'image/gif' }], 'IMAGE_INVALID'],
+      [
+        [{ bytes: Buffer.from('GIF89a\x01\x00\x01\x00'), name: 'a.gif', type: 'image/gif' }],
+        'IMAGE_INVALID',
+      ],
       // One byte over 5 MB: refused as it arrives, before it is decoded.
       [
         [
@@ -311,8 +308,9 @@ describe('support screenshots', () => {
   describe('Jantrik', () => {
     it('sees which screenshots a message has; reads one only through its function, each view audited', async () => {
       const a = await institute();
-      const ticket = (await openWith(a.tokens['OWNER']!, [await as('png'), await as('webp')])
-        .expect(201)).body as SupportTicketDetail;
+      const ticket = (
+        await openWith(a.tokens['OWNER']!, [await as('png'), await as('webp')]).expect(201)
+      ).body as SupportTicketDetail;
       const ids = ticket.messages[0]!.screenshots.map((s) => s.id);
       const seen = (await p().get(`/platform/support/tickets/${ticket.id}`).expect(200))
         .body as PlatformSupportTicketDetail;
@@ -348,7 +346,9 @@ describe('support screenshots', () => {
       const otherFile = other.messages[0]!.screenshots[0]!.id;
       await p().get(`/platform/support/tickets/${ticket.id}/screenshots/${otherFile}`).expect(404);
       await p()
-        .get(`/platform/support/tickets/${ticket.id}/screenshots/00000000-0000-4000-8000-000000000000`)
+        .get(
+          `/platform/support/tickets/${ticket.id}/screenshots/00000000-0000-4000-8000-000000000000`,
+        )
         .expect(404);
       await p().get(`/platform/support/tickets/${ticket.id}/screenshots/nope`).expect(400);
       expect(

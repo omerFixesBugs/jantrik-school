@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Inject,
   Injectable,
   Module,
   NotFoundException,
@@ -10,7 +11,11 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
+  Res,
+  UploadedFiles,
 } from '@nestjs/common';
+import type { Role } from '@jantrik/db';
 import {
   SUPPORT_LIMITS as L,
   createSupportTicketSchema,
@@ -20,17 +25,28 @@ import {
   supportReplySchema,
   supportTicketListQuerySchema,
   type CreateSupportTicketInput,
+  type FileRef,
   type SupportStatus,
   type SupportTicketDetail,
   type SupportTicketList,
   type SupportUnread,
 } from '@jantrik/shared';
+import type { Request, Response } from 'express';
 import { AuditService } from '../audit/audit.module.js';
 import { apiError } from '../common/api-error.js';
-import { AllowedWhenReadOnly, RequireModule, Roles } from '../common/decorators.js';
+import { AllowedWhenReadOnly, OwnTransaction, RequireModule, Roles } from '../common/decorators.js';
 import { RequestContext } from '../common/request-context.js';
 import { zodDto } from '../common/zod.js';
+import { FILE_STORE, type FileStore } from '../files/file-store.js';
+import {
+  ImageUploads,
+  ScreenshotUploads,
+  sendStoredImage,
+  type PreparedImage,
+  type UploadedImage,
+} from '../files/files.module.js';
 import { Db } from '../tenancy/db.service.js';
+import { RequestTransaction } from '../tenancy/request-transaction.service.js';
 
 class ListQueryDto extends zodDto(supportTicketListQuerySchema) {}
 class CreateTicketDto extends zodDto(createSupportTicketSchema) {}
@@ -41,6 +57,21 @@ const notFound = () => new NotFoundException('Ticket not found');
 const closed = () =>
   apiError(409, 'TICKET_CLOSED', 'This ticket is closed: open a new one to write again');
 const stale = () => apiError(409, 'STALE', 'Someone changed this meanwhile: reload and try again');
+const ticketLimit = () =>
+  apiError(429, 'TICKET_LIMIT', `At most ${L.perDay} new tickets a day: try tomorrow`, {
+    limit: L.perDay,
+  });
+/** 422 with how many the ticket has (the owner's decision of 20 Dec 2026: 3 a ticket in all). */
+const screenshotLimit = (attached: number) =>
+  apiError(
+    422,
+    'SCREENSHOT_LIMIT',
+    `At most ${L.screenshots} screenshots a ticket; this one has ${attached}`,
+    { limit: L.screenshots, attached },
+  );
+
+/** Who may write to a ticket, re-checked in the transaction after a slow upload. */
+const SUPPORT_ROLES: readonly Role[] = ['OWNER', 'ADMIN'];
 
 /**
  * Support tickets, the institute's side (phase 2 item 7b, docs/plans/phase2.md → P2-7b;
@@ -51,6 +82,12 @@ const stale = () => apiError(409, 'STALE', 'Someone changed this meanwhile: relo
  *
  * Every time comes from the database's clock (`now()`, the transaction's start), as the platform's
  * replies do, so "a Jantrik reply after the institute last looked" compares one clock.
+ *
+ * Screenshots (the owner's decision of 20 Dec 2026): a new ticket and a reply may carry images, at
+ * most SUPPORT_LIMITS.screenshots a ticket in all, counted under the ticket's row lock. Each is a
+ * SUPPORT_SCREENSHOT stored file (re-encoded, on the institute's storage total) bound to its
+ * message by support_ticket_screenshots, and read only through the ticket's own route. The two
+ * routes are @OwnTransaction: the images are decoded holding no database connection.
  */
 @Injectable()
 export class SupportService {
@@ -58,6 +95,9 @@ export class SupportService {
     private readonly db: Db,
     private readonly audit: AuditService,
     private readonly context: RequestContext,
+    private readonly transaction: RequestTransaction,
+    private readonly uploads: ImageUploads,
+    @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
   /** The institute's tickets, the latest activity first; at most SUPPORT_LIMITS.list (`cut`). */
@@ -105,32 +145,39 @@ export class SupportService {
   }
 
   /**
-   * A new ticket with its first message. Under the institute's advisory lock: the number is the
-   * next one (from 1), and at most SUPPORT_LIMITS.perDay tickets a day, the institute's own day,
-   * counted in the database inside this transaction (429 TICKET_LIMIT).
+   * POST /support/tickets (an @OwnTransaction route). With screenshots: a short transaction first
+   * refuses a day already at its limit before anything is decoded; each image is re-encoded in
+   * turn holding no database connection; then one transaction opens the ticket with them.
    */
-  async open(input: CreateSupportTicketInput): Promise<SupportTicketDetail> {
+  async openWith(
+    input: CreateSupportTicketInput,
+    uploads: readonly UploadedImage[],
+  ): Promise<SupportTicketDetail> {
+    if (uploads.length === 0) return this.transaction.run(() => this.open(input, []));
+    const roles = { roles: SUPPORT_ROLES };
+    await this.transaction.run(async () => {
+      if ((await this.day()).today >= L.perDay) throw ticketLimit();
+    }, roles);
+    const images = await this.prepare(uploads);
+    return this.transaction.run(() => this.open(input, images), roles);
+  }
+
+  /**
+   * A new ticket with its first message (and its screenshots). Under the institute's advisory
+   * lock: the number is the next one (from 1), and at most SUPPORT_LIMITS.perDay tickets a day,
+   * the institute's own day, counted in the database inside this transaction (429 TICKET_LIMIT).
+   */
+  private async open(
+    input: CreateSupportTicketInput,
+    images: readonly PreparedImage[],
+  ): Promise<SupportTicketDetail> {
     const tx = this.db.tx;
     const tenantId = this.context.requireTenantId();
     const me = this.context.requirePrincipal().userId;
     await tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtextextended(${`support-tickets:${tenantId}`}, 0))`;
-    const [day] = await tx.$queryRaw<{ today: number; last: number; now: Date }[]>`
-      SELECT count(s.id) FILTER (
-               WHERE s.created_at >= (date_trunc('day', now() AT TIME ZONE t.timezone)
-                                      AT TIME ZONE t.timezone))::int AS today,
-             coalesce(max(s.number), 0)::int AS last,
-             now() AS now
-      FROM public.tenants t
-      LEFT JOIN public.support_tickets s ON s.tenant_id = t.id
-      WHERE t.id = (SELECT app_current_tenant_id())
-      GROUP BY t.id`;
-    if (!day) throw new Error('No institute in the request context');
-    if (day.today >= L.perDay) {
-      throw apiError(429, 'TICKET_LIMIT', `At most ${L.perDay} new tickets a day: try tomorrow`, {
-        limit: L.perDay,
-      });
-    }
+    const day = await this.day();
+    if (day.today >= L.perDay) throw ticketLimit();
     const number = day.last + 1;
     const ticket = await tx.supportTicket.create({
       data: {
@@ -146,7 +193,7 @@ export class SupportService {
       },
       select: { id: true },
     });
-    await tx.supportTicketMessage.create({
+    const message = await tx.supportTicketMessage.create({
       data: {
         tenantId,
         ticketId: ticket.id,
@@ -157,13 +204,94 @@ export class SupportService {
       },
       select: { id: true },
     });
+    const screenshots = await this.attach(ticket.id, message.id, 0, images);
     await this.audit.record({
       entity: 'support_ticket',
       entityId: ticket.id,
       action: 'CREATE',
-      newValues: { number, subject: input.subject, category: input.category, status: 'OPEN' },
+      newValues: {
+        number,
+        subject: input.subject,
+        category: input.category,
+        status: 'OPEN',
+        ...(screenshots.length > 0 ? { screenshots } : {}),
+      },
     });
     return this.detail(ticket.id);
+  }
+
+  /** Today's new tickets (the institute's own day), the last number and the database's time. */
+  private async day(): Promise<{ today: number; last: number; now: Date }> {
+    const [day] = await this.db.tx.$queryRaw<{ today: number; last: number; now: Date }[]>`
+      SELECT count(s.id) FILTER (
+               WHERE s.created_at >= (date_trunc('day', now() AT TIME ZONE t.timezone)
+                                      AT TIME ZONE t.timezone))::int AS today,
+             coalesce(max(s.number), 0)::int AS last,
+             now() AS now
+      FROM public.tenants t
+      LEFT JOIN public.support_tickets s ON s.tenant_id = t.id
+      WHERE t.id = (SELECT app_current_tenant_id())
+      GROUP BY t.id`;
+    if (!day) throw new Error('No institute in the request context');
+    return day;
+  }
+
+  /**
+   * Each screenshot re-encoded in turn (ImageService decides by the bytes: PNG, JPEG or WebP;
+   * anything else 422 IMAGE_INVALID), in no transaction. Each counts against the person's upload
+   * limit, as every image does.
+   */
+  private async prepare(uploads: readonly UploadedImage[]): Promise<PreparedImage[]> {
+    // multer stops a 4th file already (ScreenshotUploads); this holds without it.
+    if (uploads.length > L.screenshots) throw screenshotLimit(0);
+    const images: PreparedImage[] = [];
+    for (const upload of uploads) {
+      if (!upload.buffer?.length) {
+        throw apiError(400, 'FILE_REQUIRED', 'A screenshot is empty', { field: 'screenshots' });
+      }
+      images.push(await this.uploads.prepare('SUPPORT_SCREENSHOT', upload));
+    }
+    return images;
+  }
+
+  /**
+   * Stores the screenshots (413 STORAGE_FULL past the institute's total) and binds them to the
+   * message, after the `attached` the ticket has: its ids, in order.
+   */
+  private async attach(
+    ticketId: string,
+    messageId: string,
+    attached: number,
+    images: readonly PreparedImage[],
+  ): Promise<string[]> {
+    const tenantId = this.context.requireTenantId();
+    const ids: string[] = [];
+    for (const [i, image] of images.entries()) {
+      const stored = await this.uploads.store(image, null);
+      await this.db.tx.supportTicketScreenshot.create({
+        data: { tenantId, ticketId, messageId, position: attached + i + 1, fileId: stored.id },
+        select: { id: true },
+      });
+      ids.push(stored.id);
+    }
+    return ids;
+  }
+
+  /** The ticket's screenshots; 422 SCREENSHOT_LIMIT when `adding` more would pass the limit. */
+  private async room(id: string, adding: number): Promise<number> {
+    const attached = await this.db.tx.supportTicketScreenshot.count({ where: { ticketId: id } });
+    if (adding > 0 && attached + adding > L.screenshots) throw screenshotLimit(attached);
+    return attached;
+  }
+
+  /** GET …/screenshots/:fileId: the file, only when it is attached to this ticket (else 404). */
+  async screenshotFile(id: string, fileId: string): Promise<string> {
+    const row = await this.db.tx.supportTicketScreenshot.findFirst({
+      where: { ticketId: id, fileId },
+      select: { fileId: true },
+    });
+    if (!row) throw new NotFoundException('Screenshot not found');
+    return row.fileId;
   }
 
   /**
@@ -203,6 +331,21 @@ export class SupportService {
       newest.length < L.thread
         ? newest.length
         : await tx.supportTicketMessage.count({ where: { ticketId: id } });
+    // At most SUPPORT_LIMITS.screenshots on the whole ticket.
+    const shots = await tx.supportTicketScreenshot.findMany({
+      where: { ticketId: id },
+      orderBy: { position: 'asc' },
+      select: { messageId: true, fileId: true },
+    });
+    const metas = shots.length > 0 ? await this.files.metaMany(shots.map((s) => s.fileId)) : [];
+    const refs = new Map<string, FileRef>(
+      metas.map((f) => [
+        f.id,
+        { id: f.id, mime: f.mime, sizeBytes: f.sizeBytes, width: f.width, height: f.height },
+      ]),
+    );
+    const shotsOf = (messageId: string) =>
+      shots.filter((s) => s.messageId === messageId).flatMap((s) => refs.get(s.fileId) ?? []);
     const people = [
       ...new Set([ticket.openedById, ...newest.flatMap((m) => m.authorUserId ?? [])]),
     ];
@@ -241,9 +384,11 @@ export class SupportService {
           authorNameBn: who?.nameBn ?? null,
           body: m.body,
           createdAt: m.createdAt.toISOString(),
+          screenshots: shotsOf(m.id),
         };
       }),
       messageCount,
+      screenshotCount: shots.length,
     };
   }
 
@@ -262,14 +407,47 @@ export class SupportService {
   }
 
   /**
-   * The institute replies (P2-7b.4): it becomes Jantrik's turn (OPEN), a RESOLVED ticket reopens;
-   * a CLOSED one takes no reply (409 TICKET_CLOSED: open a new ticket).
+   * POST /support/tickets/:id/messages (an @OwnTransaction route). With screenshots: a short
+   * transaction first refuses a ticket that is not this institute's (404), is closed (409) or has
+   * no room left (422), before anything is decoded; then the images are re-encoded holding no
+   * database connection, and the reply is written in one transaction that counts again under the
+   * ticket's row lock (two replies at once never pass the limit together).
    */
-  async reply(id: string, body: string): Promise<SupportTicketDetail> {
+  async replyWith(
+    id: string,
+    body: string,
+    uploads: readonly UploadedImage[],
+  ): Promise<SupportTicketDetail> {
+    if (uploads.length === 0) return this.transaction.run(() => this.reply(id, body, []));
+    const roles = { roles: SUPPORT_ROLES };
+    await this.transaction.run(async () => {
+      const ticket = await this.db.tx.supportTicket.findFirst({
+        where: { id },
+        select: { status: true },
+      });
+      if (!ticket) throw notFound();
+      if (!statusAfterInstituteReply(ticket.status)) throw closed();
+      await this.room(id, uploads.length);
+    }, roles);
+    const images = await this.prepare(uploads);
+    return this.transaction.run(() => this.reply(id, body, images), roles);
+  }
+
+  /**
+   * The institute replies (P2-7b.4): it becomes Jantrik's turn (OPEN), a RESOLVED ticket reopens;
+   * a CLOSED one takes no reply (409 TICKET_CLOSED: open a new ticket). Its screenshots, counted
+   * under the row lock: 422 SCREENSHOT_LIMIT when they would pass the ticket's limit.
+   */
+  private async reply(
+    id: string,
+    body: string,
+    images: readonly PreparedImage[],
+  ): Promise<SupportTicketDetail> {
     const tx = this.db.tx;
     const ticket = await this.lock(id);
     const next = statusAfterInstituteReply(ticket.status);
     if (!next) throw closed();
+    const attached = await this.room(id, images.length);
     const message = await tx.supportTicketMessage.create({
       data: {
         tenantId: this.context.requireTenantId(),
@@ -280,6 +458,7 @@ export class SupportService {
       },
       select: { id: true },
     });
+    const screenshots = await this.attach(id, message.id, attached, images);
     await tx.$executeRaw`
       UPDATE public.support_tickets
       SET status = ${next}::support_ticket_status, last_message_at = now(),
@@ -290,7 +469,12 @@ export class SupportService {
       entityId: message.id,
       action: 'CREATE',
       oldValues: { status: ticket.status },
-      newValues: { ticketId: id, number: ticket.number, status: next },
+      newValues: {
+        ticketId: id,
+        number: ticket.number,
+        status: next,
+        ...(screenshots.length > 0 ? { screenshots } : {}),
+      },
     });
     return this.detail(id);
   }
@@ -326,12 +510,18 @@ const Id = () => Param('id', ParseUUIDPipe);
  * still open a ticket and reply (`@AllowedWhenReadOnly()`, P2-7b.7, docs/exit.md → Read-only): the
  * export window is when they most need help. Closing is not among them. A suspended institute
  * reaches no route at all.
+ *
+ * Opening and replying take JSON, or multipart/form-data with the same text fields and up to
+ * SUPPORT_LIMITS.screenshots images in `screenshots` (each at most 5 MB).
  */
 @Controller('support')
 @RequireModule('CORE')
 @Roles('OWNER', 'ADMIN')
 export class SupportController {
-  constructor(private readonly support: SupportService) {}
+  constructor(
+    private readonly support: SupportService,
+    @Inject(FILE_STORE) private readonly files: FileStore,
+  ) {}
 
   @Get('tickets')
   list(@Query() q: ListQueryDto): Promise<SupportTicketList> {
@@ -345,8 +535,13 @@ export class SupportController {
 
   @Post('tickets')
   @AllowedWhenReadOnly()
-  open(@Body() dto: CreateTicketDto): Promise<SupportTicketDetail> {
-    return this.support.open(dto);
+  @OwnTransaction()
+  @ScreenshotUploads()
+  open(
+    @Body() dto: CreateTicketDto,
+    @UploadedFiles() screenshots: UploadedImage[] | undefined,
+  ): Promise<SupportTicketDetail> {
+    return this.support.openWith(dto, screenshots ?? []);
   }
 
   @Get('tickets/:id')
@@ -354,10 +549,30 @@ export class SupportController {
     return this.support.detail(id);
   }
 
+  /**
+   * A screenshot of the ticket, as stored (PNG or JPEG, its own type; helmet's nosniff on every
+   * answer): only when attached to this ticket, else 404. No public address exists.
+   */
+  @Get('tickets/:id/screenshots/:fileId')
+  async screenshot(
+    @Id() id: string,
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    await sendStoredImage(this.files, await this.support.screenshotFile(id, fileId), req, res);
+  }
+
   @Post('tickets/:id/messages')
   @AllowedWhenReadOnly()
-  reply(@Id() id: string, @Body() dto: ReplyDto): Promise<SupportTicketDetail> {
-    return this.support.reply(id, dto.body);
+  @OwnTransaction()
+  @ScreenshotUploads()
+  reply(
+    @Id() id: string,
+    @Body() dto: ReplyDto,
+    @UploadedFiles() screenshots: UploadedImage[] | undefined,
+  ): Promise<SupportTicketDetail> {
+    return this.support.replyWith(id, dto.body, screenshots ?? []);
   }
 
   @Post('tickets/:id/close')

@@ -165,6 +165,10 @@ function encodersFor(kind: StoredFileKind): { flatten: boolean; encoders: Encode
       // A diagram printed on a paper (phase 2 item 2a, P2-2.3): on white, a PNG keeps its lines
       // sharp; a photo that will not fit as a PNG becomes a JPEG.
       return { flatten: true, encoders: [png(256), ...[85, 75, 65, 55, 45].map(jpeg)] };
+    case 'SUPPORT_SCREENSHOT':
+      // A screenshot for Jantrik's support (the owner's decision of 20 Dec 2026): a PNG keeps its
+      // text sharp; a photo-like screen that will not fit as one becomes a JPEG.
+      return { flatten: true, encoders: [png(256), ...[85, 75, 65, 55, 45].map(jpeg)] };
     case 'DOCUMENT_ASSET':
       // P8 (the document designer) decides how its assets are processed; nothing uploads one yet.
       throw new Error('DOCUMENT_ASSET uploads are not supported yet');

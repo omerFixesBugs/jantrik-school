@@ -320,6 +320,8 @@ describe('support tickets', () => {
         authorNameBn: null,
         body: 'Thanks, we are looking at it.',
         createdAt: expect.any(String),
+        // Jantrik attaches nothing (its replies are text: the owner's decision of 20 Dec 2026).
+        screenshots: [],
       });
       expect(raw.text).not.toContain('Test Platform Admin');
       expect(raw.text).not.toMatch(/platformAdmin/i);
