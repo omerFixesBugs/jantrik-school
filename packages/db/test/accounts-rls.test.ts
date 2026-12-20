@@ -685,4 +685,73 @@ describe('accounts: RLS, grants and the rules of the books', () => {
       'updated_at',
     ]);
   });
+
+  /**
+   * Phase 2 item 7c, the owner's decisions of 20 Dec 2026: the books' financial year starts on the
+   * 1st of a month, July by default. The app sets it (its own column grant, nothing else added);
+   * 1 to 12 only, never NULL (the CHECK, for the owner role too).
+   */
+  it('financial_year_start_month: July by default; the app sets 1 to 12, nothing else', async () => {
+    const s = await accountsInstitute(app);
+    const month = async (tenantId = s.tenantId) =>
+      (
+        await withTenant(
+          app,
+          tenantId,
+          (tx) =>
+            tx.$queryRaw<
+              { month: number }[]
+            >`SELECT financial_year_start_month AS month FROM accounts_settings`,
+        )
+      )[0]!.month;
+    const set = (client: PrismaClient, value: number | null) =>
+      withTenant(
+        client,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE accounts_settings SET financial_year_start_month = ${value}::smallint`,
+      );
+    expect(await month()).toBe(7);
+    expect(await set(app, 1)).toBe(1);
+    expect(await month()).toBe(1);
+    expect(await set(app, 12)).toBe(1);
+    for (const bad of [0, 13, -7]) {
+      await expect(set(app, bad), String(bad)).rejects.toThrow(
+        /accounts_settings_financial_year_start_month/,
+      );
+      await expect(set(owner, bad), String(bad)).rejects.toThrow(
+        /accounts_settings_financial_year_start_month/,
+      );
+    }
+    await expect(set(app, null)).rejects.toThrow(/null/i);
+    expect(await month()).toBe(12);
+    // Another institute's row is out of reach (RLS unchanged): nothing updated.
+    const other = await accountsInstitute(app);
+    expect(
+      await withTenant(
+        app,
+        other.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE accounts_settings SET financial_year_start_month = 3 WHERE tenant_id = ${s.tenantId}::uuid`,
+      ),
+    ).toBe(0);
+    expect([await month(), await month(other.tenantId)]).toEqual([12, 7]);
+    // The app's UPDATE grant on accounts_settings: the existing columns plus this one, nothing
+    // else (the institute and the row's id never change).
+    const columns = await owner.$queryRaw<{ column: string }[]>`
+      SELECT a.attname::text AS column
+      FROM pg_attribute a
+      WHERE a.attrelid = 'public.accounts_settings'::regclass AND a.attnum > 0
+        AND NOT a.attisdropped
+        AND has_column_privilege('jantrik_app', a.attrelid, a.attnum, 'UPDATE')
+      ORDER BY a.attname`;
+    expect(columns.map((c) => c.column)).toEqual([
+      'books_start_date',
+      'financial_year_start_month',
+      'lock_date',
+      'posting_cursor',
+      'updated_at',
+      'updated_by_id',
+    ]);
+  });
 });
