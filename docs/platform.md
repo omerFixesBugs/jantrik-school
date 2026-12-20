@@ -4,8 +4,9 @@ The platform area (`/platform` on the web, `/platform/*` on the API) is for Jant
 they onboard institutes, manage plans and invoices, watch usage and answer the institutes'
 support tickets. Platform admins are **not** institute users. They have their own table, login,
 session, guard and audit log, and the platform API returns nothing about an institute's students,
-guardians or attendance beyond counts, and what the institute itself wrote in a support ticket
-(see "Database" below for what enforces that, and what is enforced only by code).
+guardians or attendance beyond counts, and what the institute itself wrote in a support ticket,
+with the screenshots it attached there (see "Database" below for what enforces that, and what is
+enforced only by code).
 
 ## Identity and login
 
@@ -153,7 +154,9 @@ guardians or attendance beyond counts, and what the institute itself wrote in a 
       `platform_reply_support_ticket(id, body, status, seen_updated_at, ip)`,
       `platform_set_support_ticket_status(id, status, seen_updated_at, ip)`,
       `platform_list_trial_requests(status, after_at, after_id, limit)`,
-      `platform_close_trial_request(id, note, ip)`
+      `platform_close_trial_request(id, note, ip)`,
+      `platform_get_support_screenshot(ticket_id, file_id, ip)` (the owner's decision of 20 Dec
+      2026: one screenshot of a ticket, audited)
 - **What `jantrik_platform` may read** (column grants, so a function body cannot read more):
   - Institute metadata: `tenants`, `institute_types`, `tenant_modules`, `tenant_subscriptions`.
   - Owner names and phones: `staff_profiles (name, name_bn, phone)` and
@@ -168,6 +171,13 @@ guardians or attendance beyond counts, and what the institute itself wrote in a 
   - Support (phase 2 item 7b, P2-7b.3): `support_tickets` and `support_ticket_messages` (what the
     institute wrote to Jantrik on purpose: a ticket's subject and messages), and
     `module_trial_requests` (the trial-request inbox).
+  - A ticket's screenshots (the owner's decision of 20 Dec 2026): `support_ticket_screenshots`
+    (which file is on which message), and of `stored_files` only `id, tenant_id, kind, mime,
+bytes`, through one policy (`platform_support_screenshot`): a `SUPPORT_SCREENSHOT` file that a
+    `support_ticket_screenshots` row attaches to a ticket. No other stored file of any institute
+    (a photo, a logo, a memo, an unattached screenshot) is visible to it, and only
+    `platform_get_support_screenshot` reads those bytes, for the ticket it names
+    (`support-screenshots-rls.test.ts`).
   - **Never** a student's or guardian's name, phone or address, unless the institute wrote it in a
     ticket; never an SMS text, import rows or attendance records: there is no grant on those
     columns or tables (`platform-institutes.test.ts` pins the list of institute tables it may
@@ -394,15 +404,18 @@ platform code, no money, no SMS. Tables: [database.md](database.md) → Self-ser
 
 ## Support tickets (phase 2 item 7b)
 
-Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7b.8). Tables:
-[database.md](database.md) → Support tickets. In-app only: no SMS, no email, no attachments.
+Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7b.8), and the
+owner's decisions of 20 Dec 2026 (screenshots; the admin's id in the institute's log). Tables:
+[database.md](database.md) → Support tickets. In-app only: no SMS, no email; no attachment but
+the institute's screenshots (below).
 
 - **The institute** (OWNER and ADMIN, CORE module; `apps/api/src/support`, under RLS as the
   signed-in person): `GET /support/tickets?status` (the latest activity first, at most 200, `cut`
   past it, a `newReply` mark), `POST /support/tickets {subject, category, body}`,
   `GET /support/tickets/:id` (the newest 300 messages and `messageCount`; marks Jantrik's replies
   seen), `POST /support/tickets/:id/messages {body}`,
-  `POST /support/tickets/:id/close {updatedAt}`, `GET /support/unread` (the dashboard notice).
+  `POST /support/tickets/:id/close {updatedAt}`, `GET /support/unread` (the dashboard notice),
+  `GET /support/tickets/:id/screenshots/:fileId` (one screenshot, below).
   Categories: QUESTION, PROBLEM, DATA_FIX, BILLING, IDEA, OTHER. Subject 3 to 150 characters on
   one line, a message 1 to 5000 (the CHECKs; a 400 otherwise).
 - **Numbers and the limit:** a ticket's number is the institute's next (`max + 1`), and at most 10
@@ -427,10 +440,10 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
   message has no name and no id, `jantrik_app` cannot read
   `support_ticket_messages.platform_admin_id` (column grants), and the institute's audit entries of
   a reply or a status change carry no admin id (`via: "platform"`); the platform's audit log names
-  the admin. The trial-request close is different today: its institute entry names the admin
+  the admin. The trial-request close is different: its institute entry names the admin
   (`platformAdminId`), as the institute entries of the other platform functions do (status,
-  modules, limits, billing, exports, exits). Whether the institute's log (and its export) should
-  keep that id is an open question for the owner.
+  modules, limits, billing, exports, exits). The owner decided on 20 Dec 2026 to keep that: the
+  institute's log (and its export) keeps the admin's id.
 - **Seen:** a Jantrik reply counts as new while `last_message_by` is PLATFORM and
   `institute_seen_at` is before `last_message_at`; reading the ticket sets `institute_seen_at` to
   the `last_message_at` it read (never later, so a reply that lands meanwhile stays new). The
@@ -441,12 +454,44 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
 - **Messages are append-only:** neither `jantrik_app` nor `jantrik_platform` may UPDATE or DELETE
   one; an institute message must name the signed-in person, a Jantrik one an admin and no user
   (restrictive policies and a CHECK).
+- **Screenshots** (the owner's decision of 20 Dec 2026): opening a ticket and replying take JSON,
+  or multipart/form-data with the same text fields and up to 3 images in `screenshots`; at most 3
+  a ticket across all its institute messages.
+  - **Images only, by their bytes:** PNG, JPEG or WebP by magic bytes (never the name or the
+    type sent); SVG, GIF, HEIC, HTML or anything else is 422 `IMAGE_INVALID`. Each at most 5 MB,
+    refused as it streams (422 `SCREENSHOT_TOO_LARGE` with `maxBytes`); a 4th, in one request or
+    on the ticket, is 422 `SCREENSHOT_LIMIT` (`limit`, and `attached` on the ticket). Nothing is
+    written then.
+  - **Stored** as `SUPPORT_SCREENSHOT` files ([files.md](files.md): re-encoded as PNG, or JPEG
+    when that will not fit, at most 2400 px and 1 MB), on the institute's storage total (413
+    `STORAGE_FULL`), bound to the message by `support_ticket_screenshots` (append-only; positions
+    1 to 3 a ticket, so the database holds the limit too).
+  - **The limit under a lock:** the routes are `@OwnTransaction` (the images are decoded holding
+    no database connection; a multipart request weighs 3 upload slots). A short transaction first
+    refuses a ticket that is not the institute's (404), closed (409) or full (422); the reply's
+    own transaction counts again under the ticket's row lock, so two replies at once never pass 3
+    together (race test in `support-screenshots.e2e-spec.ts`). A new ticket checks the day's
+    limit first the same way.
+  - **Private:** `GET /support/tickets/:id/screenshots/:fileId` (OWNER and ADMIN) serves one only
+    when it is attached to that ticket (else 404), with its own type, `nosniff` and
+    `Cache-Control: private, no-cache`; no public address exists. A read-only institute's owners
+    read them and still attach (`@AllowedWhenReadOnly()`).
+  - **Jantrik reads, never attaches:** `platform_get_support_ticket` lists each message's
+    screenshot ids; `GET /platform/support/tickets/:id/screenshots/:fileId` reads one through
+    `platform_get_support_screenshot` (the file must be attached to a message of that ticket:
+    any other id, of that institute or another, is 404), `Cache-Control: private, no-store`, and
+    each view is written to the platform's audit log (`SUPPORT_SCREENSHOT_VIEW`, with the ticket)
+    before the bytes are sent. The platform page loads none by itself: each opens on a click.
+    Jantrik's replies stay text (`/platform/*` takes JSON only: 415 `JSON_REQUIRED`).
+  - **Deleting:** nothing deletes a ticket or a message today. If tickets are ever removed, their
+    screenshots and the stored files go with them (no other path deletes one).
 - **The platform** (`apps/api/src/platform/platform-support.ts`, one function each):
   `GET /platform/support/tickets?status&category&institute&after&afterId&limit` (the one waiting
   longest first: `last_message_at`, then id; keyset paging), `GET /platform/support/count` (OPEN
   tickets, the nav's count), `GET /platform/support/tickets/:id`,
   `POST /platform/support/tickets/:id/messages {body, status, updatedAt}` (status WAITING by
-  default, or RESOLVED), `POST /platform/support/tickets/:id/status {status, updatedAt}`. A body
+  default, or RESOLVED), `POST /platform/support/tickets/:id/status {status, updatedAt}`,
+  `GET /platform/support/tickets/:id/screenshots/:fileId` (one screenshot, audited). A body
   the CHECK would refuse is a 400 (the function's own check is the CHECK's). These routes map
   errors with `supportDbError`: a value the database refused (a CHECK, a NUL, a time it cannot
   take) is a 400, logged at warn by its codes, and the closed-ticket trigger is 409
@@ -458,9 +503,11 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
   `TRIAL_REQUEST_CLOSED` when closed already). Closing switches nothing (the institute page's
   switch stays the way) and frees the module for a new request.
 - **Audit:** institute side `support_ticket` (CREATE, the close or a platform status change as
-  UPDATE) and `support_message` (CREATE); platform side `SUPPORT_REPLY`, `SUPPORT_STATUS` and
-  `TRIAL_REQUEST_CLOSED` (with the note; its institute entry, `module_trial_request` UPDATE, also
-  carries the note and `platformAdminId`, see "Jantrik support" above).
+  UPDATE) and `support_message` (CREATE), each with the ids of its `screenshots` when it has some;
+  platform side `SUPPORT_REPLY`, `SUPPORT_STATUS`, `TRIAL_REQUEST_CLOSED` (with the note; its
+  institute entry, `module_trial_request` UPDATE, also carries the note and `platformAdminId`, see
+  "Jantrik support" above) and `SUPPORT_SCREENSHOT_VIEW` (a screenshot opened; the file's id, the
+  ticket's id and number; platform side only, as a read).
 - **Web:** institute `/support`, `/support/new`, `/support/[id]` (sidebar "Support", admin group)
   and the dashboard notice (`components/support/reply-notice.tsx`); platform `/platform/support`,
   `/platform/support/[id]` and `/platform/trial-requests`, with the OPEN count on the nav.
@@ -487,7 +534,8 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
 Platform actions on institutes (part 2 onwards): a change made by a platform function (status,
 modules, limits, an exit: `INSTITUTE_EXIT_RECORDED`, `INSTITUTE_EXIT_CANCELLED`; support:
 `SUPPORT_REPLY`, `SUPPORT_STATUS`, `TRIAL_REQUEST_CLOSED`) writes its audit entries, platform and
-institute side, in the same transaction. The move to read-only at
+institute side, in the same transaction. A support screenshot opened (`SUPPORT_SCREENSHOT_VIEW`)
+is a read, not a change: platform side only, written before the image is sent. The move to read-only at
 `access_ends_on` is no admin's action: it is audited in the institute's log only (no actor, the
 counts and revoked sessions), and the platform page shows when it happened.
 Creating an institute runs in two steps (see "Database"): the institute, its owner invitation and

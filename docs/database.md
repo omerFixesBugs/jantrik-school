@@ -2540,6 +2540,45 @@ last_message_by, closed_at, updated_at)`, `platform_read` and `platform_update`.
   `jantrik_platform_app` reads no table, the functions); `schema-safety.test.ts` lists the two
   tables and checks the seven functions.
 
+**Screenshots** (the owner's decision of 20 Dec 2026: up to 3 a ticket, images only, 5 MB each,
+private; Tier C). Two migrations: `20261220225322_stored_file_kind_support_screenshot` adds
+`SUPPORT_SCREENSHOT` to `stored_file_kind` alone (a new enum value cannot be used in the
+transaction that adds it); `20261220230000_support_screenshots` does the rest.
+
+- **`support_ticket_screenshots`** (tenant table, append-only: `SELECT, INSERT` for `jantrik_app`,
+  no UPDATE or DELETE for anyone): `(tenant_id, ticket_id)` → `support_tickets`,
+  `(tenant_id, ticket_id, message_id)` → `support_ticket_messages (tenant_id, ticket_id, id)` (a
+  new unique key there: the message is one of that ticket's), the kind-bound file
+  (`file_id`, `file_kind` always `SUPPORT_SCREENSHOT`, CHECK `support_ticket_screenshots_file_kind`
+  → `stored_files (tenant_id, id, kind)`; `UNIQUE (tenant_id, file_id, file_kind)`: a file is
+  attached once), `position` 1–3 (CHECK `support_ticket_screenshots_position`,
+  `UNIQUE (tenant_id, ticket_id, position)`: the ticket's limit across its messages). Forced RLS,
+  the wrapped `tenant_isolation`, `UNIQUE (tenant_id, id)`; restrictive `institute_attacher`
+  (INSERT: only on an INSTITUTE message of that ticket written by the signed-in person, never
+  Jantrik's or a colleague's). `jantrik_platform`: SELECT and `platform_read`.
+- **`stored_files`** gains, for `jantrik_platform` only, `SELECT (id, tenant_id, kind, mime,
+bytes)` and the policy `platform_support_screenshot` (FOR SELECT: `kind = 'SUPPORT_SCREENSHOT'`
+  and a `support_ticket_screenshots` row attaches it). No other file of any institute, no hash,
+  size or creator, and no write. Its kind CHECKs gain `SUPPORT_SCREENSHOT` (a PNG or a JPEG of at
+  most 1 048 576 bytes), every other kind's rule word for word (NOT VALID, then validated).
+- **Functions:** `platform_get_support_screenshot(ticket_id, file_id, ip)` returns
+  `(mime, bytes)` only for a file attached to a message of that ticket (`PLATFORM_NOT_FOUND`
+  otherwise, writing nothing) and writes `SUPPORT_SCREENSHOT_VIEW` to `platform_audit_logs`
+  (the file, the ticket's id and number); as every platform function: owned by
+  `jantrik_platform`, `(SELECT app_current_platform_admin_id())` first, `search_path` pinned,
+  REVOKE/GRANT (EXECUTE for `jantrik_platform_app` only) before OWNER TO.
+  `platform_get_support_ticket` is redefined as its owner (grants kept) to give each message its
+  `screenshots` (file ids in position order); nothing else of it changes.
+- Exit: `support_ticket_screenshots` INSTITUTE; the images are exported with the institute's other
+  stored files (`files/support-screenshot/`). Nothing deletes a ticket today; if tickets are ever
+  removed, their screenshots and the stored files go with them. Tests:
+  `support-screenshots-rls.test.ts` (isolation both ways, append-only grants, positions, the
+  kind-bound key, the attacher policy, what `jantrik_platform` sees of `stored_files`, the
+  function: the right ticket's file, another ticket's, another institute's, another kind, an
+  unattached screenshot, unknown ids, the session, the audit entry); `files-rls.test.ts` (the
+  kind's caps); `platform-institutes.test.ts` (the tables it may read: `stored_files` and
+  `support_ticket_screenshots` added); `schema-safety.test.ts` (the table and the function).
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one
