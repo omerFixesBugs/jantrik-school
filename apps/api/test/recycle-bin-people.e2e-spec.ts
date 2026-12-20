@@ -230,7 +230,7 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
     const [qi, pi] = [await itemOf(q.id), await itemOf(paper.id)];
 
     // No longer Maths in any section: their own items are listed, but neither opened (the
-    // subject's questions are no longer theirs to read, review round 2 of #168) nor restored.
+    // subject's questions are no longer theirs to read, review round 3 of #168) nor restored.
     await mathTeachers(s.sections.six, []);
     try {
       expect((await list('', s.tokens.teacher)).items.map((i) => i.id)).toEqual(
@@ -258,7 +258,7 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
     expect(await exists('question_papers', paper.id)).toBe(true);
   });
 
-  // Review round 2 of #168 (must-fix 1): a paper's questions in the bin are named to a teacher only
+  // Review round 3 of #168 (must-fix 1): a paper's questions in the bin are named to a teacher only
   // when the items are their own; another person's item is counted, never named or linked.
   it('a teacher’s paper with questions in the bin: their own named; another’s only counted', async () => {
     const own = await question('শিক্ষকের নিজের প্রশ্ন');
@@ -459,7 +459,7 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
     await code(restore(item.id).expect(409), 'ALREADY_RESTORED');
   });
 
-  // Review round 2 of #168 (should-fix 3): a student deactivated before a new year (the promotion
+  // Review round 3 of #168 (should-fix 3): a student deactivated before a new year (the promotion
   // skips them) comes back with no class in the current year; the preview and the answer say so.
   it('back to ACTIVE with no class in the current year: the preview and the answer say so', async () => {
     const { id, year } = await withTenant(h.prisma, s.tenantId, async (tx) => {

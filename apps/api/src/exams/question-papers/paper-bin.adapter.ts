@@ -165,7 +165,7 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
     const missing = ids.filter((id) => !found.has(id));
     if (missing.length > 0) {
       // The caller's own items named ("restore them first"); another person's only counted, for
-      // an owner or admin to restore (review round 2 of #168: never its id or label).
+      // an owner or admin to restore (review round 3 of #168: never its id or label).
       const inBin = await this.bin.liveItems('QUESTION', missing, caller);
       throw parentGone('question', {
         missing: missing.length,
@@ -191,7 +191,7 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
   /**
    * The title, instructions and the first questions' first lines (from the bank, or the bin). A
    * teacher reads it only while they build the subject's papers (403 NOT_ASSIGNED), and sees a
-   * question in another person's bin item only as such, with no line (review round 2 of #168).
+   * question in another person's bin item only as such, with no line (review round 3 of #168).
    */
   async preview(item: LoadedBinItem, caller: BinCaller): Promise<RecycleBinPreviewBody> {
     const p = this.paper(item);

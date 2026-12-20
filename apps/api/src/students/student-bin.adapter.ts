@@ -111,7 +111,7 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
    * moment is 409 RESTORE_TAKEN with nothing changed (try again: it is then left out). Back ACTIVE
    * with no class in the current year (deactivated before the year began, so the promotion skipped
    * them), the answer names that year (`notEnrolledIn`): they are enrolled from the profile, as
-   * the restore makes no enrolment (review round 2 of #168). Audited as the student's UPDATE with
+   * the restore makes no enrolment (review round 3 of #168). Audited as the student's UPDATE with
    * `restoredFrom`.
    */
   async restore(item: LoadedBinItem): Promise<BinRestoreNote> {

@@ -90,7 +90,7 @@ restore questions and papers (`RECYCLE_BIN_TEACHER_KINDS`); an item of another k
 rule for them is checked again by the adapter: a question's subject they still teach in an active
 section of the current year, a paper's in a section of its exam's year (403 `NOT_ASSIGNED`, as for
 making one; `exams/question-bank/question-teachers.ts`, `exams/question-papers/paper-teachers.ts`,
-shared with the services), for the preview too (review round 2 of #168): a teacher taken off the
+shared with the services), for the preview too (review round 3 of #168): a teacher taken off the
 subject neither restores nor reads their own deleted question or paper of it. A teacher never
 learns of another person's item through their own: a paper's question in someone else's item is
 counted (`inBinNotYours` in the preview and in the 409), never named or linked, and "an owner or
@@ -134,7 +134,7 @@ way back). A roll taken by a write committing at that moment is 409 `RESTORE_TAK
 and left out, `notEnrolledIn`, `restoredFrom`). Fees: nothing changes; an ACTIVE student is billed
 as any other, as after a return. The restore makes no enrolment and marks no attendance: the days
 while deactivated stay unmarked in the registers. **A student deactivated before a new year began**
-(review round 2 of #168): the promotion's apply skipped them (`SKIPPED_DEACTIVATED`), so they come
+(review round 3 of #168): the promotion's apply skipped them (`SKIPPED_DEACTIVATED`), so they come
 back with no enrolment in the current year, which puts them in no register, device roster or due
 list of it (the dues need an enrolment), and their released roll goes back on the year it was
 taken from (now last year's). The preview and the answer name that year (`notEnrolledIn`, when they

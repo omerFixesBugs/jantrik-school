@@ -63,7 +63,7 @@ export interface RecycleBinAdapter {
   restore(item: LoadedBinItem, caller: BinCaller): Promise<BinRestoreNote | void>;
   /**
    * Counts and first lines from the snapshot (never raw rows). A teacher reads it only under the
-   * same rule as the restore's (review round 2 of #168: 403 NOT_ASSIGNED for a subject they no
+   * same rule as the restore's (review round 3 of #168: 403 NOT_ASSIGNED for a subject they no
    * longer teach), and never learns of another person's item.
    */
   preview(item: LoadedBinItem, caller: BinCaller): Promise<RecycleBinPreviewBody>;

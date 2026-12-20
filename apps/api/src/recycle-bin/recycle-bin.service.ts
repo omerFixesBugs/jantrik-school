@@ -208,7 +208,7 @@ export class RecycleBinService {
    * The live (not restored) items of a kind for these rows: a paper's restore names a question
    * that is itself in the bin ("restore it first"). `yours`: the caller may see and restore it
    * (every item for OWNER/ADMIN, their own for a teacher); an item that is not is for an owner or
-   * admin, and its id and label are never passed on to the caller (review round 2 of #168).
+   * admin, and its id and label are never passed on to the caller (review round 3 of #168).
    */
   async liveItems(
     kind: RecycleBinKind,

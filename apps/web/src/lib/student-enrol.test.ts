@@ -12,7 +12,7 @@ const enrolment = (year: { id: string; name: string }, isCurrent: boolean) => ({
 });
 const lastYear = enrolment({ id: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e', name: '2026' }, false);
 
-// Review round 2 of #168: a student restored from the recycle bin after the year began (the
+// Review round 3 of #168: a student restored from the recycle bin after the year began (the
 // promotion skipped them while deactivated) has no class in it; the profile offers to add one.
 describe('the year a student is added to from the profile', () => {
   it('the current year, for an active student with no class in it', () => {

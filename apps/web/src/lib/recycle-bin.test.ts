@@ -120,7 +120,7 @@ describe('the recycle bin: where restored work is', () => {
     expect(binCanRestore('QUESTION_PAPER', ['TEACHER'])).toBe(true);
   });
 
-  // Review round 2 of #168: no Restore button the API would refuse with RESTORE_TOO_LATE.
+  // Review round 3 of #168: no Restore button the API would refuse with RESTORE_TOO_LATE.
   it('a row offers Restore only to who may, on or before its last day (the institute’s today)', () => {
     const item = { kind: 'QUESTION' as const, restoredAt: null, lastDay: '2026-07-17' };
     expect(binRestoreState(item, ['TEACHER'], '2026-07-17')).toBe('restore');

@@ -197,7 +197,7 @@ export type RecycleBinPreviewBody =
        * Its questions in paper order, each a first line (at most PREVIEW_QUESTIONS). `inBin`: in
        * the bin as an item the reader may restore (any for OWNER/ADMIN, their own for a teacher).
        * `inBinNotYours`: in the bin as another person's item, shown to a teacher with no line
-       * (review round 2 of #168): only an owner or admin restores it.
+       * (review round 3 of #168): only an owner or admin restores it.
        */
       questions: {
         section: 'MCQ' | 'CQ';

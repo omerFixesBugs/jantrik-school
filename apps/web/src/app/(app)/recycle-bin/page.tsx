@@ -778,7 +778,7 @@ function useBinError() {
               )
             : [];
           // Another person's items are only counted to a teacher (never named or linked): an
-          // owner or admin restores them (review round 2 of #168).
+          // owner or admin restores them (review round 3 of #168).
           const notYours = typeof body['inBinNotYours'] === 'number' ? body['inBinNotYours'] : 0;
           switch (parent) {
             case 'question': {

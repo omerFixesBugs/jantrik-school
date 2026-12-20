@@ -168,7 +168,7 @@ export class QuestionBinAdapter implements RecycleBinAdapter, OnModuleInit {
 
   /**
    * The question as it was. A teacher reads it only while they teach its subject, as the bank
-   * shows them its questions (403 NOT_ASSIGNED; review round 2 of #168).
+   * shows them its questions (403 NOT_ASSIGNED; review round 3 of #168).
    */
   async preview(item: LoadedBinItem, caller: BinCaller): Promise<RecycleBinPreviewBody> {
     const q = this.row(item);
