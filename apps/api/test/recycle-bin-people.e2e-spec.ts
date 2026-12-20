@@ -8,16 +8,29 @@ import type {
   RecycleBinItemView,
   RecycleBinList,
   RecycleBinPreview,
+  StudentProfile,
 } from '@jantrik/shared';
+import { LogRetentionService } from '../src/retention/log-retention.service.js';
 import { FakeClock } from './support/clock.js';
 import { examsSchool, type ExamsSchool } from './support/exams.js';
-import { bearer, createHarness, http, type Harness } from './support/harness.js';
-import { ownerClient } from './support/platform.js';
+import {
+  addMember,
+  bearer,
+  createHarness,
+  createTenant,
+  http,
+  otpLogin,
+  type Harness,
+} from './support/harness.js';
+import { ownerClient, platform, platformAdminCookie } from './support/platform.js';
 
 // The owner's decisions of 20 Dec 2026 on the recycle bin (docs/plans/phase2.md → "The owner's
 // decisions of 20 Dec 2026" → 7a; docs/recycle-bin.md): a teacher sees and restores only what they
 // deleted themselves, within the 30 days, and only while they may still do that work (the module's
 // own rule); another person's item is 404 to them, never 403. OWNER/ADMIN keep everyone's.
+// Students join the bin: "Deactivate" keeps an item holding what it changed (never the student's
+// rows: the row stays); OWNER/ADMIN restore it to the status before, with the roll back where no
+// one took it since; its purge removes only the item.
 
 // Wednesday 17 June 2026, 10:00 in Dhaka: the annual exam is ahead.
 const T0 = '2026-06-17T04:00:00.000Z';
@@ -257,5 +270,298 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
 
     await restore(ti.id, s.tokens.teacher).expect(200);
     expect(await exists('questions', inTime.id)).toBe(true);
+  });
+
+  // ───────────────────── Students (the owner, 20 Dec 2026, replacing P2-7a.8) ─────────────────────
+
+  type Restored = RecycleBinItemView & { rollsLeftOut: unknown[] };
+  const deactivate = (id: string, token = s.tokens.admin) =>
+    http(h).post(`/students/${id}/deactivate`).set(bearer(token));
+  const profile = async (id: string) =>
+    (await http(h).get(`/students/${id}`).set(bearer(s.tokens.admin)).expect(200))
+      .body as StudentProfile;
+  const studentRow = (id: string) =>
+    withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.student.findUniqueOrThrow({
+        where: { id },
+        select: { status: true, deletedAt: true, leftOn: true },
+      }),
+    );
+  /** A class 6 খ student with this roll, made for one test. */
+  const pupil = (roll: number) =>
+    withTenant(h.prisma, s.tenantId, async (tx) => {
+      const st = await tx.student.create({
+        data: {
+          tenantId: s.tenantId,
+          studentCode: `B-${randomUUID().slice(0, 8)}`,
+          nameBn: `শিক্ষার্থী ${roll}`,
+          nameEn: `Pupil ${roll}`,
+        },
+      });
+      await tx.enrolment.create({
+        data: {
+          tenantId: s.tenantId,
+          studentId: st.id,
+          academicYearId: s.yearId,
+          classLevelId: s.class6,
+          sectionId: s.sections.sixB,
+          roll,
+        },
+      });
+      return st.id;
+    });
+
+  it('a deactivated student: kept as an item, then back to the status before with the roll, audited', async () => {
+    const child = s.students.six[2]!; // 6 ক, roll 3
+    const before = await profile(child.id);
+    await deactivate(child.id).expect(200);
+    const item = await itemOf(child.id);
+    expect(item).toMatchObject({
+      kind: 'STUDENT',
+      entityId: child.id,
+      label: 'ছাত্র 3',
+      summary: {
+        kind: 'STUDENT',
+        studentCode: child.code,
+        name: { nameBn: 'ছাত্র 3', nameEn: 'Student 3' },
+        statusBefore: 'ACTIVE',
+        section: 'ক',
+        roll: 3,
+      },
+      deletedBy: { id: s.userIds.admin },
+      restoredAt: null,
+    });
+    const [deleted] = (await audits('student', child.id)).filter((a) => a.action === 'DELETE');
+    expect(deleted!.newValues).toMatchObject({
+      status: 'INACTIVE',
+      softDeleted: true,
+      binItemId: item.id,
+    });
+    // The item holds what the delete changed, never the student's rows: the row stays.
+    expect(await studentRow(child.id)).toMatchObject({ status: 'INACTIVE' });
+    const shown = (await open(item.id).expect(200)).body as RecycleBinPreview;
+    expect(shown.body).toEqual({
+      kind: 'STUDENT',
+      statusBefore: 'ACTIVE',
+      changed: false,
+      rolls: [{ year: expect.any(String), section: 'ক', roll: 3, free: true }],
+    });
+
+    const back = (await restore(item.id).expect(200)).body as Restored;
+    expect(back).toMatchObject({ id: item.id, restoredBy: { id: s.userIds.admin } });
+    expect(back.rollsLeftOut).toEqual([]);
+    const after = await profile(child.id);
+    expect(after).toMatchObject({ status: 'ACTIVE', deletedAt: null });
+    expect(after.enrolments).toEqual(before.enrolments);
+    const [entry] = (await audits('student', child.id)).slice(-1);
+    expect(entry).toMatchObject({
+      action: 'UPDATE',
+      actorUserId: s.userIds.admin,
+      oldValues: { status: 'INACTIVE' },
+      newValues: {
+        status: 'ACTIVE',
+        restoredFrom: item.id,
+        rolls: [{ sectionId: s.sections.six, roll: 3 }],
+        rollsLeftOut: [],
+      },
+    });
+    expect((await audits('recycle_bin_item', item.id)).map((a) => [a.action, a.newValues])).toEqual(
+      [['UPDATE', { kind: 'STUDENT', entityId: child.id, restored: true }]],
+    );
+    await code(restore(item.id).expect(409), 'ALREADY_RESTORED');
+  });
+
+  it('a leaver deactivated comes back a leaver; leaving itself keeps nothing in the bin', async () => {
+    const child = s.students.nine[0]!;
+    await http(h)
+      .post(`/students/${child.id}/leave`)
+      .set(bearer(s.tokens.admin))
+      .send({ status: 'TRANSFERRED', leftOn: '2026-06-10', reason: 'অন্য স্কুলে' })
+      .expect(200);
+    expect((await list('?kind=STUDENT')).items.map((i) => i.entityId)).not.toContain(child.id);
+    await deactivate(child.id).expect(200);
+    const item = await itemOf(child.id);
+    expect(item.summary).toMatchObject({ kind: 'STUDENT', statusBefore: 'TRANSFERRED' });
+    await restore(item.id).expect(200);
+    expect(await profile(child.id)).toMatchObject({
+      status: 'TRANSFERRED',
+      leftOn: '2026-06-10',
+      deletedAt: null,
+    });
+  });
+
+  it('a roll given to someone else meanwhile: back without it, and the answer says so', async () => {
+    const child = s.students.six[1]!; // 6 ক, roll 2
+    await deactivate(child.id).expect(200);
+    const item = await itemOf(child.id);
+    // 6 খ's roll 1 moves to 6 ক, into roll 2, the place the deactivation freed.
+    const other = s.students.sixB[0]!;
+    await http(h)
+      .post(`/students/${other.id}/transfer`)
+      .set(bearer(s.tokens.admin))
+      .send({ sectionId: s.sections.six, roll: 2 })
+      .expect(200);
+    const shown = (await open(item.id).expect(200)).body as RecycleBinPreview;
+    expect(shown.body).toMatchObject({
+      kind: 'STUDENT',
+      rolls: [{ section: 'ক', roll: 2, free: false }],
+    });
+
+    const back = (await restore(item.id).expect(200)).body as Restored;
+    expect(back.rollsLeftOut).toEqual([{ year: expect.any(String), section: 'ক', roll: 2 }]);
+    const after = await profile(child.id);
+    expect(after.status).toBe('ACTIVE');
+    expect(after.enrolments.find((e) => e.academicYear.isCurrent)).toMatchObject({
+      section: { id: s.sections.six },
+      roll: null,
+    });
+    expect((await profile(other.id)).enrolments[0]).toMatchObject({ roll: 2 });
+    const [entry] = (await audits('student', child.id)).slice(-1);
+    expect(entry!.newValues).toMatchObject({
+      rolls: [],
+      rollsLeftOut: [{ sectionId: s.sections.six, roll: 2 }],
+    });
+  });
+
+  it('a student changed since the delete: 409 STUDENT_CHANGED, nothing written', async () => {
+    const child = s.students.nine[1]!;
+    await deactivate(child.id).expect(200);
+    const item = await itemOf(child.id);
+    // A change the app itself never makes to a deactivated student, as the owner role.
+    const owner = ownerClient();
+    try {
+      await withTenant(owner, s.tenantId, (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE students SET status = 'DROPPED_OUT', left_on = '2026-06-01' WHERE id = $1::uuid`,
+          child.id,
+        ),
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+    expect(((await open(item.id).expect(200)).body as RecycleBinPreview).body).toMatchObject({
+      kind: 'STUDENT',
+      changed: true,
+    });
+    await code(restore(item.id).expect(409), 'STUDENT_CHANGED');
+    const row = await studentRow(child.id);
+    expect(row.status).toBe('DROPPED_OUT');
+    expect(row.deletedAt).not.toBeNull();
+    expect((await itemOf(child.id)).restoredAt).toBeNull();
+  });
+
+  it('two deactivations at once: one item; the other is told the student is deactivated', async () => {
+    const id = await pupil(11);
+    const [a, b] = await Promise.all([deactivate(id), deactivate(id, s.tokens.owner)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect([a, b].find((r) => r.status === 409)!.body).toMatchObject({ code: 'DEACTIVATED' });
+    expect((await list('?kind=STUDENT')).items.filter((i) => i.entityId === id)).toHaveLength(1);
+  });
+
+  it('back to ACTIVE counts against the plan’s student limit: 422 STUDENT_LIMIT, nothing written', async () => {
+    const id = await pupil(14);
+    await deactivate(id).expect(200);
+    const item = await itemOf(id);
+    const active = await withTenant(h.prisma, s.tenantId, (tx) =>
+      tx.student.count({ where: { status: 'ACTIVE', deletedAt: null } }),
+    );
+    const p = platform(h, await platformAdminCookie(h));
+    const limit = (studentLimit: number | null) =>
+      p
+        .put(`/platform/institutes/${s.tenantId}/limits`)
+        .send({ studentLimit, smsDailyCap: null })
+        .expect(200);
+    await limit(active);
+    try {
+      await code(restore(item.id).expect(422), 'STUDENT_LIMIT');
+      expect((await studentRow(id)).status).toBe('INACTIVE');
+    } finally {
+      await limit(null);
+    }
+    await restore(item.id).expect(200);
+  });
+
+  it('a teacher never restores a student, even one they deactivated: 403 RESTORE_ADMIN_ONLY', async () => {
+    const id = await pupil(13);
+    const m = await addMember(h, s.tenantId, { roles: ['ADMIN'] });
+    const token = (await otpLogin(h, m.phone)).accessToken;
+    await deactivate(id, token).expect(200);
+    const item = await itemOf(id);
+    // A teacher since: the item is theirs, but students are for owners and admins.
+    await http(h)
+      .put(`/staff/${m.userId}/roles`)
+      .set(bearer(s.tokens.owner))
+      .send({ roles: ['TEACHER'] })
+      .expect(200);
+    expect((await list('', token)).items.map((i) => i.id)).toEqual([item.id]);
+    await open(item.id, token).expect(200);
+    await code(restore(item.id, token).expect(403), 'RESTORE_ADMIN_ONLY');
+    // Another teacher: not theirs, so not there.
+    await code(restore(item.id, s.tokens.teacher).expect(404), 'NOT_FOUND');
+    expect((await studentRow(id)).status).toBe('INACTIVE');
+    await restore(item.id).expect(200);
+  });
+
+  it('the purge takes a student’s item only: the student row and its history stay', async () => {
+    const id = await pupil(12);
+    await deactivate(id).expect(200);
+    const item = await itemOf(id);
+    const history = (await audits('student', id)).length;
+    await age(item.id, 31);
+    const retention = h.app.get(LogRetentionService);
+    expect(await retention.purgeRecycleBin(s.tenantId)).toMatchObject({ files: 0, leftBehind: 0 });
+    await open(item.id).expect(404);
+    const row = await studentRow(id);
+    expect(row.status).toBe('INACTIVE');
+    expect(row.deletedAt).not.toBeNull();
+    expect(
+      await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.enrolment.count({ where: { studentId: id } }),
+      ),
+    ).toBe(1);
+    expect(await audits('student', id)).toHaveLength(history);
+    const [entry] = (await audits('recycle_bin_item', item.id)).filter(
+      (a) => a.action === 'DELETE',
+    );
+    expect(entry).toMatchObject({
+      actorUserId: null,
+      oldValues: {
+        kind: 'STUDENT',
+        entityId: id,
+        label: 'শিক্ষার্থী 12',
+        restored: false,
+        files: 0,
+      },
+      newValues: { purged: true },
+    });
+  });
+
+  it('read-only: a student item is listed, its restore refused; the purge skips the institute', async () => {
+    const t = await createTenant(h, { status: 'ARCHIVED' });
+    const owner = await addMember(h, t.id, { roles: ['OWNER'] });
+    const token = (await otpLogin(h, owner.phone)).accessToken;
+    const itemId = randomUUID();
+    const client = ownerClient();
+    try {
+      await withTenant(client, t.id, (tx) =>
+        tx.$executeRawUnsafe(
+          `INSERT INTO recycle_bin_items (id, tenant_id, kind, entity_id, label, summary, snapshot,
+                                          deleted_by_id, deleted_at, purge_after, updated_at)
+           SELECT $1::uuid, $2::uuid, 'STUDENT', gen_random_uuid(), 'পুরনো শিক্ষার্থী', '{}',
+                  '{"tables": []}', $3::uuid, x.at, x.at + interval '30 days', now()
+           FROM (SELECT now() - interval '40 days' AS at) x`,
+          itemId,
+          t.id,
+          owner.userId,
+        ),
+      );
+    } finally {
+      await client.$disconnect();
+    }
+    expect((await list('', token)).items.map((i) => i.id)).toEqual([itemId]);
+    await code(restore(itemId, token).expect(403), 'INSTITUTE_READ_ONLY');
+    const retention = h.app.get(LogRetentionService);
+    expect(await retention.purgeRecycleBin(t.id)).toBeNull();
+    expect((await list('', token)).items.map((i) => i.id)).toEqual([itemId]);
   });
 });
