@@ -37,6 +37,7 @@ import { SelectField } from '@/components/form-kit';
 import { PageGate } from '@/components/page-gate';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { urlPeriod } from '@/lib/accounts-reports';
 
 export default function CashFlowPage() {
   return (
@@ -87,11 +88,11 @@ function CashFlowScreen() {
   const month = today ? monthSoFar(today) : { from: '', to: '' };
   // The month so far by default, from the books' start if they began this month.
   const firstDay = start && month.from < start ? start : month.from;
-  const [period, setPeriod] = useState<{ from: string; to: string } | null>(() => {
-    const from = params.get('from');
-    const to = params.get('to');
-    return from && to ? { from, to } : null;
-  });
+  // Only real calendar dates from the URL; anything else opens the default period (review
+  // round 1 of #170).
+  const [period, setPeriod] = useState<{ from: string; to: string } | null>(() =>
+    urlPeriod(params.get('from'), params.get('to')),
+  );
   const [fundId, setFundId] = useState(params.get('fund') ?? '');
   const from = period?.from ?? firstDay;
   const to = period?.to ?? month.to;

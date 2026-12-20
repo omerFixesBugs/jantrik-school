@@ -29,6 +29,7 @@ import { SelectField, TextField } from '@/components/form-kit';
 import { PageGate } from '@/components/page-gate';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { urlDay } from '@/lib/accounts-reports';
 
 export default function BalanceSheetPage() {
   return (
@@ -70,7 +71,8 @@ function BalanceSheetScreen() {
   const setup = useSetup();
   const today = setup.data?.today ?? '';
   const start = setup.data?.settings?.booksStartDate ?? '';
-  const [picked, setPicked] = useState(params.get('asOf') ?? '');
+  // Only a real calendar date from the URL; anything else opens today (review round 1 of #170).
+  const [picked, setPicked] = useState<string>(urlDay(params.get('asOf')) ?? '');
   const [fundId, setFundId] = useState(params.get('fund') ?? '');
   const asOf = picked || today;
   const ok = !!asOf && !!start && asOf <= today && asOf >= start;
@@ -156,10 +158,14 @@ function BalanceSheetScreen() {
                   </th>
                 </tr>
                 {s.groups.map((g) => (
-                  <Fragment key={g.group?.id ?? 'other'}>
+                  <Fragment key={g.group?.id ?? (g.cashAndBank ? 'books' : 'other')}>
                     <tr>
                       <td className={`${TD} font-medium`} colSpan={cols}>
-                        {g.group ? name(g.group) : t(`other.${kind}`)}
+                        {g.group
+                          ? name(g.group)
+                          : g.cashAndBank
+                            ? t('otherCashAndBank')
+                            : t(`other.${kind}`)}
                       </td>
                     </tr>
                     {g.rows.map((row) => (

@@ -150,18 +150,20 @@ Two more reports of the same books (decisions P2-7c.1…6 in
 voucher, posting, fund rule or other report changes. The arithmetic is pure, in
 `packages/shared/src/accounts-statements.ts` (`balanceSheet`, `cashFlow`, `cashFlowRows`,
 `defaultCashFlowClass`, `cashFlowClassAllowed`); the API
-(`apps/api/src/accounts/accounts-statements.service.ts`) only sums lines in SQL and hands the
-sums to it. Both run the short posting first (the posting banner), both 409 `NOT_STARTED` before
+(`apps/api/src/accounts/accounts-statements.service.ts`) only sums lines in SQL, each report's
+sums in one statement (one moment of the books under READ COMMITTED: a voucher committing while a
+report reads is either wholly in it or not), and hands the sums to it. Both run the short posting first (the posting banner), both 409 `NOT_STARTED` before
 the books start; a day after today is 422 `FUTURE_DATE`, a day before the start 422
 `BEFORE_START` (with `booksStartDate`), an unknown fund 404, a bad date or more than 366 days 400.
 
 - **Balance sheet** (`GET /accounts/reports/balance-sheet?asOf[&fundId]`, `/csv`;
   `/accounts/reports/balance-sheet?asOf&fund`): each account's balance on live vouchers to the
   day, the opening journal included. **Assets** (ASSET, debit less credit) by group, the groups
-  holding a cash or bank account first; **liabilities** (LIABILITY, credit less debit); **funds**
+  holding a cash or bank account first, then any cash or bank account with no group ("Other cash
+  and bank"); **liabilities** (LIABILITY, credit less debit); **funds**
   (EQUITY: opening balances, fund transfers, any other); then the **surplus (deficit)** to date,
-  one line: income less expense from the books' start (no year-end yet), linked to the income and
-  expense report. "Liabilities, funds and surplus" equals the assets, in total and in each fund: a
+  one line: income less expense from the books' start (no year-end yet), with a link "Income and
+  expense by period" (that report opens on its own period). "Liabilities, funds and surplus" equals the assets, in total and in each fund: a
   column per fund (only the funds with a figure) and the total for all funds, one column for one
   fund. Odd balances stay where the kind puts them, negative and marked ("credit balance" on an
   asset such as an overdrawn bank, "debit balance" on a liability); an account with no group sits
@@ -189,11 +191,14 @@ the books start; a day after today is 422 `FUTURE_DATE`, a day before the start 
 - **Format**: Bangla digits, dates and taka through the shared formatters; A4 print with the
   income and expense report's signature lines. CSV (`balance-sheet-<asOf>.csv`,
   `cash-flow-<from>-<to>.csv`): BOM, code and account, a column per fund (balance sheet, all
-  funds), the total, a note (odd balance, by default); taka with two decimals, minus for negative
-  (formula-safe `toCsv`: such a cell starts with an apostrophe).
-- **Cost**: three or four indexed sums per report, sequential in one transaction. On a scratch
-  database with 5,000 vouchers (about 10,000 lines) the balance sheet's sum took about 17 ms and
-  the cash flow's three about 80 ms in all.
+  funds), the total, a note (odd balance, by default). The cash flow's lines in "In" and "Out"
+  columns, both positive (the direct method's layout), the totals, books and net in "Net". Taka
+  with two decimals; a negative in accountants' brackets, `(120.00)`, which the formula-safe
+  `toCsv` leaves a number a spreadsheet adds up (a leading minus it would make text).
+- **Cost**: one statement of indexed sums per report (the cash flow's in three parts joined by
+  `UNION ALL`), then the chart and names, sequential in one transaction. On a scratch database
+  with 5,000 vouchers (about 10,000 lines) the balance sheet's sum took about 17 ms and the cash
+  flow's three parts about 80 ms in all.
 
 ## Posting from fees and donations (3b)
 
@@ -452,11 +457,17 @@ CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of
 - 7c: `packages/shared/src/accounts-statements.test.ts` (classes, odd balances, the difference,
   transfers in one fund's view, flags) and the property test in `accounts.test.ts` extended (the
   sheet balances and the flows add up, in total and in each fund; a contra and the opening journal
-  give no flow); `packages/db/test/accounts-rls.test.ts` (the `cash_flow_class` CHECK and grant);
+  give no flow; review round 1 of #170: three books, receipts and payments on several books in
+  one or two funds, classes set at random, and the cash flow's closing on a day equal to the
+  sheet's cash and bank lines that day, in total, per fund and per book);
+  `packages/db/test/accounts-rls.test.ts` (the `cash_flow_class` CHECK and grant);
   `apps/api/test/accounts.e2e-spec.ts` → "the balance sheet and the cash flow" (both reports'
   numbers typed for the known data set, all funds and one, the CSVs in bn and en, roles, the
   module off, not started, bad input, the classification: a loan and furniture, flags, odd bank
-  balance, audit).
+  balance, audit) and "… a second book, by hand" (three books, three funds, a void, a contra
+  between banks; a bank with no group listed with the money; a voucher committed while the cash
+  flow reads makes no difference); `apps/web/src/lib/accounts-reports.test.ts` (a report's day
+  from the URL).
 - 3b: `packages/shared/src/accounts-posting.test.ts` (keys, default maps, receipt and reversed
   lines); `packages/db/test/accounts-posting-rls.test.ts` (forced RLS, grants, the status checks,
   final rows, the maps' shape and fixed fund link, a posted transfer's reversal out of a restricted

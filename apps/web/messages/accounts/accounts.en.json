@@ -341,6 +341,7 @@
     "assets": "Assets",
     "liabilities": "Liabilities",
     "equity": "Funds and opening balances",
+    "otherCashAndBank": "Other cash and bank",
     "other": {
       "ASSET": "Other assets",
       "LIABILITY": "Other liabilities",
@@ -351,7 +352,7 @@
     "totalEquity": "Total funds",
     "surplus": "Surplus since the books' start",
     "deficit": "Deficit since the books' start",
-    "surplusLink": "See income and expense",
+    "surplusLink": "Income and expense by period",
     "claims": "Liabilities, funds and surplus",
     "oddASSET": "credit balance",
     "oddLIABILITY": "debit balance",

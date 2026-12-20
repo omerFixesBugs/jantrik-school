@@ -182,5 +182,11 @@ test.describe.serial('accounts: vouchers, the cash book and the trial balance', 
     await expect(page.getByTestId('cf-closing')).toHaveText(/[০-৯]/);
     await expect(page.getByTestId('cf-difference')).toHaveCount(0);
     await expectClean(page, 'cash flow 390');
+
+    // A malformed day in the URL opens the default, never a broken page (review round 1 of #170).
+    await page.goto('/accounts/reports/balance-sheet?asOf=x');
+    await expect(page.getByTestId('bs-balanced')).toBeVisible();
+    await page.goto('/accounts/reports/cash-flow?from=x&to=2026-13-01');
+    await expect(page.getByTestId('cf-closing')).toHaveText(/[০-৯]/);
   });
 });
