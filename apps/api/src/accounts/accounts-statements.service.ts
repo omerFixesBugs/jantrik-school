@@ -3,6 +3,8 @@ import { Prisma } from '@jantrik/db';
 import {
   balanceSheet as balanceSheetOf,
   cashFlow as cashFlowOf,
+  financialYearSplit,
+  formatFinancialYear,
   takaText,
   toCsv,
   type AccountKind,
@@ -15,8 +17,8 @@ import {
   type CashFlowReport,
   type CashFlowSection,
   type FundAccountAmount,
-  type FundAccountTotals,
   type IsoDate,
+  type SheetTotals,
   type StatementAccount,
 } from '@jantrik/shared';
 import { apiError } from '../common/api-error.js';
@@ -106,22 +108,32 @@ export class AccountsStatementsService {
     const { today } = await this.books.today();
     this.checkDay(q.asOf, settings, today);
     const fund = await this.fund(q.fundId);
+    // The financial year holding the day (the owner's decisions of 20 Dec 2026): the surplus of
+    // earlier years and of this one, at the settings' start month.
+    const split = financialYearSplit(
+      q.asOf,
+      settings.booksStartDate,
+      settings.financialYearStartMonth,
+    );
     const inFund = q.fundId ? Prisma.sql`AND l.fund_id = ${q.fundId}::uuid` : Prisma.empty;
     // Every account's and fund's debits and credits up to the day, the opening journal included
-    // (it is dated the books' start): the trial balance's sums.
+    // (it is dated the books' start): the trial balance's sums, apart for the days before the
+    // year began (only an income or expense account's part counts apart: the earlier surplus).
     const sums = await tx.$queryRaw<
-      { account_id: string; fund_id: string; debit: bigint; credit: bigint }[]
+      { account_id: string; fund_id: string; earlier: boolean; debit: bigint; credit: bigint }[]
     >`
       SELECT l.account_id::text AS account_id, l.fund_id::text AS fund_id,
+             (v.voucher_date < ${split.year.start}::date) AS earlier,
              COALESCE(SUM(l.amount_paisa) FILTER (WHERE l.side = 'DEBIT'), 0)::bigint AS debit,
              COALESCE(SUM(l.amount_paisa) FILTER (WHERE l.side = 'CREDIT'), 0)::bigint AS credit
       FROM public.voucher_lines l
       JOIN public.vouchers v ON v.id = l.voucher_id
       WHERE v.status = 'ACTIVE' AND v.voucher_date <= ${q.asOf}::date ${inFund}
-      GROUP BY l.account_id, l.fund_id`;
-    const totals: FundAccountTotals[] = sums.map((r) => ({
+      GROUP BY l.account_id, l.fund_id, earlier`;
+    const totals: SheetTotals[] = sums.map((r) => ({
       accountId: r.account_id,
       fundId: r.fund_id,
+      earlier: r.earlier,
       debitPaisa: Number(r.debit),
       creditPaisa: Number(r.credit),
     }));
@@ -146,7 +158,8 @@ export class AccountsStatementsService {
     );
     const shown = (f: FundPick) =>
       fund !== null ||
-      first.surplusByFund[f.id] !== 0 ||
+      (first.earlierSurplusByFund[f.id] ?? 0) !== 0 ||
+      (first.yearSurplusByFund[f.id] ?? 0) !== 0 ||
       [first.assets, first.liabilities, first.funds].some((s) =>
         s.lines.some((l) => (l.byFund[f.id] ?? 0) !== 0),
       );
@@ -178,6 +191,12 @@ export class AccountsStatementsService {
       equity: section('EQUITY', sheet.funds),
       surplusByFund: sheet.surplusByFund,
       surplusPaisa: sheet.surplusPaisa,
+      financialYear: split.year,
+      yearFrom: split.yearFrom,
+      earlierSurplusByFund: sheet.earlierSurplusByFund,
+      earlierSurplusPaisa: sheet.earlierSurplusPaisa,
+      yearSurplusByFund: sheet.yearSurplusByFund,
+      yearSurplusPaisa: sheet.yearSurplusPaisa,
       claimsByFund: sheet.claimsByFund,
       claimsPaisa: sheet.claimsPaisa,
       differenceByFund: sheet.differenceByFund,
@@ -273,6 +292,9 @@ export class AccountsStatementsService {
       ? { ASSET: 'অন্যান্য সম্পদ', LIABILITY: 'অন্যান্য দায়', EQUITY: 'অন্যান্য তহবিল' }
       : { ASSET: 'Other assets', LIABILITY: 'Other liabilities', EQUITY: 'Other funds' };
     const otherBooks = bn ? 'অন্যান্য নগদ ও ব্যাংক' : 'Other cash and bank';
+    const yearLabel = formatFinancialYear(r.financialYear.label, locale);
+    const earlierShown =
+      r.earlierSurplusPaisa !== 0 || Object.values(r.earlierSurplusByFund).some((v) => v !== 0);
     const oddNote = (kind: string) =>
       kind === 'ASSET'
         ? bn
@@ -327,10 +349,25 @@ export class AccountsStatementsService {
           bn ? 'মোট তহবিল' : 'Total funds',
           r.equity,
         ),
+        // The surplus by financial year (the owner, 20 Dec 2026): earlier years' (left out when
+        // zero, as other zero lines are), then the year's; together the surplus to date.
+        ...(earlierShown
+          ? [
+              [
+                '',
+                bn
+                  ? 'পূর্ববর্তী অর্থবছরগুলোর উদ্বৃত্ত (ঘাটতি)'
+                  : 'Surplus (deficit) of earlier financial years',
+                ...cells(r.earlierSurplusByFund, r.earlierSurplusPaisa),
+              ],
+            ]
+          : []),
         [
           '',
-          bn ? 'উদ্বৃত্ত (ঘাটতি), বইয়ের শুরু থেকে' : 'Surplus (deficit) since the books’ start',
-          ...cells(r.surplusByFund, r.surplusPaisa),
+          bn
+            ? `অর্থবছর ${yearLabel}-এর উদ্বৃত্ত (ঘাটতি)`
+            : `Surplus (deficit) of financial year ${yearLabel}`,
+          ...cells(r.yearSurplusByFund, r.yearSurplusPaisa),
         ],
         [
           '',

@@ -24,6 +24,7 @@ import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
 import { toAsciiDigits } from './digits.js';
+import type { FinancialYear } from './financial-year.js';
 import { hasLetterOrDigit, hasUnsafeText } from './donations.js';
 
 const safe = { message: 'Invisible or control characters are not allowed' };
@@ -203,6 +204,13 @@ export interface OpeningPayrollByHand {
 export interface AccountsSettingsView {
   booksStartDate: IsoDate;
   lockDate: IsoDate | null;
+  /**
+   * The financial year starts on the 1st of this month, 1–12, July by default (phase 2 item 7c,
+   * the owner's decisions of 20 Dec 2026: the balance sheet splits the surplus at it).
+   */
+  financialYearStartMonth: number;
+  /** When the settings last changed (an ISO instant, UTC): a start month edit sends it back. */
+  updatedAt: string;
 }
 
 /** GET /accounts/setup: the books' settings (null until started), the chart and the funds. */
@@ -219,17 +227,46 @@ export interface AccountsSetup {
 /** POST /accounts/setup/start (OWNER/ADMIN): the opening day; copies the default chart if missing. */
 export const startBooksSchema = z.object({ booksStartDate: isoDateSchema });
 
+/** The range a copy's `updatedAt` is in: anything else is a malformed request (400, never 500). */
+const SEEN_FROM = Date.UTC(2000, 0, 1);
+const SEEN_UNTIL = Date.UTC(2100, 0, 1);
+
 /**
- * PATCH /accounts/setup: the books' start (OWNER/ADMIN, while no voucher is live) and the lock
- * date (OWNER only; null removes it).
+ * A row's `updatedAt` as the client last read it: a UTC instant (`…Z`, as the API answers it) in a
+ * sane range. A write from an older copy is 409 STALE, so it never undoes another person's change.
+ */
+const seenSchema = z.iso.datetime().refine(
+  (v) => {
+    const at = Date.parse(v);
+    return at >= SEEN_FROM && at < SEEN_UNTIL;
+  },
+  { message: 'Not a time this was read at' },
+);
+
+/**
+ * PATCH /accounts/setup: the books' start (OWNER/ADMIN, while no voucher is live), the lock date
+ * (OWNER only; null removes it) and the financial year's start month (OWNER/ADMIN, 1–12; phase 2
+ * item 7c). The month goes with the `updatedAt` the settings showed (an older copy is 409 STALE,
+ * as an account's edit; review of #170); the start and the lock date may send it too (then it is
+ * checked), and are taken without it as before.
  */
 export const updateAccountsSettingsSchema = z
   .object({
     booksStartDate: isoDateSchema.optional(),
     lockDate: isoDateSchema.nullable().optional(),
+    financialYearStartMonth: z.number().int().min(1).max(12).optional(),
+    updatedAt: seenSchema.optional(),
   })
-  .refine((v) => v.booksStartDate !== undefined || v.lockDate !== undefined, {
-    message: 'Nothing to change',
+  .refine(
+    (v) =>
+      v.booksStartDate !== undefined ||
+      v.lockDate !== undefined ||
+      v.financialYearStartMonth !== undefined,
+    { message: 'Nothing to change' },
+  )
+  .refine((v) => v.financialYearStartMonth === undefined || v.updatedAt !== undefined, {
+    message: 'The start month goes with the updatedAt the settings showed',
+    path: ['updatedAt'],
   });
 
 export const createAccountGroupSchema = z.object({
@@ -261,22 +298,6 @@ export const createAccountSchema = z
     path: ['book'],
   });
 export type CreateAccountInput = z.input<typeof createAccountSchema>;
-
-/** The range a copy's `updatedAt` is in: anything else is a malformed request (400, never 500). */
-const SEEN_FROM = Date.UTC(2000, 0, 1);
-const SEEN_UNTIL = Date.UTC(2100, 0, 1);
-
-/**
- * A row's `updatedAt` as the client last read it: a UTC instant (`…Z`, as the API answers it) in a
- * sane range. A write from an older copy is 409 STALE, so it never undoes another person's change.
- */
-const seenSchema = z.iso.datetime().refine(
-  (v) => {
-    const at = Date.parse(v);
-    return at >= SEEN_FROM && at < SEEN_UNTIL;
-  },
-  { message: 'Not a time this was read at' },
-);
 
 /**
  * PATCH /accounts/chart/:id: only the fields changed, with the `updatedAt` the chart showed (an
@@ -633,9 +654,25 @@ export interface BalanceSheetReport {
   liabilities: BalanceSheetSectionView;
   /** The fund accounts (equity): the opening balances, the transfers between funds, any other. */
   equity: BalanceSheetSectionView;
-  /** Income less expense from the books' start to the day (a deficit below zero). */
+  /**
+   * Income less expense from the books' start to the day (a deficit below zero): the two lines
+   * below added up (the owner's decisions of 20 Dec 2026: the surplus split by financial year).
+   */
   surplusByFund: Record<string, number>;
   surplusPaisa: number;
+  /** The financial year holding `asOf` (`financialYearOf`, the settings' start month). */
+  financialYear: FinancialYear;
+  /** Where the year's surplus starts: the year's start, or the books' start if that is later. */
+  yearFrom: IsoDate;
+  /**
+   * Of earlier financial years: from the books' start to the day before the year began (0, and
+   * the line left out, when the books started in the year).
+   */
+  earlierSurplusByFund: Record<string, number>;
+  earlierSurplusPaisa: number;
+  /** Of the financial year: from `yearFrom` to `asOf`. */
+  yearSurplusByFund: Record<string, number>;
+  yearSurplusPaisa: number;
   /** Liabilities + funds + surplus. */
   claimsByFund: Record<string, number>;
   claimsPaisa: number;
