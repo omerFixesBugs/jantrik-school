@@ -7,6 +7,8 @@ import {
   type AccountFundView,
   type AccountsOverview,
   type AccountsSetup,
+  type BalanceSheetReport,
+  type CashFlowReport,
   type DayBook,
   type FundsReport,
   type IncomeExpenseReport,
@@ -604,6 +606,399 @@ describe('accounts', () => {
           .expect(200)
           .expect('Content-Type', /text\/csv/);
       }
+    });
+  });
+
+  /**
+   * Phase 2 item 7c (docs/accounts.md → Balance sheet and cash flow): both statements on the known
+   * data set above, typed by hand; then a loan, furniture bought on an overdraft and a staff
+   * advance (in the General fund, after every date the later tests use) for the classification.
+   */
+  describe('the balance sheet and the cash flow', () => {
+    const sheetRows = (s: BalanceSheetReport['assets']) =>
+      s.groups.map((g) => [
+        g.group?.id ?? null,
+        g.rows.map((x) => [x.account.code, x.byFund, x.totalPaisa, x.odd]),
+      ]);
+    const flowRows = (s: CashFlowReport['operating']) =>
+      s.lines.map((l) => [l.account.code, l.paisa, l.flagged]);
+
+    it('the balance sheet: assets = liabilities + funds + surplus, a column per fund and the total', async () => {
+      const r = (
+        await accountant.get(`/accounts/reports/balance-sheet?asOf=${s.today}`).expect(200)
+      ).body as BalanceSheetReport;
+      expect(r.funds.map((f) => f.id)).toEqual([G, B, Z]);
+      expect([r.asOf, r.booksStartDate, r.fund]).toEqual([s.today, start, null]);
+      const f = (g: number, b: number, z: number) => ({ [G]: g, [B]: b, [Z]: z });
+      expect(sheetRows(r.assets)).toEqual([
+        [
+          group.CASH_BANK,
+          [
+            ['1001', f(51_000, 7_000, 27_000), 85_000, false],
+            ['1101', f(110_000, 0, 0), 110_000, false],
+          ],
+        ],
+      ]);
+      expect(sheetRows(r.liabilities)).toEqual([
+        [group.PAYABLES, [['2001', f(15_000, 0, 0), 15_000, false]]],
+      ]);
+      // The fund transfers account: out of the General fund, into the building fund, 0 in total.
+      expect(sheetRows(r.equity)).toEqual([
+        [
+          group.FUNDS,
+          [
+            ['3001', f(140_000, 0, 20_000), 160_000, false],
+            ['3101', f(-7_000, 7_000, 0), 0, false],
+          ],
+        ],
+      ]);
+      expect([r.surplusByFund, r.surplusPaisa]).toEqual([f(13_000, 0, 7_000), 20_000]);
+      expect([r.assets.byFund, r.assets.totalPaisa]).toEqual([f(161_000, 7_000, 27_000), 195_000]);
+      expect([r.claimsByFund, r.claimsPaisa]).toEqual([f(161_000, 7_000, 27_000), 195_000]);
+      expect([r.differenceByFund, r.differencePaisa, r.balanced]).toEqual([f(0, 0, 0), 0, true]);
+      expect(r.institute.name).toBe('Test Institute');
+      expect(r.posting).toBeDefined();
+
+      // One fund: its own column only.
+      const general = (
+        await accountant
+          .get(`/accounts/reports/balance-sheet?asOf=${s.today}&fundId=${G}`)
+          .expect(200)
+      ).body as BalanceSheetReport;
+      expect([general.fund?.id, general.funds.map((x) => x.id)]).toEqual([G, [G]]);
+      expect(general.equity.groups[0]!.rows.map((x) => [x.account.code, x.totalPaisa])).toEqual([
+        ['3001', 140_000],
+        ['3101', -7_000],
+      ]);
+      expect([general.assets.totalPaisa, general.surplusPaisa, general.claimsPaisa]).toEqual([
+        161_000, 13_000, 161_000,
+      ]);
+      expect(general.balanced).toBe(true);
+
+      // An earlier day: the opening balances and the two receipts; the building fund not yet.
+      const early = (
+        await accountant.get(`/accounts/reports/balance-sheet?asOf=${D(7)}`).expect(200)
+      ).body as BalanceSheetReport;
+      expect(early.funds.map((x) => x.id)).toEqual([G, Z]);
+      expect([
+        early.assets.totalPaisa,
+        early.liabilities.totalPaisa,
+        early.equity.totalPaisa,
+        early.surplusPaisa,
+        early.balanced,
+      ]).toEqual([215_000, 10_000, 160_000, 45_000, true]);
+      // From the books' start, the opening journal alone.
+      const first = (
+        await accountant.get(`/accounts/reports/balance-sheet?asOf=${start}`).expect(200)
+      ).body as BalanceSheetReport;
+      expect([first.assets.totalPaisa, first.surplusPaisa, first.balanced]).toEqual([
+        170_000,
+        0,
+        true,
+      ]);
+    });
+
+    it('the cash flow: opening cash, the flows by class, closing = the cash and bank books', async () => {
+      const r = (
+        await accountant.get(`/accounts/reports/cash-flow?from=${D(1)}&to=${s.today}`).expect(200)
+      ).body as CashFlowReport;
+      expect(r.books.map((b) => [b.account.code, b.openingPaisa, b.closingPaisa])).toEqual([
+        ['1001', 70_000, 85_000],
+        ['1101', 100_000, 110_000],
+      ]);
+      expect(r.openingPaisa).toBe(170_000);
+      // The contra (cash to bank) and the salaries owed (a journal) are no flow.
+      expect(flowRows(r.operating)).toEqual([
+        ['4001', 30_000, false],
+        ['4102', 15_000, false],
+        ['5101', -12_000, false],
+        ['5401', -8_000, false],
+      ]);
+      expect([r.operating.totalPaisa, r.investing.lines, r.financing.lines]).toEqual([
+        25_000,
+        [],
+        [],
+      ]);
+      // The transfer between funds nets to zero for every fund together.
+      expect([r.transfersPaisa, r.netPaisa, r.closingPaisa, r.differencePaisa]).toEqual([
+        0, 25_000, 195_000, 0,
+      ]);
+      expect(r.posting).toBeDefined();
+      // From the books' start: the opening journal is the opening cash, not a flow.
+      const fromStart = (
+        await accountant.get(`/accounts/reports/cash-flow?from=${start}&to=${s.today}`).expect(200)
+      ).body as CashFlowReport;
+      expect([fromStart.openingPaisa, fromStart.netPaisa, fromStart.closingPaisa]).toEqual([
+        170_000, 25_000, 195_000,
+      ]);
+      expect(fromStart.financing.lines).toEqual([]);
+      // One fund's view: the transfer is money between funds.
+      const view = async (fund: string) =>
+        (
+          await accountant
+            .get(`/accounts/reports/cash-flow?from=${D(1)}&to=${s.today}&fundId=${fund}`)
+            .expect(200)
+        ).body as CashFlowReport;
+      const g = await view(G);
+      expect(flowRows(g.operating)).toEqual([
+        ['4001', 30_000, false],
+        ['5101', -12_000, false],
+      ]);
+      expect([g.openingPaisa, g.transfersPaisa, g.netPaisa, g.closingPaisa]).toEqual([
+        150_000, -7_000, 11_000, 161_000,
+      ]);
+      const b = await view(B);
+      expect([b.openingPaisa, b.operating.lines, b.transfersPaisa, b.closingPaisa]).toEqual([
+        0,
+        [],
+        7_000,
+        7_000,
+      ]);
+      const z = await view(Z);
+      expect([z.openingPaisa, z.operating.totalPaisa, z.closingPaisa, z.differencePaisa]).toEqual([
+        20_000, 7_000, 27_000, 0,
+      ]);
+    });
+
+    it('CSV: BOM, a column per fund, two-decimal taka, never cached', async () => {
+      const sheet = await accountant
+        .get(`/accounts/reports/balance-sheet/csv?asOf=${s.today}`)
+        .expect(200);
+      expect(sheet.headers['content-type']).toContain('text/csv');
+      expect(sheet.headers['cache-control']).toBe('no-store');
+      expect(sheet.headers['content-disposition']).toContain(`balance-sheet-${s.today}.csv`);
+      expect(sheet.text.charCodeAt(0)).toBe(0xfeff);
+      expect(sheet.text).toContain('কোড,হিসাব,সাধারণ তহবিল,নির্মাণ তহবিল,যাকাত তহবিল,মোট,নোট');
+      expect(sheet.text).toContain('1001,হাতে নগদ,510.00,70.00,270.00,850.00,');
+      // A negative amount is text, never a formula (the formula-safe toCsv).
+      expect(sheet.text).toContain("3101,তহবিল স্থানান্তর,'-70.00,70.00,0.00,0.00,");
+      expect(sheet.text).toContain(',মোট সম্পদ,1610.00,70.00,270.00,1950.00');
+      expect(sheet.text).toContain(',"দায়, তহবিল ও উদ্বৃত্ত",1610.00,70.00,270.00,1950.00');
+      expect(sheet.text).not.toContain('পার্থক্য');
+      const one = await accountant
+        .get(`/accounts/reports/balance-sheet/csv?asOf=${s.today}&fundId=${Z}&locale=en`)
+        .expect(200);
+      expect(one.text).toContain('Code,Account,Total,Note');
+      expect(one.text).toContain('1001,Cash in hand,270.00,');
+      const flow = await accountant
+        .get(`/accounts/reports/cash-flow/csv?from=${D(1)}&to=${s.today}`)
+        .expect(200);
+      expect(flow.headers['content-disposition']).toContain(`cash-flow-${D(1)}-${s.today}.csv`);
+      expect(flow.text.charCodeAt(0)).toBe(0xfeff);
+      expect(flow.text).toContain('কোড,হিসাব,টাকা,নোট');
+      expect(flow.text).toContain(',প্রারম্ভিক নগদ ও ব্যাংক,1700.00');
+      expect(flow.text).toContain("5101,খাবার ও বাজার,'-120.00,");
+      expect(flow.text).toContain(',পরিচালন কার্যক্রমে নিট নগদ,250.00');
+      expect(flow.text).toContain(',সমাপনী নগদ ও ব্যাংক,1950.00');
+      expect(flow.text).not.toContain('স্থানান্তর');
+      const building = await accountant
+        .get(`/accounts/reports/cash-flow/csv?from=${D(1)}&to=${s.today}&fundId=${B}&locale=en`)
+        .expect(200);
+      expect(building.text).toContain(',Transfers between funds,70.00');
+    });
+
+    it('who reads them: the owner, an admin and the accountant; never a teacher or a guardian', async () => {
+      for (const api of [owner, admin, accountant]) {
+        await api.get(`/accounts/reports/balance-sheet?asOf=${s.today}`).expect(200);
+        await api.get(`/accounts/reports/cash-flow?from=${D(1)}&to=${s.today}`).expect(200);
+      }
+      for (const token of [s.tokens.teacher, s.tokens.guardian]) {
+        const api = accountsApi(h, token);
+        await api.get(`/accounts/reports/balance-sheet?asOf=${s.today}`).expect(403);
+        await api.get(`/accounts/reports/balance-sheet/csv?asOf=${s.today}`).expect(403);
+        await api.get(`/accounts/reports/cash-flow?from=${D(1)}&to=${s.today}`).expect(403);
+        await api.get(`/accounts/reports/cash-flow/csv?from=${D(1)}&to=${s.today}`).expect(403);
+      }
+      const off = await accountsSchool(h, { modules: [] });
+      const offApi = accountsApi(h, off.tokens.owner);
+      await offApi.get(`/accounts/reports/balance-sheet?asOf=${s.today}`).expect(403);
+      await offApi.get(`/accounts/reports/cash-flow?from=${s.today}&to=${s.today}`).expect(403);
+      // ACCOUNTS on, the books not started: 409, never a 500.
+      const fresh = accountsApi(h, (await accountsSchool(h)).tokens.owner);
+      const notStarted = await fresh
+        .get(`/accounts/reports/balance-sheet?asOf=${s.today}`)
+        .expect(409);
+      expect(notStarted.body.code).toBe('NOT_STARTED');
+    });
+
+    it('bad input: 400 or 422, never 500', async () => {
+      const code = async (path: string, status: number) =>
+        (await accountant.get(`/accounts/reports/${path}`).expect(status)).body.code as string;
+      expect(await code(`balance-sheet?asOf=${addDays(s.today, 1)}`, 422)).toBe('FUTURE_DATE');
+      const early = await accountant
+        .get(`/accounts/reports/balance-sheet?asOf=${addDays(start, -1)}`)
+        .expect(422);
+      expect(early.body).toMatchObject({ code: 'BEFORE_START', booksStartDate: start });
+      await accountant.get('/accounts/reports/balance-sheet?asOf=2026-02-30').expect(400);
+      await accountant.get('/accounts/reports/balance-sheet').expect(400);
+      await accountant
+        .get(`/accounts/reports/balance-sheet?asOf=${s.today}&fundId=not-a-uuid`)
+        .expect(400);
+      await accountant
+        .get(`/accounts/reports/balance-sheet?asOf=${s.today}&fundId=${randomUUID()}`)
+        .expect(404);
+      expect(await code(`cash-flow?from=${addDays(start, -1)}&to=${s.today}`, 422)).toBe(
+        'BEFORE_START',
+      );
+      expect(await code(`cash-flow?from=${D(1)}&to=${addDays(s.today, 1)}`, 422)).toBe(
+        'FUTURE_DATE',
+      );
+      await accountant.get(`/accounts/reports/cash-flow?from=${s.today}&to=${D(1)}`).expect(400);
+      await accountant
+        .get(`/accounts/reports/cash-flow?from=${D(1)}&to=${addDays(D(1), 366)}`)
+        .expect(400);
+      await accountant
+        .get(`/accounts/reports/cash-flow/csv?from=${D(1)}&to=${s.today}&fundId=${randomUUID()}`)
+        .expect(404);
+    });
+
+    it('the class of an account: owner or admin, audited; never on a book or the system pair', async () => {
+      const made = (
+        await admin
+          .post('/accounts/chart', { code: '1401', nameBn: 'আসবাবপত্র', kind: 'ASSET' })
+          .expect(201)
+      ).body as AccountsSetup;
+      const furniture = made.accounts.find((a) => a.code === '1401')!;
+      expect(furniture.cashFlowClass).toBeNull();
+      const loan = (
+        (
+          await admin
+            .post('/accounts/chart', { code: '2101', nameBn: 'ব্যাংক ঋণ', kind: 'LIABILITY' })
+            .expect(201)
+        ).body as AccountsSetup
+      ).accounts.find((a) => a.code === '2101')!;
+      // Who may: not the accountant.
+      await accountant
+        .patch(`/accounts/chart/${furniture.id}`, { cashFlowClass: 'INVESTING' })
+        .expect(403);
+      // Never on a cash, bank or mobile money account, the opening balance or fund transfers.
+      for (const id of [
+        acc.CASH!,
+        acc.BANK!,
+        acc.MOBILE!,
+        acc.OPENING_BALANCE!,
+        acc.FUND_TRANSFERS!,
+      ]) {
+        const refused = await admin
+          .patch(`/accounts/chart/${id}`, { cashFlowClass: 'OPERATING' })
+          .expect(422);
+        expect(refused.body.code).toBe('CASH_FLOW_CLASS');
+      }
+      // The default rule (null) is always allowed; an unknown class is a 400.
+      await admin.patch(`/accounts/chart/${acc.CASH}`, { cashFlowClass: null }).expect(200);
+      await admin.patch(`/accounts/chart/${furniture.id}`, { cashFlowClass: 'OTHER' }).expect(400);
+
+      // A loan comes in, furniture is bought from the bank on an overdraft, a staff advance paid.
+      await owner.patch(`/accounts/chart/${acc.BANK}`, { allowOverdraft: true }).expect(200);
+      await accountant.voucher('RECEIPT', D(35), [
+        dr(acc.CASH!, G, 20_000),
+        cr(loan.id, G, 20_000),
+      ]);
+      await accountant.voucher('PAYMENT', D(35), [
+        dr(furniture.id, G, 120_000),
+        cr(acc.BANK!, G, 120_000),
+      ]);
+      await accountant.voucher('PAYMENT', D(35), [
+        dr(acc.STAFF_ADVANCES!, G, 1_000),
+        cr(acc.CASH!, G, 1_000),
+      ]);
+      const flow = async () =>
+        (
+          await accountant
+            .get(`/accounts/reports/cash-flow?from=${D(31)}&to=${s.today}`)
+            .expect(200)
+        ).body as CashFlowReport;
+      const byDefault = await flow();
+      // By the default rule: furniture investing, the loan financing, both marked; the staff
+      // advance (the default chart's advances group) operating, unmarked.
+      expect(flowRows(byDefault.operating)).toEqual([['1301', -1_000, false]]);
+      expect(flowRows(byDefault.investing)).toEqual([['1401', -120_000, true]]);
+      expect(flowRows(byDefault.financing)).toEqual([['2101', 20_000, true]]);
+      expect([
+        byDefault.openingPaisa,
+        byDefault.netPaisa,
+        byDefault.closingPaisa,
+        byDefault.differencePaisa,
+      ]).toEqual([195_000, -101_000, 94_000, 0]);
+
+      // Set in the chart: no longer marked; a class moves the line; null is the default again.
+      await admin
+        .patch(`/accounts/chart/${furniture.id}`, { cashFlowClass: 'INVESTING' })
+        .expect(200);
+      const setup = (
+        await owner
+          .patch(`/accounts/chart/${acc.STAFF_ADVANCES}`, { cashFlowClass: 'FINANCING' })
+          .expect(200)
+      ).body as AccountsSetup;
+      expect(setup.accounts.find((a) => a.id === acc.STAFF_ADVANCES)!.cashFlowClass).toBe(
+        'FINANCING',
+      );
+      const set = await flow();
+      expect(flowRows(set.investing)).toEqual([['1401', -120_000, false]]);
+      expect(flowRows(set.financing)).toEqual([
+        ['1301', -1_000, false],
+        ['2101', 20_000, true],
+      ]);
+      expect(set.operating.lines).toEqual([]);
+      await owner
+        .patch(`/accounts/chart/${acc.STAFF_ADVANCES}`, { cashFlowClass: null })
+        .expect(200);
+      expect(flowRows((await flow()).operating)).toEqual([['1301', -1_000, false]]);
+      const audited = await withTenant(h.prisma, s.tenantId, (tx) =>
+        tx.auditLog.findMany({
+          where: { entity: 'account', entityId: acc.STAFF_ADVANCES! },
+          orderBy: { createdAt: 'asc' },
+        }),
+      );
+      expect(
+        audited.map((a) => [
+          a.action,
+          (a.oldValues as { cashFlowClass: string | null }).cashFlowClass,
+          (a.newValues as { cashFlowClass: string | null }).cashFlowClass,
+        ]),
+      ).toEqual([
+        ['UPDATE', null, 'FINANCING'],
+        ['UPDATE', 'FINANCING', null],
+      ]);
+
+      // The sheet: the overdrawn bank stays an asset, negative and marked; the accounts with no
+      // group under "Other …"; still balanced.
+      const r = (
+        await accountant.get(`/accounts/reports/balance-sheet?asOf=${s.today}`).expect(200)
+      ).body as BalanceSheetReport;
+      expect(
+        r.assets.groups.map((g) => [
+          g.group?.id ?? null,
+          g.rows.map((x) => [x.account.code, x.totalPaisa, x.odd]),
+        ]),
+      ).toEqual([
+        [
+          group.CASH_BANK,
+          [
+            ['1001', 104_000, false],
+            ['1101', -10_000, true],
+          ],
+        ],
+        [group.ADVANCES, [['1301', 1_000, false]]],
+        [null, [['1401', 120_000, false]]],
+      ]);
+      expect(
+        r.liabilities.groups.map((g) => [g.group?.id ?? null, g.rows.map((x) => x.account.code)]),
+      ).toEqual([
+        [group.PAYABLES, ['2001']],
+        [null, ['2101']],
+      ]);
+      expect([r.assets.totalPaisa, r.claimsPaisa, r.differencePaisa, r.balanced]).toEqual([
+        215_000,
+        215_000,
+        0,
+        true,
+      ]);
+      const csv = await accountant
+        .get(`/accounts/reports/balance-sheet/csv?asOf=${s.today}&locale=en`)
+        .expect(200);
+      expect(csv.text).toContain("1101,Bank account,'-100.00,0.00,0.00,'-100.00,Credit balance");
+      expect(csv.text).toContain('Other assets');
     });
   });
 

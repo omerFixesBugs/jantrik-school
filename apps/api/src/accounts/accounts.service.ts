@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { copyDefaultChart, type Prisma } from '@jantrik/db';
 import {
   SYSTEM_ACCOUNTS,
+  cashFlowClassAllowed,
   checkVoucher,
   dateFromDb,
   dateToDb,
@@ -278,6 +279,7 @@ export class AccountsService {
         systemKey: a.systemKey,
         isActive: a.isActive,
         allowOverdraft: a.allowOverdraft,
+        cashFlowClass: a.cashFlowClass,
         used: usedIds.has(a.id),
       })),
       funds,
@@ -433,6 +435,16 @@ export class AccountsService {
     ) {
       throw apiError(422, 'OVERDRAFT_BANK_ONLY', 'Only a bank account may be allowed an overdraft');
     }
+    // The cash flow's class (phase 2 item 7c): never on a cash or bank account, the opening
+    // balance or the fund transfers account (the database's accounts_cash_flow_class); null is
+    // the default rule and always allowed.
+    if (input.cashFlowClass && !cashFlowClassAllowed(account)) {
+      throw apiError(
+        422,
+        'CASH_FLOW_CLASS',
+        'A cash or bank account, the opening balance and fund transfers take no cash flow class',
+      );
+    }
     if ((closing && balanceSheet) || overdraftOff) {
       // Locked (a voucher writing into it holds it FOR SHARE until its commit), then its money.
       await tx.$executeRaw`UPDATE public.accounts SET updated_at = updated_at WHERE id = ${id}::uuid`;
@@ -471,6 +483,8 @@ export class AccountsService {
       groupId,
       isActive: input.isActive ?? account.isActive,
       allowOverdraft: input.allowOverdraft ?? account.allowOverdraft,
+      cashFlowClass:
+        input.cashFlowClass === undefined ? account.cashFlowClass : input.cashFlowClass,
     };
     await tx.account.update({ where: { id }, data });
     await this.audit.record({
@@ -484,6 +498,7 @@ export class AccountsService {
         groupId: account.groupId,
         isActive: account.isActive,
         allowOverdraft: account.allowOverdraft,
+        cashFlowClass: account.cashFlowClass,
       },
       newValues: data,
     });
