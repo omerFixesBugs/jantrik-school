@@ -136,7 +136,12 @@ describe('accounts', () => {
       const setup = (
         await admin.post('/accounts/setup/start', { booksStartDate: start }).expect(201)
       ).body as AccountsSetup;
-      expect(setup.settings).toEqual({ booksStartDate: start, lockDate: null });
+      expect(setup.settings).toEqual({
+        booksStartDate: start,
+        lockDate: null,
+        financialYearStartMonth: 7,
+        updatedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+      });
       const again = await owner
         .post('/accounts/setup/start', { booksStartDate: start })
         .expect(409);
@@ -1811,6 +1816,241 @@ describe('accounts', () => {
         .expect(403);
       expect(res.body.code).toBe('INSTITUTE_READ_ONLY');
       expect((await api.setup()).accounts.find((x) => x.id === id)).toEqual(seen);
+    });
+  });
+
+  /**
+   * The owner's decisions of 20 Dec 2026 on item 7c: the balance sheet splits the surplus by
+   * financial year (July–June by default; the start month set in the books' settings, with
+   * #175's version check). Dates are relative to today: the year is made to start about 100 days
+   * ago, and the books 200 days ago, so the split falls inside the books on any date.
+   */
+  describe('the surplus by financial year (the owner, 20 Dec 2026)', () => {
+    let t: Awaited<ReturnType<typeof accountsSchool>>;
+    let o: ReturnType<typeof accountsApi>;
+    let ad: ReturnType<typeof accountsApi>;
+    let a: Record<string, string>;
+    let G: string;
+    let Z: string;
+    let books: string; // the books' start
+    let yearStart: string; // the 1st of the start month, inside the books
+    let month: number;
+    let label: string;
+    const settings = async () => (await o.setup()).settings!;
+    const sheet = async (asOf: string, fundId?: string) =>
+      (
+        await o
+          .get(`/accounts/reports/balance-sheet?asOf=${asOf}${fundId ? `&fundId=${fundId}` : ''}`)
+          .expect(200)
+      ).body as BalanceSheetReport;
+
+    beforeAll(async () => {
+      t = await accountsSchool(h);
+      o = accountsApi(h, t.tokens.owner);
+      ad = accountsApi(h, t.tokens.admin);
+      books = addDays(t.today, -200);
+      yearStart = `${addDays(t.today, -100).slice(0, 7)}-01`;
+      month = Number(yearStart.slice(5, 7));
+      const y = Number(yearStart.slice(0, 4));
+      label = month === 1 ? String(y) : `${y}–${String((y + 1) % 100).padStart(2, '0')}`;
+      await o.post('/accounts/setup/start', { booksStartDate: books }).expect(201);
+      const ids = chartIds(await o.setup());
+      a = ids.acc;
+      G = ids.fund['সাধারণ তহবিল']!;
+      Z = (
+        (await o.post('/accounts/funds', { nameBn: 'যাকাত তহবিল', restricted: true }).expect(201))
+          .body as AccountFundView[]
+      ).find((f) => f.nameBn === 'যাকাত তহবিল')!.id;
+      const accountant = accountsApi(h, t.tokens.accountant);
+      // Earlier years: fees 500, food 120 (General); zakat 90.
+      await accountant.voucher('RECEIPT', addDays(books, 5), [
+        dr(a.CASH!, G, 50_000),
+        cr(a.FEE_INCOME!, G, 50_000),
+      ]);
+      await accountant.voucher('PAYMENT', addDays(books, 6), [
+        dr(a.FOOD!, G, 12_000),
+        cr(a.CASH!, G, 12_000),
+      ]);
+      await accountant.voucher('RECEIPT', addDays(books, 7), [
+        dr(a.CASH!, Z, 9_000),
+        cr(a.DONATION_ZAKAT!, Z, 9_000),
+      ]);
+      // This year: food 300 and fees 40 (General): a deficit of 260.
+      await accountant.voucher('PAYMENT', addDays(t.today, -10), [
+        dr(a.FOOD!, G, 30_000),
+        cr(a.CASH!, G, 30_000),
+      ]);
+      await accountant.voucher('RECEIPT', addDays(t.today, -5), [
+        dr(a.CASH!, G, 4_000),
+        cr(a.FEE_INCOME!, G, 4_000),
+      ]);
+    });
+
+    it('the books’ settings carry the start month, July by default, and their updatedAt', async () => {
+      const s = await settings();
+      expect(s).toMatchObject({
+        booksStartDate: books,
+        lockDate: null,
+        financialYearStartMonth: 7,
+      });
+      expect(s.updatedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    });
+
+    it('the start month: owner or admin, with the copy’s updatedAt (409 STALE from an older one), audited; 1 to 12 only', async () => {
+      const seen = await settings();
+      // Who may: not the accountant, a teacher or a guardian.
+      for (const token of [t.tokens.accountant, t.tokens.teacher, t.tokens.guardian]) {
+        await accountsApi(h, token)
+          .patch('/accounts/setup', { financialYearStartMonth: 1, updatedAt: seen.updatedAt })
+          .expect(403);
+      }
+      // Bounds as the database's CHECK, and the copy's updatedAt required: 400, never a 500.
+      for (const bad of [0, 13, 7.5, '7', null]) {
+        await o
+          .patch('/accounts/setup', { financialYearStartMonth: bad, updatedAt: seen.updatedAt })
+          .expect(400);
+      }
+      await o.patch('/accounts/setup', { financialYearStartMonth: 1 }).expect(400);
+      await o
+        .patch('/accounts/setup', { financialYearStartMonth: 1, updatedAt: 'yesterday' })
+        .expect(400);
+      expect((await settings()).financialYearStartMonth).toBe(7);
+      // An admin sets it (to a month other than July, whatever today is); the other person's copy
+      // is now old: 409 STALE, the first change kept.
+      const first = month === 7 ? 8 : month;
+      const set = (
+        (await ad
+          .patch('/accounts/setup', { financialYearStartMonth: first, updatedAt: seen.updatedAt })
+          .expect(200)) as { body: AccountsSetup }
+      ).body.settings!;
+      expect(set.financialYearStartMonth).toBe(first);
+      expect(set.updatedAt > seen.updatedAt).toBe(true);
+      const stale = await o
+        .patch('/accounts/setup', { financialYearStartMonth: 4, updatedAt: seen.updatedAt })
+        .expect(409);
+      expect(stale.body.code).toBe('STALE');
+      expect(await settings()).toEqual(set);
+      // The same month again from the copy as it is now: nothing to write, nothing audited.
+      await o
+        .patch('/accounts/setup', { financialYearStartMonth: first, updatedAt: set.updatedAt })
+        .expect(200);
+      expect(await settings()).toEqual(set);
+      // The lock date, as before (no updatedAt needed), never undoes the start month.
+      await o.patch('/accounts/setup', { lockDate: addDays(books, 1) }).expect(200);
+      await o.patch('/accounts/setup', { lockDate: null }).expect(200);
+      expect((await settings()).financialYearStartMonth).toBe(first);
+      const audits = await withTenant(h.prisma, t.tenantId, (tx) =>
+        tx.auditLog.findMany({
+          where: { entity: 'accounts_settings', action: 'UPDATE' },
+          orderBy: { createdAt: 'asc' },
+        }),
+      );
+      expect(audits.map((x) => [x.oldValues, x.newValues])).toEqual([
+        [{ financialYearStartMonth: 7 }, { financialYearStartMonth: first }],
+        [{ lockDate: null }, { lockDate: addDays(books, 1) }],
+        [{ lockDate: addDays(books, 1) }, { lockDate: null }],
+      ]);
+    });
+
+    it('two edits at once from one copy: exactly one goes through, the other is 409 STALE (the row is locked first)', async () => {
+      const seen = await settings();
+      // Two months, both other than the one set now (each would write).
+      const [one, two] = [2, 3, 4].filter((m) => m !== seen.financialYearStartMonth) as [
+        number,
+        number,
+      ];
+      const holder = withTenant(h.prisma, t.tenantId, async (tx) => {
+        await tx.$queryRaw`SELECT 1 AS one FROM public.accounts_settings FOR UPDATE`;
+        await tx.$queryRaw`SELECT 1 AS one FROM pg_sleep(0.6)`;
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const [first, second] = await Promise.all([
+        o.patch('/accounts/setup', { financialYearStartMonth: one, updatedAt: seen.updatedAt }),
+        ad.patch('/accounts/setup', { financialYearStartMonth: two, updatedAt: seen.updatedAt }),
+        holder,
+      ]);
+      expect([first.status, second.status].sort()).toEqual([200, 409]);
+      expect([first, second].find((r) => r.status === 409)!.body.code).toBe('STALE');
+      const won = first.status === 200 ? one : two;
+      expect((await settings()).financialYearStartMonth).toBe(won);
+      // Back to the month the next tests read.
+      await o
+        .patch('/accounts/setup', {
+          financialYearStartMonth: month,
+          updatedAt: (await settings()).updatedAt,
+        })
+        .expect(200);
+    });
+
+    it('the sheet: the earlier years’ surplus and the year’s, in total and in each fund; still balanced', async () => {
+      const r = await sheet(t.today);
+      expect(r.financialYear).toMatchObject({ start: yearStart, label });
+      expect(r.yearFrom).toBe(yearStart);
+      expect(r.funds.map((f) => f.id)).toEqual([G, Z]);
+      expect([r.earlierSurplusByFund, r.earlierSurplusPaisa]).toEqual([
+        { [G]: 38_000, [Z]: 9_000 },
+        47_000,
+      ]);
+      expect([r.yearSurplusByFund, r.yearSurplusPaisa]).toEqual([
+        { [G]: -26_000, [Z]: 0 },
+        -26_000,
+      ]);
+      // Together the one line they replace.
+      expect([r.surplusByFund, r.surplusPaisa]).toEqual([{ [G]: 12_000, [Z]: 9_000 }, 21_000]);
+      expect([r.claimsByFund, r.claimsPaisa]).toEqual([r.assets.byFund, r.assets.totalPaisa]);
+      expect([r.assets.totalPaisa, r.balanced]).toEqual([21_000, true]);
+      // One fund: its own parts.
+      const zakat = await sheet(t.today, Z);
+      expect([zakat.earlierSurplusPaisa, zakat.yearSurplusPaisa, zakat.balanced]).toEqual([
+        9_000,
+        0,
+        true,
+      ]);
+      // On the year's first day: everything before is earlier, the year's part is nothing yet.
+      const first = await sheet(yearStart);
+      expect([first.earlierSurplusPaisa, first.yearSurplusPaisa, first.yearFrom]).toEqual([
+        47_000,
+        0,
+        yearStart,
+      ]);
+      // The day before: a year that began before the books, so no earlier part; the year's part
+      // from the books' start.
+      const before = await sheet(addDays(yearStart, -1));
+      expect(before.financialYear.end).toBe(addDays(yearStart, -1));
+      expect([before.earlierSurplusPaisa, before.yearSurplusPaisa, before.yearFrom]).toEqual([
+        0,
+        47_000,
+        books,
+      ]);
+      expect(before.balanced).toBe(true);
+    });
+
+    it('CSV: both lines, the year’s label (Bangla digits in bn), negatives as numbers; no earlier line when zero', async () => {
+      const en = (
+        await o.get(`/accounts/reports/balance-sheet/csv?asOf=${t.today}&locale=en`).expect(200)
+      ).text;
+      expect(en).toContain(
+        '\r\n,Surplus (deficit) of earlier financial years,380.00,90.00,470.00\r\n',
+      );
+      expect(en).toContain(
+        `\r\n,Surplus (deficit) of financial year ${label},-260.00,0.00,-260.00\r\n`,
+      );
+      expect(en).not.toMatch(/,'|\(\d/);
+      const bn = (await o.get(`/accounts/reports/balance-sheet/csv?asOf=${t.today}`).expect(200))
+        .text;
+      const bnLabel = label.replace(/[0-9]/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]!);
+      expect(bn).toContain('\r\n,পূর্ববর্তী অর্থবছরগুলোর উদ্বৃত্ত (ঘাটতি),380.00,90.00,470.00\r\n');
+      expect(bn).toContain(`\r\n,অর্থবছর ${bnLabel}-এর উদ্বৃত্ত (ঘাটতি),-260.00,0.00,-260.00\r\n`);
+      // The day before the year began: one line, the year's, from the books' start.
+      const before = (
+        await o
+          .get(`/accounts/reports/balance-sheet/csv?asOf=${addDays(yearStart, -1)}&locale=en`)
+          .expect(200)
+      ).text;
+      expect(before).not.toContain('earlier financial years');
+      expect(before).toMatch(
+        /\r\n,Surplus \(deficit\) of financial year [^,]+,380\.00,90\.00,470\.00\r\n/,
+      );
     });
   });
 });
