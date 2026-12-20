@@ -1405,7 +1405,8 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     expect(
       (await list('?kind=ROUTINE_VERSION')).items.every((i) => i.kind === 'ROUTINE_VERSION'),
     ).toBe(true);
-    await http(h).get('/recycle-bin?kind=STUDENT').set(bearer(s.tokens.admin)).expect(400);
+    // STUDENT is a kind since the owner's decision of 20 Dec 2026 (recycle-bin-people); STAFF not.
+    await http(h).get('/recycle-bin?kind=STAFF').set(bearer(s.tokens.admin)).expect(400);
     // Past the page: the next key, then the rest (made by the owner role, beyond 50).
     const client = ownerClient();
     try {
