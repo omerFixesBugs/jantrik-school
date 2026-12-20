@@ -1222,3 +1222,35 @@ class `INSTITUTE`, audit entities (NOT_YET_LISTED), isolation test
   github.com), which keeps institutes' pages away from the app's address, cookies and reputation?
 - Results by roll on the public site, as the boards publish them (roll and GPA, no name)? Default:
   no; results stay in the guardian app.
+
+## The owner's decisions of 20 Dec 2026
+
+These answer the open questions above. Where a decision differs from a default, the decision wins;
+the drafts and later builds follow it.
+
+- **Transport (item 5):** approved. CLAUDE.md drops transport from its "do not build yet" line
+  (a Tier C PR the owner merges); #165 merges after it.
+- **Module keys:** admission CRM, library, transport and assets each get their own module key in
+  place of CORE (the `module_key` enum and the platform's switch: a Tier C draft).
+- **Exit tables:** adding a new table's class to `EXIT_TABLES` is Tier B; any change to the exit
+  or deletion logic stays Tier C.
+- **7a, recycle bin:** a teacher may see and restore only the items they deleted themselves,
+  within the 30 days (replaces P2-7a.9's OWNER/ADMIN only). Students join the bin: a deactivated
+  student is restored by OWNER/ADMIN only, back to the status they had before (replaces P2-7a.8).
+- **7b, support tickets:** up to 3 screenshots a ticket, images only, 5 MB each, in private
+  storage (replaces "no attachments"). The platform admin's id stays in the institute's audit log.
+- **7c, balance sheet and cash flow:** the direct method stays. The surplus is split by financial
+  year, July–June by default (replaces one line from the books' start). Every report's CSV keeps
+  negative numbers as numbers. The chart's account edit gets an optimistic version check, so two
+  admins cannot overwrite each other (a separate Tier B PR).
+- **8a, SMS:** no free SMS in any plan. Institutes buy SMS packs in the app, priced at Jantrik's
+  cost plus a margin the owner sets (P2-8a.3 and P2-8a.7 follow this). Voice SMS waits until the
+  SMS provider is chosen.
+- **8b, government reports:** nothing is built until the owner sends the real forms (P2-8b.1).
+  Stipend mobile numbers and parents' NID numbers: off by default, an opt-in per institute,
+  encrypted, OWNER/ADMIN only, every view logged (P2-8b.3).
+- **8c, website builder:** a free subdomain on the product domain; a custom domain is paid
+  (P2-8c.1). Public results by roll: off by default; when an institute turns them on, a visitor
+  gives the roll and the date of birth or the registration number (P2-8c.3).
+- **Flaky tests:** fix the three: the admission bulk-approve count, the exam-routine 2.5 s limit
+  and the admission-leads 10 000-row cap.
