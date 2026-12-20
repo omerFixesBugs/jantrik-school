@@ -198,6 +198,14 @@ test.describe.serial('accounts: vouchers, the cash book and the trial balance', 
     await page.goto('/accounts/setup');
     await page.locator('#accounts-fy-start').selectOption('7');
     await expect(page.getByTestId('accounts-fy-now')).toContainText('২০২৬–২৭');
+    // The lock date's Save and Remove carry the settings' updatedAt too (review round 2 of #170).
+    await page.locator('#accounts-lock-date').fill('2026-10-01');
+    await page.getByTestId('accounts-lock-save').click();
+    await expect(page.getByTestId('accounts-lock-remove')).toBeVisible();
+    await page.getByTestId('accounts-lock-remove').click();
+    await expect(page.getByTestId('accounts-lock-remove')).toHaveCount(0);
+    await expect(page.locator('#accounts-lock-date')).toHaveValue('');
+    await expect(page.getByTestId('accounts-settings-stale')).toHaveCount(0);
 
     // A malformed day in the URL opens the default, never a broken page (review round 1 of #170).
     await page.goto('/accounts/reports/balance-sheet?asOf=x');
