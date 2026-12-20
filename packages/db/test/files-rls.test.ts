@@ -98,7 +98,14 @@ describe('files and the institute profile (P2)', () => {
       ['a PNG bazar memo', 'BAZAR_MEMO', 'image/png', 10, {}, 'stored_files_mime'],
       ['a PNG diary photo', 'DIARY_IMAGE', 'image/png', 10, {}, 'stored_files_mime'],
       ['a WebP question picture', 'QUESTION_IMAGE', 'image/webp', 10, {}, 'stored_files_mime'],
-      ['a WebP support screenshot', 'SUPPORT_SCREENSHOT', 'image/webp', 10, {}, 'stored_files_mime'],
+      [
+        'a WebP support screenshot',
+        'SUPPORT_SCREENSHOT',
+        'image/webp',
+        10,
+        {},
+        'stored_files_mime',
+      ],
       ['a photo over 200 KB', 'STUDENT_PHOTO', 'image/jpeg', 204_801, {}, 'stored_files_size'],
       [
         'an applicant photo over 200 KB',
