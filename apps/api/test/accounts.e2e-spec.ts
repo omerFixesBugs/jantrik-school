@@ -1664,6 +1664,59 @@ describe('accounts', () => {
       expect(await account(id)).toEqual(now);
     });
 
+    it('a rename, then a cash flow class from the old copy: 409 STALE, nothing lost (phase 2 item 7c)', async () => {
+      const id = a.STAFF_ADVANCES!;
+      const seen = await account(id);
+      expect(seen.cashFlowClass).toBeNull();
+      const renamed = (
+        await o
+          .patch(`/accounts/chart/${id}`, {
+            nameEn: 'Advances to staff',
+            updatedAt: seen.updatedAt,
+          })
+          .expect(200)
+      ).body as AccountsSetup;
+      const after = renamed.accounts.find((x) => x.id === id)!;
+      // The other admin's "Cash flow" select still on the old copy: refused, the rename stays.
+      const stale = await ad
+        .patch(`/accounts/chart/${id}`, { cashFlowClass: 'INVESTING', updatedAt: seen.updatedAt })
+        .expect(409);
+      expect(stale.body.code).toBe('STALE');
+      expect(await account(id)).toEqual(after);
+      // From the copy as it is now the class goes in, the rename kept.
+      await ad
+        .patch(`/accounts/chart/${id}`, { cashFlowClass: 'INVESTING', updatedAt: after.updatedAt })
+        .expect(200);
+      const classed = await account(id);
+      expect(classed).toMatchObject({ nameEn: 'Advances to staff', cashFlowClass: 'INVESTING' });
+      // The other way round: a class, then a rename from the copy before it, is refused too.
+      await o
+        .patch(`/accounts/chart/${id}`, {
+          cashFlowClass: 'FINANCING',
+          updatedAt: classed.updatedAt,
+        })
+        .expect(200);
+      const staleRename = await ad
+        .patch(`/accounts/chart/${id}`, { nameEn: 'Staff loans', updatedAt: classed.updatedAt })
+        .expect(409);
+      expect(staleRename.body.code).toBe('STALE');
+      expect(await account(id)).toMatchObject({
+        nameEn: 'Advances to staff',
+        cashFlowClass: 'FINANCING',
+      });
+      const audits = await withTenant(h.prisma, t.tenantId, (tx) =>
+        tx.auditLog.findMany({
+          where: { entity: 'account', entityId: id },
+          orderBy: { createdAt: 'asc' },
+        }),
+      );
+      expect(audits.map((x) => [x.action, x.oldValues, x.newValues])).toEqual([
+        ['UPDATE', { nameEn: seen.nameEn }, { nameEn: 'Advances to staff' }],
+        ['UPDATE', { cashFlowClass: null }, { cashFlowClass: 'INVESTING' }],
+        ['UPDATE', { cashFlowClass: 'INVESTING' }, { cashFlowClass: 'FINANCING' }],
+      ]);
+    });
+
     it('two edits at once from one copy: exactly one goes through, the other is 409 STALE (the account is locked first)', async () => {
       const id = a.RENT!;
       const seen = await account(id);
