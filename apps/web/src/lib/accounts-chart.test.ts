@@ -198,4 +198,29 @@ describe('the rename form (renameReducer)', () => {
     s = step(s, { type: 'reloadStart', key: keyOf(s) });
     expect(step(s, { type: 'reloaded', key: keyOf(s), latest: null }).form).toBeNull();
   });
+
+  it('a Save under way keeps its form open (Cancel, Rename on another row wait), so its STALE is always shown', () => {
+    // Review round 3 of #175: a form closed before the reply dropped the 409 without a word.
+    const other: Copy = { ...v1, id: '0190a3b2-1c2d-7e3f-8a4b-5c6d7e8f9a0c' };
+    let s = typedOn(v1, 'E2');
+    const k = keyOf(s);
+    s = step(s, { type: 'saveStart', key: k });
+    const saving = s;
+    expect(s.form).toMatchObject({ saving: true });
+    expect(step(s, { type: 'close', key: k })).toBe(saving);
+    expect(step(s, { type: 'open', account: other })).toBe(saving);
+    expect(step(s, { type: 'reloadStart', key: k })).toBe(saving);
+    s = step(s, { type: 'stale', key: k });
+    s = step(s, { type: 'saveEnd', key: k });
+    expect(s.form).toMatchObject({ base: v1, stale: true, saving: false });
+    // Once the reply is in, both work again.
+    expect(step(s, { type: 'close', key: k }).form).toBeNull();
+    expect(step(s, { type: 'open', account: other }).form!.base).toBe(other);
+  });
+
+  it('the open row deleted: the form closes', () => {
+    const s = typedOn(v1, 'E2');
+    expect(step(s, { type: 'removed', id: '0190a3b2-1c2d-7e3f-8a4b-5c6d7e8f9a0c' })).toBe(s);
+    expect(step(s, { type: 'removed', id }).form).toBeNull();
+  });
 });
