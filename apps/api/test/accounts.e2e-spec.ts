@@ -87,7 +87,9 @@ describe('accounts', () => {
     it('an accountant reads and enters, but never sets up, starts or voids', async () => {
       await accountant.get('/accounts/setup').expect(200);
       await accountant.post('/accounts/setup/start', { booksStartDate: start }).expect(403);
-      await accountant.patch('/accounts/setup', { lockDate: null }).expect(403);
+      await accountant
+        .patch('/accounts/setup', { lockDate: null, updatedAt: new Date().toISOString() })
+        .expect(403);
       await accountant.post('/accounts/funds', { nameBn: 'তহবিল', restricted: false }).expect(403);
       await accountant
         .post('/accounts/chart', { code: '9001', nameBn: 'হিসাব', kind: 'EXPENSE' })
@@ -1398,16 +1400,20 @@ describe('accounts', () => {
     });
 
     it('the lock date: the owner only, from the start to yesterday; locked days take nothing', async () => {
-      const byAdmin = await admin.patch('/accounts/setup', { lockDate: D(12) }).expect(403);
+      const byAdmin = await admin.editSettings({ lockDate: D(12) }, 403);
       expect(byAdmin.body.code).toBe('OWNER_ONLY');
-      const today = await owner.patch('/accounts/setup', { lockDate: s.today }).expect(422);
+      const today = await owner.editSettings({ lockDate: s.today }, 422);
       expect(today.body.code).toBe('LOCK_DATE_RANGE');
-      const early = await owner
-        .patch('/accounts/setup', { lockDate: addDays(start, -1) })
-        .expect(422);
+      const early = await owner.editSettings({ lockDate: addDays(start, -1) }, 422);
       expect(early.body.code).toBe('LOCK_DATE_RANGE');
-      const set = (await owner.patch('/accounts/setup', { lockDate: D(12) }).expect(200))
-        .body as AccountsSetup;
+      // Every settings write carries the updatedAt the settings showed (review round 2 of #170):
+      // a date without it is 400, and nothing changes.
+      const before = (await owner.setup()).settings;
+      for (const body of [{ lockDate: D(12) }, { lockDate: null }, { booksStartDate: D(1) }]) {
+        await owner.patch('/accounts/setup', body).expect(400);
+      }
+      expect((await owner.setup()).settings).toEqual(before);
+      const set = (await owner.editSettings({ lockDate: D(12) })).body as AccountsSetup;
       expect(set.settings?.lockDate).toBe(D(12));
       const entry = await accountant.voucher(
         'RECEIPT',
@@ -1429,10 +1435,9 @@ describe('accounts', () => {
         dr(acc.CASH!, G, 100),
         cr(acc.FEE_INCOME!, G, 100),
       ]);
-      const start2 = await owner.patch('/accounts/setup', { booksStartDate: D(1) }).expect(409);
+      const start2 = await owner.editSettings({ booksStartDate: D(1) }, 409);
       expect(start2.body.code).toBe('START_FIXED');
-      const removed = (await owner.patch('/accounts/setup', { lockDate: null }).expect(200))
-        .body as AccountsSetup;
+      const removed = (await owner.editSettings({ lockDate: null })).body as AccountsSetup;
       expect(removed.settings?.lockDate).toBeNull();
     });
 
@@ -1935,9 +1940,9 @@ describe('accounts', () => {
         .patch('/accounts/setup', { financialYearStartMonth: first, updatedAt: set.updatedAt })
         .expect(200);
       expect(await settings()).toEqual(set);
-      // The lock date, as before (no updatedAt needed), never undoes the start month.
-      await o.patch('/accounts/setup', { lockDate: addDays(books, 1) }).expect(200);
-      await o.patch('/accounts/setup', { lockDate: null }).expect(200);
+      // The lock date, from the settings as they are now, never undoes the start month.
+      await o.editSettings({ lockDate: addDays(books, 1) });
+      await o.editSettings({ lockDate: null });
       expect((await settings()).financialYearStartMonth).toBe(first);
       const audits = await withTenant(h.prisma, t.tenantId, (tx) =>
         tx.auditLog.findMany({
@@ -1980,6 +1985,57 @@ describe('accounts', () => {
           updatedAt: (await settings()).updatedAt,
         })
         .expect(200);
+    });
+
+    it('"Remove the lock" while another session’s lock date is not yet committed: it waits for the row, then 409 STALE; never "no lock" over that date (review round 2)', async () => {
+      const seen = await settings();
+      expect(seen.lockDate).toBeNull();
+      const lockDay = addDays(books, 1);
+      let removing!: Promise<{ status: number; body: { code?: string } }>;
+      await withTenant(
+        h.prisma,
+        t.tenantId,
+        async (tx) => {
+          const [me] = await tx.$queryRaw<{ xid: string }[]>`
+            SELECT (txid_current() % 4294967296)::text AS xid`;
+          const xid = me!.xid;
+          // The other owner's write in progress, as updateSettings makes it: the row locked, the
+          // lock date set and the version moved on, not yet committed.
+          await tx.$queryRaw`
+            SELECT id::text AS id FROM public.accounts_settings
+             WHERE tenant_id = ${t.tenantId}::uuid FOR NO KEY UPDATE`;
+          await tx.$executeRaw`
+            UPDATE public.accounts_settings
+               SET lock_date = ${lockDay}::date, updated_at = updated_at + interval '1 millisecond'
+             WHERE tenant_id = ${t.tenantId}::uuid`;
+          removing = o
+            .patch('/accounts/setup', { lockDate: null, updatedAt: seen.updatedAt })
+            .then((r) => ({ status: r.status, body: r.body as { code?: string } }));
+          // The removal waits for this transaction's row lock before it reads the settings.
+          await vi.waitFor(
+            async () => {
+              const [w] = await tx.$queryRaw<{ n: number }[]>`
+                SELECT count(*)::int AS n FROM pg_locks
+                 WHERE NOT granted
+                   AND ((locktype = 'transactionid' AND transactionid::text = ${xid})
+                     OR (locktype = 'tuple' AND relation = 'public.accounts_settings'::regclass))`;
+              if (w!.n < 1) throw new Error('the removal is not waiting yet');
+            },
+            { timeout: 15_000, interval: 25 },
+          );
+        },
+        { timeout: 30_000 },
+      );
+      const r = await removing;
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('STALE');
+      // The other session's lock date stands; nothing was undone or written over it.
+      const now = await settings();
+      expect(now.lockDate).toBe(lockDay);
+      expect(now.updatedAt > seen.updatedAt).toBe(true);
+      // From the settings as they are now, the lock comes off.
+      await o.editSettings({ lockDate: null });
+      expect((await settings()).lockDate).toBeNull();
     });
 
     it('the sheet: the earlier years’ surplus and the year’s, in total and in each fund; still balanced', async () => {

@@ -717,7 +717,34 @@ describe('accounts API schemas', async () => {
     expect(api.ledgerQuerySchema.safeParse({ ...q, from: '2027-01-01' }).success).toBe(false);
     expect(api.updateAccountFundSchema.safeParse({ restricted: false }).success).toBe(false);
     expect(api.updateAccountFundSchema.safeParse({ restricted: true }).success).toBe(true);
+    const updatedAt = '2026-12-20T04:05:06.789Z';
     expect(api.updateAccountsSettingsSchema.safeParse({}).success).toBe(false);
-    expect(api.updateAccountsSettingsSchema.parse({ lockDate: null })).toEqual({ lockDate: null });
+    expect(api.updateAccountsSettingsSchema.safeParse({ updatedAt }).success).toBe(false);
+    expect(api.updateAccountsSettingsSchema.parse({ lockDate: null, updatedAt })).toEqual({
+      lockDate: null,
+      updatedAt,
+    });
+  });
+
+  it('every settings write carries the updatedAt the settings showed (review round 2 of #170)', () => {
+    const updatedAt = '2026-12-20T04:05:06.789Z';
+    for (const body of [
+      { lockDate: null },
+      { lockDate: '2026-12-01' },
+      { booksStartDate: '2026-07-01' },
+      { financialYearStartMonth: 1 },
+    ]) {
+      expect(api.updateAccountsSettingsSchema.safeParse(body).success, JSON.stringify(body)).toBe(
+        false,
+      );
+      expect(
+        api.updateAccountsSettingsSchema.safeParse({ ...body, updatedAt: 'yesterday' }).success,
+        JSON.stringify(body),
+      ).toBe(false);
+      expect(api.updateAccountsSettingsSchema.parse({ ...body, updatedAt })).toEqual({
+        ...body,
+        updatedAt,
+      });
+    }
   });
 });

@@ -457,12 +457,12 @@ describe('accounts: posting from fees and donations', () => {
       });
       return row.id;
     });
-    await api(s.tokens.owner).patch('/accounts/setup', { lockDate: yesterday }).expect(200);
+    await accountsApi(h, s.tokens.owner).editSettings({ lockDate: yesterday });
     const run = await sync();
     expect(run.held).toEqual([
       expect.objectContaining({ sourceId: donationId, reason: 'LOCKED', eventDay: yesterday }),
     ]);
-    await api(s.tokens.owner).patch('/accounts/setup', { lockDate: null }).expect(200);
+    await accountsApi(h, s.tokens.owner).editSettings({ lockDate: null });
     await sync();
     const [v] = await posted(s.tenantId, `donation:${donationId}`);
     expect(v!.voucherDate.toISOString().slice(0, 10)).toBe(yesterday);
@@ -694,7 +694,7 @@ describe('accounts: posting from fees and donations', () => {
     // Held (yesterday is locked), then voided: neither enters the books, nothing stays held.
     const yesterday = addDays(s.today, -1);
     const late = await donationOn(s.tenantId, 'G', yesterday, 6_000, s.userIds.accountant);
-    await api(s.tokens.owner).patch('/accounts/setup', { lockDate: yesterday }).expect(200);
+    await accountsApi(h, s.tokens.owner).editSettings({ lockDate: yesterday });
     try {
       expect((await sync()).held).toContainEqual(
         expect.objectContaining({ sourceId: late, reason: 'LOCKED' }),
@@ -711,7 +711,7 @@ describe('accounts: posting from fees and donations', () => {
       }
       expect((await status()).held.some((x) => x.sourceId === late)).toBe(false);
     } finally {
-      await api(s.tokens.owner).patch('/accounts/setup', { lockDate: null }).expect(200);
+      await accountsApi(h, s.tokens.owner).editSettings({ lockDate: null });
     }
   });
 
@@ -1058,7 +1058,7 @@ describe('accounts: posting from fees and donations', () => {
     for (let i = 0; i < 3; i += 1) {
       stuck.push(await donationOn(o.tenantId, 'G', yesterday, 1_000, o.userIds.accountant));
     }
-    await api(o.tokens.owner).patch('/accounts/setup', { lockDate: yesterday }).expect(200);
+    await accountsApi(h, o.tokens.owner).editSettings({ lockDate: yesterday });
     // Today's payout comes later and waits for cash (the fund's money came by bank).
     await d.donate(general.id, 10_000, { method: 'BANK' });
     const payout = await donationsApi(h, o.tokens.admin).disburse(general.id, 4_000);
@@ -1166,7 +1166,7 @@ describe('accounts: posting from fees and donations', () => {
     it('new events go first; held ones are tried apart and never make a job run again', async () => {
       const yesterday = addDays(o.today, -1);
       const old = await donationOn(o.tenantId, 'G', yesterday, 2_000, o.userIds.accountant);
-      await api(o.tokens.owner).patch('/accounts/setup', { lockDate: yesterday }).expect(200);
+      await accountsApi(h, o.tokens.owner).editSettings({ lockDate: yesterday });
       try {
         expect(
           (await api(o.tokens.accountant).post('/accounts/postings/sync').expect(200)).body,
@@ -1194,7 +1194,7 @@ describe('accounts: posting from fees and donations', () => {
         expect(await oStatus()).toMatchObject({ waiting: 0, heldCount: 1 });
         expect(await postingRow(o.tenantId, `donation:${old}`)).toMatchObject({ status: 'HELD' });
       } finally {
-        await api(o.tokens.owner).patch('/accounts/setup', { lockDate: null }).expect(200);
+        await accountsApi(h, o.tokens.owner).editSettings({ lockDate: null });
       }
       await api(o.tokens.accountant).post('/accounts/postings/sync').expect(200);
       expect(await oStatus()).toMatchObject({ waiting: 0, heldCount: 0 });
@@ -1227,16 +1227,14 @@ describe('accounts: posting from fees and donations', () => {
         .expect(201);
       const day = addDays(fresh.today, -5);
       const gift = await donationOn(fresh.tenantId, 'G', day, 3_000, fresh.userIds.accountant);
-      await api(fresh.tokens.owner)
-        .patch('/accounts/setup', { lockDate: addDays(fresh.today, -1) })
-        .expect(200);
+      await accountsApi(h, fresh.tokens.owner).editSettings({ lockDate: addDays(fresh.today, -1) });
       const first = (await admin.post('/accounts/postings/sync').expect(200))
         .body as PostingRunView;
       expect(first.held).toEqual([expect.objectContaining({ sourceId: gift, reason: 'LOCKED' })]);
       // Nothing is live yet, so the start may move: past the held donation's day.
-      await api(fresh.tokens.owner)
-        .patch('/accounts/setup', { booksStartDate: addDays(fresh.today, -2) })
-        .expect(200);
+      await accountsApi(h, fresh.tokens.owner).editSettings({
+        booksStartDate: addDays(fresh.today, -2),
+      });
       const after = (await admin.post('/accounts/postings/sync').expect(200))
         .body as PostingRunView;
       expect(after).toMatchObject({ heldCount: 0, waiting: 0 });
