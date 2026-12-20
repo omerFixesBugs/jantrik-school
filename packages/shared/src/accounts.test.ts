@@ -23,10 +23,12 @@ import {
   balanceSheet,
   cashFlow,
   cashFlowRows,
+  type SheetTotals,
   type StatementAccount,
   type StatementVoucher,
 } from './accounts-statements.js';
 import { addDays } from './dates.js';
+import { financialYearSplit } from './financial-year.js';
 
 const rule = (
   id: string,
@@ -572,6 +574,67 @@ describe('report arithmetic', () => {
             `seed ${seed} ${fund ?? 'all'} ${book}`,
           ).toBe(line ? onSheet(line) : 0);
         }
+      }
+
+      // The owner (20 Dec 2026): the surplus split by financial year. Whatever month the year
+      // starts in, the earlier years' part and the year's add up to the line they replace, each
+      // is the income less expense of its own days, and the sheet still balances, in total and
+      // in each fund.
+      const startMonth = rnd.pick([1, 2, 3, 4, 7, 12]);
+      const split = financialYearSplit(asOf, start, startMonth);
+      const flagged = new Map<string, SheetTotals>();
+      for (const x of vouchers.filter((x) => x.date <= asOf)) {
+        const earlier = x.date < split.year.start;
+        for (const l of x.lines) {
+          const key = `${l.accountId}|${l.fundId}|${earlier}`;
+          const t = flagged.get(key) ?? {
+            accountId: l.accountId,
+            fundId: l.fundId,
+            debitPaisa: 0,
+            creditPaisa: 0,
+            earlier,
+          };
+          if (l.side === 'DEBIT') t.debitPaisa += l.amountPaisa;
+          else t.creditPaisa += l.amountPaisa;
+          flagged.set(key, t);
+        }
+      }
+      const byYear = balanceSheet([...flagged.values()], chart, funds);
+      const at = `seed ${seed} month ${startMonth}`;
+      expect(byYear.balanced, at).toBe(true);
+      expect(byYear.assets.byFund, at).toEqual(byYear.claimsByFund);
+      expect([byYear.assets, byYear.liabilities, byYear.funds], at).toEqual([
+        sheet.assets,
+        sheet.liabilities,
+        sheet.funds,
+      ]);
+      expect([byYear.surplusByFund, byYear.surplusPaisa], at).toEqual([
+        sheet.surplusByFund,
+        sheet.surplusPaisa,
+      ]);
+      expect(byYear.earlierSurplusPaisa + byYear.yearSurplusPaisa, at).toBe(sheet.surplusPaisa);
+      expect(sum(byYear.earlierSurplusByFund), at).toBe(byYear.earlierSurplusPaisa);
+      expect(sum(byYear.yearSurplusByFund), at).toBe(byYear.yearSurplusPaisa);
+      const surplusOf = (from: string, to: string, fund: string) =>
+        vouchers
+          .filter((x) => x.date >= from && x.date <= to)
+          .flatMap((x) => x.lines)
+          .filter(
+            (l) =>
+              l.fundId === fund && ['INCOME', 'EXPENSE'].includes(rules.get(l.accountId)!.kind),
+          )
+          .reduce((t, l) => t + (l.side === 'CREDIT' ? l.amountPaisa : -l.amountPaisa), 0);
+      for (const f of funds) {
+        expect(
+          (byYear.earlierSurplusByFund[f] ?? 0) + (byYear.yearSurplusByFund[f] ?? 0),
+          `${at} ${f}`,
+        ).toBe(sheet.surplusByFund[f] ?? 0);
+        expect(byYear.earlierSurplusByFund[f] ?? 0, `${at} ${f}`).toBe(
+          split.earlierTo === null ? 0 : surplusOf(start, split.earlierTo, f),
+        );
+        expect(byYear.yearSurplusByFund[f] ?? 0, `${at} ${f}`).toBe(
+          surplusOf(split.yearFrom, asOf, f),
+        );
       }
     }
   });

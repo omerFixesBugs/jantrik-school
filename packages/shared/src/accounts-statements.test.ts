@@ -8,6 +8,7 @@ import {
   cashFlowRows,
   defaultCashFlowClass,
   takaText,
+  type SheetTotals,
   type StatementAccount,
   type StatementVoucher,
 } from './accounts-statements.js';
@@ -240,6 +241,57 @@ describe('the balance sheet', () => {
     expect([r.assets.totalPaisa, r.claimsPaisa]).toEqual([1_000, 900]);
     expect([r.differencePaisa, r.differenceByFund, r.balanced]).toEqual([100, { g: 100 }, false]);
     expect(r.funds.lines).toEqual([]);
+  });
+
+  it('the surplus split by financial year: earlier years and the year add up to the whole (the owner, 20 Dec 2026)', () => {
+    // Books started on 15 March 2026; a July–June year: the earlier part ends on 30 June.
+    const books = [
+      v(
+        '2026-03-15',
+        [dr('cash', 50_000, 'g'), cr('opening', 50_000, 'g'), dr('cash', 10_000, 'z')].concat(
+          cr('opening', 10_000, 'z'),
+        ),
+        'OPENING',
+      ),
+      v('2026-05-10', [dr('cash', 30_000), cr('fees', 30_000)]),
+      v('2026-06-30', [dr('food', 12_000), cr('cash', 12_000)]),
+      v('2026-07-01', [dr('cash', 8_000, 'z'), cr('fees', 8_000, 'z')]),
+      v('2026-09-01', [dr('food', 20_000), cr('cash', 20_000)]),
+    ];
+    const flagged = (asOf: string, yearStart: string): SheetTotals[] =>
+      [false, true].flatMap((earlier) =>
+        totalsOf(
+          books.filter((x) => x.date < yearStart === earlier),
+          asOf,
+        ).map((t) => ({ ...t, earlier })),
+      );
+    const whole = balanceSheet(totalsOf(books, '2026-12-20'), CHART, ['g', 'z']);
+    const r = balanceSheet(flagged('2026-12-20', '2026-07-01'), CHART, ['g', 'z']);
+    expect([r.earlierSurplusByFund, r.earlierSurplusPaisa]).toEqual([{ g: 18_000, z: 0 }, 18_000]);
+    expect([r.yearSurplusByFund, r.yearSurplusPaisa]).toEqual([{ g: -20_000, z: 8_000 }, -12_000]);
+    // Together the line they replace: the sheet unchanged and still balanced, in every fund.
+    expect([r.surplusByFund, r.surplusPaisa]).toEqual([{ g: -2_000, z: 8_000 }, 6_000]);
+    expect([whole.surplusByFund, whole.surplusPaisa]).toEqual([r.surplusByFund, r.surplusPaisa]);
+    expect([r.assets, r.liabilities, r.funds]).toEqual([
+      whole.assets,
+      whole.liabilities,
+      whole.funds,
+    ]);
+    expect([r.claimsByFund, r.claimsPaisa, r.balanced]).toEqual([
+      whole.claimsByFund,
+      whole.claimsPaisa,
+      true,
+    ]);
+    // Rows without the flag (the books started in the year): all of it is the year's.
+    expect([whole.earlierSurplusPaisa, whole.yearSurplusPaisa]).toEqual([0, 6_000]);
+    expect(whole.earlierSurplusByFund).toEqual({ g: 0, z: 0 });
+    // A day in the books' first year: nothing earlier.
+    const first = balanceSheet(flagged('2026-06-30', '2025-07-01'), CHART, ['g', 'z']);
+    expect([first.earlierSurplusPaisa, first.yearSurplusPaisa, first.balanced]).toEqual([
+      0,
+      18_000,
+      true,
+    ]);
   });
 });
 
