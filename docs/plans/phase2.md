@@ -257,6 +257,9 @@ bank (no paper), which `apps/web/e2e/question-papers.spec.ts` builds, locks and 
 
 ## Item 3. Admission CRM: leads, sources, stages, follow-ups, convert
 
+> Superseded by [P2-MK](#module-keys-admission-crm-library-transport-assets) (20 Dec 2026):
+> where this section says module CORE, read module `ADMISSION_CRM`.
+
 **Tier B, size M.** An enquiry before an application ("lead"): who asked, for which class, from
 where, who follows it up and when, until it becomes an application through the existing walk-in
 form (docs/admission.md). Module CORE, like admission; no SMS, no money, no queue; no table,
@@ -340,6 +343,9 @@ counselor), `POST …/:id/convert` (the walk-in body), `GET /admission/leads/exp
 
 ## Item 4. Library: books with barcodes, members, issue and return, overdue list
 
+> Superseded by [P2-MK](#module-keys-admission-crm-library-transport-assets) (20 Dec 2026):
+> where this section says module CORE, read module `LIBRARY`.
+
 **Tier B, size M–L.** A school library's catalogue (titles and their physical copies, each with an
 accession number that is its barcode), lending to students and staff, returns, renewals, the
 overdue list, labels to print and a home with counts. Module CORE; no fines (money), no SMS, no
@@ -396,7 +402,8 @@ closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewal
 
 - **P2-4.1 Module.** Default: the routes and pages are under module CORE. A LIBRARY module key
   would be a `module_key` value and the platform's switch: Tier C (as DIARY was added, 0f59b353),
-  so moving the library to its own module later is the owner's.
+  so moving the library to its own module later is the owner's. Superseded by P2-MK: module
+  `LIBRARY`.
 - **P2-4.2 Who.** Default: OWNER/ADMIN manage everything (catalogue, settings, keepers,
   circulation). They name keepers: any ACTIVE staff member with a staff profile (422
   `KEEPER_NOT_STAFF`, the counselor check of the leads). Keepers issue, return and renew, see the
@@ -452,6 +459,9 @@ closed_at IS NULL`. Grants `SELECT, INSERT`, UPDATE of the due date, the renewal
 
 ## Item 6. Asset register: QR labels, location, condition, maintenance notes
 
+> Superseded by [P2-MK](#module-keys-admission-crm-library-transport-assets) (20 Dec 2026):
+> where this section says module CORE, read module `ASSETS`.
+
 **Tier B, size M.** The institute's furniture, equipment and other things it owns: each asset with
 a tag code printed as a QR label, where it is, its condition and status, who looks after it, and
 a log of notes, problems and service. Module CORE; no money (no price, no costs, no depreciation),
@@ -499,6 +509,7 @@ name_bn)`. Grants `SELECT, INSERT`, UPDATE (names, order, on, `updated_at`).
 
 - **P2-6.1 Module.** Default: CORE. An ASSETS module key would be a `module_key` value and the
   platform's switch: Tier C, so moving the register to its own module later is the owner's.
+  Superseded by P2-MK: module `ASSETS`.
 - **P2-6.2 Who.** Default: OWNER/ADMIN manage everything. Every other staff role finds and views
   assets (search, the list, the summary, a location's page, the asset page a scanned QR opens)
   and adds a NOTE or a PROBLEM to an asset's log (a teacher scanning a broken projector); not

@@ -9,8 +9,10 @@ Plan: `docs/plans/sprint-1-p3-admission.md` (PR #15). Decisions taken while buil
 
 ## Who and where
 
-- **Module and roles:** every route is `@RequireModule('CORE')` and `@Roles('OWNER', 'ADMIN')`.
-  Teachers, accountants and guardians get 403; another institute's ids are 404.
+- **Module and roles:** every route of admission itself is `@RequireModule('CORE')` and
+  `@Roles('OWNER', 'ADMIN')`. Teachers, accountants and guardians get 403; another institute's ids
+  are 404. The leads are not: module `ADMISSION_CRM`, OWNER/ADMIN for every lead and every other
+  staff role for the leads assigned to them ([Leads](#leads-the-admission-crm-phase-2-item-3)).
 - **Web:** `/admission` (cycles), `/admission/cycles/[id]` (`new` makes one),
   `/admission/applications` (list, search, CSV, bulk approval), `/admission/applications/new`
   (walk-ins), `/admission/applications/[id]` (detail, edit, status, photo, approve). The menu item

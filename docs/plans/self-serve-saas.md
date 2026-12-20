@@ -212,7 +212,7 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
 - **Prices for every module.** Only CORE, ATTENDANCE, FEES and EXAMS have price columns today.
   Eleven modules are `UNPRICED_MODULES` (with ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS since
   20 Dec 2026) and four more are new, so 15 need a price.
-  - Default (SS-12): move to rows instead of 11 more columns:
+  - Default (SS-12): move to rows instead of 15 more columns:
     - `platform_module_prices`: the list price per active student per month, set on
       `/platform/settings` (audited);
     - `tenant_module_prices`: the institute's own price, copied from the list when it subscribes,
