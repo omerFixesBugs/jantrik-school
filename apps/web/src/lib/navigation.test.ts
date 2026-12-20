@@ -1,8 +1,9 @@
 import { LOCKABLE_MODULES, PLATFORM_MODULES, type MeContext, type Role } from '@jantrik/shared';
+import { createTranslator } from 'next-intl';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadMessages } from '@/i18n/load-messages';
 import { canSee, lockedModule, managerGate, navItem, type NavKey } from './navigation';
-import { MODULE_NAV } from './plan';
+import { MODULE_NAV, moduleName, OWN_NAME } from './plan';
 
 // The module keys of the owner's decision of 20 Dec 2026 (docs/plans/phase2.md → Module keys):
 // the admission CRM, the library and the asset register leave CORE for their own modules, so an
@@ -41,6 +42,31 @@ describe('every switchable module is named and described', () => {
     }
     expect(missing).toEqual([]);
   });
+
+  // Review round 1 of #176: one name for the CRM. Its sidebar item is its follow-ups, but /plan,
+  // its locked page (and so a trial request) name the module as the platform does.
+  it.each(['bn', 'en'])(
+    '%s: the CRM is named as on the platform; the rest as in the sidebar',
+    (locale) => {
+      const msgs = messages[locale]!;
+      const translator = (namespace: string) =>
+        createTranslator({
+          locale,
+          messages: msgs as never,
+          namespace: namespace as never,
+        }) as unknown as (key: string) => string;
+      const name = (m: (typeof LOCKABLE_MODULES)[number]) =>
+        moduleName(m, translator('modules'), translator('nav'));
+      expect(OWN_NAME).toEqual(['ADMISSION_CRM']);
+      expect(name('ADMISSION_CRM')).toBe(at(msgs, 'platformInstitutes.modules.ADMISSION_CRM'));
+      expect(name('ADMISSION_CRM')).not.toBe(at(msgs, 'nav.admissionFollowUps'));
+      for (const m of LOCKABLE_MODULES.filter((x) => x !== 'ADMISSION_CRM')) {
+        expect(name(m), m).toBe(at(msgs, `nav.${MODULE_NAV[m]}`));
+      }
+      // Only the modules that need their own name have one.
+      expect(Object.keys(at(msgs, 'modules.name') as object)).toEqual([...OWN_NAME]);
+    },
+  );
 });
 
 describe('the admission CRM, the library and the assets under their own modules', () => {
