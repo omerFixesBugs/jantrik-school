@@ -12,7 +12,7 @@ import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useErrorMessage } from '@/lib/hooks';
 
-export { SUPPORT_KEY, useSupportQuery, useSupportRefresh } from '@/lib/support';
+export { SUPPORT_KEY, useSupportPut, useSupportQuery, useSupportRefresh } from '@/lib/support';
 
 /** The error's API code, if any. */
 export const supportErrorCode = (e: unknown): string | null =>

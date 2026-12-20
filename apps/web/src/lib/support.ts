@@ -18,6 +18,20 @@ export function useSupportQuery<T>(path: string | null) {
 }
 
 /**
+ * A write's answer as the support query of `path` (the ticket it returns), so what the page sends
+ * next (a close's `updatedAt`) is the ticket as the write left it, before any re-read lands.
+ */
+export function useSupportPut() {
+  const queryClient = useQueryClient();
+  const { session } = useAuth();
+  const tenantId = session?.tenant?.id;
+  return useCallback(
+    <T>(path: string, data: T) => queryClient.setQueryData([SUPPORT_KEY, tenantId, path], data),
+    [queryClient, tenantId],
+  );
+}
+
+/**
  * After a write (or a read that marked replies seen): every support query is read again, but for
  * `except` (the path just read).
  */

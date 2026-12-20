@@ -33,7 +33,7 @@
   "notFound": "This ticket was not found.",
   "errorClosed": "This ticket is closed: it takes no more messages.",
   "errorBody": "Write a reply.",
-  "errorStale": "The institute wrote since this page opened: read the ticket again, then decide.",
+  "errorStale": "This ticket changed since you opened it: read it again, then decide.",
   "categories": {
     "QUESTION": "Question",
     "PROBLEM": "Something is not working",

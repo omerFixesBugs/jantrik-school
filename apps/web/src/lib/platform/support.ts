@@ -14,6 +14,8 @@ export const supportCountQuery = {
   refetchInterval: false as const,
   refetchIntervalInBackground: false,
   refetchOnWindowFocus: true,
+  // Not when the network comes back: a flapping connection would read it again and again.
+  refetchOnReconnect: false,
 };
 
 /**

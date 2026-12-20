@@ -24,6 +24,7 @@ import {
   SupportStatusPill,
   supportErrorCode,
   useSupportError,
+  useSupportPut,
   useSupportQuery,
   useSupportRefresh,
 } from '@/components/support/kit';
@@ -74,6 +75,7 @@ function Ticket({ id }: { id: string }) {
   const locale = useLocale() as Locale;
   const describe = useSupportError();
   const refresh = useSupportRefresh();
+  const put = useSupportPut();
   const { client } = useAuth();
   const { data: context } = useMeContext();
   const path = `/support/tickets/${idPart(id)}`;
@@ -97,10 +99,13 @@ function Ticket({ id }: { id: string }) {
         method: 'POST',
         json: { body: body.trim() },
       }),
-    onSuccess: () => {
+    // The answer is the ticket as the reply left it (its new updatedAt): a close right after
+    // names that, not the page's first read (no false STALE).
+    onSuccess: (detail) => {
       setBody('');
       setChecked(false);
-      refresh();
+      put(path, detail);
+      refresh(path);
       toast.success(t('sent'));
     },
   });
@@ -109,9 +114,10 @@ function Ticket({ id }: { id: string }) {
   const close = useMutation({
     mutationFn: (updatedAt: string) =>
       client.api<SupportTicketDetail>(`${path}/close`, { method: 'POST', json: { updatedAt } }),
-    onSuccess: () => {
+    onSuccess: (detail) => {
       setClosing(false);
-      refresh();
+      put(path, detail);
+      refresh(path);
       toast.success(t('closed'));
     },
     onError: (e) => {
