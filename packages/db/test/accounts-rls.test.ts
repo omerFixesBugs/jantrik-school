@@ -597,4 +597,92 @@ describe('accounts: RLS, grants and the rules of the books', () => {
     });
     expect(await withTenant(app, s.tenantId, (tx) => moneyOf(tx, s.general))).toBe(2_500);
   });
+
+  /**
+   * Phase 2 item 7c (docs/accounts.md → Balance sheet and cash flow): an account's cash flow
+   * class. The app may set it (its own column grant, nothing else added); never on a cash or bank
+   * account, the opening balance or the fund transfers account (the CHECK, for the owner role too).
+   */
+  it('cash_flow_class: the app sets it; never on a cash or bank account, the opening balance or fund transfers', async () => {
+    const s = await accountsInstitute(app);
+    const set = (client: PrismaClient, id: string, value: string | null) =>
+      withTenant(
+        client,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE accounts SET cash_flow_class = ${value}::cash_flow_class WHERE id = ${id}::uuid`,
+      );
+    const classOf = async (id: string) =>
+      (
+        await withTenant(app, s.tenantId, (tx) =>
+          tx.account.findUniqueOrThrow({ where: { id }, select: { cashFlowClass: true } }),
+        )
+      ).cashFlowClass;
+    // An account with no book: any class, and back to the default rule (NULL).
+    expect(await set(app, s.acc.STAFF_ADVANCES!, 'INVESTING')).toBe(1);
+    expect(await classOf(s.acc.STAFF_ADVANCES!)).toBe('INVESTING');
+    expect(await set(app, s.acc.PAYABLES!, 'FINANCING')).toBe(1);
+    expect(await set(app, s.acc.FOOD!, 'OPERATING')).toBe(1);
+    expect(await set(app, s.acc.STAFF_ADVANCES!, null)).toBe(1);
+    expect(await classOf(s.acc.STAFF_ADVANCES!)).toBeNull();
+    // Never on a cash, bank or mobile money account, the opening balance or fund transfers.
+    for (const key of ['CASH', 'BANK', 'MOBILE', 'OPENING_BALANCE', 'FUND_TRANSFERS']) {
+      await expect(set(app, s.acc[key]!, 'OPERATING'), key).rejects.toThrow(
+        /accounts_cash_flow_class/,
+      );
+      await expect(set(owner, s.acc[key]!, 'FINANCING'), key).rejects.toThrow(
+        /accounts_cash_flow_class/,
+      );
+      // NULL stays allowed (the default rule).
+      expect(await set(app, s.acc[key]!, null), key).toBe(1);
+    }
+    // A new account: a book account with a class is refused, one without a book takes one.
+    await expect(
+      withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`INSERT INTO accounts (id, tenant_id, code, name_bn, kind, book, cash_flow_class, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, '1102', 'দ্বিতীয় ব্যাংক', 'ASSET', 'BANK', 'INVESTING', now())`,
+      ),
+    ).rejects.toThrow(/accounts_cash_flow_class/);
+    expect(
+      await withTenant(
+        app,
+        s.tenantId,
+        (tx) =>
+          tx.$executeRaw`INSERT INTO accounts (id, tenant_id, code, name_bn, kind, cash_flow_class, updated_at)
+          VALUES (gen_random_uuid(), ${s.tenantId}::uuid, '1401', 'আসবাবপত্র', 'ASSET', 'INVESTING', now())`,
+      ),
+    ).toBe(1);
+    // Another institute's account is out of reach (RLS unchanged): nothing updated.
+    const other = await accountsInstitute(app);
+    expect(
+      await withTenant(
+        app,
+        other.tenantId,
+        (tx) =>
+          tx.$executeRaw`UPDATE accounts SET cash_flow_class = 'FINANCING' WHERE id = ${s.acc.PAYABLES}::uuid`,
+      ),
+    ).toBe(0);
+    expect(await classOf(s.acc.PAYABLES!)).toBe('FINANCING');
+    // The app's UPDATE grant on accounts: the existing columns plus cash_flow_class, nothing else
+    // (kind, book and system key still never change).
+    const columns = await owner.$queryRaw<{ column: string }[]>`
+      SELECT a.attname::text AS column
+      FROM pg_attribute a
+      WHERE a.attrelid = 'public.accounts'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+        AND has_column_privilege('jantrik_app', a.attrelid, a.attnum, 'UPDATE')
+      ORDER BY a.attname`;
+    expect(columns.map((c) => c.column)).toEqual([
+      'allow_overdraft',
+      'cash_flow_class',
+      'code',
+      'group_id',
+      'is_active',
+      'name_bn',
+      'name_en',
+      'updated_at',
+    ]);
+  });
 });

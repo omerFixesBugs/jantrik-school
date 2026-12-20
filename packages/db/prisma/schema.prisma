@@ -7247,6 +7247,16 @@ enum AccountBook {
   @@map("account_book")
 }
 
+/// Where an account's cash movements sit in the cash flow statement (phase 2 item 7c,
+/// docs/accounts.md → Balance sheet and cash flow). NULL on an account is the default rule.
+enum CashFlowClass {
+  OPERATING
+  INVESTING
+  FINANCING
+
+  @@map("cash_flow_class")
+}
+
 enum VoucherType {
   /// Money in: debits cash or bank accounts only.
   RECEIPT
@@ -7349,6 +7359,9 @@ model Account {
   /// A BANK account allowed below zero (an overdraft; the owner or an admin, audited). Every other
   /// cash or bank account is never below zero on any day (AC-27).
   allowOverdraft Boolean      @default(false) @map("allow_overdraft")
+  /// The cash flow statement's class (OWNER/ADMIN, audited); NULL: the default rule (phase 2 item
+  /// 7c). Never on a cash or bank account, the opening balance or the fund transfers account.
+  cashFlowClass  CashFlowClass? @map("cash_flow_class")
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
