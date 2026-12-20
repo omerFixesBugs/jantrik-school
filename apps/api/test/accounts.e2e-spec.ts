@@ -25,6 +25,7 @@ import {
   dr,
   type AccountsSchool,
 } from './support/accounts.js';
+import { AccountsStatementsService } from '../src/accounts/accounts-statements.service.js';
 import { createHarness, type Harness } from './support/harness.js';
 
 /**
@@ -770,8 +771,10 @@ describe('accounts', () => {
       expect(sheet.text.charCodeAt(0)).toBe(0xfeff);
       expect(sheet.text).toContain('কোড,হিসাব,সাধারণ তহবিল,নির্মাণ তহবিল,যাকাত তহবিল,মোট,নোট');
       expect(sheet.text).toContain('1001,হাতে নগদ,510.00,70.00,270.00,850.00,');
-      // A negative amount is text, never a formula (the formula-safe toCsv).
-      expect(sheet.text).toContain("3101,তহবিল স্থানান্তর,'-70.00,70.00,0.00,0.00,");
+      // A negative in accountants' brackets: a number a spreadsheet adds up, where the
+      // formula-safe toCsv would make "-70.00" text (review round 1 of #170).
+      expect(sheet.text).toContain('3101,তহবিল স্থানান্তর,(70.00),70.00,0.00,0.00,');
+      expect(sheet.text).not.toMatch(/,'/);
       expect(sheet.text).toContain(',মোট সম্পদ,1610.00,70.00,270.00,1950.00');
       expect(sheet.text).toContain(',"দায়, তহবিল ও উদ্বৃত্ত",1610.00,70.00,270.00,1950.00');
       expect(sheet.text).not.toContain('পার্থক্য');
@@ -785,16 +788,26 @@ describe('accounts', () => {
         .expect(200);
       expect(flow.headers['content-disposition']).toContain(`cash-flow-${D(1)}-${s.today}.csv`);
       expect(flow.text.charCodeAt(0)).toBe(0xfeff);
-      expect(flow.text).toContain('কোড,হিসাব,টাকা,নোট');
-      expect(flow.text).toContain(',প্রারম্ভিক নগদ ও ব্যাংক,1700.00');
-      expect(flow.text).toContain("5101,খাবার ও বাজার,'-120.00,");
-      expect(flow.text).toContain(',পরিচালন কার্যক্রমে নিট নগদ,250.00');
-      expect(flow.text).toContain(',সমাপনী নগদ ও ব্যাংক,1950.00');
+      // In and out in their own columns, both positive (the direct method's layout); the
+      // totals and the net in a third.
+      expect(flow.text).toContain('কোড,হিসাব,প্রাপ্তি,প্রদান,নিট,নোট');
+      expect(flow.text).toContain('\r\n,প্রারম্ভিক নগদ ও ব্যাংক,,,1700.00\r\n');
+      expect(flow.text).toMatch(/\r\n4001,[^,\r\n]+,300\.00,,,\r\n/);
+      expect(flow.text).toContain('\r\n5101,খাবার ও বাজার,,120.00,,\r\n');
+      expect(flow.text).toContain('\r\n,পরিচালন কার্যক্রমে নিট নগদ,450.00,200.00,250.00\r\n');
+      expect(flow.text).toContain('\r\n,সমাপনী নগদ ও ব্যাংক,,,1950.00\r\n');
+      expect(flow.text).not.toMatch(/,'/);
       expect(flow.text).not.toContain('স্থানান্তর');
       const building = await accountant
         .get(`/accounts/reports/cash-flow/csv?from=${D(1)}&to=${s.today}&fundId=${B}&locale=en`)
         .expect(200);
-      expect(building.text).toContain(',Transfers between funds,70.00');
+      expect(building.text).toContain('Code,Account,In,Out,Net,Note');
+      expect(building.text).toContain(',Transfers between funds,,,70.00');
+      const general = await accountant
+        .get(`/accounts/reports/cash-flow/csv?from=${D(1)}&to=${s.today}&fundId=${G}&locale=en`)
+        .expect(200);
+      expect(general.text).toContain('\r\n,Transfers between funds,,,(70.00)\r\n');
+      expect(general.text).not.toMatch(/,'/);
     });
 
     it('who reads them: the owner, an admin and the accountant; never a teacher or a guardian', async () => {
@@ -920,6 +933,15 @@ describe('accounts', () => {
         byDefault.closingPaisa,
         byDefault.differencePaisa,
       ]).toEqual([195_000, -101_000, 94_000, 0]);
+      // The CSV marks them too: in its own column, positive, with the note (খাত, not শ্রেণি).
+      const marked = (
+        await accountant
+          .get(`/accounts/reports/cash-flow/csv?from=${D(31)}&to=${s.today}`)
+          .expect(200)
+      ).text;
+      expect(marked).toContain('\r\n1401,আসবাবপত্র,,1200.00,,নির্ধারিত নিয়মে খাত: যাচাই করুন\r\n');
+      expect(marked).toContain('\r\n2101,ব্যাংক ঋণ,200.00,,,নির্ধারিত নিয়মে খাত: যাচাই করুন\r\n');
+      expect(marked).toContain('\r\n,নগদ ও ব্যাংকের নিট পরিবর্তন,,,(1010.00)\r\n');
 
       // Set in the chart: no longer marked; a class moves the line; null is the default again.
       await admin
@@ -997,8 +1019,281 @@ describe('accounts', () => {
       const csv = await accountant
         .get(`/accounts/reports/balance-sheet/csv?asOf=${s.today}&locale=en`)
         .expect(200);
-      expect(csv.text).toContain("1101,Bank account,'-100.00,0.00,0.00,'-100.00,Credit balance");
+      expect(csv.text).toContain('1101,Bank account,(100.00),0.00,0.00,(100.00),Credit balance');
       expect(csv.text).toContain('Other assets');
+    });
+  });
+
+  /**
+   * Review round 1 of #170: a second, independent book worked by hand (three books, three funds,
+   * receipts and payments on several books, a transfer, a contra between two banks, a void, a
+   * journal with no cash), a bank account without a group, and a voucher committed while the cash
+   * flow reads.
+   */
+  describe('the balance sheet and the cash flow: a second book, by hand', () => {
+    let t: Awaited<ReturnType<typeof accountsSchool>>;
+    let api: ReturnType<typeof accountsApi>;
+    let a: Record<string, string>;
+    let g: Record<string, string>;
+    let F: { G: string; B: string; Z: string };
+    let day0: string;
+    const d = (n: number) => addDays(day0, n);
+    const flows = (s: CashFlowReport['operating']) =>
+      Object.fromEntries(s.lines.map((l) => [l.account.id, l.paisa]));
+    const cashFlow = async (from: string, to: string, fundId?: string) =>
+      (
+        await api
+          .get(
+            `/accounts/reports/cash-flow?from=${from}&to=${to}${fundId ? `&fundId=${fundId}` : ''}`,
+          )
+          .expect(200)
+      ).body as CashFlowReport;
+
+    beforeAll(async () => {
+      t = await accountsSchool(h);
+      api = accountsApi(h, t.tokens.accountant);
+      const boss = accountsApi(h, t.tokens.admin);
+      day0 = addDays(t.today, -60);
+      const ids = chartIds(await api.setup());
+      a = ids.acc;
+      g = ids.group;
+      await boss.post('/accounts/setup/start', { booksStartDate: day0 }).expect(201);
+      const fundId = async (nameBn: string, restricted: boolean) =>
+        (
+          (await boss.post('/accounts/funds', { nameBn, restricted }).expect(201))
+            .body as AccountFundView[]
+        ).find((f) => f.nameBn === nameBn)!.id;
+      F = {
+        G: ids.fund['সাধারণ তহবিল']!,
+        B: await fundId('নির্মাণ', false),
+        Z: await fundId('যাকাত', true),
+      };
+      await boss
+        .put('/accounts/opening', {
+          lines: [
+            dr(a.CASH!, F.G, 50_000),
+            dr(a.BANK!, F.G, 100_000),
+            dr(a.MOBILE!, F.Z, 20_000),
+            dr(a.STAFF_ADVANCES!, F.G, 3_000),
+            cr(a.PAYABLES!, F.G, 10_000),
+          ],
+          clientRequestId: randomUUID(),
+        })
+        .expect(200);
+      // A receipt on three books in two funds; a payment from two books.
+      await api.voucher('RECEIPT', d(5), [
+        dr(a.CASH!, F.G, 10_001),
+        dr(a.BANK!, F.G, 5_000),
+        dr(a.MOBILE!, F.Z, 7_777),
+        cr(a.FEE_INCOME!, F.G, 12_345),
+        cr(a.STAFF_ADVANCES!, F.G, 2_656),
+        cr(a.DONATION_ZAKAT!, F.Z, 7_777),
+      ]);
+      await api.voucher('PAYMENT', d(8), [
+        dr(a.FOOD!, F.G, 3_333),
+        dr(a.PAYABLES!, F.G, 4_000),
+        cr(a.CASH!, F.G, 5_000),
+        cr(a.BANK!, F.G, 2_333),
+      ]);
+      // The General fund's cash to the building fund's bank; mobile money to the bank (zakat).
+      await api
+        .post('/accounts/fund-transfers', {
+          fromFundId: F.G,
+          toFundId: F.B,
+          fromAccountId: a.CASH,
+          toAccountId: a.BANK,
+          amountPaisa: 7_000,
+          date: d(10),
+          narration: 'নির্মাণে স্থানান্তর',
+          clientRequestId: randomUUID(),
+        })
+        .expect(201);
+      await api.voucher('CONTRA', d(12), [dr(a.BANK!, F.Z, 1_000), cr(a.MOBILE!, F.Z, 1_000)]);
+      // A void (never counted) and salaries owed (no cash).
+      const wrong = await api.voucher('RECEIPT', d(14), [
+        dr(a.CASH!, F.G, 99_999),
+        cr(a.FEE_INCOME!, F.G, 99_999),
+      ]);
+      await boss.post(`/accounts/vouchers/${wrong.id}/void`, { reason: 'ভুল এন্ট্রি' }).expect(200);
+      await api.voucher('JOURNAL', d(16), [
+        dr(a.SALARY!, F.G, 2_000),
+        cr(a.SALARIES_PAYABLE!, F.G, 2_000),
+      ]);
+    });
+
+    it('the cash flow, worked by hand: all funds, each fund, a later start', async () => {
+      // Opening: cash 500, bank 1000 (General), mobile 200 (zakat). The receipt's and the
+      // payment's other lines are the flows; the transfer, the contra, the void and the journal
+      // are not.
+      const all = await cashFlow(day0, t.today);
+      expect(flows(all.operating)).toEqual({
+        [a.FEE_INCOME!]: 12_345,
+        [a.STAFF_ADVANCES!]: 2_656,
+        [a.DONATION_ZAKAT!]: 7_777,
+        [a.FOOD!]: -3_333,
+        [a.PAYABLES!]: -4_000,
+      });
+      expect([all.investing.lines, all.financing.lines]).toEqual([[], []]);
+      expect(all.books.map((b) => [b.account.id, b.openingPaisa, b.closingPaisa])).toEqual([
+        [a.CASH, 50_000, 48_001],
+        [a.BANK, 100_000, 110_667],
+        [a.MOBILE, 20_000, 26_777],
+      ]);
+      expect([
+        all.openingPaisa,
+        all.operating.totalPaisa,
+        all.transfersPaisa,
+        all.netPaisa,
+        all.closingPaisa,
+        all.differencePaisa,
+      ]).toEqual([170_000, 15_445, 0, 15_445, 185_445, 0]);
+      const general = await cashFlow(day0, t.today, F.G);
+      expect([
+        general.openingPaisa,
+        general.operating.totalPaisa,
+        general.transfersPaisa,
+        general.netPaisa,
+        general.closingPaisa,
+      ]).toEqual([150_000, 7_668, -7_000, 668, 150_668]);
+      const building = await cashFlow(day0, t.today, F.B);
+      expect([building.openingPaisa, building.transfersPaisa, building.closingPaisa]).toEqual([
+        0, 7_000, 7_000,
+      ]);
+      const zakat = await cashFlow(day0, t.today, F.Z);
+      expect([zakat.openingPaisa, flows(zakat.operating), zakat.closingPaisa]).toEqual([
+        20_000,
+        { [a.DONATION_ZAKAT!]: 7_777 },
+        27_777,
+      ]);
+      // From the day before the transfer: the receipt and the payment are in the opening.
+      const later = await cashFlow(d(9), t.today, F.G);
+      expect([
+        later.openingPaisa,
+        later.operating.lines,
+        later.netPaisa,
+        later.closingPaisa,
+      ]).toEqual([157_668, [], -7_000, 150_668]);
+    });
+
+    it('the balance sheet, worked by hand, and a bank account with no group listed with the money', async () => {
+      const sheet = async () =>
+        (await api.get(`/accounts/reports/balance-sheet?asOf=${t.today}`).expect(200))
+          .body as BalanceSheetReport;
+      const r = await sheet();
+      // Assets: cash 480.01, bank 1106.67, mobile 267.77, advances 30 - 26.56. Liabilities:
+      // payables 100 - 40, salaries owed 20. Surplus: 123.45 + 77.77 - 33.33 - 20.
+      expect([
+        r.assets.totalPaisa,
+        r.liabilities.totalPaisa,
+        r.equity.totalPaisa,
+        r.surplusPaisa,
+        r.claimsPaisa,
+        r.balanced,
+      ]).toEqual([185_789, 8_000, 163_000, 14_789, 185_789, true]);
+      expect([r.assets.byFund[F.G], r.claimsByFund[F.G], r.surplusByFund[F.G]]).toEqual([
+        151_012, 151_012, 7_012,
+      ]);
+
+      // A second bank with no group, 10 taka from the General fund's cash: listed after the cash
+      // and bank group, before the advances; never under "Other assets".
+      const made = (
+        await accountsApi(h, t.tokens.admin)
+          .post('/accounts/chart', {
+            code: '1199',
+            nameBn: 'দ্বিতীয় ব্যাংক',
+            nameEn: 'Second bank',
+            kind: 'ASSET',
+            book: 'BANK',
+          })
+          .expect(201)
+      ).body as AccountsSetup;
+      const second = made.accounts.find((x) => x.code === '1199')!;
+      expect([second.groupId, second.book]).toEqual([null, 'BANK']);
+      await api.voucher('CONTRA', d(20), [dr(second.id, F.G, 1_000), cr(a.CASH!, F.G, 1_000)]);
+      const after = await sheet();
+      expect(
+        after.assets.groups.map((x) => [
+          x.group?.id ?? null,
+          x.cashAndBank,
+          x.rows.map((row) => [row.account.id, row.totalPaisa]),
+        ]),
+      ).toEqual([
+        [
+          g.CASH_BANK,
+          false,
+          [
+            [a.CASH, 47_001],
+            [a.BANK, 110_667],
+            [a.MOBILE, 26_777],
+          ],
+        ],
+        [null, true, [[second.id, 1_000]]],
+        [g.ADVANCES, false, [[a.STAFF_ADVANCES, 344]]],
+      ]);
+      expect([after.assets.totalPaisa, after.balanced]).toEqual([185_789, true]);
+      const csv = (
+        await api.get(`/accounts/reports/balance-sheet/csv?asOf=${t.today}&locale=en`).expect(200)
+      ).text;
+      expect(csv).toContain(
+        '\r\nOther cash and bank\r\n1199,Second bank,10.00,0.00,0.00,10.00,\r\n',
+      );
+      expect(csv.indexOf('Other cash and bank')).toBeLessThan(
+        csv.indexOf('Advances and receivables'),
+      );
+      expect(csv).not.toContain('Other assets');
+      const bn = (await api.get(`/accounts/reports/balance-sheet/csv?asOf=${t.today}`).expect(200))
+        .text;
+      expect(bn).toContain('\r\nঅন্যান্য নগদ ও ব্যাংক\r\n1199,দ্বিতীয় ব্যাংক,');
+    });
+
+    it('the cash flow reads one moment: a voucher committed while it reads makes no difference', async () => {
+      const before = await cashFlow(d(1), t.today);
+      // Each statement of the report that reads voucher lines lets a receipt of 10 taka commit
+      // right after it, inside the report's own transaction (READ COMMITTED).
+      const service = h.app.get(AccountsStatementsService);
+      const holder = service as unknown as { db: { tx: object } };
+      const real = holder.db;
+      let commits = 0;
+      holder.db = {
+        get tx() {
+          const tx = real.tx;
+          return new Proxy(tx, {
+            get(target, prop) {
+              const value: unknown = Reflect.get(target, prop);
+              if (typeof value !== 'function') return value;
+              const fn = value as (...args: unknown[]) => Promise<unknown>;
+              if (prop !== '$queryRaw') return fn.bind(target);
+              return async (...args: unknown[]) => {
+                const out = await fn.apply(target, args);
+                const sql = Array.isArray(args[0]) ? (args[0] as string[]).join('?') : '';
+                if (sql.includes('voucher_lines') && commits < 3) {
+                  commits += 1;
+                  await api.voucher('RECEIPT', t.today, [
+                    dr(a.CASH!, F.G, 1_000),
+                    cr(a.FEE_INCOME!, F.G, 1_000),
+                  ]);
+                }
+                return out;
+              };
+            },
+          });
+        },
+      };
+      let r: CashFlowReport;
+      try {
+        r = await cashFlow(d(1), t.today);
+      } finally {
+        holder.db = real;
+      }
+      expect(commits).toBeGreaterThan(0);
+      expect([r.differencePaisa, r.closingPaisa]).toEqual([0, r.openingPaisa + r.netPaisa]);
+      expect(r.closingPaisa).toBe(before.closingPaisa);
+      // Afterwards every one of them is read.
+      const now = await cashFlow(d(1), t.today);
+      expect([now.differencePaisa, now.closingPaisa]).toEqual([
+        0,
+        before.closingPaisa + commits * 1_000,
+      ]);
     });
   });
 

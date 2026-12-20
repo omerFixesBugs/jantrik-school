@@ -572,6 +572,11 @@ type FundPick = Pick<AccountFundRef, 'id' | 'nameBn' | 'nameEn'>;
 export interface BalanceSheetGroup {
   /** null: the accounts with no group ("Other assets", "Other liabilities", "Other funds"). */
   group: Pick<AccountGroupView, 'id' | 'nameBn' | 'nameEn'> | null;
+  /**
+   * With `group: null`: the cash and bank accounts that have no group, listed after the groups
+   * holding cash or bank and before the others ("Other cash and bank"). Always false with a group.
+   */
+  cashAndBank: boolean;
   rows: {
     account: AccountRef;
     /** In the kind's own direction (an asset's debit balance, a liability's credit balance). */

@@ -74,12 +74,17 @@ export function cashFlowClassOf(a: StatementAccount): {
     : { cashFlowClass: defaultCashFlowClass(a), byDefault: true };
 }
 
-/** Paisa as taka with two decimals for a CSV cell (`-1234.05`), in integers only. */
+/**
+ * Paisa as taka with two decimals for a CSV cell, in integers only; a negative in accountants'
+ * brackets (`(1234.05)`): the formula-safe `toCsv` keeps it a number a spreadsheet adds up, where
+ * a leading minus would be turned into text.
+ */
 export function takaText(paisa: number): string {
   const abs = Math.abs(paisa);
   const taka = Math.trunc(abs / 100);
   const rest = abs - taka * 100;
-  return `${paisa < 0 ? '-' : ''}${taka}.${String(rest).padStart(2, '0')}`;
+  const text = `${taka}.${String(rest).padStart(2, '0')}`;
+  return paisa < 0 ? `(${text})` : text;
 }
 
 const zeros = (fundIds: readonly string[]) =>

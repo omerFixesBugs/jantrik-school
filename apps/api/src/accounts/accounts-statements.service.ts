@@ -40,8 +40,9 @@ const SIGNED = Prisma.sql`CASE WHEN l.side = 'DEBIT' THEN l.amount_paisa ELSE -l
  * The balance sheet and the cash flow statement (phase 2 item 7c, docs/accounts.md → Balance sheet
  * and cash flow): two read-only reports of the books, each on screen and as CSV, after the short
  * posting run (the controller's PostFirstGuard) like every report. Live vouchers only. The
- * arithmetic is `balanceSheet` and `cashFlow` of @jantrik/shared; the sums come from SQL, one
- * query at a time in the request's transaction. Neither adds a balancing figure: sides that differ
+ * arithmetic is `balanceSheet` and `cashFlow` of @jantrik/shared; each report's sums come from
+ * one SQL statement (one moment of the books), the chart and names after it, one query at a time
+ * in the request's transaction. Neither adds a balancing figure: sides that differ
  * are shown and logged as an error.
  */
 @Injectable()
@@ -187,9 +188,10 @@ export class AccountsStatementsService {
   }
 
   /**
-   * A section's lines by group: the groups of its kind in their order (for assets, those holding a
-   * cash or bank account first), each line by code; the accounts with no group last, as "Other …"
-   * (`group: null`).
+   * A section's lines by group: the groups of its kind in their order, those holding a cash or
+   * bank account first, then the cash and bank accounts with no group ("Other cash and bank",
+   * `cashAndBank`; review round 1 of #170), then the other groups; each line by code; the other
+   * accounts with no group last, as "Other …" (`group: null`).
    */
   private grouped(
     kind: AccountKind,
@@ -198,22 +200,21 @@ export class AccountsStatementsService {
     accounts: Map<string, AccountRow>,
     columns: FundPick[],
   ): BalanceSheetGroup[] {
+    const isBook = (l: (typeof lines)[number]) => accounts.get(l.accountId)!.book !== null;
     const byGroup = new Map<string | null, typeof lines>();
     for (const line of lines) {
       const groupId = accounts.get(line.accountId)!.groupId;
       byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), line]);
     }
-    const holdsBook = (groupId: string) =>
-      (byGroup.get(groupId) ?? []).some((l) => accounts.get(l.accountId)!.book !== null);
-    const ordered = groups
-      .filter((g) => g.kind === kind && byGroup.has(g.id))
-      .map((g, i) => ({ g, i }))
-      .sort((a, b) => Number(holdsBook(b.g.id)) - Number(holdsBook(a.g.id)) || a.i - b.i)
-      .map(({ g }) => g);
-    const out: BalanceSheetGroup[] = [];
-    for (const g of [...ordered, ...(byGroup.has(null) ? [null] : [])]) {
-      const rows = byGroup
-        .get(g?.id ?? null)!
+    const holdsBook = (groupId: string) => (byGroup.get(groupId) ?? []).some(isBook);
+    const ofKind = groups.filter((g) => g.kind === kind && byGroup.has(g.id));
+    const loose = byGroup.get(null) ?? [];
+    const entry = (
+      group: GroupRow | null,
+      cashAndBank: boolean,
+      groupLines: typeof lines,
+    ): BalanceSheetGroup => {
+      const rows = groupLines
         .map((l) => ({
           account: accountRef(accounts.get(l.accountId)!),
           byFund: l.byFund,
@@ -225,14 +226,22 @@ export class AccountsStatementsService {
       for (const r of rows) {
         for (const [f, v] of Object.entries(r.byFund)) byFund[f] = (byFund[f] ?? 0) + v;
       }
-      out.push({
-        group: g ? { id: g.id, nameBn: g.nameBn, nameEn: g.nameEn } : null,
+      return {
+        group: group ? { id: group.id, nameBn: group.nameBn, nameEn: group.nameEn } : null,
+        cashAndBank,
         rows,
         byFund,
         totalPaisa: rows.reduce((s, r) => s + r.totalPaisa, 0),
-      });
-    }
-    return out;
+      };
+    };
+    const looseBooks = loose.filter(isBook);
+    const looseOthers = loose.filter((l) => !isBook(l));
+    return [
+      ...ofKind.filter((g) => holdsBook(g.id)).map((g) => entry(g, false, byGroup.get(g.id)!)),
+      ...(looseBooks.length ? [entry(null, true, looseBooks)] : []),
+      ...ofKind.filter((g) => !holdsBook(g.id)).map((g) => entry(g, false, byGroup.get(g.id)!)),
+      ...(looseOthers.length ? [entry(null, false, looseOthers)] : []),
+    ];
   }
 
   /** Sides that differ (never expected: the database balances every voucher in each fund). */
@@ -263,6 +272,7 @@ export class AccountsStatementsService {
     const other: Record<string, string> = bn
       ? { ASSET: 'অন্যান্য সম্পদ', LIABILITY: 'অন্যান্য দায়', EQUITY: 'অন্যান্য তহবিল' }
       : { ASSET: 'Other assets', LIABILITY: 'Other liabilities', EQUITY: 'Other funds' };
+    const otherBooks = bn ? 'অন্যান্য নগদ ও ব্যাংক' : 'Other cash and bank';
     const oddNote = (kind: string) =>
       kind === 'ASSET'
         ? bn
@@ -279,7 +289,7 @@ export class AccountsStatementsService {
     ) => [
       [title],
       ...s.groups.flatMap((g) => [
-        [g.group ? nameIn(locale, g.group) : other[kind]!],
+        [g.group ? nameIn(locale, g.group) : g.cashAndBank ? otherBooks : other[kind]!],
         ...g.rows.map((row) => [
           row.account.code,
           nameIn(locale, row.account),
@@ -351,55 +361,61 @@ export class AccountsStatementsService {
     this.checkDay(q.from, settings, today);
     const fund = await this.fund(q.fundId);
     const inFund = q.fundId ? Prisma.sql`AND l.fund_id = ${q.fundId}::uuid` : Prisma.empty;
-    const amounts = (rows: { account_id: string; fund_id: string; paisa: bigint }[]) =>
-      rows.map((r): FundAccountAmount => ({
-        accountId: r.account_id,
-        fundId: r.fund_id,
-        paisa: Number(r.paisa),
-      }));
-    // The cash and bank accounts before the period, the opening journal folded in (it is dated
-    // the books' start, on or before `from`), and at its end.
-    const opening = amounts(
-      await tx.$queryRaw<{ account_id: string; fund_id: string; paisa: bigint }[]>`
-        SELECT l.account_id::text AS account_id, l.fund_id::text AS fund_id,
-               COALESCE(SUM(${SIGNED}), 0)::bigint AS paisa
-        FROM public.voucher_lines l
-        JOIN public.vouchers v ON v.id = l.voucher_id
-        JOIN public.accounts a ON a.id = l.account_id
-        WHERE v.status = 'ACTIVE' AND a.book IS NOT NULL ${inFund}
-          AND (v.voucher_date < ${q.from}::date
-               OR (v.purpose = 'OPENING' AND v.voucher_date <= ${q.to}::date))
-        GROUP BY l.account_id, l.fund_id`,
-    );
-    const closing = amounts(
-      await tx.$queryRaw<{ account_id: string; fund_id: string; paisa: bigint }[]>`
-        SELECT l.account_id::text AS account_id, l.fund_id::text AS fund_id,
-               COALESCE(SUM(${SIGNED}), 0)::bigint AS paisa
-        FROM public.voucher_lines l
-        JOIN public.vouchers v ON v.id = l.voucher_id
-        JOIN public.accounts a ON a.id = l.account_id
-        WHERE v.status = 'ACTIVE' AND a.book IS NOT NULL ${inFund}
-          AND v.voucher_date <= ${q.to}::date
-        GROUP BY l.account_id, l.fund_id`,
-    );
-    // The flows (direct, by counter-account): in each live voucher of the period with a cash or
-    // bank line, every other line, sign reversed. A contra has no other line; a journal without
-    // cash is not read; the opening journal is the opening cash.
-    const flows = amounts(
-      await tx.$queryRaw<{ account_id: string; fund_id: string; paisa: bigint }[]>`
-        SELECT l.account_id::text AS account_id, l.fund_id::text AS fund_id,
-               COALESCE(-SUM(${SIGNED}), 0)::bigint AS paisa
-        FROM public.voucher_lines l
-        JOIN public.vouchers v ON v.id = l.voucher_id
-        JOIN public.accounts a ON a.id = l.account_id
-        WHERE v.status = 'ACTIVE' AND v.purpose <> 'OPENING' AND a.book IS NULL ${inFund}
-          AND v.voucher_date BETWEEN ${q.from}::date AND ${q.to}::date
-          AND EXISTS (
-            SELECT 1 FROM public.voucher_lines c
-            JOIN public.accounts ca ON ca.id = c.account_id
-            WHERE c.voucher_id = v.id AND ca.book IS NOT NULL)
-        GROUP BY l.account_id, l.fund_id`,
-    );
+    // One statement, so one moment of the books under READ COMMITTED (review round 1 of #170: a
+    // voucher committed between three statements showed as a false difference). Its three parts:
+    // the cash and bank accounts before the period, the opening journal folded in (it is dated
+    // the books' start, on or before `from`); the same at the period's end; and the flows
+    // (direct, by counter-account): in each live voucher of the period with a cash or bank line,
+    // every other line, sign reversed. A contra has no other line; a journal without cash is not
+    // read; the opening journal is the opening cash.
+    const rows = await tx.$queryRaw<
+      {
+        part: 'opening' | 'closing' | 'flows';
+        account_id: string;
+        fund_id: string;
+        paisa: bigint;
+      }[]
+    >`
+      SELECT 'opening' AS part, l.account_id::text AS account_id, l.fund_id::text AS fund_id,
+             COALESCE(SUM(${SIGNED}), 0)::bigint AS paisa
+      FROM public.voucher_lines l
+      JOIN public.vouchers v ON v.id = l.voucher_id
+      JOIN public.accounts a ON a.id = l.account_id
+      WHERE v.status = 'ACTIVE' AND a.book IS NOT NULL ${inFund}
+        AND (v.voucher_date < ${q.from}::date
+             OR (v.purpose = 'OPENING' AND v.voucher_date <= ${q.to}::date))
+      GROUP BY l.account_id, l.fund_id
+      UNION ALL
+      SELECT 'closing', l.account_id::text, l.fund_id::text, COALESCE(SUM(${SIGNED}), 0)::bigint
+      FROM public.voucher_lines l
+      JOIN public.vouchers v ON v.id = l.voucher_id
+      JOIN public.accounts a ON a.id = l.account_id
+      WHERE v.status = 'ACTIVE' AND a.book IS NOT NULL ${inFund}
+        AND v.voucher_date <= ${q.to}::date
+      GROUP BY l.account_id, l.fund_id
+      UNION ALL
+      SELECT 'flows', l.account_id::text, l.fund_id::text, COALESCE(-SUM(${SIGNED}), 0)::bigint
+      FROM public.voucher_lines l
+      JOIN public.vouchers v ON v.id = l.voucher_id
+      JOIN public.accounts a ON a.id = l.account_id
+      WHERE v.status = 'ACTIVE' AND v.purpose <> 'OPENING' AND a.book IS NULL ${inFund}
+        AND v.voucher_date BETWEEN ${q.from}::date AND ${q.to}::date
+        AND EXISTS (
+          SELECT 1 FROM public.voucher_lines c
+          JOIN public.accounts ca ON ca.id = c.account_id
+          WHERE c.voucher_id = v.id AND ca.book IS NOT NULL)
+      GROUP BY l.account_id, l.fund_id`;
+    const part = (name: 'opening' | 'closing' | 'flows') =>
+      rows
+        .filter((r) => r.part === name)
+        .map((r): FundAccountAmount => ({
+          accountId: r.account_id,
+          fundId: r.fund_id,
+          paisa: Number(r.paisa),
+        }));
+    const opening = part('opening');
+    const closing = part('closing');
+    const flows = part('flows');
     const { rows: accounts, map } = await this.chart();
     const name = await this.instituteName();
     const r = cashFlowOf({ opening, closing, flows }, map, q.fundId);
@@ -451,20 +467,32 @@ export class AccountsStatementsService {
     const r = await this.cashFlow(q);
     const bn = locale === 'bn';
     const flagged = bn
-      ? 'নির্ধারিত নিয়মে শ্রেণি: যাচাই করুন'
+      ? 'নির্ধারিত নিয়মে খাত: যাচাই করুন'
       : 'Classified by the default rule: check';
+    // In and out in their own columns, both positive (the direct method's layout); a total, the
+    // net or a book's balance in the third, a negative in brackets (takaText): every amount a
+    // number a spreadsheet adds up (review round 1 of #170).
+    const inOut = (paisa: number) => (paisa >= 0 ? [takaText(paisa), ''] : ['', takaText(-paisa)]);
+    const net = (label: string, paisa: number) => ['', label, '', '', takaText(paisa)];
     const section = (title: string, total: string, s: CashFlowReport['operating']) => [
       [title],
       ...s.lines.map((l) => [
         l.account.code,
         nameIn(locale, l.account),
-        takaText(l.paisa),
+        ...inOut(l.paisa),
+        '',
         l.flagged ? flagged : '',
       ]),
-      ['', total, takaText(s.totalPaisa)],
+      [
+        '',
+        total,
+        takaText(s.lines.reduce((t, l) => t + Math.max(l.paisa, 0), 0)),
+        takaText(s.lines.reduce((t, l) => t - Math.min(l.paisa, 0), 0)),
+        takaText(s.totalPaisa),
+      ],
     ];
     const books = (pick: 'openingPaisa' | 'closingPaisa') =>
-      r.books.map((b) => [b.account.code, nameIn(locale, b.account), takaText(b[pick])]);
+      r.books.map((b) => [b.account.code, nameIn(locale, b.account), '', '', takaText(b[pick])]);
     return {
       filename: `cash-flow-${r.from}-${r.to}.csv`,
       csv: toCsv([
@@ -476,10 +504,12 @@ export class AccountsStatementsService {
         [
           bn ? 'কোড' : 'Code',
           bn ? 'হিসাব' : 'Account',
-          bn ? 'টাকা' : 'Amount',
+          bn ? 'প্রাপ্তি' : 'In',
+          bn ? 'প্রদান' : 'Out',
+          bn ? 'নিট' : 'Net',
           bn ? 'নোট' : 'Note',
         ],
-        ['', bn ? 'প্রারম্ভিক নগদ ও ব্যাংক' : 'Opening cash and bank', takaText(r.openingPaisa)],
+        net(bn ? 'প্রারম্ভিক নগদ ও ব্যাংক' : 'Opening cash and bank', r.openingPaisa),
         ...books('openingPaisa'),
         ...section(
           bn ? 'পরিচালন কার্যক্রম' : 'Operating activities',
@@ -497,26 +527,19 @@ export class AccountsStatementsService {
           r.financing,
         ),
         ...(r.fund || r.transfersPaisa !== 0
-          ? [
-              [
-                '',
-                bn ? 'তহবিলের মধ্যে স্থানান্তর' : 'Transfers between funds',
-                takaText(r.transfersPaisa),
-              ],
-            ]
+          ? [net(bn ? 'তহবিলের মধ্যে স্থানান্তর' : 'Transfers between funds', r.transfersPaisa)]
           : []),
-        ['', bn ? 'নগদের নিট পরিবর্তন' : 'Net change in cash', takaText(r.netPaisa)],
-        ['', bn ? 'সমাপনী নগদ ও ব্যাংক' : 'Closing cash and bank', takaText(r.closingPaisa)],
+        net(bn ? 'নগদ ও ব্যাংকের নিট পরিবর্তন' : 'Net change in cash and bank', r.netPaisa),
+        net(bn ? 'সমাপনী নগদ ও ব্যাংক' : 'Closing cash and bank', r.closingPaisa),
         ...books('closingPaisa'),
         // Never a balancing figure: a difference is listed as one, only when there is one.
         ...(r.differencePaisa === 0
           ? []
           : [
-              [
-                '',
+              net(
                 bn ? 'পার্থক্য: হিসাব মিলছে না' : 'Difference: the sides do not agree',
-                takaText(r.differencePaisa),
-              ],
+                r.differencePaisa,
+              ),
             ]),
       ]),
     };

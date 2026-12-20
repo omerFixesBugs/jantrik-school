@@ -11,6 +11,7 @@ import {
   type StatementAccount,
   type StatementVoucher,
 } from './accounts-statements.js';
+import { toCsv } from './csv.js';
 
 /** A small chart: the default chart's kinds of account, and a few an institute adds. */
 const account = (
@@ -144,17 +145,20 @@ describe('cash flow classes', () => {
     ).toEqual([false, false, false, false, true, true, true]);
   });
 
-  it('taka for a CSV cell, in integers', () => {
+  it("taka for a CSV cell, in integers; a negative in accountants' brackets", () => {
+    // Brackets, not a minus: the formula-safe toCsv turns a cell starting with "-" into text, so
+    // a spreadsheet's SUM would skip it; "(120.00)" stays a number (review round 1 of #170).
     expect([0, 1, 5, 100, 123_456, -1, -120_005, 1_000_000_000_000].map(takaText)).toEqual([
       '0.00',
       '0.01',
       '0.05',
       '1.00',
       '1234.56',
-      '-0.01',
-      '-1200.05',
+      '(0.01)',
+      '(1200.05)',
       '10000000000.00',
     ]);
+    expect(toCsv([[takaText(-12_000), takaText(12_000)]])).toBe('\uFEFF(120.00),120.00\r\n');
   });
 });
 
