@@ -5,15 +5,17 @@ import {
   CQ_PART_LABELS,
   formatCount,
   formatDate,
+  formatIdentifier,
   formatTime,
   formatWallClock,
   MCQ_OPTION_LABELS,
-  RECYCLE_BIN_KINDS,
   type RecycleBinItemView,
   type RecycleBinKind,
   type RecycleBinList,
   type RecycleBinPreview,
   type RecycleBinPreviewBody,
+  type RecycleBinRestored,
+  type Role,
 } from '@jantrik/shared';
 import { ArrowRightIcon, RotateCcwIcon } from 'lucide-react';
 import Link from 'next/link';
@@ -37,20 +39,34 @@ import type { Locale } from '@/i18n/config';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { idPart } from '@/lib/documents/ids';
-import { useErrorMessage, useLabel } from '@/lib/hooks';
-import { binName, RECYCLE_BIN_KEY, RESTORED_QUERY_ROOT, restoredHref } from '@/lib/recycle-bin';
+import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
+import {
+  binCanRestore,
+  binKinds,
+  binName,
+  binSeesAll,
+  RECYCLE_BIN_KEY,
+  RESTORED_QUERY_ROOTS,
+  restoredHref,
+} from '@/lib/recycle-bin';
 
 type Filter = 'ALL' | RecycleBinKind;
 
-/** What a restore answered, shown under its item: a link to the work, or why not in words. */
+/**
+ * What a restore answered, shown under its item: what came back with a link to it (and a student's
+ * rolls given to someone else meanwhile), or why not in words.
+ */
 type Outcome =
-  | { id: string; ok: true; label: string; href: string }
+  | { id: string; ok: true; text: string; notes: string[]; href: string }
   | { id: string; ok: false; message: string };
 
 /**
- * The recycle bin (phase 2 item 7a, docs/recycle-bin.md): deleted questions, draft papers and
- * routine versions not yet in force, newest first, kept 30 days; OWNER/ADMIN preview one (its
- * counts and first lines) and restore it, answered with a link to it or the conflict in words.
+ * The recycle bin (phase 2 item 7a, docs/recycle-bin.md): deleted questions, draft papers,
+ * routine versions not yet in force and deactivated students, newest first, kept 30 days;
+ * OWNER/ADMIN preview one (its counts and first lines) and restore it, answered with a link to it
+ * or the conflict in words. A teacher (the owner's decision of 20 Dec 2026) sees only the items
+ * they deleted, "Items you deleted", and restores their questions and papers; a kind only an owner
+ * or admin restores says so in place of the button.
  */
 export default function RecycleBinPage() {
   return (
@@ -62,17 +78,32 @@ export default function RecycleBinPage() {
 
 function RecycleBin() {
   const t = useTranslations('recycleBin');
+  const ts = useTranslations('studentStatus');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const { client, session } = useAuth();
   const queryClient = useQueryClient();
   const describe = useBinError();
+  // PageGate renders this only once the context is here.
+  const roles: Role[] = useMeContext().data?.roles ?? [];
+  const seesAll = binSeesAll(roles);
   const [filter, setFilter] = useState<Filter>('ALL');
   const [viewing, setViewing] = useState<RecycleBinItemView | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const itemTitle = (item: RecycleBinItemView) =>
-    item.summary.kind === 'ROUTINE_VERSION'
-      ? t('routineFrom', { date: formatDate(item.summary.validFrom, locale, 'long') })
-      : item.label;
+  const student = label('student', 'Student');
+  const kindsText = (k: RecycleBinKind) => t(`kinds.${k}`, { student });
+  const itemTitle = (item: RecycleBinItemView) => {
+    const s = item.summary;
+    switch (s.kind) {
+      case 'ROUTINE_VERSION':
+        return t('routineFrom', { date: formatDate(s.validFrom, locale, 'long') });
+      case 'STUDENT':
+        return binName(s.name, locale) || formatIdentifier(s.studentCode);
+      default:
+        return item.label;
+    }
+  };
+  const restoredWords = useRestoredWords();
   const list = useInfiniteQuery({
     queryKey: [RECYCLE_BIN_KEY, session?.tenant?.id, 'list', filter],
     initialPageParam: null as string | null,
@@ -87,12 +118,24 @@ function RecycleBin() {
   });
   const restore = useMutation({
     mutationFn: (item: RecycleBinItemView) =>
-      client.api<RecycleBinItemView>(`/recycle-bin/${idPart(item.id)}/restore`, {
+      client.api<RecycleBinRestored>(`/recycle-bin/${idPart(item.id)}/restore`, {
         method: 'POST',
       }),
     onSuccess: (done) => {
-      void queryClient.invalidateQueries({ queryKey: [RESTORED_QUERY_ROOT[done.kind]] });
-      setOutcome({ id: done.id, ok: true, label: itemTitle(done), href: restoredHref(done) });
+      for (const root of RESTORED_QUERY_ROOTS[done.kind]) {
+        void queryClient.invalidateQueries({ queryKey: [root] });
+      }
+      const title = itemTitle(done);
+      setOutcome({
+        id: done.id,
+        ok: true,
+        text:
+          done.summary.kind === 'STUDENT'
+            ? t('restoredStudent', { label: title, status: ts(done.summary.statusBefore) })
+            : t('restoredText', { label: title }),
+        notes: restoredWords(done.rollsLeftOut ?? []),
+        href: restoredHref(done),
+      });
       setViewing(null);
     },
     onError: (e, item) => {
@@ -104,22 +147,28 @@ function RecycleBin() {
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   const options = [
     { value: 'ALL' as const, label: t('all') },
-    ...RECYCLE_BIN_KINDS.map((k) => ({ value: k, label: t(`kinds.${k}`) })),
+    ...binKinds(roles).map((k) => ({ value: k, label: kindsText(k) })),
   ];
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-muted-foreground max-w-prose">{t('intro')}</p>
-      <SegmentedControl
-        value={filter}
-        onChange={(v) => {
-          setFilter(v);
-          setOutcome(null);
-        }}
-        options={options}
-        label={t('filter')}
-        className="self-start"
-        testId="bin-filter"
-      />
+      <p className="text-muted-foreground max-w-prose">
+        {seesAll
+          ? t('intro', { student: label('student', 'Student', { inText: true }) })
+          : t('introOwn')}
+      </p>
+      {/* Five choices are wider than a phone: the row scrolls rather than the page. */}
+      <div className="-mx-1 max-w-full self-start overflow-x-auto px-1 py-0.5">
+        <SegmentedControl
+          value={filter}
+          onChange={(v) => {
+            setFilter(v);
+            setOutcome(null);
+          }}
+          options={options}
+          label={t('filter')}
+          testId="bin-filter"
+        />
+      </div>
       {list.isError ? (
         <Alert>
           <AlertDescription>{describe(list.error)}</AlertDescription>
@@ -128,7 +177,7 @@ function RecycleBin() {
         <Skeleton className="h-64 rounded-xl" />
       ) : items.length === 0 ? (
         <p className="bg-card text-muted-foreground rounded-xl border p-6 text-center">
-          {filter === 'ALL' ? t('empty') : t('emptyKind', { kind: t(`kinds.${filter}`) })}
+          {filter === 'ALL' ? t('empty') : t('emptyKind', { kind: kindsText(filter) })}
         </p>
       ) : (
         <ul className="flex flex-col gap-2" data-testid="bin-list">
@@ -137,6 +186,7 @@ function RecycleBin() {
               key={item.id}
               item={item}
               title={itemTitle(item)}
+              canRestore={binCanRestore(item.kind, roles)}
               outcome={outcome?.id === item.id ? outcome : null}
               restoring={restore.isPending && restore.variables?.id === item.id}
               onView={() => setViewing(item)}
@@ -160,6 +210,7 @@ function RecycleBin() {
         <PreviewDialog
           item={viewing}
           title={itemTitle(viewing)}
+          canRestore={binCanRestore(viewing.kind, roles)}
           restoring={restore.isPending}
           onRestore={() => restore.mutate(viewing)}
           onClose={() => setViewing(null)}
@@ -172,6 +223,7 @@ function RecycleBin() {
 function BinRow({
   item,
   title,
+  canRestore,
   outcome,
   restoring,
   onView,
@@ -179,6 +231,8 @@ function BinRow({
 }: {
   item: RecycleBinItemView;
   title: string;
+  /** This person may restore it (a teacher not a student's or a routine's); else it says who. */
+  canRestore: boolean;
   outcome: Outcome | null;
   restoring: boolean;
   onView: () => void;
@@ -186,6 +240,7 @@ function BinRow({
 }) {
   const t = useTranslations('recycleBin');
   const locale = useLocale() as Locale;
+  const label = useLabel();
   const restored = item.restoredAt !== null;
   // A name the institute knows (a staff profile); an account without one is left unnamed.
   const deletedBy = personName(item.deletedBy, locale);
@@ -201,7 +256,9 @@ function BinRow({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <span className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
           <span className="flex flex-wrap items-center gap-2">
-            <Pill tone="neutral">{t(`kind.${item.kind}`)}</Pill>
+            <Pill tone="neutral">
+              {t(`kind.${item.kind}`, { student: label('student', 'Student') })}
+            </Pill>
             {restored && <Pill tone="success">{t('restoredPill')}</Pill>}
           </span>
           <span className="font-medium break-words" data-testid="bin-label">
@@ -235,7 +292,7 @@ function BinRow({
           <Button size="sm" variant="outline" onClick={onView} data-testid="bin-view">
             {t('view')}
           </Button>
-          {!restored && (
+          {!restored && canRestore && (
             <Button size="sm" onClick={onRestore} disabled={restoring} data-testid="bin-restore">
               <RotateCcwIcon aria-hidden />
               {restoring ? t('restoring') : t('restore')}
@@ -243,12 +300,22 @@ function BinRow({
           )}
         </span>
       </div>
+      {!restored && !canRestore && (
+        <p className="text-muted-foreground text-sm" data-testid="bin-admin-only">
+          {t('adminOnly')}
+        </p>
+      )}
       {outcome && (
         <Alert variant={outcome.ok ? 'default' : 'destructive'} data-testid="bin-outcome">
           <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {outcome.ok ? (
               <>
-                <span>{t('restoredText', { label: outcome.label })}</span>
+                <span>{outcome.text}</span>
+                {outcome.notes.map((note) => (
+                  <span key={note} className="basis-full" data-testid="bin-outcome-note">
+                    {note}
+                  </span>
+                ))}
                 <Link
                   href={outcome.href}
                   className="inline-flex min-h-11 items-center gap-1 font-medium underline underline-offset-3"
@@ -268,10 +335,15 @@ function BinRow({
   );
 }
 
-/** The kind's own line: a question's subject and class, a paper's exam, a routine's year. */
+/**
+ * The kind's own line: a question's subject and class, a paper's exam, a routine's year, a
+ * student's code, class, section and roll, and the status they had.
+ */
 function Summary({ item }: { item: RecycleBinItemView }) {
   const t = useTranslations('recycleBin.summary');
+  const ts = useTranslations('studentStatus');
   const joined = useJoined();
+  const label = useLabel();
   const locale = useLocale() as Locale;
   const n = (v: number) => formatCount(v, locale);
   const s = item.summary;
@@ -306,6 +378,23 @@ function Summary({ item }: { item: RecycleBinItemView }) {
         t('routineCounts', { periods: n(s.periods), cells: n(s.cells) }),
       );
       break;
+    case 'STUDENT': {
+      const classLevel = s.classLevel ? binName(s.classLevel, locale) : null;
+      lines.push(
+        joined('detail', [
+          formatIdentifier(s.studentCode),
+          classLevel && s.section
+            ? t('placement', { classLevel, section: label('section', 'Section'), name: s.section })
+            : classLevel,
+          s.roll === null
+            ? null
+            : t('roll', { roll: label('roll', 'Roll'), number: formatIdentifier(s.roll) }),
+          s.year,
+        ]),
+        t('statusBefore', { status: ts(s.statusBefore) }),
+      );
+      break;
+    }
   }
   return (
     <>
@@ -321,18 +410,21 @@ function Summary({ item }: { item: RecycleBinItemView }) {
 function PreviewDialog({
   item,
   title,
+  canRestore,
   restoring,
   onRestore,
   onClose,
 }: {
   item: RecycleBinItemView;
   title: string;
+  canRestore: boolean;
   restoring: boolean;
   onRestore: () => void;
   onClose: () => void;
 }) {
   const t = useTranslations('recycleBin');
   const tc = useTranslations('common');
+  const label = useLabel();
   const { client, session } = useAuth();
   const describe = useBinError();
   const preview = useQuery({
@@ -348,7 +440,10 @@ function PreviewDialog({
         <DialogHeader>
           <DialogTitle className="break-words">{title}</DialogTitle>
           <DialogDescription>
-            {t('format.previewOf', { kind: t(`kind.${item.kind}`), what: t('preview.title') })}
+            {t('format.previewOf', {
+              kind: t(`kind.${item.kind}`, { student: label('student', 'Student') }),
+              what: t('preview.title'),
+            })}
           </DialogDescription>
         </DialogHeader>
         {preview.isError ? (
@@ -360,11 +455,14 @@ function PreviewDialog({
         ) : (
           <PreviewBody body={preview.data.body} />
         )}
+        {item.restoredAt === null && !canRestore && (
+          <p className="text-muted-foreground text-sm">{t('adminOnly')}</p>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             {tc('close')}
           </Button>
-          {item.restoredAt === null && (
+          {item.restoredAt === null && canRestore && (
             <Button onClick={onRestore} disabled={restoring} data-testid="bin-preview-restore">
               <RotateCcwIcon aria-hidden />
               {restoring ? t('restoring') : t('restore')}
@@ -380,6 +478,7 @@ function PreviewDialog({
 function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
   const t = useTranslations('recycleBin.preview');
   const f = useTranslations('recycleBin.format');
+  const ts = useTranslations('studentStatus');
   const locale = useLocale() as Locale;
   const label = useLabel();
   const n = (v: number) => formatCount(v, locale);
@@ -490,7 +589,62 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
           </p>
         </div>
       );
+    case 'STUDENT':
+      return (
+        <div className="flex flex-col gap-3" data-testid="bin-preview-student">
+          <div className="flex flex-col gap-1">
+            <span className={heading}>{t('statusBefore')}</span>
+            <p>{ts(body.statusBefore)}</p>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className={heading}>{label('roll', 'Roll')}</span>
+            {body.rolls.length === 0 ? (
+              <p className="text-muted-foreground">
+                {t('noRolls', { roll: label('roll', 'Roll', { inText: true }) })}
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-1">
+                {body.rolls.map((r, i) => (
+                  <li key={i} className="break-words" data-free={r.free}>
+                    {t(r.free ? 'rollFree' : 'rollTaken', {
+                      section: label('section', 'Section'),
+                      name: r.section,
+                      year: r.year,
+                      roll: label('roll', 'Roll', { inText: true }),
+                      number: formatIdentifier(r.roll),
+                    })}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {body.changed && (
+            <Alert variant="destructive">
+              <AlertDescription>{t('changed')}</AlertDescription>
+            </Alert>
+          )}
+        </div>
+      );
   }
+}
+
+/** A student's rolls given to someone else while they were in the bin, one line each. */
+function useRestoredWords() {
+  const t = useTranslations('recycleBin');
+  const label = useLabel();
+  return useCallback(
+    (rolls: RecycleBinRestored['rollsLeftOut']): string[] =>
+      rolls.map((r) =>
+        t('rollLeftOut', {
+          roll: label('roll', 'Roll'),
+          number: formatIdentifier(r.roll),
+          section: label('section', 'Section', { inText: true }),
+          name: r.section,
+          year: r.year,
+        }),
+      ),
+    [t, label],
+  );
 }
 
 /** A person as the bin names them: the Bangla name in Bangla when there is one. */
@@ -535,9 +689,18 @@ function useBinError() {
         case 'RESTORE_SCHEMA_CHANGED':
         case 'MODULE_OFF':
         case 'ARCHIVED':
+        case 'RESTORE_ADMIN_ONLY':
+        case 'STUDENT_CHANGED':
           return t(e.code);
+        case 'NOT_ASSIGNED':
+          return t('NOT_ASSIGNED', { subject: inText('subject', 'subject') });
+        case 'STUDENT_LIMIT':
+          return t('STUDENT_LIMIT', { student: inText('student', 'student') });
         case 'RESTORE_TOO_LATE':
-          return t('RESTORE_TOO_LATE', { date });
+          // The bin's own 30 days (`lastDay`), or a routine whose start day has come.
+          return typeof body['lastDay'] === 'string'
+            ? t('RESTORE_TOO_LATE_bin', { date: formatDate(body['lastDay'], locale, 'long') })
+            : t('RESTORE_TOO_LATE', { date });
         case 'OUTSIDE_YEAR': {
           const day = (key: string) =>
             typeof body[key] === 'string' ? formatDate(body[key], locale, 'long') : '';
@@ -551,7 +714,12 @@ function useBinError() {
         case 'RESTORE_TAKEN':
           return body['taken'] === 'validFrom'
             ? t('RESTORE_TAKEN_validFrom', { date })
-            : t('RESTORE_TAKEN');
+            : body['taken'] === 'roll' && typeof body['roll'] === 'number'
+              ? t('RESTORE_TAKEN_roll', {
+                  roll: label('roll', 'Roll'),
+                  number: formatIdentifier(body['roll']),
+                })
+              : t('RESTORE_TAKEN');
         case 'RESTORE_PARENT_GONE': {
           const parent = body['parent'];
           const inBin = Array.isArray(body['inBin'])
@@ -584,6 +752,8 @@ function useBinError() {
               return t('gone.room', { count });
             case 'picture':
               return t('gone.picture');
+            case 'student':
+              return t('gone.student', { student: label('student', 'Student') });
             default:
               return t('gone.other');
           }

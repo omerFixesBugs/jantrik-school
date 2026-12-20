@@ -1,16 +1,19 @@
 {
-  "intro": "Deleted questions, draft question papers and class routines not yet in force stay here for 30 days. Restore one to bring it back as it was; after 30 days it is removed for good.",
+  "intro": "Deleted questions, draft question papers, class routines not yet in force and deactivated {student}s stay here for 30 days. Restore one to bring it back as it was; after 30 days it is removed for good.",
+  "introOwn": "The questions and draft question papers you deleted stay here for 30 days. Restore one to bring it back as it was; after 30 days it is removed for good.",
   "filter": "Show",
   "all": "All",
   "kinds": {
     "QUESTION": "Questions",
     "QUESTION_PAPER": "Question papers",
-    "ROUTINE_VERSION": "Class routines"
+    "ROUTINE_VERSION": "Class routines",
+    "STUDENT": "{student}s"
   },
   "kind": {
     "QUESTION": "Question",
     "QUESTION_PAPER": "Question paper",
-    "ROUTINE_VERSION": "Class routine"
+    "ROUTINE_VERSION": "Class routine",
+    "STUDENT": "{student}"
   },
   "routineFrom": "From {date}",
   "empty": "Nothing deleted in the last 30 days.",
@@ -24,9 +27,12 @@
   "more": "Show more",
   "view": "View",
   "restore": "Restore",
+  "adminOnly": "Only an owner or admin can restore this.",
   "restoring": "Restoring…",
   "open": "Open it",
   "restoredText": "“{label}” is back as it was.",
+  "restoredStudent": "“{label}” is back: {status}.",
+  "rollLeftOut": "{roll} {number} of {section} {name} ({year}) was given to someone else meanwhile, so it was not given back.",
   "summary": {
     "question": "{subject}, {classLevel}",
     "chapter": "Chapter: {chapter}",
@@ -36,7 +42,10 @@
     "paper": "{exam} · {subject}, {classLevel}",
     "paperCounts": "{mcq} MCQs, {cq} creative questions",
     "routine": "Year {year}",
-    "routineCounts": "{periods} periods, {cells} classes"
+    "routineCounts": "{periods} periods, {cells} classes",
+    "placement": "{classLevel}, {section} {name}",
+    "roll": "{roll}: {number}",
+    "statusBefore": "Before: {status}"
   },
   "preview": {
     "title": "What it holds",
@@ -52,18 +61,29 @@
     "noBell": "No periods set.",
     "break": "Break",
     "class": "Class",
-    "sections": "{section} with classes set: {count}"
+    "sections": "{section} with classes set: {count}",
+    "statusBefore": "Comes back as",
+    "noRolls": "No {roll} of this year to give back.",
+    "rollFree": "{section} {name} ({year}), {roll} {number}: given back",
+    "rollTaken": "{section} {name} ({year}), {roll} {number}: given to someone else, not given back",
+    "changed": "Changed since the deactivation: open the profile and edit it there."
   },
   "errors": {
     "notFound": "It is no longer in the recycle bin.",
     "ALREADY_RESTORED": "It was restored already.",
     "RESTORE_TAKEN": "Something made since the delete has its place, so it cannot come back.",
     "RESTORE_TAKEN_validFrom": "Another routine starts on {date} now. Delete that one first, then restore this one.",
+    "RESTORE_TAKEN_roll": "{roll} {number} was given to someone else just now. Try again: they come back without it.",
     "RESTORE_TOO_LATE": "Its start day ({date}) has come: restoring it would change days already past.",
+    "RESTORE_TOO_LATE_bin": "It could be restored until {date}; that time has passed.",
     "OUTSIDE_YEAR": "Its start day, {date}, is no longer in its {academicYear}, which now runs from {start} to {end}. Change the year's dates first, then restore.",
     "RESTORE_SCHEMA_CHANGED": "Jantrik has changed how this is kept since it was deleted, so it cannot be restored. Please tell Jantrik support.",
     "MODULE_OFF": "Exams are off for this institute, so this cannot be restored now.",
     "ARCHIVED": "Its exam is archived.",
+    "RESTORE_ADMIN_ONLY": "Only an owner or admin can restore this.",
+    "NOT_ASSIGNED": "You no longer teach its {subject}, so you cannot restore it. An owner or admin can.",
+    "STUDENT_CHANGED": "Changed after the deactivation. Open the profile and edit it there.",
+    "STUDENT_LIMIT": "The institute has reached the {student} limit of its plan. Contact Jantrik to bring more back.",
     "gone": {
       "subject": "Its {subject} was removed after the delete.",
       "chapter": "Its chapter “{name}” was removed after the delete. Add the chapter again, then restore.",
@@ -77,7 +97,8 @@
       "shift": "{shift} removed since the delete: {count}. Restoring would leave its periods without them.",
       "section": "{section} removed since the delete: {count}. Restoring would leave its classes without them.",
       "room": "Rooms removed since the delete: {count}.",
-      "other": "Something it belongs to was removed after the delete."
+      "other": "Something it belongs to was removed after the delete.",
+      "student": "The {student} is no longer there."
     }
   },
   "format": {

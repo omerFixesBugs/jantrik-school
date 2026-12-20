@@ -82,7 +82,7 @@
       "unarchived": "Question brought back",
       "delete": "Delete",
       "deleteTitle": "Delete this question?",
-      "deleteText": "It stays in the recycle bin for 30 days; an owner or admin can restore it. A question you may want later can be archived instead.",
+      "deleteText": "It stays in the recycle bin for 30 days; you, or an owner or admin, can restore it. A question you may want later can be archived instead.",
       "deleted": "Question deleted",
       "inUse": "A question paper uses this question, so it cannot be deleted. Archive it instead."
     },

@@ -1,4 +1,12 @@
-import type { BinName, RecycleBinItemView, RecycleBinKind } from '@jantrik/shared';
+import {
+  RECYCLE_BIN_KINDS,
+  RECYCLE_BIN_TEACHER_KINDS,
+  recycleBinTeacherRestores,
+  type BinName,
+  type RecycleBinItemView,
+  type RecycleBinKind,
+  type Role,
+} from '@jantrik/shared';
 import type { Locale } from '@/i18n/config';
 import { idPart } from '@/lib/documents/ids';
 
@@ -6,18 +14,20 @@ import { idPart } from '@/lib/documents/ids';
 export const RECYCLE_BIN_KEY = 'recycle-bin';
 
 /**
- * The first key of the queries that show a kind's work (the exams' and the routine's own), read
- * again after a restore so the link opens on the work as it is now, not a cached list without it.
+ * The first keys of the queries that show a kind's work (the exams' and the routine's own, a
+ * student's profile and the lists), read again after a restore so the link opens on the work as
+ * it is now, not a cached list without it.
  */
-export const RESTORED_QUERY_ROOT: Readonly<Record<RecycleBinKind, string>> = {
-  QUESTION: 'exams',
-  QUESTION_PAPER: 'exams',
-  ROUTINE_VERSION: 'routine',
+export const RESTORED_QUERY_ROOTS: Readonly<Record<RecycleBinKind, readonly string[]>> = {
+  QUESTION: ['exams'],
+  QUESTION_PAPER: ['exams'],
+  ROUTINE_VERSION: ['routine'],
+  STUDENT: ['student', 'students'],
 };
 
 /**
  * Where restored work is found again: a question in its subject's bank, a paper in its builder, a
- * routine version in the routine's setup (its list of versions).
+ * routine version in the routine's setup (its list of versions), a student in their profile.
  */
 export function restoredHref(item: Pick<RecycleBinItemView, 'entityId' | 'summary'>): string {
   const s = item.summary;
@@ -28,8 +38,25 @@ export function restoredHref(item: Pick<RecycleBinItemView, 'entityId' | 'summar
       return `/exams/${idPart(s.examId)}/papers/${idPart(item.entityId)}?subject=${idPart(s.examSubjectId)}`;
     case 'ROUTINE_VERSION':
       return '/routine/setup';
+    case 'STUDENT':
+      return `/students/${idPart(item.entityId)}`;
   }
 }
+
+/**
+ * The whole bin is an owner's or an admin's; anyone else the bin lets in (a teacher, the owner's
+ * decision of 20 Dec 2026) sees only what they deleted, titled "Items you deleted".
+ */
+export const binSeesAll = (roles: readonly Role[]): boolean =>
+  roles.includes('OWNER') || roles.includes('ADMIN');
+
+/** The kinds to filter by: every kind for the whole bin, else the kinds a teacher deletes. */
+export const binKinds = (roles: readonly Role[]): readonly RecycleBinKind[] =>
+  binSeesAll(roles) ? RECYCLE_BIN_KINDS : RECYCLE_BIN_TEACHER_KINDS;
+
+/** This person may restore an item of the kind (the API decides; this only hides the button). */
+export const binCanRestore = (kind: RecycleBinKind, roles: readonly Role[]): boolean =>
+  binSeesAll(roles) || recycleBinTeacherRestores(kind);
 
 /** A name kept at the delete, in the reader's language (the other one when that is empty). */
 export const binName = (name: BinName, locale: Locale): string =>

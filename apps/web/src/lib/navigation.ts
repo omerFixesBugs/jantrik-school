@@ -329,7 +329,8 @@ export const NAV_ITEMS: NavItem[] = [
     icon: Trash2Icon,
     group: 'admin',
     module: 'CORE',
-    roles: ['OWNER', 'ADMIN'],
+    // A teacher's own deleted items, "Items you deleted" (the owner's decision of 20 Dec 2026).
+    roles: ['OWNER', 'ADMIN', 'TEACHER'],
   },
 ];
 
