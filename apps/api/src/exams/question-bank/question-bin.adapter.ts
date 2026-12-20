@@ -166,8 +166,15 @@ export class QuestionBinAdapter implements RecycleBinAdapter, OnModuleInit {
     });
   }
 
-  async preview(item: LoadedBinItem): Promise<RecycleBinPreviewBody> {
+  /**
+   * The question as it was. A teacher reads it only while they teach its subject, as the bank
+   * shows them its questions (403 NOT_ASSIGNED; review round 2 of #168).
+   */
+  async preview(item: LoadedBinItem, caller: BinCaller): Promise<RecycleBinPreviewBody> {
     const q = this.row(item);
+    if (!caller.isAdmin && !(await taughtSubjectIds(this.db.tx, caller.userId)).has(q.subject_id)) {
+      throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this subject');
+    }
     return {
       kind: 'QUESTION',
       stem: q.stem,

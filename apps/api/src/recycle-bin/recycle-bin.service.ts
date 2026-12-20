@@ -134,10 +134,12 @@ export class RecycleBinService {
    * 404 to a teacher, as if it were not there.
    */
   async preview(id: string): Promise<RecycleBinPreview> {
-    const item = await this.load(id, await this.caller());
+    const caller = await this.caller();
+    const item = await this.load(id, caller);
     await this.assertKept(item);
+    const body = await this.registry.get(item.kind).preview(item, caller);
     const [view] = await this.views([await this.viewRow(id)]);
-    return { item: view!, body: await this.registry.get(item.kind).preview(item) };
+    return { item: view!, body };
   }
 
   /**
@@ -195,22 +197,33 @@ export class RecycleBinService {
       newValues: { kind: item.kind, entityId: item.entityId, restored: true },
     });
     const [view] = await this.views([await this.viewRow(id)]);
-    return { ...view!, rollsLeftOut: note?.rollsLeftOut ?? [] };
+    return {
+      ...view!,
+      rollsLeftOut: note?.rollsLeftOut ?? [],
+      notEnrolledIn: note?.notEnrolledIn ?? null,
+    };
   }
 
   /**
    * The live (not restored) items of a kind for these rows: a paper's restore names a question
-   * that is itself in the bin ("restore it first").
+   * that is itself in the bin ("restore it first"). `yours`: the caller may see and restore it
+   * (every item for OWNER/ADMIN, their own for a teacher); an item that is not is for an owner or
+   * admin, and its id and label are never passed on to the caller (review round 2 of #168).
    */
   async liveItems(
     kind: RecycleBinKind,
     entityIds: string[],
-  ): Promise<{ id: string; entityId: string; label: string }[]> {
+    caller: BinCaller,
+  ): Promise<{ id: string; entityId: string; label: string; yours: boolean }[]> {
     if (entityIds.length === 0) return [];
-    return this.db.tx.recycleBinItem.findMany({
+    const rows = await this.db.tx.recycleBinItem.findMany({
       where: { kind, entityId: { in: entityIds }, restoredAt: null },
-      select: { id: true, entityId: true, label: true },
+      select: { id: true, entityId: true, label: true, deletedById: true },
     });
+    return rows.map(({ deletedById, ...row }) => ({
+      ...row,
+      yours: caller.isAdmin || deletedById === caller.userId,
+    }));
   }
 
   /**

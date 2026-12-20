@@ -193,8 +193,19 @@ export type RecycleBinPreviewBody =
       kind: 'QUESTION_PAPER';
       title: string;
       instructions: string | null;
-      /** Its questions in paper order, each a first line (at most PREVIEW_QUESTIONS). */
-      questions: { section: 'MCQ' | 'CQ'; line: string; marks: number; inBin: boolean }[];
+      /**
+       * Its questions in paper order, each a first line (at most PREVIEW_QUESTIONS). `inBin`: in
+       * the bin as an item the reader may restore (any for OWNER/ADMIN, their own for a teacher).
+       * `inBinNotYours`: in the bin as another person's item, shown to a teacher with no line
+       * (review round 2 of #168): only an owner or admin restores it.
+       */
+      questions: {
+        section: 'MCQ' | 'CQ';
+        line: string;
+        marks: number;
+        inBin: boolean;
+        inBinNotYours: boolean;
+      }[];
       /** How many more questions than shown. */
       more: number;
     }
@@ -215,6 +226,12 @@ export type RecycleBinPreviewBody =
       changed: boolean;
       /** The rolls the deactivation released; `free` when a restore can give each back now. */
       rolls: { year: string; section: string; roll: number; free: boolean }[];
+      /**
+       * The current academic year's name when they would come back ACTIVE without a class in it
+       * (deactivated before the year began: the promotion skipped them); else null. They are then
+       * enrolled from the profile.
+       */
+      notEnrolledIn: string | null;
     };
 
 /** Questions a paper's preview lists. */
@@ -236,4 +253,6 @@ export interface RecycleBinRollLeftOut {
 export interface RecycleBinRestored extends RecycleBinItemView {
   /** A student's rolls given to someone else meanwhile (they came back without them); else empty. */
   rollsLeftOut: RecycleBinRollLeftOut[];
+  /** A student back ACTIVE with no class in the current year: that year's name; else null. */
+  notEnrolledIn: string | null;
 }

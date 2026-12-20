@@ -108,8 +108,11 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
    * section without a roll and no other student holds the number, else it is left out and the
    * answer says so (`rollsLeftOut`): the deactivation said the roll could be given to someone
    * else, and the student is not kept out for it. A roll taken by a write committing at the same
-   * moment is 409 RESTORE_TAKEN with nothing changed (try again: it is then left out). Audited as
-   * the student's UPDATE with `restoredFrom`.
+   * moment is 409 RESTORE_TAKEN with nothing changed (try again: it is then left out). Back ACTIVE
+   * with no class in the current year (deactivated before the year began, so the promotion skipped
+   * them), the answer names that year (`notEnrolledIn`): they are enrolled from the profile, as
+   * the restore makes no enrolment (review round 2 of #168). Audited as the student's UPDATE with
+   * `restoredFrom`.
    */
   async restore(item: LoadedBinItem): Promise<BinRestoreNote> {
     const tx = this.db.tx;
@@ -129,6 +132,7 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
       data: { status: undo.statusBefore, deletedAt: null },
       select: { id: true },
     });
+    const notEnrolledIn = await this.notEnrolledIn(item.entityId, undo.statusBefore);
     const back: ReleasedRoll[] = [];
     const leftOut: (ReleasedRoll & RecycleBinRollLeftOut)[] = [];
     for (const r of undo.rolls) {
@@ -157,10 +161,14 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
           sectionId,
           roll,
         })),
+        notEnrolledIn,
         restoredFrom: item.id,
       },
     });
-    return { rollsLeftOut: leftOut.map(({ year, section, roll }) => ({ year, section, roll })) };
+    return {
+      rollsLeftOut: leftOut.map(({ year, section, roll }) => ({ year, section, roll })),
+      notEnrolledIn,
+    };
   }
 
   /** The status before, each released roll and whether it can come back now, and any change. */
@@ -189,10 +197,30 @@ export class StudentBinAdapter implements RecycleBinAdapter, OnModuleInit {
       statusBefore: undo.statusBefore,
       changed: !row || !asLeft(row, undo),
       rolls,
+      notEnrolledIn: await this.notEnrolledIn(item.entityId, undo.statusBefore),
     };
   }
 
   // ─────────────────────────── Helpers ───────────────────────────
+
+  /**
+   * The current academic year's name when the student comes back ACTIVE with no enrolment in it;
+   * else null (a leaver or a graduate is not expected to have one; no current year: nothing to say).
+   */
+  private async notEnrolledIn(
+    studentId: string,
+    statusBefore: StudentStatus,
+  ): Promise<string | null> {
+    if (statusBefore !== 'ACTIVE') return null;
+    const tx = this.db.tx;
+    const year = await tx.academicYear.findFirst({
+      where: { isCurrent: true },
+      select: { id: true, name: true },
+    });
+    if (!year) return null;
+    const enrolled = await tx.enrolment.count({ where: { studentId, academicYearId: year.id } });
+    return enrolled > 0 ? null : year.name;
+  }
 
   /** Another enrolment of the section holds the number now. */
   private async taken(r: ReleasedRoll): Promise<boolean> {

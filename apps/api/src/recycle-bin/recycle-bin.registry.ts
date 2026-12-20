@@ -38,9 +38,13 @@ export interface BinCaller {
   isAdmin: boolean;
 }
 
-/** What a restore could not bring back, said in its answer (a student's rolls taken since). */
+/**
+ * What a restore could not bring back, said in its answer: a student's rolls taken since, and the
+ * current year they have no class in.
+ */
 export interface BinRestoreNote {
   rollsLeftOut: RecycleBinRollLeftOut[];
+  notEnrolledIn: string | null;
 }
 
 /**
@@ -57,8 +61,12 @@ export interface RecycleBinAdapter {
    * deactivated student) undoes what its delete changed instead, and may say what it left out.
    */
   restore(item: LoadedBinItem, caller: BinCaller): Promise<BinRestoreNote | void>;
-  /** Counts and first lines from the snapshot (never raw rows). */
-  preview(item: LoadedBinItem): Promise<RecycleBinPreviewBody>;
+  /**
+   * Counts and first lines from the snapshot (never raw rows). A teacher reads it only under the
+   * same rule as the restore's (review round 2 of #168: 403 NOT_ASSIGNED for a subject they no
+   * longer teach), and never learns of another person's item.
+   */
+  preview(item: LoadedBinItem, caller: BinCaller): Promise<RecycleBinPreviewBody>;
 }
 
 /** The adapters, one per kind, registered by their modules at start-up. */

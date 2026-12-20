@@ -22,6 +22,7 @@ import {
 } from '../../recycle-bin/recycle-bin.registry.js';
 import { RecycleBinService } from '../../recycle-bin/recycle-bin.service.js';
 import { Db } from '../../tenancy/db.service.js';
+import { taughtSubjectIds } from '../question-bank/question-teachers.js';
 import { teachesSubjectInYear } from './paper-teachers.js';
 
 /** A `question_papers` row as `to_jsonb` keeps it (the columns a restore checks). */
@@ -163,10 +164,13 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
     );
     const missing = ids.filter((id) => !found.has(id));
     if (missing.length > 0) {
-      const inBin = await this.bin.liveItems('QUESTION', missing);
+      // The caller's own items named ("restore them first"); another person's only counted, for
+      // an owner or admin to restore (review round 2 of #168: never its id or label).
+      const inBin = await this.bin.liveItems('QUESTION', missing, caller);
       throw parentGone('question', {
         missing: missing.length,
-        inBin: inBin.map((b) => ({ binItemId: b.id, label: b.label })),
+        inBin: inBin.filter((b) => b.yours).map((b) => ({ binItemId: b.id, label: b.label })),
+        inBinNotYours: inBin.filter((b) => !b.yours).length,
       });
     }
     for (const table of item.snapshot.tables) await restoreTable(tx, table);
@@ -184,9 +188,14 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
     });
   }
 
-  /** The title, instructions and the first questions' first lines (from the bank, or the bin). */
-  async preview(item: LoadedBinItem): Promise<RecycleBinPreviewBody> {
+  /**
+   * The title, instructions and the first questions' first lines (from the bank, or the bin). A
+   * teacher reads it only while they build the subject's papers (403 NOT_ASSIGNED), and sees a
+   * question in another person's bin item only as such, with no line (review round 2 of #168).
+   */
+  async preview(item: LoadedBinItem, caller: BinCaller): Promise<RecycleBinPreviewBody> {
     const p = this.paper(item);
+    await this.assertTeaches(p, caller);
     const items = [...this.items(item)].sort((a, b) => a.sort_order - b.sort_order);
     const shown = items.slice(0, RECYCLE_BIN_PREVIEW_QUESTIONS);
     const ids = shown.map((i) => i.question_id);
@@ -198,14 +207,13 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
         })
       ).map((q) => [q.id, recycleBinLabel(q.stem)]),
     );
-    const binned = new Map(
-      (
-        await this.bin.liveItems(
-          'QUESTION',
-          ids.filter((id) => !stems.has(id)),
-        )
-      ).map((b) => [b.entityId, b.label]),
+    const live = await this.bin.liveItems(
+      'QUESTION',
+      ids.filter((id) => !stems.has(id)),
+      caller,
     );
+    const binned = new Map(live.filter((b) => b.yours).map((b) => [b.entityId, b.label]));
+    const notYours = new Set(live.filter((b) => !b.yours).map((b) => b.entityId));
     return {
       kind: 'QUESTION_PAPER',
       title: p.title,
@@ -215,9 +223,27 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
         line: stems.get(i.question_id) ?? binned.get(i.question_id) ?? '',
         marks: i.marks,
         inBin: !stems.has(i.question_id) && binned.has(i.question_id),
+        inBinNotYours: !stems.has(i.question_id) && notYours.has(i.question_id),
       })),
       more: items.length - shown.length,
     };
+  }
+
+  /**
+   * A teacher reads a paper of theirs only while they build its subject's papers: in a section of
+   * its exam's year, or (its exam gone) of the current year; else 403 NOT_ASSIGNED.
+   */
+  private async assertTeaches(p: PaperSnapshotRow, caller: BinCaller): Promise<void> {
+    if (caller.isAdmin) return;
+    const tx = this.db.tx;
+    const exam = await tx.exam.findUnique({
+      where: { id: p.exam_id },
+      select: { academicYearId: true },
+    });
+    const teaches = exam
+      ? await teachesSubjectInYear(tx, caller.userId, p.subject_id, exam.academicYearId)
+      : (await taughtSubjectIds(tx, caller.userId)).has(p.subject_id);
+    if (!teaches) throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this subject');
   }
 
   private paper(item: LoadedBinItem): PaperSnapshotRow {
