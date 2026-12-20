@@ -60,12 +60,13 @@ test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async 
   const jantrik = await browser.newContext({ baseURL: PLATFORM_URL });
   await jantrik.addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: PLATFORM_URL }]);
   const admin = await jantrik.newPage();
-  // A clock of the test's own: an idle platform page must make no request on a timer (each one
-  // renews the 30-minute idle time, docs/platform.md → Session).
+  // A clock of the test's own: an idle platform page makes no API request at all on a timer
+  // (each one renews the 30-minute idle time, docs/platform.md → Session).
   await admin.clock.install();
-  const countReads: string[] = [];
+  const apiCalls: string[] = [];
   admin.on('request', (r) => {
-    if (r.url().includes('/platform/support/count')) countReads.push(r.url());
+    const url = new URL(r.url());
+    if (url.pathname.startsWith('/api/')) apiCalls.push(`${r.method()} ${url.pathname}`);
   });
   await admin.goto('/platform/login');
   await admin.getByLabel('Mobile number or email').fill(ADMIN_PHONE);
@@ -81,11 +82,11 @@ test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async 
   // The inbox: the OPEN count on the nav, the ticket with its institute; the reply.
   await expect(admin.getByTestId('platform-support-count')).toBeVisible();
   await admin.waitForLoadState('networkidle');
-  // Eleven idle minutes: the count is not read again (no poll keeps the session alive).
-  countReads.length = 0;
-  await admin.clock.fastForward('11:00');
-  await admin.waitForTimeout(1_500);
-  expect(countReads).toEqual([]);
+  // Just under the idle timeout: not one API request (nothing keeps the session alive).
+  apiCalls.length = 0;
+  await admin.clock.fastForward('29:30');
+  await admin.waitForTimeout(2_000);
+  expect(apiCalls).toEqual([]);
   // A visit to another page reads it again.
   const reread = admin.waitForRequest(/\/platform\/support\/count/);
   await admin.getByRole('link', { name: /^Support/ }).click();
@@ -123,4 +124,24 @@ test('an owner asks, Jantrik answers, the owner reads "Jantrik support"', async 
   await expect(page.getByTestId('institute-name')).toBeVisible();
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('support-reply-notice')).toHaveCount(0);
+
+  // A reply, then a close at once: the close names the ticket as the reply left it, not as the
+  // page first read it (no false STALE). The page's own re-read is held back here to show it.
+  await page.goto(ticketUrl);
+  await expect(page.getByTestId('support-message')).toHaveCount(2);
+  const ticketId = new URL(ticketUrl).pathname.split('/').at(-1)!;
+  await page.route(
+    (url) => url.pathname === `/api/support/tickets/${ticketId}`,
+    async (route) => {
+      if (route.request().method() === 'GET') await new Promise((r) => setTimeout(r, 4_000));
+      await route.continue();
+    },
+  );
+  await page.locator('#support-reply-body').fill('ধন্যবাদ, এখন ঠিক আছে।');
+  await page.getByTestId('support-reply-send').click();
+  await expect(page.getByText('উত্তর পাঠানো হয়েছে', { exact: true })).toBeVisible();
+  await page.getByTestId('support-close').click();
+  await page.getByTestId('confirm-dialog').getByRole('button', { name: 'টিকিট বন্ধ করুন' }).click();
+  await expect(page.getByText('টিকিট বন্ধ হয়েছে', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('support-status')).toHaveAttribute('data-status', 'CLOSED');
 });

@@ -8,8 +8,10 @@ describe('the OPEN count in the platform nav', () => {
     // docs/platform.md → Session: a poll would keep an unattended platform tab signed in.
     expect(supportCountQuery.refetchInterval).toBe(false);
     expect(supportCountQuery.refetchIntervalInBackground).toBe(false);
-    // Read again when the admin comes back to the window (and on each page, in the shell).
+    // Read again when the admin comes back to the window (and on each page, in the shell), not
+    // when the network comes back (a flapping connection would read it again and again).
     expect(supportCountQuery.refetchOnWindowFocus).toBe(true);
+    expect(supportCountQuery.refetchOnReconnect).toBe(false);
     expect(supportCountQuery.queryKey).toEqual(['platform-support', 'count']);
   });
 });

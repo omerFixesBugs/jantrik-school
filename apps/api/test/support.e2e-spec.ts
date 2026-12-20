@@ -69,6 +69,14 @@ describe('support tickets', () => {
   const seenByPlatform = async (id: string) =>
     (await p().get(`/platform/support/tickets/${id}`).expect(200))
       .body as PlatformSupportTicketDetail;
+  /** Jantrik's reply from a page that shows the ticket as it is now (its updatedAt). */
+  const answer = async (id: string, send: { body: string; status?: string }, expected = 201) => {
+    const shown = (await seenByPlatform(id)).updatedAt;
+    return p()
+      .post(`/platform/support/tickets/${id}/messages`)
+      .send({ ...send, updatedAt: shown })
+      .expect(expected);
+  };
   const audits = (tenantId: string, entity: string) =>
     withTenant(h.prisma, tenantId, (tx) =>
       tx.auditLog.findMany({ where: { entity }, orderBy: { createdAt: 'asc' } }),
@@ -225,10 +233,7 @@ describe('support tickets', () => {
       const a = await institute(['OWNER', 'ADMIN']);
       const ticket = (await openTicket(a.tokens['OWNER']!).expect(201)).body as SupportTicketDetail;
       // Jantrik answers after the owner's page loaded: the owner has not read it yet.
-      await p()
-        .post(`/platform/support/tickets/${ticket.id}/messages`)
-        .send({ body: 'Could you send a photo of the page?' })
-        .expect(201);
+      await answer(ticket.id, { body: 'Could you send a photo of the page?' });
       const stale = await close(a.tokens['OWNER']!, ticket).expect(409);
       expect(stale.body).toMatchObject({ code: 'STALE' });
       await close(a.tokens['OWNER']!, { id: ticket.id, updatedAt: 'yesterday' }).expect(400);
@@ -288,12 +293,8 @@ describe('support tickets', () => {
       });
 
       // Jantrik replies: WAITING, a new reply for the institute.
-      const replied = (
-        await p()
-          .post(`/platform/support/tickets/${ticket.id}/messages`)
-          .send({ body: 'Thanks, we are looking at it.' })
-          .expect(201)
-      ).body as PlatformSupportTicketDetail;
+      const replied = (await answer(ticket.id, { body: 'Thanks, we are looking at it.' }))
+        .body as PlatformSupportTicketDetail;
       expect(replied.status).toBe('WAITING');
       expect(replied.messages.at(-1)).toMatchObject({
         author: 'PLATFORM',
@@ -376,7 +377,7 @@ describe('support tickets', () => {
       expect(twice.body).toMatchObject({ code: 'TICKET_CLOSED' });
       const late = await p()
         .post(`/platform/support/tickets/${ticket.id}/messages`)
-        .send({ body: 'Late' })
+        .send({ body: 'Late', updatedAt: closed.updatedAt })
         .expect(409);
       expect(late.body).toMatchObject({ code: 'TICKET_CLOSED' });
       await p()
@@ -417,7 +418,7 @@ describe('support tickets', () => {
       });
     });
 
-    it('a page older than the ticket closes or resolves nothing (409 STALE); a plain reply still lands', async () => {
+    it('a page older than the ticket closes, resolves or answers nothing (409 STALE)', async () => {
       const a = await institute();
       const t = a.tokens['OWNER']!;
       const ticket = (await openTicket(t).expect(201)).body as SupportTicketDetail;
@@ -441,14 +442,51 @@ describe('support tickets', () => {
         .send({ body: 'Fixed now.', status: 'RESOLVED', updatedAt: page.updatedAt })
         .expect(409);
       expect(resolved.body).toMatchObject({ code: 'STALE' });
-      // Nothing changed: still OPEN, two messages.
-      expect(await seenByPlatform(ticket.id)).toMatchObject({ status: 'OPEN', messageCount: 2 });
-      // A reply that leaves it WAITING needs no such check.
+      // A WAITING reply would take the institute's new question off Jantrik's queue unseen.
+      const waiting = await p()
+        .post(`/platform/support/tickets/${ticket.id}/messages`)
+        .send({ body: 'Looking at it.', updatedAt: page.updatedAt })
+        .expect(409);
+      expect(waiting.body).toMatchObject({ code: 'STALE' });
+      // Every reply names the page it was written on.
       await p()
         .post(`/platform/support/tickets/${ticket.id}/messages`)
-        .send({ body: 'Looking at both.', updatedAt: page.updatedAt })
-        .expect(201);
+        .send({ body: 'Looking at it.' })
+        .expect(400);
+      // Nothing changed: still OPEN (in the queue), two messages.
+      expect(await seenByPlatform(ticket.id)).toMatchObject({ status: 'OPEN', messageCount: 2 });
+      // From the page as it is now, it lands.
+      await answer(ticket.id, { body: 'Looking at both.' });
       expect(await seenByPlatform(ticket.id)).toMatchObject({ status: 'WAITING', messageCount: 3 });
+    });
+
+    it('a malformed or out-of-range time is a 400, never a 500', async () => {
+      const a = await institute();
+      const t = a.tokens['OWNER']!;
+      const ticket = (await openTicket(t).expect(201)).body as SupportTicketDetail;
+      for (const updatedAt of [
+        '0000-01-01T00:00:00Z',
+        '2026-12-20T10:00:00+23:59',
+        '1800-01-01T00:00:00Z',
+        '2026-12-20T10:00:00+06:00',
+      ]) {
+        const status = await p()
+          .post(`/platform/support/tickets/${ticket.id}/status`)
+          .send({ status: 'CLOSED', updatedAt });
+        expect([status.status, updatedAt]).toEqual([400, updatedAt]);
+        const reply = await p()
+          .post(`/platform/support/tickets/${ticket.id}/messages`)
+          .send({ body: 'Hello', updatedAt });
+        expect([reply.status, updatedAt]).toEqual([400, updatedAt]);
+        const closing = await close(t, { id: ticket.id, updatedAt });
+        expect([closing.status, updatedAt]).toEqual([400, updatedAt]);
+        const after = encodeURIComponent(updatedAt);
+        const list = await p().get(`/platform/support/tickets?after=${after}`);
+        expect([list.status, updatedAt]).toEqual([400, updatedAt]);
+        const trials = await p().get(`/platform/trial-requests?after=${after}`);
+        expect([trials.status, updatedAt]).toEqual([400, updatedAt]);
+      }
+      expect(await seenByPlatform(ticket.id)).toMatchObject({ status: 'OPEN', messageCount: 1 });
     });
 
     it('an institute reply racing a platform close: one lands, the other is refused', async () => {
@@ -485,6 +523,7 @@ describe('support tickets', () => {
     it('a reply body the CHECK would refuse is a 400, never a 500', async () => {
       const a = await institute();
       const ticket = (await openTicket(a.tokens['OWNER']!).expect(201)).body as SupportTicketDetail;
+      const { updatedAt } = await seenByPlatform(ticket.id);
       for (const body of [
         '   ',
         '\n\t ',
@@ -495,7 +534,7 @@ describe('support tickets', () => {
       ]) {
         const res = await p()
           .post(`/platform/support/tickets/${ticket.id}/messages`)
-          .send({ body });
+          .send({ body, updatedAt });
         expect([res.status, body]).toEqual([400, body]);
       }
       expect(await seenByPlatform(ticket.id)).toMatchObject({ messageCount: 1 });
@@ -512,7 +551,7 @@ describe('support tickets', () => {
       await p().get('/platform/support/tickets/00000000-0000-4000-8000-000000000000').expect(404);
       await p()
         .post('/platform/support/tickets/00000000-0000-4000-8000-000000000000/messages')
-        .send({ body: 'Hello' })
+        .send({ body: 'Hello', updatedAt: new Date().toISOString() })
         .expect(404);
     });
 
@@ -544,10 +583,7 @@ describe('support tickets', () => {
       const t = a.tokens['OWNER']!;
       const before = (await openTicket(t, 'Before access ends').expect(201))
         .body as SupportTicketDetail;
-      await p()
-        .post(`/platform/support/tickets/${before.id}/messages`)
-        .send({ body: 'Here is how to export.' })
-        .expect(201);
+      await answer(before.id, { body: 'Here is how to export.' });
       // Access ends today: read-only at once.
       const detail = (await p().get(`/platform/institutes/${a.tenantId}`).expect(200))
         .body as PlatformInstituteDetail;

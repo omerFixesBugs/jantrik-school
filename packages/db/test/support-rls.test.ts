@@ -581,8 +581,8 @@ describe('support tickets RLS', () => {
           }),
         );
       expect(await statusOf()).toEqual({ status: 'WAITING', lastMessageBy: 'PLATFORM' });
-      // RESOLVED only on the ticket as the admin saw it: an institute reply since is not
-      // resolved unseen (PLATFORM_STALE). A plain reply needs no such check.
+      // Only on the ticket as the admin saw it (PLATFORM_STALE): an institute reply since is
+      // neither resolved unseen nor taken off Jantrik's queue by a WAITING reply.
       const seen = await updatedAt();
       await as(a, (tx) =>
         tx.supportTicket.update({
@@ -597,7 +597,9 @@ describe('support tickets RLS', () => {
       await expect(reply('Fixed: please check again.', 'RESOLVED', null)).rejects.toThrow(
         /PLATFORM_STALE/,
       );
-      await reply('Still looking.', 'WAITING', seen);
+      await expect(reply('Still looking.', 'WAITING', seen)).rejects.toThrow(/PLATFORM_STALE/);
+      await expect(reply('Still looking.', null, null)).rejects.toThrow(/PLATFORM_STALE/);
+      expect(await statusOf()).toEqual({ status: 'OPEN', lastMessageBy: 'INSTITUTE' });
       await reply('Fixed: please check again.', 'RESOLVED');
       expect((await statusOf()).status).toBe('RESOLVED');
 
@@ -614,7 +616,6 @@ describe('support tickets RLS', () => {
         orderBy: { createdAt: 'asc' },
       });
       expect(platformLogs.map((l) => [l.adminId, l.entity, l.details])).toEqual([
-        [session.adminId, 'support_message', expect.objectContaining({ to: 'WAITING' })],
         [session.adminId, 'support_message', expect.objectContaining({ to: 'WAITING' })],
         [session.adminId, 'support_message', expect.objectContaining({ to: 'RESOLVED' })],
       ]);
