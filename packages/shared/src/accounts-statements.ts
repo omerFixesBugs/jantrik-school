@@ -75,16 +75,16 @@ export function cashFlowClassOf(a: StatementAccount): {
 }
 
 /**
- * Paisa as taka with two decimals for a CSV cell, in integers only; a negative in accountants'
- * brackets (`(1234.05)`): the formula-safe `toCsv` keeps it a number a spreadsheet adds up, where
- * a leading minus would be turned into text.
+ * Paisa as taka with two decimals for a CSV cell, in integers only; a negative with a minus
+ * (`-1234.05`), which the formula-safe `toCsv` writes as a plain number a spreadsheet adds up
+ * (the owner, 20 Dec 2026).
  */
 export function takaText(paisa: number): string {
   const abs = Math.abs(paisa);
   const taka = Math.trunc(abs / 100);
   const rest = abs - taka * 100;
   const text = `${taka}.${String(rest).padStart(2, '0')}`;
-  return paisa < 0 ? `(${text})` : text;
+  return paisa < 0 ? `-${text}` : text;
 }
 
 const zeros = (fundIds: readonly string[]) =>

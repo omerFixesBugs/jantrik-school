@@ -470,8 +470,8 @@ export class AccountsStatementsService {
       ? 'নির্ধারিত নিয়মে খাত: যাচাই করুন'
       : 'Classified by the default rule: check';
     // In and out in their own columns, both positive (the direct method's layout); a total, the
-    // net or a book's balance in the third, a negative in brackets (takaText): every amount a
-    // number a spreadsheet adds up (review round 1 of #170).
+    // net or a book's balance in the third, a negative with a minus (takaText): every amount a
+    // number a spreadsheet adds up (review round 1 of #170; the owner, 20 Dec 2026).
     const inOut = (paisa: number) => (paisa >= 0 ? [takaText(paisa), ''] : ['', takaText(-paisa)]);
     const net = (label: string, paisa: number) => ['', label, '', '', takaText(paisa)];
     const section = (title: string, total: string, s: CashFlowReport['operating']) => [
