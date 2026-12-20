@@ -5,8 +5,7 @@ import { ArrowLeftIcon, BlocksIcon, LockIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Pill } from '@/components/kit/pill';
 import { ButtonLink } from '@/components/ui/button';
-import { useNavLabel } from '@/lib/nav-label';
-import { MODULE_NAV } from '@/lib/plan';
+import { useModuleName } from '@/lib/plan';
 import { ModuleTrialAction } from './module-trial';
 
 /**
@@ -18,7 +17,7 @@ import { ModuleTrialAction } from './module-trial';
 export function LockedModule({ module, context }: { module: ModuleKey; context: MeContext }) {
   const t = useTranslations('modules');
   const tBack = useTranslations('comingSoon');
-  const navLabel = useNavLabel();
+  const moduleName = useModuleName();
   if (!isLockableModule(module)) return null;
   const owner = context.roles.includes('OWNER');
   const manager = owner || context.roles.includes('ADMIN');
@@ -30,7 +29,7 @@ export function LockedModule({ module, context }: { module: ModuleKey; context: 
       <span className="bg-primary-soft text-primary-ink flex size-14 items-center justify-center rounded-2xl">
         <LockIcon aria-hidden className="size-7" />
       </span>
-      <h2 className="text-xl font-semibold">{navLabel(MODULE_NAV[module])}</h2>
+      <h2 className="text-xl font-semibold">{moduleName(module)}</h2>
       <Pill tone="warning">{t('notInPlan')}</Pill>
       <p className="text-muted-foreground max-w-md">{t(`about.${module}`)}</p>
       <div className="mt-1 flex flex-col items-center gap-2">

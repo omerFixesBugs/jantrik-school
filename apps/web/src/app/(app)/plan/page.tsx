@@ -13,8 +13,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
 import { useErrorMessage, useMeContext } from '@/lib/hooks';
-import { useNavLabel } from '@/lib/nav-label';
-import { MODULE_NAV } from '@/lib/plan';
+import { useModuleName } from '@/lib/plan';
 import { useHideChecklist, useSetupChecklistData } from '@/lib/setup-checklist-data';
 
 /**
@@ -41,7 +40,7 @@ export default function PlanPage() {
 function ModulesCard({ context }: { context: MeContext }) {
   const t = useTranslations('plan');
   const tModules = useTranslations('modules');
-  const navLabel = useNavLabel();
+  const moduleName = useModuleName();
   const owner = context.roles.includes('OWNER');
   const on = LOCKABLE_MODULES.filter((m) => context.modules.includes(m));
   const off = LOCKABLE_MODULES.filter((m) => !context.modules.includes(m));
@@ -74,7 +73,7 @@ function ModulesCard({ context }: { context: MeContext }) {
             >
               <span className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold">{navLabel(MODULE_NAV[m])}</span>
+                  <span className="font-semibold">{moduleName(m)}</span>
                   {enabled ? (
                     <Pill tone="success">
                       <CheckCircle2Icon aria-hidden className="size-3.5" />
