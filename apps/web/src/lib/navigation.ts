@@ -142,12 +142,13 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     // The admission CRM's follow-ups (phase 2 item 3, P2-3.10): every staff role, as a counselor
-    // may be anyone who works here; the API narrows them to the enquiries assigned to them.
+    // may be anyone who works here; the API narrows them to the enquiries assigned to them. Module
+    // ADMISSION_CRM (the owner's decision of 20 Dec 2026); the leads' pages gate on this item.
     key: 'admissionFollowUps',
     href: '/admission/follow-ups',
     icon: PhoneForwardedIcon,
     group: 'academic',
-    module: 'CORE',
+    module: 'ADMISSION_CRM',
     roles: STAFF_ROLES,
   },
   {
@@ -265,13 +266,13 @@ export const NAV_ITEMS: NavItem[] = [
     roles: STAFF,
   },
   {
-    // The library (phase 2 item 4, docs/library.md): CORE; every staff role searches the
-    // catalogue, OWNER/ADMIN and the keepers they name lend (the API narrows).
+    // The library (phase 2 item 4, docs/library.md): module LIBRARY; every staff role searches
+    // the catalogue, OWNER/ADMIN and the keepers they name lend (the API narrows).
     key: 'library',
     href: '/library',
     icon: LibraryBigIcon,
     group: 'academic',
-    module: 'CORE',
+    module: 'LIBRARY',
     roles: STAFF_ROLES,
   },
   {
@@ -284,13 +285,13 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ['OWNER', 'ADMIN'],
   },
   {
-    // The asset register (phase 2 item 6, docs/assets.md): CORE; every staff role finds an asset
-    // and reports a problem, OWNER/ADMIN keep the register (the API narrows).
+    // The asset register (phase 2 item 6, docs/assets.md): module ASSETS; every staff role finds
+    // an asset and reports a problem, OWNER/ADMIN keep the register (the API narrows).
     key: 'assets',
     href: '/assets',
     icon: PackageIcon,
     group: 'admin',
-    module: 'CORE',
+    module: 'ASSETS',
     roles: STAFF_ROLES,
   },
   {
@@ -342,6 +343,25 @@ export function lockedModule(
 }
 
 export const navItem = (key: NavKey): NavItem => NAV_ITEMS.find((i) => i.key === key)!;
+
+const isManager = (roles: Role[]): boolean => roles.includes('OWNER') || roles.includes('ADMIN');
+
+/**
+ * The gate of an OWNER/ADMIN page under an item that more roles open (the admission CRM's new
+ * enquiry, report and sources pages, and converting an enquiry, under the follow-ups item): open
+ * with the item's module to a manager; the locked-module page only for a manager whose institute
+ * lacks the module (anyone else is told "not available", as before).
+ */
+export function managerGate(key: NavKey): {
+  allow: (ctx: Pick<MeContext, 'modules' | 'roles'>) => boolean;
+  locked: (ctx: Pick<MeContext, 'modules' | 'roles'>) => ModuleKey | null;
+} {
+  const item = navItem(key);
+  return {
+    allow: (ctx) => canSee(item, ctx) && isManager(ctx.roles),
+    locked: (ctx) => (isManager(ctx.roles) ? lockedModule(item, ctx) : null),
+  };
+}
 
 /**
  * The nav item a path belongs to (for the top bar title and breadcrumb, and the sidebar's active

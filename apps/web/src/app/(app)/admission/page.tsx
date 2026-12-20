@@ -9,7 +9,9 @@ import { PageGate } from '@/components/page-gate';
 import { ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
+import { canSee, navItem } from '@/lib/navigation';
 
 /** Admission (OWNER/ADMIN): the cycles, each with its window, classes and counts. */
 export default function AdmissionPage() {
@@ -25,16 +27,21 @@ function Cycles() {
   const tl = useTranslations('admissions.leads');
   const locale = useLocale() as Locale;
   const cycles = useCycles();
+  // The enquiries are the admission CRM's (module ADMISSION_CRM): no link while it is off.
+  const { data: context } = useMeContext();
+  const crm = context ? canSee(navItem('admissionFollowUps'), context) : false;
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-muted-foreground max-w-prose">{t('subtitle')}</p>
         <div className="flex flex-wrap gap-2">
-          <ButtonLink variant="outline" href="/admission/leads" data-testid="leads-link">
-            <ContactIcon aria-hidden />
-            {tl('title')}
-          </ButtonLink>
+          {crm && (
+            <ButtonLink variant="outline" href="/admission/leads" data-testid="leads-link">
+              <ContactIcon aria-hidden />
+              {tl('title')}
+            </ButtonLink>
+          )}
           <ButtonLink variant="outline" href="/admission/applications">
             <ClipboardListIcon aria-hidden />
             {t('applicationsLink')}

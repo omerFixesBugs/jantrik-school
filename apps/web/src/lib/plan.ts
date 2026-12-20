@@ -17,6 +17,9 @@ export const MODULE_NAV: Record<LockableModule, NavKey> = {
   ACCOUNTS: 'accounts',
   PAYROLL: 'payroll',
   DIARY: 'diary',
+  ADMISSION_CRM: 'admissionFollowUps',
+  LIBRARY: 'library',
+  ASSETS: 'assets',
 };
 
 const key = (tenantId: string | undefined) => ['plan-module-requests', tenantId];

@@ -451,7 +451,10 @@
       "LESSON_EVAL": "A mark for each day’s lesson, by subject, for teachers and guardians.",
       "ACCOUNTS": "The chart of accounts, vouchers, funds and reports such as the trial balance.",
       "PAYROLL": "Salary structures, monthly salary runs, payslips and advances.",
-      "DIARY": "Homework and the class diary, with photos and an evening SMS to guardians."
+      "DIARY": "Homework and the class diary, with photos and an evening SMS to guardians.",
+      "ADMISSION_CRM": "Families who asked about admission: where they heard of you, follow-up calls and visits, and turning an enquiry into an application.",
+      "LIBRARY": "The catalogue with barcode labels, lending to students and staff, returns, renewals and the overdue list.",
+      "ASSETS": "The institute's furniture and equipment with QR labels: where each is, its condition, problems and service."
     }
   },
   "plan": {

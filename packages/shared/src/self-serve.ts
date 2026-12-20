@@ -91,7 +91,9 @@ export function trialDaysLeft(today: IsoDate, endsOn: IsoDate): number {
 
 /**
  * The modules an institute can be without (CORE is always on): the platform's switches
- * (`PLATFORM_MODULES`, kept apart here because platform.ts carries zod; a test keeps them equal).
+ * (`PLATFORM_MODULES`, kept apart here because platform.ts carries zod; a test keeps them equal),
+ * but TRANSPORT until its pages are on main (#165, P2-MK.5): /plan, the locked-module page and the
+ * trial requests name only modules someone can open.
  */
 export const LOCKABLE_MODULES = [
   'ATTENDANCE',
@@ -104,6 +106,9 @@ export const LOCKABLE_MODULES = [
   'ACCOUNTS',
   'PAYROLL',
   'DIARY',
+  'ADMISSION_CRM',
+  'LIBRARY',
+  'ASSETS',
 ] as const satisfies readonly ModuleKey[];
 export type LockableModule = (typeof LOCKABLE_MODULES)[number];
 

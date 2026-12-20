@@ -14,7 +14,7 @@ import {
   type PlatformInstituteDetail,
   type SetupClassLevel,
 } from '@jantrik/shared';
-import type { Response } from 'supertest';
+import type { Test } from 'supertest';
 import {
   admissionCycle,
   admissionSchool,
@@ -51,7 +51,7 @@ describe('module keys: ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS', () => {
   let s: AdmissionSchool;
   let staff: string;
 
-  const send = (token: string, [method, path, body]: Route): Promise<Response> => {
+  const send = (token: string, [method, path, body]: Route): Test => {
     const r = http(h)[method](path).set(bearer(token));
     return method === 'get' ? r : r.send(body ?? {});
   };

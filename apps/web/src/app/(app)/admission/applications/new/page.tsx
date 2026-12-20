@@ -27,7 +27,7 @@ import {
 } from '@/components/admission/application-form';
 import { SectionCard, SelectField } from '@/components/form-kit';
 import { ActionBar } from '@/components/form-layout';
-import { PageGate } from '@/components/page-gate';
+import { ContextGate, PageGate } from '@/components/page-gate';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -38,6 +38,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
+import { managerGate } from '@/lib/navigation';
 
 /**
  * A walk-in or paper application typed by staff (decision P3-J). With `?lead=<id>` it converts an
@@ -53,12 +54,19 @@ export default function NewApplicationPage() {
   );
 }
 
-/** `?lead=` must be an id, checked before anything is asked: otherwise "not found", no call. */
+/**
+ * `?lead=` must be an id, checked before anything is asked: otherwise "not found", no call. Converting
+ * an enquiry is the admission CRM's (module ADMISSION_CRM): while it is off, the locked-module page.
+ */
 function NewApplicationFrom() {
   const raw = useSearchParams().get('lead');
   if (raw === null) return <NewApplication lead={null} />;
   const leadId = idParam(raw);
-  return leadId ? <FromLead id={leadId} /> : <LeadNotFound />;
+  return (
+    <ContextGate {...managerGate('admissionFollowUps')}>
+      {leadId ? <FromLead id={leadId} /> : <LeadNotFound />}
+    </ContextGate>
+  );
 }
 
 /** The enquiry being converted, read first; an applied one points to its application. */
