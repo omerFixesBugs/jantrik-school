@@ -44,7 +44,7 @@ import {
   type AccountNames,
   type NamesText,
 } from '@/lib/accounts-chart';
-import { financialYearEdit, monthChoice } from '@/lib/accounts-settings';
+import { financialYearEdit, lockDateEdit, monthChoice } from '@/lib/accounts-settings';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { canSee, navItem } from '@/lib/navigation';
@@ -163,28 +163,29 @@ function Settings({ setup }: { setup: AccountsSetup }) {
   const queryClient = useQueryClient();
   const settings = setup.settings!;
   const [lock, setLock] = useState(settings.lockDate ?? '');
-  // The financial year's start month (phase 2 item 7c, the owner, 20 Dec 2026): one write at a
-  // time, from the settings' updatedAt; a 409 STALE says so here, with Reload, never silently.
-  const [fyBusy, setFyBusy] = useState(false);
-  const [fyStale, setFyStale] = useState(false);
+  // Every settings write (the start month, phase 2 item 7c; the lock date's Save and Remove,
+  // review round 2 of #170): one at a time, from the settings' updatedAt; a 409 STALE says so
+  // here, with Reload, never silently.
+  const [busy, setBusy] = useState(false);
+  const [stale, setStale] = useState(false);
   const year = financialYearOf(setup.today, settings.financialYearStartMonth);
-  const chooseMonth = async (value: string) => {
-    const body = financialYearEdit(settings, monthChoice(value));
-    if (!body || fyBusy) return;
-    setFyBusy(true);
+  const save = async (body: object | null) => {
+    if (!body || busy) return;
+    setBusy(true);
     try {
-      if (await write('/accounts/setup', 'PATCH', body, () => setFyStale(true))) setFyStale(false);
+      if (await write('/accounts/setup', 'PATCH', body, () => setStale(true))) setStale(false);
     } finally {
-      setFyBusy(false);
+      setBusy(false);
     }
   };
+  const chooseMonth = (value: string) => save(financialYearEdit(settings, monthChoice(value)));
   const reloadSettings = async () => {
-    setFyBusy(true);
+    setBusy(true);
     try {
       await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-      setFyStale(false);
+      setStale(false);
     } finally {
-      setFyBusy(false);
+      setBusy(false);
     }
   };
   return (
@@ -198,7 +199,7 @@ function Settings({ setup }: { setup: AccountsSetup }) {
         hint={t('fyStartHint')}
         className="max-w-xs"
         value={String(settings.financialYearStartMonth)}
-        disabled={fyBusy}
+        disabled={busy}
         onChange={(v) => void chooseMonth(v)}
         options={Array.from({ length: 12 }, (_, i) => ({
           value: String(i + 1),
@@ -212,15 +213,15 @@ function Settings({ setup }: { setup: AccountsSetup }) {
           to: formatDate(year.end, locale, 'long'),
         })}
       </p>
-      {fyStale && (
-        <Alert data-testid="accounts-fy-stale" className="max-w-xl">
+      {stale && (
+        <Alert data-testid="accounts-settings-stale" className="max-w-xl">
           <AlertDescription className="text-foreground">{t('staleSettings')}</AlertDescription>
           <Button
             type="button"
             size="sm"
             variant="outline"
             className="mt-1 w-fit"
-            disabled={fyBusy}
+            disabled={busy}
             onClick={() => void reloadSettings()}
           >
             {t('reload')}
@@ -242,16 +243,19 @@ function Settings({ setup }: { setup: AccountsSetup }) {
           <Button
             variant="outline"
             data-testid="accounts-lock-save"
-            onClick={() => void write('/accounts/setup', 'PATCH', { lockDate: lock || null })}
+            disabled={busy}
+            onClick={() => void save(lockDateEdit(settings, lock))}
           >
             {t('lockSave')}
           </Button>
           {settings.lockDate && (
             <Button
               variant="ghost"
+              data-testid="accounts-lock-remove"
+              disabled={busy}
               onClick={() => {
                 setLock('');
-                void write('/accounts/setup', 'PATCH', { lockDate: null });
+                void save(lockDateEdit(settings, ''));
               }}
             >
               {t('lockRemove')}

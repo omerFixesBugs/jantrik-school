@@ -379,7 +379,7 @@
     "fyStart": "Financial year starts in",
     "fyStartHint": "The balance sheet shows the surplus of earlier financial years and of this one apart. July to June by default.",
     "fyNow": "This financial year: {label}, {from} to {to}.",
-    "staleSettings": "Someone changed the books' settings meanwhile, so your choice was not saved. Reload to see the latest, then choose again.",
+    "staleSettings": "Someone changed the books' settings meanwhile, so your change was not saved. Reload to see the latest, then try again.",
     "lockHint": "With a lock date, nothing is entered or voided on or before it (after an audit, say).",
     "lockDate": "Lock date",
     "lockSave": "Save the lock",

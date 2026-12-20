@@ -320,24 +320,20 @@ export class AccountsService {
   /**
    * The books' start (OWNER/ADMIN, only while no voucher is live), the lock date (the OWNER only;
    * at least the start, at most yesterday, AC-7; null removes it) and the financial year's start
-   * month (OWNER/ADMIN, 1–12; phase 2 item 7c, the owner's decisions of 20 Dec 2026). With the
-   * `updatedAt` the settings showed (always with the month), #175's version check: the row is
-   * locked first, then read, and a copy someone changed meanwhile answers 409 STALE instead of
-   * undoing that change. Only the fields that differ are written and audited, and `updated_at`
-   * moves on with each write; a request that changes nothing writes nothing.
+   * month (OWNER/ADMIN, 1–12; phase 2 item 7c, the owner's decisions of 20 Dec 2026). Every
+   * write carries the `updatedAt` the settings showed (#175's version check; review round 2 of
+   * #170): the row is always locked first, then read, so a write never decides from a copy
+   * another session is changing, and a copy someone changed meanwhile answers 409 STALE instead
+   * of undoing that change. Only the fields that differ are written and audited, and
+   * `updated_at` moves on with each write; a request that changes nothing writes nothing.
    */
   async updateSettings(input: SettingsInput): Promise<AccountsSetup> {
     const tx = this.db.tx;
-    if (input.updatedAt !== undefined) {
-      // FOR NO KEY UPDATE, as the write itself takes: a voucher's guard reads the row FOR SHARE.
-      await tx.$queryRaw`SELECT id::text AS id FROM public.accounts_settings FOR NO KEY UPDATE`;
-    }
+    // FOR NO KEY UPDATE, as the write itself takes: a voucher's guard reads the row FOR SHARE.
+    await tx.$queryRaw`SELECT id::text AS id FROM public.accounts_settings FOR NO KEY UPDATE`;
     const current = await tx.accountsSettings.findFirst();
     if (!current) throw apiError(409, 'NOT_STARTED', 'The books have not been started');
-    if (
-      input.updatedAt !== undefined &&
-      current.updatedAt.getTime() !== new Date(input.updatedAt).getTime()
-    ) {
+    if (current.updatedAt.getTime() !== new Date(input.updatedAt).getTime()) {
       throw apiError(409, 'STALE', 'Someone changed the settings meanwhile: reload and try again');
     }
     const { today } = await this.today();

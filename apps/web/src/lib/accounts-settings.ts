@@ -20,3 +20,17 @@ export function monthChoice(value: string): number | null {
   const month = Number(value);
   return month >= 1 && month <= 12 ? month : null;
 }
+
+/**
+ * The body of PATCH /accounts/setup for the lock date's Save (the date typed) and Remove (''):
+ * the date, or null to take the lock off, with the settings' `updatedAt`, as every settings write
+ * carries (review round 2 of #170). Null when it is the lock already set.
+ */
+export function lockDateEdit(
+  settings: Pick<AccountsSettingsView, 'lockDate' | 'updatedAt'>,
+  typed: string,
+): { lockDate: string | null; updatedAt: string } | null {
+  const lockDate = typed || null;
+  if (lockDate === settings.lockDate) return null;
+  return { lockDate, updatedAt: settings.updatedAt };
+}

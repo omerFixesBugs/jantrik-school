@@ -255,7 +255,10 @@ export const updateAccountsSettingsSchema = z
     booksStartDate: isoDateSchema.optional(),
     lockDate: isoDateSchema.nullable().optional(),
     financialYearStartMonth: z.number().int().min(1).max(12).optional(),
-    updatedAt: seenSchema.optional(),
+    // Every write carries the updatedAt the settings showed (#175's version check; review round
+    // 2 of #170): a copy someone changed meanwhile is 409 STALE, never written over. The row
+    // always exists here: the books' first start is POST /accounts/setup/start.
+    updatedAt: seenSchema,
   })
   .refine(
     (v) =>
@@ -263,11 +266,7 @@ export const updateAccountsSettingsSchema = z
       v.lockDate !== undefined ||
       v.financialYearStartMonth !== undefined,
     { message: 'Nothing to change' },
-  )
-  .refine((v) => v.financialYearStartMonth === undefined || v.updatedAt !== undefined, {
-    message: 'The start month goes with the updatedAt the settings showed',
-    path: ['updatedAt'],
-  });
+  );
 
 export const createAccountGroupSchema = z.object({
   nameBn: name(80),
