@@ -115,14 +115,32 @@ export interface BalanceSheetSection {
   totalPaisa: number;
 }
 
+/**
+ * An account's debits and credits in one fund, as the balance sheet reads them. `earlier`: of
+ * vouchers dated before the financial year that holds the sheet's day began; only an income or
+ * expense account's flag counts (the surplus of earlier years), the others are summed as one.
+ */
+export interface SheetTotals extends FundAccountTotals {
+  earlier?: boolean;
+}
+
 export interface BalanceSheetResult {
   assets: BalanceSheetSection;
   liabilities: BalanceSheetSection;
   /** The fund accounts (equity): the opening balances, the transfers between funds, any other. */
   funds: BalanceSheetSection;
-  /** Income less expense from the books' start (a deficit below zero). */
+  /** Income less expense from the books' start (a deficit below zero): the two parts below. */
   surplusByFund: Record<string, number>;
   surplusPaisa: number;
+  /**
+   * The owner's decision of 20 Dec 2026: the surplus split by financial year. Of earlier years:
+   * the rows flagged `earlier` (from the books' start to the day before the year began).
+   */
+  earlierSurplusByFund: Record<string, number>;
+  earlierSurplusPaisa: number;
+  /** Of the financial year holding the day: every other row (from its start, or the books'). */
+  yearSurplusByFund: Record<string, number>;
+  yearSurplusPaisa: number;
   /** Liabilities + funds + surplus. */
   claimsByFund: Record<string, number>;
   claimsPaisa: number;
@@ -139,26 +157,28 @@ export interface BalanceSheetResult {
  * The balance sheet (P2-7c.1, P2-7c.2) from each account's and fund's debits and credits on live
  * vouchers up to the day (the opening journal included): assets, liabilities and funds by account
  * in a column per fund (`fundIds`, in order) and the total, plus the surplus to date (income less
- * expense from the books' start). An account at 0 in every fund is left out; an odd balance stays
- * in its kind's section, negative and marked. Totals that do not agree are reported in
- * `difference*`, never balanced away.
+ * expense from the books' start), split into earlier financial years' and the year's by the rows'
+ * `earlier` flag (the owner, 20 Dec 2026; the two add up to it). An account at 0 in every fund is
+ * left out; an odd balance stays in its kind's section, negative and marked. Totals that do not
+ * agree are reported in `difference*`, never balanced away.
  */
 export function balanceSheet(
-  rows: readonly FundAccountTotals[],
+  rows: readonly SheetTotals[],
   accounts: ReadonlyMap<string, Pick<StatementAccount, 'id' | 'kind'>>,
   fundIds: readonly string[],
 ): BalanceSheetResult {
   const lines = new Map<string, BalanceSheetLine & { kind: AccountKind }>();
-  const surplusByFund = zeros(fundIds);
-  let surplusPaisa = 0;
+  const surplus = { earlier: zeros(fundIds), year: zeros(fundIds) };
+  const surplusTotal = { earlier: 0, year: 0 };
   for (const r of rows) {
     const kind = accounts.get(r.accountId)?.kind;
     if (!kind) continue;
     const debitBalance = r.debitPaisa - r.creditPaisa;
     if (kind === 'INCOME' || kind === 'EXPENSE') {
       // Income adds to the surplus (credit balance), expense takes from it (debit balance).
-      surplusByFund[r.fundId] = (surplusByFund[r.fundId] ?? 0) - debitBalance;
-      surplusPaisa -= debitBalance;
+      const part = r.earlier ? 'earlier' : 'year';
+      surplus[part][r.fundId] = (surplus[part][r.fundId] ?? 0) - debitBalance;
+      surplusTotal[part] -= debitBalance;
       continue;
     }
     const amount = kind === 'ASSET' ? debitBalance : -debitBalance;
@@ -185,6 +205,10 @@ export function balanceSheet(
     addTo(s.byFund, line.byFund);
     s.totalPaisa += line.totalPaisa;
   }
+  const surplusByFund = zeros(fundIds);
+  addTo(surplusByFund, surplus.earlier);
+  addTo(surplusByFund, surplus.year);
+  const surplusPaisa = surplusTotal.earlier + surplusTotal.year;
   const claimsByFund = zeros(fundIds);
   addTo(claimsByFund, liabilities.byFund);
   addTo(claimsByFund, funds.byFund);
@@ -201,6 +225,10 @@ export function balanceSheet(
     funds,
     surplusByFund,
     surplusPaisa,
+    earlierSurplusByFund: surplus.earlier,
+    earlierSurplusPaisa: surplusTotal.earlier,
+    yearSurplusByFund: surplus.year,
+    yearSurplusPaisa: surplusTotal.year,
     claimsByFund,
     claimsPaisa,
     differenceByFund,
