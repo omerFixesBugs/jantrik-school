@@ -68,7 +68,8 @@
     "ACCOUNT_OVERDRAWN": "The account is at {balance} on {date}, below zero; the overdraft is turned off only once it is at zero or more on every day.",
     "OVERDRAFT_BANK_ONLY": "Only a bank account may have an overdraft; cash in hand and mobile money never go below zero.",
     "MAP_GENERAL": "A donation fund has a fund of its own in the books, never the General fund.",
-    "FUND_MIXED": "A fund in the books holds either a donation fund's money or fees, never both."
+    "FUND_MIXED": "A fund in the books holds either a donation fund's money or fees, never both.",
+    "CASH_FLOW_CLASS": "A cash or bank account, the opening balance and fund transfers have no cash flow class."
   },
   "tabs": {
     "label": "Accounts sections",
@@ -216,6 +217,14 @@
     "funds": {
       "title": "Fund statement",
       "hint": "Each fund's opening, in, out, transfers and closing."
+    },
+    "balanceSheet": {
+      "title": "Balance sheet",
+      "hint": "On a day: what the institute has, what it owes, its funds and the surplus; per fund."
+    },
+    "cashFlow": {
+      "title": "Cash flow",
+      "hint": "Money into and out of cash and bank over a period, by what it was for."
     }
   },
   "ledger": {
@@ -289,6 +298,72 @@
     "signHead": "Head / Muhtamim",
     "signCommittee": "For the committee"
   },
+  "cashFlow": {
+    "title": "Cash flow",
+    "intro": "Money into and out of cash and bank over the period, by what it was for. Moving money between cash and bank, and the opening balances, are not flows.",
+    "fund": "Fund",
+    "allFunds": "All funds",
+    "account": "Account",
+    "amount": "Amount",
+    "opening": "Cash and bank at the start",
+    "closing": "Cash and bank at the end",
+    "class": {
+      "OPERATING": "Operating activities",
+      "INVESTING": "Investing activities",
+      "FINANCING": "Financing activities"
+    },
+    "net": {
+      "OPERATING": "Net cash from operating activities",
+      "INVESTING": "Net cash from investing activities",
+      "FINANCING": "Net cash from financing activities"
+    },
+    "none": "No money moved.",
+    "transfers": "Transfers between funds",
+    "netChange": "Net change in cash and bank",
+    "flagged": "default class: check",
+    "flaggedNote": "A marked line is placed by the default rule. If it is in the wrong place, set its class on the account in setup (Chart of accounts).",
+    "goToChart": "Open the chart of accounts",
+    "difference": "Difference: the closing does not agree with the flows",
+    "differenceHelp": "This should never happen; no figure has been added to hide it. Tell Jantrik support.",
+    "signAccountant": "Accountant",
+    "signHead": "Head / Muhtamim",
+    "signCommittee": "For the committee",
+    "badPeriod": "From the books' start ({date}) to today, at most 366 days."
+  },
+  "balanceSheet": {
+    "title": "Balance sheet",
+    "intro": "On a day: assets, liabilities, the funds and the surplus since the books' start, a column per fund. Assets always equal liabilities, funds and surplus.",
+    "asOf": "As of",
+    "asOfLine": "As of {date}",
+    "fund": "Fund",
+    "allFunds": "All funds",
+    "account": "Account",
+    "assets": "Assets",
+    "liabilities": "Liabilities",
+    "equity": "Funds and opening balances",
+    "other": {
+      "ASSET": "Other assets",
+      "LIABILITY": "Other liabilities",
+      "EQUITY": "Other funds"
+    },
+    "totalAssets": "Total assets",
+    "totalLiabilities": "Total liabilities",
+    "totalEquity": "Total funds",
+    "surplus": "Surplus since the books' start",
+    "deficit": "Deficit since the books' start",
+    "surplusLink": "See income and expense",
+    "claims": "Liabilities, funds and surplus",
+    "oddASSET": "credit balance",
+    "oddLIABILITY": "debit balance",
+    "balanced": "Balanced: assets equal liabilities, funds and surplus.",
+    "difference": "Difference: the two sides do not agree",
+    "differenceHelp": "This should never happen; no figure has been added to hide it. Tell Jantrik support.",
+    "empty": "Nothing on the books on this day.",
+    "signAccountant": "Accountant",
+    "signHead": "Head / Muhtamim",
+    "signCommittee": "For the committee",
+    "badDay": "A day from the books' start ({date}) to today."
+  },
   "setup": {
     "startTitle": "Start the books",
     "startHint": "The day the books begin (usually the first day of the year). Nothing is dated before it; the opening balances sit on it.",
@@ -345,7 +420,14 @@
     "paysSalaries": "pays salaries",
     "donationLinked": "a donation fund's",
     "paySalaries": "Let it pay salaries",
-    "stopSalaries": "Stop paying salaries"
+    "stopSalaries": "Stop paying salaries",
+    "cashFlow": "Cash flow",
+    "cashFlowDefault": "Default ({name})",
+    "cashFlowClass": {
+      "OPERATING": "Operating",
+      "INVESTING": "Investing",
+      "FINANCING": "Financing"
+    }
   },
   "opening": {
     "title": "Opening balances, {date}",

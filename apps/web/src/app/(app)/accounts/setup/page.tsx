@@ -3,6 +3,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ACCOUNT_KINDS,
+  CASH_FLOW_CLASSES,
+  cashFlowClassAllowed,
+  defaultCashFlowClass,
   formatDate,
   type AccountKind,
   type AccountView,
@@ -393,6 +396,12 @@ function Chart({ setup }: { setup: AccountsSetup }) {
   const [groupName, setGroupName] = useState('');
   const [groupKind, setGroupKind] = useState<AccountKind>('EXPENSE');
   const groupsOf = (k: AccountKind) => setup.groups.filter((g) => g.kind === k);
+  /** The default rule's class (P2-7c.4): by the account's kind and its group's system key. */
+  const defaultClassOf = (a: AccountView) =>
+    defaultCashFlowClass({
+      kind: a.kind,
+      groupSystemKey: setup.groups.find((g) => g.id === a.groupId)?.systemKey ?? null,
+    });
 
   const addAccount = async (e: FormEvent) => {
     e.preventDefault();
@@ -466,6 +475,22 @@ function Chart({ setup }: { setup: AccountsSetup }) {
           )}
         </span>
       </div>
+      {/* Phase 2 item 7c: where the account's cash movements sit in the cash flow statement. */}
+      {cashFlowClassAllowed(a) && (
+        <SelectField
+          id={`account-${a.id}-cash-flow`}
+          label={t('cashFlow')}
+          className="max-w-xs"
+          value={a.cashFlowClass ?? ''}
+          onChange={(v) =>
+            void write(`/accounts/chart/${a.id}`, 'PATCH', { cashFlowClass: v || null })
+          }
+          placeholder={t('cashFlowDefault', {
+            name: t(`cashFlowClass.${defaultClassOf(a)}`),
+          })}
+          options={CASH_FLOW_CLASSES.map((c) => ({ value: c, label: t(`cashFlowClass.${c}`) }))}
+        />
+      )}
       {editing === a.id && (
         <NamesEditor
           idPrefix={`account-${a.id}`}
