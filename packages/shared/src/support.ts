@@ -4,6 +4,8 @@
  * in support-schema.ts. Every limit matches a CHECK on the support tables.
  */
 
+import { UPLOAD_MAX_BYTES, type FileRef } from './files.js';
+
 /** What a ticket is about. */
 export const SUPPORT_CATEGORIES = [
   'QUESTION',
@@ -45,7 +47,20 @@ export const SUPPORT_LIMITS = {
   /** A note closing a trial request (the platform), 3–500 characters. */
   noteMin: 3,
   note: 500,
+  /**
+   * Screenshots a ticket may carry, across all its institute messages (the owner's decision of
+   * 20 Dec 2026; CHECK support_ticket_screenshots_position): 422 SCREENSHOT_LIMIT past it.
+   */
+  screenshots: 3,
+  /** The largest screenshot sent (422 SCREENSHOT_TOO_LARGE past it); stored re-encoded, ≤ 1 MB. */
+  screenshotBytes: UPLOAD_MAX_BYTES,
 } as const;
+
+/**
+ * What the screenshot picker offers: images only (the server decides by the bytes, never by the
+ * name or the type the browser sends; SVG, GIF, HEIC and anything else: 422 IMAGE_INVALID).
+ */
+export const SUPPORT_SCREENSHOT_ACCEPT = 'image/png,image/jpeg,image/webp';
 
 // ───────────────────────────── The institute's views ─────────────────────────────
 
@@ -80,6 +95,11 @@ export interface SupportMessageView {
   authorNameBn: string | null;
   body: string;
   createdAt: string;
+  /**
+   * The screenshots sent with it (an institute message only), in order. The image comes from
+   * GET /support/tickets/:id/screenshots/:fileId (OWNER/ADMIN; never a public URL).
+   */
+  screenshots: FileRef[];
 }
 
 /** A ticket with its thread (GET /support/tickets/:id, which marks Jantrik's replies seen). */
@@ -102,6 +122,8 @@ export interface SupportTicketDetail {
   messages: SupportMessageView[];
   /** Every message of the thread (more than `messages` when it was cut). */
   messageCount: number;
+  /** Screenshots on the whole ticket (at most SUPPORT_LIMITS.screenshots). */
+  screenshotCount: number;
 }
 
 /** GET /support/unread: tickets with a Jantrik reply not opened yet (the dashboard notice). */
@@ -140,6 +162,11 @@ export interface PlatformSupportMessage {
   authorNameBn: string | null;
   body: string;
   createdAt: string;
+  /**
+   * The screenshots the institute sent with it, in order: ids only. Each opens through
+   * GET /platform/support/tickets/:id/screenshots/:fileId, and each view is audited.
+   */
+  screenshots: { id: string }[];
 }
 
 export interface PlatformSupportTicketDetail {
