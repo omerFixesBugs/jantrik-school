@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { binName, restoredHref } from './recycle-bin';
+import {
+  binCanRestore,
+  binKinds,
+  binName,
+  binSeesAll,
+  RESTORED_QUERY_ROOTS,
+  restoredHref,
+} from './recycle-bin';
 
 const ID = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 const OTHER = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
@@ -7,7 +14,7 @@ const THIRD = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5d';
 const name = { nameBn: 'গণিত', nameEn: 'Mathematics' };
 
 describe('the recycle bin: where restored work is', () => {
-  it('a question: its subject’s bank; a paper: its builder; a routine: the setup', () => {
+  it('a question: its subject’s bank; a paper: its builder; a routine: the setup; a student: the profile', () => {
     expect(
       restoredHref({
         entityId: ID,
@@ -52,6 +59,23 @@ describe('the recycle bin: where restored work is', () => {
         },
       }),
     ).toBe('/routine/setup');
+    expect(
+      restoredHref({
+        entityId: ID,
+        summary: {
+          kind: 'STUDENT',
+          studentCode: 'SHS-2026-0001',
+          name: name,
+          statusBefore: 'ACTIVE',
+          year: '2026',
+          classLevel: name,
+          section: 'ক',
+          roll: 12,
+        },
+      }),
+    ).toBe(`/students/${ID}`);
+    // The profile and the lists are read again after a student comes back.
+    expect(RESTORED_QUERY_ROOTS.STUDENT).toEqual(['student', 'students']);
   });
 
   it('never builds a link from something that is not an id', () => {
@@ -76,5 +100,22 @@ describe('the recycle bin: where restored work is', () => {
     expect(binName(name, 'bn')).toBe('গণিত');
     expect(binName(name, 'en')).toBe('Mathematics');
     expect(binName({ nameBn: '', nameEn: 'Maths' }, 'bn')).toBe('Maths');
+  });
+
+  it('the whole bin for an owner or admin; a teacher filters and restores only their kinds', () => {
+    expect(binSeesAll(['ADMIN'])).toBe(true);
+    expect(binSeesAll(['TEACHER', 'OWNER'])).toBe(true);
+    expect(binSeesAll(['TEACHER'])).toBe(false);
+    expect(binKinds(['OWNER'])).toEqual([
+      'QUESTION',
+      'QUESTION_PAPER',
+      'ROUTINE_VERSION',
+      'STUDENT',
+    ]);
+    expect(binKinds(['TEACHER'])).toEqual(['QUESTION', 'QUESTION_PAPER']);
+    expect(binCanRestore('STUDENT', ['ADMIN'])).toBe(true);
+    expect(binCanRestore('STUDENT', ['TEACHER'])).toBe(false);
+    expect(binCanRestore('ROUTINE_VERSION', ['TEACHER'])).toBe(false);
+    expect(binCanRestore('QUESTION_PAPER', ['TEACHER'])).toBe(true);
   });
 });

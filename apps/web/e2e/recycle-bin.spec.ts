@@ -113,3 +113,70 @@ test('a question deleted on a phone is found in the recycle bin, previewed and r
 
   await context.close();
 });
+
+// The owner's decision of 20 Dec 2026: a teacher restores what they deleted themselves. Nasrin
+// (Maths in ৬ষ্ঠ ক) deletes her own question on a 390 px phone; the dialog says she can restore
+// it; her recycle bin is "Items you deleted", with only her kinds to filter by; she restores it.
+test('a teacher finds the question she deleted in "Items you deleted" and restores it', async ({
+  browser,
+  baseURL,
+}, testInfo) => {
+  test.setTimeout(150_000);
+  const tryMark = ['', ' (২)', ' (৩)', ' (৪)'][testInfo.retry] ?? ' (৫)';
+  const stem = `কোন সংখ্যাটি বিজোড়?${tryMark}`;
+
+  const context = await browser.newContext({
+    ...PHONE,
+    baseURL,
+    locale: 'bn-BD',
+    timezoneId: 'Asia/Dhaka',
+  });
+  const page = await context.newPage();
+  await passwordLogin(page, DEMO.shaplaTeacher);
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  await page.goto('/exams/questions');
+  const subjectSelect = page.locator('#question-bank-subject');
+  const maths = await subjectSelect.locator('option', { hasText: 'গণিত' }).getAttribute('value');
+  await subjectSelect.selectOption(maths!);
+  await expect(page).toHaveURL(new RegExp(`subject=${maths}`));
+  await page.getByTestId('question-add').click();
+  const editor = page.getByTestId('question-editor');
+  await editor.locator('#question-stem').fill(stem);
+  const options = editor.getByTestId('question-option');
+  for (const [i, text] of ['২', '৪', '৭', '৮'].entries()) await options.nth(i).fill(text);
+  await editor.getByTestId('question-answer').nth(2).check();
+  await editor.getByTestId('question-save').click();
+  await expect(editor).toBeHidden();
+
+  // Deleted: she, or an owner or admin, can restore it.
+  const question = page.getByTestId('question').filter({ hasText: stem });
+  await question.getByTestId('question-delete').click();
+  const dialog = page.getByTestId('question-delete-dialog');
+  await expect(dialog).toContainText('৩০ দিন রিসাইকেল বিনে থাকবে; আপনি');
+  await dialog.getByTestId('question-delete-confirm').click();
+  await expect(dialog).toBeHidden();
+  await expect(question).toHaveCount(0);
+
+  // Her recycle bin: titled for her, her kinds only, her question with its restore button.
+  await page.goto('/recycle-bin');
+  await expect(page.getByRole('heading', { name: 'আপনার মুছে ফেলা জিনিস' })).toBeVisible();
+  await expect(page.getByText('আপনার মুছে ফেলা প্রশ্ন ও খসড়া প্রশ্নপত্র')).toBeVisible();
+  await expect(page.getByTestId('bin-filter').getByRole('radio')).toHaveText([
+    'সব',
+    'প্রশ্ন',
+    'প্রশ্নপত্র',
+  ]);
+  const item = page.getByTestId('bin-item').filter({ hasText: stem }).first();
+  await expect(item).toHaveAttribute('data-kind', 'QUESTION');
+  await expectClean(page, "a teacher's recycle bin, 390");
+
+  await item.getByTestId('bin-restore').click();
+  const outcome = item.getByTestId('bin-outcome');
+  await expect(outcome).toContainText('আগের মতো ফিরে এসেছে');
+  await outcome.getByTestId('bin-open').click();
+  await expect(page).toHaveURL(new RegExp(`/exams/questions\\?subject=${maths}`));
+  await expect(page.getByTestId('question').filter({ hasText: stem })).toHaveCount(1);
+
+  await context.close();
+});
