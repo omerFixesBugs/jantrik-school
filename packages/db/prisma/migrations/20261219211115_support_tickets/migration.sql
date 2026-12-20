@@ -295,12 +295,12 @@ END $$;
 
 -- Jantrik replies (P2-7b.4): the ticket becomes WAITING (the institute's turn) unless the admin
 -- chooses RESOLVED. The body as support_ticket_messages_body takes it (PLATFORM_BODY_REQUIRED,
--- never a raw CHECK failure). A CLOSED ticket is final (PLATFORM_TICKET_CLOSED). RESOLVED only on
--- the ticket as the admin's page showed it: p_seen_updated_at must be its updated_at under the row
--- lock, else PLATFORM_STALE (an institute reply since is never resolved unseen); a WAITING reply
--- needs no such check. Audited in both logs: the platform's names the admin; the institute's says
--- only "via platform" (the institute sees "Jantrik support", never an admin, P2-7b.5). Returns the
--- message's id.
+-- never a raw CHECK failure). A CLOSED ticket is final (PLATFORM_TICKET_CLOSED). Every reply only
+-- on the ticket as the admin's page showed it: p_seen_updated_at must be its updated_at under the
+-- row lock, else PLATFORM_STALE. An institute message since is never resolved unseen, nor taken
+-- off Jantrik's queue (OPEN) by a WAITING reply written before it. Audited in both logs: the
+-- platform's names the admin; the institute's says only "via platform" (the institute sees
+-- "Jantrik support", never an admin, P2-7b.5). Returns the message's id.
 CREATE FUNCTION platform_reply_support_ticket(p_id uuid, p_body text, p_status text,
                                               p_seen_updated_at timestamptz, p_ip text)
 RETURNS uuid
@@ -323,7 +323,7 @@ BEGIN
   FROM public.support_tickets WHERE id = p_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_NOT_FOUND'; END IF;
   IF v_ticket.status = 'CLOSED' THEN RAISE EXCEPTION 'PLATFORM_TICKET_CLOSED'; END IF;
-  IF v_status = 'RESOLVED' AND p_seen_updated_at IS DISTINCT FROM v_ticket.updated_at THEN
+  IF p_seen_updated_at IS DISTINCT FROM v_ticket.updated_at THEN
     RAISE EXCEPTION 'PLATFORM_STALE';
   END IF;
   INSERT INTO public.support_ticket_messages (id, tenant_id, ticket_id, author, platform_admin_id,
