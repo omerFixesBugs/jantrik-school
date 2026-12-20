@@ -229,26 +229,112 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
       .expect(204);
     const [qi, pi] = [await itemOf(q.id), await itemOf(paper.id)];
 
-    // No longer Maths in any section: their own items, listed and opened, are not theirs to restore.
+    // No longer Maths in any section: their own items are listed, but neither opened (the
+    // subject's questions are no longer theirs to read, review round 2 of #168) nor restored.
     await mathTeachers(s.sections.six, []);
     try {
       expect((await list('', s.tokens.teacher)).items.map((i) => i.id)).toEqual(
         expect.arrayContaining([qi.id, pi.id]),
       );
-      await open(qi.id, s.tokens.teacher).expect(200);
       for (const id of [qi.id, pi.id]) {
+        const hidden = await open(id, s.tokens.teacher).expect(403);
+        expect(hidden.body).toMatchObject({ code: 'NOT_ASSIGNED' });
+        expect(JSON.stringify(hidden.body)).not.toContain('বিষয় ছেড়ে দেওয়া');
         const refused = await restore(id, s.tokens.teacher).expect(403);
         expect(refused.body).toMatchObject({ code: 'NOT_ASSIGNED' });
       }
+      // An admin still opens them.
+      await open(qi.id).expect(200);
       expect(await exists('questions', q.id)).toBe(false);
       expect(await exists('question_papers', paper.id)).toBe(false);
     } finally {
       await mathTeachers(s.sections.six, [s.userIds.teacher]);
     }
-    // Teaching it again: both come back.
+    // Teaching it again: both open and come back.
+    await open(qi.id, s.tokens.teacher).expect(200);
+    await open(pi.id, s.tokens.teacher).expect(200);
     await restore(qi.id, s.tokens.teacher).expect(200);
     await restore(pi.id, s.tokens.teacher).expect(200);
     expect(await exists('question_papers', paper.id)).toBe(true);
+  });
+
+  // Review round 2 of #168 (must-fix 1): a paper's questions in the bin are named to a teacher only
+  // when the items are their own; another person's item is counted, never named or linked.
+  it('a teacher’s paper with questions in the bin: their own named; another’s only counted', async () => {
+    const own = await question('শিক্ষকের নিজের প্রশ্ন');
+    const admins = await question('অ্যাডমিনের প্রশ্ন', s.tokens.admin);
+    const kept = await question('ব্যাংকে থাকা প্রশ্ন');
+    const examSubjectId = exam.classes[0]!.subjects.find((x) => x.subject.id === math)!.id;
+    const base = `/exams/${exam.id}/subjects/${examSubjectId}/papers`;
+    const created = (
+      await http(h)
+        .post(base)
+        .set(bearer(s.tokens.teacher))
+        .send({ title: 'গণিত — তিন প্রশ্ন', mcqMinutes: 30, cqMinutes: 150 })
+        .expect(201)
+    ).body as QuestionPaperView;
+    await http(h)
+      .put(`${base}/${created.id}/items`)
+      .set(bearer(s.tokens.teacher))
+      .send({
+        version: created.version,
+        items: [own, admins, kept].map((q) => ({ questionId: q.id, marks: 1 })),
+      })
+      .expect(200);
+    await http(h).delete(`${base}/${created.id}`).set(bearer(s.tokens.teacher)).expect(204);
+    await deleteQuestion(own.id);
+    await deleteQuestion(admins.id, s.tokens.admin);
+    const [pi, oi, ai] = [await itemOf(created.id), await itemOf(own.id), await itemOf(admins.id)];
+    type PaperBody = Extract<RecycleBinPreview['body'], { kind: 'QUESTION_PAPER' }>;
+    const lines = (body: RecycleBinPreview['body']) =>
+      (body as PaperBody).questions.map((x) => [x.line, x.inBin, x.inBinNotYours]);
+
+    // The teacher's preview: their own question named and in the bin; the admin's neither.
+    const shown = (await open(pi.id, s.tokens.teacher).expect(200)).body as RecycleBinPreview;
+    expect(lines(shown.body)).toEqual([
+      ['শিক্ষকের নিজের প্রশ্ন', true, false],
+      ['', false, true],
+      ['ব্যাংকে থাকা প্রশ্ন', false, false],
+    ]);
+    // The teacher's restore: their own question by its item, the admin's only counted.
+    const refused = await restore(pi.id, s.tokens.teacher).expect(409);
+    expect(refused.body).toEqual({
+      statusCode: 409,
+      code: 'RESTORE_PARENT_GONE',
+      message: expect.any(String),
+      parent: 'question',
+      missing: 2,
+      inBin: [{ binItemId: oi.id, label: 'শিক্ষকের নিজের প্রশ্ন' }],
+      inBinNotYours: 1,
+    });
+    for (const answer of [shown, refused.body]) {
+      expect(JSON.stringify(answer)).not.toContain(ai.id);
+      expect(JSON.stringify(answer)).not.toContain('অ্যাডমিনের প্রশ্ন');
+    }
+
+    // An admin: both named, by their items.
+    const forAdmin = (await open(pi.id).expect(200)).body as RecycleBinPreview;
+    expect(lines(forAdmin.body)).toEqual([
+      ['শিক্ষকের নিজের প্রশ্ন', true, false],
+      ['অ্যাডমিনের প্রশ্ন', true, false],
+      ['ব্যাংকে থাকা প্রশ্ন', false, false],
+    ]);
+    const adminRefused = await restore(pi.id).expect(409);
+    expect(adminRefused.body).toMatchObject({ missing: 2, inBinNotYours: 0 });
+    expect((adminRefused.body as { inBin: unknown[] }).inBin).toEqual(
+      expect.arrayContaining([
+        { binItemId: oi.id, label: 'শিক্ষকের নিজের প্রশ্ন' },
+        { binItemId: ai.id, label: 'অ্যাডমিনের প্রশ্ন' },
+      ]),
+    );
+
+    // Their own restored: the admin's still only counted; restored too, the paper comes back.
+    await restore(oi.id, s.tokens.teacher).expect(200);
+    const still = await restore(pi.id, s.tokens.teacher).expect(409);
+    expect(still.body).toMatchObject({ missing: 1, inBin: [], inBinNotYours: 1 });
+    await restore(ai.id).expect(200);
+    await restore(pi.id, s.tokens.teacher).expect(200);
+    expect(await exists('question_papers', created.id)).toBe(true);
   });
 
   it('after the 30 days: 409 RESTORE_TOO_LATE for a teacher and an admin alike; on day 29 it comes back', async () => {
@@ -274,7 +360,7 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
 
   // ───────────────────── Students (the owner, 20 Dec 2026, replacing P2-7a.8) ─────────────────────
 
-  type Restored = RecycleBinItemView & { rollsLeftOut: unknown[] };
+  type Restored = RecycleBinItemView & { rollsLeftOut: unknown[]; notEnrolledIn: string | null };
   const deactivate = (id: string, token = s.tokens.admin) =>
     http(h).post(`/students/${id}/deactivate`).set(bearer(token));
   const profile = async (id: string) =>
@@ -345,11 +431,13 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
       statusBefore: 'ACTIVE',
       changed: false,
       rolls: [{ year: expect.any(String), section: 'ক', roll: 3, free: true }],
+      notEnrolledIn: null,
     });
 
     const back = (await restore(item.id).expect(200)).body as Restored;
     expect(back).toMatchObject({ id: item.id, restoredBy: { id: s.userIds.admin } });
     expect(back.rollsLeftOut).toEqual([]);
+    expect(back.notEnrolledIn).toBeNull();
     const after = await profile(child.id);
     expect(after).toMatchObject({ status: 'ACTIVE', deletedAt: null });
     expect(after.enrolments).toEqual(before.enrolments);
@@ -369,6 +457,53 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
       [['UPDATE', { kind: 'STUDENT', entityId: child.id, restored: true }]],
     );
     await code(restore(item.id).expect(409), 'ALREADY_RESTORED');
+  });
+
+  // Review round 2 of #168 (should-fix 3): a student deactivated before a new year (the promotion
+  // skips them) comes back with no class in the current year; the preview and the answer say so.
+  it('back to ACTIVE with no class in the current year: the preview and the answer say so', async () => {
+    const { id, year } = await withTenant(h.prisma, s.tenantId, async (tx) => {
+      const current = await tx.academicYear.findUniqueOrThrow({ where: { id: s.yearId } });
+      const last = await tx.academicYear.create({
+        data: {
+          tenantId: s.tenantId,
+          name: `গত বছর ${randomUUID().slice(0, 4)}`,
+          startDate: new Date('2025-01-01'),
+          endDate: new Date('2025-12-31'),
+          isCurrent: false,
+        },
+      });
+      const st = await tx.student.create({
+        data: {
+          tenantId: s.tenantId,
+          studentCode: `L-${randomUUID().slice(0, 8)}`,
+          nameBn: 'গত বছরের শিক্ষার্থী',
+        },
+      });
+      await tx.enrolment.create({
+        data: {
+          tenantId: s.tenantId,
+          studentId: st.id,
+          academicYearId: last.id,
+          classLevelId: s.class6,
+          roll: 7,
+        },
+      });
+      return { id: st.id, year: current.name };
+    });
+    await deactivate(id).expect(200);
+    const item = await itemOf(id);
+    const shown = (await open(item.id).expect(200)).body as RecycleBinPreview;
+    expect(shown.body).toEqual({
+      kind: 'STUDENT',
+      statusBefore: 'ACTIVE',
+      changed: false,
+      rolls: [],
+      notEnrolledIn: year,
+    });
+    const back = (await restore(item.id).expect(200)).body as Restored;
+    expect(back).toMatchObject({ rollsLeftOut: [], notEnrolledIn: year });
+    expect(await studentRow(id)).toMatchObject({ status: 'ACTIVE', deletedAt: null });
   });
 
   it('a leaver deactivated comes back a leaver; leaving itself keeps nothing in the bin', async () => {

@@ -3,6 +3,7 @@ import {
   binCanRestore,
   binKinds,
   binName,
+  binRestoreState,
   binSeesAll,
   RESTORED_QUERY_ROOTS,
   restoredHref,
@@ -117,5 +118,19 @@ describe('the recycle bin: where restored work is', () => {
     expect(binCanRestore('STUDENT', ['TEACHER'])).toBe(false);
     expect(binCanRestore('ROUTINE_VERSION', ['TEACHER'])).toBe(false);
     expect(binCanRestore('QUESTION_PAPER', ['TEACHER'])).toBe(true);
+  });
+
+  // Review round 2 of #168: no Restore button the API would refuse with RESTORE_TOO_LATE.
+  it('a row offers Restore only to who may, on or before its last day (the institute’s today)', () => {
+    const item = { kind: 'QUESTION' as const, restoredAt: null, lastDay: '2026-07-17' };
+    expect(binRestoreState(item, ['TEACHER'], '2026-07-17')).toBe('restore');
+    expect(binRestoreState(item, ['ADMIN'], '2026-07-18')).toBe('tooLate');
+    expect(binRestoreState({ ...item, kind: 'STUDENT' }, ['TEACHER'], '2026-07-01')).toBe(
+      'adminOnly',
+    );
+    expect(binRestoreState({ ...item, kind: 'STUDENT' }, ['OWNER'], '2026-07-01')).toBe('restore');
+    expect(
+      binRestoreState({ ...item, restoredAt: '2026-07-01T04:00:00.000Z' }, ['ADMIN'], '2026-08-30'),
+    ).toBe('restored');
   });
 });

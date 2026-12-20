@@ -291,12 +291,18 @@ describe('the recycle bin (phase 2 item 7a)', () => {
     });
 
     // Accountants and guardians: refused on every route. A teacher sees only what they deleted
-    // (the owner, 20 Dec 2026): recycle-bin-people.e2e-spec.ts.
+    // (the owner, 20 Dec 2026; more in recycle-bin-people.e2e-spec.ts): the one who deleted it
+    // lists and opens it; another teacher neither lists it nor finds it (404, never 403).
     for (const token of [s.tokens.accountant, s.tokens.guardian]) {
       await http(h).get('/recycle-bin').set(bearer(token)).expect(403);
       await http(h).get(`/recycle-bin/${item.id}`).set(bearer(token)).expect(403);
       await restore(item.id, token).expect(403);
     }
+    expect((await list('', s.tokens.teacher)).items.map((i) => i.id)).toContain(item.id);
+    await http(h).get(`/recycle-bin/${item.id}`).set(bearer(s.tokens.teacher)).expect(200);
+    expect((await list('', s.tokens.otherTeacher)).items.map((i) => i.id)).not.toContain(item.id);
+    await http(h).get(`/recycle-bin/${item.id}`).set(bearer(s.tokens.otherTeacher)).expect(404);
+    await restore(item.id, s.tokens.otherTeacher).expect(404);
     // A malformed id: 400; one that is not there: 404.
     await http(h).get('/recycle-bin/not-a-uuid').set(bearer(s.tokens.admin)).expect(400);
     await http(h).get(`/recycle-bin/${randomUUID()}`).set(bearer(s.tokens.admin)).expect(404);
