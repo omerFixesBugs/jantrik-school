@@ -19,6 +19,14 @@ import {
   type LineDraft,
   type VoucherType,
 } from './accounts.js';
+import {
+  balanceSheet,
+  cashFlow,
+  cashFlowRows,
+  type StatementAccount,
+  type StatementVoucher,
+} from './accounts-statements.js';
+import { addDays } from './dates.js';
 
 const rule = (
   id: string,
@@ -345,6 +353,149 @@ describe('report arithmetic', () => {
         opening + debitPaisa - creditPaisa,
       );
       expect(debitPaisa).toBe(creditPaisa);
+    }
+  });
+
+  /**
+   * Phase 2 item 7c: random books of every voucher type (the opening journal, receipts, payments,
+   * contras, journals, transfers between funds) as the type rules allow them.
+   */
+  it('property: the balance sheet balances and cash flows add up, in total and in each fund', () => {
+    const chart = new Map<string, StatementAccount>(
+      [...ACCOUNTS.values()].map((a) => [
+        a.id,
+        { ...a, groupSystemKey: a.id === 'advance' ? 'ADVANCES' : null, cashFlowClass: null },
+      ]),
+    );
+    const funds = ['g', 'z', 'l'];
+    const start = '2026-01-01';
+    for (let seed = 1; seed <= 40; seed++) {
+      const rnd = random(seed);
+      const day = () => addDays(start, rnd.int(0, 90));
+      const amount = () => rnd.int(1, 100_000);
+      const vouchers: (StatementVoucher & { type: VoucherType })[] = [];
+      const add = (
+        type: VoucherType,
+        lines: LineDraft[],
+        purpose: 'ORDINARY' | 'OPENING' | 'FUND_TRANSFER' = 'ORDINARY',
+        date = day(),
+      ) => {
+        expect(
+          checkVoucher({ type, purpose, lines, accounts: ACCOUNTS, maxLines: 200 }),
+          `seed ${seed}`,
+        ).toEqual({ ok: true });
+        vouchers.push({ type, purpose, date, lines });
+      };
+      // The opening balances: cash, bank and advances, payables, in each fund.
+      add(
+        'JOURNAL',
+        openingLines(
+          funds.flatMap((f) => [
+            dr(rnd.pick(['cash', 'bank']), amount(), f),
+            dr('advance', amount(), f),
+            cr('payable', amount(), f),
+          ]),
+          'opening',
+        ),
+        'OPENING',
+        start,
+      );
+      for (let n = 0; n < rnd.int(5, 30); n++) {
+        const f = rnd.pick(funds);
+        const a = amount();
+        const kind = rnd.int(0, 4);
+        if (kind === 0) {
+          const split = rnd.int(1, a);
+          add('RECEIPT', [
+            dr(rnd.pick(['cash', 'bank']), a, f),
+            cr(rnd.pick(['fees', 'payable', 'advance']), split, f),
+            ...(split < a ? [cr('fees', a - split, f)] : []),
+          ]);
+        } else if (kind === 1) {
+          add('PAYMENT', [
+            dr(rnd.pick(['food', 'salary', 'advance', 'payable']), a, f),
+            cr(rnd.pick(['cash', 'bank']), a, f),
+          ]);
+        } else if (kind === 2) {
+          const [from, to] = rnd.pick([
+            ['cash', 'bank'],
+            ['bank', 'cash'],
+          ]);
+          add('CONTRA', [dr(to!, a, f), cr(from!, a, f)]);
+        } else if (kind === 3) {
+          add('JOURNAL', [dr(rnd.pick(['food', 'salary']), a, f), cr('payable', a, f)]);
+        } else {
+          const toFund = rnd.pick(funds.filter((x) => x !== f));
+          add(
+            'JOURNAL',
+            fundTransferLines({
+              fromFundId: f,
+              toFundId: toFund,
+              fromAccountId: rnd.pick(['cash', 'bank']),
+              toAccountId: rnd.pick(['cash', 'bank']),
+              transfersAccountId: 'transfers',
+              amountPaisa: a,
+            }),
+            'FUND_TRANSFER',
+          );
+        }
+      }
+      // The balance sheet as of a day: assets = liabilities + funds + surplus, in every fund.
+      const asOf = day();
+      const totals = new Map<string, FundAccountTotals>();
+      for (const x of vouchers.filter((x) => x.date <= asOf)) {
+        for (const l of x.lines) {
+          const key = `${l.accountId}|${l.fundId}`;
+          const t = totals.get(key) ?? {
+            accountId: l.accountId,
+            fundId: l.fundId,
+            debitPaisa: 0,
+            creditPaisa: 0,
+          };
+          if (l.side === 'DEBIT') t.debitPaisa += l.amountPaisa;
+          else t.creditPaisa += l.amountPaisa;
+          totals.set(key, t);
+        }
+      }
+      const sheet = balanceSheet([...totals.values()], chart, funds);
+      expect(sheet.balanced, `seed ${seed}`).toBe(true);
+      expect(sheet.assets.totalPaisa, `seed ${seed}`).toBe(sheet.claimsPaisa);
+      expect(sheet.assets.byFund, `seed ${seed}`).toEqual(sheet.claimsByFund);
+      const sum = (r: Record<string, number>) => Object.values(r).reduce((s, v) => s + v, 0);
+      for (const s of [sheet.assets, sheet.liabilities, sheet.funds]) {
+        expect(sum(s.byFund), `seed ${seed}`).toBe(s.totalPaisa);
+      }
+      // The cash flow of a period: opening + flows = closing, in total and in each fund.
+      const from = day();
+      const to = addDays(from, rnd.int(0, 60));
+      const rows = cashFlowRows(vouchers, chart, from, to);
+      const all = cashFlow(rows, chart);
+      expect(all.differencePaisa, `seed ${seed}`).toBe(0);
+      expect(all.closingPaisa, `seed ${seed}`).toBe(all.openingPaisa + all.netPaisa);
+      // A transfer between funds nets to zero for every fund together.
+      expect(all.transfersPaisa, `seed ${seed}`).toBe(0);
+      const perFund = funds.map((f) => cashFlow(rows, chart, f));
+      for (const r of perFund) {
+        expect(r.differencePaisa, `seed ${seed}`).toBe(0);
+        expect(r.closingPaisa, `seed ${seed}`).toBe(r.openingPaisa + r.netPaisa);
+      }
+      const add3 = (pick: (r: ReturnType<typeof cashFlow>) => number) =>
+        perFund.reduce((s, r) => s + pick(r), 0);
+      expect(add3((r) => r.openingPaisa)).toBe(all.openingPaisa);
+      expect(add3((r) => r.netPaisa)).toBe(all.netPaisa);
+      expect(add3((r) => r.transfersPaisa)).toBe(0);
+      // A contra and the opening journal give no flow, whatever the period.
+      const quiet = vouchers.filter((x) => x.type === 'CONTRA' || x.purpose === 'OPENING');
+      expect(cashFlowRows(quiet, chart, start, addDays(start, 90)).flows, `seed ${seed}`).toEqual(
+        [],
+      );
+      // Transfers alone: nothing for every fund together; in and out of single funds.
+      const transfers = vouchers.filter((x) => x.purpose === 'FUND_TRANSFER');
+      const moved = cashFlowRows(transfers, chart, start, addDays(start, 90));
+      expect(cashFlow(moved, chart).netPaisa, `seed ${seed}`).toBe(0);
+      expect(cashFlow(moved, chart).transfersPaisa, `seed ${seed}`).toBe(0);
+      const each = funds.map((f) => cashFlow(moved, chart, f));
+      for (const r of each) expect(r.netPaisa, `seed ${seed}`).toBe(r.transfersPaisa);
     }
   });
 });

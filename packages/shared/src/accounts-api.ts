@@ -19,6 +19,7 @@ import {
   type VoucherType,
 } from './accounts.js';
 import type { PostingStatusView } from './accounts-posting.js';
+import { CASH_FLOW_CLASSES, type CashFlowClass } from './accounts-statements.js';
 import type { PersonRef } from './attendance.js';
 import type { IsoDate } from './dates.js';
 import { isoDateSchema } from './dates-schema.js';
@@ -107,6 +108,12 @@ export interface AccountView extends AccountRef {
    * below zero on any day (AC-27).
    */
   allowOverdraft: boolean;
+  /**
+   * The cash flow statement's class set in the chart (phase 2 item 7c); null: the default rule
+   * (`defaultCashFlowClass`). Never on a cash or bank account, the opening balance or the fund
+   * transfers account.
+   */
+  cashFlowClass: CashFlowClass | null;
   /** Whether a voucher line uses it (then it is deactivated, never deleted). */
   used: boolean;
 }
@@ -252,7 +259,8 @@ export type CreateAccountInput = z.input<typeof createAccountSchema>;
 
 /**
  * PATCH /accounts/chart/:id: the kind, the book and a system key never change. `allowOverdraft`
- * only on a bank account (AC-27).
+ * only on a bank account (AC-27). `cashFlowClass` (phase 2 item 7c): a class, or null for the
+ * default rule; never on a cash or bank account, the opening balance or the fund transfers account.
  */
 export const updateAccountSchema = z.object({
   code: accountCodeSchema.optional(),
@@ -261,6 +269,7 @@ export const updateAccountSchema = z.object({
   groupId: uuidSchema.nullable().optional(),
   isActive: z.boolean().optional(),
   allowOverdraft: z.boolean().optional(),
+  cashFlowClass: z.enum(CASH_FLOW_CLASSES).nullable().optional(),
 });
 
 export const createAccountFundSchema = z.object({
@@ -547,4 +556,104 @@ export interface AccountsOverview {
   books: { account: AccountRef; balancePaisa: number }[];
   /** This month so far: income and expense in total. */
   month: { incomePaisa: number; expensePaisa: number };
+}
+
+// ─────────────────────────── The balance sheet and cash flow (phase 2 item 7c) ───────────────────────────
+
+/** GET /accounts/reports/balance-sheet?asOf&fundId: as of a day from the books' start to today. */
+export const balanceSheetQuerySchema = z.object({
+  asOf: isoDateSchema,
+  fundId: uuidSchema.optional(),
+  locale: localeSchema,
+});
+
+type FundPick = Pick<AccountFundRef, 'id' | 'nameBn' | 'nameEn'>;
+
+export interface BalanceSheetGroup {
+  /** null: the accounts with no group ("Other assets", "Other liabilities", "Other funds"). */
+  group: Pick<AccountGroupView, 'id' | 'nameBn' | 'nameEn'> | null;
+  rows: {
+    account: AccountRef;
+    /** In the kind's own direction (an asset's debit balance, a liability's credit balance). */
+    byFund: Record<string, number>;
+    totalPaisa: number;
+    /** An asset with a credit balance or a liability with a debit one: negative and marked. */
+    odd: boolean;
+  }[];
+  byFund: Record<string, number>;
+  totalPaisa: number;
+}
+
+export interface BalanceSheetSectionView {
+  groups: BalanceSheetGroup[];
+  byFund: Record<string, number>;
+  totalPaisa: number;
+}
+
+export interface BalanceSheetReport {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
+  asOf: IsoDate;
+  booksStartDate: IsoDate;
+  /** The one fund asked for (`fundId`), or null for every fund. */
+  fund: FundPick | null;
+  /** The columns: the funds with anything on the sheet, in order (the one fund with `fundId`). */
+  funds: FundPick[];
+  assets: BalanceSheetSectionView;
+  liabilities: BalanceSheetSectionView;
+  /** The fund accounts (equity): the opening balances, the transfers between funds, any other. */
+  equity: BalanceSheetSectionView;
+  /** Income less expense from the books' start to the day (a deficit below zero). */
+  surplusByFund: Record<string, number>;
+  surplusPaisa: number;
+  /** Liabilities + funds + surplus. */
+  claimsByFund: Record<string, number>;
+  claimsPaisa: number;
+  /** Assets less (liabilities + funds + surplus): 0 when the books balance; never added anywhere. */
+  differenceByFund: Record<string, number>;
+  differencePaisa: number;
+  balanced: boolean;
+  institute: { name: string };
+}
+
+/** GET /accounts/reports/cash-flow?from&to&fundId: at most 366 days, from the books' start. */
+export const cashFlowQuerySchema = rangeOk(
+  z.object({ ...rangeSchema, fundId: uuidSchema.optional(), locale: localeSchema }),
+);
+
+export interface CashFlowLineView {
+  account: AccountRef;
+  /** Cash in above zero, out below. */
+  paisa: number;
+  cashFlowClass: CashFlowClass;
+  byDefault: boolean;
+  /** Outside operating by the default rule: marked so a wrong default shows. */
+  flagged: boolean;
+}
+
+export interface CashFlowSectionView {
+  lines: CashFlowLineView[];
+  totalPaisa: number;
+}
+
+export interface CashFlowReport {
+  /** 3b: what of the fees' and donations' money waits, as of this answer (posted first). */
+  posting?: PostingStatusView;
+  from: IsoDate;
+  to: IsoDate;
+  fund: FundPick | null;
+  /** Each cash and bank account: its balance before the period and at its end. */
+  books: { account: AccountRef; openingPaisa: number; closingPaisa: number }[];
+  openingPaisa: number;
+  operating: CashFlowSectionView;
+  investing: CashFlowSectionView;
+  financing: CashFlowSectionView;
+  /** Money between funds: 0 for every fund together, in or out in one fund's view. */
+  transfersPaisa: number;
+  netPaisa: number;
+  /** The cash and bank accounts at the period's end, from the books. */
+  closingPaisa: number;
+  /** The closing less (opening + net): 0 when the books balance; never added anywhere. */
+  differencePaisa: number;
+  institute: { name: string };
 }

@@ -103,6 +103,7 @@ export * from './boarding.js';
 export * from './boarding-api.js';
 export * from './accounts.js';
 export * from './accounts-api.js';
+export * from './accounts-statements.js';
 export * from './accounts-posting.js';
 export * from './accounts-posting-schema.js';
 export * from './bazar.js';
