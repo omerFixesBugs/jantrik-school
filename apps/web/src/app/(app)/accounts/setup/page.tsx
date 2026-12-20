@@ -233,7 +233,8 @@ function Opening({ setup }: { setup: AccountsSetup }) {
  * the caller's (`value` and `onValueChange`: the chart's rename form, review round 2 of #175).
  * `stale`: the row changed since the form's copy was taken (409 STALE): what was typed stays, and
  * `onReload` moves it onto the latest copy. `busy`: a Save or a Reload is under way (both
- * buttons disabled, and a second submit is not sent).
+ * buttons disabled, and a second submit is not sent). `saving`: a Save is under way (Cancel waits
+ * for its reply, so a 409 STALE is always shown here; review round 3 of #175).
  */
 function NamesEditor({
   idPrefix,
@@ -243,6 +244,7 @@ function NamesEditor({
   extra,
   stale = false,
   busy = false,
+  saving = false,
   onReload,
   onSave,
   onCancel,
@@ -254,6 +256,7 @@ function NamesEditor({
   extra?: ReactNode;
   stale?: boolean;
   busy?: boolean;
+  saving?: boolean;
   onReload?: () => void;
   onSave: (names: AccountNames) => Promise<boolean>;
   onCancel: () => void;
@@ -312,7 +315,7 @@ function NamesEditor({
         <Button type="submit" size="sm" disabled={busy}>
           {tCommon('save')}
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+        <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onCancel}>
           {tCommon('cancel')}
         </Button>
       </div>
@@ -530,12 +533,19 @@ function Chart({ setup }: { setup: AccountsSetup }) {
       onValueChange={(names) => dispatch({ type: 'type', key: form.key, names })}
       stale={form.stale}
       busy={form.reloading || busy.has(form.base.id)}
+      saving={form.saving}
       onReload={() => void reload(form.key, form.base.id)}
       onCancel={() => dispatch({ type: 'close', key: form.key })}
       onSave={(names) =>
-        rowWrite(form.base.id, () =>
-          edit(form.base, names, () => dispatch({ type: 'stale', key: form.key })),
-        )
+        rowWrite(form.base.id, async () => {
+          // The form stays open until the reply (review round 3 of #175).
+          dispatch({ type: 'saveStart', key: form.key });
+          try {
+            return await edit(form.base, names, () => dispatch({ type: 'stale', key: form.key }));
+          } finally {
+            dispatch({ type: 'saveEnd', key: form.key });
+          }
+        })
       }
     />
   );
@@ -552,7 +562,9 @@ function Chart({ setup }: { setup: AccountsSetup }) {
           <Button
             size="sm"
             variant="ghost"
-            // On the row already open this does nothing: the form stays on its own copy.
+            // On the row already open this does nothing: the form stays on its own copy. Nor
+            // while a rename's Save waits for its reply.
+            disabled={rename.form?.saving ?? false}
             onClick={() => dispatch({ type: 'open', account: a })}
           >
             {t('rename')}
@@ -585,7 +597,13 @@ function Chart({ setup }: { setup: AccountsSetup }) {
               size="sm"
               variant="ghost"
               disabled={busy.has(a.id)}
-              onClick={() => void rowWrite(a.id, () => write(`/accounts/chart/${a.id}`, 'DELETE'))}
+              onClick={() =>
+                void rowWrite(a.id, async () => {
+                  const deleted = await write(`/accounts/chart/${a.id}`, 'DELETE');
+                  if (deleted) dispatch({ type: 'removed', id: a.id });
+                  return deleted;
+                })
+              }
             >
               {t('delete')}
             </Button>

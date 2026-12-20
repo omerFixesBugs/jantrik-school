@@ -82,6 +82,11 @@ export interface RenameForm<A extends RenameCopy> {
   stale: boolean;
   /** A Reload is under way (its button disabled; a second one is not started). */
   reloading: boolean;
+  /**
+   * A Save is under way: the form stays open until its reply (Cancel and Rename on another row
+   * wait), so a 409 STALE is always shown in it (review round 3 of #175).
+   */
+  saving: boolean;
 }
 
 export interface RenameState<A extends RenameCopy> {
@@ -92,17 +97,22 @@ export interface RenameState<A extends RenameCopy> {
 
 /**
  * `open`: Rename on a row (on the row already open it does nothing: the form stays on its own
- * copy, what was typed kept). `type`: the fields changed. `stale`: a Save was 409 STALE.
- * `reloadStart` / `reloaded`: Reload, with the account as it is now (null: gone). Every action but
- * `open` names the snapshot (`key`) it is for and is dropped once that snapshot is gone.
+ * copy, what was typed kept; while a Save is under way neither). `type`: the fields changed.
+ * `saveStart` / `saveEnd`: a Save and its reply; `stale`: it was 409 STALE. `reloadStart` /
+ * `reloaded`: Reload, with the account as it is now (null: gone). `removed`: an account deleted
+ * (its form closes). Every other action names the snapshot (`key`) it is for and is dropped once
+ * that snapshot is gone.
  */
 export type RenameAction<A extends RenameCopy> =
   | { type: 'open'; account: A }
   | { type: 'type'; key: number; names: NamesText }
+  | { type: 'saveStart'; key: number }
+  | { type: 'saveEnd'; key: number }
   | { type: 'stale'; key: number }
   | { type: 'reloadStart'; key: number }
   | { type: 'reloaded'; key: number; latest: A | null }
-  | { type: 'close'; key: number };
+  | { type: 'close'; key: number }
+  | { type: 'removed'; id: string };
 
 export function closedRename<A extends RenameCopy>(): RenameState<A> {
   return { form: null, nextKey: 1 };
@@ -117,21 +127,30 @@ export function renameReducer<A extends RenameCopy>(
   const { form } = state;
   /** A new snapshot: its base and its names together, under a key never used before. */
   const snapshot = (base: A, names: NamesText): RenameState<A> => ({
-    form: { base, names, key: state.nextKey, stale: false, reloading: false },
+    form: { base, names, key: state.nextKey, stale: false, reloading: false, saving: false },
     nextKey: state.nextKey + 1,
   });
   if (action.type === 'open') {
-    if (form?.base.id === action.account.id) return state;
+    if (form?.base.id === action.account.id || form?.saving) return state;
     return snapshot(action.account, namesText(action.account));
+  }
+  if (action.type === 'removed') {
+    return form?.base.id === action.id ? { ...state, form: null } : state;
   }
   if (!form || form.key !== action.key) return state;
   switch (action.type) {
     case 'type':
       return { ...state, form: { ...form, names: action.names } };
+    case 'saveStart':
+      return form.saving ? state : { ...state, form: { ...form, saving: true } };
+    case 'saveEnd':
+      return form.saving ? { ...state, form: { ...form, saving: false } } : state;
     case 'stale':
       return form.stale ? state : { ...state, form: { ...form, stale: true } };
     case 'reloadStart':
-      return form.reloading ? state : { ...state, form: { ...form, reloading: true } };
+      return form.reloading || form.saving
+        ? state
+        : { ...state, form: { ...form, reloading: true } };
     case 'reloaded': {
       if (!form.reloading) return state;
       const { latest } = action;
@@ -140,6 +159,6 @@ export function renameReducer<A extends RenameCopy>(
       return snapshot(latest, namesText(rebaseNames(form.base, latest, form.names)));
     }
     case 'close':
-      return { ...state, form: null };
+      return form.saving ? state : { ...state, form: null };
   }
 }
