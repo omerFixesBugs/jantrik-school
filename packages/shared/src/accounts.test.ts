@@ -358,21 +358,53 @@ describe('report arithmetic', () => {
 
   /**
    * Phase 2 item 7c: random books of every voucher type (the opening journal, receipts, payments,
-   * contras, journals, transfers between funds) as the type rules allow them.
+   * contras, journals, transfers between funds) as the type rules allow them. Review round 1 of
+   * #170: three books (cash, bank, mobile money), receipts and payments of several lines on
+   * several books in one or two funds, a fixed asset and a loan, and classes set at random.
    */
   it('property: the balance sheet balances and cash flows add up, in total and in each fund', () => {
-    const chart = new Map<string, StatementAccount>(
-      [...ACCOUNTS.values()].map((a) => [
-        a.id,
-        { ...a, groupSystemKey: a.id === 'advance' ? 'ADVANCES' : null, cashFlowClass: null },
-      ]),
-    );
+    const rules = new Map<string, AccountRule>([
+      ...ACCOUNTS,
+      ...[
+        rule('mobile', 'ASSET', 'BANK'),
+        rule('furniture', 'ASSET'),
+        rule('loan', 'LIABILITY'),
+      ].map((x) => [x.id, x] as const),
+    ]);
+    const BOOKS = ['cash', 'bank', 'mobile'];
+    const FROM = {
+      RECEIPT: ['fees', 'payable', 'advance', 'loan'],
+      PAYMENT: ['food', 'salary', 'advance', 'payable', 'furniture', 'loan'],
+    };
+    const CLASSES = [null, null, 'OPERATING', 'INVESTING', 'FINANCING'] as const;
     const funds = ['g', 'z', 'l'];
     const start = '2026-01-01';
     for (let seed = 1; seed <= 40; seed++) {
       const rnd = random(seed);
+      // The chart as the reports read it: some accounts given a class, the others by default.
+      const chart = new Map<string, StatementAccount>(
+        [...rules.values()].map((x) => [
+          x.id,
+          {
+            ...x,
+            groupSystemKey: x.id === 'advance' ? 'ADVANCES' : null,
+            cashFlowClass: x.book || x.systemKey ? null : rnd.pick(CLASSES),
+          },
+        ]),
+      );
       const day = () => addDays(start, rnd.int(0, 90));
       const amount = () => rnd.int(1, 100_000);
+      /** `total` in `n` parts of at least 1 paisa each. */
+      const parts = (total: number, n: number) => {
+        const out: number[] = [];
+        let left = total;
+        for (let i = Math.min(n, total); i > 1; i--) {
+          const p = rnd.int(1, left - (i - 1));
+          out.push(p);
+          left -= p;
+        }
+        return [...out, left];
+      };
       const vouchers: (StatementVoucher & { type: VoucherType })[] = [];
       const add = (
         type: VoucherType,
@@ -381,17 +413,36 @@ describe('report arithmetic', () => {
         date = day(),
       ) => {
         expect(
-          checkVoucher({ type, purpose, lines, accounts: ACCOUNTS, maxLines: 200 }),
+          checkVoucher({ type, purpose, lines, accounts: rules, maxLines: 200 }),
           `seed ${seed}`,
         ).toEqual({ ok: true });
         vouchers.push({ type, purpose, date, lines });
+      };
+      /** A receipt or a payment: in one fund or two, one to three books and counter-accounts each. */
+      const money = (type: 'RECEIPT' | 'PAYMENT') => {
+        const first = rnd.pick(funds);
+        const inFunds = rnd.int(0, 1)
+          ? [first]
+          : [first, rnd.pick(funds.filter((x) => x !== first))];
+        const [bookSide, otherSide] = type === 'RECEIPT' ? [dr, cr] : [cr, dr];
+        add(
+          type,
+          inFunds.flatMap((f) => {
+            const books = Array.from({ length: rnd.int(1, 3) }, amount);
+            const total = books.reduce((t, x) => t + x, 0);
+            return [
+              ...books.map((x) => bookSide(rnd.pick(BOOKS), x, f)),
+              ...parts(total, rnd.int(1, 3)).map((x) => otherSide(rnd.pick(FROM[type]), x, f)),
+            ];
+          }),
+        );
       };
       // The opening balances: cash, bank and advances, payables, in each fund.
       add(
         'JOURNAL',
         openingLines(
           funds.flatMap((f) => [
-            dr(rnd.pick(['cash', 'bank']), amount(), f),
+            dr(rnd.pick(BOOKS), amount(), f),
             dr('advance', amount(), f),
             cr('payable', amount(), f),
           ]),
@@ -405,23 +456,12 @@ describe('report arithmetic', () => {
         const a = amount();
         const kind = rnd.int(0, 4);
         if (kind === 0) {
-          const split = rnd.int(1, a);
-          add('RECEIPT', [
-            dr(rnd.pick(['cash', 'bank']), a, f),
-            cr(rnd.pick(['fees', 'payable', 'advance']), split, f),
-            ...(split < a ? [cr('fees', a - split, f)] : []),
-          ]);
+          money('RECEIPT');
         } else if (kind === 1) {
-          add('PAYMENT', [
-            dr(rnd.pick(['food', 'salary', 'advance', 'payable']), a, f),
-            cr(rnd.pick(['cash', 'bank']), a, f),
-          ]);
+          money('PAYMENT');
         } else if (kind === 2) {
-          const [from, to] = rnd.pick([
-            ['cash', 'bank'],
-            ['bank', 'cash'],
-          ]);
-          add('CONTRA', [dr(to!, a, f), cr(from!, a, f)]);
+          const from = rnd.pick(BOOKS);
+          add('CONTRA', [dr(rnd.pick(BOOKS.filter((x) => x !== from)), a, f), cr(from, a, f)]);
         } else if (kind === 3) {
           add('JOURNAL', [dr(rnd.pick(['food', 'salary']), a, f), cr('payable', a, f)]);
         } else {
@@ -431,8 +471,8 @@ describe('report arithmetic', () => {
             fundTransferLines({
               fromFundId: f,
               toFundId: toFund,
-              fromAccountId: rnd.pick(['cash', 'bank']),
-              toAccountId: rnd.pick(['cash', 'bank']),
+              fromAccountId: rnd.pick(BOOKS),
+              toAccountId: rnd.pick(BOOKS),
               transfersAccountId: 'transfers',
               amountPaisa: a,
             }),
@@ -441,7 +481,8 @@ describe('report arithmetic', () => {
         }
       }
       // The balance sheet as of a day: assets = liabilities + funds + surplus, in every fund.
-      const asOf = day();
+      const asOfDays = rnd.int(0, 90);
+      const asOf = addDays(start, asOfDays);
       const totals = new Map<string, FundAccountTotals>();
       for (const x of vouchers.filter((x) => x.date <= asOf)) {
         for (const l of x.lines) {
@@ -496,6 +537,42 @@ describe('report arithmetic', () => {
       expect(cashFlow(moved, chart).transfersPaisa, `seed ${seed}`).toBe(0);
       const each = funds.map((f) => cashFlow(moved, chart, f));
       for (const r of each) expect(r.netPaisa, `seed ${seed}`).toBe(r.transfersPaisa);
+
+      // A class set on an account places its line there, unmarked; a default outside operating
+      // is marked.
+      for (const [c, section] of [
+        ['OPERATING', all.operating],
+        ['INVESTING', all.investing],
+        ['FINANCING', all.financing],
+      ] as const) {
+        for (const l of section.lines) {
+          const set = chart.get(l.accountId)!.cashFlowClass;
+          expect(set ?? c, `seed ${seed} ${l.accountId}`).toBe(c);
+          expect(l.byDefault, `seed ${seed} ${l.accountId}`).toBe(set === null);
+          expect(l.flagged, `seed ${seed} ${l.accountId}`).toBe(set === null && c !== 'OPERATING');
+        }
+      }
+
+      // Across the two reports: the cash flow's closing on the sheet's day is the sheet's cash and
+      // bank lines on that day, in total, in each fund and for each book, from any start.
+      const since = addDays(start, rnd.int(0, asOfDays));
+      const toDay = cashFlowRows(vouchers, chart, since, asOf);
+      const bookLines = sheet.assets.lines.filter((l) => chart.get(l.accountId)!.book !== null);
+      for (const fund of [undefined, ...funds]) {
+        const r = cashFlow(toDay, chart, fund);
+        const onSheet = (l: (typeof bookLines)[number]) =>
+          fund === undefined ? l.totalPaisa : (l.byFund[fund] ?? 0);
+        expect(r.closingPaisa, `seed ${seed} ${fund ?? 'all'}`).toBe(
+          bookLines.reduce((t, l) => t + onSheet(l), 0),
+        );
+        for (const book of BOOKS) {
+          const line = bookLines.find((l) => l.accountId === book);
+          expect(
+            r.books.find((b) => b.accountId === book)?.closingPaisa ?? 0,
+            `seed ${seed} ${fund ?? 'all'} ${book}`,
+          ).toBe(line ? onSheet(line) : 0);
+        }
+      }
     }
   });
 });
