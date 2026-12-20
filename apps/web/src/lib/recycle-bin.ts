@@ -58,6 +58,20 @@ export const binKinds = (roles: readonly Role[]): readonly RecycleBinKind[] =>
 export const binCanRestore = (kind: RecycleBinKind, roles: readonly Role[]): boolean =>
   binSeesAll(roles) || recycleBinTeacherRestores(kind);
 
+/**
+ * What a row offers: Restore to who may (binCanRestore) on or before its last day, the
+ * institute's `today` (the API answers RESTORE_TOO_LATE after it); else why not.
+ */
+export function binRestoreState(
+  item: Pick<RecycleBinItemView, 'kind' | 'restoredAt' | 'lastDay'>,
+  roles: readonly Role[],
+  today: string,
+): 'restore' | 'restored' | 'tooLate' | 'adminOnly' {
+  if (item.restoredAt !== null) return 'restored';
+  if (!binCanRestore(item.kind, roles)) return 'adminOnly';
+  return today > item.lastDay ? 'tooLate' : 'restore';
+}
+
 /** A name kept at the delete, in the reader's language (the other one when that is empty). */
 export const binName = (name: BinName, locale: Locale): string =>
   locale === 'bn' ? name.nameBn || name.nameEn : name.nameEn || name.nameBn;

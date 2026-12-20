@@ -1,6 +1,6 @@
 {
-  "intro": "Deleted questions, draft question papers, class routines not yet in force and deactivated {student}s stay here for 30 days. Restore one to bring it back as it was; after 30 days it is removed for good.",
-  "introOwn": "The questions and draft question papers you deleted stay here for 30 days. Restore one to bring it back as it was; after 30 days it is removed for good.",
+  "intro": "Deleted questions, draft question papers and class routines not yet in force stay here for 30 days; after that they are removed for good. A deactivated {student} is here too for 30 days: after that they stay deactivated, and nothing of theirs is removed. Restore one to bring it back as it was.",
+  "introOwn": "What you deleted stays here for 30 days. Restore it to bring it back as it was; after 30 days it can no longer be restored.",
   "filter": "Show",
   "all": "All",
   "kinds": {
@@ -66,7 +66,10 @@
     "noRolls": "No {roll} of this year to give back.",
     "rollFree": "{section} {name} ({year}), {roll} {number}: given back",
     "rollTaken": "{section} {name} ({year}), {roll} {number}: given to someone else, not given back",
-    "changed": "Changed since the deactivation: open the profile and edit it there."
+    "changed": "Changed since the deactivation: open the profile and edit it there.",
+    "notYoursLine": "A question deleted by someone else",
+    "inBinNotYours": "Only an owner or admin can restore it",
+    "notEnrolledIn": "Not in any {classLevel} of {year}, the current academic year: after restoring, add them to one from the profile (“Add to {year}”), or they stay out of the registers and dues."
   },
   "errors": {
     "notFound": "It is no longer in the recycle bin.",
@@ -81,7 +84,7 @@
     "MODULE_OFF": "Exams are off for this institute, so this cannot be restored now.",
     "ARCHIVED": "Its exam is archived.",
     "RESTORE_ADMIN_ONLY": "Only an owner or admin can restore this.",
-    "NOT_ASSIGNED": "You no longer teach its {subject}, so you cannot restore it. An owner or admin can.",
+    "NOT_ASSIGNED": "You no longer teach its {subject}, so you cannot open or restore it. An owner or admin can.",
     "STUDENT_CHANGED": "Changed after the deactivation. Open the profile and edit it there.",
     "STUDENT_LIMIT": "The institute has reached the {student} limit of its plan. Contact Jantrik to bring more back.",
     "gone": {
@@ -98,7 +101,8 @@
       "section": "{section} removed since the delete: {count}. Restoring would leave its classes without them.",
       "room": "Rooms removed since the delete: {count}.",
       "other": "Something it belongs to was removed after the delete.",
-      "student": "The {student} is no longer there."
+      "student": "The {student} is no longer there.",
+      "questionNotYours": "Questions of it deleted by someone else and in the recycle bin: {count}. An owner or admin must restore them first."
     }
   },
   "format": {
@@ -107,6 +111,9 @@
     "quoted": "“{text}”",
     "numbered": "{label}. {text}",
     "time": "{start}–{end}",
-    "previewOf": "{kind} · {what}"
-  }
+    "previewOf": "{kind} · {what}",
+    "sentences": "{before} {after}"
+  },
+  "tooLate": "Its last day has passed: it can no longer be restored.",
+  "notEnrolledIn": "Not in any {classLevel} of {year}, the current academic year: open the profile and add them to one (“Add to {year}”)."
 }

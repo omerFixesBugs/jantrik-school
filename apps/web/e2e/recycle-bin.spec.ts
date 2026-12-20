@@ -161,7 +161,7 @@ test('a teacher finds the question she deleted in "Items you deleted" and restor
   // Her recycle bin: titled for her, her kinds only, her question with its restore button.
   await page.goto('/recycle-bin');
   await expect(page.getByRole('heading', { name: 'আপনার মুছে ফেলা জিনিস' })).toBeVisible();
-  await expect(page.getByText('আপনার মুছে ফেলা প্রশ্ন ও খসড়া প্রশ্নপত্র')).toBeVisible();
+  await expect(page.getByText('আপনার মুছে ফেলা জিনিস এখানে ৩০ দিন থাকে')).toBeVisible();
   await expect(page.getByTestId('bin-filter').getByRole('radio')).toHaveText([
     'সব',
     'প্রশ্ন',

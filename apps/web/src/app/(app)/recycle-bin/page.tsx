@@ -41,9 +41,9 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { idPart } from '@/lib/documents/ids';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import {
-  binCanRestore,
   binKinds,
   binName,
+  binRestoreState,
   binSeesAll,
   RECYCLE_BIN_KEY,
   RESTORED_QUERY_ROOTS,
@@ -85,7 +85,11 @@ function RecycleBin() {
   const queryClient = useQueryClient();
   const describe = useBinError();
   // PageGate renders this only once the context is here.
-  const roles: Role[] = useMeContext().data?.roles ?? [];
+  const me = useMeContext().data;
+  const roles: Role[] = me?.roles ?? [];
+  // The institute's today: no Restore after an item's last day (the API would refuse it).
+  const today = me?.today ?? '';
+  const stateOf = (item: RecycleBinItemView) => binRestoreState(item, roles, today);
   const seesAll = binSeesAll(roles);
   const [filter, setFilter] = useState<Filter>('ALL');
   const [viewing, setViewing] = useState<RecycleBinItemView | null>(null);
@@ -133,7 +137,7 @@ function RecycleBin() {
           done.summary.kind === 'STUDENT'
             ? t('restoredStudent', { label: title, status: ts(done.summary.statusBefore) })
             : t('restoredText', { label: title }),
-        notes: restoredWords(done.rollsLeftOut ?? []),
+        notes: restoredWords(done.rollsLeftOut ?? [], done.notEnrolledIn ?? null),
         href: restoredHref(done),
       });
       setViewing(null);
@@ -186,7 +190,7 @@ function RecycleBin() {
               key={item.id}
               item={item}
               title={itemTitle(item)}
-              canRestore={binCanRestore(item.kind, roles)}
+              state={stateOf(item)}
               outcome={outcome?.id === item.id ? outcome : null}
               restoring={restore.isPending && restore.variables?.id === item.id}
               onView={() => setViewing(item)}
@@ -210,7 +214,7 @@ function RecycleBin() {
         <PreviewDialog
           item={viewing}
           title={itemTitle(viewing)}
-          canRestore={binCanRestore(viewing.kind, roles)}
+          state={stateOf(viewing)}
           restoring={restore.isPending}
           onRestore={() => restore.mutate(viewing)}
           onClose={() => setViewing(null)}
@@ -223,7 +227,7 @@ function RecycleBin() {
 function BinRow({
   item,
   title,
-  canRestore,
+  state,
   outcome,
   restoring,
   onView,
@@ -231,8 +235,8 @@ function BinRow({
 }: {
   item: RecycleBinItemView;
   title: string;
-  /** This person may restore it (a teacher not a student's or a routine's); else it says who. */
-  canRestore: boolean;
+  /** Restore offered, or why not: done, past its last day, or an owner's or admin's to do. */
+  state: RestoreState;
   outcome: Outcome | null;
   restoring: boolean;
   onView: () => void;
@@ -292,7 +296,7 @@ function BinRow({
           <Button size="sm" variant="outline" onClick={onView} data-testid="bin-view">
             {t('view')}
           </Button>
-          {!restored && canRestore && (
+          {state === 'restore' && (
             <Button size="sm" onClick={onRestore} disabled={restoring} data-testid="bin-restore">
               <RotateCcwIcon aria-hidden />
               {restoring ? t('restoring') : t('restore')}
@@ -300,11 +304,7 @@ function BinRow({
           )}
         </span>
       </div>
-      {!restored && !canRestore && (
-        <p className="text-muted-foreground text-sm" data-testid="bin-admin-only">
-          {t('adminOnly')}
-        </p>
-      )}
+      <NoRestore state={state} />
       {outcome && (
         <Alert variant={outcome.ok ? 'default' : 'destructive'} data-testid="bin-outcome">
           <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -410,14 +410,14 @@ function Summary({ item }: { item: RecycleBinItemView }) {
 function PreviewDialog({
   item,
   title,
-  canRestore,
+  state,
   restoring,
   onRestore,
   onClose,
 }: {
   item: RecycleBinItemView;
   title: string;
-  canRestore: boolean;
+  state: RestoreState;
   restoring: boolean;
   onRestore: () => void;
   onClose: () => void;
@@ -455,14 +455,12 @@ function PreviewDialog({
         ) : (
           <PreviewBody body={preview.data.body} />
         )}
-        {item.restoredAt === null && !canRestore && (
-          <p className="text-muted-foreground text-sm">{t('adminOnly')}</p>
-        )}
+        <NoRestore state={state} />
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             {tc('close')}
           </Button>
-          {item.restoredAt === null && canRestore && (
+          {state === 'restore' && (
             <Button onClick={onRestore} disabled={restoring} data-testid="bin-preview-restore">
               <RotateCcwIcon aria-hidden />
               {restoring ? t('restoring') : t('restore')}
@@ -540,9 +538,17 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
               <ol className="flex flex-col gap-1.5" data-testid="bin-preview-questions">
                 {body.questions.map((q, i) => (
                   <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3">
-                    <span className="min-w-0 break-words">{q.line}</span>
-                    <span className="flex items-center gap-2">
+                    {/* Another person's item (a teacher's view): neither its line nor its link. */}
+                    <span className="min-w-0 break-words">
+                      {q.inBinNotYours ? (
+                        <span className="text-muted-foreground">{t('notYoursLine')}</span>
+                      ) : (
+                        q.line
+                      )}
+                    </span>
+                    <span className="flex flex-wrap items-center gap-2">
                       {q.inBin && <Pill tone="warning">{t('inBin')}</Pill>}
+                      {q.inBinNotYours && <Pill tone="warning">{t('inBinNotYours')}</Pill>}
                       <span className="text-muted-foreground text-sm tabular-nums">
                         {t('marks', { marks: n(q.marks) })}
                       </span>
@@ -618,6 +624,16 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
               </ul>
             )}
           </div>
+          {body.notEnrolledIn && (
+            <Alert data-testid="bin-preview-not-enrolled">
+              <AlertDescription>
+                {t('notEnrolledIn', {
+                  year: body.notEnrolledIn,
+                  classLevel: label('class_level', 'Class', { inText: true }),
+                })}
+              </AlertDescription>
+            </Alert>
+          )}
           {body.changed && (
             <Alert variant="destructive">
               <AlertDescription>{t('changed')}</AlertDescription>
@@ -628,13 +644,16 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
   }
 }
 
-/** A student's rolls given to someone else while they were in the bin, one line each. */
+/**
+ * What a student's restore did not bring back, one line each: the rolls given to someone else
+ * meanwhile, and a class in the current year (they are added to one from the profile).
+ */
 function useRestoredWords() {
   const t = useTranslations('recycleBin');
   const label = useLabel();
   return useCallback(
-    (rolls: RecycleBinRestored['rollsLeftOut']): string[] =>
-      rolls.map((r) =>
+    (rolls: RecycleBinRestored['rollsLeftOut'], notEnrolledIn: string | null): string[] => [
+      ...rolls.map((r) =>
         t('rollLeftOut', {
           roll: label('roll', 'Roll'),
           number: formatIdentifier(r.roll),
@@ -643,8 +662,39 @@ function useRestoredWords() {
           year: r.year,
         }),
       ),
+      ...(notEnrolledIn
+        ? [
+            t('notEnrolledIn', {
+              year: notEnrolledIn,
+              classLevel: label('class_level', 'Class', { inText: true }),
+            }),
+          ]
+        : []),
+    ],
     [t, label],
   );
+}
+
+type RestoreState = ReturnType<typeof binRestoreState>;
+
+/** Why an item not restored has no Restore button: past its last day, or not this person's to do. */
+function NoRestore({ state }: { state: RestoreState }) {
+  const t = useTranslations('recycleBin');
+  if (state === 'tooLate') {
+    return (
+      <p className="text-muted-foreground text-sm" data-testid="bin-too-late">
+        {t('tooLate')}
+      </p>
+    );
+  }
+  if (state === 'adminOnly') {
+    return (
+      <p className="text-muted-foreground text-sm" data-testid="bin-admin-only">
+        {t('adminOnly')}
+      </p>
+    );
+  }
+  return null;
 }
 
 /** A person as the bin names them: the Bangla name in Bangla when there is one. */
@@ -727,11 +777,23 @@ function useBinError() {
                 typeof b.label === 'string' ? [f('quoted', { text: b.label })] : [],
               )
             : [];
+          // Another person's items are only counted to a teacher (never named or linked): an
+          // owner or admin restores them (review round 2 of #168).
+          const notYours = typeof body['inBinNotYours'] === 'number' ? body['inBinNotYours'] : 0;
           switch (parent) {
-            case 'question':
-              return inBin.length > 0
-                ? t('gone.questionInBin', { labels: joined('list', inBin) })
+            case 'question': {
+              const said = [
+                inBin.length > 0
+                  ? t('gone.questionInBin', { labels: joined('list', inBin) })
+                  : null,
+                notYours > 0
+                  ? t('gone.questionNotYours', { count: formatCount(notYours, locale) })
+                  : null,
+              ].filter((x): x is string => x !== null);
+              return said.length > 0
+                ? said.reduce((before, after) => f('sentences', { before, after }))
                 : t('gone.question', { count });
+            }
             case 'chapter':
               return typeof body['name'] === 'string'
                 ? t('gone.chapter', { name: body['name'] })

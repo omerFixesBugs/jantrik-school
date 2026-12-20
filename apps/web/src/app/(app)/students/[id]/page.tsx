@@ -61,6 +61,7 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
+import { yearToEnrol } from '@/lib/student-enrol';
 
 type Dialog =
   | 'edit'
@@ -70,6 +71,7 @@ type Dialog =
   | 'leave'
   | 'return'
   | { placement: string }
+  | 'enrol'
   | 'photo'
   | { removeLink: string; name: string }
   | null;
@@ -174,6 +176,9 @@ function Profile() {
   const other = locale === 'bn' ? p.nameEn : p.nameBn;
   const current = p.enrolments.find((e) => e.academicYear.isCurrent) ?? p.enrolments[0] ?? null;
   const writable = isAdmin && !p.deletedAt;
+  // Active with no class in the current year (restored from the recycle bin after it began, or not
+  // carried over): added to one here, or they are in no register, roster or due list of it.
+  const enrolYear = writable ? yearToEnrol(p, context?.academicYear ?? null) : null;
   const both = (bn: string | null, en: string | null) =>
     [bn, en].filter(Boolean).join(' / ') || null;
 
@@ -297,7 +302,31 @@ function Profile() {
       </section>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <SectionCard id="profile-enrolment" title={t('enrolment')}>
+        <SectionCard
+          id="profile-enrolment"
+          title={t('enrolment')}
+          actions={
+            enrolYear ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setDialog('enrol')}
+                data-testid="enrol-current"
+              >
+                <PlusIcon aria-hidden />
+                {t('enrolIn', { year: enrolYear.name })}
+              </Button>
+            ) : undefined
+          }
+        >
+          {enrolYear && (
+            <p className="text-sm" data-testid="not-enrolled-current">
+              {t('notEnrolledIn', {
+                year: enrolYear.name,
+                classLevel: label('class_level', 'Class', { inText: true }),
+              })}
+            </p>
+          )}
           {p.enrolments.length === 0 ? (
             <p className="text-muted-foreground text-sm">{t('notEnrolled')}</p>
           ) : (
@@ -464,6 +493,9 @@ function Profile() {
       {dialog === 'transfer' && current && <TransferDialog profile={p} onClose={close} />}
       {dialog === 'guardian' && <AddGuardianDialog profile={p} onClose={close} />}
       {dialog === 'leave' && <LeaveDialog profile={p} name={name} onClose={close} />}
+      {dialog === 'enrol' && enrolYear && (
+        <EnrolDialog profile={p} year={enrolYear} onClose={close} />
+      )}
       {dialog !== null && typeof dialog === 'object' && 'placement' in dialog && (
         <PlacementDialog profile={p} enrolmentId={dialog.placement} onClose={close} />
       )}
@@ -756,6 +788,128 @@ function PlacementDialog({
           .filter((g) => g.isActive)
           .map((g) => ({ value: g.id, label: displayName(g.nameBn, g.nameEn, locale) }))}
         error={errors['studyGroupId']}
+      />
+    </FormDialog>
+  );
+}
+
+/**
+ * Adds an active student to a class of the current year they have none in (`POST
+ * /students/:id/enrolments`): restored from the recycle bin after the year began, or not carried
+ * over by the promotion. The admission's checks (class, section of that year, capacity, roll).
+ */
+function EnrolDialog({
+  profile,
+  year,
+  onClose,
+}: {
+  profile: StudentProfile;
+  year: { id: string; name: string };
+  onClose: () => void;
+}) {
+  const t = useTranslations('profile');
+  const label = useLabel();
+  const locale = useLocale() as Locale;
+  const { client, session } = useAuth();
+  const classes = useQuery({
+    queryKey: ['setup', session?.tenant?.id, '/setup/class-levels'],
+    queryFn: () => client.api<SetupClassLevel[]>('/setup/class-levels'),
+  });
+  const sections = useQuery({
+    queryKey: ['setup', session?.tenant?.id, `/setup/sections?academicYearId=${year.id}`],
+    queryFn: () => client.api<SetupSection[]>(`/setup/sections?academicYearId=${year.id}`),
+  });
+  const groups = useQuery({
+    queryKey: ['setup', session?.tenant?.id, '/setup/study-groups'],
+    queryFn: () => client.api<SetupStudyGroup[]>('/setup/study-groups'),
+  });
+  // The latest class they were in, to start from.
+  const [classLevelId, setClassLevelId] = useState(profile.enrolments[0]?.classLevel.id ?? '');
+  const [sectionId, setSectionId] = useState('');
+  const [studyGroupId, setStudyGroupId] = useState(profile.enrolments[0]?.studyGroup?.id ?? '');
+  const [roll, setRoll] = useState('');
+  const serverErrors = useServerFieldErrors();
+  const save = useStudentMutation(
+    profile.id,
+    () =>
+      client.api<StudentProfile>(`/students/${profile.id}/enrolments`, {
+        method: 'POST',
+        json: {
+          academicYearId: year.id,
+          classLevelId,
+          sectionId: sectionId || null,
+          studyGroupId: studyGroupId || null,
+          ...(roll.trim() ? { roll: roll.trim() } : {}),
+        },
+      }),
+    onClose,
+  );
+  const errors = serverErrors(save.error);
+  return (
+    <FormDialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={t('enrolTitle', {
+        year: year.name,
+        classLevel: label('class_level', 'Class', { inText: true }),
+      })}
+      description={t('enrolHint', {
+        classLevel: label('class_level', 'Class', { inText: true }),
+        section: label('section', 'Section', { inText: true }),
+        roll: label('roll', 'Roll', { inText: true }),
+      })}
+      submitLabel={t('enrolSubmit')}
+      pending={save.isPending}
+      onSubmit={() => classLevelId && save.mutate(undefined)}
+      testId="enrol-dialog"
+    >
+      <SelectField
+        id="enrol-current-class"
+        label={label('class_level', 'Class')}
+        value={classLevelId}
+        onChange={(v) => {
+          setClassLevelId(v);
+          setSectionId('');
+        }}
+        required
+        placeholder={t('choose')}
+        options={(classes.data ?? [])
+          .filter((c) => c.isActive)
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((c) => ({ value: c.id, label: displayName(c.nameBn, c.nameEn, locale) }))}
+        error={errors['classLevelId']}
+      />
+      <SelectField
+        id="enrol-current-section"
+        label={label('section', 'Section')}
+        value={sectionId}
+        onChange={setSectionId}
+        placeholder={t('choose')}
+        options={(sections.data ?? [])
+          .filter((s) => s.isActive && s.classLevelId === classLevelId)
+          .map((s) => ({ value: s.id, label: s.name }))}
+        error={errors['sectionId']}
+      />
+      <SelectField
+        id="enrol-current-group"
+        label={label('study_group', 'Group')}
+        value={studyGroupId}
+        onChange={setStudyGroupId}
+        placeholder={t('choose')}
+        options={(groups.data ?? [])
+          .filter((g) => g.isActive)
+          .map((g) => ({ value: g.id, label: displayName(g.nameBn, g.nameEn, locale) }))}
+        error={errors['studyGroupId']}
+      />
+      <TextField
+        id="enrol-current-roll"
+        label={label('roll', 'Roll')}
+        value={roll}
+        onChange={setRoll}
+        inputMode="numeric"
+        dir="ltr"
+        maxLength={6}
+        error={errors['roll']}
       />
     </FormDialog>
   );
