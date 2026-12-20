@@ -1,7 +1,8 @@
 /**
  * The recycle bin (phase 2 item 7a, docs/plans/phase2.md → Item 7a, docs/recycle-bin.md): a deleted
  * question, draft question paper or routine version not yet in force is kept 30 days; OWNER/ADMIN
- * see the bin and restore. Its views and request schema.
+ * see the bin and restore, a teacher the items they deleted (the owner, 20 Dec 2026). Its views
+ * and request schema.
  */
 import type { ModuleKey } from './api.js';
 import type { PersonRef } from './attendance.js';
@@ -64,6 +65,17 @@ export const RECYCLE_BIN_MODULE: Readonly<Record<RecycleBinKind, ModuleKey>> = {
   QUESTION_PAPER: 'EXAMS',
   ROUTINE_VERSION: 'CORE',
 };
+
+/**
+ * The kinds a teacher restores (the owner's decision of 20 Dec 2026, 7a): only items they deleted
+ * themselves, and only while they may still do that work (the module's own rule for a teacher).
+ * Every other kind is restored by OWNER/ADMIN only (403 RESTORE_ADMIN_ONLY), even a teacher's own.
+ */
+export const RECYCLE_BIN_TEACHER_KINDS: readonly RecycleBinKind[] = ['QUESTION', 'QUESTION_PAPER'];
+
+/** A teacher may restore an item of this kind they deleted themselves. */
+export const recycleBinTeacherRestores = (kind: RecycleBinKind): boolean =>
+  RECYCLE_BIN_TEACHER_KINDS.includes(kind);
 
 /** A label as the list keeps it: one line of plain text, at most this many characters. */
 export const RECYCLE_BIN_LABEL_MAX = 120;

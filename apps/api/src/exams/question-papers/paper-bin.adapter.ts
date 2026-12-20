@@ -16,11 +16,13 @@ import {
 } from '../../recycle-bin/bin-rows.js';
 import {
   RecycleBinRegistry,
+  type BinCaller,
   type LoadedBinItem,
   type RecycleBinAdapter,
 } from '../../recycle-bin/recycle-bin.registry.js';
 import { RecycleBinService } from '../../recycle-bin/recycle-bin.service.js';
 import { Db } from '../../tenancy/db.service.js';
+import { teachesSubjectInYear } from './paper-teachers.js';
 
 /** A `question_papers` row as `to_jsonb` keeps it (the columns a restore checks). */
 interface PaperSnapshotRow {
@@ -112,10 +114,12 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
 
   /**
    * Back as the draft it was, if a new paper could be made in its exam subject now: the exam
-   * subject is there and its exam not archived (409 ARCHIVED), every part it covers is still one
-   * of the subject's, and every question on it is in the bank (one in the bin: restore it first).
+   * subject is there, the caller builds its papers (a teacher of its subject in the exam's year:
+   * 403 NOT_ASSIGNED, P2-2.21; the owner, 20 Dec 2026), its exam is not archived (409 ARCHIVED),
+   * every part it covers is still one of the subject's, and every question on it is in the bank
+   * (one in the bin: restore it first).
    */
-  async restore(item: LoadedBinItem): Promise<void> {
+  async restore(item: LoadedBinItem, caller: BinCaller): Promise<void> {
     const tx = this.db.tx;
     const p = this.paper(item);
     if (p.status !== 'DRAFT') throw new InternalServerErrorException('Only drafts are deleted');
@@ -126,13 +130,24 @@ export class PaperBinAdapter implements RecycleBinAdapter, OnModuleInit {
       where: { id: p.exam_subject_id, examId: p.exam_id },
       select: {
         subjectId: true,
-        examClass: { select: { exam: { select: { status: true } } } },
+        examClass: { select: { exam: { select: { status: true, academicYearId: true } } } },
         components: {
           select: { key: true, kind: true, nameBn: true, nameEn: true, fullMarks: true },
         },
       },
     });
     if (!es || es.subjectId !== p.subject_id) throw parentGone('examSubject');
+    if (
+      !caller.isAdmin &&
+      !(await teachesSubjectInYear(
+        tx,
+        caller.userId,
+        es.subjectId,
+        es.examClass.exam.academicYearId,
+      ))
+    ) {
+      throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this subject');
+    }
     if (es.examClass.exam.status === 'ARCHIVED') {
       throw apiError(409, 'ARCHIVED', 'The exam is archived');
     }

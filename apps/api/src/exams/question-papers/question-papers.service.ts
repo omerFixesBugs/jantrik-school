@@ -44,6 +44,7 @@ import { staffNames, staffRef } from '../../staff/staff.module.js';
 import { Db } from '../../tenancy/db.service.js';
 import { ExamAccessService } from '../exam-access.service.js';
 import { PaperBinAdapter } from './paper-bin.adapter.js';
+import { teachesSubjectInYear } from './paper-teachers.js';
 
 /** The exam subject a paper hangs on, with what the checks and the screens need. */
 const EXAM_SUBJECT = {
@@ -840,15 +841,11 @@ export class QuestionPapersService {
     if (!raw) throw apiError(404, 'NOT_FOUND', 'Exam subject not found');
     const { examClass, ...rest } = raw;
     const es: ExamSubjectRow = { ...rest, ...examClass };
-    if (!caller.isAdmin) {
-      const teaches = await this.db.tx.sectionSubjectTeacher.count({
-        where: {
-          userId: caller.userId,
-          subjectId: es.subjectId,
-          section: { isActive: true, academicYearId: es.exam.academicYearId },
-        },
-      });
-      if (teaches === 0) throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this subject');
+    if (
+      !caller.isAdmin &&
+      !(await teachesSubjectInYear(this.db.tx, caller.userId, es.subjectId, es.exam.academicYearId))
+    ) {
+      throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this subject');
     }
     return es;
   }

@@ -5,6 +5,8 @@ import {
   RECYCLE_BIN_PAGE_SIZE,
   RECYCLE_BIN_RUN_HOURS,
   recycleBinLastDay,
+  recycleBinTeacherRestores,
+  todayIn,
   type ModuleKey,
   type RecycleBinItemView,
   type RecycleBinKind,
@@ -19,9 +21,11 @@ import { RequestContext } from '../common/request-context.js';
 import { FILE_STORE, type FileStore } from '../files/file-store.js';
 import { staffNames, staffRef } from '../staff/staff.module.js';
 import { Db } from '../tenancy/db.service.js';
+import { TenantAccessService } from '../tenancy/tenant-access.service.js';
 import { assertShape, type BinSnapshot } from './bin-rows.js';
 import {
   RecycleBinRegistry,
+  type BinCaller,
   type BinItemDraft,
   type LoadedBinItem,
 } from './recycle-bin.registry.js';
@@ -58,7 +62,8 @@ export interface BinPurged {
 
 /**
  * The recycle bin (phase 2 item 7a, docs/recycle-bin.md): a module's delete writes its item first
- * (`put`, in the same transaction); OWNER/ADMIN list, preview and restore (the routes); the daily
+ * (`put`, in the same transaction); OWNER/ADMIN list, preview and restore (the routes), a teacher
+ * the items they deleted (the owner's decision of 20 Dec 2026, 7a); the daily
  * log retention job purges items past their 30 days (`purgeDue`, P2-7a.5). The rows themselves are
  * read and written back only by each kind's adapter in its own module (RecycleBinRegistry).
  */
@@ -69,6 +74,7 @@ export class RecycleBinService {
     private readonly context: RequestContext,
     private readonly audit: AuditService,
     private readonly registry: RecycleBinRegistry,
+    private readonly access: TenantAccessService,
     @Inject(FILE_STORE) private readonly files: FileStore,
   ) {}
 
@@ -99,10 +105,14 @@ export class RecycleBinService {
     return row.id;
   }
 
-  /** GET /recycle-bin: newest first, RECYCLE_BIN_PAGE_SIZE a page, after `before` (keyset). */
+  /**
+   * GET /recycle-bin: newest first, RECYCLE_BIN_PAGE_SIZE a page, after `before` (keyset). A
+   * teacher's list holds only the items they deleted, in the query itself (the owner, 20 Dec 2026).
+   */
   async list(query: RecycleBinListQuery): Promise<RecycleBinList> {
     const rows = await this.db.tx.recycleBinItem.findMany({
       where: {
+        ...mine(await this.caller()),
         ...(query.kind ? { kind: query.kind } : {}),
         ...(query.before ? { id: { lt: query.before } } : {}),
       },
@@ -119,10 +129,11 @@ export class RecycleBinService {
 
   /**
    * GET /recycle-bin/:id: the item and what it holds, in words; 409 RESTORE_SCHEMA_CHANGED, as
-   * the restore, when its tables are no longer as the snapshot has them.
+   * the restore, when its tables are no longer as the snapshot has them. Another person's item is
+   * 404 to a teacher, as if it were not there.
    */
   async preview(id: string): Promise<RecycleBinPreview> {
-    const item = await this.load(id);
+    const item = await this.load(id, await this.caller());
     await this.assertKept(item);
     const [view] = await this.views([await this.viewRow(id)]);
     return { item: view!, body: await this.registry.get(item.kind).preview(item) };
@@ -130,15 +141,28 @@ export class RecycleBinService {
 
   /**
    * POST /recycle-bin/:id/restore (P2-7a.3): under the item's row lock (a second restore, or the
-   * purge, waits and then finds it restored or gone), with the kind's module on and its tables as
-   * the snapshot has them (409 RESTORE_SCHEMA_CHANGED); its adapter writes the rows back or
-   * refuses with nothing changed. Audited: the item's UPDATE here, the
-   * entity's CREATE with `restoredFrom` by the adapter.
+   * purge, waits and then finds it restored or gone), within its days (409 RESTORE_TOO_LATE once
+   * the last day the list shows is over), with the kind's module on and its tables as the snapshot
+   * has them (409 RESTORE_SCHEMA_CHANGED); its adapter writes the rows back or refuses with
+   * nothing changed. A teacher (the owner, 20 Dec 2026): only an item they deleted (else 404),
+   * of a kind teachers restore (else 403 RESTORE_ADMIN_ONLY), under the module's own rule for
+   * them (the adapter). Audited: the item's UPDATE here, the entity's CREATE with `restoredFrom`
+   * by the adapter.
    */
   async restore(id: string): Promise<RecycleBinItemView> {
     const tx = this.db.tx;
-    await tx.$queryRaw`SELECT id FROM recycle_bin_items WHERE id = ${id}::uuid FOR UPDATE`;
-    const item = await this.load(id);
+    const caller = await this.caller();
+    // Another person's item is never locked for a teacher: it is not there for them.
+    await tx.$queryRaw`
+      SELECT id FROM recycle_bin_items
+      WHERE id = ${id}::uuid AND (${caller.isAdmin}::boolean OR deleted_by_id = ${caller.userId}::uuid)
+      FOR UPDATE`;
+    const item = await this.load(id, caller);
+    if (!caller.isAdmin && !recycleBinTeacherRestores(item.kind)) {
+      throw apiError(403, 'RESTORE_ADMIN_ONLY', 'Only an owner or admin restores this', {
+        kind: item.kind,
+      });
+    }
     const state = await tx.recycleBinItem.findUniqueOrThrow({
       where: { id },
       select: { restoredAt: true },
@@ -148,12 +172,13 @@ export class RecycleBinService {
         restoredAt: state.restoredAt.toISOString(),
       });
     }
+    await this.assertInTime(id);
     const module = RECYCLE_BIN_MODULE[item.kind];
     if (!(await this.moduleOn(module))) {
       throw apiError(403, 'MODULE_OFF', 'Its module is off for this institute', { module });
     }
     await this.assertKept(item);
-    await this.registry.get(item.kind).restore(item);
+    await this.registry.get(item.kind).restore(item, caller);
     // The database's time: never before the delete's (CHECK recycle_bin_items_restored). The
     // trigger recycle_bin_items_update_guard refuses any later change of a restored item; the
     // ALREADY_RESTORED check above, under the row lock, answers first, so it is never reached.
@@ -264,6 +289,29 @@ export class RecycleBinService {
 
   // ─────────────────────────── Helpers ───────────────────────────
 
+  /** OWNER/ADMIN see every item; anyone else the route lets in (a teacher) only their own. */
+  private async caller(): Promise<BinCaller> {
+    const p = this.context.requirePrincipal();
+    const roles = await this.access.getRoles(this.context.requireTenantId(), p.userId);
+    return { userId: p.userId, isAdmin: roles.includes('OWNER') || roles.includes('ADMIN') };
+  }
+
+  /**
+   * 409 RESTORE_TOO_LATE once the last day the list shows (`recycleBinLastDay`) is over, by the
+   * database's clock (the item's times are the database's), for everyone (the owner, 20 Dec
+   * 2026: "within 30 days"): an item past it waits only for the nightly purge.
+   */
+  private async assertInTime(id: string): Promise<void> {
+    const tx = this.db.tx;
+    const [row] = await tx.$queryRaw<{ purge_after: Date; now: Date }[]>`
+      SELECT purge_after, now() AS now FROM recycle_bin_items WHERE id = ${id}::uuid`;
+    const { timezone } = await tx.tenant.findFirstOrThrow({ select: { timezone: true } });
+    const lastDay = recycleBinLastDay(row!.purge_after, timezone);
+    if (todayIn(timezone, row!.now) > lastDay) {
+      throw apiError(409, 'RESTORE_TOO_LATE', 'Its days in the recycle bin are over', { lastDay });
+    }
+  }
+
   /**
    * 409 RESTORE_SCHEMA_CHANGED unless the item keeps its kind's tables and each is still as the
    * snapshot has it: checked before the kind's code reads a row (a restore or a preview).
@@ -281,11 +329,14 @@ export class RecycleBinService {
     return (await this.db.tx.tenantModule.count({ where: { moduleKey, enabled: true } })) > 0;
   }
 
-  /** The item with its snapshot (404 when it is not this institute's, or purged). */
-  private async load(id: string): Promise<LoadedBinItem> {
+  /**
+   * The item with its snapshot (404 when it is not this institute's, or purged, or, for a teacher,
+   * not one they deleted).
+   */
+  private async load(id: string, caller: BinCaller): Promise<LoadedBinItem> {
     // The whole row (one): a select naming the snapshot column would read, to the MD-31 scan
     // (read-committed.test.ts), like asking for the export's read-only snapshot.
-    const row = await this.db.tx.recycleBinItem.findUnique({ where: { id } });
+    const row = await this.db.tx.recycleBinItem.findFirst({ where: { id, ...mine(caller) } });
     if (!row) throw apiError(404, 'NOT_FOUND', 'Not in the recycle bin');
     return {
       id: row.id,
@@ -326,6 +377,11 @@ export class RecycleBinService {
       restoredBy: r.restoredById ? staffRef(names, r.restoredById) : null,
     }));
   }
+}
+
+/** The items a caller may see: every one for OWNER/ADMIN, those they deleted for a teacher. */
+function mine(caller: BinCaller): Prisma.RecycleBinItemWhereInput {
+  return caller.isAdmin ? {} : { deletedById: caller.userId };
 }
 
 /**

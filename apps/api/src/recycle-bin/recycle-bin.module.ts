@@ -24,13 +24,15 @@ class RecycleBinListQueryDto extends zodDto(recycleBinListQuerySchema) {}
 const Id = () => Param('id', ParseUUIDPipe);
 
 /**
- * The recycle bin (phase 2 item 7a, docs/recycle-bin.md): OWNER/ADMIN only (P2-7a.9), module CORE;
- * restoring a kind also needs its own module on (P2-7a.3). Deleting stays in each module's own
+ * The recycle bin (phase 2 item 7a, docs/recycle-bin.md), module CORE: OWNER/ADMIN see and restore
+ * every item; a teacher only the items they deleted themselves (the owner's decision of 20 Dec
+ * 2026, which replaced P2-7a.9; another's is 404 to them), of the kinds teachers restore.
+ * Restoring a kind also needs its own module on (P2-7a.3). Deleting stays in each module's own
  * routes, which write the item first.
  */
 @Controller('recycle-bin')
 @RequireModule('CORE')
-@Roles('OWNER', 'ADMIN')
+@Roles('OWNER', 'ADMIN', 'TEACHER')
 export class RecycleBinController {
   constructor(private readonly bin: RecycleBinService) {}
 
@@ -46,7 +48,8 @@ export class RecycleBinController {
 
   /**
    * 409 ALREADY_RESTORED, RESTORE_TAKEN, RESTORE_PARENT_GONE (with `parent`), RESTORE_TOO_LATE,
-   * RESTORE_SCHEMA_CHANGED; 403 MODULE_OFF; 403 INSTITUTE_READ_ONLY like every write.
+   * RESTORE_SCHEMA_CHANGED; 403 MODULE_OFF; 403 INSTITUTE_READ_ONLY like every write; a teacher's:
+   * 403 RESTORE_ADMIN_ONLY (a kind teachers never restore) or the module's own (NOT_ASSIGNED).
    */
   @Post(':id/restore')
   @HttpCode(200)

@@ -25,6 +25,15 @@ export interface LoadedBinItem {
 }
 
 /**
+ * Who restores: OWNER/ADMIN (`isAdmin`), or a teacher restoring an item they deleted themselves
+ * (the owner's decision of 20 Dec 2026, 7a), of a kind teachers restore (RECYCLE_BIN_TEACHER_KINDS).
+ */
+export interface BinCaller {
+  userId: string;
+  isAdmin: boolean;
+}
+
+/**
  * A kind's own code, in the module that owns its tables (rule 4: the bin never reads them). Each
  * runs in the request's transaction, under the item's row lock.
  */
@@ -32,9 +41,11 @@ export interface RecycleBinAdapter {
   readonly kind: RecycleBinKind;
   /**
    * Writes the rows back (restoreTable, parents first) after checking what they point at, so a
-   * refusal names it; audits the entity's own CREATE with `restoredFrom` (P2-7a.3).
+   * refusal names it; audits the entity's own CREATE with `restoredFrom` (P2-7a.3). A teacher
+   * (`caller.isAdmin` false) is held to the module's own rule for a teacher's create or edit of
+   * that work today (403 with its code, e.g. NOT_ASSIGNED).
    */
-  restore(item: LoadedBinItem): Promise<void>;
+  restore(item: LoadedBinItem, caller: BinCaller): Promise<void>;
   /** Counts and first lines from the snapshot (never raw rows). */
   preview(item: LoadedBinItem): Promise<RecycleBinPreviewBody>;
 }

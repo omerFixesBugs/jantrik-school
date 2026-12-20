@@ -13,6 +13,7 @@ import {
   type RecycleBinPreviewBody,
 } from '@jantrik/shared';
 import { AuditService } from '../../audit/audit.module.js';
+import { apiError } from '../../common/api-error.js';
 import { FILE_STORE, type FileStore } from '../../files/file-store.js';
 import {
   parentGone,
@@ -22,11 +23,13 @@ import {
 } from '../../recycle-bin/bin-rows.js';
 import {
   RecycleBinRegistry,
+  type BinCaller,
   type LoadedBinItem,
   type RecycleBinAdapter,
 } from '../../recycle-bin/recycle-bin.registry.js';
 import { RecycleBinService } from '../../recycle-bin/recycle-bin.service.js';
 import { Db } from '../../tenancy/db.service.js';
+import { taughtSubjectIds } from './question-teachers.js';
 
 /** A `questions` row as `to_jsonb` keeps it (the columns a restore checks). */
 interface QuestionSnapshotRow {
@@ -46,7 +49,8 @@ interface QuestionSnapshotRow {
 
 /**
  * The question bank's kind of the recycle bin (phase 2 item 7a, P2-7a.1): a deleted question kept
- * 30 days with its picture's file held (P2-7a.6), restored by OWNER/ADMIN under its own id.
+ * 30 days with its picture's file held (P2-7a.6), restored under its own id by OWNER/ADMIN, or by
+ * the teacher who deleted it while they still teach its subject (the owner, 20 Dec 2026).
  */
 @Injectable()
 export class QuestionBinAdapter implements RecycleBinAdapter, OnModuleInit {
@@ -111,8 +115,11 @@ export class QuestionBinAdapter implements RecycleBinAdapter, OnModuleInit {
     });
   }
 
-  /** Its subject and chapter must still be there; its picture's file is held, so it is. */
-  async restore(item: LoadedBinItem): Promise<void> {
+  /**
+   * Its subject and chapter must still be there; its picture's file is held, so it is. A teacher
+   * must still teach its subject, as for adding a question to it (403 NOT_ASSIGNED, P2-2.1).
+   */
+  async restore(item: LoadedBinItem, caller: BinCaller): Promise<void> {
     const tx = this.db.tx;
     const table = item.snapshot.tables[0]!;
     const q = this.row(item);
@@ -121,6 +128,9 @@ export class QuestionBinAdapter implements RecycleBinAdapter, OnModuleInit {
     }
     if (!(await tx.subject.findUnique({ where: { id: q.subject_id }, select: { id: true } }))) {
       throw parentGone('subject');
+    }
+    if (!caller.isAdmin && !(await taughtSubjectIds(tx, caller.userId)).has(q.subject_id)) {
+      throw apiError(403, 'NOT_ASSIGNED', 'You do not teach this subject');
     }
     if (q.chapter_id) {
       const chapter = await tx.questionChapter.findUnique({

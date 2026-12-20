@@ -33,6 +33,7 @@ import { Db } from '../../tenancy/db.service.js';
 import { RequestTransaction } from '../../tenancy/request-transaction.service.js';
 import { ExamAccessService } from '../exam-access.service.js';
 import { QuestionBinAdapter } from './question-bin.adapter.js';
+import { taughtSubjectIds } from './question-teachers.js';
 
 /** Who writes the bank (the routes' @Roles), checked again when a picture is stored. */
 export const QUESTION_BANK_ROLES = ['OWNER', 'ADMIN', 'TEACHER'] as const satisfies readonly Role[];
@@ -486,14 +487,11 @@ export class QuestionBankService {
     const caller = await this.access.caller();
     if (caller.isAdmin) return { userId: caller.userId, all: true };
     // P2-2.1: a subject teacher in any section of the class, in the current year.
-    const rows = await this.db.tx.sectionSubjectTeacher.findMany({
-      where: {
-        userId: caller.userId,
-        section: { isActive: true, academicYear: { isCurrent: true } },
-      },
-      select: { subjectId: true },
-    });
-    return { userId: caller.userId, all: false, subjectIds: new Set(rows.map((r) => r.subjectId)) };
+    return {
+      userId: caller.userId,
+      all: false,
+      subjectIds: await taughtSubjectIds(this.db.tx, caller.userId),
+    };
   }
 
   /**

@@ -159,9 +159,7 @@ describe('the recycle bin: teachers restore what they deleted (the owner, 20 Dec
     const own = await list('', s.tokens.teacher);
     expect(own.items.map((i) => i.id)).toEqual([a.id]);
     expect(own.next).toBeNull();
-    expect((await list('?kind=QUESTION', s.tokens.teacher)).items.map((i) => i.id)).toEqual([
-      a.id,
-    ]);
+    expect((await list('?kind=QUESTION', s.tokens.teacher)).items.map((i) => i.id)).toEqual([a.id]);
     expect((await list('', s.tokens.otherTeacher)).items.map((i) => i.id)).toEqual([b.id]);
     // Another's item: as if it were not there.
     for (const other of [b, c]) {

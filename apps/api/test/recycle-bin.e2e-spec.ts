@@ -290,8 +290,9 @@ describe('the recycle bin (phase 2 item 7a)', () => {
       options: ['এক', 'দুই', 'তিন', 'চার'],
     });
 
-    // Staff of other roles and guardians: refused on every route.
-    for (const token of [s.tokens.teacher, s.tokens.accountant, s.tokens.guardian]) {
+    // Accountants and guardians: refused on every route. A teacher sees only what they deleted
+    // (the owner, 20 Dec 2026): recycle-bin-people.e2e-spec.ts.
+    for (const token of [s.tokens.accountant, s.tokens.guardian]) {
       await http(h).get('/recycle-bin').set(bearer(token)).expect(403);
       await http(h).get(`/recycle-bin/${item.id}`).set(bearer(token)).expect(403);
       await restore(item.id, token).expect(403);
