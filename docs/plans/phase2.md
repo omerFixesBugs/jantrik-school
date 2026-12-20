@@ -1254,3 +1254,56 @@ the drafts and later builds follow it.
   gives the roll and the date of birth or the registration number (P2-8c.3).
 - **Flaky tests:** fix the three: the admission bulk-approve count, the exam-routine 2.5 s limit
   and the admission-leads 10 000-row cap.
+
+## Module keys: admission CRM, library, transport, assets
+
+**Tier C draft (the owner merges), size S–M.** The owner's decision of 20 Dec 2026 (above): the
+admission CRM (item 3), the library (item 4), transport (item 5) and the asset register (item 6)
+each get their own module key in place of CORE. DIARY's pattern (0f59b353): a key, the
+platform's switch, free until the S3 billing change. Tier C because it changes the `module_key`
+enum, the `platform_set_module` definer function and the module gating of existing features. No
+table, policy, grant, role, `.env`, auth, money or exit change.
+
+**What changes:**
+
+- **Database:** one migration adds `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT` and `ASSETS` to
+  `module_key` and nothing else (a new value cannot be used in the transaction that adds it);
+  a second redefines `platform_set_module` from its latest definition (DIARY's,
+  `20261207900200`) with the four added to its list, its body otherwise word for word
+  (`CREATE OR REPLACE` as `jantrik_platform`, which keeps its owner and grants).
+- **API:** the leads and lead sources (`/admission/leads*`, `/admission/lead-sources*`) move to
+  `@RequireModule('ADMISSION_CRM')`, `/library/*` to `LIBRARY`, `/assets/*` to `ASSETS`. The usual
+  refusal when off: 403 "Module not enabled".
+- **Web:** the follow-ups (`admissionFollowUps`), library and assets nav items move to their
+  modules, so the sidebar hides them when off and their pages show the locked-module page
+  (item 1); the CRM's OWNER/ADMIN pages (new, report, sources) too. The admission page hides its
+  Enquiries link, and the walk-in form's `?lead=` shows the locked page, when the CRM is off.
+  `/plan` lists the three and an owner may ask for a trial of each.
+- **Platform:** four more switches on the institute page and the new-institute form, "free for
+  now" (`UNPRICED_MODULES`); the platform's words for them in bn and en.
+- **Seeds:** the demo institutes (and so the e2e seed) get all four on, so the demo and the
+  Playwright specs see what they saw under CORE.
+
+**Tables:** none. The RLS checklist does not apply (an enum value and a function redefinition).
+
+**Decisions** (pre-approved defaults):
+
+- **P2-MK.1 Keys.** Default: `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT`, `ASSETS`. Admission itself
+  (cycles, applications, approval, the public form) stays CORE: the S3 backlog's ADMISSION key is
+  a separate change.
+- **P2-MK.2 Price.** Default: free until the S3 billing change (`UNPRICED_MODULES`; never on an
+  invoice, `platform_generate_invoices` unchanged).
+- **P2-MK.3 Who has them.** Default: a new institute has them off unless the platform ticks them
+  when it creates the institute (as DIARY). No backfill for institutes that exist when this merges
+  (a migration cannot see tenant rows under forced RLS): the platform switches a module on, and
+  `platform_set_module` upserts the row. Open question for the owner: backfill them ON instead?
+- **P2-MK.4 Off is not deleted.** Default: switching a module off hides it and refuses its routes;
+  its data stays and returns when it is on again. What keeps working when off: a class level's
+  usage count of its leads (setup: a class level that leads name cannot be deleted), the
+  applications made from leads (CORE), the institute's full export (every table).
+- **P2-MK.5 Transport.** Default: the key and its switch now; its routes and pages are in #165
+  (not merged), so the swap to `@RequireModule('TRANSPORT')` comes with whichever of the two
+  merges second. Until its pages exist, TRANSPORT is not on `/plan`, has no locked page and takes
+  no trial request (400), so nobody asks for a module they cannot open.
+- **P2-MK.6 Nav.** Default: as every switchable module: off hides the sidebar item; a page
+  opened by a link shows the locked-module page to a role that could open it.
