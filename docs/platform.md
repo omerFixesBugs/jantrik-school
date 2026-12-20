@@ -415,12 +415,14 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
   RESOLVED; either side may close; CLOSED is final (409 `TICKET_CLOSED` for a reply or a change,
   CLOSED again included). The database holds it too: `support_tickets_closed_final`, a trigger for
   every role, lets a CLOSED ticket change only its seen mark.
-- **Stale pages** (409 `STALE`): a close (either side), a platform status change and a RESOLVED
-  reply send the ticket's `updatedAt` as the page showed it, compared under the ticket's row lock
-  (the platform functions raise `PLATFORM_STALE`). A reply since, the institute's, Jantrik's or a
-  colleague's, is never closed or resolved unseen: the page reads the ticket again and says so. A
-  plain reply needs no check (it adds to the thread). `updatedAt` changes with a message, a status
-  or a close, not with the seen mark.
+- **Stale pages** (409 `STALE`): a close (either side), a platform status change and every
+  platform reply send the ticket's `updatedAt` as the page showed it (UTC, `Z`), compared under the
+  ticket's row lock (the platform functions raise `PLATFORM_STALE`). A message since, the
+  institute's, Jantrik's or a colleague's, is never closed or resolved unseen, nor taken off
+  Jantrik's queue by a WAITING reply written before it: the page reads the ticket again and says
+  so, keeping the reply's text. The institute's own reply needs no check (it adds to the thread
+  and makes the ticket Jantrik's turn). `updatedAt` changes with a message, a status or a close,
+  not with the seen mark.
 - **"Jantrik support":** the institute never sees which admin wrote a reply: its view of a Jantrik
   message has no name and no id, `jantrik_app` cannot read
   `support_ticket_messages.platform_admin_id` (column grants), and the institute's audit entries of
@@ -444,10 +446,12 @@ Plan and decisions: [plans/phase2.md](plans/phase2.md), item 7b (P2-7b.1 to P2-7
   longest first: `last_message_at`, then id; keyset paging), `GET /platform/support/count` (OPEN
   tickets, the nav's count), `GET /platform/support/tickets/:id`,
   `POST /platform/support/tickets/:id/messages {body, status, updatedAt}` (status WAITING by
-  default, or RESOLVED, which needs `updatedAt`),
-  `POST /platform/support/tickets/:id/status {status, updatedAt}`. A body the CHECK would refuse
-  is a 400 (the function's own check is the CHECK's; `platformDbError` answers a CHECK failure or
-  a NUL with 400, never 500).
+  default, or RESOLVED), `POST /platform/support/tickets/:id/status {status, updatedAt}`. A body
+  the CHECK would refuse is a 400 (the function's own check is the CHECK's). These routes map
+  errors with `supportDbError`: a value the database refused (a CHECK, a NUL, a time it cannot
+  take) is a 400, logged at warn by its codes, and the closed-ticket trigger is 409
+  `TICKET_CLOSED`; every other platform route keeps `platformDbError`, where such a failure is a
+  logged 500.
 - **The trial-request inbox** (P2-7b.8): `GET /platform/trial-requests?status&after&afterId&limit`
   (OPEN by default, the oldest first; who asked, the module on now, "switched since" the request)
   and `POST /platform/trial-requests/:id/close {note}` (3 to 500 characters of plain text; 409

@@ -2532,8 +2532,8 @@ last_message_by, closed_at, updated_at)`, `platform_read` and `platform_update`.
   `platform_reply_support_ticket`, `platform_set_support_ticket_status`,
   `platform_list_trial_requests`, `platform_close_trial_request`. Each write audits in both logs
   in its transaction. The reply and the status change take the `updated_at` the admin's page
-  showed and raise `PLATFORM_STALE` when it differs under the row lock (a status change always, a
-  reply when it resolves); the reply checks its body as the CHECK does.
+  showed and raise `PLATFORM_STALE` when it differs under the row lock (every status change and
+  every reply); the reply checks its body as the CHECK does.
 - Exit: both INSTITUTE (`src/exit/tables.ts`; `platform_admin_id` excluded: which Jantrik staff
   member wrote is Jantrik's). Audit entities `support_ticket`, `support_message` NOT_YET_LISTED.
   Tests: `support-rls.test.ts` (isolation, grants, append-only, the author policies, every CHECK,
