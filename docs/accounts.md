@@ -9,6 +9,8 @@ to confirm). Database: [database.md](database.md) → The books.
 
 Item 3a is the books themselves, entered by hand. Item 3b posts the fees' and the donations'
 money into them (a separate PR stacked on 3a; [Posting](#posting-from-fees-and-donations-3b)).
+Phase 2 item 7c adds the balance sheet and the cash flow statement, read from the same books
+([below](#the-balance-sheet-and-cash-flow-phase-2-item-7c)).
 
 ## Who does what
 
@@ -42,7 +44,9 @@ never deleted; an unused one of the institute's own is deleted; a default accoun
 system key) is never deleted, and the two above are never deactivated. An asset, liability or
 equity account (cash, bank, advances, payables, …) closes only when its balance is 0 (422
 `ACCOUNT_NOT_EMPTY`, with the balance; the database too); an income or expense account closes with
-its balance (AC-29).
+its balance (AC-29). An account without a book (but 3001 and 3101) may carry a **cash flow class**
+(phase 2 item 7c: operating, investing, financing, or the default for its kind and group); set by
+OWNER/ADMIN in the chart.
 
 ## Funds
 
@@ -136,6 +140,60 @@ taka with two decimals, formula-safe). Live vouchers only. At most 366 days a pe
   out, closing (each voucher's net movement in the fund).
 - **Overview** (`GET /accounts/overview`): funds' money, each cash and bank account's balance,
   this month's income and expense.
+- **Balance sheet** (`…/balance-sheet?asOf[&fundId]`) and **cash flow** (`…/cash-flow?from&to[&fundId]`),
+  phase 2 item 7c: [below](#the-balance-sheet-and-cash-flow-phase-2-item-7c).
+
+## The balance sheet and cash flow (phase 2 item 7c)
+
+Two more reports of the same books (decisions P2-7c.1…6 in
+[plans/phase2.md](plans/phase2.md) → Item 7c; a Tier C draft, the owner merges). Read only: no
+voucher, posting, fund rule or other report changes. The arithmetic is pure, in
+`packages/shared/src/accounts-statements.ts` (`balanceSheet`, `cashFlow`, `cashFlowRows`,
+`defaultCashFlowClass`, `cashFlowClassAllowed`); the API
+(`apps/api/src/accounts/accounts-statements.service.ts`) only sums lines in SQL and hands the
+sums to it. Both run the short posting first (the posting banner), both 409 `NOT_STARTED` before
+the books start; a day after today is 422 `FUTURE_DATE`, a day before the start 422
+`BEFORE_START` (with `booksStartDate`), an unknown fund 404, a bad date or more than 366 days 400.
+
+- **Balance sheet** (`GET /accounts/reports/balance-sheet?asOf[&fundId]`, `/csv`;
+  `/accounts/reports/balance-sheet?asOf&fund`): each account's balance on live vouchers to the
+  day, the opening journal included. **Assets** (ASSET, debit less credit) by group, the groups
+  holding a cash or bank account first; **liabilities** (LIABILITY, credit less debit); **funds**
+  (EQUITY: opening balances, fund transfers, any other); then the **surplus (deficit)** to date,
+  one line: income less expense from the books' start (no year-end yet), linked to the income and
+  expense report. "Liabilities, funds and surplus" equals the assets, in total and in each fund: a
+  column per fund (only the funds with a figure) and the total for all funds, one column for one
+  fund. Odd balances stay where the kind puts them, negative and marked ("credit balance" on an
+  asset such as an overdrawn bank, "debit balance" on a liability); an account with no group sits
+  under "Other assets" ("Other liabilities", "Other funds"); zero lines are left out. If the two
+  sides ever differ the report shows the difference in red and the API logs an error: never a
+  balancing figure.
+- **Cash flow** (`GET /accounts/reports/cash-flow?from&to[&fundId]`, `/csv`;
+  `/accounts/reports/cash-flow?from&to&fund`), the **direct** method by counter-account: opening
+  money (the cash and bank books before `from`, or the opening journal when `from` is the start),
+  each book's opening and closing; then, in every live voucher of the period that has a cash or
+  bank line (not the opening journal), each line on another account, its sign reversed, is money
+  in or out for that account, so a voucher's flows add up to its change in cash. A contra (cash to
+  bank) is no flow. Fund transfers' account (3101) is "transfers between funds": zero in total,
+  shown in one fund's view. Flows by class (operating, investing, financing), each by account,
+  with each class's net; then the net change and the closing money. Opening + flows + transfers =
+  closing, in total and in each fund; a difference would show in red.
+- **Classification** (`accounts.cash_flow_class`, NULL = the default): INCOME and EXPENSE
+  operating; the default chart's ADVANCES and PAYABLES groups (staff advances, payables, salaries
+  payable) operating; any other ASSET without a book investing (furniture, land, a fixed
+  deposit); any other LIABILITY (a loan) and EQUITY financing. `PATCH /accounts/chart/:id` takes
+  `cashFlowClass` (a class, or null for the default; OWNER/ADMIN, audited as `account`); a book
+  account or 3001/3101 is refused (422 `CASH_FLOW_CLASS`; the database too). A non-operating line
+  classified by default is marked in the report (and its CSV note) with a link to the chart, so a
+  wrong default shows.
+- **Format**: Bangla digits, dates and taka through the shared formatters; A4 print with the
+  income and expense report's signature lines. CSV (`balance-sheet-<asOf>.csv`,
+  `cash-flow-<from>-<to>.csv`): BOM, code and account, a column per fund (balance sheet, all
+  funds), the total, a note (odd balance, by default); taka with two decimals, minus for negative
+  (formula-safe `toCsv`: such a cell starts with an apostrophe).
+- **Cost**: three or four indexed sums per report, sequential in one transaction. On a scratch
+  database with 5,000 vouchers (about 10,000 lines) the balance sheet's sum took about 17 ms and
+  the cash flow's three about 80 ms in all.
 
 ## Posting from fees and donations (3b)
 
@@ -346,8 +404,8 @@ set):
 `/accounts` (module ACCOUNTS): `GET overview`, `GET setup` (chart, groups, funds, settings,
 today), `GET funds`, `GET vouchers?from&to[&type]&page&pageSize`, `GET vouchers/:id`,
 `POST vouchers`, `POST fund-transfers`, `GET reports/{ledger,day-book,trial-balance,
-income-expense,funds}[/csv]`; OWNER/ADMIN: `POST setup/start`, `PATCH setup` (start date while
-nothing is live; lock date OWNER only), `POST|PATCH|DELETE chart/:id`, `POST|PATCH|DELETE
+income-expense,funds,balance-sheet,cash-flow}[/csv]` (the last two: phase 2 item 7c); OWNER/ADMIN: `POST setup/start`, `PATCH setup` (start date while
+nothing is live; lock date OWNER only), `POST|PATCH|DELETE chart/:id` (7c: PATCH takes `cashFlowClass`), `POST|PATCH|DELETE
 groups/:id`, `POST|PATCH funds/:id` (4c: `paysSalaries`), `PUT opening`, `POST vouchers/:id/void`. Posting (3b):
 `GET postings` (what waits, the held ones), `POST postings/sync`, `GET postings/maps`; OWNER/ADMIN
 `PUT postings/maps` (one map: a method, a fee head, the fines or a donation fund; 4c: a payroll
@@ -360,7 +418,8 @@ review rounds 1 and 2 of #84).
 `/accounts` (overview and quick entry), `/accounts/vouchers` (list), `/accounts/vouchers/new`
 (a simple two-field form for a receipt, payment or contra; "several lines" and every journal show
 each line), `/accounts/vouchers/:id` (print with signature lines, void), `/accounts/transfer`,
-`/accounts/reports/…`, `/accounts/setup` (start, lock date, funds, chart, and in 3b the posting
+`/accounts/reports/…` (7c: `balance-sheet`, `cash-flow`), `/accounts/setup` (start, lock date,
+funds, chart with 7c's "Cash flow" choice on an account without a book, and in 3b the posting
 maps; 4c: payroll's maps and the "pays salaries" of a restricted fund or one holding a donation
 fund's money) and `/accounts/setup/opening` (4c: payroll's part, staff advances and salaries payable at the
 books' start per fund, and the opening advances for a voucher by hand). The posting banner (3b) shows above the overview and every
@@ -388,7 +447,16 @@ CONSTRAINTS ALL IMMEDIATE`, every day's money (a back-dated payment, the void of
   void.
 - `apps/web/e2e/accounts.spec.ts` (CI): a receipt and a payment at 390 px in Bangla, the cash
   book and a balanced trial balance; (3b) a donation posted into the day book, the posting maps in
-  setup.
+  setup; (7c) the balance sheet balanced for all funds and for the zakat fund, and the cash flow
+  from the books' start ending at the cash and bank books' money.
+- 7c: `packages/shared/src/accounts-statements.test.ts` (classes, odd balances, the difference,
+  transfers in one fund's view, flags) and the property test in `accounts.test.ts` extended (the
+  sheet balances and the flows add up, in total and in each fund; a contra and the opening journal
+  give no flow); `packages/db/test/accounts-rls.test.ts` (the `cash_flow_class` CHECK and grant);
+  `apps/api/test/accounts.e2e-spec.ts` → "the balance sheet and the cash flow" (both reports'
+  numbers typed for the known data set, all funds and one, the CSVs in bn and en, roles, the
+  module off, not started, bad input, the classification: a loan and furniture, flags, odd bank
+  balance, audit).
 - 3b: `packages/shared/src/accounts-posting.test.ts` (keys, default maps, receipt and reversed
   lines); `packages/db/test/accounts-posting-rls.test.ts` (forced RLS, grants, the status checks,
   final rows, the maps' shape and fixed fund link, a posted transfer's reversal out of a restricted

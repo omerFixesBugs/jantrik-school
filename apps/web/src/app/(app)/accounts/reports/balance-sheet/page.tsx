@@ -186,8 +186,16 @@ function BalanceSheetScreen() {
                 </tr>
               </tbody>
             );
+            const nothing =
+              r.assets.groups.length + r.liabilities.groups.length + r.equity.groups.length === 0 &&
+              r.surplusPaisa === 0;
             return (
               <div className="flex flex-col gap-2">
+                {nothing && (
+                  <p className="text-muted-foreground text-sm" data-testid="bs-empty">
+                    {t('empty')}
+                  </p>
+                )}
                 <div className="bg-card rounded-card overflow-x-auto border print:border-0">
                   <table className="w-full text-sm" data-testid="balance-sheet-table">
                     <thead>
