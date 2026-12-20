@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import {
   AccountsTabs,
   Money,
+  accountKeys,
   useAccountsError,
   useAccountsRoles,
   useName,
@@ -24,9 +25,12 @@ import { PostingMaps } from '@/components/accounts/posting';
 import { LoadError } from '@/components/fees/counter/kit';
 import { SectionCard, SelectField, TextField, ToggleField } from '@/components/form-kit';
 import { ContextGate } from '@/components/page-gate';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
+import { accountEdit, type AccountEditForm } from '@/lib/accounts-chart';
+import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { canSee, navItem } from '@/lib/navigation';
 
@@ -47,7 +51,11 @@ export default function AccountsSetupPage() {
   );
 }
 
-/** A write to the books' setup: the API answers with the new setup (or the funds), then refresh. */
+/**
+ * A write to the books' setup: the API answers with the new setup (or the funds), then refresh.
+ * 409 STALE (an account changed meanwhile, review of #170) refreshes too; `onStale` then says so
+ * where the person typed (their text kept), else a toast does.
+ */
 function useWrite() {
   const { client } = useAuth();
   const queryClient = useQueryClient();
@@ -57,6 +65,7 @@ function useWrite() {
     path: string,
     method: 'POST' | 'PATCH' | 'DELETE',
     json?: object,
+    onStale?: () => void,
   ): Promise<boolean> => {
     try {
       await client.api(path, { method, ...(json ? { json } : {}) });
@@ -64,7 +73,10 @@ function useWrite() {
       toast.success(tCommon('saved'));
       return true;
     } catch (error) {
-      toast.error(describe(error));
+      const stale = error instanceof ApiError && error.code === 'STALE';
+      if (stale && onStale) onStale();
+      else toast.error(describe(error));
+      if (stale) await queryClient.invalidateQueries({ queryKey: ['accounts'] });
       return false;
     }
   };
@@ -209,17 +221,24 @@ function Opening({ setup }: { setup: AccountsSetup }) {
   );
 }
 
-/** Names, in Bangla and (optionally) English, edited in place. */
+/**
+ * Names, in Bangla and (optionally) English, edited in place. `stale`: the row changed since the
+ * editor opened (409 STALE): what was typed stays, and `onReload` moves it onto the latest copy.
+ */
 function NamesEditor({
   idPrefix,
   initial,
   extra,
+  stale = false,
+  onReload,
   onSave,
   onCancel,
 }: {
   idPrefix: string;
   initial: { nameBn: string; nameEn: string | null };
   extra?: ReactNode;
+  stale?: boolean;
+  onReload?: () => void;
   onSave: (names: { nameBn: string; nameEn: string | null }) => Promise<boolean>;
   onCancel: () => void;
 }) {
@@ -245,6 +264,22 @@ function NamesEditor({
         <TextField id={`${idPrefix}-en`} label={t('nameEn')} value={nameEn} onChange={setNameEn} />
         {extra}
       </div>
+      {stale && (
+        <Alert data-testid={`${idPrefix}-stale`}>
+          <AlertDescription className="text-foreground">{t('staleEdit')}</AlertDescription>
+          {onReload && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-1 w-fit"
+              onClick={onReload}
+            >
+              {t('reload')}
+            </Button>
+          )}
+        </Alert>
+      )}
       <div className="flex gap-2">
         <Button type="submit" size="sm">
           {tCommon('save')}
@@ -383,7 +418,11 @@ function Chart({ setup }: { setup: AccountsSetup }) {
   const tKinds = useTranslations('accounts.kinds');
   const name = useName();
   const write = useWrite();
-  const [editing, setEditing] = useState<string | null>(null);
+  const { session } = useAuth();
+  const queryClient = useQueryClient();
+  // The copy the rename form opened on (frozen: an edit is from it), and whether it went stale.
+  const [editing, setEditing] = useState<AccountView | null>(null);
+  const [stale, setStale] = useState(false);
   const [code, setCode] = useState('');
   const [nameBn, setNameBn] = useState('');
   const [nameEn, setNameEn] = useState('');
@@ -418,6 +457,23 @@ function Chart({ setup }: { setup: AccountsSetup }) {
       setGroupName('');
   };
 
+  /** An edit from `base` (the copy shown): only what changed, with its `updatedAt`. */
+  const edit = (base: AccountView, form: AccountEditForm, onStale?: () => void) => {
+    const body = accountEdit(base, form);
+    return body
+      ? write(`/accounts/chart/${base.id}`, 'PATCH', body, onStale)
+      : Promise.resolve(true);
+  };
+  /** The rename form onto the account as it is now; what was typed stays. */
+  const reload = async (id: string) => {
+    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    const latest = queryClient
+      .getQueryData<AccountsSetup>(accountKeys.setup(session?.tenant?.id))
+      ?.accounts.find((x) => x.id === id);
+    setEditing(latest ?? null);
+    setStale(false);
+  };
+
   const row = (a: AccountView) => (
     <li key={a.id} className="flex flex-col px-3 py-2" data-testid="setup-account">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -427,7 +483,14 @@ function Chart({ setup }: { setup: AccountsSetup }) {
           {a.allowOverdraft ? ` · ${t('overdraft')}` : ''}
         </span>
         <span className="flex flex-wrap gap-1">
-          <Button size="sm" variant="ghost" onClick={() => setEditing(a.id)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setEditing(a);
+              setStale(false);
+            }}
+          >
             {t('rename')}
           </Button>
           {a.book === 'BANK' && a.systemKey !== 'MOBILE' && a.isActive && (
@@ -435,11 +498,7 @@ function Chart({ setup }: { setup: AccountsSetup }) {
               size="sm"
               variant="ghost"
               data-testid="account-overdraft"
-              onClick={() =>
-                void write(`/accounts/chart/${a.id}`, 'PATCH', {
-                  allowOverdraft: !a.allowOverdraft,
-                })
-              }
+              onClick={() => void edit(a, { allowOverdraft: !a.allowOverdraft })}
             >
               {a.allowOverdraft ? t('stopOverdraft') : t('allowOverdraft')}
             </Button>
@@ -448,9 +507,7 @@ function Chart({ setup }: { setup: AccountsSetup }) {
             <Button
               size="sm"
               variant="ghost"
-              onClick={() =>
-                void write(`/accounts/chart/${a.id}`, 'PATCH', { isActive: !a.isActive })
-              }
+              onClick={() => void edit(a, { isActive: !a.isActive })}
             >
               {a.isActive ? t('deactivate') : t('activate')}
             </Button>
@@ -466,12 +523,17 @@ function Chart({ setup }: { setup: AccountsSetup }) {
           )}
         </span>
       </div>
-      {editing === a.id && (
+      {editing?.id === a.id && (
         <NamesEditor
           idPrefix={`account-${a.id}`}
-          initial={a}
-          onCancel={() => setEditing(null)}
-          onSave={(names) => write(`/accounts/chart/${a.id}`, 'PATCH', names)}
+          initial={editing}
+          stale={stale}
+          onReload={() => void reload(a.id)}
+          onCancel={() => {
+            setEditing(null);
+            setStale(false);
+          }}
+          onSave={(names) => edit(editing, names, () => setStale(true))}
         />
       )}
     </li>
