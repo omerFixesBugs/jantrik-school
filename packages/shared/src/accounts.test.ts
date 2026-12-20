@@ -599,6 +599,36 @@ describe('accounts API schemas', async () => {
     ).toBe(false);
   });
 
+  it('an account edit carries the chart’s updatedAt: a UTC instant (…Z) in a sane range', () => {
+    const seen = '2026-12-20T04:05:06.789Z';
+    expect(api.updateAccountSchema.parse({ nameBn: 'খাবার', updatedAt: seen })).toEqual({
+      nameBn: 'খাবার',
+      updatedAt: seen,
+    });
+    expect(api.updateAccountSchema.parse({ isActive: false, updatedAt: seen })).toEqual({
+      isActive: false,
+      updatedAt: seen,
+    });
+    expect(api.updateAccountSchema.safeParse({ nameBn: 'খাবার' }).success).toBe(false);
+    for (const bad of [
+      'yesterday',
+      '2026-12-20',
+      '2026-12-20T10:05:06.789+06:00',
+      '2026-12-20T04:05:06.789',
+      '2026-02-30T04:05:06.789Z',
+      '1999-12-31T23:59:59.999Z',
+      '2100-01-01T00:00:00.000Z',
+      '+275760-09-13T00:00:00.000Z',
+      20261220,
+      null,
+    ]) {
+      expect(
+        api.updateAccountSchema.safeParse({ nameBn: 'খাবার', updatedAt: bad }).success,
+        String(bad),
+      ).toBe(false);
+    }
+  });
+
   it('a voucher: two lines at least, whole paisa, a narration; ids in lower case', () => {
     const line = { accountId: id.toUpperCase(), fundId: id, side: 'DEBIT', amountPaisa: 100 };
     const ok = api.createVoucherSchema.parse({

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AccountsSetup, VoucherSide, VoucherType, VoucherView } from '@jantrik/shared';
+import type { Response } from 'supertest';
 import {
   addMember,
   bearer,
@@ -84,9 +85,18 @@ export function accountsApi(h: Harness, token: string) {
     put: (path: string, body: object) => http(h).put(path).set(bearer(token)).send(body),
     delete: (path: string) => http(h).delete(path).set(bearer(token)),
   };
+  const setup = async () => (await req.get('/accounts/setup').expect(200)).body as AccountsSetup;
   return {
     ...req,
-    setup: async () => (await req.get('/accounts/setup').expect(200)).body as AccountsSetup,
+    setup,
+    /**
+     * PATCH /accounts/chart/:id from the copy the chart shows now: its `updatedAt` goes with the
+     * change (an edit from an older copy is 409 STALE). Answers the response, checked for `status`.
+     */
+    editAccount: async (id: string, body: object, status = 200): Promise<Response> => {
+      const seen = (await setup()).accounts.find((a) => a.id === id)!.updatedAt;
+      return req.patch(`/accounts/chart/${id}`, { ...body, updatedAt: seen }).expect(status);
+    },
     voucher: async (
       type: VoucherType,
       date: string,

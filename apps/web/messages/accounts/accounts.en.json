@@ -69,7 +69,8 @@
     "OVERDRAFT_BANK_ONLY": "Only a bank account may have an overdraft; cash in hand and mobile money never go below zero.",
     "MAP_GENERAL": "A donation fund has a fund of its own in the books, never the General fund.",
     "FUND_MIXED": "A fund in the books holds either a donation fund's money or fees, never both.",
-    "CASH_FLOW_CLASS": "A cash or bank account, the opening balance and fund transfers have no cash flow class."
+    "CASH_FLOW_CLASS": "A cash or bank account, the opening balance and fund transfers have no cash flow class.",
+    "STALE": "Someone changed this account meanwhile. The chart shows it as it is now: check it and try again."
   },
   "tabs": {
     "label": "Accounts sections",
@@ -428,7 +429,9 @@
       "OPERATING": "Operating",
       "INVESTING": "Investing",
       "FINANCING": "Financing"
-    }
+    },
+    "staleEdit": "Someone changed this account since you opened it. What you typed is kept: reload to see the latest, then save again.",
+    "reload": "Reload"
   },
   "opening": {
     "title": "Opening balances, {date}",

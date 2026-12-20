@@ -1,3 +1,4 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import { withTenant } from '@jantrik/db';
 import type {
   AdmissionApplicationDetail,
@@ -5,6 +6,7 @@ import type {
   AdmissionCycleView,
   StudentProfile,
 } from '@jantrik/shared';
+import type { Queue } from 'bullmq';
 import sharp from 'sharp';
 import {
   admissionCycle,
@@ -14,7 +16,7 @@ import {
   type AdmissionSchool,
 } from './support/admission.js';
 import { AdmissionApplicationsService } from '../src/admission/applications.service.js';
-import { AdmissionApprovalService } from '../src/admission/approval.service.js';
+import { ADMISSION_QUEUE, AdmissionApprovalService } from '../src/admission/approval.service.js';
 import { TenantJobRunner } from '../src/tenancy/tenant-job-runner.service.js';
 import { bearer, createHarness, http, randomPhone, type Harness } from './support/harness.js';
 import { platform, platformAdminCookie } from './support/platform.js';
@@ -296,6 +298,45 @@ describe('admission (staff): approval', () => {
       const again = await bulkDone(cc);
       expect(again.admitted).toBe(28);
       expect(again.problems).toHaveLength(2);
+    });
+
+    it('the status says a run is over only with its final count: the last approval and the end of the run between its reads', async () => {
+      // CI saw "27 of 28" twice: the status counted while the run approved its last application,
+      // then the run committed it and ended (its job removed) before the status asked the queue,
+      // so the page stopped polling on a count one short.
+      const t = await admissionSchool(h);
+      const c = await admissionCycle(h, t);
+      const cc = c.classes.find((x) => x.classLevel.id === t.class6)!.id;
+      const first = await selected(t, cc, { nameEn: 'Ends First', nameBn: 'শেষ এক' });
+      const last = await selected(t, cc, { nameEn: 'Ends Last', nameBn: 'শেষ দুই' });
+      const runner = h.app.get(TenantJobRunner);
+      const approval = h.app.get(AdmissionApprovalService);
+      const inBulk = (id: string) =>
+        runner.run(t.tenantId, () => approval.approveInBulk(id, t.sectionB, t.userIds.admin), {
+          actorUserId: t.userIds.admin,
+        });
+      await inBulk(first.id);
+      // Whenever the status asks the queue, the run has just approved the last one and ended.
+      const queue = h.app.get<Queue>(getQueueToken(ADMISSION_QUEUE));
+      let ended = false;
+      vi.spyOn(queue, 'getJob').mockImplementation(async () => {
+        if (!ended) {
+          ended = true;
+          expect(await inBulk(last.id)).toBe(true);
+        }
+        return undefined;
+      });
+      try {
+        const st = (
+          await api(h, t.tokens.admin)
+            .get(`/admission/cycle-classes/${cc}/bulk-approve`)
+            .expect(200)
+        ).body as AdmissionBulkApproveStatus;
+        expect(ended).toBe(true);
+        expect(st).toEqual({ running: false, admitted: 2, problems: [] });
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
 
     it('the student limit stops a run and marks the rest', async () => {

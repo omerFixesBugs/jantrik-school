@@ -116,6 +116,11 @@ export interface AccountView extends AccountRef {
   cashFlowClass: CashFlowClass | null;
   /** Whether a voucher line uses it (then it is deactivated, never deleted). */
   used: boolean;
+  /**
+   * When it last changed (an ISO instant, UTC): an edit sends it back, and an edit from an older
+   * copy is 409 STALE (review of #170).
+   */
+  updatedAt: string;
 }
 
 export interface AccountFundRef {
@@ -257,10 +262,28 @@ export const createAccountSchema = z
   });
 export type CreateAccountInput = z.input<typeof createAccountSchema>;
 
+/** The range a copy's `updatedAt` is in: anything else is a malformed request (400, never 500). */
+const SEEN_FROM = Date.UTC(2000, 0, 1);
+const SEEN_UNTIL = Date.UTC(2100, 0, 1);
+
 /**
- * PATCH /accounts/chart/:id: the kind, the book and a system key never change. `allowOverdraft`
- * only on a bank account (AC-27). `cashFlowClass` (phase 2 item 7c): a class, or null for the
- * default rule; never on a cash or bank account, the opening balance or the fund transfers account.
+ * A row's `updatedAt` as the client last read it: a UTC instant (`…Z`, as the API answers it) in a
+ * sane range. A write from an older copy is 409 STALE, so it never undoes another person's change.
+ */
+const seenSchema = z.iso.datetime().refine(
+  (v) => {
+    const at = Date.parse(v);
+    return at >= SEEN_FROM && at < SEEN_UNTIL;
+  },
+  { message: 'Not a time this was read at' },
+);
+
+/**
+ * PATCH /accounts/chart/:id: only the fields changed, with the `updatedAt` the chart showed (an
+ * older copy is 409 STALE; review of #170). The kind, the book and a system key never change.
+ * `allowOverdraft` only on a bank account (AC-27). `cashFlowClass` (phase 2 item 7c): a class, or
+ * null for the default rule; never on a cash or bank account, the opening balance or the fund
+ * transfers account.
  */
 export const updateAccountSchema = z.object({
   code: accountCodeSchema.optional(),
@@ -270,7 +293,9 @@ export const updateAccountSchema = z.object({
   isActive: z.boolean().optional(),
   allowOverdraft: z.boolean().optional(),
   cashFlowClass: z.enum(CASH_FLOW_CLASSES).nullable().optional(),
+  updatedAt: seenSchema,
 });
+export type UpdateAccountInput = z.input<typeof updateAccountSchema>;
 
 export const createAccountFundSchema = z.object({
   nameBn: name(80),
