@@ -47,7 +47,9 @@ describe('recycleBinListQuerySchema', () => {
       kind: 'QUESTION',
       before: before.toLowerCase(),
     });
-    expect(recycleBinListQuerySchema.safeParse({ kind: 'STUDENT' }).success).toBe(false);
+    // A deactivated student is a kind since the owner's decision of 20 Dec 2026; staff are not.
+    expect(recycleBinListQuerySchema.parse({ kind: 'STUDENT' })).toEqual({ kind: 'STUDENT' });
+    expect(recycleBinListQuerySchema.safeParse({ kind: 'STAFF' }).success).toBe(false);
     expect(recycleBinListQuerySchema.safeParse({ before: 'x' }).success).toBe(false);
   });
 });
