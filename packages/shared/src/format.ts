@@ -212,6 +212,13 @@ export function formatMonth(month: string, locale: UiLocale): string {
   }).format(new Date(`${month}-01T00:00:00Z`));
 }
 
+/** A month's name alone (1–12): "জুলাই" / "July" (the financial year's start month). */
+export function formatMonthName(month: number, locale: UiLocale): string {
+  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: 'UTC', month: 'long' }).format(
+    new Date(Date.UTC(2000, month - 1, 1)),
+  );
+}
+
 /** The month before or after a YYYY-MM month. */
 export function addMonths(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number) as [number, number];

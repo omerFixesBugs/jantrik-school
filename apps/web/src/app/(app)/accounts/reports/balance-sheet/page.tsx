@@ -1,6 +1,11 @@
 'use client';
 
-import { formatDate, type BalanceSheetReport, type BalanceSheetSectionView } from '@jantrik/shared';
+import {
+  formatDate,
+  formatFinancialYear,
+  type BalanceSheetReport,
+  type BalanceSheetSectionView,
+} from '@jantrik/shared';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -56,7 +61,8 @@ function SignedCell({ paisa, testId }: { paisa: number; testId?: string }) {
 /**
  * The balance sheet (phase 2 item 7c): on a day from the books' start to today, assets,
  * liabilities and the funds by group and account, a column per fund and the total, plus the
- * surplus since the books' start. An odd balance stays in its section, negative and marked. If the
+ * surplus by financial year (the owner, 20 Dec 2026): of earlier years (left out when zero) and of
+ * the year holding the day. An odd balance stays in its section, negative and marked. If the
  * sides ever differ, the difference shows in red: never a balancing figure. `?asOf=` and `?fund=`
  * set the first view.
  */
@@ -194,7 +200,12 @@ function BalanceSheetScreen() {
             );
             const nothing =
               r.assets.groups.length + r.liabilities.groups.length + r.equity.groups.length === 0 &&
-              r.surplusPaisa === 0;
+              r.earlierSurplusPaisa === 0 &&
+              r.yearSurplusPaisa === 0;
+            const earlierShown =
+              r.earlierSurplusPaisa !== 0 ||
+              Object.values(r.earlierSurplusByFund).some((v) => v !== 0);
+            const yearLabel = formatFinancialYear(r.financialYear.label, locale);
             return (
               <div className="flex flex-col gap-2">
                 {nothing && (
@@ -219,17 +230,33 @@ function BalanceSheetScreen() {
                     {section('liabilities', 'LIABILITY', t('totalLiabilities'), r.liabilities)}
                     {section('equity', 'EQUITY', t('totalEquity'), r.equity)}
                     <tbody>
+                      {earlierShown && (
+                        <tr data-testid="bs-surplus-earlier">
+                          <td className={TD}>
+                            {r.earlierSurplusPaisa < 0 ? t('earlierDeficit') : t('earlierSurplus')}
+                          </td>
+                          {cells(r.earlierSurplusByFund, r.earlierSurplusPaisa)}
+                        </tr>
+                      )}
                       <tr data-testid="bs-surplus">
                         <td className={TD}>
-                          {r.surplusPaisa < 0 ? t('deficit') : t('surplus')}
+                          {r.yearSurplusPaisa < 0
+                            ? t('yearDeficit', { label: yearLabel })
+                            : t('yearSurplus', { label: yearLabel })}
                           <Link
                             href="/accounts/reports/income-expense"
                             className="text-link ms-2 text-xs print:hidden"
                           >
                             {t('surplusLink')}
                           </Link>
+                          <span className="text-muted-foreground block text-xs">
+                            {t('yearPeriod', {
+                              from: formatDate(r.yearFrom, locale),
+                              to: formatDate(r.asOf, locale),
+                            })}
+                          </span>
                         </td>
-                        {cells(r.surplusByFund, r.surplusPaisa)}
+                        {cells(r.yearSurplusByFund, r.yearSurplusPaisa)}
                       </tr>
                     </tbody>
                     <tfoot className="border-t-2">

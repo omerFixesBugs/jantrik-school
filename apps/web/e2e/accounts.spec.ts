@@ -150,6 +150,9 @@ test.describe.serial('accounts: vouchers, the cash book and the trial balance', 
     await expect(page).toHaveURL(/\/accounts\/reports\/balance-sheet$/);
     await expect(page.getByTestId('balance-sheet-table')).toContainText('1001 · হাতে নগদ');
     await expect(page.getByTestId('bs-surplus')).toHaveText(/[০-৯]/);
+    // The surplus by financial year (the owner, 20 Dec 2026): July–June by default, so on
+    // 21 October 2026 the year's line is 2026–27's, in Bangla digits.
+    await expect(page.getByTestId('bs-surplus')).toContainText('অর্থবছর ২০২৬–২৭');
     await sameCells();
     await expectClean(page, 'balance sheet 390');
     await page
@@ -182,6 +185,19 @@ test.describe.serial('accounts: vouchers, the cash book and the trial balance', 
     await expect(page.getByTestId('cf-closing')).toHaveText(/[০-৯]/);
     await expect(page.getByTestId('cf-difference')).toHaveCount(0);
     await expectClean(page, 'cash flow 390');
+
+    // The start month in setup: January makes it the calendar year; then back to July.
+    await page.goto('/accounts/setup');
+    const fyStart = page.locator('#accounts-fy-start');
+    await expect(fyStart).toHaveValue('7');
+    await fyStart.selectOption('1');
+    await expect(page.getByTestId('accounts-fy-now')).toContainText('২০২৬,');
+    await page.goto('/accounts/reports/balance-sheet');
+    await expect(page.getByTestId('bs-surplus')).toContainText('অর্থবছর ২০২৬-এর');
+    await sameCells();
+    await page.goto('/accounts/setup');
+    await page.locator('#accounts-fy-start').selectOption('7');
+    await expect(page.getByTestId('accounts-fy-now')).toContainText('২০২৬–২৭');
 
     // A malformed day in the URL opens the default, never a broken page (review round 1 of #170).
     await page.goto('/accounts/reports/balance-sheet?asOf=x');

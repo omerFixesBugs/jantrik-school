@@ -6,7 +6,10 @@ import {
   CASH_FLOW_CLASSES,
   cashFlowClassAllowed,
   defaultCashFlowClass,
+  financialYearOf,
   formatDate,
+  formatFinancialYear,
+  formatMonthName,
   type AccountKind,
   type AccountView,
   type AccountsSetup,
@@ -41,6 +44,7 @@ import {
   type AccountNames,
   type NamesText,
 } from '@/lib/accounts-chart';
+import { financialYearEdit, monthChoice } from '@/lib/accounts-settings';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { canSee, navItem } from '@/lib/navigation';
@@ -156,13 +160,73 @@ function Settings({ setup }: { setup: AccountsSetup }) {
   const locale = useLocale() as Locale;
   const { owns } = useAccountsRoles();
   const write = useWrite();
+  const queryClient = useQueryClient();
   const settings = setup.settings!;
   const [lock, setLock] = useState(settings.lockDate ?? '');
+  // The financial year's start month (phase 2 item 7c, the owner, 20 Dec 2026): one write at a
+  // time, from the settings' updatedAt; a 409 STALE says so here, with Reload, never silently.
+  const [fyBusy, setFyBusy] = useState(false);
+  const [fyStale, setFyStale] = useState(false);
+  const year = financialYearOf(setup.today, settings.financialYearStartMonth);
+  const chooseMonth = async (value: string) => {
+    const body = financialYearEdit(settings, monthChoice(value));
+    if (!body || fyBusy) return;
+    setFyBusy(true);
+    try {
+      if (await write('/accounts/setup', 'PATCH', body, () => setFyStale(true))) setFyStale(false);
+    } finally {
+      setFyBusy(false);
+    }
+  };
+  const reloadSettings = async () => {
+    setFyBusy(true);
+    try {
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      setFyStale(false);
+    } finally {
+      setFyBusy(false);
+    }
+  };
   return (
     <SectionCard id="accounts-settings" title={t('settingsTitle')}>
       <p data-testid="accounts-start-date">
         {t('startedOn', { date: formatDate(settings.booksStartDate, locale, 'long') })}
       </p>
+      <SelectField
+        id="accounts-fy-start"
+        label={t('fyStart')}
+        hint={t('fyStartHint')}
+        className="max-w-xs"
+        value={String(settings.financialYearStartMonth)}
+        disabled={fyBusy}
+        onChange={(v) => void chooseMonth(v)}
+        options={Array.from({ length: 12 }, (_, i) => ({
+          value: String(i + 1),
+          label: formatMonthName(i + 1, locale),
+        }))}
+      />
+      <p className="text-muted-foreground text-sm" data-testid="accounts-fy-now">
+        {t('fyNow', {
+          label: formatFinancialYear(year.label, locale),
+          from: formatDate(year.start, locale, 'long'),
+          to: formatDate(year.end, locale, 'long'),
+        })}
+      </p>
+      {fyStale && (
+        <Alert data-testid="accounts-fy-stale" className="max-w-xl">
+          <AlertDescription className="text-foreground">{t('staleSettings')}</AlertDescription>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-1 w-fit"
+            disabled={fyBusy}
+            onClick={() => void reloadSettings()}
+          >
+            {t('reload')}
+          </Button>
+        </Alert>
+      )}
       <p className="text-muted-foreground text-sm">{t('lockHint')}</p>
       {owns ? (
         <div className="flex flex-wrap items-end gap-2">
