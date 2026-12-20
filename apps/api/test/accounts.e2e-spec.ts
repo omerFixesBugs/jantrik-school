@@ -609,6 +609,28 @@ describe('accounts', () => {
           .expect('Content-Type', /text\/csv/);
       }
     });
+
+    it('CSV: a negative is a plain number a spreadsheet adds up, never text (the owner, 20 Dec 2026)', async () => {
+      // The fee income account's ledger: credits, so its balance runs below zero.
+      const ledger = (
+        await accountant
+          .get(
+            `/accounts/reports/ledger/csv?accountId=${acc.FEE_INCOME}&from=${D(1)}&to=${s.today}&locale=en`,
+          )
+          .expect(200)
+      ).text;
+      expect(ledger).toMatch(/\r\n[0-9-]{10},RV-\d{4}-\d{6},[^\r\n]*,300\.00,-300\.00\r\n/);
+      expect(ledger).toContain(`\r\n${s.today},,Closing balance,,,,-300.00\r\n`);
+      expect(ledger).not.toMatch(/,'|\(\d/);
+      // Income and expense of a day with two payments and no income: a deficit in each fund.
+      const deficit = (
+        await accountant
+          .get(`/accounts/reports/income-expense/csv?from=${D(10)}&to=${D(10)}&locale=en`)
+          .expect(200)
+      ).text;
+      expect(deficit).toContain('\r\n,Surplus (deficit),-120.00,-80.00,-200.00\r\n');
+      expect(deficit).not.toMatch(/,'|\(\d/);
+    });
   });
 
   /**
@@ -772,9 +794,9 @@ describe('accounts', () => {
       expect(sheet.text.charCodeAt(0)).toBe(0xfeff);
       expect(sheet.text).toContain('কোড,হিসাব,সাধারণ তহবিল,নির্মাণ তহবিল,যাকাত তহবিল,মোট,নোট');
       expect(sheet.text).toContain('1001,হাতে নগদ,510.00,70.00,270.00,850.00,');
-      // A negative in accountants' brackets: a number a spreadsheet adds up, where the
-      // formula-safe toCsv would make "-70.00" text (review round 1 of #170).
-      expect(sheet.text).toContain('3101,তহবিল স্থানান্তর,(70.00),70.00,0.00,0.00,');
+      // A negative is a plain number a spreadsheet adds up: no brackets, no apostrophe (the
+      // owner, 20 Dec 2026).
+      expect(sheet.text).toContain('3101,তহবিল স্থানান্তর,-70.00,70.00,0.00,0.00,');
       expect(sheet.text).not.toMatch(/,'/);
       expect(sheet.text).toContain(',মোট সম্পদ,1610.00,70.00,270.00,1950.00');
       expect(sheet.text).toContain(',"দায়, তহবিল ও উদ্বৃত্ত",1610.00,70.00,270.00,1950.00');
@@ -807,7 +829,7 @@ describe('accounts', () => {
       const general = await accountant
         .get(`/accounts/reports/cash-flow/csv?from=${D(1)}&to=${s.today}&fundId=${G}&locale=en`)
         .expect(200);
-      expect(general.text).toContain('\r\n,Transfers between funds,,,(70.00)\r\n');
+      expect(general.text).toContain('\r\n,Transfers between funds,,,-70.00\r\n');
       expect(general.text).not.toMatch(/,'/);
     });
 
@@ -938,7 +960,7 @@ describe('accounts', () => {
       ).text;
       expect(marked).toContain('\r\n1401,আসবাবপত্র,,1200.00,,নির্ধারিত নিয়মে খাত: যাচাই করুন\r\n');
       expect(marked).toContain('\r\n2101,ব্যাংক ঋণ,200.00,,,নির্ধারিত নিয়মে খাত: যাচাই করুন\r\n');
-      expect(marked).toContain('\r\n,নগদ ও ব্যাংকের নিট পরিবর্তন,,,(1010.00)\r\n');
+      expect(marked).toContain('\r\n,নগদ ও ব্যাংকের নিট পরিবর্তন,,,-1010.00\r\n');
 
       // Set in the chart: no longer marked; a class moves the line; null is the default again.
       await admin.editAccount(furniture.id, { cashFlowClass: 'INVESTING' });
@@ -1009,7 +1031,7 @@ describe('accounts', () => {
       const csv = await accountant
         .get(`/accounts/reports/balance-sheet/csv?asOf=${s.today}&locale=en`)
         .expect(200);
-      expect(csv.text).toContain('1101,Bank account,(100.00),0.00,0.00,(100.00),Credit balance');
+      expect(csv.text).toContain('1101,Bank account,-100.00,0.00,0.00,-100.00,Credit balance');
       expect(csv.text).toContain('Other assets');
     });
   });
