@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { accountEdit, rebaseNames } from './accounts-chart';
+import {
+  accountEdit,
+  closedRename,
+  rebaseNames,
+  renameReducer,
+  type RenameAction,
+  type RenameState,
+} from './accounts-chart';
 
 describe('the chart’s account edit', () => {
   const updatedAt = '2026-12-20T04:05:06.789Z';
@@ -59,5 +66,136 @@ describe('the chart’s account edit', () => {
       nameBn: 'B2',
       nameEn: 'E1',
     });
+  });
+});
+
+/**
+ * Review round 2 of #175: the rename form's names and its base (whose `updatedAt` is sent) always
+ * come from one snapshot, and each snapshot has a key never used before (the editor remounts).
+ */
+describe('the rename form (renameReducer)', () => {
+  const id = '0190a3b2-1c2d-7e3f-8a4b-5c6d7e8f9a0b';
+  const v1 = {
+    id,
+    nameBn: 'B1',
+    nameEn: 'E1' as string | null,
+    isActive: true,
+    allowOverdraft: false,
+    updatedAt: '2026-12-20T00:00:00.000Z',
+  };
+  type Copy = typeof v1;
+  const v2: Copy = { ...v1, nameBn: 'B2', updatedAt: '2026-12-20T00:00:01.000Z' };
+  const v3: Copy = { ...v2, nameEn: 'E3', updatedAt: '2026-12-20T00:00:02.000Z' };
+  const step = (s: RenameState<Copy>, a: RenameAction<Copy>) => renameReducer(s, a);
+  const keyOf = (s: RenameState<Copy>) => s.form!.key;
+  /** What Save sends: the form's names, as the editor hands them, from the form's base. */
+  const payload = (s: RenameState<Copy>) =>
+    accountEdit(s.form!.base, {
+      nameBn: s.form!.names.nameBn.trim(),
+      nameEn: s.form!.names.nameEn.trim() || null,
+    });
+  /** Opened on `account`, the English name typed as `nameEn`. */
+  const typedOn = (account: Copy, nameEn: string) => {
+    const s = step(closedRename<Copy>(), { type: 'open', account });
+    return step(s, { type: 'type', key: keyOf(s), names: { nameBn: 'B1', nameEn } });
+  };
+
+  it('round 1: STALE, then Reload: the form moves onto the latest copy; only what was typed is sent', () => {
+    let s = typedOn(v1, 'E2');
+    const k1 = keyOf(s);
+    s = step(s, { type: 'stale', key: k1 });
+    expect(s.form).toMatchObject({ stale: true });
+    s = step(s, { type: 'reloadStart', key: k1 });
+    s = step(s, { type: 'reloaded', key: k1, latest: v2 });
+    expect(s.form).toMatchObject({
+      base: v2,
+      names: { nameBn: 'B2', nameEn: 'E2' },
+      stale: false,
+      reloading: false,
+    });
+    expect(keyOf(s)).toBeGreaterThan(k1);
+    expect(payload(s)).toEqual({ nameEn: 'E2', updatedAt: v2.updatedAt });
+  });
+
+  it('case 7: Rename again on the open row (after STALE, or after any refetch) keeps the form on its own copy', () => {
+    let s = typedOn(v1, 'E2');
+    const before = s;
+    s = step(s, { type: 'open', account: v2 });
+    expect(s).toBe(before);
+    // Sent from v1, the copy the names came from: the API answers STALE, never undoing B2.
+    expect(payload(s)).toEqual({ nameEn: 'E2', updatedAt: v1.updatedAt });
+    s = step(s, { type: 'stale', key: keyOf(s) });
+    expect(step(s, { type: 'open', account: v2 })).toBe(s);
+    // Closed, then opened again: fresh from the snapshot given, with a key never used before.
+    const k = keyOf(s);
+    s = step(s, { type: 'close', key: k });
+    expect(s.form).toBeNull();
+    s = step(s, { type: 'open', account: v2 });
+    expect(s.form).toMatchObject({ base: v2, names: { nameBn: 'B2', nameEn: 'E1' } });
+    expect(keyOf(s)).toBeGreaterThan(k);
+  });
+
+  it('case 8: a double Reload with a write between the refetches: one result is taken, the other dropped', () => {
+    for (const [first, second] of [
+      [v2, v3],
+      [v3, v2],
+    ] as const) {
+      let s = step(closedRename<Copy>(), { type: 'open', account: v1 });
+      const k1 = keyOf(s);
+      s = step(s, { type: 'type', key: k1, names: { nameBn: 'B9', nameEn: 'E1' } });
+      s = step(s, { type: 'stale', key: k1 });
+      s = step(s, { type: 'reloadStart', key: k1 });
+      const reloading = s;
+      expect(step(s, { type: 'reloadStart', key: k1 })).toBe(reloading);
+      s = step(s, { type: 'reloaded', key: k1, latest: first });
+      const taken = s;
+      expect(step(s, { type: 'reloaded', key: k1, latest: second })).toBe(taken);
+      expect(s.form!.base).toBe(first);
+      // The base and the names are of one snapshot: only the typed Bangla name is sent.
+      expect(payload(s)).toEqual({ nameBn: 'B9', updatedAt: first.updatedAt });
+    }
+  });
+
+  it('Reload twice in a row (STALE again after the first): still only what was typed', () => {
+    let s = typedOn(v1, 'E2');
+    s = step(s, { type: 'stale', key: keyOf(s) });
+    s = step(s, { type: 'reloadStart', key: keyOf(s) });
+    s = step(s, { type: 'reloaded', key: keyOf(s), latest: v2 });
+    const v4: Copy = { ...v2, nameBn: 'B4', updatedAt: '2026-12-20T00:00:04.000Z' };
+    s = step(s, { type: 'stale', key: keyOf(s) });
+    s = step(s, { type: 'reloadStart', key: keyOf(s) });
+    s = step(s, { type: 'reloaded', key: keyOf(s), latest: v4 });
+    expect(s.form).toMatchObject({ base: v4, names: { nameBn: 'B4', nameEn: 'E2' } });
+    expect(payload(s)).toEqual({ nameEn: 'E2', updatedAt: v4.updatedAt });
+  });
+
+  it('typing while a Reload is under way is kept: the rebase reads the names when it lands', () => {
+    let s = typedOn(v1, 'E2');
+    const k1 = keyOf(s);
+    s = step(s, { type: 'reloadStart', key: k1 });
+    s = step(s, { type: 'type', key: k1, names: { nameBn: 'B1', nameEn: 'E2 more' } });
+    s = step(s, { type: 'reloaded', key: k1, latest: v2 });
+    expect(s.form!.names).toEqual({ nameBn: 'B2', nameEn: 'E2 more' });
+    expect(payload(s)).toEqual({ nameEn: 'E2 more', updatedAt: v2.updatedAt });
+  });
+
+  it('anything from an older snapshot is dropped; an account gone meanwhile closes the form', () => {
+    let s = typedOn(v1, 'E2');
+    const k1 = keyOf(s);
+    s = step(s, { type: 'reloadStart', key: k1 });
+    s = step(s, { type: 'reloaded', key: k1, latest: v2 });
+    const now = s;
+    for (const late of [
+      { type: 'type', key: k1, names: { nameBn: 'x', nameEn: 'y' } },
+      { type: 'stale', key: k1 },
+      { type: 'reloadStart', key: k1 },
+      { type: 'close', key: k1 },
+    ] as RenameAction<Copy>[]) {
+      expect(step(s, late)).toBe(now);
+    }
+    // A Reload that never started is not taken either.
+    expect(step(s, { type: 'reloaded', key: keyOf(s), latest: v3 })).toBe(now);
+    s = step(s, { type: 'reloadStart', key: keyOf(s) });
+    expect(step(s, { type: 'reloaded', key: keyOf(s), latest: null }).form).toBeNull();
   });
 });
