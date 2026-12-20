@@ -34,7 +34,9 @@ At most two images are processed at once per API process; at most 8 more wait (m
 an encode after 10 s (422 `IMAGE_TIMEOUT`).
 
 **Uploads in flight** (`UploadGuard`, before multer reads a byte): at most 16 per API process and
-2 per person; more get 503 `IMAGE_BUSY` at once. The slot is given back when the response closes,
+2 per person; more get 503 `IMAGE_BUSY` at once. A support ticket's multipart request
+(`ScreenshotsUploadGuard`, up to 3 screenshots) weighs 3 of the process's 16 and 1 of the
+person's 2; its JSON form takes none. The slot is given back when the response closes,
 however it ends (or after 5 minutes at the latest); a client already gone when the guard runs gets
 no slot. A body not received within 60 s is dropped.
 
