@@ -236,9 +236,14 @@ describe('platform institute functions', () => {
       'platform_payments',
       'sms_logs',
       'staff_profiles',
+      // The owner's decision of 20 Dec 2026 (7b screenshots): platform_get_support_screenshot reads
+      // a screenshot attached to a ticket (one policy on stored_files, SUPPORT_SCREENSHOT files
+      // with a support_ticket_screenshots row only: support-screenshots-rls.test.ts).
+      'stored_files',
       'student_imports',
       'students',
       'support_ticket_messages',
+      'support_ticket_screenshots',
       'support_tickets',
       'tenant_modules',
       'tenant_subscriptions',

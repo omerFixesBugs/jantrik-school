@@ -56,6 +56,8 @@ describe('schema safety net', () => {
         // Phase 2 item 7b: support tickets (Tier C).
         'support_tickets',
         'support_ticket_messages',
+        // The owner's decision of 20 Dec 2026: screenshots on a ticket (Tier C).
+        'support_ticket_screenshots',
         'appearance_settings',
         'fee_settings',
         'fee_heads',
@@ -707,6 +709,7 @@ describe('schema safety net', () => {
   it('the support functions (7b) are owned by jantrik_platform, pinned and need a session', async () => {
     const SUPPORT = [
       'platform_close_trial_request',
+      'platform_get_support_screenshot',
       'platform_get_support_ticket',
       'platform_list_support_tickets',
       'platform_list_trial_requests',

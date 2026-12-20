@@ -8,13 +8,24 @@ import {
   supportCloseSchema,
   supportReplySchema,
 } from './support-schema.js';
-import { SUPPORT_LIMITS, hasNewReply, statusAfterInstituteReply } from './support.js';
+import {
+  SUPPORT_LIMITS,
+  SUPPORT_SCREENSHOT_ACCEPT,
+  hasNewReply,
+  statusAfterInstituteReply,
+} from './support.js';
 
 // Phase 2 item 7b (docs/plans/phase2.md → P2-7b): the "new reply" mark, the status an institute
 // reply leads to, and the bounds the CHECKs take.
 
 describe('support tickets', () => {
   const at = (iso: string) => new Date(iso);
+
+  it('screenshots (the owner, 20 Dec 2026): at most 3 a ticket, 5 MB each, PNG, JPEG or WebP', () => {
+    expect(SUPPORT_LIMITS.screenshots).toBe(3);
+    expect(SUPPORT_LIMITS.screenshotBytes).toBe(5 * 1024 * 1024);
+    expect(SUPPORT_SCREENSHOT_ACCEPT).toBe('image/png,image/jpeg,image/webp');
+  });
 
   it('a Jantrik reply after the last time the institute looked is new', () => {
     const last = { lastMessageBy: 'PLATFORM' as const, lastMessageAt: at('2027-01-02T10:00:00Z') };
