@@ -106,7 +106,9 @@ free until this change: it needs its price column, `InvoiceLineKind` value and b
 (`UNPRICED_MODULES` in `packages/shared/src/platform.ts` then loses it).
 
 **DIARY** (the class diary, build program item 10b, decision HW-1) is the same: a key with its
-platform switch and guards, free (`UNPRICED_MODULES`) until the owner prices it here.
+platform switch and guards, free (`UNPRICED_MODULES`) until the owner prices it here. So are
+**ADMISSION_CRM**, **LIBRARY**, **TRANSPORT** and **ASSETS** (the owner's decision of 20 Dec 2026,
+[plans/phase2.md](plans/phase2.md) → Module keys, P2-MK.2).
 
 ## Diary photos: the retention job, DI-1b (owner: January 2027)
 

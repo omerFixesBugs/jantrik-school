@@ -210,7 +210,8 @@ loads only at the phone step, as on the admission form, to stay inside the perfo
   and pages move under them. Existing institutes get their rows through a platform function (a
   migration cannot backfill them).
 - **Prices for every module.** Only CORE, ATTENDANCE, FEES and EXAMS have price columns today.
-  Seven modules are `UNPRICED_MODULES` and four more are new, so 11 need a price.
+  Eleven modules are `UNPRICED_MODULES` (with ADMISSION_CRM, LIBRARY, TRANSPORT and ASSETS since
+  20 Dec 2026) and four more are new, so 15 need a price.
   - Default (SS-12): move to rows instead of 11 more columns:
     - `platform_module_prices`: the list price per active student per month, set on
       `/platform/settings` (audited);

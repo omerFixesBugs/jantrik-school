@@ -2491,6 +2491,23 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
   Tests: `assets-rls.test.ts` (isolation, composite keys, grants, the one-resolution index, every
   CHECK); `schema-safety.test.ts` lists the five tables.
 
+### Module keys for the CRM, library, transport and assets (docs/plans/phase2.md → Module keys)
+
+The owner's decision of 20 Dec 2026: the admission CRM, the library, transport and the asset
+register each get their own module key in place of CORE. Two migrations, Tier C; no table, policy,
+grant, role or column changes.
+
+- `20261220124920_module_keys_phase2`: `module_key` + `ADMISSION_CRM`, `LIBRARY`, `TRANSPORT`,
+  `ASSETS`, alone (a new enum value cannot be used in the transaction that adds it). No backfill: a
+  missing `tenant_modules` row is "off". Never invoiced (`UNPRICED_MODULES`, P2-MK.2).
+- `20261220124930_platform_module_keys_phase2`: `platform_set_module` from its latest definition
+  (DIARY's, `20261207900200`) with the four added to the list, its body otherwise word for word
+  (CREATE OR REPLACE as `jantrik_platform` keeps its owner and grants). The rule of the lesson
+  evaluation's switch holds: every module of the latest definition is carried; no open branch
+  redefined it when this was written. `platform-institutes.test.ts` checks the list against
+  `PLATFORM_MODULES` and switches each of the four on and off for an institute made before them,
+  audited in both logs.
+
 ## Querying: `withContext`, `withTenant`, `tenantClient`
 
 > **In the API, services never call these.** Every authenticated request already runs inside one

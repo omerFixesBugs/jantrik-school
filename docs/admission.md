@@ -336,7 +336,17 @@ result on the status page behind their status code (S13). Routes under `/admissi
 
 Enquiries before an application: who asked, about which class, where they heard of the institute,
 how far it got, and when to call next. Decisions: [plans/phase2.md](plans/phase2.md) → P2-3.1 to
-P2-3.11. No SMS, no money, no queue; module CORE.
+P2-3.11. No SMS, no money, no queue. Module `ADMISSION_CRM`: its own key since the owner's
+decision of 20 Dec 2026 ([plans/phase2.md](plans/phase2.md) → Module keys), switched on by the
+platform and free for now; admission itself (cycles, applications, approval, the public form) stays
+CORE.
+
+- **While the CRM is off:** every lead and lead-source route answers 403 "Module not enabled"; the
+  sidebar has no follow-ups item; the lead pages show the locked-module page (the new, report and
+  sources pages to OWNER/ADMIN only, as before); `/admission` has no Enquiries link, and
+  `/admission/applications/new?lead=<id>` shows the locked-module page. What stays: the
+  applications made from leads (CORE), a class level's count of its leads (a class that leads name
+  is still not deleted), and the leads themselves, back as they were when the module is on again.
 
 - **Who:** OWNER/ADMIN see and manage every lead (add, edit, assign a counselor, convert, CSV,
   report, sources). A counselor is any ACTIVE staff member with a staff profile (else 422
