@@ -2,7 +2,9 @@
 
 **Tier C** (deleting data, a restrictive DELETE policy, a step of the log retention job, the
 read-only and exit rules): the owner merges. Module `CORE`. Plan and decisions P2-7a.1 to P2-7a.9:
-[plans/phase2.md](plans/phase2.md) → "Item 7a. Recycle bin". API:
+[plans/phase2.md](plans/phase2.md) → "Item 7a. Recycle bin"; P2-7a.8 and P2-7a.9 answered by the
+owner's decision 4 of 20 Dec 2026 ("The owner's decisions of 20 Dec 2026": teachers restore their
+own items within 30 days; a deactivated student is in the bin, restored by OWNER/ADMIN only). API:
 [`apps/api/src/recycle-bin`](../apps/api/src/recycle-bin) and each kind's adapter in its own
 module. Web: [`apps/web/src/app/(app)/recycle-bin`](<../apps/web/src/app/(app)/recycle-bin>) and
 [`apps/web/src/lib/recycle-bin.ts`](../apps/web/src/lib/recycle-bin.ts). Views and the list query:
@@ -13,18 +15,36 @@ exit: [exit.md](exit.md).
 ## What goes in
 
 Three deletes, each already a guarded hard delete in one transaction, now keep the work first, in
-that same transaction (a refused delete keeps nothing):
+that same transaction (a refused delete keeps nothing), and a student's deactivation keeps what it
+changed:
 
-| Kind              | Kept                                                        | Deleted by (unchanged)    | Its adapter                                   |
-| ----------------- | ----------------------------------------------------------- | ------------------------- | --------------------------------------------- |
-| `QUESTION`        | the `questions` row; its picture's file held (P2-7a.6)      | its teachers, OWNER/ADMIN | `exams/question-bank/question-bin.adapter.ts` |
-| `QUESTION_PAPER`  | a draft's `question_papers`, `_items` and `_sets` rows      | its editors (P2-2.21)     | `exams/question-papers/paper-bin.adapter.ts`  |
-| `ROUTINE_VERSION` | a version not in force yet, its `routine_periods` and cells | OWNER/ADMIN               | `routine/routine-bin.adapter.ts`              |
+| Kind              | Kept                                                                                | Deleted by (unchanged)    | Its adapter                                   |
+| ----------------- | ----------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------- |
+| `QUESTION`        | the `questions` row; its picture's file held (P2-7a.6)                              | its teachers, OWNER/ADMIN | `exams/question-bank/question-bin.adapter.ts` |
+| `QUESTION_PAPER`  | a draft's `question_papers`, `_items` and `_sets` rows                              | its editors (P2-2.21)     | `exams/question-papers/paper-bin.adapter.ts`  |
+| `ROUTINE_VERSION` | a version not in force yet, its `routine_periods` and cells                         | OWNER/ADMIN               | `routine/routine-bin.adapter.ts`              |
+| `STUDENT`         | no rows: what "Deactivate" changed (the status before, its `deleted_at`, the rolls) | OWNER/ADMIN               | `students/student-bin.adapter.ts`             |
 
 Nothing else is kept (money, history rows, auth, files alone, setup rows deletable only while
-unused, students: the plan's "Out of scope"). The DELETE routes keep their paths, roles and
-guards; each module's DELETE audit entry gains `binItemId`. The three delete dialogs say "It stays
-in the recycle bin for 30 days; an owner or admin can restore it".
+unused: the plan's "Out of scope"). The DELETE routes keep their paths, roles and guards; each
+module's DELETE audit entry gains `binItemId`. The question and paper delete dialogs say "It stays
+in the recycle bin for 30 days; you, or an owner or admin, can restore it"; the routine's (OWNER/ADMIN
+only) "an owner or admin can restore it"; the student's deactivate dialog "you can undo this from
+the recycle bin within 30 days".
+
+**Students** (the owner, 20 Dec 2026). "Deleting a student" is `POST /students/:id/deactivate`
+(OWNER/ADMIN, `students/student-admin.service.ts`): the one way a student leaves the lists without a
+reason, and the only student write with no way back until now. It deletes nothing: it sets
+`deleted_at` and INACTIVE and releases the current year's rolls (`roll` NULL, so another student
+can take the number); the section, the guardians, the fees and every history row stay. The bin
+item is written in its transaction, under the student's row lock (two deactivations at once: one
+item, the second 409 `DEACTIVATED`), and holds only the undo (`snapshot.tables` empty,
+`snapshot.undo`: `statusBefore`, `deletedAt`, `rolls` [{enrolmentId, sectionId, roll}]), never a
+copy of the student's rows: the row stays where it is. Its summary: the name, code, the class,
+section and roll of the current year (else the latest enrolment), the status before. Promotion,
+leaving (transferred, dropped out), TCs, graduation and their undo change a status and keep the
+history; they delete nothing and put nothing in the bin (a leaver later deactivated comes back as
+the leaver they were).
 
 **How it is kept** (P2-7a.1): one row in `recycle_bin_items` with the rows as `to_jsonb` gives them,
 parents first, with each table's columns and their types at the delete. The tables a kind keeps
@@ -59,15 +79,48 @@ stays listed, marked restored, until its day, and stays restored: the app's one 
 its restore, and a restored item never changes (the trigger `recycle_bin_items_update_guard`).
 Deleting the same row again makes a new item (one live item per row: `recycle_bin_items_one_live`).
 
+## Teachers (the owner, 20 Dec 2026)
+
+`GET /recycle-bin`, `GET /recycle-bin/:id` and `POST /recycle-bin/:id/restore` let in TEACHER too
+(ACCOUNTANT, STAFF, GUARDIAN: 403). A teacher's list holds only the items they deleted
+(`deleted_by_id`, in the query, so the keyset pages are the same); another person's item is 404
+for them on the preview and the restore, never 403 (its existence is not theirs to learn). They
+restore questions and papers (`RECYCLE_BIN_TEACHER_KINDS`); an item of another kind they deleted
+(an admin since made a teacher) is 403 `RESTORE_ADMIN_ONLY`, a student's always. The module's own
+rule for them is checked again by the adapter: a question's subject they still teach in an active
+section of the current year, a paper's in a section of its exam's year (403 `NOT_ASSIGNED`, as for
+making one; `exams/question-bank/question-teachers.ts`, `exams/question-papers/paper-teachers.ts`,
+shared with the services). OWNER/ADMIN see and restore everyone's.
+
 ## Restore (P2-7a.3)
 
-`POST /recycle-bin/:id/restore`, OWNER/ADMIN, one transaction under the item's row lock (a second
-restore waits, then gets 409 `ALREADY_RESTORED`; the purge waits too). The kind's module must be
-on (EXAMS for questions and papers): 403 `MODULE_OFF`. The adapter checks what the work belongs
-to, then every row comes back under its own id with every column as it was but `updated_at`, in
-one `INSERT … SELECT FROM jsonb_populate_recordset`, after the table's columns and types are
-compared with the snapshot's. Audited: the item's `recycle_bin_item` UPDATE (`restored: true`) and
-the entity's own CREATE with `restoredFrom` (a question's: its text's length, never its text).
+`POST /recycle-bin/:id/restore`, OWNER/ADMIN and a teacher for their own, one transaction under the
+item's row lock (a second restore waits, then gets 409 `ALREADY_RESTORED`; the purge waits too),
+taken with the teacher's filter so an item not theirs is never locked. In order: 404 (not theirs),
+403 `RESTORE_ADMIN_ONLY` (a kind they do not restore), 409 `ALREADY_RESTORED`, 409
+`RESTORE_TOO_LATE` with `lastDay` once the last day the list shows is over (for everyone, by the
+database's clock: "within 30 days"; such an item waits only for its purge), 403 `MODULE_OFF` (EXAMS
+for questions and papers), the snapshot's tables, then the adapter. The adapter checks what the
+work belongs to, then every row comes back under its own id with every column as it was but
+`updated_at`, in one `INSERT … SELECT FROM jsonb_populate_recordset`, after the table's columns and
+types are compared with the snapshot's. Audited: the item's `recycle_bin_item` UPDATE (`restored:
+true`) and the entity's own CREATE with `restoredFrom` (a question's: its text's length, never its
+text). The answer is the item with `rollsLeftOut` (`RecycleBinRestored`; empty but for a student).
+
+**A student** comes back under the student's row lock only if still as the deactivation left them
+(INACTIVE with its `deleted_at`), else 409 `STUDENT_CHANGED` (nothing else can change a deactivated
+student today; the check keeps it so). Back to ACTIVE counts against the plan's limit, as a return
+does (422 `STUDENT_LIMIT`, `students/student-limit.ts`, the same lock); section capacity is not
+checked (a return does not either). The status before comes back and `deleted_at` is cleared. Each
+released roll comes back where its enrolment is still in that section without a roll and no other
+student holds the number; else it is left out, and the answer (`rollsLeftOut`: year, section,
+roll), the preview (`free: false`) and the audit say so: the deactivation told the user the roll
+could be given to someone else, and the student is not kept out for it (a 409 would leave them no
+way back). A roll taken by a write committing at that moment is 409 `RESTORE_TAKEN` (`taken:
+'roll'`) with nothing changed; a retry leaves it out. Audited as the student's UPDATE
+(`oldValues` INACTIVE and `deletedAt`, `newValues` the status, `softDeleted: false`, the rolls back
+and left out, `restoredFrom`). Fees: nothing changes; an ACTIVE student is billed as any other, as
+after a return.
 
 Refused with nothing changed (409, each with what the screen needs to say it):
 
@@ -76,7 +129,8 @@ Refused with nothing changed (409, each with what the screen needs to say it):
 | `ALREADY_RESTORED`       | the item was restored                                                                                                                                                                                                                                                                                                   |
 | `RESTORE_TAKEN`          | its id is used again (`taken: 'id'`), or another routine version of its year starts that day (`taken: 'validFrom'`); any unique key hit                                                                                                                                                                                 |
 | `RESTORE_PARENT_GONE`    | `parent`: `subject`, `chapter` (with its name), `picture`, `examSubject`, `part` (a part the paper covers), `question` (with `missing` and `inBin`: those in the bin, "restore them first"), `academicYear`, `shift`, `section`, `subject`, `room` (with `missing`); `null` from a foreign key the adapter did not name |
-| `RESTORE_TOO_LATE`       | a routine version whose start day has come (it would rewrite days past), by the institute's today                                                                                                                                                                                                                       |
+| `RESTORE_TOO_LATE`       | its last day is over (`lastDay`, any kind); a routine version whose start day has come (it would rewrite days past), by the institute's today (`validFrom`)                                                                                                                                                             |
+| `STUDENT_CHANGED`        | a student no longer as the deactivation left them                                                                                                                                                                                                                                                                       |
 | `OUTSIDE_YEAR`           | a routine version whose start day is no longer in its academic year (the year's dates edited since; the create's rule), with `validFrom`, `startDate`, `endDate`                                                                                                                                                        |
 | `RESTORE_SCHEMA_CHANGED` | a table's columns or types differ from the snapshot's, a row's keys from its columns, or the kind's table list changed; checked for every table before the kind's own checks, and for a preview (`GET /recycle-bin/:id`) too                                                                                            |
 | `ARCHIVED`               | a paper whose exam is archived                                                                                                                                                                                                                                                                                          |
@@ -86,15 +140,19 @@ A question's picture is still in `stored_files` (held), so it simply points at i
 
 ## Screens
 
-`/recycle-bin` ("রিসাইকেল বিন", the sidebar's admin group, OWNER/ADMIN, module CORE): the items
+`/recycle-bin` ("রিসাইকেল বিন", the sidebar's admin group, OWNER/ADMIN and TEACHER, module CORE; a
+teacher's is titled "আপনার মুছে ফেলা জিনিস" / "Items you deleted", with their kinds to filter by and
+the restore button only on kinds they restore, else "only an owner or admin can restore this"): the items
 newest first (keyset by UUIDv7 id, 50 a page, "Show more"), filtered by kind; each with its kind,
 its name (a question's first line, a paper's title, a routine's start date), its subject, exam or
-year with counts, who deleted it and when, and "Can be restored until <day>" (or who restored it).
-"View" opens the preview: the question with its options or parts, a paper's title, instructions
-and first ten questions' first lines (a question in the bin is marked), a routine's bell and how
-many sections have classes. Never the kept rows. "Restore" answers under the item: a link to the
-restored work (a question: its subject's bank; a paper: its builder; a routine: the routine
-setup), or the refusal in words.
+year with counts, a student's code, class, section, roll and status before, who deleted it and
+when, and "Can be restored until <day>" (or who restored it). "View" opens the preview: the
+question with its options or parts, a paper's title, instructions and first ten questions' first
+lines (a question in the bin is marked), a routine's bell and how many sections have classes, a
+student's status to come back as and each roll given back or not (and a warning when changed
+since). Never the kept rows. "Restore" answers under the item: a link to the restored work (a
+question: its subject's bank; a paper: its builder; a routine: the routine setup; a student: the
+profile, with each roll left out in words), or the refusal in words.
 
 ## The purge (P2-7a.5, P2-7a.6)
 
@@ -103,7 +161,9 @@ for each institute before its logs: items past `purge_after` and the run's cutof
 over, above), 200 a transaction, their held files deleted through the file store unless the item
 was restored (`deleteMany`: one statement and one update of the total for all of them, no query per
 file, so a night of many fits the job's 15 s), then the items, one audit entry each (no actor,
-`purged: true`). Read-only institutes are skipped. Its log lines and checks:
+`purged: true`). A student's item holds no rows and no files: its purge removes the item only, never
+the student, who stays deactivated with every history row. Read-only institutes are skipped. Its
+log lines and checks:
 [exit.md](exit.md) → Retention, [deploy.md](deploy.md) → Monitoring. A held picture still counts in
 the institute's file total until the purge.
 
@@ -119,5 +179,12 @@ the institute. The exit's purge (X2b, not built) deletes the bin by its class; t
 `packages/shared/src/recycle-bin.test.ts` (the label rule), `apps/api/test/recycle-bin.e2e-spec.ts`
 (each kind deleted, listed, previewed and restored equal to the rows before; every 409; roles;
 module off; read-only; another institute; two restores at once; the purge with its file, a
-restored item's file kept; the sweep's line), `apps/web/src/lib/recycle-bin.test.ts` (the links),
-`apps/web/e2e/recycle-bin.spec.ts` (a question deleted and restored on a phone).
+restored item's file kept; the sweep's line), `apps/api/test/recycle-bin-people.e2e-spec.ts` (the
+owner's decisions of 20 Dec 2026: a teacher's own items only, 404 for another's, `NOT_ASSIGNED`,
+`RESTORE_TOO_LATE` at 31 days for a teacher and an admin; a student deactivated, previewed and
+restored with the roll, a leaver back as a leaver, a roll given away left out, `STUDENT_CHANGED`,
+two deactivations at once, `STUDENT_LIMIT`, a teacher's 403/404, the purge leaving the student,
+read-only), `apps/web/src/lib/recycle-bin.test.ts` (the links, the role helpers),
+`apps/web/e2e/recycle-bin.spec.ts` (a question deleted and restored on a phone by the owner and by
+a teacher in "Items you deleted"), `apps/web/e2e/students.spec.ts` (a student deactivated and
+restored with the roll).

@@ -257,7 +257,10 @@ application with its decision, cancel request and end, refused and cancelled one
 **Classified with phase 2 item 7a** (19 Dec 2026, the recycle bin): `INSTITUTE`:
 `recycle_bin_items` (the owners' deleted work is still theirs for its 30 days). Each snapshot holds
 rows of `INSTITUTE` tables only, which exclude no column and hold no file column, so an item's
-snapshot carries nothing the export would leave out (`recycle-bin-rls.test.ts`).
+snapshot carries nothing the export would leave out (`recycle-bin-rls.test.ts`). A `STUDENT` item
+(the owner's decision of 20 Dec 2026, a deactivated student) holds no rows at all, only what the
+deactivation changed (status, its time, roll numbers); the student's own rows stay in their tables
+and classes.
 
 ## Delivery and storage (decision X-E)
 
@@ -610,8 +613,10 @@ owner's rule: **nothing is removed before its period ends.**
   first, at most 200 a transaction under their row locks, again while a call takes a whole batch;
   the items not restored give their held files back to the file store first, in one delete (the
   institute's total kept in step; no query per file); one audit entry per item (`recycle_bin_item`
-  DELETE, no actor, `purged: true`). The restrictive policy `recycle_bin_purge_only` lets no item go
-  earlier, whoever deletes. After it the step counts items still more than an hour past their day:
+  DELETE, no actor, `purged: true`). A `STUDENT` item (a deactivated student, 20 Dec 2026) holds no
+  rows and no files: its purge deletes the item only, never the student, who stays deactivated
+  with all their history (`recycle-bin-people.e2e-spec.ts`). The restrictive policy
+  `recycle_bin_purge_only` lets no item go earlier, whoever deletes. After it the step counts items still more than an hour past their day:
   an error (`Recycle bin for <id> left <n> items past their 30 days`); a failure is logged by id and
   error name (`Recycle bin purge failed for <id>: <name>`). Its own run line (X3's line above is
   unchanged; deploy.md → Monitoring):

@@ -2493,9 +2493,15 @@ kind = 'PROBLEM' AND closed_at IS NULL` (the problems list). Grants `SELECT, INS
 
 ### The recycle bin (phase 2 item 7a, docs/recycle-bin.md)
 
-One migration, `20261219112744_recycle_bin`: the enum `recycle_bin_kind` (QUESTION,
+Two migrations. `20261219112744_recycle_bin`: the enum `recycle_bin_kind` (QUESTION,
 QUESTION_PAPER, ROUTINE_VERSION) and one tenant table. No policy, grant, column or function of an
 existing table changes (the three deletes it keeps are ordinary module code).
+`20261220191100_recycle_bin_students` (the owner's decision of 20 Dec 2026): the enum value
+`STUDENT` only (`ALTER TYPE … ADD VALUE`, alone in its migration). A STUDENT item's `entity_id` is
+the deactivated student, its `snapshot.tables` is empty and `snapshot.undo` holds what the
+deactivation changed (the status before, its `deleted_at`, the released rolls): the `students` row
+is never copied and never deleted, so its purge removes the item only (`RECYCLE_BIN_TABLES.STUDENT`
+is empty).
 
 - **`recycle_bin_items`**: one deleted piece of work, kept 30 days. `kind`, `entity_id` (the
   deleted root row: it comes back under its own id), `label` (1–200, trimmed, one line, no control
