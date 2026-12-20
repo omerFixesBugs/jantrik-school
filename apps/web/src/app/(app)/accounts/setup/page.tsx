@@ -10,7 +10,7 @@ import {
 } from '@jantrik/shared';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import {
   AccountsTabs,
@@ -29,7 +29,12 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Locale } from '@/i18n/config';
-import { accountEdit, type AccountEditForm } from '@/lib/accounts-chart';
+import {
+  accountEdit,
+  rebaseNames,
+  type AccountEditForm,
+  type AccountNames,
+} from '@/lib/accounts-chart';
 import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { canSee, navItem } from '@/lib/navigation';
@@ -223,7 +228,8 @@ function Opening({ setup }: { setup: AccountsSetup }) {
 
 /**
  * Names, in Bangla and (optionally) English, edited in place. `stale`: the row changed since the
- * editor opened (409 STALE): what was typed stays, and `onReload` moves it onto the latest copy.
+ * editor opened (409 STALE): what was typed stays, and `onReload` (given what the form holds now)
+ * moves it onto the latest copy.
  */
 function NamesEditor({
   idPrefix,
@@ -235,11 +241,11 @@ function NamesEditor({
   onCancel,
 }: {
   idPrefix: string;
-  initial: { nameBn: string; nameEn: string | null };
+  initial: AccountNames;
   extra?: ReactNode;
   stale?: boolean;
-  onReload?: () => void;
-  onSave: (names: { nameBn: string; nameEn: string | null }) => Promise<boolean>;
+  onReload?: (typed: AccountNames) => void;
+  onSave: (names: AccountNames) => Promise<boolean>;
   onCancel: () => void;
 }) {
   const t = useTranslations('accounts.setup');
@@ -273,7 +279,7 @@ function NamesEditor({
               size="sm"
               variant="outline"
               className="mt-1 w-fit"
-              onClick={onReload}
+              onClick={() => onReload({ nameBn, nameEn })}
             >
               {t('reload')}
             </Button>
@@ -412,6 +418,17 @@ function Funds({ setup }: { setup: AccountsSetup }) {
   );
 }
 
+/**
+ * The chart's rename form: the copy it is from (frozen: an edit is from it, review of #170), the
+ * names it shows, a key that remounts it on Reload, and whether it went stale (409 STALE).
+ */
+interface RenameForm {
+  base: AccountView;
+  names: AccountNames;
+  key: number;
+  stale: boolean;
+}
+
 /** The chart: accounts by kind and group; add, rename, deactivate a used one, delete an unused one. */
 function Chart({ setup }: { setup: AccountsSetup }) {
   const t = useTranslations('accounts.setup');
@@ -420,9 +437,11 @@ function Chart({ setup }: { setup: AccountsSetup }) {
   const write = useWrite();
   const { session } = useAuth();
   const queryClient = useQueryClient();
-  // The copy the rename form opened on (frozen: an edit is from it), and whether it went stale.
-  const [editing, setEditing] = useState<AccountView | null>(null);
-  const [stale, setStale] = useState(false);
+  const [editing, setEditing] = useState<RenameForm | null>(null);
+  // Accounts with a switch or a delete under way: a double click is never a second write from the
+  // same copy (which would be STALE about the person's own click; review round 1 of #175).
+  const pending = useRef(new Set<string>());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [code, setCode] = useState('');
   const [nameBn, setNameBn] = useState('');
   const [nameEn, setNameEn] = useState('');
@@ -464,14 +483,37 @@ function Chart({ setup }: { setup: AccountsSetup }) {
       ? write(`/accounts/chart/${base.id}`, 'PATCH', body, onStale)
       : Promise.resolve(true);
   };
-  /** The rename form onto the account as it is now; what was typed stays. */
-  const reload = async (id: string) => {
+  /** One switch or delete of a row at a time; its buttons are disabled meanwhile. */
+  const rowWrite = async (id: string, run: () => Promise<boolean>) => {
+    if (pending.current.has(id)) return;
+    pending.current.add(id);
+    setBusy(new Set(pending.current));
+    try {
+      await run();
+    } finally {
+      pending.current.delete(id);
+      setBusy(new Set(pending.current));
+    }
+  };
+  /**
+   * The rename form onto the account as it is now (review round 1 of #175): a name the person did
+   * not touch takes the latest value, one they typed stays; the form is remounted with them.
+   */
+  const reload = async (form: RenameForm, typed: AccountNames) => {
     await queryClient.invalidateQueries({ queryKey: ['accounts'] });
     const latest = queryClient
       .getQueryData<AccountsSetup>(accountKeys.setup(session?.tenant?.id))
-      ?.accounts.find((x) => x.id === id);
-    setEditing(latest ?? null);
-    setStale(false);
+      ?.accounts.find((x) => x.id === form.base.id);
+    setEditing(
+      latest
+        ? {
+            base: latest,
+            names: rebaseNames(form.base, latest, typed),
+            key: form.key + 1,
+            stale: false,
+          }
+        : null,
+    );
   };
 
   const row = (a: AccountView) => (
@@ -486,10 +528,14 @@ function Chart({ setup }: { setup: AccountsSetup }) {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              setEditing(a);
-              setStale(false);
-            }}
+            onClick={() =>
+              setEditing({
+                base: a,
+                names: { nameBn: a.nameBn, nameEn: a.nameEn },
+                key: 0,
+                stale: false,
+              })
+            }
           >
             {t('rename')}
           </Button>
@@ -498,7 +544,10 @@ function Chart({ setup }: { setup: AccountsSetup }) {
               size="sm"
               variant="ghost"
               data-testid="account-overdraft"
-              onClick={() => void edit(a, { allowOverdraft: !a.allowOverdraft })}
+              disabled={busy.has(a.id)}
+              onClick={() =>
+                void rowWrite(a.id, () => edit(a, { allowOverdraft: !a.allowOverdraft }))
+              }
             >
               {a.allowOverdraft ? t('stopOverdraft') : t('allowOverdraft')}
             </Button>
@@ -507,7 +556,8 @@ function Chart({ setup }: { setup: AccountsSetup }) {
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => void edit(a, { isActive: !a.isActive })}
+              disabled={busy.has(a.id)}
+              onClick={() => void rowWrite(a.id, () => edit(a, { isActive: !a.isActive }))}
             >
               {a.isActive ? t('deactivate') : t('activate')}
             </Button>
@@ -516,24 +566,25 @@ function Chart({ setup }: { setup: AccountsSetup }) {
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => void write(`/accounts/chart/${a.id}`, 'DELETE')}
+              disabled={busy.has(a.id)}
+              onClick={() => void rowWrite(a.id, () => write(`/accounts/chart/${a.id}`, 'DELETE'))}
             >
               {t('delete')}
             </Button>
           )}
         </span>
       </div>
-      {editing?.id === a.id && (
+      {editing?.base.id === a.id && (
         <NamesEditor
+          key={editing.key}
           idPrefix={`account-${a.id}`}
-          initial={editing}
-          stale={stale}
-          onReload={() => void reload(a.id)}
-          onCancel={() => {
-            setEditing(null);
-            setStale(false);
-          }}
-          onSave={(names) => edit(editing, names, () => setStale(true))}
+          initial={editing.names}
+          stale={editing.stale}
+          onReload={(typed) => void reload(editing, typed)}
+          onCancel={() => setEditing(null)}
+          onSave={(names) =>
+            edit(editing.base, names, () => setEditing((form) => form && { ...form, stale: true }))
+          }
         />
       )}
     </li>

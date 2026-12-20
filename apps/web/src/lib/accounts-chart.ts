@@ -35,3 +35,27 @@ export function accountEdit(base: AccountCopy, form: AccountEditForm): UpdateAcc
   }
   return Object.keys(body).length > 0 ? { ...body, updatedAt: base.updatedAt } : null;
 }
+
+/** An account's names, as the rename form holds them. */
+export interface AccountNames {
+  nameBn: string;
+  nameEn: string | null;
+}
+
+/**
+ * The rename form moved onto the latest copy (Reload after 409 STALE; review round 1 of #175): a
+ * name still as the form opened it (`was`, spaces aside) takes the latest copy's value, and a name
+ * the person typed keeps what they typed. Saving then sends only what they typed, so the other
+ * person's change is never undone by a field nobody touched here.
+ */
+export function rebaseNames(
+  was: AccountNames,
+  latest: AccountNames,
+  typed: AccountNames,
+): AccountNames {
+  const nameEn = typed.nameEn?.trim() || null;
+  return {
+    nameBn: typed.nameBn.trim() === was.nameBn ? latest.nameBn : typed.nameBn,
+    nameEn: nameEn === was.nameEn ? latest.nameEn : typed.nameEn,
+  };
+}
