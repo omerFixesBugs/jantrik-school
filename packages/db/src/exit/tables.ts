@@ -369,6 +369,16 @@ export const EXIT_TABLES: Readonly<Record<string, ExitTable>> = {
       author_user_id: 'the institute member who wrote it (a person, not an authentication value)',
     },
   },
+  // The owner's decision of 20 Dec 2026: the screenshots the institute attached to its messages
+  // (which file, which message, its place on the ticket). The images themselves are its stored
+  // files, exported under files/support-screenshot/.
+  support_ticket_screenshots: {
+    class: 'INSTITUTE',
+    reviewed: {
+      ticket_id:
+        'the support ticket the screenshot belongs to (a support ticket, not an access ticket)',
+    },
+  },
 
   // ── Promotion (P5) ──
   promotion_runs: institute,

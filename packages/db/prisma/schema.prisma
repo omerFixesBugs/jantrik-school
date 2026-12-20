@@ -1096,8 +1096,9 @@ model Tenant {
   assetLogEntries AssetLogEntry[]
 
   // Support tickets (phase 2 item 7b).
-  supportTickets        SupportTicket[]
-  supportTicketMessages SupportTicketMessage[]
+  supportTickets           SupportTicket[]
+  supportTicketMessages    SupportTicketMessage[]
+  supportTicketScreenshots SupportTicketScreenshot[]
 
   @@index([instituteTypeId])
   @@map("tenants")
@@ -4249,6 +4250,9 @@ enum StoredFileKind {
   DIARY_IMAGE
   /// A question's picture, a diagram (phase 2 item 2a, docs/exams.md → The question bank).
   QUESTION_IMAGE
+  /// A screenshot on a support ticket (phase 2 item 7b, the owner's decision of 20 Dec 2026;
+  /// docs/platform.md → Support tickets).
+  SUPPORT_SCREENSHOT
 
   @@map("stored_file_kind")
 }
@@ -4274,15 +4278,16 @@ model StoredFile {
   tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   createdBy User?  @relation("StoredFileCreatedBy", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Restrict)
 
-  student          Student?               @relation("StudentPhoto")
-  profileLogo      InstituteProfile?      @relation("InstituteProfileLogo")
-  profileSignature InstituteProfile?      @relation("InstituteProfileSignature")
-  profileSeal      InstituteProfile?      @relation("InstituteProfileSeal")
-  documentAsset    DocumentTemplateAsset? @relation("DocumentTemplateAssetFile")
-  examBoardLogo    ExamBoard?             @relation("ExamBoardLogo")
-  bazarPhoto       BazarEntryPhoto?       @relation("BazarEntryPhotoFile")
-  diaryImage       DiaryEntryImage?       @relation("DiaryEntryImageFile")
-  questionPicture  Question?              @relation("QuestionPicture")
+  student           Student?                 @relation("StudentPhoto")
+  profileLogo       InstituteProfile?        @relation("InstituteProfileLogo")
+  profileSignature  InstituteProfile?        @relation("InstituteProfileSignature")
+  profileSeal       InstituteProfile?        @relation("InstituteProfileSeal")
+  documentAsset     DocumentTemplateAsset?   @relation("DocumentTemplateAssetFile")
+  examBoardLogo     ExamBoard?               @relation("ExamBoardLogo")
+  bazarPhoto        BazarEntryPhoto?         @relation("BazarEntryPhotoFile")
+  diaryImage        DiaryEntryImage?         @relation("DiaryEntryImageFile")
+  questionPicture   Question?                @relation("QuestionPicture")
+  supportScreenshot SupportTicketScreenshot? @relation("SupportTicketScreenshotFile")
 
   @@unique([tenantId, id])
   // What the kind-bound foreign keys point at.
@@ -5182,9 +5187,10 @@ model SupportTicket {
   createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant   Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  openedBy User                   @relation("SupportTicketOpenedBy", fields: [openedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  messages SupportTicketMessage[]
+  tenant      Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  openedBy    User                      @relation("SupportTicketOpenedBy", fields: [openedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  messages    SupportTicketMessage[]
+  screenshots SupportTicketScreenshot[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, number])
@@ -5211,16 +5217,49 @@ model SupportTicketMessage {
   body            String
   createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  ticket        SupportTicket  @relation(fields: [tenantId, ticketId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  authorUser    User?          @relation("SupportTicketMessageBy", fields: [authorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  platformAdmin PlatformAdmin? @relation(fields: [platformAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant        Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ticket        SupportTicket             @relation(fields: [tenantId, ticketId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  authorUser    User?                     @relation("SupportTicketMessageBy", fields: [authorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  platformAdmin PlatformAdmin?            @relation(fields: [platformAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  screenshots   SupportTicketScreenshot[]
 
   @@unique([tenantId, id])
+  // What a screenshot's key points at: a message of that very ticket.
+  @@unique([tenantId, ticketId, id])
   @@index([tenantId, ticketId, createdAt])
   @@index([authorUserId])
   @@index([platformAdminId])
   @@map("support_ticket_messages")
+}
+
+/// A screenshot on an institute's message (the owner's decision of 20 Dec 2026, 7b): a
+/// SUPPORT_SCREENSHOT stored file, at most 3 a ticket across its messages (positions 1–3, once
+/// each). Append-only, as the messages: nobody changes or removes one, so its file stays while the
+/// ticket does. Jantrik reads one only through platform_get_support_screenshot.
+model SupportTicketScreenshot {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  ticketId  String         @map("ticket_id") @db.Uuid
+  /// An INSTITUTE message of this ticket, by the signed person who attached it (a policy).
+  messageId String         @map("message_id") @db.Uuid
+  /// 1–3 (CHECK), once per ticket: the ticket's limit in the database too.
+  position  Int            @db.SmallInt
+  fileId    String         @map("file_id") @db.Uuid
+  /// Always SUPPORT_SCREENSHOT (CHECK): part of the foreign key, so the file can only be one.
+  fileKind  StoredFileKind @default(SUPPORT_SCREENSHOT) @map("file_kind")
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ticket  SupportTicket        @relation(fields: [tenantId, ticketId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  message SupportTicketMessage @relation(fields: [tenantId, ticketId, messageId], references: [tenantId, ticketId, id], onDelete: Restrict, onUpdate: Restrict)
+  file    StoredFile           @relation("SupportTicketScreenshotFile", fields: [tenantId, fileId, fileKind], references: [tenantId, id, kind], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, ticketId, position])
+  // One file is used in one place (also the foreign key's index).
+  @@unique([tenantId, fileId, fileKind])
+  @@index([tenantId, messageId])
+  @@map("support_ticket_screenshots")
 }
 
 // ───────────────────────────── Promotion and new session (sprint 1 P5) ─────────────────────────────

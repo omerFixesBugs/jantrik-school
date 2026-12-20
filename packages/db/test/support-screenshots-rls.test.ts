@@ -184,33 +184,37 @@ describe('support screenshots RLS', () => {
           const rows = await tx.supportTicketScreenshot.findMany({ select: { ticketId: true } });
           expect(rows.map((r) => r.ticketId)).toEqual([me.ticketId]);
         });
-        // Not with the other's id, nor onto the other's ticket, message or file.
+        // Not with the other's id, nor onto the other's ticket and message (no such message of
+        // mine: the restrictive policy refuses it before the foreign key), nor the other's file.
         await expect(attach(me, other, otherFile, 2, other.tenantId)).rejects.toThrow(RLS);
-        await expect(attach(me, other, otherFile, 2)).rejects.toThrow(FK);
+        await expect(attach(me, other, otherFile, 2)).rejects.toThrow(RLS);
         await expect(attach(me, me, otherFile, 2)).rejects.toThrow(FK);
       }
     });
 
     it('append-only: the app inserts and reads, never changes or removes one; the platform only reads', async () => {
-      await as(a, async (tx) => {
-        await expect(
-          tx.$executeRaw`UPDATE support_ticket_screenshots SET position = 3`,
-        ).rejects.toThrow(DENIED);
-        await expect(tx.$executeRaw`DELETE FROM support_ticket_screenshots`).rejects.toThrow(
-          DENIED,
-        );
-      });
+      // One statement a transaction: a refused one aborts it.
+      await expect(
+        as(a, (tx) => tx.$executeRaw`UPDATE support_ticket_screenshots SET position = 3`),
+      ).rejects.toThrow(DENIED);
+      await expect(
+        as(a, (tx) => tx.$executeRaw`DELETE FROM support_ticket_screenshots`),
+      ).rejects.toThrow(DENIED);
       const [row] = await owner.$queryRaw<
         { app: string[]; platform: string[]; platform_app: boolean }[]
       >`
         SELECT
           ARRAY(SELECT p FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS p
-                WHERE has_table_privilege('jantrik_app', 'support_ticket_screenshots', p)
-                   OR has_any_column_privilege('jantrik_app', 'support_ticket_screenshots', p))
+                WHERE CASE WHEN p = 'DELETE'
+                        THEN has_table_privilege('jantrik_app', 'support_ticket_screenshots', p)
+                        ELSE has_any_column_privilege('jantrik_app', 'support_ticket_screenshots', p)
+                      END)
             AS app,
           ARRAY(SELECT p FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS p
-                WHERE has_table_privilege('jantrik_platform', 'support_ticket_screenshots', p)
-                   OR has_any_column_privilege('jantrik_platform', 'support_ticket_screenshots', p))
+                WHERE CASE WHEN p = 'DELETE'
+                        THEN has_table_privilege('jantrik_platform', 'support_ticket_screenshots', p)
+                        ELSE has_any_column_privilege('jantrik_platform', 'support_ticket_screenshots', p)
+                      END)
             AS platform,
           has_any_column_privilege('jantrik_platform_app', 'support_ticket_screenshots', 'SELECT')
             AS platform_app`;
@@ -262,9 +266,20 @@ describe('support screenshots RLS', () => {
           }),
         ),
       ).rejects.toThrow(CHECK);
-      // The message must be one of that ticket's.
+      // The message must be one of that ticket's (the restrictive policy, then the foreign key).
       await expect(
         attach(a, { ticketId: other.ticketId, messageId: t.messageId }, files[3]!, 1),
+      ).rejects.toThrow(RLS);
+      await expect(
+        withTenant(
+          owner,
+          a.tenantId,
+          (tx) => tx.$executeRaw`
+            INSERT INTO support_ticket_screenshots (id, tenant_id, ticket_id, message_id, position,
+                                                    file_id)
+            VALUES (gen_random_uuid(), ${a.tenantId}::uuid, ${other.ticketId}::uuid,
+                    ${t.messageId}::uuid, 1, ${files[3]!}::uuid)`,
+        ),
       ).rejects.toThrow(FK);
       // A file in use is kept.
       await expect(
@@ -276,9 +291,9 @@ describe('support screenshots RLS', () => {
       const t = await openTicket(a, 4);
       const file = await putFile(a);
       // A colleague cannot add to someone else's message.
-      await expect(attach({ tenantId: a.tenantId, userId: a.otherUserId }, t, file, 1)).rejects.toThrow(
-        RLS,
-      );
+      await expect(
+        attach({ tenantId: a.tenantId, userId: a.otherUserId }, t, file, 1),
+      ).rejects.toThrow(RLS);
       const shown = await as(a, (tx) =>
         tx.supportTicket.findUniqueOrThrow({
           where: { id: t.ticketId },
@@ -291,9 +306,9 @@ describe('support screenshots RLS', () => {
             ${shown.updatedAt}::timestamptz, '127.0.0.1')::text AS id`;
         return row!.id;
       });
-      await expect(attach(a, { ticketId: t.ticketId, messageId: jantrik }, file, 1)).rejects.toThrow(
-        RLS,
-      );
+      await expect(
+        attach(a, { ticketId: t.ticketId, messageId: jantrik }, file, 1),
+      ).rejects.toThrow(RLS);
       await attach(a, t, file, 1);
     });
   });
@@ -305,8 +320,9 @@ describe('support screenshots RLS', () => {
       await attach(b, t, attached, 1);
       const loose = await putFile(b); // a screenshot nothing points at
       const photo = await putFile(b, 'STUDENT_PHOTO', 7, 'image/jpeg');
-      const seen = await asPlatformOwner((tx) =>
-        tx.$queryRaw<{ id: string }[]>`
+      const seen = await asPlatformOwner(
+        (tx) =>
+          tx.$queryRaw<{ id: string }[]>`
           SELECT id FROM stored_files WHERE id IN (${attached}::uuid, ${loose}::uuid, ${photo}::uuid)`,
       );
       expect(seen.map((r) => r.id)).toEqual([attached]);
@@ -336,7 +352,7 @@ describe('support screenshots RLS', () => {
   });
 
   describe('platform_get_support_screenshot', () => {
-    it("returns a file attached to a message of that ticket, and audits the view; any other file is not found", async () => {
+    it('returns a file attached to a message of that ticket, and audits the view; any other file is not found', async () => {
       const t = await openTicket(a, 5);
       const file = await putFile(a, 'SUPPORT_SCREENSHOT', 9, 'image/jpeg');
       await attach(a, t, file, 1);
@@ -380,7 +396,10 @@ describe('support screenshots RLS', () => {
       }
       expect(
         await owner.platformAuditLog.count({
-          where: { action: 'SUPPORT_SCREENSHOT_VIEW', targetTenantId: { in: [a.tenantId, b.tenantId] } },
+          where: {
+            action: 'SUPPORT_SCREENSHOT_VIEW',
+            targetTenantId: { in: [a.tenantId, b.tenantId] },
+          },
         }),
       ).toBe(1);
     });
@@ -413,7 +432,10 @@ describe('support screenshots RLS', () => {
         return row!.v;
       });
       expect(v.messages).toEqual([
-        expect.objectContaining({ author: 'INSTITUTE', screenshots: [{ id: first }, { id: second }] }),
+        expect.objectContaining({
+          author: 'INSTITUTE',
+          screenshots: [{ id: first }, { id: second }],
+        }),
       ]);
     });
   });
