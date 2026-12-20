@@ -59,3 +59,87 @@ export function rebaseNames(
     nameEn: nameEn === was.nameEn ? latest.nameEn : typed.nameEn,
   };
 }
+
+/** The names as the rename form's fields hold them (an English name left empty is ''). */
+export interface NamesText {
+  nameBn: string;
+  nameEn: string;
+}
+
+/** An account as the rename form needs it. */
+export type RenameCopy = AccountCopy & { id: string };
+
+/**
+ * The chart's open rename form (review round 2 of #175). One invariant: `names` (what the fields
+ * hold) and `base` (the copy whose `updatedAt` a Save sends) always come from one snapshot, and
+ * each snapshot has a `key` never used before, which remounts the editor.
+ */
+export interface RenameForm<A extends RenameCopy> {
+  base: A;
+  names: NamesText;
+  key: number;
+  /** A Save answered 409 STALE: the copy changed since it was taken. */
+  stale: boolean;
+  /** A Reload is under way (its button disabled; a second one is not started). */
+  reloading: boolean;
+}
+
+export interface RenameState<A extends RenameCopy> {
+  form: RenameForm<A> | null;
+  /** The next snapshot's key: it only grows, so a key is never used twice. */
+  nextKey: number;
+}
+
+/**
+ * `open`: Rename on a row (on the row already open it does nothing: the form stays on its own
+ * copy, what was typed kept). `type`: the fields changed. `stale`: a Save was 409 STALE.
+ * `reloadStart` / `reloaded`: Reload, with the account as it is now (null: gone). Every action but
+ * `open` names the snapshot (`key`) it is for and is dropped once that snapshot is gone.
+ */
+export type RenameAction<A extends RenameCopy> =
+  | { type: 'open'; account: A }
+  | { type: 'type'; key: number; names: NamesText }
+  | { type: 'stale'; key: number }
+  | { type: 'reloadStart'; key: number }
+  | { type: 'reloaded'; key: number; latest: A | null }
+  | { type: 'close'; key: number };
+
+export function closedRename<A extends RenameCopy>(): RenameState<A> {
+  return { form: null, nextKey: 1 };
+}
+
+const namesText = (a: AccountNames): NamesText => ({ nameBn: a.nameBn, nameEn: a.nameEn ?? '' });
+
+export function renameReducer<A extends RenameCopy>(
+  state: RenameState<A>,
+  action: RenameAction<A>,
+): RenameState<A> {
+  const { form } = state;
+  /** A new snapshot: its base and its names together, under a key never used before. */
+  const snapshot = (base: A, names: NamesText): RenameState<A> => ({
+    form: { base, names, key: state.nextKey, stale: false, reloading: false },
+    nextKey: state.nextKey + 1,
+  });
+  if (action.type === 'open') {
+    if (form?.base.id === action.account.id) return state;
+    return snapshot(action.account, namesText(action.account));
+  }
+  if (!form || form.key !== action.key) return state;
+  switch (action.type) {
+    case 'type':
+      return { ...state, form: { ...form, names: action.names } };
+    case 'stale':
+      return form.stale ? state : { ...state, form: { ...form, stale: true } };
+    case 'reloadStart':
+      return form.reloading ? state : { ...state, form: { ...form, reloading: true } };
+    case 'reloaded': {
+      if (!form.reloading) return state;
+      const { latest } = action;
+      if (!latest) return { ...state, form: null };
+      // The names as they are now (typing during the Reload kept), rebased onto the latest copy.
+      return snapshot(latest, namesText(rebaseNames(form.base, latest, form.names)));
+    }
+    case 'close':
+      return { ...state, form: null };
+  }
+}
