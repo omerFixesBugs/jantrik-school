@@ -61,7 +61,7 @@ import { ApiError } from '@/lib/api/errors';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useErrorMessage, useLabel, useMeContext } from '@/lib/hooks';
 import { displayName } from '@/lib/names';
-import { yearToEnrol } from '@/lib/student-enrol';
+import { alreadyEnrolled, enrolProblems, yearToEnrol } from '@/lib/student-enrol';
 
 type Dialog =
   | 'edit'
@@ -90,6 +90,7 @@ function useStudentMutation<I>(
   done?: () => void,
 ) {
   const t = useTranslations('profile');
+  const label = useLabel();
   const describe = useErrorMessage();
   const { session } = useAuth();
   const queryClient = useQueryClient();
@@ -114,6 +115,11 @@ function useStudentMutation<I>(
           STUDENT_LIMIT: t('errorStudentLimit'),
           NOT_A_NEW_YEAR: t('errorNotANewYear'),
           ENROLMENT_IN_USE: t('errorEnrolmentInUse'),
+          // Its `field` is the year, which no form has: words, not "fix the fields in red".
+          ALREADY_ENROLLED: t('errorAlreadyEnrolled', {
+            classLevel: label('class_level', 'Class', { inText: true }),
+            academicYear: label('academic_year', 'Academic year', { inText: true }),
+          }),
         };
         if (e.code && known[e.code]) return void toast.error(known[e.code]!);
         if ([400, 409, 422].includes(e.status)) return void toast.error(t('errorCheckForm'));
@@ -324,6 +330,7 @@ function Profile() {
               {t('notEnrolledIn', {
                 year: enrolYear.name,
                 classLevel: label('class_level', 'Class', { inText: true }),
+                academicYear: label('academic_year', 'Academic year', { inText: true }),
               })}
             </p>
           )}
@@ -828,6 +835,9 @@ function EnrolDialog({
   const [sectionId, setSectionId] = useState('');
   const [studyGroupId, setStudyGroupId] = useState(profile.enrolments[0]?.studyGroup?.id ?? '');
   const [roll, setRoll] = useState('');
+  const [touched, setTouched] = useState(false);
+  const required = useTranslations('admission')('errorRequired');
+  const queryClient = useQueryClient();
   const serverErrors = useServerFieldErrors();
   const save = useStudentMutation(
     profile.id,
@@ -844,7 +854,11 @@ function EnrolDialog({
       }),
     onClose,
   );
-  const errors = serverErrors(save.error);
+  const missing = enrolProblems({ classLevelId });
+  const errors: Record<string, string> = {
+    ...serverErrors(save.error),
+    ...(touched && missing.classLevelId ? { classLevelId: required } : {}),
+  };
   return (
     <FormDialog
       open
@@ -855,12 +869,26 @@ function EnrolDialog({
       })}
       description={t('enrolHint', {
         classLevel: label('class_level', 'Class', { inText: true }),
+        academicYear: label('academic_year', 'Academic year', { inText: true }),
         section: label('section', 'Section', { inText: true }),
         roll: label('roll', 'Roll', { inText: true }),
       })}
       submitLabel={t('enrolSubmit')}
       pending={save.isPending}
-      onSubmit={() => classLevelId && save.mutate(undefined)}
+      onSubmit={() => {
+        setTouched(true);
+        if (Object.keys(missing).length > 0) return;
+        save.mutate(undefined, {
+          // Added meanwhile (another tab or admin): the hook says so in words; show that class.
+          onError: (e) => {
+            if (!alreadyEnrolled(e)) return;
+            void queryClient.invalidateQueries({
+              queryKey: ['student', session?.tenant?.id, profile.id],
+            });
+            onClose();
+          },
+        });
+      }}
       testId="enrol-dialog"
     >
       <SelectField

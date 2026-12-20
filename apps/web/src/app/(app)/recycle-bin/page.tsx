@@ -630,6 +630,7 @@ function PreviewBody({ body }: { body: RecycleBinPreviewBody }) {
                 {t('notEnrolledIn', {
                   year: body.notEnrolledIn,
                   classLevel: label('class_level', 'Class', { inText: true }),
+                  academicYear: label('academic_year', 'Academic year', { inText: true }),
                 })}
               </AlertDescription>
             </Alert>
@@ -667,6 +668,7 @@ function useRestoredWords() {
             t('notEnrolledIn', {
               year: notEnrolledIn,
               classLevel: label('class_level', 'Class', { inText: true }),
+              academicYear: label('academic_year', 'Academic year', { inText: true }),
             }),
           ]
         : []),
