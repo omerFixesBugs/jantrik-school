@@ -26,6 +26,7 @@
       "notNumber": "Not a card number here: {format}.",
       "notHolderStudent": "This student was deleted: no card can be added.",
       "notHolderStaff": "Not an active staff member here: no card can be added.",
+      "notInRoster": "Not in this year’s roster and no device ID: make the student active and enrol them first.",
       "limit": "{count} active cards, the most a person can hold. End one to add another.",
       "added": "Card {number} added",
       "addedWithId": "Card {number} added; device ID {id} given",
@@ -59,6 +60,7 @@
       "CARD_TAKEN_UNKNOWN": "Someone here holds this card.",
       "CARD_LIMIT": "At most {max} active cards a person. End one first.",
       "DEVICE_ID_NEEDED": "No device ID, and the usual one is taken. Set an ID on the people page first.",
+      "NOT_IN_ROSTER": "Not in this year’s roster and no device ID: make the student active and enrol them first.",
       "CARD_ENDED": "This card was ended already.",
       "STALE": "Someone changed this card meanwhile. The list is fresh again: try once more.",
       "NOT_STAFF": "Not an active staff member here.",
@@ -153,6 +155,7 @@
           "CARD_FORMAT": "Not a card number.",
           "DUPLICATE_CARD": "This card number is on another row too.",
           "CARD_TAKEN": "Someone else holds this card.",
+          "NOT_IN_ROSTER": "Not in this year’s roster and no device ID: enrol the student first.",
           "DEVICE_ID_NEEDED": "No device ID, and the usual one is taken.",
           "CARD_LIMIT": "More than 3 active cards for this person."
         },

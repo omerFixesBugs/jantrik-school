@@ -156,9 +156,11 @@ function CardsBody({ person, id }: { person: CardPerson; id: string }) {
         <p className="text-muted-foreground text-sm" data-testid="cards-cannot-add">
           {state.why === 'LIMIT'
             ? t('panel.limit', { count: formatCount(data.active.length, locale) })
-            : data.person.kind === 'STUDENT'
+            : state.why === 'DELETED'
               ? t('panel.notHolderStudent')
-              : t('panel.notHolderStaff')}
+              : state.why === 'NOT_IN_ROSTER'
+                ? t('panel.notInRoster')
+                : t('panel.notHolderStaff')}
         </p>
       )}
 

@@ -89,6 +89,7 @@ export function useCardsError() {
           case 'TOO_MANY_ROWS':
             return t('TOO_MANY_ROWS', { max: formatCount(CARD_IMPORT_MAX_ROWS, locale) });
           case 'DEVICE_ID_NEEDED':
+          case 'NOT_IN_ROSTER':
           case 'CARD_ENDED':
           case 'STALE':
           case 'NOT_STAFF':

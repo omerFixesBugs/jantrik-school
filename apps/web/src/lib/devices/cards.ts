@@ -1,5 +1,6 @@
 import {
   normalizeCardNo,
+  type CardHoldRefusal,
   type CardImportResult,
   type CardImportRow,
   type CardListStatus,
@@ -30,11 +31,18 @@ export type CardPerson = { studentId: string } | { staffUserId: string };
 export const personQuery = (p: CardPerson): string =>
   'studentId' in p ? `studentId=${p.studentId}` : `staffUserId=${p.staffUserId}`;
 
-/** What the panel offers: adding (or why not) and how many places are left. */
-export type PanelState = { add: true; left: number } | { add: false; why: 'NOT_HOLDER' | 'LIMIT' };
+/**
+ * What the panel offers: adding and how many places are left, or why not: the person cannot hold
+ * a card (deleted, outside this year's roster with no device ID, not staff) or has three.
+ */
+export type PanelState =
+  { add: true; left: number } | { add: false; why: CardHoldRefusal | 'LIMIT' };
 
 export function panelState(data: PersonCards): PanelState {
-  if (!data.canHold) return { add: false, why: 'NOT_HOLDER' };
+  if (!data.canHold) {
+    const why = data.cannotHold ?? (data.person.kind === 'STUDENT' ? 'DELETED' : 'NOT_STAFF');
+    return { add: false, why };
+  }
   const left = data.maxActive - data.active.length;
   return left > 0 ? { add: true, left } : { add: false, why: 'LIMIT' };
 }
