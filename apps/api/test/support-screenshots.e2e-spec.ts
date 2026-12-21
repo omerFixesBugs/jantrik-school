@@ -1,3 +1,6 @@
+import { randomBytes } from 'node:crypto';
+import { request as httpRequest, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { withTenant } from '@jantrik/db';
 import {
   PLATFORM_CLIENT,
@@ -24,6 +27,8 @@ import {
   platform,
   platformAdminCookie,
 } from './support/platform.js';
+import { ImageService, processImage } from '../src/files/image.service.js';
+import { UploadLimits } from '../src/files/upload-limits.js';
 
 // Support screenshots (phase 2 item 7b; the owner's decision of 20 Dec 2026: up to 3 a ticket,
 // images only, 5 MB each, private storage; Tier C). The institute's OWNER and ADMIN attach PNG,
@@ -246,14 +251,59 @@ describe('support screenshots', () => {
     await openWith(a.tokens['TEACHER']!, [await as('png')]).expect(403);
   });
 
-  it('two replies at once with 2 screenshots each on a ticket with none: one lands, the other gets 422', async () => {
+  it('two replies at once with 2 screenshots each on a ticket with none: both pass the first count, the count under the row lock refuses one (422)', async () => {
     const a = await institute(['OWNER', 'ADMIN']);
     const ticket = (await openPlain(a.tokens['OWNER']!).expect(201)).body as SupportTicketDetail;
     const pair = async (c1: string, c2: string) => [await as('png', c1), await as('jpeg', c2)];
-    const raced = await Promise.all([
-      replyWith(a.tokens['OWNER']!, ticket.id, await pair('#101010', '#202020'), 'From the owner'),
-      replyWith(a.tokens['ADMIN']!, ticket.id, await pair('#303030', '#404040'), 'From the admin'),
+    const owners = await pair('#101010', '#202020');
+    const admins = await pair('#303030', '#404040');
+
+    // Deterministic (review round 3): a side transaction holds the ticket's row, so both replies
+    // pass the first count (0 + 2 <= 3), have their images re-encoded, and then wait on that lock;
+    // once both wait it is let go, and the count under the lock is what refuses the second.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let holding!: (pid: number) => void;
+    const held = new Promise<number>((resolve) => (holding = resolve));
+    const side = withTenant(
+      h.prisma,
+      a.tenantId,
+      async (tx) => {
+        const [row] = await tx.$queryRaw<{ pid: number }[]>`
+          SELECT pg_backend_pid() AS pid FROM public.support_tickets
+          WHERE id = ${ticket.id}::uuid FOR UPDATE`;
+        holding(row!.pid);
+        await gate;
+      },
+      { timeout: 60_000 },
+    );
+    const pid = await held;
+    const racing = Promise.all([
+      replyWith(a.tokens['OWNER']!, ticket.id, owners, 'From the owner'),
+      replyWith(a.tokens['ADMIN']!, ticket.id, admins, 'From the admin'),
     ]);
+    try {
+      await vi.waitFor(
+        async () => {
+          // Waiting on the holder, or behind a reply that waits on it (the row lock's queue).
+          const [w] = await h.prisma.$queryRaw<{ n: number }[]>`
+            WITH RECURSIVE waiting(pid) AS (
+              SELECT a.pid FROM pg_stat_activity a
+              WHERE ${pid}::int = ANY(pg_blocking_pids(a.pid))
+              UNION
+              SELECT a.pid FROM pg_stat_activity a
+              JOIN waiting w ON w.pid = ANY(pg_blocking_pids(a.pid))
+            )
+            SELECT count(*)::int AS n FROM waiting`;
+          if (w!.n !== 2) throw new Error(`${w!.n} of the 2 replies wait on the row lock`);
+        },
+        { timeout: 20_000, interval: 50 },
+      );
+    } finally {
+      release();
+      await side;
+    }
+    const raced = await racing;
     expect(raced.map((r) => r.status).sort()).toEqual([201, 422]);
     expect(raced.find((r) => r.status === 422)!.body).toMatchObject({
       code: 'SCREENSHOT_LIMIT',
@@ -267,6 +317,131 @@ describe('support screenshots', () => {
     const full = await replyWith(a.tokens['OWNER']!, ticket.id, [await as('png')]).expect(422);
     expect(full.body).toMatchObject({ code: 'SCREENSHOT_LIMIT', attached: 3 });
     expect((await get(a.tokens['OWNER']!, ticket.id)).screenshotCount).toBe(3);
+  });
+
+  it('a screenshot past its deadline: 422 IMAGE_TIMEOUT in words, nothing stored (review round 3)', async () => {
+    const a = await institute();
+    const t = a.tokens['OWNER']!;
+    const ticket = (await openPlain(t).expect(201)).body as SupportTicketDetail;
+    // A deadline already spent: the decode only, then the deadline's answer.
+    const spy = vi
+      .spyOn(h.app.get(ImageService), 'process')
+      .mockImplementation((kind, input) => processImage(kind, input, { deadlineMs: 0 }));
+    try {
+      const reply = await replyWith(t, ticket.id, [await as('png')]).expect(422);
+      const open = await openWith(t, [await as('jpeg')]).expect(422);
+      for (const res of [reply, open]) {
+        expect(res.body).toMatchObject({
+          code: 'IMAGE_TIMEOUT',
+          message: 'The image took too long to process; try a simpler one',
+        });
+      }
+    } finally {
+      spy.mockRestore();
+    }
+    const now = await get(t, ticket.id);
+    expect([now.messageCount, now.screenshotCount]).toEqual([1, 0]);
+    expect(
+      ((await http(h).get('/support/tickets').set(bearer(t)).expect(200)).body as SupportTicketList)
+        .items,
+    ).toHaveLength(1);
+    expect(await usage(a.tenantId)).toBeNull();
+  });
+
+  it('the worst screenshot (2400 × 2400 of noise, under 5 MB) is answered within the budget: stored, or 422 IMAGE_TIMEOUT with nothing stored', async () => {
+    const a = await institute();
+    const t = a.tokens['OWNER']!;
+    const ticket = (await openPlain(t).expect(201)).body as SupportTicketDetail;
+    const bytes = await sharp(randomBytes(2400 * 2400 * 3), {
+      raw: { width: 2400, height: 2400, channels: 3 },
+    })
+      .jpeg({ quality: 70 })
+      .toBuffer();
+    expect(bytes.length).toBeLessThan(MB5);
+    const started = Date.now();
+    const res = await replyWith(t, ticket.id, [{ bytes, name: 'noise.jpg', type: 'image/jpeg' }]);
+    // 15–18 s before review round 3; now the 8 s deadline and at most one encode begun before it.
+    expect(Date.now() - started).toBeLessThan(13_000);
+    if (res.status === 422) {
+      expect(res.body).toMatchObject({ code: 'IMAGE_TIMEOUT' });
+      expect(await usage(a.tenantId)).toBeNull();
+      expect((await get(t, ticket.id)).messageCount).toBe(1);
+    } else {
+      expect([res.status, (res.body as SupportTicketDetail).screenshotCount]).toEqual([201, 1]);
+    }
+  }, 40_000);
+
+  describe('a body that arrives slowly (review round 3)', () => {
+    let port: number;
+
+    beforeAll(async () => {
+      const server = h.app.getHttpServer() as Server;
+      if (!server.listening) await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      port = (server.address() as AddressInfo).port;
+    });
+
+    /** A multipart request of text fields only, its body stalled after 40 bytes for `stallMs`. */
+    const slowFields = (path: string, token: string, fields: Record<string, string>) =>
+      new Promise<number>((resolve, reject) => {
+        const boundary = 'jantrik-slow-fields';
+        const body = Buffer.from(
+          Object.entries(fields)
+            .map(
+              ([name, value]) =>
+                `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+            )
+            .join('') + `--${boundary}--\r\n`,
+        );
+        const req = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            method: 'POST',
+            path,
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': `multipart/form-data; boundary=${boundary}`,
+              'Content-Length': body.length,
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode!));
+          },
+        );
+        req.on('error', reject);
+        req.write(body.subarray(0, 40));
+        setTimeout(() => req.end(body.subarray(40)), 1_500);
+      });
+
+    it.each(['open', 'reply'] as const)(
+      'no screenshots (%s): an admin downgraded while the body arrives gets 403, nothing written',
+      async (which) => {
+        const a = await institute();
+        const m = await addMember(h, a.tenantId, { roles: ['ADMIN'], name: 'The admin' });
+        const token = (await otpLogin(h, m.phone)).accessToken;
+        const ticket = (await openPlain(a.tokens['OWNER']!).expect(201))
+          .body as SupportTicketDetail;
+        const status =
+          which === 'open'
+            ? slowFields('/support/tickets', token, {
+                subject: 'Arrives slowly',
+                category: 'PROBLEM',
+                body: 'The page is slow.',
+              })
+            : slowFields(`/support/tickets/${ticket.id}/messages`, token, {
+                body: 'The page is slow.',
+              });
+        await vi.waitFor(() => expect(h.app.get(UploadLimits).inFlight).toBeGreaterThan(0));
+        await h.access.setMemberRoles(a.tenantId, m.userId, ['TEACHER']);
+        expect(await status).toBe(403);
+        const list = (
+          await http(h).get('/support/tickets').set(bearer(a.tokens['OWNER']!)).expect(200)
+        ).body as SupportTicketList;
+        expect(list.items).toHaveLength(1);
+        expect((await get(a.tokens['OWNER']!, ticket.id)).messageCount).toBe(1);
+      },
+    );
   });
 
   it("another institute's ticket: 404 for a reply with screenshots and for its files", async () => {
