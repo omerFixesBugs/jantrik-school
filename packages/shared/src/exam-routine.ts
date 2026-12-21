@@ -1,13 +1,17 @@
 /**
  * The exam routine generator (exam tools part 4, docs/exams.md → Routine generator): a date sheet
- * drafted from rules, and the conflict checks shown for the draft and for a routine made by hand.
- * Pure and deterministic; the API gathers the input (papers, who sits which, rooms, the teacher
+ * drafted from rules or from another exam's date sheet (ET-6), and the conflict checks shown for
+ * the draft and for a routine made by hand. Pure and deterministic; the API gathers the input (papers, who sits which, rooms, the teacher
  * pool, off days and holidays).
  */
 import type { NonWorkingDay } from './attendance.js';
 import { addDays, type IsoDate } from './dates.js';
 import type { ExamRoutineRules } from './exam-routine-schema.js';
-import { EXAM_ROUTINE_MAX_WINDOW_DAYS } from './exam-routine-values.js';
+import {
+  EXAM_ROUTINE_DEFAULT_START_TIME,
+  EXAM_ROUTINE_MAX_START_TIMES,
+  EXAM_ROUTINE_MAX_WINDOW_DAYS,
+} from './exam-routine-values.js';
 
 /** An exam subject ("paper") of the exam. */
 export interface ExamRoutinePaper {
@@ -67,6 +71,11 @@ export const EXAM_ROUTINE_UNPLACED_REASONS = [
   'GAP_TOO_LONG',
   /** No sitting left: add days, a second start time or more papers a day. */
   'WINDOW_FULL',
+  /**
+   * Started from another exam's date sheet (ET-6): that exam has no dated paper of this class,
+   * subject and group. Apply leaves the paper's date and time as they are.
+   */
+  'NOT_IN_PATTERN',
 ] as const;
 export type ExamRoutineUnplacedReason = (typeof EXAM_ROUTINE_UNPLACED_REASONS)[number];
 
@@ -136,6 +145,48 @@ export interface ExamRoutinePreview extends ExamRoutineConflicts {
   replaces: number;
   /** Papers the draft would move that already have marks: apply refuses (409 MARKS_EXIST). */
   withMarks: string[];
+}
+
+/** A dated paper of the exam whose date sheet a new routine starts from (ET-6). */
+export interface ExamRoutinePatternPaper {
+  classLevelId: string;
+  subjectId: string;
+  studyGroupId: string | null;
+  date: IsoDate;
+  startTime: string | null;
+}
+
+/** Another exam's date sheet: its dated papers, and its days off by today's calendar. */
+export interface ExamRoutinePattern {
+  papers: ExamRoutinePatternPaper[];
+  /** Off days and holidays from its first paper day to its last (the attendance calendar). */
+  nonWorkingDays: Record<IsoDate, NonWorkingDay>;
+}
+
+/**
+ * GET /exams/:id/routine/pattern-sources: an exam whose date sheet this one can start from. Only
+ * exams that date at least one of this exam's papers are listed.
+ */
+export interface ExamRoutinePatternSource {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  academicYear: { id: string; name: string };
+  firstDay: IsoDate;
+  lastDay: IsoDate;
+  /** Its dated papers. */
+  papers: number;
+  /** This exam's papers it dates (the papers the pattern places, window allowing). */
+  matched: number;
+  /** Its start times for the rules form: the three most used, earliest first. */
+  startTimes: string[];
+}
+
+export interface ExamRoutinePatternSources {
+  /** The last exam before this one's first day, or null; when set, it is the list's first. */
+  defaultId: string | null;
+  /** Newest first (by last dated paper), the default first, at most 20. */
+  sources: ExamRoutinePatternSource[];
 }
 
 /** Whether the exam's days run longer than the generator drafts for (422 WINDOW_TOO_LONG). */
@@ -458,6 +509,98 @@ export function draftExamRoutine(
     else if (tooMany(u)) reason = 'TOO_MANY_CANDIDATES';
     else if (withoutGaps?.has(ui)) reason = 'GAP_TOO_LONG';
     unplaced.push({ paperId: p.id, reason });
+  }
+  slots.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.startTime.localeCompare(b.startTime) ||
+      index.get(a.paperId)! - index.get(b.paperId)!,
+  );
+  return { slots, unplaced };
+}
+
+// ─────────────────────── From the last exam's pattern (ET-6) ───────────────────────
+
+/** What a paper matches another exam's paper on: class level, subject and group. */
+export const examRoutinePatternKey = (p: {
+  classLevelId: string;
+  subjectId: string;
+  studyGroupId: string | null;
+}): string => `${p.classLevelId}|${p.subjectId}|${p.studyGroupId ?? ''}`;
+
+/** Start times by use, most used first (earliest on a tie). */
+function timesByUse(papers: readonly { startTime: string | null }[]): string[] {
+  const uses = new Map<string, number>();
+  for (const p of papers) if (p.startTime) uses.set(p.startTime, (uses.get(p.startTime) ?? 0) + 1);
+  return [...uses.entries()]
+    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0))
+    .map(([time]) => time);
+}
+
+/**
+ * A date sheet's start times for the rules form: the three most used (earliest on a tie), earliest
+ * first, as the rules list them. None when no paper has a time.
+ */
+export function examRoutinePatternStartTimes(
+  papers: readonly { startTime: string | null }[],
+): string[] {
+  return timesByUse(papers).slice(0, EXAM_ROUTINE_MAX_START_TIMES).sort();
+}
+
+/**
+ * Draft a routine from another exam's date sheet (ET-6). Each paper goes where the source's paper
+ * of the same class level, subject and group sat, counted in exam days: the source's paper days
+ * get an offset, their index among its counted days from its first paper day (a counted day is
+ * one that is not off by today's calendar, or one a source paper sat on, so a holiday added since
+ * never merges two days), and a paper goes to the new window's exam day of that offset at the
+ * source paper's start time (its most used time, 10:00 when none, for a paper typed without one).
+ * So the order, the papers sharing a day, the free days between them, the times and the combined
+ * papers carry over. A paper the source does not date is `NOT_IN_PATTERN`; one whose offset is
+ * past the window's last exam day is `WINDOW_FULL` (`NO_EXAM_DAYS` when the window has none). Pure
+ * and deterministic.
+ */
+export function examRoutineFromPattern(
+  input: Pick<ExamRoutineInput, 'startsOn' | 'endsOn' | 'nonWorkingDays' | 'papers'>,
+  pattern: ExamRoutinePattern,
+): ExamRoutineDraft {
+  // The source's paper for each key; were a key there twice, the earliest sitting.
+  const source = new Map<string, ExamRoutinePatternPaper>();
+  const sorted = [...pattern.papers].sort(
+    (a, b) => a.date.localeCompare(b.date) || (a.startTime ?? '').localeCompare(b.startTime ?? ''),
+  );
+  for (const p of sorted) {
+    const key = examRoutinePatternKey(p);
+    if (!source.has(key)) source.set(key, p);
+  }
+  // Each source paper day's offset among the counted days.
+  const offsets = new Map<IsoDate, number>();
+  if (sorted.length > 0) {
+    const sat = new Set(sorted.map((p) => p.date));
+    const last = sorted[sorted.length - 1]!.date;
+    let counted = 0;
+    for (let d = sorted[0]!.date; d <= last; d = addDays(d, 1)) {
+      if (sat.has(d)) offsets.set(d, counted);
+      if (sat.has(d) || !pattern.nonWorkingDays[d]) counted += 1;
+    }
+  }
+  const fallbackTime = timesByUse(sorted)[0] ?? EXAM_ROUTINE_DEFAULT_START_TIME;
+  const days = examRoutineDays(input);
+  const index = new Map(input.papers.map((p, i) => [p.id, i]));
+
+  const slots: ExamRoutineSlot[] = [];
+  const unplaced: ExamRoutineUnplaced[] = [];
+  for (const p of input.papers) {
+    const from = source.get(examRoutinePatternKey(p));
+    if (!from) {
+      unplaced.push({ paperId: p.id, reason: 'NOT_IN_PATTERN' });
+      continue;
+    }
+    const date = days[offsets.get(from.date)!];
+    if (!date) {
+      unplaced.push({ paperId: p.id, reason: days.length === 0 ? 'NO_EXAM_DAYS' : 'WINDOW_FULL' });
+      continue;
+    }
+    slots.push({ paperId: p.id, date, startTime: from.startTime ?? fallbackTime });
   }
   slots.sort(
     (a, b) =>
